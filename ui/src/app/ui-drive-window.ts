@@ -1,7 +1,11 @@
 import { focusVoiceSettings } from '@/features/settings/voice-settings-window.ts'
 import { mountedVoiceWindow } from '@/features/voice/window.ts'
 import { openMountedBriefing } from './report-briefing-window.ts'
+import { cleanReloadWindow, mountedNativeWindow, reloadSafeScreens } from './native-window.ts'
 import { observedHomeGuide } from '@/features/home/guide-window.ts'
+import { memoryStore } from '@/features/memory/use-memories.ts'
+import { useReports } from '@/features/reports/store.ts'
+import { hasAgentDrafts } from '@/features/work/use-agent-draft.ts'
 import { useChat } from '@/features/chat/chat-store.ts'
 import { homeControl, observedHome } from '@/features/home/window.ts'
 import { mountedActionWindow } from './action-window.ts'
@@ -185,7 +189,36 @@ export function createMountedUiDrive(page: Document = document) {
   let takeover = 0
   const voiceWindow=mountedVoiceWindow(page,node=>drawn(node)&&reachable(node))
   const openLayout = createMountedLayout(page, node => drawn(node) && reachable(node), () => takeover)
+  const canReload=()=>{
+    if(typeof document==='undefined'||page!==document||typeof page.defaultView?.hobkinRecovery?.reload!=='function'||page.defaultView.hobkinRecovery.status?.()!=='ready')return false
+    const state=observe(page),{draft,outbox}=useChat.getState(),voice=useVoice.getState(),host=hostStore.getState()
+    // Unknown owners, settings/routine editors, review, integration and native-browser surfaces require the human.
+    if(!(reloadSafeScreens as readonly string[]).includes(state.screen))return false
+    const active=page.activeElement,memory=memoryStore.getState()
+    const editing=Boolean(active?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), iframe')&&!active.matches('[data-chat-draft-target="main:main"]'))||
+      [...page.querySelectorAll<HTMLInputElement|HTMLTextAreaElement>('textarea, input:not([type="button"], [type="submit"], [type="checkbox"], [type="radio"], [type="range"])')].some(node=>drawn(node)&&(node.matches('input[type="password"]')||Boolean(node.value)))||
+      [...page.querySelectorAll('[contenteditable]:not([contenteditable="false"])')].some(node=>drawn(node))
+    return cleanReloadWindow({
+      mounted:Boolean(isLive(host)&&host.snapshotReady&&host.snapshot.connection==='connected'&&state.canvasWindowClear&&state.owner),screen:state.screen,
+      blocked:Boolean(state.overlay||state.overlayStack?.length||state.surface||state.focus==='web-page'||useReports.getState().inbox.removed||page.querySelector('[data-ui-drive-hold], [data-canvas-browser-area]')),
+      draft:Boolean(draft.text||draft.attachments.length||draft.kept.some(d=>d.attachments.length)||draft.place==='editor'||draft.leaving||outbox.entries.length||Object.keys(memory.drafts).length||memory.nowEdit||Object.keys(memory.busy).length||memory.nowBusy),
+      agentDraft:hasAgentDrafts(),voice:voice.open||voice.phase!=='idle'||voice.settingsOpen,editing,
+    })
+  }
   return createUiDrive({
+    driveNativeWindow: mountedNativeWindow(page,canReload),
+    canReload,
+    reloadWindow:()=>{if(canReload())page.defaultView?.hobkinRecovery?.reload?.()},
+    driveAlerts: async (action,mayAct) => {
+      if(page!==document||!mayAct())throw Error('unavailable')
+      const {driveAlerts}=await import('@/features/routine-alerts/window.ts')
+      return driveAlerts(action,mayAct)
+    },
+    driveUpdate: async (action,mayAct) => {
+      if(page!==document||!mayAct())throw Error('unavailable')
+      const {driveUpdate}=await import('@/features/update/window.ts')
+      return driveUpdate(action,mayAct)
+    },
     homeGuide: (surface,before) => {
       const host=hostStore.getState()
       if(!isLive(host)||!host.snapshotReady||host.snapshot.connection!=='connected'||!before.visible||before.surface) return

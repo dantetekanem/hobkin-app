@@ -19,9 +19,12 @@ declare module 'hobkin/src/cli/application.mjs' {
     noteId?: string
   }
 
+  /** Native-only creation evidence; not part of the launch command response. */
+  export type HobkinCreation = { id: string; run: string | null; createdAt: string }
+
   export interface DurableHobkins {
     /** With no `text` it starts waiting, and `run` is null: its first turn is the first message sent to it. */
-    start(args: { cwd: string; engine: HobkinEngine; text?: string; title?: string; mode?: HobkinMode }): Promise<{ id: string; run: string | null }>
+    start(args: { cwd: string; engine: HobkinEngine; text?: string; title?: string; mode?: HobkinMode }, onCreated?: (creation: HobkinCreation) => void): Promise<{ id: string; run: string | null }>
     /** Separate entry: an older runtime must not discard the external selection and run locally. */
     startOnCompute?(args: { cwd: string; engine: HobkinEngine; text?: string; title?: string; machine?: PoolTarget; subagentMachine?: PoolTarget }): Promise<{ id: string; run: string | null }>
     /** Old runtimes that ignore workspace fields must not silently select an ordinary chat. */

@@ -2,6 +2,9 @@ import { voiceSettingsAction } from 'hobkin/src/cli/voice-settings-contract.mjs'
 import { matchesVoiceFocusView, matchesVoiceWindow, isVoiceWindowAction } from 'hobkin/src/cli/voice-window-contract.mjs'
 import { isBrowserChromeAction, matchesBrowserChromeView } from '../../packages/hobkin/src/cli/browser-chrome-contract.mjs'
 import { isBriefingAction, isBriefingView } from 'hobkin/src/cli/report-briefing-contract.mjs'
+import { isNativeWindowAction, matchesNativeWindow } from 'hobkin/src/cli/native-window-contract.mjs'
+import { isAlertWindowAction, isAlertWindowView, matchesAlertWindowReceipt } from '#shared/protocol/ui-drive-alerts.ts'
+import { isUpdateWindowAction, isUpdateWindowView, matchesUpdateWindowReceipt } from '#shared/protocol/ui-drive-update.ts'
 import { matchesActionWindow } from 'hobkin/src/cli/action-window-contract.mjs'
 import { isCanvasToolbarAction, matchesCanvasToolbar } from '../../packages/hobkin/src/cli/canvas-window-contract.mjs'
 import { isBrowseReportsAction, matchesBrowseReports } from 'hobkin/src/cli/report-browse-contract.mjs'
@@ -186,6 +189,7 @@ export class UiDrive {
 
   async run(action: UiDriveAction, canonicalHome: string): Promise<UiDriveResult> {
     if (this.closed) return uiDriveFailure('unavailable')
+    if (action.kind === 'native-window' && !isNativeWindowAction(action) || action.kind === 'alerts' && !isAlertWindowAction(action) || action.kind === 'update-window' && !isUpdateWindowAction(action)) return uiDriveFailure('invalid')
     if ((action.kind === 'open-settings' || action.kind === 'read-setting' || action.kind === 'refresh-settings') && !isUiDriveSettingsAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-file' && !isFileWindowAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'question-window' && !isQuestionWindowAction(action)) return uiDriveFailure('invalid')
@@ -272,6 +276,13 @@ export class UiDrive {
     }
     const { view } = message
     if (message.ok !== true || !isUiDriveView(view)) return fail('invalid')
+    if (action.kind === 'native-window' || action.kind === 'alerts' || action.kind === 'update-window' || Object.hasOwn(view,'nativeWindow') || Object.hasOwn(view,'alerts') || Object.hasOwn(view,'update')) {
+      const matched = action.kind === 'native-window' ? matchesNativeWindow(action,view) : action.kind === 'alerts' ? isAlertWindowView(view) && view.alerts?.home === call.request.home && matchesAlertWindowReceipt(action,view.alerts) : action.kind === 'update-window' ? isUpdateWindowView(view) && matchesUpdateWindowReceipt(action,view.update) : false
+      if (!matched) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
     if (action.kind === 'actions-window' || Object.hasOwn(view,'actionItems')) {
       if (!matchesActionWindow(action,view)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')

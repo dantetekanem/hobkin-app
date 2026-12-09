@@ -321,6 +321,8 @@ interface PartProps {
 function Part({ id, split, prepared, sent, sending, recall, beside = false }: PartProps) {
   const present = useIsPresent()
   const { hobkin, state, connected, fresh } = useHobkin(id)
+  const sourceUpdater = useHost((host) => host.snapshot.sourceUpdater)
+  const ownerEpoch = hobkin && sourceUpdater?.id === id && sourceUpdater.createdAt === hobkin.createdAt ? sourceUpdater.epoch : undefined
   const onPage = useView((view) => view.screen === 'agent' && view.openAgent === hobkinAgentId(id)) || beside
   useMarkSeen(hobkin, onPage && present, connected)
   usePageShown(hobkin, onPage && present, connected)
@@ -338,7 +340,7 @@ function Part({ id, split, prepared, sent, sending, recall, beside = false }: Pa
   const mood = hobkin?.state === 'working' ? stepsMood : 'idle'
 
   return (
-    <PartFrame>
+    <PartFrame identity={hobkin && ownerEpoch ? { agent: hobkinAgentId(id), createdAt: hobkin.createdAt, epoch: ownerEpoch } : undefined}>
       <Header id={id} hobkin={hobkin} state={state} mood={mood} split={split} />
       {/* Its tasks, schedules and loaded skills from all the turns hobkin holds, in sight above the conversation, each
           opening over it: every agent's page has the same lines. Its agents are under its input (SubagentActivity). */}

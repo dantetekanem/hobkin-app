@@ -22,3 +22,14 @@ export interface UpdateAgent {
   run: string | null
   already: boolean
 }
+
+/** Fresh local-only observation. It carries no paths, remote data or raw Git diagnostics. */
+export interface LocalSourceState {
+  localState: 'clean' | 'dirty' | 'unknown'
+  observedAt: string | null
+}
+
+export interface SourceObservation extends LocalSourceState {
+  previousVersion: VersionStatus | null
+  previousObservedAt: string | null
+}

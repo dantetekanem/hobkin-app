@@ -30,7 +30,7 @@ import { INTEGRATION_ID, type IntegrationManifest } from '../integration/manifes
 import type { SystemMetrics, UsageFacts } from '../protocol/system.ts'
 import { ID as WIDGET_ID } from 'hobkin/src/cli/widget-shapes.mjs'
 import type { WidgetValue } from '../protocol/widgets.ts'
-import type { UpdateAgent, VersionStatus } from '../protocol/version.ts'
+import type { SourceObservation, UpdateAgent, VersionStatus } from '../protocol/version.ts'
 import type { SlashCommand, SlashOutcome } from '../protocol/slash.ts'
 import type { ListedAgent, ShellFields } from '../protocol/snapshot.ts'
 import type { AgentScheduleRuns } from '../protocol/schedules.ts'
@@ -278,6 +278,10 @@ export const COMMANDS = {
   'version.read': {
     description: "Whether a new version of hobkin is out: this copy's version, the newest in package.json on the default branch of its origin on GitHub, and what stands between this copy and a plain fast-forward to it, such as uncommitted changes. It looks again once its last look is six hours old. A release build updates itself, so it answers with why it does not look.",
     runs: 'host', args: nothing, hobkin: true,
+  },
+  'version.localState': {
+    description: 'Observe only the installed source checkout for local changes, including staged and untracked files; no provider check.',
+    runs: 'host', args: nothing,
   },
   'version.update': {
     description: "Update, on the user's word: open one agent on the mid tier, in this copy's folder, to bring it up to the newest version and install its packages. It asks the user before it touches a copy on another branch or with uncommitted changes. While that agent is there, Update opens it again and starts no other.",
@@ -2171,6 +2175,7 @@ export interface CommandResults {
   'host.code': { startedAt: string; changed: number; newestAt: string | null }
   'host.restart': { ok: true }
   'version.read': VersionStatus
+  'version.localState': SourceObservation
   'version.update': UpdateAgent
   'system.internet': boolean | null
   'system.metrics': SystemMetrics

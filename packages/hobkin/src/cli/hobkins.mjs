@@ -431,9 +431,9 @@ export class Hobkins {
    * user gave is never replaced: `none` until something names it, `message` for its first message's first line. `mode`
    * `autoresearch` is kept with it for the window, which draws pi-autoresearch's dashboard on its page (`modeOf`).
    */
-  async start(args) {
+  async start(args, onCreated) {
     if (args?.machine || args?.subagentMachine || args?.workspace !== undefined) throw Error('Only the user window may grant an external compute destination.');
-    return this.#launch(args);
+    return this.#launch(args, undefined, undefined, onCreated);
   }
 
   /** Private native endpoint. The host supplies its own guard separately, never as part of a command payload. */
@@ -473,7 +473,7 @@ export class Hobkins {
     return this.#launch(args, compute, guard);
   }
 
-  async #launch(args = {}, compute, guard) {
+  async #launch(args = {}, compute, guard, onCreated) {
     const { text, cwd, engine, title, mode, origin } = args;
     const asked = text == null ? null : message(text);
     const given = title == null ? '' : named(title);
@@ -517,6 +517,8 @@ export class Hobkins {
       if (asked && compute?.machine) admitChatTurn(state, hobkins[id], asked, createdAt);
       return hobkins[id];
     });
+    // A native caller can attest this exact creation, not a later lookup by its reusable ID.
+    onCreated?.({ id: record.id, run: record.run, createdAt: record.createdAt });
     if (asked && !compute?.machine) {
       const beforeFirstModel = guard && ((current, binding) => {
         const fresh = this.binding(runsOn);

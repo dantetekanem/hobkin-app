@@ -4,6 +4,9 @@ import { create } from 'zustand'
 // Drafts belong to the window, not to the talk box that unmounts on an agent switch.
 const useDrafts = create(() => new Map<string, string>())
 
+/** Reload cannot preserve these window-only drafts, even when their talk box is unmounted. */
+export const hasAgentDrafts = () => useDrafts.getState().size > 0
+
 export const agentDraftOf = (agent:string) => useDrafts.getState().get(agent) ?? ''
 
 /** The same per-recipient draft change that the agent talk box uses. */

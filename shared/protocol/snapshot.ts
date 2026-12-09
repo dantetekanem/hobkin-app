@@ -248,7 +248,12 @@ export interface StopControlTarget extends Omit<ExecutionTarget, 'home' | 'epoch
   canForce: boolean
 }
 
+/** Provenance of an exact original source updater under the live native execution owner. */
+export interface SourceUpdaterOwner { home: string; epoch: string; id: string; createdAt: string }
+
 export interface WireSnapshot {
+  /** Null when no exact live original updater is attested. Missing on older hosts. */
+  sourceUpdater?: SourceUpdaterOwner | null
   /** Latest explicit alert request from each enabled routine; never an approval. */
   routineAlerts?: readonly { routineId: string; runId: string; blockId: string; driftId: string; title: string; body: string; at: number; kind?: 'routine' }[]
   /** Live captured custody, never restored from a saved snapshot. */

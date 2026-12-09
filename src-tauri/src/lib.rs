@@ -43,6 +43,56 @@ fn voice_toggle_key(webview: tauri::Webview, receiver: Option<tauri::ipc::JavaSc
     Ok(())
 }
 
+/// The main app window only. No OS-input or arbitrary window label is accepted.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum NativeWindowOp {
+    Status, Show, Hide, Focus, Fullscreen, Minimize, Maximize,
+}
+
+#[derive(serde::Serialize)]
+struct NativeWindowState {
+    visible: bool,
+    focused: bool,
+    fullscreen: bool,
+    minimized: bool,
+    maximized: bool,
+}
+
+#[tauri::command]
+async fn hobkin_window(webview: tauri::Webview, op: NativeWindowOp, enabled: Option<bool>) -> Result<NativeWindowState, String> {
+    browser::from_main(&webview)?;
+    if !cfg!(target_os = "macos") {
+        return Err("Native macOS window controls are unavailable".into());
+    }
+    let window = webview.app_handle().get_window(browser::MAIN).ok_or("Main window unavailable")?;
+    let error = |e: tauri::Error| e.to_string();
+    match (op, enabled) {
+        (NativeWindowOp::Status, None) => (),
+        (NativeWindowOp::Hide, None) => window.hide().map_err(error)?,
+        (NativeWindowOp::Show, None) => {
+            window.unminimize().map_err(error)?;
+            window.show().map_err(error)?;
+        },
+        (NativeWindowOp::Focus, None) => {
+            window.unminimize().map_err(error)?;
+            window.show().map_err(error)?;
+            window.set_focus().map_err(error)?;
+        },
+        (NativeWindowOp::Fullscreen, Some(value)) => window.set_fullscreen(value).map_err(error)?,
+        (NativeWindowOp::Minimize, None) => window.minimize().map_err(error)?,
+        (NativeWindowOp::Maximize, None) => window.maximize().map_err(error)?,
+        _ => return Err("Unsupported main window operation".into()),
+    }
+    Ok(NativeWindowState {
+        visible: window.is_visible().map_err(error)?,
+        focused: window.is_focused().map_err(error)?,
+        fullscreen: window.is_fullscreen().map_err(error)?,
+        minimized: window.is_minimized().map_err(error)?,
+        maximized: window.is_maximized().map_err(error)?,
+    })
+}
+
 /// The port a host started with `--dev` listens on. The development UI asks it for the host's address.
 const DEV_PORT: u16 = 5188;
 
@@ -347,6 +397,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             agent_end_key,
             voice_toggle_key,
+            hobkin_window,
             browser::shell_features,
             backdrop::window_backdrop,
             browser::browser_open,

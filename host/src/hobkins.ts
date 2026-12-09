@@ -3,8 +3,8 @@ import { homedir } from 'node:os'
 import { isAbsolute, join, relative } from 'node:path'
 import { projectOf, resolveRevision } from 'hobkin/src/cli/pool/source.mjs'
 import { readProjects } from 'hobkin/src/cli/work/store.mjs'
-import type { DurableHobkins } from 'hobkin/src/cli/application.mjs'
-import type { CommandName } from '#shared/commands/registry.ts'
+import type { DurableHobkins, HobkinCreation } from 'hobkin/src/cli/application.mjs'
+import type { CommandArgs, CommandName, CommandResults } from '#shared/commands/registry.ts'
 import type { AntigravityModelOption } from '#shared/protocol/antigravity.ts'
 import type { ModelsState } from '#shared/protocol/models.ts'
 import { antigravityChange, antigravityEngineWords, type AntigravityTiers } from '#shared/tiers/antigravity.ts'
@@ -51,12 +51,15 @@ export interface HobkinsSeat {
 }
 
 type Names = Extract<CommandName, `hobkin.${string}`>
+type HobkinHandlers = Pick<HostHandlers, Exclude<Names, 'hobkin.start'>> & {
+  'hobkin.start': (args: CommandArgs<'hobkin.start'>, onCreated?: (creation: HobkinCreation) => void) => Promise<CommandResults['hobkin.start']>
+}
 
 const OLD_RUNTIME = 'This hobkin does not have durable hobkins yet. Restart the app to load them.'
 const NO_MESSAGES = 'This hobkin cannot pass messages between hobkins yet. Restart the app to load them.'
 const TIER_ROUTE_CHANGED = "This tier's harness, model, or effort changed while the launch sheet was open. Refresh the tier choices and try again. Nothing started."
 
-export function hobkinHandlers({ app, data, externalCompute = false, claudeMissing, antigravityMissing, antigravityModels, onEnd, modelProblem, autoresearchMissing, tierOverrides, models, home = homedir(), images: attached }: HobkinsSeat): Pick<HostHandlers, Names> {
+export function hobkinHandlers({ app, data, externalCompute = false, claudeMissing, antigravityMissing, antigravityModels, onEnd, modelProblem, autoresearchMissing, tierOverrides, models, home = homedir(), images: attached }: HobkinsSeat): HobkinHandlers {
   const durable = (): DurableHobkins => {
     const hobkins = app().hobkins
     if (!hobkins) throw new Unavailable(OLD_RUNTIME)
@@ -134,7 +137,7 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
       await checkAutoresearch(root, project, cwd)
       return all.continueInProject!(id, { fromRun, cwd, revision, task })
     }),
-    'hobkin.start': async ({ text, cwd, engine, title, selectedTier, mode, machine, subagentMachine, workspace }) => {
+    'hobkin.start': async ({ text, cwd, engine, title, selectedTier, mode, machine, subagentMachine, workspace }, onCreated) => {
       const hobkins = durable()
       if (selectedTier !== undefined && !hobkins.change) throw new Unavailable('This hobkin cannot save the launch selection yet. Restart the app to load it.')
       if (mode !== 'autoresearch' && tierOverrides) {
@@ -193,7 +196,10 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
       const options = { cwd: path, engine, ...(text === undefined ? {} : { text }), ...(title === undefined ? {} : { title }) }
       const started = await ask(all => {
         if (workspace && machine) return all.startWorkspaceOnCompute!({ ...options, machine, workspace })
-        if (!machine && !subagentMachine) return all.start({ ...options, ...(mode ? { mode } : {}) })
+        if (!machine && !subagentMachine) {
+          const local = { ...options, ...(mode ? { mode } : {}) }
+          return onCreated ? all.start(local, onCreated) : all.start(local)
+        }
         if (!externalCompute || !all.startOnCompute) throw new Unavailable('This host cannot launch on an external worker. Nothing started.')
         return all.startOnCompute({ ...options, ...(machine ? { machine } : {}), ...(subagentMachine ? { subagentMachine } : {}) })
       })

@@ -12,6 +12,7 @@ export interface HostAddress {
 
 /** The part of the browser's WebSocket this uses, so a test can stand in for it. */
 export interface SocketLike {
+  readonly readyState?: number
   onopen: (() => void) | null
   onmessage: ((event: { data: unknown }) => void) | null
   onclose: (() => void) | null
@@ -23,6 +24,8 @@ export interface SocketLike {
 export interface WindowDrive {
   run(action: UiDriveAction, signal?: AbortSignal, wireReady?: () => boolean): UiDriveResult | Promise<UiDriveResult>
   dispose(): void
+  /** Consumes only a pending exact native reload request, never a generic response effect. */
+  finishReload?(signal:AbortSignal,wireReady:()=>boolean):void
 }
 
 export interface ConnectionOptions {
@@ -298,11 +301,18 @@ class SocketUiDrive {
       // These reviewed landings may do synchronous layout before a local effect. A queued abort
       // timer cannot interleave with layout, so give them this exact request's wire deadline.
       const action = request.action
-      const result = action.kind === 'open-collection' || action.kind === 'open-report' || action.kind === 'report-browse' || action.kind === 'report-briefing' || action.kind === 'layout' || action.kind === 'history-window' || action.kind === 'chat-window' || action.kind === 'canvas-toolbar' || action.kind === 'browser-chrome' ||
+      const result = action.kind === 'native-window' || action.kind === 'alerts' || action.kind === 'update-window' || action.kind === 'open-collection' || action.kind === 'open-report' || action.kind === 'report-browse' || action.kind === 'report-briefing' || action.kind === 'layout' || action.kind === 'history-window' || action.kind === 'chat-window' || action.kind === 'canvas-toolbar' || action.kind === 'browser-chrome' ||
         (action.kind === 'shell' && action.op === 'open-target' && action.target === 'canvas')
         ? await this.adapter.run(request.action, pending.signal, ready)
         : await this.adapter.run(request.action, pending.signal)
-      if (ready()) this.reply({ type: 'ui-receipt', id: request.id, ...result })
+      if (ready()) {
+        const queued=this.reply({ type: 'ui-receipt', id: request.id, ...result })
+        if(queued&&action.kind==='native-window'&&action.op==='reload'&&result.ok&&result.view.nativeWindow?.effect==='reload-requested'){
+          const stillReady=()=>active()&&Date.now()<request.expiresAt&&performance.now()<deadline&&(this.socket.readyState===undefined||this.socket.readyState===1)
+          // A queued reply is not proof of delivery or reload completion. Never retry on a replacement socket.
+          if(stillReady())try{this.adapter?.finishReload?.(pending.signal,stillReady)}catch{/* The queued receipt requested reload, not completed it. */}
+        }
+      }
     } catch {
       if (ready()) this.fail(request.id, 'unavailable')
     } finally {
@@ -318,9 +328,9 @@ class SocketUiDrive {
     this.reply({ type: 'ui-receipt', id, ok: false, error: { code, message: 'The window request was not available.' } })
   }
 
-  private reply(receipt: UiDriveReceipt): void {
-    if (!this.current()) return
-    try { this.socket.send(JSON.stringify(receipt)) } catch { /* A closing socket cannot receive a receipt. Never retry. */ }
+  private reply(receipt: UiDriveReceipt): boolean {
+    if (!this.current() || this.socket.readyState!==undefined&&this.socket.readyState!==1) return false
+    try { this.socket.send(JSON.stringify(receipt));return true } catch { return false /* A closing socket cannot receive a receipt. Never retry. */ }
   }
 }
 

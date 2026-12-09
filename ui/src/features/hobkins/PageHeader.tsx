@@ -38,11 +38,14 @@ const RISE_IN = {
  * One agent's own pieces on its page: its header, its lines and its conversation. Moving to another agent, the next
  * one's fade in over these as these fade out, and the ones leaving take no keyboard and no pointer.
  */
-export function PartFrame({ children }: { children: ReactNode }) {
+export function PartFrame({ children, identity }: { children: ReactNode; identity?: { agent: string; createdAt: string; epoch: string } }) {
   const present = useIsPresent()
   return (
     <motion.div
       className="absolute inset-0 flex flex-col"
+      data-hobkin-agent={identity?.agent}
+      data-hobkin-creation={identity?.createdAt}
+      data-hobkin-owner-epoch={identity?.epoch}
       inert={!present}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1, transition: tween.enter }}

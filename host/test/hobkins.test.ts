@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import type { HobkinCreation } from 'hobkin/src/cli/application.mjs'
 import type { HobkinConversation, HobkinSummary } from '#shared/protocol/hobkins.ts'
 import { createClientTool } from '../src/client-tool.ts'
-import { runCommand, Unavailable, type HostHandlers } from '../src/commands.ts'
+import { runCommand, Unavailable } from '../src/commands.ts'
 import { hobkinHandlers, type HobkinsSeat } from '../src/hobkins.ts'
 import { afterTest, Client, fakeCommands, fakeModelAccess, hostFor, temporaryDirectory } from './support.ts'
 
@@ -60,7 +61,7 @@ function fixture(t: Parameters<typeof temporaryDirectory>[0], seat: Partial<Hobk
         },
       }
     : hobkins
-  const handlers: HostHandlers = hobkinHandlers({
+  const handlers = hobkinHandlers({
     app: () => ({ hobkins: runtime }) as never,
     claudeMissing: async () => null,
     modelProblem: () => null,
@@ -475,4 +476,25 @@ test('a hobkin started from the window runs its turn, waits, takes another messa
   assert.deepEqual(await client.run('hobkin.say', { id: empty.id, text: 'Count the tests.' }), { started: true, queued: false, run: `hobkin:${empty.id}:1` })
   await client.until(() => hobkins()[0]?.turns === 1 && hobkins()[0]?.state === 'waiting', 'its first turn to end')
   assert.equal(hobkins()[0]!.title, 'Count the tests.')
+})
+
+test('local start forwards only private creation proof and keeps the public receipt unchanged', async t => {
+  const birth = { id: summary.id, run: conversation.turns[0]!.run, createdAt: summary.createdAt }
+  const receipt = { id: birth.id, run: birth.run }
+  const calls: unknown[][] = []
+  const { handlers, home } = fixture(t, {}, {
+    async start(...args: [unknown, ((proof: HobkinCreation) => void)?]) {
+      calls.push(args)
+      args[1]?.(birth)
+      return receipt
+    },
+  })
+  const input = { text: 'Update', cwd: home, engine: { kind: 'tier', tier: 'mid' } } as const
+  const births: HobkinCreation[] = []
+  assert.deepEqual(await handlers['hobkin.start'](input, proof => births.push(proof)), receipt)
+  assert.deepEqual(births, [birth])
+  assert.equal(calls[0]!.length, 2)
+  assert.deepEqual(await runCommand(handlers, 'hobkin.start', input), { ok: true, value: receipt })
+  assert.equal(calls[1]!.length, 1)
+  assert.deepEqual(calls[1]![0], calls[0]![0])
 })

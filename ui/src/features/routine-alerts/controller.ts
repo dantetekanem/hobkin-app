@@ -30,7 +30,7 @@ type Receipt = { key: string; state: 'delivered' | 'suppressed' | 'acknowledged'
 type Block = { key: string; snoozedUntil: number; ended: boolean }
 type Ledger = { receipts: Receipt[]; blocks: Block[] }
 const driftKey = (alert: RoutineAlert) => JSON.stringify([alert.routineId, alert.blockId, alert.driftId])
-export const sameSignal = (a: RoutineAlert, b: RoutineAlert) => driftKey(a) === driftKey(b) && a.runId === b.runId && a.at === b.at
+export const sameSignal = (a: RoutineAlert, b: RoutineAlert) => driftKey(a) === driftKey(b) && a.runId === b.runId && a.at === b.at && a.kind === b.kind
 const blockKey = (alert: RoutineAlert) => JSON.stringify([alert.routineId, alert.blockId])
 
 export class RoutineAlertController {
@@ -95,6 +95,24 @@ export class RoutineAlertController {
   canAct(alert: RoutineAlert, native = false): boolean {
     const item = native ? this.pending.find(candidate => sameSignal(candidate.alert, alert) && !candidate.ready) : this.current
     return !this.disposed && item != null && sameSignal(item.alert, alert) && this.approval(alert) === item.approvedAt
+  }
+
+  /** Read the actual local offer, without delivering, reconciling, or changing receipts. */
+  offered(alert: RoutineAlert): 'banner' | 'pending' | null {
+    if (this.canAct(alert)) return 'banner'
+    if (this.canAct(alert, true)) return 'pending'
+    return null
+  }
+
+  /** Navigation only: bring an already pending occurrence onto its native banner without a chime. */
+  reveal(alert: RoutineAlert): boolean {
+    if (this.canAct(alert)) return true
+    if (this.current || !this.canAct(alert, true)) return false
+    const item = this.pending.find(candidate => sameSignal(candidate.alert, alert))!
+    item.ready = true
+    item.chime = false
+    this.next()
+    return this.canAct(alert)
   }
 
   deliver(alert: RoutineAlert): boolean {

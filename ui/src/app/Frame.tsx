@@ -3,6 +3,7 @@ import { Suspense, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { hostStore, runCommand, subscribeAgentRequestFailures } from '@/lib/host/client.ts'
 import { useHost } from '@/lib/host/hooks.ts'
+import { bindOfflineWindow } from './native-window.ts'
 import { watchInternet, type InternetStatus as NetworkStatus } from './internet-status.ts'
 import { useChat } from '@/features/chat/chat-store.ts'
 import { startAgentCompletion } from './agent-completion.ts'
@@ -117,9 +118,11 @@ function LiveInternetStatus() {
   const [status, show] = useState<NetworkStatus>('clear')
   const monitor = useRef<ReturnType<typeof watchInternet> | null>(null)
   useEffect(() => {
-    const current = watchInternet(subscribeAgentRequestFailures, () => runCommand('system.internet'), show)
+    let phase: NetworkStatus = 'clear'
+    const current = watchInternet(subscribeAgentRequestFailures, () => runCommand('system.internet'), status => { phase = status; show(status) })
+    const unbind = bindOfflineWindow({status: () => phase, retry: current.retry})
     monitor.current = current
-    return () => { current.stop(); monitor.current = null }
+    return () => { unbind(); current.stop(); monitor.current = null }
   }, [])
   return status !== 'clear' ? (
     <p role="status" className="pointer-events-none fixed bottom-3 right-3 z-[60] rounded-full border border-[#555] bg-[#202020] px-3 py-1.5 text-xs text-[#ffda66]">

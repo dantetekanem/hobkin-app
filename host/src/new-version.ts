@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { VersionStatus } from '#shared/protocol/version.ts'
+import { localSourceObserver } from './local-source-state.ts'
 import { Unavailable, type HostHandlers } from './commands.ts'
 import { fill, oneAgentAtATime, readPromptFile } from './review/agent-prompt.ts'
 
@@ -122,11 +123,13 @@ export class NewVersion {
   private readonly looks: boolean
   private readonly run: Run
   private readonly now: () => number
+  readonly localState: ReturnType<typeof localSourceObserver>
   private last: Look | null = null
   private looking: Promise<Look> | null = null
 
   constructor({ repo, looks, run = runProgram, now = Date.now }: NewVersionOptions) {
     this.repo = repo
+    this.localState = looks ? localSourceObserver(repo) : async () => ({ localState: 'unknown', observedAt: null })
     this.looks = looks
     this.run = run
     this.now = now
@@ -263,8 +266,9 @@ export function updatePrompt(status: VersionStatus & { newest: string; branch: s
  * `version.read`, and `version.update`, which opens one agent on the mid tier to bring the copy up to the newest
  * version. While that agent is there, Update opens it again and starts no other.
  */
-export function versionHandlers({ versions, restarts, start, exists }: VersionSeat): Pick<HostHandlers, 'version.read' | 'version.update'> {
+export function versionHandlers({ versions, restarts, start, exists }: VersionSeat): Pick<HostHandlers, 'version.read' | 'version.update' | 'version.localState'> {
   const oneAtATime = oneAgentAtATime(exists)
+  let previous: { version: VersionStatus; at: string } | null = null
 
   const begin = async () => {
     const status = await versions.read({ fresh: true })
@@ -277,7 +281,17 @@ export function versionHandlers({ versions, restarts, start, exists }: VersionSe
   }
 
   return {
-    'version.read': () => versions.read(),
+    'version.read': async () => {
+      const version = await versions.read()
+      previous = { version, at: new Date().toISOString() }
+      return version
+    },
+    'version.localState': async () => {
+      const local = await versions.localState()
+      // Never attach history from a checkout that can no longer be identified.
+      const observed = local.localState === 'unknown' ? null : previous
+      return { ...local, previousVersion: observed?.version ?? null, previousObservedAt: observed?.at ?? null }
+    },
     'version.update': () => oneAtATime('update', begin),
   }
 }

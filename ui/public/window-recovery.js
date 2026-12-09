@@ -4,10 +4,12 @@
   const detail = document.getElementById('window-recovery-detail')
   const key = 'hobkin-window-failures'
   let starting = true
+  let state = 'starting'
   panel.hidden = true
+  const reload = () => location.reload()
   panel.onsubmit = (event) => {
     event.preventDefault()
-    location.reload()
+    reload()
   }
 
   function record(phase, error) {
@@ -24,6 +26,7 @@
 
   function fail(phase, error) {
     starting = false
+    state = 'window-error'
     clearTimeout(timer)
     panel.hidden = false
     detail.textContent = record(phase, error)
@@ -31,9 +34,11 @@
 
   const timer = setTimeout(() => fail('startup', 'The window has not finished starting.'), 15000)
   window.hobkinRecovery = {
-    record, fail,
+    record, fail, reload,
+    status: () => state,
     ready() {
       starting = false
+      state = 'ready'
       clearTimeout(timer)
       panel.hidden = true
     },

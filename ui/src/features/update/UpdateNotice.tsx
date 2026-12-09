@@ -1,12 +1,16 @@
 import { useEffect } from 'react'
 import { toast } from 'sonner'
-import { hobkinAgentId } from '#shared/protocol/hobkins.ts'
 import type { VersionStatus } from '#shared/protocol/version.ts'
 import { useView } from '@/app/view-store.ts'
 import { Toaster } from '@/components/ui/sonner.tsx'
-import { hostStore, runCommand } from '@/lib/host/client.ts'
+import { hostStore, isLive, runCommand } from '@/lib/host/index.ts'
 import { inMacWindow, updater } from '@/lib/native.ts'
 import { putOff, remindLater } from './later.ts'
+import {
+  clearUpdateWindowNotice, setSourceUpdaterAgentAccess,
+  setUpdateReadyPresenter, setUpdateWindowNotice,
+} from './window.ts'
+import { createSourceUpdaterAccess } from './source-updater-agent.ts'
 import { watchNewVersion } from './new-version.ts'
 import { watchUpdate } from './watch.ts'
 
@@ -19,11 +23,24 @@ const TOASTER = 'update'
 const NEW_VERSION = 'new-version'
 const ASK_EVERY_MS = 60 * 60 * 1000
 
-/** Update, from the notice: one agent on the mid tier brings the copy up to date, and the window opens it. */
+type UpdateHostSeat = { home: string; epoch: number; owner: string }
+function liveUpdateHostSeat(host = hostStore.getState()): UpdateHostSeat | null {
+  if (!isLive(host) || !host.snapshotReady || host.snapshot.connection !== 'connected' || !host.home || !host.owner) return null
+  try { return { home: host.home, epoch: host.epoch, owner: JSON.stringify(host.owner) } }
+  catch { return null }
+}
+function stillOwnsUpdateHost(seat: UpdateHostSeat): boolean {
+  const current = liveUpdateHostSeat()
+  return !!current && current.home === seat.home && current.epoch === seat.epoch && current.owner === seat.owner
+}
+
 function update() {
+  const seat = liveUpdateHostSeat()
   runCommand('version.update').then(
     ({ hobkin }) => {
-      useView.getState().openAgentCanvas(hobkinAgentId(hobkin))
+      if (!seat || !stillOwnsUpdateHost(seat)) return
+      // The native start result still owns the user-initiated navigation; never adopt an arbitrary row.
+      void updaterAgentAccess().open(hobkin)
     },
     (error: unknown) => {
       const reason = error instanceof Error ? error.message : String(error)
@@ -32,17 +49,91 @@ function update() {
   )
 }
 
+function visibleToast(testId: string): Promise<boolean> {
+  const frame = () => new Promise<void>((resolve) => {
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve())
+    else queueMicrotask(resolve)
+  })
+  return frame().then(() => typeof document !== 'undefined' &&
+    [...document.querySelectorAll<HTMLElement>('[data-sonner-toast][data-visible="true"]')].some((node) =>
+      node.dataset.testid === testId && node.isConnected && node.getClientRects().length > 0 && !node.closest('[inert],[hidden],[aria-hidden="true"]')))
+}
+
 function showNewVersion({ newest, inTheWay }: VersionStatus) {
   if (!newest || putOff(newest)) return
-  toast(`New version available: hobkin ${newest}`, {
-    id: NEW_VERSION,
+  const present = async () => {
+    toast(`New version available: hobkin ${newest}`, {
+      id: NEW_VERSION,
+      testId: `new-version:${newest}`,
+      toasterId: TOASTER,
+      duration: Infinity,
+      description: inTheWay ? `${inTheWay} The agent that updates it asks you first.` : undefined,
+      // The notice closes, and the agent's own screen shows the update.
+      action: { label: 'Update', onClick: update },
+      // The notice closes, and this exact version stays away for a day (`later.ts`).
+      cancel: { label: 'Later', onClick: later },
+      onDismiss: () => clearUpdateWindowNotice('source', newest),
+    })
+    return visibleToast(`new-version:${newest}`)
+  }
+  const later = () => {
+    const until = remindLater(newest)
+    if (until !== null) {
+      toast.dismiss(NEW_VERSION)
+      clearUpdateWindowNotice('source', newest)
+    }
+    return until ?? false
+  }
+  setUpdateWindowNotice({ source: 'source', version: newest, open: present, later })
+  void present()
+}
+
+/** Presents and verifies only the exact version the native updater already reports ready; it never restarts the app. */
+async function showReadyNotice(version: string): Promise<boolean> {
+  toast(`hobkin ${version} is ready.`, {
+    id: 'update-ready',
+    testId: `update-ready:${version}`,
     toasterId: TOASTER,
     duration: Infinity,
-    description: inTheWay ? `${inTheWay} The agent that updates it asks you first.` : undefined,
-    // The notice closes, and the agent's own screen shows the update.
-    action: { label: 'Update', onClick: update },
-    // The notice closes, and this version stays away for a day (`later.ts`).
-    cancel: { label: 'Later', onClick: () => remindLater(newest) },
+    action: { label: 'Restart', onClick: () => void updater.restart().catch(() => {}) },
+    onDismiss: () => clearUpdateWindowNotice('packaged', version),
+  })
+  setUpdateWindowNotice({ source: 'packaged', version, open: () => visibleToast(`update-ready:${version}`) })
+  return visibleToast(`update-ready:${version}`)
+}
+
+async function readSourceVersion(): Promise<VersionStatus> {
+  const status = await runCommand('version.read')
+  if (!status.available || !status.newest || putOff(status.newest)) {
+    toast.dismiss(NEW_VERSION)
+    clearUpdateWindowNotice('source')
+  }
+  return status
+}
+
+function updaterAgentAccess() {
+  const painted = () => new Promise<void>((resolve) => {
+    let done = false
+    let timeout: ReturnType<typeof setTimeout> | null = null
+    const finish = () => { if (done) return; done = true; if (timeout) clearTimeout(timeout); resolve() }
+    timeout = setTimeout(finish, 150)
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(finish))
+    else queueMicrotask(finish)
+  })
+  return createSourceUpdaterAccess({
+    host: hostStore.getState,
+    navigate: (agent) => useView.getState().openAgentCanvas(agent),
+    painted,
+    rendered: (agent, createdAt, epoch) => {
+      const view = useView.getState()
+      if (view.screen !== 'agent' || view.openAgent !== agent || typeof document === 'undefined') return false
+      const drawn = (node: HTMLElement) => node.isConnected && node.getClientRects().length > 0 &&
+        !node.closest('[inert],[hidden],[aria-hidden="true"]')
+      return [...document.querySelectorAll<HTMLElement>('[data-ui-drive-shown-agent], [data-agent-pane]')].some((node) =>
+        (node.dataset.uiDriveShownAgent === agent || node.dataset.agentPane === agent) && drawn(node) &&
+        [...node.querySelectorAll<HTMLElement>('[data-hobkin-creation]')].some(part => drawn(part) &&
+          part.dataset.hobkinCreation === createdAt && part.dataset.hobkinOwnerEpoch === epoch && part.dataset.hobkinAgent === agent))
+    },
   })
 }
 
@@ -67,20 +158,19 @@ function askAgain(look: () => void): () => void {
  */
 export function UpdateNotice() {
   useEffect(() => {
-    if (!inMacWindow()) return
-    return watchUpdate({
-      ...updater,
-      show: (version) =>
-        toast(`hobkin ${version} is ready.`, {
-          id: 'update-ready',
-          toasterId: TOASTER,
-          duration: Infinity,
-          action: { label: 'Restart', onClick: () => void updater.restart().catch(() => {}) },
-        }),
-    })
+    setSourceUpdaterAgentAccess(updaterAgentAccess())
+    if (!inMacWindow()) return () => setSourceUpdaterAgentAccess(null)
+    setUpdateReadyPresenter(showReadyNotice)
+    const stop = watchUpdate({ ...updater, show: showReadyNotice })
+    return () => {
+      stop()
+      setUpdateReadyPresenter(null)
+      setSourceUpdaterAgentAccess(null)
+      setUpdateWindowNotice(null)
+    }
   }, [])
   useEffect(() => {
-    return watchNewVersion({ read: () => runCommand('version.read'), show: showNewVersion, every: askAgain })
+    return watchNewVersion({ read: readSourceVersion, show: showNewVersion, every: askAgain })
   }, [])
   return <Toaster id={TOASTER} position="bottom-right" />
 }

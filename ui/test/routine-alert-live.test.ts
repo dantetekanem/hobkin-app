@@ -84,6 +84,7 @@ describe('routine alert live facts', () => {
       { schedules: [...schedules, ...schedules], routineAlerts: [alert] },
       { schedules, routineAlerts: [{ ...alert, at: 'yesterday' }] },
       { schedules, routineAlerts: [{ ...alert, runId: '' }] },
+      { schedules, routineAlerts: [alert, { ...alert, runId: 'replacement' }] },
       { schedules, routineAlerts: [{ ...alert, kind: 'unknown' }] },
     ]) expect(routineAlertFacts({ ...connected, snapshot: snapshot as HostState['snapshot'] }).alerts).toEqual([])
   })
@@ -95,5 +96,7 @@ describe('routine alert live facts', () => {
     const snapshot = { schedules, routineAlerts: [alert] }
     expect(routineAlertFacts({ ...connected, snapshotReady: false, snapshot }).home).toBeNull()
     expect(routineAlertFacts({ ...connected, link: 'lost', snapshot }).home).toBeNull()
+    expect(routineAlertFacts({ ...connected, owner: { state: 'failed', message: 'fixture' }, snapshot }).home).toBeNull()
+    expect(routineAlertFacts({ ...connected, snapshot: { ...snapshot, connection: 'offline' } }).home).toBeNull()
   })
 })

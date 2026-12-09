@@ -2,6 +2,9 @@ import { voiceSettingsAction, type VoiceSettingsFocusAction, type VoiceSettingsF
 import { isVoiceFocusView, isVoiceWindowAction, isVoiceWindowView, type VoiceWindowAction, type VoiceWindowReceipt } from 'hobkin/src/cli/voice-window-contract.mjs'
 import { isBrowserChromeAction, isBrowserChromeView, type BrowserChromeAction, type BrowserChromeReceipt } from '../../packages/hobkin/src/cli/browser-chrome-contract.mjs'
 import { isBriefingAction, isBriefingView, type BriefingAction, type BriefingReceipt } from 'hobkin/src/cli/report-briefing-contract.mjs'
+import { isNativeWindowAction, isNativeWindowView, type NativeWindowAction, type NativeWindowReceipt } from 'hobkin/src/cli/native-window-contract.mjs'
+import { isAlertWindowAction, isAlertWindowView, type AlertWindowAction, type AlertWindowReceipt } from './ui-drive-alerts.ts'
+import { isUpdateWindowAction, isUpdateWindowView, type UpdateWindowAction, type UpdateWindowReceipt } from './ui-drive-update.ts'
 import { isActionWindowAction, isActionWindowView, type ActionWindowAction, type ActionWindowReceipt } from 'hobkin/src/cli/action-window-contract.mjs'
 import { isCanvasToolbarAction, isCanvasToolbarView, type CanvasToolbarAction, type CanvasToolbarReceipt } from '../../packages/hobkin/src/cli/canvas-window-contract.mjs'
 import { isHomeChoiceView, isHomeGuideView, isHomeWindowView } from '../../packages/hobkin/src/cli/home-window-contract.mjs'
@@ -53,7 +56,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
+export type UiDriveAction = NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -117,6 +120,9 @@ export interface UiDriveView {
   overlayStack?: UiDriveOverlay[]
   /** Private to a matching integration operation; not on ordinary reads. */
   /** Request-only settings evidence. */
+  nativeWindow?: NativeWindowReceipt
+  alerts?: AlertWindowReceipt
+  update?: UpdateWindowReceipt
   actionItems?: ActionWindowReceipt
   voice?: VoiceWindowReceipt
   voiceSettingsFocus?: VoiceSettingsFocusReceipt
@@ -183,6 +189,9 @@ export function isUiDriveRef(value: unknown): value is string {
 export function isUiDriveAction(value: unknown): value is UiDriveAction {
   if (!record(value)) return false
   switch (value.kind) {
+    case 'native-window': return isNativeWindowAction(value)
+    case 'alerts': return isAlertWindowAction(value)
+    case 'update-window': return isUpdateWindowAction(value)
     case 'actions-window': return isActionWindowAction(value)
     case 'voice-settings-focus': return voiceSettingsAction(value)
     case 'voice-window': return isVoiceWindowAction(value)
@@ -304,6 +313,9 @@ function isIntegrationCapabilities(v: unknown, view: Record<string, unknown>): v
 
 export function isUiDriveView(value: unknown): value is UiDriveView {
   if (!record(value)) return false
+  if (Object.hasOwn(value, 'nativeWindow')) return isNativeWindowView(value)
+  if (Object.hasOwn(value, 'alerts')) return isAlertWindowView(value)
+  if (Object.hasOwn(value, 'update')) return isUpdateWindowView(value)
   if (Object.hasOwn(value, 'actionItems')) return isActionWindowView(value)
   if (Object.hasOwn(value, 'voiceSettingsFocus')) return isVoiceFocusView(value)
   if (Object.hasOwn(value, 'voice')) return isVoiceWindowView(value)

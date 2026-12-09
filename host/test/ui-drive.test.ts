@@ -603,3 +603,70 @@ test('exact agent detail receipts cannot attest a different row, ordinary state,
   assert.equal((await run({kind:'state'},selected)).ok,false)
   assert.equal(isUiDriveAction({...action,detail:{kind:'arbitrary',id:'x'}}),false)
 })
+
+test('native hidden-window receipts require the connected window and exact observed state; reload cannot certify reconnection',async t=>{
+  const f=await fixture(t)
+  const post=(op:string,fields:object={})=>f.post({v:1,action:{kind:'native-window',op,...fields}})
+  assert.equal((await post('status')).result.error.code,'no-window')
+  const socket=await f.window()
+  const nativeView=(op:string,visible:boolean,effect:string,route:string|null=null)=>({screen:'native-window',revision:3,visible,focus:null,overlay:null,selection:null,nativeWindow:{op,state:{visible,focused:false,minimized:false,maximized:false,fullscreen:false},effect,route,recovery:'ready'}})
+  let next=requested(socket), pending=post('hide'), request=await next
+  answer(socket,request.id,{ok:true,view:nativeView('hide',true,'applied')})
+  assert.equal((await pending).result.error.code,'invalid')
+  next=requested(socket);pending=post('hide');request=await next
+  answer(socket,request.id,{ok:true,view:nativeView('hide',false,'applied')})
+  assert.equal((await pending).result.view.visible,false)
+  next=requested(socket);pending=post('show');request=await next
+  answer(socket,request.id,{ok:true,view:nativeView('show',true,'applied')})
+  assert.equal((await pending).result.view.visible,true)
+  next=requested(socket);pending=post('reload');request=await next
+  answer(socket,request.id,{ok:true,view:nativeView('reload',true,'applied')})
+  assert.equal((await pending).result.error.code,'invalid')
+  next=requested(socket);pending=post('reload');request=await next
+  answer(socket,request.id,{ok:true,view:nativeView('reload',true,'reload-requested')})
+  assert.equal((await pending).result.view.nativeWindow.effect,'reload-requested')
+  next=requested(socket);pending=post('reload');await next
+  socket.terminate()
+  assert.equal((await pending).result.error.code,'stale')
+  assert.equal((await post('status')).result.error.code,'no-window')
+})
+
+test('B22 public CLI requests use a scripted host seat, no native process, permission prompt, or updater', async t=>{
+  const {hostFor,afterTest,Client}=await import('./support.ts')
+  const {parseUiDrive,runUiDrive}=await import('../../packages/hobkin/src/cli/ui-drive.mjs')
+  const host=await hostFor(t,{integrationFolder:[],keychain:false,scripted:{reply:()=>({text:'Fixture'})}})
+  const observer=await Client.connect(host);afterTest(t,()=>observer.close());await observer.live()
+  const run=async(command:string,args:string[])=>{
+    const parsed=parseUiDrive(command,[...args,'--json']);assert.ok('action' in parsed)
+    return JSON.parse(await runUiDrive(host.root,parsed))
+  }
+  await assert.rejects(run('window',['status']),/no-window/)
+  const address=JSON.parse(readFileSync(join(host.root,'client','host.json'),'utf8')) as HostAddress
+  const window=new WebSocket(`${host.url}/?token=${address.token}&ui=1`,{origin:DEV_UI_ORIGIN});afterTest(t,()=>window.close());await once(window,'open')
+  const common={revision:3,visible:true,focus:null,overlay:null,selection:null}
+  let hidden=false,requests:number=0
+  window.on('message',bytes=>{
+    const message=JSON.parse(String(bytes)) as UiDriveRequest
+    if(message.type!=='ui-request')return
+    requests++
+    const {action}=message
+    if(action.kind==='native-window'){
+      assert.ok(['hide','show','status'].includes(action.op));if(action.op==='hide')hidden=true;if(action.op==='show')hidden=false
+      const visible=!hidden
+      answer(window,message.id,{ok:true,view:{...common,screen:'native-window',visible,nativeWindow:{op:action.op,state:{visible,focused:false,minimized:false,maximized:false,fullscreen:false},recovery:'ready',effect:action.op==='status'?'observed':'applied',route:null}}})
+    }else if(action.kind==='alerts'){
+      assert.equal(action.op,'status')
+      answer(window,message.id,{ok:true,view:{...common,screen:'alerts',visible:!hidden,alerts:{op:'status',home:message.home,connection:3,permission:'prompt',sound:true,quietHours:{enabled:true,start:'22:00',end:'08:00',suppressingChime:true},routines:[],rows:[],navigation:null}}})
+    }else if(action.kind==='update-window'){
+      assert.equal(action.op,'status')
+      answer(window,message.id,{ok:true,view:{...common,screen:'update',visible:!hidden,update:{op:'status',source:'packaged',version:'1.0.0',readiness:'ready',readyVersion:'1.1.0',sourceState:null}}})
+    }else assert.fail('unexpected action')
+  })
+  assert.equal((await run('window',['hide'])).view.visible,false)
+  assert.equal((await run('window',['status'])).view.visible,false)
+  const alerts=await run('alerts',['status']);assert.equal(alerts.view.alerts.permission,'prompt');assert.equal(alerts.view.visible,false)
+  const update=await run('update',['status']);assert.equal(update.view.update.readyVersion,'1.1.0');assert.equal(update.view.visible,false)
+  assert.equal((await run('window',['show'])).view.visible,true)
+  assert.equal(requests,5)
+  assert.ok(!observer.received.some(message=>message.type==='ui-request'))
+})

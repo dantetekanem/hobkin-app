@@ -165,7 +165,11 @@ test('a started hobkin runs its first turn and then waits', async t => {
   t.after(() => app.close());
   const text = 'Look at why the build on the main branch fails every morning since Tuesday\nIt broke after the upgrade.';
 
-  const { id, run } = await app.hobkins.start({ text, cwd: h.folder, engine: { kind: 'tier', tier: 'mid' } });
+  const births = [];
+  const receipt = await app.hobkins.start({ text, cwd: h.folder, engine: { kind: 'tier', tier: 'mid' } }, birth => births.push(birth));
+  const { id, run } = receipt;
+  assert.deepEqual(receipt, { id, run });
+  assert.deepEqual(births, [{ id, run, createdAt: (await app.runtime.state()).hobkins[id].createdAt }]);
   assert.match(id, /^[0-9a-f]{8}$/);
   assert.equal(run, `hobkin:${id}:1`);
   const call = await turns.nth(0);

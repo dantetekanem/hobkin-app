@@ -8,7 +8,7 @@ import { RoutineAlertController, ROUTINE_ALERT_EXPIRY_MS, sameSignal, type Routi
 import { getRoutineAlertPreferences, subscribeRoutineAlertPreferences } from './preferences.ts'
 
 function liveHome(host: HostState): string | null {
-  return host.link === 'open' && host.snapshotReady ? host.home : null
+  return host.link === 'open' && host.snapshotReady && host.owner?.state !== 'failed' && host.owner?.state !== 'opening' && host.snapshot.connection !== 'offline' ? host.home : null
 }
 
 function enabled(host: HostState, id: string): boolean {
@@ -26,7 +26,11 @@ function isAlert(value: unknown): value is RoutineAlert {
 export function routineAlertFacts(host: HostState): { home: string | null; alerts: RoutineAlert[] } {
   const home = liveHome(host)
   const rows = host.snapshot.routineAlerts
-  return { home, alerts: home && Array.isArray(rows) ? rows.filter(isAlert).filter(alert => enabled(host, alert.routineId)) : [] }
+  const signals = home && Array.isArray(rows) ? rows.filter(isAlert).filter(alert => enabled(host, alert.routineId)) : []
+  // The authoritative projection names only one current occurrence per routine. An ambiguous pair is not an offer.
+  const count = new Map<string, number>()
+  for (const signal of signals) count.set(signal.routineId, (count.get(signal.routineId) ?? 0) + 1)
+  return { home, alerts: signals.filter(signal => count.get(signal.routineId) === 1) }
 }
 
 export function alertAnswer(home: string, alert: RoutineAlert, action: RoutineAlertAction) {
@@ -46,6 +50,11 @@ const desktop = {
 }
 
 /** Connects the window's live store to exactly one alert surface; it never moves keyboard focus. */
+// The window drive gets navigation-only access to the mounted controller, never its responder.
+let windowAlerts: { offered: (alert: RoutineAlert) => 'banner' | 'pending' | null; reveal: (alert: RoutineAlert) => boolean } | null = null
+export const offeredRoutineAlert = (alert: RoutineAlert) => windowAlerts?.offered(alert) ?? null
+export const revealRoutineAlert = (alert: RoutineAlert) => windowAlerts?.reveal(alert) ?? false
+
 export function startRoutineAlerts(show: (alert: RoutineAlert | null) => void, ports = desktop) {
   let stopped = false
   let current: { home: string; controller: RoutineAlertController } | null = null
@@ -166,8 +175,14 @@ export function startRoutineAlerts(show: (alert: RoutineAlert | null) => void, p
     } finally { answers.delete(key) }
   }
 
+  const navigation = {
+    offered: (alert: RoutineAlert) => current?.controller.offered(alert) ?? null,
+    reveal: (alert: RoutineAlert) => current?.controller.reveal(alert) ?? false,
+  }
+  windowAlerts = navigation
   const unsubscribe = hostStore.subscribe((host, before) => {
-    if (liveHome(host) !== liveHome(before) || host.snapshot.routineAlerts !== before.snapshot.routineAlerts || host.snapshot.schedules !== before.snapshot.schedules) refresh()
+    if (host.epoch !== before.epoch || host.owner !== before.owner) clear()
+    if (host.epoch !== before.epoch || host.owner !== before.owner || liveHome(host) !== liveHome(before) || host.snapshot.routineAlerts !== before.snapshot.routineAlerts || host.snapshot.schedules !== before.snapshot.schedules) refresh()
   })
   const unprefs = subscribeRoutineAlertPreferences(refresh)
   refresh()
@@ -175,6 +190,7 @@ export function startRoutineAlerts(show: (alert: RoutineAlert | null) => void, p
     act: (action: RoutineAlertAction, alert: RoutineAlert) => respond(action, alert),
     stop() {
       stopped = true
+      if (windowAlerts === navigation) windowAlerts = null
       unsubscribe(); unprefs(); clearTimeout(timer); unlisten?.(); clear()
     },
   }

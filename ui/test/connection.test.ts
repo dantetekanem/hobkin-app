@@ -469,3 +469,78 @@ test('layout receives the wire deadline but unrelated shell actions retain their
     assert.deepEqual(receipts(socket).map(r => [r.id, r.ok ? 'ok' : r.error.code]), [['legacy','ok'],['layout','timeout']])
   } finally { Date.now = clock; h.connection.stop() }
 })
+
+test('all native B22 families receive the exact request deadline before an effect', async () => {
+  const calls: string[]=[]
+  let effects=0,expiry=0
+  const clock=Date.now
+  const h=harness([address],()=>({dispose(){},run(action,_signal,ready){
+    calls.push(action.kind)
+    Date.now=()=>expiry+1
+    if(ready?.()??true)effects++
+    return {ok:true,view:driveView}
+  }}))
+  try{
+    h.connection.start();await settle();const socket=h.sockets[0]!
+    socket.receive(hello('/home/one'))
+    const actions=[{kind:'native-window',op:'hide'},{kind:'alerts',op:'status'},{kind:'update-window',op:'status'}] as const
+    for(const [index,action] of actions.entries()){
+      expiry=clock()+3000
+      socket.receive(request(`native-${index}`,action,'/home/one','window-one',expiry));await settle()
+      Date.now=clock
+    }
+    assert.deepEqual(calls,['native-window','alerts','update-window'])
+    assert.equal(effects,0)
+    assert.deepEqual(receipts(socket).map(r=>[r.id,r.ok?'ok':r.error.code]),actions.map((_,i)=>[`native-${i}`,'timeout']))
+  }finally{Date.now=clock;h.connection.stop()}
+})
+
+test('native reload consumes only its queued live receipt; protected state, stale seat and failed send never reload', async()=>{
+ const {createUiDrive}=await import('../src/app/ui-drive.ts')
+ const {driveNativeWindow}=await import('../src/app/native-window.ts')
+ const clock=Date.now
+ for(const scenario of ['success','protected','send-failure','expiry-after-send','takeover-after-send','disconnected'] as const){
+  const order:string[]=[];let protectedState=scenario==='protected',takeover=0
+  const state={visible:true,focused:true,fullscreen:false,minimized:false,maximized:false}
+  const owner={}
+  let release:(()=>void)|undefined
+  const h=harness([address],()=>createUiDrive({
+   observe:()=>({screen:'home',routeKey:'home',owner,visible:true,focus:null,overlay:null,selection:null,controls:[]}),currentScreen:()=> 'home',navigate:()=>assert.fail('no navigation'),subscribeView:()=>()=>{},wait:async()=>{},takeover:()=>takeover,
+   canReload:()=>!protectedState,
+   reloadWindow:()=>{order.push('reload')},
+   driveNativeWindow:async(action,mayAct)=>{
+    if(scenario==='disconnected')await new Promise<void>(resolve=>{release=resolve})
+    return driveNativeWindow(action,mayAct,{shell:async()=>state,recovery:()=> 'ready',retry:()=>false,canReload:()=>!protectedState})
+   },
+  }))
+  const expiry=clock()+3000
+  try{
+   h.connection.start();await settle();const socket=h.sockets[0]!
+   socket.receive(hello('/home/one'))
+   const send=socket.send.bind(socket)
+   socket.send=data=>{
+    const message=JSON.parse(data)
+    if(message.type==='ui-receipt'){
+     if(scenario==='send-failure')throw Error('wire closed')
+     order.push('receipt')
+     if(scenario==='expiry-after-send')Date.now=()=>expiry+1
+     if(scenario==='takeover-after-send'){takeover++;protectedState=true}
+    }
+    send(data)
+   }
+   socket.receive(request('reload-one',{kind:'native-window',op:'reload'},'/home/one','window-one',expiry))
+   if(scenario==='disconnected'){await settle();socket.close();release?.()}
+   await settle()
+   Date.now=clock
+   const results=receipts(socket)
+   if(scenario==='success'){
+    assert.deepEqual(order,['receipt','reload']);assert.equal(results.length,1)
+    assert.ok(results[0]?.ok);if(results[0]?.ok)assert.equal(results[0].view.nativeWindow?.effect,'reload-requested')
+   }else if(scenario==='protected'){
+    assert.deepEqual(order,['receipt']);assert.equal(results.length,1);assert.ok(!results[0]?.ok)
+   }else if(scenario==='expiry-after-send'||scenario==='takeover-after-send'){
+    assert.deepEqual(order,['receipt']);assert.equal(results.length,1)
+   }else{assert.deepEqual(order,[]);assert.equal(results.length,0)}
+  }finally{Date.now=clock;h.connection.stop()}
+ }
+})

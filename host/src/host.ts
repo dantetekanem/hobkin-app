@@ -60,6 +60,7 @@ import { openablePath, readForViewer } from './files.ts'
 import { execFileSync } from 'node:child_process'
 import { hostCode, keptByApp, shouldRestart } from './code-age.ts'
 import { NewVersion, REPO, versionHandlers } from './new-version.ts'
+import { SourceUpdaterRecord } from './source-updater-owner.ts'
 import { MergedPulls } from './merged-pulls.ts'
 import { History } from './history.ts'
 import { Titles, titleHobkins } from './titles.ts'
@@ -340,6 +341,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   const kept = dev && desktop
   // A copy run from git hears of a new version on GitHub (077-new-version).
   const versions = new NewVersion({ repo: REPO, looks: live })
+  const sourceUpdater = new SourceUpdaterRecord(versions.repo)
 
   const token = createToken()
   const turns = new TurnRelay()
@@ -681,6 +683,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     snapshot: owner.snapshot && {
       ...activity.keep(antigravitySubagents.merge(antigravityRuns.mark(claudeRuns.mark(agentSchedules.wire(owner.wireSnapshot()!))))),
       reminderOccurrences: reminders(),
+      sourceUpdater: live && owner.snapshot.connection === 'connected' ? sourceUpdater.current(owner.captureExecution(), owner.snapshot.hobkins) : null,
     },
   })
   // hobkin's main conversations, only read, from the home (014-continuity A8). The one its session has open is current.
@@ -964,6 +967,16 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   const serveAgentLaunch = agentLaunchHttp(token, operator.launch)
   const serveChatSend = chatSendHttp(token, operator.captureChat, operator.chat)
   const serveAgentLifecycle = agentLifecycleHttp(token, operator.captureLifecycle, operator.lifecycle)
+  const durableHandlers = hobkinHandlers({
+    app: hobkin,
+    data: () => hobkin().runtime.directory,
+    externalCompute: live && real,
+    images: imagesForAgents,
+    ...agentChoices,
+    models: async () => (await signIn.refresh(), signIn.models ?? null),
+    // An Autoresearch hobkin needs Pi to load pi-autoresearch in its folder (080-autoresearch).
+    autoresearchMissing: (cwd) => autoresearchMissing(cwd),
+  })
   const handlers: HostHandlers = {
     ...appStateHandlers({ root, owner, revision: () => sync.full().rev }),
     'conversation.send': async ({ text, images = [], report, review, item, during, sentAt }) => {
@@ -1263,7 +1276,15 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     ...versionHandlers({
       versions,
       restarts: kept,
-      start: async ({ cwd, title, text }) => handlers['hobkin.start']!({ cwd, title, text, engine: { kind: 'tier', tier: 'mid' } }),
+      start: async ({ cwd, title, text }) => {
+        const result = await sourceUpdater.start(
+          () => live ? owner.captureExecution() : null,
+          created => durableHandlers['hobkin.start']({ cwd, title, text, engine: { kind: 'tier', tier: 'mid' } }, created),
+          (id) => handlers['hobkin.read']!({ id }),
+        )
+        publish()
+        return result
+      },
       exists: async (id) => {
         try {
           await handlers['hobkin.read']!({ id })
@@ -1395,16 +1416,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     // What hobkin remembers for every agent, on the window's Memory page, through hobkin's own memory functions (057).
     ...memoryHandlers({ operations: () => memoryOperationsAt(owner.app?.runtime.directory ?? resolveDataRoot(root)) }),
     // Durable hobkins (034-durable-hobkins): hobkin's runtime keeps them, and the host checks only what it knows.
-    ...hobkinHandlers({
-      app: hobkin,
-      data: () => hobkin().runtime.directory,
-      externalCompute: live && real,
-      images: imagesForAgents,
-      ...agentChoices,
-      models: async () => (await signIn.refresh(), signIn.models ?? null),
-      // An Autoresearch hobkin needs Pi to load pi-autoresearch in its folder (080-autoresearch).
-      autoresearchMissing: (cwd) => autoresearchMissing(cwd),
-    }),
+    ...durableHandlers,
     // The pi-autoresearch session in a durable hobkin's folder, for its page's dashboard (080-autoresearch).
     ...autoresearchHandlers({ app: hobkin, data: () => hobkin().runtime.directory }),
     // Action Items answered from the window, each through hobkin's own decision or learning action (012).

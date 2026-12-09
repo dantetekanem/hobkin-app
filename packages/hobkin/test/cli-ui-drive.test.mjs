@@ -550,3 +550,100 @@ test('activity navigation detail commands emit fixed native identities and redac
   assert.notEqual((await run('open','agent',owner,'--newest','--entry-detail',entry)).status,0);
   assert.equal(requests.length,count);
 });
+
+test('native window public grammar sends only closed actions and refuses wrong native state or disconnected recovery', async t => {
+  const { menus } = await import('../src/cli/native-window-contract.mjs');
+  let mismatch=false,disconnected=false,windowError=false;
+  const {run,requests}=fixture(t,(_req,{action},root)=>{
+    if(disconnected)return Response.json({ok:false,error:{code:'no-window',message:'No window.'}},{status:409});
+    const state={visible:action.op!=='hide',focused:action.op==='focus',minimized:action.op==='minimize',maximized:action.op==='maximize',fullscreen:action.op==='fullscreen'&&action.enabled};
+    if(mismatch)state.visible=true;
+    const effect=action.op==='reload'&&!windowError?'reload-requested':action.op==='menu'||action.op==='reload'?'human-handoff':action.op==='status'?'observed':action.op==='retry'?'retry-requested':'applied';
+    const route=action.op==='menu'?menus[action.target]:action.op==='reload'&&windowError?'Use Reload in the displayed Hobkin window error panel. Reload disconnects this window; inspect status again after it reconnects.':null;
+    return Response.json({ok:true,windowId:'fixture-window',home:root,view:{screen:'native-window',revision:1,visible:state.visible,focus:null,overlay:null,selection:null,nativeWindow:{op:action.op,state,recovery:windowError?'window-error':'ready',effect,route}}});
+  });
+  for(const [words,op] of [[['status'],'status'],[['hide'],'hide'],[['show'],'show'],[['focus'],'focus'],[['fullscreen','off'],'fullscreen'],[['minimize'],'minimize'],[['maximize'],'maximize'],[['menu','file-close'],'menu'],[['menu','quit'],'menu'],[['reload'],'reload'],[['retry'],'retry']]){
+    const result=await run('window',...words,'--json');assert.equal(result.status,0,result.stderr);assert.equal(JSON.parse(result.stdout).view.nativeWindow.op,op);
+  }
+  assert.equal(requests.length,11);
+  const reloadRequested=await run('window','reload');assert.match(reloadRequested.stdout,/not proof of delivery or recovery/);
+  windowError=true;const panel=await run('window','reload');assert.match(panel.stdout,/Use Reload in the displayed Hobkin window error panel/);windowError=false;
+  assert.deepEqual(requests[4].body.action,{kind:'native-window',op:'fullscreen',enabled:false});
+  assert.match((await run('window','menu','quit')).stdout,/stops its child host/);
+  assert.match((await run('window','menu','file-close')).stdout,/keeps working/);
+  const before=requests.length;
+  assert.notEqual((await run('window','menu','keyboard','--json')).status,0);
+  assert.notEqual((await run('window','hide','other')).status,0);
+  assert.equal(requests.length,before);
+  mismatch=true;assert.match((await run('window','hide')).stderr,/Invalid UI receipt/);
+  disconnected=true;const reload=await run('window','reload');assert.notEqual(reload.status,0);assert.match(reload.stderr,/no-window/);
+});
+
+test('public alerts and update grammar preserves exact native handoffs, rejects expired and mismatched versions',async t=>{
+  const id='alert:fixture-occurrence',routineId='focus-one',version='1.1.0';let expired=false,wrongVersion=false;
+  const common={revision:1,visible:true,focus:null,overlay:null,selection:null};
+  const {run,requests}=fixture(t,(_req,{action},home)=>{
+    let view;
+    if(action.kind==='alerts'){
+      const row={id,kind:'focus-check',title:'Focus check',body:'Still focused?',routineId,runId:'run-one',blockId:'block-one',driftId:'drift-one',at:1000,expiresAt:2000,state:expired?'expired':'banner',responses:expired?[]:['still','end','snooze']};
+      const navigation=action.op==='open'?{id,status:'revealed'}:action.op==='respond'?{id,status:'human-handoff',response:action.response,effect:action.response==='snooze'?'local-snooze':'focus-answer'}:null;
+      view={...common,screen:'alerts',alerts:{op:action.op,home,connection:1,permission:'prompt',sound:true,quietHours:{enabled:true,start:'22:00',end:'08:00',suppressingChime:true},routines:[{routineId,enabled:true,approvedAt:1,chime:true}],rows:[row],navigation}};
+    }else if(action.kind==='update-window'){
+      const base={op:action.op,source:action.op==='later'?'source':'packaged',version:'1.0.0'};
+      const update=action.op==='status'?{...base,readiness:'ready',readyVersion:version,sourceState:null}:action.op==='open'?{...base,result:'opened',target:'notice',noticeVersion:version,agentId:null,message:null}:action.op==='later'?{...base,result:'later',noticeVersion:wrongVersion?'other':version,until:86400000}: {...base,result:'human-handoff',performed:false,...(action.op==='restart'?{readiness:'ready',readyVersion:version,sourceState:null}:{}),message:'Not performed: use the existing native update notice.'};
+      view={...common,screen:'update',update};
+    }else assert.fail('unexpected route');
+    return Response.json({ok:true,windowId:'fixture-window',home,view});
+  });
+  for(const args of [['alerts','status'],['alerts','list'],['open','alert',id],['alerts','respond',id,'still'],['alerts','respond',id,'snooze'],['update','status'],['open','update'],['update','later','--version',version],['update','check'],['update','restart']]){
+    const result=await run(...args,'--json');assert.equal(result.status,0,result.stderr);
+  }
+  assert.deepEqual(requests.map(x=>x.body.action),[
+    {kind:'alerts',op:'status'},{kind:'alerts',op:'list'},{kind:'alerts',op:'open',id},{kind:'alerts',op:'respond',id,response:'still'},{kind:'alerts',op:'respond',id,response:'snooze'},
+    {kind:'update-window',op:'status'},{kind:'update-window',op:'open'},{kind:'update-window',op:'later',version},{kind:'update-window',op:'check'},{kind:'update-window',op:'restart'},
+  ]);
+  assert.match((await run('alerts','respond',id,'snooze')).stdout,/no alert response was submitted/);
+  assert.match((await run('update','restart')).stdout,/no provider check, update, or restart was performed/);
+  let before=requests.length;
+  for(const args of [['alerts','respond',id,'approve'],['alerts','respond',id,'still','--force'],['update','later'],['update','check','--force'],['open','update','other']])assert.notEqual((await run(...args)).status,0);
+  assert.equal(requests.length,before);
+  expired=true;assert.match((await run('alerts','respond',id,'still')).stderr,/Invalid UI receipt/);
+  wrongVersion=true;assert.match((await run('update','later','--version',version)).stderr,/Invalid UI receipt/);
+});
+
+test('public update status reports fresh local checkout cleanliness without provider or worker effects', async t => {
+  const { localSourceObserver } = await import('../../../host/src/local-source-state.ts');
+  const { execFileSync } = await import('node:child_process');
+  const { readFileSync } = await import('node:fs');
+  const repo = mkdtempSync(join(tmpdir(), 'source-update-status-'));
+  const git = (...args) => execFileSync('git', ['-c','commit.gpgsign=false',...args], { cwd: repo, env: {...process.env,GIT_OPTIONAL_LOCKS:'0'} }).toString().trim();
+  let provider = 0;
+  const origin = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch() { provider++; return new Response('unexpected', { status: 500 }); } });
+  t.after(() => { origin.stop(true); rmSync(repo, { recursive: true, force: true }); });
+  git('init','-q'); git('config','user.name','Fixture'); git('config','user.email','test@example.invalid'); git('remote','add','origin',`http://127.0.0.1:${origin.port}/source`);
+  const tracked=join(repo,'package.json'), untracked=join(repo,'new');
+  writeFileSync(tracked,'{"version":"1.0.0"}'); git('add','package.json'); git('commit','-qm','fixture');
+  const observe = localSourceObserver(repo);
+  const previous = new Date(Date.now()-60_000).toISOString();
+  const {run,requests} = fixture(t, async (_req,{action},home) => {
+    assert.deepEqual(action,{kind:'update-window',op:'status'});
+    const local=await observe();
+    const update={op:'status',source:'source',version:'1.0.0',readiness:'unsupported',readyVersion:null,
+      sourceState:{localState:local.localState,localObservedAt:local.observedAt,previousObservedAt:previous,checkedAt:previous,current:'1.0.0',newest:'1.1.0',available:true,cachedInTheWay:null,problem:null,updaterAgent:{id:null,state:'unknown',run:null}}};
+    return Response.json({ok:true,windowId:'fixture-window',home,view:{screen:'update',revision:1,visible:false,focus:null,overlay:null,selection:null,update}});
+  });
+  const verify=async(expected)=>{
+    const paths=[tracked,join(repo,'.git/index'),join(repo,'.git/HEAD')];
+    const before=paths.map(p=>readFileSync(p)); const head=git('rev-parse','HEAD');
+    const answer=await run('update','status','--json');assert.equal(answer.status,0,answer.stderr);
+    const state=JSON.parse(answer.stdout).view.update.sourceState;
+    assert.equal(state.localState,expected);assert.equal(state.checkedAt,previous);assert.equal(state.cachedInTheWay,null);
+    assert.ok(Date.parse(state.localObservedAt)>Date.parse(previous));
+    assert.deepEqual(paths.map(p=>readFileSync(p)),before);assert.equal(git('rev-parse','HEAD'),head);
+  };
+  await verify('clean');writeFileSync(tracked,'changed');await verify('dirty');git('add','package.json');await verify('dirty');
+  git('reset','--hard','HEAD');writeFileSync(untracked,'untracked');git('config','status.showUntrackedFiles','no');await verify('dirty');
+  assert.equal(readFileSync(untracked,'utf8'),'untracked');rmSync(untracked);await verify('clean');
+  rmSync(join(repo,'.git'),{recursive:true});const unknown=await run('update','status','--json');assert.equal(unknown.status,0,unknown.stderr);assert.equal(JSON.parse(unknown.stdout).view.update.sourceState.localState,'unknown');
+  assert.equal(provider,0);assert.equal(requests.length,6);
+});

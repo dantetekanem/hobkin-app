@@ -13,6 +13,8 @@ import { UiDrive } from '../src/ui-drive.ts'
 const common = {revision:3, visible:true, focus:null, selection:null, overlay:null}
 const collection = { integration:'github', screen:'github', collection:'github.issues.v1', project:'alpha', order:'oldest' } as const
 const matrix = [
+  {action:{kind:'update-window',op:'status'} as const,view:{...common,screen:'update',update:{op:'status',source:'packaged',version:'1.0.0',readiness:'ready',readyVersion:'1.1.0',sourceState:null}}},
+  {action:{kind:'native-window',op:'hide'} as const,view:{...common,screen:'native-window',visible:false,nativeWindow:{op:'hide',state:{visible:false,focused:false,fullscreen:false,minimized:false,maximized:false},recovery:'ready',effect:'applied',route:null}}},
   {action:{kind:'open-collection', ...collection} as const, view:{...common, screen:'integration-screen', overlayStack:[], collection}},
   {action:{kind:'chat-window',op:'draft-show',target:'main:main'} as const,view:{...common,screen:'chat',chat:{op:'draft-show',target:'main:main',state:{hasText:false,writable:true,editor:false,slashVisible:false,images:[],quotes:[],kept:[],context:null,problemPresent:false},commands:null,handoff:null,chosen:null,transcript:null}}},
   {action:{kind:'history-window',op:'open',id:'main.jsonl'} as const,view:{...common,screen:'history',overlay:'veil',overlayStack:['veil'],history:{id:'main.jsonl'}}},
@@ -24,7 +26,7 @@ const matrix = [
 ]
 const ordinary: UiDriveAction[] = [{kind:'state'},{kind:'read'},{kind:'open',screen:'work'},{kind:'click',ref:'fixture'},{kind:'shell',op:'trail'}]
 
-test('Chat, History, GitHub collection, Report, Report browse, Settings, Work and Ludicrous receipts cannot cross the public CLI or host dispatch families', async t => {
+test('Native window, alert, update, Chat, History, GitHub collection, Report, Report browse, Settings, Work and Ludicrous receipts cannot cross the public CLI or host dispatch families', async t => {
   const home = realpathSync(mkdtempSync(join(tmpdir(),'ui-receipt-families-')))
   t.after(() => rmSync(home,{recursive:true,force:true}))
   mkdirSync(join(home,'client'))
@@ -45,11 +47,12 @@ test('Chat, History, GitHub collection, Report, Report browse, Settings, Work an
     drive.receipt(socket,message,JSON.stringify(message))
     return pending
   }
-  for (const entry of matrix) {
+  const families = [...matrix, {action:{kind:'alerts',op:'status'} as const,view:{...common,screen:'alerts',alerts:{op:'status',home,connection:3,permission:'prompt',sound:true,quietHours:{enabled:true,start:'22:00',end:'08:00',suppressingChime:true},routines:[],rows:[],navigation:null}}}]
+  for (const entry of families) {
     const parsed=entry.action ? {action:entry.action,json:true} : parseUiDrive('open',entry.args)
     assert.ok('action' in parsed && isUiDriveAction(parsed.action))
     assert.ok(isUiDriveView(entry.view))
-    for (const candidate of matrix) {
+    for (const candidate of families) {
       returned=candidate.view
       const result=await run(parsed.action,returned)
       if(entry===candidate) {

@@ -1,6 +1,9 @@
 import type { focusVoiceSettings } from '@/features/settings/voice-settings-window.ts'
 import type { mountedVoiceWindow } from '@/features/voice/window.ts'
 import { isBriefingAction, isBriefingView, type BriefingReceipt } from 'hobkin/src/cli/report-briefing-contract.mjs'
+import { matchesNativeWindow, type NativeWindowAction, type NativeWindowReceipt } from 'hobkin/src/cli/native-window-contract.mjs'
+import { matchesAlertWindowReceipt, isAlertWindowView, type AlertWindowAction, type AlertWindowReceipt } from '#shared/protocol/ui-drive-alerts.ts'
+import { matchesUpdateWindowReceipt, isUpdateWindowView, type UpdateWindowAction, type UpdateWindowReceipt } from '#shared/protocol/ui-drive-update.ts'
 import { matchesActionWindow, type ActionWindowAction, type ActionWindowReceipt } from 'hobkin/src/cli/action-window-contract.mjs'
 import { isBrowseReportsAction, matchesBrowseReports, type BrowseReportsAction, type BrowseReportsReceipt } from 'hobkin/src/cli/report-browse-contract.mjs'
 import type { HomeGuide } from '#shared/protocol/ui-drive-home.ts'
@@ -64,6 +67,11 @@ export interface UiDriveObservation {
 }
 
 interface WindowPort {
+  driveNativeWindow?(action:NativeWindowAction, mayAct:()=>boolean): Promise<NativeWindowReceipt>
+  canReload?():boolean
+  reloadWindow?():void
+  driveAlerts?(action:AlertWindowAction,mayAct:()=>boolean): Promise<AlertWindowReceipt>
+  driveUpdate?(action:UpdateWindowAction,mayAct:()=>boolean): Promise<UpdateWindowReceipt>
   homeGuide?(surface: HomeGuide['surface'], before:UiDriveObservation): {value:HomeGuide;controls:Map<string,HTMLButtonElement>;owner:object} | undefined
   homeDraft?(): string
   homeControl?(owner: object, widget: string, id: string, destination: string): HTMLButtonElement | undefined
@@ -113,6 +121,7 @@ const same = (a: UiDriveObservation, b: UiDriveObservation) =>
 
 /** One drive per authenticated window epoch. Disposal revokes every ref and pending navigation. */
 export function createUiDrive(port: WindowPort) {
+  let reloadPending: {signal:AbortSignal;mayAct:()=>boolean}|undefined
   const epoch = crypto.randomUUID()
   let revision = 0
   let selectionNumber = 0
@@ -166,6 +175,7 @@ export function createUiDrive(port: WindowPort) {
   const dispose = () => {
     if (disposed) return
     disposed = true
+    reloadPending=undefined
     settingsController?.abort()
     refs.clear()
     homeRefs.clear()
@@ -200,7 +210,46 @@ export function createUiDrive(port: WindowPort) {
   async function run(action: UiDriveAction, signal?: AbortSignal, wireReady?: () => boolean): Promise<UiDriveResult> {
     if (disposed || signal?.aborted) return stale()
     if (busy) return fail('unavailable', 'A window navigation is already in progress.')
+    reloadPending=undefined
     const before = capture()
+    if(action.kind==='native-window'||action.kind==='alerts'||action.kind==='update-window'){
+      const intentAt=port.takeover?.(),deadline=now()+4000
+      // Hiding/minimizing the app itself can blur it; the wire seat must remain connected even then.
+      const localReady=()=>!disposed&&!signal?.aborted&&now()<deadline&&(action.kind==='native-window'&&action.op!=='reload'||intentAt===port.takeover?.())
+      const mayAct=()=>localReady()&&(wireReady?.()??true)
+      const navigation=action.kind==='alerts'&&['open','respond'].includes(action.op)||action.kind==='update-window'&&['open','later'].includes(action.op)
+      const questionOpen=action.kind==='alerts'&&action.op==='open'&&before.visible&&['question','dialog'].includes(before.overlay??'')&&before.overlayStack?.length===1&&before.overlayStack[0]==='question'
+      if(navigation&&(!questionOpen&&(!currentWindow(before)||protectedView(before))||before.surface))return unavailable()
+      const base=()=>({revision,focus:null,overlay:null,selection:null})
+      busy=true
+      try{
+        if(!mayAct())return stale()
+        if(action.kind==='native-window'&&port.driveNativeWindow){
+          const nativeWindow=await port.driveNativeWindow(action,mayAct)
+          const view={...base(),screen:'native-window',visible:nativeWindow.state.visible,nativeWindow}
+          if(!mayAct())return stale()
+          if(!matchesNativeWindow(action,view))return unavailable()
+          if(nativeWindow.effect==='reload-requested'){
+            if(action.op!=='reload'||!signal||!wireReady||!port.canReload?.()||!port.reloadWindow)return unavailable()
+            reloadPending={signal,mayAct:localReady}
+          }
+          return {ok:true,view}
+        }
+        if(action.kind==='alerts'&&port.driveAlerts){
+          const alerts=await port.driveAlerts(action,mayAct)
+          const view={...base(),screen:'alerts',visible:['status','list'].includes(action.op)?before.visible:true,alerts}
+          if(!mayAct())return stale()
+          return isAlertWindowView(view)&&matchesAlertWindowReceipt(action,alerts)?{ok:true,view}:unavailable()
+        }
+        if(action.kind==='update-window'&&port.driveUpdate){
+          const update=await port.driveUpdate(action,mayAct)
+          const view={...base(),screen:'update',visible:['status','check','restart'].includes(action.op)?before.visible:true,update}
+          if(!mayAct())return stale()
+          return isUpdateWindowView(view)&&matchesUpdateWindowReceipt(action,update)?{ok:true,view}:unavailable()
+        }
+        return unavailable()
+      }catch{return mayAct()?unavailable():stale()}finally{busy=false}
+    }
     if (action.kind === 'shell' && action.op === 'open-target' && action.target === 'agent' && action.detail) {
       if (!currentWindow(before) || protectedView(before) || before.surface) return unavailable()
       busy = true
@@ -873,7 +922,14 @@ export function createUiDrive(port: WindowPort) {
       busy = false
     }
   }
-  return { run, dispose }
+  // Only the exact request whose successful receipt has just been queued may consume this capability.
+  function finishReload(signal:AbortSignal,wireReady:()=>boolean){
+    const pending=reloadPending
+    if(!pending||pending.signal!==signal)return
+    reloadPending=undefined
+    if(pending.mayAct()&&wireReady()&&port.canReload?.())port.reloadWindow?.()
+  }
+  return { run, dispose, finishReload }
 }
 
 function effectOf(op: UiDriveShellAction['op']) {

@@ -11,7 +11,13 @@ const KEY = 'hobkin:update-later'
 
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem'>
 
-const windowStorage = (): Storage | undefined => globalThis.localStorage
+const windowStorage = (): Storage | undefined => {
+  try {
+    return globalThis.localStorage
+  } catch {
+    return undefined
+  }
+}
 
 /** Whether the user said Later to this version less than a day ago. False wherever storage cannot be read. */
 export function putOff(version: string, now = Date.now(), storage: Storage | undefined = windowStorage()): boolean {
@@ -27,10 +33,14 @@ export function putOff(version: string, now = Date.now(), storage: Storage | und
 }
 
 /** Keeps Later for this version, for a day from now. Where storage cannot be written, Later lasts until the window reloads. */
-export function remindLater(version: string, now = Date.now(), storage: Storage | undefined = windowStorage()): void {
+export function remindLater(version: string, now = Date.now(), storage: Storage | undefined = windowStorage()): number | null {
   try {
-    storage?.setItem(KEY, JSON.stringify({ version, until: now + LATER_MS }))
+    if (!storage) return null
+    const until = now + LATER_MS
+    storage.setItem(KEY, JSON.stringify({ version, until }))
+    return until
   } catch {
     // The notice is closed already; it only comes back sooner.
+    return null
   }
 }

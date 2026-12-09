@@ -1,6 +1,9 @@
 import { parseVoiceWindow, matchesVoiceWindow, matchesVoiceFocusView } from './voice-window-contract.mjs';
 import { matchesBrowserChromeView, formatBrowserChrome } from './browser-chrome-contract.mjs';
 import { isBriefingAction, isBriefingView } from './report-briefing-contract.mjs';
+import { parseNativeWindow, matchesNativeWindow, WINDOW_HELP } from './native-window-contract.mjs';
+import { parseAlertsWindow, isAlertWindowView, matchesAlertWindowReceipt, ALERTS_HELP } from './alerts-window-contract.mjs';
+import { parseUpdateWindow, isUpdateWindowView, matchesUpdateWindowReceipt, UPDATE_HELP } from './update-window-contract.mjs';
 import { isActionWindowAction, matchesActionWindow, parseActionWindow } from './action-window-contract.mjs';
 import { canvasControls, isCanvasToolbarAction, matchesCanvasToolbar } from './canvas-window-contract.mjs';
 import { isHomeChoiceView, isHomeGuideView, isHomeWindowView } from './home-window-contract.mjs';
@@ -33,7 +36,7 @@ const gestures = ['click', 'choose', 'type', 'press', 'scroll', 'hover', 'drag']
 const effects = ['menu-choose', 'choose', 'search', 'back', 'leave', 'menu-close', 'type', 'press', 'hover', 'scroll', 'integration-menu'];
 const uiOps = ['history-back', 'state', 'read', 'back', 'forward', 'trail', 'leave', 'focus', 'search', ...gestures];
 const menuOps = ['list', 'open', 'choose', 'close'];
-export const UI_DRIVE_HELP = `  home show [--json]  read the mounted Home board without running widgets
+export const UI_DRIVE_HELP = `${WINDOW_HELP}${ALERTS_HELP}${UPDATE_HELP}  home show [--json]  read the mounted Home board without running widgets
   open voice | voice status|start|end|pause|resume|cancel|interrupt|retry|settings|companion PRESET [--json]  native Voice Mode; open is preview-only; use the offered control after opening
   voice settings get|set FIELD VALUE --version VERSION|focus FIELD [--json]  stored choices or human-only credential setup; see voice settings --help
   home tour show|open|next|back|skip|done [--json]  use the native tour when its control is visible (open from Settings)
@@ -84,6 +87,9 @@ const failures = new Set(['no-window', 'ambiguous-window', 'stale', 'unavailable
 
 export function parseUiDrive(command, args) {
   if(command==='voice'||command==='open'&&args[0]==='voice') return ((command==='voice'&&args.length===1||command==='open'&&args.length===2)&&['--help','help','-h'].includes(args.at(-1)))?{help:true}:parseVoiceWindow(command,args);
+  if (command === 'window') return parseNativeWindow(args);
+  if (command === 'alerts' || command === 'open' && args[0] === 'alert') return parseAlertsWindow(command,args);
+  if (command === 'update' || command === 'open' && args[0] === 'update') return parseUpdateWindow(command,args);
   if (command === 'home') {
     if (args.length === 1 && ['help','--help','-h'].includes(args[0])) return {help:true};
     if ((args[0] === 'tour' && ['show','open','next','back','skip','done'].includes(args[1]) || args[0] === 'tip' && ['show','close'].includes(args[1])) && (args.length===2 || args.length===3 && args[2]==='--json')) return {action:{kind:'home-guide',surface:args[0],op:args[1]},json:args.length===3};
@@ -233,6 +239,11 @@ function receipt(body, token, action) {
   const fields = ['screen', 'revision', 'visible', 'focus', 'overlay', 'selection'];
   shape(body, ['ok', 'windowId', 'home', 'view']);
   const { view } = body;
+  if (action.kind === 'native-window' || action.kind === 'alerts' || action.kind === 'update-window' || Object.hasOwn(view ?? {},'nativeWindow') || Object.hasOwn(view ?? {},'alerts') || Object.hasOwn(view ?? {},'update')) {
+    const matched = action.kind === 'native-window' ? matchesNativeWindow(action,view) : action.kind === 'alerts' ? isAlertWindowView(view) && matchesAlertWindowReceipt(action,view) : action.kind === 'update-window' ? isUpdateWindowView(view) && matchesUpdateWindowReceipt(action,view) : false;
+    if(body.ok!==true||!matched||JSON.stringify(view).includes(token))invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
   if (isActionWindowAction(action) || Object.hasOwn(view ?? {},'actionItems')) {
     if(body.ok!==true||!matchesActionWindow(action,view)||JSON.stringify(view).includes(token))invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
@@ -540,7 +551,7 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
     });
   } catch {
     if (signal.aborted) throw Error('UI request timed out; no retry was made.');
-    throw Error('Could not reach the running Hobkin host.');
+    throw Error(action.kind === 'native-window' ? 'Could not reach the running Hobkin host. Use the Hobkin Dock icon and Reload in the window error panel if displayed; no recovery was confirmed.' : 'Could not reach the running Hobkin host.');
   }
   if (response.status >= 300 && response.status < 400) throw Error('UI request refused a redirect.');
   if ([401, 403].includes(response.status)) throw Error('Hobkin host authentication failed.');
@@ -551,6 +562,9 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
     if (!response.ok) throw Error(`UI request failed (HTTP ${response.status}).`);
     throw Error('Invalid UI receipt from Hobkin host.');
   }
+  if (action.kind === 'native-window' && body?.ok===false && body.error?.code==='unavailable' && action.op==='reload') throw Error('UI request failed (unavailable). A safe reload could not be established. Save drafts, finish editing or active voice capture, leave protected surfaces for Home, or use Reload in the displayed window error panel. No reload was confirmed.');
+  if (action.kind === 'native-window' && body?.ok===false && body.error?.code==='unavailable' && action.op==='retry') throw Error('UI request failed (unavailable). Retry is offered only for the visible paused Internet check. No recovery was confirmed.');
+  if (action.kind === 'native-window' && body?.ok===false && body.error?.code==='no-window') throw Error('UI request failed (no-window). Use the Hobkin Dock icon and Reload in the window error panel if displayed; no recovery was confirmed.');
   if (body?.ok === false && typeof body.error?.message === 'string' && failures.has(body.error.code)) throw Error(`UI request failed (${body.error.code}).${body.error.code === 'stale' ? ' Inspect the current window state again; no retry was made.' : body.error.code === 'unavailable' ? ' This destination or operation is not available in the current window.' : ''}`);
   if (!response.ok) throw Error(`UI request failed (HTTP ${response.status}).`);
   const result = receipt(body, token, action);
@@ -573,6 +587,21 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
   const lines = [`${view.screen} (${view.visible ? 'visible' : 'hidden'}, revision ${view.revision})`, `Window: ${result.windowId}  Home: ${result.home}`, `Focus: ${view.focus ?? 'none'}  Overlay: ${view.overlay ?? 'none'}  Selection: ${view.selection ?? 'none'}`];
   if(view.voiceSettingsFocus) lines.push(`Human handoff: ${view.voiceSettingsFocus.field} focused. No setting saved or setup link opened.`);
   if(view.voice) lines.push(JSON.stringify(view.voice,null,2),...(view.voice.status==='human-handoff'?['Human handoff: use the focused native control yourself. Capture, reconnection or preset change was not dispatched.']:['cancel','interrupt'].includes(view.voice.op)?['Native interruption dispatched; completion is not verified.']:[]));
+  if(view.nativeWindow) {
+    lines.push(JSON.stringify(view.nativeWindow,null,2));
+    if(view.nativeWindow.effect==='human-handoff') lines.push('Native handoff only: nothing was activated.');
+    if(view.nativeWindow.effect==='reload-requested') lines.push('Reload requested; receipt was queued by the old window, not proof of delivery or recovery. Inspect status again after reconnection.');
+    if(view.nativeWindow.effect==='retry-requested') lines.push('Internet check requested; no recovery or work restart was confirmed.');
+  }
+  if(view.alerts) {
+    lines.push(JSON.stringify(view.alerts,null,2),'macOS permission is last observed; no permission prompt was requested.');
+    if(view.alerts.navigation?.status==='human-handoff') lines.push('Human handoff only: no alert response was submitted.');
+  }
+  if(view.update) {
+    lines.push(JSON.stringify(view.update,null,2));
+    if(view.update.sourceState) lines.push('localState is the fresh, local-only checkout observation at localObservedAt. Version availability and cachedInTheWay are from previousObservedAt (origin checkedAt), not a fresh remote or dirty-state check.');
+    if(view.update.result==='human-handoff') lines.push('Human handoff only; no provider check, update, or restart was performed.');
+  }
   if(view.canvasToolbar) { lines.push(`Canvas: ${view.canvasToolbar.owner} revision ${view.canvasToolbar.revision}`, ...view.canvasToolbar.controls.map(row=>`${row.id}: ${row.state}`)); if(view.canvasToolbar.receipt) lines.push(`${view.canvasToolbar.receipt.control}: ${view.canvasToolbar.receipt.status}${view.canvasToolbar.receipt.status==='human-handoff'?' — use the visible button yourself; nothing opened.':''}`); }
   if (view.homeGuide) lines.push(JSON.stringify(view.homeGuide,null,2));
   if (view.homeChoice) lines.push(`Home: ${view.homeChoice.destination} (${view.homeChoice.id})${view.homeChoice.destination==='external:human' ? ' — confirm in Hobkin; nothing opened yet.' : ''}`);
