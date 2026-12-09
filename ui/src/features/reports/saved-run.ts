@@ -3,16 +3,17 @@ import { useView } from '../../app/view-store.ts'
 import { hostStore } from '../../lib/host/client.ts'
 import type { HostState } from '../../lib/host/state.ts'
 import { useReports } from './store.ts'
+import type { Report } from './report.ts'
 export type SavedRunState = { phase: 'loading' } | { phase: 'error'; message: string } | { phase: 'ready'; session: SavedJobSession }
 interface ReadingScope {
   current: () => boolean
   subscribe: (changed: () => void) => () => void
 }
-export function savedRunScope(report: string, origin: Pick<HostState, 'home' | 'epoch'>): ReadingScope {
+export function savedRunScope(report: string, origin: Pick<HostState, 'home' | 'epoch' | 'owner'>, exactReport?: Report): ReadingScope {
   return {
     current: () => {
-      const host = hostStore.getState()
-      return host.home === origin.home && host.epoch === origin.epoch && host.link === 'open' && useView.getState().screen === 'reports' && useReports.getState().openId === report
+      const host = hostStore.getState(), reports = useReports.getState()
+      return (!exactReport || reports.inbox.reports.includes(exactReport)) && host.owner === origin.owner && host.home === origin.home && host.epoch === origin.epoch && host.link === 'open' && useView.getState().screen === 'reports' && reports.openId === report
     },
     subscribe: changed => {
       const stops = [hostStore.subscribe(changed), useView.subscribe(changed), useReports.subscribe(changed)]
@@ -20,6 +21,8 @@ export function savedRunScope(report: string, origin: Pick<HostState, 'home' | '
     },
   }
 }
+export const savedRunAccepted = (state: SavedRunState, report: string) => state.phase === 'ready' && state.session.report === report && state.session.limit === 2 * 1024 * 1024 && !state.session.cut
+
 /** A view owns one load. Leaving its report/home/connection invalidates it, even if the user returns before it settles. */
 export function loadSavedRun(report: string, read: (report: string) => Promise<SavedJobSession>, show: (state: SavedRunState) => void, scope?: ReadingScope): () => void {
   let active = true

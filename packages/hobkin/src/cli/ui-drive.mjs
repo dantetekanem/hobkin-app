@@ -35,7 +35,7 @@ export const UI_DRIVE_HELP = `  ui state [--json] [--home directory]  show the l
   open work [--tab work|reviews|statistics] [--project SLUG|--all-projects] [--section ID] [--item ID]
   open settings [--section ID]  open live Settings and optionally focus a reviewed section
   open ludicrous [--project SLUG] [--run ID] [--source preflight|run] [--phase PHASE]  open without approving work
-  open report ID [--part full|short]  open a published report in the window; omit --part to keep the native reader choice
+  open report ID [--part full|short | --saved-run | --back]  select the exact published report, its saved run, or return from that run
   open integration ID [--screen ID]  open an exact current integration screen (omit screen only when unambiguous)
   ui choose REF open | type REF TEXT | press Escape --within REF | scroll REF up|down | hover REF
     Only for currently reviewed controls with the corresponding gesture in ui read; these are not raw input.
@@ -111,7 +111,8 @@ export function parseUiDrive(command, args) {
     const flag = words.shift();
     if (flag === '--json' && !json) json = true;
     else if (flag === '--section' && action.kind === 'open' && action.screen === 'settings') action = { kind: 'open-settings', section: take(settingsSection, 'expected a reviewed Settings section') };
-    else if (flag === '--part' && action.kind === 'open-report' && !Object.hasOwn(action, 'part')) action.part = take(isReportPart, 'expected full or short');
+    else if (flag === '--part' && action.kind === 'open-report' && !Object.hasOwn(action, 'part') && !Object.hasOwn(action, 'navigation')) action.part = take(isReportPart, 'expected full or short');
+    else if (['--saved-run', '--back'].includes(flag) && action.kind === 'open-report' && !Object.hasOwn(action, 'part') && !Object.hasOwn(action, 'navigation')) action.navigation = flag.slice(2);
     else if (flag === '--screen' && action.target === 'integration' && !Object.hasOwn(action, 'screen')) action.screen = takeId();
     else if (flag === '--within' && action.kind === 'read' && !Object.hasOwn(action, 'within')) action.within = takeRef();
     else invalid('unexpected or duplicate argument');

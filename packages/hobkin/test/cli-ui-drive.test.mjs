@@ -433,7 +433,7 @@ test('open report sends only the reviewed destination, accepts native part, and 
   assert.equal(native.status, 0, native.stderr);
   assert.match(native.stdout, /Part: short/);
   assert.deepEqual(requests.map(({ body }) => body), [{ v: 1, action: { kind: 'open-report', id, part: 'short' } }, { v: 1, action: { kind: 'open-report', id } }]);
-  for (const args of [[id, '--part'], [id, '--part', 'all'], [id, '--part', 'short', '--part', 'full'], [id, '--saved-run'], ['#reader'], ['bad\n'], ['x'.repeat(257)], ['../report']]) {
+  for (const args of [[id, '--part'], [id, '--part', 'all'], [id, '--part', 'short', '--part', 'full'], [id, '--saved-run', '--part', 'short'], [id, '--back', '--saved-run'], [id, '--part', 'saved-run'], ['#reader'], ['bad\n'], ['x'.repeat(257)], ['../report']]) {
     const result = await run('open', 'report', ...args);
     assert.notEqual(result.status, 0);
     assert.equal(result.stdout, '');
@@ -454,6 +454,36 @@ test('open report sends only the reviewed destination, accepts native part, and 
   for (const args of [['ui', 'state'], ['ui', 'read'], ['open', 'reports'], ['open', 'routine', id], ['open', 'work', '--tab', 'work'], ['open', 'settings', '--section', 'movement']]) {
     assert.notEqual((await run(...args, '--json')).status, 0, args.join(' '));
   }
+});
+
+test('saved-run and back are distinct report receipts, never report part selectors', async t => {
+  const id = 'report-id';
+  const { run, requests } = fixture(t, (_req, { action }, home) => Response.json({ ok: true, windowId: 'fixture-window', home, view: {
+    screen: 'reports', revision: 1, visible: true, focus: null, overlay: null, selection: null, overlayStack: [], report: projection(action),
+  } }));
+  let projection = action => ({ id, part: action.navigation === 'saved-run' ? 'saved-run' : 'full' });
+  for (const [flag, part] of [['--saved-run', 'saved-run'], ['--back', 'full']]) {
+    const result = await run('open', 'report', id, flag, '--json');
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).view.report, { id, part });
+  }
+  assert.deepEqual(requests.map(({body}) => body.action), [
+    {kind:'open-report',id,navigation:'saved-run'}, {kind:'open-report',id,navigation:'back'},
+  ]);
+  const refuse = async (...args) => {
+    const result = await run(...args);
+    assert.notEqual(result.status, 0);
+    assert.equal(result.stdout, '');
+    assert.doesNotMatch(result.stderr, /private-window-fixture/);
+  };
+  projection = () => ({ id, part: 'saved-run' });
+  for (const args of [[], ['--part','full'], ['--part','short'], ['--back']]) await refuse('open','report',id,...args);
+  projection = () => ({ id, part: 'full' });
+  await refuse('open','report',id,'--saved-run');
+  projection = () => ({ id:'other', part:'saved-run' });
+  await refuse('open','report',id,'--saved-run');
+  projection = () => ({ id, part:'saved-run', transcript:'private-window-fixture' });
+  await refuse('open','report',id,'--saved-run');
 });
 
 test('open report accepts the canonical report and question IDs printed by reports list for migrated history', async t => {

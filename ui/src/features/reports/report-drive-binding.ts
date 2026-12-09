@@ -18,3 +18,14 @@ export function commitReportPage(article: HTMLElement, report: Report, short: st
 }
 
 export const committedReportPage = (article: HTMLElement) => committed.get(article)
+
+interface CommittedSavedRun { readonly report: Report; readonly ready: boolean }
+const savedRuns = new WeakMap<HTMLElement, CommittedSavedRun>()
+
+/** Saved transcript stays in the native panel; only exact report identity and readiness are exposed. */
+export function commitSavedRun(panel: HTMLElement, report: Report, ready: boolean): () => void {
+  const binding = { report, ready }
+  savedRuns.set(panel, binding)
+  return () => { if (savedRuns.get(panel) === binding) savedRuns.delete(panel) }
+}
+export const committedSavedRun = (panel: HTMLElement) => savedRuns.get(panel)

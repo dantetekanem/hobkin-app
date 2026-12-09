@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useView } from '@/app/view-store.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { CodeText } from '@/features/agent-activity/CodeText.tsx'
@@ -8,25 +8,35 @@ import { MessageText } from '@/features/chat/markdown.ts'
 import { hostStore, runCommand } from '@/lib/host/client.ts'
 import { useHost } from '@/lib/host/hooks.ts'
 import { stampOf } from '@/features/agent-activity/stamp.ts'
-import { entryTime, loadSavedRun, savedRunScope, type SavedRunState } from './saved-run.ts'
+import { commitSavedRun } from './report-drive-binding.ts'
+import type { Report } from './report.ts'
+import { publishedReport } from './store.ts'
+import { entryTime, loadSavedRun, savedRunAccepted, savedRunScope, type SavedRunState } from './saved-run.ts'
 
 const object = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
 const json = (value: unknown) => JSON.stringify(value, null, 2) ?? ''
 
 /** The report stays open underneath; this view only reads its own saved job, never sends or resumes it. */
-export function SavedRun({ report, onBack }: { report: string; onBack: () => void }) {
+export function SavedRun({ report, onBack }: { report: Report; onBack: () => void }) {
   const root = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<SavedRunState>({ phase: 'loading' })
   const [origin] = useState(() => hostStore.getState())
+  const [initialReport] = useState(() => report)
   const home = useHost(state => state.home)
   const epoch = useHost(state => state.epoch)
   const link = useHost(state => state.link)
+  const owner = useHost(state => state.owner)
   const screen = useView(state => state.screen)
-  const valid = home === origin.home && epoch === origin.epoch && link === 'open' && screen === 'reports'
+  const valid = home === origin.home && owner === origin.owner && epoch === origin.epoch && link === 'open' && screen === 'reports'
+  const exact = valid && report === initialReport
+  const ready = exact && savedRunAccepted(state, report.id)
+  useLayoutEffect(() => {
+    if (root.current && exact && publishedReport(report.id) === report) return commitSavedRun(root.current, report, ready)
+  }, [report, exact, ready])
   useEffect(() => {
     root.current?.focus({ preventScroll: true })
-    return loadSavedRun(report, id => runCommand('agent.session', { report: id }), setState, savedRunScope(report, origin))
-  }, [report, origin])
+    return loadSavedRun(report.id, id => runCommand('agent.session', { report: id }), setState, savedRunScope(report.id, origin, initialReport))
+  }, [initialReport, origin, report.id])
   const codemode = savedCodemode(state.phase === 'ready' ? state.session.entries : [])
   return (
     <div ref={root} data-saved-run tabIndex={-1} role="region" aria-label="Saved job run" className="absolute inset-0 z-10 flex flex-col bg-background outline-none" onKeyDownCapture={event => {
@@ -46,7 +56,7 @@ export function SavedRun({ report, onBack }: { report: string; onBack: () => voi
       }
     }}>
       <div className="flex flex-wrap items-center gap-2 px-5 py-4">
-        <Button variant="ghost" size="sm" onClick={onBack}>Back to report</Button>
+        <Button variant="ghost" size="sm" data-report-drive-saved-back onClick={onBack}>Back to report</Button>
       </div>
       <div data-saved-scroll className="scroll-quiet min-h-0 flex-1 overflow-y-auto overscroll-contain px-7 pb-10">
         <p className="mb-5 text-sm text-muted-foreground">Saved branch through its last complete entry · read-only · maximum 2 MiB. No session is resumed. Thinking appears only when stored. ↑/↓ walks controls; Page Up/Down reads; Esc returns.</p>

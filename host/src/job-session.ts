@@ -13,14 +13,18 @@ const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
 const object = (value: unknown): Record<string, unknown> | null => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
 const sameFile = (a: { dev: number; ino: number }, b: { dev: number; ino: number }) => a.dev === b.dev && a.ino === b.ino
 
-/** Resolves only native background jobs through trusted report/run metadata, never through a supplied path. */
-export async function readJobSession(seat: JobSessionSeat, report: string, bytes = 2 * 1024 * 1024): Promise<SavedJobSession> {
-  const snapshot = seat.snapshot()
+function reportRun(snapshot: ReturnType<JobSessionSeat['snapshot']>, report: string): string {
   const mapped = Object.entries(object(snapshot.completedJobReports) ?? {}).filter(([, row]) => object(row)?.id === report).map(([id]) => id)
   if (mapped.length > 1) throw new Unavailable('That report has ambiguous run ownership.')
   const listed = Array.isArray(snapshot.reports) && snapshot.reports.some(row => object(row)?.id === report)
   if (!mapped.length && !listed) throw new Unavailable('That report is not in hobkin’s list.')
-  const id = mapped[0] ?? report
+  return mapped[0] ?? report
+}
+
+/** Resolves only native background jobs through trusted report/run metadata, never through a supplied path. */
+export async function readJobSession(seat: JobSessionSeat, report: string, bytes = 2 * 1024 * 1024): Promise<SavedJobSession> {
+  const id = reportRun(seat.snapshot(), report)
+  const data = seat.data()
   const state = await seat.state()
   const run = Object.hasOwn(state.runs, id) ? state.runs[id] : undefined
   if (run?.kind !== 'background' || run.harness !== 'pi' || run.legacy || !UUID.test(run.harnessId ?? '')) {
@@ -29,7 +33,7 @@ export async function readJobSession(seat: JobSessionSeat, report: string, bytes
   // Every supported producer stores jobs/<harnessId>.jsonl. Imported sessions use another boundary and are refused.
   let text: string
   try {
-    const root = await realpath(seat.data())
+    const root = await realpath(data)
     const folder = join(root, 'jobs')
     const parent = await lstat(folder)
     if (!parent.isDirectory() || await realpath(folder) !== folder) throw Error('Unsafe jobs folder')
@@ -47,7 +51,11 @@ export async function readJobSession(seat: JobSessionSeat, report: string, bytes
         length += read.bytesRead
       }
       if (length > bytes) throw new Unavailable(`The saved run exceeds the ${bytes.toLocaleString('en-US')}-byte read limit; no partial branch was opened.`)
-      if (!sameFile(parent, await lstat(folder)) || await realpath(folder) !== folder) throw Error('Jobs folder changed')
+      const fresh = await seat.state()
+      const owner = Object.hasOwn(fresh.runs, id) ? fresh.runs[id] : undefined
+      if (seat.data() !== data || reportRun(seat.snapshot(), report) !== id || !owner || owner.harnessId !== run.harnessId || owner.kind !== run.kind || owner.harness !== run.harness || owner.legacy !== run.legacy || owner.result?.sessionId !== run.result?.sessionId) throw Error('Saved job ownership changed')
+      const final = await handle.stat(), onDisk = await lstat(file)
+      if (!sameFile(stat, final) || !sameFile(final, onDisk) || final.size !== stat.size || final.mtimeMs !== stat.mtimeMs || final.ctimeMs !== stat.ctimeMs || final.size !== onDisk.size || final.mtimeMs !== onDisk.mtimeMs || final.ctimeMs !== onDisk.ctimeMs || !sameFile(parent, await lstat(folder)) || await realpath(folder) !== folder) throw Error('Saved job changed during read')
       text = buffer.subarray(0, length).toString('utf8')
     } finally { await handle.close() }
   } catch (error) {

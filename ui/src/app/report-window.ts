@@ -1,4 +1,4 @@
-import { committedReportPage } from '@/features/reports/report-drive-binding.ts'
+import { committedReportPage, committedSavedRun } from '@/features/reports/report-drive-binding.ts'
 import { shortOf } from '@/features/reports/report.ts'
 import { openPublishedReport, publishedReport, useReports } from '@/features/reports/store.ts'
 import { hostStore } from '@/lib/host/client.ts'
@@ -6,9 +6,8 @@ import { isLive } from '@/lib/host/state.ts'
 import { shownIntegration } from './integration-window.ts'
 import { useView } from './view-store.ts'
 import type { ShellLanding, UiDriveObservation } from './ui-drive.ts'
-
-interface ReportDestination { kind: 'open-report'; id: string; part?: 'full' | 'short' }
-export type ReportLanding = ShellLanding & { receipt?: { id: string; part: 'full' | 'short' } }
+import type { OpenReportAction, ReportReceipt } from '#shared/protocol/ui-drive-report.ts'
+export type ReportLanding = ShellLanding & { receipt?: ReportReceipt }
 type Drawn = (node: Element | null | undefined) => node is HTMLElement
 
 const clear = (observation: UiDriveObservation) => observation.visible && observation.owner && !observation.overlay && !observation.overlayStack?.length && !observation.surface
@@ -20,23 +19,28 @@ const unique = (scope: ParentNode, selector: string) => {
   const nodes = scope.querySelectorAll<HTMLElement>(selector)
   return nodes.length === 1 ? nodes[0] : undefined
 }
-/** Select one live, published report through the ordinary Reports route, then use only the Reader's full/short control. */
-export function openMountedReport(action: ReportDestination, before: UiDriveObservation, page: Document, drawn: Drawn, reachable: (node: HTMLElement) => boolean, mayAct: () => boolean = () => true): ReportLanding | undefined {
+/** Select one live, published report through the ordinary Reports route, then use only the Reader's native part and saved-run controls. */
+export function openMountedReport(action: OpenReportAction, before: UiDriveObservation, page: Document, drawn: Drawn, reachable: (node: HTMLElement) => boolean, mayAct: () => boolean = () => true): ReportLanding | undefined {
   const origin = source(), report = publishedReport(action.id)
   if (!origin || !report || !mayAct() || !clear(before) || before.screen === 'connect') return
   // A part screen has a normalized public name. Require its concrete route and admitted Canvas mount.
   if (before.screen === 'integration-screen' ? !shownIntegration(before, drawn) : before.screen !== useView.getState().screen) return
   const savedShort = shortOf(report)
   if (action.part === 'short' && !savedShort) return // Never navigate or request a new short version.
-  if (!openPublishedReport(report)) return
+  if (action.navigation === 'back') {
+    if (before.screen !== 'reports' || before.routeKey !== 'reports' || before.selection !== `reports:${report.id}` || useReports.getState().openId !== report.id) return
+  } else if (!openPublishedReport(report)) return
   const revision = useReports.getState().selectionRevision
   if (!mayAct()) return
-  useView.getState().openScreen('reports')
-  if (!mayAct()) return
-  useView.getState().engageCanvas()
+  if (action.navigation !== 'back') {
+    useView.getState().openScreen('reports')
+    if (!mayAct()) return
+    useView.getState().engageCanvas()
+  }
 
   let owner = before.routeKey === 'reports' ? before.owner : null
-  let rootOwner: HTMLElement | undefined, articleOwner: HTMLElement | undefined, reopenedShort = false, toggled = false, invalid = false
+  let rootOwner: HTMLElement | undefined, articleOwner: HTMLElement | undefined, reopenedShort = false, toggled = false, invalid = false, openedSaved = false, backed = false
+  let savedOwner: HTMLElement | undefined, readerOwner: HTMLElement | undefined
   const current = () => {
     const host = source(), state = useReports.getState()
     return !!host && host.home === origin.home && host.owner === origin.owner && host.epoch === origin.epoch && publishedReport(action.id) === report && state.inbox.reports.some(row => row === report) && state.openId === action.id && state.selectionRevision === revision
@@ -63,10 +67,15 @@ export function openMountedReport(action: ReportDestination, before: UiDriveObse
     if (!root || !drawn(root)) return false
     if (rootOwner && rootOwner !== root) { invalid = true; return false }
     rootOwner = root
-    // The saved run covers the reader; the exiting cards can have stale, still-mounted bodies.
-    if (root.querySelectorAll('[data-saved-run]').length) return false
+    // A native saved run covers the ordinary reader. Never attest the covered body as a reader.
+    const panels = root.querySelectorAll<HTMLElement>('[data-saved-run]')
+    if (panels.length > 1) return false
     const reader = unique(root, '[data-reader]')
     if (!reader || reader.getAttribute('data-reader') !== report.id || !drawn(reader)) return false
+    if (readerOwner && readerOwner !== reader) { invalid = true; return false }
+    readerOwner = reader
+    const panel = panels[0]
+    if (panel && !action.navigation) return false
     const readerPage = unique(reader, '[data-reader-page]')
     if (!readerPage || readerPage.getAttribute('data-reader-page') !== report.id || !drawn(readerPage)) return false
     const article = unique(readerPage, '[data-report-drive-page]')
@@ -75,7 +84,31 @@ export function openMountedReport(action: ReportDestination, before: UiDriveObse
     if (!binding || binding.report !== report) return false
     if (articleOwner && articleOwner !== article) { invalid = true; return false }
     articleOwner = article
+    if (panel) {
+      if (!reader.contains(panel) || !present(panel) || committedSavedRun(panel)?.report !== report) return false
+      if (savedOwner && savedOwner !== panel) { invalid = true; return false }
+      savedOwner = panel
+      const back = unique(panel, 'button[data-report-drive-saved-back]')
+      if (!back || back.matches(':disabled, [aria-disabled="true"]') || !present(back) || !current() || !mayAct()) return false
+      if (action.navigation === 'saved-run' && openedSaved && committedSavedRun(panel)?.ready) {
+        landing.receipt = {id:report.id,part:'saved-run'}
+        return true
+      }
+      if (action.navigation === 'back' && !backed) {
+        backed = true
+        back.click()
+      }
+      return false
+    }
+    if ((action.navigation === 'back' && !backed) || (action.navigation === 'saved-run' && openedSaved)) return false
 
+    if (action.navigation === 'saved-run') {
+      const control = unique(readerPage, 'button[data-report-drive-saved-open]')
+      if (!control || control.matches(':disabled, [aria-disabled="true"]') || !present(control) || !current() || !mayAct()) return false
+      openedSaved = true
+      control.click()
+      return false
+    }
     if (action.part === 'short' && binding.short !== savedShort) {
       // The native reader intentionally freezes a late-arriving short while reading. An explicit
       // open-short request can reopen the saved version, but cannot generate one or change a preference.

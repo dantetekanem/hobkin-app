@@ -101,3 +101,20 @@ test('refuses oversized files instead of claiming a prefix is the active branch;
     await assert.rejects(readJobSession(f.seat, 'report'), /unsupported|branch/i)
   }
 })
+
+test('refuses a replaced file or changed report/run metadata during the native read', async t => {
+  const f = fixture(t), state = await f.seat.state(), data = encode([header, entry('u', null, {role:'user'})])
+  for (const change of ['file','run','report'] as const) {
+    writeFileSync(f.file, data)
+    let reads = 0, mapped = true
+    const seat = { ...f.seat, snapshot: () => mapped ? f.seat.snapshot() : { reports: [] }, state: async () => {
+      if (++reads === 2) {
+        if (change === 'file') { rmSync(f.file); writeFileSync(f.file, data) }
+        if (change === 'run') return { runs: { run: { ...state.runs.run, result: {sessionId:'replacement'} } } }
+        if (change === 'report') mapped = false
+      }
+      return state
+    } }
+    await assert.rejects(readJobSession(seat, 'report'), /unavailable|report/i)
+  }
+})

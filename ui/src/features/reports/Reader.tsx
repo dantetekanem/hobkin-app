@@ -74,11 +74,11 @@ export function Reader({ report, direction = 0, at, of, onStep, onClose, onReply
           <OpenReport value={onOpenReport ?? null}>
             <Page report={report} />
           </OpenReport>
-          <div className="mx-auto mt-6 max-w-[660px]"><Button variant="outline" size="sm" onClick={() => setSaved(report.id)} title="View saved run (v)">View saved run <Kbd>v</Kbd></Button></div>
+          <div className="mx-auto mt-6 max-w-[660px]"><Button variant="outline" size="sm" data-report-drive-saved-open onClick={() => setSaved(report.id)} title="View saved run (v)">View saved run <Kbd>v</Kbd></Button></div>
         </motion.div>
       </AnimatePresence>
       <Toolbar at={at} of={of} onStep={onStep} onClose={onClose} onReply={onReply} onDelete={onDelete} />
-      {saved === report.id ? <SavedRun key={report.id} report={report.id} onBack={backToReport} /> : null}
+      {saved === report.id ? <SavedRun key={report.id} report={report} onBack={backToReport} /> : null}
     </div>
   )
 }

@@ -7,11 +7,11 @@ export const isReportPart = part => part === 'full' || part === 'short';
 const keys = (v, ...names) => v !== null && typeof v === 'object' && !Array.isArray(v)
   && Object.keys(v).length === names.length && names.every(key => Object.hasOwn(v, key));
 export function isUiDriveReportAction(v) {
-  return (keys(v, 'kind', 'id') || (keys(v, 'kind', 'id', 'part') && isReportPart(v.part))) && v.kind === 'open-report' && isReportWindowId(v.id);
+  return (keys(v, 'kind', 'id') || (keys(v, 'kind', 'id', 'part') && isReportPart(v.part)) || (keys(v, 'kind', 'id', 'navigation') && ['saved-run', 'back'].includes(v.navigation))) && v.kind === 'open-report' && isReportWindowId(v.id);
 }
-const isReportReceipt = r => keys(r, 'id', 'part') && isReportWindowId(r.id) && isReportPart(r.part);
+const isReportReceipt = r => keys(r, 'id', 'part') && isReportWindowId(r.id) && (isReportPart(r.part) || r.part === 'saved-run');
 export function matchesReportReceipt(action, receipt) {
-  return isUiDriveReportAction(action) && isReportReceipt(receipt) && action.id === receipt.id && (action.part === undefined || action.part === receipt.part);
+  return isUiDriveReportAction(action) && isReportReceipt(receipt) && action.id === receipt.id && (action.navigation === 'saved-run' ? receipt.part === 'saved-run' : isReportPart(receipt.part) && (action.part === undefined || action.part === receipt.part));
 }
 export function isUiDriveReportView(v) {
   return keys(v, 'screen', 'revision', 'visible', 'focus', 'overlay', 'selection', 'overlayStack', 'report')
