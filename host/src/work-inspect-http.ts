@@ -55,6 +55,8 @@ export function workInspectHttp(token: string, capture: () => WorkInspectSeat | 
       const seat = capture()
       if (!seat) return refuse(503)
       if (request.headers['x-hobkin-home'] !== encodeURIComponent(seat.home)) return refuse(409)
+      const requestedRoot = request.headers['x-hobkin-data-root']
+      if (requestedRoot !== undefined && requestedRoot !== encodeURIComponent(seat.dataRoot)) return refuse(409)
       if (discovery) {
         const projectsFile=join(seat.dataRoot,'work','projects.jsonl')
         const version=fileVersion(projectsFile)
@@ -99,7 +101,7 @@ export function workInspectHttp(token: string, capture: () => WorkInspectSeat | 
         body = { ...envelope, project, rows, queued: rows.filter(row => !row.skipped).length, previewKeys, projects, response: null }
       } else {
         const { workload, dailyTokens, tokensToday, agents, agentsAllowed, agentsHeld, maxAgents, held, holding, forecast, outlook, allowance } = state
-        body = { ...envelope, workload, dailyTokens, tokensToday, agents, agentsAllowed, agentsHeld, maxAgents, held, holding, forecast, outlook, allowance }
+        body = { ...envelope, ...(requestedRoot !== undefined && { dataRoot: seat.dataRoot }), workload, dailyTokens, tokensToday, agents, agentsAllowed, agentsHeld, maxAgents, held, holding, forecast, outlook, allowance }
       }
       // A mode changed by another process or a replaced seat is stale, not an empty queue or a new allowance proposal.
       const after = capture()

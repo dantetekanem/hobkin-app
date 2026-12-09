@@ -8,6 +8,7 @@ import { useHost, useLudicrous } from '@/lib/host/hooks.ts'
 import { usePoolVisibility } from '@/lib/host/pool.ts'
 import { ComputePicker, destinationName, packetComputeArgs, useComputeChoices } from '@/features/hobkins/delegation-machines.tsx'
 import { rememberCompute } from '@/features/hobkins/last-compute.ts'
+import type { MountedLaunchHint } from 'hobkin/src/cli/launch-defaults-projection.mjs'
 import { cn } from '@/lib/utils.ts'
 import type { LudicrousArea, LudicrousFolder, LudicrousMinute, LudicrousPlan, LudicrousRun, LudicrousState, LudicrousTierAgents } from '#shared/protocol/ludicrous.ts'
 import type { WorkProject } from '#shared/protocol/work.ts'
@@ -80,6 +81,7 @@ function LudicrousRunPage({ state, projects, live, start = {} }: LudicrousPagePr
   const approving = controls.main.action === 'go' && !controls.main.disabled && !!run
   const projectSlug = controls.box ? slug : run?.slug
   const home = useHost(state => state.home)
+  const epoch = useHost(state => state.epoch)
   const cwd = useHost(state => {
     const projects = (state.snapshot.work as { projects?: { slug?: string; path?: string }[] } | undefined)?.projects
     return projects?.find(project => project.slug === projectSlug)?.path
@@ -122,8 +124,14 @@ function LudicrousRunPage({ state, projects, live, start = {} }: LudicrousPagePr
   const picked = projects.find((project) => project.slug === slug) ?? null
   const finalResult = run && (run.phase === 'done' || run.phase === 'stopped') ? run.pr : null
 
+  const launchHint: MountedLaunchHint = {
+    form: 'ludicrous', engine: 'ludicrous', tier,
+    folder: cwd ? 'project' : 'unknown', machine: worker ? 'named' : 'local', subagents: 'unknown',
+    workspace: 'unknown', source: worker ? 'project' : 'none', admission: 'not observed',
+  }
   return (
-    <div ref={root} className={SCREEN_SCROLLER} data-ludicrous-drive-root="" data-ludicrous-run={run?.id ?? ''} data-ludicrous-phase={run?.phase ?? ''} data-ludicrous-run-project={run?.slug ?? ''} data-ludicrous-draft-project={slug ?? ''}>
+    <div ref={root} className={SCREEN_SCROLLER} data-launch-hints={choosing && home ? JSON.stringify(launchHint) : undefined}
+      data-launch-hints-epoch={choosing && home ? epoch : undefined} data-ludicrous-drive-root="" data-ludicrous-run={run?.id ?? ''} data-ludicrous-phase={run?.phase ?? ''} data-ludicrous-run-project={run?.slug ?? ''} data-ludicrous-draft-project={slug ?? ''}>
       <div className={`${SCREEN_COLUMN} flex flex-col gap-6 pb-20`}>
         <header className="flex items-center justify-between gap-4">
           <h1 className="eyebrow">Ludicrous mode</h1>

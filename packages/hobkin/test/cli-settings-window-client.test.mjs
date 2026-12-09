@@ -8,9 +8,9 @@ const view = settings => ({screen:'settings-preference', revision: 1, visible:tr
 
 describe('closed live settings wire grammar', () => {
   it('only admits reviewed effective keys, hashes and section IDs', () => {
-    for (const action of [read, {kind:'refresh-settings',key:'movement',version}, {kind:'open-settings',section:'sound'}, {kind:'open-settings'}, {kind:'close-settings'}, {kind:'sound-preview'}]) assert.equal(isUiDriveSettingsAction(action), true);
+    for (const action of [read, {...read,key:'newHobkin'}, {...read,key:'lastCompute'}, {kind:'refresh-settings',key:'movement',version}, {kind:'open-settings',section:'sound'}, {kind:'open-settings'}, {kind:'close-settings'}, {kind:'sound-preview'}]) assert.equal(isUiDriveSettingsAction(action), true);
     for (const action of [
-      {...read,key:'newHobkin'}, {...read,key:'lastCompute'}, {...read,key:'usageEvents'}, {...read,key:'feedback'}, {...read,key:'agents'}, {...read,key:'dailyTokens'}, {...read,key:'__proto__'}, {...read,value:'still'},
+      {kind:'refresh-settings',key:'newHobkin',version}, {kind:'refresh-settings',key:'lastCompute',version}, {...read,key:'usageEvents'}, {...read,key:'feedback'}, {...read,key:'agents'}, {...read,key:'dailyTokens'}, {...read,key:'__proto__'}, {...read,value:'still'},
       {kind:'refresh-settings',key:'movement',version:'../file'}, {kind:'open-settings',section:'#sound'}, {kind:'open-settings',section:'toString'},
     ]) assert.equal(isUiDriveSettingsAction(action), false);
   });
@@ -29,5 +29,10 @@ describe('closed live settings wire grammar', () => {
     for(const fake of [{...returned,screen:'home'},{...returned,focus:'screen'},{...returned,settings:{...returned.settings,returnedTo:'private-screen'}},{...returned,settings:{...returned.settings,focus:'invented'}}]) assert.throws(()=>projectSettingsWindowView(close,fake),/Invalid UI settings/);
     assert.throws(()=>projectSettingsWindowView({kind:'state'},returned),/Invalid UI settings/);
     assert.equal(isUiDriveSettingsAction({...close,screen:'home'}),false);
+    const launch = {...read,key:'lastCompute'};
+    const hint = {form:'chat',engine:'tier',tier:'high',folder:'project',machine:'named',subagents:'local',workspace:'present',source:'project',admission:'not observed'};
+    const launchReceipt = {...launch,status:'applied',value:hint};
+    assert.deepEqual(projectSettingsWindowView(launch,view(launchReceipt)),view(launchReceipt));
+    for (const value of [{...hint,admission:'allowed'}, {...hint,machine:'/private/path'}, {...hint,secret:'private'}, {...hint,tier:'private'}]) assert.throws(() => projectSettingsWindowView(launch,view({...launchReceipt,value})), /Invalid UI settings/);
   });
 });

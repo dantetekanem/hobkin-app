@@ -166,6 +166,8 @@ test('Use external compute adds one worker choice beside it, no rows below, and 
   const view = await mountView(() => createElement(NewHobkin))
   try {
     expect(inventory).toEqual([])
+    const currentHint = () => JSON.parse(rows(view.container, 'FORM')[0]!.attributes['data-launch-hints']!)
+    expect(currentHint()).toEqual({form:'chat',engine:'tier',tier:'mid',folder:'project',machine:'local',subagents:'local',workspace:'absent',source:'none',admission:'not observed'})
     expect(rows(view.container, 'BUTTON').find(row => row.attributes['aria-label'] === 'Folder')).toBeDefined()
     expect(chooseFolder).toBeDefined()
     await view.change(() => chooseFolder!(cwd))
@@ -180,6 +182,8 @@ test('Use external compute adds one worker choice beside it, no rows below, and 
     expect(startOnWorker).toBeDefined()
     expect(startOnWorker!.attributes.disabled).toBeUndefined()
     expect(view.container.textContent).toContain('the committed files of Project')
+    expect(currentHint()).toEqual({form:'chat',engine:'tier',tier:'mid',folder:'project',machine:'named',subagents:'local',workspace:'present',source:'project',admission:'not observed'})
+    expect(JSON.stringify(currentHint())).not.toContain('studio')
     expect(launches).toEqual([])
     expect(openedChats).toEqual([])
     await view.change(() => startOnWorker!.click())
@@ -327,6 +331,9 @@ test('Ludicrous planning stays local and Go alone authorizes packet workers for 
     const picker = rows(view.container, 'SELECT').find(row => row.options.some(option => option.textContent.includes('studio')))!
     expect(picker).toBeDefined()
     await view.change(() => picker.choose(picker.options.find(option => option.textContent.includes('studio'))!.attributes.value!))
+    const withHint = (node:Node): Node | undefined => node.attributes['data-launch-hints'] ? node : node.childNodes.map(withHint).find(Boolean)
+    const ludicrousRoot = withHint(view.container)!
+    expect(JSON.parse(ludicrousRoot.attributes['data-launch-hints']!)).toEqual({form:'ludicrous',engine:'ludicrous',tier:50,folder:'project',machine:'named',subagents:'unknown',workspace:'unknown',source:'project',admission:'not observed'})
     expect(launches).toEqual([])
     await view.change(() => rows(view.container, 'BUTTON').find(row => row.textContent === "Let's plan this on This Mac")!.click())
     expect(launches).toEqual([['work.ludicrous.plan', { slug: 'project', idea: 'A project', tier: 50 }]])

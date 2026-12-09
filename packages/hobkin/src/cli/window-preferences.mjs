@@ -1,8 +1,10 @@
-import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { PREFERENCE_SCHEMA, PREFERENCE_SCHEMA_VERSION, PREFERENCE_UNSUPPORTED, getPreferenceSchema, isWritablePreference, isPreferenceVersion, isSavedPreference, parsePreference } from './ui-preferences-contract.mjs';
-import { feedbackEnabled, loadConfig, telemetryUploadEnabled } from './config.mjs';
-import { dailyLimit, MAX_AGENTS, readMode } from './work/store.mjs';
+import { loadConfig } from './config.mjs';
+import { projectPrivacyControl } from './privacy-controls-projection.mjs';
+import { fileVersion } from './file-version.mjs';
+import { dailyLimit, MAX_AGENTS, readMode, readKeptJson } from './work/store.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
 import { readUiSettingsFile } from './ui-settings-reader.mjs';
 import { projectLaunchDefault } from './launch-defaults-projection.mjs';
@@ -24,7 +26,11 @@ const HELP = `Usage: hobkin settings list [--json] | get KEY [--live] [--json] |
        hobkin settings reset KEY --if-version REV [--json] [--home directory]
        hobkin settings close|back [--json] | sound preview [--json]
 List publishes the typed allowlist and defaults; get reports saved values and separately identified policy/status.
-The --live option reads reviewed window preferences from the running window, not downstream runtime effects.
+Get agents or dailyTokens also tries to observe the running Work host's current limits (no Work is started).
+Agents is the automatic concurrency ceiling, not a count of currently running workers; dailyTokens is today's effective allowance.
+The --live option reads reviewed preferences or selections from the running window, not downstream effects or launch admission.
+Get newHobkin or lastCompute --live reads the already displayed native launch form (Command+N or hobkin open ludicrous); it never opens a form.
+Get usageEvents or feedback reports window fallback and separate local policy/enrollment evidence.
 Use a fresh revision from this home; it is opaque (including missing). Set/reset need the running host.
 Reset removes only the named preference, restoring its default or automatic behavior.
 A saved receipt is distinct from a window refresh acknowledgment; downstream effects remain unobserved. Local mirrors are not runtime settings.
@@ -44,22 +50,71 @@ function savedValue(values, key, path) {
   return isSavedPreference(key, value) ? { status: 'saved', value } : { status: 'invalid' };
 }
 
+const workKey = key => key === 'agents' || key === 'dailyTokens';
+const positive = value => Number.isSafeInteger(value) && value > 0;
+const agentCount = value => positive(value) && value <= MAX_AGENTS;
+const modePath = data => join(data, 'work', 'mode.json');
 function canonicalStatus(data, key) {
   try {
-    if (key === 'agents') {
+    if (workKey(key)) {
+      const source = key === 'agents' ? 'work mode configured limit' : 'work mode configured budget';
+      const command = key === 'agents' ? 'hobkin work agents' : 'hobkin work tokens';
+      const path = modePath(data);
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (stat && !stat.isFile()) return { source, status: 'unknown', command };
+      const before = fileVersion(path);
+      const raw = readKeptJson(path, null);
       const mode = readMode(data);
-      return Number.isSafeInteger(mode.agents) && mode.agents >= 1 && mode.agents <= MAX_AGENTS
-        ? { source: 'work mode configured limit', value: mode.agents, command: 'hobkin work agents' } : { source: 'work mode configured limit', status: 'not observed', command: 'hobkin work agents' };
+      if ((stat && !record(raw)) || before !== fileVersion(path)) return { source, status: 'unknown', command };
+      const value = mode[key];
+      const valid = (key === 'agents' ? agentCount : positive)(value);
+      const today = key === 'dailyTokens' ? dailyLimit(mode) : null;
+      return valid ? { source, status: record(raw) && own(raw, key) ? 'recorded' : 'default', value, command,
+        ...(key === 'dailyTokens' && positive(today) && { today }),
+        note: 'Recorded configuration (including any current-day raise), not running-host observation.' }
+        : { source, status: 'unknown', command };
     }
-    if (key === 'dailyTokens') {
-      const mode = readMode(data);
-      const value = dailyLimit(mode);
-      return Number.isSafeInteger(value) && value > 0 && Number.isSafeInteger(mode.dailyTokens) && mode.dailyTokens > 0
-        ? { source: 'work mode configured budget', value: mode.dailyTokens, today: value, command: 'hobkin work tokens' } : { source: 'work mode configured budget', status: 'not observed', command: 'hobkin work tokens' };
-    }
-    if (key === 'usageEvents') return { source: 'telemetry upload policy', value: telemetryUploadEnabled(data), command: 'hobkin telemetry upload status', note: 'The local window fallback does not change upload consent.' };
-    if (key === 'feedback') return { source: 'feedback outbox policy', value: feedbackEnabled(data), command: 'hobkin feedback list', note: 'The window checkbox does not change outbox policy or send feedback.' };
+    if (key === 'usageEvents' || key === 'feedback') return projectPrivacyControl(data, key);
   } catch { return { status: 'not observed' }; }
+}
+
+/** Only the approved numeric limits escape the Work workload receipt. No raw host or config data is printed. */
+async function observeWorkLimits(saved, key, canonical) {
+  const unavailable = { status: 'unavailable' };
+  const stale = { status: 'stale-or-wrong-home' };
+  if (!positive(canonical?.value) || (key === 'dailyTokens' && !positive(canonical.today))) return { status: 'unknown' };
+  try {
+    const before = fileVersion(modePath(saved.data));
+    const { port, token, pid } = hostAddress(saved.home);
+    const response = await fetch(`http://127.0.0.1:${port}/work/workload`, {
+      method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(8000),
+      headers: { authorization: `Bearer ${token}`, 'x-hobkin-home': encodeURIComponent(saved.home), 'x-hobkin-data-root': encodeURIComponent(saved.data) },
+    });
+    if (response.status === 409) return stale;
+    if (!response.ok || !response.body) return unavailable;
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      if ((size += chunk.length) > 2 * 1024 * 1024) return unavailable;
+      chunks.push(chunk);
+    }
+    const body = JSON.parse(Buffer.concat(chunks, size).toString('utf8'));
+    if (!record(body) || body.ok !== true || JSON.stringify(body).includes(token) || typeof body.enabled !== 'boolean' || typeof body.epoch !== 'string' || !/^[A-Za-z0-9._:-]{1,256}$/.test(body.epoch)) return { status: 'unknown' };
+    if (!own(body, 'dataRoot')) return { status: 'unknown' }; // A prior host may not attest the active data root.
+    if (body.home !== saved.home || body.dataRoot !== saved.data || fileVersion(modePath(saved.data)) !== before || admitted(saved.home).data !== saved.data || readSettings(saved.home).version !== saved.version) return stale;
+    const active = hostAddress(saved.home);
+    if (active.port !== port || active.token !== token || active.pid !== pid) return stale;
+    const current = canonicalStatus(saved.data, key);
+    if (current?.value !== canonical.value || current?.today !== canonical.today || current?.status !== canonical.status) return stale;
+    const value = key === 'agents' ? body.agents : body.dailyTokens;
+    const configured = key === 'agents' ? body.agentsAllowed : body.workload?.dailyTokens;
+    const valid = key === 'agents' ? agentCount : positive;
+    if (!valid(value) || !valid(configured)) return { status: 'unknown' };
+    if (key === 'agents' && (value > configured || body.workload?.agents !== configured)) return { status: 'unknown' };
+    if (key === 'dailyTokens' && !(Number.isSafeInteger(body.tokensToday) && body.tokensToday >= 0)) return { status: 'unknown' };
+    if (configured !== canonical.value || (key === 'dailyTokens' && value !== canonical.today)) return stale;
+    return { status: 'observed', source: 'running Work host', enabled: body.enabled, value, configured, ...(key === 'dailyTokens' && { tokensToday: body.tokensToday }) };
+  } catch { return unavailable; }
 }
 
 function readSettings(root) {
@@ -82,11 +137,21 @@ function projectSetting(key, schema, saved) {
 }
 
 function settingText(result) {
-  if (result.source === 'launch-default') return `${result.key}: ${result.status}; saved launch default (read-only)${result.summary ? `; summary ${JSON.stringify(result.summary)}` : ''}; effective not observed. ${result.reason}`;
+  if (result.source === 'launch-default') return `${result.key}: ${result.status}; saved launch default (read-only)${result.summary ? `; summary ${JSON.stringify(result.summary)}` : ''}${result.window ? `; native launch form selection: ${result.window.status}${own(result.window, 'value') ? ` ${JSON.stringify(result.window.value)}` : ''}` : ''}; effective launch admission not observed. ${result.reason}`;
   if (!result.supported) return `${result.key}: ${result.status}${result.reason ? ` (${result.reason})` : ''}`;
   const s = result.schema;
   const range = s.values ? s.values.join('|') : s.min !== undefined ? `${s.min}..${s.max}${s.step ? ` step ${s.step}` : ''}` : s.type === 'boolean' ? 'true|false' : s.type === 'time' ? 'HH:MM (24-hour)' : s.type;
-  return `${result.key}: ${result.status}${result.status === 'saved' ? ` ${JSON.stringify(result.value)}` : ''}; ${s.source}${result.writable ? '' : ' (read-only; use canonical command)'}; ${range}; default ${JSON.stringify(s.default)}${result.window ? `; window observed: ${result.window.status}${own(result.window, 'value') ? ` ${JSON.stringify(result.window.value)}` : ''}` : ''}; effective not observed${result.canonical ? `; ${result.canonical.source ?? 'canonical policy'}: ${Object.hasOwn(result.canonical, 'value') ? JSON.stringify(result.canonical.value) : 'not observed'} (${result.canonical.command ?? 'not available'})${result.canonical.today !== undefined ? `, today ${result.canonical.today}` : ''}${result.canonical.note ? `. ${result.canonical.note}` : ''}` : ''}`;
+  const c = result.canonical;
+  const e = result.effective;
+  const effective = e.status === 'observed' ? `${e.source}: ${e.value} (configured ${e.configured}; Work ${e.enabled ? 'on' : 'off'}${e.tokensToday === undefined ? '' : `; used today ${e.tokensToday}`})` : e.status;
+  const canonical = c ? [
+    `${c.source ?? 'canonical policy'}: ${own(c, 'value') ? JSON.stringify(c.value) : c.status ?? 'not observed'}${c.status && own(c, 'value') ? ` (${c.status})` : ''} (${c.command ?? 'not available'})${c.today !== undefined ? `, recorded today ${c.today}` : ''}`,
+    ...(c.policySource ? [`policy source ${c.policySource}`] : []),
+    ...(c.enrollment ? [`enrollment ${c.enrollment}`] : []),
+    ...(c.effective ? [`policy eligibility ${c.effective}`] : []),
+    ...(c.outbox ? [`outbox ${JSON.stringify(c.outbox)}`] : []),
+  ].join('; ') + (c.note ? `. ${c.note}` : '') : '';
+  return `${result.key}: ${result.status}${result.status === 'saved' ? ` ${JSON.stringify(result.value)}` : ''}; ${s.source}${result.writable ? '' : ' (read-only; use canonical command)'}; ${range}; default ${JSON.stringify(s.default)}${result.window ? `; window observed: ${result.window.status}${own(result.window, 'value') ? ` ${JSON.stringify(result.window.value)}` : ''}` : ''}; effective ${effective}${canonical ? `; ${canonical}` : ''}`;
 }
 
 function admitted(root) {
@@ -116,7 +181,7 @@ function hostAddress(home) {
     const { port, token, pid } = JSON.parse(bytes.subarray(0, size).toString('utf8'));
     if (!Number.isInteger(port) || port < 1 || port > 65535 || typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token) || !Number.isInteger(pid) || pid <= 0) throw Error();
     process.kill(pid, 0);
-    return { port, token };
+    return { port, token, pid };
   } catch { throw Error('No verified running Hobkin host in the selected home.'); }
   finally { if (fd !== undefined) closeSync(fd); }
 }
@@ -237,7 +302,21 @@ export async function runWindowPreferences(root, args) {
   if (!schema && !WINDOW_SETTINGS_KEYS.includes(key)) throw Error('Unknown durable window setting. Use hobkin settings list.');
   const saved = readSettings(root);
   const setting = schema ? projectSetting(key, schema, saved) : projectLaunchDefault(key, saved.values);
-  const result = setting ? { ...setting, version: saved.version, ...(live && { window: await readWindow(saved.home, key) }) }
+  let window;
+  if (live) {
+    const launch = setting?.source === 'launch-default';
+    try { window = await readWindow(saved.home, key); }
+    catch (error) {
+      if (!launch) throw error;
+      window = { status: error instanceof Error && error.message.startsWith('UI request failed (stale)') ? 'stale' : 'unavailable' };
+    }
+    if (launch) {
+      try { if (readSettings(saved.home).version !== saved.version) window = { status: 'stale' }; }
+      catch { window = { status: 'stale' }; }
+    }
+  }
+  if (setting && workKey(key)) setting.effective = await observeWorkLimits(saved, key, setting.canonical);
+  const result = setting ? { ...setting, version: saved.version, ...(live && { window }) }
     : { key, supported: false, status: 'unsupported', reason: PREFERENCE_UNSUPPORTED[key] };
   return json ? jsonText({ source: 'saved window preferences', schemaVersion: PREFERENCE_SCHEMA_VERSION, ...result }) : `${settingText(result)}${result.version ? ` (version ${result.version}; schema ${PREFERENCE_SCHEMA_VERSION})` : ''}\n`;
 }

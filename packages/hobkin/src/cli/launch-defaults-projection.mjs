@@ -9,6 +9,20 @@ const member = (value, choices) => choices.includes(value) ? value : 'unknown';
 const path = value => typeof value === 'string' && value.length <= 4096 && value.startsWith('/') && !value.includes('\0');
 const matches = (value, re) => typeof value === 'string' && re.test(value);
 const maxRows = 32;
+export const isLaunchHintKey = key => key === 'newHobkin' || key === 'lastCompute';
+
+/** A mounted selection is not permission, and neither destination identities nor paths cross the bridge. */
+export function isMountedLaunchHint(key, value) {
+  const fields = ['form', 'engine', 'tier', 'folder', 'machine', 'subagents', 'workspace', 'source', 'admission'];
+  return isLaunchHintKey(key) && record(value) && Object.keys(value).length === fields.length && fields.every(field => Object.hasOwn(value, field)) &&
+    (value.form === 'chat' || (key === 'lastCompute' && value.form === 'ludicrous')) &&
+    (value.form === 'ludicrous' ? value.engine === 'ludicrous' && [30, 50, 100, 'unknown'].includes(value.tier) :
+      ['tier', 'pi', 'claude', 'antigravity', 'autoresearch', 'unknown'].includes(value.engine) && ['fast', 'mid', 'high', 'max', 'unknown'].includes(value.tier)) &&
+    ['home', 'project', 'unknown'].includes(value.folder) &&
+    ['local', 'named', 'unknown'].includes(value.machine) && ['local', 'named', 'unknown'].includes(value.subagents) &&
+    ['present', 'absent', 'unknown'].includes(value.workspace) && ['project', 'empty', 'none', 'unknown'].includes(value.source) &&
+    value.admission === 'not observed';
+}
 
 function launch(value) {
   const engine = own(value, 'engine');

@@ -25,6 +25,7 @@ import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { chatComputeArgs, destinationName, soleAvailableWorker, useComputeChoices, WorkerChoice, workerWorkspace } from './delegation-machines.tsx'
 import { rememberCompute } from './last-compute.ts'
+import type { MountedLaunchHint } from 'hobkin/src/cli/launch-defaults-projection.mjs'
 import { introSeen, markIntroSeen } from './intro.ts'
 import {
   ANTIGRAVITY_EFFORT_CHOICES,
@@ -359,9 +360,20 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
     compute.subagents ? `Subagents on ${compute.subagents.name} get the committed files of ${folderLabel}.` : null
   )
 
+  const launchHint: MountedLaunchHint = {
+    form: 'chat', engine: choice.kind, tier: 'tier' in choice ? choice.tier : 'unknown',
+    folder: awaitingFolder ? 'unknown' : scope.project ? 'project' : 'home',
+    machine: compute.machine ? 'named' : needsWorker ? 'unknown' : 'local',
+    subagents: compute.subagents ? 'named' : needsWorker ? 'unknown' : 'local',
+    workspace: compute.machine ? 'present' : needsWorker ? 'unknown' : 'absent',
+    source: compute.machine ? workspace.source : compute.subagents ? 'project' : needsWorker ? 'unknown' : 'none',
+    admission: 'not observed',
+  }
   return (
     <form
       ref={form}
+      data-launch-hints={open && connected && home ? JSON.stringify(launchHint) : undefined}
+      data-launch-hints-epoch={open && connected && home ? epoch : undefined}
       data-autoresearch-launch={prepared ? prepared.project ?? 'discuss' : undefined}
       data-autoresearch-tier={prepared && choice.kind === 'autoresearch' ? choice.tier : undefined}
       data-autoresearch-cwd={prepared ? cwd : undefined}

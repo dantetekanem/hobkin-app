@@ -1,5 +1,6 @@
 import type { SoundPreviewResult } from './sound-preview-contract.mjs';
 import type { PreferenceValue } from './ui-preferences-contract.mjs';
+import type { MountedLaunchHint } from './launch-defaults-projection.mjs';
 export const SETTINGS_SECTION_LABELS: Readonly<Record<'appearance' | 'models' | 'agents' | 'browser' | 'review' | 'personalization' | 'integrations' | 'sound' | 'movement' | 'voice' | 'providers' | 'provider-claude-code' | 'provider-antigravity' | 'privacy' | 'backup' | 'subscriptions' | 'keyboard' | 'type' | 'budget' | 'pet' | 'messages' | 'working-verbs' | 'open-by-default' | 'background-opacity' | 'dream' | 'catch-up' | 'short-reports' | 'compute' | 'external-compute', string>>;
 export type SettingsSection = keyof typeof SETTINGS_SECTION_LABELS;
 export const SETTINGS_SECTIONS: readonly SettingsSection[];
@@ -9,10 +10,10 @@ export type LiveSettingsAction =
   | {kind: 'open-settings'; section?: SettingsSection}
   | {kind: 'close-settings' | 'sound-preview'};
 export type LiveSettingsStatus = 'applied' | 'pending' | 'stale' | 'unavailable';
-export type LiveSettingsReceipt = {status: LiveSettingsStatus; version?: string; section?: string; value?: PreferenceValue | null; returnedTo?: SettingsReturnScreen; preview?: SoundPreviewResult};
+export type LiveSettingsReceipt = {status: LiveSettingsStatus; version?: string; section?: string; value?: PreferenceValue | MountedLaunchHint | null; returnedTo?: SettingsReturnScreen; preview?: SoundPreviewResult};
 export type UiDriveSettingsReceipt =
   | {kind: 'refresh-settings'; key: string; status: 'applied'; version: string}
-  | {kind: 'read-setting'; key: string; status: 'applied'; value: PreferenceValue | null}
+  | {kind: 'read-setting'; key: string; status: 'applied'; value: PreferenceValue | MountedLaunchHint | null}
   | {kind: 'open-settings'; status: 'applied'; section?: SettingsSection}
   | {kind: 'refresh-settings' | 'read-setting'; key: string; status: Exclude<LiveSettingsStatus, 'applied'>}
   | {kind: 'close-settings'; status: 'applied'; returnedTo: SettingsReturnScreen}

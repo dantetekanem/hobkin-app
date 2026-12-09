@@ -280,7 +280,7 @@ test('typed set/reset uses scoped CAS and refuses invalid inputs before dispatch
 });
 
 test('launch defaults report safe saved summaries, not effective launch choices', async t => {
-  const { home, path } = fixture(t);
+  const { home, path, directory, json } = fixture(t);
   const { runWindowPreferences } = await import('../src/cli/window-preferences.mjs');
   const run = (...args) => runWindowPreferences(home, args);
   const privateValue = 'private-folder-secret';
@@ -293,13 +293,15 @@ test('launch defaults report safe saved summaries, not effective launch choices'
     assert.ok(!text.includes(privateValue));
     assert.ok(!raw.includes(privateValue));
     assert.match(text, /summary/i);
-    assert.match(text, /effective not observed/);
+    assert.match(text, /effective launch admission not observed/);
     const value = JSON.parse(raw);
     assert.equal(value.status, 'saved');
     assert.equal(value.writable, false);
     assert.deepEqual(value.effective, { status: 'not observed' });
     results[key] = value.summary;
-    await assert.rejects(run('get', key, '--live'), /live/i);
+    const unavailable = JSON.parse(await run('get', key, '--live', '--json'));
+    assert.deepEqual(unavailable.window, {status:'unavailable'});
+    assert.deepEqual(unavailable.summary, value.summary);
     await assert.rejects(run('set', key, privateValue, '--if-version', value.version), /Unsupported or invalid/);
     await assert.rejects(run('reset', key, '--if-version', value.version), /Unsupported or invalid/);
   }
@@ -312,6 +314,14 @@ test('launch defaults report safe saved summaries, not effective launch choices'
   assert.ok(!humanList.includes(privateValue));
   assert.match(humanList, /newHobkin: saved.*summary/);
   assert.match(humanList, /lastCompute: saved.*summary/);
+  // Public executable, independent home files: never read the other home's launch hints.
+  const other = join(directory, 'other-home');
+  initialize(other, {cwd:directory});
+  writeFileSync(join(other, 'ui-settings.json'), JSON.stringify({newHobkin:{cwd:'~',engine:{kind:'tier',tier:'fast'}},lastCompute:[]}), {mode:0o600});
+  assert.deepEqual(json(['get','newHobkin','--live'], home).summary,results.newHobkin);
+  assert.deepEqual(json(['get','newHobkin','--live'], other).summary,{engine:'tier',tier:'fast',hasFolder:true});
+  assert.deepEqual(json(['get','lastCompute','--live'], other).summary,{rows:[],truncated:false});
+  assert.deepEqual(json(['get','lastCompute','--live'], home).summary,results.lastCompute);
 });
 
 test('live preferences distinguish authenticated window evidence from saved choices and effective runtime', async t => {
@@ -338,7 +348,7 @@ test('live preferences distinguish authenticated window evidence from saved choi
   t.after(() => server.close());
   mkdirSync(join(home, 'client'), { recursive: true });
   writeFileSync(join(home, 'client', 'host.json'), JSON.stringify({ port: server.address().port, pid: process.pid, token }), { mode: 0o600 });
-  for (const key of ['newHobkin', 'lastCompute', 'agents', 'feedback', 'credential', 'movement.draft']) await assert.rejects(run('get', key, '--live', '--json'), /live/i);
+  for (const key of ['agents', 'feedback', 'credential', 'movement.draft']) await assert.rejects(run('get', key, '--live', '--json'), /live/i);
   await assert.rejects(runWindowPreferences(join(home, 'wrong-home'), ['get', 'movement', '--live']), /Cannot verify/);
   await assert.rejects(run('get', 'movement', '--live', '--live'), /Usage:/);
   await assert.rejects(run('set', 'movement', 'still', '--live'), /Invalid settings mutation/);

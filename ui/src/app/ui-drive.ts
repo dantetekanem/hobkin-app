@@ -62,6 +62,8 @@ import { isUiDriveSettingsAction, type LiveSettingsAction, type LiveSettingsRece
 import { isUiDriveWorkAction, isUiDriveWorkView, matchesWorkReceipt, workOverlay, type OpenWorkAction, type WorkOverlay } from '#shared/protocol/ui-drive-work.ts'
 import type { WorkLanding } from './work-window.ts'
 import { runSettingsDriveAction } from './settings-drive-binding.ts'
+import { isLaunchHintKey } from 'hobkin/src/cli/launch-defaults-projection.mjs'
+import { matchesSettingsReceipt } from '#shared/protocol/ui-drive-settings.ts'
 
 type Screen = Extract<UiDriveAction, { kind: 'open' }>['screen']
 export type Control = { key: string; owner: object; binding?: object; workflowId?: string; integrationTarget?: {id:string;screen:string}; role: string; label: string; disabled: boolean; gestures?: UiDriveGesture[]; selected?: boolean }
@@ -79,6 +81,8 @@ export interface UiDriveObservation {
   /** Internal identity only; the drive replaces it with an opaque selection token. */
   selection: string | null
   overlayStack?: UiDriveView['overlayStack']
+  /** Private identity and redacted value of the actual mounted launch form. */
+  launchHint?: {node: object; encoded: string}
   /** Private, independent proof of the sole currently exposed Work sheet. */
   reviewSeat?: object
   reviewIdentity?: string
@@ -187,6 +191,7 @@ const sameControl = (a: Control, b: Control) =>
   a.owner === b.owner && a.binding === b.binding && a.workflowId === b.workflowId && a.integrationTarget?.id === b.integrationTarget?.id && a.integrationTarget?.screen === b.integrationTarget?.screen && a.key === b.key && a.disabled === b.disabled && a.role === b.role && a.label === b.label && a.selected === b.selected && a.gestures?.join() === b.gestures?.join()
 const same = (a: UiDriveObservation, b: UiDriveObservation) =>
   a.owner === b.owner && a.screen === b.screen && a.homeIdentity === b.homeIdentity && a.routeKey === b.routeKey && a.visible === b.visible && a.focus === b.focus && a.overlay === b.overlay &&
+  a.launchHint?.node === b.launchHint?.node && a.launchHint?.encoded === b.launchHint?.encoded &&
   a.surface === b.surface && a.menu === b.menu && a.filter === b.filter && a.pointed === b.pointed && a.selection === b.selection &&
   a.selectedEntity?.kind === b.selectedEntity?.kind && a.selectedEntity?.id === b.selectedEntity?.id && a.selectedTab === b.selectedTab && a.focusedControl === b.focusedControl &&
   a.integrationRoute?.id === b.integrationRoute?.id && a.integrationRoute?.screen === b.integrationRoute?.screen &&
@@ -1412,6 +1417,27 @@ export function createUiDrive(port: WindowPort) {
         return result(receipt)
       } catch { return failure('unavailable') }
       finally { signal?.removeEventListener('abort',abort); settingsController=undefined; watchSettings=undefined; busy=false }
+    }
+    // Launch hints are a passive, independently guarded native form read. Unlike
+    // ordinary settings the native form itself may be the sole dialog owner.
+    if (action.kind === 'read-setting' && isLaunchHintKey(action.key)) {
+      if (!isUiDriveSettingsAction(action) || !port.applyLiveSettings || !before.visible) return unavailable()
+      busy = true
+      const routeAt = routeChanges, intentAt = port.takeover?.(), screenAt = before.screen, ownerAt = before.owner, revisionAt = revision
+      const controller = settingsController = new AbortController()
+      const abort = () => controller.abort()
+      signal?.addEventListener('abort', abort, {once:true})
+      try {
+        const result = await port.applyLiveSettings(action, controller.signal)
+        const after = capture()
+        if (disposed || signal?.aborted || controller.signal.aborted || !(wireReady?.() ?? true) || revision !== revisionAt || routeAt !== routeChanges || intentAt !== port.takeover?.() || screenAt !== after.screen || ownerAt !== after.owner || before.launchHint?.node !== after.launchHint?.node || before.launchHint?.encoded !== after.launchHint?.encoded || !after.visible) return stale()
+        const settings = {kind:'read-setting' as const, key:action.key, ...result}
+        if (!matchesSettingsReceipt(action, settings)) return unavailable()
+        const applied = settings.status === 'applied'
+        if (applied && (!before.launchHint || JSON.stringify(settings.value) !== before.launchHint.encoded)) return unavailable()
+        return {ok:true,view:{screen:applied?'settings-preference':'unavailable',revision,visible:applied,focus:null,overlay:null,selection:null,settings}}
+      } catch { return unavailable() }
+      finally { signal?.removeEventListener('abort',abort); settingsController=undefined; busy=false }
     }
     if (isUiDriveSettingsAction(action)) {
       if (!port.applyLiveSettings) return unavailable()

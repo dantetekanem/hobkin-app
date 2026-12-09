@@ -184,7 +184,59 @@ test('public settings journey: committed section, live store read, exact save an
   const unblocked=await success('settings','reset','movement','--if-version',covered.version)
   assert.deepEqual(unblocked.window,{status:'applied',version:unblocked.version})
   assert.equal(useSettings.getState().movement,'system')
-  for(const key of ['browser','secret','futureKey','usageEvents','feedback','agents','dailyTokens','newHobkin'])await failure('settings','get',key,'--live')
+  for(const key of ['browser','secret','futureKey','usageEvents','feedback','agents','dailyTokens'])await failure('settings','get',key,'--live')
+  // No form open: saved launch defaults are hints, never the active selection.
+  assert.equal((await success('settings','get','newHobkin','--live')).window.status,'unavailable')
+  assert.equal((await success('settings','get','lastCompute','--live')).window.status,'unavailable')
+  const {useNewHobkin} = await import('../src/features/hobkins/store.ts')
+  const hint = {form:'chat',engine:'tier',tier:'max',folder:'project',machine:'named',subagents:'local',workspace:'present',source:'project',admission:'not observed'}
+  useNewHobkin.getState().openSheet()
+  const dialog = page.overlayStack('dialog')[0]!
+  const mountForm=()=>{
+    const node=page.mark('launch','form',{'data-launch-hints':JSON.stringify(hint),'data-launch-hints-epoch':String(store.getState().epoch)})
+    node.parentElement=dialog
+    const matches=node.matches;node.matches=selector=>selector==='form'||matches(selector)
+    return node
+  }
+  let form=mountForm()
+  const launch = await success('settings','get','newHobkin','--live')
+  assert.deepEqual(launch.window,{status:'applied',value:hint})
+  assert.deepEqual(launch.effective,{status:'not observed'})
+  assert.deepEqual((await success('settings','get','lastCompute','--live')).window,{status:'applied',value:hint})
+  // Replace the saved file during the exact admitted form read; never pair a new
+  // selection with an old revision in the production CLI's combined result.
+  const beforeLaunchRead = readFileSync(path)
+  const queryAll = page.document.querySelectorAll.bind(page.document)
+  let replaceSaved = true
+  Object.defineProperty(page.document,'querySelectorAll',{configurable:true,value:(selector:string)=>{
+    if (selector==='[data-launch-hints]' && replaceSaved) {
+      replaceSaved=false
+      writeFileSync(path, JSON.stringify({...remaining,newHobkin:{cwd:'~',engine:{kind:'tier',tier:'fast'}}}),{mode:0o600})
+    }
+    return queryAll(selector)
+  }})
+  try {
+    const replaced = await success('settings','get','newHobkin','--live')
+    assert.equal(replaced.version,hash(beforeLaunchRead));assert.deepEqual(replaced.window,{status:'stale'})
+  } finally {
+    Object.defineProperty(page.document,'querySelectorAll',{configurable:true,value:queryAll})
+    writeFileSync(path,beforeLaunchRead,{mode:0o600})
+  }
+  let formReads=0
+  Object.defineProperty(page.document,'querySelectorAll',{configurable:true,value:(selector:string)=>{
+    if (selector==='[data-launch-hints]' && ++formReads===3) {
+      form.isConnected=false
+      form=mountForm() // same selection, different native form
+    }
+    return queryAll(selector)
+  }})
+  try {
+    const replacedForm=await success('settings','get','newHobkin','--live')
+    assert.deepEqual(replacedForm.window,{status:'stale'})
+  } finally { Object.defineProperty(page.document,'querySelectorAll',{configurable:true,value:queryAll}) }
+  form.attrs.set('data-launch-hints-epoch',String(store.getState().epoch-1));page.changed()
+  assert.equal((await success('settings','get','newHobkin','--live')).window.status,'unavailable')
+  form.isConnected=false;page.overlayStack();useNewHobkin.getState().closeSheet()
   assert.equal(useSettings.getState().sound,false);assert.equal(useSettings.getState().usageEvents,false);assert.equal(useSettings.getState().feedback,false)
   assert.deepEqual(await canonical(),policyBefore)
   // B32: headless inventory is independent of the window; opening the exact existing backup

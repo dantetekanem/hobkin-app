@@ -918,10 +918,9 @@ function WhatLeaves() {
   // On the real home the switch is hobkin's own upload setting; elsewhere it stays the window's and says so.
   const upload = useUsageUpload()
   const usage = usageSwitch(upload.host, usageEvents)
-  const count = Number(usage.checked) + Number(feedback)
 
   return (
-    <Tile name="What leaves this Mac" value={count === 0 ? 'Nothing' : count === 1 ? 'One thing' : 'Two things'} className="col-span-6 @max-[820px]:col-span-2">
+    <Tile name="What leaves this Mac" value="Separate permissions" className="col-span-6 @max-[820px]:col-span-2">
       <div className="grid flex-1 grid-cols-2 items-start gap-x-8 gap-y-3 @max-[820px]:grid-cols-1">
         <SwitchRow
           label="Usage events"
@@ -933,7 +932,7 @@ function WhatLeaves() {
           label="Feedback"
           checked={feedback}
           onChange={setFeedback}
-          says="Sending feedback from the app is not built yet. Nothing is sent until it is, and then only after you read exactly what goes."
+          says="This is a saved window preference only. The separate feedback outbox has its own sending policy; reports require approval of their exact contents before sending. The CLI’s settings get feedback shows its policy without exposing report contents."
         />
       </div>
       <p className="text-[12px] text-muted-foreground">Your model provider and the tools you connect also see what agents work on.</p>

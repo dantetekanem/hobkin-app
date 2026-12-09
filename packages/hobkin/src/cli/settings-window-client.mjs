@@ -2,6 +2,7 @@
 // the packaged CLI, the host and the renderer can use the same grammar.
 import { isSoundPreviewResult } from './sound-preview-contract.mjs';
 import { getPreferenceSchema, isPreference, isPreferenceVersion } from './ui-preferences-contract.mjs';
+import { isLaunchHintKey, isMountedLaunchHint } from './launch-defaults-projection.mjs';
 
 export const SETTINGS_SECTION_LABELS = Object.freeze({
   appearance: 'Day and night', models: 'Models', agents: 'Agents at once', browser: 'Browser',
@@ -15,8 +16,9 @@ export const SETTINGS_SECTION_LABELS = Object.freeze({
 export const SETTINGS_SECTIONS = Object.freeze(Object.keys(SETTINGS_SECTION_LABELS));
 export const settingsSection = value => typeof value === 'string' && Object.hasOwn(SETTINGS_SECTION_LABELS, value);
 // Local mirrors (including privacy/work flags) are not effective window preferences.
-export const isLivePreferenceKey = key => getPreferenceSchema(key)?.source === 'window-preference';
-const effective = (key, value) => isLivePreferenceKey(key) && (isPreference(key, value) || (value === null && getPreferenceSchema(key).default === null));
+const isRefreshPreferenceKey = key => getPreferenceSchema(key)?.source === 'window-preference';
+export const isLivePreferenceKey = key => isRefreshPreferenceKey(key) || isLaunchHintKey(key);
+const effective = (key, value) => isLaunchHintKey(key) ? isMountedLaunchHint(key, value) : isRefreshPreferenceKey(key) && (isPreference(key, value) || (value === null && getPreferenceSchema(key).default === null));
 const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
 const keys = (value, ...names) => record(value) && Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name));
 const statuses = ['applied', 'pending', 'stale', 'unavailable'];
@@ -24,7 +26,7 @@ export const isSettingsReturnScreen = value => ['home','reports','routines','act
 export function isUiDriveSettingsAction(a) {
   if (!record(a)) return false;
   switch (a.kind) {
-    case 'refresh-settings': return keys(a, 'kind', 'key', 'version') && isLivePreferenceKey(a.key) && isPreferenceVersion(a.version);
+    case 'refresh-settings': return keys(a, 'kind', 'key', 'version') && isRefreshPreferenceKey(a.key) && isPreferenceVersion(a.version);
     case 'close-settings': case 'sound-preview': return keys(a, 'kind');
     case 'open-settings': return keys(a, 'kind') || (keys(a, 'kind', 'section') && settingsSection(a.section));
     case 'read-setting': return keys(a, 'kind', 'key') && isLivePreferenceKey(a.key);
@@ -37,7 +39,7 @@ export function isUiDriveSettingsReceipt(r) {
   if (r.kind === 'close-settings') return r.status === 'applied' ? keys(r, 'kind', 'status', 'returnedTo') && isSettingsReturnScreen(r.returnedTo) : keys(r, 'kind', 'status');
   if (r.kind === 'sound-preview') return r.status === 'applied' ? keys(r,'kind','status','preview') && isSoundPreviewResult(r.preview) : keys(r,'kind','status');
   if (!isLivePreferenceKey(r.key)) return false;
-  if (r.kind === 'refresh-settings') return r.status === 'applied' ? keys(r, 'kind', 'status', 'key', 'version') && isPreferenceVersion(r.version) : keys(r, 'kind', 'status', 'key');
+  if (r.kind === 'refresh-settings') return isRefreshPreferenceKey(r.key) && (r.status === 'applied' ? keys(r, 'kind', 'status', 'key', 'version') && isPreferenceVersion(r.version) : keys(r, 'kind', 'status', 'key'));
   if (r.kind === 'read-setting') return r.status === 'applied' ? keys(r, 'kind', 'status', 'key', 'value') && effective(r.key, r.value) : keys(r, 'kind', 'status', 'key');
   return false;
 }

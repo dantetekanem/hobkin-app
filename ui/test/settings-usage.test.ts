@@ -29,13 +29,16 @@ test("on the real home the switch is hobkin's own setting, and elsewhere it stay
 
   const onReal = usageSwitch(realHome, false)
   assert.deepEqual([onReal.checked, onReal.onHost], [true, true], "hobkin's value, not the window's")
+  assert.match(onReal.says, /once enrolled.*Enrollment and delivery are not shown/)
+  assert.match(usageSwitch({ upload: false, saves: true }, true).says, /Host does not allow upload/)
 
   const onOther = usageSwitch(otherHome, true)
   assert.deepEqual([onOther.checked, onOther.onHost], [true, false], "the window's own value")
-  assert.match(onOther.says, /nothing is sent/)
+  assert.match(onOther.says, /saved window preference.*not observed/)
 
   const noHost = usageSwitch(null, false)
   assert.deepEqual([noHost.checked, noHost.onHost], [false, false])
+  assert.match(noHost.says, /Upload policy is unknown/)
   assert.notEqual(noHost.says, onReal.says, "it says the switch is not hobkin's yet")
 })
 

@@ -68,6 +68,8 @@ import { isLive } from '@/lib/host/state.ts'
 import { useTour } from '@/features/tour/store.ts'
 import { useVoice } from '@/features/voice/store.ts'
 import { applyLiveSettings } from '@/features/settings/live-window.ts'
+import { isLaunchHintKey } from 'hobkin/src/cli/launch-defaults-projection.mjs'
+import { mountedLaunchHints } from '@/features/hobkins/operator-launch-hints.ts'
 import { openMountedReport } from './report-window.ts'
 import { openMountedWork } from './work-window.ts'
 import { openMountedLudicrous } from './ludicrous-window.ts'
@@ -234,7 +236,11 @@ function observe(page: Document): UiDriveObservation {
   const focus = !overlay ? pane : layers?.top ?
     page.hasFocus() && page.activeElement && drawn(page.activeElement) && layers.top.node.contains(page.activeElement) ? 'overlay' : null :
     pane === 'overlay' ? pane : null
-  return { canvasWindowClear: Boolean(visible && !hold && !protection && !overlayStack.length), screen: content ? screen : 'unavailable', routeKey: content ? key : undefined, owner, visible, focus, overlay, selection, controls, shortcuts,
+  const launchForms = visible ? [...page.querySelectorAll<HTMLElement>('[data-launch-hints]')].filter(node => drawn(node)) : []
+  const launchNode = launchForms.length === 1 ? launchForms[0] : undefined
+  const launchBytes = launchNode?.getAttribute('data-launch-hints')
+  const launchHint = launchNode && launchBytes && launchBytes.length <= 512 ? {node:launchNode, encoded:launchBytes} : undefined
+  return { launchHint, canvasWindowClear: Boolean(visible && !hold && !protection && !overlayStack.length), screen: content ? screen : 'unavailable', routeKey: content ? key : undefined, owner, visible, focus, overlay, selection, controls, shortcuts,
     reviewSeat:mountedReview,reviewIdentity,reviewPanel, reviewShortcutFocusRestored:mountedReview?.shortcutFocusRestored?.(), memoryMenu, workSheet, workMenu, overlayStack: visible ? overlayStack : undefined, selectedTab, selectedEntity, controlStates: states?.states, focusedControl: states?.focus }
 }
 
@@ -401,7 +407,25 @@ export function createMountedUiDrive(page: Document = document) {
       if (isColorVerbsAction(action)) return applyColorVerbsSettings(action,signal)
       return applyReadingsSettings(action,signal)
     },
-    applyLiveSettings: (action, signal) => typeof document !== 'undefined' && page === document ? applyLiveSettings(action, signal) : Promise.resolve({status: 'unavailable'}),
+    applyLiveSettings: (action, signal) => {
+      if (typeof document === 'undefined' || page !== document) return Promise.resolve({status:'unavailable'})
+      if (action.kind !== 'read-setting' || !isLaunchHintKey(action.key)) return applyLiveSettings(action, signal)
+      const origin = hostStore.getState()
+      const current = () => {
+        const host = hostStore.getState(), view = useView.getState()
+        return !signal.aborted && page.visibilityState === 'visible' && isLive(host) && host.snapshotReady && host.snapshot.connection === 'connected' && !!origin.home && host.home === origin.home && host.epoch === origin.epoch && host.owner === origin.owner && !useSetup.getState().open && !useTour.getState().open && !useVoice.getState().open && !view.veil && !view.spotlight
+      }
+      return mountedLaunchHints(page, action.key, origin.epoch, (node, form) => {
+        if (!drawn(node, false, true)) return false
+        const layers = observedOverlays(page, element => drawn(element, true))
+        if (form === 'chat') {
+          const dialog = layers.top?.node
+          return useNewHobkin.getState().open && node.matches('form') && layers.stack.length === 1 && layers.top?.kind === 'dialog' && !!dialog?.contains(node) && ![...page.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"], [role="listbox"]')].some(other => other !== dialog && (drawn(other, true) || other.matches('dialog[open]')))
+        }
+        const view = observe(page)
+        return layers.stack.length === 0 && view.screen === 'ludicrous' && !view.overlay && !view.surface && !!(view.owner as HTMLElement | null)?.contains(node)
+      }, current)
+    },
     driveQuestion: (action,before,signal) => {
       const host=hostStore.getState()
       if (page!==document || !isLive(host) || !host.snapshotReady || host.snapshot.connection!=='connected' || signal.aborted) return
@@ -528,7 +552,7 @@ export function createMountedUiDrive(page: Document = document) {
       })]
       // Attribute observation is restricted to shell ownership and entitlement, never text or input values.
       const observer = new MutationObserver(changed)
-      observer.observe(page, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-native-canvas-menu','data-native-canvas-key','data-native-menu-item','data-native-menu-version','data-native-menu-trigger','data-native-menu-popup','data-native-menu-label','data-native-menu-policy','data-native-menu-method','data-world-drive-root','data-world-island','data-world-agent','data-world-started-at','data-world-slug','data-project-drive-kind','data-project-drive-slug','data-ui-file-viewer', 'data-ui-file-generation', 'data-ui-file-status', 'data-ui-link-handoff', 'data-ui-link-target', 'data-ui-native-destination', 'data-ui-native-review', 'data-ui-native-address', 'data-review-id', 'data-file', 'href', 'data-active-canvas-screen', 'data-canvas-board', 'data-canvas-content', 'data-ui-home-control', 'data-ui-home-external', 'data-ui-home-draft', 'data-ui-home-selected', 'data-ui-home-tour', 'data-ui-home-tour-at', 'data-ui-home-guide', 'data-ui-home-tip', 'aria-pressed', 'data-ui-drive-content', 'data-ui-drive-selection', 'data-digest-review-head', 'data-digest-loaded-review', 'data-digest-loaded-head', 'data-ui-drive-entity-kind', 'data-ui-drive-entity-id', 'data-ui-drive-overlay', 'data-setup-step', 'data-setup-line', 'data-setup-ask', 'data-setup-ready', 'data-ui-drive-control', 'data-ui-drive-hold', 'data-detail', 'data-ui-drive-tab', 'data-ui-drive-integration-tab', 'data-ui-drive-integration', 'data-ui-drive-reviewed-frame', 'src', 'sandbox', 'data-spotlight-key', 'data-chosen', 'data-ui-drive-shown-agent', 'data-agent-pane', 'data-agent-grid', 'data-layout-line', 'data-layout-after', 'data-layout-conversation-divider', 'data-resizing', 'aria-valuenow', 'data-ui-drive-agent', 'data-agent-row', 'data-base-ui-inert', 'data-ending-style', 'aria-hidden', 'aria-disabled', 'aria-expanded', 'aria-selected', 'aria-current', 'aria-checked', 'checked', 'data-open', 'data-closed', 'inert', 'hidden', 'disabled', 'role', 'open'] })
+      observer.observe(page, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-native-canvas-menu','data-native-canvas-key','data-native-menu-item','data-native-menu-version','data-native-menu-trigger','data-native-menu-popup','data-native-menu-label','data-native-menu-policy','data-native-menu-method','data-world-drive-root','data-world-island','data-world-agent','data-world-started-at','data-world-slug','data-project-drive-kind','data-project-drive-slug','data-ui-file-viewer', 'data-ui-file-generation', 'data-ui-file-status', 'data-ui-link-handoff', 'data-ui-link-target', 'data-ui-native-destination', 'data-ui-native-review', 'data-ui-native-address', 'data-review-id', 'data-file', 'href', 'data-active-canvas-screen', 'data-canvas-board', 'data-canvas-content', 'data-ui-home-control', 'data-ui-home-external', 'data-ui-home-draft', 'data-ui-home-selected', 'data-ui-home-tour', 'data-ui-home-tour-at', 'data-ui-home-guide', 'data-ui-home-tip', 'aria-pressed', 'data-ui-drive-content', 'data-ui-drive-selection', 'data-digest-review-head', 'data-digest-loaded-review', 'data-digest-loaded-head', 'data-ui-drive-entity-kind', 'data-ui-drive-entity-id', 'data-ui-drive-overlay', 'data-setup-step', 'data-setup-line', 'data-setup-ask', 'data-setup-ready', 'data-ui-drive-control', 'data-ui-drive-hold', 'data-detail', 'data-ui-drive-tab', 'data-ui-drive-integration-tab', 'data-ui-drive-integration', 'data-ui-drive-reviewed-frame', 'src', 'sandbox', 'data-spotlight-key', 'data-chosen', 'data-ui-drive-shown-agent', 'data-agent-pane', 'data-agent-grid', 'data-layout-line', 'data-layout-after', 'data-layout-conversation-divider', 'data-resizing', 'aria-valuenow', 'data-ui-drive-agent', 'data-agent-row', 'data-base-ui-inert', 'data-launch-hints', 'data-launch-hints-epoch', 'data-ending-style', 'aria-hidden', 'aria-disabled', 'aria-expanded', 'aria-selected', 'aria-current', 'aria-checked', 'checked', 'data-open', 'data-closed', 'inert', 'hidden', 'disabled', 'role', 'open'] })
       const events = ['focusin', 'focusout', 'visibilitychange', 'change', 'transitionend', 'animationend', 'scroll'] as const
       events.forEach(event => page.addEventListener(event, changed, true))
       const intentEvents = ['pointerdown','keydown','input'] as const
