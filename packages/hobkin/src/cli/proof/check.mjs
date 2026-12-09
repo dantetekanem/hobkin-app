@@ -1,11 +1,12 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readProject } from '../work/store.mjs';
 import { startProcess } from './child.mjs';
-import { isRunId, newRunId, openRecord, proofsFolder, readRun, recordStopped, runCounts, runFolder } from './record.mjs';
+import { isRunId, newRunId, openRecord, proofsFolder, readRun, runCounts, runFolder } from './record.mjs';
+import { readProofRecord } from './inspect-store.mjs';
 import { readSany } from './sany.mjs';
 import { modelLine, readCfg, readSpec } from './spec.mjs';
 import { proofFrom, readToolbox, tlapmArguments } from './tlaps.mjs';
@@ -95,7 +96,7 @@ function git(cwd, args) {
  * The spec and cfg on disk, and the folder their paths in the record are relative to: the spec's git checkout, else its
  * folder. Without `--cfg`, the cfg is the one named like the spec beside it, when there is one.
  */
-function locate({ spec, cfg, root, cwd }) {
+function locate({ spec, cfg, root, cwd, exactCfg = false }) {
   const base = root ?? cwd;
   const asked = resolve(base, spec);
   if (!existsSync(asked)) throw Error(`There is no spec at ${asked}.`);
@@ -104,7 +105,7 @@ function locate({ spec, cfg, root, cwd }) {
   const beside = join(dirname(specPath), `${basename(specPath, '.tla')}.cfg`);
   let cfgPath = null;
   if (cfg) cfgPath = realpathSync(resolve(base, cfg));
-  else if (existsSync(beside)) cfgPath = beside;
+  else if (!exactCfg && existsSync(beside)) cfgPath = beside;
 
   const checkout = git(dirname(specPath), ['rev-parse', '--show-toplevel']);
   const folder = checkout ? realpathSync(checkout) : dirname(specPath);
@@ -160,26 +161,36 @@ const pidAlive = pid => {
   }
 };
 
-const signal = (pid, name) => {
-  try {
-    process.kill(pid, name);
-  } catch {
-    // Gone already.
-  }
-};
-
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 
-const readPid = path => {
+// Only the actual run process acts on this request, never a possibly recycled process id.
+const nonce = () => randomBytes(24).toString('hex');
+const token = value => typeof value === 'string' && /^[a-f0-9]{48}$/.test(value);
+function localJson(path) {
   try {
-    const pid = Number.parseInt(readFileSync(path, 'utf8'), 10);
-    return Number.isInteger(pid) && pid > 0 ? pid : null;
-  } catch {
-    return null;
-  }
-};
+    const entry = lstatSync(path);
+    if (!entry.isFile() || entry.nlink !== 1 || entry.size > 1024 || realpathSync(path) !== path) return null;
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch { return null; }
+}
 
 const lockPath = home => join(proofsFolder(home), 'tlc.lock');
+
+/** Repeat uses the same TLC slot, but refuses rather than waiting and retains it across admission. */
+export function tryProofLock(home, id) {
+  const path = lockPath(home);
+  try {
+    writeFileSync(path, JSON.stringify({ pid: process.pid, id }), { flag: 'wx' });
+  } catch (error) {
+    if (error.code === 'EEXIST') return null;
+    throw error;
+  }
+  return () => {
+    try {
+      if (JSON.parse(readFileSync(path, 'utf8')).id === id) rmSync(path, { force: true });
+    } catch { /* Already gone. */ }
+  };
+}
 
 /** The lock that keeps one TLC running at a time. A holder whose process is gone, or whose run has ended, holds nothing. */
 async function takeLock(home, id, { onWait, stopped }) {
@@ -322,9 +333,18 @@ export async function runCheck({
   tools,
   signal: stopSignal,
   env = process.env,
+  repeatGuard,
+  onAdmission,
 }) {
-  const place = locate({ spec, cfg, root, cwd });
+  let place = repeatGuard ? null : locate({ spec, cfg, root, cwd });
   const found = tools ?? await toolsOnMachine(home, env);
+  if (repeatGuard) {
+    await repeatGuard();
+    place = locate({ spec, cfg, root, cwd, exactCfg: true });
+  }
+  if (repeatGuard && (place.root !== root || place.specRel !== spec || place.cfgRel !== cfg || git(root, ['rev-parse', 'HEAD']) !== head)) {
+    throw Error('Repeat checkout changed before admission.');
+  }
   // A spec with a proof EXTENDS TLAPS, whose module only tlapm brings.
   const library = tlapsLibrary(found.tlapm);
   const checkedHead = checkedCheckout(place, head);
@@ -347,6 +367,10 @@ export async function runCheck({
     root: place.root,
   });
   const { run, emit, folder } = record;
+  const canonicalFolder = realpathSync(folder);
+  const owner = nonce();
+  writeFileSync(join(folder, 'stop-owner.json'), JSON.stringify({ owner }), { flag: 'wx', mode: 0o600 });
+  onAdmission?.(run.id);
   const log = (text, tone, detail) => emit(defined({ type: 'log', text, tone, detail }));
   const step = (which, state, note) => emit({ type: 'step', step: which, state, note });
   emit({ type: 'definitions', definitions: parts.definitions });
@@ -362,6 +386,14 @@ export async function runCheck({
   stopSignal?.addEventListener('abort', onAbort, { once: true });
   if (stopSignal?.aborted) onAbort();
   const timer = setTimeout(() => stop(`Stopped at the time limit of ${plural(minutes, 'minute')}.`), minutes * 60000);
+  let stopRequest;
+  const requests = setInterval(() => {
+    const request = localJson(join(canonicalFolder, 'stop-request.json'));
+    if (!stopping && request?.owner === owner && token(request.request)) {
+      stopRequest = request.request;
+      stop('Stopped by the user.');
+    }
+  }, POLL_MS);
 
   /** Java or tlapm, with its pid kept beside the run's so `stop` can end it. */
   const runTool = async (command, args, handlers = {}) => {
@@ -422,7 +454,7 @@ export async function runCheck({
   /** TLC's check: how it ended, or null when it was stopped. */
   const modelCheck = async () => {
     const rules = rulesOf(cfgInfo, words);
-    const release = await takeLock(home, run.id, {
+    const release = repeatGuard ? () => {} : await takeLock(home, run.id, {
       onWait: holder => log(`Waiting for run ${holder} to finish: one TLC check runs at a time`, 'running'),
       stopped: () => Boolean(stopping),
     });
@@ -588,6 +620,7 @@ export async function runCheck({
   /** Ends the record: the steps still open, the closing line, the end event and `result.json`. */
   const settle = () => {
     clearTimeout(timer);
+    clearInterval(requests);
     stopSignal?.removeEventListener('abort', onAbort);
     if (stopping) Object.assign(ending, { outcome: 'stopped', message: stopping, broken: undefined });
 
@@ -603,11 +636,14 @@ export async function runCheck({
     const specHash = sha256(place.spec);
     record.finish(defined({
       ...extra,
+      stopRequest,
       checkedHead: checkedHead && checkedCheckout(place, head) === checkedHead ? checkedHead : undefined,
       specHash,
       cfgHash: place.cfg ? sha256(place.cfg) : undefined,
       counts: runCounts({ ...run, specHash }, { head: run.head, specHash }),
     }));
+    rmSync(join(folder, 'stop-owner.json'), { force: true });
+    rmSync(join(folder, 'stop-request.json'), { force: true });
   };
 
   try {
@@ -648,29 +684,33 @@ export function checkProof({ home, spec, cfg, project, item, head, root, minutes
 }
 
 /**
- * `hobkin proof stop <id>`: ends the run's process and its Java within 2 seconds and records `stopped`. The run's own
- * process records the stop when it can. When it does not go in time, it is killed, and the stop is recorded here.
+ * `hobkin proof stop <id>` asks the exact run process to stop its own tools. Pids on disk are not authority to signal;
+ * a stale, copied or old-format record is refused, never marked stopped without the worker's acknowledgement.
  */
-export async function stopProof({ home, id }) {
+export async function requestProofStop({ home, id }) {
   if (!isRunId(id)) throw Error(`${id} is not a proof run id.`);
+  home = realpathSync(home);
+  const observed = await readProofRecord(home, id);
+  if (observed.status === 'saved') return { message: `Run ${id} had already ended: ${observed.result.outcome}.` };
+  const refuse = () => ({ status: 'refused', message: `Run ${id} did not acknowledge Stop. No process was signaled by the stop command.` });
+  if (observed.status !== 'unfinished') return refuse();
   const folder = runFolder(home, id);
-  const ended = readRun(home, id);
-  if (ended) return { message: `Run ${id} had already ended: ${ended.outcome}.` };
-  if (!existsSync(folder)) throw Error(`There is no proof run ${id}.`);
-
-  const pid = readPid(join(folder, 'pid'));
-  const java = readPid(join(folder, 'java.pid'));
-  // A run in this very process, as in a test, is stopped through its signal, never by killing this process.
-  if (pid && pid !== process.pid && pidAlive(pid)) {
-    signal(pid, 'SIGTERM');
-    for (let waited = 0; pidAlive(pid) && waited < STOP_WAIT_MS; waited += POLL_MS) await sleep(POLL_MS);
-    if (pidAlive(pid)) {
-      signal(pid, 'SIGKILL');
-      // Its Java started from it a moment ago, so the pid is still Java's. A pid left by a process that ended long
-      // before can belong to another program by now, so it is never signaled.
-      if (java && pidAlive(java)) signal(java, 'SIGKILL');
+  const { owner } = localJson(join(folder, 'stop-owner.json')) ?? {};
+  if (!token(owner)) return refuse();
+  const request = nonce();
+  const path = join(folder, 'stop-request.json');
+  try { writeFileSync(path, JSON.stringify({ owner, request }), { flag: 'wx', mode: 0o600 }); }
+  catch { return refuse(); }
+  for (let waited = 0; waited < STOP_WAIT_MS; waited += POLL_MS) {
+    const current = await readProofRecord(home, id);
+    if (current.status === 'saved') {
+      if (current.result.outcome === 'stopped' && current.result.stopRequest === request) return { message: `Stopped run ${id}.` };
+      break;
     }
+    await sleep(POLL_MS);
   }
-  if (!readRun(home, id)) recordStopped(home, id, 'Stopped by the user.');
-  return { message: `Stopped run ${id}.` };
+  if (localJson(path)?.request === request) rmSync(path, { force: true });
+  return refuse();
 }
+
+export const stopProof = requestProofStop;

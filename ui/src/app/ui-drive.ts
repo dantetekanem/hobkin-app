@@ -1,5 +1,7 @@
 import type { AutoresearchLaunch, AutoresearchLaunchReceipt } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
 import { isAutoresearchDetail, matchesAutoresearchReceipt, type AutoresearchReceipt } from 'hobkin/src/cli/autoresearch-window-contract.mjs'
+import { isOpenProofAction, matchesProofWindow, type OpenProofAction } from 'hobkin/src/cli/proof/window-contract.mjs'
+import type { ProofLanding } from '@/features/proofs/proof-window.ts'
 import { isSetupProjectAction, isSetupProjectView, type SetupProjectAction, type SetupProjectView } from 'hobkin/src/cli/work/setup-project-window-contract.mjs'
 import { isUiDriveGoalWindowAction,matchesGoalWindowReceipt,type OpenGoalWindowAction } from 'hobkin/src/cli/work/goal-window-contract.mjs'
 import { isGoalWindowView } from 'hobkin/src/cli/work/goal-window-view.mjs'
@@ -83,6 +85,7 @@ export interface UiDriveObservation {
 }
 
 interface WindowPort {
+  openProof?(action:OpenProofAction, before:UiDriveObservation, mayAct:()=>boolean):ProofLanding|undefined
   driveNativeWindow?(action:NativeWindowAction, mayAct:()=>boolean): Promise<NativeWindowReceipt>
   canReload?():boolean
   reloadWindow?():void
@@ -695,6 +698,43 @@ export function createUiDrive(port: WindowPort) {
         }while(now()<deadline)
         return fail('timeout','The requested Action Items view was not observed in time.')
       } finally { watchReport=undefined;busy=false }
+    }
+    if (action.kind === 'open-proof') {
+      if (!isOpenProofAction(action) || !port.openProof || !currentWindow(before) || protectedView(before) || before.surface) return unavailable()
+      if ('adjacent' in action && (before.screen!=='proof' || before.selection!==`proof:${action.id}`)) return unavailable()
+      busy = true
+      const routeAt = routeChanges, intentAt = port.takeover?.(), deadline = now()+2500
+      let owner = before.screen === 'proof' ? before.owner : null, covered = false, replaced = false
+      const track = (next:UiDriveObservation) => {
+        if (!next.visible || protectedView(next) || next.surface) covered = true
+        if (owner && next.screen === 'proof' && next.owner !== owner) replaced = true
+        else if (!owner && next.owner && next.screen === 'proof') owner = next.owner
+      }
+      watchReport = track
+      const mayAct=()=>watchReport===track&&!disposed&&!signal?.aborted&&(wireReady?.()??true)&&!covered&&!replaced&&intentAt===port.takeover?.()&&now()<deadline&&(routeChanges===routeAt&&currentRoute()===before.routeKey || before.routeKey!=='proof'&&routeChanges===routeAt+1&&currentRoute()==='proof')
+      try {
+        if (!mayAct()) return stale()
+        revoke()
+        const landing=port.openProof(action,before,mayAct)
+        if (!landing) return unavailable()
+        do {
+          const next=capture()
+          if (!mayAct()) return stale()
+          if (currentWindow(next) && next.screen==='proof') {
+            const status=landing(next)
+            if (!mayAct()) return stale()
+            if (status==='unavailable') return unavailable()
+            if (status!=='pending') {
+              const after=capture()
+              if (!mayAct() || !currentWindow(after) || after.owner!==next.owner || after.selection!==`proof:${status.id}`) return stale()
+              const view:UiDriveView={screen:'proof',revision,visible:true,focus:null,overlay:null,selection:null,overlayStack:[],proofWindow:status}
+              return matchesProofWindow(action,view)?{ok:true,view}:unavailable()
+            }
+          }
+          await port.wait()
+        }while(now()<deadline)
+        return unavailable()
+      }finally {watchReport=undefined;busy=false}
     }
     if (action.kind === 'open-report' || action.kind === 'report-browse' || action.kind === 'report-briefing') {
       if (!(action.kind === 'open-report' ? isUiDriveReportAction(action) && port.openReport : action.kind === 'report-briefing' ? isBriefingAction(action) && port.openBriefing : isBrowseReportsAction(action) && port.openReportBrowse) || !currentWindow(before) || protectedView(before) || before.surface) return unavailable()

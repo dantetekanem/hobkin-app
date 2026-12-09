@@ -77,25 +77,23 @@ async function askJava(exec, path) {
 }
 
 /** Where a JDK may be: JAVA_HOME, then the one setup installed in hobkin's home, then the one macOS's java_home picks, then `java` on the PATH. */
-async function javaCandidates({ home, env, platform, exec }) {
-  const candidates = [];
-  if (env.JAVA_HOME) candidates.push(join(env.JAVA_HOME, 'bin', 'java'));
-  if (home && existsSync(ownJava(home))) candidates.push(ownJava(home));
+async function* javaCandidates({ home, env, platform, exec }) {
+  if (env.JAVA_HOME) yield join(env.JAVA_HOME, 'bin', 'java');
+  if (home && existsSync(ownJava(home))) yield ownJava(home);
   if (platform === 'darwin') {
     try {
       const { stdout } = await exec('/usr/libexec/java_home', []);
-      if (stdout.trim()) candidates.push(join(stdout.trim(), 'bin', 'java'));
+      if (stdout.trim()) yield join(stdout.trim(), 'bin', 'java');
     } catch {
       // No JDK: macOS's java_home fails the same way its /usr/bin/java stub does.
     }
   }
-  candidates.push('java');
-  return candidates;
+  yield 'java';
 }
 
 /** The first Java that runs, with its version. Too old or missing gives the reason in a line instead. */
 export async function findJava({ home, env = process.env, platform = process.platform, exec = defaultExec } = {}) {
-  for (const path of await javaCandidates({ home, env, platform, exec })) {
+  for await (const path of javaCandidates({ home, env, platform, exec })) {
     const found = await askJava(exec, path);
     if (!found) continue;
     if (found.major < MINIMUM_JAVA) return { path: null, problem: `Java ${found.major} is too old. TLC needs Java ${MINIMUM_JAVA} or newer.` };

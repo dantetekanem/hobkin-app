@@ -15,8 +15,6 @@ const RECENT_RUNS = 20
 const MIN_GAP_MS = 500
 /** How often the folder is looked at when the watcher says nothing. */
 const POLL_MS = 1000
-/** How long a stopped process has to end before it is killed. */
-const STOP_GRACE_MS = 2000
 /** A run with no pid file is taken as still running while its events are this fresh. */
 const FRESH_EVENTS_MS = 30000
 
@@ -428,18 +426,21 @@ export class ProofsKeeper {
 export interface ProofRuntime {
   /** Ends a run and records `stopped`. */
   stop?: (input: { home: string; id: string }) => Promise<unknown> | unknown
-  /** Starts a check, as `hobkin proof check` does. */
+  /** Starts a fresh review check. Repeat requests use the guarded saved-run route instead. */
   check?: (input: { home: string; spec: string; cfg?: string; root?: string; project?: string; item?: string; head?: string; minutes?: number }) => Promise<unknown> | unknown
+  /** Repeats an exact saved proof only after the checker has admitted the new run. */
+  again?: (input: { home: string; id: string }) => Promise<unknown> | unknown
   /** Downloads the pinned tools. */
   setup?: (input: { home: string }) => Promise<unknown> | unknown
 }
 
 const FUNCTIONS: { key: keyof ProofRuntime; names: string[] }[] = [
-  { key: 'stop', names: ['stopProof', 'stopRun', 'stopProofRun'] },
+  { key: 'stop', names: ['requestProofStop'] },
   { key: 'check', names: ['checkProof', 'runProofCheck', 'proofCheck', 'check'] },
+  { key: 'again', names: ['startProofAgain'] },
   { key: 'setup', names: ['setupProof', 'setupProofTools', 'proofSetup', 'setup'] },
 ]
-const MODULES = ['check', 'record', 'setup', 'tools']
+const MODULES = ['check', 'again-command', 'record', 'setup', 'tools']
 
 /** The runtime's proof functions through dynamic imports, so a runtime without them leaves the host working. */
 export async function loadProofRuntime(): Promise<ProofRuntime> {
@@ -464,10 +465,6 @@ export interface ProofSeat {
   /** hobkin's home. Throws `Unavailable` while there is none. */
   home: () => string
   runtime?: () => Promise<ProofRuntime>
-  alive?: (pid: number) => boolean
-  kill?: (pid: number, signal: NodeJS.Signals) => void
-  graceMs?: number
-  pauseMs?: number
 }
 
 type ProofCommand = 'proof.get' | 'proof.stop' | 'proof.again' | 'proof.setup'
@@ -478,7 +475,7 @@ const messageOf = (value: unknown): string | null => {
   return typeof message === 'string' ? message : null
 }
 
-export function proofHandlers({ keeper, home, runtime = loadProofRuntime, alive = pidAlive, kill = (pid, signal) => process.kill(pid, signal), graceMs = STOP_GRACE_MS, pauseMs = 50 }: ProofSeat): Pick<HostHandlers, ProofCommand> {
+export function proofHandlers({ keeper, home, runtime = loadProofRuntime }: ProofSeat): Pick<HostHandlers, ProofCommand> {
   const missing = (what: string) => new Unavailable(`The hobkin running now cannot ${what}. Restart hobkin so it loads the version with TLA+ proofs.`)
   const read = (id: string) => {
     const run = keeper.run(id)
@@ -492,67 +489,35 @@ export function proofHandlers({ keeper, home, runtime = loadProofRuntime, alive 
   return {
     'proof.get': ({ id }) => read(id),
     'proof.stop': async ({ id }) => {
-      const folder = join(home(), 'proofs', id)
+      const selectedHome = home()
       const run = read(id)
       if (run.outcome !== 'checking') return { message: `Run ${id} had already ended: ${run.outcome}.` }
-      const pid = readPid(folder)
-      const recorder = (await runtime()).stop
-      // The runtime ends the process and records `stopped`.
-      let recorded = false
-      let failure: unknown = null
-      if (recorder) {
-        try {
-          await recorder({ home: home(), id })
-          recorded = true
-        } catch (error) {
-          failure = error
-        }
-      }
-      // Whatever it did, the process ends within the grace: asked first, then killed.
-      if (pid !== null && alive(pid)) {
-        try {
-          kill(pid, 'SIGTERM')
-        } catch {
-          // Gone already.
-        }
-        for (let waited = 0; alive(pid) && waited < graceMs; waited += pauseMs) await new Promise((resolve) => setTimeout(resolve, pauseMs))
-        if (alive(pid)) {
-          try {
-            kill(pid, 'SIGKILL')
-          } catch {
-            // Gone already.
-          }
-        }
-      }
-      if (!recorded) keeper.stopped.add(id)
+      // Never fall back to signalling on-disk PIDs: the run process must acknowledge the request.
+      const stop = (await runtime()).stop
+      if (!stop) throw missing('safely stop a proof check')
+      if (home() !== selectedHome) throw new Unavailable('The connected proof home changed.')
+      const said = await stop({ home: selectedHome, id })
       refreshed()
-      if (recorded) return { message: `Stopped run ${id}.` }
-      const why = failure instanceof Error ? failure.message : 'this hobkin cannot record it'
-      return { message: `Stopped run ${id}, but it is not recorded as stopped: ${why}.` }
+      return { message: messageOf(said) ?? 'Stop was not confirmed.' }
     },
     'proof.again': async ({ id }) => {
+      const selectedHome = home()
       const run = read(id)
-      const folder = join(home(), 'proofs', id)
-      const check = (await runtime()).check
-      if (!check) throw missing('start a proof check')
-      // The spec and cfg paths are relative to the checkout the run happened in.
-      const { cfg, root } = readJson(join(folder, 'result.json')) ?? {}
-      const said = await check({
-        home: home(),
-        spec: run.spec,
-        ...(typeof cfg === 'string' ? { cfg } : {}),
-        ...(typeof root === 'string' ? { root } : {}),
-        ...(run.project ? { project: run.project } : {}),
-        ...(run.item ? { item: run.item } : {}),
-      })
+      if (run.outcome === 'checking') return { message: 'This run has not ended yet.' }
+      const again = (await runtime()).again
+      if (!again) throw missing('start a proof check again')
+      if (home() !== selectedHome) throw new Unavailable('The connected proof home changed.')
+      const said = await again({ home: selectedHome, id })
       refreshed()
       const started = asObject(said).id
-      return { message: messageOf(said) ?? `Started the check of ${run.spec} again.`, ...(typeof started === 'string' ? { id: started } : {}) }
+      return { message: messageOf(said) ?? 'Proof repeat was not confirmed.', ...(typeof started === 'string' && started !== id ? { id: started } : {}) }
     },
     'proof.setup': async () => {
+      const selectedHome = home()
       const setup = (await runtime()).setup
       if (!setup) throw missing('set up the proof tools')
-      const said = await setup({ home: home() })
+      if (home() !== selectedHome) throw new Unavailable('The connected proof home changed.')
+      const said = await setup({ home: selectedHome })
       await keeper.findTools()
       return { message: messageOf(said) ?? 'The proof tools are ready.' }
     },

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ProofRun, ProofRunSummary, ProofsState } from '#shared/protocol/proofs.ts'
-import { runCommand, useHasHost, useProofs } from '@/lib/host/index.ts'
-import { endedRun, rememberEnded } from './ended-runs.ts'
+import { hostStore, runCommand, useHasHost, useHost, useProofs } from '@/lib/host/index.ts'
+import { endedRun, proofOwner, rememberEnded } from './ended-runs.ts'
 import { SAMPLE_ELAPSED_MS, SAMPLE_PHASES, SAMPLE_PROOFS, SAMPLE_RUNS, SAMPLE_SUMMARIES, type SamplePhase } from './sample.ts'
 
 /**
@@ -27,6 +27,8 @@ export function useProofRuns(): { proofs: ProofsState; live: boolean } {
 export interface ShownRun {
   run: ProofRun | null
   live: boolean
+  /** Exact home and owner epoch of the data, null for the sample. */
+  owner: string | null
   /** A still moment the page reads the run's time at, for the sample. Null while live: the time text reads the clock. */
   now: number | null
   /** The run is whole: `proof.get` answered, or it is the sample. Before that only the slice's summary is known. */
@@ -50,33 +52,36 @@ function useSame<T>(value: T | null): T | null {
 /** The run `id` names, or the newest when it names none. */
 export function useProofRun(id: string | null): ShownRun {
   const { proofs, live } = useProofRuns()
+  const owner = useHost(state => proofOwner(state.home,state.epoch))
   const summary = useSame((id ? proofs.runs.find((run) => run.id === id) : proofs.runs[0]) ?? null)
   const shownId = summary?.id ?? id
   const outcome = summary?.outcome
   const generated = summary?.stats.generated
-  const [whole, setWhole] = useState<{ id: string; run: ProofRun } | null>(null)
-  const [problem, setProblem] = useState<string | null>(null)
+  const [whole, setWhole] = useState<{ owner: string; id: string; run: ProofRun } | null>(null)
+  const [problem, setProblem] = useState<{ owner: string; id: string; message: string } | null>(null)
   const lastAsked = useRef(0)
 
   // Read whole on arriving, again when it ends, and while it checks each time its counts move, at most every REFRESH_MS.
   // A run that ended and was read whole is never asked for again.
   useEffect(() => {
-    if (!live || !shownId || endedRun(shownId)) return
+    if (!live || !shownId || endedRun(owner,shownId)) return
     const wait = outcome === 'checking' ? Math.max(0, lastAsked.current + REFRESH_MS - Date.now()) : 0
     let gone = false
 
     const timer = setTimeout(() => {
+      const current=()=>{const state=hostStore.getState();return proofOwner(state.home,state.epoch)===owner}
+      if (!current()) return
       lastAsked.current = Date.now()
       runCommand('proof.get', { id: shownId }).then(
         (run) => {
-          if (gone) return
-          rememberEnded(run)
-          setWhole({ id: shownId, run })
+          if (gone || !current() || run.id!==shownId) return
+          rememberEnded(owner,run)
+          setWhole({ owner,id: shownId, run })
           setProblem(null)
         },
         (error: unknown) => {
-          if (gone) return
-          setProblem(error instanceof Error ? error.message : String(error))
+          if (gone || !current()) return
+          setProblem({owner,id:shownId,message:error instanceof Error ? error.message : String(error)})
         },
       )
     }, wait)
@@ -85,13 +90,13 @@ export function useProofRun(id: string | null): ShownRun {
       gone = true
       clearTimeout(timer)
     }
-  }, [live, shownId, outcome, generated])
+  }, [live, owner, shownId, outcome, generated])
 
   // When the slice's summary last changed: while it checks, the chart ends at its count then, with no clock to read.
   const seenAt = useMemo(() => Date.now(), [summary])
 
   const shown = useMemo((): { run: ProofRun | null; complete: boolean } => {
-    const read = (whole?.id === shownId ? whole.run : null) ?? endedRun(shownId) ?? null
+    const read = (whole?.owner===owner && whole.id === shownId ? whole.run : null) ?? endedRun(owner,shownId) ?? null
     // A run older than the slice keeps comes from proof.get alone.
     if (!summary) return { run: read, complete: read !== null }
     // The slice is newer than the last whole read: its counters, rules and actions win, and its count ends the chart.
@@ -102,15 +107,15 @@ export function useProofRun(id: string | null): ShownRun {
       samples: withLatest(base.samples, summary, seenAt),
     }
     return { run, complete: read !== null }
-  }, [summary, shownId, whole, seenAt])
+  }, [summary, owner, shownId, whole, seenAt])
 
   if (!live) {
     // The sample's broken check is the whole example: its counterexample, graph and spec.
     const phase = samplePhaseOf(id) ?? 'broken'
     const run = SAMPLE_RUNS[phase]
-    return { run, live, now: Date.parse(run.started) + SAMPLE_ELAPSED_MS[phase], complete: true, problem: null }
+    return { run, live, owner:null, now: Date.parse(run.started) + SAMPLE_ELAPSED_MS[phase], complete: true, problem: null }
   }
-  return { ...shown, live, now: null, problem }
+  return { ...shown, live, owner, now: null, problem:problem?.owner===owner && problem.id===shownId ? problem.message : null }
 }
 
 /** While it checks, the chart ends at the slice's count as it came in, so it moves between whole reads. */

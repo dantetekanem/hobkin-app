@@ -57,6 +57,8 @@ interface MathViewProps {
   run: ProofRun
   /** In one column, the proof tree comes before the spec: beside the check, it is what the user reads first. */
   proofFirst?: boolean
+  /** False when only summary data is available, not the saved run. */
+  complete?: boolean
 }
 
 /**
@@ -66,16 +68,17 @@ interface MathViewProps {
  * Picking a block lights the proof's steps about it, and picking a step brings its block into view. The mode, block,
  * step and fold are kept for the run while the app is open (`kept.ts`).
  */
-export function MathView({ run, proofFirst = false }: MathViewProps) {
+export function MathView({ run, proofFirst = false, complete = true }: MathViewProps) {
   const { mode, block: chosen, step, all } = useKept(run.id, 'math')
   const setMode = (next: Mode) => keepMath(run.id, { mode: next })
-  const setChosen = (block: string | null) => keepMath(run.id, { block })
+  const setChosen = (block: string | null) => keepMath(run.id, { block, step: null })
   const selected = chosen === undefined ? firstBlock(run) : chosen
   const tags = useMemo(() => tagsOf(run), [run])
   const spec = useRef<HTMLDivElement | null>(null)
   const parse = run.steps.find((entry) => entry.id === 'parse')
   const parseWords = parse?.note || (parse?.state === 'running' ? 'SANY is parsing it' : '')
-  const hasBlocks = run.definitions.length > 0
+  const hasBlocks = complete && run.definitions.length > 0
+  const source = complete ? run.definitions.find((definition) => definition.name === selected) : undefined
 
   /** Brings a block into the spec's scroll area. Only that area moves: scrollIntoView would scroll the page too. */
   const reveal = (name: string | null) => {
@@ -87,7 +90,7 @@ export function MathView({ run, proofFirst = false }: MathViewProps) {
     if (outOfView) area.scrollTo({ top: Math.max(0, top - 12) })
   }
   const show = (name: string | null) => {
-    setChosen(name)
+    keepMath(run.id, { block: name })
     reveal(name)
   }
   // The block picked first is in view once the spec first has blocks; a run still parsing has none yet.
@@ -100,11 +103,11 @@ export function MathView({ run, proofFirst = false }: MathViewProps) {
   }, [hasBlocks])
   // A step picked from outside, as F does, brings its block into view too.
   useEffect(() => {
-    if (step !== null) reveal(selected)
-  }, [step])
+    reveal(selected)
+  }, [selected, step])
 
   return (
-    <div className="@container">
+    <div className="@container" data-math-run={complete ? run.id : undefined}>
       <div className="grid gap-5 @min-[900px]:grid-cols-[minmax(0,1fr)_380px]">
         <section aria-label="The spec" className="flex min-w-0 flex-col overflow-hidden rounded-[20px] border border-border bg-surface">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 border-b border-border px-[18px] py-3">
@@ -112,8 +115,13 @@ export function MathView({ run, proofFirst = false }: MathViewProps) {
               {run.spec}
             </span>
             <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">{parseWords}</span>
-            <Segmented label="How to read it" name="proof-math-mode" value={mode} options={MODES} onChoose={setMode} />
+            {hasBlocks ? <Segmented label="How to read it" name="proof-math-mode" value={mode} options={MODES} onChoose={setMode} /> : null}
           </div>
+          {source ? (
+            <p className="border-b border-border px-[18px] py-2 text-[12px] text-muted-foreground">{step === null ? 'Source' : 'Related definition source'}: {run.spec}:{source.line} (saved definition)</p>
+          ) : step !== null && hasBlocks ? (
+            <p className="border-b border-border px-[18px] py-2 text-[12px] text-muted-foreground">No related definition location was recorded for this step.</p>
+          ) : null}
           <div ref={spec} className="scroll-quiet relative h-[664px] overflow-auto px-2 pt-2.5 pb-4">
             {hasBlocks ? (
               run.definitions.map((definition) => (
@@ -128,7 +136,7 @@ export function MathView({ run, proofFirst = false }: MathViewProps) {
               ))
             ) : (
               <p className="px-3 py-2 text-[13px] text-muted-foreground">
-                {parse?.state === 'failed' ? 'SANY could not parse the spec, so there is nothing to set.' : 'The spec shows here once SANY has parsed it.'}
+                {!complete ? 'Saved math detail is unavailable.' : parse?.state === 'failed' ? 'SANY could not parse the spec.' : parse?.state === 'done' ? 'No parsed definitions are available.' : 'The spec has not been parsed yet.'}
               </p>
             )}
           </div>
@@ -137,6 +145,7 @@ export function MathView({ run, proofFirst = false }: MathViewProps) {
         <aside className={cn('flex min-w-0 flex-col gap-3.5', proofFirst && '@max-[899px]:order-first')}>
           <ProofSection
             run={run}
+            complete={complete}
             selected={selected}
             step={step}
             all={all}
@@ -146,7 +155,7 @@ export function MathView({ run, proofFirst = false }: MathViewProps) {
               show(about)
             }}
           />
-          <Scope rows={scopeRows(run)} />
+          {complete ? <Scope rows={scopeRows(run)} /> : null}
         </aside>
       </div>
     </div>
@@ -224,6 +233,7 @@ const NOTE_TONE: Record<ProofNote['tone'], string> = {
 
 interface ProofSectionProps {
   run: ProofRun
+  complete: boolean
   /** The spec's picked block, whose steps light up. */
   selected: string | null
   /** The picked step, by its place in the tree. */
@@ -235,13 +245,13 @@ interface ProofSectionProps {
   onStep: (index: number, about: string | null) => void
 }
 
-function ProofSection({ run, selected, step, all, onAll, onStep }: ProofSectionProps) {
+function ProofSection({ run, complete, selected, step, all, onAll, onStep }: ProofSectionProps) {
   const theorem = theoremOf(run.definitions)
   const names = useMemo(() => run.definitions.map((definition) => definition.name), [run.definitions])
   const rows = useMemo(() => (run.proof ? proofRows(run.proof) : []), [run.proof])
   const folded = useMemo(() => foldRows(rows), [rows])
-  const shown = all ? rows : folded
-  const proof = run.proof
+  const shown = all ? rows : step === null || folded.some((row) => row.index === step) ? folded : [...folded, rows[step]].filter((row): row is ProofRow => row !== undefined).sort((a, b) => a.index - b.index)
+  const proof = complete ? run.proof : undefined
   const failing = rows.some((row) => row.status === 'failed' || row.status === 'missing' || row.status === 'omitted')
   // A step picked from outside, as F or "Proof fails" do, comes into the tree's view. Only the tree scrolls.
   const list = useRef<HTMLOListElement | null>(null)
@@ -258,9 +268,9 @@ function ProofSection({ run, selected, step, all, onAll, onStep }: ProofSectionP
     <section aria-label="The proof" className="flex flex-col gap-3 rounded-[20px] border border-border bg-surface px-5 py-[18px]">
       <div className="flex items-baseline justify-between gap-2.5">
         <h2 className="font-heading text-[16px] font-semibold">The proof</h2>
-        <span className="truncate text-[12px] text-muted-foreground tabular-nums">{proof ? `TLAPS · ${proofSummary(proof)}` : 'TLAPS did not run'}</span>
+        <span className="truncate text-[12px] text-muted-foreground tabular-nums">{proof ? `TLAPS · ${proofSummary(proof)}` : complete ? 'TLAPS not checked' : 'Saved proof detail unavailable'}</span>
       </div>
-      {theorem ? (
+      {complete && theorem ? (
         <p className="pf-tla rounded-xl bg-tone-2 px-3 py-2.5 text-[13.5px] leading-[1.75] break-words select-text">
           <TlaLine text={theorem.lines.join(' ')} />
         </p>
@@ -293,11 +303,11 @@ function ProofSection({ run, selected, step, all, onAll, onStep }: ProofSectionP
               return <ProofStep key={row.index} row={row} lit={lit} onPick={() => onStep(row.index, about)} />
             })}
           </ol>
-          <NoteBox note={proofNote(run, proof, step)} />
+          <NoteBox note={proofNote(run, proof, step)} step={step !== null && rows[step] ? step + 1 : null} />
         </>
       ) : (
         <p className="text-[13px] leading-snug text-muted-foreground">
-          No proof was written for this spec, so TLAPS did not run. The model check covers the small world it was given; a proof would cover every size.
+          {!complete || proof ? 'No proof steps are available in this run.' : 'No TLAPS proof result was recorded for this run. The spec is not a completed proof.'}
         </p>
       )}
     </section>
@@ -313,7 +323,7 @@ function ProofStep({ row, lit, onPick }: { row: ProofRow; lit: boolean; onPick: 
         data-proof-step={row.index}
         data-lit={lit}
         onClick={onPick}
-        aria-label={`${row.text}: ${row.how}${row.counted || row.status !== 'proved' ? '' : ', not counted'}`}
+        aria-label={`Step ${row.index + 1}, ${row.text}: ${row.how}${row.counted || row.status !== 'proved' ? '' : ', not counted'}`}
         className={cn('grid min-h-9 w-full grid-cols-[20px_minmax(0,1fr)_auto] items-center gap-2 rounded-[10px] pr-2 text-left transition-colors', lit ? 'bg-primary/20' : 'hover:bg-tone-2')}
         style={{ paddingLeft: 8 + row.indent * 22 }}
       >
@@ -321,7 +331,7 @@ function ProofStep({ row, lit, onPick }: { row: ProofRow; lit: boolean; onPick: 
           {row.mark}
         </span>
         <span title={row.text} className="pf-tla truncate text-[12px]">
-          <TlaLine text={row.text} />
+          <span className="mr-1 font-sans text-muted-foreground">{row.index + 1}.</span><TlaLine text={row.text} />
         </span>
         <span className="font-mono text-[11px] whitespace-nowrap text-muted-foreground tabular-nums">{row.how}</span>
       </button>
@@ -330,10 +340,10 @@ function ProofStep({ row, lit, onPick }: { row: ProofRow; lit: boolean; onPick: 
 }
 
 /** The note under the tree, one height whatever it holds: a long list of what a step knew scrolls inside it. */
-function NoteBox({ note }: { note: ProofNote }) {
+function NoteBox({ note, step }: { note: ProofNote; step: number | null }) {
   return (
-    <div role="status" className={cn('scroll-quiet flex h-[156px] flex-col gap-1.5 overflow-y-auto rounded-[14px] border px-3.5 py-3 *:shrink-0', NOTE_TONE[note.tone])}>
-      <p className="truncate font-heading text-[13px] font-semibold">{note.title}</p>
+    <div role="status" data-math-step-detail={step ?? undefined} className={cn('scroll-quiet flex h-[156px] flex-col gap-1.5 overflow-y-auto rounded-[14px] border px-3.5 py-3 *:shrink-0', NOTE_TONE[note.tone])}>
+      <p className="truncate font-heading text-[13px] font-semibold">{step !== null ? `Step ${step}: ` : ''}{note.title}</p>
       {note.goal ? (
         <div className="pf-tla flex flex-col gap-0.5 text-[12px] leading-normal select-text">
           <p>

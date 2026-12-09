@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { useViewer } from '@/features/viewer/store.ts'
-import { runCommand, useHost } from '@/lib/host/index.ts'
+import { hostStore, runCommand, useHost } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
 import type { ProofRun } from '#shared/protocol/proofs.ts'
 import type { RunSummary } from '#shared/protocol/snapshot.ts'
@@ -48,6 +48,13 @@ export function useRunControl(run: ProofRun, live: boolean, onMove: MoveTo) {
   const control = controlOf(run)
   const [said, setSaid] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const mounted = useRef(true)
+  const selected = useRef(run.id)
+  selected.current = run.id
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   const press = async () => {
     if (busy) return
@@ -58,16 +65,19 @@ export function useRunControl(run: ProofRun, live: boolean, onMove: MoveTo) {
 
     setBusy(true)
     setSaid(null)
+    const { home, epoch } = hostStore.getState()
+    const current = () => mounted.current && selected.current === run.id && hostStore.getState().home === home && hostStore.getState().epoch === epoch
     try {
       const answer = await runCommand(control.command, { id: run.id })
-      // Run again starts a new run: the page follows it when hobkin names it.
+      if (!current()) return
+      // Follow a genuinely admitted repeat only while the original run and connected home are still shown.
       const started = 'id' in answer ? answer.id : undefined
-      if (started) onMove(started, run.id)
+      if (started && started !== run.id) onMove(started, run.id)
       else setSaid(answer.message)
     } catch (error) {
-      setSaid(error instanceof Error ? error.message : String(error))
+      if (current()) setSaid(error instanceof Error ? error.message : String(error))
     } finally {
-      setBusy(false)
+      if (mounted.current) setBusy(false)
     }
   }
 
@@ -99,12 +109,12 @@ export function ModelPosition({ run, siblings, onMove, className }: ModelPositio
   const previous = siblingAt(siblings, run.id, -1)
   const next = siblingAt(siblings, run.id, 1)
   return (
-    <span className={cn('flex shrink-0 items-center gap-0.5 text-[12.5px]', className)}>
-      <Button variant="ghost" size="icon-sm" data-stop="" disabled={!previous} aria-label="Previous model" title="Previous model (K)" onClick={() => previous && onMove(previous)}>
+    <span data-proof-model-position={run.id} data-proof-model-siblings={siblings.join(' ')} className={cn('flex shrink-0 items-center gap-0.5 text-[12.5px]', className)}>
+      <Button variant="ghost" size="icon-sm" data-stop="" disabled={!previous} data-proof-adjacent="previous" data-proof-adjacent-target={previous ?? undefined} aria-label="Previous model" title="Previous model (K)" onClick={() => previous && onMove(previous)}>
         <ChevronLeft aria-hidden />
       </Button>
       <span className="w-[92px] text-center text-foreground tabular-nums">{positionWords(siblings, run.id)}</span>
-      <Button variant="ghost" size="icon-sm" data-stop="" disabled={!next} aria-label="Next model" title="Next model (J)" onClick={() => next && onMove(next)}>
+      <Button variant="ghost" size="icon-sm" data-stop="" disabled={!next} data-proof-adjacent="next" data-proof-adjacent-target={next ?? undefined} aria-label="Next model" title="Next model (J)" onClick={() => next && onMove(next)}>
         <ChevronRight aria-hidden />
       </Button>
     </span>

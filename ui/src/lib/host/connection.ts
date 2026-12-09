@@ -301,7 +301,7 @@ class SocketUiDrive {
       // These reviewed landings may do synchronous layout before a local effect. A queued abort
       // timer cannot interleave with layout, so give them this exact request's wire deadline.
       const action = request.action
-      const result = action.kind === 'native-window' || action.kind === 'alerts' || action.kind === 'update-window' || action.kind === 'open-collection' || action.kind === 'open-report' || action.kind === 'report-browse' || action.kind === 'report-briefing' || action.kind === 'layout' || action.kind === 'history-window' || action.kind === 'chat-window' || action.kind === 'canvas-toolbar' || action.kind === 'browser-chrome' ||
+      const result = action.kind === 'native-window' || action.kind === 'alerts' || action.kind === 'update-window' || action.kind === 'open-proof' || action.kind === 'open-collection' || action.kind === 'open-report' || action.kind === 'report-browse' || action.kind === 'report-briefing' || action.kind === 'layout' || action.kind === 'history-window' || action.kind === 'chat-window' || action.kind === 'canvas-toolbar' || action.kind === 'browser-chrome' ||
         (action.kind === 'shell' && action.op === 'open-target' && action.target === 'canvas')
         ? await this.adapter.run(request.action, pending.signal, ready)
         : await this.adapter.run(request.action, pending.signal)

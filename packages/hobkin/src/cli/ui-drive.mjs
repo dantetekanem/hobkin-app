@@ -1,5 +1,6 @@
 import { matchesAutoresearchLaunch } from './autoresearch-launch-contract.mjs';
 import { isAutoresearchDetail, matchesAutoresearchReceipt } from './autoresearch-window-contract.mjs';
+import { PROOF_OPEN_USAGE, parseProofOpen, matchesProofWindow } from './proof/window-contract.mjs';
 import { parseOpenGoalArgs,isUiDriveGoalWindowAction } from './work/goal-window-contract.mjs';
 import { goalWindowView } from './work/goal-window-view.mjs';
 import { parseOpenProjectArgs, isUiDriveProjectWindowAction } from './work/project-window-contract.mjs';
@@ -61,6 +62,7 @@ export const UI_DRIVE_HELP = `${WINDOW_HELP}${ALERTS_HELP}${UPDATE_HELP}  home s
   menu list | open ID | choose REF | close  inspect and use reviewed window menus
   ui back | trail | leave  traverse window history or leave the current surface
   ui focus ${panes.join('|')}  focus a supported pane
+  ${PROOF_OPEN_USAGE}  navigate exact native proof; no checker is started
   open spotlight | ui search TEXT  open or search the Spotlight surface
   open TARGET [ID]  named app destinations only; availability is checked in the window
     Without ID: mind, world, shortcuts; with ID: ${entityTargets.join(', ')}
@@ -107,6 +109,7 @@ const printable = (value, min, max) => typeof value === 'string' && value.length
 const failures = new Set(['no-window', 'ambiguous-window', 'stale', 'unavailable', 'invalid', 'timeout']);
 
 export function parseUiDrive(command, args) {
+  if (command === 'open' && args[0] === 'proof') return args.length === 2 && ['--help','-h','help'].includes(args[1]) ? {help:true} : parseProofOpen(args.slice(1));
   if(command==='voice'||command==='open'&&args[0]==='voice') return ((command==='voice'&&args.length===1||command==='open'&&args.length===2)&&['--help','help','-h'].includes(args.at(-1)))?{help:true}:parseVoiceWindow(command,args);
   if (command === 'window') return parseNativeWindow(args);
   if (command === 'alerts' || command === 'open' && args[0] === 'alert') return parseAlertsWindow(command,args);
@@ -269,6 +272,10 @@ function receipt(body, token, action) {
   const { view } = body;
   if (action.kind === 'autoresearch-launch') {
     if (body.ok !== true || !matchesAutoresearchLaunch(action,view) || JSON.stringify(view).includes(token)) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (action.kind==='open-proof' || Object.hasOwn(view??{},'proofWindow')) {
+    if(body.ok!==true || !matchesProofWindow(action,view) || JSON.stringify(view).includes(token)) invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
   }
   if (action.kind === 'native-window' || action.kind === 'alerts' || action.kind === 'update-window' || Object.hasOwn(view ?? {},'nativeWindow') || Object.hasOwn(view ?? {},'alerts') || Object.hasOwn(view ?? {},'update')) {
@@ -648,6 +655,7 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
   const { view } = result;
   const lines = [`${view.screen} (${view.visible ? 'visible' : 'hidden'}, revision ${view.revision})`, `Window: ${result.windowId}  Home: ${result.home}`, `Focus: ${view.focus ?? 'none'}  Overlay: ${view.overlay ?? 'none'}  Selection: ${view.selection ?? 'none'}`];
   if(view.autoresearchLaunch) { const launch=view.autoresearchLaunch; lines.push(`${launch.project ? `Project ${launch.project}` : 'Home discussion (not an experiment)'} · This Mac · Pi ${launch.tier}`, `Folder: ${launch.cwd}`); }
+  if(view.proofWindow) lines.push(JSON.stringify(view.proofWindow,null,2));
   if(view.voiceSettingsFocus) lines.push(`Human handoff: ${view.voiceSettingsFocus.field} focused. No setting saved or setup link opened.`);
   if(view.voice) lines.push(JSON.stringify(view.voice,null,2),...(view.voice.status==='human-handoff'?['Human handoff: use the focused native control yourself. Capture, reconnection or preset change was not dispatched.']:['cancel','interrupt'].includes(view.voice.op)?['Native interruption dispatched; completion is not verified.']:[]));
   if(view.nativeWindow) {

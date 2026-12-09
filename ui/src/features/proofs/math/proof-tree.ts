@@ -179,7 +179,7 @@ export function proofNote(run: Pick<ProofRun, 'outcome' | 'broken' | 'traceLengt
     return {
       tone: 'warn',
       title: 'Not counted: the proof ran without --strict',
-      math: 'tlapm --strict',
+      math: pickedStep?.label ?? 'tlapm --strict',
       words: 'Without --strict, tlapm can call a step proved while its proof is missing, so hobkin counts none of these.',
     }
   }
@@ -235,7 +235,8 @@ function modelCheckSays(run: ProofRun): ScopeRow {
 
 function proofSays(run: ProofRun): ScopeRow {
   const what = 'Proof'
-  if (!run.proof || run.proof.obligations.length === 0) return { what, says: 'None was written. A proof would hold for every size, not just this world.', tone: 'muted' }
+  if (!run.proof) return { what, says: 'No TLAPS proof result was recorded for this run. It is not a completed proof.', tone: 'muted' }
+  if (run.proof.obligations.length === 0) return { what, says: 'No proof steps are available in this run.', tone: 'muted' }
   if (!run.proof.strict) return { what, says: 'Ran without --strict, so it does not count.', tone: 'warn' }
   const { all, proved, failed, pending } = tally(run.proof)
   if (proved === all) return { what, says: 'Holds for every size. Done.', tone: 'ok' }

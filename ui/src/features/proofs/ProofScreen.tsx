@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react'
 import { SCREEN_COLUMN, SCREEN_SCROLLER } from '@/app/screen-layout.ts'
 import { useStill } from '@/app/still.ts'
 import { useStops } from '@/app/stops.ts'
@@ -10,6 +10,7 @@ import { useWorkView } from '@/features/work/store.ts'
 import { useHost } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
 import type { ProofRun } from '#shared/protocol/proofs.ts'
+import { bindProofWindow } from './proof-window.ts'
 import { useProofMemory } from './kept.ts'
 import { openRunAmong } from './open-run.ts'
 import { loadGraphView, ProofBody, useBoxLayout } from './ProofBody.tsx'
@@ -43,12 +44,15 @@ export function ProofScreen({ layout: given }: ProofScreenProps = {}) {
   const id = useView((view) => view.openProof)
   const shown = useProofRun(id)
   const layout = useBoxLayout(root, given)
+  useLayoutEffect(() => {
+    if (root.current && shown.live && shown.owner && shown.run) return bindProofWindow(root.current, {run:shown.run, complete:shown.complete, owner:shown.owner})
+  }, [shown.run, shown.live, shown.complete, shown.owner])
   useEffect(() => {
     void loadGraphView()
   }, [])
 
   return (
-    <div ref={root} data-ui-drive-selection={shown.live ? shown.run?.id : undefined} data-ui-drive-entity-kind="proof" data-ui-drive-entity-id={shown.live ? shown.run?.id : undefined} data-work-proof-complete={shown.live && shown.complete && !shown.problem ? shown.run?.id : undefined} data-work-proof-project={shown.run?.project ?? undefined} data-work-proof-item={shown.run?.item ?? undefined} data-work-proof-head={shown.run?.head ?? undefined} className={SCREEN_SCROLLER}>
+    <div ref={root} data-proof-page="" data-ui-drive-selection={shown.live ? shown.run?.id : undefined} data-ui-drive-entity-kind="proof" data-ui-drive-entity-id={shown.live ? shown.run?.id : undefined} data-work-proof-complete={shown.live && shown.complete && !shown.problem ? shown.run?.id : undefined} data-work-proof-project={shown.run?.project ?? undefined} data-work-proof-item={shown.run?.item ?? undefined} data-work-proof-head={shown.run?.head ?? undefined} className={SCREEN_SCROLLER}>
       <div ref={frame} tabIndex={-1} className={`${layout === 'side' ? WIDE_COLUMN : SCREEN_COLUMN} @container flex flex-col gap-5 pb-20 outline-none`}>
         {shown.run ? (
           <PageRun run={shown.run} now={shown.now} live={shown.live} complete={shown.complete} layout={layout} frame={frame} />
@@ -64,10 +68,12 @@ export function ProofScreen({ layout: given }: ProofScreenProps = {}) {
 }
 
 /** The siblings the opener named, or the change's runs from the slice, the same array while they are the same. */
-function useSiblings(id: string): string[] {
+function useSiblings(run: ProofRun): string[] {
   const named = useProofMemory((memory) => memory.siblings)
   const { proofs } = useProofRuns()
-  const ids = siblingsOf(id, named, proofs.runs)
+  // An older proof.get result can be opened directly even when the summary slice no longer retains it.
+  const runs = proofs.runs.some(candidate => candidate.id === run.id) ? proofs.runs : [run, ...proofs.runs]
+  const ids = siblingsOf(run.id, named, runs)
   const key = ids.join('\n')
   return useMemo(() => ids, [key])
 }
@@ -82,7 +88,7 @@ interface PageRunProps {
 }
 
 function PageRun({ run, now, live, complete, layout, frame }: PageRunProps) {
-  const siblings = useSiblings(run.id)
+  const siblings = useSiblings(run)
   const onCode = useCodeOpener(run)
   useLanding(run, complete)
   // J and K, and Run again, open the next run on the same page, among the same siblings.
@@ -106,6 +112,7 @@ function PageRun({ run, now, live, complete, layout, frame }: PageRunProps) {
       <ProofBody
         key={run.id}
         run={run}
+        complete={complete}
         now={now}
         layout={layout}
         tabsId="proof"

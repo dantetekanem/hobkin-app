@@ -1720,18 +1720,18 @@ export const COMMANDS = {
     hobkin: true,
   },
   'proof.stop': {
-    description: 'End a proof run that is still going: its process is asked to stop, and killed if it has not ended after 2 seconds, and the run is recorded as stopped.',
+    description: 'Ask the exact running proof process to stop its tools. The process records the stop; a stale or unacknowledged run is refused, never signaled by an on-disk PID.',
     runs: 'host',
     args: Type.Object({ id: proofRunId }, { additionalProperties: false }),
   },
   'proof.again': {
-    description: 'Start the same proof check again: the same spec, config, project and item, at the project\'s current head. It runs as `hobkin proof check` does, one at a time.',
+    description: 'Start the same proof check again: the same spec, config, registered project and item, at the freshly pinned clean checkout head. Answers with the new admitted run id or a refusal; never installs tools.',
     runs: 'host',
     args: Type.Object({ id: proofRunId }, { additionalProperties: false }),
   },
-  // It downloads the tools, so only the user's click in the window starts it.
+  // It downloads the tools, so only the user's separate confirmation in the window starts it.
   'proof.setup': {
-    description: 'Download the pinned TLA+ tools (the TLC model checker and the TLAPS proof system) so model checks and proofs can run. Only on the user\'s click.',
+    description: 'Download the pinned TLA+ tools (the TLC model checker and the TLAPS proof system) so model checks and proofs can run. Only on the user\'s separate confirmation.',
     runs: 'host',
     args: Type.Object({}, { additionalProperties: false }),
     outside: true,

@@ -1,5 +1,6 @@
 import { isAutoresearchLaunch, matchesAutoresearchLaunch } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
 import { isAutoresearchDetail, matchesAutoresearchReceipt } from 'hobkin/src/cli/autoresearch-window-contract.mjs'
+import { isOpenProofAction, matchesProofWindow } from 'hobkin/src/cli/proof/window-contract.mjs'
 import { isSetupProjectAction, matchesSetupProjectView } from 'hobkin/src/cli/work/setup-project-window-contract.mjs'
 import { isUiDriveGoalWindowAction,matchesGoalWindowReceipt } from 'hobkin/src/cli/work/goal-window-contract.mjs'
 import { isGoalWindowView } from 'hobkin/src/cli/work/goal-window-view.mjs'
@@ -228,6 +229,7 @@ export class UiDrive {
     if (action.kind === 'routine-outcome' && !isRoutineOutcomeAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'routine-window' && !isRoutineWindowAction(action) || action.kind === 'routine-definition' && !isRoutineDefinitionAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'report-browse' && !isBrowseReportsAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'open-proof' && !isOpenProofAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-report' && !isUiDriveReportAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'layout' && !isUiDriveLayoutAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-goal-window' && !isUiDriveGoalWindowAction(action)) return uiDriveFailure('invalid')
@@ -438,6 +440,12 @@ export class UiDrive {
       return this.finish(call, {ok:true,windowId:seat.id,home:call.canonicalHome,view})
     }
     if (Object.hasOwn(view,'reportBrowse')) return fail('invalid')
+    if (action.kind === 'open-proof' || Object.hasOwn(view,'proofWindow')) {
+      if (!matchesProofWindow(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
     if (action.kind === 'open-report') {
       if (!isUiDriveReportView(view) || !matchesReportReceipt(action, view.report)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')

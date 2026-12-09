@@ -4,7 +4,12 @@ import { runFolder } from './record.mjs';
 import { setupProof } from './setup.mjs';
 import { LIST_USAGE, SHOW_USAGE, runInspectCommand } from './inspect-command.mjs';
 
-const USAGE = `${CHECK_USAGE}\n       hobkin proof stop <id>\n       hobkin proof setup\n       ${LIST_USAGE}\n       ${SHOW_USAGE}`;
+import { AGAIN_USAGE, runAgainCommand } from './again-command.mjs';
+import { GRAPH_USAGE, runGraphCommand } from './graph-command.mjs';
+import { MATH_USAGE, runMathCommand } from './math-command.mjs';
+import { PROOF_OPEN_USAGE } from './window-contract.mjs';
+
+const USAGE = `${CHECK_USAGE}\n       hobkin proof stop <id>\n       hobkin proof setup\n       ${LIST_USAGE}\n       ${SHOW_USAGE}\n       ${AGAIN_USAGE}\n       ${GRAPH_USAGE}\n       ${MATH_USAGE}\n       ${PROOF_OPEN_USAGE}`;
 
 /** A check exits 0 only when it holds; list and show inspect saved results without checking a model. */
 export async function runProofCommand(home, args, output, { signals = process } = {}) {
@@ -14,6 +19,9 @@ export async function runProofCommand(home, args, output, { signals = process } 
     return 0;
   }
   if (command === 'list' || command === 'show') return runInspectCommand(home, command, rest, output);
+  if (command === 'again') return runAgainCommand(home, rest, output, { signals });
+  if (command === 'trace' || command === 'states') return runGraphCommand(home, command, rest, output);
+  if (command === 'math') return runMathCommand(home, rest, output);
   if (command === 'check') {
     const options = parseCheckArgs(rest);
     const controller = new AbortController();
@@ -31,8 +39,9 @@ export async function runProofCommand(home, args, output, { signals = process } 
     }
   }
   if (command === 'stop' && rest.length === 1) {
-    output.write(`${JSON.stringify(await stopProof({ home, id: rest[0] }))}\n`);
-    return 0;
+    const stopped = await stopProof({ home, id: rest[0] });
+    output.write(`${JSON.stringify(stopped)}\n`);
+    return stopped.status === 'refused' ? 1 : 0;
   }
   if (command === 'setup' && !rest.length) {
     const said = await setupProof({ home });

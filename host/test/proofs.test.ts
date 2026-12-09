@@ -258,7 +258,7 @@ function seat(t: Parameters<typeof temporaryDirectory>[0], runtime: ProofRuntime
   writeFileSync(join(folder, 'result.json'), JSON.stringify({ outcome: 'holds', cfg: '_specs/tla/WorkItem.cfg', root: '/work/api/trees/proof' }))
   const keeper = new ProofsKeeper({ home: () => home, onChange: () => {}, tools: () => tools, pollMs: 1000 })
   t.after(() => keeper.close())
-  return { home, folder, keeper, handlers: proofHandlers({ keeper, home: () => home, runtime: async () => runtime, pauseMs: 5, graceMs: 60 }) }
+  return { home, folder, keeper, handlers: proofHandlers({ keeper, home: () => home, runtime: async () => runtime }) }
 }
 
 test('proof.get answers the whole run, and says plainly when there is none', async (t) => {
@@ -272,9 +272,11 @@ test('proof.get answers the whole run, and says plainly when there is none', asy
 
 test('proof.again starts the same check through the runtime, and an older runtime says so', async (t) => {
   const calls: unknown[] = []
-  const { handlers, home } = seat(t, { check: (input) => (calls.push(input), { id: 'r2', message: 'Started r2.' }) })
+  const { handlers, home } = seat(t, { again: (input) => (calls.push(input), { id: 'r2', message: 'Started r2.' }) })
   assert.deepEqual(await runCommand(handlers, 'proof.again', { id: 'r1' }), { ok: true, value: { message: 'Started r2.', id: 'r2' } })
-  assert.deepEqual(calls, [{ home, spec: '_specs/tla/WorkItem.tla', cfg: '_specs/tla/WorkItem.cfg', root: '/work/api/trees/proof', project: 'api', item: 'queue' }])
+  assert.deepEqual(calls, [{ home, id: 'r1' }])
+  const busy = seat(t, { again: () => ({ message: 'Busy.' }) })
+  assert.deepEqual(await runCommand(busy.handlers, 'proof.again', { id: 'r1' }), { ok: true, value: { message: 'Busy.' } })
 
   const old = seat(t, {})
   const refused = await runCommand(old.handlers, 'proof.again', { id: 'r1' })
@@ -291,9 +293,8 @@ test('proof.setup runs the runtime setup, only from the window, and an older run
   assert.equal(!refused.ok && refused.error.code, 'unavailable')
 })
 
-test('proof.stop asks the process to end, kills one that ignores it, and has the runtime record it', async (t) => {
+test('proof.stop reports the runtime response without signalling an on-disk pid', async (t) => {
   const recorded: unknown[] = []
-  const signals: string[] = []
   const { home, folder } = seat(t, {})
   let alive = true
   const keeper = new ProofsKeeper({ home: () => home, onChange: () => {}, tools: () => tools, alive: () => alive, pollMs: 1000 })
@@ -305,19 +306,11 @@ test('proof.stop asks the process to end, kills one that ignores it, and has the
   const handlers = proofHandlers({
     keeper,
     home: () => home,
-    runtime: async () => ({ stop: (input) => void recorded.push(input) }),
-    alive: () => alive,
-    kill: (pid, signal) => {
-      signals.push(`${pid}:${signal}`)
-      if (signal === 'SIGKILL') alive = false
-    },
-    pauseMs: 5,
-    graceMs: 40,
+    runtime: async () => ({ stop: (input) => (recorded.push(input), { message: 'Stop refused.' }) }),
   })
   const said = await runCommand(handlers, 'proof.stop', { id: 'live' })
-  assert.deepEqual(signals, ['777:SIGTERM', '777:SIGKILL'])
   assert.deepEqual(recorded, [{ home, id: 'live' }])
-  assert.equal(said.ok && (said.value as { message: string }).message, 'Stopped run live.')
+  assert.equal(said.ok && (said.value as { message: string }).message, 'Stop refused.')
   assert.equal(keeper.stopped.has('live'), false)
   assert.equal(folder.length > 0, true)
 
@@ -326,7 +319,7 @@ test('proof.stop asks the process to end, kills one that ignores it, and has the
   assert.match(ended.ok ? (ended.value as { message: string }).message : '', /already ended/)
 })
 
-test('proof.stop with an older runtime still ends the process and shows the run as stopped', async (t) => {
+test('proof.stop with an older runtime refuses without claiming a stop', async (t) => {
   const { home } = seat(t, {})
   let alive = true
   const keeper = new ProofsKeeper({ home: () => home, onChange: () => {}, tools: () => tools, alive: () => alive, pollMs: 1000 })
@@ -334,11 +327,11 @@ test('proof.stop with an older runtime still ends the process and shows the run 
   const live = join(home, 'proofs', 'live')
   writeEvents(live, [startEvent])
   writeFileSync(join(live, 'pid'), '778')
-  const handlers = proofHandlers({ keeper, home: () => home, runtime: async () => ({}), alive: () => alive, kill: () => void (alive = false), pauseMs: 5, graceMs: 40 })
+  const handlers = proofHandlers({ keeper, home: () => home, runtime: async () => ({}) })
   const said = await runCommand(handlers, 'proof.stop', { id: 'live' })
-  assert.match(said.ok ? (said.value as { message: string }).message : '', /not recorded as stopped/)
-  assert.equal(alive, false)
-  assert.equal(readRun(live, 'live', { alive: () => false, stopped: keeper.stopped })!.outcome, 'stopped')
+  assert.equal(!said.ok && said.error.code, 'unavailable')
+  assert.equal(alive, true)
+  assert.equal(keeper.stopped.has('live'), false)
 })
 
 test('the tools are found where hobkin proof setup puts them', (t) => {

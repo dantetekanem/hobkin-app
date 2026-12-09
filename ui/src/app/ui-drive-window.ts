@@ -3,6 +3,8 @@ import { useNewHobkin } from '@/features/hobkins/store.ts'
 import { runCommand } from '@/lib/host/index.ts'
 import { autoresearchScope, eligibleAutoresearch } from '#shared/protocol/autoresearch.ts'
 import { readMountedAutoresearch } from '@/features/autoresearch/operator-dashboard.ts'
+import { proofOwner } from '@/features/proofs/ended-runs.ts'
+import { openMountedProof } from '@/features/proofs/proof-window.ts'
 import { openSetupProjectQuestion } from './setup-project-window.ts'
 import { openMountedGoal } from './project-goal-window.ts'
 import { openMountedProject } from './project-window.ts'
@@ -316,6 +318,11 @@ export function createMountedUiDrive(page: Document = document) {
     openRoutineDefinition: mountedRoutineDefinitionWindow(drawn),
     openWorkflowTarget: mountedWorkflowTarget(drawn,reachable),
     openReportBrowse: (action,before,mayAct) => openMountedReportBrowse(action,before,drawn,reachable,mayAct),
+    openProof: (action, _before, mayAct) => {
+      const host=hostStore.getState()
+      if (!isLive(host) || !host.snapshotReady || host.snapshot.connection!=='connected') return
+      return openMountedProof(action,page,drawn,proofOwner(host.home,host.epoch),()=>mayAct() && hostStore.getState().epoch===host.epoch && hostStore.getState().home===host.home)
+    },
     openReport: (action, before, mayAct) => openMountedReport(action, before, page, drawn, reachable, mayAct),
     openCollection: (action, before, mayAct) => openMountedCollection(action, before, node => drawn(node, false, true) && !node.matches(':disabled, [aria-disabled="true"]'), mayAct),
     openLayout,

@@ -175,6 +175,7 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write('  settings list | get KEY [--live] | revision [--json]  inspect a saved preference, or its value in the current window\n');
     output.write('  settings set KEY VALUE | reset KEY  (both: --if-version REV [--json])  save one supported preference and report whether the window applied it\n');
     output.write('  proof list [--project P] [--item I] [--json] | proof show RUN [--view summary|trace|graph|math] [--json]  inspect saved proof results without starting a check\n');
+    output.write('  proof again RUN | proof trace RUN [--step N] | proof states RUN [--search TEXT] | proof math RUN [--definition D|--step N]\n  open proof RUN [--part run|graph|math [--failure|--step N|--definition D]] [--json]  open the exact native proof part; no check is started\n  open proof RUN --part graph [--view path|around|grouped] [--lens LABEL] [--search TEXT] [--state QUALIFIED]\n  open proof RUN --part math [--mode math|words|both] [--steps all|fewer]\n  open proof RUN --adjacent previous|next\n');
     output.write(UI_DRIVE_HELP);
     output.write((await import('./question-window-contract.mjs')).QUESTION_HELP);
     output.write((await import('./reminder-window-contract.mjs')).REMINDER_HELP);
@@ -467,7 +468,7 @@ export async function main(args = process.argv.slice(2), output = process.stdout
   if (options.command === 'proof') {
     const { runProofCommand } = await import('./proof/commands.mjs');
     const [verb] = options.args;
-    const inspect = !verb || ['list', 'show', 'help', '--help', '-h'].includes(verb);
+    const inspect = !verb || ['list', 'show', 'trace', 'states', 'math', 'help', '--help', '-h'].includes(verb);
     return runProofCommand(inspect ? options.root : resolveDataRoot(options.root), options.args, output, { signals: dependencies.signals });
   }
   if (options.command === 'work') {

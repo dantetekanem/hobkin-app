@@ -479,7 +479,8 @@ export function groupedPicture(graph: StateGraph, lens: Lens, actions: readonly 
     })
   }
 
-  const notes = [`Every state, grouped by ${lens.label}. This is the machine the code has without saying so.`]
+  const complete = graph.dumped && graph.nodes.size >= graph.total
+  const notes = [complete ? `Every state, grouped by ${lens.label}. This is the machine the code has without saying so.` : `Saved states grouped by ${lens.label}. Only ${count(graph.nodes.size)} of ${count(graph.total)} states are available.`]
   if (kept.size < groups.size) notes.push(`Showing the ${cap} biggest of ${count(groups.size)} values.`)
   if (graph.why) notes.push(`Only the counterexample's states. ${graph.why}`)
   if (silent.length > 0) notes.push('Dashed: never fired, so nothing it guards was checked.')

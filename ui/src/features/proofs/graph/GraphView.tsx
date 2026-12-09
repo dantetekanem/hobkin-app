@@ -9,18 +9,15 @@ import { keepGraph, useKept, type GraphShows } from '../kept.ts'
 import { TlaLine } from '../math/TlaLine.tsx'
 import { GraphCanvas, type NodeMarks } from './canvas.tsx'
 import { placePath, placePicture, type Spacing } from './layout.ts'
-import { aroundPicture, defaultLens, groupedPicture, pathPicture, stateGraph, type Picture, type PictureNode, type StateGraph } from './model.ts'
+import { defaultLens, stateGraph, type Picture, type PictureNode, type StateGraph } from './model.ts'
+import { displayPicture, graphViews, MATCH_CHOICES, viewOf } from './drive-display.ts'
 import { findStates, parseQuery } from './search.ts'
 import { stateFacts, statePosition, stepWindow, type Cell, type Picked, type StateFacts, type Verdict } from './step.ts'
+import { pickQualifiedState, qualifiedState } from './drive-selection.ts'
 import { count, formatValue, lensValue, lensesOf } from './values.ts'
 
 type View = GraphShows
 
-const VIEWS: readonly { value: View; label: string }[] = [
-  { value: 'path', label: 'The counterexample' },
-  { value: 'around', label: 'Around it' },
-  { value: 'grouped', label: 'By a variable' },
-]
 const AROUND: Spacing = { nodesep: 14, ranksep: 56 }
 /**
  * The machine by a variable, top to bottom: rows far enough apart for the most names stacked on one arrow, or on a loop
@@ -43,7 +40,6 @@ const FIT: Record<View, FitViewOptions> = {
   around: { padding: 0.08, minZoom: 0.2, maxZoom: 1.1 },
   grouped: { padding: 0.08, minZoom: 0.35, maxZoom: 1.1 },
 }
-const EMPTY: Picture = { nodes: [], edges: [], note: '' }
 
 /** Where the view starts: the state where the run broke, else a state the model starts in. */
 function firstPick(graph: StateGraph): Picked | null {
@@ -52,17 +48,10 @@ function firstPick(graph: StateGraph): Picked | null {
   return start ? { id: start.id } : null
 }
 
-/** The view shown: the one the user chose, else the counterexample when there is one, else the machine by a variable. */
-function viewOf(chosen: View | null, hasPath: boolean): View {
-  if (chosen === 'path' && !hasPath) return 'grouped'
-  if (chosen) return chosen
-  return hasPath ? 'path' : 'grouped'
-}
-
 /** The picked state's step on the counterexample, or null off it. */
 function stepOf(graph: StateGraph, picked: Picked | null): number | null {
   if (!picked || graph.path.length === 0) return null
-  if (picked.step != null) return picked.step
+  if (picked.step != null && graph.path[picked.step] === picked.id) return picked.step
   const on = graph.path.indexOf(picked.id)
   return on >= 0 ? on : null
 }
@@ -115,11 +104,7 @@ export function GraphView({ run, onCode = null }: { run: ProofRun; onCode?: ((wh
 
   // A model still being checked has every action at 0 so far, which says nothing yet.
   const silent = outcome === 'checking' ? undefined : actions
-  const picture = useMemo(() => {
-    if (view === 'path') return pathPicture(graph)
-    if (view === 'around') return aroundPicture(graph, match ? { match } : {})
-    return lens ? groupedPicture(graph, lens, silent) : EMPTY
-  }, [view, graph, match, lens, silent])
+  const picture = useMemo(() => displayPicture(graph, view, lens, match, silent), [view, graph, match, lens, silent])
   const positions = useMemo(() => (view === 'path' ? placePath(picture) : placePicture(picture, view === 'around' ? AROUND : groupSpacing(picture))), [picture, view])
 
   const marks = useCallback(
@@ -133,7 +118,9 @@ export function GraphView({ run, onCode = null }: { run: ProofRun; onCode?: ((wh
   const focus = focusOf(picture, picked, view)
   const step = stepOf(graph, picked)
 
-  const pickStep = (index: number) => setChosen({ id: graph.path[index]!, step: index })
+  const pickStep = (index: number) => {
+    if (Number.isSafeInteger(index) && index >= 0 && index < graph.path.length) setChosen({ id: graph.path[index]!, step: index })
+  }
   const pick = (node: PictureNode) => {
     if (node.look === 'ghost') return
     if (node.look !== 'group') {
@@ -168,20 +155,41 @@ export function GraphView({ run, onCode = null }: { run: ProofRun; onCode?: ((wh
   // The search's example is the lens at the picked state: what the user would type to find states like it.
   const pickedValue = lens && picked ? lensValue(graph.nodes.get(picked.id)!.vars, lens) : undefined
   const example = lens && pickedValue ? `${lens.label} = ${formatValue(pickedValue)}` : 'variable = value'
+  const [address, setAddress] = useState('')
+  const [selectionError, setSelectionError] = useState('')
+  const chooseAddress = (value: string) => {
+    const id = pickQualifiedState(run.id, graph.nodes, value)
+    if (id == null) { setSelectionError('No such saved state in this run.'); return }
+    setSelectionError('')
+    setChosen({ id })
+  }
   const problem = parsed && !parsed.ok ? parsed.reason : null
   let note = picture.note
   if (problem) note = problem
   else if (found?.size === 0) note = `No state has ${matchText}.`
-  const options = hasPath ? VIEWS : VIEWS.filter((option) => option.value !== 'path')
+  const options = graphViews(hasPath)
 
   return (
-    <div className="pf-graph @container" data-still={still || undefined}>
+    <div className="pf-graph @container" data-proof-graph-run={run.id} data-proof-graph-view={view} data-still={still || undefined}>
       <div className="grid gap-5 @min-[900px]:grid-cols-[minmax(0,1fr)_360px]">
         <section aria-label="State graph" className="flex min-w-0 flex-col gap-3.5 rounded-[20px] border border-border bg-surface px-[18px] pt-4 pb-[18px]">
           <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2.5">
             <Segmented label="What the graph shows" name="proof-graph-view" value={view} options={options} onChoose={setChosenView} />
             <SearchField query={query} onQuery={setQuery} example={example} found={found?.size ?? null} disabled={graph.nodes.size === 0} />
           </div>
+
+          <p className="text-xs text-muted-foreground">Run {run.id} · {run.spec}{run.model ? ` · ${run.model}` : ''} · {count(graph.nodes.size)} saved states of {count(graph.total)}</p>
+          {graph.why || graph.nodes.size < graph.total ? <p role="status" className="text-xs text-muted-foreground">{graph.why ?? 'Saved graph is partial; unsaved states cannot be selected or searched.'}</p> : null}
+          {run.outcome === 'error' && graph.nodes.size === 0 && run.message ? <p role="status" className="text-xs text-warn-fg">{run.message}</p> : null}
+          <form className="flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); chooseAddress(address) }}>
+            <label className="text-xs">State address <input className="rounded border px-2" placeholder={`${run.id}/state-id`} value={address} onChange={(event) => setAddress(event.target.value)} /></label>
+            <button type="submit" className="rounded border px-2 text-xs">Choose state</button>
+            {found && found.size > 0 ? <label className="text-xs">Matching state <select value="" onChange={(event) => chooseAddress(event.target.value)} className="rounded border px-2">
+              <option value="" disabled>Choose match</option>
+              {[...found].slice(0, MATCH_CHOICES).map((id) => <option key={id} value={qualifiedState(run.id, id)}>{qualifiedState(run.id, id)}</option>)}
+            </select>{found.size > MATCH_CHOICES ? ' (first 200 matches)' : ''}</label> : null}
+            {selectionError ? <span role="status" className="text-xs text-warn-fg">{selectionError}</span> : null}
+          </form>
 
           <div onKeyDown={onKeyDown} className="flex flex-col gap-3.5">
             <div
@@ -217,6 +225,7 @@ export function GraphView({ run, onCode = null }: { run: ProofRun; onCode?: ((wh
                 <label className="flex shrink-0 items-center gap-1.5">
                   <span className="text-[11.5px] text-muted-foreground">Group by</span>
                   <select
+                    data-proof-graph-lens={lens?.label ?? ''}
                     value={lens?.label ?? ''}
                     onChange={(event) => setLensLabel(event.target.value)}
                     className="h-7 w-[132px] truncate rounded-lg border border-border bg-background px-2 font-mono text-[12px] text-foreground"
@@ -235,13 +244,18 @@ export function GraphView({ run, onCode = null }: { run: ProofRun; onCode?: ((wh
               {/* Where the picked state is, by the step bar, in a room of its own so the note never pushes it. */}
               {hasPath ? <span className="w-[92px] shrink-0 text-right text-[11.5px] leading-[18px] font-medium tabular-nums">{statePosition(graph.path.length, step)}</span> : null}
             </div>
+            {hasPath ? <label className="flex gap-2 text-xs">Jump to step <select className="rounded border px-2" value={step == null ? '' : step + 1} onChange={(event) => pickStep(Number(event.target.value) - 1)}>
+              <option value="" disabled>Off trace</option>
+              {graph.path.map((_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}
+            </select></label> : null}
             <StepBar run={run} graph={graph} step={step} onStep={pickStep} onMove={go} />
           </div>
         </section>
 
-        <aside aria-label="The selected state" className="flex min-w-0 flex-col gap-3.5">
+        <aside data-proof-graph-inspector={facts ? run.id : undefined} data-proof-graph-step={facts && step != null ? String(step + 1) : undefined} aria-label="The selected state" className="flex min-w-0 flex-col gap-3.5">
           {facts ? (
             <>
+              <p data-proof-graph-state={qualifiedState(run.id, picked!.id)} className="text-xs select-text">State {qualifiedState(run.id, picked!.id)}</p>
               <Inspector facts={facts} onCode={onCode} />
               <VerdictBox verdict={facts.verdict} />
             </>

@@ -132,6 +132,7 @@ function PanelRun({ run, now, live, complete, layout, box, siblings, onMove, onC
       <ProofBody
         key={run.id}
         run={run}
+        complete={complete}
         now={now}
         layout={layout}
         tabsId="proof-panel"

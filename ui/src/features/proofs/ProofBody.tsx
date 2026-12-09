@@ -23,6 +23,7 @@ const GRAPH_ROOM = <div aria-hidden className="h-[610px]" />
 
 export interface ProofBodyProps {
   run: ProofRun
+  complete?: boolean
   /** A still moment for the run's time, for the sample. Null reads the clock where the time shows. */
   now: number | null
   layout: ProofLayout
@@ -40,22 +41,22 @@ export interface ProofBodyProps {
  * graph at the left and the math with the proof tree at the right, then the rest of the run. In tabs, Run, State graph
  * and Math show one at a time, as they always have. Only what shows is mounted, and every card keeps its height.
  */
-export function ProofBody({ run, now, layout, tabsId, onPart, onCode, panel = false }: ProofBodyProps) {
+export function ProofBody({ run, now, layout, tabsId, onPart, onCode, complete = true, panel = false }: ProofBodyProps) {
   // The tab is drawn deferred: should the graph's code still be on its way, the tab shown stays until it is there.
   const tab = useDeferredValue(useKept(run.id, 'tab'))
 
   if (layout === 'side') {
     return (
       <>
-        <RunSummary run={run} onTab={onPart} />
+        <div data-proof-drive-part="run"><RunSummary run={run} onTab={onPart} /></div>
         <div className="grid grid-cols-2 items-start gap-5">
-          <div data-proof-zone="graph" className="min-w-0">
+          <div data-proof-drive-part="graph" data-proof-zone="graph" className="min-w-0">
             <Suspense fallback={GRAPH_ROOM}>
               <GraphView run={run} onCode={onCode} />
             </Suspense>
           </div>
-          <div data-proof-zone="math" className="min-w-0">
-            <MathView run={run} proofFirst />
+          <div data-proof-drive-part="math" data-proof-zone="math" className="min-w-0">
+            <MathView run={run} proofFirst complete={complete} />
           </div>
         </div>
         <RunView run={run} now={now} zone={ZONE} onTab={onPart} onCode={onCode} summary={false} />
@@ -66,23 +67,23 @@ export function ProofBody({ run, now, layout, tabsId, onPart, onCode, panel = fa
   return (
     <>
       <PageTabs id={tabsId} label="Proof run views" tabs={TABS} value={tab} onChoose={(next) => keep(run.id, { tab: next })} />
-      <div role="tabpanel" id={`${tabsId}-panel-${tab}`} aria-labelledby={`${tabsId}-tab-${tab}`}>
+      <div data-proof-drive-part={tab} role="tabpanel" id={`${tabsId}-panel-${tab}`} aria-labelledby={`${tabsId}-tab-${tab}`}>
         <Suspense fallback={GRAPH_ROOM}>
-          <TabPanel tab={tab} run={run} now={now} onPart={onPart} onCode={onCode} panel={panel} />
+          <TabPanel tab={tab} run={run} now={now} onPart={onPart} onCode={onCode} complete={complete} panel={panel} />
         </Suspense>
       </div>
     </>
   )
 }
 
-function TabPanel({ tab, run, now, onPart, onCode, panel = false }: Pick<ProofBodyProps, 'run' | 'now' | 'onPart' | 'onCode' | 'panel'> & { tab: ProofTab }) {
+function TabPanel({ tab, run, now, onPart, onCode, complete = true, panel = false }: Pick<ProofBodyProps, 'run' | 'now' | 'onPart' | 'onCode' | 'complete' | 'panel'> & { tab: ProofTab }) {
   switch (tab) {
     case 'run':
       return <RunView run={run} now={now} zone={ZONE} onTab={onPart} onCode={onCode} />
     case 'graph':
       return <GraphView run={run} onCode={onCode} />
     case 'math':
-      return <MathView run={run} proofFirst={panel} />
+      return <MathView run={run} complete={complete} proofFirst={panel} />
   }
 }
 

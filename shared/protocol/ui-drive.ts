@@ -1,5 +1,6 @@
 import { isAutoresearchLaunch, isAutoresearchLaunchView, type AutoresearchLaunch, type AutoresearchLaunchReceipt } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
 import { isAutoresearchDetail, isAutoresearchReceipt, type AutoresearchDetail, type AutoresearchReceipt } from 'hobkin/src/cli/autoresearch-window-contract.mjs'
+import { isOpenProofAction, isProofWindowView, type OpenProofAction, type ProofWindowReceipt } from 'hobkin/src/cli/proof/window-contract.mjs'
 import { isSetupProjectAction, isSetupProjectView, type SetupProjectAction } from 'hobkin/src/cli/work/setup-project-window-contract.mjs'
 import { isUiDriveGoalWindowAction, type OpenGoalWindowAction, type GoalWindowReceipt } from 'hobkin/src/cli/work/goal-window-contract.mjs'
 import { isGoalWindowView } from 'hobkin/src/cli/work/goal-window-view.mjs'
@@ -68,7 +69,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = AutoresearchLaunch | SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
+export type UiDriveAction = OpenProofAction | AutoresearchLaunch | SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -146,6 +147,7 @@ export interface UiDriveView {
   question?: QuestionWindowReceipt
   chat?: ChatWindowReceipt
   history?: HistoryWindowReceipt
+  proofWindow?: ProofWindowReceipt
   report?: ReportReceipt
   home?: HomeProjection
   homeChoice?: HomeChoice
@@ -241,6 +243,7 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
     case 'routine-window': return isRoutineWindowAction(value)
     case 'routine-definition': return isRoutineDefinitionAction(value)
     case 'report-browse': return isBrowseReportsAction(value)
+    case 'open-proof': return isOpenProofAction(value)
     case 'open-report': return isUiDriveReportAction(value)
     case 'open-collection': return isCollectionAction(value)
     case 'layout': return isUiDriveLayoutAction(value)
@@ -375,6 +378,7 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   }
   if (Object.hasOwn(value,'routineWindow') || Object.hasOwn(value,'routineDefinition')) return isRoutineReceiptView(value)
   if (Object.hasOwn(value, 'reportBrowse')) return isBrowseReportsView(value)
+  if (Object.hasOwn(value,'proofWindow')) return isProofWindowView(value)
   if (Object.hasOwn(value, 'report')) return isUiDriveReportView(value)
   if (Object.hasOwn(value, 'layout')) return isUiDriveLayoutView(value)
   if (Object.hasOwn(value, 'goalWindow')) return isGoalWindowView(value)

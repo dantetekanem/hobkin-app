@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button.tsx'
-import { runCommand } from '@/lib/host/index.ts'
+import { hostStore, runCommand } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
 import type { ModelFact } from '#shared/protocol/work.ts'
 import { openRunAmong } from './open-run.ts'
@@ -93,14 +93,14 @@ function ModelRow({ row, siblings, live }: { row: FactRow; siblings: readonly st
 }
 
 /**
- * The one press that gets the model checker, shown only once the host says TLC is missing: it downloads the pinned
- * `tla2tools.jar` into hobkin's home and checks it. The user's click is the yes. Without Java, it says so and offers
- * nothing to press.
+ * Setup is available only when TLC is missing. The separate, trusted confirmation downloads the pinned tools
+ * into hobkin's home. Opening this page or inspecting its controls never requests setup.
  */
 export function ProofSetup({ live }: { live: boolean }) {
   const { proofs } = useProofRuns()
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<Said | null>(null)
+  const [confirmation, setConfirmation] = useState<{ home: string | null; epoch: number } | null>(null)
   const tools = proofs.tools
   if (!tools || tools.tlc !== null) return null
 
@@ -128,9 +128,31 @@ export function ProofSetup({ live }: { live: boolean }) {
         {said?.text ?? words}
       </p>
       {tools.java ? (
-        <Button variant="outline" size="sm" data-stop="" disabled={busy} focusableWhenDisabled onClick={() => void setUp()} className="w-[120px] data-disabled:opacity-50">
-          {busy ? 'Setting up…' : 'Set up TLA+ tools'}
-        </Button>
+        confirmation ? (
+          <div data-ui-drive-hold="confirmation" className="flex gap-2">
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
+              setConfirmation(null)
+              setSaid({ text: 'Setup cancelled. Nothing downloaded.', refused: false })
+            }}>Cancel</Button>
+            <Button variant="outline" size="sm" disabled={busy} onClick={event => {
+              if (!event.nativeEvent.isTrusted) return
+              setConfirmation(null)
+              const current = hostStore.getState()
+              if (confirmation.home !== current.home || confirmation.epoch !== current.epoch) {
+                setSaid({ text: 'The connected home changed. Open setup again.', refused: true })
+                return
+              }
+              void setUp()
+            }}>Confirm download</Button>
+          </div>
+        ) : (
+          <Button variant="outline" size="sm" data-stop="" disabled={busy} focusableWhenDisabled onClick={() => {
+            const { home, epoch } = hostStore.getState()
+            setConfirmation({ home, epoch })
+          }} className="w-[120px] data-disabled:opacity-50">
+            {busy ? 'Setting up…' : 'Set up TLA+ tools'}
+          </Button>
+        )
       ) : null}
     </div>
   )
