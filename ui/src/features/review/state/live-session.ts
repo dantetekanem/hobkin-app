@@ -1,6 +1,7 @@
 import type { VoiceActiveReviewState, VoiceReviewCursorEvent } from '#shared/protocol/voice.ts'
 import type { ReviewCursor } from '#shared/review/status.ts'
 import type { ShownPlaces } from './cursor.ts'
+import type { CameraRig } from '../story/rig.ts'
 import type { SessionStore } from './session.ts'
 
 export interface ActiveReviewRegistration {
@@ -8,6 +9,11 @@ export interface ActiveReviewRegistration {
   session: SessionStore
   place: string
   shown: ShownPlaces
+  camera?: CameraRig
+  workspaceEpoch?: number
+  workspaceReady?: () => boolean
+  workspaceRoot?: () => HTMLElement | null
+  setShortcuts?: (open: boolean) => void
 }
 
 interface AppliedVoiceCursor {
@@ -107,6 +113,11 @@ export function registerActiveReviewSession(entry: ActiveReviewRegistration): ()
     active = null
     notifyListeners()
   }
+}
+
+/** The exact currently mounted workspace, not a registry lookup. */
+export function mountedReviewWorkspace(): ActiveReviewRegistration | null {
+  return active
 }
 
 /** Reads the live step/node state of the mounted Review screen, or null when no matching review is mounted. */

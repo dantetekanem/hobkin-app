@@ -1,13 +1,14 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { Check, ChevronDown, ChevronRight, Circle, ListTree, Search } from 'lucide-react'
 import { animate, motion, useMotionValue, useMotionValueEvent, useTransform, type Transition } from 'motion/react'
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { OpenArrow } from '@/components/ui/open-arrow.tsx'
 import { spring } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { useReduced, useRig, useSession, useSessionStore } from '../state/context.tsx'
 import { drawnAs } from '../state/session.ts'
+import { bindOutline, type MountedOutline } from './outline-drive.ts'
 import { useAskedFocus } from './asked-focus.ts'
 import { filterOutline, outlineItems, outlineOf, type OutlineItem, type OutlineRow, type OutlineSection } from './outline.ts'
 import { OUTLINE, peekNext, peekReach, peekTimer, TUCKED, type PeekAt } from './peek.ts'
@@ -48,6 +49,7 @@ export function Outline({ panelHeight }: { panelHeight: number }) {
   const asked = useSession((session) => session.outlineAsked)
   const [peek, send] = useReducer(peekNext, TUCKED)
   const card = useRef<HTMLElement>(null)
+  const body = useRef<Pick<MountedOutline, 'read' | 'filter' | 'select'> | null>(null)
 
   // Each L brings it out. The asks made before it was drawn, as before the code view, are answered: it comes back tucked.
   const [askedBefore] = useState(asked)
@@ -93,6 +95,22 @@ export function Outline({ panelHeight }: { panelHeight: number }) {
     send('choose')
   }
 
+  useLayoutEffect(() => {
+    const element = card.current
+    if (!element) return
+    return bindOutline(store, {
+      card: element,
+      read: () => {
+        if (!element.isConnected || element.getAttribute('aria-hidden') !== String(!out)) return
+        return out ? body.current?.read() : { status: 'observed', open: false, query: null, rows: [], focused: false }
+      },
+      open: () => store.getState().toggleOutline(),
+      close: () => { back(); send('escape') },
+      filter: query => out && body.current?.filter(query) === true,
+      select: id => out && body.current?.select(id) === true,
+    })
+  })
+
   return (
     <motion.aside
       ref={card}
@@ -121,7 +139,7 @@ export function Outline({ panelHeight }: { panelHeight: number }) {
         send('escape')
       }}
     >
-      {out || beyondHint ? <OutlineBody asked={asked} answered={answered} onChoose={choose} /> : null}
+      {out || beyondHint ? <OutlineBody binding={body} asked={asked} answered={answered} onChoose={choose} /> : null}
       {/* On the edge the pointer brought out, its name, turned as the panel's strip writes "Review" (the user, 2026-12-03:
           "hovering the outline should have it vertically (90deg) written outline"). */}
       <span
@@ -135,13 +153,15 @@ export function Outline({ panelHeight }: { panelHeight: number }) {
   )
 }
 
-function OutlineBody({ asked, answered, onChoose }: {
+function OutlineBody({ asked, answered, onChoose, binding }: {
+  binding: {current: Pick<MountedOutline, 'read' | 'filter' | 'select'> | null}
   /** How many times L asked for the outline, and how many of those asks the filter took the keyboard for. */
   asked: number
   answered: { current: number }
   /** A row chosen: the graph goes to it, and the card tucks. */
   onChoose: (id: string) => void
 }) {
+  const store = useSessionStore()
   const review = useSession((session) => session.review)
   const view = useSession((session) => session.view)
   const seen = useSession((session) => session.seen)
@@ -185,6 +205,28 @@ function OutlineBody({ asked, answered, onChoose }: {
     if (item.kind === 'group') return toggle(item.group.id)
     onChoose(item.row.id)
   }
+
+  useLayoutEffect(() => {
+    const element = field.current
+    if (!element) return
+    // These are the exact rows of the committed list model, including its virtualized off-screen rows.
+    // A command cannot select a row hidden by a collapsed group or excluded by the committed filter.
+    const rows = items.flatMap(item => item.kind === 'row' ? [item.row.id] : [])
+    const read = () => element.isConnected && element.value === query && store.getState().review === review && store.getState().view === view
+      ? { status: 'observed' as const, open: true, query, rows, focused: element.ownerDocument.activeElement === element }
+      : undefined
+    const handle = {
+      read,
+      filter: (value: string) => { if (!read()) return false; setQuery(value); return true },
+      select: (id: string) => {
+        if (!read() || rows.filter(row => row === id).length !== 1) return false
+        onChoose(id)
+        return true
+      },
+    }
+    binding.current = handle
+    return () => { if (binding.current === handle) binding.current = null }
+  })
 
   return (
     <>

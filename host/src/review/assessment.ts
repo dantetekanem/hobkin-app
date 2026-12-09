@@ -1279,6 +1279,12 @@ export class Assessments {
     }
   }
 
+  /** In-process identity for exact operator approval; not an identifier supplied by a client. */
+  preparationIdentity(target: ReviewTarget, head: string): object | undefined {
+    const key = this.key(target, head)
+    return this.active.get(key) ?? this.queue.find(job => this.key(job.target, job.head) === key)
+  }
+
   /** A change review of this target is waiting or under way, at any commit. */
   busy(target: ReviewTarget): boolean {
     const mine = `${reviewIdOf(target)}@`

@@ -48,6 +48,7 @@ export interface LoadState {
 }
 interface Options {
   id: string
+  exactHead?: string
   scope: string
   memory: StoreApi<MemoryState>
   command?: ReviewCommands
@@ -120,7 +121,13 @@ export function waitsForReview({ early, review, assessment, asking, preparation,
 /** A host from before spec 071 refuses an argument it does not know, as `changeReview`. */
 const refusesArgument = (error: unknown): boolean => error instanceof Error && 'code' in error && error.code === 'invalid-arguments'
 
-export function createReviewLoader({ id, scope, memory, command, sample, look: opensIn = 'graph', now = Date.now }: Options) {
+export function createReviewLoader({ id, exactHead, scope, memory, command, sample, look: opensIn = 'graph', now = Date.now }: Options) {
+  let pinnedHead=exactHead
+  const selector=()=>({id,...(pinnedHead?{exactHead:pinnedHead}:{})})
+  const requireExact=(status:ReviewStatus,review?:Review)=>{
+    if(pinnedHead&&(status.id!==id||status.head!==pinnedHead||status.state!=='ready'||status.stale||status.landing||
+      (review&&(review.id!==id||review.change.head!==pinnedHead))))throw new Error('Exact prepared review no longer available.')
+  }
   const store = createStore<LoadState>(() => ({ status: 'loading', startedAt: null, review: null, preparation: null, assessment: null, error: null, notesError: null, saving: false, look: opensIn, early: false, asking: false, awaitingStart: false }))
   let generation = 0
   /** Whether the host was asked how the review stands yet: only the first look asks for a change review nothing asked for. */
@@ -232,6 +239,7 @@ export function createReviewLoader({ id, scope, memory, command, sample, look: o
   const opens = (status: ReviewStatus) => status.state === 'ready' && !waits(status)
   const executeLoad = async (refresh: boolean) => {
     disposed = false
+    if(refresh)pinnedHead=undefined
     const turn = ++generation
     const revision = notesRevision
     const unsavedAtStart = memory.getState().unsyncedNotes[notesKey]
@@ -246,11 +254,12 @@ export function createReviewLoader({ id, scope, memory, command, sample, look: o
       if (command) {
         // A change that lands is never built again, even when asked: there is nothing newer to review.
         const rebuild = refresh && !current.preparation?.landing
-        preparation = rebuild ? await command('review.prepare', { id, refresh: true }) : await command('review.status', { id })
+        preparation = rebuild ? await command('review.prepare', { id, refresh: true }) : await command('review.status', selector())
         // Nothing changed since the review: the host built nothing and says what another build costs. The next press builds it.
         const whyNotBuilt = rebuild ? (preparation.again?.why ?? null) : null
         if (rebuild && !whyNotBuilt) reviewStarted(id)
         if (disposed || turn !== generation) return
+        requireExact(preparation)
         const open = store.getState().review
         if (whyNotBuilt && open) {
           patch({ error: whyNotBuilt })
@@ -269,7 +278,7 @@ export function createReviewLoader({ id, scope, memory, command, sample, look: o
         const first = !looked
         looked = true
         const idle = preparation.state === 'idle' && !underWay(preparation)
-        const asks = (idle && (!preparation.comparison || preparation.comparison === 'pending')) || (!code && first && !open && unreviewed(preparation))
+        const asks = !pinnedHead && ((idle && (!preparation.comparison || preparation.comparison === 'pending')) || (!code && first && !open && unreviewed(preparation)))
         if (asks && !code && !startsByItself(id) && !refresh) {
           // Opening a pull request in the graph asks nothing of the host; "Start AI review" does.
           patch({ preparation, status: open ? 'ready' : 'awaiting', startedAt: null })
@@ -289,6 +298,7 @@ export function createReviewLoader({ id, scope, memory, command, sample, look: o
         }
         patch({ preparation, ...clock(preparation) })
         if (!opens(preparation)) {
+          if(pinnedHead)throw new Error('The exact prepared review is not ready to open.')
           // One that lands with no review kept, and none under way, waits for none: none is prepared for it.
           const noReview = preparation.landing && !underWay(preparation) ? whyNoReview(preparation.landing)
             : preparation.comparison === 'integrated' || preparation.comparison === 'empty' ? 'No pending changes to review.'
@@ -297,7 +307,8 @@ export function createReviewLoader({ id, scope, memory, command, sample, look: o
           patch({ status: store.getState().review ? 'ready' : unfinished, error: noReview ?? preparation.error })
           return
         }
-        const opened = await command('review.get', { id })
+        const opened = await command('review.get', selector())
+        requireExact(opened.status,opened.review)
         review = opened.review
         notes = opened.notes
         preparation = opened.status
@@ -339,7 +350,7 @@ export function createReviewLoader({ id, scope, memory, command, sample, look: o
     } catch (error) {
       if (!disposed && turn === generation) {
         const unopened = error instanceof ReviewRefused ? 'refused' : 'error'
-        patch({ status: store.getState().review ? 'ready' : unopened, error: reason(error) })
+        patch({ status: !pinnedHead && store.getState().review ? 'ready' : unopened, error: reason(error), ...(pinnedHead ? { preparation: null } : {}) })
       }
     }
   }
@@ -354,6 +365,7 @@ export function createReviewLoader({ id, scope, memory, command, sample, look: o
   /** "Start AI review": asks the host to prepare this review, then follows it like any other. */
   const start = async (): Promise<void> => {
     if (!command || disposed) return
+    pinnedHead=undefined
     // Over a review open already, as the graph look over a pull request the code look opened: its change review is
     // asked for, and the graph look shows its progress.
     if (store.getState().review) {
@@ -405,7 +417,9 @@ export function createReviewLoader({ id, scope, memory, command, sample, look: o
     checking = true
     try {
       const before = store.getState().preparation
-      const status = heldStill(await command('review.status', { id }), review, before)
+      const reply = await command('review.status', selector())
+      requireExact(reply)
+      const status = heldStill(reply, review, before)
       if (disposed || store.getState().review !== review) return
       const hadAssessment = Boolean(store.getState().assessment)
       keep(status)
@@ -414,8 +428,9 @@ export function createReviewLoader({ id, scope, memory, command, sample, look: o
       const finished = ready !== assessed ? ready : null
       if ((status.notesAt ?? 0) <= (before?.notesAt ?? 0) && !finished && !withdrawn) return
       if (finished) assessed = finished
-      const opened = await command('review.get', { id })
+      const opened = await command('review.get', selector())
       if (disposed || store.getState().review !== review) return
+      requireExact(opened.status,opened.review)
       if (finished || withdrawn) patch({ review: { ...opened.review, memoryScope: scope } as Review, assessment: opened.assessment ?? null })
       const key = memoryKey(review)
       memory.setState((state) => {
@@ -423,8 +438,9 @@ export function createReviewLoader({ id, scope, memory, command, sample, look: o
         const notes = mergeHostNotes(mine.notes, opened.notes.entries)
         return notes === mine.notes ? state : { reviews: { ...state.reviews, [key]: { ...mine, notes: [...notes] } } }
       })
-    } catch {
-      // Tried again on the next check.
+    } catch (error) {
+      if(pinnedHead&&!disposed)patch({status:'error',error:reason(error),preparation:null})
+      // Ordinary native reads retry on the next check.
     } finally {
       checking = false
     }
@@ -442,7 +458,8 @@ export function createReviewLoader({ id, scope, memory, command, sample, look: o
    */
   const look = async (): Promise<ReviewStatus | null> => {
     if (!command) return null
-    const status = await command('review.status', { id })
+    const status = await command('review.status', selector())
+    requireExact(status)
     const review = store.getState().review
     if (!disposed && review) keep(heldStill(status, review, store.getState().preparation))
     return status
@@ -457,7 +474,7 @@ export function createReviewLoader({ id, scope, memory, command, sample, look: o
     patch({ look: next })
 
     const { review, preparation, assessment } = store.getState()
-    if (next !== 'graph' || !command || !review || assessment || preparation?.landing) return
+    if (pinnedHead || next !== 'graph' || !command || !review || assessment || preparation?.landing) return
     // Only a change review idle at the commit on screen: a review of an older commit is built again on the reviewer's word.
     const run = preparation?.assessment
     if (!preparation || !unreviewed(preparation) || run?.head !== review.change.head) return

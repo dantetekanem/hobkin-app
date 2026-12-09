@@ -1,3 +1,4 @@
+import { exactReadHead } from './review-journey-drive.ts'
 import { ReactFlowProvider } from '@xyflow/react'
 import { MotionConfig, useMotionValueEvent } from 'motion/react'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -88,9 +89,10 @@ function storageOrNull(): Storage | null {
 }
 
 /** Runs host commands, and refuses once another host has taken the place of the one `home` names. */
-function commandsOnHost(home: string | null | undefined): typeof runCommand {
+function commandsOnHost(home: string | null | undefined, epoch?: number): typeof runCommand {
   return (name, ...args) => {
-    if (hostStore.getState().home !== home) return Promise.reject(new Error('The connected host changed. Reopen this review.'))
+    const now = hostStore.getState()
+    if (now.home !== home || (epoch !== undefined && now.epoch !== epoch)) return Promise.reject(new Error('The connected host changed. Reopen this review.'))
     return runCommand(name, ...args)
   }
 }
@@ -127,18 +129,21 @@ export function ReviewScreen() {
       return { entries: saved.notes, draft: saved.draft }
     }
     const landing = sampleLanding(id, live, sampleSource, windowNotes)
+    const exactHead = live ? exactReadHead(home, id) : undefined
     const source = live
-      ? { command: commandsOnHost(home) }
+      ? { command: commandsOnHost(home, exactHead ? hostStore.getState().epoch : undefined) }
       : isSamplePull(id)
         ? { command: sampleHost(id, sampleSource, windowNotes) }
         : landing
           ? { command: landing }
           : { sample: sampleSource }
     // It loads for the look Settings › Reviews chose; the review on screen tells it the look it is in (spec 071).
-    return createReviewLoader({ id, scope, memory: reviewMemory, look: useSettings.getState().reviewView, ...source })
+    return createReviewLoader({ id, exactHead, scope, memory: reviewMemory, look: useSettings.getState().reviewView, ...source })
   }, [reviewId, home, live])
 
   useEffect(() => {
+    // The outgoing screen may still draw during a seat change; it must not open a loader for that new seat.
+    if (useView.getState().screen !== 'review') return
     void loader.load()
     // While it is being prepared it is loaded again. Once open, the host is asked how it stands: whether the change
     // moved on, where hobkin moved the view, and whether hobkin left notes. A pull request waiting for "Start AI
@@ -390,8 +395,11 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
   const cursor = useStore(loader, useShallow((state) => state.preparation?.cursor))
   const place = `${(review as Review & { memoryScope?: string }).memoryScope ?? ''}:${review.id}`
   useEffect(
-    () => registerActiveReviewSession({ reviewId: review.id, session, place, shown }),
-    [place, review.id, session],
+    () => registerActiveReviewSession({ reviewId: review.id, session, place, shown, camera, workspaceEpoch:hostStore.getState().epoch,workspaceRoot:()=>root.current,setShortcuts,workspaceReady:()=>{
+      const now=loader.getState(),head=session.getState().review.change.head
+      return live&&root.current?.isConnected===true&&now.status==='ready'&&!waitsForReview(now)&&now.preparation?.state==='ready'&&!now.preparation.stale&&!now.preparation.landing&&now.preparation.head===head&&Boolean(now.assessment||exactReadHead(hostStore.getState().home,review.id)===head)
+    } }),
+    [place, review.id, session, camera, loader, live],
   )
   useEffect(() => {
     if (cursor && isDuplicateVoiceCursor(place, cursor)) {

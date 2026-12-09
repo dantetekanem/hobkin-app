@@ -1,4 +1,4 @@
-import type { FinishedChange } from '#shared/protocol/work.ts'
+import type { FinishedChange, WorkProject } from '#shared/protocol/work.ts'
 import { reviewIdOf, targetOfReviewId } from '#shared/review/ids.ts'
 import { readOutdated, type ReviewListItem } from '#shared/review/status.ts'
 import { reviewBadge, type BadgeTone } from '../work/review-badge.ts'
@@ -72,6 +72,25 @@ function changeOfReview(changes: readonly FinishedChange[], reviewId: string, he
 
   const opened = changes.find((change) => change.pr != null && targetOfReviewId(change.pr) != null && reviewIdOf(targetOfReviewId(change.pr)!) === reviewId)
   return opened ?? (head ? changes.find((change) => change.head === head) : undefined)
+}
+
+/** Stronger proof than the display's best-effort association: exact PR identity and full head,
+ * or an unambiguous full-head fallback with a pinned GitHub project. WorkProject.repo only
+ * describes GitHub; it cannot attest named code hosts. */
+export function exactPullChange(changes: readonly FinishedChange[], projects: readonly WorkProject[], reviewId: string, head: string, repo: string): FinishedChange | undefined {
+  const pull = targetOfReviewId(reviewId)
+  if (pull?.kind !== 'pull' || pull.host || reviewIdOf(pull) !== reviewId || repo !== `${pull.owner}/${pull.repo}` || !/^[a-f0-9]{40}$/.test(head)) return
+  const opened = changes.filter(change => {
+    const target = change.pr && targetOfReviewId(change.pr)
+    return target && reviewIdOf(target) === reviewId
+  })
+  const candidates = opened.length ? opened : changes.filter(change => change.head === head)
+  if (candidates.length !== 1) return
+  const change = candidates[0]!
+  if (change.head !== head || (!opened.length && change.pr)) return
+  const project = projects.filter(p => p.slug === change.slug)
+  if (project.length !== 1 || project[0]?.repo !== repo || !change.stack) return
+  return change
 }
 
 /** The key of the finished change a review shows, or null when it is not one of them. */

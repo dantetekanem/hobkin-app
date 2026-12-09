@@ -1,3 +1,4 @@
+import { mountReviewQueue, journeyRows } from '../review/review-journey-drive.ts'
 import { useTipOccasion } from '@/features/discovery/local-occasions.ts'
 import { ChevronDown, ChevronRight, GitBranch, GitPullRequest, LoaderCircle, Play, RotateCcw, Square, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
@@ -68,6 +69,14 @@ export function AiReviews({ live, reviews, priorityOf }: {
   const placed = usePlacedRows(rows, order, stackOf, work !== null)
   const projects = useMemo(() => projectEntries(entriesOf(placed, placeOf), projectOf), [placed, placeOf, projectOf])
 
+  const home = useHost((state) => state.home)
+  const epoch = useHost((state) => state.epoch)
+  useEffect(() => {
+    if (!live || !home || !reviews.list) return
+    const queue = waitingRows(rows)
+    const storyIds=offersStory(queue)?sortStory(queue,stackOf).map(row=>row.item.id):[]
+    return mountReviewQueue({home, epoch, order, storyIds, fresh:!reviews.reading&&!reviews.error, rows:journeyRows(projects,placeOf,work?.projects)})
+  },[home,epoch,live,order,projects,placeOf,reviews.list,reviews.reading,reviews.error,work?.projects,rows,stackOf])
   const chooseOrder = useReviewOrder((state) => state.choose)
   const waiting = useMemo(() => waitingRows(rows), [rows])
   useTipOccasion('review-pass', live && offersStory(waiting) && JSON.stringify(waiting.map(row => row.item.id).sort()))

@@ -3,6 +3,8 @@ import type { AutoresearchLaunch, AutoresearchLaunchReceipt } from 'hobkin/src/c
 import { isAutoresearchDetail, matchesAutoresearchReceipt, type AutoresearchReceipt } from 'hobkin/src/cli/autoresearch-window-contract.mjs'
 import { isOpenProofAction, matchesProofWindow, type OpenProofAction } from 'hobkin/src/cli/proof/window-contract.mjs'
 import type { ProofLanding } from '@/features/proofs/proof-window.ts'
+import {isReviewJourneyAction,matchesReviewJourney,type ReviewJourneyAction,type ReviewJourneyReceipt} from 'hobkin/src/cli/review-journey-contract.mjs'
+import {isReviewWorkspaceAction,matchesReviewWorkspace,type ReviewWorkspaceAction,type ReviewWorkspaceReceipt} from 'hobkin/src/cli/review-workspace-contract.mjs'
 import { isSetupProjectAction, isSetupProjectView, type SetupProjectAction, type SetupProjectView } from 'hobkin/src/cli/work/setup-project-window-contract.mjs'
 import { isUiDriveGoalWindowAction,matchesGoalWindowReceipt,type OpenGoalWindowAction } from 'hobkin/src/cli/work/goal-window-contract.mjs'
 import { isGoalWindowView } from 'hobkin/src/cli/work/goal-window-view.mjs'
@@ -62,6 +64,9 @@ export interface UiDriveObservation {
   selection: string | null
   overlayStack?: UiDriveView['overlayStack']
   /** Private, independent proof of the sole currently exposed Work sheet. */
+  reviewSeat?: object
+  reviewIdentity?: string
+  reviewPanel?: {kind:'finder'|'shortcuts';node:object;text:string}
   workSheet?: WorkOverlay
   workMenu?: string
   /** Private proof that no shell overlay owns the native canvas. */
@@ -127,6 +132,8 @@ interface WindowPort {
   openLayout?: ReturnType<typeof createMountedLayout>
   openGoalWindow?(action:OpenGoalWindowAction,before:UiDriveObservation,mayAct:()=>boolean):GoalWindowLanding|undefined
   openProjectWindow?(action: OpenProjectWindowAction,before:UiDriveObservation,mayAct:()=>boolean):ProjectWindowLanding|undefined
+  reviewJourney?(action:ReviewJourneyAction,mayAct:()=>boolean):Promise<ReviewJourneyReceipt|undefined>
+  reviewWorkspace?(action:ReviewWorkspaceAction,mayAct:()=>boolean):Promise<ReviewWorkspaceReceipt|undefined>|ReviewWorkspaceReceipt|undefined
   openWork?(action: OpenWorkAction, before: UiDriveObservation, mayAct: () => boolean): WorkLanding | undefined
   openLudicrous?(action: OpenLudicrousAction, before: UiDriveObservation, mayAct: () => boolean): LudicrousLanding | undefined
   shell?(action: UiDriveShellAction, before: UiDriveObservation, control?: Control): ShellLanding | undefined
@@ -170,6 +177,8 @@ export function createUiDrive(port: WindowPort) {
   let workLanding: WorkLanding | undefined
   let working = false
   const ownsWorkSheet = (next: UiDriveObservation) => Boolean(workLanding?.expectedTryMenu && next.workMenu === workLanding.expectedTryMenu && next.overlayStack?.length === 1 && next.overlayStack[0] === 'menu' && !next.surface || workLanding?.expectedOverlay && next.workSheet === workLanding.expectedOverlay && next.overlayStack?.length === 1 && next.overlayStack[0] === next.workSheet && !next.surface)
+  let reviewNavigation: {kind:'finder'|'shortcuts';owner:object;seat:object;identity:string;node?:object}|undefined
+  const ownsReviewPanel=(next:UiDriveObservation)=>Boolean(reviewNavigation && next.owner===reviewNavigation.owner && next.reviewSeat===reviewNavigation.seat && next.reviewIdentity===reviewNavigation.identity && next.screen==='review' && next.overlay==='dialog' && next.overlayStack?.length===1 && next.overlayStack[0]===reviewNavigation.kind && next.reviewPanel?.kind===reviewNavigation.kind && (!reviewNavigation.node||next.reviewPanel.node===reviewNavigation.node) && !next.surface)
   let guideNavigation: HomeGuide['surface']|undefined
   let canvasNavigation = false
   let layoutNavigation = false
@@ -187,7 +196,8 @@ export function createUiDrive(port: WindowPort) {
     port.routineExact?.verify(next)
     routineOutcomeSlot.observeSeat(epoch,next.owner,next.visible && next.routeKey==='routines' && !next.overlay && !next.overlayStack?.length && !next.surface)
     if (!busy) port.openLayout?.verify(next)
-    if (busy && (!next.visible || (guideNavigation ? guideNavigation==='tour' ? Boolean(next.overlay && next.overlay!=='tour' || next.overlayStack?.some(layer=>layer!=='tour') || (next.overlayStack?.length ?? 0)>1) : Boolean(next.overlay||next.overlayStack?.length||next.surface) : canvasNavigation ? !next.canvasWindowClear || Boolean(next.surface) : (ludicrousNavigation || collectionNavigation || layoutNavigation) ? protectedView(next) || next.surface : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : agentChildNavigation && next.overlay === 'dialog' && next.overlayStack?.length === 1 && next.overlayStack[0] === 'popover' ? false : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
+    if (busy && reviewNavigation && !reviewNavigation.node && ownsReviewPanel(next)) reviewNavigation.node=next.reviewPanel!.node
+    if (busy && (!next.visible || (reviewNavigation ? next.owner!==reviewNavigation.owner || next.reviewSeat!==reviewNavigation.seat || next.reviewIdentity!==reviewNavigation.identity || (Boolean(protectedView(next)||next.surface)&&!ownsReviewPanel(next)) : guideNavigation ? guideNavigation==='tour' ? Boolean(next.overlay && next.overlay!=='tour' || next.overlayStack?.some(layer=>layer!=='tour') || (next.overlayStack?.length ?? 0)>1) : Boolean(next.overlay||next.overlayStack?.length||next.surface) : canvasNavigation ? !next.canvasWindowClear || Boolean(next.surface) : (ludicrousNavigation || collectionNavigation || layoutNavigation) ? protectedView(next) || next.surface : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : agentChildNavigation && next.overlay === 'dialog' && next.overlayStack?.length === 1 && next.overlayStack[0] === 'popover' ? false : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
     if (previous && !same(previous, next)) revoke()
     if (next.selection !== selectionIdentity) {
       selectionIdentity = next.selection
@@ -936,6 +946,39 @@ export function createUiDrive(port: WindowPort) {
         } while(now()<deadline)
         return fail('timeout','The requested project view was not observed in time.')
       } finally {busy=ludicrousNavigation=false}
+    }
+    if (isReviewJourneyAction(action)||isReviewWorkspaceAction(action)) {
+      const panel=isReviewWorkspaceAction(action)&&(action.family==='finder'||action.family==='shortcuts')?action.family:undefined
+      const outline=isReviewWorkspaceAction(action)&&(action.family==='outline'||action.family==='graph'&&action.op==='outline')
+      if(!currentWindow(before)||before.surface||!before.owner)return unavailable()
+      if(panel) {
+        if(!before.reviewSeat||!before.reviewIdentity)return unavailable()
+        reviewNavigation={kind:panel,owner:before.owner,seat:before.reviewSeat,identity:before.reviewIdentity,node:before.reviewPanel?.node}
+        if(action.op==='open'?protectedView(before):!ownsReviewPanel(before)){reviewNavigation=undefined;return unavailable()}
+      }else if(protectedView(before))return unavailable()
+      const outlineOwner=outline?before.owner:undefined,outlineSeat=outline?before.reviewSeat:undefined,outlineIdentity=outline?before.reviewIdentity:undefined
+      if(outline&&(!outlineSeat||!outlineIdentity))return unavailable()
+      const sameOutlineSeat=(next:UiDriveObservation)=>!outline||next.owner===outlineOwner&&next.reviewSeat===outlineSeat&&next.reviewIdentity===outlineIdentity
+      const at=routeChanges,safe=interruption,owner=port.takeover?.(),deadline=now()+2500
+      const mayAct=()=>!disposed&&!signal?.aborted&&(wireReady?.()??true)&&owner===port.takeover?.()&&safe===interruption&&routeChanges<=at+(isReviewJourneyAction(action)?2:0)&&now()<deadline&&(!outline||sameOutlineSeat(port.observe()))
+      busy=true
+      try{
+        if(outline&&!mayAct())return stale()
+        const receipt=isReviewJourneyAction(action)?await port.reviewJourney?.(action,mayAct):await port.reviewWorkspace?.(action,mayAct)
+        if(!mayAct())return stale()
+        if(!receipt)return unavailable()
+        let after=capture()
+        const opening=panel&&(action.op==='open'||action.op==='read'||panel==='finder'&&(action.op==='filter'||action.op==='highlight'))
+        while(panel&&mayAct()&&(opening?!ownsReviewPanel(after):protectedView(after))){await port.wait();after=capture()}
+        if(!mayAct()||!currentWindow(after)||!sameOutlineSeat(after)||panel&&(after.owner!==before.owner||after.reviewSeat!==before.reviewSeat||after.reviewIdentity!==before.reviewIdentity)||after.surface||(opening?!ownsReviewPanel(after):protectedView(after)))return unavailable()
+        const base={screen:after.screen,revision,visible:true,focus:null,selection:null,overlay:null,overlayStack:[]}
+        if(isReviewJourneyAction(action)){
+          const view={...base,reviewJourney:receipt as ReviewJourneyReceipt};return matchesReviewJourney(action,view)?{ok:true,view}:unavailable()
+        }
+        const workspace=receipt as ReviewWorkspaceReceipt
+        if(opening)workspace.state.panel=after.reviewPanel!.text
+        const view={...base,...(opening?{overlay:'dialog',overlayStack:[panel!]}:{}),selection:action.id,reviewWorkspace:workspace};return matchesReviewWorkspace(action,view)?{ok:true,view}:unavailable()
+      }finally{busy=false;reviewNavigation=undefined}
     }
     if (isUiDriveWorkAction(action)) {
       if (!currentWindow(before) || protectedView(before) || before.surface || !port.openWork) return unavailable()

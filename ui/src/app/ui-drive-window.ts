@@ -6,6 +6,9 @@ import { autoresearchScope, eligibleAutoresearch } from '#shared/protocol/autore
 import { readMountedAutoresearch } from '@/features/autoresearch/operator-dashboard.ts'
 import { proofOwner } from '@/features/proofs/ended-runs.ts'
 import { openMountedProof } from '@/features/proofs/proof-window.ts'
+import {dispatchReviewJourney} from '@/features/review/review-journey-drive.ts'
+import {mountedReviewWorkspace} from '@/features/review/state/live-session.ts'
+import {dispatchReviewWorkspace} from '@/features/review/review-workspace-drive.ts'
 import { openSetupProjectQuestion } from './setup-project-window.ts'
 import { openMountedGoal } from './project-goal-window.ts'
 import { openMountedProject } from './project-window.ts'
@@ -157,6 +160,14 @@ function observe(page: Document): UiDriveObservation {
   const workMenu = screen === 'work' && visible && content && !hold && !native && !useSetup.getState().open && !useTour.getState().open && !useVoice.getState().open && !useView.getState().veil && !useView.getState().spotlight && overlayStack.length === 1 && sheet?.kind === 'menu' && drawn(sheet.node) && reachable(sheet.node) &&
     ![...page.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"], [role="listbox"]')].some(node=>node!==sheet.node && !node.matches('[data-agents-dock]') && (drawn(node,true) || node.matches('dialog[open]') || node.getClientRects().length>0 && node.hasAttribute('data-starting-style')))
     ? sheet.node.getAttribute('data-work-try-popup') ?? undefined : undefined
+  const registered=mountedReviewWorkspace()
+  const reviewRoot=registered?.workspaceRoot?.()
+  const reviewHost=hostStore.getState()
+  const mountedReview=screen==='review'&&visible&&drawn(reviewRoot)&&content?.contains(reviewRoot)&&reviewRoot.hasAttribute('data-rv-root')&&isLive(reviewHost)&&reviewHost.snapshotReady&&reviewHost.snapshot.connection==='connected'&&registered?.workspaceReady?.()===true&&registered.workspaceEpoch===reviewHost.epoch?registered:undefined
+  const reviewVersion=mountedReview?.session.getState().review
+  const reviewIdentity=reviewVersion?JSON.stringify([reviewVersion.id,reviewVersion.change.head,reviewVersion.change.item,reviewVersion.snapshot]):undefined
+  const reviewPanel= mountedReview && reviewRoot && !hold && !native && !useSetup.getState().open && !useTour.getState().open && !useVoice.getState().open && !useView.getState().veil && !useView.getState().spotlight && !page.getElementById('root')?.hasAttribute('data-base-ui-inert') && overlay==='dialog' && overlayStack.length===1 && sheet && (sheet.kind==='finder'||sheet.kind==='shortcuts') && reviewRoot.contains(sheet.node) && sheet.node.matches('[role="dialog"]') && drawn(sheet.node) && reachable(sheet.node) &&
+    ![...page.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"], [role="listbox"]')].some(node=>node!==sheet.node && !(sheet.kind==='finder' && sheet.node.contains(node) && node.matches('#rv-finder-list[role="listbox"]')) && !node.matches('[data-agents-dock]') && (drawn(node,true)||node.matches('dialog[open]')||node.getClientRects().length>0&&node.hasAttribute('data-starting-style'))) ? {kind:sheet.kind,node:sheet.node,text:sheet.node.innerText??sheet.node.textContent??''} : undefined
   const owner = visible && drawn(content) ? content : null
   const nav = main?.querySelector<HTMLElement>('[data-screen-menu] nav[aria-label="Screens"]')
   const controls: UiDriveObservation['controls'] = []
@@ -195,7 +206,7 @@ function observe(page: Document): UiDriveObservation {
     page.hasFocus() && page.activeElement && drawn(page.activeElement) && layers.top.node.contains(page.activeElement) ? 'overlay' : null :
     pane === 'overlay' ? pane : null
   return { canvasWindowClear: Boolean(visible && !hold && !protection && !overlayStack.length), screen: content ? screen : 'unavailable', routeKey: content ? key : undefined, owner, visible, focus, overlay, selection, controls, shortcuts,
-    workSheet, workMenu, overlayStack: visible ? overlayStack : undefined, selectedTab, selectedEntity, controlStates: states?.states, focusedControl: states?.focus }
+    reviewSeat:mountedReview,reviewIdentity,reviewPanel, workSheet, workMenu, overlayStack: visible ? overlayStack : undefined, selectedTab, selectedEntity, controlStates: states?.states, focusedControl: states?.focus }
 }
 
 /** Install once per authenticated UI socket. Its caller must dispose this adapter when the socket/owner changes. */
@@ -349,6 +360,21 @@ export function createMountedUiDrive(page: Document = document) {
     openCanvas: (id, before, mayAct, pane) => openMountedCanvas(id, before, page, node => drawn(node) && reachable(node), mayAct, pane),
     openGoalWindow:({kind,...destination},before,mayAct)=>openMountedGoal(destination,before,page,drawn,reachable,mayAct),
     openProjectWindow: ({kind,...destination}, before, mayAct) => openMountedProject(destination,before,page,drawn,reachable,mayAct),
+    reviewJourney:(action,mayAct)=>dispatchReviewJourney(action,mayAct,screen=>{const state=observe(page);return state.screen===screen&&Boolean(state.owner)&&state.visible&&!state.overlay&&!state.surface}),
+    reviewWorkspace:(action,mayAct)=>{
+      if(action.family!=='outline'&&!(action.family==='graph'&&action.op==='outline')) return dispatchReviewWorkspace(action,mayAct)
+      // Outline is nonmodal. Pin its real review seat and ordinary unprotected window owner,
+      // without introducing an overlay exemption for other review controls.
+      const before=observe(page)
+      if(!before.owner||!before.reviewSeat||!before.reviewIdentity) return
+      const same=()=>{
+        if(!mayAct()) return false
+        const current=observe(page)
+        return current.visible&&current.screen==='review'&&current.owner===before.owner&&current.reviewSeat===before.reviewSeat&&current.reviewIdentity===before.reviewIdentity&&!current.overlay&&!current.overlayStack?.length&&!current.surface
+      }
+      const receipt=dispatchReviewWorkspace(action,same)
+      return same()?receipt:undefined
+    },
     openWork: (action, before, mayAct) => openMountedWork(action, before, page, drawn, reachable, mayAct),
     openLudicrous: (action, before, mayAct) => openMountedLudicrous(action, before, page, drawn, reachable, mayAct),
     shell: shell.shell, integrationCapabilities: shell.integrationCapabilities, takeover: () => takeover,

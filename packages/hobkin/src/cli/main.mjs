@@ -69,7 +69,7 @@ export function parseArguments(args) {
     else options.args.push(flag);
   }
   // UI driving has a closed argument grammar; no unrelated global flags can be swallowed.
-  while ((['home', 'voice', 'ui', 'open', 'menu', 'window', 'alerts', 'update', 'chat', 'ludicrous', 'autoresearch', 'integrations', 'mcp', 'settings', 'agents', 'agent-schedules', 'questions', 'reminders', 'actions', 'workflows'].includes(options.command) || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0] ?? values[0])) && values.length) {
+  while ((['home', 'voice', 'ui', 'open', 'menu', 'window', 'alerts', 'update', 'reviews', 'chat', 'ludicrous', 'autoresearch', 'integrations', 'mcp', 'settings', 'agents', 'agent-schedules', 'questions', 'reminders', 'actions', 'workflows'].includes(options.command) || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0] ?? values[0])) && values.length) {
     const flag = values.shift();
     if ((options.command === 'questions' && ['--value','--typed','--revision','--step','--answers-json'].includes(flag) || options.command === 'open' && options.args[0] === 'work' && flag === '--draft' || flag === '--within' || options.command === 'actions' && flag === '--typed' || options.command === 'chat' && (flag === '--text' || options.args[0] === 'send' && ['--to', '--text-file', '--request-id'].includes(flag))) && values.length) options.args.push(flag, values.shift());
     else if (flag === '--home' && !options.explicitRoot && values[0] && !values[0].startsWith('-')) {
@@ -262,7 +262,25 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write(parsed.action.kind==='voice-settings-focus'?await runUiDrive(options.root,parsed):await runVoiceSettings(options.root,parsed));
     return 0;
   }
-  if (['window','alerts','update'].includes(options.command) || options.command === 'voice' || options.command === 'home' || options.command === 'actions' || options.command === 'ui' || options.command === 'open' || options.command === 'menu' || options.command === 'chat' || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0])) {
+  if(options.command==='reviews') {
+    const {parseReviewPrepareArgs,runReviewPrepare,REVIEW_PREPARE_HELP}=await import('./review-prepare-contract.mjs');
+    const words=options.args;
+    if(!words.length || (words.length<=2 && ['help','--help','-h'].includes(words.at(-1)))) {
+      const { reviewWorkspaceHelp }=await import('./review-workspace-contract.mjs');
+      const { REVIEW_JOURNEY_HELP }=await import('./review-journey-contract.mjs');
+      const family=words.length===2 ? words[0] : undefined;
+      const help=family===undefined ? REVIEW_JOURNEY_HELP+reviewWorkspaceHelp()+REVIEW_PREPARE_HELP+'\n'
+        : reviewWorkspaceHelp(family) ?? (['prepare','refresh','stop','make-stack'].includes(family) ? REVIEW_PREPARE_HELP+'\n'
+        : ['list','show','story-start','story-next','layer-next','layer-prev','layer-select'].includes(family) ? REVIEW_JOURNEY_HELP : null);
+      if(!help) throw Error('Unknown review action family. Use hobkin reviews --help.');
+      output.write(help);return 0;
+    }
+    const {parseSavedReviews,readSavedReviews}=await import('./review-saved.mjs');
+    const saved=parseSavedReviews(options.command,words);if(saved){output.write(await readSavedReviews(options.root,saved));return 0;}
+    const protectedReview=parseReviewPrepareArgs(options.command,words);
+    if(protectedReview) {await runReviewPrepare(options.root,protectedReview,{output});return 0;}
+  }
+  if (['window','alerts','update','reviews'].includes(options.command) || options.command === 'voice' || options.command === 'home' || options.command === 'actions' || options.command === 'ui' || options.command === 'open' || options.command === 'menu' || options.command === 'chat' || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0])) {
     const parsed = parseUiDrive(options.command, options.args);
     output.write(parsed.help ? UI_DRIVE_HELP : await runUiDrive(options.root, parsed));
     return 0;

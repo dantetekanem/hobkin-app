@@ -6,7 +6,7 @@
  * change and a pull request alike, and once that is ready the review is told as its units. A change that moves to a
  * new commit gets a new review, and the old one stays where it was. Specs: 005-review-model, 009-review-notes, 032.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import type { ChangeScores, Grade } from '#shared/protocol/work.ts'
 import { agentMessage } from '#shared/agent-message.ts'
@@ -1316,12 +1316,49 @@ export class Reviews {
     this.notify()
   }
 
+  private readonly operatorGenerations = new WeakMap<object, string>()
+
+  /** Native runs have an in-process identity, unlike their wall-clock start times. */
+  operatorGeneration(id: string, head: string) {
+    const target = this.target(id)
+    const entry = this.options.assessments?.preparationIdentity(target, head) ?? this.runs.get(id) ?? this.statuses.get(id)
+    if (!entry) return `view:${sha256(`${id}@${head}`)}`
+    let held = this.operatorGenerations.get(entry)
+    if (!held) { held = randomUUID(); this.operatorGenerations.set(entry, held) }
+    return held
+  }
+
+  /** Read the authoritative source without preparing, changing the queue, or arming a retry. */
+  async operatorPreparation(id: string) {
+    const target = this.target(id)
+    if (reviewIdOf(target) !== id || !this.list().reviews.some(item => item.id === id) || this.closedOn(target)) throw new Unavailable('This review is not currently offered.')
+    const source = this.options.sources[target.kind]
+    const head = await source.head(target)
+    if (!head || !/^[0-9a-f]{40}$/.test(head)) throw new Unavailable('The current review commit could not be verified.')
+    const base = source.start ? await source.start(target, head) : this.options.store.latest(target)?.review.change.base ?? null
+    if (!base || !/^[0-9a-f]{40}$/.test(base) || base === head) throw new Unavailable('The current review range is unavailable or integrated.')
+    const status = this.status(id)
+    const rejected = this.closedOn(target) || this.mergeOrdered(target, head) || (target.kind === 'change' && (this.isBackAtWork(target) || this.isClosed(target)))
+    if (rejected) throw new Unavailable('The review is no longer offered for this change.')
+    const identity = () => ({ row: this.statuses.get(id), run: this.runs.get(id), assessment: this.options.assessments?.preparationIdentity(target, head) })
+    const generation = identity()
+    const active = this.preparing(id) || !!generation.assessment
+    const row = this.list().reviews.find(item => item.id === id)
+    if (!row) throw new Unavailable('This review is no longer listed.')
+    return { id, head, base, status, active, waiting: !!row.waiting || !!row.turn, stale: status.head !== head || status.stale || !!row.outdated,
+      generation: this.operatorGeneration(id, head), current: () => { const now = identity(); return !this.closedOn(target) && !this.mergeOrdered(target, head) && !(target.kind === 'change' && (this.isBackAtWork(target) || this.isClosed(target))) && now.row === generation.row && now.run === generation.run && now.assessment === generation.assessment } }
+  }
+
   /** Refresh checks the actual head before applying a previous merge order or the unchanged-review prompt. */
-  async refresh(id: string, changeReview = true, byAgent = false): Promise<ReviewStatus> {
+  async refresh(id: string, changeReview = true, byAgent = false, exact?: { head: string; base: string; guard: () => void }): Promise<ReviewStatus> {
     const target = this.target(id)
     if (this.closedOn(target)) throw new Unavailable(closedWords(target))
     const head = await this.options.sources[target.kind].head(target)
     if (!head) throw new Unavailable('The current commit could not be verified. Nothing was rebuilt.')
+    if (exact) {
+      if (head !== exact.head || await this.options.sources[target.kind].start?.(target, head) !== exact.base) throw new Unavailable('The current review range changed.')
+      exact.guard()
+    }
     if (this.mergeOrdered(target, head)) {
       const failed = this.status(id).mergeAsked
       const why = failed?.state === 'failed' ? ` The merge failed: ${failed.why}` : ''
@@ -1330,7 +1367,7 @@ export class Reviews {
     const pull = target.kind === 'pull' ? target : this.pullOfChange(target)?.pull
     if (pull && this.autoSelected(target)) this.observePull(target, pull, head)
     if (target.kind === 'pull') void this.lookMerge(id, target)
-    return this.prepare(id, { head, refresh: true, asked: true, changeReview, byAgent })
+    return this.prepare(id, { head, refresh: true, asked: true, changeReview, byAgent, confirmedAgain: !!exact })
   }
 
   /**
@@ -1341,7 +1378,7 @@ export class Reviews {
    * `changeReview: false` asks for the graph and its files alone, which ask no model, as the window's code look does
    * (spec 071): the change review starts only on an ask for it, later or while that graph waits or is drawn.
    */
-  prepare(id: string, { refresh = false, asked = false, byAgent = false, changeReview = true, head = null, automatic = false }: { refresh?: boolean; asked?: boolean; byAgent?: boolean; changeReview?: boolean; head?: string | null; automatic?: boolean } = {}): ReviewStatus {
+  prepare(id: string, { refresh = false, asked = false, byAgent = false, changeReview = true, head = null, automatic = false, confirmedAgain = false }: { refresh?: boolean; asked?: boolean; byAgent?: boolean; changeReview?: boolean; head?: string | null; automatic?: boolean; confirmedAgain?: boolean } = {}): ReviewStatus {
     const target = this.target(id)
     const now = this.status(id)
     // Merged, or closed on its host: there is nothing left to review, and its status says so.
@@ -1356,7 +1393,7 @@ export class Reviews {
     // Review again with nothing changed costs a whole review: the first ask says so, a second one soon after builds it.
     const shown = this.opened.get(id)?.review.change.head ?? now.head
     const sameHead = head == null || (head === shown && head === now.head)
-    if (refresh && asked && sameHead && this.nothingChangedSince(target, now)) {
+    if (refresh && asked && !confirmedAgain && sameHead && this.nothingChangedSince(target, now)) {
       const last = this.againAt.get(id)
       if (last == null || this.now() - last > AGAIN_WITHIN_MS) {
         this.againAt.set(id, this.now())
@@ -1664,14 +1701,29 @@ export class Reviews {
     }
   }
 
+  /** CLI navigation may only read the currently offered saved graph. No head probe, fetch, review start or rebuild. */
+  private exactPrepared(id: string, head: string): {prepared: Prepared; status: ReviewStatus} {
+    const target=this.target(id), status=this.status(id)
+    const row=this.list().reviews.find(item=>item.id===id)
+    const prepared=this.options.store.latest(target)
+    if(reviewIdOf(target)!==id||!FULL_COMMIT.test(head)||!row||row.head!==head||row.state!=='ready'||status.stale||status.landing||!prepared||prepared.review.id!==id||prepared.review.change.head!==head)throw new Unavailable('The exact prepared review is no longer offered.')
+    const byId=new Map(prepared.files.map(file=>[file.fileId,file]))
+    openReview(prepared.review,(fileId,side)=>(side==='added'?byId.get(fileId)?.head:byId.get(fileId)?.base)??null)
+    return {prepared,status:{...status,head}}
+  }
+
+  exactStatus(id:string,head:string):ReviewStatus {return this.exactPrepared(id,head).status}
+
   /** The prepared review as the user reads it, with the reviewer's notes. */
-  get(id: string): OpenedReview {
-    this.noteRead(id)
-    const prepared = this.loaded(id)
+  get(id: string, exactHead?: string): OpenedReview {
+    const exact=exactHead?this.exactPrepared(id,exactHead):null
+    if(!exact)this.noteRead(id)
+    const prepared = exact?.prepared ?? this.loaded(id)
+    if(exact)this.opened.set(id,prepared)
     const { review } = prepared
     // Opening a review is when its change is looked up: a pull request on its host, a finished change's branch in git.
-    void this.lookAgain(id)
-    const status = this.status(id)
+    if(!exact)void this.lookAgain(id)
+    const status = exact?.status ?? this.status(id)
     const target = this.target(id)
     const { assessments } = this.options
     const assessment = status.comparison ? status.assessment : this.assessmentOf(id, target, review.change.head)

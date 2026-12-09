@@ -1,6 +1,8 @@
 import { ChevronLeft, ChevronRight, Layers } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { FinishedChange } from '#shared/protocol/work.ts'
+import type { FinishedChange, WorkState } from '#shared/protocol/work.ts'
+import { hostStore } from '@/lib/host/client.ts'
+import { mountReviewLayers } from '../review-journey-drive.ts'
 import { useView } from '@/app/view-store.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
@@ -23,6 +25,12 @@ const TONE: Record<BadgeTone, string> = {
 /** The sample's review is every layer's review at once, so with no host the strip starts on layer 3 and a press moves its mark only. */
 const sampleKey = (changes: readonly FinishedChange[]) => (changes.find((change) => change.stack?.layer === 3) ?? changes.find((change) => change.stack))?.key ?? null
 
+// Stack ids are named after a bottom item, not globally unique across projects.
+export function stackStripForOpen(changes:readonly FinishedChange[],open:string|null){
+  const source=changes.find(c=>c.key===open)
+  return stackStrip(source?changes.filter(c=>c.slug===source.slug):[],open)
+}
+
 /**
  * Where this review stands in its stack, between the place line and the title of the panel: "2 of 5", a step for
  * each layer with its review's state, and the layer under and over. Nothing is drawn, and no room kept, for a review
@@ -32,14 +40,20 @@ export function StackStrip({ reviewId, head, live }: { reviewId: string; head?: 
   const { work } = useWorkView()
   const changes = useMemo(() => (work?.finished ?? []).flatMap((group) => group.changes), [work])
   const [picked, setPicked] = useState<string | null>(null)
-  const strip = stackStrip(changes, live ? openKeyOf(changes, reviewId, head) : (picked ?? sampleKey(changes)))
+  const open = live ? openKeyOf(changes, reviewId, head) : (picked ?? sampleKey(changes))
+  const strip = useMemo(()=>stackStripForOpen(changes,open),[changes,open])
   if (!strip) return null
-  return <StripRow strip={strip} live={live} onSample={setPicked} />
+  return <StripRow strip={strip} live={live} onSample={setPicked} work={work} reviewId={reviewId} head={head} />
 }
 
-function StripRow({ strip, live, onSample }: { strip: Strip; live: boolean; onSample: (key: string) => void }) {
-  const list = useReviewList(live).list
+function StripRow({ strip, live, onSample, work, reviewId, head }: { strip: Strip; live: boolean; onSample: (key: string) => void; work: WorkState|null; reviewId:string; head?:string|null }) {
+  const {list,reading,error} = useReviewList(live)
   const root = useRef<HTMLDivElement>(null)
+  useEffect(()=>{
+    const now=hostStore.getState(),element=root.current
+    if(!live||!now.home||!work||work!==now.work||!head||!list||reading||error||!element)return
+    return mountReviewLayers({home:now.home,epoch:now.epoch,work,strip,reviewId,head,root:element,list})
+  },[live,work,strip,reviewId,head,list,reading,error])
   const go = (layer: StripLayer | null) => {
     if (!layer || layer.open) return
     if (live) useView.getState().openReviewFor(layer.reviewId)

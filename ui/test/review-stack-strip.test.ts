@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { FinishedChange, StackPlace } from '#shared/protocol/work.ts'
 import type { ReviewListItem } from '#shared/review/status.ts'
-import { layerPlaceOf, layerStateOf, openKeyOf, stackStrip } from '../src/features/review/stack-strip.ts'
+import { exactPullChange, layerPlaceOf, layerStateOf, openKeyOf, stackStrip } from '../src/features/review/stack-strip.ts'
 
 function change(item: string, layer: number | null, over: Partial<StackPlace> = {}): FinishedChange {
   const stack = layer === null ? {} : { stack: { id: 'aaa111', of: 5, name: null, below: null, base: null, layer, ...over } }
@@ -85,4 +85,19 @@ test("each layer's step says its review as the rest of the window does: reviewin
   assert.deepEqual(layerStateOf(review({ phase: 'reading', assessment: behindGraph })), { tone: 'quiet', label: 'Reviewing', reviewing: true })
   assert.deepEqual(layerStateOf(review({ assessment: behindGraph })), { tone: 'quiet', label: 'Review queued', reviewing: true })
   assert.deepEqual(layerStateOf(undefined), { tone: 'quiet', label: 'Not reviewed yet', reviewing: false })
+})
+
+test('an exact PR layer requires unique identity, exact head, and a pinned project repository', () => {
+  const projects = [{slug:'rpg',repo:'acme/shop'}] as import('#shared/protocol/work.ts').WorkProject[]
+  const opened = {...five[0]!, pr:'https://github.com/acme/shop/pull/12', head:HEAD}
+  const fallback = {...five[1]!, pr:null, head:HEAD}
+  const prove = (changes: FinishedChange[], id='pr:acme/shop/12', projectsOf=projects) => exactPullChange(changes, projectsOf, id, HEAD, 'acme/shop')
+  assert.equal(prove([opened,fallback]),opened,'the actual PR wins over a shared head')
+  assert.equal(prove([fallback]),fallback)
+  assert.equal(prove([opened,{...opened,key:'rpg:l2'}]),undefined)
+  assert.equal(prove([fallback,{...fallback,key:'rpg:l3'}]),undefined)
+  assert.equal(prove([{...opened,head:'d'.repeat(40)},fallback]),undefined,'never fall back when the actual PR has a different head')
+  assert.equal(prove([opened],'pr:acme/shop/13'),undefined,'same-head card is linked to a different PR')
+  assert.equal(prove([fallback],'pr:acme/shop/12',[]),undefined)
+  assert.equal(prove([opened],'pr:other:acme/shop/12'),undefined,'GitHub project repo cannot attest a named host')
 })

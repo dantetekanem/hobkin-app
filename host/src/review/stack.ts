@@ -86,17 +86,26 @@ const MERGED = 'This change has merged, so there is nothing to split.'
 /** The title the agent gets: "Stack: <the change's title>", cut to the title's limit. */
 export const stackTitle = (title: string): string => titled('Stack', title)
 
-export function stackHandlers(seat: StackSeat): Pick<HostHandlers, 'review.stack'> {
+export function stackService(seat: StackSeat) {
   const oneAtATime = oneAgentAtATime(seat.exists)
 
-  const begin = async (id: string) => {
+  const begin = async (id: string, exact?: { head: string; base: string; guard: () => Promise<void>; assertCurrent: () => void }) => {
     const facts = await seat.facts(id)
     if (facts.merged) throw new Unavailable(MERGED)
     if (!facts.folder) throw new Unavailable(`hobkin needs the repository ${facts.repository} on this Mac to make a stack, and has no folder for it.`)
+    if (exact) {
+      if (facts.head !== exact.head) throw new Unavailable('The stack change moved since approval.')
+      await exact.guard()
+      exact.assertCurrent()
+      facts.start = exact.base
+    }
     return seat.start({ cwd: facts.folder, title: stackTitle(facts.title), text: stackPrompt(facts) })
   }
 
   return {
-    'review.stack': ({ id }) => oneAtATime(id, () => begin(id)),
+    handlers: { 'review.stack': ({ id }) => oneAtATime(id, () => begin(id)) } satisfies Pick<HostHandlers, 'review.stack'>,
+    exact: (id: string, head: string, base: string, guard: () => Promise<void>, assertCurrent: () => void) => oneAtATime(id, () => begin(id, { head, base, guard, assertCurrent })),
   }
 }
+
+export function stackHandlers(seat: StackSeat): Pick<HostHandlers, 'review.stack'> { return stackService(seat).handlers }

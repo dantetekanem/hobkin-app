@@ -1295,7 +1295,7 @@ export const COMMANDS = {
   'review.status': {
     description: 'How the preparation of a review stands: ready to open, being prepared and what it is doing, or failed and why. `stale` says the change has moved on to a commit the ready review was not built for.',
     runs: 'host',
-    args: Type.Object({ id: reviewId }, { additionalProperties: false }),
+    args: Type.Object({ id: reviewId, exactHead: Type.Optional(Type.String({ pattern: '^[0-9a-f]{40}$' })) }, { additionalProperties: false }),
     hobkin: true,
   },
   'review.list': {
@@ -1415,7 +1415,7 @@ export const COMMANDS = {
   'review.get': {
     description: "A prepared review, with the reviewer's notes on it, sent and not. Refused while none is ready.",
     runs: 'host',
-    args: Type.Object({ id: reviewId }, { additionalProperties: false }),
+    args: Type.Object({ id: reviewId, exactHead: Type.Optional(Type.String({ pattern: '^[0-9a-f]{40}$' })) }, { additionalProperties: false }),
   },
   'review.file': {
     description: 'Both sides of one file of a prepared review: as it was, and as the change leaves it.',

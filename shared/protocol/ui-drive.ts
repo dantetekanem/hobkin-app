@@ -2,6 +2,8 @@ import { isBackupWindowAction, isBackupWindowView, type BackupWindowAction, type
 import { isAutoresearchLaunch, isAutoresearchLaunchView, type AutoresearchLaunch, type AutoresearchLaunchReceipt } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
 import { isAutoresearchDetail, isAutoresearchReceipt, type AutoresearchDetail, type AutoresearchReceipt } from 'hobkin/src/cli/autoresearch-window-contract.mjs'
 import { isOpenProofAction, isProofWindowView, type OpenProofAction, type ProofWindowReceipt } from 'hobkin/src/cli/proof/window-contract.mjs'
+import {isReviewJourneyAction,isReviewJourneyView,type ReviewJourneyAction,type ReviewJourneyReceipt} from 'hobkin/src/cli/review-journey-contract.mjs'
+import {isReviewWorkspaceAction,isReviewWorkspaceView,type ReviewWorkspaceAction,type ReviewWorkspaceReceipt} from 'hobkin/src/cli/review-workspace-contract.mjs'
 import { isSetupProjectAction, isSetupProjectView, type SetupProjectAction } from 'hobkin/src/cli/work/setup-project-window-contract.mjs'
 import { isUiDriveGoalWindowAction, type OpenGoalWindowAction, type GoalWindowReceipt } from 'hobkin/src/cli/work/goal-window-contract.mjs'
 import { isGoalWindowView } from 'hobkin/src/cli/work/goal-window-view.mjs'
@@ -70,7 +72,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = BackupWindowAction | OpenProofAction | AutoresearchLaunch | SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
+export type UiDriveAction = ReviewJourneyAction | ReviewWorkspaceAction | BackupWindowAction | OpenProofAction | AutoresearchLaunch | SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -86,7 +88,7 @@ export interface UiDriveControl {
 }
 
 /** Read-only semantic observations; none of these IDs can be dispatched as actions. */
-export const UI_DRIVE_OVERLAYS = ['setup', 'tour', 'voice', 'veil', 'dialog', 'menu', 'submenu', 'popover', 'select', 'spotlight', 'closing-spotlight', 'native-browser', 'detail', 'shortcuts', 'question', 'detail-workload', 'detail-queue', 'detail-new-project', 'detail-discover', 'detail-decided', 'detail-try-it'] as const
+export const UI_DRIVE_OVERLAYS = ['setup', 'tour', 'voice', 'veil', 'dialog', 'menu', 'submenu', 'popover', 'select', 'spotlight', 'closing-spotlight', 'native-browser', 'detail', 'shortcuts', 'finder', 'question', 'detail-workload', 'detail-queue', 'detail-new-project', 'detail-discover', 'detail-decided', 'detail-try-it'] as const
 export type UiDriveOverlay = typeof UI_DRIVE_OVERLAYS[number]
 export const UI_DRIVE_TABS = [...screens, 'reviews', 'numbers'] as const
 export type UiDriveTab = typeof UI_DRIVE_TABS[number]
@@ -163,6 +165,8 @@ export interface UiDriveView {
   reportBrowse?: BrowseReportsReceipt
   reportBriefing?: BriefingReceipt
   collection?: CollectionDestination
+  reviewJourney?: ReviewJourneyReceipt
+  reviewWorkspace?: ReviewWorkspaceReceipt
   work?: WorkReceipt
   projectWindow?: ProjectWindowReceipt
   goalWindow?: GoalWindowReceipt
@@ -252,6 +256,8 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
     case 'layout': return isUiDriveLayoutAction(value)
     case 'open-goal-window': return isUiDriveGoalWindowAction(value)
     case 'open-project-window': return isUiDriveProjectWindowAction(value)
+    case 'review-journey': return isReviewJourneyAction(value)
+    case 'review-workspace': return isReviewWorkspaceAction(value)
     case 'open-work': return isUiDriveWorkAction(value)
     default: return isUiDriveSettingsAction(value)
   }
@@ -386,6 +392,8 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (Object.hasOwn(value, 'layout')) return isUiDriveLayoutView(value)
   if (Object.hasOwn(value, 'goalWindow')) return isGoalWindowView(value)
   if (Object.hasOwn(value, 'projectWindow')) return isProjectWindowView(value)
+  if (Object.hasOwn(value, 'reviewJourney')) return isReviewJourneyView(value)
+  if (Object.hasOwn(value, 'reviewWorkspace')) return isReviewWorkspaceView(value)
   if (Object.hasOwn(value, 'work')) return isUiDriveWorkView(value)
   if (Object.hasOwn(value, 'backupWindow')) return isBackupWindowView(value)
   if (Object.hasOwn(value, 'settings')) return isUiDriveSettingsView(value)

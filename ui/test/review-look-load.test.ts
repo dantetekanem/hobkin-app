@@ -35,7 +35,7 @@ const building = (id: string): ReviewStatus => ({ ...IDLE_STATUS(id), state: 'pr
 const built = (id: string, assessment: AssessmentStatus): ReviewStatus => ({ ...IDLE_STATUS(id), state: 'ready', head: HEAD, preparedAt: new Date(T0).toISOString(), assessment })
 
 /** A host that answers with the status it was last told, and writes down every ask with its arguments. */
-function hostOf(id: string, look: ReviewLook, { old = false }: { old?: boolean } = {}) {
+function hostOf(id: string, look: ReviewLook, { old = false, exactHead }: { old?: boolean;exactHead?:string } = {}) {
   const asks: { name: string; args: Record<string, unknown> }[] = []
   let status: ReviewStatus = IDLE_STATUS(id)
   let onPrepare: ((args: Record<string, unknown>) => ReviewStatus) | null = null
@@ -53,13 +53,15 @@ function hostOf(id: string, look: ReviewLook, { old = false }: { old?: boolean }
     if (name === 'review.notes') return { ok: true }
     throw new Error(name)
   }) as ReviewCommands
-  const loader = createReviewLoader({ id, scope: 'host:/fixture', command, memory: createReviewMemory(), look, now: () => T0 })
+  const loader = createReviewLoader({ id, exactHead, scope: 'host:/fixture', command, memory: createReviewMemory(), look, now: () => T0 })
   return {
     loader,
     say: (next: ReviewStatus) => void (status = next),
     answerPrepare: (answer: (args: Record<string, unknown>) => ReviewStatus) => void (onPrepare = answer),
     prepares: () => asks.filter((ask) => ask.name === 'review.prepare').map((ask) => ask.args),
     gets: () => asks.filter((ask) => ask.name === 'review.get').length,
+    asks,
+
   }
 }
 
@@ -259,3 +261,12 @@ test('the page that waits for a review hears which look it is for', async () => 
   assert.deepEqual(seen, [['preparing', null, 'code']])
   host.loader.dispose()
 })
+
+ test('exact prepared opening uses pinned read selectors, never asks for code or graph preparation', async()=>{
+   const change=hostOf(CHANGE,'code',{exactHead:HEAD});change.say(built(CHANGE,idle));await change.loader.load()
+   assert.equal(change.loader.getState().status,'ready');assert.deepEqual(change.asks.map(a=>a.args),[{id:CHANGE,exactHead:HEAD},{id:CHANGE,exactHead:HEAD}]);await change.loader.setLook('graph');assert.deepEqual(change.prepares(),[])
+   // An independently pressed native refresh retains its existing user authority.
+   await change.loader.refresh();assert.deepEqual(change.prepares(),[{id:CHANGE,refresh:true}]);change.loader.dispose()
+   const absent=hostOf(CHANGE,'graph',{exactHead:HEAD});await absent.loader.load();assert.equal(absent.loader.getState().status,'error');assert.deepEqual(absent.prepares(),[]);absent.loader.dispose()
+   const replaced=hostOf(CHANGE,'graph',{exactHead:NEWER});replaced.say(built(CHANGE,idle));await replaced.loader.load();assert.equal(replaced.loader.getState().review,null);assert.deepEqual(replaced.prepares(),[]);replaced.loader.dispose()
+ })

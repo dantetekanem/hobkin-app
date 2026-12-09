@@ -16,10 +16,10 @@ export interface ReviewListView {
 }
 
 type Shown = Omit<ReviewListView, 'refresh'>
-type HostRead = Shown & { home: string | null }
+type HostRead = Shown & { home: string | null; epoch:number }
 
 // Work can reopen before its next read resolves. Keep only its last successful list, in memory.
-let lastWorkList: { home: string; list: ReviewList } | null = null
+let lastWorkList: { home: string; epoch:number; list: ReviewList } | null = null
 
 const SAMPLE: Shown = { list: SAMPLE_REVIEW_LIST, reading: false, error: null }
 
@@ -29,8 +29,9 @@ const SAMPLE: Shown = { list: SAMPLE_REVIEW_LIST, reading: false, error: null }
  */
 export function useReviewList(live: boolean, { keepLast = false } = {}): ReviewListView {
   const home = useHost((state) => state.home)
+  const epoch = useHost((state) => state.epoch)
   const [view, setView] = useState<HostRead | null>(null)
-  const retained = keepLast && lastWorkList?.home === home ? lastWorkList.list : null
+  const retained = keepLast && lastWorkList?.home === home && lastWorkList?.epoch === epoch ? lastWorkList.list : null
   const following = useRef<ReviewListFollow | null>(null)
   const refresh = useCallback(() => {
     if (!following.current) return
@@ -44,19 +45,19 @@ export function useReviewList(live: boolean, { keepLast = false } = {}): ReviewL
     const follow = followReviewList({
       run: () => runCommand('review.list'),
       onList: (list) => {
-        if (keepLast && home !== null) lastWorkList = { home, list }
-        setView({ home, list, reading: false, error: null })
+        if (keepLast && home !== null) lastWorkList = { home, epoch, list }
+        setView({ home, epoch, list, reading: false, error: null })
       },
-      onError: (error) => setView((shown) => ({ home, list: shown?.list ?? null, reading: false, error })),
+      onError: (error) => setView((shown) => ({ home, epoch, list: shown?.list ?? null, reading: false, error })),
     })
     following.current = follow
     return () => {
       follow.stop()
       if (following.current === follow) following.current = null
     }
-  }, [live, home, keepLast])
+  }, [live, home, epoch, keepLast])
 
   if (!live) return { ...SAMPLE, refresh }
-  const current = view?.home === home ? view : null
+  const current = view?.home === home && view?.epoch === epoch ? view : null
   return { list: current?.list ?? retained, reading: current?.reading ?? true, error: current?.error ?? null, refresh }
 }

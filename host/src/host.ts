@@ -183,7 +183,8 @@ import { refreshHandlers } from './review/refresh-code.ts'
 import { discussHandlers, reviewAgentOf } from './review/discuss.ts'
 import { descriptionHandlers, ghTokenOf } from './review/description.ts'
 import { takeAgentRequests, type AgentRequestsSeat } from './review/agent-requests.ts'
-import { stackHandlers } from './review/stack.ts'
+import { stackService } from './review/stack.ts'
+import { reviewPreparationHttp } from './review/prepare-operator.ts'
 import { pullsOf } from './review/rules.ts'
 
 export interface HostOptions {
@@ -1056,6 +1057,17 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     // An Autoresearch hobkin needs Pi to load pi-autoresearch in its folder (080-autoresearch).
     autoresearchMissing: (cwd) => autoresearchMissing(cwd),
   })
+  const stacks = stackService({
+    facts: id => stackFacts.get(reviews)!(id),
+    start: async ({ cwd, title, text }) => handlers['hobkin.start']!({ cwd, title, text, engine: { kind: 'tier', tier: 'max' } }),
+    exists: async id => { try { await handlers['hobkin.read']!({ id }); return true } catch { return false } },
+  })
+  const serveReviewPreparation = reviewPreparationHttp(token, {
+    capture: () => { const seat = operatorExecution(); return seat ? { ...seat.directories, epoch: seat.execution.epoch } : null },
+    reviews,
+    confirm: desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined,
+    stack: stacks.exact,
+  })
   const handlers: HostHandlers = {
     ...appStateHandlers({ root, owner, revision: () => sync.full().rev }),
     'conversation.send': async ({ text, images = [], report, review, item, during, sentAt }) => {
@@ -1526,18 +1538,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     // Change Review: prepared reviews, the reviewer's notes, and verdicts (005, 009).
     ...reviewHandlers(reviews),
     // Make it a stack: one max-tier agent splits the change, started the way hobkin.start starts one.
-    ...stackHandlers({
-      facts: (id) => stackFacts.get(reviews)!(id),
-      start: async ({ cwd, title, text }) => handlers['hobkin.start']!({ cwd, title, text, engine: { kind: 'tier', tier: 'max' } }),
-      exists: async (id) => {
-        try {
-          await handlers['hobkin.read']!({ id })
-          return true
-        } catch {
-          return false
-        }
-      },
-    }),
+    ...stacks.handlers,
     // Code stale, refresh: one agent on the mid tier (ordinary coding work, spec 017) brings the branch up to date, started the same way.
     ...refreshHandlers({
       facts: (id) => refreshFacts.get(reviews)!(id),
@@ -1971,6 +1972,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       serveHistoryDiscovery(request, response) ||
       serveAgentLaunch(request, response) ||
       serveAgentLifecycle(request, response) ||
+      serveReviewPreparation(request, response) ||
       serveChatSend(request, response) ||
       serveWorkInspect(request, response) ||
       serveWorkMetrics(request, response) ||

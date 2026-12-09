@@ -10,6 +10,7 @@ import { drawnAs } from '../state/session.ts'
 import { uncoveredMiddle } from '../story/useCamera.ts'
 import { findNodes, type FinderHit } from './finder.ts'
 import { KIND } from './kinds.tsx'
+import { bindFinder } from './finder-drive.ts'
 
 /**
  * The finder: `/` opens it, typing filters every node by name, path, acceptance id or kind, the arrows move
@@ -34,6 +35,7 @@ function FinderBox() {
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const field = useRef<HTMLInputElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
   const { flow } = view
   const hits = useMemo(() => findNodes(nodes, query, 8, flow), [flow, nodes, query])
   const chosen = hits[Math.min(active, hits.length - 1)]
@@ -43,7 +45,7 @@ function FinderBox() {
   useLayoutEffect(() => field.current?.focus({ preventScroll: true }), [])
   // The node the keyboard is on lights up in the graph, with its wires and neighbors: a folded test, its card.
   useEffect(() => store.getState().hoverOn(chosen ? drawnAs(view, chosen.id) : null), [chosen, store, view])
-  useEffect(() => setActive(0), [query])
+  const filter = (value: string) => { setQuery(value); setActive(0) }
 
   const close = () => {
     store.getState().closeFinder()
@@ -60,11 +62,29 @@ function FinderBox() {
     root?.focus({ preventScroll: true })
   }
 
+  useLayoutEffect(() => {
+    const element = panel.current
+    if (!element) return
+    return bindFinder(store, {
+      panel: element,
+      current: () => store.getState().view === view && store.getState().nodeOf === nodeOf,
+      read: () => ({ status: 'observed', query, active: chosen?.id ?? null, rows: hits.flatMap(hit => {
+        const node = nodeOf.get(hit.id)
+        return node ? [{id: hit.id, title: node.title.slice(0,512), subtitle: node.subtitle?.slice(0,512) ?? null}] : []
+      }) }),
+      filter,
+      highlight: id => { const index = hits.findIndex(hit => hit.id === id && nodeOf.has(id)); if (index < 0) return false; setActive(index); return true },
+      select: id => { const hit = hits.find(hit => hit.id === id && nodeOf.has(id)); if (!hit) return false; go(hit); return true },
+    })
+  })
+
   return (
     <motion.div className="pointer-events-none absolute inset-x-0 top-[104px] z-30 flex justify-center px-4" style={{ transform: place }}>
       <motion.div
+        ref={panel}
         role="dialog"
         aria-label="Find a node"
+        data-ui-drive-overlay="finder"
         className="rv-float pointer-events-auto flex w-full max-w-[440px] flex-col overflow-hidden rounded-[20px]"
         initial={{ opacity: 0, transform: 'translateY(-8px) scale(0.98)' }}
         animate={{ opacity: 1, transform: 'translateY(0px) scale(1)', transition: { duration: dur.fast, ease: ease.out } }}
@@ -78,7 +98,7 @@ function FinderBox() {
           <input
             ref={field}
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => filter(event.target.value)}
             placeholder="Find a node by name, path or kind"
             aria-label="Find a node by name, path or kind"
             aria-controls="rv-finder-list"

@@ -775,12 +775,13 @@ export function reviewHandlers(reviews: Reviews, from: 'window' | 'hobkin' = 'wi
     'review.people': ({ id }) => reviews.people(id),
     'review.remove': ({ id }) => reviews.remove(id),
     'review.stop': ({ id, mergeHead }) => mergeHead ? reviews.skipForMerge(id, mergeHead) : reviews.stop(id),
-    'review.status': async ({ id }) => {
+    'review.status': async ({ id, exactHead }) => {
+      if(exactHead){if(from!=='window')throw new Unavailable('Exact prepared review is a window read.'); return reviews.exactStatus(id,exactHead)}
       // Never return a saved comparison as current before checking the intended range.
       await reviews.lookAgain(id)
       return reviews.status(id)
     },
-    'review.get': ({ id }) => reviews.get(id),
+    'review.get': ({ id, exactHead }) => {if(exactHead&&from!=='window')throw new Unavailable('Exact prepared review is a window read.');return reviews.get(id,exactHead)},
     'review.file': ({ id, fileId }) => reviews.file(id, fileId),
     'review.notes': ({ id, entries, draft }) => {
       reviews.saveNotes(id, { entries, draft })

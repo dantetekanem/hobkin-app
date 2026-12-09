@@ -2,6 +2,8 @@ import { parseBackupWindow, matchesBackupWindow } from './backup-window-contract
 import { matchesAutoresearchLaunch } from './autoresearch-launch-contract.mjs';
 import { isAutoresearchDetail, matchesAutoresearchReceipt } from './autoresearch-window-contract.mjs';
 import { PROOF_OPEN_USAGE, parseProofOpen, matchesProofWindow } from './proof/window-contract.mjs';
+import { parseReviewJourneyArgs,isReviewJourneyAction,matchesReviewJourney,REVIEW_JOURNEY_HELP } from './review-journey-contract.mjs';
+import { parseReviewWorkspaceArgs,isReviewWorkspaceAction,matchesReviewWorkspace } from './review-workspace-contract.mjs';
 import { parseOpenGoalArgs,isUiDriveGoalWindowAction } from './work/goal-window-contract.mjs';
 import { goalWindowView } from './work/goal-window-view.mjs';
 import { parseOpenProjectArgs, isUiDriveProjectWindowAction } from './work/project-window-contract.mjs';
@@ -39,7 +41,7 @@ const screens = ['home', 'reports', 'routines', 'actions', 'work', 'settings', '
 const entityTargets = ['agent', 'digest', 'project', 'proof', 'review', 'canvas', 'report', 'routine', 'integration'];
 const targets = ['mind', 'world', 'spotlight', 'shortcuts', ...entityTargets];
 // Keep these read-only enums in lockstep with the closed shared v1 protocol.
-const overlays = ['setup', 'tour', 'voice', 'veil', 'dialog', 'menu', 'submenu', 'popover', 'select', 'spotlight', 'closing-spotlight', 'native-browser', 'detail', 'shortcuts', 'question', 'detail-workload', 'detail-queue', 'detail-new-project', 'detail-discover', 'detail-decided'];
+const overlays = ['setup', 'tour', 'voice', 'veil', 'dialog', 'menu', 'submenu', 'popover', 'select', 'spotlight', 'closing-spotlight', 'native-browser', 'detail', 'shortcuts', 'finder', 'question', 'detail-workload', 'detail-queue', 'detail-new-project', 'detail-discover', 'detail-decided'];
 const observedTabs = [...screens, 'reviews', 'numbers'];
 const entityKinds = [...entityTargets, 'action'];
 const observedControls = ['reports-kind-all', 'reports-kind-scheduled', 'reports-kind-done', 'report-full'];
@@ -50,7 +52,8 @@ const gestures = ['click', 'choose', 'type', 'press', 'scroll', 'hover', 'drag']
 const effects = ['menu-choose', 'choose', 'search', 'back', 'leave', 'menu-close', 'type', 'press', 'hover', 'scroll', 'integration-menu'];
 const uiOps = ['history-back', 'state', 'read', 'back', 'forward', 'trail', 'leave', 'focus', 'search', ...gestures];
 const menuOps = ['list', 'open', 'choose', 'close'];
-export const UI_DRIVE_HELP = `${WINDOW_HELP}${ALERTS_HELP}${UPDATE_HELP}  home show [--json]  read the mounted Home board without running widgets
+export const UI_DRIVE_HELP = `${WINDOW_HELP}${ALERTS_HELP}${UPDATE_HELP}${REVIEW_JOURNEY_HELP}  reviews view|graph|focus|outline|finder|shortcuts|seen|wire OP [VALUE ...] --id ID --head SHA --layer ITEM [--json]  local mounted review only
+  home show [--json]  read the mounted Home board without running widgets
   open voice | voice status|start|end|pause|resume|cancel|interrupt|retry|settings|companion PRESET [--json]  native Voice Mode; open is preview-only; use the offered control after opening
   voice settings get|set FIELD VALUE --version VERSION|focus FIELD [--json]  stored choices or human-only credential setup; see voice settings --help
   home tour show|open|next|back|skip|done [--json]  use the native tour when its control is visible (open from Settings)
@@ -66,7 +69,7 @@ export const UI_DRIVE_HELP = `${WINDOW_HELP}${ALERTS_HELP}${UPDATE_HELP}  home s
   ${PROOF_OPEN_USAGE}  navigate exact native proof; no checker is started
   open spotlight | ui search TEXT  open or search the Spotlight surface
   open TARGET [ID]  named app destinations only; availability is checked in the window
-    Without ID: mind, world, shortcuts; with ID: ${entityTargets.join(', ')}
+    Without ID: mind, world, shortcuts; with ID: ${entityTargets.filter(target=>target!=='review').join(', ')}
   open work --section discovery [--item SLUG] | open work --new-project  read or focus the native surface; use Open… in the window for its OS chooser
   open setup --projects-folder [--stage PATH | --suggest PATH | --cancel]  only the currently offered setup folder question; leave Send to the human
   open setup --projects [--pick PATH on|off | --cancel]  only currently offered exact child bubbles; leave Continue to the human
@@ -113,6 +116,8 @@ const failures = new Set(['no-window', 'ambiguous-window', 'stale', 'unavailable
 export function parseUiDrive(command, args) {
   if (command === 'open' && args[0] === 'backup') return args.length === 2 && ['--help','-h','help'].includes(args[1]) ? {help:true} : parseBackupWindow(args.slice(1));
   if (command === 'open' && args[0] === 'proof') return args.length === 2 && ['--help','-h','help'].includes(args[1]) ? {help:true} : parseProofOpen(args.slice(1));
+  const review = (command==='reviews'?parseReviewWorkspaceArgs(args[0],args.slice(1)):undefined) ?? parseReviewJourneyArgs(command,args);
+  if (review) return review;
   if(command==='voice'||command==='open'&&args[0]==='voice') return ((command==='voice'&&args.length===1||command==='open'&&args.length===2)&&['--help','help','-h'].includes(args.at(-1)))?{help:true}:parseVoiceWindow(command,args);
   if (command === 'window') return parseNativeWindow(args);
   if (command === 'alerts' || command === 'open' && args[0] === 'alert') return parseAlertsWindow(command,args);
@@ -382,6 +387,10 @@ function receipt(body, token, action) {
   if (isUiDriveProjectWindowAction(action)) {
     if (body.ok !== true) invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view:projectWindowView(action,view,token)};
+  }
+  if (isReviewJourneyAction(action)||isReviewWorkspaceAction(action)) {
+    if(body.ok!==true||!(isReviewJourneyAction(action)?matchesReviewJourney(action,view):matchesReviewWorkspace(action,view))||JSON.stringify(view).includes(token)) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
   }
   if (isUiDriveWorkAction(action)) {
     if (body.ok !== true) invalid();
@@ -706,6 +715,8 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
   if(view.projectWindow) lines.push(`Project: ${view.projectWindow.project ?? view.projectWindow.island ?? "world"}${view.projectWindow.section ? `  Section: ${view.projectWindow.section}` : ""}${view.projectWindow.worker ? `  Worker: ${view.projectWindow.worker}` : ""}`);
   if(view.projectWindow?.offers) lines.push(...view.projectWindow.offers.map(o=>`${o.ref}  ${o.row}  ${o.target}`));
   if(view.projectWindow?.handoff) lines.push(`Human handoff: ${view.projectWindow.handoff.row} — ${view.projectWindow.handoff.target}. Native control focused; nothing opened.`);
+  if(view.reviewJourney) lines.push(JSON.stringify(view.reviewJourney,null,2));
+  if(view.reviewWorkspace) lines.push(JSON.stringify(view.reviewWorkspace,null,2));
   if(view.goalWindow) lines.push(`Project: ${view.goalWindow.project}  Goal: ${view.goalWindow.goal}${view.goalWindow.planner ? `  Planner: ${view.goalWindow.planner}` : ""}`);
   if (view.work) lines.push(`Work tab: ${view.work.tab}${Object.hasOwn(view.work, 'project') ? `  Project: ${view.work.project ?? 'all'}` : ''}${view.work.section ? `  Section: ${view.work.section}` : ''}${view.work.item ? `  Item: ${view.work.item}` : ''}`);
   if (view.backupWindow) lines.push(`Backup ${view.backupWindow.name}: ${view.backupWindow.status}. No restore or restart requested.`);
