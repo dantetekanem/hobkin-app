@@ -1,3 +1,4 @@
+import { isBackupWindowAction, isBackupWindowView, type BackupWindowAction, type BackupWindowReceipt } from 'hobkin/src/cli/backup-window-contract.mjs'
 import { isAutoresearchLaunch, isAutoresearchLaunchView, type AutoresearchLaunch, type AutoresearchLaunchReceipt } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
 import { isAutoresearchDetail, isAutoresearchReceipt, type AutoresearchDetail, type AutoresearchReceipt } from 'hobkin/src/cli/autoresearch-window-contract.mjs'
 import { isOpenProofAction, isProofWindowView, type OpenProofAction, type ProofWindowReceipt } from 'hobkin/src/cli/proof/window-contract.mjs'
@@ -69,7 +70,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = OpenProofAction | AutoresearchLaunch | SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
+export type UiDriveAction = BackupWindowAction | OpenProofAction | AutoresearchLaunch | SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -141,6 +142,7 @@ export interface UiDriveView {
   voiceSettingsFocus?: VoiceSettingsFocusReceipt
   browserChrome?: BrowserChromeReceipt
   canvasToolbar?: CanvasToolbarReceipt
+  backupWindow?: BackupWindowReceipt
   settings?: UiDriveSettingsReceipt
   file?: FileWindowReceipt
   link?: LinkWindowReceipt
@@ -217,6 +219,7 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
     case 'alerts': return isAlertWindowAction(value)
     case 'update-window': return isUpdateWindowAction(value)
     case 'actions-window': return isActionWindowAction(value)
+    case 'backup-window': return isBackupWindowAction(value)
     case 'voice-settings-focus': return voiceSettingsAction(value)
     case 'voice-window': return isVoiceWindowAction(value)
     case 'browser-chrome': return isBrowserChromeAction(value)
@@ -384,6 +387,7 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (Object.hasOwn(value, 'goalWindow')) return isGoalWindowView(value)
   if (Object.hasOwn(value, 'projectWindow')) return isProjectWindowView(value)
   if (Object.hasOwn(value, 'work')) return isUiDriveWorkView(value)
+  if (Object.hasOwn(value, 'backupWindow')) return isBackupWindowView(value)
   if (Object.hasOwn(value, 'settings')) return isUiDriveSettingsView(value)
   if (Object.hasOwn(value, 'ludicrous')) return isUiDriveLudicrousView(value)
   if (Object.hasOwn(value, 'collection')) return isCollectionView(value)

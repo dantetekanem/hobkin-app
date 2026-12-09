@@ -212,12 +212,12 @@ test('the commands work through the host, and restore needs its confirmation', a
   const host = await hostFor(t, { backupsDir: join(base, 'kept'), backupArchiver: archiver })
   const client = await Client.connect(host)
   t.after(() => client.close())
-  const listed = await client.run('backup.list', {})
+  const listed = await client.run<{ configVersion: string; config: unknown }>('backup.list', {})
   assert.deepEqual((listed as { config: unknown }).config, { enabled: false, cadence: 'daily', limit: 10 })
-  const configured = await client.command('backup.config', { limit: 3, cadence: 'hourly' })
+  const configured = await client.command('backup.config', { limit: 3, cadence: 'hourly', version: listed.configVersion })
   assert.equal(configured.ok && (configured.value as { config: { limit: number } }).config.limit, 3)
   assert.equal((await client.command('backup.config', {})).ok, false)
-  assert.equal((await client.command('backup.config', { limit: 0 })).ok, false)
+  assert.equal((await client.command('backup.config', { limit: 0, version: listed.configVersion })).ok, false)
   const made = await client.run('backup.now', {})
   assert.equal((made as { backups: unknown[] }).backups.length, 1)
   const name = (made as { backups: { name: string }[] }).backups[0]!.name
@@ -714,11 +714,11 @@ test('the desktop restores a live WAL backup and reopens the archived data, not 
     try { db.exec(sql) } finally { db.close() }
   }
   write('CREATE TABLE t(n); INSERT INTO t VALUES(1)')
-  const { backups: [archive] } = await client.run<{ backups: { name: string }[] }>('backup.now', {})
+  const { backups: [archive] } = await client.run<{ backups: { name: string; identity: string; recoveryRevision: string }[] }>('backup.now', {})
   assert.deepEqual(archived(join(backupsDir, archive!.name)).filter(name => name.startsWith('home/runtime/hobkin.sqlite')), ['home/runtime/hobkin.sqlite'])
   write('INSERT INTO t VALUES(2)')
   try {
-    await client.run('backup.restore', { name: archive!.name, confirm: true })
+    await client.run('backup.restore', { name: archive!.name, identity: archive!.identity, recoveryRevision: archive!.recoveryRevision, phrase: 'restore', confirm: true })
   } finally { client.close(); await host.close() }
   const reopened = await Client.connect(await hostFor(t, { root, backupsDir }))
   try {

@@ -1,4 +1,4 @@
-import { BACKUP_LIMIT_MAX, type BackupState } from '#shared/backup/types.ts'
+import { BACKUP_LIMIT_MAX, BACKUP_NAME, type BackupState } from '#shared/backup/types.ts'
 
 /** 1536 -> "1.5 KB". Backups run from kilobytes to tens of gigabytes. */
 export function formatBytes(bytes: number): string {
@@ -46,3 +46,25 @@ export function restoreWaitsFor(snapshot: { busy?: boolean; runs?: readonly { ti
 /** The word the user types to confirm a restore. */
 export const RESTORE_WORD = 'restore'
 export const confirmsRestore = (typed: string): boolean => typed.trim().toLowerCase() === RESTORE_WORD
+
+/** Do not confuse a successful restore response with a host that actually reopened it. */
+export type RestoreOutcome =
+  | { status: 'restore-outcome-unknown' }
+  | { status: 'restart-requested' | 'restart-not-requested' | 'restart-outcome-unknown'; name: string; safety: string }
+
+export async function confirmedRestore(selection: { name: string; identity?: string; recoveryRevision?: string }, typed: string, current: () => boolean, sinks: {
+  restore: (args: { name: string; identity: string; recoveryRevision: string; phrase: string; confirm: true }) => Promise<{ restored: string; safety: string | null }>
+  restart: () => Promise<{ ok: true }>
+}): Promise<RestoreOutcome> {
+  if (!selection.recoveryRevision || !/^[a-f0-9]{64}$/.test(selection.recoveryRevision) || !selection.identity || !/^[a-f0-9]{64}$/.test(selection.identity) || !BACKUP_NAME.test(selection.name) || !confirmsRestore(typed) || !current()) throw Error('Select the exact backup and await idleness before confirming.')
+  let done: { restored: string; safety: string | null }
+  try { done = await sinks.restore({ name: selection.name, identity: selection.identity, recoveryRevision: selection.recoveryRevision, phrase: typed, confirm: true }) }
+  catch { return { status: 'restore-outcome-unknown' } }
+  if (done.restored !== selection.name || !done.safety || !BACKUP_NAME.test(done.safety) || done.safety === selection.name || !done.safety.endsWith('-before-restore.zip')) return { status: 'restore-outcome-unknown' }
+  const result = { name: done.restored, safety: done.safety }
+  if (!current()) return { ...result, status: 'restart-not-requested' }
+  try {
+    const receipt = await sinks.restart()
+    return { ...result, status: receipt.ok === true ? 'restart-requested' : 'restart-outcome-unknown' }
+  } catch { return { ...result, status: 'restart-outcome-unknown' } }
+}

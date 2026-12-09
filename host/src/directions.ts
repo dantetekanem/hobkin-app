@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, linkSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeSync } from 'node:fs'
+import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, linkSync, lstatSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DIRECTIONS_MAX_BYTES, DIRECTIONS_MISSING, type DirectionsFile, type DirectionsSaved } from '#shared/protocol/directions.ts'
@@ -19,6 +19,12 @@ class TooLarge extends Unavailable {}
 const tooLarge = (size: number) => new TooLarge(`AGENTS.md is ${bytes(size)} bytes, over the ${bytes(DIRECTIONS_MAX_BYTES)} hobkin reads, so hobkin refuses it whole. Shorten it in another editor.`)
 
 const versionOf = (content: Buffer | string) => createHash('sha256').update(content).digest('hex')
+export const validDirectionsVersion = (value: unknown): value is string => typeof value === 'string' && /^(missing|[0-9a-f]{64})$/.test(value)
+const rootIdentity = (root: string) => {
+  const stat = lstatSync(root, { bigint: true })
+  if (!stat.isDirectory()) throw new Unavailable('The directions home is unavailable.')
+  return `${stat.dev}:${stat.ino}`
+}
 const directionsPath = (root: string) => join(root, 'AGENTS.md')
 
 /** The file as it is, or null when there is none. Opened without following a link, and checked again once open. */
@@ -53,9 +59,13 @@ function current(path: string): { content: Buffer; mode: number } | null {
 
 export function readDirections(root: string): DirectionsFile {
   const path = directionsPath(root)
+  const identity = rootIdentity(root)
   const file = current(path)
+  if (rootIdentity(root) !== identity) throw new Unavailable('The directions home changed.')
   if (!file) return { path, text: readFileSync(DEFAULT_DIRECTIONS, 'utf8'), version: DIRECTIONS_MISSING, exists: false }
-  return { path, text: file.content.toString('utf8'), version: versionOf(file.content), exists: true }
+  const text = file.content.toString('utf8')
+  if (!Buffer.from(text).equals(file.content)) throw new Unavailable('AGENTS.md is not valid UTF-8. Open it in a native editor.')
+  return { path, text, version: versionOf(file.content), exists: true }
 }
 
 /** The version the file has now, and its mode, for a save to compare with and keep. */
@@ -74,15 +84,19 @@ function now(path: string): { version: string; mode: number } {
  * Writes a whole new file beside the old one and renames it over, so a reader sees one or the other, never half.
  * A file that was missing is linked into place instead, which fails when one appeared meanwhile.
  */
-export function saveDirections(root: string, { text, version }: { text: string; version: string }): DirectionsSaved {
+export function saveDirections(root: string, { text, version }: { text: string; version: string }, authority: () => boolean = () => true): DirectionsSaved {
+  if (!validDirectionsVersion(version) || !authority()) throw new Unavailable('The directions version or home is unavailable.')
+  const identity = rootIdentity(root)
+  const sameRoot = () => authority() && rootIdentity(root) === identity
   const content = Buffer.from(text, 'utf8')
+  if (content.toString('utf8') !== text) throw new Unavailable('Directions must be valid UTF-8.')
   if (content.length > DIRECTIONS_MAX_BYTES) {
     throw new Unavailable(`The directions are ${bytes(content.length)} bytes, over the ${bytes(DIRECTIONS_MAX_BYTES)} hobkin reads. Nothing was saved.`)
   }
   const path = directionsPath(root)
   const changed = { saved: false, message: 'AGENTS.md changed since the editor opened it, perhaps by one of hobkin\'s agents. Nothing was saved: reload to see the new copy.' } as const
   const found = now(path)
-  if (found.version !== version) return changed
+  if (found.version !== version || !sameRoot()) return changed
 
   const temporary = join(root, `.AGENTS.md-${randomUUID()}.tmp`)
   const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
@@ -98,6 +112,7 @@ export function saveDirections(root: string, { text, version }: { text: string; 
   }
   closeSync(fd)
   try {
+    if (!sameRoot() || now(path).version !== version || !sameRoot()) return changed
     if (version === DIRECTIONS_MISSING) {
       try {
         linkSync(temporary, path)
@@ -110,7 +125,7 @@ export function saveDirections(root: string, { text, version }: { text: string; 
     }
   } finally {
     try {
-      unlinkSync(temporary)
+      if (sameRoot()) unlinkSync(temporary)
     } catch {
       // Renamed into place.
     }
@@ -118,9 +133,18 @@ export function saveDirections(root: string, { text, version }: { text: string; 
   return { saved: true, file: { path, text: content.toString('utf8'), version: versionOf(content), exists: true } }
 }
 
-export function directionsHandlers({ root }: { root: () => string }): HostHandlers {
+export function directionsHandlers({ root, capture }: { root: () => string; capture?: () => { home: string; dataRoot: string; epoch: string } | null }): HostHandlers {
+  const admit = () => {
+    const candidate = root(), seat = capture?.()
+    if (capture && (!seat || candidate !== seat.dataRoot)) throw new Unavailable('The directions home is unavailable.')
+    return { candidate, still: () => {
+      if (!capture) return root() === candidate
+      const next = capture()
+      return next !== null && seat !== undefined && seat !== null && next.home === seat.home && next.dataRoot === seat.dataRoot && next.epoch === seat.epoch
+    } }
+  }
   return {
-    'directions.read': () => readDirections(root()),
-    'directions.save': (args) => saveDirections(root(), args),
+    'directions.read': () => { const { candidate, still } = admit(); const read = readDirections(candidate); if (!still()) throw new Unavailable('The directions home changed.'); return read },
+    'directions.save': (args) => { const { candidate, still } = admit(); return saveDirections(candidate, args, still) },
   }
 }

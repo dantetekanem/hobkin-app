@@ -349,6 +349,16 @@ export class HomeOwner {
     } finally { slot.cleanupSettled = true; this.options.onChange() }
   }
 
+  /** Native recovery may be needed precisely because startup failed. This authority is not a CLI execution seat. */
+  captureRecovery(duringPreparedRestore = false) {
+    if (this.closed || this.restoring && !duringPreparedRestore || this.opening) return null
+    const execution = this.captureExecution()
+    if (execution) return this.state.state === 'live' ? { epoch: execution.epoch, mode: 'live' as const } : null
+    if (this.state.state !== 'failed' || !this.startup.cleanupSettled) return null
+    // The startup slot changes on a new attempt (and its epoch is fenced on reconnect).
+    return { epoch: this.startup.target.epoch, mode: 'failed' as const }
+  }
+
   /** Execution authority belongs only to the currently installed application, not an on-disk owner ID. */
   captureExecution() {
     if (this.closed || !this.app) return this.execution = null

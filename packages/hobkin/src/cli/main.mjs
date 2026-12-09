@@ -40,6 +40,18 @@ export function parseArguments(args) {
     }
     return options;
   }
+  // Recovery command grammars own all flags except a single valid --home.
+  if (options.command === 'directions' || options.command === 'backup') {
+    while (values.length) {
+      const flag = values.shift();
+      if (flag === '--home') {
+        if (options.explicitRoot || !values[0] || values[0].startsWith('-')) throw Error('Invalid or duplicate --home.');
+        options.root = resolve(values.shift());
+        options.explicitRoot = true;
+      } else options.args.push(flag);
+    }
+    return options;
+  }
   // History show is the exact read-only native destination, never durable Reopen.
   if (options.command === 'history' && values[0] === 'show') {
     if (!values[1] || values[1].startsWith('-')) throw Error('Usage: hobkin history show ID [--home directory]');
@@ -174,6 +186,8 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write((await import('./mcp-command.mjs')).MCP_HELP);
     output.write('  settings list | get KEY [--live] | revision [--json]  inspect a saved preference, or its value in the current window\n');
     output.write('  settings set KEY VALUE | reset KEY  (both: --if-version REV [--json])  save one supported preference and report whether the window applied it\n');
+    output.write((await import('./directions-control.mjs')).DIRECTIONS_CONTROL_HELP);
+    output.write(`  ${(await import('./backup-control.mjs')).BACKUP_CONTROL_HELP}\n`);
     output.write('  proof list [--project P] [--item I] [--json] | proof show RUN [--view summary|trace|graph|math] [--json]  inspect saved proof results without starting a check\n');
     output.write('  proof again RUN | proof trace RUN [--step N] | proof states RUN [--search TEXT] | proof math RUN [--definition D|--step N]\n  open proof RUN [--part run|graph|math [--failure|--step N|--definition D]] [--json]  open the exact native proof part; no check is started\n  open proof RUN --part graph [--view path|around|grouped] [--lens LABEL] [--search TEXT] [--state QUALIFIED]\n  open proof RUN --part math [--mode math|words|both] [--steps all|fewer]\n  open proof RUN --adjacent previous|next\n');
     output.write(UI_DRIVE_HELP);
@@ -311,6 +325,16 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     if (action === 'install') output.write(installSkill({ to: options.to }));
     else if (!action && !options.to) output.write(skillText());
     else throw Error('Usage: hobkin skill [install [--to <skills folder>]]');
+    return 0;
+  }
+  if (options.command === 'directions') {
+    const { runDirectionsControl } = await import('./directions-control.mjs');
+    output.write(await runDirectionsControl(options.root, options.args, { env: dependencies.env ?? process.env, stdin: dependencies.stdin ?? process.stdin }));
+    return 0;
+  }
+  if (options.command === 'backup') {
+    const { runBackupControl } = await import('./backup-control.mjs');
+    output.write(await runBackupControl(options.root, options.args, { env: dependencies.env ?? process.env }));
     return 0;
   }
   if (options.command === 'settings') {

@@ -3,12 +3,11 @@ import { DIRECTIONS_MAX_BYTES, type DirectionsFile } from '#shared/protocol/dire
 import { Button } from '@/components/ui/button.tsx'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
-import { runCommand } from '@/lib/host/client.ts'
+import { hostStore, runCommand } from '@/lib/host/client.ts'
 import { useHasHost } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
-import { utf8Bytes } from './directions.ts'
+import { directionsCloseDecision, exactDirectionsDraft, utf8Bytes } from './directions.ts'
 
-const reason = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const count = (bytes: number) => bytes.toLocaleString('en-US')
 
 /**
@@ -43,6 +42,8 @@ export function DirectionsSection() {
 }
 
 function DirectionsEditor({ holdClose, field }: { holdClose: RefObject<() => boolean>; field: RefObject<HTMLTextAreaElement | null> }) {
+  const [binding] = useState(() => { const {home, epoch} = hostStore.getState(); return {home, epoch} })
+  const sameHost = () => { const next = hostStore.getState(); return next.link === 'open' && next.home === binding.home && next.epoch === binding.epoch }
   const [file, setFile] = useState<DirectionsFile | null>(null)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState<'reading' | 'saving' | null>('reading')
@@ -57,9 +58,9 @@ function DirectionsEditor({ holdClose, field }: { holdClose: RefObject<() => boo
 
   useEffect(() => {
     holdClose.current = () => {
-      if (!dirty || warned) return false
-      setWarned(true)
-      return true
+      const decision = directionsCloseDecision(dirty, warned, busy !== null)
+      if (decision === 'warn') setWarned(true)
+      return decision !== 'close'
     }
   })
   useEffect(() => () => void (holdClose.current = () => false), [holdClose])
@@ -68,14 +69,16 @@ function DirectionsEditor({ holdClose, field }: { holdClose: RefObject<() => boo
     setBusy('reading')
     setProblem(null)
     try {
+      if (!sameHost()) throw Error()
       const read = await runCommand('directions.read')
+      if (!sameHost()) throw Error()
       setFile(read)
       setText(read.text)
       setConflict(null)
       setSaved(false)
       setWarned(false)
-    } catch (error) {
-      setProblem(reason(error))
+    } catch {
+      setProblem('Directions unavailable. Nothing has been confirmed; check this editor before retrying.')
     } finally {
       setBusy(null)
     }
@@ -86,20 +89,22 @@ function DirectionsEditor({ holdClose, field }: { holdClose: RefObject<() => boo
   }, [])
 
   const save = async () => {
-    if (!file || busy || !dirty || over) return
+    if (!file || busy || !dirty || over || conflict) return
     setBusy('saving')
     setProblem(null)
     try {
+      if (!sameHost()) throw Error()
       const answer = await runCommand('directions.save', { text, version: file.version })
+      if (!sameHost()) throw Error()
       if (answer.saved) {
-        // Words typed while it saved stay, and show as unsaved against the copy now on disk.
+        // The field is held during saving so the success baseline exactly matches the draft.
         setFile(answer.file)
         setConflict(null)
         setSaved(true)
         setWarned(false)
-      } else setConflict(answer.message)
-    } catch (error) {
-      setProblem(reason(error))
+      } else setConflict('AGENTS.md changed since it was opened. Nothing was saved.')
+    } catch {
+      setConflict('Save outcome unconfirmed. Reload before saving again.')
     } finally {
       setBusy(null)
     }
@@ -132,13 +137,14 @@ function DirectionsEditor({ holdClose, field }: { holdClose: RefObject<() => boo
         ref={field}
         aria-label="hobkin's directions"
         value={text}
-        readOnly={!file}
+        readOnly={!file || busy !== null}
         placeholder={busy === 'reading' ? 'Reading AGENTS.md…' : undefined}
         spellCheck={false}
         autoCapitalize="off"
         autoCorrect="off"
         onChange={(event) => {
-          setText(event.currentTarget.value)
+          setText(exactDirectionsDraft(file?.text ?? '', event.currentTarget.value))
+          setWarned(false)
           if (saved) setSaved(false)
         }}
         className="h-[62vh] min-h-[280px] w-full resize-none rounded-xl border border-border-strong bg-tone-1 p-3 font-mono text-[12.5px] leading-[1.6] outline-offset-2 [tab-size:4] [font-variant-ligatures:none]"
@@ -153,7 +159,7 @@ function DirectionsEditor({ holdClose, field }: { holdClose: RefObject<() => boo
       ) : null}
       {problem ? (
         <p role="alert" className="text-[13px] leading-snug text-bad-fg">
-          {problem}
+          {problem} {!file ? <Button variant="outline" size="sm" disabled={busy !== null} onClick={() => void load()}>Reload</Button> : null}
         </p>
       ) : null}
       <div className="flex flex-wrap items-center gap-3">
@@ -173,7 +179,7 @@ function DirectionsEditor({ holdClose, field }: { holdClose: RefObject<() => boo
         >
           Revert
         </Button>
-        <Button disabled={!dirty || over || busy !== null} onClick={() => void save()}>
+        <Button disabled={!dirty || over || busy !== null || conflict !== null} onClick={() => void save()}>
           {busy === 'saving' ? 'Saving…' : 'Save'}
           <Kbd className="bg-primary-foreground/15 text-primary-foreground">⌘S</Kbd>
         </Button>

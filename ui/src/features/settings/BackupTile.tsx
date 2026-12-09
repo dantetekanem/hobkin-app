@@ -1,20 +1,22 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useState, useRef, useId } from 'react'
 import { BACKUP_CADENCES, BACKUP_SAFETY_KEPT, type BackupCadence, type BackupEntry, type BackupState } from '#shared/backup/types.ts'
 import { Rise } from '@/app/Reveal.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog.tsx'
 import { Input } from '@/components/ui/input.tsx'
 import { Switch } from '@/components/ui/switch.tsx'
-import { runCommand } from '@/lib/host/client.ts'
+import { hostStore, runCommand } from '@/lib/host/client.ts'
 import { useHost } from '@/lib/host/hooks.ts'
 import { useHasHost } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
-import { confirmsRestore, formatBytes, parseLimit, RESTORE_WORD, restoreWaitsFor, scheduleLine } from './backup.ts'
+import { mountedBackupTiles, type MountedBackup } from './backup-window.ts'
+import { confirmedRestore, type RestoreOutcome, confirmsRestore, formatBytes, parseLimit, RESTORE_WORD, restoreWaitsFor, scheduleLine } from './backup.ts'
 
 const CADENCE_LABEL: Record<BackupCadence, string> = { hourly: 'Hourly', daily: 'Daily' }
 const when = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const beforeRestore = (name: string) => name.endsWith('-before-restore.zip')
+type RestoreSelection = BackupEntry & Pick<ReturnType<typeof hostStore.getState>, 'home' | 'epoch'>
 
 /** The quiet line of what the newest backup left out as not hobkin's own, largest first, or null when it left out nothing. */
 function strayLine(strays: BackupState['strays'] | undefined): string | null {
@@ -33,18 +35,27 @@ function strayLine(strays: BackupState['strays'] | undefined): string | null {
 export function BackupTile() {
   const hasHost = useHasHost()
   const waits = useHost((host) => restoreWaitsFor(host.snapshot))
+  const home = useHost(host => host.home)
+  const epoch = useHost(host => host.epoch)
   const [state, setState] = useState<BackupState | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [limitText, setLimitText] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
-  const [restoring, setRestoring] = useState<BackupEntry | null>(null)
+  const [restoring, setRestoring] = useState<RestoreSelection | null>(null)
   const [typed, setTyped] = useState('')
-  const [restored, setRestored] = useState<{ name: string; safety: string | null } | null>(null)
+  const [restored, setRestored] = useState<RestoreOutcome | null>(null)
+  const tileRef = useRef<HTMLElement>(null)
+  const tileOwner = useId()
+  const latestState = useRef(state)
+  latestState.current = state
   const [now, setNow] = useState(() => Date.now())
 
   const refresh = useCallback(async () => {
+    const before = hostStore.getState()
     try {
-      setState(await runCommand('backup.list'))
+      const result = await runCommand('backup.list')
+      const after = hostStore.getState()
+      if (before.home === after.home && before.epoch === after.epoch) setState(result)
     } catch (error) {
       setProblem(reason(error))
     }
@@ -53,11 +64,14 @@ export function BackupTile() {
 
   // What the host has now, and again every so often, since a backup can start by itself.
   useEffect(() => {
+    setState(null)
+    setRestoring(null)
+    setTyped('')
     if (!hasHost) return
     void refresh()
     const timer = setInterval(() => void refresh(), 15_000)
     return () => clearInterval(timer)
-  }, [hasHost, refresh])
+  }, [hasHost, home, epoch, refresh])
 
   const act = async (work: () => Promise<void>) => {
     setProblem(null)
@@ -71,7 +85,10 @@ export function BackupTile() {
       setNow(Date.now())
     }
   }
-  const configure = (change: { enabled?: boolean; cadence?: BackupCadence; limit?: number }) => act(async () => setState(await runCommand('backup.config', change)))
+  const configure = (change: { enabled?: boolean; cadence?: BackupCadence; limit?: number }) => act(async () => {
+    if (!state) return
+    setState(await runCommand('backup.config', { ...change, version: state.configVersion }))
+  })
   const commitLimit = () => {
     const limit = limitText === null ? null : parseLimit(limitText)
     if (limit === null) {
@@ -88,22 +105,65 @@ export function BackupTile() {
   }
   const restore = () => {
     const entry = restoring
-    if (!entry || !confirmsRestore(typed)) return
+    if (!entry || !confirmsRestore(typed) || waits !== null || pending || state?.busy) return
+    const phrase = typed
+    const sameHost = () => {
+      const next = hostStore.getState()
+      return next.home === entry.home && next.epoch === entry.epoch && next.link === 'open' && restoreWaitsFor(next.snapshot) === null
+    }
+    if (!sameHost() || !entry.identity || !entry.recoveryRevision || !latestState.current?.backups.some(item => item.name === entry.name && item.identity === entry.identity && item.recoveryRevision === entry.recoveryRevision)) {
+      setProblem('The selected backup changed. Select it again.')
+      closeRestore()
+      return
+    }
     closeRestore()
+    setRestored(null)
     void act(async () => {
-      const done = await runCommand('backup.restore', { name: entry.name, confirm: true })
-      setRestored({ name: done.restored, safety: done.safety })
-      // hobkin still has the old records open: the host restarts at once, so it opens the restored ones instead of writing on.
-      await runCommand('host.restart')
+      setRestored(await confirmedRestore(entry, phrase, sameHost, {
+        restore: (args) => runCommand('backup.restore', args),
+        restart: () => runCommand('host.restart'),
+      }))
     })
   }
 
   const busy = pending || state?.busy != null
+  // Keep the actual committed state as the authority for request-only navigation. No
+  // remote caller receives a text-field or restore callback.
+  const bindingRef = useRef<MountedBackup | null>(null)
+  useLayoutEffect(() => {
+    bindingRef.current = {
+      owner: tileOwner,
+      selected: () => restoring,
+      select: (entry: BackupEntry) => {
+        const host = hostStore.getState()
+        if (restoring || typed || busy || waits !== null || host.home !== home || host.epoch !== epoch || host.link !== 'open' || restoreWaitsFor(host.snapshot) !== null || !entry.identity || !entry.recoveryRevision) return false
+        if (!state) return 'waiting'
+        if (!state.backups.some(item => item.name === entry.name && item.identity === entry.identity && item.recoveryRevision === entry.recoveryRevision)) return false
+        setRestoring({...entry,home,epoch}); return true
+      },
+      cancel: () => {
+        if (!restoring || typed || hostStore.getState().home !== home || hostStore.getState().epoch !== epoch) return false
+        closeRestore(); return true
+      },
+    }
+  }, [home,epoch,restoring,typed,busy,waits,state,tileOwner])
+  useLayoutEffect(() => {
+    const tile = tileRef.current
+    if (!tile) return
+    const binding: MountedBackup = {
+      owner: tileOwner,
+      selected: () => bindingRef.current?.selected() ?? null,
+      select: entry => bindingRef.current?.select(entry) ?? false,
+      cancel: () => bindingRef.current?.cancel() ?? false,
+    }
+    mountedBackupTiles.set(tile,binding)
+    return () => { if (mountedBackupTiles.get(tile) === binding) mountedBackupTiles.delete(tile) }
+  }, [tileOwner])
   const strays = strayLine(state?.strays)
 
   return (
     <Rise className="col-span-6 @max-[820px]:col-span-2">
-      <section aria-label="Backup" tabIndex={-1} className="flex h-full flex-col gap-3 rounded-3xl bg-background p-5">
+      <section ref={tileRef} aria-label="Backup" tabIndex={-1} className="flex h-full flex-col gap-3 rounded-3xl bg-background p-5">
         <header>
           <h2 className="eyebrow">Backup</h2>
           <p className="mt-1 font-heading text-[20px] leading-tight font-semibold tracking-[-0.022em]">A zip of hobkin's own records</p>
@@ -195,7 +255,10 @@ export function BackupTile() {
                       {beforeRestore(backup.name) ? <span className="ml-2 font-normal text-muted-foreground">Before a restore</span> : null}
                     </span>
                     <span className="text-[12px] text-muted-foreground">{formatBytes(backup.bytes)}</span>
-                    <Button variant="ghost" size="sm" data-stop="" disabled={busy || waits !== null} aria-label={`Restore the backup from ${when(backup.at)}`} onClick={() => setRestoring(backup)}>
+                    <Button variant="ghost" size="sm" data-stop="" disabled={busy || waits !== null || !backup.identity || !backup.recoveryRevision} aria-label={`Restore the backup from ${when(backup.at)}`} onClick={() => {
+                      const host = hostStore.getState()
+                      setRestoring({ ...backup, home: host.home, epoch: host.epoch })
+                    }}>
                       Restore
                     </Button>
                   </li>
@@ -206,12 +269,10 @@ export function BackupTile() {
             {restored ? (
               <div role="status" className="flex flex-wrap items-center gap-3 rounded-2xl bg-surface px-4 py-3 text-[13px]">
                 <span className="min-w-0 flex-1">
-                  Restored. The host restarts now, so hobkin opens the restored records. Working copies were not touched.
-                  {restored.safety ? ' The records from before are saved as a backup marked Before a restore.' : ''}
+                  {restored.status === 'restore-outcome-unknown' ? 'Restore outcome unknown. Read backup status before trying again; no restart was requested by this window.' : (
+                    <>Recovered {restored.name}. Pre-restore safety copy: {restored.safety}. {restored.status === 'restart-requested' ? 'The host restart was requested; reopening the restored records has not been verified.' : restored.status === 'restart-not-requested' ? 'The host context changed, so this window did not request a restart.' : 'Restart outcome is unknown; check the host before retrying.'}</>
+                  )}
                 </span>
-                <Button variant="outline" data-stop="" onClick={() => void runCommand('host.restart').catch((error) => setProblem(reason(error)))}>
-                  Restart host now
-                </Button>
               </div>
             ) : null}
           </>
@@ -223,11 +284,11 @@ export function BackupTile() {
         ) : null}
       </section>
       <Dialog open={restoring !== null} onOpenChange={(open) => !open && closeRestore()}>
-        <DialogContent>
+        <DialogContent data-backup-dialog-owner={tileOwner} data-backup-dialog-name={restoring?.name} data-backup-dialog-identity={restoring?.identity} data-backup-dialog-revision={restoring?.recoveryRevision}>
           <DialogHeader>
             <DialogTitle>Go back to this backup?</DialogTitle>
             <DialogDescription>
-              {restoring ? `hobkin's records go back to how they were on ${when(restoring.at)}. ` : ''}
+              {restoring ? `Selected ${restoring.name} (${when(restoring.at)}). hobkin's records go back to that point. ` : ''}
               Conversations, reports, routines, notes, settings and the work queue since then are replaced. Working copies of projects stay as they are now. A copy of the records there now is saved first, marked Before a restore, so you can undo it: the last {BACKUP_SAFETY_KEPT} of those are kept whatever the limit. The host restarts right after, so hobkin opens the restored records.
             </DialogDescription>
           </DialogHeader>
@@ -237,7 +298,7 @@ export function BackupTile() {
           </label>
           <DialogFooter>
             <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
-            <Button variant="destructive" disabled={!confirmsRestore(typed) || waits !== null} onClick={restore}>
+            <Button variant="destructive" disabled={busy || !restoring?.identity || !restoring?.recoveryRevision || !confirmsRestore(typed) || waits !== null} onClick={restore}>
               Restore records
             </Button>
           </DialogFooter>

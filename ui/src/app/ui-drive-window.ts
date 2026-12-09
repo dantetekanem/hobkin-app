@@ -1,3 +1,4 @@
+import { driveMountedBackup } from '@/features/settings/backup-window.ts'
 import { focusPreparedAutoresearch } from '@/features/hobkins/operator-launch.ts'
 import { useNewHobkin } from '@/features/hobkins/store.ts'
 import { runCommand } from '@/lib/host/index.ts'
@@ -225,6 +226,13 @@ export function createMountedUiDrive(page: Document = document) {
   }
   return createUiDrive({
     driveNativeWindow: mountedNativeWindow(page,canReload),
+    driveBackup: async (action, mayAct) => {
+      const origin = hostStore.getState()
+      const current = () => { const host=hostStore.getState(); return mayAct() && isLive(host) && host.snapshotReady && host.snapshot.connection==='connected' && host.home===origin.home && host.epoch===origin.epoch }
+      if (!current()) return false
+      const {runCommand}=await import('@/lib/host/client.ts')
+      return driveMountedBackup(action,page,async () => (await runCommand('backup.list')).backups,current,node=>drawn(node,true),reachable,()=>useView.getState().toggleSettings(),()=>observe(page),()=>new Promise(resolve=>setTimeout(resolve,32)))
+    },
     canReload,
     reloadWindow:()=>{if(canReload())page.defaultView?.hobkinRecovery?.reload?.()},
     driveAlerts: async (action,mayAct) => {

@@ -16,3 +16,13 @@ export function utf8Bytes(text: string): number {
   }
   return bytes
 }
+
+/** The browser displays CRLF and CR as LF. Returning to the exact visible baseline means no edit. */
+export function exactDirectionsDraft(baseline: string, visible: string): string {
+  return baseline.replace(/\r\n?/g, '\n') === visible ? baseline : visible
+}
+
+export function directionsCloseDecision(dirty: boolean, warned: boolean, busy: boolean): 'close' | 'warn' | 'hold' {
+  if (busy) return 'hold'
+  return dirty && !warned ? 'warn' : 'close'
+}

@@ -296,7 +296,7 @@ export const COMMANDS = {
     description: `Turn automatic local backup of hobkin's records on or off, choose how often it runs (hourly or daily), and how many backups to keep (1 to ${BACKUP_LIMIT_MAX}, the oldest are deleted). Whatever is left out stays as it is.`,
     runs: 'host',
     args: Type.Object(
-      { enabled: Type.Optional(Type.Boolean()), cadence: Type.Optional(oneOf(BACKUP_CADENCES)), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: BACKUP_LIMIT_MAX })) },
+      { enabled: Type.Optional(Type.Boolean()), cadence: Type.Optional(oneOf(BACKUP_CADENCES)), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: BACKUP_LIMIT_MAX })), version: Type.String({ pattern: '^[0-9a-f]{64}$' }) },
       { additionalProperties: false },
     ),
     rule: ({ enabled, cadence, limit }) => (enabled === undefined && cadence === undefined && limit === undefined ? 'need a setting to change' : null),
@@ -311,7 +311,7 @@ export const COMMANDS = {
       "Put hobkin's records back as a backup has them, after saving a copy of the records there now. Working copies and clones of projects, the rest a backup leaves out, and any file no backup could take stay as they are now. Destructive and only for the user to confirm in the window, once nothing runs: hobkin must be restarted afterwards to see it, and the window restarts the host at once.",
     runs: 'host',
     args: Type.Object(
-      { name: Type.String({ pattern: '^hobkin-backup-\\d{4}-\\d\\d-\\d\\dT\\d\\d-\\d\\d-\\d\\d(-before-restore)?\\.zip$' }), confirm: Type.Literal(true) },
+      { name: Type.String({ pattern: '^hobkin-backup-\\d{4}-\\d\\d-\\d\\dT\\d\\d-\\d\\d-\\d\\d(-before-restore)?\\.zip$' }), confirm: Type.Literal(true), identity: Type.String({ pattern: '^[0-9a-f]{64}$' }), recoveryRevision: Type.String({ pattern: '^[0-9a-f]{64}$' }), phrase: Type.String({ maxLength: 256 }) },
       { additionalProperties: false },
     ),
   },

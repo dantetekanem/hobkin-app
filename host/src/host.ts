@@ -22,6 +22,7 @@ import { internetReachable } from './internet.ts'
 import { systemMetrics } from './system-metrics.ts'
 import { usageFacts, windowMessageFacts } from './usage-facts.ts'
 import { Backups, type Archiver } from './backup.ts'
+import { nativeBackupGuard, nativeBackupInventory } from './native-backup-recovery.ts'
 import { agentImages, Attachments } from './attachments.ts'
 import { appStateHandlers } from './app-state.ts'
 import { createClientTool } from './client-tool.ts'
@@ -46,6 +47,8 @@ import { configDeps, configLauncher, useLauncher } from './setup-launcher.ts'
 import { nodeBin } from './pi/node.ts'
 import { profileHandlers } from './profile.ts'
 import { directionsHandlers } from './directions.ts'
+import { directionsControlHttp } from './directions-control-http.ts'
+import { backupControlHttp } from './backup-control-http.ts'
 import { projectsHandlers } from './projects-folder.ts'
 import { setupAnswerHandlers } from './setup-answers.ts'
 import { usageUploadHandlers } from './usage-upload.ts'
@@ -876,6 +879,21 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     if (!after || before.execution.epoch !== after.execution.epoch || before.directories.home !== after.directories.home || before.directories.dataRoot !== after.directories.dataRoot) throw new Unavailable('The selected History home changed.')
     return result
   }
+  const recoverySeat = () => {
+    const seat = operatorExecution()
+    return seat && { ...seat.directories, epoch: seat.execution.epoch }
+  }
+  // A failed startup is deliberately *not* an operator seat. Only the existing native restore
+  // command can recover it, while the host still owns the exact startup-pinned directories.
+  const nativeRecoverySeat = (duringPreparedRestore = false) => {
+    const directories = operatorHome.current(uiDrive.home, dataRootPath)
+    const authority = owner.captureRecovery(duringPreparedRestore)
+    if (!server || !directories || !authority || authority.mode === 'live' && !recoverySeat()) return null
+    return { ...directories, ...authority }
+  }
+  const recoveryConfirm = desktop && real && live && process.platform === 'darwin' ? confirmNativeChange
+    : scriptedChatConfirmation({ live, real, scripted: options.scripted }, testChatConfirmation)
+  const serveDirectionsControl = directionsControlHttp(token, recoverySeat, recoveryConfirm ?? (async () => false))
   const serveReportSettings = reportSettingsHttp(token, () => {
     const seat = operatorExecution()
     return seat && { ...seat.directories, epoch: seat.execution.epoch }
@@ -983,16 +1001,25 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   })
   const done = { ok: true } as const
   // Local backup of the home: automatic while this host runs, and on the user's word (never agent restore).
+  let nativeRestoreGuard: ((duringPreparedRestore?: boolean) => boolean) | null = null
   const backups = new Backups({
     source: root,
     directory: options.backupsDir ?? `${root}-backups`,
     archiver: options.backupArchiver,
-    withClosedStore: (content, replace) => owner.restore(content, replace, () => Boolean(owner.snapshot && busy())),
+    withClosedStore: (content, replace) => {
+      const guard = nativeRestoreGuard
+      if (!guard?.()) throw new Unavailable('The selected backup home changed.')
+      return owner.restore(content, replace, () => !guard(true) || Boolean(owner.snapshot && busy()))
+    },
     log,
     // A restore swaps the records under hobkin, so it waits while anything runs. A hobkin that never came up runs
     // nothing, and that is when a restore is needed most.
     busy: () => (owner.snapshot && busy() ? 'hobkin is answering or something is running. Restore once it is quiet.' : null),
   })
+  const serveBackupControl = backupControlHttp(token, () => {
+    const seat = recoverySeat()
+    return seat && { ...seat, backups }
+  }, recoveryConfirm)
   // Pi on this Mac. A live host with a launcher in the config reads Pi through it; a scripted one never does.
   const voiceSettings = new VoiceSettingsFile(() => owner.app?.runtime.directory ?? resolveDataRoot(root))
   const voiceKeys = new GeminiKeyStore({
@@ -1250,7 +1277,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       },
     }),
     // hobkin's directions, AGENTS.md in its data root, edited in Settings. hobkin reads it fresh each turn and run.
-    ...directionsHandlers({ root: () => owner.app?.runtime.directory ?? resolveDataRoot(root) }),
+    ...directionsHandlers({ root: () => owner.app?.runtime.directory ?? resolveDataRoot(root), capture: recoverySeat }),
     'settings.read': args => {
       const file = new UiSettingsFile(owner.app?.runtime.directory ?? resolveDataRoot(root))
       return { ...file.read(args), path: file.path }
@@ -1315,10 +1342,25 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     'replies.play': ({ by, text, lang }) => replyAudio.play(by, text, lang ?? null),
     'replies.stop': () => ({ stopped: replyAudio.stop() }),
     'usage.facts': () => usageFacts(root, options.backupsDir ?? `${root}-backups`),
-    'backup.list': () => backups.state(),
-    'backup.config': (change) => backups.setConfig(change),
-    'backup.now': () => backups.backupNow(),
-    'backup.restore': async ({ name }) => ({ ok: true as const, ...(await backups.restore(name)) }),
+    'backup.list': () => {
+      if (!operatorHome.current(uiDrive.home, dataRootPath)) throw new Unavailable('The selected backup home is unavailable.')
+      return nativeBackupInventory(backups.state(), nativeRecoverySeat())
+    },
+    'backup.config': ({ version, ...change }) => {
+      if (!recoverySeat()) throw new Unavailable('The selected backup home is unavailable.')
+      return nativeBackupInventory(backups.setConfig(change, version), nativeRecoverySeat())
+    },
+    'backup.now': async () => {
+      if (!recoverySeat()) throw new Unavailable('The selected backup home is unavailable.')
+      return nativeBackupInventory(await backups.backupNow(), nativeRecoverySeat())
+    },
+    'backup.restore': async ({ name, identity, recoveryRevision, phrase }) => {
+      const guard = nativeBackupGuard(nativeRecoverySeat, { name, identity, recoveryRevision })
+      if (!guard() || nativeRestoreGuard) throw new Unavailable('The selected backup home changed or a restore is underway. Select again.')
+      nativeRestoreGuard = guard
+      try { return { ok: true as const, ...(await backups.restoreConfirmed(name, identity, phrase, guard)) } }
+      finally { nativeRestoreGuard = null }
+    },
     'host.code': () => hostCode(startedAt),
     'host.restart': () => {
       setTimeout(() => process.kill(process.pid, 'SIGTERM'), 150).unref()
@@ -1943,6 +1985,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       serveMcpOperator(request, response) ||
       serveLudicrousPlan(request, response) ||
       serveLudicrousOperations(request, response) ||
+      serveDirectionsControl(request, response) ||
+      serveBackupControl(request, response) ||
       serveReportSettings(request, response) ||
       serveDreamConfig(request, response) ||
       serveReportOutline(request, response) ||

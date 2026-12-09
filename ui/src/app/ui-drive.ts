@@ -1,3 +1,4 @@
+import { matchesBackupWindow, type BackupWindowAction } from 'hobkin/src/cli/backup-window-contract.mjs'
 import type { AutoresearchLaunch, AutoresearchLaunchReceipt } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
 import { isAutoresearchDetail, matchesAutoresearchReceipt, type AutoresearchReceipt } from 'hobkin/src/cli/autoresearch-window-contract.mjs'
 import { isOpenProofAction, matchesProofWindow, type OpenProofAction } from 'hobkin/src/cli/proof/window-contract.mjs'
@@ -90,6 +91,7 @@ interface WindowPort {
   canReload?():boolean
   reloadWindow?():void
   driveAlerts?(action:AlertWindowAction,mayAct:()=>boolean): Promise<AlertWindowReceipt>
+  driveBackup?(action:BackupWindowAction,mayAct:()=>boolean):Promise<boolean>
   driveUpdate?(action:UpdateWindowAction,mayAct:()=>boolean): Promise<UpdateWindowReceipt>
   setupProject?(action:SetupProjectAction,before:UiDriveObservation,mayAct:()=>boolean):ShellLanding|undefined
   routineExact?: ReturnType<typeof import('./routine-exact-window.ts').mountedRoutineExact>
@@ -245,6 +247,20 @@ export function createUiDrive(port: WindowPort) {
     if (busy) return fail('unavailable', 'A window navigation is already in progress.')
     reloadPending=undefined
     const before = capture()
+    if (action.kind === 'backup-window') {
+      if (!port.driveBackup || !before.visible || before.surface || before.screen === 'connect' || !(currentWindow(before) || before.screen === 'settings' && before.overlay === 'dialog')) return unavailable()
+      if (protectedView(before) && !(before.screen === 'settings' && before.overlay === 'dialog' && before.overlayStack?.length === 1)) return unavailable()
+      const intentAt = port.takeover?.(), routeAt = routeChanges, deadline = now()+3500
+      const mayAct = () => !disposed && !signal?.aborted && now()<deadline && intentAt===port.takeover?.() && routeChanges<=routeAt+(before.screen==='settings'?0:1) && (routeChanges===routeAt || currentRoute()==='settings') && (wireReady?.()??true)
+      busy=true
+      try {
+        if (!await port.driveBackup(action,mayAct) || !mayAct()) return unavailable()
+        const after=capture(), overlay=action.op==='open'?'dialog':null
+        if (after.screen!=='settings' || !after.visible || after.surface || after.overlay!==overlay || (after.overlayStack?.length??0)!==(overlay?1:0)) return unavailable()
+        const view={screen:'settings',revision,visible:true,focus:null,selection:null,overlay,backupWindow:{name:action.name,identity:action.identity,status:action.op==='open'?'awaiting-user':'cancelled'}}
+        return matchesBackupWindow(action,view)?{ok:true,view}:unavailable()
+      } catch { return unavailable() } finally { busy=false }
+    }
     if(action.kind==='native-window'||action.kind==='alerts'||action.kind==='update-window'){
       const intentAt=port.takeover?.(),deadline=now()+4000
       // Hiding/minimizing the app itself can blur it; the wire seat must remain connected even then.

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs, { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, isAbsolute } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -366,11 +367,14 @@ export function listBackups(directory: string): BackupEntry[] {
   const found: BackupEntry[] = []
   for (const name of names) {
     const at = backupTime(name)
-    const stat = at === null ? undefined : statSync(join(directory, name), { throwIfNoEntry: false })
-    if (at !== null && stat?.isFile()) found.push({ name, at, bytes: stat.size })
+    const stat = at === null ? undefined : lstatSync(join(directory, name), { bigint: true, throwIfNoEntry: false })
+    if (at !== null && stat?.isFile() && stat.nlink === 1n) found.push({ name, at, bytes: Number(stat.size), identity: fileIdentity(stat) })
   }
   return found.sort((a, b) => b.at - a.at || (a.name < b.name ? 1 : -1))
 }
+
+const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
+const fileIdentity = (stat: fs.BigIntStats) => digest(`${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`)
 
 const isSafety = ({ name }: BackupEntry) => name.endsWith(`${BEFORE_RESTORE}.zip`)
 
@@ -473,6 +477,8 @@ export interface RestoreOptions {
    * there. It returns the paths that copy could not take, and the restore leaves those where they are.
    */
   beforeReplace?: () => Promise<readonly string[] | void>
+  /** Last exact-entry and scope guard while the home is held closed. */
+  beforeSwap?: () => void
 }
 
 /**
@@ -489,7 +495,7 @@ export interface RestoreOptions {
  *
  * Needs a restart of hobkin to be seen: a running hobkin still holds the old files open.
  */
-export async function restoreBackup(archive: string, dest: string, { archiver = zipArchiver, beforeReplace, withClosedStore }: RestoreOptions = {}): Promise<void> {
+export async function restoreBackup(archive: string, dest: string, { archiver = zipArchiver, beforeReplace, withClosedStore, beforeSwap }: RestoreOptions = {}): Promise<void> {
   if (!statSync(archive, { throwIfNoEntry: false })?.isFile()) throw Error('That backup is not there.')
   if (inside(dest, archive)) throw Error(`That backup is inside ${dest}, so restoring it would take the backups away with the records it replaces. Keep the backups outside the hobkin folder.`)
   const staging = `${dest}.restoring`
@@ -509,6 +515,7 @@ export async function restoreBackup(archive: string, dest: string, { archiver = 
     for (const path of homeContents(content).kept) rmSync(join(content, path), { recursive: true, force: true })
     const notTaken = (await beforeReplace?.()) ?? []
     const replace = () => {
+      beforeSwap?.()
       mkdirSync(dest, { recursive: true, mode: 0o700 })
       swapRecords(dest, content, aside, restorePlan(dest, content, notTaken))
     }
@@ -612,6 +619,13 @@ function swapRecords(dest: string, content: string, aside: string, { out, into }
 
 const configFile = (directory: string) => join(directory, 'config.json')
 
+function configVersion(directory: string): string {
+  const stat = lstatSync(configFile(directory), { bigint: true, throwIfNoEntry: false })
+  if (!stat) return digest(`missing:${realPlace(directory)}`)
+  if (!stat.isFile() || stat.nlink !== 1n || stat.size > 65536n) throw Error('Backup settings unavailable.')
+  return digest(`${fileIdentity(stat)}:${digest(readFileSync(configFile(directory)))}`)
+}
+
 /** The saved settings, with the defaults for anything missing or not valid. */
 export function readBackupConfig(directory: string): BackupConfig {
   let saved: Partial<BackupConfig> = {}
@@ -691,6 +705,8 @@ const realTimer = (run: () => void, ms: number) => {
 export class Backups {
   private readonly source: string
   private readonly directory: string
+  private readonly sourcePlace: string
+  private readonly directoryPlace: string
   private readonly clock: () => number
   private readonly archiver: Archiver
   private readonly timer: (run: () => void, ms: number) => () => void
@@ -708,6 +724,8 @@ export class Backups {
     this.withClosedStore = withClosedStore
     this.source = source
     this.directory = directory
+    this.sourcePlace = realPlace(source)
+    this.directoryPlace = realPlace(directory)
     this.clock = now
     this.archiver = archiver
     this.timer = timer
@@ -715,10 +733,20 @@ export class Backups {
     this.busy = busy
   }
 
+  private assertScope(): void {
+    const directory = lstatSync(this.directory, { throwIfNoEntry: false })
+    if (realPlace(this.source) !== this.sourcePlace || realPlace(this.directory) !== this.directoryPlace || (directory && !directory.isDirectory()) || inside(this.source, this.directory)) throw Error('The backup home or directory changed.')
+  }
+
   state(): BackupState {
+    this.assertScope()
+    const version = configVersion(this.directory)
+    const config = readBackupConfig(this.directory)
     const backups = listBackups(this.directory)
+    if (configVersion(this.directory) !== version) throw Error('Backup settings changed. Read again.')
     return {
-      config: readBackupConfig(this.directory),
+      config,
+      configVersion: version,
       backups,
       busy: this.working,
       lastError: this.failure,
@@ -730,6 +758,7 @@ export class Backups {
 
   /** Starts the schedule from the newest backup, so a host that restarts does not back up again at once. */
   start(): void {
+    this.assertScope()
     // A backup cut short by the host stopping left a partial file, and the stores it was copying, behind.
     for (const name of safeReaddir(this.directory)) {
       if (name.startsWith('hobkin-backup-') && (name.endsWith('.partial') || name.endsWith('.stores'))) rmSync(join(this.directory, name), { recursive: true, force: true })
@@ -755,9 +784,13 @@ export class Backups {
     this.cancel = null
   }
 
-  setConfig(change: Partial<BackupConfig>): BackupState {
+  setConfig(change: Partial<BackupConfig>, version?: string): BackupState {
+    this.assertScope()
+    if (this.working) throw Error(`A ${this.working} is already running.`)
+    if (version !== undefined && version !== configVersion(this.directory)) throw Error('Backup settings changed. Read again.')
     const config = { ...readBackupConfig(this.directory), ...change }
     if (!Number.isInteger(config.limit) || config.limit < 1 || config.limit > BACKUP_LIMIT_MAX) throw Error(`The limit is a whole number from 1 to ${BACKUP_LIMIT_MAX}.`)
+    if (typeof config.enabled !== 'boolean' || !BACKUP_CADENCES.includes(config.cadence)) throw Error('Invalid backup schedule.')
     writeBackupConfig(this.directory, config)
     // A lower limit takes effect now, not at the next backup.
     if (config.enabled) pruneBackups(this.directory, config.limit)
@@ -766,6 +799,7 @@ export class Backups {
   }
 
   async backupNow(): Promise<BackupState> {
+    this.assertScope()
     await this.exclusive('backup', async () => {
       this.noteSkipped(await backupNow(this.source, this.directory, this.clock(), this.archiver))
       pruneBackups(this.directory, readBackupConfig(this.directory).limit)
@@ -778,19 +812,41 @@ export class Backups {
    * Puts the records back as a backup has them, after taking a copy of what is there. The caller has the user's
    * confirmation. Refused while anything runs (`busy`).
    */
-  async restore(name: string): Promise<{ restored: string; safety: string | null }> {
+  restoreWait(): string | null {
+    return this.working ? `A ${this.working} is already running.` : this.busy()
+  }
+
+  async restoreConfirmed(name: string, identity: string, phrase: string, guard: () => boolean = () => true): Promise<{ restored: string; safety: string | null }> {
+    if (typeof phrase !== 'string' || phrase.trim().toLowerCase() !== 'restore') throw Error('Type restore to confirm.')
+    if (!/^[a-f0-9]{64}$/.test(identity)) throw Error('Select an exact backup first.')
+    return this.restore(name, identity, guard)
+  }
+
+  async restore(name: string, identity?: string, guard: () => boolean = () => true): Promise<{ restored: string; safety: string | null }> {
     if (backupTime(name) === null) throw Error('That is not one of the backups.')
-    const waiting = this.busy()
-    if (waiting) throw Error(`A restore waits until nothing runs. ${waiting}`)
+    const checkEntry = () => {
+      this.assertScope()
+      if (identity !== undefined && !listBackups(this.directory).some(entry => entry.name === name && entry.identity === identity)) throw Error('The selected backup changed. Select again.')
+    }
+    const check = () => {
+      checkEntry()
+      if (!guard()) throw Error('The backup home changed. Select again.')
+      const waiting = this.busy()
+      if (waiting) throw Error(`A restore waits until nothing runs. ${waiting}`)
+    }
+    check()
     let safety: string | null = null
     await this.exclusive('restore', () =>
       restoreBackup(join(this.directory, name), this.source, {
         archiver: this.archiver,
         withClosedStore: this.withClosedStore,
+        beforeSwap: checkEntry,
         beforeReplace: async () => {
+          check()
           const made = await backupNow(this.source, this.directory, this.clock(), this.archiver, BEFORE_RESTORE)
           safety = made.name
           this.noteSkipped(made)
+          check()
           return made.skipped
         },
       }),
@@ -817,6 +873,7 @@ export class Backups {
     this.cancel?.()
     this.cancel = null
     this.next = null
+    try { this.assertScope() } catch { return }
     const { enabled, cadence } = readBackupConfig(this.directory)
     if (!enabled || this.closed) return
     // The copy a restore takes first counts too, so the next automatic backup comes a whole cadence after a restore, and
@@ -829,6 +886,7 @@ export class Backups {
 
   private async tick(): Promise<void> {
     try {
+      this.assertScope()
       if (this.working) throw Error(`A ${this.working} is already running.`)
       await this.exclusive('backup', async () => {
         this.noteSkipped(await backupNow(this.source, this.directory, this.clock(), this.archiver))

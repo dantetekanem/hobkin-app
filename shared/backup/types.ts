@@ -23,10 +23,15 @@ export interface BackupEntry {
   name: string
   at: number
   bytes: number
+  /** Opaque file identity from the active backup inventory. */
+  identity?: string
+  /** Non-secret native recovery revision bound to this archive and owner generation. */
+  recoveryRevision?: string
 }
 
 export interface BackupState {
   config: BackupConfig
+  configVersion: string
   /** Newest first. */
   backups: BackupEntry[]
   /** What is running now. */

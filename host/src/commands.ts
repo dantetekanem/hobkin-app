@@ -39,6 +39,12 @@ export async function runCommand(handlers: HandlerSet, name: string, args: unkno
     if (hooks?.from !== 'window') return failed('unavailable', 'Only the conversation window may request a project handoff.')
     return perform(handlers, name, given, log)
   }
+  // Directions contents and restore consent are private to the Settings window.
+  // In particular, neither the request nor receipt may become workflow input.
+  if (name === 'directions.read' || name === 'directions.save' || name === 'backup.restore') {
+    if (hooks?.from !== 'window') return failed('unavailable', 'Only the native Settings window may request this operation.')
+    return perform(handlers, name, given, log)
+  }
   if (!hooks) return perform(handlers, name, given, log)
 
   // Integrations can persist the whole call as workflow input. They may veto a destination, but the code is only for the worker.

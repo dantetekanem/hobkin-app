@@ -1,3 +1,4 @@
+import { parseBackupWindow, matchesBackupWindow } from './backup-window-contract.mjs';
 import { matchesAutoresearchLaunch } from './autoresearch-launch-contract.mjs';
 import { isAutoresearchDetail, matchesAutoresearchReceipt } from './autoresearch-window-contract.mjs';
 import { PROOF_OPEN_USAGE, parseProofOpen, matchesProofWindow } from './proof/window-contract.mjs';
@@ -75,6 +76,7 @@ export const UI_DRIVE_HELP = `${WINDOW_HELP}${ALERTS_HELP}${UPDATE_HELP}  home s
   open work [--tab work|reviews|statistics] [--project SLUG|--all-projects] [--section ID] [--item ID] [--part summary|details|try-it|proof|review|pr] [--run ID] [--head SHA] [--order ORDER] [--days N --chart C --from D --to D --follow|--return]
     Finished proof requires exact run and full head; review/PR focus their native handoff only.
     An expiring confirmed change handoff uses --part action --verb VERB --version HASH --expires TIME. Reply/ask handoffs may add --draft TEXT to fill an empty native unsent reply.
+  open backup NAME --identity ID [--cancel]  select or cancel exact native backup dialog; confirmation remains human-only
   open settings [--section ID]  open live Settings and optionally focus a reviewed section
   open ludicrous [--project SLUG] [--run ID] [--source preflight|run] [--phase PHASE]  open without approving work
   open agent KIND:ID [--step STEP | --step-open STEP | --step-fold STEP | --saved-step STEP | --saved-open STEP | --entry-detail [RUN/]ENTRY | --entry-more [RUN/]ENTRY | --newest | --earlier | --skills | --schedules | --expand-all | --collapse-all | --child CHILD | --files-open TURN | --files-fold TURN]  navigate exact native activity; expand/collapse all uses the window-wide block control
@@ -109,6 +111,7 @@ const printable = (value, min, max) => typeof value === 'string' && value.length
 const failures = new Set(['no-window', 'ambiguous-window', 'stale', 'unavailable', 'invalid', 'timeout']);
 
 export function parseUiDrive(command, args) {
+  if (command === 'open' && args[0] === 'backup') return args.length === 2 && ['--help','-h','help'].includes(args[1]) ? {help:true} : parseBackupWindow(args.slice(1));
   if (command === 'open' && args[0] === 'proof') return args.length === 2 && ['--help','-h','help'].includes(args[1]) ? {help:true} : parseProofOpen(args.slice(1));
   if(command==='voice'||command==='open'&&args[0]==='voice') return ((command==='voice'&&args.length===1||command==='open'&&args.length===2)&&['--help','help','-h'].includes(args.at(-1)))?{help:true}:parseVoiceWindow(command,args);
   if (command === 'window') return parseNativeWindow(args);
@@ -270,6 +273,10 @@ function receipt(body, token, action) {
   const fields = ['screen', 'revision', 'visible', 'focus', 'overlay', 'selection'];
   shape(body, ['ok', 'windowId', 'home', 'view']);
   const { view } = body;
+  if (action.kind === 'backup-window' || Object.hasOwn(view ?? {},'backupWindow')) {
+    if (body.ok !== true || !matchesBackupWindow(action,view) || JSON.stringify(view).includes(token)) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
   if (action.kind === 'autoresearch-launch') {
     if (body.ok !== true || !matchesAutoresearchLaunch(action,view) || JSON.stringify(view).includes(token)) invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
@@ -701,6 +708,7 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
   if(view.projectWindow?.handoff) lines.push(`Human handoff: ${view.projectWindow.handoff.row} — ${view.projectWindow.handoff.target}. Native control focused; nothing opened.`);
   if(view.goalWindow) lines.push(`Project: ${view.goalWindow.project}  Goal: ${view.goalWindow.goal}${view.goalWindow.planner ? `  Planner: ${view.goalWindow.planner}` : ""}`);
   if (view.work) lines.push(`Work tab: ${view.work.tab}${Object.hasOwn(view.work, 'project') ? `  Project: ${view.work.project ?? 'all'}` : ''}${view.work.section ? `  Section: ${view.work.section}` : ''}${view.work.item ? `  Item: ${view.work.item}` : ''}`);
+  if (view.backupWindow) lines.push(`Backup ${view.backupWindow.name}: ${view.backupWindow.status}. No restore or restart requested.`);
   if (view.settings?.kind === 'open-settings' && view.settings.section) lines.push(`Section: ${view.settings.section}`);
   if (view.settings?.kind === 'read-setting') lines.push(view.settings.status === 'applied' ? `Setting ${view.settings.key}: ${JSON.stringify(view.settings.value)}` : `Setting ${view.settings.key}: ${view.settings.status}`);
   if (view.overlayStack?.length) lines.push(`Overlay stack: ${view.overlayStack.join(' > ')}`);

@@ -34,8 +34,11 @@ test('public settings journey: committed section, live store read, exact save an
     const prior = process.env[key]; process.env[key] = value
     afterTest(t, () => { if (prior === undefined) delete process.env[key]; else process.env[key] = prior })
   }
-  let modelCalls = 0
-  const host = await hostFor(t, { root: home, keychain: false, integrationFolder: [], scripted: { reply: () => { modelCalls++; return {text:'Fixture'} } } })
+  let modelCalls = 0, archiveCalls = 0
+  const host = await hostFor(t, { root: home, keychain: false, integrationFolder: [], scripted: { reply: () => { modelCalls++; return {text:'Fixture'} } }, backupArchiver: {
+    async create() { archiveCalls++; throw Error('Fixture must not archive') },
+    async extract() { archiveCalls++; throw Error('Fixture must not restore') },
+  } })
   const path = join(home, 'ui-settings.json')
   const original = { movement:'still', sound:false, usageEvents:false, feedback:false, futureKey:{ secret:'private-settings-sentinel' }, browser:{secret:'private-settings-sentinel'}, newHobkin:{prompt:'private-settings-sentinel'} }
   writeFileSync(path, JSON.stringify(original), {mode:0o600})
@@ -93,6 +96,7 @@ test('public settings journey: committed section, live store read, exact save an
     const settingsRoot=root
     // Match the actual Movement tile's accessible name, independently of the CLI section map.
     const target=page.element();target.attrs.set('aria-label','Movement');target.parentElement=settingsRoot;nodes.set('movement',target)
+    const backup=page.element();backup.attrs.set('aria-label','Backup');backup.parentElement=settingsRoot;nodes.set('backup',backup)
     settingsRoot.querySelectorAll=selector=>selector==='section[aria-label]'?[...nodes.values()]:[]
     const queryAll=main.querySelectorAll
     main.querySelectorAll=selector=>selector==='[data-canvas-screen="settings"] > [data-ui-drive-content="settings"] > [data-settings-root]'?[settingsRoot]:queryAll(selector)
@@ -171,5 +175,19 @@ test('public settings journey: committed section, live store read, exact save an
   for(const key of ['browser','secret','futureKey','usageEvents','feedback','agents','dailyTokens','newHobkin'])await failure('settings','get',key,'--live')
   assert.equal(useSettings.getState().sound,false);assert.equal(useSettings.getState().usageEvents,false);assert.equal(useSettings.getState().feedback,false)
   assert.deepEqual(await canonical(),policyBefore)
+  // B32: headless inventory is independent of the window; opening the exact existing backup
+  // section acknowledges only mounted, visible focus, not a restore/backup/restart operation.
+  useView.getState().toggleSettings()
+  const listing=await success('backup','list')
+  assert.equal(listing.status,'read');assert.deepEqual(listing.backups,[])
+  assert.equal((await success('backup','status')).status,'read')
+  const backupOpened=await success('open','settings','--section','backup')
+  assert.deepEqual(backupOpened.view.settings,{kind:'open-settings',status:'applied',section:'backup'})
+  assert.equal(page.activeElement(),nodes.get('backup') as unknown as HTMLElement)
+  page.dialog(true)
+  await failure('open','settings','--section','backup')
+  assert.equal((await success('backup','status')).status,'read')
+  page.dialog(false)
+  assert.equal(archiveCalls,0)
   assert.deepEqual(readFileSync(join(home,'config.json')),config);assert.equal(modelCalls,0)
 })

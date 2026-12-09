@@ -126,6 +126,7 @@ test('the window reads and saves the directions through the host', async (t) => 
   const client = await Client.connect(host)
   afterTest(t, () => client.close())
 
+  await client.live()
   const opened = await client.run<DirectionsFile>('directions.read')
   assert.ok(opened.path.startsWith(host.root) && opened.path.endsWith('/AGENTS.md'), opened.path)
   const saved = await client.run<DirectionsSaved>('directions.save', { text: 'Be brief.\n', version: opened.version })

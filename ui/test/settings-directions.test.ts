@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { utf8Bytes } from '../src/features/settings/directions.ts'
+import { directionsCloseDecision, exactDirectionsDraft, utf8Bytes } from '../src/features/settings/directions.ts'
 
 test('the byte count matches what the host saves, for every width of character', () => {
   const samples = [
@@ -13,4 +13,18 @@ test('the byte count matches what the host saves, for every width of character',
     'ends on a high surrogate \ud83e',
   ]
   for (const text of samples) assert.equal(utf8Bytes(text), Buffer.byteLength(text, 'utf8'), JSON.stringify(text))
+})
+
+
+test('the exact mounted baseline returns on revert or visible undo, even with original CRLF', () => {
+  const baseline = 'Synthetic\r\nDirections\r\n'
+  assert.equal(exactDirectionsDraft(baseline,'Synthetic\nDirections\n'),baseline)
+  assert.equal(exactDirectionsDraft(baseline,'Edited\n'),'Edited\n')
+})
+
+test('a dirty dismissal warns once and is held while reading or saving', () => {
+  assert.equal(directionsCloseDecision(false,false,false),'close')
+  assert.equal(directionsCloseDecision(true,false,false),'warn')
+  assert.equal(directionsCloseDecision(true,true,false),'close')
+  assert.equal(directionsCloseDecision(true,true,true),'hold')
 })
