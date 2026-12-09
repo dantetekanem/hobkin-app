@@ -71,7 +71,7 @@ import { GeminiKeyStore } from './voice/credentials.ts'
 import { VoiceSettingsFile } from './voice/settings.ts'
 import { VoiceTranscriptStore } from './voice/transcripts.ts'
 import { ToolCallWatcher } from './tool-calls.ts'
-import { startOf, workflowHandlers, workflowsHttp, bindWorkflowTarget, WorkflowObservations } from './workflows.ts'
+import { startOf, workflowHandlers, workflowsHttp, bindWorkflowTarget, offerWorkflowTarget, WorkflowObservations } from './workflows.ts'
 import type { JobActivity } from '#shared/protocol/activity.ts'
 import { openablePath, readForViewer } from './files.ts'
 import { execFileSync } from 'node:child_process'
@@ -759,6 +759,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   const workflowObservations = new WorkflowObservations()
   const uiDrive = new UiDrive({ root, workflowObservations,
     workflowGuard: action => bindWorkflowTarget(workflowSeat,action),
+    workflowOffer: (id,ref) => offerWorkflowTarget(workflowSeat,id,ref),
     historyEpoch: () => operatorExecution()?.execution.epoch ?? null,
     goalBinding: action => {
       const snapshot=owner.snapshot
@@ -772,6 +773,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       if(action.planner&&!planner) return null
       return {identity:JSON.stringify([goal.id,goal.words,goal.at,goal.state,goal.hobkin]),planner}
     },
+    spotlightScreenLifetime: (id,screen)=>loadedIntegrations.spotlightScreenLifetime(id,screen),
     reviewedScreenLifetime: (id, screen) => loadedIntegrations.reviewedScreenLifetime(id,screen),
     reviewedControls: (id, screen) => loadedIntegrations.reviewedScreens(server?.port ?? 0).find(row => row.integration === id && row.id === screen)?.controls,
     integrationActive: id => loadedIntegrations.catalog().some(row => row.id === id && row.running),

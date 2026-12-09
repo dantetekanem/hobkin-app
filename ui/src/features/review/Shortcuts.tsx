@@ -133,17 +133,19 @@ export function Shortcuts({ onClose }: { onClose: () => void }) {
   }, [])
   return (
     <div className="absolute inset-0 z-40 grid place-items-center p-6">
-      <button type="button" aria-label="Close the shortcuts" className="absolute inset-0 cursor-default bg-background/40" onClick={onClose} />
+      <button type="button" tabIndex={-1} aria-label="Close the shortcuts" className="absolute inset-0 cursor-default bg-background/40" onClick={onClose} />
       <div
         ref={sheet}
         role="dialog"
         aria-label="Review shortcuts"
+        aria-modal="true"
         data-ui-drive-overlay="shortcuts"
         tabIndex={-1}
         onKeyDown={(event) => {
+          event.stopPropagation()
+          if(event.key==='Tab')event.preventDefault()
           if (event.key === 'Escape' || (event.metaKey && (event.key === '?' || event.key === '/'))) {
             event.preventDefault()
-            event.stopPropagation()
             onClose()
           }
         }}

@@ -1,3 +1,4 @@
+import {isShortcutSheetAction,matchesShortcutSheet,type ShortcutSheetAction,type ShortcutSheetReceipt} from 'hobkin/src/cli/shortcut-sheet-contract.mjs'
 import { isSkillsDriveAction, matchesSkillsDrive, type SkillsDriveAction, type SkillsDriveReceipt } from 'hobkin/src/cli/skills-drive-contract.mjs'
 import { isExtensionsDriveAction, matchesExtensionsDrive, type ExtensionsDriveAction, type ExtensionsDriveReceipt } from 'hobkin/src/cli/extensions-command.mjs'
 import { isMemoryDriveAction, matchesMemoryDrive, type MemoryDriveAction, type MemoryDriveReceipt } from 'hobkin/src/cli/memory-drive-contract.mjs'
@@ -62,7 +63,7 @@ import type { WorkLanding } from './work-window.ts'
 import { runSettingsDriveAction } from './settings-drive-binding.ts'
 
 type Screen = Extract<UiDriveAction, { kind: 'open' }>['screen']
-export type Control = { key: string; owner: object; role: string; label: string; disabled: boolean; gestures?: UiDriveGesture[] }
+export type Control = { key: string; owner: object; binding?: object; workflowId?: string; integrationTarget?: {id:string;screen:string}; role: string; label: string; disabled: boolean; gestures?: UiDriveGesture[] }
 export type ShellLanding = (observed: UiDriveObservation) => boolean
 /** A synchronous observation of the mounted window, not a prediction from its routing store. */
 export interface UiDriveObservation {
@@ -81,6 +82,7 @@ export interface UiDriveObservation {
   reviewSeat?: object
   reviewIdentity?: string
   reviewPanel?: {kind:'finder'|'shortcuts';node:object;text:string}
+  reviewShortcutFocusRestored?: boolean
   workSheet?: WorkOverlay
   workMenu?: string
   memoryMenu?: HTMLElement
@@ -139,7 +141,8 @@ interface WindowPort {
   openBriefing?(before:UiDriveObservation,mayAct:()=>boolean): ((next:UiDriveObservation)=>BriefingReceipt|'pending'|'unavailable')|undefined
   openRoutineWindow?(action:RoutineWindowAction,before:UiDriveObservation,mayAct:()=>boolean):((next:UiDriveObservation)=>RoutineWindowReceipt|'pending'|'unavailable')|undefined
   openRoutineDefinition?(action:RoutineDefinitionAction,before:UiDriveObservation,mayAct:()=>boolean):((next:UiDriveObservation)=>RoutineDefinitionReceipt|'pending'|'unavailable')|undefined
-  openWorkflowTarget?(action:WorkflowTargetAction,before:UiDriveObservation,mayAct:()=>boolean):((next:UiDriveObservation)=>WorkflowTargetReceipt|'pending'|'unavailable')|undefined
+  workflowSpotlight?(before:UiDriveObservation,control:Control): {target:import('./workflow-target-window.ts').WorkflowSpotlightTarget;close():void}|undefined
+  openWorkflowTarget?(action:WorkflowTargetAction,before:UiDriveObservation,mayAct:()=>boolean,spotlight?:{target:import('./workflow-target-window.ts').WorkflowSpotlightTarget;close():void}):((next:UiDriveObservation)=>WorkflowTargetReceipt|'pending'|'unavailable')|undefined
   openActions?(action:ActionWindowAction,before:UiDriveObservation,mayAct:()=>boolean): ((next:UiDriveObservation)=>ActionWindowReceipt|'pending'|'unavailable')|undefined
   openReportBrowse?(action:BrowseReportsAction,before:UiDriveObservation,mayAct:()=>boolean): ((next:UiDriveObservation)=>BrowseReportsReceipt|'pending'|'unavailable')|undefined
   openReport?(action: OpenReportAction, before: UiDriveObservation, mayAct: () => boolean): ReportLanding | undefined
@@ -158,6 +161,7 @@ interface WindowPort {
   memoryDrive?(action:MemoryDriveAction,mayAct:()=>boolean,popup?:HTMLElement):Promise<MemoryDriveReceipt|undefined>
   memoryNowDrive?(action:MemoryNowDriveAction,mayAct:()=>boolean):Promise<MemoryNowDriveReceipt|undefined>
   reviewJourney?(action:ReviewJourneyAction,mayAct:()=>boolean):Promise<ReviewJourneyReceipt|undefined>
+  shortcutSheet?(action:ShortcutSheetAction,mayAct:()=>boolean):Promise<{receipt:ShortcutSheetReceipt;focus:string}|undefined>
   reviewWorkspace?(action:ReviewWorkspaceAction,mayAct:()=>boolean):Promise<ReviewWorkspaceReceipt|undefined>|ReviewWorkspaceReceipt|undefined
   yoloChoices?: ReturnType<typeof mountedYoloChoices>
   openYolo?(action:OpenYoloAction,before:UiDriveObservation,mayAct:()=>boolean):ReturnType<typeof openMountedYolo>
@@ -178,7 +182,7 @@ interface WindowPort {
 export type UiDriveResult = { ok: true; view: UiDriveView } | { ok: false; error: { code: string; message: string } }
 const fail = (code: string, message: string): UiDriveResult => ({ ok: false, error: { code, message } })
 const sameControl = (a: Control, b: Control) =>
-  a.owner === b.owner && a.key === b.key && a.disabled === b.disabled && a.role === b.role && a.label === b.label && a.gestures?.join() === b.gestures?.join()
+  a.owner === b.owner && a.binding === b.binding && a.workflowId === b.workflowId && a.integrationTarget?.id === b.integrationTarget?.id && a.integrationTarget?.screen === b.integrationTarget?.screen && a.key === b.key && a.disabled === b.disabled && a.role === b.role && a.label === b.label && a.gestures?.join() === b.gestures?.join()
 const same = (a: UiDriveObservation, b: UiDriveObservation) =>
   a.owner === b.owner && a.screen === b.screen && a.homeIdentity === b.homeIdentity && a.routeKey === b.routeKey && a.visible === b.visible && a.focus === b.focus && a.overlay === b.overlay &&
   a.surface === b.surface && a.menu === b.menu && a.filter === b.filter && a.pointed === b.pointed && a.selection === b.selection &&
@@ -835,24 +839,30 @@ export function createUiDrive(port: WindowPort) {
     }
     if (action.kind === 'routine-window' || action.kind === 'routine-definition' || action.kind === 'workflow-target') {
       if (!(isRoutineWindowAction(action)||isRoutineDefinitionAction(action)||isWorkflowTargetAction(action))) return unavailable()
-      if (!currentWindow(before) || protectedView(before) || before.surface) return unavailable()
+      const spotlightRef = action.kind==='workflow-target' ? action.spotlightRef : undefined
+      const issued = spotlightRef && refs.get(spotlightRef)
+      const spotlight = spotlightRef && issued && soleSpotlight(before) && before.controls.some(control=>sameControl(control,issued)) && port.workflowSpotlight?.(before,issued)
+      if (spotlightRef && !spotlight) return stale()
+      if (!currentWindow(before) || !spotlight && (protectedView(before) || before.surface)) return unavailable()
       busy=true
       const routeAt=routeChanges,intentAt=port.takeover?.(),deadline=now()+2500
-      let owner=before.routeKey==='routines'?before.owner:null,covered=false,replaced=false
+      let owner=!spotlight && before.routeKey==='routines'?before.owner:null,covered=false,replaced=false
       const track=(next:UiDriveObservation)=>{
+        const endingSpotlight = spotlight && next.visible && (next.overlay === 'closing-spotlight' || next.owner === before.owner && soleSpotlight(next)) && next.overlayStack?.every(layer=>layer==='spotlight'||layer==='closing-spotlight')
+        if (endingSpotlight) return
         if (!next.visible || protectedView(next) || next.surface) covered=true
         if (owner && (next.owner!==owner || next.routeKey!=='routines')) replaced=true
-        else if (next.owner && next.routeKey==='routines') owner=next.owner
+        else if (next.owner && next.routeKey==='routines' && !next.overlay) owner=next.owner
       }
       watchReport=track
       const mayAct=()=>watchReport===track&&!disposed&&!signal?.aborted&&(wireReady?.()??true)&&now()<deadline&&!covered&&!replaced&&intentAt===port.takeover?.()&&(routeChanges===routeAt&&currentRoute()===before.routeKey || before.routeKey!=='routines'&&routeChanges===routeAt+1&&currentRoute()==='routines')
       try {
-        const landing=action.kind==='routine-window'?port.openRoutineWindow?.(action,before,mayAct):action.kind==='routine-definition'?port.openRoutineDefinition?.(action,before,mayAct):port.openWorkflowTarget?.(action,before,mayAct)
+        const landing=action.kind==='routine-window'?port.openRoutineWindow?.(action,before,mayAct):action.kind==='routine-definition'?port.openRoutineDefinition?.(action,before,mayAct):port.openWorkflowTarget?.(action,before,mayAct,spotlight || undefined)
         if (!landing) return unavailable()
         do {
           if (!mayAct()) return stale()
           const next=capture()
-          if (next.routeKey!=='routines' || !currentWindow(next)) { await port.wait(); continue }
+          if (next.routeKey!=='routines' || !currentWindow(next) || spotlight && protectedView(next)) { await port.wait(); continue }
           if (!mayAct()) return stale()
           const status=landing(next)
           if (!mayAct()) return stale()
@@ -1178,6 +1188,19 @@ export function createUiDrive(port: WindowPort) {
         return matchesMemoryNowDrive(action,view)?{ok:true,view}:unavailable()
       } finally{busy=false}
     }
+    if (isShortcutSheetAction(action)) {
+      if(before.screen!=='settings'||!port.shortcutSheet||!before.visible||before.routeKey!==currentRoute())return unavailable()
+      const at=routeChanges,intentAt=port.takeover?.(),deadline=now()+2500
+      const mayAct=()=>!disposed&&!signal?.aborted&&(wireReady?.()??true)&&now()<deadline&&routeChanges===at&&intentAt===port.takeover?.()&&currentRoute()==='settings'
+      busy=true
+      try{
+        const result=await port.shortcutSheet(action,mayAct)
+        const after=capture()
+        if(!mayAct()||!result||after.screen!=='settings'||after.focus!==result.focus||!after.visible)return unavailable()
+        const view={screen:after.screen,visible:true,revision,focus:result.focus,selection:null,overlay:after.overlay,overlayStack:after.overlayStack??[],shortcutSheet:result.receipt}
+        return matchesShortcutSheet(action,view)?{ok:true,view}:unavailable()
+      }finally{busy=false}
+    }
     if (isReviewJourneyAction(action)||isReviewWorkspaceAction(action)) {
       const panel=isReviewWorkspaceAction(action)&&(action.family==='finder'||action.family==='shortcuts')?action.family:undefined
       const outline=isReviewWorkspaceAction(action)&&(action.family==='outline'||action.family==='graph'&&action.op==='outline')
@@ -1185,7 +1208,7 @@ export function createUiDrive(port: WindowPort) {
       if(panel) {
         if(!before.reviewSeat||!before.reviewIdentity)return unavailable()
         reviewNavigation={kind:panel,owner:before.owner,seat:before.reviewSeat,identity:before.reviewIdentity,node:before.reviewPanel?.node}
-        if(action.op==='open'?protectedView(before):!ownsReviewPanel(before)){reviewNavigation=undefined;return unavailable()}
+        if(action.op==='open'?protectedView(before):!ownsReviewPanel(before)||panel==='shortcuts'&&before.focus!=='overlay'){reviewNavigation=undefined;return unavailable()}
       }else if(protectedView(before))return unavailable()
       const outlineOwner=outline?before.owner:undefined,outlineSeat=outline?before.reviewSeat:undefined,outlineIdentity=outline?before.reviewIdentity:undefined
       if(outline&&(!outlineSeat||!outlineIdentity))return unavailable()
@@ -1200,7 +1223,7 @@ export function createUiDrive(port: WindowPort) {
         if(!receipt)return unavailable()
         let after=capture()
         const opening=panel&&(action.op==='open'||action.op==='read'||panel==='finder'&&(action.op==='filter'||action.op==='highlight'))
-        while(panel&&mayAct()&&(opening?!ownsReviewPanel(after):protectedView(after))){await port.wait();after=capture()}
+        while(panel&&mayAct()&&(opening?!ownsReviewPanel(after)||panel==='shortcuts'&&after.focus!=='overlay':protectedView(after)||panel==='shortcuts'&&!after.reviewShortcutFocusRestored)){await port.wait();after=capture()}
         if(!mayAct()||!currentWindow(after)||!sameOutlineSeat(after)||panel&&(after.owner!==before.owner||after.reviewSeat!==before.reviewSeat||after.reviewIdentity!==before.reviewIdentity)||after.surface||(opening?!ownsReviewPanel(after):protectedView(after)))return unavailable()
         const base={screen:after.screen,revision,visible:true,focus:null,selection:null,overlay:null,overlayStack:[]}
         if(isReviewJourneyAction(action)){
@@ -1208,6 +1231,10 @@ export function createUiDrive(port: WindowPort) {
         }
         const workspace=receipt as ReviewWorkspaceReceipt
         if(opening)workspace.state.panel=after.reviewPanel!.text
+        if(panel==='shortcuts'){
+          if(opening?after.focus!=='overlay':!after.reviewShortcutFocusRestored)return unavailable()
+          workspace.state.shortcutFocus=opening?'sheet':'restored'
+        }
         const view={...base,...(opening?{overlay:'dialog',overlayStack:[panel!]}:{}),selection:action.id,reviewWorkspace:workspace};return matchesReviewWorkspace(action,view)?{ok:true,view}:unavailable()
       }finally{busy=false;reviewNavigation=undefined}
     }
@@ -1436,7 +1463,7 @@ export function createUiDrive(port: WindowPort) {
       } finally { busy = false }
     }
     if (action.kind === 'state') return { ok: true, view: viewOf(before) }
-    const project = (control: Control, ref: string) => ({ ref, role: control.role, label: control.label, disabled: control.disabled, ...(control.gestures ? { gestures: control.gestures } : {}) })
+    const project = (control: Control, ref: string) => ({ ref, role: control.role, label: control.label, disabled: control.disabled, ...(control.gestures ? { gestures: control.gestures } : {}), ...(control.workflowId ? {workflowId: control.workflowId} : {}), ...(control.integrationTarget ? {integrationTarget:control.integrationTarget} : {}) })
     const read = (observation: UiDriveObservation): Extract<UiDriveResult, {ok: true}> => {
       const controls = canRead(observation) ? observation.controls.slice(0,128).map((control, index) => {
         const ref = `${epoch}:${revision}:${index}`
@@ -1521,6 +1548,11 @@ export function createUiDrive(port: WindowPort) {
           if (integrationAction && (!after.visible || protectedView(after) || after.surface)) return unavailable()
           if (after.owner && (after.routeKey === undefined || after.routeKey === expectedRoute) && landed(after)) {
             if (integrationAction && !canIntegrate(after)) return unavailable()
+            if (issued?.integrationTarget && (action.op==='menu-choose' || action.op==='choose' && action.value==='open')) {
+              const receipt = after.integrationRoute
+              if (!receipt || after.screen !== 'integration-screen' || receipt.id !== issued.integrationTarget.id || receipt.screen !== issued.integrationTarget.screen || after.selection !== `integration-screen:${receipt.screen}` || after.overlay || after.surface) return unavailable()
+              return { ok:true, view:{...viewOf(after), selection:after.selection,integrationRoute:receipt, effect:action.op} }
+            }
             if (integrationOpen && action.op === 'open-target') {
               const receipt = after.integrationRoute
               if (!receipt || after.screen !== 'integration-screen' || receipt.id !== action.id || (action.screen !== undefined && action.screen !== receipt.screen) || after.routeKey !== receipt.screen || after.selection !== `integration-screen:${receipt.screen}`) return unavailable()

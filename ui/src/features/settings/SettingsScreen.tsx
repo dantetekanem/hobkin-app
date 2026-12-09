@@ -6,6 +6,7 @@ import { claudeTiersOf } from '#shared/tiers/claude-code.ts'
 import { ANIMATION_IDLE, inSoundQuietHours } from '#shared/protocol/ui-settings.ts'
 import { TIER_IDS, TIER_INFO } from '#shared/tiers/tiers.ts'
 import { KEY_LIST } from '@/app/key-list.ts'
+import {registerShortcutSheet} from '@/app/shortcut-sheet-window.ts'
 import { Rise } from '@/app/Reveal.tsx'
 import { SCREEN_COLUMN, SCREEN_SCROLLER } from '@/app/screen-layout.ts'
 import { originOf, setThemeChoice, useTheme, useThemeChoice, type ThemeChoice } from '@/app/theme.ts'
@@ -944,17 +945,46 @@ function SwitchRow({ label, says, checked, onChange }: { label: string; says: st
 }
 
 function Keys() {
+  const [open,setOpen]=useState(false)
+  const trigger=useRef<HTMLButtonElement>(null),panel=useRef<HTMLDivElement>(null),prior=useRef<HTMLElement|null>(null)
+  const opened=useRef(false)
+  const change=(next:boolean)=>{
+    if(opened.current===next)return false
+    if(next){
+      const active=trigger.current?.ownerDocument.activeElement
+      prior.current=active instanceof HTMLElement && active!==document.body ? active : trigger.current
+    }
+    opened.current=next
+    setOpen(next)
+    return true
+  }
+  // Base UI normally returns to the first tabbable child of a non-tabbable section. The reviewed
+  // keyboard tile itself is a valid programmatic focus target, so finish restoring that exact origin.
+  function restoreExactFocus(next:boolean) {
+    if(next)return
+    const button=trigger.current,target=prior.current
+    requestAnimationFrame(()=>{
+      if(opened.current||!button?.isConnected||button!==trigger.current||!target?.isConnected||target!==prior.current||useView.getState().screen!=='settings'||target.closest('[inert], [hidden], [aria-hidden="true"], [data-base-ui-inert]'))return
+      const active=button.ownerDocument.activeElement
+      if(active===target)return
+      if(active===button||active===button.ownerDocument.body||target.contains(active))target.focus({preventScroll:true})
+    })
+  }
+  useLayoutEffect(()=>{
+    if(!trigger.current)return
+    return registerShortcutSheet(trigger.current,{panel:()=>panel.current,prior:()=>prior.current,open:()=>change(true),close:()=>change(false)})
+  },[])
   return (
     <Tile name="Keys" value="Everything from the keyboard" className="col-span-2">
-      <Dialog>
-        <DialogTrigger render={<Button variant="outline" data-stop="" className="w-fit" />}>
+      <Dialog open={open} onOpenChange={change} onOpenChangeComplete={restoreExactFocus}>
+        <DialogTrigger ref={trigger} data-ui-shortcuts-trigger="" render={<Button variant="outline" data-stop="" className="w-fit" />}>
           All Shortcuts
         </DialogTrigger>
-        <DialogContent className="max-h-[85vh] grid-rows-[auto_minmax(0,1fr)] sm:max-w-2xl">
+        <DialogContent ref={panel} data-settings-shortcut-sheet="" finalFocus={()=>prior.current?.isConnected ? prior.current : trigger.current} className="max-h-[85vh] grid-rows-[auto_minmax(0,1fr)] sm:max-w-2xl">
           <DialogHeader className="pr-8">
             <DialogTitle>All Shortcuts</DialogTitle>
           </DialogHeader>
-          <div tabIndex={0} role="region" aria-label="Shortcut list" className="min-h-0 overflow-y-auto rounded-sm">
+          <div data-ui-shortcut-list="" tabIndex={0} role="region" aria-label="Shortcut list" className="min-h-0 overflow-y-auto rounded-sm">
             <ul className="divide-y divide-border">
               {KEY_LIST.map(({ keys, does, where }) => (
                 <li key={`${keys}-${does}-${where}`} className="flex items-start gap-3 py-2">

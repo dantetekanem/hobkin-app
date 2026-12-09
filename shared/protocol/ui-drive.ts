@@ -1,3 +1,4 @@
+import {isShortcutSheetView,isShortcutSheetAction,type ShortcutSheetReceipt,type ShortcutSheetAction} from 'hobkin/src/cli/shortcut-sheet-contract.mjs'
 import { isSkillsDriveAction, isSkillsDriveView, type SkillsDriveAction, type SkillsDriveReceipt } from 'hobkin/src/cli/skills-drive-contract.mjs'
 import { isExtensionsDriveAction, isExtensionsDriveView, type ExtensionsDriveAction, type ExtensionsDriveReceipt } from 'hobkin/src/cli/extensions-command.mjs'
 import { isMemoryDriveAction, isMemoryDriveView, type MemoryDriveAction, type MemoryDriveReceipt } from 'hobkin/src/cli/memory-drive-contract.mjs'
@@ -86,7 +87,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = ModelPickerAction | SetupControlsAction | SetupMacAction | SetupSigninAction | SetupSuggestionsAction | SkillsDriveAction | ExtensionsDriveAction | MemoryDriveAction | MemoryNowDriveAction | {kind:'tiers-window'; op:'open'} | OpenYoloAction | ReviewJourneyAction | ReviewWorkspaceAction | PresentationAction | BackupWindowAction | OpenProofAction | AutoresearchLaunch | SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
+export type UiDriveAction = ModelPickerAction | SetupControlsAction | SetupMacAction | SetupSigninAction | SetupSuggestionsAction | ShortcutSheetAction | SkillsDriveAction | ExtensionsDriveAction | MemoryDriveAction | MemoryNowDriveAction | {kind:'tiers-window'; op:'open'} | OpenYoloAction | ReviewJourneyAction | ReviewWorkspaceAction | PresentationAction | BackupWindowAction | OpenProofAction | AutoresearchLaunch | SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -99,6 +100,10 @@ export interface UiDriveControl {
   label: string
   disabled: boolean
   gestures?: UiDriveGesture[]
+  /** Qualified workflow identity, present only on the sole Spotlight's native Run handoff option. */
+  workflowId?: string
+  /** Manifest-declared integration route; not a contribution command. */
+  integrationTarget?: {id:string;screen:string}
 }
 
 /** Read-only semantic observations; none of these IDs can be dispatched as actions. */
@@ -191,6 +196,7 @@ export interface UiDriveView {
   memoryNowDrive?: MemoryNowDriveReceipt
   reviewJourney?: ReviewJourneyReceipt
   reviewWorkspace?: ReviewWorkspaceReceipt
+  shortcutSheet?: ShortcutSheetReceipt
   yolo?: YoloReceipt
   work?: WorkReceipt
   projectWindow?: ProjectWindowReceipt
@@ -294,6 +300,7 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
     case 'memory-drive': return isMemoryDriveAction(value)
     case 'memory-now-drive': return isMemoryNowDriveAction(value)
     case 'review-journey': return isReviewJourneyAction(value)
+    case 'shortcut-sheet': return isShortcutSheetAction(value)
     case 'review-workspace': return isReviewWorkspaceAction(value)
     case 'open-yolo': return isYoloWindowAction(value)
     case 'open-work': return isUiDriveWorkAction(value)
@@ -438,7 +445,7 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (Object.hasOwn(value,'reportBriefing')) return isBriefingView(value)
   if (Object.hasOwn(value,'workflowTarget')) {
     const r=value.workflowTarget
-    return record(r) && keys(value,'screen','revision','visible','focus','overlay','selection','overlayStack','workflowTarget') && Number.isSafeInteger(value.revision) && (value.revision as number)>=0 && value.focus===null && Array.isArray(value.overlayStack) && !value.overlayStack.length && matchesWorkflowTarget({kind:'workflow-target',...{id:r.id,operation:r.operation,enabled:r.enabled,presses:r.presses},epoch:'view',version:'0'.repeat(64)},value)
+    return record(r) && keys(value,'screen','revision','visible','focus','overlay','selection','overlayStack','workflowTarget') && Number.isSafeInteger(value.revision) && (value.revision as number)>=0 && value.focus===null && Array.isArray(value.overlayStack) && !value.overlayStack.length && matchesWorkflowTarget({kind:'workflow-target',...{id:r.id,operation:r.operation,enabled:r.enabled,presses:r.presses},...(r.spotlightRef !== undefined ? {spotlightRef:r.spotlightRef} : {}),epoch:'view',version:'0'.repeat(64)},value)
   }
   if (Object.hasOwn(value,'routineExact')) return isRoutineExactView(value)
   if (Object.hasOwn(value,'routineOutcome')) {
@@ -457,6 +464,7 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (Object.hasOwn(value, 'memoryDrive')) return isMemoryDriveView(value)
   if (Object.hasOwn(value, 'memoryNowDrive')) return isMemoryNowDriveView(value)
   if (Object.hasOwn(value, 'reviewJourney')) return isReviewJourneyView(value)
+  if (Object.hasOwn(value, 'shortcutSheet')) return isShortcutSheetView(value)
   if (Object.hasOwn(value, 'reviewWorkspace')) return isReviewWorkspaceView(value)
   if (Object.hasOwn(value,'yolo')) return isYoloWindowView(value)
   if (Object.hasOwn(value, 'work')) return isUiDriveWorkView(value)
@@ -520,9 +528,11 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (!Array.isArray(value.controls) || value.controls.length > 128) return false
   const refs = new Set<string>()
   return value.controls.every((control: unknown) => {
-    if (!record(control) || (!keys(control, 'ref', 'role', 'label', 'disabled') && !keys(control, 'ref', 'role', 'label', 'disabled', 'gestures')) || !isUiDriveRef(control.ref) || refs.has(control.ref)
+    if (!record(control) || (!['ref','role','label','disabled'].every(key => Object.hasOwn(control,key)) || Object.keys(control).some(key => !['ref','role','label','disabled','gestures','workflowId','integrationTarget'].includes(key))) || !isUiDriveRef(control.ref) || refs.has(control.ref)
         || !identifier(control.role) || typeof control.disabled !== 'boolean' || !printable(control.label, 1, 128) || !control.label.trim()) return false
     if (Object.hasOwn(control, 'gestures') && (!Array.isArray(control.gestures) || control.gestures.length > UI_DRIVE_GESTURES.length || new Set(control.gestures).size !== control.gestures.length || !control.gestures.every((gesture: unknown) => oneOf(UI_DRIVE_GESTURES, gesture)))) return false
+    if (Object.hasOwn(control,'workflowId') && (value.surface !== 'spotlight' || value.overlay !== 'spotlight' || stack.length !== 1 || stack[0] !== 'spotlight' || control.role !== 'option' || control.disabled || typeof control.workflowId !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a-z0-9._-]{0,79}$/.test(control.workflowId) || !Array.isArray(control.gestures) || !control.gestures.includes('choose'))) return false
+    if (Object.hasOwn(control,'integrationTarget') && (Object.hasOwn(control,'workflowId') || value.surface !== 'spotlight' || value.overlay !== 'spotlight' || stack.length !== 1 || stack[0] !== 'spotlight' || control.role !== 'option' || control.disabled || !record(control.integrationTarget) || !keys(control.integrationTarget,'id','screen') || !integrationId(control.integrationTarget.id) || !identifier(control.integrationTarget.screen) || !Array.isArray(control.gestures) || !control.gestures.includes('choose'))) return false
     refs.add(control.ref)
     return true
   })

@@ -1,4 +1,7 @@
-import { spotlightFields, type SpotlightPort } from '../src/app/shell-spotlight.ts'
+import { spotlightFields, spotlightRows, type SpotlightPort } from '../src/app/shell-spotlight.ts'
+
+import { searchSpotlight } from '../src/app/spotlight-search.ts'
+import type { SpotlightTarget } from '../src/app/spotlight-entries.ts'
 
 /** A tiny mounted document, not a drive port: CSS selectors, hit tests, geometry and owner identity
  * are consumed by the production mounted reader. Only rendering/painting and DOM events are simulated. */
@@ -62,19 +65,34 @@ export function mountedPage() {
   const twins = ['run-one','run-two'].map(id => element({agentRow:id}))
   dock.querySelectorAll = key => key === '[role="option"][data-agent-row]' ? twins : []
   const panel = element(), field = element(), list = Object.assign(element(), {scrollHeight:40, clientHeight:20, scrollTop:0})
-  const rows = [element({spotlightKey:'screen:work'}),element({spotlightKey:'tip:fixture'}),element({spotlightKey:'workflow:effect'})]
+  let rows = [element({spotlightKey:'screen:work'}),element({spotlightKey:'tip:fixture'}),element({spotlightKey:'workflow:effect'})]
   panel.selectors.set('input[role="combobox"]', field)
   panel.selectors.set('[role="listbox"][aria-label="Found"]', list)
   panel.selectors.set('[role="listbox"]', list)
   panel.querySelectorAll = key => key.includes('[data-spotlight-key]') ? rows : []
   let showPanel = false
-  const spot = (open: boolean, close: () => void) => {
+  let originalFocus: Node | undefined
+  let replaceSpotRows: (() => void) | undefined
+  const spot = (open: boolean, close: () => void, targets?: () => readonly SpotlightTarget[]) => {
     showPanel = open
     if (open) {
+      originalFocus = document.activeElement
       const port: SpotlightPort = {text:'', rows:[{key:'screen:work',title:'Work',destination:{screen:'work'}},{key:'tip:fixture',title:'Tip title',tip:'Read here'},{key:'workflow:effect',title:'Run something'}],
-        close, filter: text => { port.text = text; changed() }, point: key => { port.chosen = key; changed() }}
+        close, filter: text => { port.text = text; replaceSpotRows?.(); changed() }, point: key => { port.chosen = key; changed() }}
+      if (targets) {
+        replaceSpotRows = () => {
+          port.rows = spotlightRows(searchSpotlight(targets(), port.text).flatMap(group => group.entries))
+          rows = port.rows.map(row => element({spotlightKey:row.key}))
+          port.chosen = port.rows[0]?.key
+        }
+        replaceSpotRows()
+      }
       spotlightFields.set(field, port)
-    } else spotlightFields.delete(field)
+      field.focus()
+    } else {
+      spotlightFields.delete(field); replaceSpotRows = undefined
+      originalFocus?.focus()
+    }
     changed()
   }
   const chat = element()
@@ -122,9 +140,16 @@ export function mountedPage() {
         Object.assign(selection.dataset, { uiDriveEntityKind: 'routine', uiDriveEntityId: mountedId })
       }
     }
+    if (screen === 'settings') {
+      const card = Object.assign(element(), {scrollIntoView: () => {}})
+      card.attrs.set('aria-label', 'Movement'); card.parentElement = content
+      const control = element(); control.parentElement = card; card.selectors.set('[data-stop]:not(:disabled)', control)
+      content.selectors.set('section[aria-label]', card)
+      section.contains = other => other === control || other === card || other === selection || other === section
+    }
     content.firstElementChild = selection
     section.selectors.set(':scope > [data-ui-drive-content]', content)
-    section.contains = other => other === section || other === selection
+    if (screen !== 'settings') section.contains = other => other === section || other === selection
     content.closest = selector => selector === '[data-canvas-screen]' ? section : null
     main.selectors.set('[data-canvas-screen]', section)
     document.activeElement = selection
@@ -138,7 +163,7 @@ export function mountedPage() {
     disconnect() { watchers.delete(this.callback) }
   }
   return {
-    document: document as unknown as Document, Observer, mount, spot, mounted: () => mounted,
+    document: document as unknown as Document, Observer, mount, spot, refreshSpot: () => { replaceSpotRows?.(); changed() }, mounted: () => mounted,
     content: () => content, nav, element, changed,
     addFrame: (src: string, sandbox: string) => {
       const frame = element({ uiDriveReviewedFrame: "" })

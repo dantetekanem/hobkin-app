@@ -17,14 +17,18 @@ import { useWorkView } from '@/features/work/store.ts'
 import { partScreens, isPartScreen } from '@/integration/screens.ts'
 import { windowPart } from '@/integration/registry.ts'
 import { commitSpotlightBatch, observeSpotlightContribution } from '@/integration/observed-capabilities.ts'
-import { runWorkflow, useWorkflows } from '@/integration/use-workflows.ts'
+import { useWorkflows } from '@/integration/use-workflows.ts'
+import { captureWorkflowSpotlightTarget, isCurrentWorkflowSpotlightTarget, type WorkflowSpotlightTarget } from './workflow-target-window.ts'
 import { pressable, type WorkflowRow } from '@/integration/workflows.ts'
 import { useRunningPartSlices } from '@/integration/use-running-parts.ts'
 import { useHost } from '@/lib/host/hooks.ts'
+import { hostStore } from '@/lib/host/client.ts'
+import type { Destination } from './shell-spotlight.ts'
 import { usePartChanges } from '@/integration/use-part-changes.ts'
 import type { WorkProject } from '@/lib/host/index.ts'
 import { activeCanvasScreen, requestCanvasFocus } from './focus.ts'
 import { useRunningAgents, type RunningAgent } from './running-agents.ts'
+import { SETTINGS_SECTION_LABELS } from '@/features/settings/section-navigation.ts'
 import { screens, walkScreens, type ScreenId } from './screens.ts'
 import type { SpotlightEntry } from './spotlight-search.ts'
 import { isStill } from './still-rule.ts'
@@ -41,7 +45,9 @@ export type SpotlightMark = { icon: LucideIcon } | { hood: { hue: number; mood: 
 
 export interface SpotlightTarget extends SpotlightEntry {
   /** Built-in navigation only. Contributions cannot register CLI handlers. */
-  drive?: { screen: string; id?: string } | 'tip'
+  drive?: Destination | 'tip'
+  /** Only a core-produced, live workflow row, not a contribution callback. */
+  workflow?: WorkflowSpotlightTarget
   mark: SpotlightMark
   /** The keys that open it from anywhere, shown at the end of its row. */
   keys?: string
@@ -78,7 +84,7 @@ const PLACES_BEFORE: readonly ScreenId[] = ['home', 'reports', 'routines', 'acti
 const PLACES_AFTER: readonly ScreenId[] = ['settings', 'integrations', 'memory']
 
 /** The tiles of Settings, by the name each one shows, with the words that find them. */
-const SETTINGS: readonly { name: string; words: string[] }[] = [
+const SETTINGS_ALIASES: readonly { name: string; words: string[] }[] = [
   { name: 'Day and night', words: ['theme', 'dark', 'light', 'appearance'] },
   { name: 'Agents at once', words: ['parallel', 'how many'] },
   { name: 'Models', words: ['tiers', 'fast', 'mid', 'high', 'max'] },
@@ -88,6 +94,18 @@ const SETTINGS: readonly { name: string; words: string[] }[] = [
   { name: 'What leaves this Mac', words: ['privacy', 'usage events', 'feedback', 'telemetry'] },
   { name: 'Keys', words: ['keyboard', 'shortcuts'] },
   { name: 'Setup', words: ['first run', 'walkthrough', 'set up again'] },
+  { name: 'External compute', words: ['machines', 'compute pool'] },
+  { name: 'Reviews', words: ['review behavior', 'code review'] },
+  { name: 'Personalization', words: ['directions', 'AGENTS.md', 'memory', 'instructions'] },
+  { name: 'Agent providers', words: ['harness', 'Pi', 'Claude Code', 'Antigravity'] },
+  { name: 'Sound', words: ['audio', 'quiet hours', 'mute'] },
+  { name: 'Voice mode', words: ['microphone', 'dictation'] },
+  { name: 'Background opacity', words: ['transparency', 'background'] },
+  { name: 'Pet', words: ['appearance', 'avatar'] },
+  { name: 'Message rendering', words: ['reveal', 'chat messages'] },
+  { name: 'Open by default', words: ['expand', 'collapse'] },
+  { name: 'Dreaming', words: ['dream', 'memories'] },
+  { name: 'Short reports', words: ['brief', 'summaries'] },
 ]
 
 /** How long the spotlight waits for a screen that loads on demand to draw what it goes to: about a second. */
@@ -166,46 +184,49 @@ function goToScreen(id: ScreenId): void {
   enter()
 }
 
-/** A tile of Settings: the keyboard lands on its first control, or on the next one when the tile has none. */
+/** A tile of Settings: the keyboard lands inside that exact tile, never on its neighbour. */
 function goToSetting(name: string): void {
   goToScreen('settings')
   landOn((screen) => {
     const tile = screen.querySelector<HTMLElement>(`section[aria-label="${CSS.escape(name)}"]`)
     if (!tile) return null
     const stops = [...screen.querySelectorAll<HTMLElement>('[data-stop]')]
-    return stops.find((stop) => tile.contains(stop) || tile.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING)
+    return stops.find((stop) => tile.contains(stop)) ?? tile
   })
 }
 
-function screenTargets(outOfMenu: readonly string[]): SpotlightTarget[] {
+export function screenTargets(outOfMenu: readonly string[]): SpotlightTarget[] {
   const menu = walkScreens({ screen: 'home', reviewOpen: false, outOfMenu })
   const KEYS: Partial<Record<ScreenId, string>> = { settings: '⌘,', integrations: '⌘I' }
   const own = (id: ScreenId) => ({ line: SCREEN_LINE[id], words: SCREEN_WORDS[id] })
-  const theirs = partScreens().map(({ id, line, keywords }) => ({ id, line, words: [...keywords] }))
+  const theirs = partScreens().map(part => ({ id: part.id, line: part.line, words: [...part.keywords] }))
   const places = [...PLACES_BEFORE.map((id) => ({ id, ...own(id) })), ...theirs, ...PLACES_AFTER.map((id) => ({ id, ...own(id) }))]
-  return places.map(({ id, line, words }) => {
+  return places.filter(({ id }) => screens().filter(screen => screen.id === id).length === 1).map(({ id, line, words }) => {
     const screen = screens().find((entry) => entry.id === id)!
+    const integration = partScreens().find(part => part.id === id)
     const at = menu.indexOf(id)
     return {
       id: `screen:${id}`,
-      drive: [...PLACES_BEFORE, 'settings', 'integrations'].includes(id) ? { screen: id } : undefined,
+      drive: integration ? { screen: id, integration } : [...PLACES_BEFORE, ...PLACES_AFTER].includes(id) ? { screen: id } : undefined,
       kind: 'screen',
       title: screen.label,
       detail: line,
       keywords: words,
       mark: { icon: screen.icon },
       keys: at >= 0 && at < 9 ? `⌘${at + 1}` : KEYS[id],
-      go: () => goToScreen(id),
+      go: () => { if (!integration || partScreens().filter(part => part.id === id).length === 1 && partScreens().includes(integration)) goToScreen(id) },
     }
   })
 }
 
-const SETTING_TARGETS: SpotlightTarget[] = SETTINGS.map(({ name, words }) => ({
+const SETTINGS = [...new Set([...Object.values(SETTINGS_SECTION_LABELS), 'Setup'])]
+export const SETTING_TARGETS: SpotlightTarget[] = SETTINGS.map(name => ({
+  drive: { screen: 'settings', setting: name },
   id: `setting:${name}`,
   kind: 'setting',
   title: name,
   detail: 'Settings',
-  keywords: words,
+  keywords: SETTINGS_ALIASES.find(setting => setting.name === name)?.words,
   mark: { icon: SlidersHorizontal },
   go: () => goToSetting(name),
 }))
@@ -225,7 +246,7 @@ const NERD_STATS_TARGET: SpotlightTarget = {
 function agentTarget(agent: RunningAgent): SpotlightTarget {
   return {
     id: `agent:${agent.id}`,
-    drive: { screen: 'agent', id: agent.id },
+    drive: { screen: 'agent', id: agent.id, entity: agent.durable ? hostStore.getState().snapshot.hobkins?.find(row => row.id === agent.durable?.id) : hostStore.getState().snapshot.runs?.find(row => String(row.id) === agent.id) },
     kind: 'agent',
     title: agent.title,
     detail: agent.asks ?? `${agent.project} · ${agent.doing}`,
@@ -242,7 +263,7 @@ function agentTarget(agent: RunningAgent): SpotlightTarget {
 function projectTarget(project: WorkProject): SpotlightTarget {
   return {
     id: `project:${project.slug}`,
-    drive: { screen: 'project', id: project.slug },
+    drive: { screen: 'project', id: project.slug, entity: project },
     kind: 'project',
     title: project.name,
     detail: project.slug === project.name ? 'Project' : `Project · ${project.slug}`,
@@ -259,7 +280,7 @@ function reportTarget(report: Report, now: number): SpotlightTarget {
   const at = timeOf(report.at)
   return {
     id: `report:${report.id}`,
-    drive: { screen: 'reports', id: report.id },
+    drive: { screen: 'reports', id: report.id, entity: report },
     kind: 'report',
     title: report.title,
     detail: at === null ? sourceOf(report) : `${sourceOf(report)} · ${waited(at, now)} ago`,
@@ -273,10 +294,10 @@ function reportTarget(report: Report, now: number): SpotlightTarget {
   }
 }
 
-function routineTarget(routine: Routine): SpotlightTarget {
+export function routineTarget(routine: Routine): SpotlightTarget {
   return {
     id: `routine:${routine.id}`,
-    drive: { screen: 'routines', id: routine.id },
+    drive: { screen: 'routines', id: routine.id, entity: routine },
     kind: 'routine',
     title: routine.title,
     detail: routine.enabled ? howOften(routine) : `${howOften(routine)} · off`,
@@ -307,17 +328,32 @@ function actionTarget(row: WaitingRow, now: number): SpotlightTarget {
   }
 }
 
-/** A workflow a press starts: "Run <title>", found for every integration by the core. */
+/** A workflow a press starts: selecting it opens the exact native Run control for a separate decision. */
 export function workflowTarget(workflow: WorkflowRow): SpotlightTarget {
   const name = windowPart(workflow.integration)?.manifest.name ?? workflow.integration
+  const target = captureWorkflowSpotlightTarget(workflow)
   return {
     id: `workflow:${workflow.id}`,
     kind: 'routine',
     title: `Run ${workflow.title}`,
-    detail: `${name} workflow`,
+    detail: `${name} workflow · ${workflow.id} · opens Run control`,
     keywords: [workflow.id, workflow.integration, 'workflow'],
     mark: { icon: CalendarClock },
-    go: () => void runWorkflow(workflow.id).catch(() => {}),
+    workflow: target ?? undefined,
+    go: () => {
+      if (!target || !isCurrentWorkflowSpotlightTarget(target)) return
+      goToScreen('routines')
+      landOn(screen => {
+        if (!isCurrentWorkflowSpotlightTarget(target)) return null
+        const roots = [...screen.querySelectorAll('[data-workflows]')]
+        if (roots.length !== 1) return null
+        const rows = [...roots[0]!.querySelectorAll<HTMLElement>('[data-workflow-row]')].filter(row => row.dataset.workflowRow === target.id)
+        if (rows.length !== 1 || rows[0]!.dataset.workflowEnabled !== 'true' || rows[0]!.dataset.workflowPressable !== 'true') return null
+        const controls = rows[0]!.querySelectorAll<HTMLElement>('[data-workflow-control="run"]')
+        const control = controls.length === 1 ? controls[0]! : null
+        return control && control.tabIndex >= 0 && !control.matches(':disabled,[aria-disabled="true"]') && !control.closest('[inert],[hidden],[aria-hidden="true"],[data-base-ui-inert]') ? control : null
+      })
+    },
   }
 }
 
@@ -355,6 +391,10 @@ const TIP_REFERENCE: SpotlightTarget[] = Object.entries(lessons).map(([id, lesso
 export function useSpotlightTargets(): SpotlightTarget[] {
   const outOfMenu = useSettings((settings) => settings.screensOutOfMenu)
   const agents = useRunningAgents()
+  // The displayed agent may be memoized across equal-looking snapshots; its drive binding may not.
+  const agentRuns = useHost(state => state.snapshot.runs)
+  const durableAgents = useHost(state => state.snapshot.hobkins)
+  const integrationCatalog = useHost(state => state.integrationCatalog)
   const reports = useReports((state) => state.inbox.reports)
   const routines = useRoutines((state) => state.data.routines)
   const rows = useWaitingRows()
@@ -375,8 +415,8 @@ export function useSpotlightTargets(): SpotlightTarget[] {
       ...newestFirst(reports).map((report) => reportTarget(report, now)),
       ...routines.map(routineTarget),
       ...rows.map((row) => actionTarget(row, now)),
-      ...fromParts.map(entry => ({ ...entry, drive: undefined })),
+      ...fromParts.map(entry => ({ ...entry, drive: undefined, workflow: undefined })),
       ...workflows.filter(pressable).map(workflowTarget),
     ]
-  }, [outOfMenu, agents, projects, reports, routines, rows, fromParts, workflows, reviewedScreens])
+  }, [outOfMenu, agents, agentRuns, durableAgents, projects, reports, routines, rows, fromParts, workflows, reviewedScreens, integrationCatalog])
 }

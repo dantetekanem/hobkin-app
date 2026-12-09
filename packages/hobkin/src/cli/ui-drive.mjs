@@ -1,3 +1,4 @@
+import {isShortcutSheetAction,matchesShortcutSheet} from './shortcut-sheet-contract.mjs';
 import { parseSkillsDrive, isSkillsDriveAction, matchesSkillsDrive } from './skills-drive-contract.mjs'
 import { parseExtensionsDrive, isExtensionsDriveAction, matchesExtensionsDrive } from './extensions-command.mjs'
 import { parseMemoryDrive, isMemoryDriveAction, matchesMemoryDrive } from './memory-drive-contract.mjs'
@@ -31,7 +32,7 @@ import { isBriefingAction, isBriefingView } from './report-briefing-contract.mjs
 import { parseNativeWindow, matchesNativeWindow, WINDOW_HELP } from './native-window-contract.mjs';
 import { parseAlertsWindow, isAlertWindowView, matchesAlertWindowReceipt, ALERTS_HELP } from './alerts-window-contract.mjs';
 import { parseUpdateWindow, isUpdateWindowView, matchesUpdateWindowReceipt, UPDATE_HELP } from './update-window-contract.mjs';
-import { isWorkflowTargetAction, matchesWorkflowTarget } from './workflow-target-contract.mjs';
+import { isWorkflowTargetAction, matchesWorkflowTarget, matchesSpotlightWorkflowReceipt, isWorkflowTargetId } from './workflow-target-contract.mjs';
 import { isRoutineDefinitionAction } from './routine-definition-contract.mjs';
 import { isRoutineWindowAction, routineReceiptView } from './routine-window-contract.mjs';
 import { isActionWindowAction, matchesActionWindow, parseActionWindow } from './action-window-contract.mjs';
@@ -83,9 +84,14 @@ export const UI_DRIVE_HELP = `${MODEL_PICKER_HELP}\n${SETUP_CONTROLS_HELP}${SETU
   ui back | trail | leave  traverse window history or leave the current surface
   ui focus ${panes.join('|')}  focus a supported pane
   ${PROOF_OPEN_USAGE}  navigate exact native proof; no checker is started
-  open spotlight | ui search TEXT  open or search the Spotlight surface
+  open shortcuts [--scope general]  display Settings > Keys > All Shortcuts (first open settings --section keyboard)
+  ui shortcuts read|close  read or close the displayed native sheet; never navigates or opens Settings
+  open shortcuts --scope review --id ID --head SHA --layer ITEM  current prepared review; use reviews shortcuts read|close with the same identity
+  open spotlight | ui search TEXT  inspect the rendered results
+    ui choose REF open (or menu choose REF) navigates; tips are read-only and workflow rows focus Run for your click
+    ui press Escape --within REF cancels Spotlight using its Search control
   open TARGET [ID]  named app destinations only; availability is checked in the window
-    Without ID: mind, world, shortcuts; with ID: ${entityTargets.filter(target=>target!=='review').join(', ')}
+    Without ID: mind, world; with ID: ${entityTargets.filter(target=>target!=='review').join(', ')}
   open work --section discovery [--item SLUG] | open work --new-project  read or focus the native surface; use Open… in the window for its OS chooser
   open setup --projects-folder [--stage PATH | --suggest PATH | --cancel]  only the currently offered setup folder question; leave Send to the human
   open setup --projects [--pick PATH on|off | --cancel]  only currently offered exact child bubbles; leave Continue to the human
@@ -132,6 +138,17 @@ const printable = (value, min, max) => typeof value === 'string' && value.length
 const failures = new Set(['no-window', 'ambiguous-window', 'stale', 'unavailable', 'invalid', 'timeout']);
 
 export function parseUiDrive(command, args) {
+  if (command==='open' && args[0]==='shortcuts' || command==='ui' && args[0]==='shortcuts') {
+    const words=args.slice(1);
+    if(words.length===1&&['--help','-h','help'].includes(words[0]))return {help:true};
+    if (command==='open' && words[0]==='--scope' && words[1]==='review') return parseReviewWorkspaceArgs('shortcuts',['open',...words.slice(2)]);
+    if (command==='open' && words[0]==='--scope' && words[1]==='general') words.splice(0,2);
+    const op=command==='open'?'open':words.shift();
+    const json=words[0]==='--json'; if(json)words.shift();
+    const action={kind:'shortcut-sheet',op};
+    if(words.length || !isShortcutSheetAction(action) || command==='ui' && op==='open') throw Error('Use open shortcuts [--scope general], or ui shortcuts read|close.');
+    return {action,json};
+  }
   const resource=parseSkillsDrive(command,args)??parseExtensionsDrive(command,args)??parseMemoryNowDrive(command,args)??parseMemoryDrive(command,args);
   if(resource)return resource;
   if(command==='models') return args[0]==='picker'&&args.length===2&&['--help','-h','help'].includes(args[1])?{help:true}:parseModelPickerArgs(args);
@@ -407,8 +424,9 @@ function receipt(body, token, action) {
     if (body.ok !== true || !isBriefingView(view) || JSON.stringify(view).includes(token)) invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
   }
-  if (isWorkflowTargetAction(action)) {
-    if (body.ok !== true || !matchesWorkflowTarget(action,view) || JSON.stringify(view).includes(token)) invalid();
+  if (isWorkflowTargetAction(action) || Object.hasOwn(view ?? {},'workflowTarget')) {
+    const spotlight = action.kind === 'shell' && (action.op === 'menu-choose' || action.op === 'choose' && action.value === 'open');
+    if (body.ok !== true || !(spotlight ? matchesSpotlightWorkflowReceipt(action.ref,view) : matchesWorkflowTarget(action,view)) || JSON.stringify(view).includes(token)) invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
   }
   if (isRoutineExactAction(action) || Object.hasOwn(view ?? {},'routineExact')) {
@@ -458,6 +476,10 @@ function receipt(body, token, action) {
   }
   if (isMemoryNowDriveAction(action)) {
     if(body.ok!==true||!matchesMemoryNowDrive(action,view)||JSON.stringify(view).includes(token))invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (isShortcutSheetAction(action)) {
+    if(body.ok!==true||!matchesShortcutSheet(action,view)||JSON.stringify(view).includes(token)) invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
   }
   if (isReviewJourneyAction(action)||isReviewWorkspaceAction(action)) {
@@ -518,12 +540,13 @@ function receipt(body, token, action) {
   const namedOpen = action.kind === 'shell' && action.op === 'open-target' && action.target === 'integration';
   const pin = action.kind === 'shell' && action.op === 'integration-menu';
   const inspect = action.kind === 'shell' && action.op === 'integration-capabilities';
-  if ((Object.hasOwn(view, 'integrationRoute') && !namedOpen) || (Object.hasOwn(view, 'integrationMenu') && !pin) || (Object.hasOwn(view, 'integrationCapabilities') && !inspect)) invalid();
+  if ((Object.hasOwn(view, 'integrationRoute') && !namedOpen && !(action.kind==='shell'&&(action.op==='menu-choose'||action.op==='choose'&&action.value==='open'))) || (Object.hasOwn(view, 'integrationMenu') && !pin) || (Object.hasOwn(view, 'integrationCapabilities') && !inspect)) invalid();
   const ownerId = value => { if (!integrationId.test(id(value))) invalid(); return value; };
   let route;
   if (Object.hasOwn(view, 'integrationRoute')) {
     shape(view.integrationRoute, ['id', 'screen']);
     route = { id: ownerId(view.integrationRoute.id), screen: id(view.integrationRoute.screen) };
+    if(view.screen!=='integration-screen'||view.selection!==`integration-screen:${route.screen}`||view.overlay||view.surface||view.overlayStack?.length)invalid();
   }
   const selection = route && view.selection === `integration-screen:${route.screen}` ? text(view.selection) : nullable(view.selection);
   const result = { ok: true, windowId: id(body.windowId), home: text(body.home), view: {
@@ -651,13 +674,22 @@ function receipt(body, token, action) {
     if (!Array.isArray(view.controls) || view.controls.length > 128 || (view.controls.length && view.overlay && !view.surface)) invalid();
     const refs = new Set();
     result.view.controls = view.controls.map(control => {
-      shape(control, ['ref', 'role', 'label', 'disabled'], ['gestures']);
+      shape(control, ['ref', 'role', 'label', 'disabled'], ['gestures','workflowId','integrationTarget']);
       const checked = { ref: ref(control.ref), role: id(control.role), label: label(control.label), disabled: boolean(control.disabled) };
       if (refs.has(checked.ref)) invalid();
       refs.add(checked.ref);
       if (Object.hasOwn(control, 'gestures')) {
         if (!Array.isArray(control.gestures) || control.gestures.length > gestures.length || new Set(control.gestures).size !== control.gestures.length || !control.gestures.every(gesture => gestures.includes(gesture))) invalid();
         checked.gestures = [...control.gestures];
+      }
+      if (Object.hasOwn(control,'workflowId')) {
+        if (view.surface !== 'spotlight' || view.overlay !== 'spotlight' || view.overlayStack?.length !== 1 || view.overlayStack[0] !== 'spotlight' || checked.role !== 'option' || checked.disabled || !checked.gestures?.includes('choose') || !isWorkflowTargetId(control.workflowId)) invalid();
+        checked.workflowId = control.workflowId;
+      }
+      if(Object.hasOwn(control,'integrationTarget')){
+        if(Object.hasOwn(control,'workflowId')||view.surface!=='spotlight'||view.overlay!=='spotlight'||view.overlayStack?.length!==1||view.overlayStack[0]!=='spotlight'||checked.role!=='option'||checked.disabled||!checked.gestures?.includes('choose'))invalid();
+        shape(control.integrationTarget,['id','screen']);
+        checked.integrationTarget={id:ownerId(control.integrationTarget.id),screen:id(control.integrationTarget.screen)};
       }
       return checked;
     });
@@ -744,6 +776,7 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
     if (!response.ok) throw Error(`UI request failed (HTTP ${response.status}).`);
     throw Error('Invalid UI receipt from Hobkin host.');
   }
+  if (action.kind==='shortcut-sheet' && action.op==='open' && body?.ok===false && body.error?.code==='unavailable') throw Error('Shortcut sheet unavailable. With the window clear and editing finished, use open settings --section keyboard, then open shortcuts. No shortcut sheet was confirmed.');
   if (action.kind === 'native-window' && body?.ok===false && body.error?.code==='unavailable' && action.op==='reload') throw Error('UI request failed (unavailable). A safe reload could not be established. Save drafts, finish editing or active voice capture, leave protected surfaces for Home, or use Reload in the displayed window error panel. No reload was confirmed.');
   if (action.kind === 'native-window' && body?.ok===false && body.error?.code==='unavailable' && action.op==='retry') throw Error('UI request failed (unavailable). Retry is offered only for the visible paused Internet check. No recovery was confirmed.');
   if (action.kind === 'native-window' && body?.ok===false && body.error?.code==='no-window') throw Error('UI request failed (no-window). Use the Hobkin Dock icon and Reload in the window error panel if displayed; no recovery was confirmed.');
@@ -764,7 +797,7 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
     if (result.view.overlay !== null || result.view.overlayStack?.length || result.view.surface) throw Error('UI click destination is covered by an overlay.');
     if (!screens.includes(result.view.screen)) throw Error('Invalid UI click destination.');
   }
-  if (action.kind === 'shell' && !result.view.file && !result.view.link) acknowledgeShell(action, result.view);
+  if (action.kind === 'shell' && !result.view.file && !result.view.link && !result.view.workflowTarget) acknowledgeShell(action, result.view);
   if (action.kind==='open-report' && ['saved-inspect','saved-focus','saved-toggle'].includes(action.navigation)) return `${JSON.stringify({ok:true,windowId:result.windowId,view:result.view},null,json?0:2)}\n`;
   if (json) return `${JSON.stringify(result)}\n`;
   if (isPresentationAction(action)) return `${JSON.stringify(result.view.presentation,null,2)}\n`;
@@ -829,6 +862,7 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
   if(view.memoryDrive) lines.push(JSON.stringify(view.memoryDrive,null,2));
   if(view.memoryNowDrive) lines.push(JSON.stringify(view.memoryNowDrive,null,2));
   if(view.reviewJourney) lines.push(JSON.stringify(view.reviewJourney,null,2));
+  if(view.shortcutSheet) lines.push(view.shortcutSheet.text===null?'All Shortcuts closed; focus restored.':'All Shortcuts (native Settings dialog):\n'+view.shortcutSheet.text);
   if(view.reviewWorkspace) lines.push(JSON.stringify(view.reviewWorkspace,null,2));
   if(view.goalWindow) lines.push(`Project: ${view.goalWindow.project}  Goal: ${view.goalWindow.goal}${view.goalWindow.planner ? `  Planner: ${view.goalWindow.planner}` : ""}`);
   if(view.yolo?.inspect) {

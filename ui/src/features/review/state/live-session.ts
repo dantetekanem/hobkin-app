@@ -14,6 +14,8 @@ export interface ActiveReviewRegistration {
   workspaceReady?: () => boolean
   workspaceRoot?: () => HTMLElement | null
   setShortcuts?: (open: boolean) => void
+  shortcutPrior?: () => HTMLElement|null
+  shortcutFocusRestored?: () => boolean
 }
 
 interface AppliedVoiceCursor {

@@ -96,9 +96,9 @@ export function actOnReviewWorkspace(session: SessionStore, action: ReviewWorksp
       root.focus({preventScroll:true}); break
     }
     case 'shortcuts': {
-      if (!root || !entry?.setShortcuts) return
+      if (!root || !entry?.setShortcuts || !entry.shortcutPrior || !entry.shortcutFocusRestored) return
       if(action.op==='open') { if(ownedPanel('shortcuts')) return; entry.setShortcuts(true) }
-      else { if(!ownedPanel('shortcuts')) return; if(action.op==='close'){entry.setShortcuts(false);root.focus({preventScroll:true})} }
+      else { if(!ownedPanel('shortcuts')) return; if(action.op==='close'){if(!entry.shortcutPrior()?.isConnected)return;entry.setShortcuts(false)} }
       break
     }
     case 'view': switch (action.op) {

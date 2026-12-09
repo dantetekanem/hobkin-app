@@ -3,6 +3,7 @@ import { openSetupControls } from './setup-controls-window.ts'
 import { openSetupMac } from './setup-mac-window.ts'
 import { openSetupSignin } from './setup-signin-window.ts'
 import { openSetupSuggestions } from './setup-suggestions-window.ts'
+import {driveShortcutSheet} from './shortcut-sheet-window.ts'
 import { useTiers } from '@/features/tiers/store.ts'
 import {dispatchSkillsDrive} from './skills-window-drive.ts'
 import {dispatchExtensionsDrive} from './extensions-window-drive.ts'
@@ -230,7 +231,7 @@ function observe(page: Document): UiDriveObservation {
     page.hasFocus() && page.activeElement && drawn(page.activeElement) && layers.top.node.contains(page.activeElement) ? 'overlay' : null :
     pane === 'overlay' ? pane : null
   return { canvasWindowClear: Boolean(visible && !hold && !protection && !overlayStack.length), screen: content ? screen : 'unavailable', routeKey: content ? key : undefined, owner, visible, focus, overlay, selection, controls, shortcuts,
-    reviewSeat:mountedReview,reviewIdentity,reviewPanel, memoryMenu, workSheet, workMenu, overlayStack: visible ? overlayStack : undefined, selectedTab, selectedEntity, controlStates: states?.states, focusedControl: states?.focus }
+    reviewSeat:mountedReview,reviewIdentity,reviewPanel, reviewShortcutFocusRestored:mountedReview?.shortcutFocusRestored?.(), memoryMenu, workSheet, workMenu, overlayStack: visible ? overlayStack : undefined, selectedTab, selectedEntity, controlStates: states?.states, focusedControl: states?.focus }
 }
 
 /** Install once per authenticated UI socket. Its caller must dispose this adapter when the socket/owner changes. */
@@ -272,6 +273,11 @@ export function createMountedUiDrive(page: Document = document) {
     })
   }
   return createUiDrive({
+    shortcutSheet:(action,mayAct)=>{
+      const origin=hostStore.getState()
+      const current=()=>{const h=hostStore.getState();return mayAct()&&isLive(h)&&h.snapshotReady&&h.snapshot.connection==='connected'&&h.home===origin.home&&h.epoch===origin.epoch&&h.owner===origin.owner}
+      return driveShortcutSheet(action,page,()=>observe(page),drawn,reachable,current,()=>new Promise(resolve=>setTimeout(resolve,24)))
+    },
     driveNativeWindow: mountedNativeWindow(page,canReload),
     driveBackup: async (action, mayAct) => {
       const origin = hostStore.getState()
@@ -446,6 +452,7 @@ export function createMountedUiDrive(page: Document = document) {
     openRoutineWindow: mountedRoutineWindow(drawn,reachable),
     openRoutineDefinition: mountedRoutineDefinitionWindow(drawn),
     openWorkflowTarget: mountedWorkflowTarget(drawn,reachable),
+    workflowSpotlight: shell.workflowSpotlight,
     openReportBrowse: (action,before,mayAct) => openMountedReportBrowse(action,before,drawn,reachable,mayAct),
     openProof: (action, _before, mayAct) => {
       const host=hostStore.getState()

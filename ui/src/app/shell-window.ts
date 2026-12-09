@@ -19,7 +19,9 @@ import { windowParts } from '@/integration/registry.ts'
 import { partScreens, inspectReviewedControls, chooseReviewedControl, invalidateReviewedControlRefs } from '@/integration/screens.ts'
 import { currentContributionObservations, observedIntegrationCapabilities, type ObservedIndicator } from '@/integration/observed-capabilities.ts'
 import { currentMenuIndicator, isCurrentMenuTab } from '@/integration/committed-menu-indicator.ts'
+import { SETTINGS_SECTION_LABELS } from '@/features/settings/section-navigation.ts'
 import { spotlightFields, type Destination } from './shell-spotlight.ts'
+import { isCurrentWorkflowSpotlightTarget } from './workflow-target-window.ts'
 import { shownTrail, stopOf } from './trail.ts'
 import type { Control, ShellLanding, UiDriveObservation } from './ui-drive.ts'
 import { useView } from './view-store.ts'
@@ -39,13 +41,18 @@ const driveDestination = (id: string, screen?: string) => {
   // These reserved route identities aren't all entries in the regular screen-menu catalog.
   return destination && destination.id !== 'connect' && !destination.id.startsWith('agent:') && !destination.id.startsWith('project:') ? destination : undefined
 }
-const known = ({ screen, id }: Destination) => {
-  if (id === undefined) return isUiDriveScreen(screen) || screen === 'mind' || screen === 'world'
+const known = ({ screen, id, setting, integration, entity }: Destination) => {
+  if (integration) return driveDestination(integration.integration, screen) === integration
+  if (setting) return screen === 'settings' && (setting === 'Setup' || Object.values(SETTINGS_SECTION_LABELS).some(name => name === setting))
+  if (id === undefined) return isUiDriveScreen(screen) || screen === 'mind' || screen === 'world' || screen === 'memory'
   const host = source()
   if (!host) return false
   switch (screen) {
-    case 'agent': return Boolean(listedAgent(host.snapshot, id))
-    case 'project': return host.work?.projects.some(row => row.slug === id) === true
+    case 'agent': {
+      const rows = [...(host.snapshot.runs ?? []).filter(row => String(row.id) === id), ...(host.snapshot.hobkins ?? []).filter(row => `hobkin:${row.id}` === id)]
+      return rows.length === 1 && (!entity || rows[0] === entity) && Boolean(listedAgent(host.snapshot, id))
+    }
+    case 'project': { const rows = host.work?.projects.filter(row => row.slug === id); return rows?.length === 1 && (!entity || rows[0] === entity) }
     case 'proof': return host.proofs?.runs.some(row => row.id === id) === true
     case 'digest': {
       const rows = host.messages.filter(row => row.id === id)
@@ -55,10 +62,14 @@ const known = ({ screen, id }: Destination) => {
       // The routine store excludes workflows, invalid definitions and duplicate IDs. Its admitted
       // row must still belong to this live snapshot, not a retained or sample list.
       const routines = useRoutines.getState()
-      const row = routines.data.routines.find(routine => routine.id === id)
-      return routines.sample === null && !!row && Array.isArray(host.snapshot.schedules) && host.snapshot.schedules.includes(row)
+      const rows = routines.data.routines.filter(routine => routine.id === id)
+      const row = rows.length === 1 ? rows[0] : undefined
+      return routines.sample === null && !!row && (!entity || row === entity) && Array.isArray(host.snapshot.schedules) && host.snapshot.schedules.includes(row)
     }
-    case 'reports': return Array.isArray(host.snapshot.reports) && host.snapshot.reports.some(row => row?.id === id) && !useReports.getState().sample && useReports.getState().inbox.reports.some(row => row.id === id)
+    case 'reports': {
+      const rows = Array.isArray(host.snapshot.reports) ? host.snapshot.reports.filter(row => row?.id === id) : undefined, admitted = useReports.getState().inbox.reports.filter(row => row.id === id)
+      return rows?.length === 1 && !useReports.getState().sample && admitted.length === 1 && (!entity || rows[0] === entity && admitted[0] === entity)
+    }
     default: return false
   }
 }
@@ -88,7 +99,8 @@ function go(to: Destination, enter = false): ShellLanding | undefined {
     if (to.screen === 'settings') { if (view.screen !== 'settings') view.toggleSettings() }
     else if (to.screen === 'integrations') { if (view.screen !== 'integrations') view.toggleIntegrations() }
     else view.openMenuScreen(to.screen)
-  } else if (to.screen === 'mind') { if (view.screen !== 'mind') toggleMind() }
+  } else if (to.screen === 'memory') { if (view.screen !== 'memory') view.togglePage('memory') }
+  else if (to.screen === 'mind') { if (view.screen !== 'mind') toggleMind() }
   else if (to.screen === 'world') { useWorkTab.getState().choose('work'); view.openScreen('world') }
   else return
   if (enter) { useView.getState().engageCanvas(); requestCanvasFocus() }
@@ -113,14 +125,24 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
   const spotlight = () => {
     const root = panel(), field = root?.querySelector<HTMLElement>('input[role="combobox"]')
     const port = field && spotlightFields.get(field)
-    return drawn(root) && field && port && usable(field) ? { root, field, port } : null
+    return drawn(root) && field && port && (port.current?.() ?? true) && usable(field) ? { root, field, port } : null
+  }
+  /** Only the exact committed and still-mounted workflow option may feed the B21 focus-only adapter. */
+  function workflowSpotlight(before: UiDriveObservation, control: Control) {
+    const spot = spotlight()
+    if (!spot || !source() || !before.visible || before.owner !== spot.root || before.overlay !== 'spotlight' || before.surface !== 'spotlight' || before.overlayStack?.length !== 1 || before.overlayStack[0] !== 'spotlight' || control.disabled) return
+    const rows = spot.port.rows.filter(row => row.key === control.key)
+    if (rows.length !== 1 || !rows[0]!.workflow || !rows[0]!.binding || rows[0]!.binding !== control.binding || !isCurrentWorkflowSpotlightTarget(rows[0]!.workflow)) return
+    const nodes = [...spot.root.querySelectorAll<HTMLElement>('[role="option"][data-spotlight-key]')].filter(node => node.dataset.spotlightKey === control.key)
+    if (nodes.length !== 1 || nodes[0] !== control.owner || !usable(nodes[0])) return
+    return { target: rows[0]!.workflow, close: spot.port.close }
   }
   function inspect(obs: UiDriveObservation): UiDriveObservation {
     if (!obs.visible || !obs.owner || obs.screen === 'connect' || !source()) { reset(); return obs }
     if (obs.overlay) {
       reset()
       const spot = obs.overlay === 'spotlight' ? spotlight() : null
-      if (!spot) return obs
+      if (!spot || obs.overlayStack?.some(layer => layer !== 'spotlight') || (obs.overlayStack?.length ?? 0) > 1) return obs
       const { root, field, port } = spot
       const controls: Control[] = [{key: 'filter', owner: field, role: 'combobox', label: 'Search', disabled: false, gestures: ['type','press']}]
       const list = root.querySelector<HTMLElement>('[role="listbox"]')
@@ -128,12 +150,14 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
       // Contributions may accidentally reuse a built-in ID. Neither copy is safe to resolve by that key.
       const offered = new Map<string, typeof port.rows[number] | null>()
       for (const row of port.rows) offered.set(row.key, offered.has(row.key) ? null : row)
-      for (const node of root.querySelectorAll<HTMLElement>('[role="option"][data-spotlight-key]')) {
+      const nodes = [...root.querySelectorAll<HTMLElement>('[role="option"][data-spotlight-key]')]
+      for (const node of nodes) {
         const key = node.dataset.spotlightKey!, row = offered.get(key)
-        if (!row || (!row.tip && !row.destination) || !usable(node)) continue
-        const disabled = !row.destination || !known(row.destination)
-        const label = clean(row.tip ? `Tip: ${row.title} — ${row.tip}` : row.title)
-        if (label) controls.push({key, owner: node, role: 'option', label, disabled, gestures: disabled ? [] : ['choose','hover']})
+        if (nodes.filter(candidate => candidate.dataset.spotlightKey === key).length !== 1 || !row || (!row.tip && !row.destination && !row.workflow) || !usable(node)) continue
+        const disabled = row.workflow ? !isCurrentWorkflowSpotlightTarget(row.workflow) : !row.destination || !known(row.destination)
+        if (row.destination?.id && !row.destination.entity && row.binding) continue
+        const label = clean(row.workflow ? `Workflow: ${row.title} · opens native Run control` : row.tip ? `Tip: ${row.title} — ${row.tip}` : row.title)
+        if (label) controls.push({key, owner: node, binding: row.binding, role: 'option', label, disabled, gestures: disabled ? [] : ['choose','hover'], ...(row.workflow && !disabled ? {workflowId:row.workflow.id} : {}), ...(row.destination?.integration && !disabled ? {integrationTarget:{id:row.destination.integration.integration,screen:row.destination.integration.id}} : {})})
         if (controls.length >= 64) break
       }
       return {...obs, owner: root, surface: 'spotlight', filter: port.text, pointed: port.chosen, controls}
@@ -236,7 +260,7 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
     if (!source() || view.screen === 'connect' || (view.screen === 'routines' && useRoutines.getState().deletion)) return
     if (before.screen === 'digest' && !before.surface && action.op === 'choose' && action.value === 'open' && control) return chooseDigest(before, control, usable, drawn)
     const same = (obs: UiDriveObservation) => obs.screen === before.screen && obs.routeKey === before.routeKey
-    const spot = before.surface === 'spotlight' ? spotlight() : null
+    const spot = before.surface === 'spotlight' && !before.overlayStack?.some(layer => layer !== 'spotlight') && (before.overlayStack?.length ?? 0) <= 1 ? spotlight() : null
     const searching = action.op === 'search'
     if (action.op === 'spotlight' || searching || (action.op === 'open-target' && action.target === 'spotlight')) {
       if (!spot && (before.overlay || before.surface || before.screen === 'connect')) return
@@ -266,10 +290,47 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
         list.scrollTop += sign * list.clientHeight
         return obs => obs.owner === spot.root && obs.surface === 'spotlight' && list.isConnected && (list.scrollTop - top) * sign > 0
       }
-      const row = spot.port.rows.find(row => row.key === control?.key)
-      if (!row?.destination || !known(row.destination)) return
+      if (action.op === 'hover' && control?.workflowId && workflowSpotlight(before,control)) {
+        spot.port.point(control.key)
+        return obs => obs.owner===spot.root && obs.surface==='spotlight' && obs.pointed===control.key
+      }
+      const rows = spot.port.rows.filter(row => row.key === control?.key)
+      const row = rows.length === 1 ? rows[0] : undefined
+      if (!row?.destination || !known(row.destination) || row.binding !== control?.binding || before.owner !== spot.root) return
+      const nodes = [...spot.root.querySelectorAll<HTMLElement>('[role="option"][data-spotlight-key]')].filter(node => node.dataset.spotlightKey === row.key)
+      if (nodes.length !== 1 || nodes[0] !== control?.owner || !usable(nodes[0])) return
       if (action.op === 'hover') { spot.port.point(row.key); return obs => obs.owner === spot.root && obs.surface === 'spotlight' && obs.pointed === row.key }
-      if (action.op === 'menu-choose' || (action.op === 'choose' && action.value === 'open')) { spot.port.close(); return go(row.destination, true) }
+      if (action.op === 'menu-choose' || (action.op === 'choose' && action.value === 'open')) {
+        const seat = source()
+        spot.port.close()
+        const current = source()
+        if (!seat || !current || seat.home !== current.home || seat.owner !== current.owner || seat.epoch !== current.epoch || !known(row.destination)) return
+        if (row.destination.setting) {
+          const name = row.destination.setting
+          if (view.screen !== 'settings') view.toggleSettings()
+          useView.getState().engageCanvas()
+          return observed => {
+            if (observed.overlay || observed.surface || observed.screen !== 'settings' || !observed.owner) return false
+            const tiles = [...(observed.owner as HTMLElement).querySelectorAll<HTMLElement>('section[aria-label]')].filter(tile => tile.getAttribute('aria-label') === name)
+            if (tiles.length !== 1 || !tiles[0]!.isConnected) return false
+            const tile = tiles[0]!
+            if (tile.contains(page.activeElement) && usable(tile)) return true
+            tile.scrollIntoView({block:'center',behavior:'instant'})
+            const stop = tile.querySelector<HTMLElement>('[data-stop]:not(:disabled)')
+            const target = usable(stop) ? stop : usable(tile) ? tile : undefined
+            target?.focus({preventScroll:true})
+            return !!target && page.activeElement === target && tile.contains(target)
+          }
+        }
+        if (row.destination.integration) {
+          const target = row.destination.integration
+          if (driveDestination(target.integration, target.id) !== target) return
+          const landed = openIntegration(target.integration, target.id, drawn)
+          useView.getState().engageCanvas(); requestCanvasFocus()
+          return landed && (observed => driveDestination(target.integration, target.id) === target && landed(observed))
+        }
+        return go(row.destination, true)
+      }
       return
     }
     if (before.overlay) return
@@ -380,6 +441,6 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
     }
     return
   }
-  return { inspect, shell, reset, integrationCapabilities, integrationControls, invalidateReviewedControlRefs }
+  return { inspect, shell, workflowSpotlight, reset, integrationCapabilities, integrationControls, invalidateReviewedControlRefs }
 }
 const viewActiveSpotlight = () => useView.getState().spotlight

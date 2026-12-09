@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import type { SpotlightTarget } from '../src/app/spotlight-entries.ts'
 import { fileURLToPath } from 'node:url'
 import { DEV_UI_ORIGIN } from '../../host/src/access.ts'
 import { afterTest, hostFor, temporaryDirectory } from '../../host/test/support.ts'
@@ -79,10 +80,11 @@ test('CLI attests mounted Work, exact agent and routine journeys, nested surface
   const { useRoutines } = await import('../src/features/routines/store.ts')
   const oldHost = hostStore.getState()
   afterTest(t, () => hostStore.setState(oldHost, true))
+  let realSpotlight: (() => readonly SpotlightTarget[]) | undefined
   let takeover = false
   let workRoutes = 0
   const stopRender = useView.subscribe(({ screen, openAgent, spotlight }, prev) => {
-    if (spotlight !== prev.spotlight) page.spot(spotlight, useView.getState().closeSpotlight)
+    if (spotlight !== prev.spotlight) page.spot(spotlight, useView.getState().closeSpotlight, realSpotlight)
     if (screen === prev.screen && openAgent === prev.openAgent) return
     if (screen === 'work') {
       workRoutes++
@@ -397,6 +399,31 @@ test('CLI attests mounted Work, exact agent and routine journeys, nested surface
   assert.equal(page.mounted(),'home')
   const found = (await success('ui','search','work')).view.controls!.find(c => c.label === 'Work')!
   assert.equal((await success('ui','choose',found.ref,'open')).view.screen,'work')
+  await success('open','home')
+  const {routineTarget, SETTING_TARGETS} = await import('../src/app/spotlight-entries.ts')
+  realSpotlight = () => [...SETTING_TARGETS, ...useRoutines.getState().data.routines.map(routineTarget)]
+  const originalFocus = page.activeElement()
+  const matches = (await success('ui','search','Twin routine')).view.controls!.filter(c => c.label === 'Twin routine')
+  assert.equal(matches.length, 2, 'native catalogue preserves duplicate titles as separate opaque rows')
+  assert.notEqual(matches[0]!.ref, matches[1]!.ref)
+  page.refreshSpot()
+  await failure('stale','ui','choose',matches[1]!.ref,'open')
+  const currentTwin = (await success('ui','read')).view.controls!.filter(c => c.label === 'Twin routine')[1]!
+  assert.equal((await success('ui','choose',currentTwin.ref,'open')).view.screen,'routines')
+  assert.equal(useRoutines.getState().openId,'second')
+  await success('open','home')
+  const original = page.activeElement()
+  const movement = (await success('ui','search','reduce motion')).view.controls!.find(c => c.label === 'Movement')!
+  assert.ok(movement && !movement.disabled)
+  const cancelled = (await success('ui','read')).view.controls!.find(c=>c.role==='combobox')!
+  await success('ui','press','Escape','--within',cancelled.ref)
+  assert.equal(page.activeElement(),original)
+  await failure('stale','ui','choose',movement.ref,'open')
+  const exactMovement = (await success('ui','search','reduce motion')).view.controls!.find(c => c.label === 'Movement')!
+  assert.equal((await success('ui','choose',exactMovement.ref,'open')).view.screen,'settings')
+  assert.equal(page.activeElement(), page.content().querySelector('section[aria-label]')?.querySelector('[data-stop]:not(:disabled)'))
+  assert.ok(originalFocus)
+  realSpotlight = undefined
   await success('open','home')
   takeover = true
   await failure('stale', 'open', 'work')

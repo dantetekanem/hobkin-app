@@ -27,7 +27,7 @@ async function fixture(t: TestContext, timeoutMs = 5000, inputTimeoutMs = 2000) 
   const integrations = new Set(['fixture'])
   const descriptors = [{id:'one',label:'Twin',role:'tab' as const},{id:'two',label:'Twin',role:'tab' as const},{id:'private',label:'Private',role:'private-input' as const}]
   let reviewedLifetime = new AbortController()
-  const drive = new UiDrive({ root, reviewedScreenLifetime:(id,screen)=>id==='fixture' && screen==='fixture.one' && integrations.has(id) ? reviewedLifetime.signal : undefined, captureEpoch: () => epoch, integrationActive: id => integrations.has(id), reviewedControls:(id,screen)=>id==='fixture' && screen==='fixture.one' ? descriptors : undefined, timeoutMs })
+  const drive = new UiDrive({ root, spotlightScreenLifetime:(id,screen)=>id==='fixture'&&screen==='fixture.one'&&integrations.has(id)?reviewedLifetime.signal:undefined, reviewedScreenLifetime:(id,screen)=>id==='fixture' && screen==='fixture.one' && integrations.has(id) ? reviewedLifetime.signal : undefined, captureEpoch: () => epoch, integrationActive: id => integrations.has(id), reviewedControls:(id,screen)=>id==='fixture' && screen==='fixture.one' ? descriptors : undefined, timeoutMs })
   const token = createToken()
   const server = await listen({ port: 0, token, origins: [APP_ORIGIN], dev: false, serve: uiDriveHttp(token, drive, inputTimeoutMs), onConnection: (socket, request) => {
     drive.open(socket, request.url)
@@ -733,4 +733,30 @@ test('reviewed controls are closed, request-only, declared and reference-bound t
   await refused(choose)
   await response(read,observation,true)
   await response(choose,{...navigation,integrationNavigation:{ref:'reviewed:22222222-2222-4222-8222-222222222222',status:'acknowledged'}},false)
+})
+
+
+test('Spotlight contribution ref retains host lifetime across reads and verifies exact landing',async t=>{
+  const f=await fixture(t), socket=await f.window(), route={id:'fixture',screen:'fixture.one'}
+  const send=async(action:object,observation:object)=>{
+    const next=requested(socket), pending=f.post({v:1,action}), request=await next
+    answer(socket,request.id,{ok:true,view:observation});return (await pending).result
+  }
+  const read=(revision:number,ref:string)=>send({kind:'read'},{...view,revision,overlay:'spotlight',overlayStack:['spotlight'],surface:'spotlight',controls:[{role:'option',label:'Fixture',ref,disabled:false,gestures:['choose'],integrationTarget:route}]})
+  assert.equal((await read(3,'r1')).view.controls[0].disabled,false)
+  f.replaceReviewedPart()
+  const refreshed=await read(3,'r1')
+  assert.equal(refreshed.view.controls[0].disabled,true,'same ref cannot be rebound to replaced lifetime')
+  assert.equal((await f.post({v:1,action:{kind:'shell',op:'choose',ref:'r1',value:'open'}})).result.error.code,'stale')
+  assert.equal((await read(4,'r2')).view.controls[0].disabled,false)
+  const choose={kind:'shell',op:'choose',ref:'r2',value:'open'}
+  const landed={...view,revision:5,screen:'integration-screen',overlay:null,overlayStack:[],selection:`integration-screen:${route.screen}`,integrationRoute:route,effect:'choose'}
+  assert.equal((await send(choose,{...landed,integrationRoute:{...route,id:'other'}})).ok,false)
+  assert.equal((await read(6,'r3')).view.controls[0].disabled,false)
+  const next=requested(socket), pending=f.post({v:1,action:{...choose,ref:'r3'}}), req=await next
+  f.replaceReviewedPart()
+  answer(socket,req.id,{ok:true,view:{...landed,revision:7}})
+  assert.equal((await pending).result.error.code,'stale')
+  await read(8,'r4')
+  assert.equal((await send({...choose,ref:'r4'},{...landed,revision:9})).ok,true)
 })

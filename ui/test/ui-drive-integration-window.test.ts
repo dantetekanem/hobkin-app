@@ -5,7 +5,8 @@ import { defineIntegration } from '#shared/integration/manifest.ts'
 import { isUiDriveView } from '#shared/protocol/ui-drive.ts'
 import { commitSpotlightBatch } from '../src/integration/observed-capabilities.ts'
 import { commitMenuIndicator } from '../src/integration/committed-menu-indicator.ts'
-import { spotlightFields } from '../src/app/shell-spotlight.ts'
+import { spotlightFields, spotlightRows } from '../src/app/shell-spotlight.ts'
+import { screenTargets } from '../src/app/spotlight-entries.ts'
 import { hostStore } from '../src/lib/host/client.ts'
 import { useSettings } from '../src/features/settings/store.ts'
 import { mountedIntegrationContent, integrationDestination } from '../src/app/integration-window.ts'
@@ -33,7 +34,8 @@ function fixture() {
   const nav = {querySelectorAll: () => tabs, isConnected:true, contains:(node:object) => tabs.includes(node)}
   let uncommit = commitMenuIndicator(id,screen,tab as unknown as HTMLElement,nav as unknown as HTMLElement,null,hostStore.getState())
   const main = {dataset:{get activeCanvasScreen() {return mounted}},querySelector: (selector:string) => selector.includes('aria-label="Screens"') ? nav : null}
-  const field = {matches:() => false}, panel = {querySelector:(selector:string) => selector === 'input[role="combobox"]' ? field : null, querySelectorAll:() => []}
+  let spotNodes: object[] = []
+  const field = {matches:() => false}, panel = {querySelector:(selector:string) => selector === 'input[role="combobox"]' ? field : null, querySelectorAll:() => spotNodes}
   spotlightFields.set(field,{text:'private',chosen:'private-key',rows:[],filter:() => {throw Error('unexpected filter')},point:() => {throw Error('unexpected point')},close:() => {throw Error('unexpected close')}})
   const page = {querySelector:(selector:string) => selector === '[data-active-canvas-screen]' ? main : selector === '[data-spotlight][role="dialog"]' && overlayStack?.includes('spotlight') ? panel : null} as unknown as Document
   const drawn = (node: Element|null|undefined): node is HTMLElement => !!node
@@ -41,7 +43,13 @@ function fixture() {
   const observe = (): UiDriveObservation => shell.inspect({screen:mounted === 'home' ? 'home' : 'integration-screen', routeKey:mounted,owner,visible,overlay:overlayStack?.includes('spotlight') ? 'spotlight' : null,overlayStack,focus:'screen',selection:null,controls:[]})
   let clock = 0, onWait = () => {}
   const drive = createUiDrive({observe,shell:shell.shell,integrationCapabilities:shell.integrationCapabilities, currentRoute: () => useView.getState().screen, currentScreen: () => useView.getState().screen === 'home' ? 'home' : 'integration-screen', navigate:() => {throw Error('unexpected navigation')},subscribeView:useView.subscribe,wait:async() => {clock += 1000; onWait()},now:() => clock})
-  return {drive,tab,owner:() => owner, setTabs:(next:object[]) => {tabs=next}, mountTab:() => { uncommit(); const fresh={...tab}; tabs=[fresh]; uncommit=commitMenuIndicator(id,screen,fresh as unknown as HTMLElement,nav as unknown as HTMLElement,null,hostStore.getState()) }, setVisible:(value:boolean) => {visible=value}, stack:(value:UiDriveObservation['overlayStack']) => {overlayStack=value}, swap:() => {owner={}}, onWait:(callback:()=>void) => {onWait=callback}, mount:(landed:boolean) => {mounted=screen; owner={}; if (landed) mountedIntegrationContent.set(owner,integrationDestination(id,screen)!)}, close:() => {drive.dispose();uncommit();hostStore.setState(oldHost,true);useView.setState(oldView,true);setWindowParts(oldParts);useSettings.setState(oldSettings,true)}}
+  const showSpotlight = () => {
+    overlayStack=['spotlight'];useView.getState().openSpotlight()
+    const rows=spotlightRows(screenTargets([]).filter(row=>row.id===`screen:${screen}`))
+    spotNodes=rows.map(row=>({dataset:{spotlightKey:row.key},matches:()=>false}))
+    spotlightFields.set(field,{text:'fixture',rows,filter:()=>{},point:()=>{},close:()=>{overlayStack=[];useView.getState().closeSpotlight();spotNodes=[]}})
+  }
+  return {drive,tab,showSpotlight,owner:() => owner, setTabs:(next:object[]) => {tabs=next}, mountTab:() => { uncommit(); const fresh={...tab}; tabs=[fresh]; uncommit=commitMenuIndicator(id,screen,fresh as unknown as HTMLElement,nav as unknown as HTMLElement,null,hostStore.getState()) }, setVisible:(value:boolean) => {visible=value}, stack:(value:UiDriveObservation['overlayStack']) => {overlayStack=value}, swap:() => {owner={}}, onWait:(callback:()=>void) => {onWait=callback}, mount:(landed:boolean) => {mounted=screen; owner={}; if (landed) mountedIntegrationContent.set(owner,integrationDestination(id,screen)!)}, close:() => {drive.dispose();uncommit();hostStore.setState(oldHost,true);useView.setState(oldView,true);setWindowParts(oldParts);useSettings.setState(oldSettings,true)}}
 }
 
 test('integration capabilities are exact current mounted evidence, never a navigation or pin mutation', async () => {
@@ -131,4 +139,31 @@ test('sole committed Spotlight yields only opaque scoped contributions, never th
     hostStore.setState({integrationCatalog:[{...entry}]})
     assert.equal((await f.drive.run(cap)).ok,false,'stale contribution source cannot attest the new catalog')
   } finally {undo();f.close()}
+})
+
+
+test('Spotlight manifest navigation binds the exact mounted route and rejects paused or replaced contributions',async()=>{
+  const f=fixture()
+  try{
+    f.showSpotlight()
+    const first=await f.drive.run({kind:'read'})
+    assert.ok(first.ok)
+    const ref=first.view.controls!.find(row=>row.integrationTarget?.id===id)!.ref
+    hostStore.setState({integrationCatalog:[{...entry,running:false}]})
+    assert.equal((await f.drive.run({kind:'shell',op:'choose',ref,value:'open'})).ok,false)
+    assert.equal(useView.getState().screen,'home')
+    hostStore.setState({integrationCatalog:[{...entry}]})
+    assert.equal((await f.drive.run({kind:'shell',op:'choose',ref,value:'open'})).ok,false,'old row cannot redirect to resumed instance')
+    f.showSpotlight()
+    const current=await f.drive.run({kind:'read'})
+    assert.ok(current.ok)
+    const next=current.view.controls!.find(row=>row.integrationTarget?.id===id)!
+    assert.notEqual(next.ref,ref)
+    f.onWait(()=>f.mount(true))
+    const result=await f.drive.run({kind:'shell',op:'choose',ref:next.ref,value:'open'})
+    assert.ok(result.ok)
+    assert.deepEqual(result.view.integrationRoute,{id,screen})
+    assert.equal(result.view.screen,'integration-screen')
+    assert.equal(result.view.selection,`integration-screen:${screen}`)
+  }finally{f.close()}
 })

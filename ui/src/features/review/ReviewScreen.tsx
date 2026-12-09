@@ -307,7 +307,27 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
     },
     [closeReview],
   )
-  const [shortcuts, setShortcuts] = useState(false)
+  const [shortcuts, setShortcutsOpen] = useState(false)
+  const shortcutOpen = useRef(false)
+  const shortcutPrior = useRef<HTMLElement|null>(null)
+  const shortcutRestore = useRef(false)
+  const setShortcuts = useMemo(()=>(open:boolean)=>{
+    if(shortcutOpen.current===open)return
+    if(open){
+      const active=root.current?.ownerDocument.activeElement
+      shortcutPrior.current=active instanceof HTMLElement && active!==document.body ? active : root.current
+      shortcutRestore.current=false
+    }else shortcutRestore.current=true
+    shortcutOpen.current=open
+    setShortcutsOpen(open)
+  },[])
+  useLayoutEffect(()=>{
+    if(!shortcuts&&shortcutRestore.current){
+      const prior=shortcutPrior.current
+      if(prior?.isConnected)prior.focus({preventScroll:true})
+      else root.current?.focus({preventScroll:true})
+    }
+  },[shortcuts])
   const proofKeys = useRef<ProofKeys | null>(null)
   const assessment = useStore(loader, (state) => state.assessment)
 
@@ -395,11 +415,11 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
   const cursor = useStore(loader, useShallow((state) => state.preparation?.cursor))
   const place = `${(review as Review & { memoryScope?: string }).memoryScope ?? ''}:${review.id}`
   useEffect(
-    () => registerActiveReviewSession({ reviewId: review.id, session, place, shown, camera, workspaceEpoch:hostStore.getState().epoch,workspaceRoot:()=>root.current,setShortcuts,workspaceReady:()=>{
+    () => registerActiveReviewSession({ reviewId: review.id, session, place, shown, camera, workspaceEpoch:hostStore.getState().epoch,workspaceRoot:()=>root.current,setShortcuts,shortcutPrior:()=>shortcutPrior.current,shortcutFocusRestored:()=>Boolean(shortcutRestore.current&&shortcutPrior.current?.isConnected&&shortcutPrior.current.ownerDocument.activeElement===shortcutPrior.current),workspaceReady:()=>{
       const now=loader.getState(),head=session.getState().review.change.head
       return live&&root.current?.isConnected===true&&now.status==='ready'&&!waitsForReview(now)&&now.preparation?.state==='ready'&&!now.preparation.stale&&!now.preparation.landing&&now.preparation.head===head&&Boolean(now.assessment||exactReadHead(hostStore.getState().home,review.id)===head)
     } }),
-    [place, review.id, session, camera, loader, live],
+    [place, review.id, session, camera, loader, live, setShortcuts],
   )
   useEffect(() => {
     if (cursor && isDuplicateVoiceCursor(place, cursor)) {
@@ -517,13 +537,15 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
 
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement
+      // The shortcut sheet owns its navigation and dismissal; no graph or verdict key can pass through it.
+      if(shortcutOpen.current)return
       // With the keyboard in the proof beside the review, its keys are its own, but those the review shares (`keyOwner`).
       const typing = target.closest('input, textarea, select, [contenteditable="true"]') != null
       const heard = { key: event.key, shift: event.shiftKey, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, typing }
       if (keyOwner(heard, inProofPanel(target)) === 'proof') return
       // ⌘/ shows every key of the review, and hides them again (⌘? too, where the Mac's Help menu lets it through).
       if (!event.defaultPrevented && listsKeys(heard)) {
-        setShortcuts((open) => !open)
+        setShortcuts(!shortcutOpen.current)
         event.preventDefault()
         return
       }
@@ -663,10 +685,7 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
             <ProofBeside canvas={canvas.width} room={room} root={root} keys={proofKeys} />
             {shortcuts ? (
               <Shortcuts
-                onClose={() => {
-                  setShortcuts(false)
-                  root.current?.focus({ preventScroll: true })
-                }}
+                onClose={() => setShortcuts(false)}
               />
             ) : null}
             {import.meta.env.DEV ? <DevTools onReplay={() => setEntrance(planEntrance(session.getState().view.nodes, session.getState().view.edges, session.getState().view.flow))} /> : null}

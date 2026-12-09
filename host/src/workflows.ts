@@ -140,6 +140,19 @@ export function bindWorkflowTarget(capture: () => WorkflowAccessSeat | null, act
   return check() ? check : null
 }
 
+/** A Spotlight ref is offered only from the exact current admitted workflow, bound now (not when chosen). */
+export function offerWorkflowTarget(capture: () => WorkflowAccessSeat | null, id: string, spotlightRef: string): { action: WorkflowTargetAction; guard: NonNullable<ReturnType<typeof bindWorkflowTarget>> } | null {
+  try {
+    const seat = capture()
+    if (!seat || !qualified.test(id)) return null
+    const row = inventory(seat).workflows.find(item => item.id === id)
+    if (!row || !row.enabled || !row.presses) return null
+    const action: WorkflowTargetAction = {kind:'workflow-target', id, epoch:seat.epoch, version:row.version, operation:'run', enabled:true, presses:true, spotlightRef}
+    const guard = bindWorkflowTarget(capture, action)
+    return guard ? { action, guard } : null
+  } catch { return null }
+}
+
 const handoffPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
 type Observation = {status:'unobserved'|'pending'|'refused'} | {status:'run-returned'; run:string} | {status:'switch-saved'; enabled:boolean}
 /** Receipt-only registry. It cannot invoke any command. */

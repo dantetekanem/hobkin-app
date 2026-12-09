@@ -6,11 +6,13 @@ import { AgentHood } from '@/components/Mark.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { spring } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
-import { spotlightFields } from './shell-spotlight.ts'
+import { spotlightFields, spotlightRows } from './shell-spotlight.ts'
 import { focusHome } from './focus-home.ts'
 import { useSpotlightTargets, type SpotlightTarget } from './spotlight-entries.ts'
 import { searchSpotlight, type SpotlightKind } from './spotlight-search.ts'
 import { stillVariants, useStill } from './still.ts'
+import { hostStore } from '@/lib/host/client.ts'
+import { useHost } from '@/lib/host/hooks.ts'
 import { useView } from './view-store.ts'
 
 /** How far the window behind blurs. */
@@ -56,6 +58,7 @@ function Panel() {
   const present = useIsPresent()
   const closeSpotlight = useView((view) => view.closeSpotlight)
   const targets = useSpotlightTargets()
+  const epoch = useHost(state => state.epoch), hostOwner = useHost(state => state.owner), home = useHost(state => state.home)
   const [text, setText] = useState('')
   // The chosen row, by its entry. Live data can add rows above it, and the choice stays on the same thing.
   const [chosenId, setChosenId] = useState<string | null>(null)
@@ -66,6 +69,8 @@ function Panel() {
 
   const groups = useMemo(() => searchSpotlight(targets, text), [targets, text])
   const rows = useMemo(() => groups.flatMap((group) => group.entries), [groups])
+  // A new query or a changed catalogue revokes the prior visible row bindings, even with identical labels.
+  const offered = useMemo(() => spotlightRows(rows), [rows, text, epoch, hostOwner, home])
   const found = rows.findIndex((row) => row.id === chosenId)
   const chosen = found >= 0 ? found : 0
 
@@ -96,8 +101,11 @@ function Panel() {
   useLayoutEffect(() => {
     const owner = field.current
     if (!owner || !present) return
-    spotlightFields.set(owner, { text, chosen: rows[chosen]?.id,
-      rows: rows.map(row => ({ key: row.id, title: row.title, destination: row.drive === 'tip' ? undefined : row.drive, tip: row.drive === 'tip' ? row.detail : undefined })),
+    spotlightFields.set(owner, { text, current: () => {
+      const current = hostStore.getState()
+      return current.epoch === epoch && current.owner === hostOwner && current.home === home
+    }, chosen: rows[chosen]?.id,
+      rows: offered,
       filter, point: setChosenId, close,
     })
     return () => { spotlightFields.delete(owner) }

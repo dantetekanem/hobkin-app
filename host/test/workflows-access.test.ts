@@ -4,10 +4,44 @@ import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { workflowsHttp, bindWorkflowTarget, WorkflowObservations, workflowHandlers, type WorkflowAccessSeat } from '../src/workflows.ts'
+import { workflowsHttp, bindWorkflowTarget, offerWorkflowTarget, WorkflowObservations, workflowHandlers, type WorkflowAccessSeat } from '../src/workflows.ts'
 import { main } from '../../packages/hobkin/src/cli/main.mjs'
 import { runCommand } from '../src/commands.ts'
-import { matchesWorkflowTarget, type WorkflowTargetAction } from '../../packages/hobkin/src/cli/workflow-target-contract.mjs'
+import { matchesWorkflowTarget, matchesSpotlightWorkflowReceipt, type WorkflowTargetAction } from '../../packages/hobkin/src/cli/workflow-target-contract.mjs'
+
+test('Spotlight offers pin a pressable definition and running integration instance before choosing', () => {
+  let lifetime = new AbortController()
+  const other = new AbortController()
+  let running = true, present = true, enabled = true
+  const capture = ():WorkflowAccessSeat => ({home:'/fixture',epoch:'fixture-epoch',catalog:[{id:'alpha',name:'Alpha',running},{id:'beta',name:'Beta',running:true}],details:[{id:'alpha',paused:!running,workflowFolder:true},{id:'beta',paused:false,workflowFolder:true}],rows:[
+    ...(present ? [{id:'alpha/digest',integration:'alpha',title:'Same digest',enabled,cadence:null,on:['press']}] : []),
+    {id:'beta/digest',integration:'beta',title:'Same digest',enabled:true,cadence:null,on:['press']},
+  ],lifetime:id=>id==='alpha'&&running?lifetime.signal:id==='beta'?other.signal:undefined})
+  const alpha = offerWorkflowTarget(capture,'alpha/digest','fixture:ref-1')!
+  const beta = offerWorkflowTarget(capture,'beta/digest','fixture:ref-2')!
+  expect(alpha.action.id).toBe('alpha/digest')
+  expect(beta.action.id).toBe('beta/digest')
+  expect(alpha.guard()).toBe(true)
+  const receipt = {screen:'routines',revision:1,visible:true,focus:null,overlay:null,selection:null,overlayStack:[],workflowTarget:{id:alpha.action.id,operation:'run',enabled:true,presses:true,handedOff:true,executed:false,handoff:randomUUID(),spotlightRef:alpha.action.spotlightRef}}
+  expect(matchesWorkflowTarget(alpha.action,receipt)).toBe(true)
+  expect(matchesWorkflowTarget(beta.action,receipt)).toBe(false)
+  expect(matchesSpotlightWorkflowReceipt(alpha.action.spotlightRef,receipt)).toBe(true)
+  expect(matchesSpotlightWorkflowReceipt(beta.action.spotlightRef,receipt)).toBe(false)
+  lifetime.abort(); lifetime = new AbortController()
+  expect(alpha.guard()).toBe(false)
+  expect(beta.guard()).toBe(true)
+  const replacement = offerWorkflowTarget(capture,'alpha/digest','fixture:ref-3')!
+  expect(replacement.guard()).toBe(true)
+  expect(replacement.action.version).not.toBe(alpha.action.version)
+  running=false
+  expect(replacement.guard()).toBe(false)
+  expect(offerWorkflowTarget(capture,'alpha/digest','fixture:ref-4')).toBeNull()
+  running=true; present=false
+  expect(offerWorkflowTarget(capture,'alpha/digest','fixture:ref-4')).toBeNull()
+  present=true; enabled=false
+  expect(offerWorkflowTarget(capture,'alpha/digest','fixture:ref-4')).toBeNull()
+  expect(replacement.guard()).toBe(false)
+})
 
 // Script the local transport entirely in-process. No listener, network, worker, provider, or actual workflow is started.
 test('public workflows commands discover live contributions and only request an exact user handoff', async () => {

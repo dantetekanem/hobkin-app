@@ -445,6 +445,14 @@ export class IntegrationHost {
     return !this.closed && !this.pauses.has(id) && active?.workflows && !active.lifetime.signal.aborted ? active.lifetime.signal : undefined
   }
 
+  /** Spotlight may navigate only an admitted declared screen of this exact running instance. */
+  spotlightScreenLifetime(id:string, screen:string): AbortSignal|undefined {
+    const entry=this.installed.get(id), active=entry?.active
+    if (this.closed || this.pauses.has(id) || !active || active.lifetime.signal.aborted) return
+    if (entry.external ? !active.window || active.reviewedScreens.filter(row=>row.id===screen).length!==1 : active.manifest.screens.filter(row=>row.id===screen).length!==1) return
+    return active.lifetime.signal
+  }
+
   /** Pin an exact admitted reviewed screen to its active part, not to its reusable manifest or URL. */
   reviewedScreenLifetime(id: string, screen: string): AbortSignal | undefined {
     const entry = this.installed.get(id), active = entry?.active

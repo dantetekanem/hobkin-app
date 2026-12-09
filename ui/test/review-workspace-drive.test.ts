@@ -192,8 +192,10 @@ test('public parsed panel commands require the exact painted panel and mounted r
     select:id=>{if(!hits().some(hit=>hit.id===id))return false;session.getState().closeFinder();session.getState().reach(id);root.focus();return true},
   })
   const unsub=session.subscribe((after,before)=>{if(after.finder!==before.finder){query='';active=0;show('finder',after.finder)}})
-  let ready=true
-  const unregister=registerActiveReviewSession({reviewId:review.id,session,place:'panel-fixture',shown:shownPlaces(null),workspaceEpoch:72,workspaceReady:()=>ready,workspaceRoot:()=>root as unknown as HTMLElement,setShortcuts:visible=>show('shortcuts',visible)})
+  let ready=true,shortcutPrevious:ReturnType<typeof page.activeElement>|undefined
+  const unregister=registerActiveReviewSession({reviewId:review.id,session,place:'panel-fixture',shown:shownPlaces(null),workspaceEpoch:72,workspaceReady:()=>ready,workspaceRoot:()=>root as unknown as HTMLElement,
+    setShortcuts:visible=>{if(visible)shortcutPrevious=page.activeElement();show('shortcuts',visible);if(!visible)shortcutPrevious?.focus()},
+    shortcutPrior:()=>shortcutPrevious as unknown as HTMLElement??null,shortcutFocusRestored:()=>page.activeElement()===shortcutPrevious})
   const drive=createMountedUiDrive(page.document)
   t.after(()=>{drive.dispose();unregister();unsub();unbind();stop()})
   const run=(family:string,...words:string[])=>{const request=parseUiDrive('reviews',[family,...words,...identity]);assert.ok('action' in request);return drive.run(request.action)}
@@ -227,7 +229,21 @@ test('public parsed panel commands require the exact painted panel and mounted r
   const exact=await run('finder','select-id',duplicate);assert.ok(exact.ok,JSON.stringify(exact));assert.ok(!session.getState().finder)
   assert.equal((await run('finder','open')).ok,true)
   const selected=await run('finder','select','u4');assert.ok(selected.ok,JSON.stringify(selected));assert.equal(session.getState().pointed,'u4');assert.equal(page.activeElement(),root)
-  assert.equal((await run('shortcuts','open')).ok,true);assert.equal((await run('shortcuts','read')).ok,true)
+  const priorControl=page.element();priorControl.parentElement=root;priorControl.focus()
+  session.getState().startNote('comment')
+  const draft=session.getState().editor
+  assert.ok(draft);assert.equal((await run('shortcuts','open')).ok,false);assert.equal(session.getState().editor,draft);assert.equal(page.activeElement(),priorControl)
+  session.getState().closeEditor()
+  const alias=parseUiDrive('open',['shortcuts','--scope','review',...identity]);assert.ok('action' in alias)
+  const help=await drive.run(alias.action);assert.ok(help.ok,JSON.stringify(help));assert.equal(help.view.reviewWorkspace?.state.shortcutFocus,'sheet')
+  assert.equal(help.view.reviewWorkspace?.state.panel,'Native shortcuts contents')
+  assert.equal((await run('shortcuts','read')).ok,true)
   assert.equal((await run('finder','open')).ok,false)
-  assert.equal((await run('shortcuts','close')).ok,true);assert.equal(page.activeElement(),root)
+  assert.equal((await drive.run({...command('shortcuts','close'),head:'a'.repeat(40)})).ok,false)
+  assert.equal((await run('shortcuts','open')).ok,false)
+  ready=false;assert.equal((await run('shortcuts','close')).ok,false);ready=true
+  page.dialog(true);assert.equal((await run('shortcuts','close')).ok,false);page.dialog(false)
+  assert.equal(page.activeElement(),panels.shortcuts)
+  const closed=await run('shortcuts','close');assert.ok(closed.ok);assert.equal(closed.view.reviewWorkspace?.state.shortcutFocus,'restored');assert.equal(page.activeElement(),priorControl)
+  assert.equal((await run('shortcuts','read')).ok,false)
 })

@@ -1,3 +1,5 @@
+import {isShortcutSheetAction,matchesShortcutSheet} from 'hobkin/src/cli/shortcut-sheet-contract.mjs'
+import {isReviewWorkspaceAction,matchesReviewWorkspace} from 'hobkin/src/cli/review-workspace-contract.mjs'
 import type { ReviewedControlDescriptor } from '#shared/integration/manifest.ts'
 import { isSkillsDriveAction, matchesSkillsDrive } from 'hobkin/src/cli/skills-drive-contract.mjs'
 import { isExtensionsDriveAction, matchesExtensionsDrive } from 'hobkin/src/cli/extensions-command.mjs'
@@ -80,9 +82,15 @@ interface WindowSeat {
   chrome: { owner: string; revision: string; expires: number; available: readonly string[] } | null
   /** Most recent YOLO inspection, bound to this seat and its observed project context. */
   yoloChoices: YoloChoiceOffer | null
+  workflowOffers?: Map<string, WorkflowOffer | null>
+  workflowOfferRevision?: number
+  spotlightScreenOffers?: Map<string, SpotlightScreenOffer|null>
+  spotlightScreenOfferRevision?: number
   reviewedOffer?: { id:string; screen:string; declaration:string; lifetime:AbortSignal; refs:readonly string[] }
 }
 
+type SpotlightScreenOffer = { id:string; screen:string; lifetime:AbortSignal }
+type WorkflowOffer = {action:WorkflowTargetAction;guard:(returning?:boolean,candidate?:unknown)=>boolean}
 type YoloChoiceOffer = { home:string; epoch:string; revision:number; project:string|null; targets:readonly Pick<YoloTarget,'ref'|'kind'|'target'|'effect'>[] }
 interface GoalBinding { identity:string; planner:string|null }
 interface Pending {
@@ -99,6 +107,7 @@ interface Pending {
   expires: number
   collectionLifetime?: AbortSignal
   goalBinding?: GoalBinding
+  spotlightScreen?: SpotlightScreenOffer
   workflowGuard?: (returning?:boolean,candidate?:unknown)=>boolean
   timer: NodeJS.Timeout
   resolve: (result: UiDriveResult) => void
@@ -181,10 +190,12 @@ export class UiDrive {
   private readonly captureSetupEpoch?: () => string | null
   private readonly historyEpoch?: () => string | null
   private readonly integrationActive?: (id: string) => boolean
+  private readonly spotlightScreenLifetime?: (id:string,screen:string)=>AbortSignal|undefined
   private readonly reviewedScreenLifetime?: (id:string, screen:string)=>AbortSignal|undefined
   private readonly reviewedControls?: (id:string, screen:string) => readonly ReviewedControlDescriptor[] | undefined
   private readonly goalBinding?: (action: Extract<UiDriveAction,{kind:'open-goal-window'}>) => GoalBinding | null
   private readonly workflowGuard?: (action:WorkflowTargetAction)=>((returning?:boolean,candidate?:unknown)=>boolean)|null
+  private readonly workflowOffer?: (id:string,ref:string)=>WorkflowOffer|null
   private readonly workflowObservations?: WorkflowObservations
   private readonly collectionLifetime?: (id: string, collection: string) => AbortSignal | undefined
   private readonly timeoutMs: number
@@ -193,7 +204,7 @@ export class UiDrive {
   private pending: Pending | null = null
   private closed = false
 
-  constructor({ root, captureEpoch, captureSetupEpoch, historyEpoch, integrationActive, reviewedControls, reviewedScreenLifetime, collectionLifetime, workflowGuard, workflowObservations, goalBinding, timeoutMs = UI_DRIVE_TIMEOUT_MS }: { root: string; captureEpoch: () => string | null; captureSetupEpoch?: () => string | null; historyEpoch?: () => string | null; integrationActive?: (id: string) => boolean; reviewedControls?: (id:string, screen:string) => readonly ReviewedControlDescriptor[] | undefined; reviewedScreenLifetime?: (id:string, screen:string)=>AbortSignal|undefined; collectionLifetime?: (id: string, collection: string) => AbortSignal | undefined; workflowGuard?: (action:WorkflowTargetAction)=>((returning?:boolean,candidate?:unknown)=>boolean)|null; workflowObservations?: WorkflowObservations; goalBinding?: (action: Extract<UiDriveAction,{kind:'open-goal-window'}>) => GoalBinding | null; timeoutMs?: number }) {
+  constructor({ root, captureEpoch, captureSetupEpoch, historyEpoch, integrationActive, reviewedControls, reviewedScreenLifetime, spotlightScreenLifetime, collectionLifetime, workflowGuard, workflowOffer, workflowObservations, goalBinding, timeoutMs = UI_DRIVE_TIMEOUT_MS }: { root: string; captureEpoch: () => string | null; captureSetupEpoch?: () => string | null; historyEpoch?: () => string | null; integrationActive?: (id: string) => boolean; reviewedControls?: (id:string, screen:string) => readonly ReviewedControlDescriptor[] | undefined; reviewedScreenLifetime?: (id:string, screen:string)=>AbortSignal|undefined; spotlightScreenLifetime?: (id:string,screen:string)=>AbortSignal|undefined; collectionLifetime?: (id: string, collection: string) => AbortSignal | undefined; workflowGuard?: (action:WorkflowTargetAction)=>((returning?:boolean,candidate?:unknown)=>boolean)|null; workflowOffer?: (id:string,ref:string)=>WorkflowOffer|null; workflowObservations?: WorkflowObservations; goalBinding?: (action: Extract<UiDriveAction,{kind:'open-goal-window'}>) => GoalBinding | null; timeoutMs?: number }) {
     this.root = root
     this.captureEpoch = captureEpoch
     this.captureSetupEpoch = captureSetupEpoch
@@ -201,7 +212,9 @@ export class UiDrive {
     this.integrationActive = integrationActive
     this.reviewedControls = reviewedControls
     this.reviewedScreenLifetime = reviewedScreenLifetime
+    this.spotlightScreenLifetime = spotlightScreenLifetime
     this.workflowGuard=workflowGuard
+    this.workflowOffer=workflowOffer
     this.workflowObservations=workflowObservations
     this.collectionLifetime = collectionLifetime
     this.goalBinding = goalBinding
@@ -259,6 +272,7 @@ export class UiDrive {
 
   async run(action: UiDriveAction, canonicalHome: string): Promise<UiDriveResult> {
     if (this.closed) return uiDriveFailure('unavailable')
+    if (action.kind==='shortcut-sheet' && !isShortcutSheetAction(action) || action.kind==='review-workspace' && action.family==='shortcuts' && !isReviewWorkspaceAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'backup-window' && !isBackupWindowAction(action)) return uiDriveFailure('invalid')
     if (presentationNouns.some(noun=>action.kind.startsWith(`${noun}-`)) && !isPresentationAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'native-window' && !isNativeWindowAction(action) || action.kind === 'alerts' && !isAlertWindowAction(action) || action.kind === 'update-window' && !isUpdateWindowAction(action)) return uiDriveFailure('invalid')
@@ -270,7 +284,7 @@ export class UiDrive {
     if (action.kind === 'history-window' && !isHistoryWindowAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'report-briefing' && !isBriefingAction(action)) return uiDriveFailure('invalid')
     if (action.kind==='routine-exact' && !isRoutineExactAction(action)) return uiDriveFailure('invalid')
-    if (action.kind==='workflow-target' && !isWorkflowTargetAction(action)) return uiDriveFailure('invalid')
+    if (action.kind==='workflow-target' && (!isWorkflowTargetAction(action) || action.spotlightRef !== undefined)) return uiDriveFailure('invalid')
     if (action.kind === 'routine-outcome' && !isRoutineOutcomeAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'routine-window' && !isRoutineWindowAction(action) || action.kind === 'routine-definition' && !isRoutineDefinitionAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'skills-drive' && !isSkillsDriveAction(action)) return uiDriveFailure('invalid')
@@ -307,6 +321,23 @@ export class UiDrive {
     if (!target) return uiDriveFailure('no-window')
     const [socket, seat] = target
     if (this.pending || seat.outstanding) return uiDriveFailure('unavailable')
+    let spotlightScreen:SpotlightScreenOffer|undefined
+    const screenOffers=seat.spotlightScreenOfferRevision===seat.revision?seat.spotlightScreenOffers:undefined
+    if(action.kind==='shell'&&(action.op==='menu-choose'||action.op==='choose'&&action.value==='open')&&screenOffers?.has(action.ref)){
+      const offer=screenOffers.get(action.ref)
+      screenOffers.set(action.ref,null)
+      if(!offer||offer.lifetime.aborted||this.spotlightScreenLifetime?.(offer.id,offer.screen)!==offer.lifetime)return uiDriveFailure('stale')
+      spotlightScreen=offer
+    }
+    const workflowOffers = seat.workflowOfferRevision === seat.revision ? seat.workflowOffers : undefined
+    let offeredWorkflow: WorkflowOffer | undefined
+    if (action.kind === 'shell' && (action.op === 'menu-choose' || action.op === 'choose' && action.value === 'open') && workflowOffers?.has(action.ref)) {
+      const offer = workflowOffers.get(action.ref)
+      workflowOffers.set(action.ref,null) // Never rebind an already-issued ref to a new lifetime.
+      if (!offer || !offer.guard()) return uiDriveFailure('stale')
+      offeredWorkflow = offer
+      action = offer.action
+    }
     const reviewedOffer = seat.reviewedOffer
     seat.reviewedOffer = undefined // A fresh read is required after any request.
     let reviewedDeclaration: string | undefined
@@ -330,7 +361,7 @@ export class UiDrive {
     }
     seat.epoch ??= epoch // hello may have been sent while the home was still opening
     if (seat.epoch !== epoch || (action.kind === 'shell' && action.op === 'integration-capabilities' && action.epoch !== epoch) || !this.currentIntegration(action)) return uiDriveFailure('stale')
-    const workflowGuard=action.kind==='workflow-target' ? this.workflowGuard?.(action) : undefined
+    const workflowGuard=action.kind==='workflow-target' ? offeredWorkflow?.guard ?? this.workflowGuard?.(action) : undefined
     if (action.kind==='workflow-target' && (!workflowGuard || !workflowGuard())) return uiDriveFailure('stale')
     let collectionLifetime: AbortSignal | undefined
     if (action.kind === 'open-collection') {
@@ -363,7 +394,7 @@ export class UiDrive {
     const expires = performance.now() + this.timeoutMs
     const request: UiDriveRequest = { type: 'ui-request', id: randomUUID(), windowId: seat.id, home: this.root, action, expiresAt: Date.now() + this.timeoutMs }
     return new Promise(resolve => {
-      const call: Pending = { reviewedDeclaration, reviewedLifetime, socket, seat, request, beforeLayout, canonicalHome, epoch, yoloOffer, resolve, expires, collectionLifetime, goalBinding, workflowGuard:workflowGuard??undefined,
+      const call: Pending = { reviewedDeclaration, reviewedLifetime, socket, seat, request, beforeLayout, canonicalHome, epoch, yoloOffer, resolve, expires, collectionLifetime, goalBinding, workflowGuard:workflowGuard??undefined,spotlightScreen,
         timer: setTimeout(() => this.finish(call, uiDriveFailure('timeout')), this.timeoutMs),
       }
       this.pending = call
@@ -427,6 +458,18 @@ export class UiDrive {
       return this.finish(call, { ok: true, windowId: seat.id, home: call.canonicalHome, view })
     }
     if (!call.epoch) return fail('stale')
+    if (action.kind === 'shortcut-sheet' || Object.hasOwn(view,'shortcutSheet')) {
+      if (!matchesShortcutSheet(action,view)) return fail('invalid')
+      if (view.revision<seat.revision) return fail('stale')
+      seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (action.kind === 'review-workspace' && action.family==='shortcuts' || view.reviewWorkspace?.action.family==='shortcuts') {
+      if (!matchesReviewWorkspace(action,view)) return fail('invalid')
+      if (view.revision<seat.revision) return fail('stale')
+      seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
     if (action.kind === 'skills-drive' || Object.hasOwn(view,'skillsDrive')) {
       if (!matchesSkillsDrive(action,view)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')
@@ -721,10 +764,12 @@ export class UiDrive {
     // A window may publish integration evidence only in answer to that exact named request.
     if (Boolean(view.homeGuide) !== (action.kind === 'home-guide') || (action.kind === 'home-guide' && view.homeGuide?.surface !== action.surface)) return fail('invalid')
     if (Boolean(view.home) !== (action.kind === 'home-show') || Boolean(view.homeChoice) !== (action.kind === 'home-choose') || (action.kind === 'home-choose' && view.homeChoice?.ref !== action.ref)) return fail('invalid')
+    if (call.spotlightScreen && (call.spotlightScreen.lifetime.aborted || this.spotlightScreenLifetime?.(call.spotlightScreen.id,call.spotlightScreen.screen)!==call.spotlightScreen.lifetime)) return fail('stale')
+    if (call.spotlightScreen && (view.screen!=='integration-screen'||view.integrationRoute?.id!==call.spotlightScreen.id||view.integrationRoute.screen!==call.spotlightScreen.screen||view.selection!==`integration-screen:${call.spotlightScreen.screen}`||view.overlay||view.surface||view.overlayStack?.length)) return fail('invalid')
     const namedOpen = action.kind === 'shell' && action.op === 'open-target' && action.target === 'integration'
     const pin = action.kind === 'shell' && action.op === 'integration-menu'
     const inspect = action.kind === 'shell' && action.op === 'integration-capabilities'
-    if ((view.integrationRoute && !namedOpen) || (view.integrationMenu && !pin) || (view.integrationCapabilities && !inspect)) return fail('invalid')
+    if ((view.integrationRoute && !namedOpen && !call.spotlightScreen) || (view.integrationMenu && !pin) || (view.integrationCapabilities && !inspect)) return fail('invalid')
     const reviewed = action.kind === 'shell' && (action.op === 'integration-controls' || action.op === 'integration-choose')
     if (Boolean(view.integrationControls) !== reviewed || (view.integrationNavigation && (!reviewed || action.op !== 'integration-choose'))) return fail('invalid')
     if (reviewed) {
@@ -759,6 +804,29 @@ export class UiDrive {
     if (view.revision < seat.revision || (action.kind === 'open' && view.screen !== action.screen)) return fail('stale')
     seat.revision = view.revision
     if (reviewed && action.op === 'integration-controls' && view.integrationControls?.status === 'observed' && call.reviewedDeclaration && call.reviewedLifetime) seat.reviewedOffer = {id:action.id,screen:action.screen,declaration:call.reviewedDeclaration,lifetime:call.reviewedLifetime,refs:view.integrationControls.controls.flatMap(row=>row.ref ? [row.ref] : [])}
+    if (view.surface === 'spotlight' && view.overlay === 'spotlight' && view.overlayStack?.length === 1 && view.overlayStack[0] === 'spotlight' && view.controls) {
+      if (seat.workflowOfferRevision !== view.revision) { seat.workflowOffers = new Map(); seat.workflowOfferRevision = view.revision }
+      const offers = seat.workflowOffers ??= new Map()
+      if(seat.spotlightScreenOfferRevision!==view.revision){seat.spotlightScreenOffers=new Map();seat.spotlightScreenOfferRevision=view.revision}
+      const screenOffers=seat.spotlightScreenOffers??=new Map()
+      for (const control of view.controls) {
+        if(control.workflowId){
+          if(!offers.has(control.ref)){if(offers.size>=128)return fail('invalid');offers.set(control.ref,this.workflowOffer?.(control.workflowId,control.ref)??null)}
+          const offer=offers.get(control.ref)
+          if(!offer||!offer.guard()||offer.action.id!==control.workflowId){delete control.workflowId;control.disabled=true;control.gestures=[]}
+        }
+        if(control.integrationTarget){
+          const {id,screen}=control.integrationTarget
+          if(!screenOffers.has(control.ref)){
+            if(screenOffers.size>=128)return fail('invalid')
+            const lifetime=this.spotlightScreenLifetime?.(id,screen)
+            screenOffers.set(control.ref,lifetime&&!lifetime.aborted?{id,screen,lifetime}:null)
+          }
+          const offer=screenOffers.get(control.ref)
+          if(!offer||offer.id!==id||offer.screen!==screen||offer.lifetime.aborted||this.spotlightScreenLifetime?.(offer.id,offer.screen)!==offer.lifetime){delete control.integrationTarget;control.disabled=true;control.gestures=[]}
+        }
+      }
+    }
     const observed = view.visible ? { ...view, selection: view.overlay || view.overlayStack?.length ? null : view.selection } : { screen: view.screen, revision: view.revision, visible: false, focus: null, overlay: null, selection: null }
     this.finish(call, { ok: true, windowId: seat.id, home: call.canonicalHome, view: observed })
   }
