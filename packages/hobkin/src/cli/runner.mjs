@@ -465,7 +465,7 @@ export class HobkinRunner {
   }
 
   /** Changes one routine's file between ticks (`changeSchedule`), so the next snapshot already has it. */
-  change(scheduleId, change) {
+  change(scheduleId, change, observedSwitchDefinition) {
     return this.serialize(async () => {
       if (this.stopped) throw Error('Runner has stopped');
       if (Object.hasOwn(change, 'delete')) {
@@ -473,7 +473,7 @@ export class HobkinRunner {
         if (Object.values(state.runs).some(run => run.scheduleId === scheduleId && run.status === 'running')
           || [...this.jobs.keys()].some(id => state.runs[id]?.scheduleId === scheduleId)) throw Error('Routine is already running.');
       }
-      const changed = changeSchedule(this.root, scheduleId, change, new Date(this.now()));
+      const changed = changeSchedule(this.root, scheduleId, typeof observedSwitchDefinition === 'string' && Object.keys(change).length === 1 && typeof change.enabled === 'boolean' ? { ...change, expectedDefinition: observedSwitchDefinition } : change, new Date(this.now()));
       this.loaded = this.loadAll();
       return changed;
     });
@@ -483,7 +483,7 @@ export class HobkinRunner {
    * Starts one run of a workflow now, as its integration asks: on a press, after a command, or from its own code. `input`
    * goes into the run's context as it is. Several runs of one workflow may run at once, each taking a place as a check does.
    */
-  startWorkflow(id, input) {
+  startWorkflow(id, input, verify = undefined) {
     return this.serialize(async () => {
       if (this.stopped) throw Error('Runner has stopped');
       let given;
@@ -499,10 +499,11 @@ export class HobkinRunner {
       if (!workflow.enabled) throw Error('That workflow is turned off.');
       const state = await this.runtime.state();
       if (this.scheduledJobCount(state) >= this.config.concurrency) throw Error('Background capacity is full.');
+      if (verify && !verify(workflow)) throw Error('Workflow handoff is stale.');
       const run = `once:${createHash('sha256').update(randomUUID()).digest('hex')}`;
       const accepted = Promise.withResolvers();
       const occurrence = { id: run, requestedAt: new Date(this.now()).toISOString(), trigger: 'manual' };
-      const { work } = await this.startNative(workflow, occurrence, state, undefined, accepted.resolve, { input: given });
+      const { work } = await this.startNative(workflow, occurrence, state, undefined, accepted.resolve, { input: given, verify });
       await Promise.race([accepted.promise, work.then(() => {
         throw Error(this.lastError ?? 'Dispatch failed before admission.');
       })]);
@@ -511,11 +512,13 @@ export class HobkinRunner {
   }
 
   /** Turns a workflow on or off, in the home: its file is never written. */
-  setWorkflowEnabled(id, enabled) {
+  setWorkflowEnabled(id, enabled, verify = undefined) {
     return this.serialize(async () => {
       if (this.stopped) throw Error('Runner has stopped');
       if (typeof enabled !== 'boolean') throw Error('Say whether the workflow is on: true or false.');
-      if (!this.loadAll().schedules.some(item => item.integration && item.id === id)) throw Error('Unknown workflow.');
+      const workflow = this.loadAll().schedules.find(item => item.integration && item.id === id);
+      if (!workflow) throw Error('Unknown workflow.');
+      if (verify && !verify(workflow)) throw Error('Workflow handoff is stale.');
       switchWorkflow(this.root, id, enabled, new Date(this.now()));
       this.loaded = this.loadAll();
       return { id, enabled };
@@ -532,7 +535,7 @@ export class HobkinRunner {
     });
   }
 
-  async startNative(schedule, occurrence, state, signal, onAdmitted, { input = occurrence.occasion ? { occasion: occurrence.occasion } : undefined } = {}) {
+  async startNative(schedule, occurrence, state, signal, onAdmitted, { input = occurrence.occasion ? { occasion: occurrence.occasion } : undefined, verify = undefined } = {}) {
     if (schedule.harness !== 'pi') throw Error('Execution requires an explicit Pi binding.');
     const history = Object.values(state.runs)
       .filter(run => run.scheduleId === schedule.id && run.status !== 'running')
@@ -558,6 +561,7 @@ export class HobkinRunner {
       throw Error('Routine changed during preflight; not dispatched');
     }
     signal?.throwIfAborted();
+    if (verify && !verify(current)) throw Error('Workflow handoff is stale.');
     if (this.stopped) throw Error('Runner has stopped');
     const inbox = Promise.withResolvers();
     inbox.promise.catch(() => {});
@@ -578,6 +582,7 @@ export class HobkinRunner {
       if (!admitted || JSON.stringify(admitted) !== JSON.stringify(schedule)) {
         throw Error('Routine changed before provider dispatch');
       }
+      if (verify && !verify(admitted)) throw Error('Workflow handoff is stale before provider dispatch.');
       if (occurrence.trigger !== 'manual' && schedule.window && dueOccurrence(schedule, this.now())?.id !== occurrence.id) {
         return {
           status: 'incomplete',
@@ -599,6 +604,10 @@ export class HobkinRunner {
       }, {
         onEvent: event => this.onActivity(occurrence.id, event),
         onReady: send => inbox.resolve(send),
+        ...(verify ? { verifyWorkflow: () => {
+          const selected = this.loadAll().schedules.find(item => item.id === schedule.id);
+          return !!selected && JSON.stringify(selected) === JSON.stringify(schedule) && verify(selected);
+        } } : {}),
       });
     }, onAdmitted);
   }

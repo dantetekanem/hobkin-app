@@ -1,0 +1,12 @@
+export type RoutineEntityWindowAction = {kind:'routine-window';op:'inspect'|'run'|'enable'|'disable'|'schedule'|'prompt'|'history'|'latest-report'|'scratch-memory'|'warm-memory'|'compiled-memory'|'row'|'timeline'|'sky';id:string};
+export type RoutineListWindowAction = {kind:'routine-window';op:'view';id:'all'|'week'|null}|{kind:'routine-window';op:'group-expand'|'group-collapse';id:string};
+export type RoutineWindowAction = RoutineEntityWindowAction | RoutineListWindowAction;
+export type RoutineGroupReceipt = {ref:string;group:'daily'|'weekly'|'monthly'|'once'|'annual';expanded:boolean};
+export type RoutineWindowReceipt = {id:string;op:RoutineEntityWindowAction['op'];status:'read-only'|'requires your click';enabled:boolean;occurrences:string[];reportId?:string|null;handoff?:string}|{id:string|null;op:RoutineListWindowAction['op'];status:'read-only';view:'all'|'week';groups:RoutineGroupReceipt[]};
+export const ROUTINE_WINDOW_HELP:string;
+export function parseRoutineWindowArgs(args:string[]):{action:RoutineWindowAction;json:boolean};
+export function isRoutineWindowAction(v:unknown):v is RoutineWindowAction;
+export function isRoutineWindowReceipt(v:unknown):v is RoutineWindowReceipt;
+export function matchesRoutineWindowReceipt(action:unknown,v:unknown):v is RoutineWindowReceipt;
+export function routineReceiptView(action:unknown,view:unknown):boolean;
+export function isRoutineReceiptView(view:unknown):boolean;

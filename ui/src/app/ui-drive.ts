@@ -7,10 +7,16 @@ import { isProjectWindowView, projectWindowScreen } from 'hobkin/src/cli/work/pr
 import type { ProjectWindowLanding } from './project-window.ts'
 import type { focusVoiceSettings } from '@/features/settings/voice-settings-window.ts'
 import type { mountedVoiceWindow } from '@/features/voice/window.ts'
+import { isRoutineExactAction, matchesRoutineExact } from 'hobkin/src/cli/routine-exact-contract.mjs'
+import { isRoutineOutcomeAction, matchesRoutineOutcomeView } from 'hobkin/src/cli/routine-outcome-contract.mjs'
+import { readRoutineOutcome, routineOutcomeSlot } from './routine-outcome.ts'
 import { isBriefingAction, isBriefingView, type BriefingReceipt } from 'hobkin/src/cli/report-briefing-contract.mjs'
 import { matchesNativeWindow, type NativeWindowAction, type NativeWindowReceipt } from 'hobkin/src/cli/native-window-contract.mjs'
 import { matchesAlertWindowReceipt, isAlertWindowView, type AlertWindowAction, type AlertWindowReceipt } from '#shared/protocol/ui-drive-alerts.ts'
 import { matchesUpdateWindowReceipt, isUpdateWindowView, type UpdateWindowAction, type UpdateWindowReceipt } from '#shared/protocol/ui-drive-update.ts'
+import { isRoutineWindowAction, routineReceiptView, type RoutineWindowAction, type RoutineWindowReceipt } from 'hobkin/src/cli/routine-window-contract.mjs'
+import { isRoutineDefinitionAction, type RoutineDefinitionAction, type RoutineDefinitionReceipt } from 'hobkin/src/cli/routine-definition-contract.mjs'
+import { isWorkflowTargetAction, matchesWorkflowTarget, type WorkflowTargetAction, type WorkflowTargetReceipt } from 'hobkin/src/cli/workflow-target-contract.mjs'
 import { matchesActionWindow, type ActionWindowAction, type ActionWindowReceipt } from 'hobkin/src/cli/action-window-contract.mjs'
 import { isBrowseReportsAction, matchesBrowseReports, type BrowseReportsAction, type BrowseReportsReceipt } from 'hobkin/src/cli/report-browse-contract.mjs'
 import type { HomeGuide } from '#shared/protocol/ui-drive-home.ts'
@@ -80,6 +86,7 @@ interface WindowPort {
   driveAlerts?(action:AlertWindowAction,mayAct:()=>boolean): Promise<AlertWindowReceipt>
   driveUpdate?(action:UpdateWindowAction,mayAct:()=>boolean): Promise<UpdateWindowReceipt>
   setupProject?(action:SetupProjectAction,before:UiDriveObservation,mayAct:()=>boolean):ShellLanding|undefined
+  routineExact?: ReturnType<typeof import('./routine-exact-window.ts').mountedRoutineExact>
   homeGuide?(surface: HomeGuide['surface'], before:UiDriveObservation): {value:HomeGuide;controls:Map<string,HTMLButtonElement>;owner:object} | undefined
   homeDraft?(): string
   homeControl?(owner: object, widget: string, id: string, destination: string): HTMLButtonElement | undefined
@@ -95,6 +102,9 @@ interface WindowPort {
   openChat?(action: ChatWindowAction, before:UiDriveObservation, mayAct:()=>boolean): ((next:UiDriveObservation)=>ChatWindowReceipt|'pending'|'unavailable') | undefined
   openHistory?(action: HistoryWindowAction, before: UiDriveObservation, mayAct: () => boolean): ((next: UiDriveObservation) => 'pending'|'landed'|'unavailable') | undefined
   openBriefing?(before:UiDriveObservation,mayAct:()=>boolean): ((next:UiDriveObservation)=>BriefingReceipt|'pending'|'unavailable')|undefined
+  openRoutineWindow?(action:RoutineWindowAction,before:UiDriveObservation,mayAct:()=>boolean):((next:UiDriveObservation)=>RoutineWindowReceipt|'pending'|'unavailable')|undefined
+  openRoutineDefinition?(action:RoutineDefinitionAction,before:UiDriveObservation,mayAct:()=>boolean):((next:UiDriveObservation)=>RoutineDefinitionReceipt|'pending'|'unavailable')|undefined
+  openWorkflowTarget?(action:WorkflowTargetAction,before:UiDriveObservation,mayAct:()=>boolean):((next:UiDriveObservation)=>WorkflowTargetReceipt|'pending'|'unavailable')|undefined
   openActions?(action:ActionWindowAction,before:UiDriveObservation,mayAct:()=>boolean): ((next:UiDriveObservation)=>ActionWindowReceipt|'pending'|'unavailable')|undefined
   openReportBrowse?(action:BrowseReportsAction,before:UiDriveObservation,mayAct:()=>boolean): ((next:UiDriveObservation)=>BrowseReportsReceipt|'pending'|'unavailable')|undefined
   openReport?(action: OpenReportAction, before: UiDriveObservation, mayAct: () => boolean): ReportLanding | undefined
@@ -164,6 +174,8 @@ export function createUiDrive(port: WindowPort) {
     const nextIntent = port.takeover?.()
     if (nextIntent !== intent) { revoke(); intent = nextIntent }
     const next = port.observe()
+    port.routineExact?.verify(next)
+    routineOutcomeSlot.observeSeat(epoch,next.owner,next.visible && next.routeKey==='routines' && !next.overlay && !next.overlayStack?.length && !next.surface)
     if (!busy) port.openLayout?.verify(next)
     if (busy && (!next.visible || (guideNavigation ? guideNavigation==='tour' ? Boolean(next.overlay && next.overlay!=='tour' || next.overlayStack?.some(layer=>layer!=='tour') || (next.overlayStack?.length ?? 0)>1) : Boolean(next.overlay||next.overlayStack?.length||next.surface) : canvasNavigation ? !next.canvasWindowClear || Boolean(next.surface) : (ludicrousNavigation || collectionNavigation || layoutNavigation) ? protectedView(next) || next.surface : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : agentChildNavigation && next.overlay === 'dialog' && next.overlayStack?.length === 1 && next.overlayStack[0] === 'popover' ? false : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
     if (previous && !same(previous, next)) revoke()
@@ -178,18 +190,20 @@ export function createUiDrive(port: WindowPort) {
   }
   const stopRoute = port.subscribeView(() => {
     const next = currentRoute()
-    if (next !== route) { route = next; routeChanges++; revoke(); if (watchSettings || watchReport || port.openLayout?.hasReference()) capture() }
-    else if (!disposed && (busy || (refs.size > 0 || homeRefs.size > 0 || projectOfferRevision!==undefined) || port.openLayout?.hasReference())) capture()
+    if (next !== route) { route = next; routeChanges++; revoke(); port.routineExact?.reset(); if (next!=='routines') routineOutcomeSlot.revokeSeat(epoch); if (watchSettings || watchReport || port.routineExact?.hasReference() || port.openLayout?.hasReference()) capture() }
+    else if (!disposed && (busy || (refs.size > 0 || homeRefs.size > 0 || projectOfferRevision!==undefined) || port.routineExact?.hasReference() || port.openLayout?.hasReference() || routineOutcomeSlot.watching(epoch))) capture()
   })
   // Passive window changes matter while navigation is pending or refs have been entitled; other reads capture on demand.
-  const stopObservation = port.watchObservation?.(() => { if (!disposed && (busy || (refs.size > 0 || homeRefs.size > 0 || projectOfferRevision!==undefined) || port.openLayout?.hasReference())) capture() })
+  const stopObservation = port.watchObservation?.(() => { if (!disposed && (busy || (refs.size > 0 || homeRefs.size > 0 || projectOfferRevision!==undefined) || port.routineExact?.hasReference() || port.openLayout?.hasReference() || routineOutcomeSlot.watching(epoch))) capture() })
   const dispose = () => {
     if (disposed) return
     disposed = true
     reloadPending=undefined
+    routineOutcomeSlot.revokeSeat(epoch)
     settingsController?.abort()
     refs.clear()
     homeRefs.clear()
+    port.routineExact?.reset()
     stopRoute()
     stopObservation?.()
   }
@@ -555,6 +569,75 @@ export function createUiDrive(port: WindowPort) {
         } while (now() < deadline)
         return fail('timeout', 'The requested history view was not observed in time.')
       } finally { busy = false }
+    }
+    if (action.kind === 'routine-exact') {
+      if(!isRoutineExactAction(action)||!canIntegrate(before)||before.routeKey!=='routines'||!port.routineExact)return unavailable()
+      busy=true
+      const routeAt=routeChanges, intentAt=port.takeover?.(), deadline=now()+2500
+      let covered=false
+      const track=(next:UiDriveObservation)=>{if(!canIntegrate(next)||next.owner!==before.owner||next.routeKey!=='routines')covered=true}
+      watchReport=track
+      const mayAct=()=>!disposed&&!signal?.aborted&&(wireReady?.()??true)&&!covered&&now()<deadline&&routeAt===routeChanges&&intentAt===port.takeover?.()
+      try {
+        const landing=port.routineExact.open(action,before,mayAct)
+        if(!landing)return unavailable()
+        do {
+          if(!mayAct())return stale()
+          const status=landing(capture())
+          if(!mayAct()||status==='unavailable')return unavailable()
+          if(status!=='pending'){
+            capture()
+            if(!mayAct())return stale()
+            const view:UiDriveView={screen:'routines',revision,visible:true,focus:null,overlay:null,selection:null,overlayStack:[],routineExact:status}
+            return matchesRoutineExact(action,view)?{ok:true,view}:unavailable()
+          }
+          await port.wait()
+        }while(now()<deadline)
+        return fail('timeout','The exact routine navigation was not observed in time.')
+      }finally{watchReport=undefined;busy=false}
+    }
+    if (action.kind === 'routine-outcome') {
+      if (!isRoutineOutcomeAction(action) || !currentWindow(before) || before.routeKey!=='routines' || protectedView(before) || before.surface || !(wireReady?.()??true)) return unavailable()
+      const view:UiDriveView={screen:'routines',revision,visible:true,focus:null,overlay:null,selection:null,overlayStack:[],routineOutcome:readRoutineOutcome(action,before.owner!,epoch)}
+      return matchesRoutineOutcomeView(action,view)?{ok:true,view}:unavailable()
+    }
+    if (action.kind === 'routine-window' || action.kind === 'routine-definition' || action.kind === 'workflow-target') {
+      if (!(isRoutineWindowAction(action)||isRoutineDefinitionAction(action)||isWorkflowTargetAction(action))) return unavailable()
+      if (!currentWindow(before) || protectedView(before) || before.surface) return unavailable()
+      busy=true
+      const routeAt=routeChanges,intentAt=port.takeover?.(),deadline=now()+2500
+      let owner=before.routeKey==='routines'?before.owner:null,covered=false,replaced=false
+      const track=(next:UiDriveObservation)=>{
+        if (!next.visible || protectedView(next) || next.surface) covered=true
+        if (owner && (next.owner!==owner || next.routeKey!=='routines')) replaced=true
+        else if (next.owner && next.routeKey==='routines') owner=next.owner
+      }
+      watchReport=track
+      const mayAct=()=>watchReport===track&&!disposed&&!signal?.aborted&&(wireReady?.()??true)&&now()<deadline&&!covered&&!replaced&&intentAt===port.takeover?.()&&(routeChanges===routeAt&&currentRoute()===before.routeKey || before.routeKey!=='routines'&&routeChanges===routeAt+1&&currentRoute()==='routines')
+      try {
+        const landing=action.kind==='routine-window'?port.openRoutineWindow?.(action,before,mayAct):action.kind==='routine-definition'?port.openRoutineDefinition?.(action,before,mayAct):port.openWorkflowTarget?.(action,before,mayAct)
+        if (!landing) return unavailable()
+        do {
+          if (!mayAct()) return stale()
+          const next=capture()
+          if (next.routeKey!=='routines' || !currentWindow(next)) { await port.wait(); continue }
+          if (!mayAct()) return stale()
+          const status=landing(next)
+          if (!mayAct()) return stale()
+          if (status==='unavailable') return unavailable()
+          if (status!=='pending') {
+            const after=capture()
+            if (!mayAct() || !currentWindow(after) || after.owner!==next.owner) return stale()
+            const base={screen:'routines',revision,visible:true,focus:null,overlay:null,selection:null,overlayStack:[]}
+            const view= {...base,...(action.kind==='routine-window'?{routineWindow:status}:action.kind==='routine-definition'?{routineDefinition:status}:{workflowTarget:status})} as UiDriveView
+            if (!(action.kind==='workflow-target'?matchesWorkflowTarget(action,view):routineReceiptView(action,view))) return unavailable()
+            if (action.kind!=='workflow-target' && 'handoff' in status && status.handoff && !routineOutcomeSlot.bind(status.handoff,epoch)) return unavailable()
+            return {ok:true,view}
+          }
+          await port.wait()
+        } while(now()<deadline)
+        return fail('timeout','The requested routine control was not observed in time.')
+      } finally { watchReport=undefined;busy=false }
     }
     if (action.kind === 'actions-window') {
       if (!port.openActions || !currentWindow(before) || protectedView(before) || before.surface) return unavailable()

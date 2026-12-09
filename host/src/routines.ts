@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { readCheckDetail } from 'hobkin/src/cli/checks.mjs'
+import { readCheckDetail, scheduleDefinition } from 'hobkin/src/cli/checks.mjs'
 import type { CommandArgs } from '#shared/commands/registry.ts'
 import type { RoutineDetailWire } from '#shared/protocol/routines.ts'
 import type { HostHandlers } from './commands.ts'
@@ -14,23 +14,23 @@ import type { HostHandlers } from './commands.ts'
 type RoutineChange =
   | Omit<CommandArgs<'routine.events'>, 'id'>
   | { delete: string }
-  | { enabled: boolean }
+  | { enabled: boolean; expectedDefinition?: string }
   | { category: string | null }
-  | Pick<CommandArgs<'routine.times'>, 'at' | 'window'>
+  | Pick<CommandArgs<'routine.times'>, 'at' | 'window' | 'expectedDefinition'>
 
 /** What the host needs of hobkin's application for its routines. */
 export interface RoutinesApp {
   runner: object
-  runtime?: { directory: string }
+  runtime?: { directory: string; document?: () => Promise<unknown> }
   snapshot?: { schedules?: unknown[]; reports?: unknown[] }
   refresh(): Promise<unknown>
 }
 
 /** hobkin's runner, as far as routines call it. `hobkin-work.d.ts` types it only as far as Work calls it. */
 interface RoutineRunner {
-  trigger(scheduleId: string, requestId: string): Promise<{ id: string }>
+  trigger(scheduleId: string, requestId: string): Promise<{ id: string; status?: string; replay?: boolean }>
   answerRoutineAlert(answer: Omit<CommandArgs<'routine.alertAnswer'>, 'home'>): Promise<void>
-  change(scheduleId: string, change: RoutineChange): Promise<unknown>
+  change(scheduleId: string, change: RoutineChange, observedSwitchDefinition?: string): Promise<unknown>
 }
 const runnerOf = (hobkin: RoutinesApp) => hobkin.runner as RoutineRunner
 
@@ -48,6 +48,17 @@ export function routineHandlers({ app, home }: { app: () => RoutinesApp; home: (
       // Each press is a request of its own. hobkin refuses another while the routine runs.
       const started = await runnerOf(hobkin).trigger(id, `client:${randomUUID()}`)
       await hobkin.refresh()
+      // Evidence for the same native response only. The exact admitted ID, not latest/by-routine,
+      // identifies the runtime record and its definition. Older runtimes may not supply this proof.
+      try {
+        if (started.status==='running' && !started.replay && /^once:[a-f0-9]{64}$/.test(started.id) && hobkin.runtime?.document) {
+          const document=await hobkin.runtime.document() as {runs?:Record<string,{id?:unknown;kind?:unknown;trigger?:unknown;scheduleId?:unknown;definition?:unknown}>}|null
+          const row=document?.runs?.[started.id]
+          if (row?.id===started.id && row.kind==='background' && row.trigger==='manual' && row.scheduleId===id && typeof row.definition==='string' && /^[a-f0-9]{64}$/.test(row.definition)) {
+            return {run:started.id,definition:row.definition,admission:'running'} as const
+          }
+        }
+      } catch { /* The existing native run result remains available without exact-version proof. */ }
       return { run: started.id }
     },
     'routine.alertAnswer': async ({ home: expectedHome, ...answer }) => {
@@ -64,9 +75,21 @@ export function routineHandlers({ app, home }: { app: () => RoutinesApp; home: (
       await hobkin.refresh()
       return { id, deleted: true }
     },
-    'routine.enable': ({ id, enabled }) => change(id, { enabled }),
+    'routine.enable': async ({ id, enabled }) => {
+      const hobkin = app()
+      const rows = hobkin.snapshot?.schedules?.filter(row => (row as {id?:unknown}|null)?.id === id) ?? []
+      const before = rows.length === 1 ? rows[0] as Record<string,unknown> : undefined
+      const expectedDefinition = before ? scheduleDefinition(before) : undefined
+      if (!expectedDefinition || !/^[a-f0-9]{64}$/.test(expectedDefinition) || before?.enabled === enabled) return change(id, { enabled })
+      const result = await runnerOf(hobkin).change(id, { enabled }, expectedDefinition) as {id?:unknown;enabled?:unknown;previousEnabled?:unknown;previousDefinition?:unknown;definition?:unknown}|null
+      await hobkin.refresh()
+      if (result?.id === id && result.enabled === enabled && result.previousEnabled === !enabled && result.previousDefinition === expectedDefinition && typeof result.definition === 'string' && /^[a-f0-9]{64}$/.test(result.definition) && result.definition !== expectedDefinition) {
+        return {ok:true, previousDefinition:expectedDefinition, definition:result.definition, enabled} as const
+      }
+      return {ok:true} as const
+    },
     'routine.events': ({ id, ...edit }) => change(id, edit),
-    'routine.times': ({ id, at, window }) => change(id, window ? { window } : { at }),
+    'routine.times': ({ id, at, window, expectedDefinition }) => change(id, { ...(window ? { window } : { at }), ...(expectedDefinition === undefined ? {} : { expectedDefinition }) }),
     'routine.category': ({ id, category }) => change(id, { category }),
     'routine.detail': ({ id }): RoutineDetailWire => {
       const hobkin = app()

@@ -15,11 +15,11 @@ export function useWorkflows(integration?: string): readonly WorkflowRow[] {
 }
 
 /** Starts one run of a workflow now, by its id `<integration>/<name>`. Rejects with the host's reason. */
-export function runWorkflow(id: string): Promise<{ run: string }> {
-  return runCommand('workflow.run', { id })
+export function runWorkflow(id: string, handoff?: string): Promise<{ run: string }> {
+  return runCommand('workflow.run', { id, ...(handoff ? {handoff} : {}) })
 }
 
 /** Turns a workflow on or off. Rejects with the host's reason. */
-export function setWorkflowEnabled(id: string, on: boolean): Promise<{ id: string; enabled: boolean }> {
-  return runCommand('workflow.enable', { id, on })
+export function setWorkflowEnabled(id: string, on: boolean, handoff?: string): Promise<{ id: string; enabled: boolean }> {
+  return runCommand('workflow.enable', { id, on, ...(handoff ? {handoff} : {}) })
 }

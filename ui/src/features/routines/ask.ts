@@ -35,7 +35,7 @@ interface Draft {
  * The draft with a suggestion in it. An empty draft takes it as it is. Typed words stay, with the suggestion below them
  * after a blank line, unless they already end with it.
  */
-function draftWith(written: string, suggestion: string): string {
+export function draftWith(written: string, suggestion: string): string {
   const kept = written.trimEnd()
   if (!kept.trim()) return suggestion
   if (kept.endsWith(suggestion)) return written
@@ -60,19 +60,24 @@ export function watchRoutineSuggestion(draft: Draft, focus: () => void): () => v
   return unsubscribe
 }
 
+export const firstRoutineSuggestion = 'Help me set up my first routine. Ask me what it should check and when it should run.'
+export const newRoutineSuggestion = 'Help me set up a new routine. Ask me what it should check and when it should run.'
+export const templateSuggestion = (template: RoutineTemplate) => `Set up the ${template.title} routine from your templates (template ${template.id}@${template.version}). Ask me what it needs.`
+export const repairSuggestion = (file: string, problem: string) => `The routine file ${file} does not load: ${problem}. Can you fix it?`
+
 /** The one action of the empty screen: ask hobkin for a first routine. */
 export function askForFirstRoutine(): void {
-  suggestMessage('Help me set up my first routine. Ask me what it should check and when it should run.')
+  suggestMessage(firstRoutineSuggestion)
 }
 
 export function askForNewRoutine(): void {
-  suggestMessage('Help me set up a new routine. Ask me what it should check and when it should run.')
+  suggestMessage(newRoutineSuggestion)
 }
 
 export function askForTemplate(template: RoutineTemplate): void {
-  suggestMessage(`Set up the ${template.title} routine from your templates. Ask me what it needs.`)
+  suggestMessage(templateSuggestion(template))
 }
 
 export function askToFix(file: string, problem: string): void {
-  suggestMessage(`The routine file ${file} does not load: ${problem}. Can you fix it?`)
+  suggestMessage(repairSuggestion(file, problem))
 }

@@ -407,6 +407,12 @@ export class IntegrationHost {
     if (guard) this.publishChange() // Same turn as the commit; do not recheck a guard against the new active state.
   }
 
+  /** The exact active contribution lifetime, for observation and non-executing workflow handoffs. */
+  workflowLifetime(id: string): AbortSignal | undefined {
+    const active = this.installed.get(id)?.active
+    return !this.closed && !this.pauses.has(id) && active?.workflows && !active.lifetime.signal.aborted ? active.lifetime.signal : undefined
+  }
+
   /** Pin a bundled collection's exact running host part across a window round trip. */
   operatorCollectionLifetime(id: string, collection: string): AbortSignal | undefined {
     const entry = this.installed.get(id), active = entry?.active

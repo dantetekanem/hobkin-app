@@ -2,7 +2,7 @@ import fs, { existsSync, lstatSync, readdirSync, renameSync, symlinkSync, unlink
 import { isAbsolute, join } from 'node:path';
 import { parseCompatibility } from './legacy-schedules.mjs';
 import { writePrivate } from './reports.mjs';
-import { readVersioned } from './file-version.mjs';
+import { fileVersion, readVersioned } from './file-version.mjs';
 import { scheduleDefinition } from './checks.mjs';
 
 import { validateAnnual, stampEvents } from './annual.mjs';
@@ -23,6 +23,13 @@ const controls = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/;
 const text = value => typeof value === 'string' && value.trim().length > 0 && !controls.test(value);
 const frontMatter = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/;
 const changeable = ['enabled', 'at', 'window', 'category', 'memoryPolicy'];
+const commitGuard = Symbol('routine-timing-guard');
+
+/** The authenticated timing seat pins the current home until the native runner writes the definition. */
+export function guardedTimingChange(change, guard) {
+  if (typeof guard !== 'function' || typeof change.expectedDefinition !== 'string') throw Error('Timing save requires a pinned definition.');
+  return { ...change, [commitGuard]: guard };
+}
 
 export function validateMemoryPolicy(policy) {
   if (policy === undefined) return;
@@ -216,36 +223,58 @@ export function changeSchedule(root, id, change, now = new Date()) {
   if (deleting && Object.keys(change).length !== 1) throw Error('Only deletion may be requested with a definition.');
   const editingEvents = Object.hasOwn(change, 'events');
   if (editingEvents && Object.keys(change).some(key => !['at', 'events', 'expectedDefinition'].includes(key))) throw Error('Invalid occasion edit.');
-  if (!deleting && !editingEvents && (!Object.keys(change).length || Object.keys(change).some(key => !changeable.includes(key)))) throw Error('Only enabled, at, window, category or memoryPolicy change here.');
+  const timing = Object.hasOwn(change, 'at') || Object.hasOwn(change, 'window');
+  const versionedSwitch = Object.hasOwn(change, 'enabled') && Object.hasOwn(change, 'expectedDefinition');
+  if (versionedSwitch && (Object.keys(change).length !== 2 || typeof change.enabled !== 'boolean')) throw Error('Invalid versioned switch.');
+  const versionedTiming = !editingEvents && timing && Object.hasOwn(change, 'expectedDefinition');
+  if (versionedTiming && Object.keys(change).some(key => !['at', 'window', 'expectedDefinition'].includes(key))) throw Error('Invalid timing edit.');
+  if (!deleting && !editingEvents && !versionedTiming && !versionedSwitch && (!Object.keys(change).length || Object.keys(change).some(key => !changeable.includes(key)))) throw Error('Only enabled, at, window, category or memoryPolicy change here.');
+  if ('at' in change && 'window' in change) throw Error('Choose at or window, not both.');
   const schedule = loadSchedules(root).schedules.find(item => item.id === id && item.cadence !== 'compatibility');
   if (!schedule) throw Error('Unknown exact native routine ID; list candidates first.');
 
   if (deleting) {
-    if (change.delete !== scheduleDefinition(schedule)) throw Error('Routine definition changed; confirm the current routine before deleting.');
+    const version = fileVersion(schedule.path);
+    if (version === null || change.delete !== scheduleDefinition(schedule)) throw Error('Routine definition changed; confirm the current routine before deleting.');
+    const current = parseSchedule(fs.readFileSync(schedule.path, 'utf8'), schedule.cadence, schedule.path);
+    if (change.delete !== scheduleDefinition(current) || fileVersion(schedule.path) !== version) throw Error('Routine definition changed; confirm the current routine before deleting.');
     unlinkSync(schedule.path);
     return { id: schedule.id, deleted: true };
   }
-  const [, front, body] = fs.readFileSync(schedule.path, 'utf8').match(frontMatter);
+  const version = fileVersion(schedule.path);
+  if (version === null) throw Error('Routine definition changed; reopen it before saving.');
+  const original = fs.readFileSync(schedule.path, 'utf8');
+  const current = parseSchedule(original, schedule.cadence, schedule.path);
+  if (current.id !== id) throw Error('Routine definition changed; reopen it before saving.');
+  if ((editingEvents || versionedTiming || versionedSwitch) && (scheduleDefinition(current) !== change.expectedDefinition || scheduleDefinition(schedule) !== change.expectedDefinition)) {
+    throw Error('Routine definition changed; reopen the current routine before saving.');
+  }
+  const [, front, body] = original.match(frontMatter);
   const metadata = JSON.parse(front);
   if ('at' in change) delete metadata.window;
   if ('window' in change) delete metadata.at;
   if ('category' in change && change.category === null) delete metadata.category;
   if ('memoryPolicy' in change && change.memoryPolicy === null) delete metadata.memoryPolicy;
   if (editingEvents) {
-    if (schedule.cadence !== 'annual' || change.expectedDefinition !== scheduleDefinition(schedule)) throw Error('Routine changed; reopen the current occasions before saving.');
-    metadata.at = change.at ?? schedule.at;
-    metadata.events = stampEvents(schedule, change.events, metadata.at, now);
+    if (current.cadence !== 'annual') throw Error('Routine changed; reopen the current occasions before saving.');
+    metadata.at = change.at ?? current.at;
+    metadata.events = stampEvents(current, change.events, metadata.at, now);
   } else {
-    const applied = Object.fromEntries(Object.entries(change).filter(([, v]) => v !== null));
+    const applied = Object.fromEntries(Object.entries(change).filter(([key, v]) => key !== 'expectedDefinition' && v !== null));
     Object.assign(metadata, applied);
-    if (schedule.cadence === 'annual' && 'at' in change) metadata.events = stampEvents(schedule, schedule.events, change.at, now);
+    if (current.cadence === 'annual' && 'at' in change) metadata.events = stampEvents(current, current.events, change.at, now);
   }
-  if (change.enabled === true && !schedule.enabled) metadata.enabledAt = new Date(now).toISOString();
+  if (change.enabled === true && !current.enabled) metadata.enabledAt = new Date(now).toISOString();
   scheduleTimes(metadata);
   const source = `---\n${JSON.stringify(metadata, null, 2)}\n---\n${body}`;
   const changed = parseSchedule(source, schedule.cadence, schedule.path);
-  writePrivate(schedule.path, source);
-  return changed;
+  writePrivate(schedule.path, source, () => {
+    change[commitGuard]?.();
+    if (fileVersion(schedule.path) !== version) throw Error('Routine definition changed; reopen it before saving.');
+  });
+  return versionedSwitch && current.enabled !== changed.enabled
+    ? { id, enabled: changed.enabled, previousEnabled: current.enabled, previousDefinition: scheduleDefinition(current), definition: scheduleDefinition(changed) }
+    : changed;
 }
 
 /** A home keeps its old folder until a dashboard opens it, so a CLI call can never pull the folder out from under a running one. */

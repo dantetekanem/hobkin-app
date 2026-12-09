@@ -251,19 +251,23 @@ function reportDirectory(root) {
   return directory;
 }
 
-export function writePrivate(file, body) {
+export function writePrivate(file, body, beforeCommit) {
   const temporary = `${file}.${randomUUID()}.tmp`;
+  let created = false;
   try {
     const fd = openSync(temporary, 'wx', 0o600);
+    created = true;
     try {
       writeFileSync(fd, body);
       fsyncSync(fd);
     } finally {
       closeSync(fd);
     }
+    beforeCommit?.();
     renameSync(temporary, file);
+    created = false;
   } finally {
-    rmSync(temporary, { force: true });
+    if (created) rmSync(temporary, { force: true });
   }
   return file;
 }

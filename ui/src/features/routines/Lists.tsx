@@ -112,7 +112,10 @@ function RowButton({ routineId, anchor, label, walkable, onOpen, onLight }: RowB
       type="button"
       aria-label={label}
       data-stop={walkable ? '' : undefined}
+      data-routine-exact-timeline={anchor.startsWith("entry-") ? anchor.slice(6) : undefined}
       data-anchor={anchor}
+      data-routine-drive-target={anchor.startsWith("entry-") ? "timeline" : "row"}
+      data-routine-drive-id={routineId}
       tabIndex={walkable ? 0 : -1}
       onClick={onOpen}
       onKeyDown={(event) => {

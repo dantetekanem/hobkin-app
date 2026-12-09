@@ -6,10 +6,15 @@ import { isProjectWindowView } from 'hobkin/src/cli/work/project-window-view.mjs
 import { voiceSettingsAction, type VoiceSettingsFocusAction, type VoiceSettingsFocusReceipt } from 'hobkin/src/cli/voice-settings-contract.mjs'
 import { isVoiceFocusView, isVoiceWindowAction, isVoiceWindowView, type VoiceWindowAction, type VoiceWindowReceipt } from 'hobkin/src/cli/voice-window-contract.mjs'
 import { isBrowserChromeAction, isBrowserChromeView, type BrowserChromeAction, type BrowserChromeReceipt } from '../../packages/hobkin/src/cli/browser-chrome-contract.mjs'
+import { isRoutineExactAction, isRoutineExactView, type RoutineExactAction, type RoutineExactReceipt } from 'hobkin/src/cli/routine-exact-contract.mjs'
+import { isRoutineOutcomeAction, matchesRoutineOutcomeView, type RoutineOutcomeAction, type RoutineOutcomeReceipt } from 'hobkin/src/cli/routine-outcome-contract.mjs'
 import { isBriefingAction, isBriefingView, type BriefingAction, type BriefingReceipt } from 'hobkin/src/cli/report-briefing-contract.mjs'
 import { isNativeWindowAction, isNativeWindowView, type NativeWindowAction, type NativeWindowReceipt } from 'hobkin/src/cli/native-window-contract.mjs'
 import { isAlertWindowAction, isAlertWindowView, type AlertWindowAction, type AlertWindowReceipt } from './ui-drive-alerts.ts'
 import { isUpdateWindowAction, isUpdateWindowView, type UpdateWindowAction, type UpdateWindowReceipt } from './ui-drive-update.ts'
+import { isWorkflowTargetAction, matchesWorkflowTarget, type WorkflowTargetAction, type WorkflowTargetReceipt } from 'hobkin/src/cli/workflow-target-contract.mjs'
+import { isRoutineDefinitionAction, type RoutineDefinitionAction, type RoutineDefinitionReceipt } from 'hobkin/src/cli/routine-definition-contract.mjs'
+import { isRoutineWindowAction, isRoutineReceiptView, type RoutineWindowAction, type RoutineWindowReceipt } from 'hobkin/src/cli/routine-window-contract.mjs'
 import { isActionWindowAction, isActionWindowView, type ActionWindowAction, type ActionWindowReceipt } from 'hobkin/src/cli/action-window-contract.mjs'
 import { isCanvasToolbarAction, isCanvasToolbarView, type CanvasToolbarAction, type CanvasToolbarReceipt } from '../../packages/hobkin/src/cli/canvas-window-contract.mjs'
 import { isHomeChoiceView, isHomeGuideView, isHomeWindowView } from '../../packages/hobkin/src/cli/home-window-contract.mjs'
@@ -61,7 +66,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
+export type UiDriveAction = SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -144,6 +149,11 @@ export interface UiDriveView {
   homeChoice?: HomeChoice
   homeGuide?: HomeGuide
   setupProject?: SetupProjectAction
+  workflowTarget?: WorkflowTargetReceipt
+  routineExact?: RoutineExactReceipt
+  routineOutcome?: RoutineOutcomeReceipt
+  routineWindow?: RoutineWindowReceipt
+  routineDefinition?: RoutineDefinitionReceipt
   reportBrowse?: BrowseReportsReceipt
   reportBriefing?: BriefingReceipt
   collection?: CollectionDestination
@@ -220,6 +230,11 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
     case 'chat-window': return isChatWindowAction(value)
     case 'history-window': return isHistoryWindowAction(value)
     case 'report-briefing': return isBriefingAction(value)
+    case 'workflow-target': return isWorkflowTargetAction(value)
+    case 'routine-exact': return isRoutineExactAction(value)
+    case 'routine-outcome': return isRoutineOutcomeAction(value)
+    case 'routine-window': return isRoutineWindowAction(value)
+    case 'routine-definition': return isRoutineDefinitionAction(value)
     case 'report-browse': return isBrowseReportsAction(value)
     case 'open-report': return isUiDriveReportAction(value)
     case 'open-collection': return isCollectionAction(value)
@@ -342,6 +357,16 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (Object.hasOwn(value, 'chat')) return isChatWindowView(value)
   if (Object.hasOwn(value, 'history')) return isHistoryWindowView(value)
   if (Object.hasOwn(value,'reportBriefing')) return isBriefingView(value)
+  if (Object.hasOwn(value,'workflowTarget')) {
+    const r=value.workflowTarget
+    return record(r) && keys(value,'screen','revision','visible','focus','overlay','selection','overlayStack','workflowTarget') && Number.isSafeInteger(value.revision) && (value.revision as number)>=0 && value.focus===null && Array.isArray(value.overlayStack) && !value.overlayStack.length && matchesWorkflowTarget({kind:'workflow-target',...{id:r.id,operation:r.operation,enabled:r.enabled,presses:r.presses},epoch:'view',version:'0'.repeat(64)},value)
+  }
+  if (Object.hasOwn(value,'routineExact')) return isRoutineExactView(value)
+  if (Object.hasOwn(value,'routineOutcome')) {
+    const r=value.routineOutcome
+    return record(r) && matchesRoutineOutcomeView({kind:'routine-outcome',id:r.id,op:r.op,handoff:r.handoff},value)
+  }
+  if (Object.hasOwn(value,'routineWindow') || Object.hasOwn(value,'routineDefinition')) return isRoutineReceiptView(value)
   if (Object.hasOwn(value, 'reportBrowse')) return isBrowseReportsView(value)
   if (Object.hasOwn(value, 'report')) return isUiDriveReportView(value)
   if (Object.hasOwn(value, 'layout')) return isUiDriveLayoutView(value)

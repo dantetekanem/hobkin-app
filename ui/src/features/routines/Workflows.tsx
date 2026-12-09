@@ -1,5 +1,6 @@
 import { Play } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
+import { workflowHandoff } from '@/app/workflow-target-window.ts'
 import { Rise } from '@/app/Reveal.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Switch } from '@/components/ui/switch.tsx'
@@ -56,6 +57,7 @@ export function Workflows({ walkable = true, now, rows }: { walkable?: boolean; 
 
 function WorkflowItem({ workflow, name, now, walkable }: { workflow: WorkflowRow; name: string; now: number; walkable: boolean }) {
   const live = useHasHost()
+  const switchControl = useRef<HTMLButtonElement>(null)
   const [busy, setBusy] = useState<'run' | 'enable' | null>(null)
   const [refusal, setRefusal] = useState<string | null>(null)
   const act = async (kind: 'run' | 'enable', call: () => Promise<unknown>) => {
@@ -73,7 +75,7 @@ function WorkflowItem({ workflow, name, now, walkable }: { workflow: WorkflowRow
   const last = workflow.lastRun ? Date.parse(workflow.lastRun.at) : Number.NaN
 
   return (
-    <li className={cn('flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl bg-tone-1 px-3.5 py-2.5', !workflow.enabled && 'opacity-60')}>
+    <li data-workflow-row={workflow.id} data-workflow-enabled={String(workflow.enabled)} data-workflow-pressable={String(workflow.starts.some(start => start.kind === 'press'))} className={cn('flex flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl bg-tone-1 px-3.5 py-2.5', !workflow.enabled && 'opacity-60')}>
       <div className="min-w-[200px] flex-1">
         <p className="text-[14px] leading-snug font-medium">{workflow.title}</p>
         <p className="text-[12px] text-muted-foreground">
@@ -88,18 +90,20 @@ function WorkflowItem({ workflow, name, now, walkable }: { workflow: WorkflowRow
         ) : null}
       </div>
       {pressable(workflow) ? (
-        <Button variant="outline" size="sm" data-stop={walkable ? '' : undefined} tabIndex={walkable ? 0 : -1} disabled={!live || busy !== null} focusableWhenDisabled onClick={() => void act('run', () => runWorkflow(workflow.id))}>
+        <Button variant="outline" size="sm" data-workflow-control="run" data-stop={walkable ? '' : undefined} tabIndex={walkable ? 0 : -1} disabled={!live || busy !== null} focusableWhenDisabled onClick={event => void act('run', () => runWorkflow(workflow.id, workflowHandoff(event.currentTarget, event.nativeEvent.isTrusted)))}>
           <Play aria-hidden="true" />
           {busy === 'run' ? 'Starting…' : 'Run now'}
         </Button>
       ) : null}
       <Switch
+        ref={switchControl}
         aria-label={`${workflow.title} on or off`}
+        data-workflow-control="switch"
         checked={workflow.enabled}
         disabled={!live || busy !== null}
         data-stop={walkable ? '' : undefined}
         tabIndex={walkable ? 0 : -1}
-        onCheckedChange={(on) => void act('enable', () => setWorkflowEnabled(workflow.id, on))}
+        onCheckedChange={(on, details) => void act('enable', () => setWorkflowEnabled(workflow.id, on, workflowHandoff(switchControl.current, details?.event?.isTrusted===true)))}
       />
     </li>
   )

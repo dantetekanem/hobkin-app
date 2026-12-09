@@ -5,6 +5,7 @@ import { useStore } from 'zustand'
 import type { RoutineDetailWire } from '#shared/protocol/routines.ts'
 import { categoryLabel } from '#shared/reports/categories.ts'
 import { focusInput } from '@/app/focus.ts'
+import { observeRoutineControl, type NativeRoutineObservation } from '@/app/routine-outcome.ts'
 import { useView } from '@/app/view-store.ts'
 import { hostStore, runCommand } from '@/lib/host/client.ts'
 import { shell } from '@/lib/native.ts'
@@ -53,8 +54,8 @@ export interface DetailProps {
   pending?: Pending
   refused?: string
   onClose: () => void
-  onRun: (id: string) => void
-  onEnable: (id: string, enabled: boolean) => void
+  onRun: (id: string, observed?: NativeRoutineObservation) => void
+  onEnable: (id: string, enabled: boolean, observed?: NativeRoutineObservation) => void
   /** Null once saved, or why not. */
   onChangeTimes: (id: string, edit: TimesEdit | WindowEdit) => Promise<string | null>
 }
@@ -63,10 +64,15 @@ export function Detail({ facts, data, now, zone, schedulesOnly = false, pending,
   const { routine, hold, running } = facts
   const back = useRef<HTMLButtonElement | null>(null)
   const titleId = useId()
-  const [liveDetail, setLiveDetail] = useState<RoutineDetailWire | null>(null)
+  const [loadedDetail, setLiveDetail] = useState<{ key: string; detail: RoutineDetailWire } | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const snapshotReportCount = useReports((s) => s.inbox.reports.filter((item) => item.scheduleId === routine.id).length)
   const lastRunId = routine.lastRun?.id ?? null
+
+  const home = useStore(hostStore, (s) => s.home)
+  const epoch = useStore(hostStore, (s) => s.epoch)
+  const detailKey = JSON.stringify([home, epoch, routine.id, lastRunId, snapshotReportCount, routine.expectedDefinition])
+  const liveDetail = loadedDetail?.key === detailKey ? loadedDetail.detail : null
 
   useEffect(() => {
     if (!schedulesOnly) {
@@ -76,11 +82,11 @@ export function Detail({ facts, data, now, zone, schedulesOnly = false, pending,
     let cancelled = false
     setDetailLoading(true)
     void runCommand('routine.detail', { id: routine.id })
-      .then((detail) => { if (!cancelled) setLiveDetail(detail) })
+      .then((detail) => { if (!cancelled && detail.id === routine.id) setLiveDetail({ key: detailKey, detail }) })
       .catch(() => { if (!cancelled) setLiveDetail(null) })
       .finally(() => { if (!cancelled) setDetailLoading(false) })
     return () => { cancelled = true }
-  }, [schedulesOnly, routine.id, lastRunId, snapshotReportCount])
+  }, [schedulesOnly, routine.id, detailKey])
 
   const runs = useMemo(() => {
     if (!schedulesOnly) return data.logs[routine.id] ?? []
@@ -124,7 +130,7 @@ export function Detail({ facts, data, now, zone, schedulesOnly = false, pending,
 
   return (
     // Its own container, so its parts lay out for the card's width rather than the canvas's.
-    <div role="region" aria-labelledby={titleId} className="@container absolute inset-0 overflow-hidden rounded-[28px] bg-background" onKeyDown={goBackOnKey}>
+    <div role="region" data-routine-drive-detail={routine.id} data-routine-drive-loaded={liveDetail ? "true" : undefined} aria-labelledby={titleId} className="@container absolute inset-0 overflow-hidden rounded-[28px] bg-background" onKeyDown={goBackOnKey}>
       <div className="scroll-quiet h-full overflow-y-auto overscroll-contain">
         <div className="mx-auto flex max-w-(--page-width) flex-col gap-4 px-6 pt-4 pb-6">
           <div>
@@ -174,7 +180,7 @@ export function Detail({ facts, data, now, zone, schedulesOnly = false, pending,
           </AnimatePresence>
 
           <div className="grid gap-3 @min-[900px]:grid-cols-2">
-            <Section title="When it runs">
+            <Section title="When it runs" driveRegion="schedule">
               <NextRuns facts={facts} now={now} zone={zone} />
               {routine.cadence === 'annual' ? <AnnualEvents key={routine.id} routine={routine} /> :
                 <TimeForm key={routine.id} routine={routine} now={now} onSave={(edit) => onChangeTimes(routine.id, edit)} />}
@@ -183,7 +189,7 @@ export function Detail({ facts, data, now, zone, schedulesOnly = false, pending,
 
             {schedulesOnly ? <RoutineAlerts id={routine.id} /> : null}
 
-            <Section title="Latest report" stop>
+            <Section title="Latest report" stop driveRegion={liveDetail ? "latest-report" : undefined} driveReport={liveDetail ? liveDetail.latestReport?.id ?? "" : undefined}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[12px] text-muted-foreground">
                   {reportCount === 0 ? 'No saved reports yet.' : reportCount === 1 ? '1 saved report' : `${reportCount} saved reports`}
@@ -198,7 +204,7 @@ export function Detail({ facts, data, now, zone, schedulesOnly = false, pending,
               ) : report ? <Prose text={report} /> : <p className="text-[14px] text-muted-foreground">Quiet runs stay in the run log and never clutter Reports.</p>}
             </Section>
 
-            <Section title="Dreamt experience" stop className="@min-[900px]:col-span-2">
+            <Section title="Dreamt experience" driveRegion={liveDetail ? "compiled-memory" : undefined} stop className="@min-[900px]:col-span-2">
               {liveDetail?.policy ? (
                 <p className="text-[12px] text-muted-foreground">
                   Memory horizon: hot {liveDetail.policy.mode === 'hours' ? `last ${liveDetail.policy.hot.hours ?? 2}h` : `last ${liveDetail.policy.hot.runs ?? 3} runs`} · warm {liveDetail.policy.warm.days ?? 14}d · focus {liveDetail.policy.focus}
@@ -214,26 +220,26 @@ export function Detail({ facts, data, now, zone, schedulesOnly = false, pending,
               )}
               {liveDetail?.warm?.text ? (
                 <details className="rounded-xl bg-tone-1/60 px-3 py-2 text-[13px]">
-                  <summary className="cursor-pointer font-medium text-foreground">Rolling warm memory</summary>
+                  <summary data-routine-exact-warm="true" data-routine-drive-region="warm-memory" className="cursor-pointer font-medium text-foreground">Rolling warm memory</summary>
                   <div className="mt-2"><Prose text={liveDetail.warm.text} className="text-[13px]" /></div>
                 </details>
               ) : null}
             </Section>
 
-            <Section title={runsTitle(runs.length)} stop className="@min-[900px]:col-span-2">
+            <Section title={runsTitle(runs.length)} driveRegion={liveDetail ? "history" : undefined} stop className="@min-[900px]:col-span-2">
               {detailLoading && runs.length === 0 ? (
                 <p className="text-[14px] text-muted-foreground">Loading run history…</p>
               ) : <Runs routine={routine} runs={runs} now={now} />}
             </Section>
 
-            <Section title="Working memory" stop>
+            <Section title="Working memory" driveRegion={liveDetail ? "scratch-memory" : undefined} stop>
               {detailLoading && !memory ? (
                 <p className="text-[14px] text-muted-foreground">Loading working memory…</p>
               ) : memory ? <Prose text={memory} className="text-[13.5px]" /> : <p className="text-[14px] text-muted-foreground">It has not written anything yet.</p>}
               <p className="text-[12px] text-muted-foreground">Its own scratchpad notes, carried from one run to the next alongside its stratified memory.</p>
             </Section>
 
-            <Section title="Prompt" stop>
+            <Section title="Prompt" driveRegion="prompt" stop>
               <p className="text-[14px] leading-relaxed whitespace-pre-wrap">{routine.prompt}</p>
             </Section>
           </div>
@@ -295,13 +301,13 @@ function RoutineAlertControls({ home, id }: { home: string; id: string }) {
 function DeleteRoutine({ id }: { id: string }) {
   const { deletion, askDelete, cancelDelete, confirmDelete } = useRoutines()
   const confirmation = deletion?.id === id ? deletion : null
-  return <section aria-label="Delete routine" className="flex flex-wrap items-center gap-2" data-stop="">
+  return <section aria-label="Delete routine" data-routine-delete-id={id} className="flex flex-wrap items-center gap-2" data-stop="">
     {confirmation ? <>
       <p>Delete this routine? Its reports and run history stay.</p>
-      <Button variant="outline" disabled={confirmation.pending} onClick={() => void confirmDelete()}>{confirmation.pending ? 'Deleting…' : 'Confirm delete'}</Button>
-      <Button variant="ghost" disabled={confirmation.pending} onClick={cancelDelete}>Cancel</Button>
+      <Button data-routine-definition="confirm" variant="outline" disabled={confirmation.pending} onClick={(event) => void confirmDelete(observeRoutineControl({id:confirmation.id,op:'confirm'},event.currentTarget,event.nativeEvent.isTrusted))}>{confirmation.pending ? 'Deleting…' : 'Confirm delete'}</Button>
+      <Button data-routine-definition="cancel" variant="ghost" disabled={confirmation.pending} onClick={cancelDelete}>Cancel</Button>
       <p role="status">{confirmation.refusal}</p>
-    </> : <Button variant="outline" onClick={() => askDelete(id)}>Delete routine</Button>}
+    </> : <Button data-routine-definition="delete" variant="outline" onClick={() => askDelete(id)}>Delete routine</Button>}
   </section>
 }
 
@@ -311,8 +317,8 @@ interface HeaderProps {
   titleId: string
   pending: Pending | undefined
   reportCount: number
-  onRun: (id: string) => void
-  onEnable: (id: string, enabled: boolean) => void
+  onRun: (id: string, observed?: NativeRoutineObservation) => void
+  onEnable: (id: string, enabled: boolean, observed?: NativeRoutineObservation) => void
   onReply: () => void
   onSeeReports: () => void
 }
@@ -321,6 +327,7 @@ interface HeaderProps {
 function Header({ facts, now, titleId, pending, reportCount, onRun, onEnable, onReply, onSeeReports }: HeaderProps) {
   const { routine, state } = facts
   // While hobkin turns it on or off, the switch shows where it is going.
+  const switchControl = useRef<HTMLElement>(null)
   const enabled = pending?.action === 'enable' ? pending.enabled : routine.enabled
 
   return (
@@ -355,18 +362,20 @@ function Header({ facts, now, titleId, pending, reportCount, onRun, onEnable, on
         <label className="flex items-center gap-2 text-[13px] font-medium">
           {/* It keeps the keyboard while hobkin works, so it is busy rather than disabled. */}
           <Switch
+            ref={switchControl}
             checked={enabled}
+            data-routine-drive-control="switch"
             data-stop=""
             aria-busy={pending?.action === 'enable'}
             className={cn(pending?.action === 'enable' && 'opacity-60')}
             aria-label={enabled ? 'On. Left turns it off.' : 'Off. Right turns it on.'}
-            onCheckedChange={(next) => onEnable(routine.id, next)}
+            onCheckedChange={(next, details) => onEnable(routine.id, next, switchControl.current ? observeRoutineControl({id:routine.id,op:next?'enable':'disable'},switchControl.current,details.event.isTrusted) : undefined)}
             onKeyDown={(event) => {
               if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
               // Left and Right change the switch here, and never leave the detail.
               event.preventDefault()
               const next = event.key === 'ArrowRight'
-              if (next !== enabled) onEnable(routine.id, next)
+              if (next !== enabled) onEnable(routine.id, next, observeRoutineControl({id:routine.id,op:next?'enable':'disable'},event.currentTarget,event.nativeEvent.isTrusted))
             }}
           />
           <span className="w-6">{enabled ? 'On' : 'Off'}</span>
@@ -380,7 +389,7 @@ function Header({ facts, now, titleId, pending, reportCount, onRun, onEnable, on
           Reply
         </Button>
         {/* It keeps the keyboard while its run goes on, so the keys go on working in the detail. */}
-        <Button data-stop="" disabled={state === 'running' || pending !== undefined} focusableWhenDisabled className="data-disabled:opacity-60" onClick={() => onRun(routine.id)}>
+        <Button data-stop="" data-routine-drive-control="run" disabled={state === 'running' || pending !== undefined} focusableWhenDisabled className="data-disabled:opacity-60" onClick={(event) => onRun(routine.id, observeRoutineControl({id:routine.id,op:'run'},event.currentTarget,event.nativeEvent.isTrusted))}>
           <Play className="size-3.5" aria-hidden="true" />
           {pending?.action === 'run' ? 'Starting…' : state === 'running' ? 'Running' : 'Run now'}
         </Button>
@@ -403,7 +412,7 @@ function Note({ tone, children }: { tone: 'ok' | 'warn'; children: ReactNode }) 
 }
 
 /** A part of the detail. A part with only words to read is a stop of its own, so the keyboard can bring it into view. */
-function Section({ title, stop = false, className, children }: { title: string; stop?: boolean; className?: string; children: ReactNode }) {
+function Section({ title, stop = false, className, children, driveRegion, driveReport }: { title: string; stop?: boolean; className?: string; children: ReactNode; driveRegion?: string; driveReport?: string }) {
   return (
     <section
       aria-label={title}
@@ -411,7 +420,7 @@ function Section({ title, stop = false, className, children }: { title: string; 
       data-stop={stop ? '' : undefined}
       className={cn('flex min-w-0 flex-col gap-3 rounded-2xl bg-surface p-4 outline-none', stop && 'focus:[box-shadow:inset_0_0_0_2px_var(--hb-focus)]', className)}
     >
-      <h3 className="eyebrow">{title}</h3>
+      <h3 className="eyebrow" data-routine-drive-region={driveRegion} data-routine-drive-report={driveReport} tabIndex={driveRegion ? -1 : undefined}>{title}</h3>
       {children}
     </section>
   )
@@ -456,7 +465,7 @@ function NextRuns({ facts, now, zone }: { facts: RoutineFacts; now: number; zone
 
   const after = occurrencesBetween(routine, next.at, next.at + 62 * DAY).slice(0, 2)
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1" data-routine-drive-occurrence={new Date(next.at).toISOString()}>
       <p className="flex flex-wrap items-baseline gap-x-2">
         <span className="font-heading text-[28px] leading-none font-semibold tracking-[-0.03em] tabular-nums">{clockText(next.at, own)}</span>
         {/* In another timezone the day is named where the user is, beside the time here. */}
@@ -467,7 +476,7 @@ function NextRuns({ facts, now, zone }: { facts: RoutineFacts; now: number; zone
       {routine.nextRun?.occasion && <p>{routine.nextRun.occasion.label}{next.at < now && !hold ? ' · Overdue' : ''}</p>}
       {own === zone ? null : <p className="text-[12.5px] text-muted-foreground">That is {whenText(next.at, zone, now)} where you are.</p>}
       {hold ? <p className="text-[12.5px] text-warn-fg">The first run after its hold.</p> : null}
-      {after.length ? <p className="text-[12.5px] text-muted-foreground">Then {after.map((occurrence) => whenText(occurrence.at, own, now)).join(' and ')}.</p> : null}
+      {after.length ? <p className="text-[12.5px] text-muted-foreground">Then {after.map((occurrence, i) => <span key={occurrence.at} data-routine-drive-occurrence={new Date(occurrence.at).toISOString()}>{i ? ' and ' : ''}{whenText(occurrence.at, own, now)}</span>)}.</p> : null}
     </div>
   )
 }

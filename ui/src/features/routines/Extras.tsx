@@ -5,7 +5,7 @@ import { Hob } from '@/avatar/Hob.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
-import { askForFirstRoutine, askForTemplate, askToFix } from './ask.ts'
+import { askForFirstRoutine, askForTemplate, askToFix, templateSuggestion, repairSuggestion } from './ask.ts'
 import { stopIf } from './look.ts'
 import { Choice } from './parts.tsx'
 import { byNextRun, type RoutineFacts } from './rules.ts'
@@ -82,7 +82,7 @@ export function SkyTile({ facts, view, onView, walkable, onNewRoutine, empty, ..
           <div className="flex flex-wrap items-center gap-2">
             <Choice label="Show" value={view} options={VIEWS} onChoose={onView} stop={walkable} />
             {onNewRoutine ? (
-              <Button variant="outline" {...stopIf(walkable)} onClick={onNewRoutine}>
+              <Button variant="outline" {...stopIf(walkable)} data-routine-definition="draft" onClick={onNewRoutine}>
                 <Plus aria-hidden="true" />
                 New routine
               </Button>
@@ -135,6 +135,7 @@ export function BrokenFiles({ errors, walkable, onAsked }: { errors: DefinitionE
               variant="outline"
               size="sm"
               {...stopIf(walkable)}
+              data-routine-definition="repair" data-routine-definition-id={error.path} data-routine-definition-words={repairSuggestion(errorFile(error), errorText(error))}
               onClick={() => {
                 askToFix(errorFile(error), errorText(error))
                 onAsked()
@@ -181,6 +182,7 @@ export function Templates({ templates, walkable, onAsked }: { templates: Routine
             type="button"
             title={template.summary}
             aria-label={`${template.title}, ${template.recurrence}. ${template.summary}`}
+            data-routine-definition="template" data-routine-definition-id={template.id} data-routine-definition-words={templateSuggestion(template)}
             data-stop={walkable && index === current ? '' : undefined}
             tabIndex={walkable && index === current ? 0 : -1}
             onFocus={() => setCurrent(index)}
@@ -216,6 +218,7 @@ export function EmptyHome({ walkable, onAsked, asked }: { walkable: boolean; onA
       </div>
       <Button
         size="lg"
+        data-routine-definition="first"
         {...stopIf(walkable)}
         onClick={() => {
           askForFirstRoutine()

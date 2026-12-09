@@ -6,10 +6,16 @@ import { isProjectWindowView } from 'hobkin/src/cli/work/project-window-view.mjs
 import { voiceSettingsAction } from 'hobkin/src/cli/voice-settings-contract.mjs'
 import { matchesVoiceFocusView, matchesVoiceWindow, isVoiceWindowAction } from 'hobkin/src/cli/voice-window-contract.mjs'
 import { isBrowserChromeAction, matchesBrowserChromeView } from '../../packages/hobkin/src/cli/browser-chrome-contract.mjs'
+import { isRoutineExactAction, matchesRoutineExact } from 'hobkin/src/cli/routine-exact-contract.mjs'
+import type { WorkflowObservations } from './workflows.ts'
+import { isRoutineOutcomeAction, matchesRoutineOutcomeView } from 'hobkin/src/cli/routine-outcome-contract.mjs'
 import { isBriefingAction, isBriefingView } from 'hobkin/src/cli/report-briefing-contract.mjs'
 import { isNativeWindowAction, matchesNativeWindow } from 'hobkin/src/cli/native-window-contract.mjs'
 import { isAlertWindowAction, isAlertWindowView, matchesAlertWindowReceipt } from '#shared/protocol/ui-drive-alerts.ts'
 import { isUpdateWindowAction, isUpdateWindowView, matchesUpdateWindowReceipt } from '#shared/protocol/ui-drive-update.ts'
+import { isWorkflowTargetAction, matchesWorkflowTarget, type WorkflowTargetAction } from 'hobkin/src/cli/workflow-target-contract.mjs'
+import { isRoutineDefinitionAction } from 'hobkin/src/cli/routine-definition-contract.mjs'
+import { isRoutineWindowAction, routineReceiptView } from 'hobkin/src/cli/routine-window-contract.mjs'
 import { matchesActionWindow } from 'hobkin/src/cli/action-window-contract.mjs'
 import { isCanvasToolbarAction, matchesCanvasToolbar } from '../../packages/hobkin/src/cli/canvas-window-contract.mjs'
 import { isBrowseReportsAction, matchesBrowseReports } from 'hobkin/src/cli/report-browse-contract.mjs'
@@ -63,6 +69,7 @@ interface Pending {
   expires: number
   collectionLifetime?: AbortSignal
   goalBinding?: GoalBinding
+  workflowGuard?: (returning?:boolean,candidate?:unknown)=>boolean
   timer: NodeJS.Timeout
   resolve: (result: UiDriveResult) => void
 }
@@ -139,6 +146,8 @@ export class UiDrive {
   private readonly historyEpoch?: () => string | null
   private readonly integrationActive?: (id: string) => boolean
   private readonly goalBinding?: (action: Extract<UiDriveAction,{kind:'open-goal-window'}>) => GoalBinding | null
+  private readonly workflowGuard?: (action:WorkflowTargetAction)=>((returning?:boolean,candidate?:unknown)=>boolean)|null
+  private readonly workflowObservations?: WorkflowObservations
   private readonly collectionLifetime?: (id: string, collection: string) => AbortSignal | undefined
   private readonly timeoutMs: number
   private canonical: string | null = null
@@ -146,11 +155,13 @@ export class UiDrive {
   private pending: Pending | null = null
   private closed = false
 
-  constructor({ root, captureEpoch, historyEpoch, integrationActive, collectionLifetime, goalBinding, timeoutMs = UI_DRIVE_TIMEOUT_MS }: { root: string; captureEpoch: () => string | null; historyEpoch?: () => string | null; integrationActive?: (id: string) => boolean; collectionLifetime?: (id: string, collection: string) => AbortSignal | undefined; goalBinding?: (action: Extract<UiDriveAction,{kind:'open-goal-window'}>) => GoalBinding | null; timeoutMs?: number }) {
+  constructor({ root, captureEpoch, historyEpoch, integrationActive, collectionLifetime, workflowGuard, workflowObservations, goalBinding, timeoutMs = UI_DRIVE_TIMEOUT_MS }: { root: string; captureEpoch: () => string | null; historyEpoch?: () => string | null; integrationActive?: (id: string) => boolean; collectionLifetime?: (id: string, collection: string) => AbortSignal | undefined; workflowGuard?: (action:WorkflowTargetAction)=>((returning?:boolean,candidate?:unknown)=>boolean)|null; workflowObservations?: WorkflowObservations; goalBinding?: (action: Extract<UiDriveAction,{kind:'open-goal-window'}>) => GoalBinding | null; timeoutMs?: number }) {
     this.root = root
     this.captureEpoch = captureEpoch
     this.historyEpoch = historyEpoch
     this.integrationActive = integrationActive
+    this.workflowGuard=workflowGuard
+    this.workflowObservations=workflowObservations
     this.collectionLifetime = collectionLifetime
     this.goalBinding = goalBinding
     this.timeoutMs = timeoutMs
@@ -188,9 +199,11 @@ export class UiDrive {
     const ui = url.searchParams.getAll('ui')
     if (this.closed || url.pathname !== '/' || ui.length !== 1 || ui[0] !== '1') return
     if (this.pending) this.finish(this.pending, uiDriveFailure('stale'))
+    this.workflowObservations?.revoke()
     for (const seat of this.seats.values()) seat.chrome = null
     this.seats.set(socket, { id: randomUUID(), epoch: this.captureEpoch(), revision: -1, outstanding: null, layout: null, chrome: null })
     socket.once('close', () => {
+      this.workflowObservations?.revoke()
       this.seats.delete(socket)
       if (this.pending?.socket === socket) this.finish(this.pending, uiDriveFailure('stale'))
     })
@@ -205,6 +218,10 @@ export class UiDrive {
     if (action.kind === 'chat-window' && !isChatWindowAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'history-window' && !isHistoryWindowAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'report-briefing' && !isBriefingAction(action)) return uiDriveFailure('invalid')
+    if (action.kind==='routine-exact' && !isRoutineExactAction(action)) return uiDriveFailure('invalid')
+    if (action.kind==='workflow-target' && !isWorkflowTargetAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'routine-outcome' && !isRoutineOutcomeAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'routine-window' && !isRoutineWindowAction(action) || action.kind === 'routine-definition' && !isRoutineDefinitionAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'report-browse' && !isBrowseReportsAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-report' && !isUiDriveReportAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'layout' && !isUiDriveLayoutAction(action)) return uiDriveFailure('invalid')
@@ -233,6 +250,8 @@ export class UiDrive {
     if (!epoch) return uiDriveFailure('unavailable')
     seat.epoch ??= epoch // hello may have been sent while the home was still opening
     if (seat.epoch !== epoch || (action.kind === 'shell' && action.op === 'integration-capabilities' && action.epoch !== epoch) || !this.currentIntegration(action)) return uiDriveFailure('stale')
+    const workflowGuard=action.kind==='workflow-target' ? this.workflowGuard?.(action) : undefined
+    if (action.kind==='workflow-target' && (!workflowGuard || !workflowGuard())) return uiDriveFailure('stale')
     let collectionLifetime: AbortSignal | undefined
     if (action.kind === 'open-collection') {
       collectionLifetime = this.admittedCollection(action)
@@ -258,7 +277,7 @@ export class UiDrive {
     const expires = performance.now() + this.timeoutMs
     const request: UiDriveRequest = { type: 'ui-request', id: randomUUID(), windowId: seat.id, home: this.root, action, expiresAt: Date.now() + this.timeoutMs }
     return new Promise(resolve => {
-      const call: Pending = { socket, seat, request, beforeLayout, canonicalHome, resolve, expires, collectionLifetime, goalBinding,
+      const call: Pending = { socket, seat, request, beforeLayout, canonicalHome, resolve, expires, collectionLifetime, goalBinding, workflowGuard:workflowGuard??undefined,
         timer: setTimeout(() => this.finish(call, uiDriveFailure('timeout')), this.timeoutMs),
       }
       this.pending = call
@@ -363,13 +382,43 @@ export class UiDrive {
       return this.finish(call, { ok: true, windowId: seat.id, home: call.canonicalHome, view })
     }
     if (Object.hasOwn(view, 'history')) return fail('invalid')
+    if (action.kind==='workflow-target') {
+      if (!call.workflowGuard?.()) return fail('stale')
+      if (!matchesWorkflowTarget(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      const handoff=view.workflowTarget?.handoff
+      if (handoff && !this.workflowObservations?.issue(handoff,action,socket,()=>!this.closed && this.seats.size===1 && this.seats.get(socket)===seat && socket.readyState===socket.OPEN && seat.epoch===this.captureEpoch() && this.home===call.canonicalHome,call.workflowGuard)) return fail('stale')
+      seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (Object.hasOwn(view,'workflowTarget')) return fail('invalid')
     if (action.kind === 'report-briefing') {
       if (!isBriefingView(view)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')
       seat.revision = view.revision
       return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
     }
+    if (action.kind === 'routine-exact' || Object.hasOwn(view,'routineExact')) {
+      if (!matchesRoutineExact(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (action.kind === 'routine-outcome') {
+      if (!matchesRoutineOutcomeView(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (Object.hasOwn(view,'routineOutcome')) return fail('invalid')
+    if (action.kind === 'routine-window' || action.kind === 'routine-definition') {
+      if (!routineReceiptView(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
     if (Object.hasOwn(view,'reportBriefing')) return fail('invalid')
+    if (Object.hasOwn(view,'routineWindow') || Object.hasOwn(view,'routineDefinition')) return fail('invalid')
     if (action.kind === 'report-browse') {
       if (!matchesBrowseReports(action, view)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')
@@ -492,6 +541,7 @@ export class UiDrive {
   close(): void {
     this.closed = true
     if (this.pending) this.finish(this.pending, uiDriveFailure('unavailable'))
+    this.workflowObservations?.revoke()
     this.seats.clear()
   }
 }

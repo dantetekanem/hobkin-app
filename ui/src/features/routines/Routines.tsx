@@ -132,10 +132,10 @@ export function Routines() {
     actions.setView(next)
   }
 
-  const openRoutine = (id: string, from: string) => {
+  const openRoutine = (id: string, from: string, mark?: string) => {
     setAside(1)
     setStep(0)
-    actions.open(id, from)
+    actions.open(id, from, mark)
   }
   // From the list beside an open card: the new card slides in from the side its routine lies on.
   const switchTo = (id: string) => {
@@ -155,7 +155,7 @@ export function Routines() {
       row?.focus({ preventScroll: true })
     })
   }
-  const pick = (routineId: string, markKey: string) => openRoutine(routineId, sourceOf(view, routineId, markKey))
+  const pick = (routineId: string, markKey: string) => openRoutine(routineId, sourceOf(view, routineId, markKey), markKey)
 
   const listProps = {
     facts,

@@ -342,6 +342,9 @@ function MarkButton({ point, isNext, named, tipPlacement, lit, delay, naming, on
       type="button"
       tabIndex={-1}
       aria-label={tip}
+      data-routine-exact-sky={mark.key}
+      data-routine-drive-target="sky"
+      data-routine-drive-id={mark.routineId}
       className="group absolute top-0 left-0 grid size-5 cursor-pointer place-items-center"
       initial={{ opacity: 0, transform: place(8, 0.4) }}
       animate={{ opacity: dim ? 0.3 : 1, transform: place(0, scale) }}

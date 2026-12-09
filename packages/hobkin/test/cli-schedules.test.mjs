@@ -345,3 +345,16 @@ test('a routine may name the template it came from, and a template named another
     assert.throws(() => parseSchedule(file({ template }), 'daily', '/routines/daily/recap.md'), /template/, String(template));
   }
 });
+
+
+test('versioned switch writer returns old and newly saved definition and refuses stale proof', t => {
+  const root=fixture(t);initialize(root,{cwd:root});
+  const path=join(routinesFolder(root),'daily/recap.md');writeFileSync(path,file());
+  const old=loadSchedules(root).schedules[0];const previousDefinition=scheduleDefinition(old);
+  const receipt=changeSchedule(root,old.id,{enabled:!old.enabled,expectedDefinition:previousDefinition});
+  const changed=loadSchedules(root).schedules[0];
+  assert.deepEqual(receipt,{id:old.id,enabled:!old.enabled,previousEnabled:old.enabled,previousDefinition,definition:scheduleDefinition(changed)});
+  const source=readFileSync(path,'utf8');
+  assert.throws(()=>changeSchedule(root,old.id,{enabled:old.enabled,expectedDefinition:previousDefinition}),/definition changed/);
+  assert.equal(readFileSync(path,'utf8'),source);
+});

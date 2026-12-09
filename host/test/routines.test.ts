@@ -18,14 +18,19 @@ async function hostWithRoutine(t: TestContext) {
   return { client, file }
 }
 
-type Schedule = { id: string; enabled: boolean; at?: unknown; window?: unknown }
+type Schedule = { id: string; enabled: boolean; expectedDefinition?: string; at?: unknown; window?: unknown }
 const recap = (view: View) => (view.snapshot.schedules as Schedule[] | undefined)?.find(({ id }) => id === 'recap')
 
 test("a routine's switch and times change its file through hobkin, and the snapshot has it before the answer", async (t) => {
   const { client, file } = await hostWithRoutine(t)
 
-  assert.deepEqual(await client.run('routine.enable', { id: 'recap', enabled: true }), { ok: true })
+  const previousDefinition = recap(client.view)?.expectedDefinition
+  assert.match(previousDefinition ?? '', /^[a-f0-9]{64}$/)
+  const saved = await client.run('routine.enable', { id: 'recap', enabled: true })
   assert.equal(recap(client.view)?.enabled, true)
+  assert.deepEqual(saved, {ok:true,previousDefinition,definition:recap(client.view)?.expectedDefinition,enabled:true})
+  assert.notEqual(recap(client.view)?.expectedDefinition,previousDefinition)
+  assert.deepEqual(await client.run('routine.enable', { id: 'recap', enabled: true }), {ok:true})
 
   const window = { start: '08:00', end: '12:00', everyMinutes: 60 }
   assert.deepEqual(await client.run('routine.times', { id: 'recap', window }), { ok: true })
@@ -70,8 +75,12 @@ test('annual occasions save through the host, preserve distinct calendar slots a
 test('Run now starts a routine once through hobkin, even while it is off, and an unknown one is refused', async (t) => {
   const { client } = await hostWithRoutine(t)
 
-  const { run } = await client.run<{ run: string }>('routine.run', { id: 'recap' })
+  const pinned=recap(client.view)?.expectedDefinition
+  const { run,definition,admission } = await client.run<{run:string;definition?:string;admission?:string}>('routine.run', { id: 'recap' })
   assert.match(run, /^once:[0-9a-f]{64}$/)
+  assert.match(pinned??'',/^[0-9a-f]{64}$/)
+  assert.equal(definition,pinned)
+  assert.equal(admission,'running')
   await client.until((view) => (view.snapshot.runs as { id: string }[] | undefined)?.some(({ id }) => id === run), 'the run in the snapshot')
   assert.equal(recap(client.view)?.enabled, false, 'running it changed no setting')
 

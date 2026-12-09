@@ -5,6 +5,8 @@ import { hostStore, runCommand } from '../../lib/host/client.ts'
 import type { HostState } from '../../lib/host/state.ts'
 import { hasHost } from '../../lib/host/frame.ts'
 import { useView } from '../../app/view-store.ts'
+import type { NativeRoutineObservation } from '../../app/routine-outcome.ts'
+import { isNativeRunId } from 'hobkin/src/cli/routine-outcome-contract.mjs'
 import { routinesFromHost, templatesFromHost } from './host-data.ts'
 import type { TimesEdit, WindowEdit } from './edit.ts'
 import { groupChoices, groupOf, type GroupChoices } from './groups.ts'
@@ -50,7 +52,7 @@ interface RoutinesState {
   deletion: Deletion | null
   askDelete: (id: string) => string | null
   cancelDelete: () => void
-  confirmDelete: () => Promise<string | null>
+  confirmDelete: (observed?: NativeRoutineObservation) => Promise<string | null>
   data: RoutinesData
   /** The screen worked out from `data` for the current minute. */
   prepared: PreparedRoutines
@@ -63,6 +65,7 @@ interface RoutinesState {
   openId: string | null
   /** The row the detail opened from. The keyboard goes back to it when the detail closes. */
   openFrom: string | null
+  openMark: string | null
   /** The routine the pointer or the keyboard is on. Its times light up in the sky. */
   lit: string | null
   /** What hobkin is doing for a routine now. One thing at a time for each routine. */
@@ -72,12 +75,12 @@ interface RoutinesState {
 
   setView: (view: RoutinesView) => void
   setGroup: (group: Recurrence, open: boolean) => void
-  open: (id: string, from: string) => void
+  open: (id: string, from: string, mark?: string) => void
   close: () => void
   light: (id: string | null) => void
   /** Each answers with null once done, or with the reason it was not, in hobkin's words. */
-  runNow: (id: string) => Promise<string | null>
-  setEnabled: (id: string, enabled: boolean) => Promise<string | null>
+  runNow: (id: string, observed?: NativeRoutineObservation) => Promise<string | null>
+  setEnabled: (id: string, enabled: boolean, observed?: NativeRoutineObservation) => Promise<string | null>
   saveEvents: (edit: CommandArgs<'routine.events'>) => Promise<string | null>
   changeTimes: (id: string, edit: TimesEdit | WindowEdit) => Promise<string | null>
   showSample: (sample: 'full' | 'empty') => void
@@ -105,18 +108,35 @@ function finishLater(id: string, afterMs: number, outcome: RunOutcome): void {
   finishing.set(id, timer)
 }
 
+// Only an explicit negative host response is a refusal. A transport error or missing/malformed receipt proves nothing.
+const nativeResponseFailure = (error:unknown): 'refused'|'unobserved' =>
+  error instanceof Error && 'code' in error && ['unknown-command','invalid-arguments','unavailable','failed'].includes(String(error.code)) ? 'refused' : 'unobserved'
+
 /** One action on a host routine. It is pending until hobkin answers, and by then hobkin's snapshot has the change. */
-async function onHost(id: string, pending: Pending, call: () => Promise<unknown>): Promise<string | null> {
+async function onHost(id: string, pending: Pending, call: () => Promise<unknown>, observed?: NativeRoutineObservation): Promise<string | null> {
   const before = useRoutines.getState()
-  if (before.pending[id] || before.deletion?.pending && before.deletion.id === id) return 'hobkin is still busy with this routine.'
+  const observedDefinition = observed && (pending.action==='run'||pending.action==='enable') ? definitionOf(id) : undefined
+  if (before.pending[id] || before.deletion?.pending && before.deletion.id === id) {
+    observed?.({status:'refused'})
+    return 'hobkin is still busy with this routine.'
+  }
   const { [id]: _last, ...refused } = before.refused
   useRoutines.setState({ pending: { ...before.pending, [id]: pending }, refused })
 
   let refusal: string | null = null
   try {
-    await call()
+    const actual = await call()
+    if (observed && pending.action === 'run') {
+      const response = actual as {run?:unknown;definition?:unknown;admission?:unknown}|null
+      const runId = response?.run
+      observed(observedDefinition && response?.definition===observedDefinition && response.admission==='running' && isNativeRunId(runId) ? {status:'run-returned',runId} : {status:'unobserved'})
+    } else if (observed && pending.action === 'enable') {
+      const response = actual as {ok?:unknown; previousDefinition?:unknown; definition?:unknown; enabled?:unknown}|null
+      observed(observedDefinition && response?.ok===true && response.previousDefinition===observedDefinition && response.enabled===pending.enabled && typeof response.definition==='string' && response.definition!==observedDefinition && /^[a-f0-9]{64}$/.test(response.definition) ? {status:'switch-saved',enabled:pending.enabled,definition:response.definition} : {status:'unobserved'})
+    }
   } catch (error) {
     refusal = error instanceof Error ? error.message : String(error)
+    observed?.({status:nativeResponseFailure(error)})
   }
   // A refused time shows in its form. Run now and the switch show theirs by the routine.
   useRoutines.setState(({ pending: { [id]: _done, ...still }, refused: kept }) => ({
@@ -175,6 +195,7 @@ export const useRoutines = create<RoutinesState>()(
       deletion: null,
       openId: null,
       openFrom: null,
+      openMark: null,
       lit: null,
       pending: {},
       refused: {},
@@ -182,12 +203,13 @@ export const useRoutines = create<RoutinesState>()(
       setView: (view) => set({ view }),
       setGroup: (group, open) => set({ groups: { ...get().groups, [group]: open } }),
       // Its group opens too, so the keyboard has a row to come back to when the detail closes.
-      open: (id, from) => {
+      open: (id, from, mark) => {
         const routine = get().data.routines.find((row) => row.id === id)
         const group = routine ? groupOf(routine) : null
         set({
           openId: id,
           openFrom: from,
+          openMark: mark ?? null,
           lit: id,
           navigation: get().navigation + 1,
           deletion: null,
@@ -210,10 +232,10 @@ export const useRoutines = create<RoutinesState>()(
         return null
       },
       cancelDelete: () => { if (!get().deletion?.pending) set({ deletion: null }) },
-      confirmDelete: async () => {
+      confirmDelete: async (observed) => {
         const pinned = get().deletion
-        if (!pinned) return 'Confirm this routine first.'
-        if (pinned.pending) return 'hobkin is still deleting this routine.'
+        if (!pinned) { observed?.({status:'refused'}); return 'Confirm this routine first.' }
+        if (pinned.pending) { observed?.({status:'refused'}); return 'hobkin is still deleting this routine.' }
         const host = hostStore.getState()
         if (host.home !== pinned.home || host.epoch !== pinned.epoch || get().navigation !== pinned.navigation ||
           definitionOf(pinned.id) !== pinned.expectedDefinition || host.link !== 'open' || get().sample !== null ||
@@ -221,16 +243,19 @@ export const useRoutines = create<RoutinesState>()(
           get().data.routines.find((row) => row.id === pinned.id)?.nextRun?.state === 'running') {
           const refusal = 'This confirmation is no longer current.'
           set({ deletion: { ...pinned, refusal } })
+          observed?.({status:'refused'})
           return refusal
         }
         const operation = { ...pinned, pending: true }
         set({ deletion: operation })
         let refusal: string | null = null
+        let outcome: 'deleted'|'refused'|'unobserved' = 'deleted'
         try {
           const receipt = await routinesHost.run('routine.delete', { id: pinned.id, expectedDefinition: pinned.expectedDefinition })
           if (receipt?.id !== pinned.id || receipt.deleted !== true) throw Error('hobkin did not confirm deletion of this routine.')
-        } catch (error) { refusal = error instanceof Error ? error.message : String(error) }
-        if (get().deletion !== operation) return refusal
+        } catch (error) { refusal = error instanceof Error ? error.message : String(error); outcome=nativeResponseFailure(error) }
+        if (get().deletion !== operation) { observed?.({status:'unobserved'}); return refusal }
+        observed?.({status:outcome})
         if (refusal) set({ deletion: { ...pinned, pending: false, refusal } })
         else { set({ deletion: null }); if (get().openId === pinned.id) get().close() }
         return refusal
@@ -240,8 +265,8 @@ export const useRoutines = create<RoutinesState>()(
         // While a detail is open, its routine stays lit.
         if (openId === null && get().lit !== lit) set({ lit })
       },
-      runNow: async (id) => {
-        if (get().sample === null) return onHost(id, { action: 'run' }, () => routinesHost.run('routine.run', { id }))
+      runNow: async (id, observed) => {
+        if (get().sample === null) return onHost(id, { action: 'run' }, () => routinesHost.run('routine.run', { id }), observed)
         const { data } = get()
         if (id in data.running) return null
         set(ready(startRun(data, id, Date.now(), 'manual')))
@@ -252,8 +277,8 @@ export const useRoutines = create<RoutinesState>()(
         finishLater(id, 5 * SECOND + ((manualRuns * 1700) % 4000), outcome)
         return null
       },
-      setEnabled: async (id, enabled) => {
-        if (get().sample === null) return onHost(id, { action: 'enable', enabled }, () => routinesHost.run('routine.enable', { id, enabled }))
+      setEnabled: async (id, enabled, observed) => {
+        if (get().sample === null) return onHost(id, { action: 'enable', enabled }, () => routinesHost.run('routine.enable', { id, enabled }), observed)
         set(ready(setEnabled(get().data, id, enabled)))
         return null
       },

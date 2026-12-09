@@ -4,10 +4,15 @@ import { parseOpenProjectArgs, isUiDriveProjectWindowAction } from './work/proje
 import { projectWindowView } from './work/project-window-view.mjs';
 import { parseVoiceWindow, matchesVoiceWindow, matchesVoiceFocusView } from './voice-window-contract.mjs';
 import { matchesBrowserChromeView, formatBrowserChrome } from './browser-chrome-contract.mjs';
+import { isRoutineExactAction, matchesRoutineExact } from './routine-exact-contract.mjs'
+import { isRoutineOutcomeAction, matchesRoutineOutcomeView } from './routine-outcome-contract.mjs';
 import { isBriefingAction, isBriefingView } from './report-briefing-contract.mjs';
 import { parseNativeWindow, matchesNativeWindow, WINDOW_HELP } from './native-window-contract.mjs';
 import { parseAlertsWindow, isAlertWindowView, matchesAlertWindowReceipt, ALERTS_HELP } from './alerts-window-contract.mjs';
 import { parseUpdateWindow, isUpdateWindowView, matchesUpdateWindowReceipt, UPDATE_HELP } from './update-window-contract.mjs';
+import { isWorkflowTargetAction, matchesWorkflowTarget } from './workflow-target-contract.mjs';
+import { isRoutineDefinitionAction } from './routine-definition-contract.mjs';
+import { isRoutineWindowAction, routineReceiptView } from './routine-window-contract.mjs';
 import { isActionWindowAction, matchesActionWindow, parseActionWindow } from './action-window-contract.mjs';
 import { canvasControls, isCanvasToolbarAction, matchesCanvasToolbar } from './canvas-window-contract.mjs';
 import { isHomeChoiceView, isHomeGuideView, isHomeWindowView } from './home-window-contract.mjs';
@@ -312,6 +317,22 @@ function receipt(body, token, action) {
   }
   if (isBriefingAction(action)) {
     if (body.ok !== true || !isBriefingView(view) || JSON.stringify(view).includes(token)) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (isWorkflowTargetAction(action)) {
+    if (body.ok !== true || !matchesWorkflowTarget(action,view) || JSON.stringify(view).includes(token)) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (isRoutineExactAction(action) || Object.hasOwn(view ?? {},'routineExact')) {
+    if (body.ok !== true || !matchesRoutineExact(action,view) || JSON.stringify(view).includes(token)) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (isRoutineOutcomeAction(action)) {
+    if (body.ok !== true || !matchesRoutineOutcomeView(action,view) || JSON.stringify(view).includes(token)) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (isRoutineWindowAction(action) || isRoutineDefinitionAction(action)) {
+    if (body.ok !== true || !routineReceiptView(action,view) || JSON.stringify(view).includes(token)) invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
   }
   if (isBrowseReportsAction(action)) {
@@ -637,6 +658,14 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
   if (view.history) lines.push(`History: ${view.history.id ?? 'list'}`);
   if (view.reportBriefing) lines.push(JSON.stringify(view.reportBriefing,null,2));
   if (view.actionItems) {lines.push(JSON.stringify(view.actionItems,null,2));if(view.actionItems.handoff)lines.push('Human handoff: the exact native control is focused; no review, external link or decision was activated.');}
+  if (view.workflowTarget) lines.push(JSON.stringify(view.workflowTarget,null,2),'Requires your click; no workflow ran or changed.');
+  if (view.routineExact) lines.push(JSON.stringify(view.routineExact,null,2));
+  if (view.routineOutcome) lines.push(JSON.stringify(view.routineOutcome,null,2));
+  if (view.routineWindow) {
+    lines.push(JSON.stringify(view.routineWindow,null,2));
+    if (['enable','disable'].includes(view.routineWindow.op)) lines.push('Use the native switch yourself. With a handoff ID, routines outcome reads its exact result if the host can confirm it; routines inspect shows only current state.');
+  }
+  if (view.routineDefinition) { lines.push(JSON.stringify(view.routineDefinition,null,2)); if (view.routineDefinition.status==='human-handoff') lines.push('Requires your click; no definition was deleted.'); }
   if (view.reportBrowse) lines.push(JSON.stringify(view.reportBrowse,null,2));
   if (view.report) lines.push(view.report.part === 'pending-delete' ? `Report: ${view.report.id}  Pending deletion; undo by ${new Date(view.report.until).toISOString()}` : `Report: ${view.report.id}  Part: ${view.report.part}`);
   if (view.layout) lines.push(formatLayout(view.layout));

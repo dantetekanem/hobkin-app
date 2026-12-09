@@ -1,6 +1,7 @@
 import { workProjectSetupHttp } from './work-project-setup-http.ts'
 import { workProjectDetailHttp } from './work-project-detail-http.ts'
 import { workProjectGoalsHttp } from './work-project-goals-http.ts'
+import { routineTimingHttp, type RoutineTimingSeat } from './routine-timing-http.ts'
 import { voicePreferencesHttp } from './voice/preferences-http.ts'
 import { randomUUID, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -57,7 +58,7 @@ import { VoiceBridge, type ObservedHostSnapshot } from './voice/bridge.ts'
 import { GeminiKeyStore } from './voice/credentials.ts'
 import { VoiceSettingsFile } from './voice/settings.ts'
 import { ToolCallWatcher } from './tool-calls.ts'
-import { startOf, workflowHandlers } from './workflows.ts'
+import { startOf, workflowHandlers, workflowsHttp, bindWorkflowTarget, WorkflowObservations } from './workflows.ts'
 import type { JobActivity } from '#shared/protocol/activity.ts'
 import { openablePath, readForViewer } from './files.ts'
 import { execFileSync } from 'node:child_process'
@@ -710,7 +711,9 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   const sync = new StateSync(facts())
   // Each window's state messages: whole feeds for a window from before, and for one that reads tails only the jobs it watches.
   const windows = new Windows({ sync })
-  const uiDrive = new UiDrive({ root,
+  const workflowObservations = new WorkflowObservations()
+  const uiDrive = new UiDrive({ root, workflowObservations,
+    workflowGuard: action => bindWorkflowTarget(workflowSeat,action),
     historyEpoch: () => operatorExecution()?.execution.epoch ?? null,
     goalBinding: action => {
       const snapshot=owner.snapshot
@@ -825,6 +828,23 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     if (!server || !directories || !execution || execution.home !== root || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || execution.app.snapshot !== owner.snapshot || execution.app.runtime.fault || execution.app.runtime.directory !== dataRootPath) return null
     return { directories, execution }
   }
+  const workflowSeat = () => {
+    const seat=operatorExecution()
+    if(!seat) return null
+    return {home:seat.directories.home,epoch:seat.execution.epoch,catalog:loadedIntegrations.catalog(),details:loadedIntegrations.inventoryDetails(),rows:Array.isArray(owner.snapshot?.schedules)?owner.snapshot.schedules:undefined,lifetime:(id:string)=>loadedIntegrations.workflowLifetime(id)}
+  }
+  const serveWorkflows=workflowsHttp(token,workflowSeat,workflowObservations)
+  const serveRoutineTiming=routineTimingHttp(token,():RoutineTimingSeat|null=>{
+    const seat=operatorExecution()
+    if(!seat) return null
+    const {directories,execution}=seat
+    return {...directories,epoch:execution.epoch,save:async(id,change)=>{
+      const runner=execution.app.runner as unknown as {change:(id:string,change:Parameters<RoutineTimingSeat['save']>[1])=>Promise<unknown>}
+      const changed=await runner.change(id,change)
+      await execution.app.refresh()
+      return changed
+    }}
+  },desktop&&real&&live&&process.platform==='darwin'?confirmNativeChange:undefined)
   const serveVoicePreferences = voicePreferencesHttp(token, () => { const seat=operatorExecution(); return seat && {...seat.directories,epoch:seat.execution.epoch} })
   const reminderSeat = (): ReminderSeat | null => {
     const seat = operatorExecution()
@@ -1749,7 +1769,21 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     if (message?.type === 'command' && typeof message.id === 'string' && typeof message.name === 'string') {
       // A part cannot redirect or veto the user's command to pause it.
       const hooks = message.name === 'integrations.setRunning' || message.name === 'native-browser.set' ? undefined : loadedIntegrations.hooks('window')
-      const outcome = await runCommand({ ...handlers, ...loadedIntegrations.handlers() }, message.name, message.args, hooks, log)
+      const args = message.args as { id?: unknown; on?: unknown; handoff?: unknown } | undefined
+      const observed = (message.name === 'workflow.run' || message.name === 'workflow.enable') && args && Object.hasOwn(args,'handoff')
+      const observation = observed ? workflowObservations.begin(args.handoff,socket,args.id,message.name==='workflow.run'?'run':args.on===true?'enable':args.on===false?'disable':null) : undefined
+      const commandHandlers = {...handlers,...loadedIntegrations.handlers()}
+      let outcome
+      if (observed) {
+        const {handoff: _handoff,...nativeArgs}=args
+        // The token is verification, never an alternate dispatch path. Hooks never receive it.
+        if (!observation) outcome={ok:false as const,error:{code:'unavailable' as const,message:'Workflow handoff is stale.'}}
+        else {
+          Object.assign(commandHandlers,workflowHandlers({app:hobkin, verify:observation.verify, accepts:observation.accepts}))
+          outcome=await runCommand(commandHandlers,message.name,nativeArgs,hooks,log)
+          observation.finish(outcome)
+        }
+      } else outcome=await runCommand(commandHandlers,message.name,message.args,hooks,log)
       if (outcome.ok && owner.app && message.name !== 'pool.pair') {
         // Observe the window boundary, not the handler: agents and scheduled wakes call those handlers too.
         const facts = windowMessageFacts(message.name, message.args, outcome.value)
@@ -1873,6 +1907,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     dev,
     serve: (request, response) =>
       serveUiDrive(request, response) ||
+      serveWorkflows(request,response) ||
+      serveRoutineTiming(request,response) ||
       serveVoicePreferences(request, response) ||
       serveReminderOperator(request, response) ||
       serveUiPreferences(request, response) ||

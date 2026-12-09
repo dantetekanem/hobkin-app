@@ -240,9 +240,11 @@ declare module 'hobkin/src/cli/application.mjs' {
     static open(root: string, options?: OpenOptions): Promise<HobkinApplication>
     snapshot: HobkinSnapshot
     /** Absent in a runtime from before workflows. Starts one run of a workflow (`<integration>/<name>`) now, with `input` in its context. */
-    startWorkflow?(id: string, input?: unknown): Promise<{ run: string }>
+    startWorkflow?(id: string, input?: unknown, verify?: (candidate?: unknown) => boolean): Promise<{ run: string }>
+    /** Absent in a runtime that cannot verify a workflow at the serialized dispatch/write boundary. */
+    readonly workflowObservationVersion?: number
     /** Absent in a runtime from before workflows. Turns a workflow on or off, kept in the home. */
-    setWorkflowEnabled?(id: string, enabled: boolean): Promise<{ id: string; enabled: boolean }>
+    setWorkflowEnabled?(id: string, enabled: boolean, verify?: (candidate?: unknown) => boolean): Promise<{ id: string; enabled: boolean }>
     /** Absent in a runtime from before durable hobkins. */
     hobkins?: DurableHobkins
     /** The configuration hobkin opened with. Its runtime holds the same object, and reconnects with it. */

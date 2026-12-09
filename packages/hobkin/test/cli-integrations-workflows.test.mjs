@@ -165,6 +165,24 @@ test("a workflow started by its integration runs now with its input in the run's
   await assert.rejects(h.runner.setWorkflowEnabled('github/none', true), /Unknown workflow/);
 });
 
+test('a guarded native workflow run and switch refuse stale serialized targets before dispatch or writer', async t => {
+  const h = runner(t, ({ write }) => {
+    write('digest.md', file({ title: 'Same digest', on: ['press'] }, 'Fixture only.'));
+  });
+  let checks = 0;
+  // A source instance can disappear between the initial serialized selection and async native preflight.
+  // The sink's runHarness must not be called (and no worker exists in this test).
+  await assert.rejects(h.runner.startWorkflow('github/digest', undefined, selected => {
+    assert.equal(selected.id, 'github/digest');
+    return ++checks === 1;
+  }), /handoff is stale/);
+  assert.equal(checks, 2);
+  assert.deepEqual(h.asked, []);
+  assert.deepEqual(h.runtime.data.runs, {});
+  await assert.rejects(h.runner.setWorkflowEnabled('github/digest', false, () => false), /handoff is stale/);
+  assert.deepEqual(readWorkflowSwitches(h.root).switches, {});
+});
+
 test('the snapshot lists workflows with the routines, each marked with its integration and what starts it', async t => {
   const h = runner(t, ({ write }) => {
     write('triage.md', file({ title: 'Triage', at: '18:00', timezone: 'UTC' }));

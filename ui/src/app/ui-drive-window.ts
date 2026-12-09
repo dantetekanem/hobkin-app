@@ -5,6 +5,10 @@ import { focusVoiceSettings } from '@/features/settings/voice-settings-window.ts
 import { mountedVoiceWindow } from '@/features/voice/window.ts'
 import { openMountedBriefing } from './report-briefing-window.ts'
 import { cleanReloadWindow, mountedNativeWindow, reloadSafeScreens } from './native-window.ts'
+import { mountedRoutineExact } from './routine-exact-window.ts'
+import { mountedRoutineWindow } from './routine-window.ts'
+import { mountedRoutineDefinitionWindow } from './routine-definition-window.ts'
+import { mountedWorkflowTarget } from './workflow-target-window.ts'
 import { observedHomeGuide } from '@/features/home/guide-window.ts'
 import { memoryStore } from '@/features/memory/use-memories.ts'
 import { useReports } from '@/features/reports/store.ts'
@@ -191,6 +195,7 @@ export function createMountedUiDrive(page: Document = document) {
   const files = mountedFiles(page, drawn, reachable)
   let takeover = 0
   const voiceWindow=mountedVoiceWindow(page,node=>drawn(node)&&reachable(node))
+  const routineExact=mountedRoutineExact(drawn,reachable,()=>takeover)
   const openLayout = createMountedLayout(page, node => drawn(node) && reachable(node), () => takeover)
   const canReload=()=>{
     if(typeof document==='undefined'||page!==document||typeof page.defaultView?.hobkinRecovery?.reload!=='function'||page.defaultView.hobkinRecovery.status?.()!=='ready')return false
@@ -269,6 +274,10 @@ export function createMountedUiDrive(page: Document = document) {
     openHistory: mountedHistory(page, element => drawn(element)),
     openBriefing: (before,mayAct) => openMountedBriefing(before,drawn,mayAct),
     openActions: mountedActionWindow(drawn),
+    routineExact,
+    openRoutineWindow: mountedRoutineWindow(drawn,reachable),
+    openRoutineDefinition: mountedRoutineDefinitionWindow(drawn),
+    openWorkflowTarget: mountedWorkflowTarget(drawn,reachable),
     openReportBrowse: (action,before,mayAct) => openMountedReportBrowse(action,before,drawn,reachable,mayAct),
     openReport: (action, before, mayAct) => openMountedReport(action, before, page, drawn, reachable, mayAct),
     openCollection: (action, before, mayAct) => openMountedCollection(action, before, node => drawn(node, false, true) && !node.matches(':disabled, [aria-disabled="true"]'), mayAct),

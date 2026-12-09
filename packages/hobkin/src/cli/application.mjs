@@ -650,15 +650,16 @@ export class HobkinApplication {
    * Starts one run of a workflow (`<integration>/<name>`) now, with `input` in its context, and answers `{ run }`, the
    * run's id. It refuses a workflow that is unknown or turned off, and one that would go past the background capacity.
    */
-  async startWorkflow(id, input) {
-    const started = await this.runner.startWorkflow(id, input);
+  get workflowObservationVersion() { return 1; }
+  async startWorkflow(id, input, verify = undefined) {
+    const started = await this.runner.startWorkflow(id, input, verify);
     this.requestRefresh();
     return started;
   }
 
   /** Turns a workflow on or off, kept in the home, and answers `{ id, enabled }`. A workflow turned off does not run. */
-  async setWorkflowEnabled(id, enabled) {
-    const changed = await this.runner.setWorkflowEnabled(id, enabled);
+  async setWorkflowEnabled(id, enabled, verify = undefined) {
+    const changed = await this.runner.setWorkflowEnabled(id, enabled, verify);
     this.requestRefresh();
     return changed;
   }
@@ -666,6 +667,7 @@ export class HobkinApplication {
   ownedHarness(run) {
     const app = this, metricsRoot = app.runtime.directory;
     return async (request, options) => {
+      const { verifyWorkflow, ...runOptions } = options ?? {};
       // Only the running run of this harness is wanted, which the run index names as the whole document would.
       const { runs } = await (app.runtime.runIndex?.() ?? app.runtime.state());
       const admission = Object.values(runs).find(item => item.harnessId === request.id && item.status === 'running');
@@ -698,7 +700,8 @@ export class HobkinApplication {
       request.signal?.addEventListener('abort', cancel, { once: true });
       try {
         request.signal?.throwIfAborted();
-        return await run(external ? { ...started, ownedParent: true } : started, { ...options, metricsRoot, ownedScope, ...(schedules ? { schedules } : {}), ...(memories ? { memories } : {}), ...(integrations ? { integrations } : {}),
+        if (verifyWorkflow && !verifyWorkflow()) throw Error('Workflow handoff is stale before harness dispatch.');
+        return await run(external ? { ...started, ownedParent: true } : started, { ...runOptions, metricsRoot, ownedScope, ...(schedules ? { schedules } : {}), ...(memories ? { memories } : {}), ...(integrations ? { integrations } : {}),
           onControl: child => { if (admission) app.runtime.bindHarness(admission.id, request.id, child); },
         });
       } finally {

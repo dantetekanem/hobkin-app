@@ -185,3 +185,101 @@ export function loadWorkflows(root, folders, defaults, now = Date.now()) {
     errors,
   };
 }
+
+export const WORKFLOWS_HELP = `  workflows list [--json]  list workflows contributed by running integrations and paused workflow integrations
+  workflows show INTEGRATION/NAME [--json]  inspect the exact contribution
+  workflows run|enable|disable INTEGRATION/NAME [--json]  focus the exact native user control; nothing runs or changes until the user acts
+  workflows outcome HANDOFF [--json]  read the exact native action receipt only
+  Workflow commands accept --home directory. Discovery does not start workflows.
+`;
+const HELP = new Set(['help', '--help', '-h']);
+const CLI_OPERATIONS = new Set(['list', 'show', 'run', 'enable', 'disable', 'outcome']);
+const EXACT_ID = /^[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a-z0-9._-]{0,79}$/;
+const printable = value => typeof value === 'string' && value.length > 0 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value);
+
+export function parseWorkflows(args) {
+  const [action, ...rest] = args;
+  if (HELP.has(action) && rest.length === 0 || CLI_OPERATIONS.has(action) && rest.length === 1 && HELP.has(rest[0])) return { help: true };
+  const invalid = () => { throw Error('Invalid workflows command. Run hobkin workflows --help.'); };
+  if (!CLI_OPERATIONS.has(action)) invalid();
+  const id = action === 'list' ? undefined : rest.shift();
+  if (action !== 'list' && (typeof id !== 'string' || !(action==='outcome' ? /^[a-f0-9-]{36}$/.test(id) : EXACT_ID.test(id)))) invalid();
+  const json = rest[0] === '--json';
+  if (rest.length !== (json ? 1 : 0)) invalid();
+  return { action, id, json };
+}
+
+export async function runWorkflows(root, args) {
+  const { action, id, json, help } = parseWorkflows(args);
+  if (help) return WORKFLOWS_HELP;
+  const { realpath, readFile } = await import('node:fs/promises');
+  const { basename, dirname } = await import('node:path');
+  const { resolveDataRoot } = await import('./migration/admission.mjs');
+  let home, address;
+  try {
+    home = await realpath(root);
+    if (basename(home) === 'data' && basename(dirname(dirname(home))) === 'migration') throw Error('Select the outer workspace.');
+    resolveDataRoot(home);
+    address = JSON.parse(await readFile(join(home, 'client', 'host.json'), 'utf8'));
+  } catch { throw Error('Hobkin is not running in a verified selected home.'); }
+  const { port, token } = address ?? {};
+  if (!Number.isInteger(port) || port < 1 || port > 65535 || typeof token !== 'string' || !/^[A-Za-z0-9._~+/-]+=*$/.test(token)) throw Error('Invalid Hobkin host address.');
+  const text = value => printable(value) && !value.includes(token);
+  const invalid = () => { throw Error('Workflow inventory or handoff receipt invalid; no execution or change was requested.'); };
+  const ask = async path => {
+    let response, body;
+    try {
+      response = await fetch(`http://127.0.0.1:${port}${path}`, {
+        method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(8000),
+        headers: { authorization: `Bearer ${token}`, 'X-Hobkin-Home': encodeURIComponent(home) },
+      });
+      body = await response.json();
+    } catch { invalid(); }
+    if (!response.ok || body?.ok !== true) {
+      if (response.status >= 300 && response.status < 400) invalid();
+      throw Error(`Workflow unavailable: ${text(body?.error) ? body.error : `HTTP ${response.status}`}.`);
+    }
+    if (body.home !== home || JSON.stringify(body).includes(token)) invalid();
+    return body;
+  };
+  const row = value => {
+    if (!value || typeof value.id !== 'string' || !EXACT_ID.test(value.id) || value.id.split('/')[0] !== value.integration || !text(value.title) || typeof value.enabled !== 'boolean' || typeof value.presses !== 'boolean' || value.state !== (value.enabled ? 'enabled' : 'disabled') || !Array.isArray(value.starts) || !value.starts.every(text) || value.presses !== value.starts.includes('press') || !(value.cadence === null || ['daily','weekly','monthly','once'].includes(value.cadence)) || typeof value.version !== 'string' || !/^[0-9a-f]{64}$/.test(value.version)) invalid();
+    const { id, integration, title, enabled, presses, starts, cadence, state, version } = value;
+    return { id, integration, title, enabled, presses, starts, cadence, state, version };
+  };
+  const print = value => `${JSON.stringify(value)}\n`;
+  const line = value => `${value.id}  ${value.title}  ${value.state}${value.presses ? ' · press' : ''}${value.cadence ? ` · ${value.cadence}` : ''}\n`;
+  if (action === 'outcome') {
+    const body = await ask(`/workflows/outcome/${id}`);
+    if (body.handoff !== id || !['unobserved','pending','refused','run-returned','switch-saved'].includes(body.status)) invalid();
+    const evidence = body.status === 'run-returned' ? {run:body.run} : body.status === 'switch-saved' ? {enabled:body.enabled} : {};
+    if (body.status === 'run-returned' && !(typeof body.run === 'string' && /^once:[a-f0-9]{64}$/.test(body.run)) || body.status === 'switch-saved' && typeof body.enabled !== 'boolean') invalid();
+    return json ? print({handoff:id,status:body.status,...evidence}) : `${body.status} (native workflow action only).\n`;
+  }
+  if (action === 'list') {
+    const body = await ask('/workflows/list');
+    if (!text(body.epoch) || !Array.isArray(body.workflows) || !Array.isArray(body.integrations)) invalid();
+    const workflows = body.workflows.map(row);
+    const integrations = body.integrations.map(value => {
+      if (!value || typeof value.id !== 'string' || !INTEGRATION_ID.test(value.id) || !text(value.name) || !['running','paused','unavailable'].includes(value.state)) invalid();
+      const { id, name, state } = value;
+      return { id, name, state };
+    });
+    if (new Set(workflows.map(item => item.id)).size !== workflows.length || new Set(integrations.map(item => item.id)).size !== integrations.length || workflows.some(item => !integrations.some(entry => entry.id === item.integration && entry.state === 'running'))) invalid();
+    return json ? print({ integrations, workflows }) : (workflows.map(line).join('') || 'No available workflows.\n') + integrations.filter(item => item.state !== 'running').map(item => `${item.id}: integration ${item.state}; workflows unavailable.\n`).join('');
+  }
+  const body = await ask(`/workflows/show/${id}`);
+  const selected = row(body.workflow);
+  if (!text(body.epoch) || selected.id !== id) invalid();
+  if (action === 'show') return json ? print(selected) : `${line(selected)}Starts: ${selected.starts.join(', ') || 'schedule only'}\n`;
+  if (action === 'run' && (!selected.enabled || !selected.presses)) throw Error('This workflow is not enabled for a user press. Nothing ran.');
+  if (action !== 'run' && selected.enabled === (action === 'enable')) return json ? print({ id, state: selected.state, handedOff: false, executed: false }) : `${id}: already ${selected.state}; no change.\n`;
+  const { runUiDrive } = await import('./ui-drive.mjs');
+  const { matchesWorkflowTarget, isWorkflowTargetAction } = await import('./workflow-target-contract.mjs');
+  const target = { kind: 'workflow-target', id, operation: action, epoch: body.epoch, version: selected.version, enabled: selected.enabled, presses: selected.presses };
+  if (!isWorkflowTargetAction(target)) invalid();
+  const observed = JSON.parse(await runUiDrive(home, { action: target, json: true }));
+  if (observed.home !== home || !matchesWorkflowTarget(target, observed.view)) invalid();
+  const receipt = observed.view.workflowTarget;
+  return json ? print(receipt) : `${id}: ${action} control focused for your decision. Not run or changed by the CLI.${receipt.handoff ? ` Read outcome: hobkin workflows outcome ${receipt.handoff}` : ''}\n`;
+}

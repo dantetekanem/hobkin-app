@@ -1751,13 +1751,13 @@ export const COMMANDS = {
     description:
       "Start one run of an integration's workflow now, by its id `<integration>/<name>`, as the user's press on it does. It runs with its own directions and the integration's tools, and reports in Reports. Refused when the workflow is unknown or turned off, or when hobkin's runtime has no workflows.",
     runs: 'host',
-    args: Type.Object({ id: Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,63}/[a-z0-9][a-z0-9._-]{0,79}$', maxLength: 160 }) }, { additionalProperties: false }),
+    args: Type.Object({ id: Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,63}/[a-z0-9][a-z0-9._-]{0,79}$', maxLength: 160 }), handoff: Type.Optional(Type.String({pattern: '^[a-f0-9-]{36}$', maxLength:36})) }, { additionalProperties: false }),
     hobkin: true,
   },
   'workflow.enable': {
     description: "Turn an integration's workflow on or off, by its id `<integration>/<name>`. A workflow turned off does not run, by its schedule or any other start.",
     runs: 'host',
-    args: Type.Object({ id: Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,63}/[a-z0-9][a-z0-9._-]{0,79}$', maxLength: 160 }), on: Type.Boolean() }, { additionalProperties: false }),
+    args: Type.Object({ id: Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,63}/[a-z0-9][a-z0-9._-]{0,79}$', maxLength: 160 }), handoff: Type.Optional(Type.String({pattern: '^[a-f0-9-]{36}$', maxLength:36})), on: Type.Boolean() }, { additionalProperties: false }),
   },
   'agent.session': {
     description: 'Read the saved Pi job session belonging to a known report. Read-only; never resumes or sends its contents to a model. Returns the saved active branch; files over 2 MiB are refused without opening a partial branch.',
@@ -1962,6 +1962,7 @@ export const COMMANDS = {
     args: Type.Object(
       {
         id: routineId,
+        expectedDefinition: Type.Optional(Type.String({ pattern: '^[a-f0-9]{64}$' })),
         at: Type.Optional(Type.Union([clock, Type.Array(clock, { minItems: 1, maxItems: 48 })])),
         window: Type.Optional(Type.Object({ start: clock, end: clock, everyMinutes: Type.Integer({ minimum: 1, maximum: 1440 }) }, { additionalProperties: false })),
       },
@@ -2433,11 +2434,11 @@ export interface CommandResults {
   'activity.output': WholeOutput | null
   /** Null when teams keeps no such report. */
   'teams.report': { text: string } | null
-  /** The run hobkin started. */
-  'routine.run': { run: string }
+  /** The run hobkin started. Exact native admission and definition evidence are present only when observed. */
+  'routine.run': { run: string; definition?: string; admission?: 'running' }
   'routine.alertAnswer': { ok: true }
   'routine.templates': RoutineTemplatesList
-  'routine.enable': { ok: true }
+  'routine.enable': { ok: true; previousDefinition?: string; definition?: string; enabled?: boolean }
   'routine.events': { ok: true }
   'routine.times': { ok: true }
   'routine.detail': RoutineDetailWire
