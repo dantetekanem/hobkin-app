@@ -12,7 +12,7 @@ import { runExecution, useExecution } from '../work/store.ts'
 import { useReportReply, withRoutineReference } from '@/features/reports/reply.ts'
 import { restoreQuotes, takeQuotes, withQuotes } from '@/features/selection/quotes.ts'
 import { draftReducer, emptyDraft, storedDraft, type DraftAction, type DraftState } from './draft.ts'
-import { attachImages, forgetPreviews as forget } from './image-uploads.ts'
+import { attachImages, forgetPreviews as forget, releaseImages } from './image-uploads.ts'
 import { emptyOutbox, settleOutbox, settleStored, type Outbox, type OutboxEntry } from './outbox.ts'
 import { transientLine } from './transient-line.ts'
 import { closedSlash, slashCommandIn, slashKey, slashTyped, type SlashKey, type SlashState } from './slash.ts'
@@ -189,12 +189,16 @@ export const useChat = create<ChatState>()(
       commandSeat: null,
       slash: closedSlash,
 
-      change: (action) =>
+      change: (action) => {
+        const discarded = action.type === 'leave-discarded' ? get().draft.attachments : []
         set(({ draft, slash }) => {
           const next = draftReducer(draft, action)
           // New text opens the list again if Escape had closed it, with the keyboard back on the best match.
           return { draft: next, problem: null, said: null, slash: next.text === draft.text ? slash : slashTyped(slash, next.text) }
-        }),
+        })
+        forget(discarded)
+        releaseImages(discarded)
+      },
 
       send: (message?: string) => sendWith(message, undefined),
 
@@ -269,7 +273,7 @@ export const useChat = create<ChatState>()(
         if (!attachment) return
         forget([attachment])
         get().change({ type: 'detached', id })
-        if (attachment.handle) void runCommand('conversation.detach', { id: attachment.handle }).catch(() => {})
+        releaseImages([attachment])
       },
 
       loadCommands: () => {
