@@ -11,9 +11,10 @@ import { inMenu, screens, type ScreenId } from './screens.ts'
  * they are tested alone.
  */
 
-/** What a page keeps of itself while the user is away from it: Work's tab, the row in focus, how far it was scrolled. */
+/** What a page keeps of itself while the user is away from it: Work's tab and project filter, the row in focus, how far it was scrolled. */
 export interface Keep {
   tab?: string
+  project?: string | null
   /** The row that had the keyboard or was pressed last, as a selector (`rowKeyOf` in kept-place.ts). */
   focus?: string
   scroll?: number

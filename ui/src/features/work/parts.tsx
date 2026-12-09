@@ -1,6 +1,6 @@
 import { CircleDashed, CircleDot, CircleX, Clock, GitPullRequest, LoaderCircle, OctagonAlert, ShieldAlert, ShieldCheck, type LucideIcon } from 'lucide-react'
 import { motion } from 'motion/react'
-import type { KeyboardEvent, ReactNode } from 'react'
+import type { ComponentPropsWithoutRef, KeyboardEvent, ReactNode } from 'react'
 import { useStill } from '@/app/still.ts'
 import type { Grade } from '@/lib/host/index.ts'
 import type { WorkIssue } from '#shared/protocol/work.ts'
@@ -219,9 +219,9 @@ export function Segmented<Value extends string>({
 }
 
 /** A line hobkin said about a place on the screen: what was done, or why it could not be. */
-export function SaidLine({ tone, children, className }: { tone: 'done' | 'refused'; children: ReactNode; className?: string }) {
+export function SaidLine({ tone, children, className, ...props }: { tone: 'done' | 'refused'; children: ReactNode; className?: string } & Omit<ComponentPropsWithoutRef<'p'>, 'children' | 'className' | 'role'>) {
   return (
-    <p role={tone === 'refused' ? 'alert' : 'status'} className={cn('text-[13px] leading-snug', tone === 'refused' ? 'text-bad-fg' : 'text-muted-foreground', className)}>
+    <p {...props} role={tone === 'refused' ? 'alert' : 'status'} className={cn('text-[13px] leading-snug', tone === 'refused' ? 'text-bad-fg' : 'text-muted-foreground', className)}>
       {children}
     </p>
   )

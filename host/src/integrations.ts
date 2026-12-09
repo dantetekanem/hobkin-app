@@ -64,11 +64,18 @@ export function piAgentDirFor({ live, root, env, piAgentDir }: { live: boolean; 
 
 export type McpObservedState = 'unknown' | 'disabled' | 'login-required' | 'disconnected' | 'failed' | 'connected' | 'checking'
 export type McpObservationFreshness = 'not-checked' | 'stale' | 'cached'
+export interface McpAdmittedTool { name: string; effect: 'read' | 'change' }
 export interface McpOperatorObservation {
   name: string
   state: McpObservedState
   freshness: McpObservationFreshness
   checkedAt: string | null
+  tools?: McpAdmittedTool[] | null
+  error?: string | null
+}
+export interface McpOperatorCheckResult {
+  server: McpOperatorObservation & { tools: McpAdmittedTool[]; error: string | null }
+  omitted: boolean
 }
 
 // Only reuse a historical connection observation for the same file generation AND entry.
@@ -177,6 +184,101 @@ export class Integrations {
       return [{ name, state: observed.state, freshness: Date.now() - observed.at > 60_000 ? 'stale' : 'cached', checkedAt: new Date(observed.at).toISOString() }]
     })
     return { servers, omitted: !!loaded.problems.length || servers.length !== loaded.servers.length }
+  }
+
+  private safeEntry(loaded: { servers: PiMcpServer[]; problems: string[] }, name: string) {
+    const names = new Map<string, number>()
+    for (const row of loaded.servers) names.set(row.name, (names.get(row.name) ?? 0) + 1)
+    const sensitive = loaded.servers.flatMap(({ config }) => secretsOf(config))
+    const valid = loaded.servers.filter(row => /^(?!-)[A-Za-z0-9_-]{1,120}$/.test(row.name) && names.get(row.name) === 1 && scrubText(row.name, sensitive) === row.name)
+    const entry = valid.find(row => row.name === name) ?? null
+    return { entry, sensitive, omitted: !!loaded.problems.length || valid.length !== loaded.servers.length }
+  }
+
+  /** Exact generation digest pinning both file version and entry contents for compare-and-set mutations. */
+  async operatorGeneration(name: string): Promise<string | null> {
+    const source = await this.source()
+    if (this.closed) throw Error('Integration manager closed')
+    const before = fileVersion(source.path)
+    const loaded = source.load()
+    const after = fileVersion(source.path)
+    if (!before || before !== after) return null
+    const { entry } = this.safeEntry(loaded, name)
+    if (!entry) return null
+    return createHash('sha256').update(`${after}:${name}:${observedConfigId(entry.config)}`).digest('hex')
+  }
+
+  /** Explicit guarded connection check for one exact server. Never logs in or mutates configuration. */
+  async operatorCheck(name: string, signal: AbortSignal): Promise<McpOperatorCheckResult | null> {
+    const source = await this.source()
+    if (this.closed) throw Error('Integration manager closed')
+    const before = fileVersion(source.path)
+    const loaded = source.load()
+    const after = fileVersion(source.path)
+    if (!before || before !== after) throw Error('Configuration changed during read')
+    const { entry, sensitive, omitted } = this.safeEntry(loaded, name)
+    if (!entry) return null
+    if (entry.config.enabled === false) {
+      return { server: { name, state: 'disabled', freshness: 'not-checked', checkedAt: null, tools: [], error: null }, omitted }
+    }
+    if (signal.aborted) throw Object.assign(Error('Cancelled'), { code: 'ABORTED' })
+    const configId = observedConfigId(entry.config)
+    const result = await source.check(entry, () => {}, signal)
+    if (signal.aborted) throw Object.assign(Error('Cancelled'), { code: 'ABORTED' })
+    const latestFile = fileVersion(source.path)
+    const reloaded = source.load()
+    const latestEntry = this.safeEntry(reloaded, name).entry
+    if (!latestFile || latestFile !== after || !latestEntry || observedConfigId(latestEntry.config) !== configId) {
+      throw Object.assign(Error('Server changed during check'), { code: 'STALE' })
+    }
+    const at = Date.now()
+    const state = OBSERVED[result.state]
+    this.observations.set(name, { state, file: after, config: configId, at })
+    const tools: McpAdmittedTool[] = (result.tools ?? [])
+      .filter(tool => typeof tool?.name === 'string' && /^[A-Za-z0-9._:/-]{1,128}$/.test(tool.name) && scrubText(tool.name, sensitive) === tool.name)
+      .slice(0, 128)
+      .map(tool => ({ name: tool.name, effect: tool.annotations?.readOnlyHint === true ? 'read' : 'change' }))
+    const rawError = result.error ? scrubText(result.error, sensitive).replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim().slice(0, 256) : null
+    return {
+      server: { name, state, freshness: 'cached', checkedAt: new Date(at).toISOString(), tools, error: rawError || null },
+      omitted,
+    }
+  }
+
+  /** Serialized compare-and-set mutation with immediate read-back verification. */
+  private mutating: Promise<unknown> = Promise.resolve()
+  operatorMutate(action: 'enable' | 'disable' | 'remove', name: string, generation: string): Promise<{ ok: true; server: McpOperatorObservation | null; omitted: boolean } | { ok: false; code: 'stale' | 'unconfirmed' }> {
+    const run = async (): Promise<{ ok: true; server: McpOperatorObservation | null; omitted: boolean } | { ok: false; code: 'stale' | 'unconfirmed' }> => {
+      const source = await this.source()
+      if (this.closed) return { ok: false, code: 'unconfirmed' }
+      const currentGen = await this.operatorGeneration(name)
+      if (!currentGen || currentGen !== generation) return { ok: false, code: 'stale' }
+      this.stopCheck(name)
+      if (action === 'remove') {
+        if (!this.write(() => source.remove(name))) return { ok: false, code: 'stale' }
+      } else {
+        this.write(() => source.setEnabled(name, action === 'enable'))
+      }
+      this.observations.delete(name)
+      this.read(source)
+      const verified = source.load()
+      const { entry, omitted } = this.safeEntry(verified, name)
+      if (action === 'remove') {
+        if (entry) return { ok: false, code: 'unconfirmed' }
+        return { ok: true, server: null, omitted }
+      }
+      if (!entry || (action === 'enable' ? entry.config.enabled === false : entry.config.enabled !== false)) {
+        return { ok: false, code: 'unconfirmed' }
+      }
+      return {
+        ok: true,
+        server: { name, state: action === 'enable' ? 'unknown' : 'disabled', freshness: 'not-checked', checkedAt: null },
+        omitted,
+      }
+    }
+    const next = this.mutating.then(run, run)
+    this.mutating = next.catch(() => {})
+    return next
   }
 
   /** Reads Pi's configuration again and looks at every server that is on. A look already under way answers this one too. */

@@ -183,12 +183,42 @@ async function modulesIn(folder: string, log: (line: string) => void, reviewed?:
 
 const isRefusal = (error: unknown): boolean => error instanceof Unavailable || (error instanceof Error && error.constructor.name === 'Unavailable')
 
+import type { CommandArgDescription } from './integration-inventory-http.ts'
+
+const SAFE_ARG_KINDS = new Set(['string', 'number', 'integer', 'boolean', 'array', 'object'] as const)
+const ARG_NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
+const cleanDesc = (v: unknown) => typeof v === 'string' ? v.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim().slice(0, 200) : ''
+
+function describeCommandArgs(schema: unknown): CommandArgDescription[] {
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return []
+  const obj = schema as { properties?: Record<string, unknown>; required?: unknown }
+  if (!obj.properties || typeof obj.properties !== 'object') return []
+  const req = new Set(Array.isArray(obj.required) ? obj.required.filter((k): k is string => typeof k === 'string') : [])
+  const out: CommandArgDescription[] = []
+  for (const [name, raw] of Object.entries(obj.properties)) {
+    if (out.length >= 16 || !ARG_NAME.test(name) || !raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+    const prop = raw as { type?: unknown; description?: unknown; enum?: unknown; anyOf?: unknown }
+    const description = cleanDesc(prop.description)
+    const enumVals = Array.isArray(prop.enum) ? prop.enum.filter((v): v is string => typeof v === 'string' && v.length > 0 && v.length <= 64 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(v))
+      : Array.isArray(prop.anyOf) ? prop.anyOf.flatMap(item => item && typeof item === 'object' && typeof (item as { const?: unknown }).const === 'string' ? [(item as { const: string }).const] : []).filter(v => v.length > 0 && v.length <= 64 && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(v))
+      : []
+    const uniqueEnum = [...new Set(enumVals)].slice(0, 16)
+    const kind: CommandArgDescription['kind'] = uniqueEnum.length > 0 ? 'enum' : SAFE_ARG_KINDS.has(prop.type as 'string') ? prop.type as CommandArgDescription['kind'] : 'string'
+    out.push({
+      name, kind, required: req.has(name),
+      ...(description ? { description } : {}),
+      ...(uniqueEnum.length > 0 ? { values: uniqueEnum } : {}),
+    })
+  }
+  return out
+}
+
 interface Installed extends Discovered {
   active?: Running
   /** Plain declarations captured at admission; inspection never asks a module for them again. */
   declaredScreens: string[]
   reviewedScreens: readonly IntegrationScreen[]
-  declaredCommands: { id: string; runs: 'host' | 'view' }[]
+  declaredCommands: { id: string; runs: 'host' | 'view'; args: CommandArgDescription[] }[]
 }
 
 interface Running {
@@ -303,7 +333,7 @@ export class IntegrationHost {
           ...module,
           reviewedScreens: module.window ? declared : [],
           declaredScreens: Array.from(declared, ({ id }) => id),
-          declaredCommands: Object.entries(manifest.commands).map(([id, { runs }]) => ({ id, runs })),
+          declaredCommands: Object.entries(manifest.commands).map(([id, { runs, args }]) => ({ id, runs, args: describeCommandArgs(args) })),
         }
         const paused = host.pauses.has(folder)
         if (options.shouldStart ? options.shouldStart(folder, paused) : !paused) await host.activate(entry, false)
@@ -325,8 +355,9 @@ export class IntegrationHost {
     return [...this.installed].map(([id, { active, external, declaredScreens, declaredCommands, workflows }]) => ({
       id, paused: this.pauses.has(id), external: !!external,
       declaredScreens: [...declaredScreens],
-      commands: declaredCommands.map(({ id, runs }) => ({
+      commands: declaredCommands.map(({ id, runs, args }) => ({
         id, runs, available: !active ? false : runs === 'view' ? null : Object.hasOwn(active.handlers, id),
+        ...(args.length ? { args } : {}),
       })),
       workflowFolder: !!workflows,
     }))

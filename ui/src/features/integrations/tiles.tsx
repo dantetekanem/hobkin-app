@@ -184,6 +184,8 @@ export function ServerTile({ item, live, still, onOpen }: TileProps<Item>) {
     <TileBody itemKey={key}>
       <button
         type="button"
+        data-mcp-server={server.name}
+        data-mcp-live={live ? 'true' : 'false'}
         data-key-stop=""
         data-tile={key}
         aria-label={`${server.name}, ${target.kind === 'remote' ? 'remote server' : 'local command'}, ${stateText(server)}`}

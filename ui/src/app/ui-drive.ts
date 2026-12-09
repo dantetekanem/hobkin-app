@@ -9,6 +9,9 @@ import { isSetupMacAction, matchesSetupMacView, type SetupMacAction, type SetupM
 import { isSetupSigninAction, matchesSetupSigninView, type SetupSigninAction, type SetupSigninReceipt } from 'hobkin/src/cli/setup-signin-contract.mjs'
 import { isSetupSuggestionsAction, matchesSetupSuggestionsView, type SetupSuggestionsAction, type SetupSuggestionsReceipt } from 'hobkin/src/cli/setup-suggestions-contract.mjs'
 import { matchesBackupWindow, type BackupWindowAction } from 'hobkin/src/cli/backup-window-contract.mjs'
+import { matchesComputeRemove, type ComputeRemoveAction } from 'hobkin/src/cli/compute-remove-contract.mjs'
+import { matchesAgentNewWindow, type AgentNewAction, type AgentNewReceipt } from 'hobkin/src/cli/agent-new-window-contract.mjs'
+import { matchesMcpWindow, type McpWindowAction, type McpWindowReceipt } from 'hobkin/src/cli/mcp-window-contract.mjs'
 import { isPresentationAction, matchesPresentationView, presentationNavigatesSettings, type PresentationAction, type PresentationReceipt, type PresentationView } from 'hobkin/src/cli/presentation-settings-contract.mjs'
 import type { AutoresearchLaunch, AutoresearchLaunchReceipt } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
 import { isAutoresearchDetail, matchesAutoresearchReceipt, type AutoresearchReceipt } from 'hobkin/src/cli/autoresearch-window-contract.mjs'
@@ -119,6 +122,9 @@ interface WindowPort {
   reloadWindow?():void
   driveAlerts?(action:AlertWindowAction,mayAct:()=>boolean): Promise<AlertWindowReceipt>
   driveBackup?(action:BackupWindowAction,mayAct:()=>boolean):Promise<boolean>
+  driveComputeRemove?(action:ComputeRemoveAction,mayAct:()=>boolean):Promise<boolean>
+  driveAgentNew?(action:AgentNewAction,mayAct:()=>boolean):Promise<AgentNewReceipt|false>
+  driveMcpWindow?(action:McpWindowAction,mayAct:()=>boolean):Promise<McpWindowReceipt|false>
   driveUpdate?(action:UpdateWindowAction,mayAct:()=>boolean): Promise<UpdateWindowReceipt>
   modelPicker?(action:ModelPickerAction,before:UiDriveObservation,mayAct:()=>boolean):((next:UiDriveObservation)=>ModelPickerReceipt|undefined)|undefined
   setupControls?(action:SetupControlsAction,before:UiDriveObservation,mayAct:()=>boolean):((next:UiDriveObservation)=>SetupControlsReceipt|undefined)|undefined
@@ -173,6 +179,7 @@ interface WindowPort {
   openYolo?(action:OpenYoloAction,before:UiDriveObservation,mayAct:()=>boolean):ReturnType<typeof openMountedYolo>
   openWork?(action: OpenWorkAction, before: UiDriveObservation, mayAct: () => boolean): WorkLanding | undefined
   openLudicrous?(action: OpenLudicrousAction, before: UiDriveObservation, mayAct: () => boolean): LudicrousLanding | undefined
+  explainLudicrousUnavailable?(action: OpenLudicrousAction, before: UiDriveObservation): string
   shell?(action: UiDriveShellAction, before: UiDriveObservation, control?: Control, target?: Control, mayAct?: () => boolean): ShellLanding | undefined
   invalidateReviewedControlRefs?(): void
   integrationControls?(action: Extract<UiDriveShellAction,{op:'integration-controls'|'integration-choose'}>, before:UiDriveObservation, current:()=>UiDriveObservation|undefined): Promise<{view:NonNullable<UiDriveView['integrationControls']>; navigation?:UiDriveView['integrationNavigation']}|undefined>
@@ -229,6 +236,7 @@ export function createUiDrive(port: WindowPort) {
   let layoutNavigation = false
   let contextNavigation = false
   let ludicrousNavigation = false
+  let ludicrousAllowsNewProject = false
   let collectionNavigation = false
   let agentChildNavigation = false
   const refs = new Map<string, Control>()
@@ -247,7 +255,7 @@ export function createUiDrive(port: WindowPort) {
     routineOutcomeSlot.observeSeat(epoch,next.owner,next.visible && next.routeKey==='routines' && !next.overlay && !next.overlayStack?.length && !next.surface)
     if (!busy) port.openLayout?.verify(next)
     if (busy && reviewNavigation && !reviewNavigation.node && ownsReviewPanel(next)) reviewNavigation.node=next.reviewPanel!.node
-    if (busy && (!next.visible || (memoryMenuNavigation ? !ownsMemoryMenu(next,memoryMenuNavigation.node,memoryMenuNavigation.owner) : reviewNavigation ? next.owner!==reviewNavigation.owner || next.reviewSeat!==reviewNavigation.seat || next.reviewIdentity!==reviewNavigation.identity || (Boolean(protectedView(next)||next.surface)&&!ownsReviewPanel(next)) : guideNavigation ? guideNavigation==='tour' ? Boolean(next.overlay && next.overlay!=='tour' || next.overlayStack?.some(layer=>layer!=='tour') || (next.overlayStack?.length ?? 0)>1) : Boolean(next.overlay||next.overlayStack?.length||next.surface) : canvasNavigation ? !next.canvasWindowClear || Boolean(next.surface) : (ludicrousNavigation || collectionNavigation || layoutNavigation) ? protectedView(next) || next.surface : yoloNavigation ? (protectedView(next)||next.surface)&&!yoloLanding?.ownsDialog() : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : contextNavigation && next.surface === 'context-menu' && next.overlay === 'menu' && next.overlayStack?.[0] === 'menu' && next.overlayStack.slice(1).every(layer => layer === 'submenu') ? false : agentChildNavigation && next.overlay === 'dialog' && next.overlayStack?.length === 1 && next.overlayStack[0] === 'popover' ? false : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
+    if (busy && (!next.visible || (memoryMenuNavigation ? !ownsMemoryMenu(next,memoryMenuNavigation.node,memoryMenuNavigation.owner) : reviewNavigation ? next.owner!==reviewNavigation.owner || next.reviewSeat!==reviewNavigation.seat || next.reviewIdentity!==reviewNavigation.identity || (Boolean(protectedView(next)||next.surface)&&!ownsReviewPanel(next)) : guideNavigation ? guideNavigation==='tour' ? Boolean(next.overlay && next.overlay!=='tour' || next.overlayStack?.some(layer=>layer!=='tour') || (next.overlayStack?.length ?? 0)>1) : Boolean(next.overlay||next.overlayStack?.length||next.surface) : canvasNavigation ? !next.canvasWindowClear || Boolean(next.surface) : (ludicrousNavigation || collectionNavigation || layoutNavigation) ? (ludicrousNavigation && ludicrousAllowsNewProject && !next.surface && next.overlayStack?.length === 1 && next.overlayStack[0] === 'detail-new-project' ? false : protectedView(next) || next.surface) : yoloNavigation ? (protectedView(next)||next.surface)&&!yoloLanding?.ownsDialog() : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : contextNavigation && next.surface === 'context-menu' && next.overlay === 'menu' && next.overlayStack?.[0] === 'menu' && next.overlayStack.slice(1).every(layer => layer === 'submenu') ? false : agentChildNavigation && next.overlay === 'dialog' && next.overlayStack?.length === 1 && next.overlayStack[0] === 'popover' ? false : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
     if (previous && (previous.owner !== next.owner || previous.homeIdentity !== next.homeIdentity || previous.routeKey !== next.routeKey || previous.visible !== next.visible || previous.surface !== next.surface || previous.overlay !== next.overlay || JSON.stringify(previous.overlayStack) !== JSON.stringify(next.overlayStack))) revokeReviewed()
     if (previous && !same(previous, next)) revoke()
     if (next.selection !== selectionIdentity) {
@@ -325,6 +333,53 @@ export function createUiDrive(port: WindowPort) {
         if (after.screen!=='settings' || !after.visible || after.surface || after.overlay!==overlay || (after.overlayStack?.length??0)!==(overlay?1:0)) return unavailable()
         const view={screen:'settings',revision,visible:true,focus:null,selection:null,overlay,backupWindow:{name:action.name,identity:action.identity,status:action.op==='open'?'awaiting-user':'cancelled'}}
         return matchesBackupWindow(action,view)?{ok:true,view}:unavailable()
+      } catch { return unavailable() } finally { busy=false }
+    }
+    if (action.kind === 'compute-remove') {
+      if (!port.driveComputeRemove || !currentWindow(before) || protectedView(before) || before.surface) return unavailable()
+      const intentAt = port.takeover?.(), routeAt = routeChanges, deadline = now()+3500
+      const mayAct = () => !disposed && !signal?.aborted && now()<deadline && intentAt===port.takeover?.() && routeChanges<=routeAt+(before.screen==='settings'?0:1) && (routeChanges===routeAt || currentRoute()==='settings') && (wireReady?.()??true)
+      busy=true
+      try {
+        if (!await port.driveComputeRemove(action,mayAct) || !mayAct()) return unavailable()
+        const after=capture()
+        if (after.screen!=='settings' || !after.visible || after.surface || after.overlay!==null || (after.overlayStack?.length??0)!==0) return unavailable()
+        const view={screen:'settings',revision,visible:true,focus:null,selection:null,overlay:null,computeRemove:{name:action.name,pairing:action.pairing,status:action.op==='open'?'awaiting-user':'cancelled'}}
+        return matchesComputeRemove(action,view)?{ok:true,view}:unavailable()
+      } catch { return unavailable() } finally { busy=false }
+    }
+    if (action.kind === 'agent-new-window') {
+      if (!port.driveAgentNew || !currentWindow(before) || before.surface) return unavailable()
+      if (action.op === 'open' && protectedView(before)) return unavailable()
+      const intentAt = port.takeover?.(), routeAt = routeChanges, deadline = now()+3500
+      const mayAct = () => !disposed && !signal?.aborted && now()<deadline && intentAt===port.takeover?.() && routeChanges===routeAt && (wireReady?.()??true)
+      busy=true
+      try {
+        const receipt = await port.driveAgentNew(action,mayAct)
+        if (!receipt || !mayAct()) return unavailable()
+        const after=capture()
+        const overlay = action.op === 'open' ? 'dialog' : null
+        const overlayStack = action.op === 'open' ? ['dialog'] as const : [] as const
+        if (!after.visible || after.surface || after.overlay!==overlay || (after.overlayStack?.length??0)!==overlayStack.length) return unavailable()
+        const view={screen:after.screen,revision,visible:true,focus:null,selection:null,overlay,overlayStack:[...overlayStack],agentNewWindow:receipt}
+        return matchesAgentNewWindow(action,view)?{ok:true,view}:unavailable()
+      } catch { return unavailable() } finally { busy=false }
+    }
+    if (action.kind === 'mcp-window') {
+      if (!port.driveMcpWindow || !currentWindow(before) || before.surface) return unavailable()
+      const intentAt = port.takeover?.(), routeAt = routeChanges, deadline = now()+3500
+      const mayAct = () => !disposed && !signal?.aborted && now()<deadline && intentAt===port.takeover?.() && routeChanges<=routeAt+(before.screen==='integrations'?0:1) && (routeChanges===routeAt || currentRoute()==='integrations') && (wireReady?.()??true)
+      busy=true
+      try {
+        const receipt = await port.driveMcpWindow(action,mayAct)
+        if (!receipt || !mayAct()) return unavailable()
+        const after=capture()
+        const expectDetail = action.op !== 'close'
+        const overlay = expectDetail ? 'detail' : null
+        const overlayStack = expectDetail ? ['detail'] as const : [] as const
+        if (after.screen!=='integrations' || !after.visible || after.surface || after.overlay!==overlay || (after.overlayStack?.length??0)!==overlayStack.length) return unavailable()
+        const view={screen:'integrations',revision,visible:true,focus:null,selection:null,overlay,overlayStack:[...overlayStack],mcpWindow:receipt}
+        return matchesMcpWindow(action,view)?{ok:true,view}:unavailable()
       } catch { return unavailable() } finally { busy=false }
     }
     if(action.kind==='native-window'||action.kind==='alerts'||action.kind==='update-window'){
@@ -1335,7 +1390,8 @@ export function createUiDrive(port: WindowPort) {
       } finally {yoloNavigation=busy=false;yoloLanding=undefined}
     }
     if (isUiDriveWorkAction(action)) {
-      if (!currentWindow(before) || protectedView(before) || before.surface || !port.openWork) return unavailable()
+      const queueSheetAction = before.workSheet === 'detail-queue' && before.screen === 'work' && !before.surface && before.overlayStack?.length === 1 && before.overlayStack[0] === 'detail-queue' && action.section === 'queue' && (action.part === 'all-projects' || action.part === 'response' || action.part === 'dismiss-response' || action.part === 'close')
+      if (!currentWindow(before) || (protectedView(before) && !queueSheetAction) || before.surface || !port.openWork) return unavailable()
       busy = working = true
       const routeAt = routeChanges, intentAt = port.takeover?.(), safeAt = interruption, deadline = now() + 2500
       const routeAllowed = () => {
@@ -1478,31 +1534,35 @@ export function createUiDrive(port: WindowPort) {
       }
     }
     if (isUiDriveLudicrousAction(action)) {
-      if (!canIntegrate(before) || !port.openLudicrous) return unavailable()
+      const cancellingNewProject = action.newProject === 'cancel' && before.screen === 'ludicrous' && before.visible && Boolean(before.owner) && !before.surface && before.overlayStack?.length === 1 && before.overlayStack[0] === 'detail-new-project'
+      if ((!canIntegrate(before) && !cancellingNewProject) || !port.openLudicrous) return fail('unavailable', port.explainLudicrousUnavailable?.(action, before) ?? 'The requested Ludicrous window is unavailable.')
       busy = ludicrousNavigation = true
+      ludicrousAllowsNewProject = Boolean(action.newProject)
       const routeAt = routeChanges, intentAt = port.takeover?.(), safeAt = interruption, deadline = now() + 2500
       const mayAct = () => !disposed && !signal?.aborted && now() < deadline && intentAt === port.takeover?.() && interruption === safeAt && routeChanges <= routeAt + (before.screen === 'ludicrous' ? 0 : 1) && (currentRoute() === 'ludicrous' || routeChanges === routeAt)
       try {
         const landing = port.openLudicrous(action, before, mayAct)
-        if (!landing) return unavailable()
+        if (!landing) return fail('unavailable', port.explainLudicrousUnavailable?.(action, before) ?? 'The requested Ludicrous window is unavailable.')
         let owner: object | null = null
         do {
           if (!mayAct() || currentRoute() !== 'ludicrous') return stale()
           const after = capture()
-          if (!mayAct() || !after.visible || protectedView(after) || after.surface) return unavailable()
+          const allowedSheet = ludicrousAllowsNewProject && !after.surface && after.overlayStack?.length === 1 && after.overlayStack[0] === 'detail-new-project'
+          if (!mayAct() || !after.visible || (!allowedSheet && (protectedView(after) || after.surface))) return unavailable()
           if (after.screen === 'ludicrous' && after.routeKey === 'ludicrous' && after.owner) {
             if (owner && owner !== after.owner) return stale()
             owner = after.owner
             if (landing(after)) {
               if (!mayAct() || !matchesLudicrousReceipt(action, landing.receipt)) return unavailable()
-              const view = {screen: 'ludicrous', revision, visible: true, focus: null, overlay: null, selection: null, overlayStack: [], ludicrous: landing.receipt}
+              const openingSheet = landing.receipt?.newProject === 'open'
+              const view = {screen: 'ludicrous', revision, visible: true, focus: null, overlay: openingSheet ? 'detail' : null, selection: null, overlayStack: openingSheet ? ['detail-new-project'] : [], ludicrous: landing.receipt}
               return isUiDriveLudicrousView(view) ? {ok: true, view} : unavailable()
             }
           }
           await port.wait()
         } while (now() < deadline)
         return fail('timeout', 'The requested Ludicrous window was not observed in time.')
-      } finally { ludicrousNavigation = busy = false }
+      } finally { ludicrousNavigation = ludicrousAllowsNewProject = busy = false }
     }
     if(before.screen==='memory'&&(action.kind==='open-file'||action.kind==='click'||action.kind==='shell'&&['choose','type','press','scroll','drag','hover'].includes(action.op)))return unavailable()
     const fileClick = action.kind === 'click' ? refs.get(action.ref) : undefined
@@ -1606,7 +1666,7 @@ export function createUiDrive(port: WindowPort) {
         return { ok: true, view: {screen, revision, visible, focus, overlay, selection, ...(overlayStack ? {overlayStack} : {}), integrationCapabilities:checked} }
       }
       if (action.op === 'menu-list') return protectedView(before) || !before.menus ? unavailable() : { ok: true, view: { ...viewOf(before), menus: before.menus } }
-      if (action.op === 'trail') {
+      if (action.op === 'trail' && action.index === undefined) {
         const places = before.trail
         if (protectedView(before) || !places) return unavailable()
         const view = viewOf(before)
@@ -1647,7 +1707,7 @@ export function createUiDrive(port: WindowPort) {
             const landedView = action.op === 'drag' ? capture() : after
             if (!mayAct() || interruption !== safeAt || action.op==='drag' && (!landedView.visible || protectedView(landedView) || landedView.surface || landedView.owner !== after.owner || landedView.routeKey !== after.routeKey)) return unavailable()
             const result = read(landedView)
-            const effect = action.op === 'choose' && action.value === 'select' && issued?.role === 'text-block' && issued.key.startsWith('report-text:') ? 'text-select' as const : effectOf(action.op)
+            const effect = action.op === 'trail' && action.index !== undefined ? 'back' as const : action.op === 'choose' && action.value === 'select' && issued?.role === 'text-block' && issued.key.startsWith('report-text:') ? 'text-select' as const : effectOf(action.op)
             // Other ID-bearing destinations return the caller's ID only after the semantic
             // handler has verified its exact live row and committed selection.
             return { ok: true, view: { ...result.view, ...(effect ? { effect } : {}),

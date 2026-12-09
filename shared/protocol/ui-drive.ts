@@ -9,6 +9,9 @@ import { isSetupMacAction, isSetupMacView, type SetupMacAction, type SetupMacRec
 import { isSetupSigninAction, isSetupSigninView, type SetupSigninAction, type SetupSigninReceipt } from 'hobkin/src/cli/setup-signin-contract.mjs'
 import { isSetupSuggestionsAction, isSetupSuggestionsView, type SetupSuggestionsAction, type SetupSuggestionsReceipt } from 'hobkin/src/cli/setup-suggestions-contract.mjs'
 import { isBackupWindowAction, isBackupWindowView, type BackupWindowAction, type BackupWindowReceipt } from 'hobkin/src/cli/backup-window-contract.mjs'
+import { isComputeRemoveAction, isComputeRemoveView, type ComputeRemoveAction, type ComputeRemoveReceipt } from 'hobkin/src/cli/compute-remove-contract.mjs'
+import { isAgentNewAction, isAgentNewView, type AgentNewAction, type AgentNewReceipt } from 'hobkin/src/cli/agent-new-window-contract.mjs'
+import { isMcpWindowAction, isMcpWindowView, type McpWindowAction, type McpWindowReceipt } from 'hobkin/src/cli/mcp-window-contract.mjs'
 import { isPresentationAction, isPresentationView, type PresentationAction, type PresentationReceipt } from 'hobkin/src/cli/presentation-settings-contract.mjs'
 import { isAutoresearchLaunch, isAutoresearchLaunchView, type AutoresearchLaunch, type AutoresearchLaunchReceipt } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
 import { isAutoresearchDetail, isAutoresearchReceipt, type AutoresearchDetail, type AutoresearchReceipt } from 'hobkin/src/cli/autoresearch-window-contract.mjs'
@@ -69,7 +72,8 @@ export const UI_DRIVE_EFFECTS = ['menu-choose', 'choose', 'text-select', 'search
 export type UiDriveEffect = typeof UI_DRIVE_EFFECTS[number]
 export type AgentDetailSelection = AutoresearchDetail | { kind: 'step' | 'step-open' | 'step-fold' | 'saved-step' | 'saved-open' | 'entry-detail' | 'entry-more' | 'skills' | 'schedules' | 'expand-all' | 'collapse-all' | 'newest' | 'earlier' | 'child' | 'files-open' | 'files-fold'; id: string }
 export type UiDriveShellAction =
-  | { kind: 'shell'; op: 'menu-list' | 'menu-close' | 'context-close' | 'back' | 'forward' | 'trail' | 'leave' | 'spotlight' }
+  | { kind: 'shell'; op: 'menu-list' | 'menu-close' | 'context-close' | 'back' | 'forward' | 'leave' | 'spotlight' }
+  | { kind: 'shell'; op: 'trail'; index?: number }
   | { kind: 'shell'; op: 'menu-open'; id: string }
   | { kind: 'shell'; op: 'menu-choose' | 'hover' | 'context-open' | 'context-choose'; ref: string }
   | { kind: 'shell'; op: 'focus'; pane: typeof UI_DRIVE_PANES[number] }
@@ -88,7 +92,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = ShortcutSheetAction | ModelPickerAction | SetupControlsAction | SetupMacAction | SetupSigninAction | SetupSuggestionsAction | SkillsDriveAction | ExtensionsDriveAction | MemoryDriveAction | MemoryNowDriveAction | {kind:'tiers-window'; op:'open'} | OpenYoloAction | ReviewDetailAction | ReviewJourneyAction | ReviewWorkspaceAction | PresentationAction | BackupWindowAction | OpenProofAction | AutoresearchLaunch | SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
+export type UiDriveAction = ShortcutSheetAction | ModelPickerAction | SetupControlsAction | SetupMacAction | SetupSigninAction | SetupSuggestionsAction | SkillsDriveAction | ExtensionsDriveAction | MemoryDriveAction | MemoryNowDriveAction | {kind:'tiers-window'; op:'open'} | OpenYoloAction | ReviewDetailAction | ReviewJourneyAction | ReviewWorkspaceAction | PresentationAction | BackupWindowAction | ComputeRemoveAction | AgentNewAction | McpWindowAction | OpenProofAction | AutoresearchLaunch | SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -167,6 +171,9 @@ export interface UiDriveView {
   browserChrome?: BrowserChromeReceipt
   canvasToolbar?: CanvasToolbarReceipt
   backupWindow?: BackupWindowReceipt
+  computeRemove?: ComputeRemoveReceipt
+  agentNewWindow?: AgentNewReceipt
+  mcpWindow?: McpWindowReceipt
   presentation?: PresentationReceipt
   settings?: UiDriveSettingsReceipt
   file?: FileWindowReceipt
@@ -262,6 +269,9 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
     case 'update-window': return isUpdateWindowAction(value)
     case 'actions-window': return isActionWindowAction(value)
     case 'backup-window': return isBackupWindowAction(value)
+    case 'compute-remove': return isComputeRemoveAction(value)
+    case 'agent-new-window': return isAgentNewAction(value)
+    case 'mcp-window': return isMcpWindowAction(value)
     case 'voice-settings-focus': return voiceSettingsAction(value)
     case 'voice-window': return isVoiceWindowAction(value)
     case 'browser-chrome': return isBrowserChromeAction(value)
@@ -341,7 +351,8 @@ function isUiDriveShellAction(v: Record<string, unknown>): boolean {
   const only = (...fields: string[]) => keys(v, 'kind', 'op', ...fields)
   const ref = (...fields: string[]) => only('ref', ...fields) && isUiDriveRef(v.ref)
   switch (v.op) {
-    case 'menu-list': case 'menu-close': case 'context-close': case 'back': case 'forward': case 'trail': case 'leave': case 'spotlight': return only()
+    case 'menu-list': case 'menu-close': case 'context-close': case 'back': case 'forward': case 'leave': case 'spotlight': return only()
+    case 'trail': return only() || (only('index') && typeof v.index === 'number' && Number.isSafeInteger(v.index) && v.index >= 0 && v.index < 5)
     case 'menu-open': return only('id') && identifier(v.id)
     case 'menu-choose': case 'hover': case 'context-open': case 'context-choose': return ref()
     case 'focus': return only('pane') && oneOf(UI_DRIVE_PANES, v.pane)
@@ -475,6 +486,9 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (Object.hasOwn(value,'yolo')) return isYoloWindowView(value)
   if (Object.hasOwn(value, 'work')) return isUiDriveWorkView(value)
   if (Object.hasOwn(value, 'backupWindow')) return isBackupWindowView(value)
+  if (Object.hasOwn(value, 'computeRemove')) return isComputeRemoveView(value)
+  if (Object.hasOwn(value, 'agentNewWindow')) return isAgentNewView(value)
+  if (Object.hasOwn(value, 'mcpWindow')) return isMcpWindowView(value)
   if (Object.hasOwn(value, 'settings')) return isUiDriveSettingsView(value)
   if (Object.hasOwn(value, 'ludicrous')) return isUiDriveLudicrousView(value)
   if (Object.hasOwn(value, 'collection')) return isCollectionView(value)

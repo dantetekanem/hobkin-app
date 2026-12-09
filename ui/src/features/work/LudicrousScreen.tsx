@@ -290,7 +290,7 @@ function ProjectField({ projects, slug, onPick, onNew, newRef, live }: {
             </option>
           ))}
         </select>
-        <Button ref={newRef} type="button" size="sm" variant="outline" data-stop="" disabled={!live} onClick={onNew}>
+        <Button ref={newRef} type="button" size="sm" variant="outline" data-stop="" data-ludicrous-new-project="" disabled={!live} onClick={onNew}>
           New project
         </Button>
       </div>

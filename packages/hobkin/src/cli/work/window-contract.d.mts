@@ -6,7 +6,7 @@ export interface WorkDestination {
   project?: string | null;
   section?: typeof WORK_SECTIONS[number];
   item?: string;
-  part?: 'summary' | 'details' | 'try-it' | 'action' | 'proof' | 'review' | 'pr';
+  part?: 'summary' | 'details' | 'try-it' | 'action' | 'proof' | 'review' | 'pr' | 'preview' | 'all-projects' | 'response' | 'dismiss-response' | 'close';
   head?: string;
   verb?: string;
   version?: string;
@@ -21,7 +21,7 @@ export interface WorkDestination {
   from?: string;
   to?: string;
 }
-export interface WorkReceipt extends WorkDestination { tab: NonNullable<WorkDestination['tab']>; menu?: 'menu'|'inline'; drafted?: true; destination?: string }
+export interface WorkReceipt extends WorkDestination { tab: NonNullable<WorkDestination['tab']>; menu?: 'menu'|'inline'; drafted?: true; destination?: string; sheet?: true; sheetFilter?: 'all'; responseTone?: 'done'|'refused'; dismissible?: boolean; dismissed?: true; closed?: true }
 export type OpenWorkAction = { kind: 'open-work' } & WorkDestination;
 export type WorkOverlay = 'menu' | 'detail-queue' | 'detail-workload' | 'detail-discover' | 'detail-new-project' | 'detail-decided' | 'detail-try-it';
 export interface UiDriveWorkView {

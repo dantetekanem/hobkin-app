@@ -55,7 +55,7 @@ useWorkTab.setState({
   openList: (ask) => set({ listing: { ask, item: null } }),
   listed: (item, slug) => {
     const { listing } = useWorkTab.getState()
-    if (listing) set({ listing: { ...listing, item, slug } })
+    if (listing) set({ listing: { ...listing, item, ...(slug !== undefined ? { slug } : {}) } })
   },
   closeList: () => set({ listing: null }),
 })

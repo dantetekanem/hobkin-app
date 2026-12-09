@@ -1,12 +1,20 @@
 import { timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
+export interface CommandArgDescription {
+  name: string
+  kind: 'string' | 'number' | 'integer' | 'boolean' | 'array' | 'object' | 'enum'
+  required: boolean
+  description?: string
+  values?: readonly string[]
+}
+
 export interface InventoryDetail {
   id: string
   paused: boolean
   external: boolean
   declaredScreens: readonly string[]
-  commands: readonly { id: string; runs: 'host' | 'view'; available: boolean | null }[]
+  commands: readonly { id: string; runs: 'host' | 'view'; available: boolean | null; args?: readonly CommandArgDescription[] }[]
   workflowFolder: boolean
 }
 
@@ -85,9 +93,27 @@ export function integrationInventoryHttp(token: string, canonicalHome: () => str
         const detail = details.get(row.id)!
         check(typeof detail.external === 'boolean' && typeof detail.workflowFolder === 'boolean' && detail.declaredScreens.every(validId) && unique(detail.declaredScreens))
         check(row.screens.every(id => detail.declaredScreens.includes(id)))
-        const commands = detail.commands.map(({ id, runs, available }) => {
+        const argKinds = new Set(['string', 'number', 'integer', 'boolean', 'array', 'object', 'enum'])
+        const commands = detail.commands.map(({ id, runs, available, args }) => {
           check(validId(id) && id.startsWith(`${row.id}.`) && (runs === 'host' || runs === 'view') && (available === null || typeof available === 'boolean'))
-          return { id, runs, available: row.running ? available : false }
+          let safeArgs: CommandArgDescription[] | undefined
+          if (args !== undefined) {
+            check(Array.isArray(args) && args.length <= 16)
+            const seenNames = new Set<string>()
+            safeArgs = args.map(arg => {
+              check(Boolean(arg) && typeof arg === 'object' && !Array.isArray(arg))
+              check(validId(arg.name) && !seenNames.has(arg.name) && argKinds.has(arg.kind) && typeof arg.required === 'boolean')
+              seenNames.add(arg.name)
+              if (arg.description !== undefined) check(words(arg.description))
+              if (arg.values !== undefined) check(Array.isArray(arg.values) && arg.values.length > 0 && arg.values.length <= 16 && arg.values.every(words) && unique(arg.values))
+              return {
+                name: arg.name, kind: arg.kind, required: arg.required,
+                ...(arg.description !== undefined ? { description: arg.description } : {}),
+                ...(arg.values !== undefined ? { values: [...arg.values] } : {}),
+              }
+            })
+          }
+          return { id, runs, available: row.running ? available : false, ...(safeArgs?.length ? { args: safeArgs } : {}) }
         })
         check(unique(commands.map(command => command.id)))
         body = { ...envelope, integration: {

@@ -56,7 +56,7 @@ export function StatusLine({ work, live, onTurnOn, onSheet, sheetButton }: Statu
         {text}
       </p>
       {control ? (
-        <Button variant="outline" size="sm" data-stop="" data-work-allowance={control.act.do === 'allowance' ? control.act.at : undefined} data-work-hold-setting={control.act.do === 'sheet' ? control.act.at : undefined} disabled={busy} focusableWhenDisabled className="shrink-0" onClick={() => act(control.act)}>
+        <Button variant="outline" size="sm" data-stop="" data-work-allowance={control.act.do === 'allowance' ? control.act.at : undefined} data-work-hold-setting={control.act.do === 'sheet' ? control.act.at : undefined} data-work-hold-control={control.act.do === 'workload' ? Object.keys(control.act.change)[0] : undefined} disabled={busy} focusableWhenDisabled className="shrink-0" onClick={() => act(control.act)}>
           {busy ? 'Saving…' : control.label}
         </Button>
       ) : null}

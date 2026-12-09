@@ -9,8 +9,14 @@ const uuid = (v:unknown):v is string => typeof v==='string' && /^[a-f0-9]{8}-[a-
 const slug = (v:unknown):v is string => typeof v==='string' && /^[a-z0-9][a-z0-9-]{0,59}$/.test(v)
 
 /** Exact readiness-only interface. Tickets bind the live owner, selected project, current local base and readiness state. */
-export function workYoloReadinessHttp(token:string,capture:()=>WorkInspectSeat|null,confirm:(prompt:string,signal:AbortSignal)=>Promise<boolean>,deps={inspect:inspectReadiness,head:readinessHead,admit:admitReadiness}) {
-  const tickets=new Map<string,{seat:WorkInspectSeat,project:string,fingerprint:string,until:number}>()
+export function workYoloReadinessHttp(
+  token:string,
+  capture:()=>WorkInspectSeat|null,
+  confirm:(prompt:string,signal:AbortSignal)=>Promise<boolean>,
+  deps:{inspect?:typeof inspectReadiness;head?:typeof readinessHead;admit?:typeof admitReadiness;offlineReady?:(slug:string)=>Promise<void>;ttlMs?:number}={},
+) {
+  const runtime={inspect:deps.inspect??inspectReadiness,head:deps.head??readinessHead,admit:deps.admit??admitReadiness,offlineReady:deps.offlineReady,ttlMs:deps.ttlMs??60_000}
+  const tickets=new Map<string,{seat:WorkInspectSeat,project:string,fingerprint:string,offline:boolean,until:number}>()
   const auth=Buffer.from(`Bearer ${token}`)
   let busy=false
   return (req:IncomingMessage,res:ServerResponse):boolean => {
@@ -37,35 +43,45 @@ export function workYoloReadinessHttp(token:string,capture:()=>WorkInspectSeat|n
       const ticket=action==='run'?tickets.get(generation):undefined
       if(ticket) tickets.delete(generation)
       const base={ok:true,home:seat.home,epoch:seat.epoch,action,project}
-      const inspect=()=>deps.inspect(seat.dataRoot,project)
+      const inspect=()=>runtime.inspect(seat.dataRoot,project)
       const observed=inspect()
       if(!observed||!sameSeat(seat,capture())) return refuse(409,'stale')
       if(action==='show') return reply(200,{...base,...observed.result})
       if(action==='run'&&(!ticket||ticket.until<=Date.now()||ticket.project!==project||!sameSeat(ticket.seat,seat))) return refuse(409,'stale')
-      // The desktop's special development-checkout offline verifier remains native-only. Ordinary Work holds still permit a confirmed queue request, exactly as Run readiness does.
+      // The desktop's development-checkout offline verifier runs only when Work is off on hobkin-app and the owner provides it.
       const offlineOnly=project==='hobkin-app'&&observed.result.status==='held'&&observed.result.reason==='work mode is off'
-      if(!observed.folder||offlineOnly||['in-flight','waiting-approval','refused'].includes(observed.result.status)) {
+      if(!observed.folder||(offlineOnly&&!runtime.offlineReady)||['in-flight','waiting-approval','refused'].includes(observed.result.status)) {
         if(action==='run') return refuse(409,'stale')
         return reply(200,{...base,...observed.result,generation:null,head:null,status:observed.folder?observed.result.status:'refused',reason:offlineOnly?'Use the native offline readiness verifier.':observed.folder?observed.result.reason:'No exact checkout is available.'})
       }
-      const head=await deps.head(observed.folder.path)
+      const head=await runtime.head(observed.folder.path)
       if(!sameSeat(seat,capture())||digest(inspect()?.identity)!==digest(observed.identity)||stop.signal.aborted) return refuse(409,'stale')
       if(!head) return action==='run'?refuse(409,'stale'):reply(200,{...base,...observed.result,generation:null,head:null,status:'refused',reason:'The local default branch head is unknown.'})
-      const fingerprint=digest([observed.identity,head])
+      const fingerprint=digest([observed.identity,head,offlineOnly])
       if(action==='preview') {
         for(const [id,t] of tickets) if(t.until<=Date.now()) tickets.delete(id)
         if(tickets.size>=128) tickets.delete(tickets.keys().next().value!)
-        const id=randomUUID();tickets.set(id,{seat,project,fingerprint,until:Date.now()+60_000})
-        return reply(200,{...base,...observed.result,status:'preview',generation:id,head:head.head,branch:head.branch,path:observed.folder.path,effect:'Queue the readiness item with native Work eligibility; its machine look may go first. The owner may start it later. No merge, deploy or tick is requested here.'})
+        const id=randomUUID();tickets.set(id,{seat,project,fingerprint,offline:offlineOnly,until:Date.now()+runtime.ttlMs})
+        return reply(200,{...base,...observed.result,status:'preview',generation:id,head:head.head,branch:head.branch,path:observed.folder.path,...(offlineOnly?{verifier:'offline'}:{}),effect:offlineOnly?'Run the native offline readiness verifier on the local default branch with Work mode off. No queue item, merge or deploy is requested here.':'Queue the readiness item with native Work eligibility; its machine look may go first. The owner may start it later. No merge, deploy or tick is requested here.'})
       }
-      if(ticket!.fingerprint!==fingerprint) return refuse(409,'stale')
+      if(ticket!.fingerprint!==fingerprint||ticket!.offline!==offlineOnly) return refuse(409,'stale')
       if(busy) return refuse(409,'busy')
       busy=true
       try {
-        if(!await confirm(`Run readiness for ${observed.result.name} (${project}) at ${observed.folder.path}, ${head.branch} ${head.head}? Queue the exact readiness work${observed.result.status==='held'?` (held now: ${observed.result.reason})`:''}. The owner scheduler may run it later. This is not approval to merge or deploy.`,AbortSignal.any([stop.signal,AbortSignal.timeout(60_000)]))) return refuse(409,'cancelled')
-        const fresh=await deps.head(observed.folder.path)
-        if(stop.signal.aborted||!sameSeat(seat,capture())||digest([inspect()?.identity,fresh])!==fingerprint) return refuse(409,'stale')
-        const admitted=deps.admit(seat.dataRoot,project)
+        const prompt=offlineOnly
+          ? `Run the native offline readiness verifier for ${observed.result.name} (${project}) at ${observed.folder.path}, ${head.branch} ${head.head} with Work mode off? No queue item, merge or deploy is requested here.`
+          : `Run readiness for ${observed.result.name} (${project}) at ${observed.folder.path}, ${head.branch} ${head.head}? Queue the exact readiness work${observed.result.status==='held'?` (held now: ${observed.result.reason})`:''}. The owner scheduler may run it later. This is not approval to merge or deploy.`
+        if(!await confirm(prompt,AbortSignal.any([stop.signal,AbortSignal.timeout(60_000)]))) return refuse(409,'cancelled')
+        const fresh=await runtime.head(observed.folder.path)
+        if(stop.signal.aborted||!sameSeat(seat,capture())||digest([inspect()?.identity,fresh,offlineOnly])!==fingerprint) return refuse(409,'stale')
+        if(offlineOnly) {
+          await runtime.offlineReady!(project)
+          await (seat.app as {refresh?:()=>Promise<unknown>}).refresh?.()
+          const after=inspect()
+          if(!after||!sameSeat(seat,capture())) return refuse(503,'unconfirmed')
+          return reply(200,{...base,...after.result,generation,head:head.head,branch:head.branch,path:observed.folder.path,status:'verified',verifier:'offline',queueKey:null,message:'Verified the default branch with Work off.'})
+        }
+        const admitted=runtime.admit(seat.dataRoot,project)
         const after=inspect()
         if(!after||!admitted.key||!sameSeat(seat,capture())) return refuse(503,'unconfirmed')
         return reply(200,{...base,...after.result,generation,head:head.head,branch:head.branch,path:observed.folder.path,status:'admitted',queueKey:admitted.key,message:admitted.message})

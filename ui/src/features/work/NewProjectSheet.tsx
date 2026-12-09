@@ -243,7 +243,7 @@ function NewProjectForm({ from, live, onClose, onAdded }: { from: OpenedFrom; li
           {foot}
         </p>
         <div className="flex shrink-0 items-center gap-2">
-          <Dialog.Close render={<Button variant="ghost" />}>{done ? 'Close' : 'Cancel'}</Dialog.Close>
+          <Dialog.Close render={<Button variant="ghost" data-new-project-cancel="" />}>{done ? 'Close' : 'Cancel'}</Dialog.Close>
           <Button disabled={Boolean(stops) || adding || Boolean(done)} onClick={() => void add()}>
             {adding ? 'Adding…' : 'Add project'}
             {adding ? null : <Kbd>⌘↵</Kbd>}

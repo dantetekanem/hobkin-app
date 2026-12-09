@@ -32,8 +32,11 @@ function unique(scope: ParentNode, selector: string, attribute?: string, value?:
 export function openMountedWork(action: WorkDestination, before: UiDriveObservation, page: Document, drawn: Drawn, reachable: (node: HTMLElement) => boolean, mayAct: () => boolean = () => true): WorkLanding | undefined {
   if (action.tab === 'statistics' && (action.days !== undefined || action.chart || action.project !== undefined || action.item || action.from || action.to || action.follow || action.return)) return openMountedStatistics(action, before, page, drawn, reachable, mayAct)
   const origin = source()
-  if (!origin || !mayAct() || !before.visible || !before.owner || before.overlay || before.overlayStack?.length || before.surface) return
   const { project, section, item, part, order, head, verb, version, expires, run, draft } = action
+  const queueSheetPart = section === 'queue' && (part === 'all-projects' || part === 'response' || part === 'dismiss-response' || part === 'close')
+  const inOpenQueueSheet = queueSheetPart && before.workSheet === 'detail-queue' && before.screen === 'work' && !before.surface && before.overlayStack?.length === 1 && before.overlayStack[0] === 'detail-queue'
+  if (part === 'close' && !inOpenQueueSheet) return
+  if (!origin || !mayAct() || !before.visible || before.surface || (!inOpenQueueSheet && (!before.owner || before.overlay || before.overlayStack?.length))) return
   const tab = action.tab === 'statistics' ? 'numbers' : action.tab ?? 'work'
   if ((project !== undefined || section === 'working' || section === 'queue' || section === 'finished') && tab !== 'work') return
   if (item !== undefined && !section) return
@@ -60,7 +63,7 @@ export function openMountedWork(action: WorkDestination, before: UiDriveObservat
   const view = useView.getState()
   if (view.screen !== 'work') view.openScreen('work') // unlike a fresh menu visit, retain the way back
   if (!mayAct()) return
-  useView.getState().engageCanvas()
+  if (!inOpenQueueSheet && !useView.getState().canvasEngaged) useView.getState().engageCanvas()
   const currentAction = () => mayAct() && source()?.epoch === origin.epoch && source()?.home === origin.home
   const present = (node: HTMLElement) => {
     if (!currentAction() || !node.isConnected || node.closest('[hidden], [inert], [aria-hidden="true"], [data-ending-style], [data-base-ui-inert]')) return false
@@ -86,13 +89,28 @@ export function openMountedWork(action: WorkDestination, before: UiDriveObservat
   let layerOwner: HTMLElement | undefined
   let tryMenuOwner: HTMLElement | undefined
   let rootOwner: HTMLElement | undefined
-  let contentOwner: HTMLElement | object | undefined = before.screen === 'work' ? before.owner : undefined
+  let contentOwner: HTMLElement | object | undefined = before.screen === 'work' ? before.owner ?? undefined : undefined
   let pinnedTab: HTMLElement | undefined
   let pinnedChip: HTMLElement | undefined
   let sheetOwner: HTMLElement | undefined
   let settingOwner: HTMLElement | undefined
   let chosenProject: string | undefined
   let selectedHold: string | undefined
+  let queueResponse: { tone: 'done' | 'refused'; dismissible?: boolean; sheet?: true } | undefined
+  let dismissClicked = false
+  let closeClicked = false
+  if (inOpenQueueSheet) {
+    const content = unique(page, '[data-active-canvas-screen="work"] [data-canvas-screen="work"] > [data-ui-drive-content]')
+    const root = content && unique(content, '[data-work-drive-root]')
+    const activeTabs = root ? [...root.querySelectorAll<HTMLElement>('[role="tab"][data-ui-drive-tab]')].filter(node => node.getAttribute('aria-selected') === 'true') : []
+    const activeChip = root && unique(root, '[role="radio"][data-slug][aria-checked="true"]')
+    const selected = activeChip?.getAttribute('data-slug') ?? ''
+    if (!content || !root || activeTabs.length !== 1 || activeTabs[0]!.getAttribute('data-ui-drive-tab') !== 'work' || !activeChip) return
+    if (project !== undefined && selected !== (project ?? '')) return
+    if (selected && origin.work!.projects.filter(row => row.slug === selected).length !== 1) return
+    if (part === 'all-projects' && !selected) return
+    contentOwner = content; rootOwner = root; pinnedTab = activeTabs[0]; pinnedChip = activeChip; chosenProject = selected; opened = 'detail-queue'
+  }
   const exactMenu = part === 'action' && change && item && head && verb && version && expires ? makeFinishedActionMenu({ page, key:item, project:change.slug, head, verb, version, expires, drawn, reachable, mayAct:currentAction, clickTrigger:click }) : undefined
   const draftLanding = draft && verb && change && expires ? makeFinishedDraft(draft, verb, () => currentAction() && Date.now() < expires && finishedActionSelection(source()!.work!, change.slug, item!, head!, verb) === version, present, click, page) : undefined
   const trySourcePinned = () => {
@@ -128,6 +146,18 @@ export function openMountedWork(action: WorkDestination, before: UiDriveObservat
     if (project && current.work!.projects.filter(row => row.slug === project).length !== 1) return false
     if (opened) {
       if (chosenProject && current.work!.projects.filter(row => row.slug === chosenProject).length !== 1) return false
+      if (opened === 'detail-queue' && part === 'close' && closeClicked) {
+        if (observed.overlay || observed.overlayStack?.length || observed.surface || !observed.owner) return false
+        const content = unique(page, '[data-active-canvas-screen="work"] [data-canvas-screen="work"] > [data-ui-drive-content]')
+        const root = content && unique(content, '[data-work-drive-root]')
+        if (!content || content !== contentOwner || content !== observed.owner || !root || root !== rootOwner) return false
+        const activeTab = [...root.querySelectorAll<HTMLElement>('[role="tab"][data-ui-drive-tab]')].filter(node => node.getAttribute('aria-selected') === 'true')
+        const activeChip = unique(root, '[role="radio"][data-slug][aria-checked="true"]')
+        if (activeTab.length !== 1 || activeTab[0] !== pinnedTab || pinnedTab?.getAttribute('data-ui-drive-tab') !== 'work' || activeChip !== pinnedChip || pinnedChip?.getAttribute('data-slug') !== chosenProject) return false
+        landing.expectedOverlay = undefined
+        opened = undefined
+        return true
+      }
       if (section === 'hold') {
         const control = statusLine(current.work!, Date.now()).control?.act
         if (control?.do !== 'sheet' || control.at !== selectedHold) return false
@@ -164,7 +194,55 @@ export function openMountedWork(action: WorkDestination, before: UiDriveObservat
       if (activeTab.length !== 1 || activeTab[0] !== pinnedTab || pinnedTab?.getAttribute('data-ui-drive-tab') !== tab || activeChip !== pinnedChip || pinnedChip?.getAttribute('data-slug') !== chosenProject) return false
       if (opened === 'detail-queue') {
         const filter = unique(overlay, '[data-work-queue-project]')
-        if (!filter || filter.getAttribute('data-work-queue-project') !== chosenProject || filter.getAttribute('data-work-queue-signature') !== queueSignature(current.work!.queue, current.work!.queued)) return false
+        if (!filter || filter.getAttribute('data-work-queue-signature') !== queueSignature(current.work!.queue, current.work!.queued)) return false
+        const sheetProject = filter.getAttribute('data-work-queue-project')
+        if (part === 'close') {
+          const closeBtn = unique(overlay, '[data-work-queue-close]')
+          if (!closeBtn) return false
+          click(closeBtn, () => { closeClicked = true })
+          return false
+        }
+        if (part === 'all-projects') {
+          if (!chosenProject) return false
+          if (sheetProject === chosenProject) {
+            const showAll = unique(overlay, '[data-work-queue-show-all]')
+            if (!showAll) return false
+            click(showAll)
+            return false
+          }
+          if (sheetProject !== '' || overlay.querySelectorAll('[data-work-queue-show-all]').length !== 0) return false
+          if (item === undefined) return true
+          const row = unique(overlay, '[data-sheet-row]', 'data-sheet-row', item)
+          return !!row && focus(row)
+        }
+        if (part === 'response') {
+          if (sheetProject !== chosenProject && sheetProject !== '') return false
+          if (item !== undefined) {
+            const row = unique(overlay, '[data-sheet-row]', 'data-sheet-row', item)
+            const resp = unique(overlay, '[data-work-queue-row-response]', 'data-work-queue-row-response', item)
+            const tone = resp?.getAttribute('data-work-queue-response-tone')
+            if (!row || !resp || !drawn(resp) || (tone !== 'done' && tone !== 'refused')) return false
+            queueResponse = { tone, dismissible: false, sheet: true }
+            return true
+          }
+          const resp = unique(overlay, '[data-work-queue-response]')
+          const tone = resp?.getAttribute('data-work-queue-response')
+          if (!resp || !drawn(resp) || (tone !== 'done' && tone !== 'refused')) return false
+          const dismissBtn = unique(overlay, '[data-work-queue-dismiss]')
+          queueResponse = { tone, dismissible: Boolean(dismissBtn && present(dismissBtn)), sheet: true }
+          return true
+        }
+        if (part === 'dismiss-response') {
+          if (sheetProject !== chosenProject && sheetProject !== '') return false
+          if (dismissClicked) return overlay.querySelectorAll('[data-work-queue-response]').length === 0 && overlay.querySelectorAll('[data-work-queue-dismiss]').length === 0
+          const resp = unique(overlay, '[data-work-queue-response]')
+          const tone = resp?.getAttribute('data-work-queue-response')
+          const dismissBtn = unique(overlay, '[data-work-queue-dismiss]')
+          if (!resp || !drawn(resp) || (tone !== 'done' && tone !== 'refused') || !dismissBtn) return false
+          click(dismissBtn, () => { queueResponse = { tone, sheet: true }; dismissClicked = true })
+          return false
+        }
+        if (sheetProject !== chosenProject) return false
         if (item === undefined) return true
         const row = unique(overlay, '[data-sheet-row]', 'data-sheet-row', item)
         return !!row && (!chosenProject || row.getAttribute('data-work-queue-slug') === chosenProject) && focus(row)
@@ -217,16 +295,66 @@ export function openMountedWork(action: WorkDestination, before: UiDriveObservat
       click(button, () => { landing.expectedOverlay = opened = section === 'discovery' ? 'detail-discover' : 'detail-new-project' })
       return false
     }
-    if (section === 'queue' || section === 'workload' || section === 'hold') {
-      const button = unique(root, section === 'queue' ? '[data-work-queue]' : section === 'workload' ? '[data-work-workload]' : '[data-work-hold-setting]')
-      if (!button) return false
-      if (section === 'hold') {
-        selectedHold = button.getAttribute('data-work-hold-setting') ?? undefined
-        if (item !== undefined && item !== selectedHold) return false
+    if (section === 'hold') {
+      const control = statusLine(current.work!, Date.now()).control?.act
+      if (control?.do === 'workload') {
+        const key = Object.keys(control.change)[0]
+        if (!key || (item !== undefined && item !== key)) return false
+        const button = unique(root, '[data-work-hold-control]', 'data-work-hold-control', key)
+        if (!button) return false
+        selectedHold = key
+        return focus(button) // never toggle auto-pick or ship-first by navigating to the hold
       }
+      if (control?.do !== 'sheet') return false
+      const button = unique(root, '[data-work-hold-setting]')
+      if (!button) return false
+      selectedHold = button.getAttribute('data-work-hold-setting') ?? undefined
+      if (selectedHold !== control.at || (item !== undefined && item !== selectedHold)) return false
+      click(button, () => { landing.expectedOverlay = opened = 'detail-workload' })
+      return false
+    }
+    if ((section === 'queue' && (!part || part === 'all-projects')) || section === 'workload') {
+      if (section === 'queue' && part === 'all-projects' && !chosenProject) return false
+      const button = unique(root, section === 'queue' ? '[data-work-queue]' : '[data-work-workload]')
+      if (!button) return false
       // Mark only the exact reviewed control about to be clicked. A synchronous
       // render can observe its own sheet before click returns.
       click(button, () => { landing.expectedOverlay = opened = section === 'queue' ? 'detail-queue' : 'detail-workload' })
+      return false
+    }
+    if (section === 'queue') {
+      const area = unique(root, '[data-work-section]', 'data-work-section', 'queue')
+      if (!area) return false
+      if (part === 'preview') {
+        if (!item) return focus(area)
+        const row = unique(area, '[data-queue-row]', 'data-queue-row', item)
+        return !!row && focus(row)
+      }
+      if (part === 'response') {
+        if (item !== undefined) {
+          const row = unique(area, '[data-queue-row]', 'data-queue-row', item)
+          const resp = unique(area, '[data-work-queue-row-response]', 'data-work-queue-row-response', item)
+          const tone = resp?.getAttribute('data-work-queue-response-tone')
+          if (!row || !resp || !drawn(resp) || (tone !== 'done' && tone !== 'refused')) return false
+          queueResponse = { tone, dismissible: false }
+          return true
+        }
+        const resp = unique(area, '[data-work-queue-response]')
+        const tone = resp?.getAttribute('data-work-queue-response')
+        if (!resp || !drawn(resp) || (tone !== 'done' && tone !== 'refused')) return false
+        const dismissBtn = unique(area, '[data-work-queue-dismiss]')
+        queueResponse = { tone, dismissible: Boolean(dismissBtn && present(dismissBtn)) }
+        return true
+      }
+      if (part === 'dismiss-response') {
+        if (dismissClicked) return area.querySelectorAll('[data-work-queue-response]').length === 0 && area.querySelectorAll('[data-work-queue-dismiss]').length === 0
+        const resp = unique(area, '[data-work-queue-response]')
+        const tone = resp?.getAttribute('data-work-queue-response')
+        const dismissBtn = unique(area, '[data-work-queue-dismiss]')
+        if (!resp || !drawn(resp) || (tone !== 'done' && tone !== 'refused') || !dismissBtn) return false
+        click(dismissBtn, () => { queueResponse = { tone }; dismissClicked = true })
+        return false
+      }
       return false
     }
     if (section === 'allowance') {
@@ -308,10 +436,16 @@ export function openMountedWork(action: WorkDestination, before: UiDriveObservat
       ...(tab === 'work' ? { project: chosenProject || null } : {}),
       ...(section ? { section } : {}),
       ...(item !== undefined ? { item } : selectedHold ? { item: selectedHold } : {}),
-      ...(part ? { part } : {}), ...(actionDestination ? {verb,version,expires,menu:actionDestination,...(draftLanding ? {drafted:true as const} : {})} : {}), ...(evidence ? {destination:evidence,...(run ? {run}: {})} : {}), ...(order ? { order } : {}), ...(initialChange[0]?.head && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(initialChange[0].head) ? { head: initialChange[0].head } : {}),
+      ...(part ? { part } : {}),
+      ...(section === 'queue' && part === 'all-projects' ? { sheetFilter: 'all' as const } : {}),
+      ...(section === 'queue' && part === 'response' && queueResponse ? { responseTone: queueResponse.tone, dismissible: Boolean(queueResponse.dismissible), ...(queueResponse.sheet ? { sheet: true as const } : {}) } : {}),
+      ...(section === 'queue' && part === 'dismiss-response' && queueResponse ? { dismissed: true as const, responseTone: queueResponse.tone, ...(queueResponse.sheet ? { sheet: true as const } : {}) } : {}),
+      ...(section === 'queue' && part === 'close' ? { closed: true as const } : {}),
+      ...(actionDestination ? {verb,version,expires,menu:actionDestination,...(draftLanding ? {drafted:true as const} : {})} : {}), ...(evidence ? {destination:evidence,...(run ? {run}: {})} : {}), ...(order ? { order } : {}), ...(initialChange[0]?.head && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(initialChange[0].head) ? { head: initialChange[0].head } : {}),
     }
     return true
   }
   landing.expectedRoute = 'work'
+  if (inOpenQueueSheet) landing.expectedOverlay = 'detail-queue'
   return landing
 }

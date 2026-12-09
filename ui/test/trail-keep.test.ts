@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { keepPart, pageKeep, restorePage, rowKeyOf, takeArrival } from '../src/app/kept-place.ts'
 import { useView } from '../src/app/view-store.ts'
+import { useProjectChoice } from '../src/features/work/project-choice.ts'
 import { useWorkTab } from '../src/features/work/tab.ts'
 
 const view = () => useView.getState()
@@ -63,6 +64,7 @@ afterEach(() => {
 
 test('Work comes back from a review opened on AI Reviews on that tab, with what it kept', () => {
   useView.setState({ screen: 'work', trail: [], openReview: null })
+  useProjectChoice.getState().choose(null)
   useWorkTab.getState().choose('reviews')
   // What Work's page reads of itself as the user leaves it.
   const release = keepPart('work', 'page', { read: () => ({ focus: '[data-review-id="change:storefront:12"]', scroll: 420 }) })
@@ -232,4 +234,28 @@ test('what the user does first, or another control that took the keyboard, wins 
   runFrame()
   assert.equal(taken.row.focused, 0, 'a project row the World handed the keyboard to keeps it')
   release()
+})
+
+test('Work restores both its tab and project filter when returning along the trail', () => {
+  useView.setState({ screen: 'work', trail: [], project: null })
+  useWorkTab.getState().choose('work')
+  useProjectChoice.getState().choose('storefront')
+  view().openProject('storefront')
+  assert.equal(view().screen, 'project')
+  assert.deepEqual(view().trail, [{ screen: 'work', keep: { tab: 'work', project: 'storefront' } }])
+
+  useWorkTab.getState().choose('reviews')
+  useProjectChoice.getState().choose(null)
+  view().back()
+  assert.equal(view().screen, 'work')
+  assert.equal(useWorkTab.getState().tab, 'work')
+  assert.equal(useProjectChoice.getState().slug, 'storefront', 'project filter is restored along with the tab')
+  takeArrival('work')
+
+  useProjectChoice.getState().choose(null)
+  view().openProject('storefront')
+  useProjectChoice.getState().choose('other')
+  view().back()
+  assert.equal(useProjectChoice.getState().slug, null, 'All-projects filter is restored when left unfiltered')
+  takeArrival('work')
 })

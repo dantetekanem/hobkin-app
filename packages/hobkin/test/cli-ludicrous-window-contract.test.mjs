@@ -9,7 +9,9 @@ const view = {screen:'ludicrous', revision:5, visible:true, focus:null, overlay:
 test('closed Ludicrous navigation grammar rejects lifecycle and incompatible selectors', () => {
   assert.deepEqual(parseOpenLudicrousArgs([]),{action:{kind:'open-ludicrous'},json:false});
   assert.deepEqual(parseOpenLudicrousArgs(['--run',run,'--project','alpha','--phase','done','--source','run','--json']),{action,json:true});
-  for (const argv of [['--source','preflight','--run',run],['--source','preflight','--phase','planning'],['--project','../repo'],['--run'],['--run','a','--run','b'],['--json','--json'],['--go'],['--source','history'],['--phase','approved'],['--idea','x'],['--project','alpha\n']]) assert.throws(()=>parseOpenLudicrousArgs(argv), /Invalid open ludicrous/);
+  assert.deepEqual(parseOpenLudicrousArgs(['--new-project','--json']),{action:{kind:'open-ludicrous',newProject:'open'},json:true});
+  assert.deepEqual(parseOpenLudicrousArgs(['--new-project','--cancel']),{action:{kind:'open-ludicrous',newProject:'cancel'},json:false});
+  for (const argv of [['--cancel'],['--new-project','--source','run'],['--new-project','--run',run],['--source','preflight','--run',run],['--source','preflight','--phase','planning'],['--project','../repo'],['--run'],['--run','a','--run','b'],['--json','--json'],['--go'],['--source','history'],['--phase','approved'],['--idea','x'],['--project','alpha\n']]) assert.throws(()=>parseOpenLudicrousArgs(argv), /Invalid open ludicrous/);
   for (const bad of [{...action,approve:true},{...action,source:'preflight'},{...action,run:null},{...action,phase:'go'}]) assert.equal(isUiDriveLudicrousAction(bad),false);
 });
 test('exact result receipt is closed and request-local, with no protected, token or private evidence', () => {

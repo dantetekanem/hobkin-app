@@ -146,6 +146,7 @@ import { agentLifecycleHttp } from './agent-lifecycle-http.ts'
 import { agentLaunchHttp } from './agent-launch-http.ts'
 import { integrationInventoryHttp } from './integration-inventory-http.ts'
 import { integrationCollectionsHttp } from './integration-collections-http.ts'
+import { githubOperatorHttp } from './github-operator-http.ts'
 import { IntegrationControl, confirmIntegrationChange } from './integration-control.ts'
 import { integrationControlHttp } from './integration-control-http.ts'
 import { decisionHandlers } from './decisions.ts'
@@ -833,7 +834,18 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   const projectConfirm = desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : async () => { throw new Unavailable('Open the Mac app to confirm this Work change.') }
   const serveWorkProjectSetup = workProjectSetupHttp(token,workExecution,projectConfirm)
   const serveYoloSettings = workYoloSettingsHttp(token,workExecution,desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined)
-  const serveYoloReadiness = workYoloReadinessHttp(token,workExecution,projectConfirm)
+  const offlineReady = dev && live ? offlineVerifier({
+    checkout: REPO,
+    owner: () => owner.captureExecution(),
+    check: async binding => {
+      checkingCheckout = true
+      try {
+        const rollback = await nativeCheckoutRollback(binding)
+        return { rollback, ...await verifyOfflineChecks(binding, guestChecks) }
+      } finally { checkingCheckout = false }
+    },
+  }) : undefined
+  const serveYoloReadiness = workYoloReadinessHttp(token,workExecution,projectConfirm,{offlineReady})
   const serveWorkProjectDetail = workProjectDetailHttp(token,workExecution,workOf)
   const serveWorkProjectGoals = workProjectGoalsHttp(token,() => {
     const seat=workExecution()
@@ -1029,6 +1041,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     const seat = operatorExecution()
     return seat && { ...seat.directories, epoch: seat.execution.epoch, integrations: loadedIntegrations }
   })
+  const serveGitHubOperator = githubOperatorHttp(token, () => {
+    const seat = operatorExecution()
+    return seat && { ...seat.directories, epoch: seat.execution.epoch, integrations: loadedIntegrations }
+  }, desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined)
   const mcpSeat = () => {
     const binding = operatorExecution()
     return binding && { home: binding.directories.home, root: binding.directories.dataRoot, epoch: binding.execution.epoch }
@@ -1069,7 +1085,19 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       return { ...captured, cancel: guard => captured.cancel(() => guard() && activeAgentIdentity(owner.snapshot, handle)) }
     } }
   }, desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined)
-  const serveMcpOperator = mcpOperatorHttp(token, mcpSeat, new McpOperator({ capture: mcpSeat, read: () => integrations.operatorRead() }))
+  const mcpConfirm = desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined
+  const serveMcpOperator = mcpOperatorHttp(token, mcpSeat, new McpOperator({
+    capture: mcpSeat,
+    read: () => integrations.operatorRead(),
+    check: (name, signal) => integrations.operatorCheck(name, signal),
+    ...(mcpConfirm ? {
+      mutate: {
+        generation: name => integrations.operatorGeneration(name),
+        confirm: mcpConfirm,
+        apply: (action, name, generation) => integrations.operatorMutate(action, name, generation),
+      },
+    } : {}),
+  }))
   const ludicrousSeat = () => {
     const binding = operatorExecution()
     if (!binding) return null
@@ -1603,17 +1631,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
         const seat = workExecution()
         return seat && { app: seat.app, home: root, epoch: seat.epoch, work: homeEvidence(workOf(seat.snapshot), (url, head) => mergedPulls?.openAt(url, head) ?? false) }
       },
-      offlineReady: dev && live ? offlineVerifier({
-        checkout: REPO,
-        owner: () => owner.captureExecution(),
-        check: async binding => {
-          checkingCheckout = true
-          try {
-            const rollback = await nativeCheckoutRollback(binding)
-            return { rollback, ...await verifyOfflineChecks(binding, guestChecks) }
-          } finally { checkingCheckout = false }
-        },
-      }) : undefined,
+      offlineReady,
     }),
     // A project's goals from its page: Plan it starts the hobkin that plans one with the user, on the high tier (080-project-goals).
     ...goalHandlers({
@@ -2116,6 +2134,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       serveWorkProjectGoals(request,response) ||
       serveIntegrationInventory(request, response) ||
       serveIntegrationCollections(request, response) ||
+      serveGitHubOperator(request, response) ||
       serveIntegrationControl(request, response) ||
       serveMcpOperator(request, response) ||
       serveLudicrousPlan(request, response) ||

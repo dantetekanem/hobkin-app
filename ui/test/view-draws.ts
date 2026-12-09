@@ -102,6 +102,10 @@ class Node {
   get dataset() { return Object.fromEntries(Object.entries(this.attributes).filter(([k])=>k.startsWith('data-')).map(([k,v])=>[k.slice(5).replace(/-([a-z])/g,(_,c)=>c.toUpperCase()),v])) }
   closest(selector:string):Node|null { return this.matches(selector)?this:this.parentNode?.closest(selector)??null }
   querySelector(selector:string):Node|null { for(const child of this.childNodes){if(child.matches(selector))return child;const nested=child.querySelector(selector);if(nested)return nested}return null }
+  querySelectorAll(selector:string):Node[] { const out:Node[]=[]; for(const child of this.childNodes){if(child.matches(selector))out.push(child);out.push(...child.querySelectorAll(selector))} return out }
+  scrollTop = 0
+  scrollHeight = 0
+  clientHeight = 0
   value = ''
   files: File[] = []
   focus() { (this.ownerDocument as { activeElement?: Node }).activeElement = this }

@@ -18,7 +18,7 @@ export async function runYoloReadiness(args,{root,output}) {
   const ctx=await hostContext(root);
   const request=async (action,generation)=>{
     const body=await ctx.request('/work/yolo/readiness',{v:1,action,project,...(generation?{generation}:{})},action==='run');
-    const status=['in-flight','waiting-approval','refused','held','queued','saved','not-checked','preview','admitted'];
+    const status=['in-flight','waiting-approval','refused','held','queued','saved','not-checked','preview','admitted','verified'];
     if(body.action!==action||body.project!==project||!id(body.epoch)||!status.includes(body.status)||typeof body.ready!=='boolean'||!text(body.name)||!['none','running','queued','waiting','landed','closed'].includes(body.work)||!(body.item===null||id(body.item))||!(body.activeRun===null||id(body.activeRun))||!(body.checkedAt===null||text(body.checkedAt))||!(body.reason===null||text(body.reason))||![body.surveyHead,body.savedHead].every(v=>v===null||sha(v))||!Array.isArray(body.needs)||!body.needs.every(text)||!Array.isArray(body.parts)||body.parts.length>16) bad();
     const parts=body.parts.map(({name,label,state,line,needed,blocks,action,item,pr})=>{if(!id(name)||!text(label)||!['done','doing','todo','pr','user'].includes(state)||!text(line)||typeof needed!=='boolean'||typeof blocks!=='boolean'||!(action===null||id(action))||!(item===null||id(item))||!safePR(pr))bad();return {name,label,state,line,needed,blocks,action,item,pr};});
     const links=body.links;
@@ -26,12 +26,21 @@ export async function runYoloReadiness(args,{root,output}) {
     const working=body.activeRun?['open','work','--section','working','--item',body.activeRun]:null;
     if(JSON.stringify(links?.work)!==JSON.stringify(work)||!(links.waiting===null||JSON.stringify(links.waiting)===JSON.stringify(waiting))||JSON.stringify(links.working)!==JSON.stringify(working)||!safePR(links.pr))bad();
     const result={ok:true,home:body.home,epoch:body.epoch,action,project,name:body.name,status:body.status,ready:body.ready,work:body.work,activeRun:body.activeRun,checkedAt:body.checkedAt,item:body.item,needs:body.needs,parts,links:{work,waiting:links.waiting,working,pr:links.pr},surveyHead:body.surveyHead,savedHead:body.savedHead,reason:body.reason};
-    if(body.status==='preview'||body.status==='admitted'){
+    if(body.status==='preview'||body.status==='admitted'||body.status==='verified'){
       if(!uuid(body.generation)||!sha(body.head)||!text(body.branch)||!text(body.path))bad();
       Object.assign(result,{generation:body.generation,head:body.head,branch:body.branch,path:body.path});
+      if(body.verifier!==undefined){if(body.verifier!=='offline')bad();result.verifier='offline';}
     }
     if(body.status==='preview') {if(!text(body.effect))bad();result.effect=body.effect;}
-    if(action==='run') {if(body.status!=='admitted'||body.generation!==generation||!id(body.queueKey)||body.queueKey!==`item:${project}:${body.item}`||!text(body.message))bad();Object.assign(result,{queueKey:body.queueKey,message:body.message});}
+    if(action==='run') {
+      if(body.status==='verified') {
+        if(body.verifier!=='offline'||body.generation!==generation||body.queueKey!==null||!text(body.message))bad();
+        Object.assign(result,{verifier:'offline',queueKey:null,message:body.message});
+      } else {
+        if(body.status!=='admitted'||body.generation!==generation||!id(body.queueKey)||body.queueKey!==`item:${project}:${body.item}`||!text(body.message))bad();
+        Object.assign(result,{queueKey:body.queueKey,message:body.message});
+      }
+    }
     return result;
   };
   if(verb==='show'){output.write(`${JSON.stringify(await request('show'),null,2)}\n`);return 0;}

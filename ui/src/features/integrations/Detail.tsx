@@ -81,6 +81,8 @@ export function Detail({ item, still, live, path, actions, onClose, onRemove }: 
         layoutId={`svc-${item.key}`}
         transition={spring.sheet}
         data-detail=""
+        data-mcp-detail={server.name}
+        data-mcp-detail-live={live ? 'true' : 'false'}
         tabIndex={-1}
         aria-label={`${server.name}, details`}
         style={{ borderRadius: 28 }}
@@ -131,7 +133,7 @@ function Head({ item, onClose }: { item: Item; onClose: () => void }) {
           <span>{target.kind === 'command' ? 'A local command' : 'A remote server'}</span>
         </div>
       </div>
-      <Button variant="ghost" size="icon" aria-label="Close" data-key-stop="" onClick={onClose} className="-mt-1 -mr-2">
+      <Button variant="ghost" size="icon" aria-label="Close" data-key-stop="" data-mcp-close="" onClick={onClose} className="-mt-1 -mr-2">
         <X />
       </Button>
     </header>
@@ -184,7 +186,7 @@ function Actions({ server, live, actions, run, onRemove }: ActionsProps) {
         </Button>
       ) : null}
       {/* Removing deletes the entry, so the first press only asks. */}
-      <Button variant="destructive" data-key-stop="" data-action="" onBlur={() => setArmed(false)} onClick={() => (armed ? onRemove() : setArmed(true))}>
+      <Button variant="destructive" data-key-stop="" data-action="" data-mcp-remove="" data-mcp-remove-armed={armed ? 'true' : 'false'} onBlur={() => setArmed(false)} onClick={() => (armed ? onRemove() : setArmed(true))}>
         {armed ? 'Press again to remove' : 'Remove'}
       </Button>
     </div>

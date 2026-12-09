@@ -5,12 +5,12 @@ import { runUiDrive } from './ui-drive.mjs';
 
 // Public GitHub journeys name existing integration objects, never a gh command or a raw window control.
 export const GITHUB_COMMAND_HELP = `  integrations github list [--tab pulls|issues] [--project SLUG] [--order newest|oldest]  inspect GitHub's published lists (no refresh)
-  integrations github pull show REPO NUMBER --head SHA  inspect an exact pull request and head
-  integrations github issue show REPO NUMBER  inspect an exact issue, its Work standing and close preview
+  integrations github refresh [--json]  explicitly re-read GitHub through the running integration host
+  integrations github pull show|open|review|start|retry REPO NUMBER --head SHA  inspect an exact pull request, or get its verified URL/review/preparation handoff
+  integrations github issue show|open|queue|follow-up|close REPO NUMBER [--reason completed|not-planned] [--preview]  inspect, preview, or request confirmed issue Work/close actions
   open integration github  open the admitted integration screen without targeting a tab or row
   open integration github --tab pulls|issues [--project SLUG] [--order newest|oldest]  select a live GitHub list (defaults: All, newest)
-  GitHub collection reads and filtered opens accept --json and --home directory.
-  NOT YET AVAILABLE: explicit refresh, exact PR open/review/start/retry, issue open/queue/follow-up/close. Use the native GitHub screen for these operations; no preview/request here starts work or confirms a close.
+  GitHub commands accept --json and --home directory. Mutating issue actions require independent native confirmation; never use gh to bypass it.
 `;
 const repo = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]+$/;
 const slug = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
@@ -32,7 +32,7 @@ export function parseGitHubCommand(command, args) {
   const kind = opening ? 'lists' : words.shift();
   const action = opening ? 'open' : kind === 'pull' || kind === 'issue' ? words.shift() : kind;
   const query = {};
-  let json = false;
+  let json = false, preview = false;
   if (kind === 'pull' || kind === 'issue') {
     if (!(kind === 'pull' ? ['show', 'open', 'review', 'start', 'retry'] : ['show', 'open', 'queue', 'follow-up', 'close']).includes(action)) invalid();
     query.repo = words.shift();
@@ -43,6 +43,7 @@ export function parseGitHubCommand(command, args) {
   while (words.length) {
     const flag = words.shift();
     if (flag === '--json' && !json) { json = true; continue; }
+    if (flag === '--preview' && !preview && kind === 'issue' && ['queue', 'follow-up', 'close'].includes(action)) { preview = true; continue; }
     const value = words.shift();
     if (kind === 'pull' && flag === '--head' && !query.head && head.test(value ?? '')) query.head = value;
     else if (kind === 'issue' && action === 'close' && flag === '--reason' && !query.reason && reason(value)) query.reason = value;
@@ -55,7 +56,7 @@ export function parseGitHubCommand(command, args) {
   if (kind === 'issue' && action === 'close') query.reason ??= 'completed';
   if (kind !== 'pull' && kind !== 'issue') query.tab ??= 'pulls';
   const contribution = query.tab === 'issues' || kind === 'issue' ? 'github.issues.v1' : 'github.pulls.v1';
-  return { kind, action, contribution, query, json };
+  return { kind, action, contribution, query, json, ...(preview ? { preview } : {}) };
 }
 
 async function context(root) {
@@ -157,6 +158,43 @@ export async function readGitHubCollection(root, request, { fetchRequest = fetch
   return body;
 }
 
+async function runGitHubOperatorAction(root, request, { fetchRequest = fetch, resolveContext = context } = {}) {
+  const { home, dataRoot, port, token } = await resolveContext(root);
+  const payload = request.kind === 'refresh'
+    ? { v: 1, action: 'refresh' }
+    : request.kind === 'pull'
+      ? { v: 1, action: 'pull', op: request.action, repo: request.query.repo, number: request.query.number, head: request.query.head }
+      : { v: 1, action: 'issue', op: request.action, repo: request.query.repo, number: request.query.number, ...(request.query.reason ? { reason: request.query.reason } : {}), ...(request.preview ? { preview: true } : {}) };
+  const mutating = request.kind === 'issue' && ['queue', 'follow-up', 'close'].includes(request.action) && !request.preview;
+  let response, body;
+  try {
+    response = await fetchRequest(`http://127.0.0.1:${port}/integrations/github/action`, {
+      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(mutating ? 180000 : 15000),
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, 'X-Hobkin-Home': encodeURIComponent(home), 'X-Hobkin-Data-Root': encodeURIComponent(dataRoot) },
+      body: JSON.stringify(payload),
+    });
+    if (response.status >= 300 && response.status < 400) throw Error();
+    const chunks = []; let bytes = 0;
+    for await (const chunk of response.body ?? []) {
+      bytes += chunk.length;
+      if (bytes > 262_144) throw Error();
+      chunks.push(chunk);
+    }
+    body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
+  } catch {
+    throw Error(mutating ? 'GitHub operation indeterminate; no retry was made.' : 'GitHub operation unavailable in the selected host.');
+  }
+  if (!response.ok) {
+    const code = body?.error?.code;
+    if (response.status === 404 && !code) throw Error('GitHub operation is unavailable: no reviewed native window handoff is implemented.');
+    throw Error(`GitHub operation failed (${code ?? `HTTP ${response.status}`}).${mutating ? ' No retry was made.' : ''}`);
+  }
+  if (!record(body) || body.ok !== true || body.home !== home || JSON.stringify(body).includes(token)) invalidReceipt();
+  if (request.kind === 'pull' && (body.action !== 'pull' || body.op !== request.action || body.repo?.toLowerCase() !== request.query.repo.toLowerCase() || body.number !== request.query.number || body.head !== request.query.head)) invalidReceipt();
+  if (request.kind === 'issue' && (body.action !== 'issue' || body.op !== request.action || body.repo?.toLowerCase() !== request.query.repo.toLowerCase() || body.number !== request.query.number)) invalidReceipt();
+  return body;
+}
+
 /** Never treat an unsupported operation as successful. No generic window or host command can fill this gap. */
 export async function runGitHubCommand(root, command, args, dependencies = {}) {
   const request = parseGitHubCommand(command, args);
@@ -168,7 +206,8 @@ export async function runGitHubCommand(root, command, args, dependencies = {}) {
     }, json: request.json });
   }
   if (request.action !== 'list' && request.action !== 'show') {
-    throw Error('GitHub operation is unavailable: no reviewed native window handoff is implemented. No action was taken and no confirmation was requested. Use the GitHub desktop screen.');
+    const result = await runGitHubOperatorAction(root, request, dependencies);
+    return `${JSON.stringify(result, null, request.json ? 0 : 2)}\n`;
   }
   const result = await readGitHubCollection(root, request, dependencies);
   // JSON is also an unambiguous human-readable fallback (never emit raw terminal control sequences).

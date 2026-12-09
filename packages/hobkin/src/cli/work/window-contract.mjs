@@ -21,10 +21,17 @@ const changeKey = v => { const [project, item, ...rest] = v.split(':'); return s
 const fields = ['tab', 'project', 'section', 'item', 'part', 'head', 'order', 'verb', 'version', 'expires', 'run', 'draft', ...STATISTICS_FIELDS.filter(key => !['project', 'item'].includes(key))];
 const hasStats = v => v.tab === 'statistics' && STATISTICS_FIELDS.some(key => own(v,key));
 const orders = ['easiest','priority','grade','oldest','smallest'];
+const finishedParts = ['summary','details','try-it','action','proof','review','pr'];
+const queueParts = ['preview','all-projects','response','dismiss-response','close'];
 function destination(v) {
   if (hasStats(v)) return isStatisticsDestination(v);
   if (STATISTICS_FIELDS.some(key => !['project','item'].includes(key) && own(v,key))) return false;
-  if (own(v,'part') && (v.section !== 'finished' || !v.item || !['summary','details','try-it','action','proof','review','pr'].includes(v.part))) return false;
+  if (own(v,'part')) {
+    const finishedPart = v.section === 'finished' && !!v.item && finishedParts.includes(v.part);
+    const queuePart = v.section === 'queue' && queueParts.includes(v.part)
+      && !(['dismiss-response','close'].includes(v.part) && own(v,'item'));
+    if (!finishedPart && !queuePart) return false;
+  }
   if (own(v,'head') && (v.section !== 'finished' || !v.item || typeof v.head !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(v.head))) return false;
   const action = v.part === 'action';
   if (action ? !v.head || !finishedActions.includes(v.verb) || typeof v.version !== 'string' || !/^[0-9a-f]{64}$/.test(v.version) || !Number.isSafeInteger(v.expires) || v.expires < 1 : ['verb','version','expires'].some(k => own(v,k))) return false;
@@ -43,7 +50,7 @@ function destination(v) {
     case 'allowance': return timestamp(v.item);
     case 'workload': case 'hold': return WORK_LOAD_ROWS.includes(v.item);
     case 'working': return id(v.item) && !/^\d{4}-\d\d-\d\dT/.test(v.item);
-    case 'queue': return queueKey(v.item) && (v.project == null || v.item.split(':')[1] === v.project);
+    case 'queue': return queueKey(v.item) && (v.part === 'all-projects' || v.project == null || v.item.split(':')[1] === v.project);
     case 'finished': return changeKey(v.item) && (v.project == null || v.item.split(':')[0] === v.project);
     default: return false;
   }
@@ -57,10 +64,17 @@ export function isUiDriveWorkAction(v) {
 export function isWorkReceipt(v) {
   if (record(v) && hasStats(v)) return isStatisticsReceipt(v);
   if (!record(v)) return false;
-  const { destination: reached, menu, drafted, ...selector } = v;
+  const { destination: reached, menu, drafted, sheet, sheetFilter, responseTone, dismissible, dismissed, closed, ...selector } = v;
   if (own(v,'draft') || own(v,'drafted') && (drafted !== true || menu !== 'inline')) return false;
   if (v.part === 'action' ? !['menu','inline'].includes(menu) || menu === 'inline' && !['reply','ask-changes'].includes(v.verb) || own(v,'destination') : own(v,'menu')) return false;
   if (v.part === 'proof' ? reached !== `proof:${v.run}` : v.part === 'review' ? reached !== `review:change:${v.item}` : v.part === 'pr' ? typeof reached !== 'string' || reached.length > 2048 || !/^https:\/\/[^\s\p{Cc}\p{Cf}]+$/u.test(reached) : own(v,'destination')) return false;
+  const isQueue = v.section === 'queue';
+  if (own(v,'sheet') && (!isQueue || !['response','dismiss-response'].includes(v.part) || sheet !== true)) return false;
+  if (isQueue && v.part === 'all-projects' ? sheetFilter !== 'all' || typeof v.project !== 'string' || !v.project : own(v,'sheetFilter')) return false;
+  if (isQueue && ['response','dismiss-response'].includes(v.part) ? responseTone !== 'done' && responseTone !== 'refused' : own(v,'responseTone')) return false;
+  if (isQueue && v.part === 'response' ? typeof dismissible !== 'boolean' || (own(v,'item') && dismissible !== false) : own(v,'dismissible')) return false;
+  if (isQueue && v.part === 'dismiss-response' ? dismissed !== true : own(v,'dismissed')) return false;
+  if (isQueue && v.part === 'close' ? closed !== true : own(v,'closed')) return false;
   return shape(selector, ['tab'], fields.filter(key=>key!=='tab')) && destination(selector)
     && (v.tab === 'work' ? own(v, 'project') : !own(v, 'project'))
     && (v.section !== 'hold' || own(v, 'item'));
@@ -77,7 +91,13 @@ export function workOverlay(section, receipt) {
   if (receipt?.part === 'try-it') return 'detail-try-it';
   if (section === 'discovery') return 'detail-discover';
   if (section === 'new-project') return 'detail-new-project';
-  return section === 'queue' ? 'detail-queue' : section === 'workload' || section === 'hold' ? 'detail-workload' : null;
+  if (section === 'queue') {
+    if (receipt?.part === 'preview' || receipt?.part === 'close') return null;
+    if (receipt?.part === 'response' || receipt?.part === 'dismiss-response') return receipt.sheet ? 'detail-queue' : null;
+    return 'detail-queue';
+  }
+  if (section === 'hold') return receipt && (receipt.item === 'shipFirst' || receipt.item === 'autoPick') ? null : 'detail-workload';
+  return section === 'workload' ? 'detail-workload' : null;
 }
 /** No ordinary observation can carry this evidence. Even on the Work sheet only the
  * exact requested selection and sole expected overlay are exported; no text, labels or values. */
@@ -114,7 +134,7 @@ export function parseOpenWorkArgs(args) {
     const word = args[++i];
     action[field] = ['days','expires'].includes(field) && /^\d+$/.test(word) ? Number(word) : word;
   }
-  if (action.part && !action.section) action.section = 'finished';
+  if (action.part && !action.section) action.section = queueParts.includes(action.part) ? 'queue' : 'finished';
   if (Object.keys(action).length === 1) return { action: { kind: 'open', screen: 'work' }, json };
   if (!isUiDriveWorkAction(action)) invalid();
   return { action, json };

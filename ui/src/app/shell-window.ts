@@ -1,4 +1,5 @@
 import { isUiDriveScreen, type UiDriveShellAction } from '#shared/protocol/ui-drive.ts'
+import { reviewIdOf, targetOfReviewId } from '#shared/review/ids.ts'
 import { chooseDigest, digestControls } from './digest-window.ts'
 import { readDigest } from '@/features/chat/digest.ts'
 import { listedAgent } from '@/features/hobkins/list.ts'
@@ -73,6 +74,10 @@ const known = ({ screen, id, setting, integration, entity }: Destination) => {
     case 'reports': {
       const rows = Array.isArray(host.snapshot.reports) ? host.snapshot.reports.filter(row => row?.id === id) : undefined, admitted = useReports.getState().inbox.reports.filter(row => row.id === id)
       return rows?.length === 1 && !useReports.getState().sample && admitted.length === 1 && (!entity || rows[0] === entity && admitted[0] === entity)
+    }
+    case 'review': {
+      const target = targetOfReviewId(id)
+      return Boolean(target && reviewIdOf(target) === id)
     }
     default: return false
   }
@@ -498,6 +503,19 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
       const focus = action.pane === 'chat' ? 'chat' : action.pane === 'agent' ? 'agent-chat' : action.pane === 'dock' ? 'agents' : 'screen'
       target.focus({preventScroll:true})
       return obs => !obs.overlay && obs.screen === useView.getState().screen && (obs.focus === focus || (action.pane === 'canvas' && obs.focus === 'canvas'))
+    }
+    if (action.op === 'trail' && typeof action.index === 'number') {
+      const active = page.activeElement
+      const retainedComposer = active?.matches('[data-chat-side] [data-part="composer"] textarea[aria-label="Message hobkin"]') ||
+        (view.screen === 'agent' && active?.getAttribute('data-agent-input') === view.openAgent && view.openAgent !== null)
+      if ((active?.matches('input, textarea, [contenteditable="true"], iframe') && !retainedComposer) || before.focus === 'canvas' || before.focus === 'web-page') return
+      const shown = shownTrail(view)
+      if (action.index < 0 || action.index >= shown.length - 1) return
+      const destination = shown[action.index]!
+      if (destination.about && !known({ screen: destination.screen, id: destination.about })) return
+      view.backTo(action.index)
+      const to = stopOf(useView.getState())
+      return arrived({ screen: to.screen, id: to.about })
     }
     if (action.op === 'back' || action.op === 'leave') {
       // A page-specific Escape handler might own a draft, subpanel or a destructive exit. Never bypass it.

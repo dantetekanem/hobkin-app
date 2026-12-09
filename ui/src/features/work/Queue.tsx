@@ -44,6 +44,7 @@ function StartNowTold({ said }: { said: Said }) {
   return (
     <motion.div
       role={said.tone === 'refused' ? 'alert' : 'status'}
+      data-work-queue-response={said.tone}
       className="flex items-start gap-3 rounded-2xl bg-tone-1 px-4 py-3"
       initial={still ? { opacity: 0 } : { opacity: 0, transform: 'translateY(-8px) scale(0.98)' }}
       animate={still ? { opacity: 1 } : { opacity: 1, transform: 'translateY(0px) scale(1)' }}
@@ -51,7 +52,7 @@ function StartNowTold({ said }: { said: Said }) {
       transition={{ type: 'spring', duration: 0.42, bounce: 0.14 }}
     >
       <p className={cn('min-w-0 flex-1 text-[13.5px] leading-snug', said.tone === 'refused' && 'text-bad-fg')}>{said.text}</p>
-      <Button variant="ghost" size="xs" onClick={() => forget('queue')} className="text-muted-foreground">
+      <Button variant="ghost" size="xs" data-work-queue-dismiss="" onClick={() => forget('queue')} className="text-muted-foreground">
         Done
       </Button>
     </motion.div>
@@ -240,7 +241,7 @@ export function QueueRowCard({ row, live, sheet = false }: { row: QueueRow; live
       </div>
       {/* What hobkin said of Run next, Skip or Put back, or why it could not. Start now's line is the queue's. */}
       {said ? (
-        <SaidLine tone={said.tone} className="pb-2 pl-[2.75rem]">
+        <SaidLine tone={said.tone} data-work-queue-row-response={row.key} data-work-queue-response-tone={said.tone} className="pb-2 pl-[2.75rem]">
           {said.text}
         </SaidLine>
       ) : null}

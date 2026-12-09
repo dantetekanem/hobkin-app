@@ -80,13 +80,13 @@ function QueueBody({ work, only, live }: Pick<QueueSheetProps, 'work' | 'only' |
             {urgent ? <span className="text-xs font-medium text-bad-fg">{urgent} P0</span> : null}
             {only && !everything ? ` · ${only.name} only` : ''}
             {only && !everything ? (
-              <Button variant="ghost" size="xs" onClick={() => setEverything(true)} className="text-muted-foreground">
+              <Button variant="ghost" size="xs" data-work-queue-show-all="" onClick={() => setEverything(true)} className="text-muted-foreground">
                 Show all projects
               </Button>
             ) : null}
           </Dialog.Description>
         </div>
-        <Dialog.Close render={<Button variant="ghost" size="sm" className="text-muted-foreground" />}>
+        <Dialog.Close render={<Button variant="ghost" size="sm" data-work-queue-close="" className="text-muted-foreground" />}>
           Close <Kbd>esc</Kbd>
         </Dialog.Close>
       </header>
@@ -115,11 +115,11 @@ function QueueBody({ work, only, live }: Pick<QueueSheetProps, 'work' | 'only' |
       {/* What hobkin said of the last Start now, where it stays whether the row left or not. The line keeps its height. */}
       <footer className="mx-7 flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 border-t border-border">
         <span className="text-xs text-muted-foreground">{rows.length + paused.length} items listed{paused.length > 0 ? ` · ${paused.length} on paused projects` : ''}</span>
-        <p role={told?.tone === 'refused' ? 'alert' : 'status'} className={cn('min-w-0 flex-1 truncate text-[12.5px] leading-snug', told ? (told.tone === 'refused' ? 'text-bad-fg' : '') : 'text-muted-foreground')} title={told?.text}>
+        <p role={told?.tone === 'refused' ? 'alert' : 'status'} data-work-queue-response={told ? told.tone : undefined} className={cn('min-w-0 flex-1 truncate text-[12.5px] leading-snug', told ? (told.tone === 'refused' ? 'text-bad-fg' : '') : 'text-muted-foreground')} title={told?.text}>
           {told ? told.text : 'Enter on a row runs it next.'}
         </p>
         {told ? (
-          <Button variant="ghost" size="xs" onClick={() => forget('queue')} className="shrink-0 text-muted-foreground">
+          <Button variant="ghost" size="xs" data-work-queue-dismiss="" onClick={() => forget('queue')} className="shrink-0 text-muted-foreground">
             Done
           </Button>
         ) : null}

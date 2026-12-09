@@ -11,6 +11,9 @@ import { isSetupMacAction, matchesSetupMacView } from 'hobkin/src/cli/setup-mac-
 import { isSetupSigninAction, matchesSetupSigninView } from 'hobkin/src/cli/setup-signin-contract.mjs'
 import { isSetupSuggestionsAction, matchesSetupSuggestionsView } from 'hobkin/src/cli/setup-suggestions-contract.mjs'
 import { isBackupWindowAction, matchesBackupWindow } from 'hobkin/src/cli/backup-window-contract.mjs'
+import { isComputeRemoveAction, matchesComputeRemove } from 'hobkin/src/cli/compute-remove-contract.mjs'
+import { isAgentNewAction, matchesAgentNewWindow } from 'hobkin/src/cli/agent-new-window-contract.mjs'
+import { isMcpWindowAction, matchesMcpWindow } from 'hobkin/src/cli/mcp-window-contract.mjs'
 import { isPresentationAction, matchesPresentationView, presentationNouns } from 'hobkin/src/cli/presentation-settings-contract.mjs'
 import { isAutoresearchLaunch, matchesAutoresearchLaunch } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
 import { isAutoresearchDetail, matchesAutoresearchReceipt } from 'hobkin/src/cli/autoresearch-window-contract.mjs'
@@ -134,12 +137,13 @@ function unsupportedShell(action: UiDriveShellAction): boolean {
 /** Explicit acknowledgments: a rendered target is not permission to invoke a host command. */
 function shellReceiptError(action: UiDriveShellAction, view: UiDriveView): UiDriveError | undefined {
   if (view.effect === 'text-select') return action.op === 'choose' && action.value === 'select' && view.visible && view.screen === 'reports' && !view.overlay && !view.overlayStack?.length && !view.surface && view.selection !== null ? undefined : 'invalid'
-  if (view.effect !== undefined && view.effect !== action.op) return 'invalid'
+  const expectedEffect = action.op === 'trail' && action.index !== undefined ? 'back' : action.op
+  if (view.effect !== undefined && view.effect !== expectedEffect) return 'invalid'
   switch (action.op) {
     case 'menu-list': return view.menus && !view.overlay ? undefined : 'invalid'
     case 'menu-open': return view.surface === 'menu' && view.menu === action.id && view.controls ? undefined : 'stale'
     case 'menu-close': return view.effect === action.op && !view.overlay && view.surface !== 'menu' ? undefined : 'stale'
-    case 'trail': return view.trail && !view.overlay ? undefined : 'invalid'
+    case 'trail': return action.index !== undefined ? (view.effect === 'back' && !view.overlay ? undefined : 'unavailable') : (view.trail && !view.overlay ? undefined : 'invalid')
     case 'back': case 'leave': return view.effect === action.op && !view.overlay ? undefined : 'unavailable'
     case 'forward': return 'unavailable' // no forward trail in the current window
     case 'focus': {
@@ -280,6 +284,9 @@ export class UiDrive {
     if (this.closed) return uiDriveFailure('unavailable')
     if (action.kind==='shortcut-sheet' && !isShortcutSheetAction(action) || action.kind==='review-workspace' && action.family==='shortcuts' && !isReviewWorkspaceAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'backup-window' && !isBackupWindowAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'compute-remove' && !isComputeRemoveAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'agent-new-window' && !isAgentNewAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'mcp-window' && !isMcpWindowAction(action)) return uiDriveFailure('invalid')
     if (presentationNouns.some(noun=>action.kind===noun || action.kind.startsWith(`${noun}-`)) && !isPresentationAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'native-window' && !isNativeWindowAction(action) || action.kind === 'alerts' && !isAlertWindowAction(action) || action.kind === 'update-window' && !isUpdateWindowAction(action)) return uiDriveFailure('invalid')
     if ((action.kind === 'open-settings' || action.kind === 'close-settings' || action.kind === 'sound-preview' || action.kind === 'read-setting' || action.kind === 'refresh-settings') && !isUiDriveSettingsAction(action)) return uiDriveFailure('invalid')
@@ -508,6 +515,24 @@ export class UiDrive {
     }
     if (action.kind === 'backup-window' || Object.hasOwn(view,'backupWindow')) {
       if (!matchesBackupWindow(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (action.kind === 'compute-remove' || Object.hasOwn(view,'computeRemove')) {
+      if (!matchesComputeRemove(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (action.kind === 'agent-new-window' || Object.hasOwn(view,'agentNewWindow')) {
+      if (!matchesAgentNewWindow(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (action.kind === 'mcp-window' || Object.hasOwn(view,'mcpWindow')) {
+      if (!matchesMcpWindow(action,view)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')
       seat.revision = view.revision
       return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})

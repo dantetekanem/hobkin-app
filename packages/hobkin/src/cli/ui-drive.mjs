@@ -13,6 +13,9 @@ import { parseSetupMacArgs, matchesSetupMacView, SETUP_MAC_HELP } from './setup-
 import { parseSetupSigninArgs, matchesSetupSigninView, SETUP_SIGNIN_HELP } from './setup-signin-contract.mjs';
 import { parseSetupSuggestionsArgs, matchesSetupSuggestionsView, SETUP_SUGGESTIONS_HELP } from './setup-suggestions-contract.mjs';
 import { parseBackupWindow, matchesBackupWindow } from './backup-window-contract.mjs';
+import { parseComputeRemove, matchesComputeRemove } from './compute-remove-contract.mjs';
+import { parseAgentNewArgs, matchesAgentNewWindow } from './agent-new-window-contract.mjs';
+import { parseMcpWindowArgs, matchesMcpWindow } from './mcp-window-contract.mjs';
 import { isPresentationAction, matchesPresentationView, presentationNouns, parsePresentationArgs } from './presentation-settings-contract.mjs';
 import { matchesAutoresearchLaunch } from './autoresearch-launch-contract.mjs';
 import { isAutoresearchDetail, matchesAutoresearchReceipt } from './autoresearch-window-contract.mjs';
@@ -83,7 +86,7 @@ export const UI_DRIVE_HELP = `${MODEL_PICKER_HELP}\n${SETUP_CONTROLS_HELP}${SETU
   ui click REF [--json] [--home directory]  activate a visible reviewed navigation-only ref (not arbitrary clicks)
   open ${screens.join('|')} [--json] [--home directory]  navigate the live window and report its acknowledged destination
   menu list | open screens|agents|dock|canvas | choose REF | close  inspect reviewed window rows
-  ui back | trail | leave  traverse window history or leave the current surface
+  ui back | trail [N] | leave  traverse window history, jump to breadcrumb N, or leave the current surface
   ui focus ${panes.join('|')}  focus a supported pane
   ${PROOF_OPEN_USAGE}  navigate exact native proof; no checker is started
   open shortcuts [--scope general]  display Settings > Keys > All Shortcuts (first open settings --section keyboard)
@@ -102,13 +105,17 @@ export const UI_DRIVE_HELP = `${MODEL_PICKER_HELP}\n${SETUP_CONTROLS_HELP}${SETU
   open tiers  open the native Tiers dialog; choose or cancel there, no setting saved
   open project SLUG --section waiting|merged|readiness --inspect | --follow REF --row ROW --target TARGET  inspect or focus an exact native review/PR from the already selected project; human handoff, nothing opened
   open yolo [--project SLUG] [--readiness | --rule KEY | --inspect | --follow REF] [--json]  inspect or follow a visible control without starting Work
-  open work [--tab work|reviews|statistics] [--project SLUG|--all-projects] [--section ID] [--item ID] [--part summary|details|try-it|proof|review|pr] [--run ID] [--head SHA] [--order ORDER] [--days N --chart C --from D --to D --follow|--return]
+  open work [--tab work|reviews|statistics] [--project SLUG|--all-projects] [--section ID] [--item ID] [--part summary|details|try-it|proof|review|pr|preview|all-projects|response|dismiss-response|close] [--run ID] [--head SHA] [--order ORDER] [--days N --chart C --from D --to D --follow|--return]
+    Queue parts: preview (on-page rows), all-projects (temporary sheet filter), response / dismiss-response (offered queue/row notice), close (close open queue sheet).
     Finished proof requires exact run and full head; review/PR focus their native handoff only.
     An expiring confirmed change handoff uses --part action --verb VERB --version HASH --expires TIME. Reply/ask handoffs may add --draft TEXT to fill an empty native unsent reply.
   open backup NAME --identity ID [--cancel]  select or cancel exact native backup dialog; confirmation remains human-only
+  open compute-remove NAME --pairing ID [--cancel]  open or cancel exact paired machine removal preview in External compute; Confirm removal remains human-only
+  open agent-new [--cancel]  open or cancel the native New agent form without submitting or starting an agent
+  open integrations --server NAME [--close | --remove [--cancel]]  open exact live Pi MCP server detail or arm/cancel two-step removal
   open settings [--section ID]  open live Settings and optionally focus a reviewed section
   settings close|back | settings sound preview [--json]  exact recorded return or explicit preview
-  open ludicrous [--project SLUG] [--run ID] [--source preflight|run] [--phase PHASE]  open without approving work
+  open ludicrous [--project SLUG] [--run ID] [--source preflight|run] [--phase PHASE] [--new-project [--cancel]]  open without approving work
   open agent KIND:ID [--step STEP | --step-open STEP | --step-fold STEP | --saved-step STEP | --saved-open STEP | --entry-detail [RUN/]ENTRY | --entry-more [RUN/]ENTRY | --newest | --earlier | --skills | --schedules | --expand-all | --collapse-all | --child CHILD | --files-open TURN | --files-fold TURN]  navigate exact native activity; expand/collapse all uses the window-wide block control
   open autoresearch ID [--all | --fewer | --return | --resume]  inspect exact durable dashboard; Resume focuses native control, never submits
   open canvas --owner main|durable:ID  focus existing Canvas without changing its content
@@ -177,6 +184,9 @@ export function parseUiDrive(command, args) {
   if(command==='setup') return args.length===1&&['help','--help','-h'].includes(args[0])?{help:true}:parseSetupMacArgs(args)??parseSetupControlsArgs(args)??(()=>{throw Error('Invalid setup command. Run hobkin setup --help.');})();
   if(command==='providers') return ['list','status','connect','controls','focus'].includes(args[0])&&args.length===2&&['--help','-h','help'].includes(args[1])?{help:true}:parseSetupSigninArgs(args);
   if (command === 'open' && args[0] === 'backup') return args.length === 2 && ['--help','-h','help'].includes(args[1]) ? {help:true} : parseBackupWindow(args.slice(1));
+  if (command === 'open' && args[0] === 'compute-remove') return args.length === 2 && ['--help','-h','help'].includes(args[1]) ? {help:true} : parseComputeRemove(args.slice(1));
+  if (command === 'open' && args[0] === 'agent-new') return args.length === 2 && ['--help','-h','help'].includes(args[1]) ? {help:true} : parseAgentNewArgs(args.slice(1));
+  if (command === 'open' && args[0] === 'integrations' && args.includes('--server')) return parseMcpWindowArgs(args.slice(1));
   if (command === 'open' && args[0] === 'proof') return args.length === 2 && ['--help','-h','help'].includes(args[1]) ? {help:true} : parseProofOpen(args.slice(1));
   if (presentationNouns.includes(command)) return parsePresentationArgs(command,args);
   if (command==='open' && ['stats','about'].includes(args[0])) return args.length===2 && ['--help','-h','help'].includes(args[1]) ? {help:true} : parsePresentationArgs(args[0],['open',...args.slice(1)]);
@@ -280,6 +290,15 @@ export function parseUiDrive(command, args) {
         action = shell(operation, { from, to });
         break;
       }
+      case 'trail': {
+        if (words.length && !words[0].startsWith('--')) {
+          const index = Number(take(value => /^[0-4]$/.test(value), 'expected breadcrumb index 0..4'));
+          action = shell('trail', { index });
+        } else {
+          action = shell('trail');
+        }
+        break;
+      }
       default: action = shell(operation);
     }
   }
@@ -351,6 +370,18 @@ function receipt(body, token, action) {
   }
   if (action.kind === 'backup-window' || Object.hasOwn(view ?? {},'backupWindow')) {
     if (body.ok !== true || !matchesBackupWindow(action,view) || JSON.stringify(view).includes(token)) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (action.kind === 'compute-remove' || Object.hasOwn(view ?? {},'computeRemove')) {
+    if (body.ok !== true || !matchesComputeRemove(action,view) || JSON.stringify(view).includes(token)) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (action.kind === 'agent-new-window' || Object.hasOwn(view ?? {},'agentNewWindow')) {
+    if (body.ok !== true || !matchesAgentNewWindow(action,view) || JSON.stringify(view).includes(token)) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (action.kind === 'mcp-window' || Object.hasOwn(view ?? {},'mcpWindow')) {
+    if (body.ok !== true || !matchesMcpWindow(action,view) || JSON.stringify(view).includes(token)) invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
   }
   if (isPresentationAction(action) || Object.hasOwn(view ?? {},'presentation')) {
@@ -746,7 +777,8 @@ function acknowledgeShell(action, view) {
     if (action.op !== 'choose' || action.value !== 'select' || !view.visible || view.screen !== 'reports' || view.overlay !== null || view.overlayStack?.length || view.surface || view.selection === null) invalid();
     return;
   }
-  if (!view.visible || ((view.overlay || view.overlayStack?.length) && !view.surface) || (effects.includes(action.op) ? view.effect !== action.op : view.effect !== undefined)) invalid();
+  const expectedEffect = action.op === 'trail' && action.index !== undefined ? 'back' : effects.includes(action.op) ? action.op : undefined;
+  if (!view.visible || ((view.overlay || view.overlayStack?.length) && !view.surface) || view.effect !== expectedEffect) invalid();
   if (view.overlayStack?.length && view.surface === 'menu' && action.op !== 'menu-open') invalid();
   switch (action.op) {
     case 'menu-list': if (!view.menus || view.overlay !== null) invalid(); break;
@@ -756,7 +788,7 @@ function acknowledgeShell(action, view) {
       if (view.surface !== 'spotlight' || !view.controls) invalid(); break;
     case 'hover': if (!['spotlight','context-menu'].includes(view.surface) || !view.controls) invalid(); break;
     case 'focus': if (view.overlay || !({ chat: ['chat'], dock: ['agents'], canvas: ['canvas', 'screen'], agent: ['agent-chat'] })[action.pane].includes(view.focus)) invalid(); break;
-    case 'trail': if (!view.trail?.length || view.overlay !== null) invalid(); break;
+    case 'trail': if (action.index !== undefined ? view.overlay !== null : (!view.trail?.length || view.overlay !== null)) invalid(); break;
     case 'integration-controls': case 'integration-choose': if (view.integrationControls?.id !== action.id || view.integrationControls.screen !== action.screen) invalid(); break;
     case 'integration-capabilities':
       if (!view.integrationCapabilities || view.integrationCapabilities.integration !== action.id || ['connect', 'unavailable'].includes(view.screen)) invalid(); break;
@@ -927,6 +959,9 @@ async function runUiDriveRequest(root, { action, json }, fetchImpl) {
   else if(view.yolo) lines.push(`YOLO: ${view.yolo.project??'all projects'}${view.yolo.rule?`  ${view.yolo.rule}: ${JSON.stringify(view.yolo.value)} (${view.yolo.source})`:view.yolo.readiness?`  readiness ${view.yolo.ready?'ready':'not ready'}; checked ${view.yolo.checkedAt??'never'}; ${view.yolo.parts.map(p=>`${p.name}: ${p.state}`).join(', ')} (not deployment)` : ''}`);
   if (view.work) lines.push(`Work tab: ${view.work.tab}${Object.hasOwn(view.work, 'project') ? `  Project: ${view.work.project ?? 'all'}` : ''}${view.work.section ? `  Section: ${view.work.section}` : ''}${view.work.item ? `  Item: ${view.work.item}` : ''}`);
   if (view.backupWindow) lines.push(`Backup ${view.backupWindow.name}: ${view.backupWindow.status}. No restore or restart requested.`);
+  if (view.computeRemove) lines.push(`Compute machine ${view.computeRemove.name}: ${view.computeRemove.status}. No machine was removed.`);
+  if (view.agentNewWindow) lines.push(`New agent form: ${view.agentNewWindow.status}. No agent was started.`);
+  if (view.mcpWindow) lines.push(`MCP server ${view.mcpWindow.server}: ${view.mcpWindow.status}.`);
   if (view.settings?.kind === 'open-settings' && view.settings.section) lines.push(`Section: ${view.settings.section}`);
   if (view.settings?.kind === 'read-setting') lines.push(view.settings.status === 'applied' ? `Setting ${view.settings.key}: ${JSON.stringify(view.settings.value)}` : `Setting ${view.settings.key}: ${view.settings.status}`);
   if (view.overlayStack?.length) lines.push(`Overlay stack: ${view.overlayStack.join(' > ')}`);

@@ -5,12 +5,13 @@ import { resolveDataRoot } from './migration/admission.mjs';
 export const MCP_HELP = `  mcp list [--json]  inspect Pi's server inventory and any cached status without starting servers
   mcp show NAME [--json]  inspect one server and its last observed status
   mcp refresh [--json]  re-read Pi configuration; no new connection, sign-in or tool call
-  mcp enable|disable|remove NAME [--preview] [--json]  inspect or request a change (currently unavailable; use Pi's own MCP manager)
+  mcp check NAME [--json]  request one explicit connection check for this exact server without logging in
+  mcp enable|disable|remove NAME [--preview] [--generation SHA] [--json]  preview or apply a native-confirmed change verified by re-read
   mcp login-help NAME [--json]  inspect and get guidance for Pi's external sign-in flow, without starting it
   MCP commands accept --home directory. They concern Pi MCP servers, not desktop integrations.
   Use Pi’s own MCP manager (pi mcp add) to add configuration; this CLI never starts it.
 `;
-const commands = ['list', 'show', 'refresh', 'enable', 'disable', 'remove', 'login-help'];
+const commands = ['list', 'show', 'refresh', 'check', 'enable', 'disable', 'remove', 'login-help'];
 const changes = ['enable', 'disable', 'remove'];
 const helps = ['help', '--help', '-h'];
 const safeName = value => typeof value === 'string' && /^(?!-)[A-Za-z0-9_-]{1,120}$/.test(value);
@@ -23,13 +24,18 @@ export function parseMcpCommand(args) {
   const named = !['list', 'refresh'].includes(command);
   const name = named ? words.shift() : undefined;
   if (named && !safeName(name)) usageError();
-  let preview = false, json = false;
-  for (const flag of words) {
-    if (flag === '--preview' && changes.includes(command) && !preview) preview = true;
-    else if (flag === '--json' && !json) json = true;
+  let preview = false, json = false, generation;
+  for (let i = 0; i < words.length; i++) {
+    const flag = words[i];
+    if (flag === '--preview' && changes.includes(command) && !preview && !generation) preview = true;
+    else if (flag === '--generation' && changes.includes(command) && !preview && !generation) {
+      const value = words[++i];
+      if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) usageError();
+      generation = value;
+    } else if (flag === '--json' && !json) json = true;
     else usageError();
   }
-  return { command, name, preview, json };
+  return { command, name, preview, json, ...(generation ? { generation } : {}) };
 }
 
 async function verifiedHome(root) {
@@ -65,6 +71,7 @@ async function boundedJson(response) {
 const states = ['unknown', 'disabled', 'login-required', 'disconnected', 'failed', 'connected', 'checking'];
 const freshnesses = ['not-checked', 'stale', 'cached'];
 const readNotice = 'Configuration read only; no connections made.';
+const checkNotice = 'Fresh connection check completed; no login started.';
 const loginNotice = 'Use Pi’s own MCP login flow in a terminal, then refresh here. No login was started.';
 const noImpact = 'Tool and routine impact not inspected.';
 const omittedNotice = 'Some configuration entries could not be identified.';
@@ -73,7 +80,7 @@ const time = value => typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\
 const errorCodes = ['invalid', 'forbidden', 'unauthorized', 'unavailable', 'stale', 'not-found', 'cancelled', 'busy', 'unconfirmed'];
 
 export async function runMcpCommand(root, args) {
-  const { command, name, preview, json, help } = parseMcpCommand(args);
+  const { command, name, preview, json, help, generation } = parseMcpCommand(args);
   if (help) return MCP_HELP;
   const { home, dataRoot } = await verifiedHome(root);
   let token, port;
@@ -92,9 +99,9 @@ export async function runMcpCommand(root, args) {
   let response, body;
   try {
     response = await fetch(`http://127.0.0.1:${port}/integrations/mcp`, {
-      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(8000),
+      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(mutation ? 180000 : command === 'check' ? 30000 : 8000),
       headers: { authorization: `Bearer ${token}`, 'x-hobkin-home': encodeURIComponent(home), 'x-hobkin-data-root': encodeURIComponent(dataRoot), 'content-type': 'application/json' },
-      body: JSON.stringify({ action, ...(name ? { name } : {}) }),
+      body: JSON.stringify({ action, ...(name ? { name } : {}), ...(generation ? { generation } : {}) }),
     });
     if (response.status >= 300 && response.status < 400) { await response.body?.cancel(); throw Error(); }
     body = await boundedJson(response);
@@ -108,10 +115,18 @@ export async function runMcpCommand(root, args) {
     const note = body.code === 'unavailable' && mutation ? ' Use Pi’s own MCP manager, then refresh here.' : body.code === 'not-found' ? ' Server is not known to the current configuration.' : '';
     throw Error(`MCP ${body.code}.${note}${mutation ? ' No retry was made.' : ''}`);
   }
-  // The current native MCP writer cannot establish exact concurrent changes. A success receipt
-  // for a change is unexpected; never report it as applied or repeat the request.
-  if (mutation) indeterminate();
-  const baseNotice = command === 'login-help' ? loginNotice : readNotice;
+  if (mutation) {
+    const expectedNotice = `Pi MCP server ${command} verified by re-reading configuration.`;
+    if (!exact(body, ['ok', 'home', 'servers', 'notice', 'checkedAt', 'applied', 'generation']) || body.ok !== true || body.applied !== true
+      || body.home !== home || body.notice !== expectedNotice || body.checkedAt !== null
+      || typeof body.generation !== 'string' || !/^[a-f0-9]{64}$/.test(body.generation)
+      || !Array.isArray(body.servers) || (command === 'remove' ? body.servers.length !== 0 : body.servers.length !== 1)
+      || JSON.stringify(body).includes(token)) indeterminate();
+    const result = { action: command, name, applied: true, generation: body.generation, servers: body.servers, notice: body.notice };
+    if (json) return `${JSON.stringify(result)}\n`;
+    return `${name}: ${command} applied and verified.\n${body.notice}\n`;
+  }
+  const baseNotice = command === 'login-help' ? loginNotice : command === 'check' ? checkNotice : readNotice;
   if (!exact(body, ['ok', 'home', 'servers', 'notice', 'checkedAt']) || body.ok !== true || body.home !== home
     || !(body.checkedAt === null || time(body.checkedAt))
     || !Array.isArray(body.servers) || body.servers.length > 512 || JSON.stringify(body).includes(token)) invalid();
@@ -119,6 +134,16 @@ export async function runMcpCommand(root, args) {
   if (body.notice !== baseNotice && !omittedAll) invalid();
   const seen = new Set();
   const servers = body.servers.map(row => {
+    if (command === 'check') {
+      if (!exact(row, ['name', 'state', 'freshness', 'source', 'tools', 'error', 'notices']) || !safeName(row.name) || seen.has(row.name)
+        || !states.includes(row.state) || !freshnesses.includes(row.freshness) || row.source !== 'pi-global'
+        || !Array.isArray(row.tools) || row.tools.length > 128
+        || !row.tools.every(t => exact(t, ['name', 'effect']) && typeof t.name === 'string' && /^[A-Za-z0-9._:/-]{1,128}$/.test(t.name) && (t.effect === 'read' || t.effect === 'change'))
+        || !(row.error === null || (typeof row.error === 'string' && row.error.length <= 256))
+        || !Array.isArray(row.notices) || ![1, 2].includes(row.notices.length) || row.notices[0] !== checkNotice || (row.notices.length === 2 && row.notices[1] !== omittedNotice)) invalid();
+      seen.add(row.name);
+      return { name: row.name, state: row.state, freshness: row.freshness, source: 'pi-global', tools: row.tools, error: row.error, notices: row.notices };
+    }
     if (!exact(row, ['name', 'state', 'freshness', 'source', 'tools', 'notices']) || !safeName(row.name) || seen.has(row.name)
       || !states.includes(row.state) || !freshnesses.includes(row.freshness) || row.source !== 'pi-global' || row.tools !== null
       || !Array.isArray(row.notices) || ![1, 2].includes(row.notices.length) || row.notices[0] !== noImpact || (row.notices.length === 2 && row.notices[1] !== omittedNotice)) invalid();
@@ -133,6 +158,6 @@ export async function runMcpCommand(root, args) {
   const notice = `${baseNotice}${command === 'login-help' ? ' See pi mcp login in Pi’s own terminal.' : ''}${omitted ? ` ${omittedNotice}` : ''}`;
   const result = { servers, checkedAt: body.checkedAt, notice, ...(preview ? { preview: true, requested: command, applied: false, impact: null } : {}) };
   if (json) return `${JSON.stringify(result)}\n`;
-  const rows = servers.map(row => `${row.name}: ${row.state} (${row.freshness}); source: Pi global config.\n`).join('');
-  return `${rows || 'No configured MCP servers observed.\n'}Last check: ${body.checkedAt ?? 'not checked'}\n${noImpact}\n${notice}\n${preview ? `Preview only: ${command}; no change applied. Exact concurrent changes are currently unavailable here.\n` : ''}`;
+  const rows = servers.map(row => `${row.name}: ${row.state} (${row.freshness}); source: Pi global config.${command === 'check' && Array.isArray(row.tools) ? ` Tools: ${row.tools.length}.` : ''}\n`).join('');
+  return `${rows || 'No configured MCP servers observed.\n'}Last check: ${body.checkedAt ?? 'not checked'}\n${command === 'check' ? '' : `${noImpact}\n`}${notice}\n${preview ? `Preview only: ${command}; no change applied. Exact concurrent changes are currently unavailable here.\n` : ''}`;
 }

@@ -74,7 +74,8 @@ function Machines({ epoch, home }: { epoch: number; home: string }) {
   const [notice, setNotice] = useState('')
   const [address, setAddress] = useState('')
   const [name, setName] = useState('')
-  const [remove, setRemove] = useState<string | null>(null)
+  const [remove, setRemove] = useState<{ name: string; pairingId: string | null } | null>(null)
+  const samePreview = (machine: PoolDestination) => remove?.name === machine.name && remove.pairingId === (machine.pairingId ?? null)
   const current = () => {
     const state = hostStore.getState()
     return state.epoch === epoch && state.home === home && state.link === 'open' && state.snapshotReady
@@ -95,7 +96,10 @@ function Machines({ epoch, home }: { epoch: number; home: string }) {
     try {
       if (!current()) return
       const result = await runCommand('pool.destinations')
-      if (current()) setMachines(result.destinations)
+      if (current()) {
+        setMachines(result.destinations)
+        setRemove(prev => prev && result.destinations.some(m => m.name === prev.name && (m.pairingId ?? null) === prev.pairingId) ? prev : null)
+      }
     } catch {
       if (current()) {
         setMachines(null)
@@ -149,23 +153,23 @@ function Machines({ epoch, home }: { epoch: number; home: string }) {
         <ul className="flex flex-col gap-2">
           {!machines.length && <li className="text-sm text-muted-foreground">No machines yet.</li>}
           {machines.map((machine) => (
-            <li key={machine.name} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-surface p-3 text-sm">
+            <li key={`${machine.name}:${machine.pairingId ?? ''}`} data-compute-machine={machine.name} data-compute-pairing={machine.pairingId ?? ''} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-surface p-3 text-sm">
               <div className="min-w-0">
                 <p className="font-medium break-all">{machine.name}</p>
                 <p className="break-all text-muted-foreground">
                   {machine.destination ?? 'A worker on this Mac'} · {standing(machine)} · {machine.slots} {machine.slots === 1 ? 'slot' : 'slots'} · {machine.line ? `up to ${machine.line} waiting` : 'no waiting line'}{machine.version ? ` · hobkin ${machine.version}` : ''}
                 </p>
               </div>
-              {machine.destination && !machine.ready && !machine.revoked && remove !== machine.name ? (
+              {machine.destination && !machine.ready && !machine.revoked && !samePreview(machine) ? (
                 <Button size="sm" variant="outline" data-stop="" disabled={busy} onClick={() => updateWorker(machine.name)}>Update worker</Button>
               ) : null}
-              {!machine.destination ? <span className="text-muted-foreground">Remove with hobkin pool remove.</span> : remove === machine.name ? (
-                <div className="flex flex-wrap items-center gap-2">
+              {!machine.destination ? <span className="text-muted-foreground">Remove with hobkin pool remove.</span> : samePreview(machine) ? (
+                <div data-compute-remove-preview={machine.name} className="flex flex-wrap items-center gap-2">
                   <span>Remove {machine.name}?</span>
-                  <Button size="sm" variant="outline" data-stop="" disabled={busy} onClick={() => confirmRemoval(machine.name)}>Confirm removal</Button>
-                  <Button size="sm" variant="ghost" data-stop="" onClick={() => setRemove(null)}>Cancel</Button>
+                  <Button size="sm" variant="outline" data-stop="" data-compute-remove-confirm={machine.name} disabled={busy} onClick={() => confirmRemoval(machine.name)}>Confirm removal</Button>
+                  <Button size="sm" variant="ghost" data-stop="" data-compute-remove-cancel={machine.name} onClick={() => setRemove(null)}>Cancel</Button>
                 </div>
-              ) : <Button size="sm" variant="ghost" data-stop="" disabled={busy} onClick={() => setRemove(machine.name)}>Remove</Button>}
+              ) : <Button size="sm" variant="ghost" data-stop="" data-compute-remove-open={machine.name} disabled={busy} onClick={() => setRemove({ name: machine.name, pairingId: machine.pairingId ?? null })}>Remove</Button>}
               <WaitingLine key={machine.line ?? 0} machine={machine} busy={busy} save={line => void update(() => runCommand('pool.line', { name: machine.name, line }))} />
             </li>
           ))}

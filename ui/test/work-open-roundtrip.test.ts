@@ -57,6 +57,7 @@ test('public Work reads, exact Finished sorting/layers, Try it and native handof
   const { useTour } = await import('../src/features/tour/store.ts')
   const { useVoice } = await import('../src/features/voice/store.ts')
   const { useWorkTab } = await import('../src/features/work/tab.ts')
+  const { queueSignature } = await import('../src/features/work/queue-sheet.ts')
   const { useOrderChoice } = await import('../src/features/work/order-choice.ts')
   const { tryItVersion } = await import('../src/features/work/try-it-drive.ts')
   const { mountFinishedDraft } = await import('../src/features/work/finished-action-drive.ts')
@@ -91,6 +92,13 @@ test('public Work reads, exact Finished sorting/layers, Try it and native handof
   let focusedAction: ReturnType<typeof page.element> | undefined
   let nativeDraft: (ReturnType<typeof page.element> & {value:string}) | undefined
   let dismissDraft: (() => void) | undefined
+  let sheetAllProjects = false
+  let queueResponseTone: 'done' | 'refused' | null = 'done'
+  let rowResponseTone: 'done' | 'refused' | null = 'refused'
+  let previewRowEl: ReturnType<typeof page.element> | undefined
+  let sheetOtherRowEl: ReturnType<typeof page.element> | undefined
+  let workingAgentEl: ReturnType<typeof page.element> | undefined
+  let queueActionClicks = 0
   let closeActionMenu: (() => void) | undefined
   const query = page.document.querySelectorAll.bind(page.document)
   page.document.querySelectorAll = ((selector: string) => {
@@ -136,6 +144,49 @@ test('public Work reads, exact Finished sorting/layers, Try it and native handof
       folderInput=button({'data-new-folder':''},()=>discoveryClicks++,popup)
       popup.selectors.set('input[data-new-folder]',folderInput)
       page.changed()
+    }))
+    const workingArea = button({'data-work-section':'working'},()=>rowActions++)
+    workingAgentEl = button({'data-agent-node':'work-run-fixture'},()=>rowActions++,workingArea)
+    workingArea.querySelectorAll = selector => {
+      const hasRun = (hostStore.getState().snapshot.runs ?? []).some(run => run.id === 'work-run-fixture')
+      return hasRun && workingAgentEl!.matches(selector) ? [workingAgentEl!] : []
+    }
+    const queueArea = button({'data-work-section':'queue'},()=>queueActionClicks++)
+    const queuePreviewKey = () => hostStore.getState().work?.queue.find(row => row.slug === slug)?.key ?? `look:${slug}`
+    const queueOtherKey = () => hostStore.getState().work?.queue.find(row => row.slug === other)?.key ?? `look:${other}`
+    previewRowEl = button({'data-queue-row':''},()=>queueActionClicks++,queueArea)
+    const pageRespEl = page.element({workQueueResponse:'done'}); pageRespEl.parentElement = queueArea
+    const pageDismissEl = button({'data-work-queue-dismiss':''},()=>{ queueResponseTone = null; page.changed() },queueArea)
+    const pageRowRespEl = page.element(); pageRowRespEl.parentElement = queueArea
+    queueArea.querySelectorAll = selector => {
+      previewRowEl!.attrs.set('data-queue-row', queuePreviewKey())
+      pageRowRespEl.attrs.set('data-work-queue-row-response', queuePreviewKey())
+      pageRowRespEl.attrs.set('data-work-queue-response-tone', rowResponseTone ?? '')
+      if (queueResponseTone) pageRespEl.attrs.set('data-work-queue-response', queueResponseTone)
+      return [previewRowEl!, ...(queueResponseTone ? [pageRespEl, pageDismissEl] : []), ...(rowResponseTone ? [pageRowRespEl] : [])].filter(n => n.matches(selector))
+    }
+    const queueSheetButton = button({'data-work-queue':''},()=>queueMicrotask(()=>{
+      sheetAllProjects = false
+      const sheet = page.element({uiDriveOverlay:'detail-queue'}); sheet.attrs.set('data-open',''); sheet.attrs.set('role','dialog')
+      const header = page.element(); header.parentElement = sheet
+      const showAll = button({'data-work-queue-show-all':''},()=>{ sheetAllProjects = true; page.changed() },sheet)
+      const closeBtn = button({'data-work-queue-close':''},()=>{ popup = undefined; sheet.isConnected = false; page.changed() },sheet)
+      const slugRow = button({'data-sheet-row':queuePreviewKey(),'data-work-queue-slug':slug},()=>queueActionClicks++,sheet)
+      sheetOtherRowEl = button({'data-sheet-row':queueOtherKey(),'data-work-queue-slug':other},()=>queueActionClicks++,sheet)
+      const sheetResp = page.element(); sheetResp.parentElement = sheet
+      const sheetDismiss = button({'data-work-queue-dismiss':''},()=>{ queueResponseTone = null; page.changed() },sheet)
+      sheet.querySelectorAll = selector => {
+        const w = hostStore.getState().work!
+        const chosen = sheetAllProjects ? '' : (useProjectChoice.getState().slug ?? '')
+        header.attrs.set('data-work-queue-project', chosen)
+        header.attrs.set('data-work-queue-signature', queueSignature(w.queue, w.queued))
+        if (queueResponseTone) sheetResp.attrs.set('data-work-queue-response', queueResponseTone)
+        const rows = chosen ? [slugRow, sheetOtherRowEl!].filter(r => r.getAttribute('data-work-queue-slug') === chosen) : [slugRow, sheetOtherRowEl!]
+        const showAllNodes = useProjectChoice.getState().slug && !sheetAllProjects ? [showAll] : []
+        const respNodes = queueResponseTone ? [sheetResp, sheetDismiss] : []
+        return [header, closeBtn, ...rows, ...showAllNodes, ...respNodes].filter(n => n.matches(selector))
+      }
+      popup = sheet; page.changed()
     }))
     const area = button({'data-work-section':'finished'},()=>rowActions++)
     const orders = (['easiest','priority','grade','oldest','smallest'] as const).map(value => button({'data-order':value},()=>useOrderChoice.getState().choose(value),area))
@@ -204,7 +255,7 @@ test('public Work reads, exact Finished sorting/layers, Try it and native handof
       return rows
     }
     area.querySelectorAll=selector=>[...orders,layerMarker,...finishedRows()].filter(node=>node.matches(selector))
-    root.querySelectorAll = selector => [...tabs, ...chips, workload,discover,newProject,area].filter(node => node.matches(selector))
+    root.querySelectorAll = selector => [...tabs, ...chips, workload,queueSheetButton,discover,newProject,workingArea,queueArea,area].filter(node => node.matches(selector))
     const draw = () => {
       for (const tab of tabs) tab.attrs.set('aria-selected', String(tab.getAttribute('data-ui-drive-tab') === useWorkTab.getState().tab))
       for (const chip of chips) chip.attrs.set('aria-checked', String(chip.getAttribute('data-slug') === (useProjectChoice.getState().slug ?? '')))
@@ -214,8 +265,19 @@ test('public Work reads, exact Finished sorting/layers, Try it and native handof
     draw()
     afterTest(t, useWorkTab.subscribe(draw)); afterTest(t, useProjectChoice.subscribe(draw)); afterTest(t,useOrderChoice.subscribe(draw))
   }
-  afterTest(t, useView.subscribe(({ screen }, prev) => {
-    if (screen !== prev.screen) queueMicrotask(() => { if (screen === 'work') mountWork(); else page.mount(screen) })
+  afterTest(t, useView.subscribe(({ screen, project: openSlug }, prev) => {
+    if (screen !== prev.screen || openSlug !== prev.project) queueMicrotask(() => {
+      if (screen === 'work') mountWork()
+      else if (screen === 'project' && openSlug) {
+        page.mount(`project:${openSlug}`)
+        const child = page.element({ uiDriveSelection: openSlug, projectDriveSlug: openSlug, projectDriveKind: 'taken' })
+        child.parentElement = page.content()
+        page.content().firstElementChild = child
+        const prevQuery = page.content().querySelectorAll
+        page.content().querySelectorAll = selector => selector === '[data-project-drive-slug]' ? [child] : prevQuery(selector)
+        page.changed()
+      } else page.mount(screen)
+    })
   }))
   let state = initialHostState
   let ready!: () => void
@@ -261,6 +323,47 @@ test('public Work reads, exact Finished sorting/layers, Try it and native handof
   }
   assert.deepEqual((await open('--tab', 'statistics')).work, { tab: 'statistics' })
   assert.equal(useWorkTab.getState().tab, 'numbers')
+  assert.deepEqual((await open('--tab', 'reviews')).work, { tab: 'reviews' })
+  assert.equal(useWorkTab.getState().tab, 'reviews')
+  // Working section & exact running agent row (non-durable) without starting or opening it.
+  const baseRuns = state.snapshot.runs ?? []
+  hostStore.setState({ snapshot: { ...hostStore.getState().snapshot, runs: [...baseRuns, { id: 'work-run-fixture', title: 'Active fixture worker', state: 'running', kind: 'background', work: { slug, item: 'fixture' } }] } })
+  const working = await open('--tab', 'work', '--project', slug, '--section', 'working', '--item', 'work-run-fixture')
+  assert.deepEqual(working.work, { tab: 'work', project: slug, section: 'working', item: 'work-run-fixture' })
+  assert.equal(page.activeElement(), workingAgentEl)
+  assert.notEqual((await run('open', 'work', '--section', 'working', '--item', 'no-such-run', '--json')).code, 0)
+  hostStore.setState({ snapshot: { ...hostStore.getState().snapshot, runs: baseRuns } })
+  // Queue preview, offered row response, temporary Show-all sheet filter, queue response dismissal, and close preserving project filter.
+  const queueDetails = await success('work', 'queue', '--details')
+  const slugQueueKey = queueDetails.rows.find((row: { slug: string }) => row.slug === slug)?.key
+  const otherQueueKey = queueDetails.rows.find((row: { slug: string }) => row.slug === other)?.key
+  assert.ok(slugQueueKey && otherQueueKey, 'live queue details expose both project rows')
+  const preview = await open('--project', slug, '--section', 'queue', '--part', 'preview', '--item', slugQueueKey)
+  assert.deepEqual(preview.work, { tab: 'work', project: slug, section: 'queue', part: 'preview', item: slugQueueKey })
+  assert.equal(preview.overlay, null); assert.equal(page.activeElement(), previewRowEl)
+  const rowNotice = await open('--project', slug, '--section', 'queue', '--part', 'response', '--item', slugQueueKey)
+  assert.deepEqual(rowNotice.work, { tab: 'work', project: slug, section: 'queue', part: 'response', item: slugQueueKey, responseTone: 'refused', dismissible: false })
+  const allSheet = await open('--project', slug, '--section', 'queue', '--part', 'all-projects', '--item', otherQueueKey)
+  assert.deepEqual(allSheet.work, { tab: 'work', project: slug, section: 'queue', part: 'all-projects', item: otherQueueKey, sheetFilter: 'all' })
+  assert.equal(allSheet.overlay, 'detail-queue'); assert.equal(page.activeElement(), sheetOtherRowEl)
+  assert.equal(useProjectChoice.getState().slug, slug, 'temporary Show all projects keeps page filter pinned')
+  const sheetNotice = await open('--section', 'queue', '--part', 'response')
+  assert.deepEqual(sheetNotice.work, { tab: 'work', project: slug, section: 'queue', part: 'response', responseTone: 'done', dismissible: true, sheet: true })
+  const dismissed = await open('--section', 'queue', '--part', 'dismiss-response')
+  assert.deepEqual(dismissed.work, { tab: 'work', project: slug, section: 'queue', part: 'dismiss-response', dismissed: true, responseTone: 'done', sheet: true })
+  assert.notEqual((await run('open', 'work', '--section', 'queue', '--part', 'dismiss-response', '--json')).code, 0, 'dismissed response cannot be dismissed twice')
+  const closedSheet = await open('--section', 'queue', '--part', 'close')
+  assert.deepEqual(closedSheet.work, { tab: 'work', project: slug, section: 'queue', part: 'close', closed: true })
+  assert.equal(closedSheet.overlay, null); assert.equal(useProjectChoice.getState().slug, slug)
+  assert.equal(queueActionClicks, 0, 'queue inspection and dismissal never click row actions')
+  // Leave Work to a project page and return via ui back: both tab and project filter restore.
+  const openedProject = await success('open', 'project', slug, '--json')
+  assert.equal(openedProject.view.screen, 'project')
+  useWorkTab.getState().choose('reviews'); useProjectChoice.getState().choose(null)
+  const backToWork = await success('ui', 'back', '--json')
+  assert.equal(backToWork.view.screen, 'work')
+  assert.equal(useWorkTab.getState().tab, 'work')
+  assert.equal(useProjectChoice.getState().slug, slug, 'ui back restores the kept project filter')
   assert.deepEqual((await open('--project', slug)).work, { tab: 'work', project: slug })
   assert.equal(useProjectChoice.getState().slug, slug)
   assert.deepEqual((await open('--all-projects')).work, { tab: 'work', project: null })

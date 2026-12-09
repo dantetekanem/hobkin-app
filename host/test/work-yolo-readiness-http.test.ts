@@ -62,3 +62,76 @@ test('actual CLI readiness reads, previews and confirms one exact checkout; nati
   const held=await success('run','api','--preview');assert.equal(held.status,'preview');assert.equal(held.reason,'work mode is off');assert.equal(admissions,2)
   const queuedWhileHeld=await success('run','api');assert.equal(queuedWhileHeld.status,'admitted');assert.equal(queuedWhileHeld.work,'queued');assert.equal(queuedWhileHeld.reason,'work mode is off');assert.equal(admissions,3)
 })
+
+test('development-checkout hobkin-app reaches inert offline verifier only when Work is off, enforcing confirmation, cancel, expiry and drift', async t => {
+  const root = temporaryDirectory(t), token = 'fixture-offline-verifier-token', checkout = join(root, 'hobkin-app')
+  for (const dir of [join(root, 'client'), checkout]) mkdirSync(dir)
+  proposeProject(root, { slug: 'hobkin-app', name: 'Hobkin', path: checkout, level: 'important' })
+  chooseProject(root, 'hobkin-app', 'important')
+  writeFileSync(join(root, 'work', 'mode.json'), JSON.stringify({ enabled: false, yolo: { on: false }, machinesLook: false }))
+  let head = 'd'.repeat(40), accepted = false, prompts = 0, verifications = 0, admissions = 0, refreshes = 0, onConfirm = () => {}
+  const seat = { home: root, dataRoot: root, epoch: 'dev-owner', app: { refresh: async () => { refreshes++ } } }
+  // Without an offline verifier callback, preview reports held and directs to the native verifier.
+  const withoutVerifier = workYoloReadinessHttp(token, () => seat, async () => true, { inspect: inspectReadiness, head: async () => ({ branch: 'main', head }), admit: (r, p) => { admissions++; return admitReadiness(r, p) } })
+  const s1 = createServer((req, res) => { if (!withoutVerifier(req, res)) res.writeHead(404).end() })
+  await new Promise<void>(resolve => s1.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise<void>(resolve => s1.close(() => resolve())))
+  writeFileSync(join(root, 'client', 'host.json'), JSON.stringify({ port: (s1.address() as AddressInfo).port, token }), { mode: 0o600 })
+  const run = (...words: string[]) => new Promise<{ ok: boolean; stdout: string; stderr: string }>(resolve => execFile(process.execPath, [entry, 'work', 'yolo', 'readiness', ...words, '--home', root], { cwd: root, timeout: 15000, env: { HOME: root, HOBKIN_HOME: root, HOBKIN_TURN: '', PATH: process.env.PATH ?? '' } }, (err, stdout, stderr) => resolve({ ok: !err, stdout, stderr })))
+  const ok = async (...words: string[]) => { const r = await run(...words); assert.ok(r.ok, `${r.stdout}\n${r.stderr}`); return JSON.parse(r.stdout) }
+  const heldFallback = await ok('run', 'hobkin-app', '--preview')
+  assert.equal(heldFallback.status, 'held')
+  assert.equal(heldFallback.reason, 'Use the native offline readiness verifier.')
+  assert.equal(admissions, 0)
+
+  // With inert offlineReady, Work off uses the guarded offline verifier path.
+  const withVerifier = workYoloReadinessHttp(token, () => seat, async prompt => { assert.ok(prompt.includes('offline readiness verifier')); assert.ok(prompt.includes(head)); prompts++; onConfirm(); return accepted }, {
+    inspect: inspectReadiness,
+    head: async () => ({ branch: 'main', head }),
+    admit: (r, p) => { admissions++; return admitReadiness(r, p) },
+    offlineReady: async slug => { assert.equal(slug, 'hobkin-app'); verifications++ },
+    ttlMs: 60_000,
+  })
+  const s2 = createServer((req, res) => { if (!withVerifier(req, res)) res.writeHead(404).end() })
+  await new Promise<void>(resolve => s2.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise<void>(resolve => s2.close(() => resolve())))
+  const port2 = (s2.address() as AddressInfo).port
+  writeFileSync(join(root, 'client', 'host.json'), JSON.stringify({ port: port2, token }), { mode: 0o600 })
+
+  const preview = await ok('run', 'hobkin-app', '--preview')
+  assert.equal(preview.status, 'preview'); assert.equal(preview.verifier, 'offline'); assert.equal(preview.head, head)
+  assert.equal(prompts, 0); assert.equal(verifications, 0)
+  // Declined confirmation refuses with zero verifier calls.
+  assert.equal((await run('run', 'hobkin-app')).ok, false)
+  assert.equal(prompts, 1); assert.equal(verifications, 0)
+  // Head drift during confirmation refuses.
+  accepted = true; onConfirm = () => { head = 'e'.repeat(40) }
+  assert.equal((await run('run', 'hobkin-app')).ok, false)
+  assert.equal(verifications, 0)
+  // Turning Work on during confirmation invalidates the offline-only ticket.
+  onConfirm = () => { writeMode(root, { enabled: true }) }
+  assert.equal((await run('run', 'hobkin-app')).ok, false)
+  assert.equal(verifications, 0)
+  writeMode(root, { enabled: false })
+  onConfirm = () => {}
+  // Confirmed run with Work off invokes inert verifier once and never queues an item.
+  const verified = await ok('run', 'hobkin-app')
+  assert.equal(verified.status, 'verified'); assert.equal(verified.verifier, 'offline'); assert.equal(verified.queueKey, null)
+  assert.equal(verifications, 1); assert.equal(refreshes, 1); assert.equal(admissions, 0)
+
+  // Expired ticket fails closed (409 stale) with zero verifier calls.
+  const expiring = workYoloReadinessHttp(token, () => seat, async () => { verifications += 100; return true }, {
+    inspect: inspectReadiness, head: async () => ({ branch: 'main', head }), admit: admitReadiness,
+    offlineReady: async () => { verifications += 100 }, ttlMs: 1,
+  })
+  const s3 = createServer((req, res) => { if (!expiring(req, res)) res.writeHead(404).end() })
+  await new Promise<void>(resolve => s3.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise<void>(resolve => s3.close(() => resolve())))
+  const url3 = `http://127.0.0.1:${(s3.address() as AddressInfo).port}/work/yolo/readiness`
+  const hdrs = { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'x-hobkin-home': encodeURIComponent(root) }
+  const p3 = await (await fetch(url3, { method: 'POST', headers: hdrs, body: JSON.stringify({ v: 1, action: 'preview', project: 'hobkin-app' }) })).json() as { generation: string }
+  await new Promise(resolve => setTimeout(resolve, 15))
+  const expired = await fetch(url3, { method: 'POST', headers: hdrs, body: JSON.stringify({ v: 1, action: 'run', project: 'hobkin-app', generation: p3.generation }) })
+  assert.equal(expired.status, 409)
+  assert.equal(verifications, 1)
+})

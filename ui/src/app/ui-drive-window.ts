@@ -10,6 +10,9 @@ import {dispatchExtensionsDrive} from './extensions-window-drive.ts'
 import {dispatchMemoryDrive} from './memory-window-drive.ts'
 import {dispatchMemoryNowDrive} from './memory-now-window-drive.ts'
 import { driveMountedBackup } from '@/features/settings/backup-window.ts'
+import { driveMountedComputeRemove } from '@/features/settings/compute-remove-window.ts'
+import { driveMountedAgentNew } from '@/features/hobkins/agent-new-window.ts'
+import { driveMountedMcpServer } from '@/features/integrations/mcp-window.ts'
 import { isPetsAction } from 'hobkin/src/cli/pets-settings-contract.mjs'
 import { isThemesAction } from 'hobkin/src/cli/themes-settings-contract.mjs'
 import { isColorVerbsAction } from 'hobkin/src/cli/color-verbs-settings-contract.mjs'
@@ -72,7 +75,7 @@ import { isLaunchHintKey } from 'hobkin/src/cli/launch-defaults-projection.mjs'
 import { mountedLaunchHints } from '@/features/hobkins/operator-launch-hints.ts'
 import { openMountedReport } from './report-window.ts'
 import { openMountedWork } from './work-window.ts'
-import { openMountedLudicrous } from './ludicrous-window.ts'
+import { ludicrousUnavailableReason, openMountedLudicrous } from './ludicrous-window.ts'
 import { mountedShell } from './shell-window.ts'
 import { nativeMenuEvidence } from './native-menu-evidence.ts'
 import { createUiDrive, type UiDriveObservation } from './ui-drive.ts'
@@ -295,6 +298,24 @@ export function createMountedUiDrive(page: Document = document) {
       if (!current()) return false
       const {runCommand}=await import('@/lib/host/client.ts')
       return driveMountedBackup(action,page,async () => (await runCommand('backup.list')).backups,current,node=>drawn(node,true),reachable,()=>useView.getState().toggleSettings(),()=>observe(page),()=>new Promise(resolve=>setTimeout(resolve,32)))
+    },
+    driveComputeRemove: async (action, mayAct) => {
+      const origin = hostStore.getState()
+      const current = () => { const host=hostStore.getState(); return mayAct() && isLive(host) && host.snapshotReady && host.snapshot.connection==='connected' && host.home===origin.home && host.epoch===origin.epoch }
+      if (!current()) return false
+      return driveMountedComputeRemove(action,page,async () => (await runCommand('pool.destinations')).destinations,current,node=>drawn(node),reachable,()=>useView.getState().toggleSettings(),()=>observe(page),()=>new Promise(resolve=>setTimeout(resolve,32)))
+    },
+    driveAgentNew: async (action, mayAct) => {
+      const origin = hostStore.getState()
+      const current = () => { const host=hostStore.getState(); return mayAct() && isLive(host) && host.snapshotReady && host.snapshot.connection==='connected' && host.home===origin.home && host.epoch===origin.epoch }
+      if (!current()) return false
+      return driveMountedAgentNew(action,page,current,node=>drawn(node),reachable,()=>observe(page),()=>new Promise(resolve=>setTimeout(resolve,32)))
+    },
+    driveMcpWindow: async (action, mayAct) => {
+      const origin = hostStore.getState()
+      const current = () => { const host=hostStore.getState(); return mayAct() && isLive(host) && host.snapshotReady && host.snapshot.connection==='connected' && host.home===origin.home && host.epoch===origin.epoch }
+      if (!current()) return false
+      return driveMountedMcpServer(action,page,current,node=>drawn(node),reachable,()=>useView.getState().toggleIntegrations(),()=>observe(page),()=>new Promise(resolve=>setTimeout(resolve,32)))
     },
     canReload,
     reloadWindow:()=>{if(canReload())page.defaultView?.hobkinRecovery?.reload?.()},
@@ -530,6 +551,7 @@ export function createMountedUiDrive(page: Document = document) {
     openYolo:(action,before,mayAct)=>openMountedYolo(action,before,page,drawn,reachable,mayAct),
     openWork: (action, before, mayAct) => openMountedWork(action, before, page, drawn, reachable, mayAct),
     openLudicrous: (action, before, mayAct) => openMountedLudicrous(action, before, page, drawn, reachable, mayAct),
+    explainLudicrousUnavailable: (action, before) => ludicrousUnavailableReason(action, before),
     shell: shell.shell, integrationCapabilities: shell.integrationCapabilities, integrationControls: shell.integrationControls, invalidateReviewedControlRefs: shell.invalidateReviewedControlRefs, takeover: () => takeover,
     currentScreen: () => screenOf(useView.getState().screen),
     currentRoute: () => {

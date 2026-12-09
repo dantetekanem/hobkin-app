@@ -51,6 +51,7 @@ export interface PoolMachine {
 /** A paired machine as Settings shows it: where it is, whether it answers, and whether its worker can run anything yet. */
 export interface PoolDestination {
   name: string
+  pairingId?: string
   destination: string | null
   slots: number
   /** How many jobs it may hold waiting beyond its slots and start by itself (086). Absent means none. */

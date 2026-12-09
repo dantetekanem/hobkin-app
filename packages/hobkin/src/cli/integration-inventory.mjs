@@ -156,9 +156,22 @@ export async function runIntegrationInventory(root, args, { observeBrowserGuidan
   if (basic.id !== id || item.installed !== true || item.registered !== basic.running || typeof item.external !== 'boolean' || !Array.isArray(item.commands) || typeof item.workflows?.declared !== 'boolean') invalid();
   const declaredScreens = asIds(item.declaredScreens);
   if (!basic.screens.every(screen => declaredScreens.includes(screen))) invalid();
+  const argKinds = new Set(['string', 'number', 'integer', 'boolean', 'array', 'object', 'enum']);
   const commands = item.commands.map(command => {
     if (!validId(command?.id) || !command.id.startsWith(`${id}.`) || !['view', 'host'].includes(command.runs) || ![true, false, null].includes(command.available) || (!basic.running && command.available !== false)) invalid();
-    return { id: command.id, runs: command.runs, available: command.available };
+    let args;
+    if (Object.hasOwn(command, 'args')) {
+      if (!Array.isArray(command.args) || command.args.length > 16) invalid();
+      const seenNames = new Set();
+      args = command.args.map(arg => {
+        if (!arg || typeof arg !== 'object' || Array.isArray(arg) || !validId(arg.name) || seenNames.has(arg.name) || !argKinds.has(arg.kind) || typeof arg.required !== 'boolean') invalid();
+        seenNames.add(arg.name);
+        if (Object.hasOwn(arg, 'description') && (!text(arg.description) || arg.description.length > 256)) invalid();
+        if (Object.hasOwn(arg, 'values') && (!Array.isArray(arg.values) || !arg.values.length || arg.values.length > 16 || !arg.values.every(v => text(v) && v.length <= 256) || new Set(arg.values).size !== arg.values.length)) invalid();
+        return { name: arg.name, kind: arg.kind, required: arg.required, ...(Object.hasOwn(arg, 'description') ? { description: arg.description } : {}), ...(Object.hasOwn(arg, 'values') ? { values: [...arg.values] } : {}) };
+      });
+    }
+    return { id: command.id, runs: command.runs, available: command.available, ...(args?.length ? { args } : {}) };
   });
   if (new Set(commands.map(command => command.id)).size !== commands.length) invalid();
   const available = item.workflows.available;
@@ -192,8 +205,56 @@ export async function runIntegrationInventory(root, args, { observeBrowserGuidan
       }
     } catch { /* No attested observation; not an observed empty surface. Never retry. */ }
   }
-  const result = { ...basic, home, ownerEpoch: body.epoch, receivedAt, installed: true, registered: item.registered, external: item.external, declaredScreens, commands, workflows, contributions };
+  const interactions = [];
+  if (command === 'capabilities' && basic.running) {
+    for (const screenId of declaredScreens) {
+      interactions.push({
+        surface: 'menu',
+        target: screenId,
+        refScope: 'exact-screen-id',
+        command: `hobkin open integration ${id} --screen ${screenId}`,
+        menuCommand: `hobkin integrations menu show|hide ${id} --screen ${screenId}`,
+        ...(basic.screens.includes(screenId) ? { controlsCommand: `hobkin integrations controls ${id} --screen ${screenId}` } : {}),
+        effect: 'navigate',
+      });
+    }
+    if (contributions.status?.length) {
+      interactions.push({
+        surface: 'status',
+        refScope: 'live-surface-only',
+        command: 'hobkin menu open screens -> hobkin ui context-open REF -> hobkin ui context-choose REF',
+        effect: 'inspect-or-stage-unsent-ask',
+      });
+    }
+    if (contributions.home?.length) {
+      interactions.push({
+        surface: 'home',
+        refScope: 'live-surface-only',
+        command: 'hobkin home show -> hobkin home choose REF',
+        effect: 'navigate',
+      });
+    }
+    if (contributions.search?.length) {
+      interactions.push({
+        surface: 'spotlight',
+        refScope: 'live-surface-only',
+        command: 'hobkin open spotlight -> hobkin ui search TEXT -> hobkin ui read -> hobkin ui choose REF open',
+        effect: 'navigate-or-focus',
+      });
+    }
+    for (const workflowId of workflows.available ?? []) {
+      interactions.push({
+        surface: 'workflow',
+        target: workflowId,
+        refScope: 'exact-workflow-id',
+        command: `hobkin workflows show|run|enable|disable ${workflowId}`,
+        effect: 'human-handoff',
+      });
+    }
+  }
+  const result = { ...basic, home, ownerEpoch: body.epoch, receivedAt, installed: true, registered: item.registered, external: item.external, declaredScreens, commands, workflows, contributions, ...(command === 'capabilities' ? { interactions } : {}) };
   if (json) return printJson(result);
   const availability = value => value === null ? 'unavailable / not observed' : value ? 'available' : 'disabled';
-  return live + summary(result) + `Installed: yes; registered: ${result.registered ? 'yes' : 'no'}; external: ${result.external ? 'yes' : 'no'}\nDeclared screens: ${declaredScreens.join(', ') || 'none'}\nReviewed iframe screens: ${basic.screens.join(', ') || 'none observed'}\nCommands:\n${commands.map(command => `  ${command.id} (${command.runs}): ${availability(command.available)}\n`).join('') || '  none declared\n'}Workflow folder declared: ${workflows.declared ? 'yes' : 'no'}; available: ${workflows.available === null ? 'not observed' : workflows.available.join(', ') || 'none'}\nContributions (menu/status/home/search):\n${Object.entries(contributions).map(([kind, entries]) => `  ${kind}: ${entries === null ? 'not observed' : entries.length ? JSON.stringify(entries) : 'none observed (empty)'}\n`).join('')}`;
+  const formatArgs = args => args?.length ? ` (${args.map(a => `${a.name}${a.required ? '' : '?'}: ${a.kind === 'enum' && a.values ? a.values.join('|') : a.kind}`).join(', ')})` : '';
+  return live + summary(result) + `Installed: yes; registered: ${result.registered ? 'yes' : 'no'}; external: ${result.external ? 'yes' : 'no'}\nDeclared screens: ${declaredScreens.join(', ') || 'none'}\nReviewed iframe screens: ${basic.screens.join(', ') || 'none observed'}\nCommands:\n${commands.map(command => `  ${command.id} (${command.runs})${formatArgs(command.args)}: ${availability(command.available)}\n`).join('') || '  none declared\n'}Workflow folder declared: ${workflows.declared ? 'yes' : 'no'}; available: ${workflows.available === null ? 'not observed' : workflows.available.join(', ') || 'none'}\nContributions (menu/status/home/search):\n${Object.entries(contributions).map(([kind, entries]) => `  ${kind}: ${entries === null ? 'not observed' : entries.length ? JSON.stringify(entries) : 'none observed (empty)'}\n`).join('')}${command === 'capabilities' && interactions.length ? `Interactions (observation ordinals are never command handles):\n${interactions.map(entry => `  ${entry.surface}${entry.target ? ` (${entry.target})` : ''}: ${entry.command} [${entry.effect}]\n`).join('')}` : ''}`;
 }

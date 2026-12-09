@@ -98,7 +98,7 @@ test('Settings pairs machines by code or by address alone, lists them with no pr
   const saved = readFileSync(join(root, 'runtime/pool/machines.json'), 'utf8')
   expect(saved.includes(code) || saved.includes(fresh)).toBe(false)
   const list = () => runCommand(open(), 'pool.destinations', {})
-  const view = (name: string, destination: string) => ({ name, destination, slots: 2, revoked: false, reachable: true, ready: true, version: '0.4.4' })
+  const view = (name: string, destination: string) => ({ name, destination, pairingId: expect.stringMatching(/^[0-9a-f]{64}$/), slots: 2, revoked: false, reachable: true, ready: true, version: '0.4.4' })
   expect(await list()).toEqual({ ok: true, value: { destinations: [view('first', 'worker@first.test'), view('second-test', 'worker@second.test')] } })
   expect((await runCommand(handlers, 'pool.pair', pair('first'))).ok).toBe(false)
 
@@ -134,7 +134,7 @@ test('local worker settings reveal its permissions but not its link or private c
     name: 'old', link: { kind: 'local', home: '/private-worker-home' }, token: 'private-token', slots: 1, projects: ['/checkout'], revokedAt: 'yesterday',
   } }))
   expect(await runCommand(poolHandlers(() => root), 'pool.destinations', {})).toEqual({ ok: true, value: { destinations: [
-    { name: 'old', destination: null, slots: 1, revoked: true, reachable: null, ready: false, version: null },
+    { name: 'old', destination: null, pairingId: expect.stringMatching(/^[0-9a-f]{64}$/), slots: 1, revoked: true, reachable: null, ready: false, version: null },
   ] } })
 }))
 

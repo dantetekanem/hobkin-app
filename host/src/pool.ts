@@ -49,8 +49,9 @@ function registeredMachines(root: string) {
 }
 
 function destinations(root: string) {
-  return registeredMachines(root).map(({ name, link, slots, line, revokedAt, reachable, facts }) => ({
+  return registeredMachines(root).map(({ name, pairingId, link, slots, line, revokedAt, reachable, facts }) => ({
     name,
+    ...(pairingId ? { pairingId } : {}),
     destination: link?.kind === 'ssh' ? link.destination : null,
     slots,
     ...(line ? { line } : {}),
