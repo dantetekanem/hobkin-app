@@ -1,3 +1,4 @@
+import { parseVoiceWindow, matchesVoiceWindow, matchesVoiceFocusView } from './voice-window-contract.mjs';
 import { isBriefingAction, isBriefingView } from './report-briefing-contract.mjs';
 import { isActionWindowAction, matchesActionWindow, parseActionWindow } from './action-window-contract.mjs';
 import { canvasControls, isCanvasToolbarAction, matchesCanvasToolbar } from './canvas-window-contract.mjs';
@@ -32,6 +33,8 @@ const effects = ['menu-choose', 'choose', 'search', 'back', 'leave', 'menu-close
 const uiOps = ['history-back', 'state', 'read', 'back', 'forward', 'trail', 'leave', 'focus', 'search', ...gestures];
 const menuOps = ['list', 'open', 'choose', 'close'];
 export const UI_DRIVE_HELP = `  home show [--json]  read the mounted Home board without running widgets
+  open voice | voice status|start|end|pause|resume|cancel|interrupt|retry|settings|companion PRESET [--json]  native Voice Mode; open is preview-only; use the offered control after opening
+  voice settings get|set FIELD VALUE --version VERSION|focus FIELD [--json]  stored choices or human-only credential setup; see voice settings --help
   home tour show|open|next|back|skip|done [--json]  use the native tour when its control is visible (open from Settings)
   home tip show|close [--json]  inspect/close an offered Tip (no native manual open)
   home choose REF [--json]  activate a currently offered native Home control
@@ -79,6 +82,7 @@ const printable = (value, min, max) => typeof value === 'string' && value.length
 const failures = new Set(['no-window', 'ambiguous-window', 'stale', 'unavailable', 'invalid', 'timeout']);
 
 export function parseUiDrive(command, args) {
+  if(command==='voice'||command==='open'&&args[0]==='voice') return ((command==='voice'&&args.length===1||command==='open'&&args.length===2)&&['--help','help','-h'].includes(args.at(-1)))?{help:true}:parseVoiceWindow(command,args);
   if (command === 'home') {
     if (args.length === 1 && ['help','--help','-h'].includes(args[0])) return {help:true};
     if ((args[0] === 'tour' && ['show','open','next','back','skip','done'].includes(args[1]) || args[0] === 'tip' && ['show','close'].includes(args[1])) && (args.length===2 || args.length===3 && args[2]==='--json')) return {action:{kind:'home-guide',surface:args[0],op:args[1]},json:args.length===3};
@@ -230,6 +234,14 @@ function receipt(body, token, action) {
   const { view } = body;
   if (isActionWindowAction(action) || Object.hasOwn(view ?? {},'actionItems')) {
     if(body.ok!==true||!matchesActionWindow(action,view)||JSON.stringify(view).includes(token))invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if(action.kind==='voice-settings-focus'||Object.hasOwn(view??{},'voiceSettingsFocus')) {
+    if(body.ok!==true||!matchesVoiceFocusView(action,view)||JSON.stringify(view).includes(token))invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (action.kind === 'voice-window' || Object.hasOwn(view ?? {},'voice')) {
+    if(body.ok!==true||!matchesVoiceWindow(action,view)||JSON.stringify(view).includes(token))invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
   }
   if (action.kind === 'canvas-toolbar' || Object.hasOwn(view ?? {},'canvasToolbar')) {
@@ -553,6 +565,8 @@ export async function runUiDrive(root, { action, json }) {
   if (json) return `${JSON.stringify(result)}\n`;
   const { view } = result;
   const lines = [`${view.screen} (${view.visible ? 'visible' : 'hidden'}, revision ${view.revision})`, `Window: ${result.windowId}  Home: ${result.home}`, `Focus: ${view.focus ?? 'none'}  Overlay: ${view.overlay ?? 'none'}  Selection: ${view.selection ?? 'none'}`];
+  if(view.voiceSettingsFocus) lines.push(`Human handoff: ${view.voiceSettingsFocus.field} focused. No setting saved or setup link opened.`);
+  if(view.voice) lines.push(JSON.stringify(view.voice,null,2),...(view.voice.status==='human-handoff'?['Human handoff: use the focused native control yourself. Capture, reconnection or preset change was not dispatched.']:['cancel','interrupt'].includes(view.voice.op)?['Native interruption dispatched; completion is not verified.']:[]));
   if(view.canvasToolbar) { lines.push(`Canvas: ${view.canvasToolbar.owner} revision ${view.canvasToolbar.revision}`, ...view.canvasToolbar.controls.map(row=>`${row.id}: ${row.state}`)); if(view.canvasToolbar.receipt) lines.push(`${view.canvasToolbar.receipt.control}: ${view.canvasToolbar.receipt.status}${view.canvasToolbar.receipt.status==='human-handoff'?' — use the visible button yourself; nothing opened.':''}`); }
   if (view.homeGuide) lines.push(JSON.stringify(view.homeGuide,null,2));
   if (view.homeChoice) lines.push(`Home: ${view.homeChoice.destination} (${view.homeChoice.id})${view.homeChoice.destination==='external:human' ? ' — confirm in Hobkin; nothing opened yet.' : ''}`);

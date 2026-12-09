@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type MouseEvent } from 'react'
 import type { VoicePhase } from '#shared/protocol/voice.ts'
 import { useStill } from '@/app/still.ts'
 import { QUIET_AUDIO_LEVELS, type AudioLevels } from './audio.ts'
@@ -9,7 +9,8 @@ export interface VoiceOrbProps {
   /** Imperative audio level sampler called every animation frame without triggering React renders. */
   sampleLevels: () => AudioLevels
   /** Optional click handler (e.g. pause/resume or interrupt). */
-  onClick?: () => void
+  onClick?: (event: MouseEvent<HTMLButtonElement>) => void
+  disabled?: boolean
   className?: string
   size?: number
 }
@@ -128,7 +129,7 @@ function drawFallbackOrb(ctx: CanvasRenderingContext2D, width: number, height: n
  * Uses exponential smoothing over real-time mic & output FFT bands and state weights
  * so visual transitions feel fluid and weightless without triggering React re-renders.
  */
-export function VoiceOrb({ phase, sampleLevels, onClick, className, size = 340 }: VoiceOrbProps) {
+export function VoiceOrb({ phase, sampleLevels, onClick, disabled, className, size = 340 }: VoiceOrbProps) {
   const still = useStill()
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const phaseRef = useRef<VoicePhase>(phase)
@@ -277,7 +278,7 @@ export function VoiceOrb({ phase, sampleLevels, onClick, className, size = 340 }
   }, [size])
 
   const ariaLabel =
-    phase === 'speaking'
+    phase === 'idle' ? 'Voice mode ready. Click to start.' : phase === 'speaking'
       ? 'Hobkin is speaking. Click to interrupt.'
       : phase === 'paused'
         ? 'Voice mode paused. Click to resume listening.'
@@ -287,6 +288,7 @@ export function VoiceOrb({ phase, sampleLevels, onClick, className, size = 340 }
     <button
       type="button"
       onClick={onClick}
+      disabled={disabled}
       aria-label={ariaLabel}
       className={className}
       style={{ width: size, height: size }}

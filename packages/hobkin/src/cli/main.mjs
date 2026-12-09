@@ -57,7 +57,7 @@ export function parseArguments(args) {
     else options.args.push(flag);
   }
   // UI driving has a closed argument grammar; no unrelated global flags can be swallowed.
-  while ((['home', 'ui', 'open', 'menu', 'chat', 'ludicrous', 'integrations', 'mcp', 'settings', 'agents', 'agent-schedules', 'questions', 'reminders', 'actions'].includes(options.command) || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0] ?? values[0])) && values.length) {
+  while ((['home', 'voice', 'ui', 'open', 'menu', 'chat', 'ludicrous', 'integrations', 'mcp', 'settings', 'agents', 'agent-schedules', 'questions', 'reminders', 'actions'].includes(options.command) || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0] ?? values[0])) && values.length) {
     const flag = values.shift();
     if ((options.command === 'questions' && ['--value','--typed','--revision','--step','--answers-json'].includes(flag) || flag === '--within' || options.command === 'actions' && flag === '--typed' || options.command === 'chat' && (flag === '--text' || options.args[0] === 'send' && ['--to', '--text-file', '--request-id'].includes(flag))) && values.length) options.args.push(flag, values.shift());
     else if (flag === '--home' && !options.explicitRoot && values[0] && !values[0].startsWith('-')) {
@@ -235,7 +235,14 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write(await runDecisionOperator(options.root,options.args));
     return 0;
   }
-  if (options.command === 'home' || options.command === 'actions' || options.command === 'ui' || options.command === 'open' || options.command === 'menu' || options.command === 'chat' || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0])) {
+  if (options.command==='voice' && options.args[0]==='settings' && options.args.length>1 && options.args[1]!=='--json') {
+    const { parseVoiceSettings, runVoiceSettings, VOICE_SETTINGS_HELP }=await import('./voice-settings.mjs');
+    if(options.args.length===2&&['--help','-h','help'].includes(options.args[1])) {output.write(VOICE_SETTINGS_HELP);return 0;}
+    const parsed=parseVoiceSettings(options.args.slice(1));
+    output.write(parsed.action.kind==='voice-settings-focus'?await runUiDrive(options.root,parsed):await runVoiceSettings(options.root,parsed));
+    return 0;
+  }
+  if (options.command === 'voice' || options.command === 'home' || options.command === 'actions' || options.command === 'ui' || options.command === 'open' || options.command === 'menu' || options.command === 'chat' || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0])) {
     const parsed = parseUiDrive(options.command, options.args);
     output.write(parsed.help ? UI_DRIVE_HELP : await runUiDrive(options.root, parsed));
     return 0;

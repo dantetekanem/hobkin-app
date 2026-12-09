@@ -136,6 +136,7 @@ export function VoiceTile() {
             <Switch
               data-stop=""
               aria-label="Enable Voice mode"
+              data-voice-settings-field="enabled"
               checked={enabled}
               disabled={saving}
               onCheckedChange={(next) => void commit({ enabled: next })}
@@ -154,6 +155,7 @@ export function VoiceTile() {
               <button
                 type="button"
                 data-stop=""
+                data-voice-settings-field="setup"
                 onClick={() => void runCommand('system.open', { url: AI_STUDIO_KEY_URL }).catch(() => {})}
                 className="inline-flex items-center gap-1 text-[11.5px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
               >
@@ -164,6 +166,7 @@ export function VoiceTile() {
             <div className="flex items-center gap-2">
               <input
                 id="hobkin-settings-gemini-key"
+                data-voice-settings-field="api-key"
                 type="password"
                 autoComplete="off"
                 spellCheck={false}
@@ -216,6 +219,7 @@ export function VoiceTile() {
             <div className="flex items-center gap-2">
               <input
                 id="hobkin-settings-voice-op"
+                data-voice-settings-field="op-ref"
                 type="text"
                 data-stop=""
                 value={opDraft}
@@ -332,6 +336,7 @@ export function VoiceTile() {
           </div>
           <textarea
             id="hobkin-settings-voice-personality"
+            data-voice-settings-field="personality"
             rows={3}
             maxLength={VOICE_PERSONALITY_MAX_CHARS}
             data-stop=""

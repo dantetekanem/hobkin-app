@@ -1,3 +1,5 @@
+import { voiceSettingsAction } from 'hobkin/src/cli/voice-settings-contract.mjs'
+import { matchesVoiceFocusView, matchesVoiceWindow, isVoiceWindowAction } from 'hobkin/src/cli/voice-window-contract.mjs'
 import { isBriefingAction, isBriefingView } from 'hobkin/src/cli/report-briefing-contract.mjs'
 import { matchesActionWindow } from 'hobkin/src/cli/action-window-contract.mjs'
 import { isCanvasToolbarAction, matchesCanvasToolbar } from '../../packages/hobkin/src/cli/canvas-window-contract.mjs'
@@ -192,6 +194,7 @@ export class UiDrive {
     if (action.kind === 'layout' && !isUiDriveLayoutAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-work' && !isUiDriveWorkAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-ludicrous' && !isUiDriveLudicrousAction(action)) return uiDriveFailure('invalid')
+    if(action.kind==='voice-window'&&!isVoiceWindowAction(action)||action.kind==='voice-settings-focus'&&!voiceSettingsAction(action))return uiDriveFailure('invalid')
     if (action.kind === 'canvas-toolbar' && !isCanvasToolbarAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-collection' && !isCollectionAction(action)) return uiDriveFailure('invalid')
     if (this.home !== canonicalHome) return uiDriveFailure('stale')
@@ -261,6 +264,18 @@ export class UiDrive {
     if (message.ok !== true || !isUiDriveView(view)) return fail('invalid')
     if (action.kind === 'actions-window' || Object.hasOwn(view,'actionItems')) {
       if (!matchesActionWindow(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (action.kind === 'voice-settings-focus' || Object.hasOwn(view,'voiceSettingsFocus')) {
+      if (!matchesVoiceFocusView(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (action.kind === 'voice-window' || Object.hasOwn(view,'voice')) {
+      if (!matchesVoiceWindow(action,view)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')
       seat.revision=view.revision
       return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})

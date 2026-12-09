@@ -1,3 +1,5 @@
+import { focusVoiceSettings } from '@/features/settings/voice-settings-window.ts'
+import { mountedVoiceWindow } from '@/features/voice/window.ts'
 import { openMountedBriefing } from './report-briefing-window.ts'
 import { observedHomeGuide } from '@/features/home/guide-window.ts'
 import { useChat } from '@/features/chat/chat-store.ts'
@@ -181,6 +183,7 @@ export function createMountedUiDrive(page: Document = document) {
   const shell = mountedShell(page, drawn, reachable)
   const files = mountedFiles(page, drawn, reachable)
   let takeover = 0
+  const voiceWindow=mountedVoiceWindow(page,node=>drawn(node)&&reachable(node))
   const openLayout = createMountedLayout(page, node => drawn(node) && reachable(node), () => takeover)
   return createUiDrive({
     homeGuide: (surface,before) => {
@@ -228,6 +231,16 @@ export function createMountedUiDrive(page: Document = document) {
     openReport: (action, before, mayAct) => openMountedReport(action, before, page, drawn, reachable, mayAct),
     openCollection: (action, before, mayAct) => openMountedCollection(action, before, node => drawn(node, false, true) && !node.matches(':disabled, [aria-disabled="true"]'), mayAct),
     openLayout,
+    focusVoiceSettings: (action,signal)=>page===document?focusVoiceSettings(action,signal):Promise.resolve({kind:'voice-settings-focus',field:action.field,status:'unavailable'}),
+    voiceWindow: (action,mayAct,wait)=>{
+      const host=hostStore.getState()
+      const eligible=()=>{
+        const state=hostStore.getState(), view=useView.getState()
+        if(!mayAct()||state.epoch!==host.epoch||state.home!==host.home||!isLive(state)||!state.snapshotReady||state.snapshot.connection!=='connected'||useSetup.getState().open||useTour.getState().open||view.veil||view.spotlight) return false
+        return ![...page.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"], [role="listbox"]')].some(node=>!node.matches('[data-voice-overlay],[data-agents-dock]')&&(drawn(node,true)||node.matches('dialog[open]')||node.getClientRects().length>0&&node.hasAttribute('data-starting-style')))
+      }
+      return voiceWindow(action,eligible,wait)
+    },
     canvasToolbar: (action,before,mayAct) => mountedCanvasToolbar(action,before,page,(node,disabled)=>drawn(node)&&reachable(node,disabled),mayAct),
     openCanvas: (id, before, mayAct, pane) => openMountedCanvas(id, before, page, node => drawn(node) && reachable(node), mayAct, pane),
     openWork: (action, before, mayAct) => openMountedWork(action, before, page, drawn, reachable, mayAct),

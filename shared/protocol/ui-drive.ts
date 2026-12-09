@@ -1,3 +1,5 @@
+import { voiceSettingsAction, type VoiceSettingsFocusAction, type VoiceSettingsFocusReceipt } from 'hobkin/src/cli/voice-settings-contract.mjs'
+import { isVoiceFocusView, isVoiceWindowAction, isVoiceWindowView, type VoiceWindowAction, type VoiceWindowReceipt } from 'hobkin/src/cli/voice-window-contract.mjs'
 import { isBriefingAction, isBriefingView, type BriefingAction, type BriefingReceipt } from 'hobkin/src/cli/report-briefing-contract.mjs'
 import { isActionWindowAction, isActionWindowView, type ActionWindowAction, type ActionWindowReceipt } from 'hobkin/src/cli/action-window-contract.mjs'
 import { isCanvasToolbarAction, isCanvasToolbarView, type CanvasToolbarAction, type CanvasToolbarReceipt } from '../../packages/hobkin/src/cli/canvas-window-contract.mjs'
@@ -50,7 +52,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction
+export type UiDriveAction = BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -115,6 +117,8 @@ export interface UiDriveView {
   /** Private to a matching integration operation; not on ordinary reads. */
   /** Request-only settings evidence. */
   actionItems?: ActionWindowReceipt
+  voice?: VoiceWindowReceipt
+  voiceSettingsFocus?: VoiceSettingsFocusReceipt
   canvasToolbar?: CanvasToolbarReceipt
   settings?: UiDriveSettingsReceipt
   file?: FileWindowReceipt
@@ -178,6 +182,8 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
   if (!record(value)) return false
   switch (value.kind) {
     case 'actions-window': return isActionWindowAction(value)
+    case 'voice-settings-focus': return voiceSettingsAction(value)
+    case 'voice-window': return isVoiceWindowAction(value)
     case 'canvas-toolbar': return isCanvasToolbarAction(value)
     case 'open-file': return isFileWindowAction(value)
     case 'home-guide': return keys(value,'kind','surface','op') && (value.surface==='tour' && ['show','open','next','back','skip','done'].includes(value.op as string) || value.surface==='tip' && ['show','close'].includes(value.op as string))
@@ -296,6 +302,8 @@ function isIntegrationCapabilities(v: unknown, view: Record<string, unknown>): v
 export function isUiDriveView(value: unknown): value is UiDriveView {
   if (!record(value)) return false
   if (Object.hasOwn(value, 'actionItems')) return isActionWindowView(value)
+  if (Object.hasOwn(value, 'voiceSettingsFocus')) return isVoiceFocusView(value)
+  if (Object.hasOwn(value, 'voice')) return isVoiceWindowView(value)
   if (Object.hasOwn(value, 'canvasToolbar')) return isCanvasToolbarView(value)
   if (Object.hasOwn(value,'homeGuide')) return isHomeGuideView(value)
   if (Object.hasOwn(value,'homeChoice')) return isHomeChoiceView(value)

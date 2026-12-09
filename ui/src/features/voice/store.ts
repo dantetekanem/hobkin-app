@@ -531,7 +531,7 @@ export const useVoice = create<VoiceState>((set, get) => ({
 
   togglePause: () => {
     const state = get()
-    if (!state.open || state.phase === 'error' || state.phase === 'connecting') return
+    if (!state.open || state.phase === 'idle' || state.phase === 'error' || state.phase === 'connecting') return
     const nextPaused = !state.paused
     activeAudio?.setPaused(nextPaused)
     sendControl({ type: 'pause', paused: nextPaused })

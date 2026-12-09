@@ -1,3 +1,5 @@
+import type { focusVoiceSettings } from '@/features/settings/voice-settings-window.ts'
+import type { mountedVoiceWindow } from '@/features/voice/window.ts'
 import { isBriefingAction, isBriefingView, type BriefingReceipt } from 'hobkin/src/cli/report-briefing-contract.mjs'
 import { matchesActionWindow, type ActionWindowAction, type ActionWindowReceipt } from 'hobkin/src/cli/action-window-contract.mjs'
 import { isBrowseReportsAction, matchesBrowseReports, type BrowseReportsAction, type BrowseReportsReceipt } from 'hobkin/src/cli/report-browse-contract.mjs'
@@ -81,6 +83,8 @@ interface WindowPort {
   openReportBrowse?(action:BrowseReportsAction,before:UiDriveObservation,mayAct:()=>boolean): ((next:UiDriveObservation)=>BrowseReportsReceipt|'pending'|'unavailable')|undefined
   openReport?(action: OpenReportAction, before: UiDriveObservation, mayAct: () => boolean): ReportLanding | undefined
   openCollection?(action: OpenCollectionAction, before: UiDriveObservation, mayAct: () => boolean): CollectionStep | undefined
+  focusVoiceSettings?: typeof focusVoiceSettings
+  voiceWindow?: ReturnType<typeof mountedVoiceWindow>
   canvasToolbar?(action: Extract<UiDriveAction,{kind:"canvas-toolbar"}>, before: UiDriveObservation, mayAct:()=>boolean): ReturnType<typeof mountedCanvasToolbar>
   openCanvas?(id: string, before: UiDriveObservation, mayAct: () => boolean, pane?: 'conversation' | 'canvas'): ReturnType<typeof openMountedCanvas>
   openLayout?: ReturnType<typeof createMountedLayout>
@@ -219,6 +223,48 @@ export function createUiDrive(port: WindowPort) {
         } while (now() < deadline)
         return unavailable()
       } finally { agentChildNavigation = busy = false }
+    }
+    if (action.kind === 'voice-settings-focus') {
+      if (!currentWindow(before) || protectedView(before) || before.surface || !port.focusVoiceSettings) return unavailable()
+      busy = true
+      const routeAt = routeChanges, intent = port.takeover?.(), controller = settingsController = new AbortController()
+      const abort = () => controller.abort()
+      signal?.addEventListener('abort', abort, {once: true})
+      watchSettings = next => {
+        const validRoute = before.screen === 'settings'
+          ? routeChanges === routeAt && next.owner === before.owner && currentRoute() === before.routeKey
+          : routeChanges <= routeAt + 1 && (currentRoute() === before.routeKey || port.currentScreen() === 'settings')
+        if (disposed || signal?.aborted || !(wireReady?.() ?? true) || intent !== port.takeover?.() || !next.visible || protectedView(next) || next.surface || !validRoute) controller.abort()
+      }
+      try {
+        if (!(wireReady?.() ?? true)) return stale()
+        const voiceSettingsFocus = await port.focusVoiceSettings(action, controller.signal)
+        const after = capture()
+        if (controller.signal.aborted || intent !== port.takeover?.() || !(wireReady?.() ?? true) || voiceSettingsFocus.status !== 'handoff' || after.screen !== 'settings' || !currentWindow(after) || protectedView(after) || after.surface) return unavailable()
+        return {ok:true,view:{screen:'settings',revision,visible:true,focus:null,overlay:null,selection:null,voiceSettingsFocus}}
+      } finally {
+        signal?.removeEventListener('abort', abort)
+        settingsController = undefined
+        watchSettings = undefined
+        busy = false
+      }
+    }
+    if (action.kind === 'voice-window') {
+      if (!currentWindow(before) || !port.voiceWindow || before.surface || before.overlay && before.overlay !== 'voice' || before.overlayStack?.some(layer => layer !== 'voice')) return unavailable()
+      const intent = port.takeover?.(), route = currentRoute(), routeAt = routeChanges
+      const mayAct = () => {
+        if (disposed || signal?.aborted || !(wireReady?.() ?? true) || port.takeover?.() !== intent || currentRoute() !== route || routeChanges !== routeAt) return false
+        const next = port.observe()
+        const exiting = action.op === 'end' && next.overlay === 'dialog' && next.overlayStack?.length === 1 && next.overlayStack[0] === 'voice'
+        return next.visible && next.owner === before.owner && !next.surface && (!next.overlay || next.overlay === 'voice' || exiting) && !next.overlayStack?.some(layer => layer !== 'voice')
+      }
+      busy = true
+      try {
+        const voice = await port.voiceWindow(action, mayAct, port.wait)
+        if (!voice || !mayAct()) return unavailable()
+        capture()
+        return {ok:true,view:{screen:before.screen,revision,visible:true,focus:null,overlay:voice.phase==='closed'?null:'voice',selection:null,voice}}
+      } finally {busy = false}
     }
     if (action.kind === 'canvas-toolbar') {
       if (!currentWindow(before)||!port.canvasToolbar||!before.canvasWindowClear||before.surface) return unavailable()

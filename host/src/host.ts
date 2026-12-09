@@ -1,3 +1,4 @@
+import { voicePreferencesHttp } from './voice/preferences-http.ts'
 import { randomUUID, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
@@ -796,6 +797,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     if (!server || !directories || !execution || execution.home !== root || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || execution.app.snapshot !== owner.snapshot || execution.app.runtime.fault || execution.app.runtime.directory !== dataRootPath) return null
     return { directories, execution }
   }
+  const serveVoicePreferences = voicePreferencesHttp(token, () => { const seat=operatorExecution(); return seat && {...seat.directories,epoch:seat.execution.epoch} })
   const reminderSeat = (): ReminderSeat | null => {
     const seat = operatorExecution()
     return seat && { ...seat.directories, epoch: seat.execution.epoch,
@@ -1834,6 +1836,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     dev,
     serve: (request, response) =>
       serveUiDrive(request, response) ||
+      serveVoicePreferences(request, response) ||
       serveReminderOperator(request, response) ||
       serveUiPreferences(request, response) ||
       serveAgentInventory(request, response) ||

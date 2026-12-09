@@ -1,6 +1,6 @@
 import { AnimatePresence, motion, type Transition } from 'motion/react'
 import { Check, Loader2, Mic, MicOff, Pause, Play, RefreshCw, SlidersHorizontal, Square, VolumeX, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import {
   VOICE_NAMES,
   VOICE_PERSONALITY_MAX_CHARS,
@@ -32,6 +32,7 @@ const dockArrive: Transition = { duration: 0.62, ease: EASE_GLIDE, delay: 0.18 }
 function phaseLabel(phase: VoicePhase, detail: string | null): string {
   if (detail && (phase === 'connecting' || phase === 'paused')) return detail
   switch (phase) {
+    case 'idle': return 'Ready to start — microphone off'
     case 'connecting': return 'Connecting…'
     case 'listening': return 'Listening'
     case 'thinking': return 'Working…'
@@ -87,6 +88,10 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
   const interrupt = useVoice((s) => s.interrupt)
   const end = useVoice((s) => s.end)
   const retry = useVoice((s) => s.retry)
+  const start = useVoice((s) => s.start)
+  const enabled = useVoice((s) => s.enabled)
+  const configLoaded = useVoice((s) => s.configLoaded)
+  const canStart = enabled && configLoaded
   const setVoice = useVoice((s) => s.setVoice)
   const setThinking = useVoice((s) => s.setThinking)
   const setPersonality = useVoice((s) => s.setPersonality)
@@ -125,7 +130,7 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
       if (event.code === 'Space' && !inField) {
         const onBodyOrVoice = !target || target === document.body || Boolean(target.closest('[data-voice-overlay]'))
         const inControl = Boolean(target?.matches('button, a, [role="button"]'))
-        if (!onBodyOrVoice || inControl) return
+        if (!onBodyOrVoice || inControl || !event.isTrusted || useVoice.getState().phase === 'idle') return
         event.preventDefault()
         event.stopPropagation()
         togglePause()
@@ -135,8 +140,10 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [open, togglePause, setSettingsOpen])
 
-  const handleOrbClick = () => {
-    if (phase === 'speaking' || phase === 'thinking') interrupt()
+  const handleOrbClick = (event: MouseEvent<HTMLButtonElement>) => {
+    if (!event.nativeEvent.isTrusted) return
+    if (phase === 'idle') { if (canStart) void start() }
+    else if (phase === 'speaking' || phase === 'thinking') interrupt()
     else if (phase === 'error') void retry()
     else togglePause()
   }
@@ -216,6 +223,7 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
                 <button
                   type="button"
                   onClick={() => setSettingsOpen(!settingsOpen)}
+                  data-voice-control="settings"
                   aria-label="Voice settings"
                   aria-pressed={settingsOpen}
                   className={cn(
@@ -241,6 +249,7 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
               {settingsOpen ? (
                 <motion.div
                   key="voice-settings"
+                  data-voice-settings-drawer=""
                   initial={still ? { opacity: 0 } : { opacity: 0, transform: 'translateY(-8px) scale(0.98)' }}
                   animate={{ opacity: 1, transform: 'translateY(0px) scale(1)', transition: { duration: 0.18, ease: [0.23, 1, 0.32, 1] } }}
                   exit={still ? { opacity: 0 } : { opacity: 0, transform: 'translateY(-6px) scale(0.98)', transition: { duration: 0.14 } }}
@@ -254,9 +263,10 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
                           <button
                             key={level}
                             type="button"
-                            onClick={() => {
+                            onClick={(event) => {
+                              if (!event.nativeEvent.isTrusted) return
                               setThinking(level)
-                              if (phase !== 'error') void retry()
+                              if (phase !== 'error' && phase !== 'idle') void retry()
                             }}
                             className={cn(
                               'rounded-full border px-2.5 py-0.5 text-[11px] capitalize transition-colors',
@@ -282,9 +292,11 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
                               key={candidate}
                               type="button"
                               title={preset.tagline}
-                              onClick={() => {
+                              data-voice-preset={candidate}
+                              onClick={(event) => {
+                                if (!event.nativeEvent.isTrusted) return
                                 setVoice(candidate)
-                                if (phase !== 'error') void retry()
+                                if (phase !== 'error' && phase !== 'idle') void retry()
                               }}
                               className={cn(
                                 'rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors',
@@ -330,11 +342,12 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
                         {personalityDraft.trim() || personality ? (
                           <button
                             type="button"
-                            onClick={() => {
+                            onClick={(event) => {
+                              if (!event.nativeEvent.isTrusted) return
                               setPersonalityDraft('')
                               setPersonality('')
                               setSettingsOpen(false)
-                              if (phase !== 'error') void retry()
+                              if (phase !== 'error' && phase !== 'idle') void retry()
                             }}
                             className="rounded-lg border border-border/60 bg-background/40 px-2 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
                           >
@@ -344,14 +357,15 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
                         <button
                           type="button"
                           disabled={personalityDraft.trim() === personality}
-                          onClick={() => {
+                          onClick={(event) => {
+                            if (!event.nativeEvent.isTrusted) return
                             setPersonality(personalityDraft)
                             setSettingsOpen(false)
-                            if (phase !== 'error') void retry()
+                            if (phase !== 'error' && phase !== 'idle') void retry()
                           }}
                           className="rounded-lg border border-emerald-400/45 bg-emerald-400/15 px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-emerald-400/25 disabled:opacity-45"
                         >
-                          Apply & reconnect
+                          {phase === 'idle' ? 'Apply' : 'Apply & reconnect'}
                         </button>
                       </div>
                     </div>
@@ -370,13 +384,14 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
                         />
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={(event) => {
+                            if (!event.nativeEvent.isTrusted) return
                             setSettingsOpen(false)
-                            void retry()
+                            if (phase !== 'idle') void retry()
                           }}
                           className="rounded-lg border border-border/70 bg-surface-2 px-2.5 py-1.5 text-[11px] font-medium text-foreground hover:bg-surface"
                         >
-                          Reconnect
+                          {phase === 'idle' ? 'Done' : 'Reconnect'}
                         </button>
                       </div>
                     </div>
@@ -401,6 +416,7 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
                   phase={phase}
                   sampleLevels={sampleVoiceAudioLevels}
                   onClick={handleOrbClick}
+                  disabled={phase === 'idle' && !canStart}
                   size={312}
                   className="cursor-pointer rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-400/70"
                 />
@@ -408,7 +424,7 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
 
               <div className="flex flex-col items-center gap-1.5 text-center">
                 <p role="status" aria-live="polite" className="text-[13px] font-medium tracking-wide text-foreground/90">
-                  {phaseLabel(phase, statusDetail)}
+                  {phase === 'idle' && !canStart ? (configLoaded ? 'Voice disabled — enable in Settings' : 'Voice settings not loaded') : phaseLabel(phase, statusDetail)}
                 </p>
 
                 {/* Live agent control activity chips */}
@@ -468,7 +484,8 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
                     ) : null}
                     <button
                       type="button"
-                      onClick={() => void retry()}
+                      data-voice-control="retry"
+                      onClick={(event) => { if (event.nativeEvent.isTrusted) void retry() }}
                       className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/45 bg-emerald-400/15 px-3 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-emerald-400/25"
                     >
                       <RefreshCw className="size-3" aria-hidden="true" />
@@ -511,9 +528,12 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
               )}
             >
               <div className="flex items-center gap-2 rounded-full border border-border/65 bg-surface/75 px-2.5 py-1.5 shadow-lg backdrop-blur-xl">
-                <button
+                {phase === 'idle' ? (
+                  <button type="button" data-voice-control="start" disabled={!canStart} onClick={(event) => { if (event.nativeEvent.isTrusted && canStart) void start() }} className="rounded-full bg-surface-2 px-3.5 py-1.5 text-[12px] disabled:opacity-45">Start voice</button>
+                ) : <button
                   type="button"
-                  onClick={togglePause}
+                  data-voice-control={paused ? 'resume' : 'pause'}
+                  onClick={(event) => { if (!paused || event.nativeEvent.isTrusted) togglePause() }}
                   disabled={phase === 'connecting' || phase === 'error'}
                   aria-label={paused ? 'Resume microphone' : 'Pause microphone'}
                   className={cn(
@@ -534,11 +554,12 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
                       Pause
                     </>
                   )}
-                </button>
+                </button>}
 
                 {phase === 'speaking' || phase === 'thinking' ? (
                   <button
                     type="button"
+                    data-voice-control={phase === 'thinking' ? 'cancel' : 'interrupt'}
                     onClick={interrupt}
                     aria-label={phase === 'thinking' ? 'Cancel current command' : 'Interrupt speaking'}
                     className="inline-flex items-center gap-1.5 rounded-full bg-surface-2/85 px-3 py-1.5 text-[12px] font-medium text-foreground transition-[background-color,transform] duration-150 ease-out hover:bg-surface-2 active:scale-[0.97]"
@@ -550,6 +571,7 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
 
                 <button
                   type="button"
+                  data-voice-control="end"
                   onClick={end}
                   aria-label="End voice mode"
                   className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/18 px-3.5 py-1.5 text-[12px] font-medium text-rose-200 transition-[background-color,transform] duration-150 ease-out hover:bg-rose-500/28 active:scale-[0.97]"
@@ -562,7 +584,7 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
               <div className="flex items-center gap-3 text-[11px] text-muted-foreground/75">
                 <span className="inline-flex items-center gap-1">
                   {paused ? <MicOff className="size-3" aria-hidden="true" /> : <Mic className="size-3" aria-hidden="true" />}
-                  <Kbd>Space</Kbd> {paused ? 'resume' : 'pause'}
+                  {phase === 'idle' ? 'Microphone off' : <><Kbd>Space</Kbd> {paused ? 'resume' : 'pause'}</>}
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <Kbd>⌃⌘E</Kbd> end
