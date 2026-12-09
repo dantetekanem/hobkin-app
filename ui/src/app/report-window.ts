@@ -1,6 +1,6 @@
-import { committedReportPage, committedSavedRun } from '@/features/reports/report-drive-binding.ts'
+import { committedReportPage, committedReportUndo, committedSavedRun } from '@/features/reports/report-drive-binding.ts'
 import { shortOf } from '@/features/reports/report.ts'
-import { openPublishedReport, publishedReport, useReports } from '@/features/reports/store.ts'
+import { openPublishedReport, pendingReport, publishedReport, useReports } from '@/features/reports/store.ts'
 import { hostStore } from '@/lib/host/client.ts'
 import { isLive } from '@/lib/host/state.ts'
 import { shownIntegration } from './integration-window.ts'
@@ -21,6 +21,7 @@ const unique = (scope: ParentNode, selector: string) => {
 }
 /** Select one live, published report through the ordinary Reports route, then use only the Reader's native part and saved-run controls. */
 export function openMountedReport(action: OpenReportAction, before: UiDriveObservation, page: Document, drawn: Drawn, reachable: (node: HTMLElement) => boolean, mayAct: () => boolean = () => true): ReportLanding | undefined {
+  if (action.navigation === 'delete' || action.navigation === 'undo') return changeMountedDelete(action, before, page, drawn, reachable, mayAct)
   const origin = source(), report = publishedReport(action.id)
   if (!origin || !report || !mayAct() || !clear(before) || before.screen === 'connect') return
   // A part screen has a normalized public name. Require its concrete route and admitted Canvas mount.
@@ -139,6 +140,72 @@ export function openMountedReport(action: OpenReportAction, before: UiDriveObser
     if (!body || !present(body, true) || !current() || !mayAct()) return false
     landing.receipt = {id:report.id,part}
     return true
+  }
+  return landing
+}
+
+/** Stage only from the current native reader; undo only the currently mounted, exact pending instance. */
+function changeMountedDelete(action: OpenReportAction, before: UiDriveObservation, page: Document, drawn: Drawn, reachable: (node: HTMLElement) => boolean, mayAct: () => boolean): ReportLanding | undefined {
+  const origin = source(), staging = action.navigation === 'delete'
+  const selected = useReports.getState(), report = staging ? publishedReport(action.id) : undefined
+  let pending = staging ? undefined : pendingReport(action.id)
+  if (!origin || !clear(before) || !mayAct() || before.routeKey !== 'reports' || before.screen !== 'reports' || useView.getState().screen !== 'reports') return
+  if (staging ? !report || selected.openId !== action.id || before.selection !== `reports:${action.id}` : !pending || selected.openId !== null || before.selection !== null) return
+  let rootOwner: HTMLElement | undefined, restored: ReturnType<typeof publishedReport>, clicked = false, invalid = false
+  const current = () => {
+    const host = source()
+    return !!host && host.home === origin.home && host.owner === origin.owner && host.epoch === origin.epoch
+  }
+  const exposed = (node: HTMLElement) => node.isConnected && !node.closest('[hidden], [inert], [aria-hidden="true"], [data-ending-style], [data-base-ui-inert]')
+  const control = (node: HTMLElement | undefined): node is HTMLElement => !!node && exposed(node) && drawn(node) && reachable(node) && !node.matches(':disabled, [aria-disabled="true"]')
+  const landing: ReportLanding = observed => {
+    delete landing.receipt
+    if (!mayAct() || !current() || !clear(observed) || observed.owner !== before.owner || observed.routeKey !== 'reports' || observed.screen !== 'reports' || useView.getState().screen !== 'reports') invalid = true
+    if (invalid) return false
+    const content = unique(page, '[data-active-canvas-screen="reports"] [data-canvas-screen="reports"] > [data-ui-drive-content]')
+    if (!content || content !== observed.owner) return false
+    const root = unique(content, '[data-report-drive-root]')
+    if (!root || !drawn(root) || !exposed(root)) return false
+    if (rootOwner && rootOwner !== root) { invalid = true; return false }
+    rootOwner = root
+    if (root.querySelectorAll('[data-saved-run]').length) return false
+    const state = useReports.getState()
+    if (state.selectionRevision !== selected.selectionRevision) { invalid = true; return false }
+    const undo = pending && [...root.querySelectorAll<HTMLElement>('button[data-report-drive-undo]')].filter(node => committedReportUndo(node) === pending)
+    if (clicked) {
+      if (state.openId !== null || observed.selection !== null || !pending) { invalid = true; return false }
+      if (staging) {
+        if (pendingReport(action.id) !== pending) { invalid = true; return false }
+        if (!undo || undo.length !== 1 || !control(undo[0])) return false
+        landing.receipt = { id: action.id, part: 'pending-delete', until: pending.until }
+      } else {
+        if (state.inbox.removed !== null || !restored || publishedReport(action.id) !== restored) { invalid = true; return false }
+        landing.receipt = { id: action.id, part: 'undone' }
+      }
+      return true
+    }
+    if (staging) {
+      if (state.selectionRevision !== selected.selectionRevision || state.openId !== action.id || observed.selection !== `reports:${action.id}` || publishedReport(action.id) !== report) { invalid = true; return false }
+      const reader = unique(root, '[data-reader]')
+      if (!reader || !drawn(reader) || reader.getAttribute('data-reader') !== action.id) return false
+      const readerPage = unique(reader, '[data-reader-page]')
+      if (!readerPage || readerPage.getAttribute('data-reader-page') !== action.id) return false
+      const article = unique(readerPage, '[data-report-drive-page]')
+      if (!article || !exposed(article) || committedReportPage(article)?.report !== report) return false
+      const button = unique(reader, 'button[data-report-drive-delete]')
+      if (!control(button) || !mayAct() || !current()) return false
+      button.click()
+      pending = pendingReport(action.id)
+      if (!pending) invalid = true
+    } else {
+      if (!pending || pendingReport(action.id) !== pending || state.openId !== null || observed.selection !== null) { invalid = true; return false }
+      if (!undo || undo.length !== 1 || !control(undo[0]) || !mayAct() || !current() || pendingReport(action.id) !== pending) return false
+      undo[0].click()
+      restored = publishedReport(action.id)
+      if (!restored) invalid = true
+    }
+    clicked = true
+    return false
   }
   return landing
 }

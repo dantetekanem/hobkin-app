@@ -218,7 +218,8 @@ export function createUiDrive(port: WindowPort) {
           if (!mayAct() || currentRoute() !== 'reports') return stale()
           if (next.screen === 'reports' && currentWindow(next) && landing(next)) {
             const after = capture()
-            if (!mayAct() || !currentWindow(after) || after.owner !== next.owner || after.selection !== `reports:${action.id}`) return stale()
+            const selection = action.navigation === 'delete' || action.navigation === 'undo' ? null : `reports:${action.id}`
+            if (!mayAct() || !currentWindow(after) || after.owner !== next.owner || after.selection !== selection) return stale()
             const report = landing.receipt
             if (!matchesReportReceipt(action, report)) return unavailable()
             return { ok: true, view: { screen: 'reports', revision, visible: true, focus: null, overlay: null, selection: null, overlayStack: [], report } }

@@ -107,7 +107,7 @@ function Toolbar({ at, of, onStep, onClose, onReply, onDelete }: Pick<ReaderProp
           Discuss
           <Kbd className="bg-primary-foreground/10 text-primary-foreground">r</Kbd>
         </Button>
-        <Button variant="ghost" size="sm" tabIndex={-1} onClick={onDelete} disabled={!onDelete} title={onDelete ? 'Delete (Backspace)' : 'Deleting reports is not connected yet'}>
+        <Button variant="ghost" size="sm" tabIndex={-1} onClick={onDelete} disabled={!onDelete} data-report-drive-delete title={onDelete ? 'Delete (Backspace)' : 'Deleting reports is not connected yet'}>
           <Trash aria-hidden="true" />
           Delete
           <Kbd>⌫</Kbd>

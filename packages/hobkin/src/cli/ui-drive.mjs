@@ -37,6 +37,7 @@ export const UI_DRIVE_HELP = `  ui state [--json] [--home directory]  show the l
   open ludicrous [--project SLUG] [--run ID] [--source preflight|run] [--phase PHASE]  open without approving work
   open canvas --owner main|durable:ID  focus existing Canvas without changing its content
   open report ID [--part full|short | --saved-run | --back]  select the exact published report, its saved run, or return from that run
+  open report ID --delete | --undo  stage deletion of the current report reader or undo its latest pending delete before the eight-second deadline
   open integration ID [--screen ID]  open an exact current integration screen (omit screen only when unambiguous)
   ui choose REF open | type REF TEXT | press Escape --within REF | scroll REF up|down | hover REF
     Only for currently reviewed controls with the corresponding gesture in ui read; these are not raw input.
@@ -118,7 +119,7 @@ export function parseUiDrive(command, args) {
     if (flag === '--json' && !json) json = true;
     else if (flag === '--section' && action.kind === 'open' && action.screen === 'settings') action = { kind: 'open-settings', section: take(settingsSection, 'expected a reviewed Settings section') };
     else if (flag === '--part' && action.kind === 'open-report' && !Object.hasOwn(action, 'part') && !Object.hasOwn(action, 'navigation')) action.part = take(isReportPart, 'expected full or short');
-    else if (['--saved-run', '--back'].includes(flag) && action.kind === 'open-report' && !Object.hasOwn(action, 'part') && !Object.hasOwn(action, 'navigation')) action.navigation = flag.slice(2);
+    else if (['--saved-run', '--back', '--delete', '--undo'].includes(flag) && action.kind === 'open-report' && !Object.hasOwn(action, 'part') && !Object.hasOwn(action, 'navigation')) action.navigation = flag.slice(2);
     else if (flag === '--screen' && action.target === 'integration' && !Object.hasOwn(action, 'screen')) action.screen = takeId();
     else if (flag === '--within' && action.kind === 'read' && !Object.hasOwn(action, 'within')) action.within = takeRef();
     else invalid('unexpected or duplicate argument');
@@ -424,7 +425,7 @@ export async function runUiDrive(root, { action, json }) {
   if (json) return `${JSON.stringify(result)}\n`;
   const { view } = result;
   const lines = [`${view.screen} (${view.visible ? 'visible' : 'hidden'}, revision ${view.revision})`, `Window: ${result.windowId}  Home: ${result.home}`, `Focus: ${view.focus ?? 'none'}  Overlay: ${view.overlay ?? 'none'}  Selection: ${view.selection ?? 'none'}`];
-  if (view.report) lines.push(`Report: ${view.report.id}  Part: ${view.report.part}`);
+  if (view.report) lines.push(view.report.part === 'pending-delete' ? `Report: ${view.report.id}  Pending deletion; undo by ${new Date(view.report.until).toISOString()}` : `Report: ${view.report.id}  Part: ${view.report.part}`);
   if (view.layout) lines.push(formatLayout(view.layout));
   if (view.work) lines.push(`Work tab: ${view.work.tab}${Object.hasOwn(view.work, 'project') ? `  Project: ${view.work.project ?? 'all'}` : ''}${view.work.section ? `  Section: ${view.work.section}` : ''}${view.work.item ? `  Item: ${view.work.item}` : ''}`);
   if (view.settings?.kind === 'open-settings' && view.settings.section) lines.push(`Section: ${view.settings.section}`);

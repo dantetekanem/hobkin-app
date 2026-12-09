@@ -47,12 +47,12 @@ interface ReportsState {
   close: () => void
   /** Takes a report off the list. It can be brought back until its undo line leaves. */
   remove: (id: string) => void
-  undo: () => void
+  undo: (expected?: NonNullable<Inbox['removed']>) => void
 }
 
 let settling: ReturnType<typeof setTimeout> | undefined
 /** The real report in its undo time, which hobkin has not been told about. */
-let pending: { id: string; home: string } | null = null
+let pending: { id: string; home: string; epoch: number; owner: HostState['owner']; removed: NonNullable<Inbox['removed']> } | null = null
 /** Reports hobkin was told to delete, until its snapshot stops listing them. */
 const deleting = new Set<string>()
 const READ_MS = 3000
@@ -135,27 +135,42 @@ export const useReports = create<ReportsState>()((set, get) => ({
   close: () => { completedOpen = null; set({ openId: null, selectionRevision: get().selectionRevision + 1 }) },
   remove: (id) => {
     const { inbox, openId, sample } = get()
-    if (!sample) {
-      const { home, link } = hostStore.getState()
-      if (home === null || link !== 'open') return toast.error('hobkin is not connected, so the report was not deleted.')
-      if (!inbox.reports.some((report) => report.id === id)) return
-      deleteInHobkin()
-      pending = { id, home }
-    }
     const next = removeReport(inbox, id, Date.now())
-    if (next === inbox) return
+    const removed = next.removed
+    if (next === inbox || !removed) return
+    if (!sample) {
+      const { home, link, epoch, owner } = hostStore.getState()
+      if (home === null || link !== 'open') return toast.error('hobkin is not connected, so the report was not deleted.')
+      deleteInHobkin()
+      pending = { id, home, epoch, owner, removed }
+    }
     set({ inbox: next, openId: openId === id ? null : openId })
     // The undo line leaves on its own, whether or not the screen is still showing.
     clearTimeout(settling)
-    settling = setTimeout(() => {
-      set({ inbox: settle(get().inbox, Date.now()) })
+    const finish = () => {
+      if (get().inbox.removed !== removed) return
+      const now = Date.now()
+      if (now < removed.until) { settling = setTimeout(finish, removed.until - now); return }
+      set({ inbox: settle(get().inbox, now) })
       deleteInHobkin()
-    }, next.removed!.until - Date.now())
+    }
+    settling = setTimeout(finish, Math.max(0, removed.until - Date.now()))
   },
-  undo: () => {
+  undo: (expected = get().inbox.removed ?? undefined) => {
+    const { inbox, sample } = get()
+    if (!expected || inbox.removed !== expected) return
+    if (Date.now() >= expected.until) {
+      clearTimeout(settling)
+      set({ inbox: settle(inbox, Date.now()) })
+      deleteInHobkin()
+      return
+    }
+    if (!sample && pendingReport(expected.report.id) !== expected) return
+    const publication = pending && pendingPublication(pending, hostStore.getState())
     pending = null
     clearTimeout(settling)
-    set({ inbox: undoRemove(get().inbox) })
+    const restored = undoRemove(inbox)
+    set({ inbox: publication ? { ...restored, reports: restored.reports.map(row => row === expected.report ? publication : row) } : restored })
   },
 }))
 
@@ -163,13 +178,26 @@ export const useReports = create<ReportsState>()((set, get) => ({
 function deleteInHobkin(): void {
   const settled = pending
   pending = null
-  if (!settled || hostStore.getState().home !== settled.home) return
+  if (!settled || !pendingPublication(settled, hostStore.getState())) return
   deleting.add(settled.id)
   runCommand('report.delete', { id: settled.id }).catch((error: unknown) => {
     deleting.delete(settled.id)
     toast.error(error instanceof Error ? error.message : 'Could not delete the report.')
     if (hostStore.getState().home === settled.home) syncReports(hostStore.getState())
   })
+}
+
+/** A snapshot can refresh read/short metadata, but cannot substitute a different report for this pending ID. */
+function pendingPublication(removed: NonNullable<typeof pending>, host: HostState): Report | undefined {
+  if (host.home !== removed.home || host.epoch !== removed.epoch || host.owner !== removed.owner || !Array.isArray(host.snapshot.reports)) return
+  const matches = host.snapshot.reports.filter(row => row?.id === removed.id)
+  const before = removed.removed.report, after = matches[0]
+  if (matches.length === 1 && isReport(after) && before.title === after.title && before.body === after.body && before.at === after.at && before.scheduleId === after.scheduleId && before.outcome === after.outcome) return after
+}
+
+/** The live undo target, not a title, a past receipt, or an outgoing animated undo line. */
+export function pendingReport(id: string): NonNullable<Inbox['removed']> | undefined {
+  if (pending?.id === id && pending.removed === useReports.getState().inbox.removed && Date.now() < pending.removed.until && pendingPublication(pending, hostStore.getState())) return pending.removed
 }
 
 function isReport(value: unknown): value is Report {
@@ -214,7 +242,7 @@ export function openPublishedReport(report: Report): boolean {
 }
 
 function syncReports(state: HostState, previous?: HostState): void {
-  if (previous && state.home === previous.home && state.snapshot.reports === previous.snapshot.reports && state.epoch === previous.epoch && state.link === previous.link) {
+  if (previous && state.home === previous.home && state.snapshot.reports === previous.snapshot.reports && state.epoch === previous.epoch && state.owner === previous.owner && state.link === previous.link) {
     return
   }
   const changedHome = previous !== undefined && state.home !== previous.home
@@ -231,6 +259,7 @@ function syncReports(state: HostState, previous?: HostState): void {
     pending = null
     deleting.clear()
   }
+  if (pending && !pendingPublication(pending, state)) pending = null
   if (completedOpen && current.openId === completedOpen.id) {
     const index = reports.findIndex(({ id }) => id === completedOpen!.id)
     if (index < 0) reports.unshift(completedOpen)
@@ -240,7 +269,7 @@ function syncReports(state: HostState, previous?: HostState): void {
   if (ready) for (const id of deleting) if (!reports.some((report) => report.id === id)) deleting.delete(id)
   const hidden = sample ? [] : reports.filter((report) => deleting.has(report.id) || report.id === pending?.id)
   if (hidden.length) reports.splice(0, reports.length, ...reports.filter((report) => !hidden.includes(report)))
-  const read = reports
+  const read = [...reports, ...hidden]
     .filter((report) => countsAsRead(report) || (!changedHome && current.inbox.read.has(report.id)))
     .map(({ id }) => id)
   const inbox = sample ? createInbox(sampleReports, sampleRead) : createInbox(reports, read)

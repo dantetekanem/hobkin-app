@@ -1,5 +1,8 @@
 import { Check, CircleX, CornerDownLeft, Trash, Undo2 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
+import { useLayoutEffect, useRef } from 'react'
+import type { Inbox } from './inbox.ts'
+import { commitReportUndo } from './report-drive-binding.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { spring, tween } from '@/lib/motion.ts'
@@ -10,7 +13,7 @@ import { useStill } from './still.ts'
  * said of something it was asked to do, in its own words (`refused` when it would not).
  */
 export type Line =
-  | { key: number; kind: 'deleted'; title: string; until: number }
+  | { key: number; kind: 'deleted'; title: string; until: number; removed: NonNullable<Inbox['removed']> }
   | { key: number; kind: 'replying'; title: string }
   | { key: number; kind: 'said'; text: string; refused?: boolean }
 
@@ -21,7 +24,7 @@ export const REPLY_LINE_MS = 4000
  * The line rises from the foot of the screen and sinks back. A new line takes the old one's place. A delete's
  * line runs down as its time to undo does, and once it is gone the delete stands.
  */
-export function NoticeLine({ line, onUndo }: { line: Line | null; onUndo: () => void }) {
+export function NoticeLine({ line, onUndo }: { line: Line | null; onUndo: (removed: NonNullable<Inbox['removed']>) => void }) {
   const still = useStill()
 
   return (
@@ -42,11 +45,7 @@ export function NoticeLine({ line, onUndo }: { line: Line | null; onUndo: () => 
                 <span className="min-w-0 truncate">
                   Deleted <span className="font-medium">{line.title}</span>
                 </span>
-                <Button variant="outline" size="sm" tabIndex={-1} onClick={onUndo} className="shrink-0">
-                  <Undo2 aria-hidden="true" />
-                  Undo
-                  <Kbd>u</Kbd>
-                </Button>
+                <UndoControl removed={line.removed} onUndo={onUndo} />
                 {/* The time left to undo, running down. */}
                 <motion.span
                   aria-hidden="true"
@@ -77,5 +76,17 @@ export function NoticeLine({ line, onUndo }: { line: Line | null; onUndo: () => 
         ) : null}
       </AnimatePresence>
     </div>
+  )
+}
+
+function UndoControl({ removed, onUndo }: { removed: NonNullable<Inbox['removed']>; onUndo: (removed: NonNullable<Inbox['removed']>) => void }) {
+  const button = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => button.current ? commitReportUndo(button.current, removed) : undefined, [removed])
+  return (
+    <Button ref={button} variant="outline" size="sm" tabIndex={-1} data-report-drive-undo onClick={() => onUndo(removed)} className="shrink-0">
+      <Undo2 aria-hidden="true" />
+      Undo
+      <Kbd>u</Kbd>
+    </Button>
   )
 }

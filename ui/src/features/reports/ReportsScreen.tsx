@@ -7,7 +7,7 @@ import { useStops } from '@/app/stops.ts'
 import { useView } from '@/app/view-store.ts'
 import { tween } from '@/lib/motion.ts'
 import { CategoryChoice, KINDS, KindChoice, RoutineFilterBadge, TitleFilter } from './Controls.tsx'
-import { byDay, categoriesOf, filterReports, isUnread, neighbor, newestFirst, successor, type KindFilter } from './inbox.ts'
+import { byDay, categoriesOf, filterReports, isUnread, neighbor, newestFirst, successor, type Inbox, type KindFilter } from './inbox.ts'
 import { reportsKey, type Where } from './keys.ts'
 import { rowVariants, useArriving, type Leaving } from './list-motion.ts'
 import { NoticeLine, REPLY_LINE_MS, type Line } from './NoticeLine.tsx'
@@ -66,7 +66,7 @@ export function ReportsScreen() {
   const slides = useMemo(() => slideVariants(still), [still])
   const [leaving, setLeaving] = useState<Leaving>('filtered')
   const [line, setLine] = useState<Line | null>(() =>
-    inbox.removed ? { key: 0, kind: 'deleted', title: inbox.removed.report.title, until: inbox.removed.until } : null,
+    inbox.removed ? { key: 0, kind: 'deleted', title: inbox.removed.report.title, until: inbox.removed.until, removed: inbox.removed } : null,
   )
 
   const ordered = useMemo(() => newestFirst(inbox.reports), [inbox.reports])
@@ -255,16 +255,16 @@ export function ReportsScreen() {
     setLeaving('deleted')
     remove(id)
     const removed = useReports.getState().inbox.removed
-    if (removed) setLine({ key: lineKey.current++, kind: 'deleted', title: report.title, until: removed.until })
+    if (removed?.report.id === id) setLine({ key: lineKey.current++, kind: 'deleted', title: report.title, until: removed.until, removed })
     focusLater(() => (after ? rowOf(after.id) : root.current?.querySelector<HTMLElement>('[data-kind-filter] [data-stop]')))
   }
 
-  const undoDelete = () => {
-    const removed = useReports.getState().inbox.removed
-    if (!removed) return
-    undo()
+  const undoDelete = (removed: NonNullable<Inbox['removed']>) => {
+    if (useReports.getState().inbox.removed !== removed) return
+    undo(removed)
+    if (useReports.getState().inbox.removed === removed) return
     setLine(null)
-    focusLater(() => rowOf(removed.report.id))
+    if (useReports.getState().inbox.reports.some(report => report.id === removed.report.id)) focusLater(() => rowOf(removed.report.id))
   }
 
   const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -315,7 +315,8 @@ export function ReportsScreen() {
         if (subject) deleteReport(subject)
         return
       case 'undo':
-        return undoDelete()
+        if (line?.kind === 'deleted') undoDelete(line.removed)
+        return
     }
   }
 
