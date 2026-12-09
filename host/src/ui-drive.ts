@@ -1,3 +1,4 @@
+import { isBriefingAction, isBriefingView } from 'hobkin/src/cli/report-briefing-contract.mjs'
 import { matchesActionWindow } from 'hobkin/src/cli/action-window-contract.mjs'
 import { isCanvasToolbarAction, matchesCanvasToolbar } from '../../packages/hobkin/src/cli/canvas-window-contract.mjs'
 import { isBrowseReportsAction, matchesBrowseReports } from 'hobkin/src/cli/report-browse-contract.mjs'
@@ -185,6 +186,7 @@ export class UiDrive {
     if (action.kind === 'question-window' && !isQuestionWindowAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'chat-window' && !isChatWindowAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'history-window' && !isHistoryWindowAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'report-briefing' && !isBriefingAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'report-browse' && !isBrowseReportsAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-report' && !isUiDriveReportAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'layout' && !isUiDriveLayoutAction(action)) return uiDriveFailure('invalid')
@@ -295,6 +297,13 @@ export class UiDrive {
       return this.finish(call, { ok: true, windowId: seat.id, home: call.canonicalHome, view })
     }
     if (Object.hasOwn(view, 'history')) return fail('invalid')
+    if (action.kind === 'report-briefing') {
+      if (!isBriefingView(view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (Object.hasOwn(view,'reportBriefing')) return fail('invalid')
     if (action.kind === 'report-browse') {
       if (!matchesBrowseReports(action, view)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')

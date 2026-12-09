@@ -104,3 +104,29 @@ test('a home that has its config keeps everything in it when the launcher is add
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+// Setup can await a provider listing while the user disables sensitive input. The
+// later launcher save must preserve that newer choice, not replay the old config.
+test('a concurrent Dream source opt-out survives launcher setup', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hobkin-launcher-dream-'))
+  try {
+    const { initialize, updateConfig } = await import('hobkin/src/cli/config.mjs')
+    initialize(root, { cwd: root })
+    const { setDream, readDream } = await import('hobkin/src/cli/dream.mjs')
+    setDream(root, { sources: { privateMemories: true } })
+    const run: LauncherRun = async () => {
+      setDream(root, { sources: { privateMemories: false } })
+      return { text: TABLE }
+    }
+    await useLauncher('devx pi', { ...(await configDeps(root)), run, restart: async () => {} })
+    assert.equal(readDream(root).settings.sources.privateMemories, false)
+    assert.deepEqual(await configLauncher(root), { command: ['devx', 'pi'] })
+    assert.throws(() => updateConfig(root, current => {
+      setDream(root, { sources: { privateMemories: true } })
+      return current
+    }), /busy/)
+    assert.equal(readDream(root).settings.sources.privateMemories, false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

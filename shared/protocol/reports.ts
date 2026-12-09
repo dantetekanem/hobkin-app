@@ -7,6 +7,8 @@ export interface CatchUpState {
   daily: string | null
   /** How many uncovered unread reports start one, or null when that trigger is off. */
   pileUp: number | null
+  /** Last enabled values for the switches, when the runtime supports retaining them. */
+  kept?: { daily: string; pileUp: number }
   running: boolean
   /** When the last catch-up finished, as an ISO time. Null before the first. */
   lastAt: string | null

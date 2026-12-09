@@ -8,10 +8,15 @@ interface Selection extends ReportFilter {
   open: (id: string) => void
 }
 
+// The explicit Briefing route must suppress the default first-reader selection on entry.
+let briefingVisit = false
+export const preferBriefingVisit = () => { briefingVisit = true }
+
 /** One mounted Reports visit; explicit choices and restoration always take precedence. */
 export function visitReports(read: () => Selection, subscribe: (changed: () => void) => () => void): () => void {
   const revision = read().selectionRevision
-  let pending = read().openId === null
+  let pending = read().openId === null && !briefingVisit
+  briefingVisit = false
   let queued = false
   const changed = () => {
     if (!pending || queued) return

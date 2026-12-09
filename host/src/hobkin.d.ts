@@ -457,6 +457,7 @@ declare module 'hobkin/src/cli/home-lock.mjs' {
   export function lockHome(directory: string, options: { onCompromised(error: Error): void }): Promise<() => Promise<void>>
   /** hobkin's lock on a home is there, and the process that wrote it down as its own no longer runs. */
   export function lockHolderGone(runtimeDirectory: string): boolean
+  export function liveHomeLock(runtimeDirectory: string): string|null
 }
 
 declare module 'hobkin/src/cli/migration/admission.mjs' {
@@ -500,6 +501,7 @@ declare module 'hobkin/src/cli/config.mjs' {
   export function setNativeBrowser(root: string, enabled: boolean): { enabled: boolean }
   /** Writes JSON whole under another name and moves it into place, private to the user. */
   export function atomicJson(file: string, value: unknown): void
+  export function updateConfig(root: string, edit: (current: HobkinConfig) => HobkinConfig): HobkinConfig
   /** The home's configuration, checked. */
   export function loadConfig(root: string): HobkinConfig
   /** Throws a plain sentence for a configuration hobkin would refuse. Returns the checked configuration. */

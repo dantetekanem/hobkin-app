@@ -2,7 +2,7 @@ import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { join, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { getSupportedThinkingLevels } from '@earendil-works/pi-ai';
-import { atomicJson, loadConfig } from './config.mjs';
+import { loadConfig, updateConfig } from './config.mjs';
 import { cadences, efforts, loadSchedules, routinesFolder } from './schedules.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
 import { assertTier, reviewTiers, tierBinding, tierNames, validateReview, validateSlots } from './tiers.mjs';
@@ -95,6 +95,7 @@ export async function updateSettings(root, request, { modelRuntime, applyCurrent
   root = resolveDataRoot(root);
   const { scope, scheduleId, model: reference, effort } = request ?? {};
   const state = inspect(root, scope, scheduleId);
+  const original = JSON.stringify(state.config);
   if (reference === undefined && effort === undefined) throw Error('Specify model, effort, or both.');
   const bindings = [
     ...(state.targets.tier ? [{ scope: state.targets.tier, harness: 'pi' }] : []),
@@ -141,7 +142,10 @@ export async function updateSettings(root, request, { modelRuntime, applyCurrent
   try {
     if (state.targets.main || state.targets.background || state.targets.tier) {
       if (guard && guard() !== undefined) throw Error('A synchronous settings guard is required.');
-      atomicJson(join(root, 'config.json'), config);
+      updateConfig(root, current => {
+        if (JSON.stringify(current) !== original) throw Error('Hobkin configuration changed; read again before changing it.');
+        return config;
+      });
       if (state.targets.tier) completed.push(state.targets.tier);
       if (state.targets.main) completed.push('main');
       if (state.targets.background) completed.push('background');
@@ -232,7 +236,10 @@ export async function updateTiers(root, { tiers = {}, review = {}, slots } = {},
     if (!Object.keys(next.slots).length) delete next.slots;
   }
   if (!Object.keys(own).length) delete next.tiers;
-  atomicJson(join(root, 'config.json'), next);
+  updateConfig(root, current => {
+    if (JSON.stringify(current) !== JSON.stringify(config)) throw Error('Hobkin configuration changed; read again before changing it.');
+    return next;
+  });
   const result = teamsHome && slots !== undefined ? reconcileTeamsTiers(root, teamsSettingsFile(teamsHome), teamsTiers(next), teamsTiers(config), rebound) : null;
   return readTiers(root, teamsHome, result?.problem);
 }

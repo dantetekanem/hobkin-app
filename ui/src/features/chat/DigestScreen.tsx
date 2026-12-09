@@ -22,7 +22,10 @@ function openReport(id: string) {
 
 function openCategoryReports(category: string) {
   const reports = useReports.getState()
+  reports.close()
   reports.setRoutine(null)
+  reports.setKind('all')
+  reports.setTitle('')
   reports.setCategory(category)
   useView.getState().openScreen('reports')
   requestCanvasFocus()
@@ -37,7 +40,10 @@ function digestGroupLabel(category: string): string {
 export function DigestScreen() {
   const id = useView(view => view.digestId)
   const messages = useHost(state => state.snapshotReady ? state.messages : null)
-  const message = useMemo(() => messages?.find(row => row.id === id && row.role === 'notice'), [messages, id])
+  const message = useMemo(() => {
+    const rows = messages?.filter(row => row.id === id)
+    return rows?.length === 1 && rows[0]?.role === 'notice' ? rows[0] : undefined
+  }, [messages, id])
   const digest = useMemo(() => message && readDigest(message), [message])
   const at = timeOf(message?.at)
   return (
@@ -70,12 +76,12 @@ function DigestItems({ lines }: { lines: DigestLine[] }) {
     const review = line.review && !reviewError && reviews?.reviews.find(row => row.id === line.review && row.state === 'ready')
     const memory = line.memory?.name
     let destination
-    if (report) destination = { label: 'Open report', open: () => openReport(report.id) }
-    else if (review) destination = { label: 'Open review', open: () => useView.getState().openReviewFor(review.id) }
+    if (report) destination = { kind: 'report', id: report.id, label: 'Open report', open: () => openReport(report.id) }
+    else if (review) destination = { kind: 'review', id: review.id, label: 'Open review', open: () => useView.getState().openReviewFor(review.id) }
     else if (memory && memories?.some(item => item.name === memory)) {
-      destination = { label: 'See memory', open: () => { openMemory(memory); requestCanvasFocus() } }
+      destination = { kind: 'memory', id: memory, label: 'See memory', open: () => { openMemory(memory); requestCanvasFocus() } }
     }
-    return <li key={line.id ?? index} className="py-4">
+    return <li key={`${line.id ?? "item"}:${index}`} className="py-4">
       <div className="flex flex-wrap items-center gap-2">
         {line.level && <p className="eyebrow">{line.level === 'P0' || line.level === 'P1' ? 'For today' : 'Can wait'}</p>}
         {line.foldedCount && line.foldedCount > 1 && (
@@ -88,6 +94,10 @@ function DigestItems({ lines }: { lines: DigestLine[] }) {
       {destination ? (
         <button
           type="button"
+          data-digest-action={destination.kind}
+          data-digest-target={destination.id}
+          data-digest-review-head={destination.kind === 'review' && review ? review.head ?? undefined : undefined}
+          data-digest-row={lines.indexOf(line)}
           onClick={destination.open}
           aria-label={`${destination.label}: ${line.text}`}
           className="rounded-sm font-medium text-primary underline underline-offset-4 focus-visible:outline-2"
@@ -143,6 +153,8 @@ function DigestItems({ lines }: { lines: DigestLine[] }) {
               {isRoutineCategory && (
                 <button
                   type="button"
+                  data-digest-action="category"
+                  data-digest-target={category}
                   onClick={() => openCategoryReports(category)}
                   className="text-[12px] font-medium text-primary hover:underline focus-visible:outline-2"
                 >

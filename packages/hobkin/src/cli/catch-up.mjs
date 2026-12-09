@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { atomicJson, loadConfig } from './config.mjs';
+import { atomicJson, loadConfig, updateConfig } from './config.mjs';
 import { isInQuietWindow } from './dream/recalibration.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
 import { reportText, reportTriage, saysNothingNew } from './reports.mjs';
@@ -11,6 +11,8 @@ import { loadSchedules } from './schedules.mjs';
 import { fastBinding } from './short-reports.mjs';
 import { reportReadStates, trackingSince } from './telemetry.mjs';
 import { readLocalView } from './view.mjs';
+import { askedPath, readRequestFile, saveRequestStatus, statusPath } from './catch-up-request.mjs';
+import { liveHomeLock } from './home-lock.mjs';
 
 /**
  * The reports catch-up (069-report-catch-up). When unread reports pile up, and once a day, hobkin writes one short
@@ -31,7 +33,7 @@ const MOST_DREAM_HINT = 180;
 const DEFAULTS = { daily: '08:00', pileUp: 8 };
 const CLOCK_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const BAD_TIME = 'The daily catch-up time is HH:MM on a 24-hour clock, such as 08:00.';
-const BAD_COUNT = 'A pile-up is a whole number of reports, 1 or more.';
+const BAD_COUNT = 'A pile-up is a whole number of reports, from 1 to 1000.';
 
 const TITLE = 'Catch-up';
 // What a catch-up reads of a report with no short version.
@@ -56,10 +58,10 @@ const writing = new Map();
 const ticks = new Map();
 
 const isClockTime = value => typeof value === 'string' && CLOCK_TIME.test(value);
-const isCount = value => Number.isInteger(value) && value >= 1;
+const isCount = value => Number.isInteger(value) && value >= 1 && value <= 1000;
 const statePath = home => join(home, 'runtime', 'catch-up.json');
 // `hobkin reports catch-up` runs in another process and leaves this for the running hobkin's next tick.
-const askedPath = home => join(home, 'runtime', 'catch-up-asked.json');
+
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 /** A saved setting: null when it is off, and its default when it is missing or not one hobkin can use. */
@@ -121,6 +123,12 @@ export function readCatchUp(root) {
     lastAt: readState(home).lastAt ?? null,
     uncovered: uncoveredReports(home, readLocalView(home).reports).length,
   };
+}
+
+/** The triggers the scheduler actually loaded on its most recent tick, if this process owns one. */
+export function effectiveCatchUp(root) {
+  const current = ticks.get(resolveDataRoot(root))?.settings;
+  return current ? { ...current } : null;
 }
 
 /** A report's triage line as it opens the report, or null when it has none. */
@@ -320,8 +328,7 @@ function coverReports(home, app, catchUpId, coveredIds) {
  * Runs one catch-up as hobkin's own background run. The model summarizes completed reports; failed-run receipts are
  * rendered separately, without a model. Only after a report is saved do the reports it covers count as caught up.
  */
-async function writeCatchUp(home, app, material, binding, trigger) {
-  const id = `${CATCH_UP}:${randomUUID()}`;
+async function writeCatchUp(home, app, material, binding, trigger, id) {
   const harnessId = randomUUID();
   const jobs = join(home, 'jobs');
   mkdirSync(jobs, { recursive: true, mode: 0o700 });
@@ -375,22 +382,29 @@ function fastModel(home) {
  * already being written, or with no fast model, it starts nothing and says why. `trigger` is `manual` for the user's or
  * an agent's ask, and `scheduled` for the daily time and a pile-up.
  */
-export function startCatchUp(root, app, { trigger = 'manual' } = {}) {
+export function startCatchUp(root, app, { trigger = 'manual', request = null } = {}) {
   const home = resolveDataRoot(root);
-  if (writing.has(home)) return { message: ALREADY };
+  const refuse = message => { saveRequestStatus(home, request, 'unavailable', {reason:message}); return {message}; };
+  if (writing.has(home)) return refuse(ALREADY);
 
   const listed = app.snapshot?.reports ?? readLocalView(home).reports;
   const uncovered = uncoveredReports(home, listed);
   const material = catchUpMaterial(home, uncovered, app.now(), trigger);
-  if (!material.reports.length) return { message: uncovered.length ? NOTHING_RECENT : NOTHING };
+  if (!material.reports.length) return refuse(uncovered.length ? NOTHING_RECENT : NOTHING);
 
   const binding = fastModel(home);
-  if (!binding && material.reports.some(report => report.outcome !== 'failed')) return { message: NO_MODEL };
+  if (!binding && material.reports.some(report => report.outcome !== 'failed')) return refuse(NO_MODEL);
 
   // A catch-up that fails covers nothing, and the next trigger tries again.
-  const run = writeCatchUp(home, app, material, binding, trigger)
+  const id = `${CATCH_UP}:${randomUUID()}`;
+  saveRequestStatus(home, request, 'running', {runId:id, lock:liveHomeLock(home)});
+  const run = writeCatchUp(home, app, material, binding, trigger, id)
     .catch(() => {})
-    .finally(() => writing.delete(home));
+    .finally(() => {
+      writing.delete(home);
+      // Persist the same run ID, never the latest report. Do not overwrite a newer claimed request.
+      if (request && (readRequestFile(statusPath(home))?.requestId ?? null) === (request.requestId ?? null)) saveRequestStatus(home, request, 'ended', {runId:id});
+    });
   writing.set(home, run);
   const count = plural(material.reports.length, 'unread report');
   return { message: `hobkin is writing a catch-up of ${count}. It shows in Reports when it is done, in about a minute.` };
@@ -400,17 +414,37 @@ export function startCatchUp(root, app, { trigger = 'manual' } = {}) {
 export const catchUpIdle = root => writing.get(resolveDataRoot(root)) ?? Promise.resolve();
 
 /** The user's change to either trigger. A setting left out stays as it was, and null turns it off. */
-export function setCatchUp(root, { daily, pileUp } = {}) {
+export function setCatchUp(root, { daily, pileUp } = {}, guard) {
   if (daily !== undefined && daily !== null && !isClockTime(daily)) throw Error(BAD_TIME);
   if (pileUp !== undefined && pileUp !== null && !isCount(pileUp)) throw Error(BAD_COUNT);
   const home = resolveDataRoot(root);
-  const current = settings(home);
-  const catchUp = {
-    daily: daily === undefined ? current.daily : daily,
-    pileUp: pileUp === undefined ? current.pileUp : pileUp,
-  };
-  atomicJson(join(home, 'config.json'), { ...loadConfig(home), catchUp });
+  updateConfig(home, config => {
+    guard?.();
+    const current = settings(home);
+    const catchUp = {
+      daily: daily === undefined ? current.daily : daily,
+      pileUp: pileUp === undefined ? current.pileUp : pileUp,
+    };
+    const kept = config.catchUp?.kept ?? {};
+    const retained = {
+      daily: catchUp.daily ?? current.daily ?? (isClockTime(kept.daily) ? kept.daily : DEFAULTS.daily),
+      pileUp: catchUp.pileUp ?? current.pileUp ?? (isCount(kept.pileUp) ? kept.pileUp : DEFAULTS.pileUp),
+    };
+    if (retained.daily !== DEFAULTS.daily || retained.pileUp !== DEFAULTS.pileUp) catchUp.kept = retained;
+    return { ...config, catchUp };
+  });
   return readCatchUp(home);
+}
+
+/** Native trigger values to restore; the previous enabled value is retained even across a restart. */
+export function keptCatchUp(root) {
+  const home = resolveDataRoot(root);
+  const current = settings(home);
+  const kept = loadConfig(home).catchUp?.kept ?? {};
+  return {
+    daily: current.daily ?? (isClockTime(kept.daily) ? kept.daily : DEFAULTS.daily),
+    pileUp: current.pileUp ?? (isCount(kept.pileUp) ? kept.pileUp : DEFAULTS.pileUp),
+  };
 }
 
 /** An agent's or the user's ask from another process, for the running hobkin to start on its next tick. */
@@ -420,7 +454,7 @@ export function requestCatchUp(root) {
   const material = catchUpMaterial(home, uncovered, Date.now(), 'manual');
   if (!material.reports.length) return { message: NOTHING };
 
-  atomicJson(askedPath(home), { version: 1, at: new Date().toISOString() });
+  atomicJson(askedPath(home), { version: 1, at: new Date().toISOString(), requestId:randomUUID() });
   const count = plural(material.reports.length, 'unread report');
   return { message: `Asked hobkin for a catch-up of ${count}. It starts within a second while hobkin runs, and shows in Reports when it is done.` };
 }
@@ -428,8 +462,9 @@ export function requestCatchUp(root) {
 /** Whether `hobkin reports catch-up` left an ask since the last look. Taking it removes it, so it is answered once. */
 function takeAsk(home) {
   if (!lstatSync(askedPath(home), { throwIfNoEntry: false })) return false;
+  const request = readRequestFile(askedPath(home));
   rmSync(askedPath(home), { force: true });
-  return true;
+  return request;
 }
 
 /** The settings, read again only once config.json has changed. */
@@ -494,7 +529,8 @@ export function tickCatchUp(root, app) {
   const seen = ticks.get(home) ?? {};
   ticks.set(home, seen);
   try {
-    if (takeAsk(home)) startCatchUp(home, app);
+    const request = takeAsk(home);
+    if (request) startCatchUp(home, app, {request});
     const { daily, pileUp } = tickSettings(home, seen);
     tickDaily(home, app, daily, seen);
     tickPileUp(home, app, pileUp, seen);

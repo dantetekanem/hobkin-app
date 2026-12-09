@@ -1,6 +1,6 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { atomicJson, loadConfig } from '../config.mjs';
+import { atomicJson, loadConfig, updateConfig } from '../config.mjs';
 import { resolveDataRoot } from '../migration/admission.mjs';
 import { tierBinding } from '../tiers.mjs';
 
@@ -117,15 +117,15 @@ export function validateDreamPatch(patch) {
 
 export function writeDreamSettings(root, patch) {
   validateDreamPatch(patch);
-  const home = resolveDataRoot(root);
-  const current = readDreamSettings(home);
-  const next = normalizeDreamSettings({
-    ...current,
-    ...patch,
-    sources: patch.sources ? { ...current.sources, ...patch.sources } : current.sources,
-  });
-  atomicJson(join(home, 'config.json'), { ...loadConfig(home), dream: next });
-  return next;
+  return updateConfig(root, config => {
+    const current = normalizeDreamSettings(config.dream);
+    const dream = normalizeDreamSettings({
+      ...current,
+      ...patch,
+      sources: patch.sources ? { ...current.sources, ...patch.sources } : current.sources,
+    });
+    return { ...config, dream };
+  }).dream;
 }
 
 export function defaultDreamState() {

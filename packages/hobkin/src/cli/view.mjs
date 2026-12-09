@@ -161,6 +161,15 @@ function reportInventory(root, saved, history, withBodies = false) {
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
+/** The retained conversation for digest lookup, excluding presentation-cleared messages. Keep other roles for duplicate identity checks. */
+export function readLocalDigestMessages(requestedRoot) {
+  const root = resolveDataRoot(requestedRoot);
+  loadConfig(root);
+  const hidden = new Set(readPresentationState(root).hiddenMessageIds);
+  const messages = savedDashboard(root).messages;
+  return Array.isArray(messages) ? messages.filter(row => row && !hidden.has(row.id)) : [];
+}
+
 /** The same visible report IDs as the local view, without opening each report's private Markdown file. */
 export function readLocalReportInventory(requestedRoot) {
   const root = resolveDataRoot(requestedRoot);

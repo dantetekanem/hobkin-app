@@ -1,4 +1,5 @@
 import { isUiDriveScreen, type UiDriveShellAction } from '#shared/protocol/ui-drive.ts'
+import { chooseDigest, digestControls } from './digest-window.ts'
 import { readDigest } from '@/features/chat/digest.ts'
 import { listedAgent } from '@/features/hobkins/list.ts'
 import { toggleMind } from '@/features/main-agent/route.ts'
@@ -46,7 +47,10 @@ const known = ({ screen, id }: Destination) => {
     case 'agent': return Boolean(listedAgent(host.snapshot, id))
     case 'project': return host.work?.projects.some(row => row.slug === id) === true
     case 'proof': return host.proofs?.runs.some(row => row.id === id) === true
-    case 'digest': return host.messages.some(row => row.id === id && row.role === 'notice' && readDigest(row))
+    case 'digest': {
+      const rows = host.messages.filter(row => row.id === id)
+      return rows.length === 1 && rows[0]?.role === 'notice' && Boolean(readDigest(rows[0]))
+    }
     case 'routines': {
       // The routine store excludes workflows, invalid definitions and duplicate IDs. Its admitted
       // row must still belong to this live snapshot, not a retained or sample list.
@@ -95,7 +99,7 @@ function go(to: Destination, enter = false): ShellLanding | undefined {
 export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTMLElement) => boolean) {
   let lens: { id: string; row: HTMLElement; owner: object } | null = null
   const reset = () => { lens = null }
-  const usable = (node: Element | null | undefined) => drawn(node) && reachable(node) && !node.matches(':disabled, [aria-disabled="true"]')
+  const usable = (node: Element | null | undefined): node is HTMLElement => drawn(node) && reachable(node) && !node.matches(':disabled, [aria-disabled="true"]')
   const main = () => page.querySelector<HTMLElement>('[data-active-canvas-screen]')
   const rowOf = (id: string) => {
     switch (id) {
@@ -139,7 +143,7 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
     const menus = [{ id: 'screens', label: 'Screens' }, { id: 'agents', label: 'Agents' }, { id: 'dock', label: 'Agents dock' }].filter(row => drawn(rowOf(row.id)))
     const trail = shownTrail(useView.getState()).map(stop => ({screen: stop.screen === useView.getState().screen ? obs.screen : stop.screen, about: stop.about}))
     if (lens && (lens.owner !== obs.owner || rowOf(lens.id) !== lens.row || !drawn(lens.row))) reset()
-    if (!lens) return {...obs, menus, trail}
+    if (!lens) return {...obs, menus, trail, controls:[...obs.controls, ...digestControls(obs, usable)]}
     let controls: Control[]
     if (lens.id === 'screens') controls = obs.controls.filter(c => isUiDriveScreen(c.key) && c.key !== 'settings' && c.key !== 'integrations').map(c => ({...c, gestures: ['choose']}))
     else {
@@ -212,6 +216,7 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
   function shell(action: UiDriveShellAction, before: UiDriveObservation, control?: Control): ShellLanding | undefined {
     const view = useView.getState()
     if (!source() || view.screen === 'connect' || (view.screen === 'routines' && useRoutines.getState().deletion)) return
+    if (before.screen === 'digest' && !before.surface && action.op === 'choose' && action.value === 'open' && control) return chooseDigest(before, control, usable, drawn)
     const same = (obs: UiDriveObservation) => obs.screen === before.screen && obs.routeKey === before.routeKey
     const spot = before.surface === 'spotlight' ? spotlight() : null
     const searching = action.op === 'search'

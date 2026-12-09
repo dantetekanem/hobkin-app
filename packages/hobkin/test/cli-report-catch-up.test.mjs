@@ -228,16 +228,16 @@ test('the catch-up settings change one at a time, turn off with null, and refuse
   assert.deepEqual(setCatchUp(root, { daily: '18:30' }), { daily: '18:30', pileUp: 8, running: false, lastAt: null, uncovered: 0 });
   assert.equal(setCatchUp(root, { pileUp: 30 }).daily, '18:30', 'what is left out stays as it was');
   assert.deepEqual(setCatchUp(root, { daily: null, pileUp: null }), { daily: null, pileUp: null, running: false, lastAt: null, uncovered: 0 });
-  assert.deepEqual(config().catchUp, { daily: null, pileUp: null });
+  assert.deepEqual(config().catchUp, { daily: null, pileUp: null, kept: { daily: '18:30', pileUp: 30 } });
   assert.equal(config().background.model, 'fixture/check', 'the rest of config.json stays as it was');
 
   for (const daily of ['8:00', '24:00', '07:60', 'noon', 8]) {
     assert.throws(() => setCatchUp(root, { daily }), /^Error: The daily catch-up time is HH:MM on a 24-hour clock, such as 08:00\.$/);
   }
-  for (const pileUp of [0, -1, 1.5, '3']) {
-    assert.throws(() => setCatchUp(root, { pileUp }), /^Error: A pile-up is a whole number of reports, 1 or more\.$/);
+  for (const pileUp of [0, -1, 1.5, '3', 1001]) {
+    assert.throws(() => setCatchUp(root, { pileUp }), /^Error: A pile-up is a whole number of reports, from 1 to 1000\.$/);
   }
-  assert.deepEqual(config().catchUp, { daily: null, pileUp: null }, 'a refused change changes nothing');
+  assert.deepEqual(config().catchUp, { daily: null, pileUp: null, kept: { daily: '18:30', pileUp: 30 } }, 'a refused change changes nothing');
   assert.equal(setCatchUp(root, { pileUp: 1 }).pileUp, 1);
 });
 
@@ -556,6 +556,15 @@ test('hobkin reports catch-up asks the running hobkin for one on its next tick, 
   await finishRun(app, 'digest-1', 'Useful: The digest found two invoices.');
   await app.refresh();
   assert.deepEqual(await ask(), { message: 'Asked hobkin for a catch-up of 1 unread report. It starts within a second while hobkin runs, and shows in Reports when it is done.' });
+  const status = async () => {
+    const printed = output();
+    assert.equal(await main(['reports', 'catch-up', 'status', '--home', root], printed), 0);
+    return JSON.parse(printed.text);
+  };
+  const pending = await status();
+  assert.equal(pending.state, 'pending');
+  assert.equal(typeof pending.requestId, 'string');
+  assert.equal(asked.length, 0);
   await app.runner.tick();
   await catchUpIdle(root);
   await app.runner.tick();
@@ -563,4 +572,10 @@ test('hobkin reports catch-up asks the running hobkin for one on its next tick, 
   assert.equal(asked.length, 1, 'one ask, one catch-up');
   const [run] = Object.values((await app.runtime.state()).runs).filter(({ scheduleId }) => scheduleId === 'catch-up');
   assert.equal(run.trigger, 'manual');
+  // The result destination is available only when the completed report is published in the saved inventory.
+  await app.refresh();
+  const result = await status();
+  assert.equal(result.state, 'result');
+  assert.equal(result.requestId, pending.requestId);
+  assert.deepEqual(result.destination, { kind: 'report', id: run.id });
 });

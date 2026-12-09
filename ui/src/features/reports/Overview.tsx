@@ -1,7 +1,7 @@
 import { bindNativeDestination } from '../viewer/native-link.ts'
 import { motion, type Variants } from 'motion/react'
 import { Bot, ChevronRight, Inbox, Newspaper, PauseCircle } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Hero } from '@/app/Reveal.tsx'
 import { useView } from '@/app/view-store.ts'
 import { Hob } from '@/avatar/Hob.tsx'
@@ -12,44 +12,22 @@ import { dur, ease, spring, stagger, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { useActionCount } from '../actions/store.ts'
 import { useRoutines } from '../routines/store.ts'
-import { catchUpOffered, needsAttention, outcomeWeek, sinceLastLook, type OutcomeDay, type SourceAttention } from './briefing.ts'
+import { catchUpOffered, needsAttention, outcomeWeek, sinceLastLook, type OutcomeDay } from './briefing.ts'
+import { commitBriefing } from './report-briefing-binding.ts'
+import { briefingReceipt, MOST_SOURCES, MOST_AGENTS, headline, lastLookWords, attentionWords, dayWords } from './briefing-receipt.ts'
 import { askCatchUp } from './catch-up.ts'
-import { summarize, type Summary } from './inbox.ts'
+import { summarize } from './inbox.ts'
 import type { Report, Tone } from './report.ts'
 import { useStill } from './still.ts'
 import { useReports } from './store.ts'
-import { clockTime, dayKey, dayLabel } from './time.ts'
-import { TONE_NAME, ToneMark } from './Tone.tsx'
+import { dayKey } from './time.ts'
+import { ToneMark } from './Tone.tsx'
 
 /** hobkin's face over the unread reports: the worst of them sets it. With nothing unread it dozes. */
 const MOOD: Record<Tone, Mood> = { critical: 'surprised', blocked: 'confused', useful: 'happy', plain: 'idle', nothing: 'idle' }
 
 /** How many sources and agents the briefing names before it says how many more. */
-const MOST_SOURCES = 5
-const MOST_AGENTS = 3
 const BAR_PX = 72
-
-function headline({ unread, worst, worstCount }: Summary): string {
-  if (unread === 0) return 'Everything is read'
-  if (worst === 'critical' || worst === 'blocked') return unread === 1 ? `1 unread, and it is ${worst}` : `${unread} unread, ${worstCount} ${worst}`
-  return unread === 1 ? '1 unread report' : `${unread} unread`
-}
-
-const lastLookWords = (since: number, now: number) => {
-  const day = dayLabel(since, now)
-  return `${day === 'Today' ? '' : `${day === 'Yesterday' ? 'yesterday' : day} `}at ${clockTime(since)}`
-}
-
-function attentionWords({ unread, worst, worstCount }: SourceAttention): string {
-  if (worst === 'plain') return `${unread} unread`
-  const tone = `${worstCount} ${TONE_NAME[worst].toLowerCase()}`
-  return unread === worstCount ? tone : `${unread} unread · ${tone}`
-}
-
-function dayWords(day: OutcomeDay): string {
-  const parts = ([[day.completed, 'completed'], [day.failed, 'failed'], [day.stopped, 'stopped']] as const).filter(([count]) => count > 0)
-  return `${day.label}: ${parts.length ? parts.map(([count, word]) => `${count} ${word}`).join(', ') : 'no runs'}`
-}
 
 /** The briefing's own stage. It arrives with the screen and hands `center` on to the hero inside at once. */
 const STAGE: Variants = {
@@ -232,6 +210,13 @@ export function Overview({
   const held = useMemo(() => facts.filter((fact) => fact.state === 'held' && fact.hold), [facts])
   const { openScreen, openAgentCanvas } = useView.getState()
 
+  const briefing = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    if (!briefing.current) return
+    const receipt = briefingReceipt({summary,fresh,sources,days,now,offered,actionItems,agents,held})
+    return commitBriefing(briefing.current,{receipt,list,read})
+  })
+
   return (
     // It drives its own arrival with the screen. Sliding back in beside a report that closed, it is already in place.
     <motion.div
@@ -241,7 +226,7 @@ export function Overview({
       animate="center"
     >
       <Hero className="h-full">
-        <section aria-label="Briefing" className="@container scroll-quiet flex h-full flex-col gap-6 overflow-y-auto rounded-[28px] bg-background p-7 pt-6">
+        <section ref={briefing} data-report-briefing aria-label="Briefing" className="@container scroll-quiet flex h-full flex-col gap-6 overflow-y-auto rounded-[28px] bg-background p-7 pt-6">
           <header className="flex items-start gap-4">
             <div className="min-w-0 flex-1">
               <h2 className="eyebrow">Briefing</h2>

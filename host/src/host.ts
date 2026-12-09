@@ -154,7 +154,9 @@ import { workQueueHandlers } from './work-queue.ts'
 import { workInspectHttp } from './work-inspect-http.ts'
 import { WorkControl, type WorkControlSeat } from './work-control.ts'
 import { workControlHttp } from './work-control-http.ts'
+import { reportSettingsHttp } from './report-settings-http.ts'
 import { confirmNativeChange } from './native-confirmation.ts'
+import { dreamConfigHttp } from './dream-config-http.ts'
 import { guideHandlers } from './work-guide.ts'
 import { localTestOf } from './local-test.ts'
 import { catchUpHandlers } from './report-catch-up.ts'
@@ -815,6 +817,14 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     if (!after || before.execution.epoch !== after.execution.epoch || before.directories.home !== after.directories.home || before.directories.dataRoot !== after.directories.dataRoot) throw new Unavailable('The selected History home changed.')
     return result
   }
+  const serveReportSettings = reportSettingsHttp(token, () => {
+    const seat = operatorExecution()
+    return seat && { ...seat.directories, epoch: seat.execution.epoch }
+  }, desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined)
+  const serveDreamConfig = dreamConfigHttp(token, () => {
+    const seat = operatorExecution()
+    return seat && { ...seat.directories, epoch: seat.execution.epoch }
+  }, desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined)
   const serveHistoryDiscovery = historyDiscoveryHttp(token, () => {
     const binding = operatorExecution()
     return binding && { ...binding.directories, epoch: binding.execution.epoch }
@@ -1843,6 +1853,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       serveMcpOperator(request, response) ||
       serveLudicrousPlan(request, response) ||
       serveLudicrousOperations(request, response) ||
+      serveReportSettings(request, response) ||
+      serveDreamConfig(request, response) ||
       serveReportOutline(request, response) ||
       serveBrowserCli(request, response) ||
       loadedIntegrations.serveWindow(request, response, (name, args) => runCommand(loadedIntegrations.handlers(), name, args, loadedIntegrations.hooks('window'), log)) ||

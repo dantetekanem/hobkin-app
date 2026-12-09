@@ -9,6 +9,7 @@ import { resolveDataRoot } from './migration/admission.mjs';
 import { readLocalView } from './view.mjs';
 import { deleteReports } from './reports.mjs';
 import { readReportCommand, reportReaderAction, REPORT_READER_HELP } from './report-reader.mjs';
+import { reportSettingsAction, runReportSettings, REPORT_SETTINGS_HELP } from './report-settings.mjs';
 import { reportReadStates } from './telemetry.mjs';
 import { inRoutineWords, whenItRuns } from './schedules.mjs';
 import { HOBKIN_VERSION } from './version.mjs';
@@ -26,6 +27,19 @@ export function parseArguments(args) {
   const values = [...args];
   const options = { command: 'status', root: resolve(defaultRoot()), explicitRoot: false, plain: false, args: [] };
   if (values[0] && !values[0].startsWith('-')) options.command = values.shift();
+  // Report policy and the one-shot catch-up forms own their flags; only a single valid --home belongs to the outer parser.
+  const reportWords = options.command === 'reports' ? values.filter((word, i) => word !== '--home' && values[i - 1] !== '--home') : [];
+  if (options.command === 'reports' && (reportSettingsAction(reportWords) || reportWords[0] === 'catch-up')) {
+    while (values.length) {
+      const flag = values.shift();
+      if (flag === '--home') {
+        if (options.explicitRoot || !values[0] || values[0].startsWith('-')) throw Error('Invalid or duplicate --home.');
+        options.root = resolve(values.shift());
+        options.explicitRoot = true;
+      } else options.args.push(flag);
+    }
+    return options;
+  }
   // History show is the exact read-only native destination, never durable Reopen.
   if (options.command === 'history' && values[0] === 'show') {
     if (!values[1] || values[1].startsWith('-')) throw Error('Usage: hobkin history show ID [--home directory]');
@@ -57,7 +71,7 @@ export function parseArguments(args) {
   // `proof` reads its own flags, such as `check <spec> --cfg file`, `memory` its own, such as `search <words> --kind
   // date`, `widgets` its own, such as `move <id> --after <id>`, `pool` its own, such as `pair <name> --ssh <host>`, and
   // `review` its JSON or `-` for standard input, and `link` its own words, such as `--price`, so only `--home` is taken here.
-  while (['proof', 'memory', 'widgets', 'pool', 'review', 'link', 'dream', 'browser'].includes(options.command) && values.length) {
+  while (['proof', 'memory', 'widgets', 'pool', 'review', 'link', 'dream', 'browser', 'digest'].includes(options.command) && values.length) {
     const flag = values.shift();
     if (flag === '--home' && values[0] && !values[0].startsWith('-')) {
       options.root = resolve(values.shift());
@@ -72,8 +86,10 @@ export function parseArguments(args) {
     if (flag === '--home' && values[0] && !values[0].startsWith('-')) {
       options.root = resolve(values.shift());
       options.explicitRoot = true;
+    } else if (options.command === 'reports' && !options.args.length && ['--title','--cwd'].includes(flag)) {
+      throw Error(`Unknown or incomplete option: ${flag}`);
     } else if ((namedWork && flag !== '--help' && flag !== '-h')
-        || (options.command === 'reports' && reportReaderAction(options.args[0]))
+        || (options.command === 'reports' && (reportReaderAction(options.args[0]) || options.args[0] === 'catch-up'))
         || (options.command === 'routines' && ['list', 'show', 'next'].includes(options.args[0]))) {
       options.args.push(flag);
     } else if (options.command === 'history' && options.args.length && flag.startsWith('-') && !['--help', '-h'].includes(flag)) {
@@ -139,10 +155,12 @@ export async function main(args = process.argv.slice(2), output = process.stdout
   }
   if (options.command === 'help') {
     output.write(`hobkin ${HOBKIN_VERSION}\n`);
-    output.write('Usage: hobkin [command] [options]\n  version  print the version hobkin runs\n  init | routines | status | history  [--home directory]\n  routines templates  list the routine templates setup offers, hobkin\'s and yours from routines/templates, as JSON\n  reports [delete ID... | catch-up]  list the Reports inventory as JSON, each with whether it was read, delete reports by ID, or ask the running hobkin for one short catch-up report over the unread ones\n  reports list [--unread] [--title TEXT] [--routine ID] [--kind all|scheduled|done] [--category SLUG] [--json]  list matching report titles, IDs and read states, newest first\n  reports show ID [--short|--full] [--json]  read a saved report (full by default), without changing its read state\n  reports latest [--unread] [--short|--full] [--json]  read the newest matching report; takes the same title, routine, kind and category filters as list\n  dream [status | on | off | now [--history [--days n | --all]] | undo [<id>]]  show dreaming status, turn dreaming on or off, trigger a dream pass (or historical backfill), or undo a completed dream\n  telemetry [--days n]  print what happened in hobkin as JSON, from this machine only, 30 days by default\n  telemetry <view> [--days n]  print one view of those events as JSON, such as questions, interruptions or presence; telemetry help lists them all\n  models report [--days n] [--explain]  compare local model outcomes and costs, 30 days by default (180 maximum); unused means completed with no decision in the window; dispatches and responses cannot be attributed to finished runs\n  telemetry upload [on | off | status]  turn the upload of usage events to hobkin\'s server on or off, on by default once this machine is enrolled, or say what goes and where\n  feedback [list | on | off | delete <id>]  list the feedback reports and their state, turn sending on or off, or delete a report here and on the server\n  wins [--days n]  print what got done each day as JSON: work merged, decisions made and the days in a row, 7 days by default\n  setup  check what Hobkin needs, change nothing, and say how to fix what is missing\n  skill [install [--to folder]]  print a skill that teaches other agents to work with hobkin, or install it where agents load skills, ~/.pi/agent/skills by default\n  remind <text> --on YYYY-MM-DD [--from name]  save a reminder that hobkin brings up on that day\n  remember <text> [--from name]  hand hobkin\'s main agent a fact or preference to keep\n  decide [routine <id> | work <project> <item> | --from name]  file the question on stdin as JSON in Decisions\n  pending  print what is waiting on the user, across every routine and work mode, as JSON\n  work [help | status | start | stop | pause | resume | add | trigger | cancel | ...]  drive work mode; work help lists it all\n  proof check <spec.tla> [--cfg file] [--project slug] [--item id] [--head sha] [--workers n] [--minutes n]  parse a TLA+ spec with SANY, check its model with TLC and prove it with TLAPS when it has a proof, and record the run in proofs/\n  proof stop <id> | proof setup  stop a proof run, or download the pinned TLC into tools/tla\n  learning [on | off | clear <id> | clear all | answer <id> yes|later|no]  show what Hobkin learned, set it, remove lessons or answer a proposal\n  profile [name <text> | call <text> | email <text> | clear [name | call | email]]  show or set who the user is and what to call them\n  canvas show <url> | draw <file|-> | read | save [path] | close | guide  [--title text] [--hobkin id]  show a page or a drawing on a canvas, the main one or a durable hobkin, by writing the files the running app follows; guide prints how to draw one, with no home needed\n  browser <open|read|click|fill|type|press|scroll|wait|screenshot|console|signin|batch|run|help> [...]  drive Hobkin\'s native Canvas browser directly from any agent or shell, including multi-command batching and Touch ID 1Password sign-in\n  link <address> [--title words] [--price words] [--note words] [--image address or file]  read a web page you are showing the user and keep its card, its picture, title and price, then print the Markdown line that draws it in your message\n  widgets [list | guide | add | change <id> | move <id> | remove <id> | try [<id>] | refresh <id> | reset]  read and change the widgets on Home, with add, change and try reading the widget as JSON on stdin; guide prints how to build one\n  guide [list | <topic>]  print the whole guide for something agents do now and then, with no home needed: canvas, widgets, pet, files-changed, work-mode, deploy or taste; list names them all\n  tell [main | <id>] [<words> | -]  inside a durable hobkin\'s turn only: message the main hobkin or another durable hobkin, or with nothing after it, list who you can reach\n  review <map | code | show | show-code | note | again | open | action> <json | ->  inside the turn of a review\'s own agent only: read its review\'s map or a node\'s lines, move the user\'s view, keep a note on the review, request a fresh review, get a native Markdown link, or ask for a confirmed review action, with the arguments as one JSON object, or - to read it from stdin\n  schedule [list | make | cancel <id> | pause <id> | resume <id> | run <id>]  inside a run hobkin started on Claude Code only: keep schedules for yourself, as the hobkin_schedule tool does, with make reading the schedule as JSON on stdin\n  memory [list [kind] | get <name> | search <words> [--kind kind] | add | change | forget <name> | restore <name> | suggest]  read what hobkin remembers about the user, as the hobkin_recall tool does, never a private memory outside a durable hobkin\'s turn; inside one, save too, with add and change reading the memory as JSON on stdin; suggest hands one to the main hobkin from a run\n  session --tier fast|mid|high|max [--engine claude --model alias --effort level] [--title name] [--cwd directory] [--keep | --wake] [--approved] [--machine name|any [--needs tool,...] [--revision rev]]  hand the brief on stdin to an owned job on its tier, or pin a local job to Claude Code; session --help lists choices and host support; with --keep starts it as a durable hobkin that stays and waits for the user, and with --wake gives the main agent a turn when it ends; with --machine it runs on a paired machine in the compute pool instead, with the tools it needs there and, with --revision, the checkout\'s code at that commit, and its report comes back the same way\n  pool [list | pair <name> (--ssh <destination> [--remote-command <line>] | --local <worker home>) --code <code> [--slots n] | allow <name> <path> | deny <name> <path> | slots <name> <n> | line <name> <n> | revoke <name> | remove <name> | refresh [name] | jobs | job <id> | cancel <id> | tick]  the compute pool on this Mac: pair the user\'s other machines, allow each its projects, set its slots and how many more jobs it may hold waiting, and see or cancel what runs there, as JSON\n  worker [init | op | show] [--home folder]  on another machine: make it a worker the Mac can pair with, as an unprivileged user, and answer the Mac\'s requests over SSH\n');
+    output.write('Usage: hobkin [command] [options]\n  version  print the version hobkin runs\n  init | routines | status | history  [--home directory]\n  routines templates  list the routine templates setup offers, hobkin\'s and yours from routines/templates, as JSON\n  reports [delete ID... | catch-up]  list the Reports inventory as JSON, delete by ID, or queue one short catch-up report over the unread ones\n  reports catch-up status [--json]  inspect one-shot queue, running state or its exact result without requesting work\n  open reports --briefing [--json]  inspect the actual mounted Reports Briefing\n  reports list [--unread] [--title TEXT] [--routine ID] [--kind all|scheduled|done] [--category SLUG] [--json]  list matching report titles, IDs and read states, newest first\n  reports show ID [--short|--full] [--json]  read a saved report (full by default), without changing its read state\n  reports latest [--unread] [--short|--full] [--json]  read the newest matching report; takes the same title, routine, kind and category filters as list\n  dream [status | on | off | config | now [--foundation | --history [--days N | --all]] | undo [<id>]]  show dreaming status, turn dreaming on or off, queue a dream pass (or historical backfill), or undo a completed dream; dream config --help documents settings and open dream report|recalibration\n  telemetry [--days n]  print what happened in hobkin as JSON, from this machine only, 30 days by default\n  telemetry <view> [--days n]  print one view of those events as JSON, such as questions, interruptions or presence; telemetry help lists them all\n  models report [--days n] [--explain]  compare local model outcomes and costs, 30 days by default (180 maximum); unused means completed with no decision in the window; dispatches and responses cannot be attributed to finished runs\n  telemetry upload [on | off | status]  turn the upload of usage events to hobkin\'s server on or off, on by default once this machine is enrolled, or say what goes and where\n  feedback [list | on | off | delete <id>]  list the feedback reports and their state, turn sending on or off, or delete a report here and on the server\n  wins [--days n]  print what got done each day as JSON: work merged, decisions made and the days in a row, 7 days by default\n  setup  check what Hobkin needs, change nothing, and say how to fix what is missing\n  skill [install [--to folder]]  print a skill that teaches other agents to work with hobkin, or install it where agents load skills, ~/.pi/agent/skills by default\n  remind <text> --on YYYY-MM-DD [--from name]  save a reminder that hobkin brings up on that day\n  remember <text> [--from name]  hand hobkin\'s main agent a fact or preference to keep\n  decide [routine <id> | work <project> <item> | --from name]  file the question on stdin as JSON in Decisions\n  pending  print what is waiting on the user, across every routine and work mode, as JSON\n  work [help | status | start | stop | pause | resume | add | trigger | cancel | ...]  drive work mode; work help lists it all\n  proof check <spec.tla> [--cfg file] [--project slug] [--item id] [--head sha] [--workers n] [--minutes n]  parse a TLA+ spec with SANY, check its model with TLC and prove it with TLAPS when it has a proof, and record the run in proofs/\n  proof stop <id> | proof setup  stop a proof run, or download the pinned TLC into tools/tla\n  learning [on | off | clear <id> | clear all | answer <id> yes|later|no]  show what Hobkin learned, set it, remove lessons or answer a proposal\n  profile [name <text> | call <text> | email <text> | clear [name | call | email]]  show or set who the user is and what to call them\n  canvas show <url> | draw <file|-> | read | save [path] | close | guide  [--title text] [--hobkin id]  show a page or a drawing on a canvas, the main one or a durable hobkin, by writing the files the running app follows; guide prints how to draw one, with no home needed\n  browser <open|read|click|fill|type|press|scroll|wait|screenshot|console|signin|batch|run|help> [...]  drive Hobkin\'s native Canvas browser directly from any agent or shell, including multi-command batching and Touch ID 1Password sign-in\n  link <address> [--title words] [--price words] [--note words] [--image address or file]  read a web page you are showing the user and keep its card, its picture, title and price, then print the Markdown line that draws it in your message\n  widgets [list | guide | add | change <id> | move <id> | remove <id> | try [<id>] | refresh <id> | reset]  read and change the widgets on Home, with add, change and try reading the widget as JSON on stdin; guide prints how to build one\n  guide [list | <topic>]  print the whole guide for something agents do now and then, with no home needed: canvas, widgets, pet, files-changed, work-mode, deploy or taste; list names them all\n  tell [main | <id>] [<words> | -]  inside a durable hobkin\'s turn only: message the main hobkin or another durable hobkin, or with nothing after it, list who you can reach\n  review <map | code | show | show-code | note | again | open | action> <json | ->  inside the turn of a review\'s own agent only: read its review\'s map or a node\'s lines, move the user\'s view, keep a note on the review, request a fresh review, get a native Markdown link, or ask for a confirmed review action, with the arguments as one JSON object, or - to read it from stdin\n  schedule [list | make | cancel <id> | pause <id> | resume <id> | run <id>]  inside a run hobkin started on Claude Code only: keep schedules for yourself, as the hobkin_schedule tool does, with make reading the schedule as JSON on stdin\n  memory [list [kind] | get <name> | search <words> [--kind kind] | add | change | forget <name> | restore <name> | suggest]  read what hobkin remembers about the user, as the hobkin_recall tool does, never a private memory outside a durable hobkin\'s turn; inside one, save too, with add and change reading the memory as JSON on stdin; suggest hands one to the main hobkin from a run\n  session --tier fast|mid|high|max [--engine claude --model alias --effort level] [--title name] [--cwd directory] [--keep | --wake] [--approved] [--machine name|any [--needs tool,...] [--revision rev]]  hand the brief on stdin to an owned job on its tier, or pin a local job to Claude Code; session --help lists choices and host support; with --keep starts it as a durable hobkin that stays and waits for the user, and with --wake gives the main agent a turn when it ends; with --machine it runs on a paired machine in the compute pool instead, with the tools it needs there and, with --revision, the checkout\'s code at that commit, and its report comes back the same way\n  pool [list | pair <name> (--ssh <destination> [--remote-command <line>] | --local <worker home>) --code <code> [--slots n] | allow <name> <path> | deny <name> <path> | slots <name> <n> | line <name> <n> | revoke <name> | remove <name> | refresh [name] | jobs | job <id> | cancel <id> | tick]  the compute pool on this Mac: pair the user\'s other machines, allow each its projects, set its slots and how many more jobs it may hold waiting, and see or cancel what runs there, as JSON\n  worker [init | op | show] [--home folder]  on another machine: make it a worker the Mac can pair with, as an unprivileged user, and answer the Mac\'s requests over SSH\n');
     output.write('  routines list | show ID | next [--days 7] [--json]  inspect native routines, upcoming occurrences and published report IDs without running them\n');
     output.write('  history list | search TEXT  discover earlier main and durable conversations by safe title or badge; requires running host. Private first-message titles are withheld.\n');
+    output.write('  digest list | show NOTICE [--json]  read recorded digest notices without generating a new digest\n');
     output.write('  reports saved-run REPORT_ID [--json]  inspect a saved job’s steps without printing its private transcript; requires the running host\n');
+    output.write(`  ${REPORT_SETTINGS_HELP}\n`);
     output.write('  ludicrous status | tiers | check PROJECT | plan show RUN [--json]  inspect state, tiers, a folder or the running host’s published plan; never starts or approves work\n');
     output.write('  ludicrous preflight | plan | answers | go | resume | stop | follow  use ludicrous --help for exact arguments. Starting planners and approving a build are separate confirmed actions.\n');
     output.write((await import('./agent-commands.mjs')).AGENT_COMMANDS_HELP);
@@ -206,6 +224,11 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     const sent = await runChatSend(options.root, options.args.slice(1), { action: options.args[0] === 'send' ? undefined : options.args[0] });
     output.write(sent.help ?? `${JSON.stringify(sent.result)}\n`);
     return sent.code;
+  }
+  if (options.command === 'open' && options.args[0] === 'dream') {
+    const { openDreamDestination } = await import('./dream/command.mjs');
+    output.write(await openDreamDestination(options.root, options.args.slice(1)));
+    return 0;
   }
   if (options.command === 'actions' && !['discuss','local-test','open','review','link'].includes(options.args[0])) {
     const {runDecisionOperator}=await import('./decision-operator-client.mjs');
@@ -376,6 +399,10 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write(`${JSON.stringify(await runActionCommand(options.root, options.args, dependencies.input ?? process.stdin), null, 2)}\n`);
     return 0;
   }
+  if (options.command === 'digest') {
+    const { readDigestCommand } = await import('./digest-reader.mjs');
+    return readDigestCommand(options.root, options.args, output);
+  }
   if (options.command === 'pending') {
     const { readPending } = await import('./pending-read.mjs');
     const { total, groups } = readPending(options.root);
@@ -418,7 +445,17 @@ export async function main(args = process.argv.slice(2), output = process.stdout
   if (options.command === 'dream') {
     const { readDream, requestDream, setDream, undoDream } = await import('./dream.mjs');
     const [action = 'status', ...rest] = options.args;
+    if (['help', '-h', '--help'].includes(action) || (action === 'config' && rest.length === 1 && ['help', '--help', '-h'].includes(rest[0]))) {
+      const { DREAM_CONFIG_HELP } = await import('./dream/command.mjs');
+      output.write(DREAM_CONFIG_HELP);
+      return 0;
+    }
     const home = workspaceRoot(options.root);
+    if (action === 'config') {
+      const { dreamConfig } = await import('./dream/command.mjs');
+      output.write(`${JSON.stringify(await dreamConfig(options.root, rest), null, 2)}\n`);
+      return 0;
+    }
     if (action === 'status' && !rest.length) {
       output.write(`${JSON.stringify(readDream(home), null, 2)}\n`);
       return 0;
@@ -430,19 +467,17 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     if (action === 'now') {
       let mode = 'incremental';
       let days = 30;
-      const flags = [...rest];
-      while (flags.length) {
-        const flag = flags.shift();
-        if (flag === '--history') mode = 'history';
-        else if (flag === '--all') { mode = 'history'; days = null; }
-        else if (flag === '--days' && flags.length) {
-          const parsed = Number(flags.shift());
-          if (!Number.isInteger(parsed) || parsed < 1) throw Error('Usage: hobkin dream now [--history [--days n | --all]]');
-          days = parsed;
-        } else {
-          throw Error('Usage: hobkin dream now [--history [--days n | --all]]');
-        }
-      }
+      const usage = 'Usage: hobkin dream now [--foundation | --history [--days N | --all]]';
+      if (rest.length === 1 && rest[0] === '--foundation') {
+        mode = 'foundation'; days = null;
+      } else if (rest.length === 1 && rest[0] === '--all') {
+        mode = 'history'; days = null;
+      } else if (rest[0] === '--history') {
+        mode = 'history';
+        if (rest.length === 2 && rest[1] === '--all') days = null;
+        else if (rest.length === 3 && rest[1] === '--days' && Number.isInteger(Number(rest[2])) && Number(rest[2]) >= 1) days = Number(rest[2]);
+        else if (rest.length !== 1) throw Error(usage);
+      } else if (rest.length) throw Error(usage);
       output.write(`${JSON.stringify(requestDream(home, { mode, days }), null, 2)}\n`);
       return 0;
     }
@@ -450,12 +485,16 @@ export async function main(args = process.argv.slice(2), output = process.stdout
       output.write(`${JSON.stringify(undoDream(home, rest[0]), null, 2)}\n`);
       return 0;
     }
-    throw Error('Usage: hobkin dream [status | on | off | now [--history [--days n | --all]] | undo [<id>]]');
+    throw Error('Usage: hobkin dream [status | on | off | config | now [--foundation | --history [--days N | --all]] | undo [<id>]]');
   }
   if (options.command === 'reports') {
+    if (reportSettingsAction(options.args)) {
+      output.write(await runReportSettings(options.root, options.args));
+      return 0;
+    }
     if (reportReaderAction(options.args[0])) return readReportCommand(options.root, options.args, output);
     if (options.args[0] === 'help' && options.args.length === 1) {
-      output.write(`Usage: hobkin ${REPORT_READER_HELP}\n`);
+      output.write(`Usage: hobkin ${REPORT_READER_HELP}\n  reports catch-up  queue one catch-up; does not report completion\n  reports catch-up status [--json]  inspect one-shot state or exact result\n  open reports --briefing [--json]  inspect the mounted Briefing\n  ${REPORT_SETTINGS_HELP}\n`);
       return 0;
     }
     const inventory = () => readLocalView(options.root).reports;
@@ -467,12 +506,18 @@ export async function main(args = process.argv.slice(2), output = process.stdout
       return 0;
     }
     const [action, ...ids] = options.args;
+    if (action === 'catch-up' && options.plain) throw Error('Usage: hobkin reports catch-up [status [--json] | config ...]');
+    if (action === 'catch-up' && ids[0] === 'status' && (ids.length === 1 || ids.length === 2 && ids[1] === '--json')) {
+      const { catchUpRequestStatus } = await import('./catch-up-request.mjs');
+      output.write(`${JSON.stringify(catchUpRequestStatus(options.root), null, 2)}\n`);
+      return 0;
+    }
     if (action === 'catch-up' && !ids.length) {
       const { requestCatchUp } = await import('./catch-up.mjs');
       output.write(`${JSON.stringify(requestCatchUp(options.root), null, 2)}\n`);
       return 0;
     }
-    if (action !== 'delete' || !ids.length) throw Error('Usage: hobkin reports [delete ID... | catch-up]');
+    if (action !== 'delete' || !ids.length) throw Error('Usage: hobkin reports [delete ID... | catch-up [status]]');
 
     const before = inventory();
     const known = new Set(before.map(report => report.id));

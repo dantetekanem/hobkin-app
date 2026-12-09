@@ -1,4 +1,3 @@
-import { join } from 'node:path'
 import { Unavailable } from './commands.ts'
 import { listLauncher, type Launcher, type LauncherRun } from './launcher-models.ts'
 
@@ -80,15 +79,16 @@ export async function configLauncher(root: string): Promise<Launcher | undefined
  * is kept. So reading the config makes it first, the same way, for a home that has none; one that has it is only read.
  */
 export async function configDeps(root: string): Promise<Pick<UseLauncherDeps, 'validate' | 'read' | 'write'>> {
-  const { atomicJson, initialize, validateConfig } = await import('hobkin/src/cli/config.mjs')
+  const { updateConfig, initialize, validateConfig } = await import('hobkin/src/cli/config.mjs')
   const { validateLauncher } = await import('hobkin/src/cli/launcher.mjs')
-  const { resolveDataRoot } = await import('hobkin/src/cli/migration/admission.mjs')
   return {
     validate: (launcher) => validateLauncher(launcher),
     read: () => ({ ...initialize(root, { cwd: root }) }),
     write: (config) => {
-      validateConfig(config, { allowLegacyHarness: true })
-      atomicJson(join(resolveDataRoot(root), 'config.json'), config)
+      updateConfig(root, current => {
+        if (current.launcher !== undefined) throw new Unavailable('The hobkin config already names a launcher.')
+        return validateConfig({ ...current, launcher: config.launcher }, { allowLegacyHarness: true })
+      })
     },
   }
 }

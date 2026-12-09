@@ -1,3 +1,4 @@
+import { isBriefingAction, isBriefingView, type BriefingReceipt } from 'hobkin/src/cli/report-briefing-contract.mjs'
 import { matchesActionWindow, type ActionWindowAction, type ActionWindowReceipt } from 'hobkin/src/cli/action-window-contract.mjs'
 import { isBrowseReportsAction, matchesBrowseReports, type BrowseReportsAction, type BrowseReportsReceipt } from 'hobkin/src/cli/report-browse-contract.mjs'
 import type { HomeGuide } from '#shared/protocol/ui-drive-home.ts'
@@ -75,6 +76,7 @@ interface WindowPort {
   driveQuestion?(action:QuestionWindowAction,before:UiDriveObservation,signal:AbortSignal):QuestionWindowReceipt | undefined
   openChat?(action: ChatWindowAction, before:UiDriveObservation, mayAct:()=>boolean): ((next:UiDriveObservation)=>ChatWindowReceipt|'pending'|'unavailable') | undefined
   openHistory?(action: HistoryWindowAction, before: UiDriveObservation, mayAct: () => boolean): ((next: UiDriveObservation) => 'pending'|'landed'|'unavailable') | undefined
+  openBriefing?(before:UiDriveObservation,mayAct:()=>boolean): ((next:UiDriveObservation)=>BriefingReceipt|'pending'|'unavailable')|undefined
   openActions?(action:ActionWindowAction,before:UiDriveObservation,mayAct:()=>boolean): ((next:UiDriveObservation)=>ActionWindowReceipt|'pending'|'unavailable')|undefined
   openReportBrowse?(action:BrowseReportsAction,before:UiDriveObservation,mayAct:()=>boolean): ((next:UiDriveObservation)=>BrowseReportsReceipt|'pending'|'unavailable')|undefined
   openReport?(action: OpenReportAction, before: UiDriveObservation, mayAct: () => boolean): ReportLanding | undefined
@@ -441,8 +443,8 @@ export function createUiDrive(port: WindowPort) {
         return fail('timeout','The requested Action Items view was not observed in time.')
       } finally { watchReport=undefined;busy=false }
     }
-    if (action.kind === 'open-report' || action.kind === 'report-browse') {
-      if (!(action.kind === 'open-report' ? isUiDriveReportAction(action) && port.openReport : isBrowseReportsAction(action) && port.openReportBrowse) || !currentWindow(before) || protectedView(before) || before.surface) return unavailable()
+    if (action.kind === 'open-report' || action.kind === 'report-browse' || action.kind === 'report-briefing') {
+      if (!(action.kind === 'open-report' ? isUiDriveReportAction(action) && port.openReport : action.kind === 'report-briefing' ? isBriefingAction(action) && port.openBriefing : isBrowseReportsAction(action) && port.openReportBrowse) || !currentWindow(before) || protectedView(before) || before.surface) return unavailable()
       busy = true
       const routeAt = routeChanges, intentAt = port.takeover?.(), deadline = now() + 2500
       let owner = before.screen === 'reports' ? before.owner : null
@@ -460,6 +462,28 @@ export function createUiDrive(port: WindowPort) {
           before.routeKey !== 'reports' && routeChanges === routeAt + 1 && currentRoute() === 'reports')
       try {
         if (!mayAct()) return stale()
+        if (action.kind === 'report-briefing') {
+          const inspect=port.openBriefing?.(before,mayAct)
+          if (!inspect) return unavailable()
+          do {
+            const next=capture()
+            if (covered) return unavailable()
+            if (!mayAct() || currentRoute()!=='reports') return stale()
+            if (next.screen==='reports' && currentWindow(next)) {
+              const status=inspect(next)
+              if (!mayAct()) return stale()
+              if (status==='unavailable') return unavailable()
+              if (status!=='pending') {
+                const after=capture()
+                if (!mayAct() || !currentWindow(after) || after.owner!==next.owner || after.selection!==null) return stale()
+                const view:UiDriveView={screen:'reports',revision,visible:true,focus:null,overlay:null,selection:null,overlayStack:[],reportBriefing:status}
+                return isBriefingView(view) ? {ok:true,view} : unavailable()
+              }
+            }
+            await port.wait()
+          } while (now()<deadline)
+          return fail('timeout','The Reports Briefing was not observed in time.')
+        }
         if (action.kind === 'report-browse') {
           const browse = port.openReportBrowse?.(action,before,mayAct)
           if (!browse) return unavailable()

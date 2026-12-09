@@ -30,6 +30,15 @@ function running(pid) {
   }
 }
 
+/** The current live lock identity, for retained observations of a particular process. */
+export function liveHomeLock(directory) {
+  try {
+    const holder = JSON.parse(readFileSync(holderPath(directory), 'utf8'));
+    return typeof holder.lock === 'string' && holder.lock === lockNow(directory)
+      && Number.isSafeInteger(holder.pid) && holder.pid > 0 && running(holder.pid) ? holder.lock : null;
+  } catch { return null; }
+}
+
 /** The lock is there, and the process that wrote it down as its own no longer runs. */
 export function lockHolderGone(directory) {
   const lock = lockNow(directory);

@@ -623,7 +623,7 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
     <StageProvider value={stage}>
       <MotionConfig reducedMotion={reduced ? 'always' : 'never'}>
         <EntranceContext.Provider value={entrance}>
-          <div ref={root} tabIndex={-1} className="rv" data-reduced={reduced} data-treatment={treatment} data-far="false" data-farther="false" data-entrance={entrance?.quiet ? 'quiet' : undefined} data-rv-root>
+          <div ref={root} tabIndex={-1} className="rv" data-reduced={reduced} data-treatment={treatment} data-far="false" data-farther="false" data-entrance={entrance?.quiet ? 'quiet' : undefined} data-rv-root data-digest-loaded-review={live && !waiting ? review.id : undefined} data-digest-loaded-head={live && !waiting ? review.change.head : undefined}>
             {/* Graph or Code (spec 071): the graph with its story, outline, dock and code panel, or the code view, which
                 has its own line at the bottom with the switch, the input under the lines and the review's short words.
                 While the graph waits for its change review, the progress of that review shows in its place. */}

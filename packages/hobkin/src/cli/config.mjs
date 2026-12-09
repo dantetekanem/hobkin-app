@@ -2,6 +2,7 @@ import fs, { closeSync, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, o
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { cadences, routinesFolder, validateBinding } from './schedules.mjs';
 import { validateLauncher } from './launcher.mjs';
 import { validateLauncherExcludeTools } from './launcher-profile.mjs';
@@ -40,6 +41,34 @@ export function atomicJson(file, value, { exclusive = false } = {}) {
   }
 }
 
+// All supported native config writers cooperate on this short synchronous edit. SQLite's write
+// transaction holds an OS lock until close (or process death). The database holds no config data;
+// keep its inode stable, never unlink it. This is not a filesystem-wide CAS against other editors.
+export function updateConfig(root, edit) {
+  const home = resolveDataRoot(root);
+  const directory = join(home, 'config-write');
+  try { mkdirSync(directory, { mode: 0o700 }); }
+  catch (error) { if (error.code !== 'EEXIST') throw error; }
+  const stat = lstatSync(directory);
+  if (!stat.isDirectory() || stat.mode & 0o077) throw Error('Hobkin configuration lock directory must be private.');
+  const lock = join(directory, 'lock.sqlite');
+  const existing = lstatSync(lock, { throwIfNoEntry: false });
+  if (existing && !existing.isFile()) throw Error('Hobkin configuration lock must be a regular file.');
+  const db = new DatabaseSync(lock);
+  try {
+    try { db.exec('PRAGMA busy_timeout = 0; BEGIN IMMEDIATE'); }
+    catch (error) {
+      if (error.errcode === 5 || error.errcode === 6) throw Error('Hobkin configuration is busy; read again before changing it.');
+      throw error;
+    }
+    const next = edit(loadConfig(home));
+    atomicJson(join(home, 'config.json'), next);
+    return next;
+  } finally {
+    db.close();
+  }
+}
+
 export function loadConfig(root) {
   root = resolveDataRoot(root);
   const file = join(root, 'config.json');
@@ -72,7 +101,7 @@ function settingOn(root, name) {
 }
 
 function setSetting(root, name, enabled) {
-  atomicJson(join(resolveDataRoot(root), 'config.json'), { ...loadConfig(root), [name]: { enabled } });
+  updateConfig(root, config => ({ ...config, [name]: { enabled } }));
   return { enabled };
 }
 
@@ -126,7 +155,7 @@ export function readPersona(root) {
 
 export function setPersona(root, persona) {
   persona = validatePersona(persona);
-  atomicJson(join(resolveDataRoot(root), 'config.json'), { ...loadConfig(root), persona });
+  updateConfig(root, config => ({ ...config, persona }));
   return persona;
 }
 
@@ -139,9 +168,11 @@ export function readResourceSelection(root, candidates) {
 export function setResourceSelection(root, selection, candidates) {
   selection = validateResourceSelection(selection);
   resolveResourcePolicy(selection, 'main', candidates);
-  const config = { ...loadConfig(root), resourceSelection: selection };
-  if (Buffer.byteLength(`${JSON.stringify(config, null, 2)}\n`) > 65536) throw Error('Resource selection exceeds bounded configuration size.');
-  atomicJson(join(resolveDataRoot(root), 'config.json'), config);
+  updateConfig(root, current => {
+    const config = { ...current, resourceSelection: selection };
+    if (Buffer.byteLength(`${JSON.stringify(config, null, 2)}\n`) > 65536) throw Error('Resource selection exceeds bounded configuration size.');
+    return config;
+  });
   return selection;
 }
 
@@ -150,12 +181,12 @@ export const readSelection = root => normalizeSelection(loadConfig(root).resourc
 
 /** Turns ids on or off for one kind, checked against a catalog, and keeps the result in config.json within its bound. */
 export function applySelection(root, change, catalog) {
-  const current = loadConfig(root);
-  const resourceSelection = changeSelection(normalizeSelection(current.resourceSelection), change, catalog);
-  const config = { ...current, resourceSelection };
-  if (Buffer.byteLength(`${JSON.stringify(config, null, 2)}\n`) > 65536) throw Error('Resource selection exceeds bounded configuration size.');
-  atomicJson(join(resolveDataRoot(root), 'config.json'), config);
-  return resourceSelection;
+  return updateConfig(root, current => {
+    const resourceSelection = changeSelection(normalizeSelection(current.resourceSelection), change, catalog);
+    const config = { ...current, resourceSelection };
+    if (Buffer.byteLength(`${JSON.stringify(config, null, 2)}\n`) > 65536) throw Error('Resource selection exceeds bounded configuration size.');
+    return config;
+  }).resourceSelection;
 }
 
 /**

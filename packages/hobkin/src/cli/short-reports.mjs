@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { atomicJson, loadConfig } from './config.mjs';
+import { loadConfig, updateConfig } from './config.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
 import { fixedParts } from './report-editor.mjs';
 import { deletedReportIds, readerText, readShortReport, saveShortReport } from './reports.mjs';
@@ -45,11 +45,14 @@ export function readShortReports(root) {
 }
 
 /** The user's word on short reports. Turning it on counts from now, and turning it on again keeps the time it was first turned on. */
-export function setShortReports(root, on, now = Date.now()) {
+export function setShortReports(root, on, now = Date.now(), guard) {
   if (typeof on !== 'boolean') throw Error('Short reports are on or off.');
-  const before = readShortReports(root);
-  const shortReports = on ? { enabled: true, since: before.on ? before.since : new Date(now).toISOString() } : { enabled: false };
-  atomicJson(join(resolveDataRoot(root), 'config.json'), { ...loadConfig(root), shortReports });
+  updateConfig(root, config => {
+    guard?.();
+    const before = readShortReports(root);
+    const shortReports = on ? { enabled: true, since: before.on ? before.since : new Date(now).toISOString() } : { enabled: false };
+    return { ...config, shortReports };
+  });
   return { on };
 }
 

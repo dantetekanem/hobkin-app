@@ -134,7 +134,12 @@ export function requestDream(root, { mode = 'incremental', days = 30 } = {}) {
   const span = days === null ? null : (Number.isInteger(days) && days > 0 ? Math.min(days, 3650) : 30);
   atomicJson(asked, { version: 1, mode, days: span, at: new Date().toISOString() });
   return {
-    message: mode === 'history'
+    queued: true,
+    mode,
+    days: span,
+    message: mode === 'foundation'
+      ? 'Asked hobkin for a foundation dream across all routine history. It starts within a second while hobkin runs.'
+      : mode === 'history'
       ? `Asked hobkin to rebuild memories and routine compiles from ${span ? `the last ${span} days of ` : 'all '}history. It starts within a second while hobkin runs.`
       : 'Asked hobkin to start dreaming now. It starts within a second while hobkin runs.',
   };

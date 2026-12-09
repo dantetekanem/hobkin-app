@@ -11,6 +11,7 @@ import { Unavailable, type HostHandlers } from './commands.ts'
 export interface CatchUpRuntime {
   readCatchUp?: (root: string) => Promise<CatchUpState> | CatchUpState
   setCatchUp?: (root: string, change: { daily?: string | null; pileUp?: number | null }) => Promise<CatchUpState> | CatchUpState
+  keptCatchUp?: (root: string) => { daily: string; pileUp: number }
   startCatchUp?: (root: string, app: unknown) => Promise<{ message: string }> | { message: string }
 }
 
@@ -45,18 +46,20 @@ export function catchUpHandlers({ app, runtime = loadHobkinCatchUp }: CatchUpSea
   const refresh = (current: CatchUpApp) => current.refresh?.().catch(() => {})
   return {
     'reports.catchup.read': async () => {
-      const { readCatchUp } = await runtime()
+      const { readCatchUp, keptCatchUp } = await runtime()
       if (!readCatchUp) throw new Unavailable(UNAVAILABLE)
-      return readCatchUp(app().runtime.directory)
+      const root = app().runtime.directory
+      const state = await readCatchUp(root)
+      return keptCatchUp ? { ...state, kept: keptCatchUp(root) } : state
     },
     'reports.catchup.set': async (change) => {
-      const { setCatchUp } = await runtime()
+      const { setCatchUp, keptCatchUp } = await runtime()
       if (!setCatchUp) throw new Unavailable(UNAVAILABLE)
       const current = app()
       // hobkin's refusal is passed on as it said it.
       const saved = await setCatchUp(current.runtime.directory, change)
       await refresh(current)
-      return saved
+      return keptCatchUp ? { ...saved, kept: keptCatchUp(current.runtime.directory) } : saved
     },
     'reports.catchup.run': async () => {
       const { startCatchUp } = await runtime()

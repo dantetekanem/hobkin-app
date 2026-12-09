@@ -59,7 +59,7 @@ let changes = 0
 
 /** The settings as given, and the kept values updated from each trigger that is on. */
 function settled(state: CatchUpState, kept: CatchUpSettingsState['kept']) {
-  return { state, kept: { daily: state.daily ?? kept.daily, pileUp: state.pileUp ?? kept.pileUp } }
+  return { state, kept: { daily: state.daily ?? state.kept?.daily ?? kept.daily, pileUp: state.pileUp ?? state.kept?.pileUp ?? kept.pileUp } }
 }
 
 export const useCatchUp = create<CatchUpSettingsState>()((set, get) => ({
