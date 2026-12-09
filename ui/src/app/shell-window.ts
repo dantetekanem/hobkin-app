@@ -321,15 +321,39 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
       // may own an uncommitted draft. Never read their values to try to decide for them.
       const retainedComposer = active?.matches('[data-chat-side] [data-part="composer"] textarea[aria-label="Message hobkin"]') ||
         (view.screen === 'agent' && active?.getAttribute('data-agent-input') === view.openAgent && view.openAgent !== null)
-      if ((active?.matches('input, textarea, [contenteditable="true"], iframe') && !retainedComposer) || before.focus === 'canvas' || before.focus === 'web-page' || !['world','agent','digest','project','proof','mind','settings','integrations'].includes(view.screen)) return
+      const reportBack = action.op === 'back' && view.screen === 'reports'
+      const reportSeat = reportBack ? source() : null
+      const reportState = reportBack ? useReports.getState() : null
+      const reportId = reportState?.openId ?? null
+      const reportOwner = reportBack && before.owner ? before.owner as HTMLElement : null
+      const readers = reportOwner?.querySelectorAll<HTMLElement>('[data-reader]') ?? []
+      const homeStop = (stop: {screen:string;about?:string} | undefined) => stop?.screen === 'home' && stop.about === undefined
+      if ((active?.matches('input, textarea, [contenteditable="true"], iframe') && !retainedComposer) || before.focus === 'canvas' || before.focus === 'web-page' || (!['world','agent','digest','project','proof','mind','settings','integrations'].includes(view.screen) && !reportBack)) return
       if (action.op === 'back' && view.screen !== 'mind' && !view.trail.length) return
+      if (reportBack && (
+        !reportSeat || reportSeat.home === null || !reportState || reportState.sample || !reportId || !known({screen:'reports',id:reportId}) ||
+        before.screen !== 'reports' || before.routeKey !== 'reports' || before.selection !== `reports:${reportId}` ||
+        before.selectedEntity?.kind !== 'report' || before.selectedEntity?.id !== reportId ||
+        !homeStop(view.trail.at(-1)) ||
+        before.overlay || before.overlayStack?.length || before.surface || readers.length !== 1 ||
+        readers[0]!.getAttribute('data-reader') !== reportId || readers[0]!.querySelectorAll('[data-saved-run]').length > 0
+      )) return
       const destination = view.screen === 'mind' ? view.mindReturn : view.trail.at(-1)
       if (destination && 'about' in destination && destination.about && !known({screen:destination.screen, id:destination.about})) return
+      const sameReportSeat = () => {
+        const current = source()
+        return !!reportSeat && !!current && current.home === reportSeat.home && current.owner === reportSeat.owner && current.epoch === reportSeat.epoch
+      }
+      if (reportBack && !sameReportSeat()) return
       if (view.screen === 'mind') toggleMind()
       else if (action.op === 'back') view.back()
       else view.leave()
       const to = stopOf(useView.getState())
-      return arrived({screen:to.screen,id:to.about})
+      const landed = arrived({screen:to.screen,id:to.about})
+      if (!reportBack) return landed
+      return observed => sameReportSeat() && observed.visible && observed.screen === 'home' && observed.routeKey === 'home' &&
+        observed.owner !== null && (observed.owner as HTMLElement).getAttribute('data-ui-drive-content') === 'home' &&
+        !observed.overlay && !observed.overlayStack?.length && !observed.surface && landed(observed)
     }
     return
   }
