@@ -82,7 +82,7 @@ export function parseArguments(args) {
   let namedWork = false;
   while (values.length) {
     const flag = values.shift();
-    if (options.command === 'work' && !options.args.length && !flag.startsWith('-')) namedWork = isNamedWork([flag, ...values]);
+    if (options.command === 'work' && !options.args.length && !flag.startsWith('-')) namedWork = isNamedWork([flag, ...values]) || ['project','discover','setup','goal'].includes(flag);
     if (flag === '--home' && values[0] && !values[0].startsWith('-')) {
       options.root = resolve(values.shift());
       options.explicitRoot = true;

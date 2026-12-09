@@ -13,6 +13,9 @@ import { offersView } from './land-offer.mjs';
 import { assertLaunch, recordWatch } from './launches.mjs';
 import { readMachines, recordMachines, toolsFound } from './machines.mjs';
 import { findItem, findProject, nameOf } from './names.mjs';
+import { parseWorkProjectSetup, runWorkProjectSetup } from './project-setup.mjs';
+import { parseWorkProjectDetail, runWorkProjectDetail } from './project-detail.mjs';
+import { parseWorkProjectGoals, runWorkProjectGoals, PROJECT_GOAL_HELP } from './goal-command.mjs';
 import { NAMED_WORK_HELP, isNamedWork, runNamedWork } from './named-commands.mjs';
 import { ownerReadiness } from './offline-owner-view.mjs';
 import { oneRead } from './one-read.mjs';
@@ -68,7 +71,12 @@ Used by agents inside a run, with JSON on stdin:
   propose, progress, tree <project>    a project; a look's place; a test tree
   yolo <project> [item], deployed <project> <commit>  readiness; live check
   machines, guide <project> [study]    a look's state machines; a run guide
-${NAMED_WORK_HELP}`;
+${NAMED_WORK_HELP}
+  project inspect PATH | project new PATH --kind code|goal [--wants-file -] [--yolo] [--confirm VERSION]
+  discover FOLDER --list | setup FOLDER --pick PATH [--pick PATH ...] [--confirm VERSION]
+  New/setup preview first; repeat exact request with confirmation version; native approval still required.
+  project show PROJECT
+${PROJECT_GOAL_HELP}`;
 // What the tab and an agent asking need, and a long plan would otherwise fill the status.
 const MAX_PLAN_SENT = 50;
 // No main agent hears a command's reply, so a note or a review asked here waits in the queue whatever the mode.
@@ -356,6 +364,13 @@ async function proofsCommand(root, [word, reference], { gh, proofTools }) {
 
 /** These take no lock. They only append or rewrite `mode.json`, and the owner picks that up on its next tick. */
 export async function runWorkCommand(requestedRoot, [action, ...args], input, { state, brief, gh, proofTools } = {}) {
+  const words=[action,...args];
+  const setup=parseWorkProjectSetup(words);
+  if(setup) return runWorkProjectSetup(requestedRoot,setup,{input});
+  const detail=parseWorkProjectDetail(words);
+  if(detail) return runWorkProjectDetail(requestedRoot,detail);
+  const goal=parseWorkProjectGoals(words);
+  if(goal) return runWorkProjectGoals(requestedRoot,goal);
   if (isNamedWork([action, ...args])) return runNamedWork(requestedRoot, [action, ...args]);
   const root = resolveDataRoot(requestedRoot);
   switch (action) {
@@ -426,8 +441,10 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
     case 'agents': return reply(`Up to ${setAgents(root, Number(args[0])).agents} agents may run at once, from the next start.`);
     case 'tokens': return reply(`The daily limit is ${tokenLabel(setDailyTokens(root, Number(args[0])).dailyTokens)} fresh tokens, from now on.`);
     case 'auto': {
-      if (!args[0]) return { autoPick: readMode(root).autoPick };
-      const { autoPick } = chooseAutoPick(root, autoPickFrom(args[0]));
+      if (!args.length) return { autoPick: readMode(root).autoPick };
+      if (args.length !== 1) throw Error('Say auto on or auto off.');
+      const { autoPick, enabled } = chooseAutoPick(root, autoPickFrom(args[0]));
+      if (!enabled) return reply(`Auto-pick is ${autoPick ? 'on' : 'off'} for when Work mode is started. Work mode stays off.`);
       return reply(autoPick ? 'Auto-pick is on. The top of the queue starts by itself.' : 'Auto-pick is off. Work mode stays on, and only what is triggered runs.');
     }
     case 'reviews': {

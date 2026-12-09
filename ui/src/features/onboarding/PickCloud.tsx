@@ -6,6 +6,7 @@ import { Kbd } from '@/components/ui/kbd.tsx'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { cloudWayOn, matching, ownOption, shownOf, togglePick } from './picks.ts'
+import type { ProjectFolder } from '#shared/protocol/setup.ts'
 import './story.css'
 
 interface PickCloudProps {
@@ -13,6 +14,8 @@ interface PickCloudProps {
   label: string
   /** Everything there is to pick from. */
   options: readonly string[]
+  /** Only the live setup project's actual offer binds exact child paths to its bubbles. */
+  projectFolders?: readonly ProjectFolder[]
   /** `loading`: the options are on their way. `none`: there are none, and `note` says why. */
   state: 'loading' | 'ready' | 'none'
   note?: string
@@ -43,7 +46,7 @@ const ARRIVE = { step: 0.012, atMost: 28 }
  * something is picked, in the place Skip has while nothing is. A bubble picked with the pointer gives the keyboard back
  * to the field, so Enter goes on.
  */
-export function PickCloud({ label, options, state, note, initial, allowOwn, remark, top, onAnswer, still }: PickCloudProps) {
+export function PickCloud({ label, options, projectFolders, state, note, initial, allowOwn, remark, top, onAnswer, still }: PickCloudProps) {
   const id = useId()
   const field = useRef<HTMLInputElement | null>(null)
   const [typed, setTyped] = useState('')
@@ -80,6 +83,7 @@ export function PickCloud({ label, options, state, note, initial, allowOwn, rema
   return (
     <motion.form
       onSubmit={submit}
+      data-setup-project-form={projectFolders ? 'projects' : undefined}
       noValidate
       aria-label={label}
       initial={{ opacity: 0 }}
@@ -93,6 +97,8 @@ export function PickCloud({ label, options, state, note, initial, allowOwn, rema
           {shown.map((option, index) => {
             const on = picked.includes(option)
             const wait = Math.min(index, ARRIVE.atMost) * ARRIVE.step
+            const matches = projectFolders?.filter(folder => folder.name === option)
+            const path = matches?.length === 1 ? matches[0]?.path : undefined
             return (
               <motion.span
                 key={option}
@@ -106,6 +112,7 @@ export function PickCloud({ label, options, state, note, initial, allowOwn, rema
                   <button
                     type="button"
                     aria-pressed={on}
+                    data-setup-project-path={path}
                     onClick={(event) => {
                       setPicked((ones) => togglePick(ones, option))
                       // A click by the pointer, not by a key on the bubble itself.
@@ -129,6 +136,7 @@ export function PickCloud({ label, options, state, note, initial, allowOwn, rema
           </label>
           <input
             ref={field}
+            data-setup-project-input={projectFolders ? '' : undefined}
             id={id}
             type="text"
             value={typed}

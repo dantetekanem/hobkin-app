@@ -275,7 +275,7 @@ function IslandButton({ island, zone, fresh, pointing, onOpen }: IslandButtonPro
   const spoken = [project.name, merged, working, ...zone.facts, 'Opens its page.'].filter((part) => part !== null).join('. ')
 
   return (
-    <button type="button" data-stop="" {...pointing} data-tip-use="world" onClick={onOpen} aria-label={spoken} className="world-island-button absolute left-0 top-0 rounded-full" style={plotStyle(island)}>
+    <button type="button" data-stop="" {...pointing} data-tip-use="world" data-world-island={island.slug} onClick={onOpen} aria-label={spoken} className="world-island-button absolute left-0 top-0 rounded-full" style={plotStyle(island)}>
       <span className="world-name" style={nameStyle(island)}>
         <span className="block truncate font-heading text-[13px] font-semibold leading-[1.25]">{project.name}</span>
         {island.room >= ROOM_FOR_FACTS ? (
@@ -311,6 +311,8 @@ function Worker({ place, agent, live, still, travels, pointing, onOpen }: Worker
       type="button"
       data-stop=""
       data-world-agent={place.id}
+      data-world-slug={place.slug}
+      data-world-started-at={agent.startedAt}
       {...pointing}
       data-live={live || undefined}
       onClick={onOpen}
@@ -572,7 +574,7 @@ function Globe({ world, activity, metrics, onProject }: GlobeProps) {
   const stale = world.connection === 'offline' || world.connection === 'connecting'
 
   return (
-    <section ref={section} onFocus={followFocus} onBlur={releaseFocus} aria-label="Work world" className="relative">
+    <section ref={section} onFocus={followFocus} onBlur={releaseFocus} aria-label="Work world" data-world-drive-root={world.fresh ? world.sourceIdentity : undefined} className="relative">
       <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="eyebrow">Work world · {plural(charted.length, 'island')}</h2>

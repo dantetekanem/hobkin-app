@@ -209,12 +209,14 @@ test('entity openers require a current live row AND matching rendered selection,
       snapshot:{ connection:'connected', schedules:['first','second'].map(id => ({ id, title:'Twin routine', enabled:false, cadence:'daily', at:'12:00', timezone:'UTC', harness:'pi', model:null, effort:'medium', cwd:'', context:[], path:'', prompt:'' })), reports:[{id:'r1', title:'Report', outcome:'completed',body:'Test'}] },
     })
     for (const [target, screen, id] of [['project','project','slug'], ['proof','proof','p1'], ['digest','digest','d1'], ['report','reports','r1'], ['routine','routines','second']] as const) {
-      useView.setState({screen:'home', trail:[]})
-      expect(shell.shell({kind:'shell', op:'open-target', target, id:'missing'}, obs)).toBeUndefined()
-      expect(useView.getState().screen).toBe('home')
+      const start = target==='proof' ? {...obs,screen:'project',routeKey:'project:slug',selection:'project:slug'} : obs
+      if(target==='proof') useView.getState().openProject('slug')
+      else useView.setState({screen:'home',trail:[]})
+      expect(shell.shell({kind:'shell', op:'open-target', target, id:'missing'}, start)).toBeUndefined()
+      expect(useView.getState().screen).toBe(start.screen)
       const schedules = hostStore.getState().snapshot.schedules, runs = hostStore.getState().snapshot.runs
       const routineState = useRoutines.getState().data
-      const landed = shell.shell({kind:'shell', op:'open-target', target, id}, obs)
+      const landed = shell.shell({kind:'shell', op:'open-target', target, id}, start)
       expect(typeof landed).toBe('function')
       if (target === 'routine') {
         expect(useRoutines.getState().openId).toBe('second')

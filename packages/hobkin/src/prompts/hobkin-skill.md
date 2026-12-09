@@ -80,6 +80,9 @@ These read saved state. They start nothing and call no model:
 | `hobkin widgets` | Home's widgets as JSON, in the order Home draws them, each command widget with how it last ran. `hobkin widgets guide` says how to build one, with recipes. |
 | `hobkin work status` | Work mode in short, as JSON: on or off, any pause and why, tokens, limits and what is next. `forecast` says about how many jobs it would start in the next 8 hours if on, by priority, and what holds the number down. |
 | `hobkin work projects`, `items [project]` | Each project with its level, state and counts, or each item with its `grade`, `state`, `branch`, `attempts`, `lastError`, `summary`, `proof` and `left`. `--state` narrows them. |
+| `hobkin work discovery list`, `discovery inspect SLUG` | Read exact known proposals, skipped and dropped projects. `open work --section discovery --item SLUG` focuses its row without taking it. |
+| `hobkin work project inspect PATH`, `discover FOLDER --list` | Preview registration and eligible folder picks; no files are selected, changed or registered. `work project show SLUG` shows the exact live project's facts and offered route IDs. |
+| `hobkin work goal list SLUG`, `goal show SLUG GOAL` | Exact saved goals, linked planner, phase and task progress. `open project SLUG --goal GOAL [--planner]` navigates only. |
 | `hobkin work running`, `queue`, `attention` | Each agent, the plan in order, and what is waiting on the user. |
 | `hobkin work search <text>` | Finds projects by name or path, and items by title, summary, `left` or last error. |
 | `hobkin work ready` | What can land, pinned to its commit, and why the rest cannot. For an explicit merge order use `ready explicit`: agent ratings do not hold back that order. Required checks and host protections still apply. |
@@ -96,6 +99,9 @@ These read saved state. They start nothing and call no model:
 | `hobkin work help` | Every work mode command. A project is its name, slug or path. |
 
 These change things. Use them only when the user asked, except the three in Hand hobkin what matters:
+
+For live Work projects, `discovery take|skip SLUG` and `issues SLUG off|labeled|all` are exact native-confirmed changes (`--preview` shows the current target). `work project new PATH --kind code|goal [--wants-file -] [--yolo]` and `work setup FOLDER --pick PATH` preview first; repeat the exact arguments with the returned `--confirm VERSION` and the native user approval. They do not start Work. `work goal add SLUG WORDS` creates a goal and starts its linked planner; `goal pause|resume|remove SLUG GOAL` uses the exact known goal (`--preview` supported). Removal confirms and drops waiting tasks only. Never interpret a preview, a focused control, or admission of a planner conversation without a run as completed work.
+
 
 | Command | Effect |
 | --- | --- |

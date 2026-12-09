@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {mountedActionWindow} from '../src/app/action-window.ts'
+import {useView} from '../src/app/view-store.ts'
 import {remembered} from '../src/app/location.ts'
 import {hostStore} from '../src/lib/host/client.ts'
 import {initialHostState} from '../src/lib/host/state.ts'
@@ -16,8 +17,9 @@ const filed={id:'deploy',key:null,from:'fixture',question:'Deploy fixture?',tldr
 test('only the drawn committed card can attach an unsent discussion or attest the displayed local-test preview',t=>{
   const original=Object.getOwnPropertyDescriptor(globalThis,'CSS')
   if(!original)Object.defineProperty(globalThis,'CSS',{configurable:true,value:{escape:(value:string)=>value}})
+  const priorView=useView.getState()
   const previous=useActionItems.getState(), priorReply=useReportReply.getState().report, priorRemembered=remembered.getState().action
-  t.after(()=>{hostStore.setState(initialHostState,true);useActionItems.setState(previous,true);useReportReply.setState({report:priorReply});remembered.setState({action:priorRemembered});if(!original)Reflect.deleteProperty(globalThis,'CSS')})
+  t.after(()=>{useView.setState(priorView,true);hostStore.setState(initialHostState,true);useActionItems.setState(previous,true);useReportReply.setState({report:priorReply});remembered.setState({action:priorRemembered});if(!original)Reflect.deleteProperty(globalThis,'CSS')})
   hostStore.setState({...initialHostState,home:'/fixture',link:'open',owner:{state:'live',limits:{images:4,imageBytes:1000000}},snapshotReady:true,snapshot:{connection:'connected',decisions:[filed]}},true)
   const rows=hostRows({decisions:[filed]})
   useActionItems.setState({sample:false,rows,answering:[]})
@@ -37,6 +39,9 @@ test('only the drawn committed card can attach an unsent discussion or attest th
   bindLocalTest(details,{generation:1,loading:false,info,labels,refresh(){refreshes++}})
   const observation:UiDriveObservation={screen:'actions',routeKey:'actions',owner,visible:true,focus:null,overlay:null,selection:'actions:deploy',controls:[]}
   const open=mountedActionWindow((element):element is HTMLElement=>!!element)
+  useView.getState().openProject('rpsleague')
+  const opened=open({kind:'actions-window',op:'open',id:'deploy'},{...observation,screen:'project',routeKey:'project:rpsleague',selection:'project:rpsleague'},()=>true)!
+  const first=opened(observation);const selected=first==='pending'?opened(observation):first;assert.ok(typeof selected==='object'&&selected.rows[0]?.id==='deploy');assert.equal(useView.getState().screen,'actions');assert.equal(discussions,0)
   const discussion=open({kind:'actions-window',op:'discuss',id:'deploy'},observation,()=>true)!
   assert.ok(discussion(observation)!=='unavailable');assert.equal(discussions,1)
   assert.equal(useReportReply.getState().report?.id,'deploy')

@@ -1,3 +1,8 @@
+import { isSetupProjectAction, isSetupProjectView, type SetupProjectAction } from 'hobkin/src/cli/work/setup-project-window-contract.mjs'
+import { isUiDriveGoalWindowAction, type OpenGoalWindowAction, type GoalWindowReceipt } from 'hobkin/src/cli/work/goal-window-contract.mjs'
+import { isGoalWindowView } from 'hobkin/src/cli/work/goal-window-view.mjs'
+import { isUiDriveProjectWindowAction, type OpenProjectWindowAction, type ProjectWindowReceipt } from 'hobkin/src/cli/work/project-window-contract.mjs'
+import { isProjectWindowView } from 'hobkin/src/cli/work/project-window-view.mjs'
 import { voiceSettingsAction, type VoiceSettingsFocusAction, type VoiceSettingsFocusReceipt } from 'hobkin/src/cli/voice-settings-contract.mjs'
 import { isVoiceFocusView, isVoiceWindowAction, isVoiceWindowView, type VoiceWindowAction, type VoiceWindowReceipt } from 'hobkin/src/cli/voice-window-contract.mjs'
 import { isBrowserChromeAction, isBrowserChromeView, type BrowserChromeAction, type BrowserChromeReceipt } from '../../packages/hobkin/src/cli/browser-chrome-contract.mjs'
@@ -56,7 +61,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
+export type UiDriveAction = SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -138,10 +143,13 @@ export interface UiDriveView {
   home?: HomeProjection
   homeChoice?: HomeChoice
   homeGuide?: HomeGuide
+  setupProject?: SetupProjectAction
   reportBrowse?: BrowseReportsReceipt
   reportBriefing?: BriefingReceipt
   collection?: CollectionDestination
   work?: WorkReceipt
+  projectWindow?: ProjectWindowReceipt
+  goalWindow?: GoalWindowReceipt
   ludicrous?: LudicrousReceipt
   /** Request-only layout evidence, never on ordinary reads. */
   layout?: LayoutReceipt
@@ -198,6 +206,7 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
     case 'browser-chrome': return isBrowserChromeAction(value)
     case 'canvas-toolbar': return isCanvasToolbarAction(value)
     case 'open-file': return isFileWindowAction(value)
+    case 'setup-project-window': return isSetupProjectAction(value)
     case 'home-guide': return keys(value,'kind','surface','op') && (value.surface==='tour' && ['show','open','next','back','skip','done'].includes(value.op as string) || value.surface==='tip' && ['show','close'].includes(value.op as string))
     case 'home-show': return keys(value, 'kind')
     case 'home-choose': return keys(value, 'kind', 'ref') && isUiDriveRef(value.ref)
@@ -215,6 +224,8 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
     case 'open-report': return isUiDriveReportAction(value)
     case 'open-collection': return isCollectionAction(value)
     case 'layout': return isUiDriveLayoutAction(value)
+    case 'open-goal-window': return isUiDriveGoalWindowAction(value)
+    case 'open-project-window': return isUiDriveProjectWindowAction(value)
     case 'open-work': return isUiDriveWorkAction(value)
     default: return isUiDriveSettingsAction(value)
   }
@@ -321,6 +332,7 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (Object.hasOwn(value, 'voice')) return isVoiceWindowView(value)
   if (Object.hasOwn(value, 'browserChrome')) return isBrowserChromeView(value)
   if (Object.hasOwn(value, 'canvasToolbar')) return isCanvasToolbarView(value)
+  if (Object.hasOwn(value,'setupProject')) return isSetupProjectView(value)
   if (Object.hasOwn(value,'homeGuide')) return isHomeGuideView(value)
   if (Object.hasOwn(value,'homeChoice')) return isHomeChoiceView(value)
   if (Object.hasOwn(value, 'home')) return isHomeWindowView(value)
@@ -333,6 +345,8 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (Object.hasOwn(value, 'reportBrowse')) return isBrowseReportsView(value)
   if (Object.hasOwn(value, 'report')) return isUiDriveReportView(value)
   if (Object.hasOwn(value, 'layout')) return isUiDriveLayoutView(value)
+  if (Object.hasOwn(value, 'goalWindow')) return isGoalWindowView(value)
+  if (Object.hasOwn(value, 'projectWindow')) return isProjectWindowView(value)
   if (Object.hasOwn(value, 'work')) return isUiDriveWorkView(value)
   if (Object.hasOwn(value, 'settings')) return isUiDriveSettingsView(value)
   if (Object.hasOwn(value, 'ludicrous')) return isUiDriveLudicrousView(value)

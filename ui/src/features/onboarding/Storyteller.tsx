@@ -30,7 +30,8 @@ import { FACE, footBelow, type Seat, type Viewport } from './face-size.ts'
 import { FollowUps } from './FollowUps.tsx'
 import { NeedsPanel } from './NeedsPanel.tsx'
 import { PickCloud } from './PickCloud.tsx'
-import { foldersPicked, pickedAnswer, picksOf } from './picks.ts'
+import { pickedAnswer, picksOf } from './picks.ts'
+import { bindProjectQuestionCancel, exactProjectPicks, retainedProjectNames } from './project-pick-offer.ts'
 import { PiPanel } from './PiPanel.tsx'
 import { checksWanted, goalAnswersOf, goalQuestions, GOAL_WORDS, goalsOf, projectStart, setupAnswersOf } from './goals.ts'
 import { SAMPLE_PROJECTS, startingReply } from './questions.ts'
@@ -291,25 +292,25 @@ const LOOKING: Bubbles = { state: 'loading', options: [], folders: [] }
  */
 function useBubbles(ask: PickAsk | null, hasHost: boolean): Bubbles {
   const folder = ask && 'projectsIn' in ask.from ? ask.from.projectsIn : null
-  const [found, setFound] = useState<Bubbles>(LOOKING)
+  const [found, setFound] = useState<{ folder: string; bubbles: Bubbles } | null>(null)
 
   useEffect(() => {
+    setFound(null)
     if (folder === null || !hasHost) return
     let current = true
-    setFound(LOOKING)
 
     runCommand('setup.projects', { folder }).then(
       ({ projects }) => {
         if (!current) return
         const names = projects.map(({ name }) => name)
         if (names.length) {
-          setFound({ state: 'ready', options: names, folders: projects })
+          setFound({ folder, bubbles: { state: 'ready', options: names, folders: projects } })
           return
         }
-        setFound({ state: 'none', options: [], folders: [], note: `I found no folders in ${folder}. Go back to name another one, or skip.` })
+        setFound({ folder, bubbles: { state: 'none', options: [], folders: [], note: `I found no folders in ${folder}. Go back to name another one, or skip.` } })
       },
       (error: unknown) => {
-        if (current) setFound({ state: 'none', options: [], folders: [], note: reasonOf(error) })
+        if (current) setFound({ folder, bubbles: { state: 'none', options: [], folders: [], note: reasonOf(error) } })
       },
     )
     return () => {
@@ -320,7 +321,8 @@ function useBubbles(ask: PickAsk | null, hasHost: boolean): Bubbles {
   if (!ask) return LOOKING
   if ('options' in ask.from) return { state: 'ready', options: ask.from.options, folders: [] }
   // Made-up ones have nowhere to be, and nothing is handed to work mode without a host.
-  return hasHost ? found : { state: 'ready', options: SAMPLE_PROJECTS, folders: [] }
+  // A new parent never gets the previous parent's same-name options, even before the effect runs.
+  return hasHost ? (found?.folder === folder ? found.bubbles : LOOKING) : { state: 'ready', options: SAMPLE_PROJECTS, folders: [] }
 }
 
 /** What the setup saved the last time it ran, so its fields start from it when it runs again. Asked once, as it opens. */
@@ -798,6 +800,19 @@ export function Storyteller() {
     return [...picked.map((goal) => GOAL_WORDS[goal].bubble), ...(answers.own ?? [])]
   }
   const bubbles = useBubbles(picking, hasHost)
+  const offeredFolder = picking && 'projectsIn' in picking.from ? picking.from.projectsIn : null
+  const projectsOffer = useMemo(() => offeredFolder !== null && bubbles.state !== 'loading'
+    ? { folder: offeredFolder, projects: bubbles.folders } : null, [offeredFolder, bubbles])
+  const offerNow = useRef(projectsOffer)
+  useLayoutEffect(() => { offerNow.current = projectsOffer }, [projectsOffer])
+  const projectQuestion = hasHost && !busy && !signingIn
+    ? asking?.kind === 'input' && asking.field.kind === 'reply' && asking.field.question === 'projects-folder'
+      ? 'projects-folder' : picking?.question === 'projects' && projectsOffer ? 'projects' : undefined
+    : undefined
+  useLayoutEffect(() => {
+    if (!root.current || !projectQuestion) return
+    return bindProjectQuestionCancel(root.current, back)
+  })
   const pet = usePet()
   // A list that is given takes bubbles of the user's own. Projects are only the ones that are there.
   const ownAllowed = picking !== null && 'options' in picking.from
@@ -812,9 +827,14 @@ export function Storyteller() {
       if (chosenGoals.goals.length) loadCards(chosenGoals.goals)
       return
     }
-    if ('projectsIn' in ask.from) {
-      picks.current = foldersPicked(picked, bubbles.folders)
-      handToWork(ask.from.projectsIn, picks.current)
+    if ('projectsIn' in ask.from && hasHost) {
+      // An exiting cloud or a replacement parent is not authority to save a root.
+      const state = useSetup.getState()
+      if (!state.open || state.tale.at !== tale.at || state.answers.replies['projects-folder']?.trim() !== ask.from.projectsIn || !projectsOffer) return
+      const exact = exactProjectPicks(projectsOffer, offerNow.current, ask.from.projectsIn, picked)
+      if (exact === null) return
+      picks.current = exact
+      handToWork(ask.from.projectsIn, exact)
     }
     replied(ask.question, pickedAnswer(picked))
   }
@@ -928,6 +948,7 @@ export function Storyteller() {
         aria-modal="true"
         aria-label="Set up hobkin"
         data-ui-drive-overlay="setup"
+        data-setup-project-question={projectQuestion}
         tabIndex={-1}
         onKeyDownCapture={onKeyDownCapture}
         onClick={onClick}
@@ -992,12 +1013,15 @@ export function Storyteller() {
           ) : null}
           {picking ? (
             <PickCloud
-              key={`${tale.at}:${bubbles.state}`}
+              key={`${tale.at}:${bubbles.state}:${projectsOffer?.folder ?? ''}`}
               label={spokenText(line)}
               options={bubbles.options}
+              projectFolders={projectsOffer && hasHost ? projectsOffer.projects : undefined}
               state={bubbles.state}
               note={bubbles.note}
-              initial={picking.question === 'goals' ? goalsBefore() : picksOf(startingReply(answers, earlier, picking.question), bubbles.options, ownAllowed)}
+              initial={picking.question === 'goals' ? goalsBefore() : projectsOffer && hasHost
+                ? retainedProjectNames(answers.replies['projects'] !== undefined ? picks.current : earlier?.projects ?? [], bubbles.folders)
+                : picksOf(startingReply(answers, earlier, picking.question), bubbles.options, ownAllowed)}
               allowOwn={ownAllowed}
               remark={picking.note}
               top={stage.y + footBelow(stage.scale) + 28}

@@ -148,7 +148,7 @@ function GoalLine({ slug, row, live }: { slug: string; row: GoalRow; live: boole
   }
 
   return (
-    <div role="group" aria-label={`Goal: ${row.title}. ${row.standing}.`} data-goal={row.id} className="flex flex-col gap-2 rounded-2xl bg-background px-3.5 py-2.5">
+    <div role="group" aria-label={`Goal: ${row.title}. ${row.standing}.`} data-goal={row.id} data-goal-project={live ? slug : undefined} data-goal-planner={live ? planner ?? undefined : undefined} tabIndex={-1} className="flex flex-col gap-2 rounded-2xl bg-background px-3.5 py-2.5">
       <div className="flex items-start gap-3">
         <Chip tone={phase.tone} className="mt-0.5">
           {phase.label}
@@ -161,7 +161,7 @@ function GoalLine({ slug, row, live }: { slug: string; row: GoalRow; live: boole
         </span>
         <div className="flex shrink-0 items-center gap-1">
           {planner ? (
-            <Button variant="outline" size="sm" data-stop="" onClick={openConversation}>
+            <Button variant="outline" size="sm" data-stop="" data-goal-conversation={live ? planner : undefined} onClick={openConversation}>
               <MessageSquare aria-hidden="true" />
               Conversation
             </Button>

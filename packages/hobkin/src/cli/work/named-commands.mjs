@@ -3,6 +3,8 @@ import { basename, dirname, join } from 'node:path';
 import { resolveDataRoot } from '../migration/admission.mjs';
 
 export const NAMED_WORK_HELP = `Live Work (exact keys; add --preview to changes; may need confirmation):
+  discovery list|inspect SLUG, discovery take|skip SLUG [--preview]
+  issues SLUG off|labeled|all [--preview]
   queue --details [--project SLUG], queue-row ROW  full queue and exact row
   start-now ROW, trigger|later|back --row ROW, cancel --run ID
   workload show, workload set KEY VALUE  current holds, forecast and settings
@@ -13,7 +15,7 @@ export const NAMED_WORK_HELP = `Live Work (exact keys; add --preview to changes;
 `;
 
 export function isNamedWork([verb, ...args]) {
-  return ['queue-row', 'start-now', 'workload'].includes(verb)
+  return ['queue-row', 'start-now', 'workload', 'discovery', 'issues'].includes(verb)
     || verb === 'queue' && args.includes('--details')
     || ['trigger', 'run', 'later', 'back'].includes(verb) && args.includes('--row')
     || verb === 'cancel' && args.includes('--run')
@@ -52,6 +54,8 @@ function settingValue(setting, value) {
 }
 
 export function parseNamedWork([verb, ...words]) {
+  if (verb === 'discovery' && words.length === 1 && words[0] === 'list') return {read:'discovery'};
+  if (verb === 'discovery' && words.length === 2 && words[0] === 'inspect' && selector(words[1])) return {read:'discovery', project:words[1]};
   if (verb === 'queue') {
     if (words.shift() !== '--details') invalid();
     if (!words.length) return { read: 'queue' };
@@ -66,7 +70,11 @@ export function parseNamedWork([verb, ...words]) {
   const preview = words.at(-1) === '--preview';
   if (preview) words.pop();
   let action;
-  if (verb === 'workload') {
+  if (verb === 'discovery' || verb === 'issues') {
+    const [project,value] = verb === 'discovery' ? [...words].reverse() : words;
+    if (words.length !== 2 || !selector(project) || !(verb === 'issues' ? ['off','labeled','all'] : ['take','skip']).includes(value)) invalid();
+    action = {action:verb === 'issues' ? 'issues' : 'proposal',project,value};
+  } else if (verb === 'workload') {
     const [op, setting, value] = words;
     if (words.length !== 3 || op !== 'set') invalid();
     action = { action: 'workload', setting, value: settingValue(setting, value) };
@@ -85,7 +93,7 @@ export function parseNamedWork([verb, ...words]) {
   return { action, preview };
 }
 
-async function hostContext(root) {
+export async function hostContext(root) {
   let home;
   try {
     home = await realpath(root);
@@ -192,17 +200,27 @@ function workloadReceipt(body) {
 function controlReceipt(body, action, preview) {
   const fail = () => { throw Error(preview ? 'Invalid Work preview receipt.' : 'Invalid Work control receipt. Inspect current state; no retry was made.'); };
   const statuses = {
-    'start-now': ['started', 'held', 'queued'], 'run-next': ['queued', 'held'], skip: ['updated'], back: ['updated'], cancel: ['cancel-requested'], workload: ['updated'], allow: ['updated'],
+    'start-now': ['started', 'held', 'queued'], 'run-next': ['queued', 'held'], skip: ['updated'], back: ['updated'], cancel: ['cancel-requested'], workload: ['updated'], allow: ['updated'], proposal:['updated'], issues:['updated'],
   };
   if (body.preview !== preview || body.action !== action.action || !selector(body.generation) || !(preview ? body.status === 'preview' : statuses[action.action].includes(body.status))) fail();
   if (body.reason !== undefined && !line(body.reason) || body.status === 'held' && !body.reason?.trim() || body.startedId !== undefined && !selector(body.startedId) || (body.status === 'started') !== Boolean(body.startedId)) fail();
-  return { ok: true, home: body.home, action: action.action, status: body.status, preview, generation: body.generation, ...(body.reason === undefined ? {} : { reason: body.reason }), ...(body.startedId === undefined ? {} : { startedId: body.startedId }) };
+  if (['proposal','issues'].includes(action.action)) {
+    const p=body.project;
+    if (!p || Object.keys(p).length!==6 || p.slug!==action.project || !line(p.name) || !nullable(p.path,line) || !nullable(p.remote,line) || !['chosen','proposed','skipped','dropped'].includes(p.state) || !['off','labeled','all'].includes(p.issues) || (action.action==='issues' && (p.state!=='chosen'||!preview&&p.issues!==action.value)) || (action.action==='proposal'&&!preview&&p.state!==(action.value==='take'?'chosen':'skipped'))) fail();
+  } else if (body.project!==undefined) fail();
+  return { ...(body.project ? {project:body.project} : {}), ok: true, home: body.home, action: action.action, status: body.status, preview, generation: body.generation, ...(body.reason === undefined ? {} : { reason: body.reason }), ...(body.startedId === undefined ? {} : { startedId: body.startedId }) };
 }
 
 /** One preview followed by one effect, bound to the exact observed state. Never repeat a mutation on transport failure. */
 export async function runNamedWork(root, args) {
   const command = parseNamedWork(args);
   const ctx = await hostContext(root);
+  if (command.read === 'discovery') {
+    const result = await ctx.request('/work/discovery');
+    if (!Array.isArray(result.projects) || typeof result.enabled!=='boolean' || !id(result.epoch) || new Set(result.projects.map(row=>row.slug)).size!==result.projects.length || result.projects.some(row=>!row||Object.keys(row).length!==7||!selector(row.slug)||!line(row.name)||!nullable(row.path,line)||!nullable(row.remote,line)||!['proposed','skipped','dropped'].includes(row.state)||!line(row.level)||!nullable(row.summary,line))) bad();
+    if (command.project) { const row = result.projects.filter(row => row.slug === command.project); if (row.length !== 1) throw Error('No exact discovery project.'); return {...result, projects:row}; }
+    return result;
+  }
   if (command.read === 'queue') {
     const query = command.project ? `?project=${encodeURIComponent(command.project)}` : '';
     return queueReceipt(await ctx.request(`/work/queue${query}`), command.project, command.row);

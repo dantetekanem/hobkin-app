@@ -1,3 +1,6 @@
+import { openSetupProjectQuestion } from './setup-project-window.ts'
+import { openMountedGoal } from './project-goal-window.ts'
+import { openMountedProject } from './project-window.ts'
 import { focusVoiceSettings } from '@/features/settings/voice-settings-window.ts'
 import { mountedVoiceWindow } from '@/features/voice/window.ts'
 import { openMountedBriefing } from './report-briefing-window.ts'
@@ -135,7 +138,7 @@ function observe(page: Document): UiDriveObservation {
   const sheet = layers?.top
   const workSheet = screen === 'work' && visible && content && !hold && !native &&
     !useSetup.getState().open && !useTour.getState().open && !useVoice.getState().open && !useView.getState().veil && !useView.getState().spotlight &&
-    overlayStack.length === 1 && sheet && (sheet.kind === 'detail-queue' || sheet.kind === 'detail-workload') &&
+    overlayStack.length === 1 && sheet && (sheet.kind === 'detail-queue' || sheet.kind === 'detail-workload' || sheet.kind === 'detail-discover' || sheet.kind === 'detail-new-project') &&
     drawn(sheet.node) && reachable(sheet.node) &&
     ![...page.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"], [role="listbox"]')].some(node => node !== sheet.node && !node.matches('[data-agents-dock]') && (drawn(node, true) || node.matches('dialog[open]') || (node.getClientRects().length > 0 && node.hasAttribute('data-starting-style')))) &&
     !page.activeElement?.matches('[role="combobox"][aria-expanded="true"]') ? sheet.kind : undefined
@@ -219,6 +222,12 @@ export function createMountedUiDrive(page: Document = document) {
       const {driveUpdate}=await import('@/features/update/window.ts')
       return driveUpdate(action,mayAct)
     },
+    setupProject: (action,before,mayAct) => {
+      const origin=hostStore.getState(), run=useSetup.getState().run
+      if(!isLive(origin)||!origin.snapshotReady||origin.snapshot.connection!=='connected'||!useSetup.getState().open)return
+      const current=()=>{const host=hostStore.getState(),setup=useSetup.getState();return mayAct()&&setup.open&&setup.run===run&&isLive(host)&&host.snapshotReady&&host.snapshot.connection==='connected'&&host.home===origin.home&&host.epoch===origin.epoch}
+      return openSetupProjectQuestion(action,before,page,node=>drawn(node)&&reachable(node),current)
+    },
     homeGuide: (surface,before) => {
       const host=hostStore.getState()
       if(!isLive(host)||!host.snapshotReady||host.snapshot.connection!=='connected'||!before.visible||before.surface) return
@@ -277,6 +286,8 @@ export function createMountedUiDrive(page: Document = document) {
     browserChrome: (action,before,mayAct) => mountedBrowserChrome(action,before,page,(node,disabled)=>drawn(node)&&reachable(node,disabled),mayAct),
     canvasToolbar: (action,before,mayAct) => mountedCanvasToolbar(action,before,page,(node,disabled)=>drawn(node)&&reachable(node,disabled),mayAct),
     openCanvas: (id, before, mayAct, pane) => openMountedCanvas(id, before, page, node => drawn(node) && reachable(node), mayAct, pane),
+    openGoalWindow:({kind,...destination},before,mayAct)=>openMountedGoal(destination,before,page,drawn,reachable,mayAct),
+    openProjectWindow: ({kind,...destination}, before, mayAct) => openMountedProject(destination,before,page,drawn,reachable,mayAct),
     openWork: (action, before, mayAct) => openMountedWork(action, before, page, drawn, reachable, mayAct),
     openLudicrous: (action, before, mayAct) => openMountedLudicrous(action, before, page, drawn, reachable, mayAct),
     shell: shell.shell, integrationCapabilities: shell.integrationCapabilities, takeover: () => takeover,
@@ -301,7 +312,7 @@ export function createMountedUiDrive(page: Document = document) {
       })]
       // Attribute observation is restricted to shell ownership and entitlement, never text or input values.
       const observer = new MutationObserver(changed)
-      observer.observe(page, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-ui-file-viewer', 'data-ui-file-generation', 'data-ui-file-status', 'data-ui-link-handoff', 'data-ui-link-target', 'data-ui-native-destination', 'data-ui-native-review', 'data-ui-native-address', 'data-review-id', 'data-file', 'href', 'data-active-canvas-screen', 'data-canvas-board', 'data-canvas-content', 'data-ui-home-control', 'data-ui-home-external', 'data-ui-home-draft', 'data-ui-home-selected', 'data-ui-home-tour', 'data-ui-home-tour-at', 'data-ui-home-guide', 'data-ui-home-tip', 'aria-pressed', 'data-ui-drive-content', 'data-ui-drive-selection', 'data-digest-review-head', 'data-digest-loaded-review', 'data-digest-loaded-head', 'data-ui-drive-entity-kind', 'data-ui-drive-entity-id', 'data-ui-drive-overlay', 'data-ui-drive-control', 'data-ui-drive-hold', 'data-detail', 'data-ui-drive-tab', 'data-ui-drive-integration-tab', 'data-ui-drive-integration', 'data-ui-drive-reviewed-frame', 'data-spotlight-key', 'data-chosen', 'data-ui-drive-shown-agent', 'data-agent-pane', 'data-agent-grid', 'data-layout-line', 'data-layout-after', 'data-layout-conversation-divider', 'data-resizing', 'aria-valuenow', 'data-ui-drive-agent', 'data-agent-row', 'data-base-ui-inert', 'data-ending-style', 'aria-hidden', 'aria-disabled', 'aria-expanded', 'aria-selected', 'aria-current', 'aria-checked', 'checked', 'data-open', 'data-closed', 'inert', 'hidden', 'disabled', 'role', 'open'] })
+      observer.observe(page, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-world-drive-root','data-world-island','data-world-agent','data-world-started-at','data-world-slug','data-project-drive-kind','data-project-drive-slug','data-ui-file-viewer', 'data-ui-file-generation', 'data-ui-file-status', 'data-ui-link-handoff', 'data-ui-link-target', 'data-ui-native-destination', 'data-ui-native-review', 'data-ui-native-address', 'data-review-id', 'data-file', 'href', 'data-active-canvas-screen', 'data-canvas-board', 'data-canvas-content', 'data-ui-home-control', 'data-ui-home-external', 'data-ui-home-draft', 'data-ui-home-selected', 'data-ui-home-tour', 'data-ui-home-tour-at', 'data-ui-home-guide', 'data-ui-home-tip', 'aria-pressed', 'data-ui-drive-content', 'data-ui-drive-selection', 'data-digest-review-head', 'data-digest-loaded-review', 'data-digest-loaded-head', 'data-ui-drive-entity-kind', 'data-ui-drive-entity-id', 'data-ui-drive-overlay', 'data-ui-drive-control', 'data-ui-drive-hold', 'data-detail', 'data-ui-drive-tab', 'data-ui-drive-integration-tab', 'data-ui-drive-integration', 'data-ui-drive-reviewed-frame', 'data-spotlight-key', 'data-chosen', 'data-ui-drive-shown-agent', 'data-agent-pane', 'data-agent-grid', 'data-layout-line', 'data-layout-after', 'data-layout-conversation-divider', 'data-resizing', 'aria-valuenow', 'data-ui-drive-agent', 'data-agent-row', 'data-base-ui-inert', 'data-ending-style', 'aria-hidden', 'aria-disabled', 'aria-expanded', 'aria-selected', 'aria-current', 'aria-checked', 'checked', 'data-open', 'data-closed', 'inert', 'hidden', 'disabled', 'role', 'open'] })
       const events = ['focusin', 'focusout', 'visibilitychange', 'change', 'transitionend', 'animationend'] as const
       events.forEach(event => page.addEventListener(event, changed))
       const intentEvents = ['pointerdown','keydown','input'] as const

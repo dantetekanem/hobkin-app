@@ -23,7 +23,7 @@ export function worldFrom<A extends AgentIdentity>({ work, runs, agents, connect
     .sort((a, b) => GRADES.indexOf(a.priority) - GRADES.indexOf(b.priority))
     .map(project => ({
       project,
-      agents: assigned.filter(run => run.work?.slug === project.slug).map(run => ({ id: run.id, title: run.title, doing: presentations.get(run.id)?.doing ?? 'Activity unknown', presentation: presentations.get(run.id) })),
+      agents: assigned.filter(run => run.work?.slug === project.slug).map(run => ({ id: run.id, startedAt: run.startedAt, title: run.title, doing: presentations.get(run.id)?.doing ?? 'Activity unknown', presentation: presentations.get(run.id) })),
       queue: work.queue.filter(row => row.slug === project.slug),
       finished: work.finished.flatMap(group => group.changes).filter(change => change.slug === project.slug),
       facts: [project.state, ...(project.paused ? ['paused'] : []), `${project.open} open items`, `${project.prs} PRs`, `${project.branches} branches`, `${project.left} waiting for you`, `${project.unmerged} unmerged`, ...(project.lookError ? [`Last look failed: ${project.lookError}`] : []), 'Assessment unknown'],

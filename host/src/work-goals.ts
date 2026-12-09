@@ -22,7 +22,7 @@ export interface GoalsSeat {
 const brief = readPromptFile(new URL('./work-goal.md', import.meta.url))
 
 /** A taken project's name and the folder its goal is planned in: the one it was added from, or hobkin's clone of it. */
-function takenProject(root: string, slug: string): { name: string; folder: string } {
+export function takenProject(root: string, slug: string): { name: string; folder: string } {
   const project = readProjects(root).find((known) => known.slug === slug)
   if (project?.state !== 'chosen') throw new Unavailable(`Work mode has not taken ${slug}, so it takes no goal.`)
 
@@ -50,25 +50,30 @@ function changedWords(state: GoalRecord['state'], dropped: readonly string[]): s
   return `Removed. ${tasks}; finished work, branches and PRs stay.`
 }
 
+/** The one canonical planner launch, also used by the revision-bound CLI. A saved goal and an admitted
+ * planner/turn are separate facts; merely opening the conversation is not a launch. */
+export async function startGoal(seat: GoalsSeat, slug: string, words: string) {
+  const root = seat.root()
+  const project = takenProject(root, slug)
+  const goal = addGoal(root, slug, words)
+  let hobkin: Awaited<ReturnType<GoalsSeat['start']>>
+  try {
+    hobkin = await seat.start({ cwd: project.folder, title: goalTitle(goal.words), text: goalBrief(goal, slug, project) })
+  } catch (error) {
+    // A goal nobody plans would wait on the page for good.
+    changeGoal(root, slug, goal.id, 'removed')
+    throw error
+  }
+  linkGoal(root, slug, goal.id, hobkin.id)
+  await seat.refresh()
+  return { goal: goal.id, hobkin: hobkin.id, run: hobkin.run }
+}
+
 export function goalHandlers(seat: GoalsSeat): Pick<HostHandlers, 'work.goal.add' | 'work.goal.change'> {
   return {
     'work.goal.add': async ({ slug, words }) => {
-      const root = seat.root()
-      const project = takenProject(root, slug)
-      const goal = addGoal(root, slug, words)
-
-      let hobkin: { id: string }
-      try {
-        hobkin = await seat.start({ cwd: project.folder, title: goalTitle(goal.words), text: goalBrief(goal, slug, project) })
-      } catch (error) {
-        // A goal nobody plans would wait on the page for good, so one whose hobkin could not start is not kept.
-        changeGoal(root, slug, goal.id, 'removed')
-        throw error
-      }
-
-      linkGoal(root, slug, goal.id, hobkin.id)
-      await seat.refresh()
-      return { goal: goal.id, hobkin: hobkin.id }
+      const { goal, hobkin } = await startGoal(seat, slug, words)
+      return { goal, hobkin }
     },
     'work.goal.change': async ({ slug, goal, state }) => {
       let dropped: string[]

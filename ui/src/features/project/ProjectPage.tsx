@@ -46,7 +46,7 @@ export function ProjectView({ slug, page, live, guide = NO_PRESS }: { slug: stri
   useStops(root)
 
   return (
-    <div ref={root} data-ui-drive-selection={live && page.kind !== 'unknown' ? slug : undefined} data-ui-drive-entity-kind="project" data-ui-drive-entity-id={live && page.kind !== 'unknown' ? slug : undefined} className={`${SCREEN_SCROLLER} pb-20`}>
+    <div ref={root} data-project-drive-kind={live ? page.kind : undefined} data-project-drive-slug={live ? slug : undefined} data-ui-drive-selection={live && page.kind !== 'unknown' ? slug : undefined} data-ui-drive-entity-kind="project" data-ui-drive-entity-id={live && page.kind !== 'unknown' ? slug : undefined} className={`${SCREEN_SCROLLER} pb-20`}>
       <div className={`${SCREEN_COLUMN} flex flex-col gap-10`}>
         {page.kind === 'taken' ? (
           <>

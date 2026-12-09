@@ -1,3 +1,8 @@
+import { isSetupProjectAction, matchesSetupProjectView } from 'hobkin/src/cli/work/setup-project-window-contract.mjs'
+import { isUiDriveGoalWindowAction,matchesGoalWindowReceipt } from 'hobkin/src/cli/work/goal-window-contract.mjs'
+import { isGoalWindowView } from 'hobkin/src/cli/work/goal-window-view.mjs'
+import { isUiDriveProjectWindowAction, matchesProjectWindowReceipt } from 'hobkin/src/cli/work/project-window-contract.mjs'
+import { isProjectWindowView } from 'hobkin/src/cli/work/project-window-view.mjs'
 import { voiceSettingsAction } from 'hobkin/src/cli/voice-settings-contract.mjs'
 import { matchesVoiceFocusView, matchesVoiceWindow, isVoiceWindowAction } from 'hobkin/src/cli/voice-window-contract.mjs'
 import { isBrowserChromeAction, matchesBrowserChromeView } from '../../packages/hobkin/src/cli/browser-chrome-contract.mjs'
@@ -48,6 +53,7 @@ interface WindowSeat {
   chrome: { owner: string; revision: string; expires: number; available: readonly string[] } | null
 }
 
+interface GoalBinding { identity:string; planner:string|null }
 interface Pending {
   socket: WebSocket
   seat: WindowSeat
@@ -56,6 +62,7 @@ interface Pending {
   canonicalHome: string
   expires: number
   collectionLifetime?: AbortSignal
+  goalBinding?: GoalBinding
   timer: NodeJS.Timeout
   resolve: (result: UiDriveResult) => void
 }
@@ -131,6 +138,7 @@ export class UiDrive {
   private readonly captureEpoch: () => string | null
   private readonly historyEpoch?: () => string | null
   private readonly integrationActive?: (id: string) => boolean
+  private readonly goalBinding?: (action: Extract<UiDriveAction,{kind:'open-goal-window'}>) => GoalBinding | null
   private readonly collectionLifetime?: (id: string, collection: string) => AbortSignal | undefined
   private readonly timeoutMs: number
   private canonical: string | null = null
@@ -138,12 +146,13 @@ export class UiDrive {
   private pending: Pending | null = null
   private closed = false
 
-  constructor({ root, captureEpoch, historyEpoch, integrationActive, collectionLifetime, timeoutMs = UI_DRIVE_TIMEOUT_MS }: { root: string; captureEpoch: () => string | null; historyEpoch?: () => string | null; integrationActive?: (id: string) => boolean; collectionLifetime?: (id: string, collection: string) => AbortSignal | undefined; timeoutMs?: number }) {
+  constructor({ root, captureEpoch, historyEpoch, integrationActive, collectionLifetime, goalBinding, timeoutMs = UI_DRIVE_TIMEOUT_MS }: { root: string; captureEpoch: () => string | null; historyEpoch?: () => string | null; integrationActive?: (id: string) => boolean; collectionLifetime?: (id: string, collection: string) => AbortSignal | undefined; goalBinding?: (action: Extract<UiDriveAction,{kind:'open-goal-window'}>) => GoalBinding | null; timeoutMs?: number }) {
     this.root = root
     this.captureEpoch = captureEpoch
     this.historyEpoch = historyEpoch
     this.integrationActive = integrationActive
     this.collectionLifetime = collectionLifetime
+    this.goalBinding = goalBinding
     this.timeoutMs = timeoutMs
     this.pinHome()
   }
@@ -199,6 +208,9 @@ export class UiDrive {
     if (action.kind === 'report-browse' && !isBrowseReportsAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-report' && !isUiDriveReportAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'layout' && !isUiDriveLayoutAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'open-goal-window' && !isUiDriveGoalWindowAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'open-project-window' && !isUiDriveProjectWindowAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'setup-project-window' && !isSetupProjectAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-work' && !isUiDriveWorkAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-ludicrous' && !isUiDriveLudicrousAction(action)) return uiDriveFailure('invalid')
     if(action.kind==='voice-window'&&!isVoiceWindowAction(action)||action.kind==='voice-settings-focus'&&!voiceSettingsAction(action))return uiDriveFailure('invalid')
@@ -232,6 +244,11 @@ export class UiDrive {
       if (!observedChrome || observedChrome.owner !== action.owner || observedChrome.revision !== action.revision || performance.now() >= observedChrome.expires) return uiDriveFailure('stale')
       if (!observedChrome.available.includes(action.control)) return uiDriveFailure('unavailable')
     }
+    let goalBinding:GoalBinding|undefined
+    if(action.kind==='open-goal-window' && this.goalBinding) {
+      try { goalBinding=this.goalBinding(action)??undefined } catch { return uiDriveFailure('stale') }
+      if(!goalBinding || action.planner && !goalBinding.planner) return uiDriveFailure('stale')
+    }
     const beforeLayout = seat.layout
     if (action.kind === 'layout' && action.op !== 'show') {
       if (!beforeLayout || beforeLayout.ref !== action.ref) return uiDriveFailure('stale')
@@ -241,7 +258,7 @@ export class UiDrive {
     const expires = performance.now() + this.timeoutMs
     const request: UiDriveRequest = { type: 'ui-request', id: randomUUID(), windowId: seat.id, home: this.root, action, expiresAt: Date.now() + this.timeoutMs }
     return new Promise(resolve => {
-      const call: Pending = { socket, seat, request, beforeLayout, canonicalHome, resolve, expires, collectionLifetime,
+      const call: Pending = { socket, seat, request, beforeLayout, canonicalHome, resolve, expires, collectionLifetime, goalBinding,
         timer: setTimeout(() => this.finish(call, uiDriveFailure('timeout')), this.timeoutMs),
       }
       this.pending = call
@@ -281,6 +298,12 @@ export class UiDrive {
       if (!matched) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')
       seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (action.kind === 'setup-project-window' || Object.hasOwn(view,'setupProject')) {
+      if (!matchesSetupProjectView(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
       return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
     }
     if (action.kind === 'actions-window' || Object.hasOwn(view,'actionItems')) {
@@ -376,6 +399,23 @@ export class UiDrive {
       return this.finish(call, { ok: true, windowId: seat.id, home: call.canonicalHome, view })
     }
     if (Object.hasOwn(view, 'layout')) return fail('invalid')
+    if (action.kind === 'open-goal-window' || Object.hasOwn(view,'goalWindow')) {
+      if (!isGoalWindowView(view)||!matchesGoalWindowReceipt(action,view.goalWindow)) return fail('invalid')
+      if (action.kind==='open-goal-window' && this.goalBinding) {
+        let current:GoalBinding|null
+        try {current=this.goalBinding(action)} catch {return fail('stale')}
+        if(!call.goalBinding || !current || current.identity!==call.goalBinding.identity || current.planner!==call.goalBinding.planner || (view.goalWindow.planner??null)!==current.planner) return fail('stale')
+      }
+      if(view.revision<seat.revision) return fail('stale')
+      seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (action.kind === 'open-project-window' || Object.hasOwn(view,'projectWindow')) {
+      if (!isProjectWindowView(view) || !matchesProjectWindowReceipt(action,view.projectWindow)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      return this.finish(call, {ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
     if (isUiDriveWorkAction(action)) {
       if (!isUiDriveWorkView(view) || !matchesWorkReceipt(action, view.work)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')

@@ -16,6 +16,7 @@ declare module 'hobkin/src/cli/work/goals.mjs' {
     updatedAt?: string
   }
 
+  export function goalRows(root: string, slug: string): import('#shared/protocol/work.ts').WorkGoal[]
   /** Every goal of a project, removed ones included, oldest first. */
   export function readGoals(root: string, slug: string): GoalRecord[]
   /** A new active goal in the user's words. Throws for no words, or more than 4000 characters. */
@@ -24,4 +25,8 @@ declare module 'hobkin/src/cli/work/goals.mjs' {
   export function linkGoal(root: string, slug: string, id: string, hobkin: string, now?: number): GoalRecord
   /** Pauses, resumes or removes it, with the titles of the waiting tasks a removal dropped. Throws as `linkGoal` does. */
   export function changeGoal(root: string, slug: string, id: string, state: GoalState, now?: number): { goal: GoalRecord; dropped: string[] }
+}
+
+declare module 'hobkin/src/cli/file-version.mjs' {
+  export function fileVersion(file: string): string | null
 }

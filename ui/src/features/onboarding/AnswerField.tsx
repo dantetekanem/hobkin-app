@@ -1,6 +1,7 @@
 import { ArrowUp } from 'lucide-react'
 import { motion } from 'motion/react'
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { bindProjectFolderStage } from './project-pick-offer.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
@@ -30,6 +31,12 @@ export function AnswerField({ ask, label, initial, onAnswer, still }: AnswerFiel
   const [value, setValue] = useState(initial)
   const [problem, setProblem] = useState<string | null>(null)
   const [keeping, setKeeping] = useState(false)
+  const projectFolder = ask.field.kind === 'reply' && ask.field.question === 'projects-folder'
+  useLayoutEffect(() => {
+    const input = field.current
+    if (!projectFolder || keeping || !input) return
+    return bindProjectFolderStage(input, path => { setValue(path); setProblem(null) })
+  }, [projectFolder, keeping])
 
   // The field takes the keyboard as it lands, so the answer can be typed at once.
   useEffect(() => {
@@ -60,6 +67,7 @@ export function AnswerField({ ask, label, initial, onAnswer, still }: AnswerFiel
   return (
     <motion.form
       onSubmit={submit}
+      data-setup-project-form={projectFolder ? 'projects-folder' : undefined}
       noValidate
       initial={{ opacity: 0, transform: still ? LANDED : 'translateX(-50%) translateY(28px) scale(0.96)' }}
       animate={{ opacity: 1, transform: LANDED, transition: { transform: spring.rise, opacity: tween.enter } }}
@@ -75,6 +83,8 @@ export function AnswerField({ ask, label, initial, onAnswer, still }: AnswerFiel
                 key={suggestion}
                 type="button"
                 aria-pressed={on}
+                data-setup-project-suggestion={projectFolder ? suggestion : undefined}
+                disabled={keeping}
                 onClick={() => {
                   setValue((written) => toggleSuggestion(written, suggestion))
                   field.current?.focus({ preventScroll: true })
@@ -97,6 +107,7 @@ export function AnswerField({ ask, label, initial, onAnswer, still }: AnswerFiel
         </label>
         <input
           ref={field}
+          data-setup-project-input={projectFolder ? '' : undefined}
           id={id}
           type={ask.type}
           value={value}

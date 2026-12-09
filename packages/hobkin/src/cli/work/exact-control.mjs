@@ -1,10 +1,24 @@
+import { realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileVersion } from '../file-version.mjs';
 import { planWork } from './plan.mjs';
-import { answerAllowance, currentRequest, paths, pendingCancels, pickNext, putBackInQueue, readMode, readProject, readState, requestCancel, setAgents, setDailyTokens, setWorkload, skipInQueue } from './store.mjs';
+import { answerAllowance, chooseProject, skipProject, setProjectIssues, issueMode, isGoal, currentRequest, paths, pendingCancels, pickNext, putBackInQueue, readMode, readProject, readState, requestCancel, setAgents, setDailyTokens, setWorkload, skipInQueue } from './store.mjs';
+
+const projectTarget = project => ({slug:project.slug,name:project.name??project.slug,path:project.path??null,remote:project.remote??null,state:project.state,issues:issueMode(project)});
 
 /** Read the actual underlying Work identities, never resolve a name/prefix. No writes or tick. */
 export function inspectExactControl(root, director, request) {
+  if (request.action === 'proposal' || request.action === 'issues') {
+    const project = readProject(root, request.project);
+    if (!project || project.slug !== request.project) return null;
+    if (request.action === 'proposal' && (request.value === 'skip' ? project.state !== 'proposed' : !['proposed','skipped','dropped'].includes(project.state))) return null;
+    if (request.action === 'issues' && (project.state !== 'chosen' || isGoal(project))) return null;
+    let folder = null;
+    if (project.path) {
+      try { const path = realpathSync(project.path); const metadata=statSync(path); if (!metadata.isDirectory()) return null; folder = { path, dev:metadata.dev, ino:metadata.ino }; } catch { return null; }
+    }
+    return { identity: { project, folder, version: fileVersion(join(root,'work','projects.jsonl')) }, project: projectTarget(project) };
+  }
   const modeVersion = fileVersion(join(root, 'work', 'mode.json'));
   const mode = readMode(root);
   const outlook = director.outlook();
@@ -40,6 +54,8 @@ export function applyExactControl(root, director, request, guard) {
   if (request.action === 'start-now') return director.startExactNow(request.row, guard);
   guard();
   switch (request.action) {
+    case 'proposal': { const current=request.value === 'take' ? chooseProject(root, request.project) : skipProject(root, request.project); if(current?.slug!==request.project||current.state!==(request.value==='take'?'chosen':'skipped')) throw Error('Project update unconfirmed.'); return { status:'updated',project:projectTarget(current) }; }
+    case 'issues': { const current=setProjectIssues(root,request.project,request.value); if(current?.slug!==request.project||issueMode(current)!==request.value) throw Error('Issue policy unconfirmed.'); return {status:'updated',project:projectTarget(current)}; }
     case 'run-next': pickNext(root, request.row); return { status: 'queued' };
     case 'skip': skipInQueue(root, request.row); return { status: 'updated' };
     case 'back': putBackInQueue(root, request.row); return { status: 'updated' };

@@ -1,5 +1,5 @@
 export const WORK_TABS: readonly ['work', 'reviews', 'statistics'];
-export const WORK_SECTIONS: readonly ['working', 'queue', 'finished', 'workload', 'allowance', 'hold'];
+export const WORK_SECTIONS: readonly ['working', 'queue', 'finished', 'workload', 'allowance', 'hold', 'discovery', 'new-project'];
 export const WORK_LOAD_ROWS: readonly ['agents', 'autoPick', 'changesADay', 'dailyTokens', 'hours', 'shipFirst', 'reviewOnFinish', 'reviewPulls'];
 export interface WorkDestination {
   tab?: typeof WORK_TABS[number];
@@ -9,7 +9,7 @@ export interface WorkDestination {
 }
 export interface WorkReceipt extends WorkDestination { tab: NonNullable<WorkDestination['tab']> }
 export type OpenWorkAction = { kind: 'open-work' } & WorkDestination;
-export type WorkOverlay = 'detail-queue' | 'detail-workload';
+export type WorkOverlay = 'detail-queue' | 'detail-workload' | 'detail-discover' | 'detail-new-project';
 export interface UiDriveWorkView {
   screen: 'work';
   visible: true;

@@ -173,7 +173,7 @@ function WaitingLine({ row }: { row: WaitingRow }) {
   const open = review ? () => useView.getState().openReviewFor(review) : undefined
   const line = [row.why, row.size].filter(Boolean).join(' · ')
   return (
-    <Row onOpen={open} label={`${row.title}. ${line}.${open ? ' Opens its review.' : ''}`} mark={{ 'data-change': row.key }}>
+    <Row onOpen={open} label={`${row.title}. ${line}.${open ? ' Opens its review.' : ''}`} mark={{ 'data-change': row.key, 'data-project-handoff-row': row.key, 'data-project-handoff-target': review ?? '' }}>
       <span className="w-7 shrink-0">
         <GradeChip grade={row.grade} />
       </span>
@@ -320,7 +320,7 @@ function MergedRow({ row }: { row: MergedLine }) {
   const open = review ? () => useView.getState().openReviewFor(review) : undefined
   const said = [row.words, row.sentBack, row.rate !== null ? `rated ${row.rate}` : null, row.head ? `at ${row.head}` : null].filter(Boolean).join(', ')
   return (
-    <Row onOpen={open} label={`${row.when}: ${row.title}, ${said}.${open ? ' Opens its review.' : ''}`} mark={{ 'data-opens': `merged-${row.item}` }} className="min-h-10 py-1.5">
+    <Row onOpen={open} label={`${row.when}: ${row.title}, ${said}.${open ? ' Opens its review.' : ''}`} mark={{ 'data-opens': `merged-${row.item}`, 'data-project-handoff-row': row.item, 'data-project-handoff-target': review ?? '', 'data-project-handoff-version': row.head ?? '' }} className="min-h-10 py-1.5">
       <span className="w-[84px] shrink-0 text-[12px] text-muted-foreground tabular-nums">{row.when}</span>
       <span className="flex min-w-0 flex-1 items-baseline gap-2">
         <span title={row.title} className={cn('min-w-0 truncate text-[13.5px] font-medium', row.outcome === 'declined' && 'text-muted-foreground')}>
@@ -411,17 +411,17 @@ function PartLine({ row }: { row: PartRow }) {
       <span title={row.line} className="truncate text-muted-foreground">
         {row.line}
       </span>
-      <PartButton open={row.open} label={row.label} />
+      <PartButton open={row.open} label={row.label} name={row.name} />
     </li>
   )
 }
 
 /** A part's PR opens on GitHub, its Action Item under Action Items, and a branch whose PR did not open its card on Work. */
-function PartButton({ open, label }: { open: PartOpen | null; label: string }) {
+function PartButton({ open, label, name }: { open: PartOpen | null; label: string; name: string }) {
   if (!open) return <span aria-hidden="true" />
   if (open.to === 'pr') {
     return (
-      <a href={open.url} target="_blank" rel="noopener noreferrer" data-stop="" aria-label={`${open.label} for ${label}`} onClick={(event) => openLink(event, open.url)} className={cn(buttonVariants({ variant: 'ghost', size: 'xs' }), 'justify-self-end')}>
+      <a href={open.url} data-project-handoff-row={name} data-project-handoff-target={open.url} target="_blank" rel="noopener noreferrer" data-stop="" aria-label={`${open.label} for ${label}`} onClick={(event) => openLink(event, open.url)} className={cn(buttonVariants({ variant: 'ghost', size: 'xs' }), 'justify-self-end')}>
         {open.label}
       </a>
     )

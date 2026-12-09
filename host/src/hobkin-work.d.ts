@@ -106,8 +106,10 @@ declare module 'hobkin/src/cli/work/store.mjs' {
   /** Offers a project in Work for the user to take or skip. A known project that is not a proposal is answered as it is, unchanged. */
   export function proposeProject(
     root: string,
-    proposal: { name: string; path: string; level: string; summary?: string; reason?: string; first?: unknown[] },
+    proposal: { slug?: string; name?: string; path?: string; remote?: string; level: string; summary?: string; reason?: string; first?: unknown[] },
   ): { slug: string; state?: string; [key: string]: unknown }
+  /** Marks one known project dropped without changing its folder. */
+  export function dropProject(root: string, slug: string, now?: number): { slug: string; state?: string; [key: string]: unknown }
   /**
    * Saves the folder work mode starts from, only while work mode is off. A running work mode keeps what it has and
    * answers `changed: false` with it, which is null for one running without a folder. Throws `Not a folder: <path>`.

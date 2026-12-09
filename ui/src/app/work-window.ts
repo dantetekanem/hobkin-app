@@ -10,14 +10,14 @@ import { queueSignature } from '@/features/work/queue-sheet.ts'
 export interface WorkDestination {
   tab?: 'work' | 'reviews' | 'statistics'
   project?: string | null
-  section?: 'working' | 'queue' | 'finished' | 'workload' | 'allowance' | 'hold'
+  section?: 'working' | 'queue' | 'finished' | 'workload' | 'allowance' | 'hold' | 'discovery' | 'new-project'
   item?: string
 }
 
 export interface WorkReceipt extends WorkDestination {
   tab: NonNullable<WorkDestination['tab']>
 }
-export type WorkLanding = ShellLanding & { receipt?: WorkReceipt; expectedOverlay?: 'detail-queue' | 'detail-workload' }
+export type WorkLanding = ShellLanding & { receipt?: WorkReceipt; expectedOverlay?: 'detail-queue' | 'detail-workload' | 'detail-discover' | 'detail-new-project' }
 
 type Drawn = (node: Element | null | undefined) => node is HTMLElement
 const source = () => {
@@ -40,6 +40,8 @@ export function openMountedWork(action: WorkDestination, before: UiDriveObservat
   if ((project !== undefined || section === 'working' || section === 'queue' || section === 'finished') && tab !== 'work') return
   if (item !== undefined && !section) return
   if (section === 'workload' && item !== undefined && !WORKLOAD_ROWS.some(row => row === item)) return
+  const discoveryIdentity = section==='discovery'&&item ? origin.work!.projects.find(row=>row.slug===item && ['proposed','skipped','dropped'].includes(row.state)) : undefined
+  if(section==='discovery'&&item&&!discoveryIdentity) return
   if (project && origin.work!.projects.filter(row => row.slug === project).length !== 1) return
   if (section === 'allowance' && (!item || origin.work!.allowance?.at !== item)) return
   if (section === 'finished' && item && origin.work!.finished.flatMap(group => group.changes).filter(change => change.key === item && (!project || project === change.slug)).length !== 1) return
@@ -48,7 +50,7 @@ export function openMountedWork(action: WorkDestination, before: UiDriveObservat
   if (view.screen !== 'work') view.openScreen('work') // unlike a fresh menu visit, retain the way back
   if (!mayAct()) return
   useView.getState().engageCanvas()
-  const currentAction = () => mayAct() && source()?.epoch === origin.epoch
+  const currentAction = () => mayAct() && source()?.epoch === origin.epoch && source()?.home === origin.home
   const present = (node: HTMLElement) => {
     if (!currentAction() || !node.isConnected || node.closest('[hidden], [inert], [aria-hidden="true"], [data-ending-style], [data-base-ui-inert]')) return false
     if (!drawn(node) || !reachable(node)) node.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
@@ -68,7 +70,7 @@ export function openMountedWork(action: WorkDestination, before: UiDriveObservat
     if (page.activeElement === node) return true
     node.focus({ preventScroll: true }); return false // require a later observation after focus moves
   }
-  let opened: 'detail-queue' | 'detail-workload' | undefined
+  let opened: 'detail-queue' | 'detail-workload' | 'detail-discover' | 'detail-new-project' | undefined
   let rootOwner: HTMLElement | undefined
   let contentOwner: HTMLElement | object | undefined = before.screen === 'work' ? before.owner : undefined
   let pinnedTab: HTMLElement | undefined
@@ -79,7 +81,7 @@ export function openMountedWork(action: WorkDestination, before: UiDriveObservat
   let selectedHold: string | undefined
   const verify: ShellLanding = observed => {
     const current = source()
-    if (!mayAct() || !current || current.epoch !== origin.epoch || !observed.visible || observed.screen !== 'work' || observed.routeKey !== 'work' || useView.getState().screen !== 'work') return false
+    if (!mayAct() || !current || current.epoch !== origin.epoch || current.home !== origin.home || !observed.visible || observed.screen !== 'work' || observed.routeKey !== 'work' || useView.getState().screen !== 'work') return false
     if (project && current.work!.projects.filter(row => row.slug === project).length !== 1) return false
     if (opened) {
       if (chosenProject && current.work!.projects.filter(row => row.slug === chosenProject).length !== 1) return false
@@ -89,8 +91,26 @@ export function openMountedWork(action: WorkDestination, before: UiDriveObservat
       }
       if (observed.overlayStack?.length !== 1 || observed.overlayStack[0] !== opened) return false
       const overlay = unique(page, '[data-ui-drive-overlay]', 'data-ui-drive-overlay', opened)
-      if (!overlay || !drawn(overlay) || !reachable(overlay) || (sheetOwner && sheetOwner !== overlay) || !rootOwner?.isConnected) return false
+      if (!overlay || !drawn(overlay) || !reachable(overlay) || (sheetOwner && sheetOwner !== overlay) || !rootOwner?.isConnected || !contentOwner) return false
       sheetOwner ??= overlay
+      if (opened === 'detail-discover' || opened === 'detail-new-project') {
+        const content=unique(page,'[data-active-canvas-screen="work"] [data-canvas-screen="work"] > [data-ui-drive-content]')
+        if(content!==contentOwner || !pinnedTab?.isConnected || pinnedTab.getAttribute('aria-selected')!=='true' || !pinnedChip?.isConnected || pinnedChip.getAttribute('aria-checked')!=='true') return false
+      }
+      if (opened === 'detail-new-project') {
+        const field = unique(overlay, 'input[data-new-folder]')
+        // The existing New project route gives the user the actual folder field.
+        // Do not press Open… (native chooser) or Add (repository registration).
+        return !!field && focus(field)
+      }
+      if (opened === 'detail-discover') {
+        if (!item) return true
+        if(!discoveryIdentity) return false
+        const matches=current.work!.projects.filter(row=>row.slug===item && row.state===discoveryIdentity?.state && row.name===discoveryIdentity.name && row.level===discoveryIdentity.level)
+        if(matches.length!==1) return false
+        const row = unique(overlay, '[data-world-project]', 'data-world-project', item)
+        return !!row && focus(row)
+      }
       // The sheet may make its source inert, but the exact mounted tab and filter
       // that opened it must still be selected (no new content or hidden row evidence).
       const content = unique(page, '[data-active-canvas-screen="work"] [data-canvas-screen="work"] > [data-ui-drive-content]')
@@ -147,6 +167,13 @@ export function openMountedWork(action: WorkDestination, before: UiDriveObservat
       if (!section && project !== undefined) return focus(currentChip)
     }
     if (!section) return focus(tabButton)
+    if (section === 'discovery' || section === 'new-project') {
+      const button = unique(root, section === 'discovery' ? '[data-work-discover]' : '[data-new-project]')
+      if (!button) return false
+      if (section === 'discovery' && item && current.work!.projects.filter(row => row.slug === item && ['proposed','skipped','dropped'].includes(row.state)).length !== 1) return false
+      click(button, () => { landing.expectedOverlay = opened = section === 'discovery' ? 'detail-discover' : 'detail-new-project' })
+      return false
+    }
     if (section === 'queue' || section === 'workload' || section === 'hold') {
       const button = unique(root, section === 'queue' ? '[data-work-queue]' : section === 'workload' ? '[data-work-workload]' : '[data-work-hold-setting]')
       if (!button) return false

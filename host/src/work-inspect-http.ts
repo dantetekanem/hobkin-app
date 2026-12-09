@@ -1,8 +1,10 @@
+import { join } from 'node:path'
+import { fileVersion } from 'hobkin/src/cli/file-version.mjs'
 import { timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import * as workCommands from 'hobkin/src/cli/work/commands.mjs'
 import { planWork, type Plan } from 'hobkin/src/cli/work/plan.mjs'
-import { readMode } from 'hobkin/src/cli/work/store.mjs'
+import { readMode, readProjects } from 'hobkin/src/cli/work/store.mjs'
 import type { HobkinSnapshot } from 'hobkin/src/cli/application.mjs'
 import { workFrom } from './work.ts'
 import { wholeQueue } from './work-queue.ts'
@@ -29,7 +31,8 @@ export function workInspectHttp(token: string, capture: () => WorkInspectSeat | 
     const url = request.url ?? ''
     const queue = url === '/work/queue' || url.startsWith('/work/queue?')
     const workload = url === '/work/workload'
-    if (!queue && !workload) return false
+    const discovery = url === '/work/discovery'
+    if (!queue && !workload && !discovery) return false
     const reply = (status: number, body: object) => {
       response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' }).end(JSON.stringify(body))
       return true
@@ -52,6 +55,20 @@ export function workInspectHttp(token: string, capture: () => WorkInspectSeat | 
       const seat = capture()
       if (!seat) return refuse(503)
       if (request.headers['x-hobkin-home'] !== encodeURIComponent(seat.home)) return refuse(409)
+      if (discovery) {
+        const projectsFile=join(seat.dataRoot,'work','projects.jsonl')
+        const version=fileVersion(projectsFile)
+        const enabled=readMode(seat.dataRoot).enabled
+        const projects=readProjects(seat.dataRoot).filter(row => ['proposed','skipped','dropped'].includes(typeof row.state==='string' ? row.state : '')).map(row => ({slug:row.slug,name:row.name ?? row.slug,path:row.path ?? null,remote:row.remote ?? null,state:row.state,level:row.level,summary:row.summary ?? null}))
+        const after=capture()
+        if (!after || after.home!==seat.home || after.epoch!==seat.epoch || after.dataRoot!==seat.dataRoot || after.app!==seat.app || fileVersion(projectsFile)!==version || readMode(seat.dataRoot).enabled!==enabled) return refuse(409)
+        if(new Set(projects.map(row=>row.slug)).size!==projects.length) return refuse(503)
+        const body={ok:true,home:seat.home,epoch:seat.epoch,enabled,projects}
+        const encoded=JSON.stringify(body)
+        if(Buffer.byteLength(encoded)>MAX_RESPONSE_BYTES) return refuse(413)
+        if(encoded.includes(token)) return refuse(503)
+        return reply(200,body)
+      }
       const director = (seat.app as { director?: { outlook?: () => Record<string, unknown> } }).director
       // Never plan with fictitious idle workers in place of the active owner.
       if (!director?.outlook || !readStatus) return refuse(503)

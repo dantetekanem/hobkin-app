@@ -31,18 +31,27 @@ function fixture() {
   const workloadButton = mark({},()=>{overlay=['detail-workload']})
   const settingControl = mark({},()=>danger++)
   const setting = {...mark({'data-setting':'dailyTokens'}),contains:(node:unknown)=>node===settingControl,querySelector:()=>settingControl}
-  const workload = {...mark({'data-ui-drive-overlay':'detail-workload'}),querySelectorAll:(selector:string)=>selector==='[data-setting]'?[setting]:[]}
+  const autoControl = mark({},()=>danger++)
+  const autoSetting = {...mark({'data-setting':'autoPick'}),contains:(node:unknown)=>node===autoControl,querySelector:()=>autoControl}
+  const workload = {...mark({'data-ui-drive-overlay':'detail-workload'}),querySelectorAll:(selector:string)=>selector==='[data-setting]'?[setting,autoSetting]:[]}
+  const newButton = mark({},()=>{overlay=['detail-new-project']})
+  const folderField = mark({'data-new-folder':''},()=>danger++)
+  let fields: Mark[] = [folderField]
+  const newSheet = {...mark({'data-ui-drive-overlay':'detail-new-project'}),querySelectorAll:(selector:string)=>selector==='input[data-new-folder]'?fields:[]}
   const queueButton = mark({},()=>{filter.attributes['data-work-queue-project']=selected().attributes['data-slug']!;overlay=['detail-queue']})
+  const finishedChange=work.finished.flatMap(group=>group.changes)[0]!
+  const finishedRow=mark({'data-change':finishedChange.key},()=>danger++)
+  const finishedArea={...mark({'data-work-section':'finished'}),querySelectorAll:(selector:string)=>selector==='[data-change]'?[finishedRow]:[]}
   const queueRow = mark({'data-sheet-row':row.key,'data-work-queue-slug':row.slug!},()=>danger++)
   let queueRows: Mark[] = [queueRow]
   const filter = mark({'data-work-queue-project':'','data-work-queue-signature':queueSignature(work.queue, work.queued)})
   const popup = { ...mark({'data-ui-drive-overlay':'detail-queue'}),querySelectorAll:(selector:string) => selector==='[data-work-queue-project]'?[filter]:selector==='[data-sheet-row]'?queueRows:[] }
-  const root = {...mark(),querySelectorAll:(selector:string) => selector==='[role="tab"][data-ui-drive-tab]'?tabs:selector==='[role="radio"][data-slug][aria-checked="true"]'?[selected()]:selector==='[role="radio"][data-slug]'?[radioAll,radioOne]:selector==='[data-work-queue]'?[queueButton]:selector==='[data-work-workload]'?[workloadButton]:selector==='[data-work-allowance]'?[allowance]:[]}
+  const root = {...mark(),querySelectorAll:(selector:string) => selector==='[role="tab"][data-ui-drive-tab]'?tabs:selector==='[role="radio"][data-slug][aria-checked="true"]'?[selected()]:selector==='[role="radio"][data-slug]'?[radioAll,radioOne]:selector==='[data-work-queue]'?[queueButton]:selector==='[data-work-workload]'?[workloadButton]:selector==='[data-work-allowance]'?[allowance]:selector==='[data-new-project]'?[newButton]:selector==='[data-work-section]'?[finishedArea]:[]}
   const content = {...mark(),querySelectorAll:(selector:string)=>selector==='[data-work-drive-root]'?[root]:[]}
-  const page = {get activeElement(){return active},querySelectorAll:(selector:string) => selector==='[data-ui-drive-overlay]'?overlay.includes('detail-queue')?[popup]:overlay.includes('detail-workload')?[workload]:[]:selector.includes('[data-active-canvas-screen="work"]')?[content]:[] } as unknown as Document
+  const page = {get activeElement(){return active},querySelectorAll:(selector:string) => selector==='[data-ui-drive-overlay]'?overlay.includes('detail-queue')?[popup]:overlay.includes('detail-workload')?[workload]:overlay.includes('detail-new-project')?[newSheet]:[]:selector.includes('[data-active-canvas-screen="work"]')?[content]:[] } as unknown as Document
   const observe = ():UiDriveObservation => ({screen:useView.getState().screen,routeKey:useView.getState().screen,owner:overlay.length?null:content,visible:true,focus:active?'screen':null,overlay:overlay.length?'dialog':null,overlayStack:overlay,selection:null,controls:[]})
   const drawn = (node:Element|null|undefined):node is HTMLElement => !!node
-  return {row,work,tabs,selected,observe,allowance,settingControl,chooseOther:()=>radioOne.click(),open:(action:Parameters<typeof openMountedWork>[0])=>openMountedWork(action,observe(),page,drawn,()=>true),active:()=>active,queueRow,danger:()=>danger,duplicate:()=>{queueRows=[queueRow,{...queueRow}]},cover:()=>{overlay=['question']},close:()=>{hostStore.setState(oldHost,true);useView.setState(oldView,true)}}
+  return {row,work,finishedChange,finishedRow,tabs,selected,observe,allowance,settingControl,chooseOther:()=>radioOne.click(),open:(action:Parameters<typeof openMountedWork>[0])=>openMountedWork(action,observe(),page,drawn,()=>true),active:()=>active,queueRow,danger:()=>danger,folderField,autoControl,changeFields:(next:'absent'|'replaced'|'duplicate')=>{fields=next==='absent'?[]:next==='replaced'?[{...folderField}]:[folderField,{...folderField}]},cancelSheet:()=>{overlay=[]},duplicate:()=>{queueRows=[queueRow,{...queueRow}]},cover:()=>{overlay=['question']},close:()=>{hostStore.setState(oldHost,true);useView.setState(oldView,true)}}
 }
 
 test('Work landing commits the requested tab and project without changing mode or worker count', () => {
@@ -84,6 +93,7 @@ test('Work queue row focus lands only on the exact sole sheet and never presses 
   } finally {f.close()}
   const g=fixture()
   try {
+    useView.getState().openProject(g.row.slug!)
     const land=g.open({section:'queue',item:g.row.key})!
     assert.equal(land(g.observe()),false)
     assert.equal(land(g.observe()),false,'focus must be observed separately')
@@ -95,6 +105,50 @@ test('Work queue row focus lands only on the exact sole sheet and never presses 
     g.cover()
     assert.equal(g.open({section:'queue'}),undefined,'existing covered window must refuse')
   } finally {g.close()}
+})
+
+test('New project lands on the actual folder input, never opening an OS chooser or taking a project', () => {
+  const f=fixture()
+  try {
+    const before=hostStore.getState().work
+    const land=f.open({section:'new-project'})!
+    assert.equal(land(f.observe()),false)
+    assert.equal(land.expectedOverlay,'detail-new-project')
+    assert.equal(land(f.observe()),false)
+    assert.equal(f.active(),f.folderField)
+    assert.equal(land(f.observe()),true)
+    assert.deepEqual(land.receipt,{tab:'work',project:null,section:'new-project'})
+    assert.equal(hostStore.getState().work,before)
+    assert.equal(f.danger(),0)
+  } finally {f.close()}
+  for (const change of ['absent','replaced','duplicate','cancel'] as const) {
+    const f=fixture()
+    try {
+      const land=f.open({section:'new-project'})!
+      assert.equal(land(f.observe()),false)
+      assert.equal(land(f.observe()),false)
+      if (change==='cancel') f.cancelSheet(); else f.changeFields(change)
+      assert.equal(land(f.observe()),false,change)
+      assert.equal(land.receipt,undefined)
+      assert.equal(f.danger(),0)
+      assert.equal(hostStore.getState().work?.enabled,false)
+    } finally {f.close()}
+  }
+})
+
+test('auto-pick native route focuses the offered switch without toggling it', () => {
+  const f=fixture()
+  try {
+    const before=hostStore.getState().work
+    const land=f.open({section:'workload',item:'autoPick'})!
+    assert.equal(land(f.observe()),false)
+    assert.equal(land(f.observe()),false)
+    assert.equal(f.active(),f.autoControl)
+    assert.equal(land(f.observe()),true)
+    assert.deepEqual(land.receipt,{tab:'work',project:null,section:'workload',item:'autoPick'})
+    assert.equal(hostStore.getState().work,before)
+    assert.equal(f.danger(),0)
+  } finally {f.close()}
 })
 
 test('stale project and stale request fail closed before leaving Home', () => {
@@ -146,4 +200,17 @@ test('the exact tab, filter and mounted owner that opened a sheet must remain pi
       assert.equal(f.danger(),0)
     } finally { f.close() }
   }
+})
+
+/** Readiness's On Work link names the finished card, not the queue sheet or a review. */
+test('exact Work finished card from a project section focuses the native card without applying its action',()=>{
+  const f=fixture()
+  try {
+    useView.getState().openProject(f.finishedChange.slug)
+    const land=f.open({section:'finished',item:f.finishedChange.key})!
+    assert.equal(land(f.observe()),false)
+    assert.equal(land(f.observe()),true)
+    assert.deepEqual(land.receipt,{tab:'work',project:null,section:'finished',item:f.finishedChange.key})
+    assert.equal(f.active(),f.finishedRow);assert.equal(f.danger(),0)
+  }finally{f.close()}
 })

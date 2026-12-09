@@ -6,12 +6,15 @@ export type WorkControlError = 'invalid' | 'forbidden' | 'unauthorized' | 'unava
 interface RequestBase { v: 1; preview: boolean; generation?: string }
 export type WorkControlRequest = RequestBase & (
   { action: 'start-now' | 'run-next' | 'skip' | 'back'; row: string }
+  | { action: 'proposal'; project: string; value: 'take' | 'skip' }
+  | { action: 'issues'; project: string; value: 'off' | 'labeled' | 'all' }
   | { action: 'cancel'; run: string }
   | { action: 'allow'; requestAt: string; accept: boolean }
   | { action: 'workload'; setting: string; value: unknown }
 )
-export interface WorkControlEffect { status: 'queued' | 'held' | 'started' | 'updated' | 'cancel-requested'; startedId?: string; reason?: string }
-export type WorkControlResult = { ok: true; home: string; preview: boolean; generation: string; action: WorkControlRequest['action']; status: 'preview' | WorkControlEffect['status']; startedId?: string; reason?: string } | { ok: false; error: { code: WorkControlError } }
+export interface ProjectTarget { slug: string; name: string; path: string | null; remote: string | null; state: string; issues: string }
+export interface WorkControlEffect { status: 'queued' | 'held' | 'started' | 'updated' | 'cancel-requested'; startedId?: string; reason?: string; project?: ProjectTarget }
+export type WorkControlResult = { ok: true; home: string; preview: boolean; generation: string; action: WorkControlRequest['action']; status: 'preview' | WorkControlEffect['status']; startedId?: string; reason?: string; project?: ProjectTarget } | { ok: false; error: { code: WorkControlError } }
 export const workControlFailure = (code: WorkControlError): WorkControlResult => ({ ok: false, error: { code } })
 
 const selector = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(value)
@@ -40,6 +43,7 @@ export function isWorkControlRequest(body: unknown): body is WorkControlRequest 
   const base = r.preview ? 3 : 4
   switch (r.action) {
     case 'start-now': case 'run-next': case 'skip': case 'back': return Object.keys(r).length === base + 1 && selector(r.row)
+    case 'proposal': case 'issues': return Object.keys(r).length === base + 2 && typeof r.project === 'string' && /^[a-z0-9][a-z0-9-]{0,59}$/.test(r.project) && typeof r.value === 'string' && (r.action === 'proposal' ? ['take','skip'] : ['off','labeled','all']).includes(r.value)
     case 'cancel': return Object.keys(r).length === base + 1 && selector(r.run)
     case 'allow': return Object.keys(r).length === base + 2 && typeof r.requestAt === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(r.requestAt) && typeof r.accept === 'boolean'
     case 'workload': return Object.keys(r).length === base + 2 && workloadValue(r.setting, r.value)
@@ -66,6 +70,7 @@ const digest = (data: unknown) => createHash('sha256').update(JSON.stringify(dat
 const intentOf = (request: WorkControlRequest) => {
   switch (request.action) {
     case 'start-now': case 'run-next': case 'skip': case 'back': return digest([request.action, request.row])
+    case 'proposal': case 'issues': return digest([request.action, request.project, request.value])
     case 'cancel': return digest([request.action, request.run])
     case 'allow': return digest([request.action, request.requestAt, request.accept])
     case 'workload': return digest([request.action, request.setting, request.value])
@@ -99,7 +104,7 @@ export class WorkControl {
       for (const [id, ticket] of this.tickets) if (ticket.expires <= Date.now()) this.tickets.delete(id)
       if (this.tickets.size >= 128) this.tickets.delete(this.tickets.keys().next().value!)
       this.tickets.set(generation, { home, epoch, root: seat.root, director: seat.director, fingerprint, intent, expires: Date.now() + 60_000 })
-      return { ...receipt, status: 'preview' }
+      return { ...receipt, status: 'preview', ...(observed.project ? { project: observed.project } : {}) }
     }
     if (!ticket || ticket.expires <= Date.now() || ticket.home !== home || ticket.epoch !== epoch || ticket.root !== seat.root || ticket.director !== seat.director || ticket.intent !== intent || ticket.fingerprint !== fingerprint) return workControlFailure('stale')
     if (this.busy) return workControlFailure('busy')
@@ -119,8 +124,8 @@ export class WorkControl {
       if (rejected) throw Error('Work control is no longer current.')
     }
     try {
-      if (request.action === 'start-now' || (request.action === 'allow' && request.accept)) {
-        const prompt = request.action === 'allow' ? `Approve today's exact Work allowance request ${request.requestAt} for ${observed.proposed} fresh tokens?` : `Start Work row ${request.row} now? This may start an extra worker.`
+      if (request.action === 'proposal' || request.action === 'issues' || request.action === 'start-now' || (request.action === 'allow' && request.accept)) {
+        const prompt = request.action === 'proposal' || request.action === 'issues' ? request.action==='issues' ? `Change issue pickup for ${observed.project?.name} (${request.project}) at ${observed.project?.path ?? observed.project?.remote ?? 'unknown location'} from ${observed.project?.issues} to ${request.value}? ${request.value==='off'?'Future automatic issue pickup is disabled.':'Future Work ticks may read GitHub and queue matching issues.'} No Work tick is requested now.` : `${request.value} ${observed.project?.name} (${request.project}) at ${observed.project?.path ?? observed.project?.remote ?? 'unknown location'}? This changes future Work eligibility, not project files or existing work.` : request.action === 'allow' ? `Approve today's exact Work allowance request ${request.requestAt} for ${observed.proposed} fresh tokens?` : `Start Work row ${request.row} now? This may start an extra worker.`
         let accepted: boolean
         try { accepted = await this.options.confirm(prompt, signal) } catch { return workControlFailure(signal.aborted ? 'cancelled' : 'unavailable') }
         if (!accepted || signal.aborted) return workControlFailure('cancelled')

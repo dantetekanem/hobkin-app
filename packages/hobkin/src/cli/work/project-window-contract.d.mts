@@ -1,0 +1,11 @@
+export const PROJECT_SECTIONS: readonly ['queue','working','waiting','merged','models','goals','readiness','run-guide'];
+export type ProjectWindowDestination = { screen:'project'; project:string; section?:typeof PROJECT_SECTIONS[number]; inspect?:true; follow?:string; row?:string; target?:string } | { screen:'world'; island?:string; worker?:string; startedAt?:string };
+export type OpenProjectWindowAction = {kind:'open-project-window'} & ProjectWindowDestination;
+export type ProjectHandoffOffer = {ref:string; row:string; target:string};
+export type ProjectWindowReceipt = ProjectWindowDestination & { offers?:ProjectHandoffOffer[]; handoff?:ProjectHandoffOffer };
+export function isProjectHandoffTarget(section:unknown,project:unknown,row:unknown,target:unknown):boolean;
+export function isProjectWindowDestination(value:unknown): value is ProjectWindowDestination;
+export function isUiDriveProjectWindowAction(value:unknown): value is OpenProjectWindowAction;
+export function isProjectWindowReceipt(value:unknown): value is ProjectWindowReceipt;
+export function matchesProjectWindowReceipt(action:unknown,receipt:unknown): receipt is ProjectWindowReceipt;
+export function parseOpenProjectArgs(args:readonly string[]): {action:OpenProjectWindowAction;json:boolean};

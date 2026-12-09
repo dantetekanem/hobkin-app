@@ -1,3 +1,7 @@
+import { parseOpenGoalArgs,isUiDriveGoalWindowAction } from './work/goal-window-contract.mjs';
+import { goalWindowView } from './work/goal-window-view.mjs';
+import { parseOpenProjectArgs, isUiDriveProjectWindowAction } from './work/project-window-contract.mjs';
+import { projectWindowView } from './work/project-window-view.mjs';
 import { parseVoiceWindow, matchesVoiceWindow, matchesVoiceFocusView } from './voice-window-contract.mjs';
 import { matchesBrowserChromeView, formatBrowserChrome } from './browser-chrome-contract.mjs';
 import { isBriefingAction, isBriefingView } from './report-briefing-contract.mjs';
@@ -17,6 +21,7 @@ import { readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isUiDriveSettingsAction, projectSettingsWindowView, settingsSection } from './settings-window-client.mjs';
 import { parseOpenWorkArgs, isUiDriveWorkAction, projectWorkWindowView } from './work/window-contract.mjs';
+import { parseSetupProjectArgs, matchesSetupProjectView } from './work/setup-project-window-contract.mjs';
 import { parseOpenLudicrousArgs, isUiDriveLudicrousAction, projectLudicrousWindowView } from './ludicrous/window-contract.mjs';
 import { isReportPart, isReportWindowId, isUiDriveReportAction, isUiDriveReportView, matchesReportReceipt } from './report-window-contract.mjs';
 import { parseLayoutArgs, projectLayoutWindowView, LAYOUT_HELP, formatLayout } from './layout/window-contract.mjs';
@@ -52,6 +57,12 @@ export const UI_DRIVE_HELP = `${WINDOW_HELP}${ALERTS_HELP}${UPDATE_HELP}  home s
   open spotlight | ui search TEXT  open or search the Spotlight surface
   open TARGET [ID]  named app destinations only; availability is checked in the window
     Without ID: mind, world, shortcuts; with ID: ${entityTargets.join(', ')}
+  open work --section discovery [--item SLUG] | open work --new-project  read or focus the native surface; use Open… in the window for its OS chooser
+  open setup --projects-folder [--stage PATH | --suggest PATH | --cancel]  only the currently offered setup folder question; leave Send to the human
+  open setup --projects [--pick PATH on|off | --cancel]  only currently offered exact child bubbles; leave Continue to the human
+  open work --section workload --item autoPick  focus the existing switch; work auto on|off explicitly stores the global choice, not a Work start
+  open world [--island PROJECT [--worker ID --started-at ISO]] | open project SLUG [--section SECTION | --goal GOAL [--planner]]
+  open project SLUG --section waiting|merged|readiness --inspect | --follow REF --row ROW --target TARGET  inspect or focus an exact native review/PR from the already selected project; human handoff, nothing opened
   open work [--tab work|reviews|statistics] [--project SLUG|--all-projects] [--section ID] [--item ID]
   open settings [--section ID]  open live Settings and optionally focus a reviewed section
   open ludicrous [--project SLUG] [--run ID] [--source preflight|run] [--phase PHASE]  open without approving work
@@ -108,6 +119,9 @@ export function parseUiDrive(command, args) {
     if (words.length === 1 && help.includes(words[0])) return { help: true };
     return parseLayoutArgs(command, words);
   }
+  if (command==='open' && operation==='setup') return words.length===1&&help.includes(words[0])?{help:true}:parseSetupProjectArgs(words);
+  if (command==='open' && operation==='project' && words.includes('--goal')) return parseOpenGoalArgs([operation,...words]);
+  if (command === 'open' && ['world','project'].includes(operation)) return parseOpenProjectArgs([operation,...words]);
   const valid = command === 'canvas' ? ['focus','status','action'] : command === 'open' ? [...screens, ...targets, 'ludicrous', 'file', 'history'] : command === 'menu' ? menuOps : uiOps;
   const invalid = hint => { throw Error(`Invalid ${command} command${hint ? `: ${hint}` : ''}. Run hobkin ${command} --help.`); };
   if (!valid.includes(operation)) invalid('unknown or missing operation');
@@ -244,6 +258,10 @@ function receipt(body, token, action) {
     if(body.ok!==true||!matched||JSON.stringify(view).includes(token))invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
   }
+  if (action.kind==='setup-project-window' || Object.hasOwn(view??{},'setupProject')) {
+    if(body.ok!==true||!matchesSetupProjectView(action,view)||JSON.stringify(view).includes(token))invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
   if (isActionWindowAction(action) || Object.hasOwn(view ?? {},'actionItems')) {
     if(body.ok!==true||!matchesActionWindow(action,view)||JSON.stringify(view).includes(token))invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
@@ -311,6 +329,11 @@ function receipt(body, token, action) {
   if (action.kind === 'layout') {
     if (body.ok !== true) invalid();
     return {ok:true, windowId:id(body.windowId), home:text(body.home), view:projectLayoutWindowView(action, view, token)};
+  }
+  if (isUiDriveGoalWindowAction(action)) { if(body.ok!==true) invalid(); return {ok:true,windowId:id(body.windowId),home:text(body.home),view:goalWindowView(action,view,token)}; }
+  if (isUiDriveProjectWindowAction(action)) {
+    if (body.ok !== true) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view:projectWindowView(action,view,token)};
   }
   if (isUiDriveWorkAction(action)) {
     if (body.ok !== true) invalid();
@@ -603,6 +626,7 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
     if(view.update.result==='human-handoff') lines.push('Human handoff only; no provider check, update, or restart was performed.');
   }
   if(view.canvasToolbar) { lines.push(`Canvas: ${view.canvasToolbar.owner} revision ${view.canvasToolbar.revision}`, ...view.canvasToolbar.controls.map(row=>`${row.id}: ${row.state}`)); if(view.canvasToolbar.receipt) lines.push(`${view.canvasToolbar.receipt.control}: ${view.canvasToolbar.receipt.status}${view.canvasToolbar.receipt.status==='human-handoff'?' — use the visible button yourself; nothing opened.':''}`); }
+  if (view.setupProject) lines.push(`Setup: ${view.setupProject.question} ${view.setupProject.op} — local only; no folder or projects saved and Work was not started.`);
   if (view.homeGuide) lines.push(JSON.stringify(view.homeGuide,null,2));
   if (view.homeChoice) lines.push(`Home: ${view.homeChoice.destination} (${view.homeChoice.id})${view.homeChoice.destination==='external:human' ? ' — confirm in Hobkin; nothing opened yet.' : ''}`);
   if (view.home) lines.push(JSON.stringify(view.home,null,2));
@@ -616,6 +640,10 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
   if (view.reportBrowse) lines.push(JSON.stringify(view.reportBrowse,null,2));
   if (view.report) lines.push(view.report.part === 'pending-delete' ? `Report: ${view.report.id}  Pending deletion; undo by ${new Date(view.report.until).toISOString()}` : `Report: ${view.report.id}  Part: ${view.report.part}`);
   if (view.layout) lines.push(formatLayout(view.layout));
+  if(view.projectWindow) lines.push(`Project: ${view.projectWindow.project ?? view.projectWindow.island ?? "world"}${view.projectWindow.section ? `  Section: ${view.projectWindow.section}` : ""}${view.projectWindow.worker ? `  Worker: ${view.projectWindow.worker}` : ""}`);
+  if(view.projectWindow?.offers) lines.push(...view.projectWindow.offers.map(o=>`${o.ref}  ${o.row}  ${o.target}`));
+  if(view.projectWindow?.handoff) lines.push(`Human handoff: ${view.projectWindow.handoff.row} — ${view.projectWindow.handoff.target}. Native control focused; nothing opened.`);
+  if(view.goalWindow) lines.push(`Project: ${view.goalWindow.project}  Goal: ${view.goalWindow.goal}${view.goalWindow.planner ? `  Planner: ${view.goalWindow.planner}` : ""}`);
   if (view.work) lines.push(`Work tab: ${view.work.tab}${Object.hasOwn(view.work, 'project') ? `  Project: ${view.work.project ?? 'all'}` : ''}${view.work.section ? `  Section: ${view.work.section}` : ''}${view.work.item ? `  Item: ${view.work.item}` : ''}`);
   if (view.settings?.kind === 'open-settings' && view.settings.section) lines.push(`Section: ${view.settings.section}`);
   if (view.settings?.kind === 'read-setting') lines.push(view.settings.status === 'applied' ? `Setting ${view.settings.key}: ${JSON.stringify(view.settings.value)}` : `Setting ${view.settings.key}: ${view.settings.status}`);

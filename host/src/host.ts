@@ -1,3 +1,6 @@
+import { workProjectSetupHttp } from './work-project-setup-http.ts'
+import { workProjectDetailHttp } from './work-project-detail-http.ts'
+import { workProjectGoalsHttp } from './work-project-goals-http.ts'
 import { voicePreferencesHttp } from './voice/preferences-http.ts'
 import { randomUUID, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -150,7 +153,7 @@ import { setupNeedsHandlers } from './setup-needs.ts'
 import { ghBuild } from './setup/gh.ts'
 import { programSetup, type ProgramInstallers } from './setup/programs.ts'
 import type { ProgramSignIns } from './setup/sign-in.ts'
-import { homeEvidence, workHandlers } from './work.ts'
+import { homeEvidence, workFrom, workHandlers } from './work.ts'
 import { goalHandlers } from './work-goals.ts'
 import { workQueueHandlers } from './work-queue.ts'
 import { workInspectHttp } from './work-inspect-http.ts'
@@ -709,6 +712,18 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   const windows = new Windows({ sync })
   const uiDrive = new UiDrive({ root,
     historyEpoch: () => operatorExecution()?.execution.epoch ?? null,
+    goalBinding: action => {
+      const snapshot=owner.snapshot
+      if(!snapshot) return null
+      const projects=workFrom(snapshot)?.projects.filter(row=>row.slug===action.project && row.state==='chosen')
+      if(projects?.length!==1) return null
+      const goals=projects[0]?.goals?.filter(row=>row.id===action.goal)
+      if(goals?.length!==1) return null
+      const goal=goals[0]!
+      const planner=action.planner && goal.hobkin && snapshot.hobkins?.filter(row=>row.id===goal.hobkin).length===1 ? goal.hobkin : null
+      if(action.planner&&!planner) return null
+      return {identity:JSON.stringify([goal.id,goal.words,goal.at,goal.state,goal.hobkin]),planner}
+    },
     integrationActive: id => loadedIntegrations.catalog().some(row => row.id === id && row.running),
     collectionLifetime: (id, collection) => loadedIntegrations.operatorCollectionLifetime(id, collection),
     captureEpoch: () => {
@@ -757,6 +772,14 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     return { home, dataRoot: dataRootPath, epoch: seat.epoch, app: seat.app }
   }
   const serveWorkInspect = workInspectHttp(token, workExecution)
+  const projectConfirm = desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : async () => { throw new Unavailable('Open the Mac app to confirm this Work change.') }
+  const serveWorkProjectSetup = workProjectSetupHttp(token,workExecution,projectConfirm)
+  const serveWorkProjectDetail = workProjectDetailHttp(token,workExecution,workOf)
+  const serveWorkProjectGoals = workProjectGoalsHttp(token,() => {
+    const seat=workExecution()
+    if(!seat) return null
+    return {...seat,planners:owner.snapshot?.hobkins ?? [],start:async ({cwd,title,text}) => handlers['hobkin.start']!({cwd,title,text,engine:{kind:'tier',tier:'high'}}), refresh:()=>seat.app.refresh()}
+  },projectConfirm)
   const workControlSeat = (): WorkControlSeat | null => {
     const seat = workExecution()
     if (!seat) return null
@@ -1864,6 +1887,9 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       serveChatSend(request, response) ||
       serveWorkInspect(request, response) ||
       serveWorkControl(request, response) ||
+      serveWorkProjectSetup(request,response) ||
+      serveWorkProjectDetail(request,response) ||
+      serveWorkProjectGoals(request,response) ||
       serveIntegrationInventory(request, response) ||
       serveIntegrationCollections(request, response) ||
       serveIntegrationControl(request, response) ||

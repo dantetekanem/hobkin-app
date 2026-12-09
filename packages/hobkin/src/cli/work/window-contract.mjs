@@ -1,6 +1,6 @@
 // Pure, closed grammar shared by CLI, host and the mounted Work window. No dispatch or I/O.
 export const WORK_TABS = Object.freeze(['work', 'reviews', 'statistics']);
-export const WORK_SECTIONS = Object.freeze(['working', 'queue', 'finished', 'workload', 'allowance', 'hold']);
+export const WORK_SECTIONS = Object.freeze(['working', 'queue', 'finished', 'workload', 'allowance', 'hold', 'discovery', 'new-project']);
 export const WORK_LOAD_ROWS = Object.freeze(['agents', 'autoPick', 'changesADay', 'dailyTokens', 'hours', 'shipFirst', 'reviewOnFinish', 'reviewPulls']);
 const record = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const own = (v, key) => Object.hasOwn(v, key);
@@ -25,6 +25,7 @@ function destination(v) {
   if (!own(v, 'item')) return v.section !== 'allowance';
   if (typeof v.item !== 'string' || !v.section) return false;
   switch (v.section) {
+    case 'discovery': return slug(v.item);
     case 'allowance': return timestamp(v.item);
     case 'workload': case 'hold': return WORK_LOAD_ROWS.includes(v.item);
     case 'working': return id(v.item) && !/^\d{4}-\d\d-\d\dT/.test(v.item);
@@ -50,7 +51,7 @@ export function matchesWorkReceipt(action, receipt) {
     && (action.section === 'hold' && !own(action, 'item') || receipt.item === action.item);
 }
 export function workOverlay(section) {
-  return section === 'queue' ? 'detail-queue' : section === 'workload' || section === 'hold' ? 'detail-workload' : null;
+  return section === 'discovery' ? 'detail-discover' : section === 'new-project' ? 'detail-new-project' : section === 'queue' ? 'detail-queue' : section === 'workload' || section === 'hold' ? 'detail-workload' : null;
 }
 /** No ordinary observation can carry this evidence. Even on the Work sheet only the
  * exact requested selection and sole expected overlay are exported; no text, labels or values. */
@@ -74,6 +75,7 @@ export function parseOpenWorkArgs(args) {
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
     if (flag === '--json' && !json) { json = true; continue; }
+    if (flag === '--new-project') { if (own(action, 'section')) invalid(); action.section = 'new-project'; continue; }
     if (flag === '--all-projects') {
       if (own(action, 'project')) invalid();
       action.project = null;

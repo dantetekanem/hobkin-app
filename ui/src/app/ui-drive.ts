@@ -1,3 +1,10 @@
+import { isSetupProjectAction, isSetupProjectView, type SetupProjectAction, type SetupProjectView } from 'hobkin/src/cli/work/setup-project-window-contract.mjs'
+import { isUiDriveGoalWindowAction,matchesGoalWindowReceipt,type OpenGoalWindowAction } from 'hobkin/src/cli/work/goal-window-contract.mjs'
+import { isGoalWindowView } from 'hobkin/src/cli/work/goal-window-view.mjs'
+import type { GoalWindowLanding } from './project-goal-window.ts'
+import { isUiDriveProjectWindowAction, matchesProjectWindowReceipt, type OpenProjectWindowAction } from 'hobkin/src/cli/work/project-window-contract.mjs'
+import { isProjectWindowView, projectWindowScreen } from 'hobkin/src/cli/work/project-window-view.mjs'
+import type { ProjectWindowLanding } from './project-window.ts'
 import type { focusVoiceSettings } from '@/features/settings/voice-settings-window.ts'
 import type { mountedVoiceWindow } from '@/features/voice/window.ts'
 import { isBriefingAction, isBriefingView, type BriefingReceipt } from 'hobkin/src/cli/report-briefing-contract.mjs'
@@ -72,6 +79,7 @@ interface WindowPort {
   reloadWindow?():void
   driveAlerts?(action:AlertWindowAction,mayAct:()=>boolean): Promise<AlertWindowReceipt>
   driveUpdate?(action:UpdateWindowAction,mayAct:()=>boolean): Promise<UpdateWindowReceipt>
+  setupProject?(action:SetupProjectAction,before:UiDriveObservation,mayAct:()=>boolean):ShellLanding|undefined
   homeGuide?(surface: HomeGuide['surface'], before:UiDriveObservation): {value:HomeGuide;controls:Map<string,HTMLButtonElement>;owner:object} | undefined
   homeDraft?(): string
   homeControl?(owner: object, widget: string, id: string, destination: string): HTMLButtonElement | undefined
@@ -97,6 +105,8 @@ interface WindowPort {
   canvasToolbar?(action: Extract<UiDriveAction,{kind:"canvas-toolbar"}>, before: UiDriveObservation, mayAct:()=>boolean): ReturnType<typeof mountedCanvasToolbar>
   openCanvas?(id: string, before: UiDriveObservation, mayAct: () => boolean, pane?: 'conversation' | 'canvas'): ReturnType<typeof openMountedCanvas>
   openLayout?: ReturnType<typeof createMountedLayout>
+  openGoalWindow?(action:OpenGoalWindowAction,before:UiDriveObservation,mayAct:()=>boolean):GoalWindowLanding|undefined
+  openProjectWindow?(action: OpenProjectWindowAction,before:UiDriveObservation,mayAct:()=>boolean):ProjectWindowLanding|undefined
   openWork?(action: OpenWorkAction, before: UiDriveObservation, mayAct: () => boolean): WorkLanding | undefined
   openLudicrous?(action: OpenLudicrousAction, before: UiDriveObservation, mayAct: () => boolean): LudicrousLanding | undefined
   shell?(action: UiDriveShellAction, before: UiDriveObservation, control?: Control): ShellLanding | undefined
@@ -124,6 +134,7 @@ export function createUiDrive(port: WindowPort) {
   let reloadPending: {signal:AbortSignal;mayAct:()=>boolean}|undefined
   const epoch = crypto.randomUUID()
   let revision = 0
+  let projectOfferRevision:number|undefined
   let selectionNumber = 0
   let selectionIdentity: string | null = null
   let previous: UiDriveObservation | undefined
@@ -147,7 +158,7 @@ export function createUiDrive(port: WindowPort) {
   let agentChildNavigation = false
   const refs = new Map<string, Control>()
   const homeRefs = new Map<string, { owner: object; widget: string; id: string; title:string; label:string; destination:string; button:HTMLButtonElement; draft?:string;external?:string }>()
-  const revoke = () => { revision++; refs.clear(); homeRefs.clear() }
+  const revoke = () => { revision++; refs.clear(); homeRefs.clear(); projectOfferRevision=undefined }
   let intent = port.takeover?.()
   const capture = () => {
     const nextIntent = port.takeover?.()
@@ -168,10 +179,10 @@ export function createUiDrive(port: WindowPort) {
   const stopRoute = port.subscribeView(() => {
     const next = currentRoute()
     if (next !== route) { route = next; routeChanges++; revoke(); if (watchSettings || watchReport || port.openLayout?.hasReference()) capture() }
-    else if (!disposed && (busy || (refs.size > 0 || homeRefs.size > 0) || port.openLayout?.hasReference())) capture()
+    else if (!disposed && (busy || (refs.size > 0 || homeRefs.size > 0 || projectOfferRevision!==undefined) || port.openLayout?.hasReference())) capture()
   })
   // Passive window changes matter while navigation is pending or refs have been entitled; other reads capture on demand.
-  const stopObservation = port.watchObservation?.(() => { if (!disposed && (busy || (refs.size > 0 || homeRefs.size > 0) || port.openLayout?.hasReference())) capture() })
+  const stopObservation = port.watchObservation?.(() => { if (!disposed && (busy || (refs.size > 0 || homeRefs.size > 0 || projectOfferRevision!==undefined) || port.openLayout?.hasReference())) capture() })
   const dispose = () => {
     if (disposed) return
     disposed = true
@@ -344,6 +355,27 @@ export function createUiDrive(port: WindowPort) {
       if(result==='stale')return stale()
       if(result==='unavailable')return unavailable()
       return {ok:true,view:{screen:action.owner==='main'?'canvas':'agent',revision,visible:true,focus:null,overlay:null,selection:action.owner,canvasToolbar:result}}
+    }
+    if (action.kind==='setup-project-window') {
+      if (!isSetupProjectAction(action)||!port.setupProject||!before.visible||before.overlay!=='setup'||before.overlayStack?.length!==1||before.overlayStack[0]!=='setup'||before.surface) return unavailable()
+      const routeAt=routeChanges,intentAt=port.takeover?.(),deadline=now()+2500
+      const mayAct=()=>!disposed&&!signal?.aborted&&(wireReady?.()??true)&&routeChanges===routeAt&&port.takeover?.()===intentAt&&now()<deadline
+      busy=true
+      try {
+        revoke()
+        const landing=port.setupProject(action,before,mayAct)
+        if(!landing)return unavailable()
+        do {
+          const next=capture()
+          if(!mayAct()||!next.visible||next.overlay!=='setup'||next.overlayStack?.length!==1||next.overlayStack[0]!=='setup'||next.surface)return stale()
+          if(landing(next)&&mayAct()) {
+            const view:SetupProjectView={screen:'setup',revision,visible:true,focus:null,overlay:'setup',selection:null,overlayStack:['setup'],setupProject:action}
+            return isSetupProjectView(view)?{ok:true,view}:unavailable()
+          }
+          await port.wait()
+        }while(now()<deadline)
+        return fail('timeout','The requested local setup control did not settle; nothing was retried.')
+      }finally{busy=false}
     }
     if (action.kind==='home-guide') {
       if (!before.visible || !port.homeGuide || before.surface) return unavailable()
@@ -684,6 +716,60 @@ export function createUiDrive(port: WindowPort) {
         } while (now() < deadline)
         return fail('timeout', 'The requested layout was not observed in time.')
       } finally { busy = layoutNavigation = false }
+    }
+    if (isUiDriveGoalWindowAction(action)) {
+      if (!currentWindow(before) || protectedView(before) || before.surface || !port.openGoalWindow) return unavailable()
+      busy=ludicrousNavigation=true
+      const routeAt=routeChanges,intentAt=port.takeover?.(),safeAt=interruption,deadline=now()+2500
+      let landing:GoalWindowLanding|undefined
+      const mayAct=()=>!disposed&&!signal?.aborted&&now()<deadline&&intentAt===port.takeover?.()&&interruption===safeAt&&routeChanges<=routeAt+(action.planner?2:1)&&(currentRoute()===before.routeKey||currentRoute()===`project:${action.project}`||action.planner&&landing?.receipt.planner&&currentRoute()===`agent:hobkin:${landing.receipt.planner}` ? true:false)&&(wireReady?.()??true)
+      try {
+        landing=port.openGoalWindow(action,before,mayAct)
+        if(!landing) return unavailable()
+        do {
+          if(!mayAct()) return stale()
+          const after=capture()
+          if(!after.visible||protectedView(after)||after.surface) return unavailable()
+          if(landing(after)&&mayAct()&&matchesGoalWindowReceipt(action,landing.receipt)) {
+            const screen=landing.receipt.planner?'agent':'project'
+            const view={screen,revision,visible:true,focus:null,overlay:null,selection:null,overlayStack:[],goalWindow:landing.receipt}
+            return after.screen===screen&&isGoalWindowView(view)?{ok:true,view}:unavailable()
+          }
+          await port.wait()
+        } while(now()<deadline)
+        return fail('timeout','The requested goal view was not observed in time.')
+      } finally {busy=ludicrousNavigation=false}
+    }
+    if (isUiDriveProjectWindowAction(action)) {
+      if (!currentWindow(before) || protectedView(before) || before.surface || !port.openProjectWindow) return unavailable()
+      if(action.screen==='project'&&action.follow&&projectOfferRevision!==revision) return stale()
+      busy = ludicrousNavigation = true
+      const routeAt = routeChanges, intentAt = port.takeover?.(), safeAt = interruption, deadline = now()+2500
+      const routeAllowed = () => { const current=currentRoute(); return current===before.routeKey || action.screen==='world' && ['work','world',action.island ? `project:${action.island}` : '',action.worker ? `agent:${action.worker}`:''].includes(current) || action.screen==='project' && current===`project:${action.project}` }
+      const mayAct = () => !disposed && !signal?.aborted && now()<deadline && intentAt===port.takeover?.() && interruption===safeAt && routeChanges<=routeAt+(action.screen==='world'?3:1) && routeAllowed() && (wireReady?.()??true)
+      try {
+        const landing=port.openProjectWindow(action,before,mayAct)
+        if(!landing) return unavailable()
+        do {
+          if(!mayAct()) return stale()
+          const after=capture()
+          if(!after.visible||protectedView(after)||after.surface) return unavailable()
+          if(landing(after) && mayAct() && landing.receipt && matchesProjectWindowReceipt(action,landing.receipt)) {
+            const screen=projectWindowScreen(landing.receipt)
+            const next=capture()
+            if(!mayAct() || next.screen!==screen || !currentWindow(next) || protectedView(next) || next.surface) return stale()
+            if(action.screen==='project'&&(action.inspect||action.follow)) {
+              if(next.owner!==before.owner || next.selection!==before.selection || action.follow&&next.focus!=='screen') return stale()
+              if(action.inspect) projectOfferRevision=revision
+              else projectOfferRevision=undefined
+            }
+            const view={screen,revision,visible:true,focus:landing.receipt.handoff?'screen':null,selection:null,overlay:null,overlayStack:[],projectWindow:landing.receipt}
+            return after.screen===screen && isProjectWindowView(view)?{ok:true,view}:unavailable()
+          }
+          await port.wait()
+        } while(now()<deadline)
+        return fail('timeout','The requested project view was not observed in time.')
+      } finally {busy=ludicrousNavigation=false}
     }
     if (isUiDriveWorkAction(action)) {
       if (!currentWindow(before) || protectedView(before) || before.surface || !port.openWork) return unavailable()

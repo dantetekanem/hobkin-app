@@ -4,7 +4,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { chooseProject, fileItem, readMode } from 'hobkin/src/cli/work/store.mjs'
+import { chooseProject, fileItem, proposeProject, readProjects, readMode } from 'hobkin/src/cli/work/store.mjs'
 import { DEV_UI_ORIGIN } from '../../host/src/access.ts'
 import { afterTest, hostFor, temporaryDirectory } from '../../host/test/support.ts'
 import { HostConnection, type SocketLike } from '../src/lib/host/connection.ts'
@@ -19,6 +19,7 @@ test('public Work navigation attests a mounted tab, filter and workload setting 
   const folder = join(directory, 'harbor')
   mkdirSync(folder)
   const { slug } = chooseProject(home, folder, 'important')
+  const waiting=join(directory,'waiting'); mkdirSync(waiting); proposeProject(home,{name:'waiting',path:waiting,level:'important'})
   fileItem(home, slug, { key: 'fixture', kind: 'fix', title: 'Fixture work', brief: 'No workers.' })
   let modelCalls = 0
   const host = await hostFor(t, { root: home, integrationFolder: [], keychain: false, scripted: { reply: () => { modelCalls++; return { text: 'Unexpected model call' } } } })
@@ -51,6 +52,9 @@ test('public Work navigation attests a mounted tab, filter and workload setting 
   // Simulate painting the ordinary controls and browser events, not an open-work handler or a receipt.
   // Clicks drive the same Work tab and chip stores as the React controls. Only a sheet's local onClick is simulated.
   let settingClicks = 0
+  let discoveryClicks=0
+  let discoveryRow: ReturnType<typeof page.element> | undefined
+  let folderInput: ReturnType<typeof page.element> | undefined
   let nestedDialog: ReturnType<typeof page.element> | undefined
   let coverNextSheet = false
   let changeNextSheet: (() => void) | undefined
@@ -89,7 +93,19 @@ test('public Work navigation attests a mounted tab, filter and workload setting 
         page.changed()
       })
     })
-    root.querySelectorAll = selector => [...tabs, ...chips, workload].filter(node => node.matches(selector))
+    const discover=button({'data-work-discover':''},()=>queueMicrotask(()=>{
+      popup=page.element({uiDriveOverlay:'detail-discover'});popup.parentElement=root
+      discoveryRow=button({'data-world-project':'waiting'},()=>discoveryClicks++,popup)
+      popup.querySelectorAll=selector=>selector==='[data-world-project]'?[discoveryRow]:[]
+      page.changed()
+    }))
+    const newProject=button({'data-new-project':''},()=>queueMicrotask(()=>{
+      popup=page.element({uiDriveOverlay:'detail-new-project'});popup.attrs.set('data-open','');popup.attrs.set('role','dialog')
+      folderInput=button({'data-new-folder':''},()=>discoveryClicks++,popup)
+      popup.selectors.set('input[data-new-folder]',folderInput)
+      page.changed()
+    }))
+    root.querySelectorAll = selector => [...tabs, ...chips, workload,discover,newProject].filter(node => node.matches(selector))
     const draw = () => {
       for (const tab of tabs) tab.attrs.set('aria-selected', String(tab.getAttribute('data-ui-drive-tab') === useWorkTab.getState().tab))
       for (const chip of chips) chip.attrs.set('aria-checked', String(chip.getAttribute('data-slug') === (useProjectChoice.getState().slug ?? '')))
@@ -157,6 +173,17 @@ test('public Work navigation attests a mounted tab, filter and workload setting 
   assert.notEqual((await run('open','work','--tab','reviews','--json')).code,0,'an existing Work sheet is not an overlay exemption')
   const dismiss = () => { popup = nestedDialog = undefined; page.changed() }
   dismiss()
+  const listed=await success('work','discovery','list')
+  assert.equal(listed.projects.find((row:{slug:string})=>row.slug==='waiting')?.state,'proposed')
+  assert.deepEqual((await open('--section','discovery','--item','waiting')).work,{tab:'work',project:null,section:'discovery',item:'waiting'})
+  assert.equal(page.activeElement(),discoveryRow)
+  assert.equal(discoveryClicks,0,'read/focus never takes the project')
+  dismiss()
+  assert.deepEqual((await open('--new-project')).work,{tab:'work',project:null,section:'new-project'})
+  assert.ok(folderInput && page.activeElement()===folderInput,'new project opens the exact focused folder input')
+  assert.equal(discoveryClicks,0,'opening the form never picks a folder')
+  dismiss()
+  assert.equal(readProjects(home).find(row=>row.slug==='waiting')?.state,'proposed')
   coverNextSheet = true
   assert.notEqual((await run('open','work','--section','workload','--item','dailyTokens','--json')).code,0,'an unmarked protected dialog nested inside the newly opened sheet must refuse')
   dismiss()

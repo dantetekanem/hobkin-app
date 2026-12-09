@@ -286,7 +286,7 @@ export function ProjectsSection({ work, live, variants, turn, onDiscover, discov
         <Button ref={newProjectRef} variant="ghost" size="sm" data-stop="" data-new-project="" className="ml-auto text-muted-foreground" onClick={onNewProject}>
           New project
         </Button>
-        <Button ref={discoverRef} variant="ghost" size="sm" data-stop="" className="text-muted-foreground" onClick={onDiscover}>
+        <Button ref={discoverRef} variant="ghost" size="sm" data-stop="" data-work-discover="" className="text-muted-foreground" onClick={onDiscover}>
           Discover projects{waiting.length ? ` · ${waiting.length}${proposed ? `, ${proposed} proposed` : ''}` : ''}
         </Button>
       </SectionHeading>
