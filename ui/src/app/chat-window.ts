@@ -1,5 +1,7 @@
 import type { ChatDraftMetadata, ChatWindowAction, ChatWindowReceipt, TranscriptControl, TranscriptRow } from 'hobkin/src/cli/chat-window-contract.mjs'
 import { chatCommand } from 'hobkin/src/cli/chat-window-contract.mjs'
+import type { ExperimentReceipt } from 'hobkin/src/cli/experiment-start-contract.mjs'
+import { experimentForms } from '@/features/autoresearch/experiment-window.ts'
 import type { SlashCommand } from '#shared/protocol/slash.ts'
 import { HOBKIN_MESSAGE_MAX } from '#shared/protocol/hobkins.ts'
 import { hostStore } from '@/lib/host/client.ts'
@@ -28,10 +30,11 @@ export function mountedChat(page:Document, drawn:(element:Element|null)=>boolean
     const source = hostStore.getState()
     if (!isLive(source) || !source.snapshotReady || source.snapshot.connection !== 'connected' || !mayAct()) return undefined
     const target=action.target, agent=compactTarget(target), main=target==='main:main'
-    const sameSource = () => {
+    const ownerCurrent = () => {
       const now=hostStore.getState()
-      return mayAct() && isLive(now) && now.snapshotReady && now.snapshot.connection==='connected' && now.home===source.home && now.epoch===source.epoch
+      return isLive(now) && now.snapshotReady && now.snapshot.connection==='connected' && now.home===source.home && now.epoch===source.epoch
     }
+    const sameSource = () => mayAct() && ownerCurrent()
     const entitlement = () => {
       if(main)return {exists:true,writable:true}
       const snapshot=hostStore.getState().snapshot
@@ -128,6 +131,38 @@ export function mountedChat(page:Document, drawn:(element:Element|null)=>boolean
     }
     const beforeFound=locate(before)
     if(!beforeFound)return undefined
+    if (action.op==='experiment-handoff') {
+      if (beforeFound.editor || beforeFound.slash || !beforeFound.writable) return undefined
+      const offered = () => exact('[data-experiment-form]', 'data-experiment-form', target.slice(8))
+      let form:HTMLElement|null=null
+      let pending = false, done = false, result:ExperimentReceipt|null=null
+      const still = () => sameSource() && offered().length===1 && offered()[0]===form && form?.getAttribute('data-experiment-run')===action.fromRun
+      return (next:UiDriveObservation):ChatWindowReceipt|'pending'|'unavailable' => {
+        const found=locate(next)
+        if(!found || found.node!==beforeFound.node || found.editor || found.slash || !found.writable)return 'unavailable'
+        if(!pending){
+          const forms=offered()
+          if(!forms.length)return 'pending'
+          if(forms.length!==1||forms[0]!.getAttribute('data-experiment-run')!==action.fromRun)return 'unavailable'
+          form=forms[0]!
+          const lens=experimentForms.get(form)
+          if(!lens)return 'pending'
+          pending=true
+          void lens.stage(action,()=>still() && mayAct(),ownerCurrent).then(value=>{result=value;done=true},()=>{done=true})
+          return 'pending'
+        }
+        if(!form||!still())return 'unavailable'
+        if(!done)return 'pending'
+        if(!result)return 'unavailable'
+        const selected=form.querySelector<HTMLSelectElement>('select'), goal=form.querySelector<HTMLTextAreaElement>('textarea')
+        const buttons=[...form.querySelectorAll<HTMLElement>('button[data-experiment-start="true"]')].filter(node=>drawn(node)&&reachable(node)&&!node.matches(':disabled,[aria-disabled="true"]'))
+        if(form.getAttribute('data-experiment-checkout')!==result.cwd||form.getAttribute('data-experiment-revision')!==result.revision||selected?.value!==action.project||goal?.value!==action.task||buttons.length!==1)return 'pending'
+        if(!mayAct()||!still())return 'unavailable'
+        buttons[0]!.focus()
+        if(page.activeElement!==buttons[0])return 'unavailable'
+        return { op: action.op, target, state: metadata(found), commands:null, handoff:'start-in-window', chosen:null, transcript:null, noEffect:true, experiment:result }
+      }
+    }
     const readonly=('generation' in action)||action.op==='draft-show'||action.op==='draft-list'||action.op==='commands'||action.op==='selection'||action.op==='transcript-show'||action.op==='transcript-handoff'||action.op==='pet-handoff'
     const pet=()=>visible('button[data-hob-home][data-chat-pet]').filter(node=>reachable(node)&&!node.matches(':disabled,[aria-disabled="true"]'))
     const menu=()=>visible('[data-chat-selection-id]').filter(node=>node.getAttribute('data-chat-selection-target')===agent)

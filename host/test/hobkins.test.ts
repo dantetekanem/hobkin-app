@@ -266,7 +266,7 @@ test('a displayed tier launch must still match the current CLI override before i
     start: async (args: unknown) => (starts.push(args), { id: 'a1b2c3d4', run: null }),
     change: async () => {},
   }
-  const { handlers, home } = fixture(t, { tierOverrides: () => current }, runtime)
+  const { handlers, home } = fixture(t, { tierOverrides: () => current, autoresearchMissing: async () => null }, runtime)
   const startCliTier = (engine: unknown, selectedTier: string) => runCommand(handlers, 'hobkin.start', { cwd: home, engine, selectedTier })
   const refused = await startCliTier({ kind: 'claude', model: 'opus', effort: 'high' }, 'mid')
   assert.equal(refused.ok, false, 'a cached Claude choice with no current override must not fall through to a CLI launch')

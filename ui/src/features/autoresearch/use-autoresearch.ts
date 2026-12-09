@@ -1,42 +1,31 @@
 import { useEffect, useState } from 'react'
-import type { AutoresearchView } from '#shared/protocol/autoresearch.ts'
+import { autoresearchScope, eligibleAutoresearch, type AutoresearchView } from '#shared/protocol/autoresearch.ts'
 import type { HobkinSummary } from '#shared/protocol/hobkins.ts'
 import { useNow } from '@/features/chat/use-now.ts'
 import { runCommand } from '@/lib/host/client.ts'
+import { useHost } from '@/lib/host/index.ts'
 
-/** The last answer for each hobkin, so a page opened again shows its dashboard at once while it reads again. */
-const kept = new Map<string, AutoresearchView | null>()
-
-/** How often a working hobkin's session is read again: its hooks and learnings write the log too. */
 const WHILE_WORKING_MS = 5000
 
-/**
- * The autoresearch session in a durable hobkin's folder (`autoresearch.read`, _specs/080-autoresearch), read when its page
- * opens, when its turns or state change, after each of pi-autoresearch's calls finishes (`done`), and every few seconds
- * while it works. A refusal leaves what was shown. A hobkin on Claude Code runs no Pi extension, so it is never asked.
- */
-export function useAutoresearch(id: string, hobkin: HobkinSummary | undefined, connected: boolean, done: number): AutoresearchView | null {
-  const [view, setView] = useState<AutoresearchView | null>(() => kept.get(id) ?? null)
+/** Never display a retained answer from a replaced owner, conversation, checkout or turn. */
+export function useAutoresearch(id: string, hobkin: HobkinSummary | undefined, connected: boolean, done: number) {
+  const epoch = useHost(state => state.epoch)
+  const home = useHost(state => state.home)
+  const [held, setHeld] = useState<{ key: string; value: AutoresearchView | null; error: string | null }>()
   const working = hobkin?.state === 'working'
   const tick = useNow(connected && working, WHILE_WORKING_MS)
-  const onPi = hobkin !== undefined && hobkin.engine.kind !== 'claude'
-  const key = hobkin ? `${hobkin.state}:${hobkin.turns}:${hobkin.last?.at ?? ''}:${done}:${working ? tick : 0}` : null
-
+  const onPi = hobkin !== undefined && hobkin.engine.kind !== 'claude' && hobkin.engine.kind !== 'antigravity'
+  const scope = hobkin ? autoresearchScope(hobkin) : null
+  const key = scope === null ? null : JSON.stringify([id, home, epoch, scope, done])
+  const scoped = hobkin && eligibleAutoresearch(hobkin) ? scope : null
   useEffect(() => {
     if (!connected || !onPi || key === null) return
     let current = true
-    runCommand('autoresearch.read', { id }).then(
-      (answer) => {
-        if (!current) return
-        kept.set(id, answer)
-        setView(answer)
-      },
-      () => {},
+    runCommand('autoresearch.read', { id, ...(scoped === null ? {} : { scope: scoped }) }).then(
+      value => { if (current) setHeld({ key, value, error: null }) },
+      error => { if (current) setHeld({ key, value: null, error: error instanceof Error ? error.message : String(error) }) },
     )
-    return () => {
-      current = false
-    }
-  }, [id, connected, onPi, key])
-
-  return onPi ? view : null
+    return () => { current = false }
+  }, [id, connected, onPi, key, scoped, tick])
+  return connected && onPi && held?.key === key ? { view: held.value, ready: true, error: held.error } : { view: null, ready: false, error: null }
 }

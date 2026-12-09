@@ -1,7 +1,9 @@
 import { realpathSync, statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
-import { isAbsolute, join, relative } from 'node:path'
-import { projectOf, resolveRevision } from 'hobkin/src/cli/pool/source.mjs'
+import { isAbsolute, join } from 'node:path'
+import { experimentCheckout, experimentRequest } from 'hobkin/src/cli/experiment-handoff.mjs'
+import { experimentGoal } from 'hobkin/src/cli/experiment-start-contract.mjs'
 import { readProjects } from 'hobkin/src/cli/work/store.mjs'
 import type { DurableHobkins, HobkinCreation } from 'hobkin/src/cli/application.mjs'
 import type { CommandArgs, CommandName, CommandResults } from '#shared/commands/registry.ts'
@@ -91,53 +93,74 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
     return path
   }
 
-  const contains = (parent: string, child: string) => {
-    const path = relative(parent, child)
-    return path !== '..' && !path.startsWith('../') && !isAbsolute(path)
-  }
   const registeredFolder = (root: string, slug: string) => {
     const matches = readProjects(root).filter(project => project.slug === slug && project.state === 'chosen' && project.kind !== 'goal')
     const path = matches.length === 1 && matches[0].path
     if (!path || !isAbsolute(path)) throw new Unavailable('This must be a uniquely registered code project.')
     return realpathSync(path)
   }
-  async function handoffSource(hobkins: DurableHobkins, id: string, fromRun: string) {
-    if (!data || !hobkins.continueInProject) throw new Unavailable('Restart the app to load project handoffs.')
-    const { hobkin, turns } = await hobkins.read(id)
-    const turn = turns.at(-1)
-    if (hobkin.state !== 'waiting' || hobkin.run || turn?.run !== fromRun || turn.n !== hobkin.turns || turn.status !== 'completed' || turn.from?.kind !== 'user') {
-      throw new Unavailable('This chat no longer has that completed user turn. Nothing was sent.')
-    }
-    if (hobkin.cwd !== home && realpathSync(hobkin.cwd) !== realpathSync(home)) throw new Unavailable('This chat already has a project workspace.')
-    return { hobkin, turn, root: data() }
-  }
-  function projectCheckout(root: string, project: string) {
-    const cwd = registeredFolder(root, project)
-    let revision: string
-    try {
-      const dataRoot = realpathSync(root)
-      const checkout = projectOf(cwd)
-      if (contains(cwd, realpathSync(home)) || contains(cwd, dataRoot) || contains(dataRoot, cwd) || !checkout.git || checkout.top !== cwd) throw Error('Not a project checkout')
-      revision = resolveRevision(cwd, 'HEAD')
-    } catch { throw new Unavailable('The project must have its own Git checkout and commit. Home and Hobkin’s data folder cannot be used.') }
-    return { cwd, revision }
-  }
   async function checkAutoresearch(root: string, project: string, cwd: string) {
     const missing = autoresearchMissing ? await autoresearchMissing(cwd) : 'This host cannot check the Autoresearch extension.'
     if (missing) throw new Unavailable(missing)
     if (registeredFolder(root, project) !== cwd) throw new Unavailable('The project folder changed. Review it again.')
   }
+  async function handoffSource(hobkins: DurableHobkins, id: string, fromRun: string) {
+    if (!data || !hobkins.continueInProject) throw new Unavailable('Restart the app to load project handoffs.')
+    const { hobkin, turns } = await hobkins.read(id)
+    const turn = turns.at(-1)
+    if (hobkin.id !== id || !turn?.reply?.trim() || hobkin.state !== 'waiting' || hobkin.run || turn?.run !== fromRun || turn.n !== hobkin.turns || turn.status !== 'completed' || turn.from?.kind !== 'user') {
+      throw new Unavailable('This chat no longer has that completed user turn. Nothing was sent.')
+    }
+    if (hobkin.cwd !== home && realpathSync(hobkin.cwd) !== realpathSync(home)) throw new Unavailable('This chat already has a project workspace.')
+    return { hobkin, turn, root: data() }
+  }
+  async function prepareExperiment(all: DurableHobkins, { id, fromRun, project, task, worktree, checkoutPin }: CommandArgs<'hobkin.startExperiment'>) {
+    if (!experimentGoal(task)) throw new Unavailable('The approved task must be bounded, ordinary text.')
+    const { hobkin, turn, root } = await handoffSource(all, id, fromRun)
+    if (hobkin.mode !== 'autoresearch' || hobkin.machine || hobkin.subagentMachine || hobkin.projectSessionTurn || hobkin.engine?.kind === 'claude' || hobkin.engine?.kind === 'antigravity') {
+      throw new Unavailable('Only a local Home Autoresearch conversation can start this experiment.')
+    }
+    const proposal = experimentRequest(turn.reply)
+    if (proposal?.worktree && (proposal.project !== project || (worktree && realpathSync(worktree) !== realpathSync(proposal.worktree)))) throw new Unavailable('The requested worktree must be selected exactly.')
+    const requestedWorktree = worktree ?? proposal?.worktree
+    const selected = { project, ...(requestedWorktree ? { worktree: requestedWorktree } : {}) }
+    const { cwd, revision, pin: actualPin } = experimentCheckout(root, home, selected)
+    const sourcePin = (h: typeof hobkin, t: typeof turn) => { const s = statSync(root); return createHash('sha256').update(JSON.stringify([realpathSync(root),s.dev,s.ino,h.id,h.createdAt,h.cwd,h.engine,h.mode,h.turns,h.run,t.run,t.asked,t.reply,actualPin])).digest('hex') }
+    const pin = sourcePin(hobkin,turn)
+    if (checkoutPin && checkoutPin !== pin) throw new Unavailable('The checkout changed after preview.')
+    const missing = autoresearchMissing ? await autoresearchMissing(cwd) : 'This host cannot check the Autoresearch extension.'
+    if (missing) throw new Unavailable(missing)
+    const latest = await handoffSource(all, id, fromRun)
+    if (durable() !== all || latest.root !== root || sourcePin(latest.hobkin,latest.turn) !== pin || experimentCheckout(root, home, selected).pin !== actualPin) throw new Unavailable('The approval changed. Review the experiment again.')
+    return { cwd, revision, pin, actualPin, root, ...(requestedWorktree ? { worktree: requestedWorktree } : {}) }
+  }
   return {
-    'hobkin.startExperiment': ({ id, fromRun, project, task }) => ask(async all => {
-      const { hobkin, root } = await handoffSource(all, id, fromRun)
-      if (hobkin.mode !== 'autoresearch' || hobkin.machine || hobkin.subagentMachine) {
-        throw new Unavailable('Only a local Home Autoresearch conversation can start this experiment.')
-      }
-      const { cwd, revision } = projectCheckout(root, project)
-      await checkAutoresearch(root, project, cwd)
-      return all.continueInProject!(id, { fromRun, cwd, revision, task })
+    'hobkin.prepareExperiment': ({ id, fromRun, project, task, worktree }) => ask(async all => {
+      const { cwd, revision, pin, worktree: selected } = await prepareExperiment(all, { id, fromRun, project, task, worktree })
+      return { cwd, revision, pin, ...(selected ? { worktree: selected } : {}) }
     }),
-    'hobkin.start': async ({ text, cwd, engine, title, selectedTier, mode, machine, subagentMachine, workspace }, onCreated) => {
+    'hobkin.startExperiment': (args) => ask(async all => {
+      const { id, fromRun, project, task } = args
+      const { cwd, revision, actualPin, root, worktree } = await prepareExperiment(all, args)
+      const assertCurrent = () => { if (durable() !== all || data?.() !== root) throw new Unavailable('The active Hobkin home changed.') }
+      const started = await all.continueInProject!(id, { fromRun, cwd, revision, task, experiment: { project, ...(worktree ? { worktree } : {}), pin: actualPin }, assertCurrent })
+      return { ...started, cwd }
+    }),
+    'hobkin.prepareAutoresearch': async ({ project }) => {
+      if (!project) {
+        if (!durable().continueInProject) throw new Unavailable('Restart Hobkin to open Autoresearch as a discussion.')
+        return { cwd: '~', pin: null }
+      }
+      if (!data) throw new Unavailable('The project registry is unavailable.')
+      const root = data()
+      let target: ReturnType<typeof experimentCheckout>
+      try { target = experimentCheckout(root, home, { project }) } catch { throw new Unavailable('Autoresearch project unavailable: choose an eligible registered code checkout.') }
+      const missing = autoresearchMissing ? await autoresearchMissing(target.cwd) : 'The host cannot check the extension.'
+      if (missing) throw new Unavailable(`Autoresearch extension unavailable: ${missing}`)
+      try { if (data() !== root || experimentCheckout(root, home, { project }).pin !== target.pin) throw new Error() } catch { throw new Unavailable('Autoresearch project unavailable: the checkout changed. Prepare again.') }
+      return { cwd: target.cwd, pin: target.pin }
+    },
+    'hobkin.start': async ({ text, cwd, engine, title, selectedTier, mode, machine, subagentMachine, workspace, autoresearchProject }, onCreated) => {
       const hobkins = durable()
       if (selectedTier !== undefined && !hobkins.change) throw new Unavailable('This hobkin cannot save the launch selection yet. Restart the app to load it.')
       if (mode !== 'autoresearch' && tierOverrides) {
@@ -186,10 +209,17 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
       }
       // Without the extension `/autoresearch` would reach the model as words, so it is refused before anything starts.
       if (mode === 'autoresearch') {
-        if (path === home || realpathSync(path) === realpathSync(home)) {
+        if (machine || subagentMachine || workspace || engine.kind === 'claude' || engine.kind === 'antigravity') throw new Unavailable('Autoresearch requires local Pi.')
+        if (autoresearchProject) {
+          if (!data) throw new Unavailable('Project registry is unavailable.')
+          const target = experimentCheckout(data(), home, { project: autoresearchProject.project })
+          if (target.cwd !== path || target.pin !== autoresearchProject.pin) throw new Unavailable('The approved checkout changed. Prepare again.')
+          await checkAutoresearch(data(), autoresearchProject.project, path)
+          if (experimentCheckout(data(), home, { project: autoresearchProject.project }).pin !== target.pin) throw new Unavailable('The checkout changed. Prepare again.')
+        } else if (path === home || realpathSync(path) === realpathSync(home)) {
           if (!hobkins.continueInProject) throw new Unavailable('Restart Hobkin to open Autoresearch as a conversation. Nothing started.')
         } else {
-          const missing = await autoresearchMissing?.(path)
+          const missing = autoresearchMissing ? await autoresearchMissing(path) : 'This host cannot check the Autoresearch extension.'
           if (missing) throw new Unavailable(missing)
         }
       }

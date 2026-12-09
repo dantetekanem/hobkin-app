@@ -1,3 +1,8 @@
+import { focusPreparedAutoresearch } from '@/features/hobkins/operator-launch.ts'
+import { useNewHobkin } from '@/features/hobkins/store.ts'
+import { runCommand } from '@/lib/host/index.ts'
+import { autoresearchScope, eligibleAutoresearch } from '#shared/protocol/autoresearch.ts'
+import { readMountedAutoresearch } from '@/features/autoresearch/operator-dashboard.ts'
 import { openSetupProjectQuestion } from './setup-project-window.ts'
 import { openMountedGoal } from './project-goal-window.ts'
 import { openMountedProject } from './project-window.ts'
@@ -273,7 +278,36 @@ export function createMountedUiDrive(page: Document = document) {
       }
       return driveQuestionWindow(action,signal)
     },
+    prepareAutoresearch: async (action, mayAct) => {
+      const host = hostStore.getState()
+      if (!isLive(host) || !host.snapshotReady || host.snapshot.connection !== 'connected' || !host.home || useNewHobkin.getState().open) return
+      const sameHost = () => { const current = hostStore.getState(); return isLive(current) && current.snapshotReady && current.snapshot.connection === 'connected' && current.home === host.home && current.epoch === host.epoch }
+      let target: Awaited<ReturnType<typeof runCommand<'hobkin.prepareAutoresearch'>>>
+      try { target = await runCommand('hobkin.prepareAutoresearch', action.project ? { project: action.project } : {}) } catch (error) {
+        if (error instanceof Error && error.message.startsWith('Autoresearch extension unavailable:')) return 'extension-unavailable' as const
+        if (error instanceof Error && error.message.startsWith('Autoresearch project unavailable:')) return 'project-unavailable' as const
+        return
+      }
+      if (!mayAct() || !sameHost() || useNewHobkin.getState().open || protectedOverlay(page)) return
+      if (action.project ? !target.pin || !target.cwd.startsWith('/') : target.cwd !== '~' || target.pin !== null) return
+      const draft = { ...action, ...target, home: host.home, epoch: host.epoch }
+      useNewHobkin.getState().prepare(draft)
+      return next => {
+        if (!mayAct() || !sameHost() || useNewHobkin.getState().prepared !== draft || !next.visible || next.surface || next.overlay !== 'dialog' || next.overlayStack?.length !== 1) return
+        return focusPreparedAutoresearch(page,draft,node=>drawn(node),reachable)
+      }
+    },
     openChat: mountedChat(page, element => drawn(element), reachable),
+    readAutoresearch: (id, resume) => {
+      const host = hostStore.getState()
+      if (!isLive(host) || !host.snapshotReady) return
+      const candidates = host.snapshot.hobkins?.filter(row => row.id === id) ?? []
+      const hobkin = candidates[0]
+      if (candidates.length !== 1 || !hobkin || !eligibleAutoresearch(hobkin)) return
+      const receipt = readMountedAutoresearch(page, id, autoresearchScope(hobkin))
+      if (resume && (hobkin.state !== 'waiting' || !page.activeElement?.matches('[data-autoresearch-resume]'))) return
+      return receipt && { ...receipt, resume: resume ? 'focused' : null }
+    },
     openHistory: mountedHistory(page, element => drawn(element)),
     openBriefing: (before,mayAct) => openMountedBriefing(before,drawn,mayAct),
     openActions: mountedActionWindow(drawn),

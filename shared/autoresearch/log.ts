@@ -6,12 +6,12 @@ import type { LoopTiming } from './format.ts'
  * (`{"type":"config",…}`) starts a segment, and each run (`{"run":N,…}`) belongs to the segment before it. Pure.
  */
 
-export type RunStatus = 'keep' | 'discard' | 'crash' | 'checks_failed'
+export type RunStatus = 'keep' | 'discard' | 'crash' | 'checks_failed' | 'unknown'
 export type Direction = 'lower' | 'higher'
 
 export interface LoggedRun {
   commit: string
-  metric: number
+  metric: number | null
   metrics: Record<string, number>
   status: RunStatus
   description: string
@@ -59,7 +59,7 @@ export function unitOf(name: string): string {
   return ''
 }
 
-const statusOf = (value: unknown): RunStatus => (value === 'discard' || value === 'crash' || value === 'checks_failed' ? value : 'keep')
+const statusOf = (value: unknown): RunStatus => (value === 'keep' || value === 'discard' || value === 'crash' || value === 'checks_failed' ? value : 'unknown')
 const seconds = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined)
 
 function timingOf(value: unknown): LoopTiming | undefined {
@@ -77,7 +77,7 @@ function timingOf(value: unknown): LoopTiming | undefined {
 function metricsOf(value: unknown): Record<string, number> {
   if (!isEntry(value)) return {}
   const metrics: Record<string, number> = {}
-  for (const [name, metric] of Object.entries(value).slice(0, MOST_METRICS)) if (typeof metric === 'number') metrics[name.slice(0, 80)] = metric
+  for (const [name, metric] of Object.entries(value).slice(0, MOST_METRICS)) if (typeof metric === 'number' && Number.isFinite(metric)) metrics[name.slice(0, 80)] = metric
   return metrics
 }
 
@@ -97,12 +97,12 @@ function applyHeader(log: SessionLog, entry: Entry, runsBefore: number): void {
 function runOf(entry: Entry, log: SessionLog): LoggedRun {
   const run: LoggedRun = {
     commit: words(entry.commit, 40),
-    metric: typeof entry.metric === 'number' ? entry.metric : 0,
+    metric: typeof entry.metric === 'number' && Number.isFinite(entry.metric) ? entry.metric : null,
     metrics: metricsOf(entry.metrics),
     status: statusOf(entry.status),
     description: words(entry.description, MOST_DESCRIPTION),
     segment: log.segment,
-    confidence: typeof entry.confidence === 'number' ? entry.confidence : null,
+    confidence: typeof entry.confidence === 'number' && Number.isFinite(entry.confidence) ? entry.confidence : null,
     metricName: log.metricName,
     metricUnit: log.metricUnit,
     direction: log.direction,

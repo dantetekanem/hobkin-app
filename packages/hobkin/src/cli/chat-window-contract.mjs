@@ -1,8 +1,9 @@
+import { isExperimentStartAction, isExperimentReceipt, matchesExperimentReceipt } from './experiment-start-contract.mjs';
 import { isReportWindowId } from './report-window-contract.mjs';
 const HANDLE = /^(?:main:main|durable:[a-f0-9]{8}|job:[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/;
 const ID = /^(?:local:\d+|[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/;
 const COMMAND = /^\/[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
-const ops = new Set(['draft-show','draft-list','draft-set','draft-append','draft-keep','draft-restore','draft-delete','open-prompt','commands','complete','command-cancel','command-handoff','detach-image','detach-quote','detach-context','attach-image','quote-selection','selection','attach-context','transcript-show','transcript-fold','transcript-handoff','pet-handoff','take-back','interrupt-send','stop-handoff']);
+const ops = new Set(['draft-show','draft-list','draft-set','draft-append','draft-keep','draft-restore','draft-delete','open-prompt','commands','complete','command-cancel','command-handoff','detach-image','detach-quote','detach-context','attach-image','quote-selection','selection','attach-context','transcript-show','transcript-fold','transcript-handoff','pet-handoff','take-back','interrupt-send','stop-handoff','experiment-handoff']);
 const turnHandoffs = new Set(['take-back','interrupt-send','stop-handoff']);
 const turnValue = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,195}$/.test(value);
 const noField = new Set(['draft-show','draft-list','draft-keep','open-prompt','commands','command-cancel','attach-image','selection','pet-handoff']);
@@ -20,6 +21,7 @@ export const chatTarget = value => matches(HANDLE,value);
 export const chatCommand = value => matches(COMMAND,value);
 export function isChatWindowAction(a) {
   if (!a || a.kind !== 'chat-window' || !chatTarget(a.target) || !ops.has(a.op)) return false;
+  if (a.op === 'experiment-handoff') return isExperimentStartAction(a);
   const base = ['kind','op','target'];
   if (turnHandoffs.has(a.op)) return keys(a,...base,'run','generation') && turnValue(a.run) && turnValue(a.generation);
   if (a.op==='transcript-show') return keys(a,...base) || keys(a,...base,'since') && id(a.since);
@@ -38,9 +40,10 @@ const commandRows = v => bounded(v,512) && v.every(row=>keys(row,'name','source'
 export function isChatWindowView(v) {
   if (!keys(v,'screen','revision','visible','focus','overlay','selection','chat') || v.screen!=='chat' || !Number.isSafeInteger(v.revision) || v.revision<0 || v.visible!==true || v.focus!==null || !['dialog','menu',null].includes(v.overlay) || v.selection!==null) return false;
   const r=v.chat;
-  if (!r || !keys(r,'op','target','state','commands','handoff','chosen','transcript',...(turnHandoffs.has(r.op)?['noEffect']:[])) || !ops.has(r.op) || !chatTarget(r.target) || !stateOk(r.state) || !(r.commands===null || commandRows(r.commands)) || !(r.transcript===null || transcriptRows(r.transcript)) || !(r.handoff===null || ['execute-in-composer','choose-image','choose-delete','copy-in-window','gloss-in-window','link-in-window','inline-in-window','pet-in-window','take-back-in-composer','interrupt-in-composer','stop-in-composer'].includes(r.handoff)) || !(r.chosen===null || contextId(r.chosen) || chatCommand(r.chosen))) return false;
+  if (!r || !keys(r,'op','target','state','commands','handoff','chosen','transcript',...(turnHandoffs.has(r.op)?['noEffect']:r.op==='experiment-handoff'?['noEffect','experiment']:[])) || !ops.has(r.op) || !chatTarget(r.target) || !stateOk(r.state) || !(r.commands===null || commandRows(r.commands)) || !(r.transcript===null || transcriptRows(r.transcript)) || !(r.handoff===null || ['execute-in-composer','choose-image','choose-delete','copy-in-window','gloss-in-window','link-in-window','inline-in-window','pet-in-window','take-back-in-composer','interrupt-in-composer','stop-in-composer','start-in-window'].includes(r.handoff)) || !(r.chosen===null || contextId(r.chosen) || chatCommand(r.chosen))) return false;
   if(v.overlay !== (r.state.editor?'dialog':r.state.slashVisible?'menu':null) || r.state.editor&&r.state.slashVisible)return false;
   if(r.op.startsWith('transcript-') !== (r.transcript!==null)) return false;
+  if(r.op==='experiment-handoff') return r.target.startsWith('durable:') && r.noEffect===true && r.state.writable && !r.state.editor && !r.state.slashVisible && r.handoff==='start-in-window' && r.commands===null && r.chosen===null && isExperimentReceipt(r.experiment);
   if(turnHandoffs.has(r.op)) return r.noEffect===true && !r.state.editor && !r.state.slashVisible && r.state.writable && r.chosen===null && r.handoff===({'take-back':'take-back-in-composer','interrupt-send':'interrupt-in-composer','stop-handoff':'stop-in-composer'})[r.op];
   if(r.op==='transcript-handoff') return ['copy-in-window','gloss-in-window','link-in-window','inline-in-window'].includes(r.handoff);
   if(r.op==='pet-handoff')return r.target==='main:main'&&r.handoff==='pet-in-window'&&r.chosen===null&&!r.state.editor&&!r.state.slashVisible;
@@ -54,6 +57,7 @@ export function matchesChatWindow(a,v) {
   if(!isChatWindowAction(a) || !isChatWindowView(v)) return false;
   const r=v.chat,s=r.state;
   if(r.target!==a.target || r.op!==a.op || (a.op==='selection' ? !id(r.chosen) : r.chosen!==(a.id??a.name??null))) return false;
+  if(a.op==='experiment-handoff')return matchesExperimentReceipt(a,r.experiment);
   if(a.op==='transcript-fold'&&!r.transcript?.some(row=>row.controls.some(c=>c.ref===a.id&&c.kind==='fold'&&c.expanded===a.expanded)))return false;
   if(a.op==='transcript-handoff'&&!r.transcript?.some(row=>row.controls.some(c=>c.ref===a.id&&r.handoff===`${c.kind}-in-window`)))return false;
   if(a.op==='draft-set'&&s.hasText!==Boolean(a.text)||a.op==='draft-append'&&!s.hasText)return false;

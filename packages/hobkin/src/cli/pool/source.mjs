@@ -63,6 +63,14 @@ export function linkedWorktree(base, cwd) {
       === realpathSync(readGit(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']).trim());
 }
 
+/** Exact local checkout metadata, read without Git's optional locks. Branch changes at the same commit still change identity. */
+export function experimentGitIdentity(cwd) {
+  const identity = path => { const real = realpathSync(path), s = statSync(real); return [real, s.dev, s.ino]; };
+  const git = identity(readGit(cwd, ['rev-parse', '--absolute-git-dir']).trim());
+  const common = identity(readGit(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']).trim());
+  return [git, common, readGit(cwd, ['rev-parse', '--symbolic-full-name', 'HEAD']).trim()];
+}
+
 /** The whole name of the commit `rev` gives in the checkout at `top`. Anything that is not a commit there is refused. */
 export function resolveRevision(top, rev) {
   const text = String(rev ?? '').trim();

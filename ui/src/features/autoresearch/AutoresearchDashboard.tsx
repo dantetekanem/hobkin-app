@@ -1,5 +1,5 @@
 import { useTipOccasion } from '@/features/discovery/local-occasions.ts'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { JobActivity } from '#shared/protocol/activity.ts'
 import type { AutoresearchView } from '#shared/protocol/autoresearch.ts'
 import type { HobkinSummary, HobkinTurn } from '#shared/protocol/hobkins.ts'
@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils.ts'
 import { StartExperiment } from './StartExperiment.tsx'
 import { LineText } from './Spans.tsx'
 import { useAutoresearchPanel } from './store.ts'
+import { mountedAutoresearch, projectAutoresearch } from './operator-dashboard.ts'
 import { useAutoresearch } from './use-autoresearch.ts'
 import { experimentsDone, rowsFor, runningExperiment, runningLine, widgetFace, widgetLine, type RunningExperiment, type WidgetFace } from './widget.ts'
 
@@ -52,7 +53,9 @@ function faceOf(view: AutoresearchView | null, turn: LiveTurn, hobkin: HobkinSum
  */
 export function AutoresearchDashboard({ id, hobkin, connected, liveRun, turns }: { id: string; hobkin: HobkinSummary | undefined; connected: boolean; liveRun: string | null; turns: readonly HobkinTurn[] }) {
   const turn = useHostEqual((state) => liveTurnOf(state, liveRun), sameTurn)
-  const view = useAutoresearch(id, hobkin, connected, turn.done)
+  const { view, ready, error } = useAutoresearch(id, hobkin, connected, turn.done)
+  const marker = useRef<HTMLSpanElement>(null)
+  const [width, setWidth] = useState(0)
   const face = faceOf(view, turn, hobkin)
   const projects = useHost(state => (state.snapshot.work as { projects?: unknown[] } | undefined)?.projects)
   const opened = useAutoresearchPanel((state) => state.opened === id)
@@ -66,16 +69,25 @@ export function AutoresearchDashboard({ id, hobkin, connected, liveRun, turns }:
     return () => setShowing(id, false)
   }, [id, showsTable, setShowing])
 
+  useLayoutEffect(() => {
+    const node = marker.current
+    const receipt = ready && hobkin ? projectAutoresearch(hobkin, view, error, opened, width, hobkin.state === 'working' ? turn.running : null) : undefined
+    if (!node || !receipt) return
+    mountedAutoresearch.set(node, receipt)
+    return () => { mountedAutoresearch.delete(node) }
+  }, [ready, hobkin, view, error, opened, width, turn.running])
+
   if (view?.homeDiscussion) return connected && hobkin ? <StartExperiment hobkin={hobkin} turns={turns} projects={projects} /> : null
-  if (face.kind === 'none') return null
+  if (face.kind === 'none') return <span hidden ref={marker} data-autoresearch-source={id} />
   return (
     <section
       aria-label="Autoresearch"
       className="mx-[var(--page-gutter,10%)] mb-2 shrink-0 rounded-2xl border border-border bg-surface px-4 py-2.5 font-mono text-[12px] leading-[1.6]"
     >
+      <span hidden ref={marker} data-autoresearch-source={id} />
       {face.kind === 'paused' && <Paused id={id} />}
       {(face.kind === 'awaiting' || face.kind === 'starting') && <LineText line={widgetLine(face)} className="block truncate" />}
-      {log && <Dashboard id={id} log={log} running={face.kind === 'dashboard' ? face.running : null} opened={opened} />}
+      {log && <Dashboard id={id} log={log} running={face.kind === 'dashboard' ? face.running : null} opened={opened} onWidth={setWidth} />}
       {view?.problem ? <p className="mt-1 text-bad-fg">{view.problem}</p> : null}
     </section>
   )
@@ -97,7 +109,7 @@ function Paused({ id }: { id: string }) {
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
       <LineText line={widgetLine({ kind: 'paused' })} className="min-w-0 truncate" />
-      <Button type="button" size="xs" variant="outline" className="font-sans" disabled={busy} onClick={() => void resume()}>
+      <Button type="button" size="xs" variant="outline" data-autoresearch-resume className="font-sans" disabled={busy} onClick={() => void resume()}>
         Resume
       </Button>
       {problem ? <span className="basis-full font-sans text-bad-fg">{problem}</span> : null}
@@ -105,9 +117,10 @@ function Paused({ id }: { id: string }) {
   )
 }
 
-function Dashboard({ id, log, running, opened }: { id: string; log: SessionLog; running: RunningExperiment | null; opened: boolean }) {
-  const frame = useRef<HTMLDivElement | null>(null)
+function Dashboard({ id, log, running, opened, onWidth }: { id: string; log: SessionLog; running: RunningExperiment | null; opened: boolean; onWidth: (width: number) => void }) {
+  const frame = useRef<HTMLDivElement>(null)
   const width = useWidth(frame)
+  useLayoutEffect(() => onWidth(width), [onWidth, width])
   // Until it is measured, the widget shows its six runs.
   const rows = rowsFor(width || Infinity, opened)
   const dashboard = useMemo(() => dashboardOf(log, { rows }), [log, rows])
@@ -131,6 +144,7 @@ function Dashboard({ id, log, running, opened }: { id: string; log: SessionLog; 
           type="button"
           title="/autoresearch dashboard"
           aria-expanded={opened}
+          data-autoresearch-toggle
           onClick={() => (opened ? close() : open(id))}
           data-tip-use="compare-runs"
           className="shrink-0 rounded-full px-2 font-sans text-[11.5px] text-muted-foreground transition-colors duration-[160ms] ease-[ease] hover:bg-tone-1 hover:text-foreground"

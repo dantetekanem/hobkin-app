@@ -1,11 +1,11 @@
 import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { isAbsolute, join, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { parseLog } from '#shared/autoresearch/log.ts'
 import { hobkinSessionName } from '#shared/protocol/hobkins.ts'
-import type { AutoresearchPhase, AutoresearchView } from '#shared/protocol/autoresearch.ts'
-import type { DurableHobkins } from 'hobkin/src/cli/application.mjs'
+import { autoresearchScope, eligibleAutoresearch, type AutoresearchPhase, type AutoresearchView } from '#shared/protocol/autoresearch.ts'
+import type { DurableHobkins, HobkinSnapshot } from 'hobkin/src/cli/application.mjs'
 import { Unavailable, type HostHandlers } from './commands.ts'
 
 /**
@@ -109,6 +109,7 @@ function activationOf(line: string): { workDir: string; activation: Activation }
  */
 interface ReadSoFar {
   size: number
+  inode: string
   carry: string
   decoder: StringDecoder
   byFolder: Map<string, Activation>
@@ -132,19 +133,21 @@ function addedBytes(file: string, from: number, size: number): Buffer {
   }
 }
 
-function recordsOf(conversation: string): Map<string, Activation> {
-  let size: number
+function recordsOf(conversation: string, fresh = false): Map<string, Activation> {
+  let size: number, inode: string
   try {
-    size = statSync(conversation).size
+    const stat = statSync(conversation)
+    size = stat.size
+    inode = `${stat.dev}:${stat.ino}:${stat.birthtimeMs}`
   } catch {
     recorded.delete(conversation)
     return new Map()
   }
 
-  let seen = recorded.get(conversation)
-  if (!seen || size < seen.size) {
-    seen = { size: Math.max(0, size - MOST_FIRST_READ), carry: '', decoder: new StringDecoder('utf8'), byFolder: new Map() }
-    recorded.set(conversation, seen)
+  let seen = fresh ? undefined : recorded.get(conversation)
+  if (!seen || inode !== seen.inode || size < seen.size) {
+    seen = { inode, size: Math.max(0, size - MOST_FIRST_READ), carry: '', decoder: new StringDecoder('utf8'), byFolder: new Map() }
+    if (!fresh) recorded.set(conversation, seen)
   }
   if (size === seen.size) return seen.byFolder
 
@@ -188,7 +191,7 @@ function logOf(file: string): Pick<AutoresearchView, 'log' | 'problem'> {
 export async function readAutoresearch(
   cwd: string,
   conversation: string,
-  { home = homedir() }: { home?: string } = {},
+  { home = homedir(), fresh = false }: { home?: string; fresh?: boolean } = {},
 ): Promise<AutoresearchView | null> {
   const workDir = workDirOf(cwd)
   const shown = withTilde(workDir, home)
@@ -207,18 +210,28 @@ export async function readAutoresearch(
   const playbook = existsSync(sessionPath(workDir, 'prompt'))
   if (!hasLog && !playbook) return null
 
-  const lastRecord = recordsOf(conversation).get(canonical(workDir))
+  const lastRecord = recordsOf(conversation, fresh).get(canonical(workDir))
   const phase = phaseOf(lastRecord, canonical(workDir) === canonical(cwd))
   const read = hasLog ? logOf(logFile) : { log: null, problem: null }
-  return { workDir: shown, phase, playbook, ...read }
+  return { workDir: shown, phase, playbook, ...read, ...(fresh ? { activationRecorded: lastRecord !== undefined } : {}) }
 }
 
 export interface AutoresearchSeat {
   /** hobkin's application. Throws, with the reason, while hobkin is not open in this host. */
-  app: () => { hobkins?: DurableHobkins }
+  app: () => { hobkins?: DurableHobkins; snapshot?: HobkinSnapshot }
   /** Hobkin's data folder; a local chat's sessions live under `hobkins/`. */
   data: () => string
   home?: string
+}
+
+function inside(parent: string, child: string): boolean {
+  if (!existsSync(child)) return true
+  const rel = relative(canonical(parent), canonical(child))
+  return rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel)
+}
+function checkoutIdentity(cwd: string): string {
+  try { const st = statSync(cwd); return st.isDirectory() ? `${canonical(cwd)}:${st.dev}:${st.ino}:${st.birthtimeMs}` : '' }
+  catch { return '' }
 }
 
 /** A durable hobkin as hobkin's runtime has it, with its refusal told as the command's reason. */
@@ -236,11 +249,12 @@ async function summaryOf(hobkins: DurableHobkins, id: string) {
  */
 export function autoresearchHandlers({ app, data, home }: AutoresearchSeat): Pick<HostHandlers, 'autoresearch.read'> {
   return {
-    'autoresearch.read': async ({ id }) => {
+    'autoresearch.read': async ({ id, scope }) => {
       const hobkins = app().hobkins
       if (!hobkins) throw new Unavailable('This hobkin does not have durable hobkins yet. Restart the app to load them.')
 
       const hobkin = await summaryOf(hobkins, id)
+      if (scope !== undefined && (scope !== autoresearchScope(hobkin) || !eligibleAutoresearch(hobkin))) throw new Unavailable('The experiment conversation changed or is not eligible.')
       if (hobkin.machine || hobkin.engine.kind === 'claude' || hobkin.engine.kind === 'antigravity') return null
       if (hobkin.mode === 'autoresearch' && canonical(hobkin.cwd) === canonical(home ?? homedir())) {
         return { workDir: '~', phase: 'off', homeDiscussion: true, playbook: false, log: null, problem: null }
@@ -248,8 +262,22 @@ export function autoresearchHandlers({ app, data, home }: AutoresearchSeat): Pic
 
       const name = hobkinSessionName(id, hobkin.projectSessionTurn)
       if (!name) throw new Unavailable('This chat has no valid local project session.')
-      const conversation = join(data(), 'hobkins', name)
-      return readAutoresearch(hobkin.cwd, conversation, home === undefined ? {} : { home })
+      const sharedCheckout = () => app().snapshot?.hobkins?.some(other => other.id !== id && eligibleAutoresearch(other) && canonical(other.cwd) === canonical(hobkin.cwd))
+      if (scope !== undefined && sharedCheckout()) throw new Unavailable('More than one Autoresearch conversation shares this checkout. The log cannot be attributed safely.')
+      const directory = data()
+      const conversation = join(directory, 'hobkins', name)
+      // A scoped operator read is confined to this checkout. The legacy native widget may follow configured workingDir.
+      const checkout = scope === undefined ? null : checkoutIdentity(hobkin.cwd)
+      if (scope !== undefined && (!checkout || !inside(hobkin.cwd, sessionPath(hobkin.cwd, 'config')) || canonical(workDirOf(hobkin.cwd)) !== canonical(hobkin.cwd))) {
+        throw new Unavailable('The experiment workingDir differs from this conversation’s checkout or is unavailable.')
+      }
+      if (scope !== undefined && (!inside(hobkin.cwd, sessionPath(hobkin.cwd, 'log')) || !inside(hobkin.cwd, sessionPath(hobkin.cwd, 'prompt')) || !inside(join(directory, 'hobkins'), conversation))) throw new Unavailable('The experiment source is outside the bound checkout or conversation directory.')
+      const view = await readAutoresearch(hobkin.cwd, conversation, { home, fresh: scope !== undefined })
+      if (scope !== undefined) {
+        const after = await summaryOf(hobkins, id)
+        if (app().hobkins !== hobkins || data() !== directory || checkoutIdentity(hobkin.cwd) !== checkout || sharedCheckout() || scope !== autoresearchScope(after)) throw new Unavailable('The experiment conversation changed while reading.')
+      }
+      return view
     },
   }
 }

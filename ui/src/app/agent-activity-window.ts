@@ -1,3 +1,6 @@
+import { isAutoresearchDetail } from 'hobkin/src/cli/autoresearch-window-contract.mjs'
+import { autoresearchScope, eligibleAutoresearch } from '#shared/protocol/autoresearch.ts'
+import { readMountedAutoresearch } from '@/features/autoresearch/operator-dashboard.ts'
 import type { UiDriveObservation } from './ui-drive.ts'
 import { resolveAgentOpenTarget } from './agent-open-target.ts'
 import { hostStore } from '@/lib/host/client.ts'
@@ -19,6 +22,9 @@ export function agentActivityLanding(page: Document, drawn: (node: Element | nul
   if (!host || !to) return
   const agent = to.id ?? '#main'
   const durable = handle.startsWith('durable:') ? host.snapshot.hobkins?.find(row => `durable:${row.id}` === handle) : undefined
+  const experiment = isAutoresearchDetail(detail)
+  if (experiment && (!durable || !eligibleAutoresearch(durable))) return
+  const scope = durable && autoresearchScope(durable)
   const currentRun = durable ? `hobkin:${durable.id}:${durable.turns}` : agent
   const saved = ['saved-step','saved-open','entry-detail','entry-more'].includes(detail.kind)
   const split = saved && detail.id.startsWith(`${currentRun}/`) ? [detail.id, currentRun, detail.id.slice(currentRun.length + 1)] : saved && durable ? /^(hobkin:[a-f0-9]{8}:[1-9]\d*)\/(.+)$/.exec(detail.id) : null
@@ -38,6 +44,27 @@ export function agentActivityLanding(page: Document, drawn: (node: Element | nul
     if (durable && !latest.snapshot.hobkins?.some(item => item.id === durable.id && item.createdAt === durable.createdAt && item.turns === durable.turns && item.run === durable.run)) return false
     const active = page.querySelector<HTMLElement>('[data-active-canvas-screen]')
     if (!active || active.dataset.activeCanvasScreen !== (to.screen === 'mind' ? 'mind' : `agent:${agent}`)) return false
+    if (experiment && durable && scope) {
+      const matches = latest.snapshot.hobkins?.filter(item => item.id === durable.id) ?? []
+      if (matches.length !== 1 || !eligibleAutoresearch(matches[0]!) || autoresearchScope(matches[0]!) !== scope || obs.overlay || obs.overlayStack?.length || !obs.owner) return false
+      const receipt = readMountedAutoresearch(page, durable.id, scope)
+      if (!receipt) return false
+      if (detail.kind === 'autoresearch-dashboard') return true
+      if (detail.kind === 'autoresearch-resume') {
+        if (matches[0]!.state !== 'waiting' || receipt.phase !== 'paused' || !receipt.nativeVisible) return false
+        const buttons = by(active, '[data-autoresearch-resume]', node => drawn(node) && reachable(node) && !node.matches(':disabled'))
+        if (buttons.length !== 1) return false
+        if (!acted) { buttons[0]!.focus({ preventScroll: true }); acted = true }
+        return page.activeElement === buttons[0]
+      }
+      if (!receipt.nativeVisible || receipt.showing === 'none') return false
+      const wanted = detail.kind === 'autoresearch-all' ? 'all' : 'recent'
+      const buttons = by(active, '[data-autoresearch-toggle]', node => drawn(node) && reachable(node))
+      if (buttons.length !== 1) return false
+      if (receipt.showing === wanted && buttons[0]!.getAttribute('aria-expanded') === String(wanted === 'all')) return true
+      if (!acted) { buttons[0]!.click(); acted = true }
+      return false
+    }
     const transcript = () => {
       const found = by(active, '[data-agent-transcript]', node => drawn(node))
       return found.length === 1 ? found[0] : undefined

@@ -1,3 +1,5 @@
+import type { AutoresearchLaunch, AutoresearchLaunchReceipt } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
+import { isAutoresearchDetail, matchesAutoresearchReceipt, type AutoresearchReceipt } from 'hobkin/src/cli/autoresearch-window-contract.mjs'
 import { isSetupProjectAction, isSetupProjectView, type SetupProjectAction, type SetupProjectView } from 'hobkin/src/cli/work/setup-project-window-contract.mjs'
 import { isUiDriveGoalWindowAction,matchesGoalWindowReceipt,type OpenGoalWindowAction } from 'hobkin/src/cli/work/goal-window-contract.mjs'
 import { isGoalWindowView } from 'hobkin/src/cli/work/goal-window-view.mjs'
@@ -100,7 +102,9 @@ interface WindowPort {
   subscribeView(changed: () => void): () => void
   watchObservation?(changed: () => void): () => void
   driveQuestion?(action:QuestionWindowAction,before:UiDriveObservation,signal:AbortSignal):QuestionWindowReceipt | undefined
+  prepareAutoresearch?(action:AutoresearchLaunch, mayAct:()=>boolean):Promise<((next:UiDriveObservation)=>AutoresearchLaunchReceipt|undefined)|'extension-unavailable'|'project-unavailable'|undefined>
   openChat?(action: ChatWindowAction, before:UiDriveObservation, mayAct:()=>boolean): ((next:UiDriveObservation)=>ChatWindowReceipt|'pending'|'unavailable') | undefined
+  readAutoresearch?(id: string, resume: boolean): AutoresearchReceipt | undefined
   openHistory?(action: HistoryWindowAction, before: UiDriveObservation, mayAct: () => boolean): ((next: UiDriveObservation) => 'pending'|'landed'|'unavailable') | undefined
   openBriefing?(before:UiDriveObservation,mayAct:()=>boolean): ((next:UiDriveObservation)=>BriefingReceipt|'pending'|'unavailable')|undefined
   openRoutineWindow?(action:RoutineWindowAction,before:UiDriveObservation,mayAct:()=>boolean):((next:UiDriveObservation)=>RoutineWindowReceipt|'pending'|'unavailable')|undefined
@@ -293,7 +297,10 @@ export function createUiDrive(port: WindowPort) {
             if (!mayAct()) return stale()
             const child = action.detail.kind === 'child'
             if (child ? after.overlay !== 'dialog' || after.overlayStack?.length !== 1 || after.overlayStack[0] !== 'popover' : protectedView(after)) return unavailable()
-            return { ok:true, view:{screen:after.screen,revision,visible:true,focus:null,overlay:child?'dialog':null,selection:null,overlayStack:child?['popover']:[],agentDetail:{owner:action.id,...action.detail}} }
+            const experiment = isAutoresearchDetail(action.detail)
+            const autoresearch = experiment ? port.readAutoresearch?.(action.id.slice(8), action.detail.kind === 'autoresearch-resume') : undefined
+            if (experiment && !matchesAutoresearchReceipt(action, autoresearch)) return unavailable()
+            return { ok:true, view:{screen:after.screen,revision,visible:true,focus:null,overlay:child?'dialog':null,selection:null,overlayStack:child?['popover']:[],agentDetail:{owner:action.id,...action.detail},...(autoresearch ? { autoresearch } : {})} }
           }
           await port.wait()
         } while (now() < deadline)
@@ -525,6 +532,25 @@ export function createUiDrive(port: WindowPort) {
         if (overlay==='question' ? after.overlayStack?.[0]!=='question' : !!after.overlay) return unavailable()
         return {ok:true,view:{screen:'questions',revision,visible:true,focus:null,overlay,selection:null,question:result}}
       } finally {busy=false}
+    }
+    if(action.kind==='autoresearch-launch') {
+      if(!port.prepareAutoresearch || !canIntegrate(before)) return unavailable()
+      busy=true
+      const routeAt=routeChanges, intentAt=port.takeover?.(), deadline=now()+4000
+      const mayAct=()=>!disposed&&!signal?.aborted&&(wireReady?.()??true)&&now()<deadline&&routeChanges===routeAt&&intentAt===port.takeover?.()
+      try {
+        const landing=await port.prepareAutoresearch(action,mayAct)
+        if(!mayAct())return stale()
+        if(landing==='extension-unavailable'||landing==='project-unavailable') return fail(`autoresearch-${landing}`,landing)
+        if(!landing)return unavailable()
+        do {
+          if(!mayAct())return stale()
+          const after=capture(), prepared=landing(after)
+          if(prepared && mayAct() && after.overlay==='dialog') return {ok:true,view:{screen:'autoresearch-launch',revision,visible:true,focus:null,overlay:'dialog',selection:null,autoresearchLaunch:prepared}}
+          await port.wait()
+        }while(now()<deadline)
+        return fail('timeout','The native Start form was not observed. Nothing started.')
+      }finally{busy=false}
     }
     if(action.kind==='chat-window') {
       if(!port.openChat||!currentWindow(before))return unavailable()

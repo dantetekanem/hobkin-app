@@ -18,10 +18,23 @@ export interface AutoresearchView {
   /** This local Autoresearch chat is still discussing a goal in Home. */
   homeDiscussion?: true
   phase: AutoresearchPhase
+  /** Whether this conversation recorded activation, rather than Pi's checkout-based default. */
+  activationRecorded?: boolean
   /** The session's playbook, `.auto/prompt.md`, is there. */
   playbook: boolean
   /** The session's log, or null before `init_experiment` writes one. */
   log: SessionLog | null
   /** Why the session could not be read, in plain words, or null. */
   problem: string | null
+}
+
+/** Conversation identity used for the scoped native dashboard read. A title is not an identity. */
+export function autoresearchScope(hobkin: import('./hobkins.ts').HobkinSummary): string {
+  return JSON.stringify([hobkin.id, hobkin.createdAt, hobkin.cwd, hobkin.projectSessionTurn ?? null,
+    hobkin.turns, hobkin.run, hobkin.state, hobkin.waiting?.since ?? null, hobkin.mode ?? null,
+    hobkin.engine, hobkin.machine ?? null, hobkin.subagentMachine ?? null])
+}
+export function eligibleAutoresearch(hobkin: import('./hobkins.ts').HobkinSummary): boolean {
+  return hobkin.mode === 'autoresearch' && !hobkin.machine && !hobkin.subagentMachine &&
+    (hobkin.engine.kind === 'pi' || hobkin.engine.kind === 'tier')
 }

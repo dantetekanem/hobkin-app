@@ -949,6 +949,11 @@ export const COMMANDS = {
   // and talking are the window's, since they spend the user's subscriptions. hobkin may read, list and message them, and
   // its message is always its own, never the user's. It ends one, or changes its model or thinking level, only when the
   // user asks it to.
+  'hobkin.prepareAutoresearch': {
+    description: 'Read the exact local Autoresearch launch checkout, without starting anything.',
+    runs: 'host',
+    args: Type.Object({ project: Type.Optional(Type.String({ pattern: PROJECT_SLUG.source })) }, { additionalProperties: false }),
+  },
   'hobkin.start': {
     description:
       'Start a durable hobkin: a hobkin the user talks to directly, which keeps its conversation until the user ends it. `cwd` is the folder it works in, and `engine` what it runs on: a tier, Claude Code with nothing asked (with a model and a thinking level of its own), or a model Pi can reach with a thinking level. `text` is its first message: with none it starts waiting, and its first turn is the first message sent to it. `mode` `autoresearch` uses Pi: a new Home chat discusses the goal; the experiment starts in its approved project.',
@@ -968,10 +973,13 @@ export const COMMANDS = {
         mode: Type.Optional(oneOf(HOBKIN_MODES)),
         // An older host must refuse a folderless Autoresearch chat, not send its first words to the loop.
         discussGoal: Type.Optional(Type.Literal(true)),
+        autoresearchProject: Type.Optional(Type.Object({ project: Type.String({ pattern: PROJECT_SLUG.source }), pin: Type.String({ pattern: "^[a-f0-9]{64}$" }) }, { additionalProperties: false })),
       },
       { additionalProperties: false },
     ),
-    rule: ({ cwd, engine, selectedTier, mode, machine, subagentMachine, workspace, discussGoal }) => {
+    rule: ({ cwd, engine, selectedTier, mode, machine, subagentMachine, workspace, discussGoal, autoresearchProject, text }) => {
+      if (autoresearchProject && (mode !== 'autoresearch' || cwd === '~' || (engine as { kind: string }).kind !== 'tier')) return 'The prepared project requires local Pi Autoresearch on a tier.'
+      if (autoresearchProject && (typeof text !== 'string' || !text.trim() || text.trimStart().startsWith('/') || text.length > PROJECT_TASK_MAX || /[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(text))) return 'The prepared project requires a bounded ordinary goal.'
       if (discussGoal && (cwd !== '~' || mode !== 'autoresearch')) return 'discussGoal is only for an Autoresearch chat starting in Home'
       const { kind } = engine as { kind: string }
       if (workspace && !machine) return 'a worker workspace requires an external chat destination'
@@ -986,11 +994,22 @@ export const COMMANDS = {
         : 'selectedTier must name a Claude- or Antigravity-backed tier or be null for a custom Pi model'
     },
   },
+  'hobkin.prepareExperiment': {
+    description: 'Validate a native local Home Autoresearch form without starting it.',
+    runs: 'host',
+    args: Type.Object({
+      id: hobkinId, fromRun: words(200), project: Type.String({ pattern: PROJECT_SLUG.source }), task: words(PROJECT_TASK_MAX),
+      worktree: Type.Optional(Type.String({ minLength: 2, maxLength: 4096, pattern: '^/' })),
+    }, { additionalProperties: false }),
+    rule: ({ task }) => (task as string).trimStart().startsWith('/') || /[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(task as string) ? 'The approved task must be bounded, ordinary text.' : null,
+  },
   'hobkin.startExperiment': {
     description: 'Approve a local Home Autoresearch goal and registered project from the native window.',
     runs: 'host',
     args: Type.Object({
       id: hobkinId, fromRun: words(200), project: Type.String({ pattern: PROJECT_SLUG.source }), task: words(PROJECT_TASK_MAX),
+      worktree: Type.Optional(Type.String({ minLength: 2, maxLength: 4096, pattern: '^/' })),
+      checkoutPin: Type.Optional(Type.String({ pattern: '^[a-f0-9]{64}$' })),
     }, { additionalProperties: false }),
     rule: ({ task }) => (task as string).trimStart().startsWith('/') || /[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(task as string) ? 'The approved task must be bounded, ordinary text.' : null,
   },
@@ -1073,7 +1092,7 @@ export const COMMANDS = {
     description:
       "Read the pi-autoresearch session in a durable hobkin's folder, for its page's dashboard: the folder pi-autoresearch works in, whether its loop is on, paused or off, its playbook and its log. Null when the folder has no session, and for a hobkin on Claude Code.",
     runs: 'host',
-    args: Type.Object({ id: hobkinId }, { additionalProperties: false }),
+    args: Type.Object({ id: hobkinId, scope: Type.Optional(words(8192)) }, { additionalProperties: false }),
   },
   'hobkin.list': {
     description: 'List the durable hobkins you can message, newest first, each with its id, title and whether it works or waits.',
@@ -2263,8 +2282,10 @@ export interface CommandResults {
   'canvas.read': CanvasContent
   'canvas.save': CanvasSaved
   /** The new hobkin's id, and the run of its first turn, or null when it was started with no first message. */
+  'hobkin.prepareAutoresearch': { cwd: string; pin: string | null }
   'hobkin.start': { id: string; run: string | null; warning?: string }
-  'hobkin.startExperiment': { id: string; run: string | null }
+  'hobkin.prepareExperiment': { cwd: string; revision: string; pin: string; worktree?: string }
+  'hobkin.startExperiment': { id: string; run: string | null; cwd: string }
   /** `started`: the words began a new turn. `queued`: they were handed to the turn in flight. `run` is that turn's run. */
   /** `unsent`: what a turn the message interrupted never read, for the message box. */
   'hobkin.subagent': { message: string }

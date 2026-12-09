@@ -670,3 +670,15 @@ test('B22 public CLI requests use a scripted host seat, no native process, permi
   assert.equal(requests,5)
   assert.ok(!observer.received.some(message=>message.type==='ui-request'))
 })
+
+test('exact dashboard receipt cannot attest another durable id, covered view or ordinary action; Resume only focuses',async t=>{
+  const f=await fixture(t),socket=await f.window(),id='deadbeef',owner=`durable:${id}`
+  const action={kind:'shell',op:'open-target',target:'agent',id:owner,detail:{kind:'autoresearch-resume',id:'dashboard'}}
+  const autoresearch={id,scope:'fixture exact scope',conversationState:'waiting',turn:2,run:null,workDir:'/fixture/project',phase:'paused',playbook:true,problem:null,nativeVisible:true,showing:'recent',summary:['Baseline: —'],columns:[],rows:[],earlier:0,resume:'focused'}
+  const selected={screen:'agent',revision:3,visible:true,focus:null,overlay:null,selection:null,overlayStack:[],agentDetail:{owner,...action.detail},autoresearch}
+  const run=async(action:unknown,observed:object)=>{const next=requested(socket),result=f.post({v:1,action});const req=await next;answer(socket,req.id,{ok:true,view:observed});return (await result).result}
+  assert.equal((await run(action,selected)).ok,true)
+  for(const bad of [{...selected,autoresearch:{...autoresearch,id:'ffffffff'}},{...selected,autoresearch:{...autoresearch,resume:null}},{...selected,autoresearch:{...autoresearch,phase:'on'}},{...selected,overlayStack:['dialog']},{...selected,controls:[]}]) assert.equal((await run(action,bad)).ok,false)
+  assert.equal((await run({kind:'state'},selected)).ok,false)
+  assert.equal(isUiDriveAction({...action,id:'main:main'}),false)
+})

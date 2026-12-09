@@ -72,7 +72,7 @@ export function dashboardOf(log: SessionLog, { rows }: { rows: number }): Dashbo
 
 /** The first kept, finite run of the segment, and the baselines of its secondary metrics. A crash or a failed check never is. */
 function baselineOf(log: SessionLog): Baseline {
-  const index = log.runs.findIndex((run) => run.segment === log.segment && run.status === 'keep' && Number.isFinite(run.metric))
+  const index = log.runs.findIndex((run) => run.segment === log.segment && run.status === 'keep' && run.metric !== null && Number.isFinite(run.metric))
   return {
     index,
     metric: index === -1 ? null : log.runs[index]!.metric,
@@ -83,7 +83,7 @@ function baselineOf(log: SessionLog): Baseline {
 /** The secondary metrics' baselines: the baseline run's, and for a metric it lacks, its first value in the segment. */
 function secondaryBaselines(log: SessionLog): Record<string, number> {
   const current = log.runs.filter((run) => run.segment === log.segment && (run.status === 'keep' || run.status === 'discard'))
-  const first = current.find((run) => run.status === 'keep' && Number.isFinite(run.metric))
+  const first = current.find((run) => run.status === 'keep' && run.metric !== null && Number.isFinite(run.metric))
   const baselines: Record<string, number> = { ...first?.metrics }
 
   for (const { name } of log.secondary) {
@@ -99,8 +99,8 @@ function bestOf(log: SessionLog): Best | null {
   let best: Best | null = null
   for (let index = log.runs.length - 1; index >= 0; index--) {
     const run = log.runs[index]!
-    const counts = run.segment === log.segment && run.status === 'keep' && run.metric > 0
-    if (!counts) continue
+    const counts = run.segment === log.segment && run.status === 'keep' && run.metric !== null
+    if (!counts || run.metric === null) continue
     if (best === null || better(run.metric, best.metric, log.direction)) {
       best = { metric: run.metric, metrics: run.metrics, number: numberOf(log, index) }
     }
@@ -121,6 +121,7 @@ function runsLine(log: SessionLog, current: readonly LoggedRun[]): Line {
   const discarded = count('discard')
   const crashed = count('crash')
   const checksFailed = count('checks_failed')
+  const unknown = count('unknown')
   const confidence = current.at(-1)?.confidence ?? null
 
   const line: Span[] = [span('muted', 'Runs: '), span('text', String(log.earlier + log.runs.length)), span('success', `  ${count('keep')} kept`)]
@@ -128,6 +129,7 @@ function runsLine(log: SessionLog, current: readonly LoggedRun[]): Line {
   if (discarded) line.push(span('warning', `  ${discarded} discarded`))
   if (crashed) line.push(span('error', `  ${crashed} crashed`))
   if (checksFailed) line.push(span('error', `  ${checksFailed} checks failed`))
+  if (unknown) line.push(span('warning', `  ${unknown} unknown status`))
   return line
 }
 
@@ -153,9 +155,9 @@ function progressLine(log: SessionLog, best: Best, baseline: Baseline): Line {
 
   // The first kept run measured as this segment measures, when the baseline was set again since.
   const original = log.runs.find(
-    (run) => run.status === 'keep' && Number.isFinite(run.metric) && run.metricName === metricName && run.metricUnit === metricUnit && run.direction === direction,
+    (run) => run.status === 'keep' && run.metric !== null && Number.isFinite(run.metric) && run.metricName === metricName && run.metricUnit === metricUnit && run.direction === direction,
   )
-  if (original && original.segment !== log.segment && original.metric !== 0) {
+  if (original && original.segment !== log.segment && original.metric !== null && original.metric !== 0) {
     const change = ((best.metric - original.metric) / Math.abs(original.metric)) * 100
     line.push(span('dim', ` (${percent(change)} from first baseline)`))
   }
@@ -206,7 +208,7 @@ function rowOf(log: SessionLog, run: LoggedRun, index: number, baseline: Baselin
   const isBaseline = !old && index === baseline.index
 
   let primary: Tone = old ? 'dim' : 'text'
-  if (!old && !isBaseline && baseline.metric !== null && run.status === 'keep' && run.metric > 0) {
+  if (!old && !isBaseline && baseline.metric !== null && run.status === 'keep' && run.metric !== null) {
     if (better(run.metric, baseline.metric, log.direction)) primary = 'success'
     else if (run.metric !== baseline.metric) primary = 'error'
   }

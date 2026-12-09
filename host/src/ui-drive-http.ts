@@ -4,7 +4,7 @@ import { isUiDriveAction } from '#shared/protocol/ui-drive.ts'
 import { uiDriveFailure, type UiDrive, type UiDriveError, type UiDriveResult } from './ui-drive.ts'
 
 const MAX_BODY = 4096
-const statusFor = { 'no-window': 503, 'ambiguous-window': 409, invalid: 400, stale: 409, unavailable: 503, timeout: 504, unauthorized: 401, forbidden: 403 } as const
+const statusFor = { 'no-window': 503, 'ambiguous-window': 409, invalid: 400, stale: 409, unavailable: 503, 'autoresearch-extension-unavailable': 503, 'autoresearch-project-unavailable': 503, timeout: 504, unauthorized: 401, forbidden: 403 } as const
 
 /** CLI only. No CORS, dev handshake, query credentials, arbitrary command, or path lookup from the request. */
 export function uiDriveHttp(token: string, drive: UiDrive, inputTimeoutMs = 2000) {

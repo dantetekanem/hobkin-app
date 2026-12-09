@@ -534,17 +534,19 @@ export class Hobkins {
   }
 
   /** A window confirmation or a local Autoresearch handoff continues the latest completed user turn. */
-  async continueInProject(id, { fromRun, cwd, revision, task, expectedWorker, testing = false, subagentMachine } = {}) {
+  async continueInProject(id, { fromRun, cwd, revision, task, expectedWorker, testing = false, subagentMachine, experiment, assertCurrent } = {}) {
     message(task);
     if (task.trimStart().startsWith('/') || task.length > 8192) throw Error('The approved task must be bounded, ordinary text.');
     if (typeof testing !== 'boolean' || (testing && !expectedWorker) || (expectedWorker && subagentMachine)) throw Error('The execution options do not match this destination.');
-    const intent = fingerprint({ id, fromRun, cwd, revision, task, expectedWorker, testing, subagentMachine });
+    const intent = fingerprint({ id, fromRun, cwd, revision, task, expectedWorker, testing, subagentMachine, ...(experiment ? { experiment } : {}) });
     const accepted = await this.change((_, state) => {
+      assertCurrent?.();
       this.starting();
       const record = live(state, id);
       if (this.closing.has(id)) throw Error('This conversation is closing.');
       const latest = turnRunId(id, record.turns);
       if (record.handoff) {
+        if (experiment) throw Error('An experiment continuation was already admitted. Nothing was run again.');
         if (record.handoff.intent !== intent || record.handoff.run !== latest) throw Error('That project approval is stale or conflicts with the accepted task.');
         if (!record.run && !state.runs[latest]) throw Error('The continuation outcome is unknown. Nothing was run again.');
         return { run: latest };
@@ -565,6 +567,11 @@ export class Hobkins {
         throw Error('The Home conversation or its selected engine changed. Review the project again.');
       }
       checkProjectCheckout(this.root, this.home, cwd, revision);
+      if (experiment) {
+        if (record.mode !== 'autoresearch' || record.compute || expectedWorker || subagentMachine || binding.harness !== 'pi') throw Error('A local native experiment approval is required.');
+        const actual = experimentCheckout(this.root, this.home, experiment);
+        if (actual.cwd !== cwd || actual.revision !== revision || actual.pin !== experiment.pin) throw Error('The approved experiment checkout changed.');
+      }
       const compute = (machine || subagentMachine) && chatGrant(this.root, { cwd, mode: record.mode, machine, subagentMachine,
         ...(machine ? { workspace: { name: 'project', source: 'project', testing } } : {}) }, binding, this.home);
       if (compute && compute.revision !== revision) throw Error('The approved project revision changed.');
@@ -575,7 +582,7 @@ export class Hobkins {
         record.workspaceGrant = workspaceGrantOf(this.root, cwd, compute);
       }
       if (compute) record.compute = compute;
-      record.handoff = { intent, run, revision, binding, ...(subagentMachine ? { childGrant: fingerprint(compute) } : {}) };
+      record.handoff = { intent, run, revision, binding, ...(experiment ? { experiment } : {}), ...(subagentMachine ? { childGrant: fingerprint(compute) } : {}) };
       Object.assign(record, { cwd, turns, run, state: 'working', waiting: null, count: randomUUID(), engineSession: null,
         ...(!machine ? { projectSessionTurn: turns, sessionFile: join(this.root, 'hobkins', `${id}-${turns}.jsonl`) } : {}) });
       delete record.context;
@@ -588,7 +595,7 @@ export class Hobkins {
       this.hobkinTokens.delete(accepted.oldSession);
       this.memoryPrompts.delete(id);
       await closeKept(accepted.oldSession);
-      this.startTurn(accepted.record, task);
+      this.startTurn(accepted.record, task, undefined, undefined, undefined, assertCurrent);
     }
     return { id, run: accepted.run };
   }
@@ -896,6 +903,14 @@ export class Hobkins {
           || fingerprint(current.engine) !== fingerprint(record.engine) || fingerprint(current.compute ?? null) !== fingerprint(record.compute ?? null)) throw Error('The approved continuation changed before it started.');
         checkProjectCheckout(this.root, this.home, record.cwd, record.handoff.revision);
         if (record.compute) checkChatGrant(this.root, current);
+        if (record.mode === 'autoresearch' && current.handoff.experiment) {
+          const approved = current.handoff.experiment;
+          const actual = experimentCheckout(this.root, this.home, approved);
+          if (actual.cwd !== current.cwd || actual.revision !== current.handoff.revision || actual.pin !== approved.pin) throw Error('The approved experiment checkout changed before dispatch.');
+          const missing = await this.autoresearchMissing(current.cwd);
+          if (missing) throw Error(missing);
+          if (experimentCheckout(this.root, this.home, approved).pin !== approved.pin || this.records[record.id]?.run !== runId || signal.aborted) throw Error('The approved experiment changed before dispatch.');
+        }
       }
       mkdirSync(join(this.root, 'hobkins'), { recursive: true, mode: 0o700 });
       const start = this.processStart(record, { harness, model, effort });

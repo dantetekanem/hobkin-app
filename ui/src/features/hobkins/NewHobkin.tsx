@@ -128,7 +128,8 @@ export function NewHobkin() {
 /** The explanation the first time, and the form after it. The sheet starts over each time it opens. */
 function Sheet({ first, onStarted }: { first: RefObject<HTMLButtonElement | null>; onStarted: (id: string) => void }) {
   const still = useStill()
-  const [explaining, setExplaining] = useState(() => !introSeen())
+  const prepared = useNewHobkin((state) => state.prepared)
+  const [explaining, setExplaining] = useState(() => !introSeen() && !prepared)
   const view = explaining ? 'intro' : 'form'
   return (
     <AnimatePresence initial={false} mode="wait">
@@ -213,12 +214,13 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const modelChoices = useModelChoices()
   const hasModelList = useHost((state) => state.models != null)
   const home = useHost((state) => state.home)
+  const prepared = useNewHobkin((state) => state.prepared)
   const last = useNewHobkin((state) => state.last)
   const routes = useNewHobkin((state) => state.routes?.home === home ? state.routes : null)
   const cacheRoutes = useNewHobkin((state) => state.cacheRoutes)
   const selectEngine = useNewHobkin((state) => state.selectEngine)
   const [picked, setPicked] = useState<EngineChoice>()
-  const wanted = picked ?? last.engine
+  const wanted: EngineChoice | null = prepared ? { kind: 'autoresearch', tier: prepared.tier } : picked ?? last.engine
   const models = useMemo(() => {
     if (hasModelList || modelChoices.length || wanted?.kind !== 'pi' || !wanted.model) return modelChoices
     // The model list hasn't arrived after reload. Offer only the remembered model and effort; the host verifies both.
@@ -274,7 +276,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   )
   const folders = useMemo(() => folderOffers(projects), [projects])
   const [pickedFolder, setCwd] = useState<string>()
-  const wantedFolder = pickedFolder ?? last.cwd
+  const wantedFolder = prepared?.cwd ?? pickedFolder ?? last.cwd
   const cwd = chosenFolder(folders, wantedFolder)
   const awaitingFolder = useHost((state) => !state.snapshotReady) && !projects && !!wantedFolder && wantedFolder !== HOME_FOLDER
   const [busy, setBusy] = useState(false)
@@ -282,6 +284,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
     antigravityStart(last.antigravity, antigravity?.settings, antigravity?.status.models ?? []))
   const choice = resolveChoice(wanted)
   const setChosen = (next: EngineChoice) => {
+    if (prepared) return
     const resolved = resolveChoice(next)
     const engine = engineOf(resolved, models, offers)
     const pick = engine?.kind === 'pi' ? engine : resolved
@@ -313,7 +316,8 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const destination = destinationName(compute.machine)
   const childDestination = compute.subagents ? ` · authorize subagents on ${compute.subagents.name}` : ''
   const needsWorker = external && !compute.machine && !compute.subagents
-  const canStart = connected && !awaitingFolder && !busy && !claudeMissing && !antigravityMissing && !chooseAgain && !needsWorker && args !== null && computeArgs !== null
+  const exact = !prepared || (prepared.cwd === cwd && prepared.home === home && prepared.epoch === epoch && choice.kind === 'autoresearch' && choice.tier === prepared.tier && !external)
+  const canStart = exact && connected && !awaitingFolder && !busy && !claudeMissing && !antigravityMissing && !chooseAgain && !needsWorker && args !== null && computeArgs !== null
   const customModels = offers.find((offer) => offer.kind === 'pi')?.models ?? []
   const antigravityOffer = offers.find((offer): offer is AntigravityOffer => offer.kind === 'antigravity')
   const autoresearchOffer = offers.find((offer): offer is AutoresearchOffer => offer.kind === 'autoresearch')
@@ -329,7 +333,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
     setBusy(true)
     setProblem(null)
     try {
-      const started = await runCommand('hobkin.start', { ...args, ...computeArgs })
+      const started = await runCommand('hobkin.start', { ...args, ...computeArgs, ...(prepared?.project && prepared.pin ? { autoresearchProject: { project: prepared.project, pin: prepared.pin } } : {}) })
       if (external) rememberCompute(scope, { ...compute, ...(compute.machine ? { workspace } : {}) })
       remember(started, cwd, engine?.kind === 'pi' ? engine : choice)
       onStarted(started.id)
@@ -341,6 +345,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   }
 
   const status = problem ?? (
+    !exact ? 'The prepared Autoresearch target is no longer available. Close and prepare again.' :
     !connected ? 'hobkin is not connected, so nothing can start.' :
     awaitingFolder ? 'Reading the saved folder…' :
     claudeMissing ? 'Claude Code is not installed.' :
@@ -357,6 +362,9 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   return (
     <form
       ref={form}
+      data-autoresearch-launch={prepared ? prepared.project ?? 'discuss' : undefined}
+      data-autoresearch-tier={prepared && choice.kind === 'autoresearch' ? choice.tier : undefined}
+      data-autoresearch-cwd={prepared ? cwd : undefined}
       tabIndex={-1}
       className="flex min-h-0 flex-col"
       onSubmit={(event) => event.preventDefault()}
@@ -376,7 +384,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
           }
         }
         // Only the destination-labeled button can grant external compute or bypassed CLI sessions. Keep ordinary local shortcuts.
-        if (external || engine?.kind === 'claude' || engine?.kind === 'antigravity') return
+        if (prepared || external || engine?.kind === 'claude' || engine?.kind === 'antigravity') return
         if (event.key !== 'Enter' || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
         if (event.target instanceof Element && event.target.closest('button:not([role="radio"]), input[type="checkbox"], select, [role="combobox"], [role="listbox"], [role="option"]')) return
         event.preventDefault()
@@ -398,10 +406,10 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
       </header>
 
       <div className="scroll-quiet flex min-h-0 flex-col gap-5 overflow-y-auto px-7 py-5">
-        {prompt ? <FirstMessage text={prompt.text} images={prompt.images} /> : null}
+        {prepared ? <Field label={prepared.project ? 'Experiment goal' : 'Home discussion (not an experiment)'}><p className="whitespace-pre-wrap break-words text-sm">{prepared.goal ?? 'No first message. Discuss the goal here before choosing a project.'}</p><p className="break-all text-xs text-muted-foreground">{prepared.cwd}</p></Field> : prompt ? <FirstMessage text={prompt.text} images={prompt.images} /> : null}
         <div className="grid grid-cols-2 items-start gap-3">
           <Field label="Folder">
-            <Select items={folders.map(({ cwd: value, label }) => ({ value, label }))} value={cwd} onValueChange={(value) => value && setCwd(String(value))}>
+            <Select items={folders.map(({ cwd: value, label }) => ({ value, label }))} value={cwd} disabled={!!prepared} onValueChange={(value) => value && setCwd(String(value))}>
               <SelectTrigger ref={folder} aria-label="Folder" className={cn('w-full', FIELD_SELECT)}>
                 <SelectValue />
               </SelectTrigger>
@@ -420,7 +428,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
           {/* External compute is one row: the box, and beside it, once on, the one choice of where the launch goes. */}
           <div className="flex h-9 min-w-0 items-center gap-3 self-end">
             <label className="flex shrink-0 cursor-pointer items-center gap-2 text-sm">
-              <input type="checkbox" className="size-4 appearance-auto accent-primary" checked={external} onChange={event => {
+              <input type="checkbox" className="size-4 appearance-auto accent-primary" checked={external} disabled={!!prepared} onChange={event => {
                 setExternal(event.target.checked)
                 if (!event.target.checked) setCompute({ ...draft, workspace: { ...workspace, testing: false } })
               }} />
@@ -435,6 +443,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
         </div>
 
         <Field label="Model or mode">
+          <fieldset disabled={!!prepared}>
           <EngineGroup offers={offers} choice={choice} onChoose={setChosen} />
           <AnimatePresence initial={false}>
             {choice.kind === 'pi' ? <Custom key="custom" models={customModels} choice={choice} onChoose={setChosen} /> : null}
@@ -446,6 +455,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
               <AutoresearchOptions key="autoresearch" offer={autoresearchOffer} choice={choice} onChoose={setChosen} />
             ) : null}
           </AnimatePresence>
+          </fieldset>
           {engine?.kind === 'claude' && (
             <p className="mt-1 text-[13px] text-muted-foreground">Claude Code uses your subscription and can read files, edit them, and run commands without asking.</p>
           )}
@@ -453,7 +463,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
             <p className="mt-1 text-[13px] text-muted-foreground">Antigravity uses your Google AI account and can read files, edit them, and run commands without asking.</p>
           )}
           {autoresearch && (
-            <p className="mt-1 text-[13px] text-muted-foreground">Tell the agent what to optimize and in which project. It can start the experiment for you.</p>
+            <p className="mt-1 text-[13px] text-muted-foreground">{cwd === HOME_FOLDER ? 'Discuss what to optimize. Home is not an experiment; choose and approve a project separately.' : 'Starting here runs Autoresearch in the selected folder.'}</p>
           )}
         </Field>
       </div>
@@ -473,6 +483,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
           }}
           type="button"
           disabled={!canStart}
+          data-autoresearch-start={prepared ? "true" : undefined}
           onClick={() => void start()}
         >
           {needsWorker ? 'Choose a worker' : busy ? `Starting on ${destination}…` : `${engine?.kind === 'claude' ? 'Start Claude Code' : engine?.kind === 'antigravity' ? 'Start Antigravity' : autoresearch ? 'Start Autoresearch' : 'Start'} on ${destination}${childDestination}`}

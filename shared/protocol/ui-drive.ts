@@ -1,3 +1,5 @@
+import { isAutoresearchLaunch, isAutoresearchLaunchView, type AutoresearchLaunch, type AutoresearchLaunchReceipt } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
+import { isAutoresearchDetail, isAutoresearchReceipt, type AutoresearchDetail, type AutoresearchReceipt } from 'hobkin/src/cli/autoresearch-window-contract.mjs'
 import { isSetupProjectAction, isSetupProjectView, type SetupProjectAction } from 'hobkin/src/cli/work/setup-project-window-contract.mjs'
 import { isUiDriveGoalWindowAction, type OpenGoalWindowAction, type GoalWindowReceipt } from 'hobkin/src/cli/work/goal-window-contract.mjs'
 import { isGoalWindowView } from 'hobkin/src/cli/work/goal-window-view.mjs'
@@ -47,7 +49,7 @@ export type UiDriveGesture = typeof UI_DRIVE_GESTURES[number]
 export type UiDriveSurface = 'menu' | 'spotlight' | 'shortcuts'
 export const UI_DRIVE_EFFECTS = ['menu-choose', 'choose', 'search', 'back', 'leave', 'menu-close', 'type', 'press', 'hover', 'scroll', 'integration-menu'] as const
 export type UiDriveEffect = typeof UI_DRIVE_EFFECTS[number]
-export interface AgentDetailSelection { kind: 'step' | 'step-open' | 'step-fold' | 'saved-step' | 'saved-open' | 'entry-detail' | 'entry-more' | 'skills' | 'schedules' | 'expand-all' | 'collapse-all' | 'newest' | 'earlier' | 'child' | 'files-open' | 'files-fold'; id: string }
+export type AgentDetailSelection = AutoresearchDetail | { kind: 'step' | 'step-open' | 'step-fold' | 'saved-step' | 'saved-open' | 'entry-detail' | 'entry-more' | 'skills' | 'schedules' | 'expand-all' | 'collapse-all' | 'newest' | 'earlier' | 'child' | 'files-open' | 'files-fold'; id: string }
 export type UiDriveShellAction =
   | { kind: 'shell'; op: 'menu-list' | 'menu-close' | 'back' | 'forward' | 'trail' | 'leave' | 'spotlight' }
   | { kind: 'shell'; op: 'menu-open'; id: string }
@@ -66,7 +68,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
+export type UiDriveAction = AutoresearchLaunch | SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -166,6 +168,8 @@ export interface UiDriveView {
   integrationRoute?: { id: string; screen: string }
   integrationMenu?: { id: string; screen: string; visible: boolean }
   integrationCapabilities?: UiDriveIntegrationCapabilities
+  autoresearchLaunch?: AutoresearchLaunchReceipt
+  autoresearch?: AutoresearchReceipt
   agentDetail?: { owner: string; kind: AgentDetailSelection['kind']; id: string }
   selectedTab?: UiDriveTab
   selectedEntity?: { kind: UiDriveEntityKind; id: string }
@@ -227,6 +231,7 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
     case 'shell': return isUiDriveShellAction(value)
     case 'open-ludicrous': return isUiDriveLudicrousAction(value)
     case 'question-window': return isQuestionWindowAction(value)
+    case 'autoresearch-launch': return isAutoresearchLaunch(value)
     case 'chat-window': return isChatWindowAction(value)
     case 'history-window': return isHistoryWindowAction(value)
     case 'report-briefing': return isBriefingAction(value)
@@ -269,6 +274,7 @@ function isUiDriveShellAction(v: Record<string, unknown>): boolean {
     case 'integration-menu': return only('id', 'screen', 'visible') && integrationId(v.id) && identifier(v.screen) && typeof v.visible === 'boolean'
     case 'open-target':
       if (v.target === 'canvas') return identifier(v.id) && (only('target','id') || /^(?:main|durable:[0-9a-f]{8})$/.test(v.id) && only('target','id','pane') && oneOf(['conversation','canvas'],v.pane))
+      if (v.target === 'agent' && isAutoresearchDetail(v.detail)) return only('target','id','detail') && typeof v.id === 'string' && /^durable:[0-9a-f]{8}$/.test(v.id)
       if (v.target === 'agent' && Object.hasOwn(v, 'detail')) return only('target','id','detail') && typeof v.id === 'string' && /^(?:main:main|durable:[a-f0-9]{8}|job:[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.test(v.id) && record(v.detail) && keys(v.detail,'kind','id') && oneOf(['step','step-open','step-fold','saved-step','saved-open','entry-detail','entry-more','skills','schedules','expand-all','collapse-all','newest','earlier','child','files-open','files-fold'],v.detail.kind) && detailId(v.detail.id) && (!['newest','earlier','skills','schedules','expand-all','collapse-all'].includes(String(v.detail.kind)) || v.detail.id === 'transcript') && (!String(v.detail.kind).startsWith('files-') || /^durable:[a-f0-9]{8}$/.test(v.id) && /^[1-9]\d{0,8}$/.test(v.detail.id))
       if (v.target === 'integration') return integrationId(v.id) && (only('target', 'id') || (only('target', 'id', 'screen') && identifier(v.screen)))
       return (only('target', 'id') && oneOf(UI_DRIVE_ID_TARGETS, v.target) && identifier(v.id)) || (only('target') && oneOf(UI_DRIVE_SIMPLE_TARGETS, v.target))
@@ -354,6 +360,7 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (Object.hasOwn(value, 'link')) return isLinkWindowView(value)
   if (Object.hasOwn(value, 'file')) return isFileWindowView(value)
   if (Object.hasOwn(value, 'question')) return isQuestionWindowView(value)
+  if (Object.hasOwn(value, 'autoresearchLaunch')) return isAutoresearchLaunchView(value)
   if (Object.hasOwn(value, 'chat')) return isChatWindowView(value)
   if (Object.hasOwn(value, 'history')) return isHistoryWindowView(value)
   if (Object.hasOwn(value,'reportBriefing')) return isBriefingView(value)
@@ -383,13 +390,14 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (Object.hasOwn(value, 'integrationMenu') && (!record(menu) || !keys(menu, 'id', 'screen', 'visible') || !integrationId(menu.id) || !identifier(menu.screen) || typeof menu.visible !== 'boolean')) return false
   if (Object.hasOwn(value, 'integrationCapabilities') && !isIntegrationCapabilities(value.integrationCapabilities, value)) return false
   const fields = ['screen', 'revision', 'visible', 'focus', 'overlay', 'selection']
-  if (!fields.every(field => Object.hasOwn(value, field)) || Object.keys(value).some(key => ![...fields, 'controls', 'surface', 'menu', 'menus', 'trail', 'effect', 'overlayStack', 'selectedTab', 'selectedEntity', 'focusedControl', 'controlStates', 'integrationRoute', 'integrationMenu', 'integrationCapabilities', 'agentDetail'].includes(key)) || !identifier(value.screen)
+  if (!fields.every(field => Object.hasOwn(value, field)) || Object.keys(value).some(key => ![...fields, 'controls', 'surface', 'menu', 'menus', 'trail', 'effect', 'overlayStack', 'selectedTab', 'selectedEntity', 'focusedControl', 'controlStates', 'integrationRoute', 'integrationMenu', 'integrationCapabilities', 'agentDetail', 'autoresearch'].includes(key)) || !identifier(value.screen)
       || !Number.isSafeInteger(value.revision) || (value.revision as number) < 0 || typeof value.visible !== 'boolean'
       || !identifierOrNull(value.focus) || !identifierOrNull(value.overlay) || (!identifierOrNull(value.selection) && !namedSelection)) return false
   if (Object.hasOwn(value, 'overlayStack') && (!Array.isArray(value.overlayStack) || value.overlayStack.length > 16 || !value.overlayStack.every(kind => oneOf(UI_DRIVE_OVERLAYS, kind)))) return false
   const stack = Array.isArray(value.overlayStack) ? value.overlayStack : []
   if (stack.length && value.surface !== undefined && (stack.length !== 1 || stack[0] !== value.surface)) return false
-  if (Object.hasOwn(value, 'agentDetail') && (!record(value.agentDetail) || !keys(value.agentDetail,'owner','kind','id') || !detailId(value.agentDetail.owner) || !oneOf(['step','step-open','step-fold','saved-step','saved-open','entry-detail','entry-more','skills','schedules','expand-all','collapse-all','newest','earlier','child','files-open','files-fold'],value.agentDetail.kind) || !detailId(value.agentDetail.id))) return false
+  if (Object.hasOwn(value, 'autoresearch') && (!isAutoresearchReceipt(value.autoresearch) || !record(value.agentDetail) || !isAutoresearchDetail({kind:value.agentDetail.kind,id:value.agentDetail.id}))) return false
+  if (Object.hasOwn(value, 'agentDetail') && (!record(value.agentDetail) || !keys(value.agentDetail,'owner','kind','id') || !detailId(value.agentDetail.owner) || !oneOf(['step','step-open','step-fold','saved-step','saved-open','entry-detail','entry-more','skills','schedules','expand-all','collapse-all','newest','earlier','child','files-open','files-fold','autoresearch-dashboard','autoresearch-all','autoresearch-fewer','autoresearch-resume'],value.agentDetail.kind) || !detailId(value.agentDetail.id))) return false
   if (Object.hasOwn(value, 'selectedTab') && !oneOf(UI_DRIVE_TABS, value.selectedTab)) return false
   if (Object.hasOwn(value, 'selectedEntity') && (!record(value.selectedEntity) || !keys(value.selectedEntity, 'kind', 'id') || !oneOf(UI_DRIVE_ENTITY_KINDS, value.selectedEntity.kind) || !identifier(value.selectedEntity.id))) return false
   if (Object.hasOwn(value, 'controlStates')) {

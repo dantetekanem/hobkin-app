@@ -1,3 +1,4 @@
+import type { AutoresearchLaunch } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { AntigravityTiers } from '#shared/tiers/antigravity.ts'
@@ -35,7 +36,11 @@ function withEngine(last: LastChoice, engine: EngineChoice): LastChoice {
   }
 }
 
+export type PreparedAutoresearch = AutoresearchLaunch & { cwd: string; pin: string | null; home: string; epoch: number }
+
 interface NewHobkinState {
+  prepared: PreparedAutoresearch | null
+  prepare: (draft: PreparedAutoresearch) => void
   /** The New hobkin sheet is open. */
   open: boolean
   /** The prompt this opening of the sheet carries, or null for Command+N. Kept while the sheet leaves, so it keeps its size. */
@@ -64,14 +69,16 @@ export const useNewHobkin = create<NewHobkinState>()(
   persist(
     (set, get) => ({
       open: false,
+      prepared: null,
+      prepare: draft => set({ prepared: draft, open: true, prompt: draft.goal ? { text: draft.goal, images: 0, onStarted: () => {} } : null }),
       prompt: null,
       last: { cwd: null, engine: null },
       started: null,
       routes: null,
       cacheRoutes: (home, update) => set(({ routes }) => ({ routes: { ...(routes?.home === home && routes), home, ...update } })),
       selectEngine: (engine) => { if (engine.kind !== 'autoresearch') set(({ last }) => ({ last: withEngine(last, engine) })) },
-      openSheet: (prompt) => set({ open: true, prompt: prompt ?? null }),
-      closeSheet: () => set({ open: false }),
+      openSheet: (prompt) => set({ open: true, prompt: prompt ?? null, prepared: null }),
+      closeSheet: () => set({ open: false, prepared: null }),
       remember: (started, cwd, engine) => {
         get().prompt?.onStarted()
         set(({ last }) => ({

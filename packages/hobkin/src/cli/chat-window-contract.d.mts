@@ -1,5 +1,7 @@
+import type { ExperimentStartAction, ExperimentReceipt } from './experiment-start-contract.mjs';
 export type ChatTarget = string;
 export type ChatWindowAction = {kind:'chat-window';target:ChatTarget} & (
+  ExperimentStartAction |
   {op:'draft-show'|'draft-list'|'draft-keep'|'open-prompt'|'commands'|'command-cancel'|'attach-image'|'selection'|'pet-handoff'} |
   {op:'take-back'|'interrupt-send'|'stop-handoff';run:string;generation:string} |
   {op:'transcript-show';since?:string} |
@@ -12,7 +14,7 @@ export type ChatWindowAction = {kind:'chat-window';target:ChatTarget} & (
 export type ChatDraftMetadata = { hasText:boolean; writable:boolean; editor:boolean; slashVisible:boolean; images:{id:string;pending:boolean}[]; quotes:string[]; kept:string[]; context:{kind:'report'|'routine'|'item';id:string}|null; problemPresent:boolean };
 export type TranscriptControl = {ref:string;kind:'fold'|'copy'|'gloss'|'link'|'inline';expanded:boolean|null};
 export type TranscriptRow = {id:string;controls:TranscriptControl[]};
-export type ChatWindowReceipt = { op:ChatWindowAction['op']; target:string; state:ChatDraftMetadata; commands:{name:string;source:'hobkin'|'pi'|'claude'|'antigravity';count:number}[]|null; handoff:'execute-in-composer'|'choose-image'|'choose-delete'|'copy-in-window'|'gloss-in-window'|'link-in-window'|'inline-in-window'|'pet-in-window'|'take-back-in-composer'|'interrupt-in-composer'|'stop-in-composer'|null; chosen:string|null; transcript:TranscriptRow[]|null; noEffect?:true };
+export type ChatWindowReceipt = { op:ChatWindowAction['op']; target:string; state:ChatDraftMetadata; commands:{name:string;source:'hobkin'|'pi'|'claude'|'antigravity';count:number}[]|null; handoff:'execute-in-composer'|'choose-image'|'choose-delete'|'copy-in-window'|'gloss-in-window'|'link-in-window'|'inline-in-window'|'pet-in-window'|'take-back-in-composer'|'interrupt-in-composer'|'stop-in-composer'|'start-in-window'|null; chosen:string|null; transcript:TranscriptRow[]|null; noEffect?:true; experiment?: ExperimentReceipt };
 export function chatTarget(value:unknown): value is string;
 export function chatCommand(value:unknown): value is string;
 export function isChatWindowAction(value:unknown): value is ChatWindowAction;

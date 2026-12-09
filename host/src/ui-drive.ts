@@ -1,3 +1,5 @@
+import { isAutoresearchLaunch, matchesAutoresearchLaunch } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
+import { isAutoresearchDetail, matchesAutoresearchReceipt } from 'hobkin/src/cli/autoresearch-window-contract.mjs'
 import { isSetupProjectAction, matchesSetupProjectView } from 'hobkin/src/cli/work/setup-project-window-contract.mjs'
 import { isUiDriveGoalWindowAction,matchesGoalWindowReceipt } from 'hobkin/src/cli/work/goal-window-contract.mjs'
 import { isGoalWindowView } from 'hobkin/src/cli/work/goal-window-view.mjs'
@@ -39,6 +41,8 @@ const errors = {
   'ambiguous-window': 'More than one Hobkin window is connected.',
   stale: 'The home, window, or its view changed. Read the current window again.',
   unavailable: 'The window is not available for this request.',
+  'autoresearch-extension-unavailable': 'The local Pi Autoresearch extension is not available in this checkout.',
+  'autoresearch-project-unavailable': 'The requested registered code checkout is not eligible or changed.',
   invalid: 'Invalid window request or receipt.',
   timeout: 'The window request timed out. It was not retried.',
   unauthorized: 'The host did not accept these credentials.',
@@ -215,6 +219,7 @@ export class UiDrive {
     if ((action.kind === 'open-settings' || action.kind === 'read-setting' || action.kind === 'refresh-settings') && !isUiDriveSettingsAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-file' && !isFileWindowAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'question-window' && !isQuestionWindowAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'autoresearch-launch' && !isAutoresearchLaunch(action)) return uiDriveFailure('invalid')
     if (action.kind === 'chat-window' && !isChatWindowAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'history-window' && !isHistoryWindowAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'report-briefing' && !isBriefingAction(action)) return uiDriveFailure('invalid')
@@ -307,6 +312,7 @@ export class UiDrive {
       // Never echo an arbitrary code, message, DOM text, or exception from the window.
       switch (error.code) {
         case 'stale': case 'unavailable': case 'timeout': return fail(error.code)
+        case 'autoresearch-extension-unavailable': case 'autoresearch-project-unavailable': return fail(action.kind === 'autoresearch-launch' ? error.code : 'invalid')
         default: return fail('invalid')
       }
     }
@@ -317,6 +323,12 @@ export class UiDrive {
       if (!matched) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')
       seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (action.kind === 'autoresearch-launch' || Object.hasOwn(view,'autoresearchLaunch')) {
+      if (!matchesAutoresearchLaunch(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
       return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
     }
     if (action.kind === 'setup-project-window' || Object.hasOwn(view,'setupProject')) {
@@ -489,13 +501,15 @@ export class UiDrive {
     if (Object.hasOwn(view, 'ludicrous')) return fail('invalid')
     const agentDetail = action.kind === 'shell' && action.op === 'open-target' && action.target === 'agent' ? action.detail : undefined
     if (agentDetail && action.kind === 'shell' && action.op === 'open-target' && action.target === 'agent') {
+      const experiment = isAutoresearchDetail(agentDetail)
+      if (experiment ? !matchesAutoresearchReceipt(action, view.autoresearch) : Object.hasOwn(view,'autoresearch')) return fail('invalid')
       const child = agentDetail.kind === 'child'
-      if (!view.agentDetail || view.agentDetail.owner !== action.id || view.agentDetail.kind !== agentDetail.kind || view.agentDetail.id !== agentDetail.id || !view.visible || view.screen !== (action.id === 'main:main' ? 'mind' : 'agent') || view.selection !== null || view.focus !== null || view.surface || (child ? view.overlay !== 'dialog' || view.overlayStack?.length !== 1 || view.overlayStack[0] !== 'popover' : view.overlay !== null || view.overlayStack?.length !== 0) || Object.keys(view).some(key => !['screen','revision','visible','focus','overlay','selection','overlayStack','agentDetail'].includes(key))) return fail('invalid')
+      if (!view.agentDetail || view.agentDetail.owner !== action.id || view.agentDetail.kind !== agentDetail.kind || view.agentDetail.id !== agentDetail.id || !view.visible || view.screen !== (action.id === 'main:main' ? 'mind' : 'agent') || view.selection !== null || view.focus !== null || view.surface || (child ? view.overlay !== 'dialog' || view.overlayStack?.length !== 1 || view.overlayStack[0] !== 'popover' : view.overlay !== null || view.overlayStack?.length !== 0) || Object.keys(view).some(key => !['screen','revision','visible','focus','overlay','selection','overlayStack','agentDetail','autoresearch'].includes(key))) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')
       seat.revision = view.revision
       return this.finish(call, {ok:true,windowId:seat.id,home:call.canonicalHome,view})
     }
-    if (Object.hasOwn(view,'agentDetail')) return fail('invalid')
+    if (Object.hasOwn(view,'agentDetail') || Object.hasOwn(view,'autoresearch')) return fail('invalid')
     // A window may publish integration evidence only in answer to that exact named request.
     if (Boolean(view.homeGuide) !== (action.kind === 'home-guide') || (action.kind === 'home-guide' && view.homeGuide?.surface !== action.surface)) return fail('invalid')
     if (Boolean(view.home) !== (action.kind === 'home-show') || Boolean(view.homeChoice) !== (action.kind === 'home-choose') || (action.kind === 'home-choose' && view.homeChoice?.ref !== action.ref)) return fail('invalid')

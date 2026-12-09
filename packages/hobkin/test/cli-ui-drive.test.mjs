@@ -647,3 +647,23 @@ test('public update status reports fresh local checkout cleanliness without prov
   rmSync(join(repo,'.git'),{recursive:true});const unknown=await run('update','status','--json');assert.equal(unknown.status,0,unknown.stderr);assert.equal(JSON.parse(unknown.stdout).view.update.sourceState.localState,'unknown');
   assert.equal(provider,0);assert.equal(requests.length,6);
 });
+
+test('public exact experiment dashboard route reports native history and Resume handoff without sending',async t=>{
+  const id='deadbeef',owner=`durable:${id}`;let wrong=false;
+  const {run,requests}=fixture(t,(_req,{action},root)=>{
+    const detail=action.detail;
+    const receipt={id:wrong?'ffffffff':id,scope:'fixture exact conversation',conversationState:'waiting',turn:2,run:null,workDir:'/fixture/project',phase:'paused',playbook:true,problem:null,nativeVisible:true,showing:detail.kind==='autoresearch-all'?'all':'recent',summary:['Baseline: 0'],columns:['#','metric','status'],rows:[['1','0','keep'],['2','—','crash']],earlier:0,resume:detail.kind==='autoresearch-resume'?'focused':null};
+    return Response.json({ok:true,windowId:'fixture-window',home:root,view:{screen:'agent',revision:2,visible:true,focus:null,overlay:null,selection:null,overlayStack:[],agentDetail:{owner,...detail},autoresearch:receipt}});
+  });
+  for(const [flag,kind] of [[null,'dashboard'],['--all','all'],['--fewer','fewer'],['--return','fewer'],['--resume','resume']]){
+    const args=['open','autoresearch',id,...flag?[flag]:[],'--json'];
+    const result=await run(...args);assert.equal(result.status,0,result.stderr);
+    assert.deepEqual(requests.at(-1).body.action,{kind:'shell',op:'open-target',target:'agent',id:owner,detail:{kind:`autoresearch-${kind}`,id:'dashboard'}});
+    assert.equal(JSON.parse(result.stdout).view.autoresearch.resume,flag==='--resume'?'focused':null);
+  }
+  const rendered=await run('open','autoresearch',id,'--resume');assert.match(rendered.stdout,/Nothing submitted; no progress confirmed/);
+  wrong=true;assert.notEqual((await run('open','autoresearch',id,'--all')).status,0);
+  const count=requests.length;
+  for(const args of [['open','autoresearch','Twin'],['open','autoresearch',id,'--all','--resume'],['open','autoresearch',id,'--keep']])assert.notEqual((await run(...args)).status,0);
+  assert.equal(requests.length,count);
+});

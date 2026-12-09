@@ -1,3 +1,5 @@
+import { matchesAutoresearchLaunch } from './autoresearch-launch-contract.mjs';
+import { isAutoresearchDetail, matchesAutoresearchReceipt } from './autoresearch-window-contract.mjs';
 import { parseOpenGoalArgs,isUiDriveGoalWindowAction } from './work/goal-window-contract.mjs';
 import { goalWindowView } from './work/goal-window-view.mjs';
 import { parseOpenProjectArgs, isUiDriveProjectWindowAction } from './work/project-window-contract.mjs';
@@ -74,6 +76,7 @@ export const UI_DRIVE_HELP = `${WINDOW_HELP}${ALERTS_HELP}${UPDATE_HELP}  home s
   open settings [--section ID]  open live Settings and optionally focus a reviewed section
   open ludicrous [--project SLUG] [--run ID] [--source preflight|run] [--phase PHASE]  open without approving work
   open agent KIND:ID [--step STEP | --step-open STEP | --step-fold STEP | --saved-step STEP | --saved-open STEP | --entry-detail [RUN/]ENTRY | --entry-more [RUN/]ENTRY | --newest | --earlier | --skills | --schedules | --expand-all | --collapse-all | --child CHILD | --files-open TURN | --files-fold TURN]  navigate exact native activity; expand/collapse all uses the window-wide block control
+  open autoresearch ID [--all | --fewer | --return | --resume]  inspect exact durable dashboard; Resume focuses native control, never submits
   open canvas --owner main|durable:ID  focus existing Canvas without changing its content
   canvas show|draw|read|save|close|guide [--hobkin ID]  existing content commands (not window toolbar actions)
   canvas status --owner main|durable:ID  read mounted toolbar availability
@@ -129,7 +132,7 @@ export function parseUiDrive(command, args) {
   if (command==='open' && operation==='setup') return words.length===1&&help.includes(words[0])?{help:true}:parseSetupProjectArgs(words);
   if (command==='open' && operation==='project' && words.includes('--goal')) return parseOpenGoalArgs([operation,...words]);
   if (command === 'open' && ['world','project'].includes(operation)) return parseOpenProjectArgs([operation,...words]);
-  const valid = command === 'canvas' ? ['focus','status','action'] : command === 'open' ? [...screens, ...targets, 'ludicrous', 'file', 'history'] : command === 'menu' ? menuOps : uiOps;
+  const valid = command === 'canvas' ? ['focus','status','action'] : command === 'open' ? [...screens, ...targets, 'ludicrous', 'file', 'history', 'autoresearch'] : command === 'menu' ? menuOps : uiOps;
   const invalid = hint => { throw Error(`Invalid ${command} command${hint ? `: ${hint}` : ''}. Run hobkin ${command} --help.`); };
   if (!valid.includes(operation)) invalid('unknown or missing operation');
   if (words.length === 1 && ['--help', '-h'].includes(words[0])) return { help: true };
@@ -160,7 +163,10 @@ export function parseUiDrive(command, args) {
       if(!isCanvasToolbarAction(action))invalid('invalid canvas action');
     }
   } else if (command === 'open') {
-    if (operation === 'file') action = {kind:'open-file',path:take(filePath, 'expected an exact full or ~/ visible path'),system:false};
+    if (operation === 'autoresearch') {
+      const id = take(value => /^(?:durable:)?[a-f0-9]{8}$/.test(value), 'expected an exact durable ID').replace(/^durable:/,'');
+      action = shell('open-target', {target:'agent',id:`durable:${id}`,detail:{kind:'autoresearch-dashboard',id:'dashboard'}});
+    } else if (operation === 'file') action = {kind:'open-file',path:take(filePath, 'expected an exact full or ~/ visible path'),system:false};
     else if (operation === 'history') action = words[0] && !words[0].startsWith('--') ? {kind:'history-window',op:'open',id:take(historyWindowId, 'expected an exact History ID')} : {kind:'history-window',op:'list'};
     else if (screens.includes(operation)) action = { kind: 'open', screen: operation };
     else if (operation === 'canvas') {
@@ -204,6 +210,7 @@ export function parseUiDrive(command, args) {
   while (words.length) {
     const flag = words.shift();
     if (flag === '--json' && !json) json = true;
+    else if (['--all','--fewer','--return','--resume'].includes(flag) && action.detail?.kind === 'autoresearch-dashboard') action.detail.kind = `autoresearch-${flag === '--return' ? 'fewer' : flag.slice(2)}`;
     else if (flag === '--system' && action.kind === 'open-file' && !action.system) action.system = true;
     else if (flag === '--section' && action.kind === 'open' && action.screen === 'settings') action = { kind: 'open-settings', section: take(settingsSection, 'expected a reviewed Settings section') };
     else if (flag === '--briefing' && action.kind === 'open' && action.screen === 'reports') action = {kind:'report-briefing'};
@@ -260,6 +267,10 @@ function receipt(body, token, action) {
   const fields = ['screen', 'revision', 'visible', 'focus', 'overlay', 'selection'];
   shape(body, ['ok', 'windowId', 'home', 'view']);
   const { view } = body;
+  if (action.kind === 'autoresearch-launch') {
+    if (body.ok !== true || !matchesAutoresearchLaunch(action,view) || JSON.stringify(view).includes(token)) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
   if (action.kind === 'native-window' || action.kind === 'alerts' || action.kind === 'update-window' || Object.hasOwn(view ?? {},'nativeWindow') || Object.hasOwn(view ?? {},'alerts') || Object.hasOwn(view ?? {},'update')) {
     const matched = action.kind === 'native-window' ? matchesNativeWindow(action,view) : action.kind === 'alerts' ? isAlertWindowView(view) && matchesAlertWindowReceipt(action,view) : action.kind === 'update-window' ? isUpdateWindowView(view) && matchesUpdateWindowReceipt(action,view) : false;
     if(body.ok!==true||!matched||JSON.stringify(view).includes(token))invalid();
@@ -370,16 +381,18 @@ function receipt(body, token, action) {
     if (body.ok !== true) invalid();
     return {ok: true, windowId: id(body.windowId), home: text(body.home), view: projectLudicrousWindowView(action, view, token)};
   }
-  shape(view, fields, ['controls', 'surface', 'menu', 'menus', 'trail', 'effect', 'overlayStack', 'selectedTab', 'selectedEntity', 'focusedControl', 'controlStates', 'integrationRoute', 'integrationMenu', 'integrationCapabilities','agentDetail']);
+  shape(view, fields, ['controls', 'surface', 'menu', 'menus', 'trail', 'effect', 'overlayStack', 'selectedTab', 'selectedEntity', 'focusedControl', 'controlStates', 'integrationRoute', 'integrationMenu', 'integrationCapabilities','agentDetail','autoresearch']);
   if (body.ok !== true || !Number.isSafeInteger(view.revision) || view.revision < 0) invalid();
   const agentDetail = action.kind === 'shell' && action.op === 'open-target' && action.target === 'agent' && action.detail;
   if (agentDetail) {
+    const experiment = isAutoresearchDetail(agentDetail);
+    if (experiment ? !matchesAutoresearchReceipt(action, view.autoresearch) || JSON.stringify(view.autoresearch).includes(token) : Object.hasOwn(view,'autoresearch')) invalid();
     const child = agentDetail.kind === 'child';
-    if (!view.agentDetail || view.agentDetail.owner !== action.id || view.agentDetail.kind !== agentDetail.kind || view.agentDetail.id !== agentDetail.id || view.visible !== true || view.screen !== (action.id === 'main:main' ? 'mind' : 'agent') || view.focus !== null || view.selection !== null || (child ? view.overlay !== 'dialog' || view.overlayStack?.length !== 1 || view.overlayStack[0] !== 'popover' : view.overlay !== null || view.overlayStack?.length !== 0) || Object.keys(view).some(key => !['screen','revision','visible','focus','overlay','selection','overlayStack','agentDetail'].includes(key))) invalid();
+    if (!view.agentDetail || view.agentDetail.owner !== action.id || view.agentDetail.kind !== agentDetail.kind || view.agentDetail.id !== agentDetail.id || view.visible !== true || view.screen !== (action.id === 'main:main' ? 'mind' : 'agent') || view.focus !== null || view.selection !== null || (child ? view.overlay !== 'dialog' || view.overlayStack?.length !== 1 || view.overlayStack[0] !== 'popover' : view.overlay !== null || view.overlayStack?.length !== 0) || Object.keys(view).some(key => !['screen','revision','visible','focus','overlay','selection','overlayStack','agentDetail','autoresearch'].includes(key))) invalid();
     shape(view.agentDetail,['owner','kind','id']);
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view:{...view,agentDetail:{owner:text(view.agentDetail.owner),kind:agentDetail.kind,id:text(view.agentDetail.id)}}};
   }
-  if (Object.hasOwn(view,'agentDetail')) invalid();
+  if (Object.hasOwn(view,'agentDetail') || Object.hasOwn(view,'autoresearch')) invalid();
   const namedOpen = action.kind === 'shell' && action.op === 'open-target' && action.target === 'integration';
   const pin = action.kind === 'shell' && action.op === 'integration-menu';
   const inspect = action.kind === 'shell' && action.op === 'integration-capabilities';
@@ -611,6 +624,9 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
   if (action.kind === 'native-window' && body?.ok===false && body.error?.code==='unavailable' && action.op==='reload') throw Error('UI request failed (unavailable). A safe reload could not be established. Save drafts, finish editing or active voice capture, leave protected surfaces for Home, or use Reload in the displayed window error panel. No reload was confirmed.');
   if (action.kind === 'native-window' && body?.ok===false && body.error?.code==='unavailable' && action.op==='retry') throw Error('UI request failed (unavailable). Retry is offered only for the visible paused Internet check. No recovery was confirmed.');
   if (action.kind === 'native-window' && body?.ok===false && body.error?.code==='no-window') throw Error('UI request failed (no-window). Use the Hobkin Dock icon and Reload in the window error panel if displayed; no recovery was confirmed.');
+  if (action.kind === 'autoresearch-launch' && body?.ok === false && body.error?.code === 'autoresearch-extension-unavailable') throw Error('Autoresearch cannot run: Pi does not have the extension available in this checkout. Inspect Settings / Extensions. Nothing started.');
+  if (action.kind === 'autoresearch-launch' && body?.ok === false && body.error?.code === 'autoresearch-project-unavailable') throw Error('Autoresearch cannot run: the exact registered code checkout is not eligible or changed. Nothing started.');
+  if (action.kind === 'autoresearch-launch' && body?.ok === false && body.error?.code === 'unavailable') throw Error('Autoresearch preparation unavailable. The exact native form, local Pi tier, registered code checkout and (for projects) pi-autoresearch extension are required. Nothing has started.');
   if (body?.ok === false && typeof body.error?.message === 'string' && failures.has(body.error.code)) throw Error(`UI request failed (${body.error.code}).${body.error.code === 'stale' ? ' Inspect the current window state again; no retry was made.' : body.error.code === 'unavailable' ? ' This destination or operation is not available in the current window.' : ''}`);
   if (!response.ok) throw Error(`UI request failed (HTTP ${response.status}).`);
   const result = receipt(body, token, action);
@@ -631,6 +647,7 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
   if (action.kind === 'browser-chrome') return `${formatBrowserChrome(action, result.view.browserChrome)}\n`;
   const { view } = result;
   const lines = [`${view.screen} (${view.visible ? 'visible' : 'hidden'}, revision ${view.revision})`, `Window: ${result.windowId}  Home: ${result.home}`, `Focus: ${view.focus ?? 'none'}  Overlay: ${view.overlay ?? 'none'}  Selection: ${view.selection ?? 'none'}`];
+  if(view.autoresearchLaunch) { const launch=view.autoresearchLaunch; lines.push(`${launch.project ? `Project ${launch.project}` : 'Home discussion (not an experiment)'} · This Mac · Pi ${launch.tier}`, `Folder: ${launch.cwd}`); }
   if(view.voiceSettingsFocus) lines.push(`Human handoff: ${view.voiceSettingsFocus.field} focused. No setting saved or setup link opened.`);
   if(view.voice) lines.push(JSON.stringify(view.voice,null,2),...(view.voice.status==='human-handoff'?['Human handoff: use the focused native control yourself. Capture, reconnection or preset change was not dispatched.']:['cancel','interrupt'].includes(view.voice.op)?['Native interruption dispatched; completion is not verified.']:[]));
   if(view.nativeWindow) {
@@ -656,7 +673,7 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
   if (view.link) lines.push(`Link: ${view.link.kind} (${view.link.status})${view.link.status === 'handoff' ? ' — confirm in Hobkin; nothing opened yet.' : ''}`);
   if (view.file) lines.push(`File: ${view.file.path} (${view.file.status})`);
   if (view.question) lines.push(JSON.stringify(view.question,null,2));
-  if (view.chat) { lines.push(`Composer: ${view.chat.target}`, JSON.stringify(view.chat)); if (view.chat.noEffect) lines.push('Native handoff only: this command did not send, stop, or dequeue anything.'); }
+  if (view.chat) { lines.push(`Composer: ${view.chat.target}`, JSON.stringify(view.chat)); if (view.chat.experiment) lines.push('Native Start experiment control prepared. Review and click it in Hobkin; no experiment was started.'); else if (view.chat.noEffect) lines.push('Native handoff only: this command did not send, stop, or dequeue anything.'); }
   if (view.history) lines.push(`History: ${view.history.id ?? 'list'}`);
   if (view.reportBriefing) lines.push(JSON.stringify(view.reportBriefing,null,2));
   if (view.actionItems) {lines.push(JSON.stringify(view.actionItems,null,2));if(view.actionItems.handoff)lines.push('Human handoff: the exact native control is focused; no review, external link or decision was activated.');}
@@ -680,6 +697,14 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
   if (view.settings?.kind === 'read-setting') lines.push(view.settings.status === 'applied' ? `Setting ${view.settings.key}: ${JSON.stringify(view.settings.value)}` : `Setting ${view.settings.key}: ${view.settings.status}`);
   if (view.overlayStack?.length) lines.push(`Overlay stack: ${view.overlayStack.join(' > ')}`);
   if (view.selectedTab) lines.push(`Selected tab: ${view.selectedTab}`);
+  if (view.autoresearch) {
+    const v = view.autoresearch;
+    lines.push(`Autoresearch: ${v.id} — ${v.phase} (${v.nativeVisible ? 'native dashboard' : 'source projection'}; conversation ${v.conversationState}, turn ${v.turn})`, `Working directory: ${v.workDir}`, `Playbook: ${v.playbook === null ? 'unknown' : v.playbook ? 'recorded' : 'not recorded'}`, ...v.summary);
+    if (v.problem) lines.push(v.problem);
+    if (v.columns.length) lines.push(v.columns.join(' | '), ...(v.earlier ? [`… ${v.earlier} earlier runs`] : []), ...v.rows.map(row => row.join(' | ')));
+    else lines.push('No recorded measurements in this view.');
+    if (v.resume) lines.push('Resume control focused for the human. Nothing submitted; no progress confirmed.');
+  }
   if (view.agentDetail) lines.push(`Agent ${view.agentDetail.kind}: ${view.agentDetail.owner} ${view.agentDetail.id}`);
   if (view.selectedEntity) lines.push(`Selected entity: ${view.selectedEntity.kind} ${view.selectedEntity.id}`);
   if (view.focusedControl) lines.push(`Focused control: ${view.focusedControl}`);

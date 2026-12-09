@@ -57,7 +57,7 @@ export function parseArguments(args) {
     else options.args.push(flag);
   }
   // UI driving has a closed argument grammar; no unrelated global flags can be swallowed.
-  while ((['home', 'voice', 'ui', 'open', 'menu', 'window', 'alerts', 'update', 'chat', 'ludicrous', 'integrations', 'mcp', 'settings', 'agents', 'agent-schedules', 'questions', 'reminders', 'actions', 'workflows'].includes(options.command) || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0] ?? values[0])) && values.length) {
+  while ((['home', 'voice', 'ui', 'open', 'menu', 'window', 'alerts', 'update', 'chat', 'ludicrous', 'autoresearch', 'integrations', 'mcp', 'settings', 'agents', 'agent-schedules', 'questions', 'reminders', 'actions', 'workflows'].includes(options.command) || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0] ?? values[0])) && values.length) {
     const flag = values.shift();
     if ((options.command === 'questions' && ['--value','--typed','--revision','--step','--answers-json'].includes(flag) || options.command === 'open' && options.args[0] === 'work' && flag === '--draft' || flag === '--within' || options.command === 'actions' && flag === '--typed' || options.command === 'chat' && (flag === '--text' || options.args[0] === 'send' && ['--to', '--text-file', '--request-id'].includes(flag))) && values.length) options.args.push(flag, values.shift());
     else if (flag === '--home' && !options.explicitRoot && values[0] && !values[0].startsWith('-')) {
@@ -165,6 +165,7 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write('  digest list | show NOTICE [--json]  read recorded digest notices without generating a new digest\n');
     output.write('  reports saved-run REPORT_ID [--json]  inspect a saved job’s steps without printing its private transcript; requires the running host\n');
     output.write(`  ${REPORT_SETTINGS_HELP}\n`);
+    output.write('  autoresearch new|start|status|runs|resume  local Pi Autoresearch; see autoresearch --help.\n');
     output.write('  ludicrous status | tiers | check PROJECT | plan show RUN [--json]  inspect state, tiers, a folder or the running host’s published plan; never starts or approves work\n');
     output.write('  ludicrous preflight | plan | answers | go | resume | stop | follow  use ludicrous --help for exact arguments. Starting planners and approving a build are separate confirmed actions.\n');
     output.write((await import('./agent-commands.mjs')).AGENT_COMMANDS_HELP);
@@ -249,6 +250,24 @@ export async function main(args = process.argv.slice(2), output = process.stdout
   if (['window','alerts','update'].includes(options.command) || options.command === 'voice' || options.command === 'home' || options.command === 'actions' || options.command === 'ui' || options.command === 'open' || options.command === 'menu' || options.command === 'chat' || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0])) {
     const parsed = parseUiDrive(options.command, options.args);
     output.write(parsed.help ? UI_DRIVE_HELP : await runUiDrive(options.root, parsed));
+    return 0;
+  }
+  if (options.command === 'autoresearch') {
+    const { AUTORESEARCH_HELP, parseAutoresearchLaunch } = await import('./autoresearch-launch.mjs');
+    const [op,...args] = options.args;
+    if (!op || ['--help','-h','help'].includes(op)) { output.write(AUTORESEARCH_HELP); return 0; }
+    if (op === 'new') {
+      const parsed = await parseAutoresearchLaunch(args);
+      output.write(await runUiDrive(options.root, parsed));
+      if (!parsed.json) output.write('Native Start focused. Nothing has started; review the folder, tier and goal, then press Start yourself.\n');
+    } else if (op === 'start') {
+      const { runExperimentStart } = await import('./experiment-start.mjs');
+      output.write(await runExperimentStart(options.root,args));
+    } else if (['status','runs','resume'].includes(op)) {
+      const [id,...flags] = args;
+      if (!/^(?:durable:)?[a-f0-9]{8}$/.test(id ?? '') || new Set(flags).size !== flags.length || flags.some(flag => !['--json',...(op!=='resume'?['--all']:[])].includes(flag))) throw Error('Invalid Autoresearch conversation command.');
+      output.write(await runUiDrive(options.root,parseUiDrive('open',['autoresearch',id,...(op==='resume'?['--resume']:flags.includes('--all')?['--all']:[]),...(flags.includes('--json')?['--json']:[])])));
+    } else throw Error('Unknown Autoresearch command. Run hobkin autoresearch --help.');
     return 0;
   }
   if (options.command === 'ludicrous') {
