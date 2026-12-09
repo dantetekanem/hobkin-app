@@ -328,3 +328,29 @@ test('quiet hours mute both overnight and daytime windows and never mute when di
   assert.equal(isSoundAllowed('chime', { sound: true, soundStyle: 'basic', soundQuietHours: overnight }, at(9, 0)), true)
   assert.equal(isSoundAllowed('hop', { sound: true, soundStyle: 'lively', soundQuietHours: overnight }, at(1, 0)), false)
 })
+
+test('native chat pet reacts to a human click without playing sound in quiet hours or with sound off', async () => {
+  const { mountView } = await import('./view-draws.ts')
+  const { createElement } = await import('react')
+  const { ChatAvatar } = await import('../src/features/chat/ChatAvatar.tsx')
+  const settings = useSettings.getState()
+  const context = fakeContext(); page.AudioContext = contextClass(context)
+  const now = new Date(), start = new Date(now.valueOf()-60_000), end = new Date(now.valueOf()+60_000)
+  const clock = (d:Date) => `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`
+  try {
+    useSettings.setState({pet:'ears',sound:true,soundStyle:'lively',soundQuietHours:{enabled:true,start:clock(start),end:clock(end)}})
+    const view=await mountView(()=>createElement(ChatAvatar,{typing:false,followWithin:{current:null}}))
+    try {
+      const pet=view.container.firstChild!
+      assert.ok('data-chat-pet' in pet.attributes)
+      assert.equal(context.oscillators.length,0)
+      await view.change(()=>pet.click())
+      assert.equal(pet.firstChild?.attributes['data-mood'],'surprised')
+      assert.equal(context.oscillators.length,0)
+      await view.change(()=>useSettings.setState({sound:false}))
+      await view.change(()=>pet.click())
+      assert.equal(pet.firstChild?.attributes['data-mood'],'wink')
+      assert.equal(context.oscillators.length,0)
+    }finally{await view.unmount()}
+  }finally{useSettings.setState(settings,true);Reflect.deleteProperty(page,'AudioContext')}
+})

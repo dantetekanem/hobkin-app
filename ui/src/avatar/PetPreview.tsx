@@ -21,7 +21,7 @@ export function PetPreview({ text }: { text: string }) {
       <div className="flex min-w-0 flex-1 flex-col items-start gap-2">
         <strong className="break-words">{pet.name}</strong>
         <label className="text-xs text-muted-foreground">Preview mood <select value={mood} onChange={e => setMood(e.target.value as Mood)} className="rounded-md border border-border bg-surface px-1 py-0.5 text-foreground">{MOODS.map(m => <option key={m}>{m}</option>)}</select></label>
-        <button type="button" disabled={wearing} className="rounded-full border border-border-strong px-3 py-1 text-sm hover:bg-tone-1 disabled:text-muted-foreground" onClick={() => setNote(useSettings.getState().wearPet(pet) ? '' : 'Your pet library is full. Remove a saved pet in Settings first.')}>{wearing ? 'In use' : revision ? `Replace ${saved.name} and use` : `Use ${pet.name}`}</button>
+        <button type="button" data-chat-inline-offer disabled={wearing} className="rounded-full border border-border-strong px-3 py-1 text-sm hover:bg-tone-1 disabled:text-muted-foreground" onClick={() => setNote(useSettings.getState().wearPet(pet) ? '' : 'Your pet library is full. Remove a saved pet in Settings first.')}>{wearing ? 'In use' : revision ? `Replace ${saved.name} and use` : `Use ${pet.name}`}</button>
         {note && <p role="status" className="text-xs">{note}</p>}
       </div>
     </section>

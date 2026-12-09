@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, type Transition } from 'motion/react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { HistoryEntry } from '#shared/commands/registry.ts'
 import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
 import { historyBadge, matchesHistory } from '@/features/chat/history-search.ts'
@@ -8,6 +8,7 @@ import { clockTime, dayLabel } from '@/features/reports/time.ts'
 import { spring } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { hostStore, runCommand, useHasHost, useHost, useSessions } from '@/lib/host/index.ts'
+import { historySelections } from './history-window.ts'
 import { requestCanvasFocus } from './focus.ts'
 import { keyboardHomeFor } from './key-map.ts'
 import { sampleMessages } from './sample.ts'
@@ -129,8 +130,10 @@ function Conversations({ onClose }: { onClose: () => void }) {
   const setVeilActive = useView((view) => view.setVeilActive)
   const home = useHost((state) => state.home), epoch = useHost((state) => state.epoch)
   const selection = useRef(0)
+  const historyOwner = useRef<HTMLDivElement>(null)
+  const readOnlyMode = useRef(useView.getState().historyReadOnly).current
   const [query, setQuery] = useState('')
-  const [listed, setListed] = useState<Listed[] | string | null>(null)
+  const [listed, setListed] = useState<{home:string|null; epoch:number; rows:Listed[]|string} | null>(null)
   const [opened, setOpened] = useState<{ home: string | null; epoch: number; row: number; chosen: Listed; conversation: HistoryViewProps['conversation']; error: string | null } | null>(null)
 
   useEffect(() => {
@@ -143,14 +146,14 @@ function Conversations({ onClose }: { onClose: () => void }) {
     const when = (at: number, current: boolean) => (current ? 'Now' : `${dayLabel(at, Date.now())}, ${clockTime(at)}`)
     // While titles are being made, list again: a title that arrives replaces the first line in place.
     const load = (first: boolean) =>
-      runCommand('history.list').then(
+      runCommand('history.list', readOnlyMode ? { discoveryOnly: true } : {}).then(
         ({ conversations, titling }) => {
           if (gone) return
-          setListed(conversations.map(({ id, source, title, at, messages, current }) => ({ id, source, title, messages, when: when(at, current) })))
+          setListed({ home, epoch, rows:conversations.map(({ id, source, title, at, messages, current }) => ({ id, source, title, messages, when: when(at, current) })) })
           if (titling && titling > 0) timer = setTimeout(() => load(false), TITLING_EVERY)
         },
         (error: unknown) => {
-          if (!gone && first) setListed(listingRefusal(error))
+          if (!gone && first) setListed({home, epoch, rows:listingRefusal(error)})
         },
       )
     load(true)
@@ -159,9 +162,9 @@ function Conversations({ onClose }: { onClose: () => void }) {
       selection.current++
       clearTimeout(timer)
     }
-  }, [live, home, epoch])
+  }, [live, home, epoch, readOnlyMode])
 
-  const open = async (row: number, chosen: Listed) => {
+  const open = async (row: number, chosen: Listed, readOnly = false) => {
     const ticket = ++selection.current
     setOpened({ home, epoch, row, chosen, conversation: live ? null : SAMPLE, error: null })
     if (!live) return
@@ -176,7 +179,7 @@ function Conversations({ onClose }: { onClose: () => void }) {
       setOpened((now) => (now?.chosen.id === chosen.id ? { ...now, ...change } : now))
     }
     const id = hobkinOfAgent(chosen.id)
-    if (id) {
+    if (id && !readOnly) {
       try {
         await runCommand('hobkin.reopen', { id })
         if (!stillSelected()) return
@@ -192,35 +195,46 @@ function Conversations({ onClose }: { onClose: () => void }) {
         settle({ error: /no command named "?hobkin\.reopen/i.test(message) ? 'Restart hobkin to continue this conversation from History.' : message })
       }
     }
-    runCommand('history.open', { id: chosen.id }).then(
+    runCommand('history.open', { id: chosen.id, ...(readOnly ? { discoveryOnly: true } : {}) }).then(
       (conversation) => settle({ conversation }),
       (error: unknown) => settle({ error: reason(error) }),
     )
   }
 
-  if (opened && opened.home === home && opened.epoch === epoch) {
-    const back = () => {
-      selection.current++
-      setVeilActive(opened.row)
-      setOpened(null)
-    }
-    return (
-      <HistoryView
-        title={opened.chosen.title}
-        when={opened.chosen.when}
-        source={opened.chosen.source}
-        conversation={opened.conversation}
-        error={opened.error}
-        onBack={back}
-        onClose={onClose}
-      />
-    )
+  const showing = opened && opened.home === home && opened.epoch === epoch ? opened : null
+  const back = () => {
+    if (!showing) return false
+    selection.current++
+    setVeilActive(showing.row)
+    setOpened(null)
+    return true
   }
+  const all: Listed[] | string | null = live ? listed?.home === home && listed.epoch === epoch ? listed.rows : null : sample
+  useLayoutEffect(() => {
+    const owner = historyOwner.current
+    if (!owner || !live) return
+    const binding = { open: (id: string) => {
+      if (showing || !Array.isArray(all)) return false
+      const matches = all.filter(row => row.id === id)
+      if (matches.length !== 1) return false
+      setQuery('')
+      const row = all.indexOf(matches[0]!)
+      void open(row, matches[0]!, true)
+      return true
+    }, back }
+    historySelections.set(owner, binding)
+    return () => { if (historySelections.get(owner) === binding) historySelections.delete(owner) }
+  })
+  if (showing) return (
+    <div ref={historyOwner} data-history-owner className="flex h-full min-h-0 flex-col">
+      <HistoryView title={showing.chosen.title} when={showing.chosen.when} source={showing.chosen.source}
+        conversation={showing.conversation} error={showing.error} onBack={back} onClose={onClose} />
+    </div>
+  )
 
-  const all: Listed[] | string | null = live ? listed : sample
   const rows = Array.isArray(all) ? all.filter(row => matchesHistory(row, query)) : all
   return (
-    <>
+    <div ref={historyOwner} data-history-owner className="flex min-h-0 flex-col">
       <div className="mx-auto w-full max-w-[664px] px-3 pt-3">
         <input autoFocus type="search" aria-label="Search conversation history" placeholder="Search by title or badge…" value={query}
           onChange={event => {
@@ -229,13 +243,13 @@ function Conversations({ onClose }: { onClose: () => void }) {
           }}
           className="w-full rounded-xl bg-surface-2 px-3 py-2 text-[14px]" />
       </div>
-      <div role="listbox" aria-label="Earlier conversations" data-veil-list className="scroll-quiet min-h-0 overflow-y-auto px-3 pt-2 pb-4">
+      <div role="listbox" aria-label="Earlier conversations" data-veil-list data-history-ready-list={Array.isArray(all) ? true : undefined} className="scroll-quiet min-h-0 overflow-y-auto px-3 pt-2 pb-4">
         <div className="mx-auto flex max-w-[640px] flex-col gap-0.5">
           {typeof rows === 'string' || !rows?.length ? (
             <p className="px-3 py-6 text-center text-[13px] text-muted-foreground">{typeof rows === 'string' ? rows : rows ? (query.trim() ? 'No matching conversations.' : 'No conversations yet.') : 'Looking for conversations…'}</p>
           ) : (
             rows.map((session, row) => (
-              <Row key={session.id} row={row} onChoose={() => open(row, session)}>
+              <Row key={session.id} row={row} onChoose={() => open(row, session, readOnlyMode)}>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[15px] leading-tight">{session.title}</span>
                   <span className="block truncate text-[12px] text-muted-foreground">
@@ -248,7 +262,7 @@ function Conversations({ onClose }: { onClose: () => void }) {
           )}
         </div>
       </div>
-    </>
+    </div>
   )
 }
 

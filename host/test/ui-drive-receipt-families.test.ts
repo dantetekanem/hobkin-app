@@ -14,6 +14,8 @@ const common = {revision:3, visible:true, focus:null, selection:null, overlay:nu
 const collection = { integration:'github', screen:'github', collection:'github.issues.v1', project:'alpha', order:'oldest' } as const
 const matrix = [
   {action:{kind:'open-collection', ...collection} as const, view:{...common, screen:'integration-screen', overlayStack:[], collection}},
+  {action:{kind:'chat-window',op:'draft-show',target:'main:main'} as const,view:{...common,screen:'chat',chat:{op:'draft-show',target:'main:main',state:{hasText:false,writable:true,editor:false,slashVisible:false,images:[],quotes:[],kept:[],context:null,problemPresent:false},commands:null,handoff:null,chosen:null,transcript:null}}},
+  {action:{kind:'history-window',op:'open',id:'main.jsonl'} as const,view:{...common,screen:'history',overlay:'veil',overlayStack:['veil'],history:{id:'main.jsonl'}}},
   {action:{kind:'open-report',id:'fixture-report',part:'short'} as const,view:{...common,screen:'reports',overlayStack:[],report:{id:'fixture-report',part:'short'}}},
   {args:['settings','--section','movement','--json'], view:{...common, screen:'settings', focus:'screen', settings:{kind:'open-settings',status:'applied',section:'movement'}}},
   {args:['work','--project','alpha','--section','queue','--item','item:alpha:123','--json'], view:{...common, screen:'work', overlay:'detail-queue', overlayStack:['detail-queue'], work:{tab:'work',section:'queue',project:'alpha',item:'item:alpha:123'}}},
@@ -21,7 +23,7 @@ const matrix = [
 ]
 const ordinary: UiDriveAction[] = [{kind:'state'},{kind:'read'},{kind:'open',screen:'work'},{kind:'click',ref:'fixture'},{kind:'shell',op:'trail'}]
 
-test('GitHub collection, Report, Settings, Work and Ludicrous receipts cannot cross the public CLI or host dispatch families', async t => {
+test('Chat, History, GitHub collection, Report, Settings, Work and Ludicrous receipts cannot cross the public CLI or host dispatch families', async t => {
   const home = realpathSync(mkdtempSync(join(tmpdir(),'ui-receipt-families-')))
   t.after(() => rmSync(home,{recursive:true,force:true}))
   mkdirSync(join(home,'client'))
@@ -31,7 +33,7 @@ test('GitHub collection, Report, Settings, Work and Ludicrous receipts cannot cr
   server.listen(0,'127.0.0.1'); await once(server,'listening')
   writeFileSync(join(home,'client','host.json'),JSON.stringify({port:(server.address() as {port:number}).port,token:'fixture-token'}))
   const lifetime = new AbortController()
-  const drive = new UiDrive({root:home,captureEpoch:()=> 'fixture', collectionLifetime:id=>id==='github' ? lifetime.signal : undefined})
+  const drive = new UiDrive({root:home,captureEpoch:()=> 'fixture', historyEpoch:()=> 'fixture', collectionLifetime:id=>id==='github' ? lifetime.signal : undefined})
   t.after(()=>drive.close())
   let id=''
   const socket = Object.assign(new EventEmitter(),{OPEN:1,readyState:1,send:(text:string)=>{id=JSON.parse(text).id}}) as unknown as WebSocket

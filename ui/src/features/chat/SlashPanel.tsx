@@ -36,6 +36,8 @@ export interface SlashPanelProps {
   list: SlashList | null
   /** The id the input names as the list it controls. */
   id: string
+  /** Exact owner of this native list, not its drafted query. */
+  owner?: string
   onChoose: (index: number) => void
   onReach: (index: number) => void
 }
@@ -45,7 +47,7 @@ export interface SlashPanelProps {
  * The keyboard stays in the input: the input is a combobox and this is its list, so the selected row is
  * state, shown filled, and the keys are handled by the input.
  */
-export function SlashPanel({ list, id, onChoose, onReach }: SlashPanelProps) {
+export function SlashPanel({ list, id, owner, onChoose, onReach }: SlashPanelProps) {
   return (
     <AnimatePresence>
       {list ? (
@@ -53,13 +55,14 @@ export function SlashPanel({ list, id, onChoose, onReach }: SlashPanelProps) {
           <motion.div aria-hidden="true" className="absolute inset-0" variants={backing} />
           <motion.div aria-hidden="true" className="absolute inset-0 bg-card" variants={tint} />
           {list.rows.length ? (
-            <motion.ul id={id} role="listbox" aria-label="Commands" variants={rows} className="relative flex flex-col gap-0.5 p-1.5">
+            <motion.ul id={id} role="listbox" aria-label="Commands" data-chat-slash-owner={owner} variants={rows} className="relative flex flex-col gap-0.5 p-1.5">
               {list.rows.map((command, index) => (
                 <motion.li
                   key={command.name}
                   id={slashRowId(id, index)}
                   role="option"
                   aria-selected={index === list.selected}
+                  data-chat-slash-name={command.name}
                   variants={row}
                   // The input keeps the keyboard, so a press must not take the focus away from it.
                   onPointerDown={(event) => event.preventDefault()}

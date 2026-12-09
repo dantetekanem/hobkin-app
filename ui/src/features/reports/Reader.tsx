@@ -77,13 +77,13 @@ export function Reader({ report, direction = 0, at, of, onStep, onClose, onReply
           <div className="mx-auto mt-6 max-w-[660px]"><Button variant="outline" size="sm" data-report-drive-saved-open onClick={() => setSaved(report.id)} title="View saved run (v)">View saved run <Kbd>v</Kbd></Button></div>
         </motion.div>
       </AnimatePresence>
-      <Toolbar at={at} of={of} onStep={onStep} onClose={onClose} onReply={onReply} onDelete={onDelete} />
+      <Toolbar reportId={report.id} at={at} of={of} onStep={onStep} onClose={onClose} onReply={onReply} onDelete={onDelete} />
       {saved === report.id ? <SavedRun key={report.id} report={report} onBack={backToReport} /> : null}
     </div>
   )
 }
 
-function Toolbar({ at, of, onStep, onClose, onReply, onDelete }: Pick<ReaderProps, 'at' | 'of' | 'onStep' | 'onClose' | 'onReply' | 'onDelete'>) {
+function Toolbar({ reportId, at, of, onStep, onClose, onReply, onDelete }: Pick<ReaderProps, 'at' | 'of' | 'onStep' | 'onClose' | 'onReply' | 'onDelete'> & {reportId:string}) {
   return (
     // The buttons are for the mouse. The keys they name do the same from anywhere in the reader.
     <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 bg-linear-to-b from-background from-55% to-transparent px-4 pt-3.5 pb-6">
@@ -102,7 +102,7 @@ function Toolbar({ at, of, onStep, onClose, onReply, onDelete }: Pick<ReaderProp
       </div>
       <div className="pointer-events-auto ml-auto flex items-center gap-1">
         {/* Discuss, as on every action item: the report goes with the next message, and nothing is sent until the user sends. */}
-        <Button size="sm" tabIndex={-1} onClick={onReply} title="Discuss with hobkin (r)">
+        <Button size="sm" tabIndex={-1} onClick={onReply} data-chat-context-kind="report" data-chat-context-id={reportId} title="Discuss with hobkin (r)">
           <MessagesSquare aria-hidden="true" />
           Discuss
           <Kbd className="bg-primary-foreground/10 text-primary-foreground">r</Kbd>

@@ -684,6 +684,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   // Each window's state messages: whole feeds for a window from before, and for one that reads tails only the jobs it watches.
   const windows = new Windows({ sync })
   const uiDrive = new UiDrive({ root,
+    historyEpoch: () => operatorExecution()?.execution.epoch ?? null,
     integrationActive: id => loadedIntegrations.catalog().some(row => row.id === id && row.running),
     collectionLifetime: (id, collection) => loadedIntegrations.operatorCollectionLifetime(id, collection),
     captureEpoch: () => {
@@ -756,6 +757,16 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     const execution = owner.captureExecution()
     if (!server || !directories || !execution || execution.home !== root || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || execution.app.snapshot !== owner.snapshot || execution.app.runtime.fault || execution.app.runtime.directory !== dataRootPath) return null
     return { directories, execution }
+  }
+  // Exact History reads cannot cross a replaced startup directory or owner while the window has them in flight.
+  const boundHistoryRead = async <T>(discoveryOnly: boolean | undefined, read: () => Promise<T>): Promise<T> => {
+    if (!discoveryOnly) return read()
+    const before = operatorExecution()
+    if (!before) throw new Unavailable('The selected History home is unavailable.')
+    const result = await read()
+    const after = operatorExecution()
+    if (!after || before.execution.epoch !== after.execution.epoch || before.directories.home !== after.directories.home || before.directories.dataRoot !== after.directories.dataRoot) throw new Unavailable('The selected History home changed.')
+    return result
   }
   const serveHistoryDiscovery = historyDiscoveryHttp(token, () => {
     const binding = operatorExecution()
@@ -1355,8 +1366,8 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     ...teamsReportHandlers(),
     // An integration's workflows: the user's press, and turning one on or off.
     ...workflowHandlers({ app: hobkin }),
-    'history.list': () => history.list(),
-    'history.open': ({ id }) => history.open(id),
+    'history.list': ({ discoveryOnly }) => boundHistoryRead(discoveryOnly, () => history.list(discoveryOnly === true)),
+    'history.open': ({ id, discoveryOnly }) => boundHistoryRead(discoveryOnly, () => history.open(id, discoveryOnly === true)),
     // Last, so a simulated new Mac answers the setup in place of this one.
     ...options.simulation,
   }

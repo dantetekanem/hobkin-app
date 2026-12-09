@@ -5,7 +5,7 @@ import { findAgent } from '@/app/running-agents.ts'
 import type { ChangeTarget } from '@/features/chat/send-change.ts'
 import { closedSlash, slashList, type SlashKey, type SlashState } from '@/features/chat/slash.ts'
 import { slashRowId, type SlashPanelProps } from '@/features/chat/SlashPanel.tsx'
-import { runCommand } from '@/lib/host/index.ts'
+import { runCommand, useHost } from '@/lib/host/index.ts'
 import { agentCommands, agentSlashKey, agentSlashSent, type AgentSlashKeyResult, type AgentSlashRun } from './agent-slash.ts'
 
 const LIST_KEYS: readonly string[] = ['ArrowDown', 'ArrowUp', 'Tab', 'Enter', 'Escape'] satisfies SlashKey[]
@@ -29,6 +29,8 @@ interface AgentSlashOptions {
  */
 export function useAgentSlash({ agent, text, setText, open, onRun }: AgentSlashOptions) {
   const [pi, setPi] = useState<readonly SlashCommand[]>([])
+  const [loaded, setLoaded] = useState<string|null>(null)
+  const home = useHost(state => state.home), epoch = useHost(state => state.epoch), link = useHost(state => state.link)
   // The list's state for the text it was made for. New text opens the list again, on the best match.
   const [kept, setKept] = useState<{ text: string; state: SlashState }>({ text, state: closedSlash })
   const [ran, setRan] = useState(0)
@@ -39,13 +41,14 @@ export function useAgentSlash({ agent, text, setText, open, onRun }: AgentSlashO
 
   // `who` names the agent, so a new object for the same one asks nothing.
   const who = agent && ('run' in agent ? `run:${agent.run}` : `hobkin:${agent.hobkin}`)
+  const seat = `${home ?? ''}:${epoch}:${who ?? ''}`
   const typing = text.startsWith('/')
   useEffect(() => {
-    if (!agent || !open) return
+    if (!agent || !open || link !== 'open') return
     let current = true
     runCommand('slash.list', agent).then(
       ({ commands: listed }) => {
-        if (current) setPi(listed)
+        if (current) { setPi(listed); setLoaded(seat) }
       },
       // Without the list a slash is the start of a message, as before the agent's session could be asked.
       () => {},
@@ -53,7 +56,7 @@ export function useAgentSlash({ agent, text, setText, open, onRun }: AgentSlashO
     return () => {
       current = false
     }
-  }, [who, open, typing, ran])
+  }, [who, open, typing, ran, seat, link])
 
   const apply = (result: AgentSlashKeyResult) => {
     setKept({ text: result.text ?? text, state: result.state })
@@ -83,6 +86,7 @@ export function useAgentSlash({ agent, text, setText, open, onRun }: AgentSlashO
   const reach = (index: number) => setKept({ text, state: { ...state, selected: index } })
   const panel: SlashPanelProps = {
     list,
+    owner: agent ? ('run' in agent ? `job:${agent.run}` : `durable:${agent.hobkin}`) : undefined,
     id: listId,
     onReach: reach,
     onChoose: (index) => {
@@ -112,6 +116,26 @@ export function useAgentSlash({ agent, text, setText, open, onRun }: AgentSlashO
     sourceOf: (name: string) => commands.find((command) => command.name === name)?.source,
     /** A command ran: its count changed, which can change the order of the list. */
     counted: () => setRan((count) => count + 1),
+    drive: {
+      commands: () => open && link === 'open' && loaded === seat ? commands : null,
+      completes: (name:string) => {
+        const at = list?.rows.findIndex(row => row.name === name) ?? -1
+        if (!list || at < 0 || loaded !== seat || !open) return false
+        const result = agentSlashKey({text,commands,state:{...state,selected:at}}, 'Tab')
+        if (!result || result.run || !result.text) return false
+        apply(result); return true
+      },
+      reach: (name:string) => {
+        const at=list?.rows.findIndex(row=>row.name===name)??-1
+        if(at<0||loaded!==seat||!open)return false
+        reach(at);return true
+      },
+      cancel: () => {
+        const result = open && agentSlashKey({text,commands,state}, 'Escape')
+        if (!result || result.run) return false
+        apply(result); return true
+      },
+    },
   }
 }
 
@@ -204,6 +228,7 @@ export function usePageSlash({ agentId, agent, text, setText, open, setProblem, 
       return true
     },
     choice: { target, open: choosing, onOpenChange: setChoosing },
+    drive: slash.drive,
   }
 }
 

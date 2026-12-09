@@ -118,7 +118,7 @@ export function AgentPromptEditor({ agent, ...box }: AgentPromptProps) {
     },
     () => closeAgentPrompt(agent),
   )
-  return createPortal(<AnimatePresence>{open ? <Editor key="prompt-editor" target={target} /> : null}</AnimatePresence>, document.body)
+  return createPortal(<AnimatePresence>{open ? <Editor key="prompt-editor" target={target} recipient={agent.startsWith('hobkin:') ? `durable:${agent.slice(7)}` : `job:${agent}`} /> : null}</AnimatePresence>, document.body)
 }
 
 /** The main chat's draft, the one the small input writes, with the drafts set aside. */
@@ -152,10 +152,10 @@ function ChatEditor() {
       open: (id) => change({ type: 'draft-opened', id, at: Date.now(), keepAs: newId() }),
     },
   }
-  return <Editor target={target} />
+  return <Editor target={target} recipient="main:main" />
 }
 
-function Editor({ target }: { target: PromptTarget }) {
+function Editor({ target, recipient }: { target: PromptTarget; recipient:string }) {
   const { to, text, attachments, canSend, drafts } = target
   const leaving = drafts?.leaving ?? false
   const prompt = hobkinPrompt({ text, attachments })
@@ -285,6 +285,8 @@ function Editor({ target }: { target: PromptTarget }) {
   return (
     <motion.div
       role="dialog"
+      data-chat-prompt-target={recipient}
+      data-chat-prompt-leaving={leaving}
       aria-modal="true"
       aria-label={`Full prompt to ${to.name}`}
       // While it leaves, it takes no clicks and no keyboard.

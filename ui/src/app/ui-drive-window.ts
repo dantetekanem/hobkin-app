@@ -1,4 +1,6 @@
 import { mountedFiles } from './file-window.ts'
+import { mountedChat } from './chat-window.ts'
+import { mountedHistory } from './history-window.ts'
 import { openMountedCollection } from './collection-window.ts'
 import { useCanvasBoards } from '@/features/canvas-panel/store.ts'
 import { useGrids } from './grid-store.ts'
@@ -175,6 +177,8 @@ export function createMountedUiDrive(page: Document = document) {
     observe: () => files.inspect(shell.inspect(observe(page))),
     files,
     applyLiveSettings: (action, signal) => typeof document !== 'undefined' && page === document ? applyLiveSettings(action, signal) : Promise.resolve({status: 'unavailable'}),
+    openChat: mountedChat(page, element => drawn(element), reachable),
+    openHistory: mountedHistory(page, element => drawn(element)),
     openReport: (action, before, mayAct) => openMountedReport(action, before, page, drawn, reachable, mayAct),
     openCollection: (action, before, mayAct) => openMountedCollection(action, before, node => drawn(node, false, true) && !node.matches(':disabled, [aria-disabled="true"]'), mayAct),
     openLayout,

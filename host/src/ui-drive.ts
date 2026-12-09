@@ -1,4 +1,6 @@
 import { isFileWindowAction, matchesFileWindow, matchesLinkWindow } from 'hobkin/src/cli/file-window-contract.mjs'
+import { isChatWindowAction, matchesChatWindow } from 'hobkin/src/cli/chat-window-contract.mjs'
+import { isHistoryWindowAction, matchesHistoryWindow } from 'hobkin/src/cli/history-window-contract.mjs'
 import { isCollectionAction, isCollectionView, matchesCollectionReceipt } from '#shared/protocol/ui-drive-collection.ts'
 import { isUiDriveLudicrousAction, isUiDriveLudicrousView, matchesLudicrousReceipt } from '#shared/protocol/ui-drive-ludicrous.ts'
 import { canApplyLayout, isUiDriveLayoutAction, isUiDriveLayoutView, matchesLayoutChange, type LayoutReceipt } from '#shared/protocol/ui-drive-layout.ts'
@@ -115,6 +117,7 @@ function shellReceiptError(action: UiDriveShellAction, view: UiDriveView): UiDri
 export class UiDrive {
   private readonly root: string
   private readonly captureEpoch: () => string | null
+  private readonly historyEpoch?: () => string | null
   private readonly integrationActive?: (id: string) => boolean
   private readonly collectionLifetime?: (id: string, collection: string) => AbortSignal | undefined
   private readonly timeoutMs: number
@@ -123,9 +126,10 @@ export class UiDrive {
   private pending: Pending | null = null
   private closed = false
 
-  constructor({ root, captureEpoch, integrationActive, collectionLifetime, timeoutMs = UI_DRIVE_TIMEOUT_MS }: { root: string; captureEpoch: () => string | null; integrationActive?: (id: string) => boolean; collectionLifetime?: (id: string, collection: string) => AbortSignal | undefined; timeoutMs?: number }) {
+  constructor({ root, captureEpoch, historyEpoch, integrationActive, collectionLifetime, timeoutMs = UI_DRIVE_TIMEOUT_MS }: { root: string; captureEpoch: () => string | null; historyEpoch?: () => string | null; integrationActive?: (id: string) => boolean; collectionLifetime?: (id: string, collection: string) => AbortSignal | undefined; timeoutMs?: number }) {
     this.root = root
     this.captureEpoch = captureEpoch
+    this.historyEpoch = historyEpoch
     this.integrationActive = integrationActive
     this.collectionLifetime = collectionLifetime
     this.timeoutMs = timeoutMs
@@ -174,6 +178,8 @@ export class UiDrive {
     if (this.closed) return uiDriveFailure('unavailable')
     if ((action.kind === 'open-settings' || action.kind === 'read-setting' || action.kind === 'refresh-settings') && !isUiDriveSettingsAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-file' && !isFileWindowAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'chat-window' && !isChatWindowAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'history-window' && !isHistoryWindowAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-report' && !isUiDriveReportAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'layout' && !isUiDriveLayoutAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-work' && !isUiDriveWorkAction(action)) return uiDriveFailure('invalid')
@@ -191,6 +197,7 @@ export class UiDrive {
     const [socket, seat] = target
     if (this.pending || seat.outstanding) return uiDriveFailure('unavailable')
     const epoch = this.captureEpoch()
+    if ((action.kind === 'history-window' || action.kind === 'chat-window') && (!epoch || this.historyEpoch?.() !== epoch)) return uiDriveFailure('stale')
     if (!epoch) return uiDriveFailure('unavailable')
     seat.epoch ??= epoch // hello may have been sent while the home was still opening
     if (seat.epoch !== epoch || (action.kind === 'shell' && action.op === 'integration-capabilities' && action.epoch !== epoch) || !this.currentIntegration(action)) return uiDriveFailure('stale')
@@ -229,6 +236,7 @@ export class UiDrive {
     const { action } = call.request
     const epoch = this.captureEpoch()
     if (socket.readyState !== socket.OPEN || seat.epoch !== epoch || (action.kind === 'shell' && action.op === 'integration-capabilities' && action.epoch !== epoch) || this.home !== call.canonicalHome || !this.currentIntegration(action)) return fail('stale')
+    if ((action.kind === 'history-window' || action.kind === 'chat-window') && (!epoch || this.historyEpoch?.() !== epoch)) return fail('stale')
     if (action.kind === 'open-collection' && (!call.collectionLifetime || call.collectionLifetime.aborted || this.admittedCollection(action) !== call.collectionLifetime)) return fail('stale')
     if (bytesOf(raw) > 64 * 1024 || Object.keys(message).length !== 4) return fail('invalid')
     if (message.ok === false) {
@@ -248,6 +256,20 @@ export class UiDrive {
       seat.revision = view.revision
       return this.finish(call, {ok:true,windowId:seat.id,home:call.canonicalHome,view})
     }
+    if (action.kind === 'chat-window') {
+      if (!matchesChatWindow(action, view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (Object.hasOwn(view,'chat')) return fail('invalid')
+    if (action.kind === 'history-window') {
+      if (!matchesHistoryWindow(action, view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      return this.finish(call, { ok: true, windowId: seat.id, home: call.canonicalHome, view })
+    }
+    if (Object.hasOwn(view, 'history')) return fail('invalid')
     if (action.kind === 'open-report') {
       if (!isUiDriveReportView(view) || !matchesReportReceipt(action, view.report)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')

@@ -22,6 +22,7 @@ export function QuoteChips({ target }: { target: QuoteTarget }) {
             animate={holdStill({ opacity: 1, transform: 'translateY(0px)', transition: spring.alive }, still)}
             exit={holdStill({ opacity: 0, transform: 'translateY(4px)', transition: tween.exit }, still)}
             data-part="quote-chip"
+            data-chat-quote-id={quote.id}
             className="flex items-center gap-2 px-2 pt-0.5 pb-1.5 text-[13px]"
           >
             <TextQuote className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />

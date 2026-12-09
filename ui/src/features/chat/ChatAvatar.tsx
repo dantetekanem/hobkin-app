@@ -67,7 +67,7 @@ export function ChatAvatar({ followWithin, typing }: ChatAvatarProps) {
   return (
     // Out of the keyboard's way: poking the face is play, and typing wakes it.
     // `data-hob-home` marks where hobkin's face lives, for pages that hand the face over to it, such as the first-run setup.
-    <button type="button" aria-label="hobkin" data-hob-home tabIndex={-1} className="col-start-1 row-start-4 cursor-default self-end rounded-full outline-offset-2" style={drawn ? FACE_OVERHANG : undefined} {...handlers}>
+    <button type="button" aria-label="hobkin" data-hob-home data-chat-pet={drawn ? '' : undefined} tabIndex={-1} className="col-start-1 row-start-4 cursor-default self-end rounded-full outline-offset-2" style={drawn ? FACE_OVERHANG : undefined} {...handlers}>
       <Hob mood={mood} size={FACE_SIZE} followWithin={followWithin} />
     </button>
   )

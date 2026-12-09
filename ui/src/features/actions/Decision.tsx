@@ -237,7 +237,7 @@ function Card({ row, sample, now, onClose, onAnswer, onReview, reads, onOpenElse
           ) : null}
           {/* Every item can be talked over with hobkin, whether or not it has anything to answer here. */}
           <p className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <Button variant="outline" size="sm" data-stop="" onClick={() => onDiscuss(row)}>
+            <Button variant="outline" size="sm" data-stop="" data-chat-context-kind="item" data-chat-context-id={row.id} onClick={() => onDiscuss(row)}>
               <MessagesSquare aria-hidden="true" />
               Discuss
               <Kbd>r</Kbd>

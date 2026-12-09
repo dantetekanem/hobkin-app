@@ -375,7 +375,7 @@ function Header({ facts, now, titleId, pending, reportCount, onRun, onEnable, on
           <FileText className="size-3.5" aria-hidden="true" />
           See reports{reportCount > 0 ? ` (${reportCount})` : ''}
         </Button>
-        <Button variant="outline" data-stop="" onClick={onReply}>
+        <Button variant="outline" data-stop="" data-chat-context-kind="routine" data-chat-context-id={routine.id} onClick={onReply}>
           <Reply className="size-3.5" aria-hidden="true" />
           Reply
         </Button>

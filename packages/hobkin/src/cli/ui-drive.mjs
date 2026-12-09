@@ -1,4 +1,6 @@
 import { filePath, isFileWindowAction, matchesFileWindow, matchesLinkWindow } from './file-window-contract.mjs';
+import { CHAT_HELP, parseChatWindow, isChatWindowAction, matchesChatWindow } from './chat-window-contract.mjs';
+import { historyWindowId, isHistoryWindowAction, matchesHistoryWindow } from './history-window-contract.mjs';
 import { isCollectionAction, isCollectionView, matchesCollectionReceipt } from './collection-window-contract.mjs';
 import { readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -21,7 +23,7 @@ const keys = ['Escape', 'Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'Ar
 const directions = ['up', 'down', 'left', 'right'];
 const gestures = ['click', 'choose', 'type', 'press', 'scroll', 'hover', 'drag'];
 const effects = ['menu-choose', 'choose', 'search', 'back', 'leave', 'menu-close', 'type', 'press', 'hover', 'scroll', 'integration-menu'];
-const uiOps = ['state', 'read', 'back', 'forward', 'trail', 'leave', 'focus', 'search', ...gestures];
+const uiOps = ['history-back', 'state', 'read', 'back', 'forward', 'trail', 'leave', 'focus', 'search', ...gestures];
 const menuOps = ['list', 'open', 'choose', 'close'];
 export const UI_DRIVE_HELP = `  ui state [--json] [--home directory]  show the live Hobkin window state
   ui read [--within REF] [--json] [--home directory]  inspect visible controls without focusing the window
@@ -38,6 +40,7 @@ export const UI_DRIVE_HELP = `  ui state [--json] [--home directory]  show the l
   open ludicrous [--project SLUG] [--run ID] [--source preflight|run] [--phase PHASE]  open without approving work
   open canvas --owner main|durable:ID  focus existing Canvas without changing its content
   open file PATH [--system]  preview an exact visible file link; system-open requires the human in the window
+${CHAT_HELP}  open history [ID] | ui history-back  open a read-only earlier transcript or return to the native list
   open report ID [--part full|short | --saved-run | --back]  select the exact published report, its saved run, or return from that run
   open report ID --delete | --undo  stage deletion of the current report reader or undo its latest pending delete before the eight-second deadline
   open integration ID [--screen ID]  open an exact current integration screen (omit screen only when unambiguous)
@@ -54,6 +57,8 @@ const printable = (value, min, max) => typeof value === 'string' && value.length
 const failures = new Set(['no-window', 'ambiguous-window', 'stale', 'unavailable', 'invalid', 'timeout']);
 
 export function parseUiDrive(command, args) {
+  if (command === 'chat') return parseChatWindow(command,args);
+  if (command === 'open' && args[0] === 'prompt') return parseChatWindow(command,args.slice(1));
   const words = [...args];
   const help = ['help', '--help', '-h'];
   if (words.length === 1 && help.includes(words[0])) return { help: true };
@@ -62,7 +67,7 @@ export function parseUiDrive(command, args) {
     if (words.length === 1 && help.includes(words[0])) return { help: true };
     return parseLayoutArgs(command, words);
   }
-  const valid = command === 'open' ? [...screens, ...targets, 'ludicrous', 'file'] : command === 'menu' ? menuOps : uiOps;
+  const valid = command === 'open' ? [...screens, ...targets, 'ludicrous', 'file', 'history'] : command === 'menu' ? menuOps : uiOps;
   const invalid = hint => { throw Error(`Invalid ${command} command${hint ? `: ${hint}` : ''}. Run hobkin ${command} --help.`); };
   if (!valid.includes(operation)) invalid('unknown or missing operation');
   if (words.length === 1 && ['--help', '-h'].includes(words[0])) return { help: true };
@@ -79,6 +84,7 @@ export function parseUiDrive(command, args) {
   let action;
   if (command === 'open') {
     if (operation === 'file') action = {kind:'open-file',path:take(filePath, 'expected an exact full or ~/ visible path'),system:false};
+    else if (operation === 'history') action = words[0] && !words[0].startsWith('--') ? {kind:'history-window',op:'open',id:take(historyWindowId, 'expected an exact History ID')} : {kind:'history-window',op:'list'};
     else if (screens.includes(operation)) action = { kind: 'open', screen: operation };
     else if (operation === 'canvas') {
       if (words.shift() !== '--owner') invalid('canvas requires --owner main|durable:ID');
@@ -93,6 +99,7 @@ export function parseUiDrive(command, args) {
     action = shell(`menu-${operation}`, operation === 'open' ? { id: takeId() } : operation === 'choose' ? { ref: takeRef() } : {});
   } else {
     switch (operation) {
+      case 'history-back': action = {kind:'history-window',op:'back'}; break;
       case 'state': case 'read': action = { kind: operation }; break;
       case 'click': action = { kind: 'click', ref: takeRef() }; break;
       case 'focus': action = shell(operation, { pane: take(value => panes.includes(value), `expected pane ${panes.join('|')}`) }); break;
@@ -165,6 +172,14 @@ function receipt(body, token, action) {
   if (isFileWindowAction(action) || Object.hasOwn(view ?? {}, 'file') || Object.hasOwn(view ?? {}, 'link')) {
     if (body.ok !== true || !(matchesFileWindow(action,view) || matchesLinkWindow(action,view)) || JSON.stringify(view).includes(token)) invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (isChatWindowAction(action)) {
+    if (body.ok !== true || !matchesChatWindow(action,view) || JSON.stringify(view).includes(token)) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (isHistoryWindowAction(action)) {
+    if (body.ok !== true || !matchesHistoryWindow(action, view) || JSON.stringify(view).includes(token)) invalid();
+    return {ok:true, windowId:id(body.windowId), home:text(body.home), view};
   }
   if (isUiDriveReportAction(action)) {
     if (body.ok !== true || !isUiDriveReportView(view) || !matchesReportReceipt(action, view.report) || JSON.stringify(view).includes(token)) invalid();
@@ -435,6 +450,8 @@ export async function runUiDrive(root, { action, json }) {
   const lines = [`${view.screen} (${view.visible ? 'visible' : 'hidden'}, revision ${view.revision})`, `Window: ${result.windowId}  Home: ${result.home}`, `Focus: ${view.focus ?? 'none'}  Overlay: ${view.overlay ?? 'none'}  Selection: ${view.selection ?? 'none'}`];
   if (view.link) lines.push(`Link: ${view.link.kind} (${view.link.status})${view.link.status === 'handoff' ? ' — confirm in Hobkin; nothing opened yet.' : ''}`);
   if (view.file) lines.push(`File: ${view.file.path} (${view.file.status})`);
+  if (view.chat) lines.push(`Composer: ${view.chat.target}`, JSON.stringify(view.chat));
+  if (view.history) lines.push(`History: ${view.history.id ?? 'list'}`);
   if (view.report) lines.push(view.report.part === 'pending-delete' ? `Report: ${view.report.id}  Pending deletion; undo by ${new Date(view.report.until).toISOString()}` : `Report: ${view.report.id}  Part: ${view.report.part}`);
   if (view.layout) lines.push(formatLayout(view.layout));
   if (view.work) lines.push(`Work tab: ${view.work.tab}${Object.hasOwn(view.work, 'project') ? `  Project: ${view.work.project ?? 'all'}` : ''}${view.work.section ? `  Section: ${view.work.section}` : ''}${view.work.item ? `  Item: ${view.work.item}` : ''}`);

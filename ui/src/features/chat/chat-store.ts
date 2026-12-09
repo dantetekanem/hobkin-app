@@ -34,6 +34,7 @@ interface ChatState {
   local: readonly ChatMessage[]
   /** The slash commands the input can run, with how often each was run. */
   commands: readonly SlashCommand[]
+  commandSeat: {home:string|null;epoch:number}|null
   /** Where the list of commands stands while a message starts with a slash. */
   slash: SlashState
 
@@ -185,6 +186,7 @@ export const useChat = create<ChatState>()(
       said: null,
       local: [],
       commands: [],
+      commandSeat: null,
       slash: closedSlash,
 
       change: (action) =>
@@ -271,8 +273,13 @@ export const useChat = create<ChatState>()(
       },
 
       loadCommands: () => {
+        const seat = hostStore.getState()
+        set({ commands: [], commandSeat: null })
         runCommand('slash.list').then(
-          ({ commands }) => set({ commands }),
+          ({ commands }) => {
+            const current = hostStore.getState()
+            if (isLive(current) && current.home === seat.home && current.epoch === seat.epoch) set({ commands, commandSeat:{home:current.home,epoch:current.epoch} })
+          },
           // Without the list a slash is just the start of a message, which is what happens before hobkin is open.
           () => {},
         )
@@ -354,9 +361,9 @@ import.meta.hot?.dispose(stopReturning)
 
 // The commands are asked for each time hobkin opens.
 let wasLive = false
-const stopCommands = hostStore.subscribe((state) => {
+const stopCommands = hostStore.subscribe((state, before) => {
   const live = isLive(state)
-  if (live && !wasLive) useChat.getState().loadCommands()
+  if (live && (!wasLive || state.home !== before.home || state.epoch !== before.epoch)) useChat.getState().loadCommands()
   wasLive = live
 })
 import.meta.hot?.dispose(stopCommands)

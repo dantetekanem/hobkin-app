@@ -246,7 +246,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
         <div className="contents">
           <ChatAvatar followWithin={followWithin} typing={text.length > 0} />
           <div className="relative col-start-2 row-start-4 min-w-0">
-            <SlashPanel list={list} id={listId} onReach={reachCommand} onChoose={(index) => (reachCommand(index), slashKey('Enter'))} />
+            <SlashPanel list={list} owner="main:main" id={listId} onReach={reachCommand} onChoose={(index) => (reachCommand(index), slashKey('Enter'))} />
             <form
               data-part="composer"
               className={cn(
@@ -259,7 +259,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
                 if (canSend) send()
               }}
             >
-              <AnimatePresence initial={false}>{report ? <ReportChip key={`${report.kind ?? 'report'}:${report.id}`} title={report.title} onDrop={dropReport} /> : null}</AnimatePresence>
+              <AnimatePresence initial={false}>{report ? <ReportChip key={`${report.kind ?? 'report'}:${report.id}`} title={report.title} id={report.id} kind={report.kind??'report'} onDrop={dropReport} /> : null}</AnimatePresence>
               <QuoteChips target="main" />
               <AttachmentTray attachments={attachments} onRemove={detach} />
               <div className="flex items-end gap-1">
@@ -269,6 +269,8 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
                   autoCorrect="off"
                   autoCapitalize="off"
                   ref={input}
+                  data-chat-draft-target="main:main"
+                  data-chat-draft-writable={ready}
                   value={text}
                   onChange={(event) => change({ type: 'typed', text: event.target.value })}
                   onKeyDown={onKeyDown}
@@ -304,12 +306,14 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
 }
 
 /** The report the next message is about. It goes with that message, once, and Escape or the button drops it. */
-function ReportChip({ title, onDrop }: { title: string; onDrop: () => void }) {
+function ReportChip({ title, id, kind, onDrop }: {title:string;id:string;kind:'report'|'routine'|'item';onDrop:()=>void}) {
   return (
     <motion.div
       initial={{ opacity: 0, transform: 'translateY(6px)' }}
       animate={{ opacity: 1, transform: 'translateY(0px)', transition: spring.alive }}
       exit={{ opacity: 0, transform: 'translateY(4px)', transition: tween.exit }}
+      data-chat-context-chip={id}
+      data-chat-context-chip-kind={kind}
       className="flex items-center gap-2 px-2 pt-0.5 pb-1.5 text-[13px]"
     >
       <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />

@@ -75,6 +75,7 @@ export function MessageList({ days, epoch, scroll, empty, label }: MessageListPr
           ref={scroll.scroller}
           onScroll={scroll.onScroll}
           role="log"
+          data-chat-transcript-target="main:main"
           aria-label="Messages"
           // What scrolls up under the header fades over the padding at the top, so no line is cut flat.
           className="scroll-quiet h-full overflow-x-hidden overflow-y-auto overscroll-contain px-4 pt-4"
@@ -143,6 +144,8 @@ const Row = memo(function Row({ entry, order, ask }: { entry: Entry; order: numb
   const mine = entry.kind === 'message' && entry.role === 'user'
   return (
     <li
+      data-chat-message-target={entry.kind==='message'&&entry.role!=='note'&&!entry.state&&!isLive(entry)&&!entry.key.startsWith('outbox:')?'main:main':undefined}
+      data-chat-message-id={entry.kind==='message'&&entry.role!=='note'&&!entry.state&&!isLive(entry)&&!entry.key.startsWith('outbox:')?entry.key:undefined}
       data-notice={entry.kind === 'notice' ? '' : undefined}
       // Extend only the background paint; the scroll pane clips it at its edges without changing row widths.
       className={cn('min-w-0', entry.kind === 'notice' && 'relative isolate [--notice-bg:var(--hb-surface-2)] dark:[--notice-bg:var(--hb-surface)] px-2 py-3 before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:bg-[var(--notice-bg)] before:opacity-[var(--hb-opacity,1)] before:[box-shadow:0_0_0_100vmax_var(--notice-bg)] before:[clip-path:inset(0_-100vmax)]')}

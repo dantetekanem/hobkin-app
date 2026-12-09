@@ -81,7 +81,7 @@ const StepEntries = createContext<readonly ActivityEntry[]>([])
  * and a new step blank at a guessed height, so the page flickered while steps came in.
  */
 export const StepItem = memo(
-  function StepItem({ step, timeOf, ended, renderSays, glossSurface, glossAsk = false }: { step: Step; timeOf: TimeOf; ended: boolean; renderSays?: (text: string) => ReactNode; glossSurface?: ReplySurface; glossAsk?: boolean }) {
+  function StepItem({ step, timeOf, ended, renderSays, glossSurface, glossAsk = false, transcriptTarget }: { step: Step; timeOf: TimeOf; ended: boolean; renderSays?: (text: string) => ReactNode; glossSurface?: ReplySurface; glossAsk?: boolean; transcriptTarget?: string }) {
     const arrival = useArrival()
     const mode = useSettings(state => step.kind === 'says' ? state.messageReveal : 'natural')
     // A finished message where replies are glossed shows with an integration's glosses; only the newest asks
@@ -91,11 +91,14 @@ export const StepItem = memo(
     const glosses = useGlosses(step.kind === 'says' && !step.writing && glossSurface ? step.text : null, glossSurface ?? 'durable', near && glossAsk, 'assistant')
     const reply = step.kind === 'says' && !step.writing ? (renderSays?.(step.text) ?? (glosses ? <div className={TRANSCRIPT_PROSE}><GlossedText text={step.text} glosses={glosses} /></div> : null)) : null
     const buffered = mode !== 'natural' && step.kind === 'says' && !reply
+    const storedReply = Boolean(transcriptTarget && step.kind === 'says' && !step.writing && step.entries[0]?.state === 'completed')
     return (
       <li
         ref={words}
         data-step={step.kind}
         data-step-key={step.key}
+        data-chat-message-target={storedReply ? transcriptTarget : undefined}
+        data-chat-message-id={storedReply ? step.key : undefined}
         tabIndex={-1}
         className={cn(
           // No CSS containment on transcript rows: WebKit isolated layers inside a scrolling transcript can skip dirty-rect repaints on scroll.
@@ -114,7 +117,7 @@ export const StepItem = memo(
       </li>
     )
   },
-  (before, after) => before.timeOf === after.timeOf && before.ended === after.ended && before.renderSays === after.renderSays && before.glossSurface === after.glossSurface && before.glossAsk === after.glossAsk && sameStep(before.step, after.step),
+  (before, after) => before.timeOf === after.timeOf && before.ended === after.ended && before.renderSays === after.renderSays && before.glossSurface === after.glossSurface && before.glossAsk === after.glossAsk && before.transcriptTarget === after.transcriptTarget && sameStep(before.step, after.step),
 )
 
 /**

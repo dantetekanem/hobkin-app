@@ -26,6 +26,11 @@ export function parseArguments(args) {
   const values = [...args];
   const options = { command: 'status', root: resolve(defaultRoot()), explicitRoot: false, plain: false, args: [] };
   if (values[0] && !values[0].startsWith('-')) options.command = values.shift();
+  // History show is the exact read-only native destination, never durable Reopen.
+  if (options.command === 'history' && values[0] === 'show') {
+    if (!values[1] || values[1].startsWith('-')) throw Error('Usage: hobkin history show ID [--home directory]');
+    options.command = 'open'; values[0] = 'history';
+  }
   // `tell` takes `--home` and help before its recipient. After the recipient every word is the message as typed, flags and all.
   while (options.command === 'tell' && values.length) {
     const flag = values.shift();
@@ -38,9 +43,9 @@ export function parseArguments(args) {
     else options.args.push(flag);
   }
   // UI driving has a closed argument grammar; no unrelated global flags can be swallowed.
-  while (['ui', 'open', 'menu', 'ludicrous', 'integrations', 'mcp', 'settings', 'agents'].includes(options.command) && values.length) {
+  while (['ui', 'open', 'menu', 'chat', 'ludicrous', 'integrations', 'mcp', 'settings', 'agents'].includes(options.command) && values.length) {
     const flag = values.shift();
-    if (flag === '--within' && values.length) options.args.push(flag, values.shift());
+    if ((flag === '--within' || options.command === 'chat' && flag === '--text') && values.length) options.args.push(flag, values.shift());
     else if (flag === '--home' && !options.explicitRoot && values[0] && !values[0].startsWith('-')) {
       options.root = resolve(values.shift());
       options.explicitRoot = true;
@@ -158,7 +163,7 @@ export async function main(args = process.argv.slice(2), output = process.stdout
       return 0;
     }
   }
-  if (options.command === 'ui' || options.command === 'open' || options.command === 'menu') {
+  if (options.command === 'ui' || options.command === 'open' || options.command === 'menu' || options.command === 'chat') {
     const parsed = parseUiDrive(options.command, options.args);
     output.write(parsed.help ? UI_DRIVE_HELP : await runUiDrive(options.root, parsed));
     return 0;

@@ -4,10 +4,11 @@ import { create } from 'zustand'
 // Drafts belong to the window, not to the talk box that unmounts on an agent switch.
 const useDrafts = create(() => new Map<string, string>())
 
-export function useAgentDraft(agent: string) {
-  const text = useDrafts((drafts) => drafts.get(agent) ?? '')
-  const setText = useCallback((update: SetStateAction<string>) => {
-    useDrafts.setState((drafts) => {
+export const agentDraftOf = (agent:string) => useDrafts.getState().get(agent) ?? ''
+
+/** The same per-recipient draft change that the agent talk box uses. */
+export function changeAgentDraft(agent:string, update:SetStateAction<string>) {
+  useDrafts.setState((drafts) => {
       const current = drafts.get(agent) ?? ''
       const next = typeof update === 'function' ? update(current) : update
       if (next === current) return drafts
@@ -15,7 +16,11 @@ export function useAgentDraft(agent: string) {
       if (next) changed.set(agent, next)
       else changed.delete(agent)
       return changed
-    }, true)
-  }, [agent])
+  }, true)
+}
+
+export function useAgentDraft(agent:string) {
+  const text = useDrafts((drafts) => drafts.get(agent) ?? '')
+  const setText = useCallback((update:SetStateAction<string>) => changeAgentDraft(agent,update),[agent])
   return [text, setText] as const
 }

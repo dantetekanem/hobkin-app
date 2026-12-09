@@ -194,10 +194,10 @@ export class History {
     return { conversations: conversations.sort((a, b) => b.at - a.at), ...(!discovery && this.titles ? { titling: this.titles.pending() } : {}) }
   }
 
-  async open(id: string): Promise<HistoryConversation> {
+  async open(id: string, discoveryOnly = false): Promise<HistoryConversation> {
     if (hobkinOfAgent(id)) {
       const state = await this.agents?.()
-      const conversation = state && agentHistory(state, { id, limit: this.limits.messages }).opened
+      const conversation = state && agentHistory(state, { id, limit: this.limits.messages }, discoveryOnly).opened
       if (!conversation) throw new Unavailable(`${id} is not one of hobkin's conversations.`)
       return conversation
     }
@@ -208,7 +208,7 @@ export class History {
     const current = this.current()
     const earlier = Math.max(0, read.messages.length - this.limits.messages)
     const { named, words, ...conversation } = read
-    return { source: 'main', id, ...conversation, title: this.titled(id, read), messages: read.messages.slice(earlier), earlier, current: !!current && resolve(current) === file }
+    return { source: 'main', id, ...conversation, title: this.titled(id, read, discoveryOnly), messages: read.messages.slice(earlier), earlier, current: !!current && resolve(current) === file }
   }
 
   async image(id: string, messageId: string, ordinal: number): Promise<StoredImage | null> {

@@ -1,3 +1,4 @@
+import { agentSlashLenses } from '@/app/chat-window.ts'
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { Activity, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
@@ -196,6 +197,7 @@ function OnePage() {
     // In the split the page's gutter is the chat's, and it travels there with the split (`pageGutter`).
     <motion.div
       data-ui-drive-shown-agent={shown ?? undefined}
+      data-chat-transcript-target={shown ? (shown.startsWith('hobkin:') ? `durable:${shown.slice(7)}` : `job:${shown}`) : undefined}
       className="relative flex h-full flex-col"
       onKeyDown={split ? undefined : upToAgents}
       initial={false}
@@ -592,7 +594,7 @@ function ConversationRows({ id, split, prepared, turns, cwd, sending, problem, l
                 ) : row.kind === 'step' ? (
                   // The same element whether its turn is in flight or over, so a step keeps its place as its turn ends.
                   <StepJob.Provider key={row.key} value={jobOf(row.run)}>
-                    <StepItem renderSays={renderTaskFilesReply} step={row.step} timeOf={timeOfStep(row.run)} ended={row.ended} glossSurface="durable" glossAsk={dressable.has(row.key)} />
+                    <StepItem renderSays={renderTaskFilesReply} step={row.step} timeOf={timeOfStep(row.run)} ended={row.ended} glossSurface="durable" glossAsk={dressable.has(row.key)} transcriptTarget={`durable:${id}`} />
                   </StepJob.Provider>
                 ) : row.kind === 'answer' ? (
                   <Answer key={row.key} id={id} turn={row.turn} finished={finished} at={row.at} ask={dressable.has(row.key)} />
@@ -793,7 +795,7 @@ function Answer({ id, turn, finished, at, ask = false }: { id: string; turn: Sho
   const why = whyOf(turn)
   const wentWrong = turn.status === 'failed' || turn.status === 'interrupted'
   return (
-    <li data-step="says" tabIndex={-1} className={cn('w-full min-w-0 text-left', STEP)}>
+    <li data-step="says" data-chat-message-target={`durable:${id}`} data-chat-message-id={turn.status==='completed'?turn.run:undefined} tabIndex={-1} className={cn('w-full min-w-0 text-left', STEP)}>
       <Stamped at={at} line={turn.reply ? 'text' : 'note'}>
         {reply ? (
           <div className={TRANSCRIPT_PROSE}>
@@ -878,6 +880,13 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
     setSaid,
     onSent: (words, sent) => onSent({ text: words, at: Date.now(), ...sent }),
     onShown: setAnswer,
+  })
+  useLayoutEffect(() => {
+    const node=input.current
+    if(!node)return
+    const lens=slash.drive
+    agentSlashLenses.set(node,lens)
+    return () => { if(agentSlashLenses.get(node)===lens)agentSlashLenses.delete(node) }
   })
   // The keys and the button every message box shares, with this hobkin's own commands behind them.
   const expectedWorker = hobkin?.machine ?? hobkin?.subagentMachine
@@ -1004,6 +1013,8 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
             autoCapitalize="off"
             // Which agent the box writes to, so the full prompt opened from it writes there too.
             data-agent-input={agent}
+            data-chat-draft-target={`durable:${id}`}
+            data-chat-draft-writable={connected && talkOpen(state)}
             ref={input}
             {...slash.inputProps}
             value={draft}

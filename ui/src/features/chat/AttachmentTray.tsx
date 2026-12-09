@@ -19,6 +19,7 @@ export function AttachmentTray({ attachments, onRemove }: { attachments: readonl
             <motion.li
               key={attachment.id}
               aria-busy={onItsWay || undefined}
+              data-chat-image-id={attachment.id}
               initial={{ opacity: 0, transform: 'translateY(8px) scale(0.96)' }}
               // Lighter until hobkin holds it. Opacity only, so the tray keeps its size.
               animate={{ opacity: onItsWay ? 0.55 : 1, transform: 'translateY(0px) scale(1)', transition: spring.alive }}
@@ -88,6 +89,7 @@ export function AttachButton({ picker, disabled, onPick }: AttachButtonProps) {
               disabled={disabled}
               onClick={() => picker.current?.click()}
               aria-label="Attach an image"
+              data-chat-attach-image
               className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground outline-offset-2 transition-[transform,background-color,color] duration-[140ms] ease-out hover:bg-surface-2 hover:text-foreground active:scale-[0.97] disabled:opacity-40"
             />
           }

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { selectionComments } from '@/app/chat-window.ts'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { Check, Copy, TextQuote } from 'lucide-react'
@@ -32,6 +33,7 @@ function placeOf(box: Slice['box']): { left: number; top: number; below: boolean
 
 export function SelectionMenu() {
   const [slice, setSlice] = useState<Slice | null>(null)
+  const selectionId = useMemo(() => slice ? crypto.randomUUID() : null,[slice])
   const [copied, setCopied] = useState(false)
   const menu = useRef<HTMLDivElement | null>(null)
   const still = useStill()
@@ -103,13 +105,23 @@ export function SelectionMenu() {
     return () => clearTimeout(timer)
   }, [copied])
 
-  const comment = () => {
-    if (!slice || !addQuote(slice.target, slice.text, slice.from)) return
+  const comment = (focus = true): boolean => {
+    if (!slice || !addQuote(slice.target, slice.text, slice.from)) return false
     document.getSelection()?.removeAllRanges()
     setSlice(null)
-    if (slice.target === 'main') focusInput()
-    else document.querySelector<HTMLElement>(agentInputOf(slice.target))?.focus({ preventScroll: true })
+    if (focus) {
+      if (slice.target === 'main') focusInput()
+      else document.querySelector<HTMLElement>(agentInputOf(slice.target))?.focus({ preventScroll: true })
+    }
+    return true
   }
+  useLayoutEffect(() => {
+    const node=menu.current
+    if(!node||!slice||!selectionId)return
+    const binding={id:selectionId,target:slice.target,add:()=>comment(false)}
+    selectionComments.set(node,binding)
+    return ()=>{if(selectionComments.get(node)===binding)selectionComments.delete(node)}
+  })
   const copy = () => {
     if (!slice) return
     void navigator.clipboard?.writeText(slice.text).then(() => setCopied(true), () => setSlice(null))
@@ -125,6 +137,8 @@ export function SelectionMenu() {
           role="toolbar"
           aria-label="Selected text"
           data-part="selection-menu"
+          data-chat-selection-id={selectionId ?? undefined}
+          data-chat-selection-target={slice.target}
           // Pressing the menu keeps the selection: the words stay chosen until an action uses them.
           onPointerDown={(event) => event.preventDefault()}
           initial={holdStill({ opacity: 0, scale: 0.96 }, still)}
@@ -133,7 +147,7 @@ export function SelectionMenu() {
           style={{ left: place.left, top: place.top, translateX: '-50%', translateY: place.below ? '0%' : '-100%' }}
           className="fixed z-[70] flex items-center gap-0.5 rounded-full border border-border bg-popover p-1 text-popover-foreground shadow-panel"
         >
-          <button type="button" className={BUTTON} onClick={comment} title={slice.target === 'main' ? 'Quote it in your next message to hobkin' : 'Quote it in your next message to this agent'}>
+          <button type="button" data-chat-selection-comment className={BUTTON} onClick={() => comment()} title={slice.target === 'main' ? 'Quote it in your next message to hobkin' : 'Quote it in your next message to this agent'}>
             <TextQuote aria-hidden="true" />
             Comment
           </button>

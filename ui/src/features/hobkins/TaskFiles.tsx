@@ -124,7 +124,7 @@ export function ReplyActions({ reply, action, request }: { reply: string; action
     }
   }
   return <div className="mt-2 flex flex-wrap gap-2">
-    {options.map(text => <button type="button" key={text} disabled={sent} onClick={() => void send(text)} className="rounded-md border border-border px-2 py-1 hover:bg-secondary disabled:opacity-50">{text}</button>)}
+    {options.map(text => <button type="button" key={text} disabled={sent} data-chat-inline-offer onClick={() => void send(text)} className="rounded-md border border-border px-2 py-1 hover:bg-secondary disabled:opacity-50">{text}</button>)}
     {error ? <p role="alert" className="text-bad-fg">{error}</p> : null}
   </div>
 }

@@ -43,6 +43,7 @@ export function HistoryView({ title, when, source = 'main', conversation, error,
     <motion.section
       aria-label={`${title}, earlier conversation`}
       data-history-view
+      data-history-id={conversation?.id && !error ? conversation.id : undefined}
       className="flex h-full min-h-0 flex-col"
       initial={holdStill({ opacity: 0, transform: 'translateY(12px)' }, still)}
       animate={holdStill({ opacity: 1, transform: 'translateY(0px)' }, still)}

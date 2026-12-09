@@ -68,3 +68,20 @@ test('only bounded drawings with complete art and plain colors are accepted', ()
     assert.equal(parsePetDesign({ ...fox, ...change }), null)
   }
 })
+
+
+test('the actual inline offer changes the synthetic test store only after its user button is clicked', async () => {
+  const before = useSettings.getState()
+  const text = '```hobkin-pet\n' + JSON.stringify(fox) + '\n```'
+  const view = await mountView(() => <MessageText text={text} role="assistant" />)
+  type Node = typeof view.container
+  const walk = (n:Node):Node[] => [n,...n.childNodes.flatMap(walk)]
+  try {
+    const offer=walk(view.container).find(n=>n.tagName==='BUTTON'&&'data-chat-inline-offer'in n.attributes)!
+    assert.equal(offer.textContent,'Use Moon Fox')
+    assert.equal(useSettings.getState().pet,before.pet)
+    await view.change(()=>offer.click())
+    assert.equal(useSettings.getState().pet,'custom:moon-fox')
+    assert.equal(offer.textContent,'In use')
+  } finally {await view.unmount();useSettings.setState(before,true)}
+})

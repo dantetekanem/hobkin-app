@@ -2126,13 +2126,13 @@ export const COMMANDS = {
     description:
       "List main and agent conversations from this home, newest first, including ended agents. Each has when it last spoke, a title and how many messages it holds. It only reads.",
     runs: 'host',
-    args: nothing,
+    args: Type.Object({ discoveryOnly: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
   },
   'history.open': {
     description:
       "Read a conversation by the `id` history.list gave it: its user and assistant messages as Chat shows them, without thinking or tool calls, the newest few hundred. It only reads, and never resumes the conversation.",
     runs: 'host',
-    args: Type.Object({ id: Type.String({ pattern: '^(?:[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.jsonl|hobkin:[0-9a-f]{8})$' }) }, { additionalProperties: false }),
+    args: Type.Object({ id: Type.String({ pattern: '^(?:[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.jsonl|hobkin:[0-9a-f]{8})$' }), discoveryOnly: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
   },
 } as const satisfies Record<string, CommandDefinition>
 

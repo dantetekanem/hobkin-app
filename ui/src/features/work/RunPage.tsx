@@ -1,3 +1,4 @@
+import { agentSlashLenses } from '@/app/chat-window.ts'
 import { contextsOf, currentContext } from '#shared/protocol/context.ts'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { focusAgentsDock } from '@/app/AgentsDock.tsx'
@@ -240,7 +241,7 @@ function ExchangeSteps({ agentId, split, hue, question, waiting, idle }: Exchang
                   ) : item.kind === 'schedule' ? (
                     <ScheduleRunsItem key={item.key} row={item} />
                   ) : (
-                    <StepItem key={item.key} step={item} timeOf={activity!.timeOf} ended={activity!.ended} />
+                    <StepItem key={item.key} step={item} timeOf={activity!.timeOf} ended={activity!.ended} transcriptTarget={job ? `job:${job}` : undefined} />
                   ),
                 )}
               </StepJob.Provider>
@@ -348,9 +349,9 @@ function WindowedExchange({ agentId, split, hue, question, waiting, idle }: Exch
       ) : row.kind === 'schedule' ? (
         <ScheduleRunsItem row={row} />
       ) : timeOf ? (
-        <StepItem step={row} timeOf={timeOf} ended={ended} />
+        <StepItem step={row} timeOf={timeOf} ended={ended} transcriptTarget={job ? `job:${job}` : undefined} />
       ) : null,
-    [hue, waiting, split, timeOf, ended],
+    [hue, waiting, split, timeOf, ended, job],
   )
   const thinking = activity !== null && !waiting && !idle && pauseOf(activity.entries, { ended: activity.ended }) === 'thinking'
   const empty = rows.length === 0 && !thinking
@@ -522,6 +523,13 @@ function TalkBox({ agentId, split, name, hue, mood, answering, idle, finished }:
     onSent: (words) => useAgentThreads.getState().say(agentId, words),
     onShown: setAnswer,
   })
+  useLayoutEffect(() => {
+    const node=input.current
+    if(!node)return
+    const lens=slash.drive
+    agentSlashLenses.set(node,lens)
+    return () => { if(agentSlashLenses.get(node)===lens)agentSlashLenses.delete(node) }
+  })
 
   // `queue` is how the words wait for the turn in flight. An interrupting message starts a turn of its own, so it waits for none.
   const send = async (words?: string, queue?: TalkQueue) => {
@@ -594,6 +602,8 @@ function TalkBox({ agentId, split, name, hue, mood, answering, idle, finished }:
             autoCapitalize="off"
             // Which agent the box writes to, so the full prompt opened from it writes there too.
             data-agent-input={agentId}
+            data-chat-draft-target={`job:${agentId}`}
+            data-chat-draft-writable={live && !finished}
             ref={input}
             {...slash.inputProps}
             value={draft}

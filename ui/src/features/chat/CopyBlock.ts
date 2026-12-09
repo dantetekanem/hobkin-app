@@ -50,6 +50,7 @@ export function CopyButton({ text, className }: { text: string; className?: stri
     'button',
     {
       type: 'button',
+      'data-chat-copy': '',
       'aria-label': copied ? 'Copied' : 'Copy',
       title: copied ? 'Copied' : 'Copy',
       onClick: () => void navigator.clipboard?.writeText(text).then(() => setCopied(true), () => {}),
@@ -117,6 +118,7 @@ export function Fence({ node: _node, children, className, ...props }: ComponentP
       inReply ? createElement('button', {
         type: 'button',
         'aria-expanded': open,
+        'data-chat-code-fold': '',
         onClick: () => setOpen(!open),
         className: 'flex h-6 min-w-0 flex-1 items-center gap-1.5 px-2 text-left text-[12px]',
       }, createElement(ChevronRight, { className: `size-3.5 shrink-0 ${open ? 'rotate-90' : ''}`, 'aria-hidden': true }), 'Code',

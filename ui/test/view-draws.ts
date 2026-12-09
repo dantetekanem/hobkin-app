@@ -84,23 +84,43 @@ class Node {
   get options(): Node[] {
     return this.childNodes.flatMap(child => child.tagName === 'OPTION' ? [child] : child.options)
   }
+  matches(selector:string):boolean {
+    return selector.split(',').some(part => {
+      part=part.trim()
+      return part.startsWith('[') ? part.slice(1,-1) in this.attributes : this.tagName===part.toUpperCase()
+    })
+  }
+  get parentElement() { return this.parentNode }
+  get dataset() { return Object.fromEntries(Object.entries(this.attributes).filter(([k])=>k.startsWith('data-')).map(([k,v])=>[k.slice(5).replace(/-([a-z])/g,(_,c)=>c.toUpperCase()),v])) }
+  closest(selector:string):Node|null { return this.matches(selector)?this:this.parentNode?.closest(selector)??null }
+  querySelector(selector:string):Node|null { for(const child of this.childNodes){if(child.matches(selector))return child;const nested=child.querySelector(selector);if(nested)return nested}return null }
   value = ''
+  files: File[] = []
+  focus() {}
+  setSelectionRange() {}
+  scrollIntoView() {}
+  contains(node: Node): boolean { return node === this || this.childNodes.some(child => child.contains(node)) }
   type = ''
   checked = false
   private listeners: Record<string, (event: object) => void> = {}
   addEventListener(type: string, listener: (event: object) => void, capture = false) {
-    if (!capture && (type === 'click' || type === 'change' || type === 'keydown')) this.listeners[type] = listener
+    if (!capture && (type === 'click' || type === 'change' || type === 'keydown' || type === 'paste' || type === 'pointerdown')) this.listeners[type] = listener
   }
   removeEventListener() {}
   press(key: string) { this.bubble('keydown', key) }
-  private bubble(type: 'click' | 'change' | 'keydown', key?: string) {
-    const event = { type, key, button: 0, target: this, preventDefault() {} }
+  pointerDown() { this.bubble('pointerdown') }
+  paste(files: File[]) { this.bubble('paste', undefined, { clipboardData: { files } }) }
+  pick(files: File[]) { this.files = files; this.bubble('change') }
+  private bubble(type: 'click' | 'change' | 'keydown' | 'paste' | 'pointerdown', key?: string, extra = {}) {
+    const event = { type, key, button: 0, target: this, preventDefault() {}, stopPropagation() {}, ...extra }
     for (let node: Node | null = this; node; node = node.parentNode) node.listeners[type]?.(event)
   }
   click() {
     if (this.attributes.disabled !== undefined) return
     if (this.type === 'checkbox') this.checked = !this.checked
     this.bubble('click')
+    // Browser default disclosure behavior; no app callback is involved.
+    if(this.tagName==='SUMMARY'&&this.parentNode?.tagName==='DETAILS'){const parent=this.parentNode;if('open'in parent.attributes)parent.removeAttribute('open');else parent.setAttribute('open','')}
   }
   choose(value: string) { this.value = value; this.bubble('change') }
 }
@@ -109,7 +129,7 @@ class Node {
  * Mounts a view with React's own client renderer on a page of plain nodes, so its own elements draw and a test counts
  * how often the parts it stands in for draw. Parts that need a real page are stood in for (`readViews`).
  */
-export async function mountView(tree: () => ReactNode) {
+export async function mountView(tree: () => ReactNode, useDocument = false) {
   const global = globalThis as unknown as { window?: Record<string, unknown>; IS_REACT_ACT_ENVIRONMENT?: boolean }
   global.IS_REACT_ACT_ENVIRONMENT = true
   global.window ??= {}
@@ -120,16 +140,32 @@ export async function mountView(tree: () => ReactNode) {
   page.createTextNode = (text: string) => Object.assign(new Node(3, '#text', page), { nodeValue: text })
   const { createRoot } = await import('react-dom/client')
   const container = new Node(1, 'DIV', page)
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  const beforeElement = Object.getOwnPropertyDescriptor(globalThis, 'Element')
+  const beforeHTMLElement = Object.getOwnPropertyDescriptor(globalThis, 'HTMLElement')
+  if (useDocument) {
+    page.body = new Node(1, 'BODY', page)
+    page.getElementById = () => null
+    Object.defineProperty(globalThis, 'document', { configurable:true, value:page })
+    Object.defineProperty(globalThis, 'Element', { configurable:true, value:Node })
+    Object.defineProperty(globalThis, 'HTMLElement', { configurable:true, value:Node })
+  }
   const root = createRoot(container as never)
   await act(async () => root.render(createElement(() => tree())))
   return {
     container,
+    body: page.body as Node,
     /** Runs a change, such as a host message into the store, and lets React draw what it causes. */
     async change(run: () => void) {
       await act(async () => run())
     },
     async unmount() {
       await act(async () => root.unmount())
+      if (useDocument) {
+        if (before) Object.defineProperty(globalThis, 'document', before); else Reflect.deleteProperty(globalThis, 'document')
+        if (beforeElement) Object.defineProperty(globalThis, 'Element', beforeElement); else Reflect.deleteProperty(globalThis, 'Element')
+        if (beforeHTMLElement) Object.defineProperty(globalThis, 'HTMLElement', beforeHTMLElement); else Reflect.deleteProperty(globalThis, 'HTMLElement')
+      }
     },
   }
 }

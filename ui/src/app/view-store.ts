@@ -91,6 +91,8 @@ interface ViewState {
   screenMotion: ScreenMotion
   /** The list veiling the chat right now, if any. Not saved: the app opens on the conversation. */
   veil: VeilSection | null
+  /** Exact read-only History was requested rather than agent reopen. Not persisted. */
+  historyReadOnly: boolean
   /** The row of the veil's list that Up and Down have reached. */
   veilActive: number
   /** The spotlight (Command+K) is open over the whole window. Not saved either. */
@@ -144,7 +146,7 @@ interface ViewState {
   backTo: (index: number) => void
   /** Escape on a page open only for now: back one place, by each page's own way back (Settings steps up, a review closes). */
   leave: () => void
-  openVeil: (section: VeilSection) => void
+  openVeil: (section: VeilSection, historyReadOnly?: boolean) => void
   closeVeil: () => void
   /** Moves the veil's selection by one row within a list of `count` rows, or sets it. */
   moveVeil: (delta: 1 | -1, count: number) => void
@@ -314,6 +316,7 @@ export const useView = create<ViewState>()(
       screen: 'home',
       screenMotion: { axis: 'x', direction: 1 },
       veil: null,
+      historyReadOnly: false,
       veilActive: 0,
       spotlight: false,
       conversationWidth: CONVERSATION_WIDTH.initial,
@@ -375,14 +378,14 @@ export const useView = create<ViewState>()(
         else if (view.screen === 'review') view.closeReview()
         else view.back()
       },
-      openVeil: (veil) => {
+      openVeil: (veil, historyReadOnly = false) => {
         // A new list starts at its first row.
-        if (veil !== get().veil) set({ veil, veilActive: 0 })
+        if (veil !== get().veil) set({ veil, veilActive: 0, historyReadOnly: veil === 'history' && historyReadOnly })
       },
-      closeVeil: () => set({ veil: null }),
+      closeVeil: () => set({ veil: null, historyReadOnly: false }),
       moveVeil: (delta, count) => set({ veilActive: Math.min(Math.max(0, count - 1), Math.max(0, get().veilActive + delta)) }),
       setVeilActive: (veilActive) => set({ veilActive }),
-      openSpotlight: () => set({ spotlight: true, veil: null }),
+      openSpotlight: () => set({ spotlight: true, veil: null, historyReadOnly: false }),
       closeSpotlight: () => set({ spotlight: false }),
       resizeConversation: (width) =>
         set({ conversationWidth: Math.round(Math.min(CONVERSATION_WIDTH.max, Math.max(CONVERSATION_WIDTH.min, width))) }),
