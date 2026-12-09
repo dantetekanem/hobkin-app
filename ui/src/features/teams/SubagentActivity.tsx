@@ -53,6 +53,7 @@ function SubagentActivityView({ agentId, owner, hue, name, keys = true, classNam
       agents={agents}
       open={open}
       owner={owner}
+      agentId={agentId}
       hue={hue}
       name={name}
       keys={keys}
@@ -220,6 +221,7 @@ function AgentRow({ agent, line, hue, current = false, tabIndex, rowRef, onSelec
       ref={rowRef}
       tabIndex={tabIndex}
       type="button"
+      data-agent-navigator-row={agent.id}
       aria-current={current || undefined}
       title={describe(agent, line)}
       onClick={(event) => onSelect(event.currentTarget)}
@@ -336,13 +338,14 @@ const NAVIGATOR_KEYS: readonly { key: string; does: string }[] = [
 const atBottom = (element: HTMLElement) => element.scrollHeight - element.scrollTop - element.clientHeight < 24
 
 interface NavigatorProps extends StripProps {
+  agentId: string
   owner?: string
   open: NavigatorOpen | null
   name: string
 }
 
 /** Only the detail body is portalled. The agents keep their grid under the input. */
-function AgentNavigator({ agents, open, owner, hue, name, keys, onOpen, className }: NavigatorProps) {
+function AgentNavigator({ agents, open, owner, agentId, hue, name, keys, onOpen, className }: NavigatorProps) {
   const chosen = open ? agents.find((agent) => agent.id === open.at) : undefined
   useLayoutEffect(() => { if (open && !chosen) closeNavigator() }, [open, chosen])
   const controls = useRef<HTMLDivElement>(null)
@@ -420,7 +423,7 @@ function AgentNavigator({ agents, open, owner, hue, name, keys, onOpen, classNam
   }
 
   return (
-    <section ref={strip} aria-label="Agent activity" onKeyDown={onKeyDown} className={cn('@container pt-1.5', className)}>
+    <section ref={strip} data-agent-navigator-strip={agentId} aria-label="Agent activity" onKeyDown={onKeyDown} className={cn('@container pt-1.5', className)}>
       <p className="flex h-6 items-center gap-2 px-1.5 text-[12px]">
         <span className="font-medium">Agent activity</span>
         <span className="text-muted-foreground tabular-nums">{activityHeader(agents)}</span>
@@ -441,7 +444,7 @@ function AgentNavigator({ agents, open, owner, hue, name, keys, onOpen, classNam
         <Popover.Portal container={side ?? undefined} className={cn('pointer-events-none inset-0 z-[60] @container', side ? 'absolute' : 'fixed')}>
           <Popover.Positioner anchor={strip} side="top" collisionBoundary={side ?? undefined}
             collisionAvoidance={{ side: 'none', align: 'shift' }} collisionPadding={8}>
-            <Popover.Popup data-ui-drive-overlay="popover" aria-label="Agent navigation" initialFocus={body} finalFocus={() => from.current?.isConnected ? from.current : false}
+            <Popover.Popup data-ui-drive-overlay="popover" data-agent-navigator-owner={agentId} data-agent-navigator-child={chosen?.id} aria-label="Agent navigation" initialFocus={body} finalFocus={() => from.current?.isConnected ? from.current : false}
               className="pointer-events-auto flex h-(--available-height) max-h-[95dvh] w-[95cqw] flex-col overflow-hidden rounded-[22px] bg-popover text-[12.5px] text-popover-foreground shadow-panel ring-1 ring-foreground/10 outline-none">
               {chosen && <>
                 <button type="button" onClick={closeNavigator} className="self-start px-4 py-2 text-muted-foreground hover:text-foreground">↑ {name}</button>

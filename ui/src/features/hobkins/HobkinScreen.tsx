@@ -1,4 +1,5 @@
 import { agentSlashLenses } from '@/app/chat-window.ts'
+import { nativeEntryMatches } from '@/features/agent-activity/saved-authority.ts'
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { Activity, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
@@ -78,6 +79,7 @@ import { ContinueButton, imagesLine, QueuedRows, SendButton } from '@/features/c
 import { CONTINUE_WORDS, draftWithTakenBack, waitingRows, type TalkAgent, type TalkQueue } from '@/features/work/talk.ts'
 import { useTalkControls } from '@/features/work/use-talk-controls.ts'
 import { PageHeader, pageGutter, PartFrame, splitSpring } from './PageHeader.tsx'
+import { replyRequestText } from './task-files.ts'
 import { renderTaskFilesReply, ReplyActions, TaskFiles, taskFilesForTurn } from './TaskFiles.tsx'
 import { AutoresearchDashboard } from '@/features/autoresearch/AutoresearchDashboard.tsx'
 import { useAutoresearchPanel } from '@/features/autoresearch/store.ts'
@@ -560,7 +562,7 @@ function ConversationRows({ id, split, prepared, turns, cwd, sending, problem, l
   }, [turns, sending, activity, older.steps, cwd, offersOlder, job, runs, finished])
   // A long conversation draws only its newest rows, with a row above them for the ones before (newest.ts). The step
   // being read stays where it was when older steps come.
-  const newest = useNewest(id, rows)
+  const newest = useNewest(id, rows, { scroller: scroll.scroller, matches: (row, run, id) => row.kind === 'step' && row.run === run && row.step.entries.some(entry => nativeEntryMatches(run, entry, id)) })
   useNewestFirst(id, turnsWithSteps, setDrawn, { turns, rows, known, shown: newest.shown, window: NEWEST_STEPS })
   // Only the newest words ask an integration for glosses (093-reply-glosses).
   const dressable = useMemo(() => newestToDress(rows), [rows])
@@ -664,7 +666,7 @@ function WindowedConversation({ id, split, prepared, turns, cwd, sending, proble
     return drawnRows(withRuns(said, schedules, rowTime) as readonly ShownRow[])
   }, [turns, sending, activity, older.steps, cwd, schedules, finished])
   const estimate = useCallback((row: ShownRow, width: number) => rowHeight(row, width, split), [split])
-  const list = useWindowedList({ name: hobkinAgentId(id), rows, keyOf: rowKey, estimate, walkable: canStand, spacing: SPACING })
+  const list = useWindowedList({ name: hobkinAgentId(id), rows, keyOf: rowKey, estimate, walkable: canStand, spacing: SPACING, activityIdentity: (row, run, id) => row.kind === 'step' && row.run === run && row.step.entries.some(entry => nativeEntryMatches(run, entry, id)) })
   const { scroll } = list
   useNewestFirst(id, turnsWithSteps, setDrawn, { turns, rows, known, shown: list.shown, window: NEWEST_STEPS })
   // Only the newest words ask an integration for glosses (093-reply-glosses).
@@ -789,13 +791,13 @@ function Answer({ id, turn, finished, at, ask = false }: { id: string; turn: Sho
   const reply = suggestion && turn.reply ? turn.reply.slice(0, turn.reply.lastIndexOf('```hobkin-project')).trimEnd() : summary?.text ?? turn.reply
   const request = async (words: string, shipping: boolean) => {
     if (!canSend(hostStore.getState())) throw new Error('This task is no longer the latest reply.')
-    const text = shipping ? `${words} for only the task edits in the Files changed summary of turn ${turn.n}. Verify the project, branch, remote, and exact edits still match that task. Exclude unrelated staged and unstaged changes and outgoing commits. If you cannot isolate them, stop. Do not force-push, merge, or deploy.${words === 'Update Pull Request' ? ' Update only the existing pull request; do not open another.' : ''}` : words
+    const text = replyRequestText(words, shipping, turn.n)
     await runCommand('hobkin.say', { id, text, noteId: crypto.randomUUID() })
   }
   const why = whyOf(turn)
   const wentWrong = turn.status === 'failed' || turn.status === 'interrupted'
   return (
-    <li data-step="says" data-chat-message-target={`durable:${id}`} data-chat-message-id={turn.status==='completed'?turn.run:undefined} tabIndex={-1} className={cn('w-full min-w-0 text-left', STEP)}>
+    <li data-step="says" data-chat-message-target={`durable:${id}`} data-chat-message-id={turn.status==='completed'?turn.run:undefined} data-agent-answer-turn={turn.n} data-agent-answer-run={turn.run} tabIndex={-1} className={cn('w-full min-w-0 text-left', STEP)}>
       <Stamped at={at} line={turn.reply ? 'text' : 'note'}>
         {reply ? (
           <div className={TRANSCRIPT_PROSE}>

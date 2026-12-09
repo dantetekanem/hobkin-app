@@ -16,11 +16,13 @@ interface Blocks {
   /** How many times Control+O was pressed. A press overrides what was chosen for one block before it. */
   turn: number
   toggleAll: () => void
+  setAll: (open: boolean) => void
 }
 
 export const useBlocks = create<Blocks>((set) => ({
   open: false,
   turn: 0,
+  setAll: (open) => set(({ turn }) => ({ open, turn: turn + 1 })),
   toggleAll: () => set(({ open, turn }) => ({ open: !open, turn: turn + 1 })),
 }))
 

@@ -5,6 +5,9 @@ import { EFFORTS } from '#shared/tiers/tiers.ts'
 import { CLAUDE_MODELS } from '#shared/protocol/claude-code.ts'
 import type { WireSnapshot } from '#shared/protocol/snapshot.ts'
 import { agentTaskRows } from './agent-tasks.ts'
+import { inspectAgent, inspectQuery, inspectScheduleRuns, inspectTurnFiles, scheduleOwner } from './agent-activity-inspect.ts'
+import type { HobkinConversation } from '#shared/protocol/hobkins.ts'
+import type { ScheduleRunsOf } from '#shared/protocol/schedules.ts'
 
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 const controls = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
@@ -48,12 +51,17 @@ function inventory(snapshot: InventorySnapshot): AgentRow[] {
   return rows
 }
 
+export function activeAgentIdentity(snapshot: InventorySnapshot | null, id: string) {
+  try { return !!snapshot && inventory(snapshot).some(row => row.id === id) } catch { return false }
+}
+
 /** A fixed read-only endpoint projecting only the live agent lists, never the general command plane. */
-export function agentInventoryHttp(token: string, canonicalHome: () => string | null, source: () => InventorySnapshot | null) {
+export function agentInventoryHttp(token: string, canonicalHome: () => string | null, source: () => InventorySnapshot | null, reads?: { binding(): { home: string; dataRoot: string; epoch: string } | null; scheduleRuns(owner: ScheduleRunsOf): Promise<unknown>; files(id: string): Promise<HobkinConversation | null> }) {
   const expected = Buffer.from(`Bearer ${token}`)
   return (request: IncomingMessage, response: ServerResponse): boolean => {
     const tasksRoute = /^\/agents\/tasks\?id=(main:main|durable:[a-f0-9]{8}|job:[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.exec(request.url ?? '')
-    if (request.url !== '/agents/list' && !tasksRoute) return false
+    const inspect = inspectQuery(request.url ?? '')
+    if (request.url !== '/agents/list' && !tasksRoute && !inspect) return false
     const reply = (status: number, body: object) => {
       response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'connection': 'close' }).end(JSON.stringify(body))
       return true
@@ -71,6 +79,31 @@ export function agentInventoryHttp(token: string, canonicalHome: () => string | 
       const snapshot = source()
       if (!snapshot) return refuse(503)
       const agents = inventory(snapshot)
+      if (inspect) {
+        const binding = reads?.binding()
+        if (!binding || binding.home !== home || request.headers['x-hobkin-data-root'] !== encodeURIComponent(binding.dataRoot)) return refuse(409)
+        const active = agents.some(row => row.id === inspect.id)
+        if (!active && !['schedule-runs','schedule-list'].includes(inspect.action)) return refuse(410)
+        const send = (data: object | null) => {
+          if (!data) return refuse(503)
+          const json = JSON.stringify({ ok: true, home, ...data })
+          if (json.includes(token) || Buffer.byteLength(json) > 65536) return refuse(503)
+          return reply(200, JSON.parse(json))
+        }
+        if (inspect.action === 'schedule-runs' || inspect.action === 'files') {
+          if (!reads) return refuse(503)
+          const read = async () => {
+            const result = inspect.action === 'files' ? await reads.files(inspect.id.slice(8)) : await reads.scheduleRuns(scheduleOwner(inspect.id))
+            const current = source()
+            const now = reads.binding()
+            if (!current || canonicalHome() !== home || !now || now.home !== binding.home || now.dataRoot !== binding.dataRoot || now.epoch !== binding.epoch || inventory(current).some(row => row.id === inspect.id) !== active) return refuse(410)
+            return send(inspect.action === 'files' && result ? inspectTurnFiles(current, inspect, result as HobkinConversation) : inspect.action === 'schedule-runs' ? inspectScheduleRuns(result, inspect.id, active) : null)
+          }
+          void read().catch(() => refuse(503))
+          return true
+        }
+        return send(inspectAgent(snapshot, inspect, token, binding.epoch, active))
+      }
       if (tasksRoute) {
         const id = tasksRoute[1]!
         if (!agents.some(row => row.id === id)) return reply(410, { ok: false })

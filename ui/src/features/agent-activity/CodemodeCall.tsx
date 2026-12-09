@@ -21,7 +21,7 @@ function CallsNote({ operations }: { operations: readonly unknown[] | undefined 
 export function CodemodeCall({ entry, ended = false, correlation, calls, unframed = false }: { unframed?: boolean; entry: ActivityEntry; ended?: boolean; correlation?: SavedCodemode['correlation']; calls?: readonly ActivityEntry[] }) {
   const { open, toggle, box } = useUnfold<HTMLDivElement>()
   const model = codemodeOf(entry, ended, calls)
-  return <div ref={box} className={`flex min-w-0 flex-col gap-3 px-4 py-3 ${unframed ? '' : 'rounded-2xl bg-card shadow-[inset_0_0_0_1px_var(--hb-border)]'}`}>
+  return <div data-step-detail={entry.id} ref={box} className={`flex min-w-0 flex-col gap-3 px-4 py-3 ${unframed ? '' : 'rounded-2xl bg-card shadow-[inset_0_0_0_1px_var(--hb-border)]'}`}>
     <button type="button" data-step-toggle aria-expanded={open} onClick={toggle} className="flex min-w-0 items-center justify-between gap-3 text-left text-[13px]">
       <ToolName name="codemode" className="font-mono font-medium" /><span className={model.state === 'failed' || model.state === 'stopped' ? 'text-bad-fg' : 'text-muted-foreground'}>Script · {model.state === 'done' ? 'completed' : model.state}</span>
       <span className="text-xs text-muted-foreground">{open ? 'Hide source / raw' : 'Source / raw'}</span>

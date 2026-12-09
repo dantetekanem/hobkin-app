@@ -1,5 +1,6 @@
 import { useEffect, useMemo, type Dispatch, type SetStateAction } from 'react'
 import { FEED_STEPS, sameEntry, type ActivityEntry, type JobActivity } from '#shared/protocol/activity.ts'
+import { nativeSavedPage } from '@/features/agent-activity/saved-authority.ts'
 import { entryTimeOf, type EntryTime } from '@/features/agent-activity/use-agent-activity.ts'
 import { hostStore, onWatchedChange, watchJob } from '@/lib/host/client.ts'
 import { keepEachEqual } from '@/lib/host/frame.ts'
@@ -42,7 +43,7 @@ function joinsOf(feed: Feed): string | null | undefined {
 async function readTurn(run: string, oldest: ActivityEntry | undefined): Promise<readonly ActivityEntry[] | null> {
   const before = oldest ? { before: oldest.id, ...(oldest.at === undefined ? {} : { at: oldest.at }) } : {}
   try {
-    const page = await runCommand('activity.before', { job: run, ...before })
+    const page = await nativeSavedPage(run, () => runCommand('activity.before', { job: run, ...before }))
     return page.steps
   } catch (error) {
     return (error as { code?: string } | null)?.code === 'disconnected' ? null : NO_ENTRIES

@@ -43,7 +43,7 @@ export function MoreButton({ open, count, onToggle, onMore, left = 0, next = 0 }
   const paged = onMore !== undefined && next > 0 && next < left
   if (!open) {
     return (
-      <button type="button" aria-expanded={false} onClick={onToggle} className={MORE}>
+      <button type="button" data-step-more={count} data-step-left={count} aria-expanded={false} onClick={onToggle} className={MORE}>
         {paged ? `Show ${number(next)} more of ${lines(count)}` : `Show all ${lines(count)}`}
       </button>
     )
@@ -51,7 +51,7 @@ export function MoreButton({ open, count, onToggle, onMore, left = 0, next = 0 }
   return (
     <span className="inline-flex items-center gap-1">
       {onMore && left > 0 ? (
-        <button type="button" onClick={onMore} className={MORE}>
+        <button type="button" data-step-more={count} data-step-left={left} onClick={onMore} className={MORE}>
           {next < left ? `Show ${number(next)} more · ${lines(left)} left` : `Show the last ${lines(left)}`}
         </button>
       ) : null}

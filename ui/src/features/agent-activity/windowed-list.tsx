@@ -44,6 +44,8 @@ export interface WindowedOptions<Row> {
   estimate: (row: Row, width: number) => number
   /** The rows the keyboard walks onto. Every row without it. */
   walkable?: (row: Row) => boolean
+  /** Exact retained activity identities for native navigation. */
+  activityIdentity?: (row: Row, run: string, id: string) => boolean
   /** The list's own spacing, as its classes set it: the gap between rows and its padding above and below them. */
   spacing: { gap: number; top: number; bottom: number }
 }
@@ -63,6 +65,11 @@ export interface WindowedList<Row> {
   fresh: (key: string) => boolean
   /** What the blocks of its rows were at, so a row drawn again shows them as they were (`BlockPlace`). */
   blocks: Map<string, Remembered>
+}
+
+const mountedActivitySeeks = new WeakMap<HTMLElement, (run: string, id: string) => boolean>()
+export function seekMountedActivity(element: HTMLElement, run: string, id: string): boolean {
+  return mountedActivitySeeks.get(element)?.(run, id) ?? false
 }
 
 type Rows = Virtualizer<HTMLDivElement, HTMLElement>
@@ -318,7 +325,7 @@ function useKeptPlace(name: string, { list, measuredAt, following }: Leaving) {
   )
 }
 
-export function useWindowedList<Row>({ name, rows, keyOf, estimate, walkable, spacing }: WindowedOptions<Row>): WindowedList<Row> {
+export function useWindowedList<Row>({ name, rows, keyOf, estimate, walkable, spacing, activityIdentity }: WindowedOptions<Row>): WindowedList<Row> {
   const keys = useMemo(() => rows.map(keyOf), [rows, keyOf])
   const indexes = useMemo(() => new Map(keys.map((key, index) => [key, index])), [keys])
   const [{ opening, seeded }] = useState(() => startOf(name, (key) => indexes.get(key) ?? -1))
@@ -445,6 +452,20 @@ export function useWindowedList<Row>({ name, rows, keyOf, estimate, walkable, sp
   useLayoutEffect(() => {
     drawnKeys.current = shown.map(keyOf)
   })
+  // Navigation stays in the actual virtual list and cannot select an ambiguous retained entry.
+  useLayoutEffect(() => {
+    const element = scroll.scroller.current
+    if (!element || !activityIdentity) return
+    const seek = (run: string, id: string) => {
+      const matches = id === "" ? (rows.length ? [0] : []) : rows.flatMap((row, index) => activityIdentity(row, run, id) ? [index] : [])
+      if (matches.length !== 1) return false
+      scroll.holdReading()
+      list.scrollToIndex(matches[0]!, { align: id === '' ? 'start' : 'center', behavior: 'auto' })
+      return true
+    }
+    mountedActivitySeeks.set(element, seek)
+    return () => { mountedActivitySeeks.delete(element) }
+  }, [scroll.scroller, scroll.holdReading, rows, list, activityIdentity])
   useMeasuredRows(list, scroll.content, pieces)
   useKeptPlace(name, { list: self, measuredAt, following })
 

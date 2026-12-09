@@ -11,6 +11,7 @@ export function NewestMessageControl({ pinned, onJump, still }: { pinned: boolea
       {pinned ? null : (
         <motion.button
           type="button"
+          data-agent-newest
           onClick={onJump}
           initial={holdStill({ opacity: 0, transform: 'translateY(10px) scale(0.96)' }, still)}
           animate={holdStill({ opacity: 1, transform: 'translateY(0px) scale(1)', transition: spring.alive }, still)}

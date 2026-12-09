@@ -39,6 +39,7 @@ export const UI_DRIVE_HELP = `  ui state [--json] [--home directory]  show the l
   open work [--tab work|reviews|statistics] [--project SLUG|--all-projects] [--section ID] [--item ID]
   open settings [--section ID]  open live Settings and optionally focus a reviewed section
   open ludicrous [--project SLUG] [--run ID] [--source preflight|run] [--phase PHASE]  open without approving work
+  open agent KIND:ID [--step STEP | --step-open STEP | --step-fold STEP | --saved-step STEP | --saved-open STEP | --entry-detail [RUN/]ENTRY | --entry-more [RUN/]ENTRY | --newest | --earlier | --skills | --schedules | --expand-all | --collapse-all | --child CHILD | --files-open TURN | --files-fold TURN]  navigate exact native activity; expand/collapse all uses the window-wide block control
   open canvas --owner main|durable:ID  focus existing Canvas without changing its content
   open file PATH [--system]  preview an exact visible file link; system-open requires the human in the window
 ${CHAT_HELP}  open history [ID] | ui history-back  open a read-only earlier transcript or return to the native list
@@ -143,6 +144,9 @@ export function parseUiDrive(command, args) {
     }
     else if (flag === '--part' && action.kind === 'open-report' && !Object.hasOwn(action, 'part') && !Object.hasOwn(action, 'navigation')) action.part = take(isReportPart, 'expected full or short');
     else if (['--saved-run', '--back', '--delete', '--undo'].includes(flag) && action.kind === 'open-report' && !Object.hasOwn(action, 'part') && !Object.hasOwn(action, 'navigation')) action.navigation = flag.slice(2);
+    else if (['--newest','--earlier','--skills','--schedules','--expand-all','--collapse-all'].includes(flag) && action.target === 'agent' && !Object.hasOwn(action,'detail') && /^(?:main:main|durable:[a-f0-9]{8}|job:[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.test(action.id)) action.detail = {kind:flag.slice(2),id:'transcript'};
+    else if (['--files-open','--files-fold'].includes(flag) && action.target === 'agent' && !Object.hasOwn(action,'detail') && /^durable:[a-f0-9]{8}$/.test(action.id)) action.detail = {kind:flag.slice(2),id:take(value => /^[1-9]\d{0,8}$/.test(value),'expected exact completed turn number')};
+    else if (['--step','--step-open','--step-fold','--saved-step','--saved-open','--entry-detail','--entry-more','--child'].includes(flag) && action.target === 'agent' && !Object.hasOwn(action,'detail') && /^(?:main:main|durable:[a-f0-9]{8}|job:[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.test(action.id)) action.detail = {kind:flag.slice(2),id:take(value => /^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,255}$/.test(value),'expected exact retained activity identity')};
     else if (flag === '--screen' && action.target === 'integration' && !Object.hasOwn(action, 'screen')) action.screen = takeId();
     else if (flag === '--within' && action.kind === 'read' && !Object.hasOwn(action, 'within')) action.within = takeRef();
     else invalid('unexpected or duplicate argument');
@@ -221,8 +225,16 @@ function receipt(body, token, action) {
     if (body.ok !== true) invalid();
     return {ok: true, windowId: id(body.windowId), home: text(body.home), view: projectLudicrousWindowView(action, view, token)};
   }
-  shape(view, fields, ['controls', 'surface', 'menu', 'menus', 'trail', 'effect', 'overlayStack', 'selectedTab', 'selectedEntity', 'focusedControl', 'controlStates', 'integrationRoute', 'integrationMenu', 'integrationCapabilities']);
+  shape(view, fields, ['controls', 'surface', 'menu', 'menus', 'trail', 'effect', 'overlayStack', 'selectedTab', 'selectedEntity', 'focusedControl', 'controlStates', 'integrationRoute', 'integrationMenu', 'integrationCapabilities','agentDetail']);
   if (body.ok !== true || !Number.isSafeInteger(view.revision) || view.revision < 0) invalid();
+  const agentDetail = action.kind === 'shell' && action.op === 'open-target' && action.target === 'agent' && action.detail;
+  if (agentDetail) {
+    const child = agentDetail.kind === 'child';
+    if (!view.agentDetail || view.agentDetail.owner !== action.id || view.agentDetail.kind !== agentDetail.kind || view.agentDetail.id !== agentDetail.id || view.visible !== true || view.screen !== (action.id === 'main:main' ? 'mind' : 'agent') || view.focus !== null || view.selection !== null || (child ? view.overlay !== 'dialog' || view.overlayStack?.length !== 1 || view.overlayStack[0] !== 'popover' : view.overlay !== null || view.overlayStack?.length !== 0) || Object.keys(view).some(key => !['screen','revision','visible','focus','overlay','selection','overlayStack','agentDetail'].includes(key))) invalid();
+    shape(view.agentDetail,['owner','kind','id']);
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view:{...view,agentDetail:{owner:text(view.agentDetail.owner),kind:agentDetail.kind,id:text(view.agentDetail.id)}}};
+  }
+  if (Object.hasOwn(view,'agentDetail')) invalid();
   const namedOpen = action.kind === 'shell' && action.op === 'open-target' && action.target === 'integration';
   const pin = action.kind === 'shell' && action.op === 'integration-menu';
   const inspect = action.kind === 'shell' && action.op === 'integration-capabilities';
@@ -377,6 +389,11 @@ function receipt(body, token, action) {
 
 function acknowledgeShell(action, view) {
   const invalid = () => { throw Error(`UI request did not acknowledge ${action.op}.`); };
+  // The exact bound navigator receipt was checked above; it exposes no covered controls.
+  if (action.op === 'open-target' && action.target === 'agent' && action.detail) {
+    if (view.agentDetail?.owner !== action.id || view.agentDetail.kind !== action.detail.kind || view.agentDetail.id !== action.detail.id) invalid();
+    return;
+  }
   if (!view.visible || ((view.overlay || view.overlayStack?.length) && !view.surface) || (effects.includes(action.op) ? view.effect !== action.op : view.effect !== undefined)) invalid();
   if (view.overlayStack?.length && view.surface === 'menu' && action.op !== 'menu-open') invalid();
   switch (action.op) {
@@ -476,6 +493,7 @@ export async function runUiDrive(root, { action, json }) {
   if (view.settings?.kind === 'read-setting') lines.push(view.settings.status === 'applied' ? `Setting ${view.settings.key}: ${JSON.stringify(view.settings.value)}` : `Setting ${view.settings.key}: ${view.settings.status}`);
   if (view.overlayStack?.length) lines.push(`Overlay stack: ${view.overlayStack.join(' > ')}`);
   if (view.selectedTab) lines.push(`Selected tab: ${view.selectedTab}`);
+  if (view.agentDetail) lines.push(`Agent ${view.agentDetail.kind}: ${view.agentDetail.owner} ${view.agentDetail.id}`);
   if (view.selectedEntity) lines.push(`Selected entity: ${view.selectedEntity.kind} ${view.selectedEntity.id}`);
   if (view.focusedControl) lines.push(`Focused control: ${view.focusedControl}`);
   for (const state of view.controlStates ?? []) {

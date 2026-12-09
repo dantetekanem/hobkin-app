@@ -43,7 +43,7 @@ export function parseArguments(args) {
     else options.args.push(flag);
   }
   // UI driving has a closed argument grammar; no unrelated global flags can be swallowed.
-  while (['ui', 'open', 'menu', 'chat', 'ludicrous', 'integrations', 'mcp', 'settings', 'agents'].includes(options.command) && values.length) {
+  while (['ui', 'open', 'menu', 'chat', 'ludicrous', 'integrations', 'mcp', 'settings', 'agents', 'agent-schedules'].includes(options.command) && values.length) {
     const flag = values.shift();
     if ((flag === '--within' || options.command === 'chat' && flag === '--text') && values.length) options.args.push(flag, values.shift());
     else if (flag === '--home' && !options.explicitRoot && values[0] && !values[0].startsWith('-')) {
@@ -188,9 +188,9 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write(parsed.help ? UI_DRIVE_HELP : await runUiDrive(options.root, parsed));
     return 0;
   }
-  if (options.command === 'agents') {
-    const { writeAgentCommand } = await import('./agent-commands.mjs');
-    return writeAgentCommand(options.root, options.args, output);
+  if (options.command === 'agents' || options.command === 'agent-schedules') {
+    const { writeAgentCommand, writeAgentSchedules } = await import('./agent-commands.mjs');
+    return options.command === 'agent-schedules' ? writeAgentSchedules(options.root, options.args, output) : writeAgentCommand(options.root, options.args, output);
   }
   if (options.command === 'mcp' || (options.command === 'integrations' && options.args[0] === 'mcp')) {
     const { runMcpCommand } = await import('./mcp-command.mjs');

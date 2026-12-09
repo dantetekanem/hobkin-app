@@ -116,6 +116,7 @@ export function createUiDrive(port: WindowPort) {
   let layoutNavigation = false
   let ludicrousNavigation = false
   let collectionNavigation = false
+  let agentChildNavigation = false
   const refs = new Map<string, Control>()
   const revoke = () => { revision++; refs.clear() }
   let intent = port.takeover?.()
@@ -124,7 +125,7 @@ export function createUiDrive(port: WindowPort) {
     if (nextIntent !== intent) { revoke(); intent = nextIntent }
     const next = port.observe()
     if (!busy) port.openLayout?.verify(next)
-    if (busy && (!next.visible || (canvasNavigation ? !next.canvasWindowClear || Boolean(next.surface) : (ludicrousNavigation || collectionNavigation || layoutNavigation) ? protectedView(next) || next.surface : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
+    if (busy && (!next.visible || (canvasNavigation ? !next.canvasWindowClear || Boolean(next.surface) : (ludicrousNavigation || collectionNavigation || layoutNavigation) ? protectedView(next) || next.surface : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : agentChildNavigation && next.overlay === 'dialog' && next.overlayStack?.length === 1 && next.overlayStack[0] === 'popover' ? false : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
     if (previous && !same(previous, next)) revoke()
     if (next.selection !== selectionIdentity) {
       selectionIdentity = next.selection
@@ -179,6 +180,30 @@ export function createUiDrive(port: WindowPort) {
     if (disposed || signal?.aborted) return stale()
     if (busy) return fail('unavailable', 'A window navigation is already in progress.')
     const before = capture()
+    if (action.kind === 'shell' && action.op === 'open-target' && action.target === 'agent' && action.detail) {
+      if (!currentWindow(before) || protectedView(before) || before.surface) return unavailable()
+      busy = true
+      agentChildNavigation = action.detail.kind === 'child'
+      const routeAt = routeChanges, intentAt = port.takeover?.(), safeAt = interruption, deadline = now() + 2500
+      try {
+        const landed = port.shell?.(action, before)
+        if (!landed) return unavailable()
+        const expectedRoute = currentRoute()
+        const mayAct = () => !disposed && !signal?.aborted && intentAt === port.takeover?.() && routeChanges <= routeAt + 1 && currentRoute() === expectedRoute && interruption === safeAt && (wireReady?.() ?? true)
+        do {
+          const after = capture()
+          if (!mayAct() || !after.visible || after.surface) return unavailable()
+          if (landed(after)) {
+            if (!mayAct()) return stale()
+            const child = action.detail.kind === 'child'
+            if (child ? after.overlay !== 'dialog' || after.overlayStack?.length !== 1 || after.overlayStack[0] !== 'popover' : protectedView(after)) return unavailable()
+            return { ok:true, view:{screen:after.screen,revision,visible:true,focus:null,overlay:child?'dialog':null,selection:null,overlayStack:child?['popover']:[],agentDetail:{owner:action.id,...action.detail}} }
+          }
+          await port.wait()
+        } while (now() < deadline)
+        return unavailable()
+      } finally { agentChildNavigation = busy = false }
+    }
     if (action.kind === 'shell' && action.op === 'open-target' && action.target === 'canvas') {
       if (!currentWindow(before) || !before.canvasWindowClear || before.surface || !port.openCanvas) return unavailable()
       busy = canvasNavigation = true

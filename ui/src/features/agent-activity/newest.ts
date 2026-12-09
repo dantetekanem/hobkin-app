@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useState, type RefObject } from 'react'
 
 /**
  * A long conversation draws only its newest steps: an agent's page and a durable hobkin's page draw the newest forty, and
@@ -49,11 +49,27 @@ export function earlierWords(row: EarlierRow): string {
  * How many of a conversation's newest steps are drawn, kept for the conversation by its own name. Another
  * conversation starts again from forty.
  */
-export function useNewest<Item>(name: string, items: readonly Item[]): { shown: readonly Item[]; earlier: number; more: () => void; toCome: () => void } {
+const wholeSeeks = new WeakMap<HTMLElement, (run: string, id: string) => boolean>()
+export const seekMountedWhole = (element: HTMLElement, run: string, id: string): boolean => wholeSeeks.get(element)?.(run, id) ?? false
+
+export function useNewest<Item>(name: string, items: readonly Item[], native?: { scroller: RefObject<HTMLElement | null>; matches: (row: Item, run: string, id: string) => boolean }): { shown: readonly Item[]; earlier: number; more: () => void; toCome: () => void } {
   const [drawn, setDrawn] = useState({ name, count: NEWEST_STEPS })
   const count = drawn.name === name ? drawn.count : NEWEST_STEPS
   // The same steps give the same list, so what follows the list's changes runs only when it changed.
   const { shown, earlier } = useMemo(() => newestOf(items, count), [items, count])
+  useLayoutEffect(() => {
+    const element = native?.scroller.current
+    if (!element || !native) return
+    const seek = (run: string, id: string) => {
+      const positions = items.flatMap((item, index) => native.matches(item, run, id) ? [index] : [])
+      if (positions.length !== 1) return false
+      const needed = items.length - positions[0]!
+      if (needed > count) setDrawn({ name, count: Math.min(items.length, count + Math.ceil((needed - count) / NEWEST_STEPS) * NEWEST_STEPS) })
+      return true
+    }
+    wholeSeeks.set(element, seek)
+    return () => { wholeSeeks.delete(element) }
+  }, [native, items, name, count])
   return {
     shown,
     earlier,

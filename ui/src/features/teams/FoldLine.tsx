@@ -77,6 +77,7 @@ export function FoldLine({ drop, faces, count, summary, live, hue, list, childre
     >
       <motion.button
         ref={bar}
+        data-agent-fold={drop}
         type="button"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}

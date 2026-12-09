@@ -219,7 +219,7 @@ export class AgentScheduleRunner {
     if (schedule.state === 'running') return { ok: false, reason: 'It is running now.' };
     if (this.closed) return { ok: false, reason: 'hobkin is closing.' };
     this.replace({ ...schedule, runNow: true });
-    this.startDue();
+    this.startDue(id);
     this.save();
     return { ok: true };
   }
@@ -307,9 +307,9 @@ export class AgentScheduleRunner {
   }
 
   /** Fires what is due, earliest first. A plain wake fires at once, and a command only while fewer than three run. */
-  startDue() {
+  startDue(id) {
     const now = this.now();
-    const due = this.schedules.filter(schedule => isDue(schedule, now) && !this.running.has(schedule.id))
+    const due = this.schedules.filter(schedule => (id === undefined || schedule.id === id) && isDue(schedule, now) && !this.running.has(schedule.id))
       .toSorted((a, b) => Date.parse(a.nextAt) - Date.parse(b.nextAt));
     let fired = 0;
     for (const schedule of due) {

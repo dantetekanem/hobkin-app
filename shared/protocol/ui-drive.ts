@@ -25,6 +25,7 @@ export type UiDriveGesture = typeof UI_DRIVE_GESTURES[number]
 export type UiDriveSurface = 'menu' | 'spotlight' | 'shortcuts'
 export const UI_DRIVE_EFFECTS = ['menu-choose', 'choose', 'search', 'back', 'leave', 'menu-close', 'type', 'press', 'hover', 'scroll', 'integration-menu'] as const
 export type UiDriveEffect = typeof UI_DRIVE_EFFECTS[number]
+export interface AgentDetailSelection { kind: 'step' | 'step-open' | 'step-fold' | 'saved-step' | 'saved-open' | 'entry-detail' | 'entry-more' | 'skills' | 'schedules' | 'expand-all' | 'collapse-all' | 'newest' | 'earlier' | 'child' | 'files-open' | 'files-fold'; id: string }
 export type UiDriveShellAction =
   | { kind: 'shell'; op: 'menu-list' | 'menu-close' | 'back' | 'forward' | 'trail' | 'leave' | 'spotlight' }
   | { kind: 'shell'; op: 'menu-open'; id: string }
@@ -32,7 +33,8 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'focus'; pane: typeof UI_DRIVE_PANES[number] }
   | { kind: 'shell'; op: 'search'; text: string }
   | { kind: 'shell'; op: 'open-target'; target: typeof UI_DRIVE_SIMPLE_TARGETS[number]; id?: never }
-  | { kind: 'shell'; op: 'open-target'; target: Exclude<typeof UI_DRIVE_ID_TARGETS[number], 'integration'>; id: string }
+  | { kind: 'shell'; op: 'open-target'; target: Exclude<typeof UI_DRIVE_ID_TARGETS[number], 'integration' | 'agent'>; id: string }
+  | { kind: 'shell'; op: 'open-target'; target: 'agent'; id: string; detail?: AgentDetailSelection }
   | { kind: 'shell'; op: 'open-target'; target: 'integration'; id: string; screen?: string }
   | { kind: 'shell'; op: 'integration-menu'; id: string; screen: string; visible: boolean }
   | { kind: 'shell'; op: 'integration-capabilities'; id: string; epoch: string }
@@ -120,6 +122,7 @@ export interface UiDriveView {
   integrationRoute?: { id: string; screen: string }
   integrationMenu?: { id: string; screen: string; visible: boolean }
   integrationCapabilities?: UiDriveIntegrationCapabilities
+  agentDetail?: { owner: string; kind: AgentDetailSelection['kind']; id: string }
   selectedTab?: UiDriveTab
   selectedEntity?: { kind: UiDriveEntityKind; id: string }
   focusedControl?: UiDriveObservedControl
@@ -180,6 +183,7 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
 
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const keys = (v: Record<string, unknown>, ...allowed: string[]) => Object.keys(v).length === allowed.length && allowed.every(key => Object.hasOwn(v, key))
+const detailId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,255}$/.test(v)
 const identifier = (v: unknown): v is string => typeof v === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(v)
 const integrationId = (v: unknown): v is string => typeof v === 'string' && INTEGRATION_ID.test(v)
 const identifierOrNull = (v: unknown) => v === null || identifier(v)
@@ -199,6 +203,7 @@ function isUiDriveShellAction(v: Record<string, unknown>): boolean {
     case 'integration-capabilities': return only('id', 'epoch') && integrationId(v.id) && identifier(v.epoch)
     case 'integration-menu': return only('id', 'screen', 'visible') && integrationId(v.id) && identifier(v.screen) && typeof v.visible === 'boolean'
     case 'open-target':
+      if (v.target === 'agent' && Object.hasOwn(v, 'detail')) return only('target','id','detail') && typeof v.id === 'string' && /^(?:main:main|durable:[a-f0-9]{8}|job:[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.test(v.id) && record(v.detail) && keys(v.detail,'kind','id') && oneOf(['step','step-open','step-fold','saved-step','saved-open','entry-detail','entry-more','skills','schedules','expand-all','collapse-all','newest','earlier','child','files-open','files-fold'],v.detail.kind) && detailId(v.detail.id) && (!['newest','earlier','skills','schedules','expand-all','collapse-all'].includes(String(v.detail.kind)) || v.detail.id === 'transcript') && (!String(v.detail.kind).startsWith('files-') || /^durable:[a-f0-9]{8}$/.test(v.id) && /^[1-9]\d{0,8}$/.test(v.detail.id))
       if (v.target === 'integration') return integrationId(v.id) && (only('target', 'id') || (only('target', 'id', 'screen') && identifier(v.screen)))
       return (only('target', 'id') && oneOf(UI_DRIVE_ID_TARGETS, v.target) && identifier(v.id)) || (only('target') && oneOf(UI_DRIVE_SIMPLE_TARGETS, v.target))
     case 'choose': return ref('value') && printable(v.value, 1, 128)
@@ -286,12 +291,13 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (Object.hasOwn(value, 'integrationMenu') && (!record(menu) || !keys(menu, 'id', 'screen', 'visible') || !integrationId(menu.id) || !identifier(menu.screen) || typeof menu.visible !== 'boolean')) return false
   if (Object.hasOwn(value, 'integrationCapabilities') && !isIntegrationCapabilities(value.integrationCapabilities, value)) return false
   const fields = ['screen', 'revision', 'visible', 'focus', 'overlay', 'selection']
-  if (!fields.every(field => Object.hasOwn(value, field)) || Object.keys(value).some(key => ![...fields, 'controls', 'surface', 'menu', 'menus', 'trail', 'effect', 'overlayStack', 'selectedTab', 'selectedEntity', 'focusedControl', 'controlStates', 'integrationRoute', 'integrationMenu', 'integrationCapabilities'].includes(key)) || !identifier(value.screen)
+  if (!fields.every(field => Object.hasOwn(value, field)) || Object.keys(value).some(key => ![...fields, 'controls', 'surface', 'menu', 'menus', 'trail', 'effect', 'overlayStack', 'selectedTab', 'selectedEntity', 'focusedControl', 'controlStates', 'integrationRoute', 'integrationMenu', 'integrationCapabilities', 'agentDetail'].includes(key)) || !identifier(value.screen)
       || !Number.isSafeInteger(value.revision) || (value.revision as number) < 0 || typeof value.visible !== 'boolean'
       || !identifierOrNull(value.focus) || !identifierOrNull(value.overlay) || (!identifierOrNull(value.selection) && !namedSelection)) return false
   if (Object.hasOwn(value, 'overlayStack') && (!Array.isArray(value.overlayStack) || value.overlayStack.length > 16 || !value.overlayStack.every(kind => oneOf(UI_DRIVE_OVERLAYS, kind)))) return false
   const stack = Array.isArray(value.overlayStack) ? value.overlayStack : []
   if (stack.length && value.surface !== undefined && (stack.length !== 1 || stack[0] !== value.surface)) return false
+  if (Object.hasOwn(value, 'agentDetail') && (!record(value.agentDetail) || !keys(value.agentDetail,'owner','kind','id') || !detailId(value.agentDetail.owner) || !oneOf(['step','step-open','step-fold','saved-step','saved-open','entry-detail','entry-more','skills','schedules','expand-all','collapse-all','newest','earlier','child','files-open','files-fold'],value.agentDetail.kind) || !detailId(value.agentDetail.id))) return false
   if (Object.hasOwn(value, 'selectedTab') && !oneOf(UI_DRIVE_TABS, value.selectedTab)) return false
   if (Object.hasOwn(value, 'selectedEntity') && (!record(value.selectedEntity) || !keys(value.selectedEntity, 'kind', 'id') || !oneOf(UI_DRIVE_ENTITY_KINDS, value.selectedEntity.kind) || !identifier(value.selectedEntity.id))) return false
   if (Object.hasOwn(value, 'controlStates')) {

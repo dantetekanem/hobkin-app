@@ -9,14 +9,13 @@ const { createElement, useState } = await import('react')
 const ignore = () => {}
 Object.assign(globalThis, { window: { addEventListener: ignore, removeEventListener: ignore } })
 /** The page's ResizeObserver: once a frame, after the page has laid it out, it tells what changed size. */
-const observers: (() => void)[] = []
+const observers = new Set<() => void>()
 Object.assign(globalThis, {
   ResizeObserver: class {
-    constructor(callback: () => void) {
-      observers.push(callback)
-    }
+    readonly callback: () => void
+    constructor(callback: () => void) { this.callback = callback; observers.add(callback) }
     observe() {}
-    disconnect() {}
+    disconnect() { observers.delete(this.callback) }
   },
 })
 const frame = () => observers.forEach((callback) => callback())
@@ -25,12 +24,13 @@ let clock = 0
 mock.method(performance, 'now', () => clock)
 
 const { mountCounting } = await import('./render-count.ts')
-const { useFollow } = await import('../src/features/agent-activity/use-follow.ts')
+const { useFollow, holdMountedReading } = await import('../src/features/agent-activity/use-follow.ts')
 
 /** The transcript's box, which counts every scroll asked of it and how. Its list of steps is `page.list` tall. */
 const page = { list: 2000, box: 600 }
 const scrolls = { writes: 0, smooth: 0, layoutReads: 0 }
 const scroller = {
+  dataset: {} as Record<string,string>,
   scrollTop: 0,
   scrollLeft: 0,
   get scrollHeight() {
@@ -60,11 +60,13 @@ const list = {
 }
 
 let addStep = () => {}
+let jump = () => {}
 /** An agent's exchange as the screens draw it: a list of steps that grows, followed by the hook. */
 function Exchange() {
   const [, setSteps] = useState(0)
   addStep = () => setSteps((count) => count + 1)
   const scroll = useFollow()
+  jump = scroll.jumpToLatest
   scroll.scroller.current = scroller as never
   scroll.content.current = list as never
   return null
@@ -86,4 +88,20 @@ test('ten updates inside one frame scroll the view to the end once, at once, and
   assert.deepEqual(scrolls, { writes: 1, smooth: 0, layoutReads: 0 })
   assert.equal(scroller.scrollTop, page.list - page.box, 'at the end')
   await exchange.unmount()
+})
+
+
+test('mounted native reading hold and newest action stay at the exact position until following resumes', async () => {
+  const exchange = await mountCounting(() => createElement(Exchange))
+  try {
+    assert.equal(scroller.dataset.agentFollowing, 'true')
+    await exchange.change(() => { holdMountedReading(scroller as never); scroller.scrollTop = 400 })
+    assert.equal(scroller.dataset.agentFollowing, 'false')
+    page.list += 100
+    frame()
+    assert.equal(scroller.scrollTop, 400)
+    await exchange.change(jump)
+    assert.equal(scroller.dataset.agentFollowing, 'true')
+    assert.equal(scroller.scrollTop, page.list - page.box)
+  } finally { await exchange.unmount() }
 })

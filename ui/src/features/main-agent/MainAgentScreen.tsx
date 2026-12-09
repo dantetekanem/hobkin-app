@@ -1,3 +1,4 @@
+import { nativeEntryMatches } from '@/features/agent-activity/saved-authority.ts'
 import { ArrowDown } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useCallback, useEffect, useMemo } from 'react'
@@ -189,6 +190,7 @@ function ToNewest({ pinned, onJump, still }: { pinned: boolean; onJump: () => vo
         {pinned ? null : (
           <motion.button
             type="button"
+            data-agent-newest
             onClick={onJump}
             initial={holdStill({ opacity: 0, transform: 'translateY(10px) scale(0.96)' }, still)}
             animate={holdStill({ opacity: 1, transform: 'translateY(0px) scale(1)', transition: spring.alive }, still)}
@@ -215,7 +217,7 @@ function WindowedExchange({ timeOf, turnStart, ended, cwd, word, sample }: Excha
   const entries = useMainSteps() ?? NO_ENTRIES
   // The tasks line above the steps is where task calls show.
   const steps = useMemo(() => stepsOf(entries, { ended, cwd, tasksOnLine: true }), [entries, ended, cwd])
-  const list = useWindowedList({ name: MAIN_ACTIVITY, rows: steps, keyOf: stepKey, estimate: stepHeight, spacing: SPACING })
+  const list = useWindowedList({ name: MAIN_ACTIVITY, rows: steps, keyOf: stepKey, estimate: stepHeight, spacing: SPACING, activityIdentity: (step, run, id) => run === MAIN_ACTIVITY && step.entries.some(entry => nativeEntryMatches(run, entry, id)) })
   const { scroll } = list
   useEffect(() => (scroll.scroller.current ? handOffCanvasFocus(scroll.scroller.current) : undefined), [scroll.scroller])
   const draw = useCallback((step: Step) => <StepItem step={step} timeOf={timeOf} ended={ended} />, [timeOf, ended])

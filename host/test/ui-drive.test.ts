@@ -592,3 +592,14 @@ test('report receipt belongs only to the exact request, owner epoch, revision, a
   assert.equal((await run(action, {...reportView, revision:4})).error.code, 'stale')
   assert.equal((await run(action, reportView, () => f.changeOwner('replacement'))).error.code, 'stale')
 })
+
+test('exact agent detail receipts cannot attest a different row, ordinary state, or covered controls', async t => {
+  const f=await fixture(t),socket=await f.window(),owner='durable:deadbeef'
+  const selected={screen:'agent',revision:3,visible:true,focus:null,overlay:'dialog',selection:null,overlayStack:['popover'],agentDetail:{owner,kind:'child',id:'teams:hobkin:deadbeef:1/call:one'}}
+  const action={kind:'shell',op:'open-target',target:'agent',id:owner,detail:{kind:'child',id:selected.agentDetail.id}}
+  const run=async(action:unknown,observed:object)=>{const next=requested(socket),result=f.post({v:1,action});const req=await next;answer(socket,req.id,{ok:true,view:observed});return (await result).result}
+  assert.equal((await run(action,selected)).ok,true)
+  for(const bad of [{...selected,agentDetail:{...selected.agentDetail,id:'other'}},{...selected,overlayStack:['popover','dialog']},{...selected,controls:[{ref:'bad',role:'button',label:'Stop',disabled:false}]}]) assert.equal((await run(action,bad)).ok,false)
+  assert.equal((await run({kind:'state'},selected)).ok,false)
+  assert.equal(isUiDriveAction({...action,detail:{kind:'arbitrary',id:'x'}}),false)
+})

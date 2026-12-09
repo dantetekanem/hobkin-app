@@ -29,7 +29,7 @@ export const Skills = memo(function Skills({ skills, hue }: { skills: readonly s
       <TooltipTrigger
         // Hover and focus show the names. A click opens nothing, and does not hide them either.
         closeOnClick={false}
-        render={<span tabIndex={0} />}
+        render={<span data-agent-skills tabIndex={0} />}
         style={glowIn(hue)}
         className="aa-glow flex min-w-0 shrink-100 cursor-default items-center self-center rounded-full bg-surface-2 px-2.5 py-[3px] text-[12px] text-muted-foreground tabular-nums outline-none focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]"
       >
@@ -38,7 +38,7 @@ export const Skills = memo(function Skills({ skills, hue }: { skills: readonly s
         </span>
       </TooltipTrigger>
       <TooltipContent side="bottom" align="start" sideOffset={8} className="max-w-xs text-left leading-snug">
-        <ol aria-label="Loaded skills, in the order loaded" className="flex min-w-0 flex-col gap-0.5">
+        <ol data-agent-skills-list aria-label="Loaded skills, in the order loaded" className="flex min-w-0 flex-col gap-0.5">
           {skills.map((name) => (
             <li key={name} className="break-words">
               {name}

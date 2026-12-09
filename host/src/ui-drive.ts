@@ -323,6 +323,15 @@ export class UiDrive {
       return this.finish(call, { ok: true, windowId: seat.id, home: call.canonicalHome, view })
     }
     if (Object.hasOwn(view, 'ludicrous')) return fail('invalid')
+    const agentDetail = action.kind === 'shell' && action.op === 'open-target' && action.target === 'agent' ? action.detail : undefined
+    if (agentDetail && action.kind === 'shell' && action.op === 'open-target' && action.target === 'agent') {
+      const child = agentDetail.kind === 'child'
+      if (!view.agentDetail || view.agentDetail.owner !== action.id || view.agentDetail.kind !== agentDetail.kind || view.agentDetail.id !== agentDetail.id || !view.visible || view.screen !== (action.id === 'main:main' ? 'mind' : 'agent') || view.selection !== null || view.focus !== null || view.surface || (child ? view.overlay !== 'dialog' || view.overlayStack?.length !== 1 || view.overlayStack[0] !== 'popover' : view.overlay !== null || view.overlayStack?.length !== 0) || Object.keys(view).some(key => !['screen','revision','visible','focus','overlay','selection','overlayStack','agentDetail'].includes(key))) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      return this.finish(call, {ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (Object.hasOwn(view,'agentDetail')) return fail('invalid')
     // A window may publish integration evidence only in answer to that exact named request.
     const namedOpen = action.kind === 'shell' && action.op === 'open-target' && action.target === 'integration'
     const pin = action.kind === 'shell' && action.op === 'integration-menu'

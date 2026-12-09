@@ -40,7 +40,7 @@ import { endSessionJob, markHeard, markPosted, markWoken, sessionNotice, session
 import { resumeSessionJob, startKeptSession, startSessionJob, takeSessionRequests } from './session-jobs.mjs';
 import { MOST_WAITS, WAITING } from './run-waits.mjs';
 import { AgentScheduleRunner } from './agent-schedule-runner.mjs';
-import { scheduledText, scheduleWakeBlock } from './agent-schedules.mjs';
+import { scheduledText, scheduleWakeBlock, sameOwner, isLive } from './agent-schedules.mjs';
 import { externalChildrenForTurn } from './owned-agent-external.mjs';
 import { isTurnRunId } from './hobkin-ids.mjs';
 import { tierBinding } from './tiers.mjs';
@@ -1372,6 +1372,26 @@ export class HobkinApplication {
    * ended schedule. hobkin's own agents change theirs with their tools, never with these.
    */
   async cancelAgentSchedule(id) { return this.scheduleCommand(id, schedules => schedules.cancel(id, 'user')); }
+
+  /** Native operator's one-use exact-owner cancellation. Retain the actual schedule generation across approval. */
+  captureScheduleCancellation(owner, id, action = 'cancel') {
+    const runner = this.agentSchedules;
+    const record = runner?.find(id);
+    if (!runner || runner.closed || !record || runner.schedules.filter(row => row.id === id).length !== 1 || !sameOwner(record.owner, owner) || !isLive(record)) return null;
+    const eligible = () => action === 'cancel' || action === 'run' && record.state !== 'running' || action === 'pause' && (record.state === 'waiting' || record.state === 'running' && record.resumeTo !== 'paused') || action === 'resume' && (record.state === 'paused' || record.state === 'running' && record.resumeTo === 'paused');
+    if (!eligible()) return null;
+    let used = false;
+    return {
+      state: record.state,
+      createdAt: record.createdAt,
+      cancel: (guard) => {
+        if (used || !guard() || this.agentSchedules !== runner || runner.closed || runner.find(id) !== record || runner.schedules.filter(row => row.id === id).length !== 1 || !sameOwner(record.owner, owner) || !isLive(record)) return 'stale';
+        used = true;
+        const answer = this.scheduleCommand(id, schedules => action === 'cancel' ? schedules.cancel(id, 'user') : action === 'run' ? schedules.runNow(id) : schedules.pause(id, action === 'pause', 'user'));
+        return answer?.ok === true && !runner.lastError ? action === 'cancel' ? 'cancelled' : `${action}-requested` : 'indeterminate';
+      },
+    };
+  }
 
   async pauseAgentSchedule(id, paused) {
     if (typeof paused !== 'boolean') return { ok: false, reason: 'Say whether to pause it or let it go on.' };

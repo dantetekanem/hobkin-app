@@ -10,6 +10,7 @@ import { worldAvailable } from '@/features/work/world-projects.ts'
 import { hostStore } from '@/lib/host/client.ts'
 import { isLive } from '@/lib/host/state.ts'
 import { requestCanvasFocus } from './focus.ts'
+import { agentActivityLanding } from './agent-activity-window.ts'
 import { resolveAgentOpenTarget } from './agent-open-target.ts'
 import { changeIntegrationMenu, integrationDestination, openIntegration, shownIntegration } from './integration-window.ts'
 import { useSettings } from '@/features/settings/store.ts'
@@ -287,7 +288,10 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
         if (!host) return
         const to = resolveAgentOpenTarget(host.snapshot, action.id)
         if (!to) return
+        const detail = action.detail && agentActivityLanding(page, drawn, action.id, action.detail, reachable)
+        if (action.detail && !detail) return
         const landed = go(to)
+        if (detail) return landed && detail
         return landed && (observed => {
           const current = source()
           if (!current || current.epoch !== host.epoch || current.owner !== host.owner) return false

@@ -16,7 +16,7 @@ import { languageOf } from '@/features/review/code/languages.ts'
 import { cn } from '@/lib/utils.ts'
 import './agent-activity.css'
 import { Arrivals, useArrival } from './arrive.ts'
-import { useBlock } from './blocks.ts'
+import { useBlock, useBlocks } from './blocks.ts'
 import { diffsOf, placesOf, type Part, type Place } from './change-parts.ts'
 import { ChangeDiff } from './ChangeDiff.tsx'
 import { CodeText, MoreButton } from './CodeText.tsx'
@@ -29,6 +29,7 @@ import { nameCommand, shortCommand } from './command-label.ts'
 import { cutOf, cutWords, type CutState } from './cut-output.ts'
 import { liveIf } from './glow.ts'
 import { earlierWords, type EarlierRow } from './newest.ts'
+import { entryAuthority, savedEntries } from './saved-authority.ts'
 import { wholeOutput } from './older-steps.ts'
 import { previewOf } from './preview.ts'
 import { RowStamp, Stamped } from './Stamp.tsx'
@@ -82,6 +83,8 @@ const StepEntries = createContext<readonly ActivityEntry[]>([])
  */
 export const StepItem = memo(
   function StepItem({ step, timeOf, ended, renderSays, glossSurface, glossAsk = false, transcriptTarget }: { step: Step; timeOf: TimeOf; ended: boolean; renderSays?: (text: string) => ReactNode; glossSurface?: ReplySurface; glossAsk?: boolean; transcriptTarget?: string }) {
+    const run = useContext(StepJob)
+    const blockTurn = useBlocks(state => state.turn)
     const arrival = useArrival()
     const mode = useSettings(state => step.kind === 'says' ? state.messageReveal : 'natural')
     // A finished message where replies are glossed shows with an integration's glosses; only the newest asks
@@ -96,9 +99,14 @@ export const StepItem = memo(
       <li
         ref={words}
         data-step={step.kind}
+        data-step-block-turn={blockTurn}
         data-step-key={step.key}
         data-chat-message-target={storedReply ? transcriptTarget : undefined}
         data-chat-message-id={storedReply ? step.key : undefined}
+        data-step-run={run ?? '#main'}
+        data-step-entries={step.entries.map(entry => entry.id).join('\n')}
+        data-step-saved={run ? savedEntries(run, step.entries) : undefined}
+        data-step-authority={entryAuthority(run ?? '#main', step.entries)}
         tabIndex={-1}
         className={cn(
           // No CSS containment on transcript rows: WebKit isolated layers inside a scrolling transcript can skip dirty-rect repaints on scroll.
@@ -129,7 +137,7 @@ export const StepItem = memo(
 export function EarlierSteps({ row, onMore }: { row: EarlierRow; onMore: () => void }) {
   const reading = row.kind === 'saved' && row.loading
   return (
-    <li data-step="earlier" tabIndex={-1} className="flex justify-center rounded-[18px] outline-none focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]">
+    <li data-agent-earlier={row.kind} data-step="earlier" tabIndex={-1} className="flex justify-center rounded-[18px] outline-none focus-visible:[box-shadow:0_0_0_2px_var(--hb-focus)]">
       <button
         type="button"
         data-step-toggle
@@ -156,7 +164,7 @@ function StepBody({ step, timeOf, ended }: { step: Step; timeOf: TimeOf; ended: 
     case 'shell':
       return <ShellGroup id={step.key} commands={step.commands} timeOf={timeOf} />
     case 'change':
-      return <ChangeBlock id={step.key} change={step.change} />
+      return <ChangeBlock id={step.key} entries={step.entries} change={step.change} />
     case 'looks':
       return <Looks id={step.key} looks={step.looks} />
     case 'tool':
@@ -189,7 +197,7 @@ function AgentReport({ step }: { step: Extract<Step, { kind: 'report' }> }) {
   const kept = useKeptReport(step.file, open && !step.text.trim())
   const text = whole.text ?? (step.text || (kept.state === 'read' ? kept.text : ''))
   return (
-    <div className="flex flex-col gap-1">
+    <div data-step-detail={step.key} data-step-report={open ? text ? 'read' : kept.state : 'closed'} className="flex flex-col gap-1">
       <FoldRow icon={MessageSquareText} open={open} onToggle={opens ? block.toggle : undefined} failed={!step.ok}>
         <span className="shrink-0 font-medium">{step.from}</span>
         <span className="shrink-0 text-muted-foreground">{step.ok ? 'completed' : 'failed'}</span>
@@ -198,7 +206,7 @@ function AgentReport({ step }: { step: Extract<Step, { kind: 'report' }> }) {
         {step.tokens !== undefined && <span className="shrink-0 text-[11px] text-muted-foreground">{step.tokens.toLocaleString('en-US')} tokens</span>}
       </FoldRow>
       {open ? (
-        <div className="ml-[22px] max-w-[88%] rounded-2xl bg-surface-2 px-3.5 py-2.5 text-[14px] leading-relaxed break-words">
+        <div data-step-output-state={whole.text !== null ? 'read' : undefined} className="ml-[22px] max-w-[88%] rounded-2xl bg-surface-2 px-3.5 py-2.5 text-[14px] leading-relaxed break-words">
           {text ? <GrowingMarkdown text={text} whole /> : <p className="text-muted-foreground">{withoutReport(kept, step.summary)}</p>}
           <CutNote whole={whole} />
         </div>
@@ -287,7 +295,7 @@ export const ACTIVITY_FRAME = 'aa-card aa-glow rounded-xl bg-[color-mix(in_oklab
 const ROW = 'flex min-w-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[13px]'
 
 /** The row a group folds into. A surrounding card can supply its frame. */
-export function FoldRow({ icon: Icon, open, onToggle, children, failed = false, inFrame = false }: { inFrame?: boolean; icon: LucideIcon; open: boolean; onToggle?: (press: MouseEvent<HTMLButtonElement>) => void; children: ReactNode; failed?: boolean }) {
+export function FoldRow({ icon: Icon, open, onToggle, children, failed = false, inFrame = false, group }: { group?: readonly string[]; inFrame?: boolean; icon: LucideIcon; open: boolean; onToggle?: (press: MouseEvent<HTMLButtonElement>) => void; children: ReactNode; failed?: boolean }) {
   const content = (
     <>
       <Icon className={cn('size-3.5 shrink-0', failed ? 'text-bad-fg' : 'text-muted-foreground')} aria-hidden="true" />
@@ -298,7 +306,7 @@ export function FoldRow({ icon: Icon, open, onToggle, children, failed = false, 
   const look = cn(ROW, !inFrame && ACTIVITY_FRAME)
   if (!onToggle) return <div className={look}>{content}</div>
   return (
-    <button type="button" data-step-toggle aria-expanded={open} onClick={onToggle} className={cn(look, 'transition-colors duration-[160ms] ease-[ease] hover:bg-tone-1')}>
+    <button type="button" data-step-toggle data-step-group={group?.join('\n')} aria-expanded={open} onClick={onToggle} className={cn(look, 'transition-colors duration-[160ms] ease-[ease] hover:bg-tone-1')}>
       {content}
     </button>
   )
@@ -329,7 +337,7 @@ function ShellGroup({ id, commands, timeOf }: { id: string; commands: Command[];
         <div className={cn(ACTIVITY_FRAME, 'flex flex-col')}>
           <div className="relative flex flex-col">
             <RowStamp at={folded[0]!.at} line="row" />
-            <FoldRow inFrame icon={SquareTerminal} open={open} onToggle={toggle}>
+            <FoldRow group={folded.map(command => command.id)} inFrame icon={SquareTerminal} open={open} onToggle={toggle}>
               <span className="shrink-0 font-medium">
                 <Count value={folded.length} /> {folded.length === 1 ? 'command' : 'commands'}
               </span>
@@ -397,7 +405,7 @@ function ProofCommand({ command, time, spec }: { command: Command; time?: EntryT
   const run = useCheckRun(spec, command.at ?? time?.started, command.output)
   if (!run && command.state !== 'running') return <CommandCard command={command} time={time} />
   return (
-    <div className="relative min-w-0">
+    <div data-step-detail={command.id} data-step-proof className="relative min-w-0">
       <RowStamp at={command.at} line="card" />
       <ProofCheckStep run={run} spec={spec} />
     </div>
@@ -452,7 +460,7 @@ function CutNote({ whole }: { whole: Whole }) {
   const words = cutWords(whole.length, whole.state)
   if (whole.state === 'cut') {
     return (
-      <button type="button" onClick={whole.read} className={PRESS}>
+      <button type="button" data-step-full-output onClick={whole.read} className={PRESS}>
         {words}
       </button>
     )
@@ -477,6 +485,7 @@ function CommandCard({ command, time }: { command: Command; time?: EntryTime }) 
   return (
     <div
       ref={box}
+      data-step-detail={command.id}
       {...liveIf(command.state === 'running')}
       className={cn(ACTIVITY_FRAME, 'min-w-0')}
     >
@@ -499,7 +508,7 @@ function CommandCard({ command, time }: { command: Command; time?: EntryTime }) 
       </button>
       {shown && whole.text !== null ? (
         // The whole output, read from the run's saved session, opens two hundred lines a press as a big read does.
-        <div className="px-3.5 pb-2.5">
+        <div data-step-output-state="read" className="px-3.5 pb-2.5">
           <CodeText unframed text={whole.text} language={null} label={`Output of ${lines[0]}`} />
         </div>
       ) : tail && (tail.lines.length || command.failure) ? (
@@ -531,7 +540,7 @@ function CommandCard({ command, time }: { command: Command; time?: EntryTime }) 
  * long one shows its first lines across its parts and opens in place to all of them. Closed, it is its one row, and
  * nothing of its diff is worked out or drawn.
  */
-function ChangeBlock({ id, change }: { id: string; change: Change }) {
+function ChangeBlock({ id, change, entries }: { id: string; change: Change; entries: readonly ActivityEntry[] }) {
   const block = useBlock('change', id)
   const unfold = useUnfold<HTMLDivElement>()
   // The change grows in place: a new edit counts only the place it added or changed, and the rest are the places read.
@@ -547,7 +556,7 @@ function ChangeBlock({ id, change }: { id: string; change: Change }) {
   const hasDetails = places.length > 0 || change.failures.length > 0
   const shown = block.open && hasDetails
   return (
-    <div ref={unfold.box} className={cn(ACTIVITY_FRAME, 'flex min-w-0 flex-col gap-1.5')}>
+    <div data-step-detail={id} data-step-detail-entries={entries.map(entry => entry.id).join('\n')} ref={unfold.box} className={cn(ACTIVITY_FRAME, 'flex min-w-0 flex-col gap-1.5')}>
       <FoldRow inFrame icon={FilePenLine} open={shown} onToggle={hasDetails ? block.toggle : undefined} failed={change.state === 'failed'}>
         <ToolName name={change.whole !== null ? 'write' : 'edit'} className="shrink-0 font-medium">{change.state === 'failed' ? 'Could not change' : change.state === 'stopped' ? 'Stopped editing' : verb}</ToolName>
         <FilePath path={change.path} className="font-mono text-[12px]" />
@@ -653,7 +662,7 @@ function ReadText({ look, className }: { look: Look; className: string }) {
   const whole = useWhole(look.id)
   if (!look.text) return null
   return (
-    <div className={className}>
+    <div data-step-output-state={whole.text !== null ? 'read' : undefined} className={className}>
       {whole.text !== null ? (
         <CodeText unframed text={whole.text} language={languageOf(look.what)} from={look.from} label={`What ${look.what} holds`} />
       ) : (
@@ -672,14 +681,14 @@ function LookItem({ look }: { look: Look }) {
   const { open, toggle } = useBlock('looks', `look:${look.id}`)
   if (!look.text) {
     return (
-      <div className="relative py-0.5 text-[13px]">
+      <div data-step-detail={look.id} className="relative py-0.5 text-[13px]">
         <RowStamp at={look.at} line="item" />
         <LookLine look={look} />
       </div>
     )
   }
   return (
-    <div className="relative flex flex-col gap-1 py-0.5 text-[13px]">
+    <div data-step-detail={look.id} className="relative flex flex-col gap-1 py-0.5 text-[13px]">
       <RowStamp at={look.at} line="item" />
       <button
         type="button"
@@ -709,7 +718,7 @@ function Looks({ id, looks }: { id: string; looks: Look[] }) {
   }
   if (looks.length === 1) {
     return (
-      <div className={cn(ACTIVITY_FRAME, 'flex flex-col gap-1')}>
+      <div data-step-detail={latest.id} className={cn(ACTIVITY_FRAME, 'flex flex-col gap-1')}>
         <FoldRow inFrame icon={LOOK_ICON[latest.kind]} open={open && Boolean(latest.text)} onToggle={latest.text ? toggle : undefined} failed={failed > 0}>
           <LookLine look={latest} />
         </FoldRow>
@@ -719,7 +728,7 @@ function Looks({ id, looks }: { id: string; looks: Look[] }) {
   }
   return (
     <div className={cn(ACTIVITY_FRAME, 'flex flex-col gap-1')}>
-      <FoldRow inFrame icon={LOOK_ICON[latest.kind]} open={open} onToggle={toggle}>
+      <FoldRow group={looks.map(look => look.id)} inFrame icon={LOOK_ICON[latest.kind]} open={open} onToggle={toggle}>
         <span className="shrink-0 font-medium">
           {looksParts(looks).map((part, index) =>
             part.kind === 'verb' ? (
@@ -773,7 +782,7 @@ function OtherTool({ id, name, summary, state, output, failure, time }: { id: st
   const open = opens && block.open
   const browser = isBrowserTool(name)
   return (
-    <div {...liveIf(running)} className={cn(ACTIVITY_FRAME, 'flex min-w-0 flex-col')}>
+    <div data-step-detail={id} {...liveIf(running)} className={cn(ACTIVITY_FRAME, 'flex min-w-0 flex-col')}>
       <FoldRow inFrame icon={browser ? Globe : Wrench} open={open} onToggle={opens ? block.toggle : undefined} failed={state === 'failed'}>
         {browser ? (
           <ToolName name={name} className="shrink-0 font-medium">Hobkin Browser</ToolName>
@@ -787,7 +796,7 @@ function OtherTool({ id, name, summary, state, output, failure, time }: { id: st
       </FoldRow>
       {(open || (browser && state === 'failed')) && failure ? <p className="px-2.5 pb-2 pl-[30px] text-[12px] break-words whitespace-pre-wrap text-bad-fg">{failure}</p> : null}
       {open && !failure ? (
-        <div className="pb-2">
+        <div data-step-output-state={whole.text !== null ? 'read' : undefined} className="pb-2">
           <CodeText unframed text={whole.text ?? output} most={8} language={null} label={`Output of ${name}`} />
           <CutNote whole={whole} />
         </div>
@@ -810,7 +819,7 @@ function CodemodeStep({ step, timeOf }: { step: Extract<Step, { kind: 'codemode'
   }, [entries, state])
   return (
     <div {...liveIf(state === 'running')} className={cn(ACTIVITY_FRAME, 'flex flex-col gap-1.5')}>
-      <FoldRow inFrame icon={Braces} open={open} onToggle={toggle} failed={state === 'failed'}>
+      <FoldRow group={entries.map(entry => entry.id)} inFrame icon={Braces} open={open} onToggle={toggle} failed={state === 'failed'}>
         <span className="shrink-0 font-medium">Run</span>
         <ToolName name="codemode" className="shrink-0 font-mono text-[12px]" />
         <CodemodeLine words={words} />
@@ -847,7 +856,7 @@ function ScriptCalls({ calls, timeOf }: { calls: readonly Step[]; timeOf: TimeOf
 const ScriptCall = memo(
   function ScriptCall({ step, timeOf }: { step: Step; timeOf: TimeOf }) {
     return (
-      <li className={cn('relative min-w-0', useArrival())}>
+      <li data-script-step={step.key} data-script-entries={step.entries.map(entry => entry.id).join('\n')} className={cn('relative min-w-0', useArrival())}>
         {step.kind === 'shell' ? null : <RowStamp at={atOf(step)} line="row" />}
         <StepBody step={step} timeOf={timeOf} ended={false} />
       </li>

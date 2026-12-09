@@ -645,12 +645,18 @@ export class Hobkins {
    */
   say(id, args) { return this.#say(id, args); }
 
+  /** A separately approved reply button can only start the next turn of this exact completed local conversation. */
+  sayApprovedReply(id, text, binding, guard) {
+    if (typeof guard !== 'function' || !binding) throw Error('No approved reply binding.');
+    return this.#say(id, { text }, undefined, { ...binding, guard });
+  }
+
   async sayOnCompute(id, args, expectedWorker) {
     if (!expectedWorker) throw Error('The window must identify the worker pairing it displayed.');
     return this.#say(id, args, expectedWorker);
   }
 
-  async #say(id, { text, noteId, sentAt, images, queue, workspace, from } = {}, expectedWorker) {
+  async #say(id, { text, noteId, sentAt, images, queue, workspace, from } = {}, expectedWorker, approved) {
     if (workspace !== undefined) throw Error('A workspace is chosen only when the conversation starts.');
     // Where the turn these words start begins: the user's Enter, when the window said when that was.
     const began = turnFrom(sentAt);
@@ -658,6 +664,11 @@ export class Hobkins {
     const unsendable = imagesProblem(images);
     if (unsendable) throw Error(unsendable);
     const pictures = images?.length ? { images } : {};
+    const checkApproved = (record, state) => {
+      if (!approved) return;
+      const source = state.runs[approved.run];
+      if (!approved.guard() || !record || record.state !== 'waiting' || record.run || record.turns !== approved.turn || record.createdAt !== approved.createdAt || record.cwd !== approved.cwd || record.waiting?.since !== approved.waitingSince || record.mode !== approved.mode || record.projectSessionTurn !== approved.projectSessionTurn || fingerprint(record.engine) !== fingerprint(approved.engine) || record.compute || record.workspaceGrant || approved.run !== turnRunId(id, record.turns) || source?.hobkin?.id !== id || source.hobkin.turn !== record.turns || turnStatus(source.status) !== 'completed' || source.result?.text !== approved.sourceReply || source.hobkin.asked !== approved.sourceAsked || this.closing.has(id)) throw Error('That reply approval no longer matches this turn. Nothing was sent.');
+    };
     let originalContext;
     const checkContext = record => {
       if (record?.handoff?.intent !== originalContext) throw Error('The project context changed. Review your message before sending it there.');
@@ -665,6 +676,7 @@ export class Hobkins {
     for (let tries = 0; tries < SAY_TRIES; tries++) {
       const state = await this.runtime.state();
       const record = live(state, id);
+      checkApproved(record, state);
       if (tries === 0) originalContext = record.handoff?.intent;
       else checkContext(record);
       if (record.workspaceGrant && !record.compute?.machine) throw Error('The original workspace grant is unavailable. Nothing was sent.');
@@ -687,6 +699,7 @@ export class Hobkins {
         const next = await this.change((hobkins, state) => {
           const current = hobkins[id];
           checkContext(current);
+          checkApproved(current, state);
           if (current?.state !== 'waiting') return null;
           checkDisplayedWorker(current.compute, expectedWorker);
           Object.assign(current, { state: 'working', turns: current.turns + 1, run: turnRunId(id, current.turns + 1), waiting: null, count: randomUUID() });
@@ -695,7 +708,7 @@ export class Hobkins {
           if (current.compute?.machine) admitChatTurn(state, current, asked, this.at(), noteId);
           return current;
         });
-        if (!next) continue;
+        if (!next) { if (approved) throw Error('That reply approval is stale. Nothing was sent.'); continue; }
         const turnFromSender = from?.kind === 'dream' && next.origin === 'dream' && asked.trimStart().startsWith('<hobkin-dream>') ? { kind: 'dream' } : null;
         if (!next.compute?.machine) this.startTurn(next, asked, turnFromSender, began, pictures);
         return { started: true, queued: false, run: next.run };
@@ -1328,9 +1341,10 @@ export class Hobkins {
     return (await keptCommands(record.sessionFile)) ?? [];
   }
 
-  async subagent(id, run, target) {
+  async subagent(id, run, target, guard) {
     const record = live(await this.runtime.state(), id);
     if (record.state !== 'working' || record.run !== run) throw Error('That turn is no longer working.');
+    if (guard && !guard()) throw Error('That subagent incarnation changed. Nothing was sent.');
     return this.runtime.controlSubagent(run, target);
   }
 

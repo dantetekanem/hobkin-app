@@ -66,6 +66,8 @@ export interface FollowControl {
   onScroll(): void
   /** Goes to the newest step and follows it again. */
   jumpToLatest(): void
+  /** Gives the native reading view its next scroll instead of following the end. */
+  holdReading(): void
   dispose(): void
 }
 
@@ -187,6 +189,7 @@ export function followEnd(element: HTMLElement, list: HTMLElement, { page, Obser
       gap = gapNow()
       onPinned(following)
     },
+    holdReading() { pin(false); clearTimeout(held); held = undefined },
     jumpToLatest() {
       // The click that asked for this is over, whether or not its release was heard: no drag is under way.
       dragging = false

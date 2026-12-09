@@ -111,7 +111,10 @@ import { UiDrive } from './ui-drive.ts'
 import { uiDriveHttp } from './ui-drive-http.ts'
 import { uiPreferencesHttp } from './ui-preferences-http.ts'
 import { preferenceWindowObserver } from './ui-preferences-window.ts'
-import { agentInventoryHttp } from './agent-inventory-http.ts'
+import { agentInventoryHttp, activeAgentIdentity } from './agent-inventory-http.ts'
+import { agentReplyHttp, type ReplySeat } from './agent-reply-control.ts'
+import { agentChildHttp, type ChildSeat } from './agent-child-control.ts'
+import { agentScheduleCancelHttp, type ScheduleCancelSeat } from './agent-schedule-control.ts'
 import { historyDiscoveryHttp } from './history-discovery-http.ts'
 import { agentOperatorSeat } from './agent-operator-seat.ts'
 import { agentLifecycleHttp } from './agent-lifecycle-http.ts'
@@ -706,6 +709,24 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   const serveAgentInventory = agentInventoryHttp(token, () => uiDrive.home, () => {
     if (!server || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || owner.app?.runtime.directory !== dataRootPath || resolveDataRoot(root) !== dataRootPath || owner.captureExecution()?.home !== root) return null
     return owner.snapshot
+  }, {
+    binding: () => {
+      const seat = operatorExecution()
+      return seat && { ...seat.directories, epoch: seat.execution.epoch }
+    },
+    scheduleRuns: async (target) => {
+      const seat = owner.captureExecution()
+      const read = scheduleRunsOf(seat?.app)
+      if (!seat || !read) return null
+      const result = await read(target)
+      return owner.captureExecution() === seat ? result : null
+    },
+    files: async (id) => {
+      const seat = owner.captureExecution()
+      if (!seat?.app.hobkins) return null
+      const result = await seat.app.hobkins.read(id)
+      return owner.captureExecution() === seat ? result : null
+    },
   })
   const workExecution = () => {
     const home = uiDrive.home
@@ -780,6 +801,38 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     const binding = operatorExecution()
     return binding && { home: binding.directories.home, root: binding.directories.dataRoot, epoch: binding.execution.epoch }
   }
+  const serveAgentReply = agentReplyHttp(token, () => {
+    const seat = operatorExecution()
+    if (!seat) return null
+    const { directories, execution } = seat
+    const hobkins = execution.app.hobkins as typeof execution.app.hobkins & { sayApprovedReply?: ReplySeat['send'] }
+    if (!hobkins?.sayApprovedReply) return null
+    return { ...directories, epoch: execution.epoch, snapshot: () => owner.snapshot ?? {},
+      read: id => hobkins.read(id), send: (id,text,binding,guard) => hobkins.sayApprovedReply!(id,text,binding,guard) }
+  }, desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined)
+  const serveAgentChild = agentChildHttp(token, () => {
+    const seat = operatorExecution()
+    if (!seat) return null
+    const { directories, execution } = seat
+    const hobkins = execution.app.hobkins as typeof execution.app.hobkins & { subagent?: ChildSeat['send'] }
+    if (!hobkins?.subagent) return null
+    return { ...directories, epoch: execution.epoch, snapshot: execution.app.snapshot,
+      send: (id, run, target, guard) => hobkins.subagent!(id, run, target, guard) }
+  }, desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined)
+  const serveAgentScheduleCancel = agentScheduleCancelHttp(token, () => {
+    const seat = operatorExecution()
+    if (!seat) return null
+    const { directories, execution } = seat
+    const app = execution.app as typeof execution.app & { captureScheduleCancellation?: ScheduleCancelSeat['cancellation'] }
+    if (!app.captureScheduleCancellation) return null
+    return { ...directories, epoch: execution.epoch, cancellation: (target, id, action) => {
+      const handle = target.kind === 'main' ? 'main:main' : target.kind === 'hobkin' ? `durable:${target.id}` : `job:${target.id}`
+      if (!activeAgentIdentity(owner.snapshot, handle)) return null
+      const captured = app.captureScheduleCancellation!(target, id, action)
+      if (!captured) return null
+      return { ...captured, cancel: guard => captured.cancel(() => guard() && activeAgentIdentity(owner.snapshot, handle)) }
+    } }
+  }, desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined)
   const serveMcpOperator = mcpOperatorHttp(token, mcpSeat, new McpOperator({ capture: mcpSeat, read: () => integrations.operatorRead() }))
   const ludicrousSeat = () => {
     const binding = operatorExecution()
@@ -1720,6 +1773,9 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       serveUiDrive(request, response) ||
       serveUiPreferences(request, response) ||
       serveAgentInventory(request, response) ||
+      serveAgentReply(request, response) ||
+      serveAgentChild(request, response) ||
+      serveAgentScheduleCancel(request, response) ||
       serveHistoryDiscovery(request, response) ||
       serveWorkInspect(request, response) ||
       serveWorkControl(request, response) ||

@@ -1,6 +1,11 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { followEnd, type FollowControl, type FollowStart } from './follow.ts'
 
+const mountedReaders = new WeakMap<HTMLElement, FollowControl>()
+export function holdMountedReading(element: HTMLElement): void {
+  mountedReaders.get(element)?.holdReading()
+}
+
 export interface Follow {
   /** The element that scrolls. */
   scroller: RefObject<HTMLDivElement | null>
@@ -13,6 +18,7 @@ export interface Follow {
   /** Goes to the newest step and follows it again. */
   jumpToLatest: () => void
   onScroll: () => void
+  holdReading: () => void
 }
 
 /**
@@ -34,20 +40,27 @@ export function useFollow({ start }: { start?: () => FollowStart | undefined } =
     const element = scroller.current
     const list = content.current
     if (!element || !list) return
+    if (element.dataset) element.dataset.agentTranscript = ''
+    const mark = (value: boolean) => { if (element.dataset) element.dataset.agentFollowing = String(value); setPinned(value) }
     const from = startFrom.current?.()
-    const follow = followEnd(element, list, { page: window, Observer: ResizeObserver, onPinned: setPinned, ...(from ? { start: from } : {}) })
+    mark(from?.following ?? true)
+    const follow = followEnd(element, list, { page: window, Observer: ResizeObserver, onPinned: mark, ...(from ? { start: from } : {}) })
     control.current = follow
+    mountedReaders.set(element, follow)
     return () => {
       follow.dispose()
+      mountedReaders.delete(element)
+      if (element.dataset) { delete element.dataset.agentTranscript; delete element.dataset.agentFollowing }
       if (control.current === follow) control.current = null
     }
   }, [])
 
   const onScroll = useCallback(() => control.current?.onScroll(), [])
+  const holdReading = useCallback(() => control.current?.holdReading(), [])
   const jumpToLatest = useCallback(() => control.current?.jumpToLatest(), [])
   const pinnedNow = useRef(pinned)
   pinnedNow.current = pinned
   const following = useCallback(() => control.current?.following ?? pinnedNow.current, [])
 
-  return { scroller, content, pinned, following, jumpToLatest, onScroll }
+  return { scroller, content, pinned, following, jumpToLatest, onScroll, holdReading }
 }

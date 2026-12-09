@@ -2,12 +2,13 @@ import { useCallback, useEffect, useMemo } from 'react'
 import { useStore } from 'zustand'
 import { FEED_STEPS, type ActivityEntry, type JobActivity } from '#shared/protocol/activity.ts'
 import { onWatchedChange, runCommand, useHost } from '@/lib/host/index.ts'
+import { nativeOwnerRead, nativeSavedPage } from './saved-authority.ts'
 import { OlderSteps, type OlderPages } from './older-pages.ts'
 
 /** The window's one keeper of older steps. A job's pages go once nothing on screen watches it. */
 const older = new OlderSteps({
-  before: (args) => runCommand('activity.before', args),
-  output: (args) => runCommand('activity.output', args),
+  before: (args) => nativeSavedPage(args.job, () => runCommand('activity.before', args)),
+  output: (args) => nativeOwnerRead(() => runCommand('activity.output', args)),
 })
 const stopKeeping = onWatchedChange((jobs) => older.keepOnly(jobs))
 import.meta.hot?.dispose(stopKeeping)

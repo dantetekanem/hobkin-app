@@ -514,3 +514,39 @@ test('open report accepts the canonical report and question IDs printed by repor
   }
   assert.deepEqual(requests.map(({body}) => body.action), ids.map(id => ({kind:'open-report', id})));
 });
+
+test('public agent detail commands require exact native receipt and never expose covered controls', async t => {
+  const owner='durable:deadbeef',child='teams:hobkin:deadbeef:1/call:one';let drift=false;
+  const {run,requests}=fixture(t,(_req,body,root)=>{
+    const {detail,id}=body.action,chosen=detail.kind==='child';
+    return Response.json({ok:true,windowId:'fixture-window',home:root,view:{screen:'agent',revision:2,visible:true,focus:null,overlay:chosen?'dialog':null,selection:null,overlayStack:chosen?['popover']:[],agentDetail:{owner:id,kind:detail.kind,id:drift?'wrong-row':detail.id}}});
+  });
+  for(const [flag,detail] of [['--step','tool:one'],['--child',child],['--files-open','1'],['--files-fold','1']]){
+    const result=await run('open','agent',owner,flag,detail,'--json');assert.equal(result.status,0,result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).view.agentDetail,{owner,kind:flag.slice(2),id:detail});
+  }
+  drift=true;assert.notEqual((await run('open','agent',owner,'--child',child)).status,0);
+  const n=requests.length;
+  for(const args of [['open','agent','Twin','--step','x'],['open','agent',owner,'--step','x','--child',child],['open','agent','main:main','--files-open','1']])assert.notEqual((await run(...args)).status,0);
+  assert.equal(requests.length,n);
+});
+
+test('activity navigation detail commands emit fixed native identities and redacted receipts', async t=>{
+  const owner='durable:deadbeef',runId='hobkin:deadbeef:1',entry=`${runId}/tool:two`;let wrong=false;
+  const {run,requests}=fixture(t,(_req,body,root)=>{
+    const {detail,id}=body.action;
+    return Response.json({ok:true,windowId:'fixture-window',home:root,view:{screen:'agent',revision:2,visible:true,focus:null,overlay:null,selection:null,overlayStack:[],agentDetail:{owner:id,kind:detail.kind,id:wrong?'other':detail.id}}});
+  });
+  for(const flag of ['--newest','--earlier','--skills','--schedules','--expand-all','--collapse-all']){
+    const result=await run('open','agent',owner,flag,'--json');assert.equal(result.status,0,result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).view.agentDetail,{owner,kind:flag.slice(2),id:'transcript'});
+  }
+  for(const flag of ['--saved-step','--saved-open','--entry-detail','--entry-more']){
+    const result=await run('open','agent',owner,flag,entry,'--json');assert.equal(result.status,0,result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).view.agentDetail,{owner,kind:flag.slice(2),id:entry});
+  }
+  wrong=true;assert.notEqual((await run('open','agent',owner,'--entry-detail',entry)).status,0);
+  const count=requests.length;
+  assert.notEqual((await run('open','agent',owner,'--newest','--entry-detail',entry)).status,0);
+  assert.equal(requests.length,count);
+});

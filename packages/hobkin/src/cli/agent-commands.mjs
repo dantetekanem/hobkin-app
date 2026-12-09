@@ -2,10 +2,20 @@ import { readFile, realpath } from 'node:fs/promises';
 import { basename, dirname, join, isAbsolute } from 'node:path';
 import { resolveDataRoot } from './migration/admission.mjs';
 import { runAgentInventory } from './agent-inventory.mjs';
+import { replyControl } from './agent-reply-control.mjs';
+import { childControl } from './agent-child-control.mjs';
+import { inspectOps, parseInspection, runInspection } from './agent-inspect.mjs';
 
 export const AGENT_COMMANDS_HELP = `  agents list [--kind main|durable|job] [--state STATE] [--json]  discover live agents
   agents show ID [--json]  read one exact kind-qualified identity
   agents tasks KIND:ID [--json]  inspect the retained native task list (read-only)
+  agents activity KIND:ID [--turn N] [--before CURSOR] [--json]  inspect retained structured activity
+  agents children KIND:ID [--json]  inspect retained descendants (read-only)
+  agents child message|interrupt|stop durable:ID CHILD --lifecycle ID [TEXT] [--json]  requires independent native approval
+  agents reply durable:ID --turn N OFFER [--json]  request an exact offered reply only after independent native approval
+  agents files durable:ID [--turn N] [--json]  inspect a completed turn's changed-file card and current reply offers
+  agent-schedules list|runs --owner KIND:ID [--json]  inspect owner-bound schedule states and history (read-only)
+  agent-schedules run|pause|resume|cancel ID --owner KIND:ID [--json]  control this exact schedule only after independent native approval
   agents rename ID NAME | change-model ID MODEL | change-effort ID LEVEL
   agents stop ID for-now|not-approved | force ID | end ID | reopen ID
   agents new --folder ABS|~ (--tier fast|mid|high|max | --engine pi|claude|antigravity [--model MODEL] [--effort LEVEL])
@@ -30,9 +40,10 @@ export function parseAgentCommands(args) {
   const words = [...args];
   const op = words.shift();
   if (helpWords.includes(op) && !words.length) return { help: true };
-  if (!['list', 'show', 'tasks', 'new', 'compute', ...verbs].includes(op)) invalid();
+  if (!['list', 'show', 'tasks', 'new', 'compute', ...inspectOps, ...verbs].includes(op)) invalid();
   if (words.length === 1 && helpWords.includes(words[0])) return { help: true };
   if (op === 'list' || op === 'show') return { inventory: [op, ...words] };
+  if (inspectOps.includes(op)) return parseInspection(op, words);
   const take = check => {
     const value = words.shift();
     if (typeof value !== 'string' || value.startsWith('--') || value === '-h' || !check(value)) invalid();
@@ -312,7 +323,9 @@ export async function runAgentCommands(root, args) {
   const ctx = await context(root);
   const { action, preview, json } = parsed;
   let result;
-  if (action.op === 'tasks') {
+  if (inspectOps.includes(action.op)) {
+    result = await runInspection(ctx, action);
+  } else if (action.op === 'tasks') {
     result = await taskRows(ctx, action.id);
   } else if (action.op === 'compute') {
     const data = await compute(ctx);
@@ -322,7 +335,32 @@ export async function runAgentCommands(root, args) {
   return json ? `${JSON.stringify(result)}\n` : `${JSON.stringify(result, null, 2)}\n`;
 }
 
+export async function writeAgentSchedules(root, args, output) {
+  if (args.length === 1 && helpWords.includes(args[0])) {
+    output.write('agent-schedules list|runs --owner KIND:ID [--json]\nagent-schedules run|pause|resume|cancel ID --owner KIND:ID [--json]  requires independent native approval.\n');
+    return 0;
+  }
+  if (['cancel', 'run', 'pause', 'resume'].includes(args[0])) {
+    const [op, id, flag, owner, ...rest] = args;
+    const expected = op === 'cancel' ? 'cancelled' : `${op}-requested`;
+    if (!/^[a-f0-9]{8}$/.test(id ?? '') || flag !== '--owner' || !safeHandle.test(owner ?? '') || rest.length > 1 || rest.length === 1 && rest[0] !== '--json') invalid();
+    const ctx = await context(root);
+    const { ok, status, body } = await ctx.request(`/agent-schedules/${op}`, { owner, id }, '', 180000);
+    if (status === 404) throw Error('Agent schedule action unsupported on this host.');
+    if (!ok && body?.ok === false && ['invalid','forbidden','unauthorized','unavailable','unsupported','stale','busy','declined','indeterminate'].includes(body.code)) throw Error(`Agent schedule action: ${body.code}.`);
+    if (!ok || body?.ok !== true || body.status !== expected || body.home !== ctx.home || body.owner !== owner || body.id !== id || JSON.stringify(body).includes(ctx.token)) badReceipt();
+    const result = { status: expected, owner, id };
+    output.write(`${JSON.stringify(result, null, rest.length ? 0 : 2)}\n`);
+    return 0;
+  }
+  const [op, flag, owner, ...rest] = args;
+  if (!['list', 'runs'].includes(op) || flag !== '--owner' || !safeHandle.test(owner ?? '') || rest.length > 1 || rest.length === 1 && rest[0] !== '--json') invalid();
+  return writeAgentCommand(root, [`schedule-${op}`, owner, ...rest], output);
+}
+
 export async function writeAgentCommand(root, args, output) {
+  if (args[0] === 'reply') { output.write(await replyControl(await context(root), args.slice(1))); return 0; }
+  if (args[0] === 'child') { output.write(await childControl(await context(root), args.slice(1))); return 0; }
   try {
     output.write(await runAgentCommands(root, args));
     return 0;

@@ -1,4 +1,5 @@
 import { agentSlashLenses } from '@/app/chat-window.ts'
+import { nativeEntryMatches } from '@/features/agent-activity/saved-authority.ts'
 import { contextsOf, currentContext } from '#shared/protocol/context.ts'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { focusAgentsDock } from '@/app/AgentsDock.tsx'
@@ -203,7 +204,7 @@ function ExchangeSteps({ agentId, split, hue, question, waiting, idle }: Exchang
   const rows = useMemo(() => withRuns(items, runs, itemTime), [items, runs])
   // A long run draws only its newest steps, with a row above them for the ones before (newest.ts). Once every step held
   // is drawn, the row reads older ones, and the step being read stays where it was when they come.
-  const newest = useNewest(agentId, rows)
+  const newest = useNewest(agentId, rows, { scroller: scroll.scroller, matches: (row, run, id) => run === job && 'entries' in row && row.entries.some(entry => nativeEntryMatches(run, entry, id)) })
   const earlier = earlierRow(newest.earlier, { more: older.more, loading: older.loading, mayHaveOlder: job !== null && mayHaveOlder(activity?.entries) })
   const holdPlace = useReadingPlace(scroll.scroller, older.steps)
   const showEarlier = () => {
@@ -316,7 +317,7 @@ function WindowedExchange({ agentId, split, hue, question, waiting, idle }: Exch
     return question ? [{ kind: 'question', key: 'question', question }, ...steps] : steps
   }, [items, runs, question])
   const estimate = useCallback((row: RunRow, width: number) => runRowHeight(row, width, split), [split])
-  const list = useWindowedList({ name: agentId, rows, keyOf: runRowKey, estimate, spacing: RUN_SPACING })
+  const list = useWindowedList({ name: agentId, rows, keyOf: runRowKey, estimate, spacing: RUN_SPACING, activityIdentity: (row, run, id) => run === job && 'entries' in row && row.entries.some(entry => nativeEntryMatches(run, entry, id)) })
   const { scroll } = list
 
   // The run's older steps go before its first step: the pages read so far, then the feed.
