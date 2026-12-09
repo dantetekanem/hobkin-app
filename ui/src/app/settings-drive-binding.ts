@@ -12,7 +12,7 @@ const blocked = (view: Observation) => Boolean(view.overlay || view.overlayStack
  * supplies the current revision and the existing authenticated request's abort signal. */
 export async function runSettingsDriveAction(action: LiveSettingsAction, signal: AbortSignal, observe: () => Observation, revision: () => number, apply: Apply): Promise<UiDriveSettingsView | undefined> {
   if (!isUiDriveSettingsAction(action)) return undefined
-  const identity = action.kind === 'open-settings' ? {kind: action.kind} : {kind: action.kind, key: action.key}
+  const identity = 'key' in action ? {kind: action.kind, key: action.key} : {kind: action.kind}
   const failure = (status: Exclude<LiveSettingsStatus, 'applied'>): UiDriveSettingsView => ({
     screen: 'unavailable', revision: revision(), visible: false, focus: null, overlay: null, selection: null,
     settings: {...identity, status},
@@ -31,8 +31,9 @@ export async function runSettingsDriveAction(action: LiveSettingsAction, signal:
   if (!usable(after)) return failure('unavailable')
   if (blocked(after)) return failure('pending')
   if (action.kind === 'open-settings' && (after.screen !== 'settings' || after.focus !== 'screen')) return failure('pending')
+  if (action.kind === 'close-settings' && (before.screen !== 'settings' || !result.returnedTo || after.screen !== result.returnedTo || before.owner === after.owner)) return failure('pending')
   return {
-    screen: action.kind === 'open-settings' ? 'settings' : 'settings-preference', revision: revision(), visible: true,
+    screen: action.kind === 'open-settings' ? 'settings' : action.kind === 'close-settings' && result.returnedTo ? result.returnedTo : 'settings-preference', revision: revision(), visible: true,
     focus: action.kind === 'open-settings' ? 'screen' : null, overlay: null, selection: null, settings: receipt,
   }
 }

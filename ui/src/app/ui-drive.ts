@@ -174,7 +174,7 @@ interface WindowPort {
   integrationControls?(action: Extract<UiDriveShellAction,{op:'integration-controls'|'integration-choose'}>, before:UiDriveObservation, current:()=>UiDriveObservation|undefined): Promise<{view:NonNullable<UiDriveView['integrationControls']>; navigation?:UiDriveView['integrationNavigation']}|undefined>
   integrationCapabilities?(id: string, observed: UiDriveObservation): UiDriveView['integrationCapabilities']
   applyPresentation?(action:PresentationAction, signal:AbortSignal):Promise<PresentationReceipt>
-  ownPresentationOverlay?(owner:'stats'|'verbs',opening?:boolean):boolean
+  ownPresentationOverlay?(owner:'stats'|'verbs'|'directions-editor',opening?:boolean):boolean
   applyLiveSettings?(action: LiveSettingsAction, signal: AbortSignal): Promise<LiveSettingsReceipt>
   takeover?(): number
   wait(): Promise<void>
@@ -1365,6 +1365,7 @@ export function createUiDrive(port: WindowPort) {
     }
     if (isPresentationAction(action)) {
       const stats = action.kind === 'stats-open' || action.kind === 'stats-show'
+      const directions = action.kind === 'directions-editor'
       const opensSettings = presentationNavigatesSettings(action)
       const result = (presentation:PresentationReceipt): UiDriveResult => {
         const applied = presentation.status === 'applied'
@@ -1374,8 +1375,10 @@ export function createUiDrive(port: WindowPort) {
       const failure = (status:'pending'|'unavailable') => result({...action,status})
       if (!port.applyPresentation || !before.visible) return failure('unavailable')
       const statsOwns = (opening=false) => stats && Boolean(port.ownPresentationOverlay?.('stats',opening))
-      const ownsOverlay = (opening=false) => statsOwns(opening) || (action.kind.startsWith('working-verbs-') && Boolean(port.ownPresentationOverlay?.('verbs',opening)))
+      const directionsOwns = () => directions && Boolean(port.ownPresentationOverlay?.('directions-editor'))
+      const ownsOverlay = (opening=false) => directionsOwns() || statsOwns(opening) || (action.kind.startsWith('working-verbs-') && Boolean(port.ownPresentationOverlay?.('verbs',opening)))
       if ((protectedView(before)||before.surface) && !ownsOverlay()) return failure(action.kind==='stats-show'?'unavailable':'pending')
+      if (directions && (before.screen!=='settings'||!directionsOwns())) return failure('unavailable')
       if (!currentWindow(before) && !ownsOverlay()) return failure('unavailable')
       const routeAt = routeChanges, intentAt = port.takeover?.(), controller = settingsController = new AbortController()
       const mayNavigate = opensSettings && before.screen !== 'settings'
@@ -1404,7 +1407,7 @@ export function createUiDrive(port: WindowPort) {
         const after = capture()
         if (!ready()) return stale()
         if (controller.signal.aborted || !routeOK(after)) return failure('unavailable')
-        if (receipt.status==='applied' && (stats ? !statsOwns() : (!currentWindow(after)||protectedView(after)||after.surface||after.screen!=='settings'))) return failure('unavailable')
+        if (receipt.status==='applied' && (directions ? !directionsOwns() || after.screen!=='settings' : stats ? !statsOwns() : (!currentWindow(after)||protectedView(after)||after.surface||after.screen!=='settings'))) return failure('unavailable')
         if ('result' in receipt && !stats && (after.screen!=='settings'||(!ownsOverlay() && !currentWindow(after)))) return failure('unavailable')
         return result(receipt)
       } catch { return failure('unavailable') }
@@ -1422,7 +1425,7 @@ export function createUiDrive(port: WindowPort) {
       const observe = () => {
         if (first) { first = false; return before }
         const next = capture()
-        const routeValid = action.kind === 'open-settings' && before.screen !== 'settings' ? routeChanges <= routeAt + 1 && next.screen === 'settings' : routeChanges === routeAt && next.owner === before.owner && next.routeKey === before.routeKey
+        const routeValid = action.kind === 'close-settings' && before.screen==='settings' ? routeChanges === routeAt + 1 && next.screen !== 'settings' && next.owner !== before.owner : action.kind === 'open-settings' && before.screen !== 'settings' ? routeChanges <= routeAt + 1 && next.screen === 'settings' : routeChanges === routeAt && next.owner === before.owner && next.routeKey === before.routeKey
         if (disposed || signal?.aborted || !routeValid || intentAt !== port.takeover?.() || interruption !== safeAt || next.screen !== port.currentScreen() || (next.routeKey !== undefined && next.routeKey !== currentRoute())) return {...next, owner: null}
         return next
       }
@@ -1430,7 +1433,9 @@ export function createUiDrive(port: WindowPort) {
       // ownership, or a non-navigating request loses its mounted owner/route.
       watchSettings = (next) => {
         if (disposed || signal?.aborted || intentAt !== port.takeover?.() || !next.visible || protectedView(next) || next.surface ||
-          (action.kind === 'open-settings' && before.screen !== 'settings'
+          (action.kind === 'close-settings' && before.screen==='settings'
+            ? routeChanges > routeAt + 1 || (routeChanges===routeAt && currentRoute()!==before.routeKey)
+            : action.kind === 'open-settings' && before.screen !== 'settings'
             ? routeChanges > routeAt + 1 || (currentRoute() !== before.routeKey && port.currentScreen() !== 'settings')
             : routeChanges !== routeAt || next.owner !== before.owner || next.routeKey !== before.routeKey)) controller.abort()
       }

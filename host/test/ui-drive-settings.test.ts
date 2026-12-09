@@ -40,6 +40,13 @@ test('closed settings grammar and strictly request-bound receipts', async t => {
   assert.equal((await run(action, {...view, revision: 2})).ok, false)
   const result = await run(action, {...view, revision: 4, screen: 'unavailable', visible: false, settings: {kind: action.kind, key: action.key, status: 'pending'}})
   assert.ok(result.ok && result.view.settings?.status === 'pending')
+  const close={kind:'close-settings'} as const
+  const returned={screen:'reports',revision:5,visible:true,focus:null,overlay:null,selection:null,settings:{...close,status:'applied',returnedTo:'reports'}}
+  assert.equal((await run({kind:'state'},returned)).ok,false)
+  assert.equal((await run(close,{...returned,screen:'home'})).ok,false)
+  assert.equal((await run(close,returned)).ok,true)
+  assert.equal((await run(close,{...returned,revision:4})).ok,false)
+  assert.equal((await drive.run({...close,screen:'home'} as LiveSettingsAction,drive.home!)).ok,false)
 })
 
 test('public HTTP cannot dispatch refresh; CLI open has only reviewed section IDs', async t => {
@@ -64,5 +71,9 @@ test('public HTTP cannot dispatch refresh; CLI open has only reviewed section ID
   assert.deepEqual(parsed, {action:{kind:'open-settings',section:'movement'},json:true})
   assert.equal((await request(parsed.action)).status,503)
   assert.deepEqual(dispatched,[parsed.action])
+  assert.deepEqual(parseUiDrive('settings',['close','--json']),{action:{kind:'close-settings'},json:true})
+  assert.deepEqual(parseUiDrive('settings',['back']),{action:{kind:'close-settings'},json:false})
+  assert.equal((await request({kind:'close-settings'})).status,503)
+  assert.equal((await request({kind:'close-settings',target:'home'})).status,400)
   for (const args of [['settings','--section','../secret'], ['settings','--section','movement','--section','sound'], ['home','--section','sound']]) assert.throws(() => parseUiDrive('open',args))
 })

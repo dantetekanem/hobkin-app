@@ -1,4 +1,5 @@
 import { inSoundQuietHours, type SoundQuietHours } from '#shared/protocol/ui-settings.ts'
+import type { SoundPreviewResult } from 'hobkin/src/cli/sound-preview-contract.mjs'
 import { useSettings, type SoundStyle } from '../settings/store.ts'
 import { playTones } from './player.ts'
 import { mayPlay, tonesOf, type SoundName } from './sounds.ts'
@@ -47,12 +48,37 @@ function contextNow(): AudioContext | null {
   return context
 }
 
-function sound(audio: AudioContext, name: SoundName, detail: { word?: string } | undefined, at: number): void {
-  if (!allowed(name)) return
+function sound(audio: AudioContext, name: SoundName, detail: { word?: string } | undefined, at: number, now = Date.now()): boolean {
+  if (!isSoundAllowed(name, useSettings.getState(), now)) return false
   const key = alert(name) ? 'chime' : name
-  if (!mayPlay(name, at, playedAt.get(key))) return
+  if (!mayPlay(name, at, playedAt.get(key))) return false
   playedAt.set(key, at)
   playTones(audio, tonesOf(name, detail))
+  return true
+}
+
+/** Explicit preview uses the same policy, cue, player and cooldown as ordinary sounds.
+ * A remote request never wakes audio or queues a deferred play. A real press may use
+ * the page's normal audio wake mechanism; if it is still suspended, press again. */
+export function previewSound(humanPress = false): SoundPreviewResult {
+  const state = useSettings.getState()
+  const cue = state.soundStyle === 'lively' ? 'hop' : 'chime'
+  const wallTime = Date.now()
+  if (!state.sound) return { cue, outcome: 'muted', reason: 'disabled' }
+  if (inSoundQuietHours(state.soundQuietHours, wallTime)) return { cue, outcome: 'muted', reason: 'quiet-hours' }
+  if (!isSoundAllowed(cue, state, wallTime)) return { cue, outcome: 'blocked', reason: 'focus' }
+  try {
+    const audio = humanPress ? contextNow() : context
+    if (!audio || audio.state === 'closed') {
+      if (typeof (page.AudioContext ?? page.webkitAudioContext) !== 'function') return { cue, outcome: 'blocked', reason: 'audio-unavailable' }
+      return { cue, outcome: 'awaiting-user', reason: 'audio-activation' }
+    }
+    if (audio.state !== 'running') return { cue, outcome: 'awaiting-user', reason: 'audio-activation' }
+    if (!sound(audio, cue, undefined, performance.now(), wallTime)) return { cue, outcome: 'blocked', reason: 'cooldown' }
+    return { cue, outcome: 'played', reason: 'scheduled' }
+  } catch {
+    return { cue, outcome: 'blocked', reason: 'audio-unavailable' }
+  }
 }
 
 /** Plays a sound if sound is on and the page may play audio. Never throws, and does nothing on a server or in a test. */
@@ -62,7 +88,7 @@ export function play(name: SoundName, detail?: { word?: string }): void {
     const audio = contextNow()
     if (!audio) return
     const asked = performance.now()
-    if (audio.state === 'running') return sound(audio, name, detail, asked)
+    if (audio.state === 'running') { sound(audio, name, detail, asked); return }
     // The page starts audio suspended until the user does something. Before then nothing plays, and nothing waits to
     // burst out later: only a sound asked for in the very press that starts audio gets through.
     audio

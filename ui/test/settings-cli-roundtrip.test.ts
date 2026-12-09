@@ -5,6 +5,8 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { createStore } from 'zustand/vanilla'
 import { DEV_UI_ORIGIN } from '../../host/src/access.ts'
 import { afterTest, hostFor, temporaryDirectory } from '../../host/test/support.ts'
@@ -16,13 +18,13 @@ const cli = fileURLToPath(new URL('../../packages/hobkin/src/cli/main.mjs', impo
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const isolatedProcess = 'HOBKIN_SETTINGS_CLI_ROUNDTRIP_ISOLATED'
 
-test('public settings journey: committed section, live store read, exact save and reset without policy changes', { timeout: 60000 }, async t => {
+test('public settings journey: committed section, live store read, exact save and reset without policy changes', { timeout: 90000 }, async t => {
   // client.ts captures the window's singleton on first import. A prior test file may have loaded it
   // with its own store, so run this real-socket scenario in a clean module graph, not against a mock.
   if (process.env[isolatedProcess] !== '1') {
     const child = await new Promise<{ code: number; out: string; err: string }>(resolve => {
       execFile(process.execPath, ['test', fileURLToPath(import.meta.url)], {
-        timeout: 30_000,
+        timeout: 70_000,
         env: { ...process.env, [isolatedProcess]: '1' },
       }, (error, out, err) => resolve({ code: error ? 1 : 0, out, err }))
     })
@@ -71,12 +73,21 @@ test('public settings journey: committed section, live store read, exact save an
   const { useTour } = await import('../src/features/tour/store.ts')
   const { useVoice } = await import('../src/features/voice/store.ts')
   const { useSettings } = await import('../src/features/settings/store.ts')
+  const { watchPresentationAttributes,watchBackgroundOpacity }=await import('../src/app/window-presentation.ts')
+  const { watchAway }=await import('../src/app/away.ts')
+  const { MessageList }=await import('../src/features/chat/MessageList.tsx')
+  const { isStill }=await import('../src/app/still-rule.ts')
   const { startFileSettings, readFileSettingsLive } = await import('../src/features/settings/start-file-sync.ts')
   // Import window modules before installing the miniature DOM; styling packages may insert CSS at import time.
   await import('../src/app/ui-drive-window.ts')
   const priorDocument = Object.getOwnPropertyDescriptor(globalThis,'document')
   Object.defineProperty(globalThis,'document',{configurable:true,value:page.document})
   afterTest(t,()=>{if(priorDocument)Object.defineProperty(globalThis,'document',priorDocument);else Reflect.deleteProperty(globalThis,'document')})
+  const attrs=new Set<string>(), properties=new Map<string,string>(), datasets=page.document.documentElement.dataset
+  Object.assign(page.document.documentElement,{style:{setProperty:(name:string,value:string)=>properties.set(name,value)},toggleAttribute:(name:string,force:boolean)=>{if(force)attrs.add(name);else attrs.delete(name)}})
+  Object.assign(page.document,{getAnimations:()=>[]})
+  let stopAttributes=watchPresentationAttributes(),stopOpacity=watchBackgroundOpacity(),stopAway=watchAway({document:page.document,window:page.document.defaultView!})
+  afterTest(t,()=>{stopAttributes();stopOpacity();stopAway()})
   const previous = [useView.getState(),useSetup.getState(),useTour.getState(),useVoice.getState(),useSettings.getState()] as const
   afterTest(t,()=>{useView.setState(previous[0],true);useSetup.setState(previous[1],true);useTour.setState(previous[2],true);useVoice.setState(previous[3],true);useSettings.setState(previous[4],true)})
   useView.setState({screen:'home',spotlight:false,veil:null,trail:[]}); useSetup.setState({open:false});useTour.setState({open:false});useVoice.setState({open:false})
@@ -87,7 +98,7 @@ test('public settings journey: committed section, live store read, exact save an
   const mount = (screen:string) => {
     if(root)root.isConnected=false
     for(const node of nodes.values()) node.isConnected=false
-    nodes.clear(); page.mount(screen)
+    nodes.clear(); page.mount(screen==='project'?`project:${useView.getState().project}`:screen)
     if(screen!=='settings')return
     const main=query('[data-active-canvas-screen]') as unknown as ReturnType<typeof page.element>
     const owner=main.querySelector('[data-canvas-screen]')!
@@ -104,7 +115,7 @@ test('public settings journey: committed section, live store read, exact save an
     page.changed()
   }
   afterTest(t,useView.subscribe((next,prev)=>{if(next.screen!==prev.screen)queueMicrotask(()=>mount(next.screen))}))
-  afterTest(t,startFileSettings())
+  let stopFile=startFileSettings();afterTest(t,()=>stopFile())
   afterTest(t,()=>connection.stop())
   connection.start()
   await new Promise<void>((resolve,reject)=>{
@@ -146,6 +157,7 @@ test('public settings journey: committed section, live store read, exact save an
   assert.deepEqual(saved.window,{status:'applied',version:saved.version})
   assert.deepEqual(saved.effective,{status:'not observed'})
   assert.deepEqual(JSON.parse(readFileSync(path,'utf8')),{...original,movement:'lively'})
+  assert.equal(datasets.motion,'lively');assert.equal(isStill(useSettings.getState().movement,true),false)
   assert.equal(useSettings.getState().movement,'lively');assert.equal((await live()).window.value,'lively')
   const bytes=readFileSync(path)
   assert.match(await failure('settings','set','movement','still','--if-version',initial),/stale|conflict/i)
@@ -154,7 +166,7 @@ test('public settings journey: committed section, live store read, exact save an
   assert.equal(reset.status,'saved');assert.equal(reset.version,hash(readFileSync(path)))
   assert.deepEqual(reset.window,{status:'applied',version:reset.version})
   const effective=await live();assert.equal(effective.status,'unset');assert.deepEqual(effective.window,{status:'applied',value:'system'})
-  assert.equal(useSettings.getState().movement,'system')
+  assert.equal(useSettings.getState().movement,'system');assert.equal(datasets.motion,'system');assert.equal(isStill(useSettings.getState().movement,true),true);assert.equal(isStill(useSettings.getState().movement,false),false)
   const {movement:_, ...remaining}=original
   assert.deepEqual(JSON.parse(readFileSync(path,'utf8')),remaining)
   for(const args of [['--section','unknown-section'],['--section'],['--section','movement','--section','movement']]) await failure('open','settings',...args)
@@ -188,6 +200,97 @@ test('public settings journey: committed section, live store read, exact save an
   await failure('open','settings','--section','backup')
   assert.equal((await success('backup','status')).status,'read')
   page.dialog(false)
+  // Close never fabricates a destination or focus. It returns the recorded native screen and waits for the new owner.
+  const originalFocusCalls=page.focusCalls()
+  const closed=await success('settings','close')
+  assert.deepEqual(closed.view.settings,{kind:'close-settings',status:'applied',returnedTo:'home'})
+  assert.equal(page.mounted(),'home');assert.equal(closed.view.focus,null);assert.equal(page.focusCalls(),originalFocusCalls)
+  const missing=await success('settings','back');assert.equal(missing.view.settings.status,'unavailable')
+  useView.getState().openMenuScreen('reports')
+  await success('open','settings','--section','movement')
+  const field=page.element();field.parentElement=root!;field.matches=selector=>selector.includes('input');field.focus()
+  assert.equal((await success('settings','back')).view.settings.status,'pending')
+  await failure('open','settings','--section','movement')
+  assert.equal(page.activeElement(),field)
+  assert.equal(page.mounted(),'settings')
+  assert.deepEqual((await live()).window,{status:'pending'})
+  const dirtySave=await success('settings','set','typeFace','figtree','--if-version',await revision())
+  assert.deepEqual(dirtySave.window,{status:'pending'});assert.equal(datasets.type,'space-grotesk')
+  nodes.get('movement')!.focus()
+  assert.equal((await success('settings','reset','typeFace','--if-version',dirtySave.version)).window.status,'applied')
+  const back=await success('settings','back');assert.deepEqual(back.view.settings,{kind:'close-settings',status:'applied',returnedTo:'reports'})
+  assert.equal(page.mounted(),'reports')
+  await success('open','settings','--section','movement')
+  useView.setState({settingsReturn:null})
+  const noReturn=await success('settings','back');assert.equal(noReturn.view.settings.status,'unavailable');assert.equal(page.mounted(),'settings')
+  useView.setState({settingsReturn:'reports'})
+  assert.equal((await success('settings','close')).view.settings.returnedTo,'reports')
+  useView.getState().openProject('synthetic-project')
+  await success('open','settings','--section','movement')
+  assert.equal(useView.getState().settingsReturn,'project')
+  useView.setState({project:'different-project'})
+  assert.equal((await success('settings','close')).view.settings.status,'pending');assert.equal(page.mounted(),'settings')
+  useView.setState({project:'synthetic-project'})
+  const projectReturn=await success('settings','close');assert.deepEqual(projectReturn.view.settings,{kind:'close-settings',status:'applied',returnedTo:'project'})
+  assert.equal(page.mounted(),'project:synthetic-project');assert.equal(projectReturn.view.focus,null)
+  assert.ok(!JSON.stringify(projectReturn).includes('synthetic-project'))
+
+  // The same authenticated CAS drive exercises real CSS attributes/style, idle animation consumer and chat reveal branch.
+  type VisualValues = {movement:'system'|'still'|'lively';animationIdleSeconds:number;messageReveal:'natural'|'blocks';typeFace:'space-grotesk'|'figtree';fontSize:'default'|'large';backgroundOpacity:number}
+  const entry={kind:'message',role:'assistant',state:'writing',key:'live:0',text:'Unfinished paragraph ',at:null} as const
+  const drawReply=()=>{
+    // React's server renderer reads Zustand's initial snapshot; supply the actually hydrated store choice
+    // for this real component render, without substituting or reimplementing the message consumer.
+    const snapshot=useSettings.getInitialState(), prior=snapshot.messageReveal
+    snapshot.messageReveal=useSettings.getState().messageReveal
+    try {return renderToStaticMarkup(createElement(MessageList,{days:[{key:'today',label:'Today',entries:[entry]}],epoch:1,scroll:{pinned:true,scroller:{current:null},content:{current:null},jumpToLatest(){},stick(){},scrollByPage(){},onScroll(){}},empty:''}))}
+    finally {snapshot.messageReveal=prior}
+  }
+  const waitResting=()=>new Promise<void>((resolve,reject)=>{
+    if(attrs.has('data-resting'))return resolve()
+    const root=page.document.documentElement, toggle=root.toggleAttribute.bind(root)
+    const timeout=setTimeout(()=>{root.toggleAttribute=toggle;reject(Error('idle consumer did not rest'))},3000)
+    root.toggleAttribute=(name:string,force?:boolean)=>{const result=toggle(name,force);if(name==='data-resting'&&force){clearTimeout(timeout);root.toggleAttribute=toggle;resolve()}return result}
+  })
+  const assertVisual=(v:VisualValues)=>{
+    assert.equal(datasets.motion,v.movement);assert.equal(datasets.type,v.typeFace);assert.equal(datasets.fontSize,v.fontSize)
+    assert.equal(properties.get('--hb-opacity'),String(v.backgroundOpacity))
+    assert.equal(drawReply().includes('Unfinished paragraph'),v.messageReveal==='natural')
+    assert.equal(attrs.has('data-resting'),v.animationIdleSeconds===1)
+  }
+  const visualDefaults:VisualValues={movement:'system',animationIdleSeconds:30,messageReveal:'natural',typeFace:'space-grotesk',fontSize:'default',backgroundOpacity:1}
+  page.document.defaultView!.dispatchEvent(new Event('keydown'))
+  assertVisual(visualDefaults)
+  const visual:VisualValues={movement:'still',animationIdleSeconds:1,messageReveal:'blocks',typeFace:'figtree',fontSize:'large',backgroundOpacity:.4}
+  const list=await success('settings','list')
+  assert.ok(JSON.stringify(list).includes('animationIdleSeconds') && JSON.stringify(list).includes('figtree'))
+  let version=await revision()
+  for(const [key,value] of Object.entries(visual)) {
+    const row=await success('settings','set',key,String(value),'--if-version',version)
+    assert.deepEqual(row.window,{status:'applied',version:row.version});version=row.version
+    const state=await success('settings','get',key,'--live')
+    assert.equal(state.window.value,value);assert.equal(state.schema.source,'window-preference');assert.equal(state.schema.default,visualDefaults[key as keyof VisualValues])
+  }
+  await waitResting();assertVisual(visual);assert.equal(isStill(useSettings.getState().movement,false),true)
+  assert.deepEqual(JSON.parse(readFileSync(path,'utf8')),{...remaining,...visual})
+  // Simulate a fresh window's local preference cache and remount the real consumers + file sync against the same synthetic home.
+  stopFile();stopAttributes();stopOpacity();stopAway()
+  useSettings.setState(visualDefaults)
+  stopAttributes=watchPresentationAttributes();stopOpacity=watchBackgroundOpacity();stopAway=watchAway({document:page.document,window:page.document.defaultView!})
+  const hydrated=new Promise<void>((resolve,reject)=>{
+    const timeout=setTimeout(()=>{off();reject(Error('fixture reload did not hydrate'))},5000)
+    const off=useSettings.subscribe(state=>{if(state.typeFace==='figtree'&&state.fontSize==='large'){clearTimeout(timeout);off();resolve()}})
+  })
+  stopFile=startFileSettings();await hydrated
+  // The idle consumer schedules the new 1s deadline from the fresh window's presence clock, not the previous timer.
+  await waitResting()
+  assertVisual(visual)
+  for(const key of Object.keys(visual)) {
+    const row=await success('settings','reset',key,'--if-version',version);version=row.version
+    assert.deepEqual(row.window,{status:'applied',version:row.version})
+  }
+  page.document.defaultView!.dispatchEvent(new Event('keydown'))
+  assertVisual(visualDefaults);assert.deepEqual(JSON.parse(readFileSync(path,'utf8')),remaining)
   assert.equal(archiveCalls,0)
   assert.deepEqual(readFileSync(join(home,'config.json')),config);assert.equal(modelCalls,0)
 })

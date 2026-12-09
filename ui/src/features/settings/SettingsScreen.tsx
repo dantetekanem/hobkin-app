@@ -59,6 +59,8 @@ import { usageSwitch, useUsageUpload } from './usage-upload.ts'
 import { readWorkingVerbs, verbsOf, WORKING_ACTIONS } from './working-verbs.ts'
 import { WorkingVerbsSheet } from './WorkingVerbsSheet.tsx'
 import { VoiceTile } from './VoiceTile.tsx'
+import { previewSound } from '../sound/index.ts'
+import { soundPreviewMessage } from './sound-preview.ts'
 
 /**
  * Settings, as hobkin's desk: each setting is a small living scene, and the scene is the control.
@@ -787,7 +789,7 @@ const SOUND_CHOICES: readonly { value: 'on' | 'off'; label: string }[] = [
   { value: 'off', label: 'Off' },
 ]
 
-/** hobkin's little sounds (features/sound). Choosing On plays one, so the user hears what they chose. */
+/** hobkin's little sounds (features/sound). Preview is explicit and respects the current choice. */
 function SoundTile() {
   const sound = useSettings((state) => state.sound)
   const setSound = useSettings((state) => state.setSound)
@@ -796,6 +798,7 @@ function SoundTile() {
   const quietHours = useSettings((state) => state.soundQuietHours)
   const setQuietHours = useSettings((state) => state.setSoundQuietHours)
   const mutedNow = sound && inSoundQuietHours(quietHours)
+  const [previewMessage, setPreviewMessage] = useState('')
 
   return (
     <Rise className="col-span-3 @max-[820px]:col-span-2">
@@ -813,6 +816,12 @@ function SoundTile() {
             <p className="max-w-[34ch] text-[12px] text-muted-foreground">{!sound ? 'hobkin makes no sound.' : style === 'basic' ? 'Chimes for notifications and questions.' : 'Chimes and hobkin’s reactions. Typing and navigation stay quiet.'}</p>
           </div>
           <Hob mood={mutedNow ? 'sleepy' : sound ? 'listening' : 'idle'} size={56} />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="sm" data-stop="" data-sound-preview="" onClick={event => {
+            if (event.isTrusted) setPreviewMessage(soundPreviewMessage(previewSound(true)))
+          }}>Preview sound</Button>
+          <span role="status" className="text-[12px] text-muted-foreground">{previewMessage}</span>
         </div>
         {sound && (
           <div className="flex flex-col gap-2.5 border-t border-border pt-3">

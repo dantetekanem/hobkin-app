@@ -14,6 +14,8 @@ import { isPetsAction } from 'hobkin/src/cli/pets-settings-contract.mjs'
 import { isThemesAction } from 'hobkin/src/cli/themes-settings-contract.mjs'
 import { isColorVerbsAction } from 'hobkin/src/cli/color-verbs-settings-contract.mjs'
 import { applyPetsSettings } from '@/features/settings/pets-settings-window.ts'
+import { isDirectionsEditorAction } from 'hobkin/src/cli/directions-editor-contract.mjs'
+import { applyDirectionsEditor } from '@/features/settings/directions-editor-window.ts'
 import { applyReadingsSettings } from '@/features/settings/readings-settings-window.ts'
 import { applyThemesSettings } from '@/features/settings/themes-settings-window.ts'
 import { applyColorVerbsSettings } from '@/features/settings/color-verbs-settings-window.ts'
@@ -388,11 +390,12 @@ export function createMountedUiDrive(page: Document = document) {
       const appearing=(node:HTMLElement):boolean => opening && node.isConnected && node.getClientRects().length>0 && node.hasAttribute('data-starting-style') && !node.closest('[hidden],[inert],[aria-hidden="true"],[data-ending-style]')
       const painted=(node:HTMLElement|null|undefined):node is HTMLElement => drawn(node,true) || Boolean(node && appearing(node))
       const layers=observedOverlays(page,painted), node=layers.top?.node
-      return Boolean(layers.stack.length===1 && layers.top?.kind==='dialog' && node?.hasAttribute(owner==='stats'?'data-readings-stats-panel':'data-working-verbs-settings-panel') && (drawn(node)||appearing(node)) && ![...page.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"], [role="listbox"]')].some(other=>other!==node && !other.matches('[data-agents-dock]') && (other.matches('dialog[open]')||painted(other))))
+      return Boolean(layers.stack.length===1 && layers.top?.kind==='dialog' && node?.hasAttribute(owner==='stats'?'data-readings-stats-panel':owner==='directions-editor'?'data-directions-editor-panel':'data-working-verbs-settings-panel') && (drawn(node)||appearing(node)) && ![...page.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"], [role="listbox"]')].some(other=>other!==node && !other.matches('[data-agents-dock]') && (other.matches('dialog[open]')||painted(other))))
     },
     applyPresentation: (action,signal) => {
       const host=hostStore.getState()
       if (typeof document==='undefined' || page!==document || !isLive(host) || !host.snapshotReady || host.snapshot.connection!=='connected' || signal.aborted) return Promise.resolve({...action,status:'unavailable'})
+      if (isDirectionsEditorAction(action)) return applyDirectionsEditor(action,signal)
       if (isPetsAction(action)) return applyPetsSettings(action,signal)
       if (isThemesAction(action)) return applyThemesSettings(action,signal)
       if (isColorVerbsAction(action)) return applyColorVerbsSettings(action,signal)

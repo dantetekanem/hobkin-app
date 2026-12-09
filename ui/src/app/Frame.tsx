@@ -8,6 +8,7 @@ import { watchInternet, type InternetStatus as NetworkStatus } from './internet-
 import { useChat } from '@/features/chat/chat-store.ts'
 import { startAgentCompletion } from './agent-completion.ts'
 import { ChatColumn } from '@/features/chat/ChatColumn.tsx'
+import { watchPresentationAttributes } from './window-presentation.ts'
 import { useSettings } from '@/features/settings/store.ts'
 import { useSetup } from '@/features/onboarding/store.ts'
 import { useTour } from '@/features/tour/store.ts'
@@ -50,8 +51,6 @@ export function Frame() {
   const voiceOpen = useVoice((state) => state.open)
   const noPet = useSettings(state => state.pet === 'none')
   const movement = useSettings((state) => state.movement)
-  const typeFace = useSettings((state) => state.typeFace)
-  const fontSize = useSettings((state) => state.fontSize)
   const chatSide = useRef<HTMLDivElement | null>(null)
   useFrameKeys()
   useEffect(watchKeyboard, [])
@@ -63,13 +62,7 @@ export function Frame() {
       id: `local:completion:${crypto.randomUUID()}`, role: 'notice', content, at: Date.now(),
     }] })),
   }), [])
-  useEffect(() => {
-    document.documentElement.dataset.motion = movement
-  }, [movement])
-  useEffect(() => {
-    document.documentElement.dataset.type = typeFace
-    document.documentElement.dataset.fontSize = fontSize
-  }, [typeFace, fontSize])
+  useEffect(watchPresentationAttributes, [])
 
   return (
     <MotionConfig reducedMotion={movement === 'still' ? 'always' : movement === 'lively' ? 'never' : 'user'}>

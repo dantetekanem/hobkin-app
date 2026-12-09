@@ -14,7 +14,7 @@ import { reportSettingsAction, runReportSettings, REPORT_SETTINGS_HELP } from '.
 import { reportReadStates } from './telemetry.mjs';
 import { inRoutineWords, whenItRuns } from './schedules.mjs';
 import { HOBKIN_VERSION } from './version.mjs';
-import { parseUiDrive, runUiDrive, UI_DRIVE_HELP } from './ui-drive.mjs';
+import { parseUiDrive, runUiDrive, UI_DRIVE_HELP, SETTINGS_DRIVE_HELP } from './ui-drive.mjs';
 import { isNamedWork } from './work/named-commands.mjs';
 
 const DAY_MS = 86400000;
@@ -201,6 +201,7 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write((await import('./github-command.mjs')).GITHUB_COMMAND_HELP);
     output.write((await import('./mcp-command.mjs')).MCP_HELP);
     output.write('  settings list | get KEY [--live] | revision [--json]  inspect a saved preference, or its value in the current window\n');
+    output.write('  settings close|back [--json] | settings sound preview [--json]  return to the recorded screen or preview the mounted Sound tile\n');
     output.write('  settings set KEY VALUE | reset KEY  (both: --if-version REV [--json])  save one supported preference and report whether the window applied it\n');
     output.write((await import('./directions-control.mjs')).DIRECTIONS_CONTROL_HELP);
     output.write(`  ${(await import('./backup-control.mjs')).BACKUP_CONTROL_HELP}\n`);
@@ -394,6 +395,11 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     return 0;
   }
   if (options.command === 'settings') {
+    if (options.args[0] === 'close' || options.args[0] === 'back' || options.args[0] === 'sound') {
+      const parsed = parseUiDrive('settings', options.args);
+      output.write(parsed.help ? SETTINGS_DRIVE_HELP : await runUiDrive(options.root, parsed));
+      return 0;
+    }
     const { runWindowPreferences } = await import('./window-preferences.mjs');
     output.write(await runWindowPreferences(options.root, options.args));
     return 0;

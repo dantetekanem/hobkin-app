@@ -107,6 +107,7 @@ export const UI_DRIVE_HELP = `${MODEL_PICKER_HELP}\n${SETUP_CONTROLS_HELP}${SETU
     An expiring confirmed change handoff uses --part action --verb VERB --version HASH --expires TIME. Reply/ask handoffs may add --draft TEXT to fill an empty native unsent reply.
   open backup NAME --identity ID [--cancel]  select or cancel exact native backup dialog; confirmation remains human-only
   open settings [--section ID]  open live Settings and optionally focus a reviewed section
+  settings close|back | settings sound preview [--json]  exact recorded return or explicit preview
   open ludicrous [--project SLUG] [--run ID] [--source preflight|run] [--phase PHASE]  open without approving work
   open agent KIND:ID [--step STEP | --step-open STEP | --step-fold STEP | --saved-step STEP | --saved-open STEP | --entry-detail [RUN/]ENTRY | --entry-more [RUN/]ENTRY | --newest | --earlier | --skills | --schedules | --expand-all | --collapse-all | --child CHILD | --files-open TURN | --files-fold TURN]  navigate exact native activity; expand/collapse all uses the window-wide block control
   open autoresearch ID [--all | --fewer | --return | --resume]  inspect exact durable dashboard; Resume focuses native control, never submits
@@ -144,6 +145,12 @@ const semanticId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const printable = (value, min, max) => typeof value === 'string' && value.length >= min && value.length <= max && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value);
 const failures = new Set(['no-window', 'ambiguous-window', 'stale', 'unavailable', 'invalid', 'timeout']);
 
+export const SETTINGS_DRIVE_HELP = `Usage: hobkin settings close|back [--json] [--home directory]
+       hobkin settings sound preview [--json] [--home directory]
+close|back returns to the exact screen recorded before Settings opened.
+sound preview requests a preview from the mounted Sound tile.
+`;
+
 export function parseUiDrive(command, args) {
   if (command==='open' && args[0]==='shortcuts' || command==='ui' && args[0]==='shortcuts') {
     const words=args.slice(1);
@@ -155,6 +162,14 @@ export function parseUiDrive(command, args) {
     const action={kind:'shortcut-sheet',op};
     if(words.length || !isShortcutSheetAction(action) || command==='ui' && op==='open') throw Error('Use open shortcuts [--scope general], or ui shortcuts read|close.');
     return {action,json};
+  }
+  if (command==='settings') {
+    const words=[...args];
+    if ((words.length===2 && ['close','back'].includes(words[0]) && ['help','--help','-h'].includes(words[1])) || (words.length===3 && words[0]==='sound' && words[1]==='preview' && ['help','--help','-h'].includes(words[2]))) return {help:true};
+    const json=words.at(-1)==='--json';if(json)words.pop();
+    if(words.length===1 && ['close','back'].includes(words[0]))return {action:{kind:'close-settings'},json};
+    if(words.length===2 && words[0]==='sound' && words[1]==='preview')return {action:{kind:'sound-preview'},json};
+    throw Error('Expected settings close|back or settings sound preview.');
   }
   const resource=parseSkillsDrive(command,args)??parseExtensionsDrive(command,args)??parseMemoryNowDrive(command,args)??parseMemoryDrive(command,args);
   if(resource)return resource;
@@ -838,6 +853,7 @@ async function runUiDriveRequest(root, { action, json }, fetchImpl) {
   if (action.kind === 'shell' && !result.view.file && !result.view.link && !result.view.workflowTarget) acknowledgeShell(action, result.view);
   if (action.kind==='open-report' && ['saved-inspect','saved-focus','saved-toggle'].includes(action.navigation)) return `${JSON.stringify({ok:true,windowId:result.windowId,view:result.view},null,json?0:2)}\n`;
   if (json) return `${JSON.stringify(result)}\n`;
+  if (action.kind==='close-settings'||action.kind==='sound-preview') return `${JSON.stringify(result.view.settings,null,2)}\n`;
   if (isPresentationAction(action)) return `${JSON.stringify(result.view.presentation,null,2)}\n`;
   if (action.kind === 'browser-chrome') return `${formatBrowserChrome(action, result.view.browserChrome)}\n`;
   const { view } = result;

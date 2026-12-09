@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from 'react'
 import { borderColors } from '#shared/protocol/appearance.ts'
-import { BASE_THEME_SETTINGS, DARK_PALETTE, LIGHT_PALETTE, adjustedPalette, backgroundImageCss, isDarkPalette, onAccent, stepOpacity, type Background, type Palette } from '@/features/settings/rules.ts'
+import { BASE_THEME_SETTINGS, DARK_PALETTE, LIGHT_PALETTE, adjustedPalette, backgroundImageCss, isDarkPalette, onAccent, type Background, type Palette } from '@/features/settings/rules.ts'
 import { themeToRestore } from '@/features/settings/kept-themes.ts'
 import { useSettings, watchAppearance } from '@/features/settings/store.ts'
 import { hostStore, runCommand } from '@/lib/host/client.ts'
 import { baseTheme, onBaseThemeRestored } from './base-theme.ts'
 import { tellHostTheme } from './theme-host.ts'
+import { watchBackgroundOpacity } from './window-presentation.ts'
 import { showThemeStyle } from './theme-sheet.ts'
 
 export type Theme = 'light' | 'dark'
@@ -89,11 +90,6 @@ function apply(theme: Theme, palette: Palette | null = null, background: Backgro
   // Fonts, corners, lines, buttons and the rest of the custom theme's look (084-theme-styles).
   showThemeStyle(palette, palette ? useSettings.getState().themeStyle : null, background)
   notify()
-}
-
-/** How much of the backgrounds and cards shows. Text, icons and the focus ring never take it (globals.css). */
-function showOpacity(opacity: number) {
-  document.documentElement.style.setProperty('--hb-opacity', String(stepOpacity(opacity, 0)))
 }
 
 /**
@@ -218,7 +214,6 @@ system.addEventListener('change', followMac)
 
 // Opacity and the custom colors apply as they change, without the reveal: they move in small steps.
 const stopSettings = useSettings.subscribe((state, before) => {
-  if (state.backgroundOpacity !== before.backgroundOpacity) showOpacity(state.backgroundOpacity)
   // hobkin put the app on a built-in theme: show it as a click on that choice would.
   if (state.requestedTheme && state.requestedTheme !== before.requestedTheme) {
     const requested = state.requestedTheme
@@ -255,11 +250,12 @@ import.meta.hot?.dispose(() => {
   stopBaseTheme()
   stopAppearance()
   stopSettings()
+  stopOpacity()
   system.removeEventListener('change', followMac)
 })
 
 // What was saved, before the first render. index.html has already put on the light or dark under it.
-showOpacity(useSettings.getState().backgroundOpacity)
+const stopOpacity = watchBackgroundOpacity()
 const startPalette = useSettings.getState().customTheme ? customPalette() : null
 if (startPalette) apply(baseOf(startPalette), startPalette, customBackground())
 else restoreBaseTheme()

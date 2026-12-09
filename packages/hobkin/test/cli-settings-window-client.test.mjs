@@ -8,7 +8,7 @@ const view = settings => ({screen:'settings-preference', revision: 1, visible:tr
 
 describe('closed live settings wire grammar', () => {
   it('only admits reviewed effective keys, hashes and section IDs', () => {
-    for (const action of [read, {kind:'refresh-settings',key:'movement',version}, {kind:'open-settings',section:'sound'}, {kind:'open-settings'}]) assert.equal(isUiDriveSettingsAction(action), true);
+    for (const action of [read, {kind:'refresh-settings',key:'movement',version}, {kind:'open-settings',section:'sound'}, {kind:'open-settings'}, {kind:'close-settings'}, {kind:'sound-preview'}]) assert.equal(isUiDriveSettingsAction(action), true);
     for (const action of [
       {...read,key:'newHobkin'}, {...read,key:'lastCompute'}, {...read,key:'usageEvents'}, {...read,key:'feedback'}, {...read,key:'agents'}, {...read,key:'dailyTokens'}, {...read,key:'__proto__'}, {...read,value:'still'},
       {kind:'refresh-settings',key:'movement',version:'../file'}, {kind:'open-settings',section:'#sound'}, {kind:'open-settings',section:'toString'},
@@ -23,5 +23,11 @@ describe('closed live settings wire grammar', () => {
     assert.equal(matchesSettingsReceipt({kind:'refresh-settings',key:'movement',version},{kind:'refresh-settings',key:'movement',status:'applied',version:'b'.repeat(64)}),false);
     assert.equal(matchesSettingsReceipt({kind:'open-settings',section:'sound'},{kind:'open-settings',status:'applied',section:'privacy'}),false);
     assert.equal(matchesSettingsReceipt({kind:'read-setting',key:'reviewPanel.panelShare'},{kind:'read-setting',key:'reviewPanel.panelShare',status:'applied',value:null}),true);
+    const close = {kind:'close-settings'};
+    const returned={...view({...close,status:'applied',returnedTo:'reports'}),screen:'reports'};
+    assert.deepEqual(projectSettingsWindowView(close,returned),returned);
+    for(const fake of [{...returned,screen:'home'},{...returned,focus:'screen'},{...returned,settings:{...returned.settings,returnedTo:'private-screen'}},{...returned,settings:{...returned.settings,focus:'invented'}}]) assert.throws(()=>projectSettingsWindowView(close,fake),/Invalid UI settings/);
+    assert.throws(()=>projectSettingsWindowView({kind:'state'},returned),/Invalid UI settings/);
+    assert.equal(isUiDriveSettingsAction({...close,screen:'home'}),false);
   });
 });

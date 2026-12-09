@@ -22,6 +22,7 @@ export const WINDOW_SETTINGS_KEYS = Object.freeze([
 const HELP = `Usage: hobkin settings list [--json] | get KEY [--live] [--json] | revision [--json]
        hobkin settings set KEY VALUE --if-version REV [--json]
        hobkin settings reset KEY --if-version REV [--json] [--home directory]
+       hobkin settings close|back [--json] | sound preview [--json]
 List publishes the typed allowlist and defaults; get reports saved values and separately identified policy/status.
 The --live option reads reviewed window preferences from the running window, not downstream runtime effects.
 Use a fresh revision from this home; it is opaque (including missing). Set/reset need the running host.

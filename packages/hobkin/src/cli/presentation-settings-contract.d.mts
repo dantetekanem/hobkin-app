@@ -1,9 +1,10 @@
+import type { DirectionsEditorAction, DirectionsEditorReceipt } from './directions-editor-contract.mjs';
 import type { PetsAction, PetsReceipt } from './pets-settings-contract.mjs';
 import type { ReadingsAction, ReadingsReceipt } from './readings-settings-contract.mjs';
 import type { ThemesAction, ThemesReceipt } from './themes-settings-contract.mjs';
 import type { ColorVerbsAction, ColorVerbsReceipt } from './color-verbs-settings-contract.mjs';
-export type PresentationAction = PetsAction | ReadingsAction | ThemesAction | ColorVerbsAction;
-export type PresentationReceipt = PetsReceipt | ReadingsReceipt | ThemesReceipt | ColorVerbsReceipt;
+export type PresentationAction = PetsAction | ReadingsAction | ThemesAction | ColorVerbsAction | DirectionsEditorAction;
+export type PresentationReceipt = PetsReceipt | ReadingsReceipt | ThemesReceipt | ColorVerbsReceipt | DirectionsEditorReceipt;
 export type PresentationView = {screen:'presentation-settings'|'unavailable'; revision:number; visible:boolean; focus:null; overlay:null; selection:null; presentation:PresentationReceipt};
 export const PRESENTATION_SETTINGS_HELP: string;
 export const presentationNouns: readonly string[];

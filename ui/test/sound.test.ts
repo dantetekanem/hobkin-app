@@ -17,7 +17,9 @@ after(() => {
   for (const key of ['window', 'AudioContext', 'addEventListener', 'removeEventListener']) Reflect.deleteProperty(globalThis, key)
 })
 const { useSettings } = await import('../src/features/settings/store.ts')
-const { isSoundAllowed, play } = await import('../src/features/sound/index.ts')
+const { isSoundAllowed, play, previewSound } = await import('../src/features/sound/index.ts')
+const { previewMountedSound } = await import('../src/features/settings/sound-preview.ts')
+const { isSoundPreviewResult } = await import('hobkin/src/cli/sound-preview-contract.mjs')
 
 /** The longest each sound may run, in seconds. Small sounds for a small creature, never an alert. */
 const LONGEST: Record<SoundName, number> = { talk: 0.115, hop: 0.13, land: 0.11, pick: 0.1, tap: 0.06, chime: 1, cheer: 0.4, nudge: 0.6 }
@@ -233,6 +235,102 @@ test('with sound off, or with no audio in the page, play makes nothing and never
   }
   assert.doesNotThrow(() => play('tap'))
   Reflect.deleteProperty(page, 'AudioContext')
+})
+
+test('explicit mounted Sound preview uses the native player, and handoff, off, quiet and inactive states stay silent', async () => {
+  const made = { count: 0 }, sink = fakeContext()
+  page.AudioContext = contextClass(sink, made)
+  const original = useSettings.getState(), realNow = Date.now
+  const monotonic = Object.getOwnPropertyDescriptor(performance, 'now')
+  const bounds = { top: 0, left: 0, bottom: 50, right: 50, height: 50 }
+  let mounted = true, visible = true, focused = true, clipped = false, duplicate = false, ambiguousOwner = false
+  let activeElement: HTMLElement | null = null
+  const root = { isConnected: true, parentElement: null, scrollTop: 0, get ownerDocument() { return doc }, querySelectorAll: () => [tile], getBoundingClientRect: () => bounds }
+  const tile = { isConnected: true, parentElement: root, get ownerDocument() { return doc }, getAttribute: () => 'Sound', closest: (selector: string) => selector === '[data-settings-root]' ? root : null, getClientRects: () => [bounds], getBoundingClientRect: () => bounds, focus: () => { activeElement = tile as unknown as HTMLElement }, querySelectorAll: () => duplicate ? [button, button] : [button] }
+  const button = { isConnected: true, parentElement: tile, disabled: false, closest: () => null, getClientRects: () => [bounds], getBoundingClientRect: () => clipped ? { top: 1000, bottom: 1050, right: 50, left: 0 } : bounds }
+  const ownerNode = { querySelectorAll: () => [root] }
+  const doc = { hidden: false, visibilityState: 'visible', hasFocus: () => focused, get activeElement() { return activeElement }, defaultView: { innerWidth: 100, innerHeight: 100, getComputedStyle: () => ({ opacity: visible ? '1' : '0' }) }, querySelector: () => mounted ? ownerNode : null, querySelectorAll: () => mounted ? ambiguousOwner ? [ownerNode, ownerNode] : [ownerNode] : [] } as unknown as Document
+  const quiet = { enabled: true, start: '22:00', end: '08:00' }
+  const setClock = (hour: number, minute = 0) => { Date.now = () => new Date(2026, 0, 12, hour, minute).getTime() }
+  let tick = -100000
+  const request = () => previewMountedSound(doc, new AbortController().signal)
+  try {
+    Object.defineProperty(performance, 'now', { configurable: true, value: () => tick })
+    useSettings.setState({ sound: false, soundStyle: 'basic', soundQuietHours: quiet })
+    setClock(9)
+    assert.deepEqual(await request(), { cue: 'chime', outcome: 'muted', reason: 'disabled' })
+    assert.equal(made.count, 0)
+    useSettings.setState({ sound: true })
+    assert.deepEqual(await request(), { cue: 'chime', outcome: 'awaiting-user', reason: 'audio-activation' })
+    assert.equal(made.count, 0, 'request does not unlock or create audio')
+    sink.state = 'suspended'
+    presses.get('pointerdown')?.()
+    assert.deepEqual(await request(), { cue: 'chime', outcome: 'awaiting-user', reason: 'audio-activation' })
+    assert.equal(sink.oscillators.length, 0)
+    sink.state = 'running'
+    for (const hour of [22, 23, 0, 7]) {
+      setClock(hour)
+      assert.deepEqual(await request(), { cue: 'chime', outcome: 'muted', reason: 'quiet-hours' })
+    }
+    assert.equal(sink.oscillators.length, 0)
+    setClock(8)
+    assert.deepEqual(await request(), { cue: 'chime', outcome: 'played', reason: 'scheduled' })
+    const n = tonesOf('chime').length
+    assert.equal(sink.oscillators.length, n)
+    assert.deepEqual(await request(), { cue: 'chime', outcome: 'blocked', reason: 'cooldown' })
+    useSettings.setState({ soundStyle: 'lively' }); tick += 10000
+    assert.deepEqual(await request(), { cue: 'hop', outcome: 'played', reason: 'scheduled' })
+    assert.equal(sink.oscillators.length, n + tonesOf('hop').length)
+    assert.equal(isSoundPreviewResult(previewSound()), true)
+    assert.equal(isSoundPreviewResult({ cue: 'hop', outcome: 'played', reason: 'audio-activation' }), false)
+    tick += 10000
+    visible = false; assert.equal(await request(), undefined); visible = true
+    focused = false; assert.equal(await request(), undefined); focused = true
+    mounted = false; assert.equal(await request(), undefined); mounted = true
+    clipped = true; assert.equal(await request(), undefined); clipped = false
+    duplicate = true; assert.equal(await request(), undefined); duplicate = false
+    ambiguousOwner = true; assert.equal(await request(), undefined); ambiguousOwner = false
+    const aborted = new AbortController(); aborted.abort()
+    assert.equal(await previewMountedSound(doc, aborted.signal), undefined)
+    assert.equal(sink.oscillators.length, n + tonesOf('hop').length, 'no additional playback from rejected owner or aborted request')
+
+    // The central renderer dispatcher applies only the explicit preview action. Ordinary
+    // status/read and the separate open-settings control cannot play a preview.
+    const { createUiDrive } = await import('../src/app/ui-drive.ts')
+    const { applyLiveSettings } = await import('../src/features/settings/live-window.ts')
+    const { focusMountedSettings } = await import('../src/features/settings/section-navigation.ts')
+    const priorDoc = Object.getOwnPropertyDescriptor(globalThis, 'document')
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: doc })
+    const owner = {}, observation = { screen: 'settings', routeKey: 'settings', owner, visible: true, focus: 'screen', overlay: null, selection: null, controls: [] } as const
+    const drive = createUiDrive({
+      observe: () => ({...observation, controls: []}), currentScreen: () => 'settings', currentRoute: () => 'settings', navigate: () => {}, subscribeView: () => () => {}, wait: async () => {},
+      applyLiveSettings: async (action, signal) => action.kind === 'open-settings' ? focusMountedSettings(doc, action.section) ? { status: 'applied', section: action.section } : { status:'pending' } : applyLiveSettings(action, signal),
+    })
+    try {
+      const count = sink.oscillators.length
+      const state = await drive.run({kind:'state'}), read = await drive.run({kind:'read'}), open = await drive.run({kind:'open-settings',section:'sound'})
+      const readSetting = await drive.run({kind:'read-setting',key:'sound'})
+      assert.equal(readSetting.ok && readSetting.view.settings?.kind, 'read-setting')
+      assert.equal(state.ok && Object.hasOwn(state.view, 'settings'), false)
+      assert.equal(read.ok && Object.hasOwn(read.view, 'settings'), false)
+      assert.equal(open.ok && open.view.settings?.status, 'applied')
+      assert.equal(sink.oscillators.length, count)
+      tick += 10000
+      const played = await drive.run({kind:'sound-preview'})
+      assert.deepEqual(played.ok && played.view.settings, {kind:'sound-preview',status:'applied',preview:{cue:'hop',outcome:'played',reason:'scheduled'}})
+      assert.equal(sink.oscillators.length, count + tonesOf('hop').length)
+    } finally {
+      drive.dispose()
+      if (priorDoc) Object.defineProperty(globalThis, 'document', priorDoc)
+      else Reflect.deleteProperty(globalThis, 'document')
+    }
+  } finally {
+    sink.state = 'closed'
+    useSettings.setState(original, true)
+    Date.now = realNow
+    if (monotonic) Object.defineProperty(performance, 'now', monotonic)
+    else Reflect.deleteProperty(performance, 'now')
+  }
 })
 
 /** The context the sound module holds from the test before. */
