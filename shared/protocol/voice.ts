@@ -269,7 +269,7 @@ export interface VoiceToolActivity {
 
 /** Events sent from the host `/voice` WebSocket to the window. */
 export type VoiceHostEvent =
-  | { type: 'ready'; model: string; voice: VoiceName; thinking: VoiceThinkingLevel; keySource: VoiceKeySource }
+  | { type: 'ready'; model: string; voice: VoiceName; thinking: VoiceThinkingLevel; keySource: VoiceKeySource; sessionId?: string }
   | { type: 'phase'; phase: VoicePhase; detail?: string }
   | { type: 'transcript'; role: 'user' | 'assistant'; text: string; final: boolean }
   | { type: 'tool'; id: string; name: string; summary: string; status: 'running' | 'done' | 'error' }
@@ -284,6 +284,125 @@ export type VoiceHostEvent =
   | { type: 'interrupted' }
   | { type: 'turnComplete' }
   | { type: 'error'; message: string; code?: 'missing_key' | 'disabled' | 'provider' | 'network' }
+
+export type VoiceInterruptSource = 'client' | 'barge_in' | 'provider' | 'input_transcript'
+
+export interface VoiceTranscriptCounts {
+  userUtterances: number
+  assistantUtterances: number
+  suppressedUtterances: number
+  toolCalls: number
+  toolErrors: number
+  interrupts: number
+  errors: number
+}
+
+export interface VoiceTranscriptBaseEvent {
+  seq: number
+  at: string
+  tMs: number
+}
+
+export type VoiceTranscriptEvent = VoiceTranscriptBaseEvent &
+  (
+    | {
+        type: 'session_start'
+        sessionId: string
+        model: string
+        voice: VoiceName
+        thinking: VoiceThinkingLevel
+        hasPersonality: boolean
+        personalityChars: number
+        nativeBrowser?: boolean
+        toolCount?: number
+        context?: VoiceActiveContext
+      }
+    | {
+        type: 'session_ready'
+        setupMs: number
+        keySource: VoiceKeySource
+        toolCount: number
+      }
+    | {
+        type: 'transcript'
+        role: 'user' | 'assistant'
+        text: string
+        chunks: number
+        startedAt: string
+        endedAt: string
+        final?: boolean
+        interrupted?: boolean
+        suppressed?: boolean
+      }
+    | { type: 'text_input'; text: string }
+    | { type: 'proactive_update'; count: number; text: string }
+    | { type: 'context_note'; reviewId: string; placeKey: string; chars: number; preview: string }
+    | { type: 'context_change'; context: VoiceActiveContext }
+    | { type: 'tool_call'; id: string; name: string; args: unknown }
+    | {
+        type: 'tool_result'
+        id: string
+        name: string
+        status: 'done' | 'error' | 'aborted' | 'cancelled'
+        durationMs: number
+        summary: string
+        output?: unknown
+        error?: string
+        navigate?: Extract<VoiceHostEvent, { type: 'navigate' }>
+      }
+    | { type: 'tool_cancelled'; source: 'provider' | 'user'; ids: string[] }
+    | {
+        type: 'navigate'
+        screen?: string
+        agentId?: string
+        reviewId?: string
+        action?: 'close-current' | 'close-canvas' | 'close-review' | 'close-settings' | 'close-agent' | 'close-voice' | 'back'
+      }
+    | {
+        type: 'review_cursor'
+        reviewId: string
+        delta?: number
+        step?: number
+        stepId?: string
+        rawStep?: number
+        node?: string
+        showCode?: boolean
+        wholeGraph?: boolean
+      }
+    | { type: 'interrupt'; source: VoiceInterruptSource; hadSpeaking: boolean; runningTools: number }
+    | { type: 'pause'; paused: boolean }
+    | { type: 'phase'; phase: VoicePhase; detail?: string }
+    | { type: 'turn_complete' }
+    | { type: 'error'; code?: 'missing_key' | 'disabled' | 'provider' | 'network'; message: string; phase?: VoicePhase }
+    | { type: 'provider_close'; code: number; reason: string }
+    | { type: 'session_end'; reason: string; durationMs: number; counts: VoiceTranscriptCounts }
+  )
+
+export interface VoiceTranscriptSummary {
+  id: string
+  file: string
+  startedAt: string
+  endedAt: string | null
+  durationMs: number | null
+  model: string | null
+  voice: VoiceName | null
+  thinking: VoiceThinkingLevel | null
+  endReason: string | null
+  eventCount: number
+  counts: VoiceTranscriptCounts
+  firstUserText: string | null
+  lastError: string | null
+}
+
+export interface VoiceTranscriptList {
+  directory: string
+  sessions: VoiceTranscriptSummary[]
+}
+
+export interface VoiceTranscriptDetail {
+  summary: VoiceTranscriptSummary
+  events: VoiceTranscriptEvent[]
+}
 
 export function isVoiceName(value: unknown): value is VoiceName {
   return typeof value === 'string' && (VOICE_NAMES as readonly string[]).includes(value)

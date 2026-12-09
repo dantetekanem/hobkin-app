@@ -21,7 +21,14 @@ import { CLAUDE_LEVELS } from '../tiers/claude-code.ts'
 import { DIRECTIONS_MAX_BYTES, DIRECTIONS_MISSING, type DirectionsFile, type DirectionsSaved } from '../protocol/directions.ts'
 import { MEMORY_KINDS, MEMORY_NAME, type MemoryForgot, type MemoryList, type MemoryNowChanged, type MemorySaved, type MemoryUndone } from '../protocol/memory.ts'
 import type { SettingsFile } from '../protocol/ui-settings.ts'
-import { VOICE_NAMES, VOICE_PERSONALITY_MAX_CHARS, VOICE_THINKING_LEVELS, type VoiceConfigView } from '../protocol/voice.ts'
+import {
+  VOICE_NAMES,
+  VOICE_PERSONALITY_MAX_CHARS,
+  VOICE_THINKING_LEVELS,
+  type VoiceConfigView,
+  type VoiceTranscriptDetail,
+  type VoiceTranscriptList,
+} from '../protocol/voice.ts'
 import type { FileContent } from '../protocol/files.ts'
 import { LONGEST_DRESSED, LONGEST_GLOSS, REPLY_ROLES, REPLY_SURFACES, type Dressing, type Played, type Spoken } from '../protocol/replies.ts'
 import type { KeyHelp, ModelsState, ModelsUpdate } from '../protocol/models.ts'
@@ -656,6 +663,26 @@ export const COMMANDS = {
         personality: Type.Optional(Type.String({ maxLength: VOICE_PERSONALITY_MAX_CHARS })),
         apiKey: Type.Optional(Type.Union([Type.String({ maxLength: 512 }), Type.Null()])),
         opRef: Type.Optional(Type.String({ maxLength: 256 })),
+      },
+      { additionalProperties: false },
+    ),
+  },
+  'voice.transcripts': {
+    description: 'List recent saved Voice Mode session transcripts from client/voice-transcripts for bug analysis.',
+    runs: 'host',
+    args: Type.Object(
+      {
+        limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
+      },
+      { additionalProperties: false },
+    ),
+  },
+  'voice.transcript': {
+    description: 'Read one saved Voice Mode session transcript (or the latest session when id is omitted) for bug analysis.',
+    runs: 'host',
+    args: Type.Object(
+      {
+        id: Type.Optional(Type.String({ minLength: 1, maxLength: 128, pattern: '^[a-zA-Z0-9._-]+$' })),
       },
       { additionalProperties: false },
     ),
@@ -2255,6 +2282,8 @@ export interface CommandResults {
   'settings.save': { saved: boolean; file: SettingsFile }
   'voice.read': VoiceConfigView
   'voice.save': VoiceConfigView
+  'voice.transcripts': VoiceTranscriptList
+  'voice.transcript': VoiceTranscriptDetail | null
   'directions.read': DirectionsFile
   'directions.save': DirectionsSaved
   'setup.pi': PiSetup

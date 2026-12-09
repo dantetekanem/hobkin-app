@@ -69,6 +69,7 @@ import { ReplyAudio } from './reply-audio.ts'
 import { VoiceBridge, type ObservedHostSnapshot } from './voice/bridge.ts'
 import { GeminiKeyStore } from './voice/credentials.ts'
 import { VoiceSettingsFile } from './voice/settings.ts'
+import { VoiceTranscriptStore } from './voice/transcripts.ts'
 import { ToolCallWatcher } from './tool-calls.ts'
 import { startOf, workflowHandlers, workflowsHttp, bindWorkflowTarget, WorkflowObservations } from './workflows.ts'
 import type { JobActivity } from '#shared/protocol/activity.ts'
@@ -1137,6 +1138,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   }, recoveryConfirm)
   // Pi on this Mac. A live host with a launcher in the config reads Pi through it; a scripted one never does.
   const voiceSettings = new VoiceSettingsFile(() => owner.app?.runtime.directory ?? resolveDataRoot(root))
+  const voiceTranscripts = new VoiceTranscriptStore(() => owner.app?.runtime.directory ?? resolveDataRoot(root), { log })
   const voiceKeys = new GeminiKeyStore({
     readStoredKey: () => voiceSettings.readRaw().apiKey ?? null,
     readStoredOpRef: () => voiceSettings.readRaw().opRef ?? null,
@@ -1414,6 +1416,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       voiceKeys.clear()
       return voiceSettings.save(change, () => voiceKeys.detectSource())
     },
+    'voice.transcripts': ({ limit }) => voiceTranscripts.list(limit),
+    'voice.transcript': ({ id }) => voiceTranscripts.read(id),
     // Pi on this Mac. Nothing installs unless the caller hands the installers in: only the entry does (main.ts).
     ...piSetupHandlers({
       live,
@@ -1708,6 +1712,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     log,
     keys: voiceKeys,
     settings: voiceSettings,
+    transcripts: voiceTranscripts,
     seat: {
       dataRoot: () => owner.app?.runtime.directory ?? resolveDataRoot(root),
       userName: () => (typeof owner.snapshot?.userName === 'string' ? owner.snapshot.userName : null),
