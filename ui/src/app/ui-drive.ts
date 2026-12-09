@@ -64,7 +64,7 @@ import type { WorkLanding } from './work-window.ts'
 import { runSettingsDriveAction } from './settings-drive-binding.ts'
 
 type Screen = Extract<UiDriveAction, { kind: 'open' }>['screen']
-export type Control = { key: string; owner: object; binding?: object; workflowId?: string; integrationTarget?: {id:string;screen:string}; role: string; label: string; disabled: boolean; gestures?: UiDriveGesture[] }
+export type Control = { key: string; owner: object; binding?: object; workflowId?: string; integrationTarget?: {id:string;screen:string}; role: string; label: string; disabled: boolean; gestures?: UiDriveGesture[]; selected?: boolean }
 export type ShellLanding = (observed: UiDriveObservation) => boolean
 /** A synchronous observation of the mounted window, not a prediction from its routing store. */
 export interface UiDriveObservation {
@@ -169,7 +169,7 @@ interface WindowPort {
   openYolo?(action:OpenYoloAction,before:UiDriveObservation,mayAct:()=>boolean):ReturnType<typeof openMountedYolo>
   openWork?(action: OpenWorkAction, before: UiDriveObservation, mayAct: () => boolean): WorkLanding | undefined
   openLudicrous?(action: OpenLudicrousAction, before: UiDriveObservation, mayAct: () => boolean): LudicrousLanding | undefined
-  shell?(action: UiDriveShellAction, before: UiDriveObservation, control?: Control): ShellLanding | undefined
+  shell?(action: UiDriveShellAction, before: UiDriveObservation, control?: Control, target?: Control, mayAct?: () => boolean): ShellLanding | undefined
   invalidateReviewedControlRefs?(): void
   integrationControls?(action: Extract<UiDriveShellAction,{op:'integration-controls'|'integration-choose'}>, before:UiDriveObservation, current:()=>UiDriveObservation|undefined): Promise<{view:NonNullable<UiDriveView['integrationControls']>; navigation?:UiDriveView['integrationNavigation']}|undefined>
   integrationCapabilities?(id: string, observed: UiDriveObservation): UiDriveView['integrationCapabilities']
@@ -184,7 +184,7 @@ interface WindowPort {
 export type UiDriveResult = { ok: true; view: UiDriveView } | { ok: false; error: { code: string; message: string } }
 const fail = (code: string, message: string): UiDriveResult => ({ ok: false, error: { code, message } })
 const sameControl = (a: Control, b: Control) =>
-  a.owner === b.owner && a.binding === b.binding && a.workflowId === b.workflowId && a.integrationTarget?.id === b.integrationTarget?.id && a.integrationTarget?.screen === b.integrationTarget?.screen && a.key === b.key && a.disabled === b.disabled && a.role === b.role && a.label === b.label && a.gestures?.join() === b.gestures?.join()
+  a.owner === b.owner && a.binding === b.binding && a.workflowId === b.workflowId && a.integrationTarget?.id === b.integrationTarget?.id && a.integrationTarget?.screen === b.integrationTarget?.screen && a.key === b.key && a.disabled === b.disabled && a.role === b.role && a.label === b.label && a.selected === b.selected && a.gestures?.join() === b.gestures?.join()
 const same = (a: UiDriveObservation, b: UiDriveObservation) =>
   a.owner === b.owner && a.screen === b.screen && a.homeIdentity === b.homeIdentity && a.routeKey === b.routeKey && a.visible === b.visible && a.focus === b.focus && a.overlay === b.overlay &&
   a.surface === b.surface && a.menu === b.menu && a.filter === b.filter && a.pointed === b.pointed && a.selection === b.selection &&
@@ -222,6 +222,7 @@ export function createUiDrive(port: WindowPort) {
   let guideNavigation: HomeGuide['surface']|undefined
   let canvasNavigation = false
   let layoutNavigation = false
+  let contextNavigation = false
   let ludicrousNavigation = false
   let collectionNavigation = false
   let agentChildNavigation = false
@@ -232,7 +233,7 @@ export function createUiDrive(port: WindowPort) {
   let reviewedOffer = false
   const revokeReviewed = () => { reviewedOffer = false; port.invalidateReviewedControlRefs?.() }
   let memoryMenuNavigation: {owner:object;node:HTMLElement}|undefined
-  const ownsMemoryMenu=(next:UiDriveObservation,node:HTMLElement,owner:object)=>next.screen==='memory'&&next.owner===owner&&next.memoryMenu===node&&next.overlay==='menu'&&next.overlayStack?.length===1&&next.overlayStack[0]==='menu'&&!next.surface
+  const ownsMemoryMenu=(next:UiDriveObservation,node:HTMLElement,owner:object)=>next.screen==='memory'&&next.owner===owner&&next.memoryMenu===node&&next.overlay==='menu'&&next.overlayStack?.length===1&&next.overlayStack[0]==='menu'&&(!next.surface||next.surface==='context-menu'&&next.menu==='context')
   const capture = () => {
     const nextIntent = port.takeover?.()
     if (nextIntent !== intent) { revokeReviewed(); revoke(); intent = nextIntent }
@@ -241,7 +242,7 @@ export function createUiDrive(port: WindowPort) {
     routineOutcomeSlot.observeSeat(epoch,next.owner,next.visible && next.routeKey==='routines' && !next.overlay && !next.overlayStack?.length && !next.surface)
     if (!busy) port.openLayout?.verify(next)
     if (busy && reviewNavigation && !reviewNavigation.node && ownsReviewPanel(next)) reviewNavigation.node=next.reviewPanel!.node
-    if (busy && (!next.visible || (memoryMenuNavigation ? !ownsMemoryMenu(next,memoryMenuNavigation.node,memoryMenuNavigation.owner) : reviewNavigation ? next.owner!==reviewNavigation.owner || next.reviewSeat!==reviewNavigation.seat || next.reviewIdentity!==reviewNavigation.identity || (Boolean(protectedView(next)||next.surface)&&!ownsReviewPanel(next)) : guideNavigation ? guideNavigation==='tour' ? Boolean(next.overlay && next.overlay!=='tour' || next.overlayStack?.some(layer=>layer!=='tour') || (next.overlayStack?.length ?? 0)>1) : Boolean(next.overlay||next.overlayStack?.length||next.surface) : canvasNavigation ? !next.canvasWindowClear || Boolean(next.surface) : (ludicrousNavigation || collectionNavigation || layoutNavigation) ? protectedView(next) || next.surface : yoloNavigation ? (protectedView(next)||next.surface)&&!yoloLanding?.ownsDialog() : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : agentChildNavigation && next.overlay === 'dialog' && next.overlayStack?.length === 1 && next.overlayStack[0] === 'popover' ? false : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
+    if (busy && (!next.visible || (memoryMenuNavigation ? !ownsMemoryMenu(next,memoryMenuNavigation.node,memoryMenuNavigation.owner) : reviewNavigation ? next.owner!==reviewNavigation.owner || next.reviewSeat!==reviewNavigation.seat || next.reviewIdentity!==reviewNavigation.identity || (Boolean(protectedView(next)||next.surface)&&!ownsReviewPanel(next)) : guideNavigation ? guideNavigation==='tour' ? Boolean(next.overlay && next.overlay!=='tour' || next.overlayStack?.some(layer=>layer!=='tour') || (next.overlayStack?.length ?? 0)>1) : Boolean(next.overlay||next.overlayStack?.length||next.surface) : canvasNavigation ? !next.canvasWindowClear || Boolean(next.surface) : (ludicrousNavigation || collectionNavigation || layoutNavigation) ? protectedView(next) || next.surface : yoloNavigation ? (protectedView(next)||next.surface)&&!yoloLanding?.ownsDialog() : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : contextNavigation && next.surface === 'context-menu' && next.overlay === 'menu' && next.overlayStack?.[0] === 'menu' && next.overlayStack.slice(1).every(layer => layer === 'submenu') ? false : agentChildNavigation && next.overlay === 'dialog' && next.overlayStack?.length === 1 && next.overlayStack[0] === 'popover' ? false : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
     if (previous && (previous.owner !== next.owner || previous.homeIdentity !== next.homeIdentity || previous.routeKey !== next.routeKey || previous.visible !== next.visible || previous.surface !== next.surface || previous.overlay !== next.overlay || JSON.stringify(previous.overlayStack) !== JSON.stringify(next.overlayStack))) revokeReviewed()
     if (previous && !same(previous, next)) revoke()
     if (next.selection !== selectionIdentity) {
@@ -279,7 +280,7 @@ export function createUiDrive(port: WindowPort) {
   const viewOf = (observation: UiDriveObservation): UiDriveView => {
     const exposed = observation.visible && observation.owner !== null && !protectedView(observation)
     const selection = exposed && observation.selection !== null ? `${epoch}:selection:${selectionNumber}` : null
-    const surface = observation.surface && (!observation.overlayStack?.length || (observation.overlayStack.length === 1 && observation.overlayStack[0] === observation.surface)) ? observation.surface : undefined
+    const surface = observation.surface && (!observation.overlayStack?.length || (observation.overlayStack.length === 1 && observation.overlayStack[0] === observation.surface) || contextMenu(observation)) ? observation.surface : undefined
     return {
       screen: observation.screen, revision, visible: observation.visible, focus: observation.visible ? observation.focus : null,
       overlay: observation.overlay, selection,
@@ -288,10 +289,11 @@ export function createUiDrive(port: WindowPort) {
       ...(exposed && selection && observation.selectedEntity ? {selectedEntity: {kind: observation.selectedEntity.kind, id: selection}} : {}),
       ...(exposed && observation.controlStates ? {controlStates: observation.controlStates} : {}),
       ...(exposed && observation.focusedControl ? {focusedControl: observation.focusedControl} : {}),
-      ...(surface ? {surface} : {}), ...(surface === 'menu' && observation.menu ? {menu: observation.menu} : {}),
+      ...(surface ? {surface} : {}), ...((surface === 'menu' || surface === 'context-menu') && observation.menu ? {menu: observation.menu} : {}),
     }
   }
-  const canRead = (observation: UiDriveObservation) => observation.visible && observation.owner !== null && (!protectedView(observation) || (observation.surface === 'spotlight' && (!observation.overlayStack?.length || (observation.overlayStack.length === 1 && observation.overlayStack[0] === 'spotlight'))))
+  const contextMenu = (observation: UiDriveObservation) => observation.surface === 'context-menu' && observation.overlay === 'menu' && observation.overlayStack?.[0] === 'menu' && observation.overlayStack.slice(1).every(layer => layer === 'submenu')
+  const canRead = (observation: UiDriveObservation) => observation.visible && observation.owner !== null && (!protectedView(observation) || contextMenu(observation) || (observation.surface === 'spotlight' && (!observation.overlayStack?.length || (observation.overlayStack.length === 1 && observation.overlayStack[0] === 'spotlight'))))
   const currentWindow = (observation: UiDriveObservation) => observation.visible && observation.owner !== null && observation.screen !== 'connect' && observation.screen === port.currentScreen() && observation.routeKey === currentRoute()
   const canIntegrate = (observation: UiDriveObservation) => currentWindow(observation) && !protectedView(observation) && !observation.surface
   const soleSpotlight = (observation: UiDriveObservation) => observation.overlay === 'spotlight' && observation.surface === 'spotlight' && observation.overlayStack?.length === 1 && observation.overlayStack[0] === 'spotlight'
@@ -1164,7 +1166,7 @@ export function createUiDrive(port: WindowPort) {
     if (isMemoryDriveAction(action)) {
       const menuAction=action.op==='control'&&['make-private','copy-name','forget'].includes(action.control)
       const popup=menuAction?before.memoryMenu:undefined
-      if (!currentWindow(before)||before.surface||!port.memoryDrive||(menuAction?!popup||!before.owner||!ownsMemoryMenu(before,popup,before.owner):protectedView(before))) return unavailable()
+      if (!currentWindow(before)||!port.memoryDrive||(menuAction?!popup||!before.owner||!ownsMemoryMenu(before,popup,before.owner):protectedView(before)||before.surface)) return unavailable()
       const at=routeChanges,safe=interruption,owner=port.takeover?.(),deadline=now()+6000
       const mayAct=()=>!disposed&&!signal?.aborted&&(wireReady?.()??true)&&owner===port.takeover?.()&&safe===interruption&&routeChanges<=at+(action.op==='open'?1:0)&&now()<deadline
       memoryMenuNavigation=popup&&before.owner?{owner:before.owner,node:popup}:undefined
@@ -1172,7 +1174,7 @@ export function createUiDrive(port: WindowPort) {
       try {
         const memoryDrive=await port.memoryDrive(action,mayAct,popup)
         const after=capture()
-        if(!mayAct()||!memoryDrive||!currentWindow(after)||after.screen!=='memory'||after.surface||(popup?!before.owner||!ownsMemoryMenu(after,popup,before.owner)||after.focus!=='overlay':protectedView(after))||action.op!=='open'&&after.owner!==before.owner)return unavailable()
+        if(!mayAct()||!memoryDrive||!currentWindow(after)||after.screen!=='memory'||(popup?!before.owner||!ownsMemoryMenu(after,popup,before.owner)||after.focus!=='overlay':protectedView(after)||after.surface)||action.op!=='open'&&after.owner!==before.owner)return unavailable()
         const view:UiDriveView={screen:after.screen,revision,visible:true,focus:popup?'overlay':null,selection:null,overlay:popup?'menu':null,overlayStack:popup?['menu']:[],memoryDrive}
         return matchesMemoryDrive(action,view)?{ok:true,view}:unavailable()
       } finally{memoryMenuNavigation=undefined;busy=false}
@@ -1501,7 +1503,7 @@ export function createUiDrive(port: WindowPort) {
       } finally { busy = false }
     }
     if (action.kind === 'state') return { ok: true, view: viewOf(before) }
-    const project = (control: Control, ref: string) => ({ ref, role: control.role, label: control.label, disabled: control.disabled, ...(control.gestures ? { gestures: control.gestures } : {}), ...(control.workflowId ? {workflowId: control.workflowId} : {}), ...(control.integrationTarget ? {integrationTarget:control.integrationTarget} : {}) })
+    const project = (control: Control, ref: string) => ({ ref, role: control.role, label: control.label, disabled: control.disabled, ...(control.selected !== undefined ? {selected:control.selected} : {}), ...(control.gestures ? { gestures: control.gestures } : {}), ...(control.workflowId ? {workflowId: control.workflowId} : {}), ...(control.integrationTarget ? {integrationTarget:control.integrationTarget} : {}) })
     const read = (observation: UiDriveObservation): Extract<UiDriveResult, {ok: true}> => {
       const controls = canRead(observation) ? observation.controls.slice(0,128).map((control, index) => {
         const ref = `${epoch}:${revision}:${index}`
@@ -1543,6 +1545,13 @@ export function createUiDrive(port: WindowPort) {
       const issued = ref !== undefined ? refs.get(ref) : undefined
       if (ref !== undefined && (!issued || !canRead(before) || !before.controls.some(c => sameControl(c, issued)))) return stale()
       if (!canRead(before) || issued?.disabled || before.screen !== port.currentScreen() || (before.routeKey !== undefined && before.routeKey !== currentRoute())) return unavailable()
+      const contextAction = action.op === 'context-open' || action.op === 'context-choose' || action.op === 'context-close' || action.op==='hover'&&issued?.key.startsWith('context-trigger:')===true&&issued.gestures?.includes('hover')===true
+      if (before.surface === 'context-menu' ? !contextAction : action.op === 'context-choose' || action.op === 'context-close') return unavailable()
+      const gesture = action.op === 'menu-choose' ? 'choose' : action.op
+      if (issued && !issued.gestures?.includes(gesture as UiDriveGesture)) return unavailable()
+      const target = action.op === 'drag' ? refs.get(action.to) : undefined
+      if (action.op === 'drag' && (!target || !before.controls.some(c => sameControl(c,target)))) return stale()
+      if (target && (target.disabled || !target.gestures?.includes('drag'))) return unavailable()
       const integrationOpen = action.op === 'open-target' && action.target === 'integration'
       const integrationAction = integrationOpen || action.op === 'integration-menu' || action.op === 'integration-capabilities'
       if (integrationAction && action.op !== 'integration-capabilities' && !canIntegrate(before)) return unavailable()
@@ -1574,13 +1583,16 @@ export function createUiDrive(port: WindowPort) {
         return { ok: true, view: { ...view, trail } }
       }
       busy = true
+      contextNavigation = contextAction
       const routeAt = routeChanges, intent = port.takeover?.(), safeAt = interruption, deadline = now() + 2500
       try {
-        const landed = port.shell?.(action, before, issued)
+        const mayAct = () => !disposed && !signal?.aborted && intent === port.takeover?.() && now() < deadline && (wireReady?.() ?? true)
+        if (!mayAct()) return stale()
+        const landed = port.shell?.(action, before, issued, target, mayAct)
         if (!landed) return unavailable()
         const expectedRoute = currentRoute()
         do {
-          if (disposed || signal?.aborted || routeChanges > routeAt + 1 || currentRoute() !== expectedRoute || intent !== port.takeover?.()) return stale()
+          if (!mayAct() || routeChanges > routeAt + 1 || currentRoute() !== expectedRoute) return stale()
           const after = capture()
           if (interruption !== safeAt) return unavailable()
           if (integrationAction && (!after.visible || protectedView(after) || after.surface)) return unavailable()
@@ -1600,8 +1612,11 @@ export function createUiDrive(port: WindowPort) {
               if (after.owner !== before.owner || after.routeKey !== before.routeKey || routeChanges !== routeAt) return stale()
               return { ok: true, view: { ...viewOf(after), integrationMenu: {id: action.id, screen: action.screen, visible: action.visible}, effect: 'integration-menu' } }
             }
-            const result = read(after)
-            const effect = effectOf(action.op)
+            // Layout can focus its exact pane while verifying committed geometry; report the fresh view, not the pre-focus capture.
+            const landedView = action.op === 'drag' ? capture() : after
+            if (!mayAct() || interruption !== safeAt || action.op==='drag' && (!landedView.visible || protectedView(landedView) || landedView.surface || landedView.owner !== after.owner || landedView.routeKey !== after.routeKey)) return unavailable()
+            const result = read(landedView)
+            const effect = action.op === 'choose' && action.value === 'select' && issued?.role === 'text-block' && issued.key.startsWith('report-text:') ? 'text-select' as const : effectOf(action.op)
             // Other ID-bearing destinations return the caller's ID only after the semantic
             // handler has verified its exact live row and committed selection.
             return { ok: true, view: { ...result.view, ...(effect ? { effect } : {}),
@@ -1611,7 +1626,7 @@ export function createUiDrive(port: WindowPort) {
           await port.wait()
         } while (now() < deadline)
         return fail('timeout', 'The requested shell state was not observed in time.')
-      } finally { busy = false }
+      } finally { busy = false; contextNavigation = false }
     }
     let screen: Screen
     if (action.kind === 'click') {
@@ -1657,7 +1672,7 @@ export function createUiDrive(port: WindowPort) {
 function effectOf(op: UiDriveShellAction['op']) {
   switch (op) {
     case 'menu-choose': case 'choose': case 'search': case 'back': case 'leave': case 'menu-close':
-    case 'type': case 'press': case 'hover': case 'scroll': return op
+    case 'type': case 'press': case 'hover': case 'scroll': case 'drag': case 'context-open': case 'context-choose': case 'context-close': return op
     default: return undefined
   }
 }

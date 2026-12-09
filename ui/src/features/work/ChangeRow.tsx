@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronRight, ExternalLink, Waypoints } from 'lucide-react'
 import { AnimatePresence, motion, type Variants } from 'motion/react'
-import { useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { useStill } from '@/app/still.ts'
 import { hostStore } from '@/lib/host/client.ts'
 import { useView } from '@/app/view-store.ts'
@@ -111,7 +111,9 @@ export function ChangeRow({ change, lowest, place = null, bare = false, initiall
   const still = useStill()
   const said = useWorkUi((state) => state.said[change.key])
   const pulls = usePullRequests()
-  const [noting, setNoting] = useState(false)
+  const [noteTarget, setNoteTarget] = useState<string | null>(null)
+  const noteAuthority = useRef<string | null>(null)
+  const closeNote = () => { noteAuthority.current = null; setNoteTarget(null) }
   const [opened, setOpened] = useState(initiallyOpen)
   const open = bare || opened
   const pull = change.pr ? pulls.find(({ url }) => url === change.pr) : undefined
@@ -119,14 +121,23 @@ export function ChangeRow({ change, lowest, place = null, bare = false, initiall
   // A sample row's change review is the sample's, so nothing is asked for it.
   const followed = useChangeReview(live ? reviewId : null, change.head)
   const assessment = live ? followed.assessment : sampleAssessmentOf(change)
-  const { busy, chosen, choose, reviewAgain } = useChangeActions({ change, live, onLeaving, again: followed.again, onDone: () => setNoting(false) })
+  const actions = useChangeActions({ change, live, onLeaving, again: followed.again, onDone: closeNote })
+  const { busy, chosen, choose, reviewAgain, confirmationKey } = actions
+  const noting = noteTarget === confirmationKey
+  const openNote = () => { noteAuthority.current = confirmationKey; setNoteTarget(confirmationKey) }
+  useLayoutEffect(() => {
+    if (noteAuthority.current !== confirmationKey) closeNote()
+    return () => { noteAuthority.current = null }
+  }, [confirmationKey])
   const replyVersion = finishedActionRowVersion(change)
   const replySource = hostStore.getState()
   const sendReply = (note: string) => {
+    // AnimatePresence keeps a dismissed editor mounted for its exit. It cannot send.
+    if (noteAuthority.current !== confirmationKey) return
     if (live) {
       const current = hostStore.getState()
       const matches = current.work?.finished.flatMap(group => group.changes).filter(row => row.key === change.key)
-      if (current.epoch !== replySource.epoch || current.home !== replySource.home || current.link !== 'open' || matches?.length !== 1 || finishedActionRowVersion(matches[0]!) !== replyVersion) { setNoting(false); return }
+      if (current.epoch !== replySource.epoch || current.home !== replySource.home || current.link !== 'open' || matches?.length !== 1 || finishedActionRowVersion(matches[0]!) !== replyVersion) { closeNote(); return }
     }
     void choose('changes', note)
   }
@@ -203,7 +214,7 @@ export function ChangeRow({ change, lowest, place = null, bare = false, initiall
               <p className="text-[13px] leading-relaxed break-words">{change.left}</p>
             </Part>
           ) : null}
-          <AnimatePresence>{noting ? <ReplyBox key={`noting:${replySource.home}:${replySource.epoch}:${replySource.work?.enabled}:${replyVersion}`} busy={busy} onSend={sendReply} onCancel={() => setNoting(false)} /> : null}</AnimatePresence>
+          <AnimatePresence>{noting ? <ReplyBox key={`noting:${confirmationKey}`} busy={busy} onSend={sendReply} onCancel={closeNote} /> : null}</AnimatePresence>
         </div>
         <div className="flex min-w-0 flex-col gap-3">
           <Part label="Proof">
@@ -265,14 +276,14 @@ export function ChangeRow({ change, lowest, place = null, bare = false, initiall
               </Button>
             )
           }
-          if (value === 'done') return <CloseWithoutMerging key={value} label={label} busy={busy} onClose={() => choose('done')} />
+          if (value === 'done') return <CloseWithoutMerging key={`${value}:${confirmationKey}`} label={label} busy={busy} onClose={() => choose('done')} />
           return (
             <Button key={value} {...control} variant={variantOf(value, risky)} title={change.yes} className={cn(value === 'decline' && 'text-bad-fg')} onClick={() => void choose(value)}>
               {busy && chosen === value ? (UNDER_WAY[value] ?? `${label}…`) : label}
             </Button>
           )
         })}
-        <Button {...control} variant="ghost" data-work-action-inline={live ? (change.left ? 'reply' : 'ask-changes') : undefined} aria-expanded={noting} onClick={() => setNoting((was) => !was)}>
+        <Button {...control} variant="ghost" data-work-action-inline={live ? (change.left ? 'reply' : 'ask-changes') : undefined} aria-expanded={noting} onClick={noting ? closeNote : openNote}>
           {change.left ? 'Reply to its note' : 'Ask for changes'}
         </Button>
       </div>
@@ -329,7 +340,7 @@ export function ChangeRow({ change, lowest, place = null, bare = false, initiall
             </div>
             <div className="col-start-3 row-start-1 flex min-w-0 items-center justify-end @[860px]:col-start-4">{closedAction()}</div>
             <div className="col-start-4 row-start-1 @[860px]:col-start-5">
-              <RowMenu change={change} live={live} actions={{ busy, chosen, choose, reviewAgain }} reviewing={underWay(assessment)} onReply={() => { setOpened(true); setNoting(true) }} />
+              <RowMenu key={confirmationKey} change={change} live={live} actions={actions} reviewing={underWay(assessment)} onReply={() => { setOpened(true); openNote() }} />
             </div>
             <Button
               {...control}

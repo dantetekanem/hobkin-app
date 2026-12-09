@@ -1,3 +1,4 @@
+import { nativeEllipsis, nativePopup, nativeItem } from '@/app/NativeSecondaryMenu.tsx'
 import { Ellipsis } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { finishedActionRowVersion } from '#shared/protocol/finished-action-navigation.ts'
@@ -51,17 +52,18 @@ export function RowMenu({ change, live, actions, reviewing, onReply }: { change:
         }}
       >
         <DropdownMenuTrigger
-          render={<Button variant="ghost" size="icon-sm" data-row-control="" data-work-try-menu={change.key} data-work-action-trigger={live ? change.key : undefined} data-work-action-mount={mount} data-work-action-version={version} tabIndex={-1} aria-label={`More for ${change.title}`} title="Everything this change can do" className="shrink-0 text-muted-foreground" />}
+          render={<Button {...nativeEllipsis(mount,`More for ${change.title}`,version)} variant="ghost" size="icon-sm" data-row-control="" data-work-try-menu={change.key} data-work-action-trigger={live ? change.key : undefined} data-work-action-mount={mount} data-work-action-version={version} tabIndex={-1} aria-label={`More for ${change.title}`} title="Everything this change can do" className="shrink-0 text-muted-foreground" />}
         >
           <Ellipsis aria-hidden="true" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent data-work-try-popup={change.key} data-work-action-popup={live ? mount : undefined} data-work-action-version={version} align="end" className="w-auto min-w-56">
+        <DropdownMenuContent {...nativePopup(mount)} data-work-try-popup={change.key} data-work-action-popup={live ? mount : undefined} data-work-action-version={version} align="end" className="w-auto min-w-56">
           {items.map((item) => {
             const disabled = item.disabled || (actions.busy && item.kind !== 'review' && item.kind !== 'open' && item.kind !== 'reply')
             const confirming = item.kind === 'confirm' && armed === item.id
             return (
               <DropdownMenuItem
                 key={`${item.kind}:${item.id}`}
+                {...nativeItem(`${item.kind}:${item.id}`,confirming?`Press again: ${item.label}`:item.label,'handoff',version)}
                 data-work-action-option={live && item.kind !== 'review' && item.kind !== 'open' ? item.id : undefined}
                 data-work-action-armed={String(confirming)}
                 variant={item.destructive ? 'destructive' : 'default'}
@@ -99,7 +101,7 @@ function StackItem({ id, live }: { id: string; live: boolean }) {
   return (
     <>
       <DropdownMenuSeparator />
-      <DropdownMenuItem data-tip-use="stack" disabled={stack.busy} onClick={() => void stack.press()} title={stack.error ?? 'An agent splits the change into layers.'}>
+      <DropdownMenuItem {...nativeItem('stack',stack.busy?'Starting the agent…':'Make it a stack','handoff')} data-tip-use="stack" disabled={stack.busy} onClick={() => void stack.press()} title={stack.error ?? 'An agent splits the change into layers.'}>
         {stack.busy ? 'Starting the agent…' : 'Make it a stack'}
       </DropdownMenuItem>
     </>

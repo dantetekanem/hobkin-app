@@ -65,7 +65,7 @@ export function mountedPage() {
   const twins = ['run-one','run-two'].map(id => element({agentRow:id}))
   dock.querySelectorAll = key => key === '[role="option"][data-agent-row]' ? twins : []
   const panel = element(), field = element(), list = Object.assign(element(), {scrollHeight:40, clientHeight:20, scrollTop:0})
-  let rows = [element({spotlightKey:'screen:work'}),element({spotlightKey:'tip:fixture'}),element({spotlightKey:'workflow:effect'})]
+  let rows = [element({spotlightKey:'screen:work'}),element({spotlightKey:'screen:home'}),element({spotlightKey:'tip:fixture'}),element({spotlightKey:'workflow:effect'})]
   panel.selectors.set('input[role="combobox"]', field)
   panel.selectors.set('[role="listbox"][aria-label="Found"]', list)
   panel.selectors.set('[role="listbox"]', list)
@@ -77,8 +77,8 @@ export function mountedPage() {
     showPanel = open
     if (open) {
       originalFocus = document.activeElement
-      const port: SpotlightPort = {text:'', rows:[{key:'screen:work',title:'Work',destination:{screen:'work'}},{key:'tip:fixture',title:'Tip title',tip:'Read here'},{key:'workflow:effect',title:'Run something'}],
-        close, filter: text => { port.text = text; replaceSpotRows?.(); changed() }, point: key => { port.chosen = key; changed() }}
+      const port: SpotlightPort = {text:'', chosen:'screen:work', rows:[{key:'screen:work',title:'Work',destination:{screen:'work'}},{key:'screen:home',title:'Home',destination:{screen:'home'}},{key:'tip:fixture',title:'Tip title',tip:'Read here'},{key:'workflow:effect',title:'Run something'}],
+        close, filter: text => { port.text = text; port.chosen = 'screen:work'; replaceSpotRows?.(); changed() }, point: key => { port.chosen = key; changed() }}
       if (targets) {
         replaceSpotRows = () => {
           port.rows = spotlightRows(searchSpotlight(targets(), port.text).flatMap(group => group.entries))

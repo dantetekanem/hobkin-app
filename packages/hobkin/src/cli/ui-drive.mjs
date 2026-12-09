@@ -65,9 +65,10 @@ const observedControls = ['reports-kind-all', 'reports-kind-scheduled', 'reports
 const panes = ['chat', 'dock', 'canvas', 'agent'];
 const keys = ['Escape', 'Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Space'];
 const directions = ['up', 'down', 'left', 'right'];
-const gestures = ['click', 'choose', 'type', 'press', 'scroll', 'hover', 'drag'];
-const effects = ['menu-choose', 'choose', 'search', 'back', 'leave', 'menu-close', 'type', 'press', 'hover', 'scroll', 'integration-menu'];
-const uiOps = ['history-back', 'state', 'read', 'back', 'forward', 'trail', 'leave', 'focus', 'search', ...gestures];
+const gestures = ['click', 'choose', 'type', 'press', 'scroll', 'hover', 'drag', 'context-open', 'context-choose'];
+const effects = ['menu-choose', 'choose', 'text-select', 'search', 'back', 'leave', 'menu-close', 'type', 'press', 'hover', 'scroll', 'drag', 'context-open', 'context-choose', 'context-close', 'integration-menu'];
+const uiOps = ['history-back', 'state', 'read', 'back', 'forward', 'trail', 'leave', 'focus', 'search', 'context-close', ...gestures];
+const menuIds = ['screens','agents','dock','canvas'];
 const menuOps = ['list', 'open', 'choose', 'close'];
 export const UI_DRIVE_HELP = `${MODEL_PICKER_HELP}\n${SETUP_CONTROLS_HELP}${SETUP_MAC_HELP}\n${SETUP_SIGNIN_HELP}\n${SETUP_SUGGESTIONS_HELP}\n${WINDOW_HELP}${ALERTS_HELP}${UPDATE_HELP}${REVIEW_JOURNEY_HELP}${REVIEW_DETAIL_HELP}${SKILLS_DRIVE_HELP}  ${EXTENSIONS_DRIVE_HELP}${MEMORY_DRIVE_HELP}  ${MEMORY_NOW_DRIVE_HELP}
   reviews view|graph|focus|outline|finder|shortcuts|seen|wire OP [VALUE ...] --id ID --head SHA --layer ITEM [--json]  local mounted review only
@@ -81,7 +82,7 @@ export const UI_DRIVE_HELP = `${MODEL_PICKER_HELP}\n${SETUP_CONTROLS_HELP}${SETU
   ui read [--within REF] [--json] [--home directory]  inspect visible controls without focusing the window
   ui click REF [--json] [--home directory]  activate a visible reviewed navigation-only ref (not arbitrary clicks)
   open ${screens.join('|')} [--json] [--home directory]  navigate the live window and report its acknowledged destination
-  menu list | open ID | choose REF | close  inspect and use reviewed window menus
+  menu list | open screens|agents|dock|canvas | choose REF | close  inspect reviewed window rows
   ui back | trail | leave  traverse window history or leave the current surface
   ui focus ${panes.join('|')}  focus a supported pane
   ${PROOF_OPEN_USAGE}  navigate exact native proof; no checker is started
@@ -126,9 +127,14 @@ ${CHAT_HELP}  open history [ID] | ui history-back  open a read-only earlier tran
   open report ID --inspect | --newer | --older | --close | --fold N | --discuss  inspect or interact with the exact current reader
   open report ID --delete | --undo  stage deletion of the current report reader or undo its latest pending delete before the eight-second deadline
   open integration ID [--screen ID]  open an exact current integration screen (omit screen only when unambiguous)
-  ui choose REF open | type REF TEXT | press Escape --within REF | scroll REF up|down | hover REF
-    Only for currently reviewed controls with the corresponding gesture in ui read; these are not raw input.
-    Forward history, drag, other gesture values/keys/directions, and unimplemented named destinations return unavailable.
+  ui choose REF open|select|expand|collapse | type REF FILTER | press KEY --within REF | scroll REF up|down | hover REF
+    Select an offered text-block ref to highlight its entire visible plain published Report paragraph; words stay in the window. Other text selections remain manual.
+  ui context-open REF | context-choose REF | context-close (reviewed existing ellipsis/status surfaces; not arbitrary right-click)
+    ui hover can point at Spotlight options or open an offered native status card; no generic mouse movement.
+    Spotlight keys: Escape, Enter, ArrowUp, ArrowDown. Review code supports vertical scrolling and PageUp/PageDown within its exact ref.
+    Only for reviewed mounted refs and shown choices; type replaces the Spotlight filter (maximum 256 characters), never composers or settings. These are semantic native actions, not raw input.
+    ui drag FROM TO  perform the exact native layout operation for an offered pane edge or pane swap (semantic targets, not physical motion). An agent tab can join a mounted pane. Inspect the result with ui layout show. Ordinary screen tabs and free pointer-divider drags are user-only; use named layout resize/reset for reviewed divider changes.
+    Forward history, other gesture values/keys/directions, and unimplemented destinations return unavailable.
 ${LAYOUT_HELP}  Window commands accept --json and --home directory. Protected actions require a human in the window.
 `;
 const timeoutMs = 8000;
@@ -252,7 +258,7 @@ export function parseUiDrive(command, args) {
         break;
       }
       case 'scroll': action = shell(operation, { ref: takeRef(), direction: take(value => directions.includes(value), `expected direction ${directions.join('|')}`) }); break;
-      case 'hover': action = shell(operation, { ref: takeRef() }); break;
+      case 'hover': case 'context-open': case 'context-choose': action = shell(operation, { ref: takeRef() }); break;
       case 'drag': {
         const from = takeRef(), to = takeRef();
         if (from === to) invalid('drag requires distinct FROM and TO refs');
@@ -615,7 +621,9 @@ function receipt(body, token, action) {
   if (Object.hasOwn(view, 'overlayStack')) {
     if (!Array.isArray(view.overlayStack) || view.overlayStack.length > 16) invalid();
     result.view.overlayStack = view.overlayStack.map(kind => enumId(overlays, kind));
-    if (view.overlayStack.length && view.surface !== undefined && (view.overlayStack.length !== 1 || view.overlayStack[0] !== view.surface)) invalid();
+    if (view.surface === 'context-menu') {
+      if (view.overlay !== 'menu' || view.overlayStack[0] !== 'menu' || !view.overlayStack.slice(1).every(layer => layer === 'submenu')) invalid();
+    } else if (view.overlayStack.length && view.surface !== undefined && (view.overlayStack.length !== 1 || view.overlayStack[0] !== view.surface)) invalid();
   }
   if (Object.hasOwn(view, 'selectedTab')) result.view.selectedTab = enumId(observedTabs, view.selectedTab);
   if (Object.hasOwn(view, 'selectedEntity')) {
@@ -643,23 +651,24 @@ function receipt(body, token, action) {
   if (view.visible && covered && (view.selectedTab !== undefined || view.selectedEntity !== undefined || view.focusedControl !== undefined || view.controlStates?.length || (view.overlayStack !== undefined && view.selection !== null) || view.menus || view.trail || (!view.surface && view.controls?.length))) invalid();
   if (Object.hasOwn(view, 'effect')) {
     if (!effects.includes(view.effect)) invalid();
+    if (view.effect === 'text-select' && (!view.visible || view.screen !== 'reports' || view.overlay !== null || view.overlayStack?.length || view.surface !== undefined || view.selection === null)) invalid();
     result.view.effect = view.effect;
   }
   if (Object.hasOwn(view, 'surface')) {
-    if (!['menu', 'spotlight', 'shortcuts'].includes(view.surface) || (view.surface === 'menu' ? view.overlay !== null && view.overlay !== 'menu' : view.surface !== view.overlay) || !view.visible) invalid();
+    if (!['menu', 'spotlight', 'shortcuts', 'context-menu'].includes(view.surface) || (view.surface === 'context-menu' ? view.overlay !== 'menu' || view.overlayStack?.[0] !== 'menu' || !view.overlayStack.slice(1).every(layer => layer === 'submenu') : view.surface === 'menu' ? view.overlay !== null && view.overlay !== 'menu' : view.surface !== view.overlay) || !view.visible) invalid();
     result.view.surface = view.surface;
   }
   if (Object.hasOwn(view, 'menu')) {
-    if (view.surface !== 'menu') invalid();
-    result.view.menu = id(view.menu);
+    if (!['menu','context-menu'].includes(view.surface)) invalid();
+    result.view.menu = view.surface === 'context-menu' ? enumId(['context'],view.menu) : enumId(menuIds, view.menu);
   }
-  if (view.surface === 'menu' && !view.menu) invalid();
+  if (['menu','context-menu'].includes(view.surface) && !view.menu) invalid();
   if (Object.hasOwn(view, 'menus')) {
     if (view.overlay !== null || !Array.isArray(view.menus) || view.menus.length > 64) invalid();
     const ids = new Set();
     result.view.menus = view.menus.map(menu => {
       shape(menu, ['id', 'label']);
-      const checked = { id: id(menu.id), label: label(menu.label) };
+      const checked = { id: enumId(menuIds,menu.id), label: label(menu.label) };
       if (ids.has(checked.id)) invalid();
       ids.add(checked.id);
       return checked;
@@ -678,11 +687,18 @@ function receipt(body, token, action) {
   if (Object.hasOwn(view, 'controls')) {
     if (!Array.isArray(view.controls) || view.controls.length > 128 || (view.controls.length && view.overlay && !view.surface)) invalid();
     const refs = new Set();
+    let selected = false;
     result.view.controls = view.controls.map(control => {
-      shape(control, ['ref', 'role', 'label', 'disabled'], ['gestures','workflowId','integrationTarget']);
+      shape(control, ['ref', 'role', 'label', 'disabled'], ['gestures','workflowId','integrationTarget','selected']);
       const checked = { ref: ref(control.ref), role: id(control.role), label: label(control.label), disabled: boolean(control.disabled) };
       if (refs.has(checked.ref)) invalid();
       refs.add(checked.ref);
+      if (Object.hasOwn(control,'selected')) {
+        if (view.surface !== 'spotlight' || checked.role !== 'option') invalid();
+        checked.selected = boolean(control.selected);
+        if (checked.selected && selected) invalid();
+        if (checked.selected) selected = true;
+      }
       if (Object.hasOwn(control, 'gestures')) {
         if (!Array.isArray(control.gestures) || control.gestures.length > gestures.length || new Set(control.gestures).size !== control.gestures.length || !control.gestures.every(gesture => gestures.includes(gesture))) invalid();
         checked.gestures = [...control.gestures];
@@ -711,14 +727,19 @@ function acknowledgeShell(action, view) {
     if (view.agentDetail?.owner !== action.id || view.agentDetail.kind !== action.detail.kind || view.agentDetail.id !== action.detail.id) invalid();
     return;
   }
+  if (view.effect === 'text-select') {
+    if (action.op !== 'choose' || action.value !== 'select' || !view.visible || view.screen !== 'reports' || view.overlay !== null || view.overlayStack?.length || view.surface || view.selection === null) invalid();
+    return;
+  }
   if (!view.visible || ((view.overlay || view.overlayStack?.length) && !view.surface) || (effects.includes(action.op) ? view.effect !== action.op : view.effect !== undefined)) invalid();
   if (view.overlayStack?.length && view.surface === 'menu' && action.op !== 'menu-open') invalid();
   switch (action.op) {
     case 'menu-list': if (!view.menus || view.overlay !== null) invalid(); break;
     case 'menu-open': if (view.surface !== 'menu' || view.menu !== action.id || !view.controls) invalid(); break;
     case 'menu-close': if (view.overlay !== null || view.surface === 'menu') invalid(); break;
-    case 'spotlight': case 'search': case 'type': case 'hover':
+    case 'spotlight': case 'search': case 'type':
       if (view.surface !== 'spotlight' || !view.controls) invalid(); break;
+    case 'hover': if (!['spotlight','context-menu'].includes(view.surface) || !view.controls) invalid(); break;
     case 'focus': if (view.overlay || !({ chat: ['chat'], dock: ['agents'], canvas: ['canvas', 'screen'], agent: ['agent-chat'] })[action.pane].includes(view.focus)) invalid(); break;
     case 'trail': if (!view.trail?.length || view.overlay !== null) invalid(); break;
     case 'integration-controls': case 'integration-choose': if (view.integrationControls?.id !== action.id || view.integrationControls.screen !== action.screen) invalid(); break;
@@ -748,9 +769,13 @@ function acknowledgeShell(action, view) {
       break;
     }
     case 'back': case 'leave': case 'menu-choose': if (view.overlay !== null) invalid(); break;
-    case 'choose': if (view.overlay !== null || action.value !== 'open') invalid(); break;
-    case 'press': if (view.overlay !== null || action.key !== 'Escape') invalid(); break;
-    case 'scroll': if (view.surface !== 'spotlight' || !view.controls || !['up', 'down'].includes(action.direction)) invalid(); break;
+    case 'choose': if (view.overlay !== null || action.value !== 'open' && !(view.screen==='reports'&&!view.surface&&['select','expand','collapse'].includes(action.value)&&view.controlStates?.some(state=>state.enabled&&(action.value==='select'?state.id.startsWith('reports-kind-')&&state.checked===true:state.id==='report-full'&&state.expanded===(action.value==='expand'))))) invalid(); break;
+    case 'press': if (['Escape','Enter'].includes(action.key) ? view.overlay !== null : !(['ArrowUp','ArrowDown'].includes(action.key) && view.surface==='spotlight' && view.controls || ['PageUp','PageDown'].includes(action.key) && view.screen==='review' && !view.overlay && !view.surface&&view.controls)) invalid(); break;
+    case 'scroll': if (!(view.surface === 'spotlight' || view.screen === 'review' && !view.overlay && !view.surface) || !view.controls || !['up', 'down'].includes(action.direction)) invalid(); break;
+    case 'drag': if (view.screen !== 'agent' || view.overlay || view.surface || !view.controls) invalid(); break;
+    case 'context-open': if (view.surface !== 'context-menu' || !view.controls) invalid(); break;
+    case 'context-choose': if (!(view.surface === 'context-menu' && view.controls || !view.overlay && !view.surface)) invalid(); break;
+    case 'context-close': if (!(view.surface === 'context-menu' && view.controls || !view.overlay && !view.surface)) invalid(); break;
     default: invalid(); // No generic success merely because the window returned a view.
   }
 }
@@ -921,6 +946,6 @@ async function runUiDriveRequest(root, { action, json }, fetchImpl) {
   if (view.menu) lines.push(`Menu: ${view.menu}`);
   for (const menu of view.menus ?? []) lines.push(`Menu ${menu.id}  ${menu.label}`);
   for (const place of view.trail ?? []) lines.push(`Trail: ${place.screen}${place.selection ? ` (${place.selection})` : ''}`);
-  for (const control of view.controls ?? []) lines.push(`${control.ref}  ${control.role}  ${control.label}${control.disabled ? ' (disabled)' : ''}${control.gestures?.length ? ` [${control.gestures.join(', ')}]` : ''}`);
+  for (const control of view.controls ?? []) lines.push(`${control.ref}  ${control.role}  ${control.label}${control.disabled ? ' (disabled)' : ''}${control.selected ? ' (selected)' : ''}${control.gestures?.length ? ` [${control.gestures.join(', ')}]` : ''}`);
   return `${lines.join('\n')}\n`;
 }

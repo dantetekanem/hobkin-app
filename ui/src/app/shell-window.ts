@@ -25,6 +25,10 @@ import { isCurrentWorkflowSpotlightTarget } from './workflow-target-window.ts'
 import { shownTrail, stopOf } from './trail.ts'
 import type { Control, ShellLanding, UiDriveObservation } from './ui-drive.ts'
 import { useView } from './view-store.ts'
+import { createMountedLayout } from './layout-window.ts'
+import { createContextMenuWindow } from './context-menu-window.ts'
+import { canvasMenuControls, chooseCanvasMenu } from './context-menu-rows.ts'
+import { mountedReportText } from './report-text-selection.ts'
 
 type Drawn = (node: Element | undefined | null) => node is HTMLElement
 const clean = (text: string) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim().slice(0, 128)
@@ -109,15 +113,22 @@ function go(to: Destination, enter = false): ShellLanding | undefined {
 
 /** A row lens lives only for this window seat. Inspecting the always-visible menu never activates its first item. */
 export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTMLElement) => boolean) {
+  const context = createContextMenuWindow(page, drawn, reachable)
   let lens: { id: string; row: HTMLElement; owner: object } | null = null
   const reset = () => { lens = null }
   const usable = (node: Element | null | undefined): node is HTMLElement => drawn(node) && reachable(node) && !node.matches(':disabled, [aria-disabled="true"]')
+  const layout = createMountedLayout(page, usable)
+  const reportText = mountedReportText(page, usable)
   const main = () => page.querySelector<HTMLElement>('[data-active-canvas-screen]')
   const rowOf = (id: string) => {
     switch (id) {
       case 'screens': return main()?.querySelector<HTMLElement>('[data-screen-menu] nav[aria-label="Screens"]')
       case 'agents': return main()?.querySelector<HTMLElement>('[data-screen-menu] nav[aria-label="Agents"]')
       case 'dock': return page.querySelector<HTMLElement>('[data-chat-side] [data-agents-dock]')
+      case 'canvas': {
+        const row=main()?.querySelector<HTMLElement>('[data-screen-menu]')
+        return row&&canvasMenuControls(row,drawn,reachable).length?row:null
+      }
       default: return null
     }
   }
@@ -138,9 +149,11 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
     return { target: rows[0]!.workflow, close: spot.port.close }
   }
   function inspect(obs: UiDriveObservation): UiDriveObservation {
-    if (!obs.visible || !obs.owner || obs.screen === 'connect' || !source()) { reset(); return obs }
+    if (!obs.visible || !obs.owner || obs.screen === 'connect' || !source()) { reset(); context.reset(); return obs }
     if (obs.overlay) {
       reset()
+      const projected = context.project(obs)
+      if (projected.surface === 'context-menu') return projected
       const spot = obs.overlay === 'spotlight' ? spotlight() : null
       if (!spot || obs.overlayStack?.some(layer => layer !== 'spotlight') || (obs.overlayStack?.length ?? 0) > 1) return obs
       const { root, field, port } = spot
@@ -157,19 +170,20 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
         const disabled = row.workflow ? !isCurrentWorkflowSpotlightTarget(row.workflow) : !row.destination || !known(row.destination)
         if (row.destination?.id && !row.destination.entity && row.binding) continue
         const label = clean(row.workflow ? `Workflow: ${row.title} · opens native Run control` : row.tip ? `Tip: ${row.title} — ${row.tip}` : row.title)
-        if (label) controls.push({key, owner: node, binding: row.binding, role: 'option', label, disabled, gestures: disabled ? [] : ['choose','hover'], ...(row.workflow && !disabled ? {workflowId:row.workflow.id} : {}), ...(row.destination?.integration && !disabled ? {integrationTarget:{id:row.destination.integration.integration,screen:row.destination.integration.id}} : {})})
+        if (label) controls.push({key, owner: node, binding: row.binding, role: 'option', label, disabled, selected: port.chosen === key, gestures: disabled ? [] : ['choose','hover'], ...(row.workflow && !disabled ? {workflowId:row.workflow.id} : {}), ...(row.destination?.integration && !disabled ? {integrationTarget:{id:row.destination.integration.integration,screen:row.destination.integration.id}} : {})})
         if (controls.length >= 64) break
       }
       return {...obs, owner: root, surface: 'spotlight', filter: port.text, pointed: port.chosen, controls}
     }
     const integration = !obs.overlayStack?.length && shownIntegration(obs, drawn)
     if (integration) obs = {...obs, selection: `integration-screen:${integration.id}`, integrationRoute: {id: integration.integration, screen: integration.id}}
-    const menus = [{ id: 'screens', label: 'Screens' }, { id: 'agents', label: 'Agents' }, { id: 'dock', label: 'Agents dock' }].filter(row => drawn(rowOf(row.id)))
+    const menus = [{ id: 'screens', label: 'Screens' }, { id: 'agents', label: 'Agents' }, { id: 'dock', label: 'Agents dock' }, { id: 'canvas', label: 'Canvas' }].filter(row => drawn(rowOf(row.id)))
     const trail = shownTrail(useView.getState()).map(stop => ({screen: stop.screen === useView.getState().screen ? obs.screen : stop.screen, about: stop.about}))
     if (lens && (lens.owner !== obs.owner || rowOf(lens.id) !== lens.row || !drawn(lens.row))) reset()
-    if (!lens) return {...obs, menus, trail, controls:[...obs.controls, ...digestControls(obs, usable)]}
+    if (!lens) return context.project({...obs, menus, trail, controls:[...obs.controls, ...digestControls(obs, usable), ...reviewScrollControls(obs), ...reportChoices(obs), ...reportText.controls(obs), ...layout.gestureControls(obs)]})
     let controls: Control[]
-    if (lens.id === 'screens') controls = obs.controls.filter(c => isUiDriveScreen(c.key) && c.key !== 'settings' && c.key !== 'integrations').map(c => ({...c, gestures: ['choose']}))
+    if (lens.id === 'screens') controls = [...obs.controls.filter(c => isUiDriveScreen(c.key) && c.key !== 'settings' && c.key !== 'integrations').map(c => ({...c, gestures: ['choose' as const]})), ...contributedTabs(lens.row)]
+    else if (lens.id === 'canvas') controls = canvasMenuControls(lens.row,drawn,reachable)
     else {
       const dock = lens.id === 'dock', host = source()
       controls = []
@@ -180,11 +194,44 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
         const disabled = node.matches(':disabled, [aria-disabled="true"]')
         if (!disabled && !reachable(node)) continue
         const label = clean(agent.title)
-        if (label) controls.push({key:`agent:${id}`, owner:node, role:dock ? 'option' : 'button', label, disabled, gestures:['choose']})
+        if (label) controls.push({key:`agent:${id}`, owner:node, role:dock ? 'option' : 'button', label, disabled, gestures:disabled?[]:['choose']})
         if (controls.length >= 64) break
       }
     }
-    return {...obs, menus, trail, menu:lens.id, surface:'menu', controls}
+    const distinct=controls.filter(control=>controls.filter(candidate=>candidate.key===control.key).length===1)
+    return context.project({...obs, menus, trail, menu:lens.id, surface:'menu', controls:distinct})
+  }
+  /** Native navigation tabs only: an installed but hidden/unadmitted contribution doesn't get a ref. */
+  function contributedTabs(nav:HTMLElement):Control[] {
+    const nodes=[...(nav.querySelectorAll?.<HTMLElement>('button[data-ui-drive-integration-tab]')??[])]
+    const controls:Control[]=[]
+    for(const node of nodes){
+      const id=node.dataset.uiDriveIntegration,screen=node.dataset.uiDriveIntegrationTab
+      if(!id||!screen||nodes.filter(tab=>tab.dataset.uiDriveIntegrationTab===screen).length!==1||useSettings.getState().screensOutOfMenu.includes(screen)||!usable(node)||!isCurrentMenuTab(id,screen,node,nav))continue
+      const target=driveDestination(id,screen),label=target&&clean(target.label)
+      if(!target||!label)continue
+      controls.push({key:JSON.stringify(['integration-tab',id,screen]),owner:node,role:'button',label,disabled:false,gestures:['choose']})
+    }
+    return controls.slice(0,64)
+  }
+  function reportChoices(obs:UiDriveObservation):Control[] {
+    if(obs.screen!=='reports'||!obs.owner||obs.overlay||obs.overlayStack?.length||obs.surface||useReports.getState().sample)return []
+    const scope=obs.owner as HTMLElement
+    const labels={ 'reports-kind-all':'All reports (select)', 'reports-kind-scheduled':'Scheduled reports (select)', 'reports-kind-done':'Work done reports (select)', 'report-full':'Full report (expand or collapse)' } as const
+    return (obs.controlStates??[]).flatMap(state=>{
+      const nodes=[...scope.querySelectorAll<HTMLElement>('[data-ui-drive-control]')].filter(node=>node.getAttribute('data-ui-drive-control')===state.id&&usable(node))
+      if(nodes.length!==1||!state.enabled)return []
+      const node=nodes[0]!, full=state.id==='report-full'
+      if(full?typeof state.expanded!=='boolean'||!node.matches('button[data-ui-drive-control="report-full"]'):typeof state.checked!=='boolean'||!node.matches('button[role="radio"]'))return []
+      return [{key:JSON.stringify(['report-choice',state.id,state.checked,state.expanded]),owner:node,role:full?'button':'radio',label:labels[state.id],disabled:false,gestures:['choose']} satisfies Control]
+    })
+  }
+  function reviewScrollControls(obs: UiDriveObservation): Control[] {
+    if (obs.screen !== 'review' || !obs.reviewSeat || !obs.reviewIdentity || !obs.owner || obs.overlayStack?.length || obs.surface) return []
+    const nodes = [...(obs.owner as HTMLElement).querySelectorAll<HTMLElement>('[data-rv-code]')].filter(node => usable(node) && node.scrollHeight > node.clientHeight && node.clientHeight > 0)
+    if (nodes.length !== 1) return []
+    const node = nodes[0]!
+    return [{ key: JSON.stringify(['review-code', obs.reviewIdentity, node.scrollTop, node.scrollHeight]), owner: node, role: 'region', label: 'Review code', disabled: false, gestures: ['scroll','press'] }]
   }
   function integrationCapabilities(id: string, observed: UiDriveObservation) {
     const host = source()
@@ -255,9 +302,30 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
     const receipt = await chooseReviewedControl(action.id,action.screen,action.ref,isCurrent)
     return isCurrent() && receipt.status === 'acknowledged' ? {view: receipt.view, navigation:{ref:action.ref,status:'acknowledged' as const}} : undefined
   }
-  function shell(action: UiDriveShellAction, before: UiDriveObservation, control?: Control): ShellLanding | undefined {
+  function shell(action: UiDriveShellAction, before: UiDriveObservation, control?: Control, target?: Control, mayAct = () => false): ShellLanding | undefined {
     const view = useView.getState()
     if (!source() || view.screen === 'connect' || (view.screen === 'routines' && useRoutines.getState().deletion)) return
+    if (action.op === 'context-open' || action.op === 'context-choose' || action.op === 'context-close' || action.op==='hover'&&control?.key.startsWith('context-trigger:')&&control.gestures?.includes('hover')) return context.dispatch(action, before, control)
+    if (before.surface === 'context-menu') return
+    if (action.op === 'choose' && control?.role === 'text-block' && control.key.startsWith('report-text:')) return action.value === 'select' ? reportText.select(before, control, mayAct) : undefined
+    if(action.op==='choose'&&control&&before.screen==='reports'&&!before.surface&&reportChoices(before).some(c=>c.owner===control.owner&&c.key===control.key)){
+      const node=control.owner as HTMLElement,id=node.getAttribute('data-ui-drive-control'),full=id==='report-full'
+      if(!id||(full?!['expand','collapse'].includes(action.value):action.value!=='select'))return
+      const state=before.controlStates?.find(entry=>entry.id===id),expected=full?action.value==='expand':true
+      if(!state?.enabled)return
+      if((full?state.expanded:state.checked)!==expected)node.click()
+      return after=>after.owner===before.owner&&after.routeKey===before.routeKey&&after.selection===before.selection&&!after.overlay&&!after.overlayStack?.length&&!after.surface&&usable(node)&&after.controlStates?.some(entry=>entry.id===id&&entry.enabled&&(full?entry.expanded:entry.checked)===expected)===true
+    }
+    if (action.op === 'drag' && control && target) return layout.drag(before,control,target,mayAct)
+    if ((action.op === 'scroll' || action.op==='press') && control && !before.overlay && !before.surface && reviewScrollControls(before).some(c => c.owner === control.owner && c.key === control.key)) {
+      const node = control.owner as HTMLElement, top = node.scrollTop
+      const direction=action.op==='scroll'?action.direction:action.key==='PageDown'?'down':action.key==='PageUp'?'up':null
+      if (direction !== 'up' && direction !== 'down') return
+      const sign = direction === 'down' ? 1 : -1
+      if (sign > 0 ? top + node.clientHeight >= node.scrollHeight : top <= 0) return
+      node.scrollTop += sign * node.clientHeight
+      return after => after.owner === before.owner && after.reviewSeat === before.reviewSeat && after.reviewIdentity === before.reviewIdentity && !after.overlay && !after.overlayStack?.length && !after.surface && usable(node) && sign * (node.scrollTop - top) > 0
+    }
     if (before.screen === 'digest' && !before.surface && action.op === 'choose' && action.value === 'open' && control) return chooseDigest(before, control, usable, drawn)
     const same = (obs: UiDriveObservation) => obs.screen === before.screen && obs.routeKey === before.routeKey
     const spot = before.surface === 'spotlight' && !before.overlayStack?.some(layer => layer !== 'spotlight') && (before.overlayStack?.length ?? 0) <= 1 ? spotlight() : null
@@ -278,6 +346,27 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
     if (spot) {
       if (action.op === 'leave' || action.op === 'back' || action.op === 'menu-close' || (action.op === 'press' && control?.key === 'filter' && action.key === 'Escape')) {
         spot.port.close(); return obs => same(obs) && !obs.overlay && !viewActiveSpotlight()
+      }
+      if (action.op === 'press' && control?.key === 'filter') {
+        if (action.key === 'Enter') {
+          const matches = spot.port.rows.filter(row => row.key === spot.port.chosen)
+          const row = matches.length === 1 ? matches[0] : undefined
+          if (!row?.destination || !known(row.destination) || !before.controls.some(c=>c.key===row.key&&c.selected&&!c.disabled)) return
+          spot.port.close(); return go(row.destination, true)
+        }
+        if (action.key === 'ArrowUp' || action.key === 'ArrowDown') {
+          const rows = spot.port.rows
+          if (rows.length < 2) return
+          const current = rows.findIndex(row => row.key === spot.port.chosen)
+          if (current < 0) return
+          const next = rows[(current + (action.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length]!
+          if ((!next.tip && (!next.destination || !known(next.destination))) || rows.filter(row => row.key === next.key).length !== 1) return
+          const node = [...spot.root.querySelectorAll<HTMLElement>('[role="option"][data-spotlight-key]')].filter(node => node.dataset.spotlightKey === next.key && usable(node))
+          if (node.length !== 1) return
+          spot.port.point(next.key)
+          return obs => obs.owner === spot.root && obs.surface === 'spotlight' && obs.pointed === next.key
+        }
+        return
       }
       if (action.op === 'type' && control?.key === 'filter' && action.text.length <= 256) {
         spot.port.filter(action.text); return obs => obs.owner === spot.root && obs.surface === 'spotlight' && obs.filter === action.text
@@ -341,7 +430,19 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
     }
     if (lens) {
       if (action.op === 'menu-close' || action.op === 'back' || action.op === 'leave') { reset(); return obs => same(obs) && !obs.surface }
-      if (control && (action.op === 'menu-choose' || (action.op === 'choose' && action.value === 'open'))) {
+      if (control && (action.op === 'menu-choose' || (action.op === 'choose' && action.value === 'open')) && control.gestures?.includes('choose')) {
+        if(lens.id==='canvas'){
+          const row=lens.row
+          if(rowOf('canvas')!==row)return
+          reset();return chooseCanvasMenu(control,before,row,page,drawn,reachable)
+        }
+        if(lens.id==='screens'&&!isUiDriveScreen(control.key)){
+          const nav=lens.row,node=control.owner as HTMLElement
+          if(rowOf('screens')!==nav||!contributedTabs(nav).some(candidate=>candidate.owner===node&&candidate.key===control.key))return
+          const id=node.dataset.uiDriveIntegration!,screen=node.dataset.uiDriveIntegrationTab!,host=source(),parts=windowParts()
+          reset();const landed=openIntegration(id,screen,drawn)
+          return landed&&(observed=>catalogIsCurrent(host,parts)&&landed(observed))
+        }
         const to = lens.id === 'screens' ? {screen:control.key} : {screen:'agent',id:control.key.slice('agent:'.length)}
         const enter = lens.id !== 'dock'
         reset(); return go(to, enter)
@@ -441,6 +542,6 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
     }
     return
   }
-  return { inspect, shell, workflowSpotlight, reset, integrationCapabilities, integrationControls, invalidateReviewedControlRefs }
+  return { inspect, shell, workflowSpotlight, reset: () => { reset(); context.reset() }, integrationCapabilities, integrationControls, invalidateReviewedControlRefs }
 }
 const viewActiveSpotlight = () => useView.getState().spotlight

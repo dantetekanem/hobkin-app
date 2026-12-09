@@ -155,7 +155,7 @@ test('native draft handoff opens only the empty composer and a later Send or Can
     assert.equal(effects.length, 0, 'draft is not execution')
     if (outcome === 'send') submitReply(field.value, false, note => effects.push(commandFor({ do:'change', change: {...card, head}, choice:'changes', note })))
     if (outcome === 'cancel') { opened = false; field = new Textarea() }
-    assert.deepEqual(effects, outcome === 'send' ? [{name:'work.change', args:{slug:card.slug,item:card.item,action:'ask',note:words}}] : [])
+    assert.deepEqual(effects, outcome === 'send' ? [{name:'work.change', args:{slug:card.slug,item:card.item,action:'ask',note:words,head,at:card.at!,branch:card.branch!,pr:card.pr}}] : [])
   }
 })
 
@@ -172,7 +172,7 @@ test('native menu human activation uses offered close, refresh and Change Review
   activateMenuItem(close, armed===close.id, handlers)
   activateMenuItem(refresh, false, handlers)
   activateMenuItem(again, false, handlers)
-  assert.deepEqual(effects,[{name:'work.change',args:{slug:row.slug,item:row.item,action:'done'}},{name:'work.change',args:{slug:row.slug,item:row.item,head,action:'refresh-merge'}},'change-review'])
+  assert.deepEqual(effects,[{name:'work.change',args:{slug:row.slug,item:row.item,action:'done',head,at:row.at!,branch:row.branch!,pr:row.pr}},{name:'work.change',args:{slug:row.slug,item:row.item,head,action:'refresh-merge'}},'change-review'])
 })
 
 test('draft is only in the request, and a matching receipt attests it without echoing words', () => {

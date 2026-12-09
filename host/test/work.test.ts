@@ -8,6 +8,7 @@ import { approvalGroups, groupPlan } from 'hobkin/src/cli/work/groups.mjs'
 import { chooseProject, setProjectPaused, setProjectPrMode, setProjectPriority } from 'hobkin/src/cli/work/store.mjs'
 import type { RunSummary } from '#shared/protocol/snapshot.ts'
 import { checkArguments } from '#shared/commands/registry.ts'
+import { finishedActionRowVersion } from '#shared/protocol/finished-action-navigation.ts'
 import type { WorkState } from '#shared/protocol/work.ts'
 import { ActivityKeeper } from '../src/activity.ts'
 import { agentHandlers, type AgentsApp } from '../src/agents.ts'
@@ -285,6 +286,35 @@ test('done clears a work item through hobkin\'s own done action', async () => {
   const result = await runCommand(handlersOf(app), 'work.change', { slug: 'rpsleague', item: 'b94256', action: 'done' })
   assert.deepEqual(result, { ok: true, value: { message: '"Refresh jsdom" is done.' } })
   assert.deepEqual(calls, [['done', 'rpsleague', 'b94256']])
+})
+
+test('native finished actions fence the projected row and owner before and during runtime dispatch', async () => {
+  const base = workFrom({ work: status(), waiting: { branches } })!
+  const row = { ...base.finished[0]!.changes[0]!, head: 'a'.repeat(40), branch: 'hobkin/exact', nativeIdentity: 'b'.repeat(64), choices: [{ value: 'done' as const, label: 'Done' }, { value: 'decline' as const, label: 'Decline' }, { value: 'rebase' as const, label: 'Rebase' }] }
+  const project = { slug: row.slug, paused: false } as WorkState['projects'][number]
+  const work = { ...base, projects: [project], finished: [{ ...base.finished[0]!, changes: [row] }] }
+  const args = { slug: row.slug, item: row.item, head: row.head, at: row.at, branch: row.branch, pr: row.pr, nativeIdentity: row.nativeIdentity, home: '/fixture', ownerEpoch: 'owner', version: finishedActionRowVersion(row) }
+  for (const verb of ['ask', 'rebase', 'decline', 'done'] as const) for (const changed of ['none', 'before', 'row', 'owner', 'hold']) {
+    const action = verb === 'rebase' ? 'ask' : verb
+    let currentWork = work, epoch = 'owner'
+    let effects = 0
+    const { app, calls } = fakeHobkin({ [action]: async (_slug, _item, extra) => {
+      await Promise.resolve()
+      if (changed === 'row') currentWork = { ...work, finished: [{ ...work.finished[0]!, changes: [{ ...row, title: 'replacement' }] }] }
+      if (changed === 'hold') currentWork = { ...work, enabled: false }
+      if (changed === 'owner') epoch = 'replacement'
+      if (!(extra as { current: () => boolean }).current()) throw Error('Nothing was done.')
+      effects++
+      return { ok: true, message: 'Fixture action only.' }
+    } })
+    const handlers = workHandlers({ app: () => app, root: () => '/fixture', capture: () => ({ app, home: '/fixture', epoch, work: currentWork }) })
+    if (changed === 'before') currentWork = { ...work, finished: [{ ...work.finished[0]!, changes: [{ ...row, head: 'c'.repeat(40) }] }] }
+    const result = await runCommand(handlers, 'work.change', { ...args, action, ...(action === 'ask' ? { note: verb === 'rebase' ? '' : 'Fixture note' } : {}) })
+    assert.equal(result.ok, changed === 'none', `${verb}:${changed}`)
+    assert.equal(effects, changed === 'none' ? 1 : 0)
+    assert.equal(calls.length, changed === 'before' ? 0 : 1)
+    if (changed !== 'before') assert.deepEqual(calls[0]!.slice(0, 3), [action, row.slug, row.item])
+  }
 })
 
 test('merge passes hobkin\'s refusal through', async () => {

@@ -8,7 +8,7 @@ import { agentEntry, entryTransition } from '@/features/work/agent-entry.ts'
 import { useWorkUi } from '@/features/work/store.ts'
 import { AgentHood } from '@/components/Mark.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
+import { TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { useActionCount } from '@/features/actions/store.ts'
 import { useShellBrowser } from '@/features/canvas-panel/BrowserPane.tsx'
 import { canOpenInBrowser, closeCanvas, openInBrowser, reloadCanvas, saveCanvas } from '@/features/canvas-panel/controls.ts'
@@ -34,6 +34,7 @@ import { inMenu, screens, type ScreenId } from './screens.ts'
 import { holdStill, useStill } from './still.ts'
 import { Trail } from './Trail.tsx'
 import { useView } from './view-store.ts'
+import { NativeStatusTooltip, nativeItem, type NativeStatusProps } from './NativeSecondaryMenu.tsx'
 
 const ROW = 'relative flex items-center gap-0.5'
 /** The icons an integration's menu status may name, and its health as the app's status colors. */
@@ -162,8 +163,9 @@ export function ScreenMenu({ shift = 0, transition }: { shift?: number; transiti
             const shortcut = `⌘${at + 1}`
             return (
               <Fragment key={tab.id}>
-                <Tooltip>
-                  <TooltipTrigger
+                <NativeStatusTooltip label={`${tab.label} status`} version={JSON.stringify(status)} enabled={!!status && (Boolean(status.title) || hasCard(status))}>
+                  {({ trigger, popup }) => <>
+                  <TooltipTrigger {...trigger}
                     render={
                       <button
                         ref={(node: HTMLButtonElement | null) => {
@@ -200,13 +202,14 @@ export function ScreenMenu({ shift = 0, transition }: { shift?: number; transiti
                   {/* The first row leads Command with a number's walk (`walkScreens`), so the tab at this place opens with this number.
                       A tab that shows its name gets the shortcut alone; Home is only an icon, so it gets its name too. */}
                   {status && (status.title || hasCard(status)) ? (
-                    <StatusCard label={tab.label} shortcut={shortcut} status={status} />
+                    <StatusCard label={tab.label} shortcut={shortcut} status={status} popup={popup} />
                   ) : (
                     <TooltipContent side="bottom">
                       {tab.id === 'home' ? `${tab.label} ` : ''}{shortcut}
                     </TooltipContent>
                   )}
-                </Tooltip>
+                  </>}
+                </NativeStatusTooltip>
                 {live && tab.integration ? <CommittedMenuIndicator id={tab.integration} screen={tab.id} nodes={tabNodes} indicator={status} source={menuSource} /> : null}
               </Fragment>
             )
@@ -246,11 +249,12 @@ function StatusChip({ status }: { status: MenuIndicator }) {
  * The hover card of a tab whose integration says more: its title and shortcut, its rows, and an ask. An ask fills the
  * composer and goes there; nothing is sent.
  */
-function StatusCard({ label, shortcut, status }: { label: string; shortcut: string; status: MenuIndicator }) {
+function StatusCard({ label, shortcut, status, popup }: { label: string; shortcut: string; status: MenuIndicator; popup: NativeStatusProps['popup'] }) {
+  const version=JSON.stringify(status)
   return (
-    <TooltipContent side="bottom" className="w-72 max-w-72 flex-col items-stretch gap-0 p-0">
+    <TooltipContent {...popup} side="bottom" className="w-72 max-w-72 flex-col items-stretch gap-0 p-0">
       <div className="flex items-center justify-between gap-3 px-3 pt-2.5 pb-2">
-        <span className="min-w-0 truncate font-heading text-[13px] font-medium text-foreground">{status.title ?? label}</span>
+        <span {...nativeItem('title',status.title ?? label,undefined,version)} className="min-w-0 truncate font-heading text-[13px] font-medium text-foreground">{status.title ?? label}</span>
         <Kbd className="shrink-0 bg-muted text-muted-foreground">{shortcut}</Kbd>
       </div>
       {status.items?.length ? (
@@ -267,9 +271,9 @@ function StatusCard({ label, shortcut, status }: { label: string; shortcut: stri
             return (
               <li key={`${at}-${item.label}`}>
                 {item.ask ? (
-                  <button type="button" onClick={() => askHobkin(item.ask ?? '')} className={cn(row, 'rounded-sm hover:bg-surface-2')}>{body}</button>
+                  <button {...nativeItem(`status:${at}`,item.value===undefined?item.label:`${item.label}: ${item.value}`,'choose',version,item.ask)} type="button" onClick={() => askHobkin(item.ask ?? '')} className={cn(row, 'rounded-sm hover:bg-surface-2')}>{body}</button>
                 ) : (
-                  <div className={row}>{body}</div>
+                  <div {...nativeItem(`status:${at}`,item.value===undefined?item.label:`${item.label}: ${item.value}`,undefined,version)} className={row}>{body}</div>
                 )}
               </li>
             )
@@ -280,6 +284,7 @@ function StatusCard({ label, shortcut, status }: { label: string; shortcut: stri
         <div className="border-t border-border px-1.5 py-1.5">
           <button
             type="button"
+            {...nativeItem('footer-ask',status.ask.label,'choose',version,status.ask.prompt)}
             onClick={() => askHobkin(status.ask?.prompt ?? '')}
             className="flex w-full items-center gap-1.5 rounded-sm px-1.5 py-1 text-[13px] font-medium text-muted-foreground hover:bg-surface-2 hover:text-foreground [&_svg]:size-3.5"
           >
@@ -706,6 +711,7 @@ function IconButton({ label, icon: Icon, index, onClick, canvasAction }: { label
       type="button"
       {...popIn(index, still)}
       aria-label={label}
+      data-native-canvas-menu={canvasAction}
       title={label}
       onMouseDown={(event) => event.preventDefault()}
       onClick={onClick}
@@ -745,7 +751,7 @@ function CanvasGroup({ owner, canvas, active, start }: { owner: string; canvas: 
   }
 
   return (
-    <CanvasToolbarContext.Provider value={{owner,key:canvasKey(canvas)}}><div data-canvas-controls={owner} data-canvas-kind={kind} className="contents">
+    <CanvasToolbarContext.Provider value={{owner,key:canvasKey(canvas)}}><div data-canvas-controls={owner} data-canvas-kind={kind} data-native-canvas-key={canvasKey(canvas)} className="contents">
       <CanvasName owner={owner} label={labelFor(canvas.url, canvas.title, kind)} index={start} active={active} />
       {buttons.map((button, at) => (
         <IconButton key={button.label} label={button.label} icon={button.icon} index={start + 1 + at} onClick={button.onClick} canvasAction={button.label === "Reload" ? "reload" : button.label === "Save" ? "save" : "external"} />
@@ -765,6 +771,7 @@ function CanvasName({ owner, label, index, active }: { owner: string; label: str
       type="button"
       aria-current={active ? 'page' : undefined}
       title={label}
+      data-native-canvas-menu="focus"
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => focusBoard(owner)}
       className={cn(ITEM, 'max-w-[32ch]', active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground')}
@@ -791,6 +798,7 @@ function CanvasPill({ canvas, dot, index }: { canvas: CanvasState & { url: strin
       transition={spring.pill}
       type="button"
       title={label}
+      data-native-canvas-menu="open" data-native-canvas-key={canvasKey(canvas)}
       aria-label={dot ? `${label}, redrawn` : label}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => {

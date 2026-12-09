@@ -1,5 +1,6 @@
 import { Ellipsis, Lock } from 'lucide-react'
-import { Fragment, memo, useEffect, useRef, type ReactNode } from 'react'
+import { Fragment, memo, useEffect, useId, useMemo, useRef, type ReactNode } from 'react'
+import { nativeEllipsis, nativeItem, nativePopup } from '@/app/NativeSecondaryMenu.tsx'
 import type { MemoryEntry } from '#shared/protocol/memory.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu.tsx'
@@ -148,7 +149,7 @@ export const MemoryRow = memo(function MemoryRow({ memory, forgotten, past, at }
           <Button variant="outline" size="sm" data-key-stop="" data-tip-use="memory" data-row-edit="" disabled={busy} onClick={() => memoryStore.edit(name, memory.version)} aria-label={`Edit ${description}`}>
             Edit
           </Button>
-          <RowMenu name={name} description={description} isPrivate={memory.private === true} busy={busy} version={memory.version} change={saved} />
+          <RowMenu name={name} description={description} isPrivate={memory.private === true} busy={busy} version={memory.version} change={saved} eligible={!memory.unconfirmed && !past} />
         </div>
       </header>
       {memory.text ? (
@@ -230,18 +231,23 @@ function MetaLine({ parts }: { parts: readonly ReactNode[] }) {
 }
 
 /** Forget, Make private or Share with every agent, and Copy name: a popover, the one thing that may cover the list. */
-function RowMenu({ name, description, isPrivate, busy, version, change }: { name: string; description: string; isPrivate: boolean; busy: boolean; version?: string; change?: string }) {
+function RowMenu({ name, description, isPrivate, busy, version, change, eligible }: { name: string; description: string; isPrivate: boolean; busy: boolean; version?: string; change?: string; eligible: boolean }) {
+  const mount = useId()
+  // A context reference changes with the row version or undo instance but carries neither fingerprint.
+  const instance = useMemo(() => crypto.randomUUID(), [name, version, change, isPrivate])
+  const enrolled = eligible && !isPrivate && !busy && Boolean(version)
+  const item = (key: string, label: string) => enrolled ? nativeItem(key, label, 'handoff') : {}
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" data-key-stop="" data-memory-more="" disabled={busy} aria-label={`More for ${description}`} />}>
+      <DropdownMenuTrigger render={<Button {...(enrolled ? nativeEllipsis(mount, 'More for the selected memory', instance) : {})} variant="ghost" size="icon-sm" data-key-stop="" data-memory-more="" disabled={busy} aria-label={`More for ${description}`} />}>
         <Ellipsis aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent data-memory-menu={isPrivate ? undefined : ""} align="end" className="w-auto min-w-52">
-        <DropdownMenuItem data-memory-make-private={isPrivate ? undefined : ""} onClick={() => void memoryActions.setPrivate(name, !isPrivate, version)}>{isPrivate ? 'Share with every agent' : 'Make private'}</DropdownMenuItem>
-        <DropdownMenuItem data-memory-copy-name={isPrivate ? undefined : ""} onClick={() => void navigator.clipboard?.writeText(name)}>Copy name</DropdownMenuItem>
-        {!isPrivate ? <DropdownMenuItem onClick={() => copyControlReceipt(name, version, change)}>Copy control receipt</DropdownMenuItem> : null}
+      <DropdownMenuContent {...(enrolled ? nativePopup(mount) : {})} data-memory-menu={isPrivate ? undefined : ""} align="end" className="w-auto min-w-52">
+        <DropdownMenuItem {...item('make-private', 'Make private')} data-memory-make-private={isPrivate ? undefined : ""} onClick={() => void memoryActions.setPrivate(name, !isPrivate, version)}>{isPrivate ? 'Share with every agent' : 'Make private'}</DropdownMenuItem>
+        <DropdownMenuItem {...item('copy-name', 'Copy name')} data-memory-copy-name={isPrivate ? undefined : ""} onClick={() => void navigator.clipboard?.writeText(name)}>Copy name</DropdownMenuItem>
+        {!isPrivate ? <DropdownMenuItem {...item('receipt', 'Copy control receipt')} onClick={() => copyControlReceipt(name, version, change)}>Copy control receipt</DropdownMenuItem> : null}
         <DropdownMenuSeparator />
-        <DropdownMenuItem data-memory-forget={isPrivate ? undefined : ""} variant="destructive" onClick={() => void memoryActions.forget(name, version)}>
+        <DropdownMenuItem {...item('forget', 'Forget')} data-memory-forget={isPrivate ? undefined : ""} variant="destructive" onClick={() => void memoryActions.forget(name, version)}>
           Forget
         </DropdownMenuItem>
       </DropdownMenuContent>

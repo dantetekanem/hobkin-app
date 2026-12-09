@@ -333,6 +333,11 @@ test('CLI attests mounted Work, exact agent and routine journeys, nested surface
   const mixed = page.mark('reports-kind-done', 'checkbox', { 'aria-checked': 'mixed' })
   page.mark('reports-kind-all', 'radio', { 'aria-checked': 'false', hidden: '' })
   const expansion = page.mark('report-full', 'button', { 'aria-expanded': 'false' })
+  const {useReports}=await import('../src/features/reports/store.ts')
+  const previousReports=useReports.getState();useReports.setState({sample:false});afterTest(t,()=>useReports.setState(previousReports,true))
+  Object.assign(expansion,{click:()=>page.manualState(expansion,'aria-expanded',expansion.getAttribute('aria-expanded')==='true'?'false':'true')})
+  Object.assign(all,{click:()=>{page.manualState(all,'aria-checked','true');page.manualState(scheduled,'aria-checked','false')}})
+  Object.assign(scheduled,{click:()=>{page.manualState(scheduled,'aria-checked','true');page.manualState(all,'aria-checked','false')}})
   page.mark('private-fixture-control', 'checkbox', { 'aria-checked': 'true' })
   const reportRead = (await success('ui', 'read')).view
   const stateOf = (view: UiDriveView, id: string) => view.controlStates?.find(row => row.id === id)
@@ -364,6 +369,17 @@ test('CLI attests mounted Work, exact agent and routine journeys, nested surface
   assert.equal(stateOf(revised, 'report-full')?.expanded, true)
   assert.ok(revised.revision > reportRead.revision)
   await failure('stale', 'ui', 'read', '--within', oldReportRef)
+  const full=revised.controls!.find(c=>c.label==='Full report (expand or collapse)')!
+  const collapsed=(await success('ui','choose',full.ref,'collapse')).view
+  assert.equal(stateOf(collapsed,'report-full')?.expanded,false)
+  await failure('stale','ui','choose',full.ref,'expand')
+  const expanded=(await success('ui','choose',collapsed.controls!.find(c=>c.label==='Full report (expand or collapse)')!.ref,'expand')).view
+  assert.equal(stateOf(expanded,'report-full')?.expanded,true)
+  const selected=(await success('ui','choose',expanded.controls!.find(c=>c.label==='All reports (select)')!.ref,'select')).view
+  assert.equal(stateOf(selected,'reports-kind-all')?.checked,true)
+  assert.equal(stateOf(selected,'reports-kind-scheduled')?.checked,false)
+  const rescheduled=(await success('ui','choose',selected.controls!.find(c=>c.label==='Scheduled reports (select)')!.ref,'select')).view
+  assert.equal(stateOf(rescheduled,'reports-kind-scheduled')?.checked,true)
   page.hide(true)
   const hiddenReports = (await success('ui', 'state')).view
   assert.equal(hiddenReports.visible, false)
@@ -385,7 +401,12 @@ test('CLI attests mounted Work, exact agent and routine journeys, nested surface
   assert.equal(tip.disabled,true)
   await failure('unavailable','menu','choose',tip.ref)
   const filter = spot.controls!.find(c => c.role === 'combobox')!
-  const afterType = (await success('ui','type',filter.ref,'work')).view
+  const pressed = (await success('ui','press','ArrowDown','--within',filter.ref)).view
+  assert.equal(pressed.controls!.find(c=>c.selected)?.label,'Home')
+  await failure('stale','ui','press','ArrowUp','--within',filter.ref)
+  const movedBack = (await success('ui','press','ArrowUp','--within',pressed.controls!.find(c=>c.role==='combobox')!.ref)).view
+  assert.equal(movedBack.controls!.find(c=>c.selected)?.label,'Work')
+  const afterType = (await success('ui','type',movedBack.controls!.find(c=>c.role==='combobox')!.ref,'work')).view
   await failure('stale','ui','press','Escape','--within',filter.ref)
   const result = afterType.controls!.find(c => c.label === 'Work')!
   const hovered = (await success('ui','hover',result.ref)).view
@@ -399,6 +420,8 @@ test('CLI attests mounted Work, exact agent and routine journeys, nested surface
   assert.equal(page.mounted(),'home')
   const found = (await success('ui','search','work')).view.controls!.find(c => c.label === 'Work')!
   assert.equal((await success('ui','choose',found.ref,'open')).view.screen,'work')
+  const keyboard = (await success('ui','search','work')).view
+  assert.equal((await success('ui','press','Enter','--within',keyboard.controls!.find(c=>c.role==='combobox')!.ref)).view.screen,'work')
   await success('open','home')
   const {routineTarget, SETTING_TARGETS} = await import('../src/app/spotlight-entries.ts')
   realSpotlight = () => [...SETTING_TARGETS, ...useRoutines.getState().data.routines.map(routineTarget)]

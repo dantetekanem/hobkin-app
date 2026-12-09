@@ -64,7 +64,7 @@ import { clientNotice, clientNoticesToPost, markClientNoticesPosted, mergedClien
 import { finishedLine, foldFinishedLines, withoutWorkNote, workNote } from './work/chat.mjs';
 import { WorkDirector } from './work/director.mjs';
 import { workStatus } from './work/commands.mjs';
-import { askAgent, declineItem, deleteItemBranch, fixRisk, markDone, mergeExplicit, mergeItem, openPullRequest, pauseWork, publishItem, requestReview, resumeWork, riskStays, triggerRow } from './work/controls.mjs';
+import { actOnExactFinished, askAgent, declineItem, deleteItemBranch, fixRisk, markDone, mergeExplicit, mergeItem, openPullRequest, pauseWork, publishItem, requestReview, resumeWork, riskStays, triggerRow } from './work/controls.mjs';
 import { addIssue } from './work/issues.mjs';
 import { mergeGroup } from './work/merge-group.mjs';
 import { filePickUp, retirePickUp } from './work/pick-up.mjs';
@@ -2275,8 +2275,9 @@ export class HobkinApplication {
     return failures.filter((failure, index) => failures.findIndex(other => failureKey(other) === failureKey(failure)) === index);
   }
 
-  async workAction(action, slug, value, extra) {
+  async workAction(action, slug, value, extra, { exactCompare } = {}) {
     const root = this.runtime.directory;
+    const exact = () => actOnExactFinished(root, action, slug, value, extra, { compare: exactCompare, now: this.now() });
     const turnOn = folder => {
       const mode = startWork(root, folder);
       fileFirstPair(root, this.now());
@@ -2303,7 +2304,7 @@ export class HobkinApplication {
       grade: () => updateItem(root, slug, value, { grade: extra }),
       skip: () => skipProject(root, slug),
       drop: () => dropProject(root, slug),
-      done: () => markDone(root, slug, value),
+      done: () => extra?.head ? exact() : markDone(root, slug, value),
       run: () => pickNext(root, slug),
       // Start now on a queue row: at once, as one extra worker when none is free. The tick below starts it.
       now: () => triggerRow(root, slug, undefined, { now: true }),
@@ -2314,12 +2315,12 @@ export class HobkinApplication {
       retry: () => retryItem(root, slug, value),
       review: () => requestReview(root, slug, value),
       merge: () => mergeItem(root, slug, value, { ...extra, route: 'key' }),
-      decline: () => declineItem(root, slug, value),
+      decline: () => extra?.head ? exact() : declineItem(root, slug, value),
       // A review's "Remove and delete branch": `{ look: true }` says what it would delete, and `{ expect }` deletes exactly that.
       deleteBranch: () => deleteItemBranch(root, slug, value, extra),
       // `k` on an agent at work names the run, and how it stops: `decline` or `later`.
       stop: () => this.director.stopFromScreen(slug, value),
-      ask: () => askAgent(root, slug, value, extra),
+      ask: () => extra?.head ? exact() : askAgent(root, slug, value, extra),
       // The client's AI review found hobkin's own finished change risky: an agent goes back to make it safe, or the user hears what is left.
       fixRisk: () => fixRisk(root, slug, value, extra, this.now()),
       riskStays: () => riskStays(root, slug, value, extra, this.now()),

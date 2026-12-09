@@ -1,3 +1,5 @@
+import { useId } from 'react'
+import { nativeEllipsis, nativePopup, nativeItem } from '@/app/NativeSecondaryMenu.tsx'
 import { Ellipsis } from 'lucide-react'
 import { Button } from '@/components/ui/button.tsx'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from '@/components/ui/dropdown-menu.tsx'
@@ -19,11 +21,14 @@ export function ItemMenu({ row, title, action, onAsk, onReview, onDiscuss, onDis
   onDiscuss: (row: WaitingRow) => void
   onDismiss: (row: WaitingRow) => void
 }) {
+  const mount=useId()
+  const version=JSON.stringify(row)
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
           <Button
+            {...nativeEllipsis(mount,`More for ${title}`,version)}
             variant="ghost"
             size="icon-sm"
             tabIndex={-1}
@@ -36,20 +41,20 @@ export function ItemMenu({ row, title, action, onAsk, onReview, onDiscuss, onDis
       >
         <Ellipsis aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-auto min-w-52">
-        <DropdownMenuItem onClick={() => onAsk(row)}>
+      <DropdownMenuContent {...nativePopup(mount)} align="end" className="w-auto min-w-52">
+        <DropdownMenuItem {...nativeItem('open',action,'handoff',version)} onClick={() => onAsk(row)}>
           {action}
           <DropdownMenuShortcut>↵</DropdownMenuShortcut>
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => onDiscuss(row)}>
+        <DropdownMenuItem {...nativeItem('discuss','Discuss with hobkin','handoff',version)} onClick={() => onDiscuss(row)}>
           Discuss with hobkin
           <DropdownMenuShortcut>r</DropdownMenuShortcut>
         </DropdownMenuItem>
-        {row.branch ? <DropdownMenuItem onClick={() => onReview(row)}>Review</DropdownMenuItem> : null}
+        {row.branch ? <DropdownMenuItem {...nativeItem('review','Review','handoff',version)} onClick={() => onReview(row)}>Review</DropdownMenuItem> : null}
         {canDismiss(row) ? (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => onDismiss(row)}>
+            <DropdownMenuItem {...nativeItem('dismiss','Dismiss','handoff',version)} onClick={() => onDismiss(row)}>
               Dismiss
               <DropdownMenuShortcut>⌫</DropdownMenuShortcut>
             </DropdownMenuItem>

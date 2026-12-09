@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
@@ -9,6 +9,12 @@ import * as store from 'hobkin/src/cli/work/store.mjs'
 import { parseFinishedAction, finishedActionAccess } from 'hobkin/src/cli/work/finished-actions-access.mjs'
 import { FinishedActionControl, inspectFinishedAction, type FinishedRequest, type FinishedActionSeat } from '../src/finished-action-control.ts'
 import { finishedActionHttp } from '../src/finished-action-http.ts'
+import { workReader } from '../src/work-items.ts'
+import { homeEvidence, workHandlers, type WorkApp } from '../src/work.ts'
+import { finishedActionSelection } from '#shared/protocol/finished-action-navigation.ts'
+import { runCommand } from '../src/commands.ts'
+import * as controls from 'hobkin/src/cli/work/controls.mjs'
+import { readWaiting } from 'hobkin/src/cli/pending-read.mjs'
 
 const head = 'a'.repeat(40)
 const signal = () => new AbortController().signal
@@ -106,6 +112,89 @@ test('the real mounted Work projection gates each verb, exact note reply, and am
   seat.snapshot.waiting = { branches: [{ ...prRow, head: 'b'.repeat(40) }] }
   assert.ok(prior)
   assert.equal(inspect('merge-pr'), null, 'no fallback to the new head')
+})
+
+test('official PR preview matches the native wire and exact action guard without borrowing Home eligibility', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'finished-pr-action-')), folder = join(root, 'web')
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(folder)
+  const { slug } = store.chooseProject(root, folder, 'important')
+  const { id } = store.fileItem(root, slug, { key: 'fixture', kind: 'fix', title: 'Fixture', brief: 'Fixture only' })
+  const branch = `hobkin/${id}-fixture`, pr = 'https://github.com/acme/web/pull/17'
+  store.updateItem(root, slug, id, { state: 'pr', branch, pr, proof: 'Fixture proof' } as never)
+  const modeWrite = (store as unknown as { writeMode(root: string, change: Record<string, unknown>): unknown }).writeMode
+  modeWrite(root, { enabled: true })
+  writeFileSync(join(root, 'work', 'unmerged.json'), JSON.stringify({ at: new Date().toISOString(), projects: { [slug]: { open: [{ kind: 'pr', branch, url: pr, sha: head, diffBase: '0'.repeat(40), homeActionable: true, behind: 0, conflict: false, heldBy: [], size: { additions: 12, deletions: 2, files: 2 } }] } } }))
+  const { actOnExactFinished } = controls as unknown as { actOnExactFinished(root: string, action: unknown, slug: unknown, id: unknown, pin: unknown, options: { compare: () => Promise<{ head: string; status: string }> }): Promise<unknown> }
+  let open = false, confirms = 0, compared = 0, epoch = 'owner'
+  let changeDuringRead = () => ({ head, status: 'pending' })
+  const app: WorkApp = {
+    refresh: async () => {},
+    workAction: async (action, slug, id, pin) => actOnExactFinished(root, action, slug, id, pin, { compare: async () => {
+      compared++
+      return changeDuringRead()
+    } }),
+  }
+  const seat: FinishedActionSeat = { home: root, epoch, dataRoot: root, app, snapshot: { work: { enabled: true, projects: store.readProjects(root) }, waiting: readWaiting(root) } }
+  const reader = workReader(() => root, () => 'https://github.com/acme/web.git')
+  const wire = () => JSON.parse(JSON.stringify(homeEvidence(reader(seat.snapshot), (url, revision) => open && url === pr && revision === head))) as NonNullable<ReturnType<typeof reader>>
+  const card = () => wire().finished.flatMap(group => group.changes).find(change => change.item === id)!
+  const control = new FinishedActionControl({ capture: () => ({ ...seat, epoch }), confirm: async () => { confirms++; return true } })
+  const intent: FinishedRequest = { ...request, project: slug, item: id, action: 'decline' }
+  const preview = await control.run(intent, root, epoch, signal())
+  assert.ok(preview.ok)
+  const handoff = await control.run({ ...intent, generation: preview.generation, preview: false }, root, epoch, signal())
+  assert.ok(handoff.ok && 'handoff' in handoff)
+  assert.equal(confirms, 1)
+  assert.equal(card().homeActionable, false)
+  assert.equal(finishedActionSelection(wire(), slug, card().key, head, 'decline'), handoff.version, 'native wire must accept the official version even without fresh Home evidence')
+  open = true
+  assert.equal(card().homeActionable, true)
+  assert.equal(finishedActionSelection(wire(), slug, card().key, head, 'decline'), handoff.version)
+  const row = card()
+  const pin = { slug, item: id, action: 'decline', head, at: row.at, branch, pr, nativeIdentity: row.nativeIdentity, version: handoff.version, ownerEpoch: epoch, home: root }
+  const handlers = workHandlers({ app: () => app, root: () => root, capture: () => ({ app, home: root, epoch, work: wire() }) })
+  // Relevant projection changes still fail native selection and host dispatch before VCS reads.
+  const original = seat.snapshot
+  for (const edit of [{ head: 'b'.repeat(40) }, { branch: 'different' }, { pr: 'https://github.com/acme/web/pull/18' }, { conflict: true }, { proof: 'replacement' }]) {
+    const waiting = original.waiting as { branches: Record<string, unknown>[] }
+    seat.snapshot = { ...original, waiting: { ...waiting, branches: waiting.branches.map(row => ({ ...row, ...edit })) } }
+    assert.notEqual(finishedActionSelection(wire(), slug, row.key, head, 'decline'), handoff.version)
+    assert.equal((await runCommand(handlers, 'work.change', pin)).ok, false)
+  }
+  seat.snapshot = { ...original, work: { enabled: false, projects: store.readProjects(root) } }
+  assert.equal((await runCommand(handlers, 'work.change', pin)).ok, false)
+  assert.equal(compared, 0)
+  // Owner, readiness, or head changes during the actual final guard's fake VCS comparison must refuse the write too.
+  seat.snapshot = original
+  for (const change of [() => { epoch = 'replacement'; return { head, status: 'pending' } }, () => ({ head: 'c'.repeat(40), status: 'pending' }), () => ({ head, status: 'unknown' }), () => { seat.snapshot = { ...original, work: { enabled: false, projects: store.readProjects(root) } }; return { head, status: 'pending' } }]) {
+    changeDuringRead = change
+    assert.equal((await runCommand(handlers, 'work.change', pin)).ok, false)
+    assert.equal(store.readItems(root, slug)[0]!.state, 'pr')
+    epoch = 'owner'; seat.snapshot = original
+  }
+  assert.equal(compared, 4)
+  changeDuringRead = () => ({ head, status: 'pending' }); open = false
+  assert.equal((await runCommand(handlers, 'work.change', pin)).ok, true)
+  assert.equal(compared, 5)
+  assert.equal(store.readItems(root, slug)[0]!.state, 'declined')
+
+  // The host reader may retain the same snapshot during an async VCS read, so also exercise
+  // changes to real stored identity that the runtime independently checks before writing.
+  for (const mutate of [() => store.updateItem(root, slug, id, { title: 'Changed by another owner' } as never), () => store.setProjectPriority(root, slug, 'low')]) {
+    store.updateItem(root, slug, id, { state: 'pr', closedByUser: false })
+    seat.snapshot = { ...original, work: { enabled: true, projects: store.readProjects(root) }, waiting: readWaiting(root) }
+    const before = await control.run(intent, root, epoch, signal())
+    assert.ok(before.ok)
+    const approved = await control.run({ ...intent, generation: before.generation, preview: false }, root, epoch, signal())
+    assert.ok(approved.ok && 'handoff' in approved)
+    const currentRow = card()
+    assert.equal(finishedActionSelection(wire(), slug, currentRow.key, head, 'decline'), approved.version)
+    changeDuringRead = () => { mutate(); return { head, status: 'pending' } }
+    assert.equal((await runCommand(handlers, 'work.change', { ...pin, at: currentRow.at, nativeIdentity: currentRow.nativeIdentity, version: approved.version })).ok, false)
+    assert.equal(store.readItems(root, slug)[0]!.state, 'pr')
+  }
+  assert.equal(compared, 7)
 })
 
 test('CLI closed grammar and receipt rejects changed target without retry', async () => {

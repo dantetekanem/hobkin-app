@@ -1,4 +1,5 @@
 import { modelFacts, readRuns, specsAt } from './proofs.mjs';
+import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, sep } from 'node:path';
@@ -1044,6 +1045,38 @@ export async function deleteItemBranch(root, reference, id, { look = false, expe
   for (const { id } of sharing) updateItem(root, project.slug, id, { state: 'dropped' });
   const did = [`Deleted ${branch} ${where}`, ...(worktree ? ['removed its worktree'] : []), ...(sharing.length ? [`dropped ${titlesOf(sharing)}`] : [])];
   return reply(`${did.length > 2 ? `${did.slice(0, -1).join(', ')}, and ${did.at(-1)}` : did.join(', and ')}.`, { deleted: plan });
+}
+
+// For a local branch, read its ref directly and last. A multi-read ancestry comparison can
+// report an early head even if that ref moves while the other queries are outstanding.
+async function exactFinishedComparison(repo, item) {
+  if (item.pr) return riskComparison(repo, item);
+  const head = await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${item.branch}^{commit}`);
+  return { head, status: head ? 'pending' : 'unknown' };
+}
+
+/** A native row's approval must survive the last asynchronous read, not just the host's snapshot. */
+export async function actOnExactFinished(root, action, slug, id, pin, { compare = exactFinishedComparison, now = Date.now() } = {}) {
+  const stale = () => { throw Error('This finished change or Work owner has changed. Nothing was done.'); };
+  const read = () => {
+    if (!pin.current?.() || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(pin.head) || !pin.at || !pin.branch) stale();
+    const project = readProject(root, slug);
+    const rows = readItems(root, slug).filter(row => row.id === id);
+    const item = rows[0];
+    if (!project || project.state !== 'chosen' || rows.length !== 1 || !item || !['branch', 'pr', 'done'].includes(item.state) || item.closedByUser || item.withMainAgent || item.mergeWhenFresh || movesFinishedWork(item) || item.updatedAt !== pin.at || item.branch !== pin.branch || (item.pr ?? null) !== pin.pr || whyProjectWaits(root, project, now)) stale();
+    if (!pin.nativeIdentity || createHash('sha256').update(JSON.stringify([project, item])).digest('hex') !== pin.nativeIdentity) stale();
+    assertNotRunning(root, project, item);
+    return { project, item };
+  };
+  const before = read();
+  const comparison = await compare(before.project.path ?? paths(root, slug).clone, before.item);
+  const after = read();
+  if (comparison.head !== pin.head || comparison.status !== 'pending' || JSON.stringify(before) !== JSON.stringify(after)) stale();
+  // No await between final identity check and the existing synchronous writes.
+  if (action === 'ask') return askAgent(root, slug, id, pin.note, { now, toMainAgent: false });
+  if (action === 'done') return markDone(root, slug, id);
+  if (action === 'decline') return declineItem(root, slug, id, now);
+  stale();
 }
 
 /**

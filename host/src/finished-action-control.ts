@@ -27,7 +27,7 @@ export function inspectFinishedAction(seat: FinishedActionSeat, request: Finishe
   if (projects.length !== 1 || rows.length !== 1) return null
   const [project] = projects
   const [row] = rows
-  if (!row || !project || row.head !== request.head || !row.branch) return null
+  if (!row || !project || !row.nativeIdentity || row.head !== request.head || !row.branch) return null
   // A malformed/ambiguous stack is not a singleton, and no layer is silently substituted.
   type RawRow = { slug: string; item: string; stack?: unknown; left?: unknown }
   const waiting = seat.snapshot.waiting as { branches?: RawRow[]; yours?: RawRow[] } | undefined
@@ -48,7 +48,7 @@ export function inspectFinishedAction(seat: FinishedActionSeat, request: Finishe
   const label = reply ? (action === 'reply' ? 'Reply to its note' : 'Ask for changes') : action === 'review-again' ? 'Review again (Change Review)' : offered!.label
   const effect = action === 'review-again' ? 'Run Change Review again, not a queued Work review.'
     : action === 'refresh-merge' ? 'Request refresh, fresh proof, and then merge; no merge is attested.'
-    : reply || action === 'rebase' ? `Send a request${mode.enabled && !project.paused ? ' to Work (subject to holds)' : ' using the Work-off/paused handoff to the main agent where the existing row permits'}; no run is attested.`
+    : reply || action === 'rebase' ? `Send a request${mode.enabled && !project.paused ? ' to Work (subject to holds)' : ' only when unheld (Work-off or paused refuses this pinned request; offer it again once Work resumes)'}; no run is attested.`
     : action === 'merge-pr' ? 'Merge the PR on its own host; requires the existing checks and approval.'
     : action === 'merge' ? 'Merge locally at this head; requires existing landing checks.'
     : action === 'decline' ? 'Say no to this Work item; hobkin learns from it. Its branch and PR stay as they are.'
@@ -67,7 +67,7 @@ interface Options {
   timeoutMs?: number
 }
 interface Ticket { home: string; epoch: string; root: string; app: object; fingerprint: string; intent: string; expires: number }
-/** The current runtime's row verbs cannot all carry an immutable revision to their last write. The native handoff deliberately executes none of them. */
+/** The handoff is only an exact native acknowledgement, never approval to perform a row verb. The native controls retain their own authority. */
 export class FinishedActionControl {
   private tickets = new Map<string, Ticket>()
   private busy = false

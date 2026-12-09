@@ -1,3 +1,4 @@
+import { nativeItem } from '@/app/NativeSecondaryMenu.tsx'
 import { Dialog } from '@base-ui/react/dialog'
 import { Check, Copy } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -27,7 +28,7 @@ export function TryItItem({ change, onTry }: { change: FinishedChange; onTry: ()
   return (
     <>
       <DropdownMenuSeparator />
-      <DropdownMenuItem data-work-try-item={change.key} data-tip-use="try-it" data-tip-subject={change.key} onClick={onTry} title="How to run its project with this change in, from its run guide.">
+      <DropdownMenuItem {...nativeItem('try','Try it','handoff')} data-work-try-item={change.key} data-tip-use="try-it" data-tip-subject={change.key} onClick={onTry} title="How to run its project with this change in, from its run guide.">
         Try it
       </DropdownMenuItem>
     </>

@@ -4,7 +4,7 @@ import { isLive } from '@/lib/host/state.ts'
 import { resolveAgentOpenTarget } from './agent-open-target.ts'
 import { applyPlan, openPane, resizeGrid, separateAgent, useGrids } from './grid-store.ts'
 import { agentsOf, dividersOf, evened, gridOf, nudged, paneRects, planDrop, rectIn, separate, shareBefore, SMALLEST, type Grid, type Rect } from './grids.ts'
-import type { UiDriveObservation } from './ui-drive.ts'
+import type { Control, UiDriveObservation } from './ui-drive.ts'
 import { CONVERSATION_WIDTH, DIVIDER_WIDTH, useView } from './view-store.ts'
 
 type Evidence = Pick<LayoutReceipt, 'panes' | 'focusedAgent' | 'conversationWidth' | 'dividers'>
@@ -211,8 +211,57 @@ export function createMountedLayout(page: Document, usable: Usable, takeover: ()
       return { status: 'selected', layout }
     }
   }
+  type GestureEntry = {control: Control; agent: string; side?: 'left'|'right'|'top'|'bottom'; tab?: boolean}
+  const gestureEntries = (observed: UiDriveObservation): GestureEntry[] => {
+    const host = source(), current = host && read(page, observed, usable, host)
+    if (!host || !current || !current.panes.size) return []
+    const entries:GestureEntry[] = [], stamp = signature(current,host)
+    const make=(owner:HTMLElement,agent:string,label:string,side?:GestureEntry['side'],tab=false):GestureEntry=>({agent,side,tab,control:{
+      key:JSON.stringify(['layout',agent,side,tab,stamp]),owner,role:tab?'button':'region',label,disabled:false,gestures:['drag'],
+    }})
+    // The agents row is the native drag handle source. Never offer ordinary screen tabs.
+    const nav = page.querySelector('[data-active-canvas-screen]')?.querySelector('[data-screen-menu] nav[aria-label="Agents"]')
+    const tabs = [...(nav?.querySelectorAll<HTMLElement>('button[data-ui-drive-agent]')??[])].filter(node=>usable(node)&&!node.matches(':disabled,[aria-disabled="true"]'))
+    const active=useView.getState().openAgent, grids=useGrids.getState().grids
+    const valid=(agent:string,target:string,side:GestureEntry['side'])=>{
+      if(!side||agent===target)return false
+      const plan=planDrop({grids,page:active,dragged:agent,target:{kind:'side',agent:target,side}})
+      return Boolean(plan&&[...paneRects(current.room,plan.grid).values()].every(fits))
+    }
+    const availableTabs=tabs.slice(0,32).flatMap((node,index)=>{
+      const agent=node.dataset.uiDriveAgent
+      if(!agent||tabs.filter(tab=>tab.dataset.uiDriveAgent===agent).length!==1||!handleOf(agent,host)||current.panes.has(agent))return []
+      return [make(node,agent,`Agent tab ${index+1} (drag to split)`,undefined,true)]
+    })
+    const sourceAgents=[...current.panes.keys(), ...availableTabs.map(entry=>entry.agent)]
+    entries.push(...availableTabs.filter(entry=>[...current.panes].some(([target])=>(['left','right','top','bottom'] as const).some(side=>valid(entry.agent,target,side)))))
+    for(const [index,[agent,owner]] of [...current.panes].entries()){
+      if(current.panes.size>1)entries.push(make(owner,agent,`Agent pane ${index+1} (swap)`))
+      for(const side of ['left','right','top','bottom'] as const){
+        if(sourceAgents.some(from=>valid(from,agent,side)))entries.push(make(owner,agent,`Drop ${side} of agent pane ${index+1}`,side))
+      }
+    }
+    return entries.slice(0,64)
+  }
+  const gestureControls = (observed:UiDriveObservation) => gestureEntries(observed).map(entry=>entry.control)
+  const drag = (before: UiDriveObservation, from: Control, to: Control, mayAct: () => boolean) => {
+    const host = source(), current = host && read(page,before,usable,host)
+    if (!host || !current || !mayAct()) return
+    const entries=gestureEntries(before), find=(ref:Control)=>entries.find(entry=>entry.control.owner===ref.owner&&entry.control.key===ref.key)
+    const origin=find(from), destination=find(to)
+    if(!origin||!destination||origin.side||destination.tab||origin.agent===destination.agent||origin.tab&&!destination.side)return
+    const agent=handleOf(origin.agent,host),target=handleOf(destination.agent,host)
+    if(!agent||!target)return
+    const shown = open({kind:'layout',op:'show'},before,mayAct)?.(before)
+    if (shown?.status !== 'selected') return
+    const args = {kind:'layout' as const,ref:shown.layout.ref,agent,target}
+    const action:LayoutAction=destination.side?{...args,op:origin.tab?'join':'move',side:destination.side}:{...args,op:'swap'}
+    const landed = open(action,before,mayAct)
+    return landed && ((obs:UiDriveObservation) => landed(obs).status==='selected')
+  }
   // Invalidate even if an obscuring sheet or different layout is later restored.
   return Object.assign(open, {
+    gestureControls, drag,
     hasReference: () => issued !== undefined,
     verify: (observed: UiDriveObservation) => {
       if (!issued) return

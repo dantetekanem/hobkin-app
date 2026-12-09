@@ -132,7 +132,7 @@ function LayerRow({ layer, live, lowest, onLeaving, opened, onToggle, variants, 
           <span className="w-9 shrink-0 text-[12px] font-medium text-muted-foreground tabular-nums">{line.place}</span>
           <span title={line.title} className="min-w-0 flex-1 basis-40 truncate text-[13.5px] leading-snug font-medium">{line.title}</span>
           <ReviewBadge status={assessment} />
-          <RowMenu change={change} live={live} actions={actions} reviewing={underWay(assessment)} />
+          <RowMenu key={actions.confirmationKey} change={change} live={live} actions={actions} reviewing={underWay(assessment)} />
           <Chevron aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
         </div>
       </div>

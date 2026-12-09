@@ -24,6 +24,24 @@ function currentRows(){
   return {mount:page,stamp:JSON.stringify([host.home,host.epoch,state.stamp]),rows,dirty:dirty()}
 }
 const handoffs=createMemoryHandoffs(currentRows,()=>crypto.randomUUID().replaceAll('-',''))
+
+/** The generic contextual menu may see only the already-focused, live public row (or its own opened menu).
+ * Recheck the committed row against the model without projecting its identity or any memory data. */
+export function currentMemoryMenuTrigger(node:HTMLElement,owner:HTMLElement,opened:boolean){
+  const current=currentRows(),root=current?.mount.root
+  if(!current||current.dirty||!root||!owner.contains(root)||!root.contains(node)||!node.isConnected||!node.matches('button[data-memory-more]'))return false
+  const row=node.closest<HTMLElement>('[data-memory]')
+  if(!row||row.getAttribute('data-memory-private')!=='false')return false
+  const name=row.getAttribute('data-memory'),version=row.getAttribute('data-memory-version')
+  const matches=current.rows.filter(item=>item.memory.name===name)
+  const nativeRows=[...root.querySelectorAll<HTMLElement>('[data-memory]')].filter(item=>item.getAttribute('data-memory')===name)
+  const live=matches.length===1?matches[0]:undefined
+  if(!live||live.forgotten||live.memory.private||live.memory.unconfirmed||live.memory.past||!version||live.memory.version!==version||(row.getAttribute('data-memory-change')??undefined)!==live.change||nativeRows.length!==1||nativeRows[0]!==row)return false
+  const triggers=row.querySelectorAll('[data-memory-more]')
+  if(triggers.length!==1||triggers[0]!==node)return false
+  const active=node.ownerDocument.activeElement
+  return opened?node.getAttribute('aria-expanded')==='true':active===row||active===node
+}
 /** The page's actual mount, not a synthetic DOM attribute. Leaving invalidates all receipts. */
 export function mountMemoryDrive(mounted:NativeMemoryPage){
   page=mounted;handoffs.clear()

@@ -36,6 +36,7 @@ import {
   type WorkState,
   type YoloState,
 } from '#shared/protocol/work.ts'
+import { finishedActionRowVersion } from '#shared/protocol/finished-action-navigation.ts'
 import { readNeeds, type ReviewNeeds } from '#shared/review/needs.ts'
 import { Unavailable, type HostHandlers } from './commands.ts'
 import { NO_YOLO_RULES, rulesAnswered, yoloFrom, type YoloRulesRuntime } from './work-yolo.ts'
@@ -675,6 +676,8 @@ export function homeEvidence(work: WorkState | null, openAt: (url: string, head:
 export interface WorkSeat {
   /** hobkin's application. Throws, with the reason, while hobkin is not open in this host. */
   app: () => WorkApp
+  /** The live owner's exact native Work projection. */
+  capture?: () => { app: WorkApp; home: string; epoch: string; work: WorkState | null } | null
   /** The folder the home's data is in. */
   root: () => string
   /** hobkin's workload functions, when it has them. The ones hobkin's store exports unless a test says otherwise. */
@@ -716,7 +719,7 @@ interface Reply {
 const messageOf = (result: unknown) => String((result as Reply | null)?.message ?? '')
 
 /** The Work screen's commands. Each is one of hobkin's own work actions, and a refusal comes back in hobkin's words. */
-export function workHandlers({ app, root, offlineReady, workload = HOBKIN_WORKLOAD, yolo = HOBKIN_YOLO }: WorkSeat): Pick<HostHandlers, WorkCommand> {
+export function workHandlers({ app, root, capture, offlineReady, workload = HOBKIN_WORKLOAD, yolo = HOBKIN_YOLO }: WorkSeat): Pick<HostHandlers, WorkCommand> {
   const done = { ok: true } as const
   return {
     'work.mode': async ({ on, folder }) => {
@@ -809,12 +812,27 @@ export function workHandlers({ app, root, offlineReady, workload = HOBKIN_WORKLO
       await app().refresh()
       return { slug: slug ?? null, rules: rulesAnswered(answer) }
     },
-    'work.change': async ({ slug, item, action, head, note }) => {
+    'work.change': async ({ slug, item, action, head, note, at, branch, pr, nativeIdentity, version, ownerEpoch, home }) => {
       const named = CHANGE_ACTIONS[action]
       const lands = named === 'merge' || named === 'mergePr' || named === 'refreshMerge'
 
       let said: unknown
-      if (named === 'ask') said = await app().workAction(named, slug, item, note ?? '')
+      if ((head || nativeIdentity || version || ownerEpoch || home) && ['ask', 'decline', 'done'].includes(named)) {
+        const target = app()
+        const current = () => {
+          if (!head || app() !== target) return false
+          if (!capture) return true
+          const seat = capture()
+          if (!seat || seat.app !== target || seat.home !== home || seat.epoch !== ownerEpoch || !version || !nativeIdentity) return false
+          const rows = seat.work?.finished.flatMap(group => group.changes).filter(row => row.slug === slug && row.item === item)
+          const projects = seat.work?.projects.filter(project => project.slug === slug)
+          if (rows?.length !== 1 || projects?.length !== 1 || projects[0]?.paused || !seat.work?.enabled || finishedActionRowVersion(rows[0]!) !== version || rows[0]?.nativeIdentity !== nativeIdentity) return false
+          const choice = named === 'ask' ? (note?.trim() ? null : 'rebase') : named
+          return choice === null || rows[0]!.choices.filter(offered => offered.value === choice).length === 1
+        }
+        if (!current()) throw Error('This finished change or Work owner has changed. Nothing was done.')
+        said = await target.workAction(named, slug, item, { head, at, branch, pr, nativeIdentity, note: note ?? '', current })
+      } else if (named === 'ask') said = await app().workAction(named, slug, item, note ?? '')
       // A landing is pinned to the commit the card showed, so a change that moved since is refused.
       else if (lands) said = await app().workAction(named, slug, item, head ? { head } : {})
       else said = await app().workAction(named, slug, item)

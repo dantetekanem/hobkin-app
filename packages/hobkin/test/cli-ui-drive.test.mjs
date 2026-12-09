@@ -258,6 +258,7 @@ test('public shell verbs use only versioned bounded payloads; unsupported and st
     [['ui', 'press', 'Escape', '--within', 'ref'], { op: 'press', ref: 'ref', key: 'Escape' }],
     [['ui', 'scroll', 'ref', 'down'], { op: 'scroll', ref: 'ref', direction: 'down' }], [['ui', 'hover', 'ref'], { op: 'hover', ref: 'ref' }],
     [['ui', 'drag', 'ref', 'other'], { op: 'drag', from: 'ref', to: 'other' }],
+    [['ui','context-open','ref'], {op:'context-open',ref:'ref'}], [['ui','context-choose','ref'], {op:'context-choose',ref:'ref'}], [['ui','context-close'],{op:'context-close'}],
   ];
   for (const [args] of cases) {
     const result = await run(...args, '--json');
@@ -338,10 +339,18 @@ test('shell effect receipts bind the actual operation, scoped post-effect state 
   await check(true, 'ui', 'back');
   observed = { ...view, effect: 'press' };
   await check(true, 'ui', 'press', 'Escape', '--within', 'ref');
-  await check(false, 'ui', 'press', 'Enter', '--within', 'ref');
+  await check(true, 'ui', 'press', 'Enter', '--within', 'ref');
+  await check(false, 'ui', 'press', 'Tab', '--within', 'ref');
   observed = { ...view, effect: 'choose' };
   await check(false, 'ui', 'choose', 'ref', 'delete');
   await check(true, 'ui', 'choose', 'ref', 'open');
+  observed = {...view,screen:'reports',selection:'report-selection-token',effect:'text-select',controls:[]};
+  await check(true,'ui','choose','ref','select');
+  await check(false,'ui','choose','ref','open');
+  observed.overlay='dialog';await check(false,'ui','choose','ref','select');
+  observed.overlay=null;observed.screen='work';await check(false,'ui','choose','ref','select');
+  observed.screen='reports';observed.effect='choose';await check(false,'ui','choose','ref','select');
+  observed.controlStates=[{id:'reports-kind-all',enabled:true,checked:true}];await check(true,'ui','choose','ref','select');
   observed = { ...view, trail: [{ screen: 'home', selection: null }] };
   await check(false, 'ui', 'forward');
   await check(false, 'ui', 'drag', 'ref', 'other');
@@ -350,6 +359,17 @@ test('shell effect receipts bind the actual operation, scoped post-effect state 
   observed.effect = 'scroll';
   await check(true, 'ui', 'scroll', 'ref', 'down');
   await check(false, 'ui', 'scroll', 'ref', 'left');
+  observed = {...view,screen:'review',effect:'scroll'};
+  await check(true,'ui','scroll','ref','down');
+  observed = {...view,screen:'agent',effect:'drag'};
+  await check(true,'ui','drag','ref','other');
+  observed = {...view,overlay:'menu',overlayStack:['menu','submenu'],surface:'context-menu',menu:'context',effect:'context-open'};
+  await check(true,'ui','context-open','ref');
+  observed.effect='hover'; await check(true,'ui','hover','ref'); observed.effect='context-open';
+  observed.overlayStack=['menu','dialog'];
+  await check(false,'ui','context-open','ref');
+  observed={...view,effect:'context-close'};
+  await check(true,'ui','context-close');
 });
 
 test('public richer reader projects static state and rejects nested covered rows', async t => {

@@ -1599,6 +1599,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     // The Work screen's actions, each one of hobkin's own work actions. An integration hears how each ended (`afterCommand`).
     ...workHandlers({
       app: hobkin, root: () => hobkin().runtime.directory,
+      capture: () => {
+        const seat = workExecution()
+        return seat && { app: seat.app, home: root, epoch: seat.epoch, work: homeEvidence(workOf(seat.snapshot), (url, head) => mergedPulls?.openAt(url, head) ?? false) }
+      },
       offlineReady: dev && live ? offlineVerifier({
         checkout: REPO,
         owner: () => owner.captureExecution(),

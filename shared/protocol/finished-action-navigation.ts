@@ -1,10 +1,12 @@
 import type { FinishedChange, WorkState } from './work.ts'
 import { sha256 } from '../review/sha256.ts'
 
-/** Version of the exact projected row, not a grant to perform any action. Sort object keys so
- * the host snapshot and the same row transported as JSON have the same version. */
+/** Version of the exact Work row, not a grant to perform any action. The native wire overlays
+ * fresh host evidence onto PRs for Home alone, so that Home eligibility flag is not Work identity.
+ * Keep the rest of the row (including nativeIdentity and choices), sorting keys for JSON transport. */
 export function finishedActionRowVersion(change: FinishedChange): string {
-  return sha256(JSON.stringify(change, (_key, value) => {
+  const workRow = change.pr ? { ...change, homeActionable: undefined } : change
+  return sha256(JSON.stringify(workRow, (_key, value) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value
     return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
   }))

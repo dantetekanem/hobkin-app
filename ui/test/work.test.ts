@@ -53,8 +53,8 @@ test("each action of the screen is one of hobkin's work actions, at the commit i
     [{ do: 'agents', agents: 3 }, { name: 'work.agents', args: { agents: 3 } }],
     [{ do: 'tokens', tokens: 40_000_000 }, { name: 'work.tokens', args: { tokens: 40_000_000 } }],
     [{ do: 'change', change, choice: 'merge' }, { name: 'work.change', args: { slug: change.slug, item: change.item, action: 'merge', head: change.head! } }],
-    [{ do: 'change', change, choice: 'rebase' }, { name: 'work.change', args: { slug: change.slug, item: change.item, action: 'ask', note: '' } }],
-    [{ do: 'change', change, choice: 'changes', note: 'Keep the old cart.' }, { name: 'work.change', args: { slug: change.slug, item: change.item, action: 'ask', note: 'Keep the old cart.' } }],
+    [{ do: 'change', change, choice: 'rebase' }, { name: 'work.change', args: { slug: change.slug, item: change.item, action: 'ask', note: '', head: change.head!, at: change.at!, branch: change.branch!, pr: change.pr } }],
+    [{ do: 'change', change, choice: 'changes', note: 'Keep the old cart.' }, { name: 'work.change', args: { slug: change.slug, item: change.item, action: 'ask', note: 'Keep the old cart.', head: change.head!, at: change.at!, branch: change.branch!, pr: change.pr } }],
     [{ do: 'stop', run: 'a1', how: 'not-approved' }, { name: 'agent.stop', args: { run: 'a1', how: 'not-approved' } }],
   ]
   for (const [action, expected] of calls) assert.deepEqual(commandFor(action), expected, action.do)

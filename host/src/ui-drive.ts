@@ -121,9 +121,9 @@ const deferredTarget = (target: string) => ['review', 'shortcuts'].includes(targ
 /** The grammar reserves some operations for future reviewed handlers; do not dispatch them. */
 function unsupportedShell(action: UiDriveShellAction): boolean {
   switch (action.op) {
-    case 'forward': case 'drag': return true
-    case 'choose': return action.value !== 'open'
-    case 'press': return action.key !== 'Escape'
+    case 'forward': return true
+    case 'choose': return !['open','select','expand','collapse'].includes(action.value)
+    case 'press': return !['Escape', 'Enter', 'ArrowUp', 'ArrowDown','PageUp','PageDown'].includes(action.key)
     case 'scroll': return action.direction !== 'up' && action.direction !== 'down'
     case 'open-target': return deferredTarget(action.target) || (action.target === 'canvas' && !/^(?:main|durable:[0-9a-f]{8})$/.test(action.id))
     case 'menu-open': return !UI_DRIVE_MENUS.some(id => id === action.id)
@@ -133,6 +133,7 @@ function unsupportedShell(action: UiDriveShellAction): boolean {
 
 /** Explicit acknowledgments: a rendered target is not permission to invoke a host command. */
 function shellReceiptError(action: UiDriveShellAction, view: UiDriveView): UiDriveError | undefined {
+  if (view.effect === 'text-select') return action.op === 'choose' && action.value === 'select' && view.visible && view.screen === 'reports' && !view.overlay && !view.overlayStack?.length && !view.surface && view.selection !== null ? undefined : 'invalid'
   if (view.effect !== undefined && view.effect !== action.op) return 'invalid'
   switch (action.op) {
     case 'menu-list': return view.menus && !view.overlay ? undefined : 'invalid'
@@ -149,10 +150,14 @@ function shellReceiptError(action: UiDriveShellAction, view: UiDriveView): UiDri
     case 'spotlight': return view.surface === 'spotlight' && view.controls ? undefined : 'stale'
     case 'search': return view.effect === action.op && view.surface === 'spotlight' && view.controls ? undefined : 'stale'
     case 'menu-choose': return view.effect === action.op && !view.overlay ? undefined : 'stale'
-    case 'choose': return view.effect === action.op && action.value === 'open' && !view.overlay ? undefined : 'unavailable'
-    case 'type': case 'hover': return view.effect === action.op && view.surface === 'spotlight' && view.controls ? undefined : 'unavailable'
-    case 'scroll': return view.effect === action.op && (action.direction === 'up' || action.direction === 'down') && view.surface === 'spotlight' && view.controls ? undefined : 'unavailable'
-    case 'press': return view.effect === action.op && action.key === 'Escape' && !view.overlay ? undefined : 'unavailable'
+    case 'choose': return view.effect === action.op && !view.overlay && (action.value === 'open' || view.screen === 'reports' && !view.surface && view.controlStates?.some(state=>state.enabled && (action.value==='select' ? state.id.startsWith('reports-kind-') && state.checked===true : state.id==='report-full' && state.expanded===(action.value==='expand')))) ? undefined : 'unavailable'
+    case 'type': return view.effect === action.op && view.surface === 'spotlight' && view.controls ? undefined : 'unavailable'
+    case 'hover': return view.effect === action.op && (view.surface === 'spotlight' || view.surface==='context-menu') && view.controls ? undefined : 'unavailable'
+    case 'scroll': return view.effect === action.op && (action.direction === 'up' || action.direction === 'down') && (view.surface === 'spotlight' || view.screen === 'review' && !view.overlay && !view.surface) && view.controls ? undefined : 'unavailable'
+    case 'press': return view.effect === action.op && (['Escape', 'Enter'].includes(action.key) ? !view.overlay : ['ArrowUp', 'ArrowDown'].includes(action.key) && view.surface === 'spotlight' && !!view.controls || ['PageUp','PageDown'].includes(action.key) && view.screen === 'review' && !view.overlay && !view.surface && !!view.controls) ? undefined : 'unavailable'
+    case 'context-open': return view.effect === action.op && view.surface === 'context-menu' && view.controls ? undefined : 'unavailable'
+    case 'context-choose': return view.effect === action.op && (view.surface === 'context-menu' && view.controls || !view.overlay && !view.surface) ? undefined : 'unavailable'
+    case 'context-close': return view.effect === action.op && (view.surface === 'context-menu' && view.controls || !view.overlay && !view.surface) ? undefined : 'unavailable'
     case 'integration-controls': case 'integration-choose': {
       const control = view.integrationControls
       if (!control || control.id !== action.id || control.screen !== action.screen) return 'stale'
@@ -180,7 +185,7 @@ function shellReceiptError(action: UiDriveShellAction, view: UiDriveView): UiDri
       const selectionMatches = target === 'routine' ? view.selection === action.id : action.id === undefined || view.selection === action.id
       return view.screen === screen && selectionMatches ? undefined : 'stale'
     }
-    case 'drag': return 'unavailable'
+    case 'drag': return view.effect === action.op && view.screen === 'agent' && !view.overlay && !view.surface && view.controls ? undefined : 'unavailable'
   }
 }
 
@@ -797,6 +802,7 @@ export class UiDrive {
       // so a forgotten scalar cannot expose a covered screen or attest a shell action.
       if (covered && (view.selectedTab !== undefined || view.selectedEntity !== undefined || view.focusedControl !== undefined || view.controlStates?.length)) return fail('unavailable')
       if (covered && ((view.overlayStack !== undefined && view.selection !== null) || view.menus || view.trail || (!view.surface && (view.controls?.length || action.kind === 'shell')))) return fail('unavailable')
+      if (view.surface === 'context-menu' && action.kind === 'shell' && !['context-open', 'context-choose', 'context-close','hover'].includes(action.op)) return fail('unavailable')
       if (view.surface === 'shortcuts') return fail('unavailable') // not yet reviewed
       if ((covered || view.surface) && (action.kind === 'open' || action.kind === 'click')) return fail('unavailable')
       if (view.overlayStack?.length && action.kind === 'shell' && view.surface === 'menu' && action.op !== 'menu-open') return fail('unavailable')

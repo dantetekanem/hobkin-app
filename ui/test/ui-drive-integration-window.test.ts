@@ -29,7 +29,7 @@ function fixture() {
   useView.setState({screen:'home'})
   useSettings.setState({screensOutOfMenu:[]})
   let owner: object = {}, mounted = 'home', tabs: object[] = [], visible = true, overlayStack: UiDriveObservation['overlayStack'] = []
-  const tab = {dataset:{uiDriveIntegrationTab:screen,uiDriveIntegration:id},isConnected:true,closest:() => nav}
+  const tab = {dataset:{uiDriveIntegrationTab:screen,uiDriveIntegration:id},isConnected:true,closest:() => nav,matches:() => false}
   tabs = [tab]
   const nav = {querySelectorAll: () => tabs, isConnected:true, contains:(node:object) => tabs.includes(node)}
   let uncommit = commitMenuIndicator(id,screen,tab as unknown as HTMLElement,nav as unknown as HTMLElement,null,hostStore.getState())
@@ -165,5 +165,26 @@ test('Spotlight manifest navigation binds the exact mounted route and rejects pa
     assert.deepEqual(result.view.integrationRoute,{id,screen})
     assert.equal(result.view.screen,'integration-screen')
     assert.equal(result.view.selection,`integration-screen:${screen}`)
+  }finally{f.close()}
+})
+
+
+test('screen menu lists and chooses a current contributed tab, never a hidden or copied tab', async()=>{
+  const f=fixture()
+  try{
+    const current=await f.drive.run({kind:'shell',op:'menu-open',id:'screens'})
+    assert.ok(current.ok);assert.equal(current.view.surface,'menu');assert.deepEqual(current.view.controls?.map(row=>row.label),['Fixture'])
+    const ref=current.view.controls![0]!.ref
+    useSettings.setState({screensOutOfMenu:[screen]})
+    assert.equal((await f.drive.run({kind:'shell',op:'menu-choose',ref})).ok,false)
+    useSettings.setState({screensOutOfMenu:[]})
+    f.setTabs([{...f.tab}])
+    const copied=await f.drive.run({kind:'read'});assert.ok(copied.ok);assert.deepEqual(copied.view.controls,[])
+    f.setTabs([f.tab,{...f.tab}])
+    const duplicate=await f.drive.run({kind:'read'});assert.ok(duplicate.ok);assert.deepEqual(duplicate.view.controls,[])
+    f.setTabs([f.tab]);const exact=await f.drive.run({kind:'read'});assert.ok(exact.ok);assert.equal(exact.view.controls?.length,1)
+    f.onWait(()=>f.mount(true))
+    const landed=await f.drive.run({kind:'shell',op:'menu-choose',ref:exact.view.controls![0]!.ref})
+    assert.ok(landed.ok);assert.equal(landed.view.screen,'integration-screen');assert.equal(landed.view.overlay,null)
   }finally{f.close()}
 })

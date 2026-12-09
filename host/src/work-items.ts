@@ -1,8 +1,9 @@
+import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import type { HobkinSnapshot } from 'hobkin/src/cli/application.mjs'
 import { shownTitle } from 'hobkin/src/cli/work/groups.mjs'
 import { githubRepoOf } from 'hobkin/src/cli/work/issues.mjs'
-import { readItems } from 'hobkin/src/cli/work/store.mjs'
+import { readItems, readProjects } from 'hobkin/src/cli/work/store.mjs'
 import { REFRESH_HANDED_OFF } from 'hobkin/src/cli/work/refresh.mjs'
 import type { FinishedChange, FinishedGroup, MergingRow, QueueRow, WorkIssue, WorkState } from '#shared/protocol/work.ts'
 import { changeOf, stacksTogether, workFrom } from './work.ts'
@@ -282,7 +283,8 @@ export function queueWithItems(rows: readonly QueueRow[], itemOf: ItemOf): Queue
 function withItems(snapshot: HobkinSnapshot, root: () => string, reposOf: ReturnType<typeof reposReader>): WorkState | null {
   const work = workFrom(snapshot)
   if (!work) return null
-  const itemOf = itemsReader(root)
+  const dataRoot = (() => { try { return root() } catch { return null } })()
+  const itemOf = itemsReader(() => { if (!dataRoot) throw Error('Home unavailable'); return dataRoot })
   const waiting = snapshot.waiting as { yours?: unknown } | null | undefined
   const closing = (snapshot.work as { closing?: unknown }).closing
   const repos = reposOf((snapshot.work as { projects?: unknown }).projects)
@@ -296,13 +298,22 @@ function withItems(snapshot: HobkinSnapshot, root: () => string, reposOf: Return
   const left = leftGroup(waiting?.yours, shown, itemOf)
 
   const queue = queueWithItems(work.queue, itemOf)
+  const storedProjects = (() => { try { return dataRoot ? readProjects(dataRoot) : [] } catch { return [] } })()
+  const projected = withUnlistedLayers(stacksTogether(left ? [...finished, left] : finished), itemOf, doingByKey(closing))
+  const exactFinished = projected.map(group => ({ ...group, changes: group.changes.map(change => {
+    const projects = storedProjects.filter(project => project.slug === change.slug)
+    const item = itemOf(change.slug, change.item)
+    if (projects.length !== 1 || !item) return change
+    const nativeIdentity = createHash('sha256').update(JSON.stringify([projects[0], item])).digest('hex')
+    return { ...change, nativeIdentity }
+  }) }))
 
   return {
     ...work,
     queue,
     projects,
     // Once more with Left for you beside the other groups: a stack whose bottom layer left a note stands there, whole.
-    finished: withUnlistedLayers(stacksTogether(left ? [...finished, left] : finished), itemOf, doingByKey(closing)),
+    finished: exactFinished,
     merging: mergingRows(closing, itemOf),
   }
 }

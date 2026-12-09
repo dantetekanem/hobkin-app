@@ -58,20 +58,20 @@ const screens = ['home', 'reports', 'routines', 'actions', 'work', 'settings', '
 /** An opt-in window can attest a view or navigate. Ref clicks only activate reviewed shell navigation. */
 export const UI_DRIVE_ID_TARGETS = ['agent', 'digest', 'project', 'proof', 'review', 'canvas', 'report', 'routine', 'integration'] as const
 export const UI_DRIVE_SIMPLE_TARGETS = [...screens, 'mind', 'world', 'spotlight', 'shortcuts'] as const
-export const UI_DRIVE_MENUS = ['screens', 'agents', 'dock'] as const
+export const UI_DRIVE_MENUS = ['screens', 'agents', 'dock', 'canvas'] as const
 export const UI_DRIVE_PANES = ['chat', 'dock', 'canvas', 'agent'] as const
 export const UI_DRIVE_KEYS = ['Escape', 'Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Space'] as const
 export const UI_DRIVE_DIRECTIONS = ['up', 'down', 'left', 'right'] as const
-export const UI_DRIVE_GESTURES = ['click', 'choose', 'type', 'press', 'scroll', 'hover', 'drag'] as const
+export const UI_DRIVE_GESTURES = ['click', 'choose', 'type', 'press', 'scroll', 'hover', 'drag', 'context-open', 'context-choose'] as const
 export type UiDriveGesture = typeof UI_DRIVE_GESTURES[number]
-export type UiDriveSurface = 'menu' | 'spotlight' | 'shortcuts'
-export const UI_DRIVE_EFFECTS = ['menu-choose', 'choose', 'search', 'back', 'leave', 'menu-close', 'type', 'press', 'hover', 'scroll', 'integration-menu'] as const
+export type UiDriveSurface = 'menu' | 'spotlight' | 'shortcuts' | 'context-menu'
+export const UI_DRIVE_EFFECTS = ['menu-choose', 'choose', 'text-select', 'search', 'back', 'leave', 'menu-close', 'type', 'press', 'hover', 'scroll', 'drag', 'context-open', 'context-choose', 'context-close', 'integration-menu'] as const
 export type UiDriveEffect = typeof UI_DRIVE_EFFECTS[number]
 export type AgentDetailSelection = AutoresearchDetail | { kind: 'step' | 'step-open' | 'step-fold' | 'saved-step' | 'saved-open' | 'entry-detail' | 'entry-more' | 'skills' | 'schedules' | 'expand-all' | 'collapse-all' | 'newest' | 'earlier' | 'child' | 'files-open' | 'files-fold'; id: string }
 export type UiDriveShellAction =
-  | { kind: 'shell'; op: 'menu-list' | 'menu-close' | 'back' | 'forward' | 'trail' | 'leave' | 'spotlight' }
+  | { kind: 'shell'; op: 'menu-list' | 'menu-close' | 'context-close' | 'back' | 'forward' | 'trail' | 'leave' | 'spotlight' }
   | { kind: 'shell'; op: 'menu-open'; id: string }
-  | { kind: 'shell'; op: 'menu-choose' | 'hover'; ref: string }
+  | { kind: 'shell'; op: 'menu-choose' | 'hover' | 'context-open' | 'context-choose'; ref: string }
   | { kind: 'shell'; op: 'focus'; pane: typeof UI_DRIVE_PANES[number] }
   | { kind: 'shell'; op: 'search'; text: string }
   | { kind: 'shell'; op: 'open-target'; target: typeof UI_DRIVE_SIMPLE_TARGETS[number]; id?: never }
@@ -105,6 +105,8 @@ export interface UiDriveControl {
   workflowId?: string
   /** Manifest-declared integration route; not a contribution command. */
   integrationTarget?: {id:string;screen:string}
+  /** Selection only on reviewed Spotlight options; no input values. */
+  selected?: boolean
 }
 
 /** Read-only semantic observations; none of these IDs can be dispatched as actions. */
@@ -333,15 +335,15 @@ function isReviewedControlView(v: unknown, navigation: boolean): boolean {
   }
   return true
 }
-const surfaces = ['menu', 'spotlight', 'shortcuts'] as const
+const surfaces = ['menu', 'spotlight', 'shortcuts', 'context-menu'] as const
 
 function isUiDriveShellAction(v: Record<string, unknown>): boolean {
   const only = (...fields: string[]) => keys(v, 'kind', 'op', ...fields)
   const ref = (...fields: string[]) => only('ref', ...fields) && isUiDriveRef(v.ref)
   switch (v.op) {
-    case 'menu-list': case 'menu-close': case 'back': case 'forward': case 'trail': case 'leave': case 'spotlight': return only()
+    case 'menu-list': case 'menu-close': case 'context-close': case 'back': case 'forward': case 'trail': case 'leave': case 'spotlight': return only()
     case 'menu-open': return only('id') && identifier(v.id)
-    case 'menu-choose': case 'hover': return ref()
+    case 'menu-choose': case 'hover': case 'context-open': case 'context-choose': return ref()
     case 'focus': return only('pane') && oneOf(UI_DRIVE_PANES, v.pane)
     case 'search': return only('text') && printable(v.text, 0, 256)
     case 'integration-controls': return only('id','screen') && integrationId(v.id) && identifier(v.screen)
@@ -492,7 +494,9 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
       || !identifierOrNull(value.focus) || !identifierOrNull(value.overlay) || (!identifierOrNull(value.selection) && !namedSelection)) return false
   if (Object.hasOwn(value, 'overlayStack') && (!Array.isArray(value.overlayStack) || value.overlayStack.length > 16 || !value.overlayStack.every(kind => oneOf(UI_DRIVE_OVERLAYS, kind)))) return false
   const stack = Array.isArray(value.overlayStack) ? value.overlayStack : []
-  if (stack.length && value.surface !== undefined && (stack.length !== 1 || stack[0] !== value.surface)) return false
+  if (value.surface === 'context-menu') {
+    if (value.overlay !== 'menu' || stack[0] !== 'menu' || !stack.slice(1).every(layer => layer === 'submenu')) return false
+  } else if (stack.length && value.surface !== undefined && (stack.length !== 1 || stack[0] !== value.surface)) return false
   if (Object.hasOwn(value, 'autoresearch') && (!isAutoresearchReceipt(value.autoresearch) || !record(value.agentDetail) || !isAutoresearchDetail({kind:value.agentDetail.kind,id:value.agentDetail.id}))) return false
   if (Object.hasOwn(value, 'agentDetail') && (!record(value.agentDetail) || !keys(value.agentDetail,'owner','kind','id') || !detailId(value.agentDetail.owner) || !oneOf(['step','step-open','step-fold','saved-step','saved-open','entry-detail','entry-more','skills','schedules','expand-all','collapse-all','newest','earlier','child','files-open','files-fold','autoresearch-dashboard','autoresearch-all','autoresearch-fewer','autoresearch-resume'],value.agentDetail.kind) || !detailId(value.agentDetail.id))) return false
   if (Object.hasOwn(value, 'selectedTab') && !oneOf(UI_DRIVE_TABS, value.selectedTab)) return false
@@ -509,10 +513,12 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   }
   if (Object.hasOwn(value, 'focusedControl') && (!oneOf(UI_DRIVE_OBSERVED_CONTROLS, value.focusedControl) || !Array.isArray(value.controlStates) || !value.controlStates.some(state => state.id === value.focusedControl))) return false
   if (Object.hasOwn(value, 'effect') && !oneOf(UI_DRIVE_EFFECTS, value.effect)) return false
+  if (value.effect === 'text-select' && (!value.visible || value.screen !== 'reports' || value.overlay !== null || stack.length || value.surface !== undefined || value.selection === null)) return false
   if (Object.hasOwn(value, 'surface')) {
-    if (!oneOf(surfaces, value.surface) || (value.surface !== value.overlay && !(value.surface === 'menu' && value.overlay === null))) return false
+    if (!oneOf(surfaces, value.surface) || (value.surface !== value.overlay && !(value.surface === 'menu' && value.overlay === null) && value.surface !== 'context-menu')) return false
   }
   if (value.surface === 'menu') { if (!oneOf(UI_DRIVE_MENUS, value.menu)) return false }
+  else if (value.surface === 'context-menu') { if (value.menu !== 'context') return false }
   else if (Object.hasOwn(value, 'menu')) return false
   if (Object.hasOwn(value, 'menus')) {
     if (value.overlay !== null || !Array.isArray(value.menus) || value.menus.length > UI_DRIVE_MENUS.length) return false
@@ -531,9 +537,14 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (!Object.hasOwn(value, 'controls')) return true
   if (!Array.isArray(value.controls) || value.controls.length > 128) return false
   const refs = new Set<string>()
+  let selected = false
   return value.controls.every((control: unknown) => {
-    if (!record(control) || (!['ref','role','label','disabled'].every(key => Object.hasOwn(control,key)) || Object.keys(control).some(key => !['ref','role','label','disabled','gestures','workflowId','integrationTarget'].includes(key))) || !isUiDriveRef(control.ref) || refs.has(control.ref)
+    if (!record(control) || (!['ref','role','label','disabled'].every(key => Object.hasOwn(control,key)) || Object.keys(control).some(key => !['ref','role','label','disabled','gestures','workflowId','integrationTarget','selected'].includes(key))) || !isUiDriveRef(control.ref) || refs.has(control.ref)
         || !identifier(control.role) || typeof control.disabled !== 'boolean' || !printable(control.label, 1, 128) || !control.label.trim()) return false
+    if (Object.hasOwn(control,'selected')) {
+      if (value.surface !== 'spotlight' || control.role !== 'option' || typeof control.selected !== 'boolean' || control.selected && selected) return false
+      if (control.selected) selected = true
+    }
     if (Object.hasOwn(control, 'gestures') && (!Array.isArray(control.gestures) || control.gestures.length > UI_DRIVE_GESTURES.length || new Set(control.gestures).size !== control.gestures.length || !control.gestures.every((gesture: unknown) => oneOf(UI_DRIVE_GESTURES, gesture)))) return false
     if (Object.hasOwn(control,'workflowId') && (value.surface !== 'spotlight' || value.overlay !== 'spotlight' || stack.length !== 1 || stack[0] !== 'spotlight' || control.role !== 'option' || control.disabled || typeof control.workflowId !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a-z0-9._-]{0,79}$/.test(control.workflowId) || !Array.isArray(control.gestures) || !control.gestures.includes('choose'))) return false
     if (Object.hasOwn(control,'integrationTarget') && (Object.hasOwn(control,'workflowId') || value.surface !== 'spotlight' || value.overlay !== 'spotlight' || stack.length !== 1 || stack[0] !== 'spotlight' || control.role !== 'option' || control.disabled || !record(control.integrationTarget) || !keys(control.integrationTarget,'id','screen') || !integrationId(control.integrationTarget.id) || !identifier(control.integrationTarget.screen) || !Array.isArray(control.gestures) || !control.gestures.includes('choose'))) return false

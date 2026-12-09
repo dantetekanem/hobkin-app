@@ -274,6 +274,8 @@ export interface FinishedChange {
   title: string
   grade: Grade | null
   branch: string | null
+  /** Digest of the exact stored project and item behind this card. A native approval uses it to refuse a replacement before VCS reads. */
+  nativeIdentity?: string
   /** The commit the card shows. A yes lands it at this commit or not at all. */
   head: string | null
   /** The pull request's address, when the change is a PR. */

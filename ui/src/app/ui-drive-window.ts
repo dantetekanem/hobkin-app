@@ -70,6 +70,7 @@ import { openMountedReport } from './report-window.ts'
 import { openMountedWork } from './work-window.ts'
 import { openMountedLudicrous } from './ludicrous-window.ts'
 import { mountedShell } from './shell-window.ts'
+import { nativeMenuEvidence } from './native-menu-evidence.ts'
 import { createUiDrive, type UiDriveObservation } from './ui-drive.ts'
 import { observedControls, observedEntity, observedOverlays, observedTab } from './ui-drive-observation.ts'
 import { useView } from './view-store.ts'
@@ -524,11 +525,20 @@ export function createMountedUiDrive(page: Document = document) {
       })]
       // Attribute observation is restricted to shell ownership and entitlement, never text or input values.
       const observer = new MutationObserver(changed)
-      observer.observe(page, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-world-drive-root','data-world-island','data-world-agent','data-world-started-at','data-world-slug','data-project-drive-kind','data-project-drive-slug','data-ui-file-viewer', 'data-ui-file-generation', 'data-ui-file-status', 'data-ui-link-handoff', 'data-ui-link-target', 'data-ui-native-destination', 'data-ui-native-review', 'data-ui-native-address', 'data-review-id', 'data-file', 'href', 'data-active-canvas-screen', 'data-canvas-board', 'data-canvas-content', 'data-ui-home-control', 'data-ui-home-external', 'data-ui-home-draft', 'data-ui-home-selected', 'data-ui-home-tour', 'data-ui-home-tour-at', 'data-ui-home-guide', 'data-ui-home-tip', 'aria-pressed', 'data-ui-drive-content', 'data-ui-drive-selection', 'data-digest-review-head', 'data-digest-loaded-review', 'data-digest-loaded-head', 'data-ui-drive-entity-kind', 'data-ui-drive-entity-id', 'data-ui-drive-overlay', 'data-setup-step', 'data-setup-line', 'data-setup-ask', 'data-setup-ready', 'data-ui-drive-control', 'data-ui-drive-hold', 'data-detail', 'data-ui-drive-tab', 'data-ui-drive-integration-tab', 'data-ui-drive-integration', 'data-ui-drive-reviewed-frame', 'src', 'sandbox', 'data-spotlight-key', 'data-chosen', 'data-ui-drive-shown-agent', 'data-agent-pane', 'data-agent-grid', 'data-layout-line', 'data-layout-after', 'data-layout-conversation-divider', 'data-resizing', 'aria-valuenow', 'data-ui-drive-agent', 'data-agent-row', 'data-base-ui-inert', 'data-ending-style', 'aria-hidden', 'aria-disabled', 'aria-expanded', 'aria-selected', 'aria-current', 'aria-checked', 'checked', 'data-open', 'data-closed', 'inert', 'hidden', 'disabled', 'role', 'open'] })
-      const events = ['focusin', 'focusout', 'visibilitychange', 'change', 'transitionend', 'animationend'] as const
-      events.forEach(event => page.addEventListener(event, changed))
+      observer.observe(page, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-native-canvas-menu','data-native-canvas-key','data-native-menu-item','data-native-menu-version','data-native-menu-trigger','data-native-menu-popup','data-native-menu-label','data-native-menu-policy','data-native-menu-method','data-world-drive-root','data-world-island','data-world-agent','data-world-started-at','data-world-slug','data-project-drive-kind','data-project-drive-slug','data-ui-file-viewer', 'data-ui-file-generation', 'data-ui-file-status', 'data-ui-link-handoff', 'data-ui-link-target', 'data-ui-native-destination', 'data-ui-native-review', 'data-ui-native-address', 'data-review-id', 'data-file', 'href', 'data-active-canvas-screen', 'data-canvas-board', 'data-canvas-content', 'data-ui-home-control', 'data-ui-home-external', 'data-ui-home-draft', 'data-ui-home-selected', 'data-ui-home-tour', 'data-ui-home-tour-at', 'data-ui-home-guide', 'data-ui-home-tip', 'aria-pressed', 'data-ui-drive-content', 'data-ui-drive-selection', 'data-digest-review-head', 'data-digest-loaded-review', 'data-digest-loaded-head', 'data-ui-drive-entity-kind', 'data-ui-drive-entity-id', 'data-ui-drive-overlay', 'data-setup-step', 'data-setup-line', 'data-setup-ask', 'data-setup-ready', 'data-ui-drive-control', 'data-ui-drive-hold', 'data-detail', 'data-ui-drive-tab', 'data-ui-drive-integration-tab', 'data-ui-drive-integration', 'data-ui-drive-reviewed-frame', 'src', 'sandbox', 'data-spotlight-key', 'data-chosen', 'data-ui-drive-shown-agent', 'data-agent-pane', 'data-agent-grid', 'data-layout-line', 'data-layout-after', 'data-layout-conversation-divider', 'data-resizing', 'aria-valuenow', 'data-ui-drive-agent', 'data-agent-row', 'data-base-ui-inert', 'data-ending-style', 'aria-hidden', 'aria-disabled', 'aria-expanded', 'aria-selected', 'aria-current', 'aria-checked', 'checked', 'data-open', 'data-closed', 'inert', 'hidden', 'disabled', 'role', 'open'] })
+      const events = ['focusin', 'focusout', 'visibilitychange', 'change', 'transitionend', 'animationend', 'scroll'] as const
+      events.forEach(event => page.addEventListener(event, changed, true))
       const intentEvents = ['pointerdown','keydown','input'] as const
-      const userIntent = () => { takeover++; shell.reset(); changed() }
+      const userIntent = (event?: Event) => {
+        // Only the enrolled exact popup/item's local native Escape/Right handler
+        // can be driven without looking like a competing user key press.
+        if(event?.type==='keydown'&&!event.isTrusted){
+          const target=event.target as HTMLElement|null, key=(event as KeyboardEvent).key
+          const evidence=target&&nativeMenuEvidence(target)
+          if(key==='Escape'&&evidence?.kind==='popup'||key==='ArrowRight'&&evidence?.kind==='item'&&evidence.policy==='submenu')return
+        }
+        takeover++; shell.reset(); changed()
+      }
       intentEvents.forEach(event => page.addEventListener(event, userIntent, true))
       const win = page.defaultView
       win?.addEventListener('focus', changed)
@@ -537,7 +547,7 @@ export function createMountedUiDrive(page: Document = document) {
       return () => {
         observer.disconnect()
         listeners.forEach(stop => stop())
-        events.forEach(event => page.removeEventListener(event, changed))
+        events.forEach(event => page.removeEventListener(event, changed, true))
         win?.removeEventListener('focus', changed)
         win?.removeEventListener('blur', userIntent)
         intentEvents.forEach(event => page.removeEventListener(event, userIntent, true))

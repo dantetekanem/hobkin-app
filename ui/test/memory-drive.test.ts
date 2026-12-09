@@ -145,12 +145,17 @@ test('controller permits only the proven human-open menu and refuses a replaced 
   assert.ok(landed.ok)
   assert.equal(matchesMemoryDrive(exact,landed.view),true)
   assert.equal((await drive.run({kind:'memory-drive',op:'privacy',receipt:token})).ok,false)
-  state={...state,overlayStack:['menu','dialog'],overlay:'dialog'}
+  state={...state,surface:'context-menu',menu:'context'}
+  const projected=await drive.run(exact)
+  assert.ok(projected.ok);assert.equal(matchesMemoryDrive(exact,projected.view),true)
+  state={...state,memoryMenu:undefined}
+  assert.equal((await drive.run(exact)).ok,false,'context projection cannot substitute for exact native popup')
+  state={...state,memoryMenu:popup,overlayStack:['menu','dialog'],overlay:'dialog'}
   assert.equal((await drive.run(exact)).ok,false)
-  assert.equal(calls,1)
+  assert.equal(calls,2)
   state={...state,memoryMenu:popup,overlayStack:['menu'],overlay:'menu'}
   replace=true
   assert.equal((await drive.run(exact)).ok,false)
-  assert.equal(calls,2)
+  assert.equal(calls,3)
   drive.dispose()
 })

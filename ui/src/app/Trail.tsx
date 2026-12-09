@@ -2,7 +2,7 @@ import { ChevronRight, Presentation } from 'lucide-react'
 import { memo, useMemo } from 'react'
 import type { CanvasState } from '#shared/protocol/canvas.ts'
 import type { ProofRunSummary } from '#shared/protocol/proofs.ts'
-import { labelFor } from '@/features/canvas-panel/rules.ts'
+import { canvasKey, labelFor } from '@/features/canvas-panel/rules.ts'
 import type { WorkState } from '#shared/protocol/work.ts'
 import { pullOfReview, targetOfReviewId } from '#shared/review/ids.ts'
 import { SAMPLE_PROOFS } from '@/features/proofs/sample.ts'
@@ -104,6 +104,7 @@ function CanvasPill({ canvas, dot }: { canvas: CanvasState & { url: string }; do
     <button
       type="button"
       title={label}
+      data-native-canvas-menu="open" data-native-canvas-key={canvasKey(canvas)}
       aria-label={dot ? `${label}, redrawn` : label}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => {

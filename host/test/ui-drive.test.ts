@@ -187,10 +187,29 @@ test('shell projections validate only reviewed visible surfaces and exact observ
   await run(shell('search', { text: 'home' }), spotlight, 'stale')
   await run(shell('type', { ref: 'r1', text: 'home' }), { ...spotlight, effect: 'type' })
   await run(shell('choose', { ref: 'r1', value: 'open' }), { ...view, effect: 'choose' })
+  const select = shell('choose', {ref:'r1',value:'select'})
+  const selected = {...view,screen:'reports',selection:'report-selection-token',effect:'text-select'}
+  await run(select,selected)
+  await run(select,{...selected,screen:'work'},'invalid')
+  await run(select,{...selected,overlay:'dialog'},'invalid')
+  await run(select,{...selected,effect:'choose'},'unavailable')
+  await run(select,{...selected,effect:'choose',controlStates:[{id:'reports-kind-all',enabled:true,checked:true}]})
+  await run(shell('choose',{ref:'r1',value:'open'}),selected,'invalid')
+  await run(shell('press', { ref: 'r1', key: 'Enter' }), { ...view, controls, effect: 'press' })
+  await run(shell('press', { ref: 'r1', key: 'ArrowDown' }), { ...spotlight, effect: 'press' })
+  await run(shell('scroll', { ref: 'r1', direction: 'down' }), { ...view, screen:'review', controls, effect:'scroll' })
+  await run(shell('drag', { from:'r1', to:'r2' }), { ...view, screen:'agent', controls, effect:'drag' })
+  await run(shell('drag', { from:'r1', to:'r2' }), { ...view, controls, effect:'drag' }, 'unavailable')
+  const context = {...view, surface:'context-menu', overlay:'menu', overlayStack:['menu','submenu'], menu:'context', controls}
+  await run(shell('context-open',{ref:'r1'}), {...context,effect:'context-open'})
+  await run(shell('hover',{ref:'r1'}), {...context,effect:'hover'})
+  await run(shell('context-choose',{ref:'r1'}), {...view,effect:'context-choose'})
+  await run(shell('context-close'), {...view,effect:'context-close'})
+  await run(shell('context-open',{ref:'r1'}), {...context,overlayStack:['menu','dialog'],effect:'context-open'}, 'invalid')
   let unsupportedSent = 0
   const countUnsupported = () => { unsupportedSent++ }
   socket.on('message', countUnsupported)
-  for (const action of [shell('choose', { ref: 'r1', value: 'approve' }), shell('press', { ref: 'r1', key: 'Enter' }), shell('scroll', { ref: 'r1', direction: 'left' }), shell('forward'), shell('drag', { from: 'r1', to: 'r2' }), shell('open-target', { target: 'review', id: 'review-id' }), shell('open-target', { target: 'shortcuts' }), shell('menu-open', { id: 'unknown-menu' })]) {
+  for (const action of [shell('choose', { ref: 'r1', value: 'approve' }), shell('press', { ref: 'r1', key: 'Tab' }), shell('scroll', { ref: 'r1', direction: 'left' }), shell('forward'), shell('open-target', { target: 'review', id: 'review-id' }), shell('open-target', { target: 'shortcuts' }), shell('menu-open', { id: 'unknown-menu' })]) {
     assert.equal((await f.post({ v: 1, action })).result.error.code, 'unavailable')
   }
   socket.off('message', countUnsupported)

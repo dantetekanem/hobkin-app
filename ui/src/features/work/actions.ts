@@ -26,7 +26,7 @@ export type WorkAction =
   | { do: 'workload'; change: CommandArgs<'work.workload'> }
   /** Yes to hobkin's open request for more tokens today, named by when it asked. */
   | { do: 'allowance'; at: string }
-  | { do: 'change'; change: FinishedChange; choice: HobkinChoice; note?: string }
+  | { do: 'change'; change: FinishedChange; choice: HobkinChoice; note?: string; source?: { version: string; ownerEpoch: string; home: string } }
   | { do: 'group'; group: FinishedGroup }
   | { do: 'stop'; run: string; how: 'for-now' | 'not-approved' }
 
@@ -205,13 +205,14 @@ export function commandFor(action: WorkAction): WorkCall {
     case 'allowance':
       return { name: 'work.allowance', args: { at: action.at } }
     case 'change': {
-      const { slug, item, head } = action.change
+      const { slug, item, head, at, branch, pr, nativeIdentity } = action.change
       const { choice } = action
       // "Have an agent rebase it" is a note with no words, and typed changes are the note.
-      if (choice === 'rebase' || choice === 'changes') return { name: 'work.change', args: { slug, item, action: 'ask', note: choice === 'changes' ? (action.note ?? '') : '' } }
+      const pin = head ? { head, ...(at && branch ? { at, branch, pr, ...(nativeIdentity ? { nativeIdentity } : {}), ...action.source } : {}) } : {}
+      if (choice === 'rebase' || choice === 'changes') return { name: 'work.change', args: { slug, item, action: 'ask', note: choice === 'changes' ? (action.note ?? '') : '', ...pin } }
       // A landing is pinned to the commit the card showed, so a change that moved since is refused.
       const lands = choice === 'merge' || choice === 'mergePr' || choice === 'refreshMerge'
-      return { name: 'work.change', args: { slug, item, action: CHANGE_ACTION[choice], ...(lands && head ? { head } : {}) } }
+      return { name: 'work.change', args: { slug, item, action: CHANGE_ACTION[choice], ...(lands && head ? { head } : choice === 'decline' || choice === 'done' ? pin : {}) } }
     }
     case 'group':
       return { name: 'work.group', args: { rows: action.group.changes.map(({ slug, item, landing, head }) => ({ slug, item, how: landing, ...(head ? { head } : {}) })) } }

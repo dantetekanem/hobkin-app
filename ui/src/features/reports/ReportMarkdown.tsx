@@ -10,6 +10,7 @@ import { keepSlackLinks } from '../viewer/slack-links.ts'
 import { foldsOf, type ReportPart } from './folds.ts'
 import { reportLinkOf } from './report-link.ts'
 import { extractFoldOnlyLinks, standaloneWebLinks, type ReportLinkItem } from './report-links.ts'
+import { reportTextBlocks } from './text-selection-binding.ts'
 
 /**
  * A report's Markdown, set for reading. What a run wrote is never markup of ours: raw HTML shows as the text it
@@ -108,7 +109,9 @@ const components: Components = {
     if (onlyWebPictures(node)) return <div className={`mt-3 first:mt-0 ${CARD_ROW}`}>{props.children}</div>
     const links = standaloneWebLinks(node)
     if (links) return <ReportLinkStrip links={links} className={PARAGRAPH} />
-    return <p {...props} className={given ? `${given} ${PARAGRAPH}` : PARAGRAPH} />
+    return <p {...props} data-report-text-block="" ref={element => {
+      if (element) { const revision = {}; reportTextBlocks.set(element, revision); return () => { if (reportTextBlocks.get(element) === revision) reportTextBlocks.delete(element) } }
+    }} className={given ? `${given} ${PARAGRAPH}` : PARAGRAPH} />
   },
   h1: styled('h1', 'mt-7 mb-2 font-heading text-[20px] leading-snug font-semibold first:mt-0'),
   h2: styled('h2', 'mt-7 mb-2 font-heading text-[17px] leading-snug font-semibold first:mt-0'),
