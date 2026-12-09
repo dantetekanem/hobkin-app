@@ -91,17 +91,20 @@ export function parseArguments(args) {
     } else options.args.push(flag);
   }
   // Only the exact-selector Work forms own their flags. Leave the legacy Work parser intact.
+  const workWords=values.filter((word,i)=>word!=='--home'&&values[i-1]!=='--home');
+  const yoloControl = options.command === 'work' && workWords[0] === 'yolo' && workWords.length >= 3 && (['settings','propose','readiness'].includes(workWords[1]));
   let namedWork = false;
   while (values.length) {
     const flag = values.shift();
     if (options.command === 'work' && !options.args.length && !flag.startsWith('-')) namedWork = isNamedWork([flag, ...values]) || ['project', 'discover', 'setup', 'goal', 'change', 'metrics', 'try'].includes(flag);
     if (namedWork && options.args[0] === 'change' && flag === '--note' && values.length) options.args.push(flag, values.shift());
     else if (flag === '--home' && values[0] && !values[0].startsWith('-')) {
+      if(yoloControl&&options.explicitRoot)throw Error('Invalid or duplicate --home.');
       options.root = resolve(values.shift());
       options.explicitRoot = true;
     } else if (options.command === 'reports' && !options.args.length && ['--title','--cwd'].includes(flag)) {
       throw Error(`Unknown or incomplete option: ${flag}`);
-    } else if ((namedWork && flag !== '--help' && flag !== '-h')
+    } else if ((yoloControl || namedWork && flag !== '--help' && flag !== '-h')
         || (options.command === 'reports' && (reportReaderAction(options.args[0]) || options.args[0] === 'catch-up'))
         || (options.command === 'routines' && ['marks','pick-mark','warm-disclosure','expand-warm','collapse-warm'].includes(options.args[0]))
         || (options.command === 'routines' && ['list','show','next','inspect','run','enable','disable','draft','delete','times','events','schedule','prompt','history','latest-report','scratch-memory','warm-memory','compiled-memory','row','timeline','sky','view','group','outcome'].includes(options.args[0]))) {
@@ -514,6 +517,15 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     return runProofCommand(inspect ? options.root : resolveDataRoot(options.root), options.args, output, { signals: dependencies.signals });
   }
   if (options.command === 'work') {
+    if(options.args[0]==='yolo' && options.args.length>=3 && ['settings','propose','readiness'].includes(options.args[1])) {
+      if(options.args[1]==='readiness') {
+        const {runYoloReadiness}=await import('./work/yolo-readiness-command.mjs');
+        return await runYoloReadiness(options.args,{root:options.root,output}) ?? 0;
+      }
+      const {runYoloSettings,YOLO_SETTINGS_HELP}=await import('./work/yolo-settings-command.mjs');
+      if(options.args.length===3&&['--help','-h'].includes(options.args[2])){output.write(YOLO_SETTINGS_HELP);return 0;}
+      return await runYoloSettings(options.args,{root:options.root,output}) ?? 0;
+    }
     const { printWorkCommand } = await import('./work/commands.mjs');
     return printWorkCommand(options, output, dependencies.input ?? process.stdin);
   }

@@ -1,0 +1,16 @@
+export type YoloChoiceAction = {kind:'open-yolo';project:string|null} & ({inspect:true}|{follow:string});
+export type YoloTargetKind = 'project'|'report'|'review'|'rating'|'work'|'action'|'pr'|'remediation';
+export type YoloTarget = {ref:string;kind:YoloTargetKind;label:string;target:string;effect:'navigate'|'handoff'};
+export type YoloTrust = {key:'by-itself'|'regressed'|'held';value:number|null;unit:'share'|'count'};
+export type YoloGatesNow = {finished:number;rated:number;free:number;waiting:number};
+export type YoloDailyMerges = {status:'loading'|'no-data'}|{status:'ready';days:{day:string;count:number}[]};
+export type YoloCharts = {gatesNow?:YoloGatesNow;mergedByItselfByDay?:YoloDailyMerges};
+export type YoloChoiceScreen = 'yolo'|'project'|'reports'|'review'|'work'|'actions';
+export type YoloChoiceReceipt = {project:string|null} & ({inspect:true;trust:YoloTrust[];targets:YoloTarget[];charts?:YoloCharts}|{follow:string;kind:YoloTargetKind;target:string;status:'opened'|'awaiting-user';screen:YoloChoiceScreen});
+export function isYoloChoiceAction(v:unknown):v is YoloChoiceAction;
+export function yoloChoiceScreen(kind:unknown,effect:unknown):YoloChoiceScreen|null;
+export function isYoloTarget(v:unknown):v is YoloTarget;
+export function isYoloTrust(v:unknown):v is YoloTrust;
+export function isYoloGatesNow(v:unknown):v is YoloGatesNow;
+export function isYoloDailyMerges(v:unknown):v is YoloDailyMerges;
+export function isYoloChoiceReceipt(v:unknown,screen:unknown):v is YoloChoiceReceipt;

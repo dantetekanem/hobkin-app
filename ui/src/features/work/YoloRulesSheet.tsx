@@ -106,6 +106,7 @@ export function YoloRulesSheet({ open, yolo, live, setSample, target, onClose, r
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-scrim backdrop-blur-sm transition-opacity duration-[240ms] data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
         <Dialog.Popup
           data-ui-drive-overlay="dialog"
+          data-yolo-rules-dialog=""
           ref={popup}
           // On a card's press the keyboard goes to that setting's control, otherwise to the scope.
           initialFocus={() => popup.current?.querySelector<HTMLElement>(target ? `[data-rule="${target.name}"] [data-control]` : '[data-scope]') ?? null}
@@ -213,7 +214,7 @@ function RuleRow({ rule, rules, slug, differs, send, first }: { rule: RuleDef; r
     }
   }
   return (
-    <div data-rule={rule.name} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/60 py-2.5 first:border-t-0">
+    <div data-rule={rule.name} tabIndex={-1} data-yolo-rule-scope={slug ?? ''} data-yolo-rule-source={slug ? differs ? 'override' : 'inherited' : 'global'} data-yolo-rule-value={held === undefined || save.phase !== 'idle' ? undefined : JSON.stringify(held)} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/60 py-2.5 first:border-t-0">
       <div className="min-w-[240px] flex-1">
         <p className="flex h-5 items-center gap-2 font-heading text-[14px] leading-5 font-medium">
           <span className="truncate">{rule.label}</span>

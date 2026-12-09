@@ -2,6 +2,8 @@ import { isBackupWindowAction, matchesBackupWindow } from 'hobkin/src/cli/backup
 import { isAutoresearchLaunch, matchesAutoresearchLaunch } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
 import { isAutoresearchDetail, matchesAutoresearchReceipt } from 'hobkin/src/cli/autoresearch-window-contract.mjs'
 import { isOpenProofAction, matchesProofWindow } from 'hobkin/src/cli/proof/window-contract.mjs'
+import {isYoloWindowAction,matchesYoloWindow} from 'hobkin/src/cli/work/yolo-window-contract.mjs'
+import { isYoloChoiceReceipt, yoloChoiceScreen, type YoloTarget } from 'hobkin/src/cli/work/yolo-choice-contract.mjs'
 import { isSetupProjectAction, matchesSetupProjectView } from 'hobkin/src/cli/work/setup-project-window-contract.mjs'
 import { isUiDriveGoalWindowAction,matchesGoalWindowReceipt } from 'hobkin/src/cli/work/goal-window-contract.mjs'
 import { isGoalWindowView } from 'hobkin/src/cli/work/goal-window-view.mjs'
@@ -63,8 +65,11 @@ interface WindowSeat {
   /** Last bounded observation on this socket, consumed before dispatch. */
   layout: LayoutReceipt | null
   chrome: { owner: string; revision: string; expires: number; available: readonly string[] } | null
+  /** Most recent YOLO inspection, bound to this seat and its observed project context. */
+  yoloChoices: YoloChoiceOffer | null
 }
 
+type YoloChoiceOffer = { home:string; epoch:string; revision:number; project:string|null; targets:readonly Pick<YoloTarget,'ref'|'kind'|'target'|'effect'>[] }
 interface GoalBinding { identity:string; planner:string|null }
 interface Pending {
   socket: WebSocket
@@ -72,6 +77,8 @@ interface Pending {
   request: UiDriveRequest
   beforeLayout: LayoutReceipt | null
   canonicalHome: string
+  epoch: string
+  yoloOffer?: YoloChoiceOffer
   expires: number
   collectionLifetime?: AbortSignal
   goalBinding?: GoalBinding
@@ -206,8 +213,8 @@ export class UiDrive {
     if (this.closed || url.pathname !== '/' || ui.length !== 1 || ui[0] !== '1') return
     if (this.pending) this.finish(this.pending, uiDriveFailure('stale'))
     this.workflowObservations?.revoke()
-    for (const seat of this.seats.values()) seat.chrome = null
-    this.seats.set(socket, { id: randomUUID(), epoch: this.captureEpoch(), revision: -1, outstanding: null, layout: null, chrome: null })
+    for (const seat of this.seats.values()) { seat.chrome = null; seat.yoloChoices = null }
+    this.seats.set(socket, { id: randomUUID(), epoch: this.captureEpoch(), revision: -1, outstanding: null, layout: null, chrome: null, yoloChoices: null })
     socket.once('close', () => {
       this.workflowObservations?.revoke()
       this.seats.delete(socket)
@@ -237,6 +244,7 @@ export class UiDrive {
     if (action.kind === 'open-goal-window' && !isUiDriveGoalWindowAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-project-window' && !isUiDriveProjectWindowAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'setup-project-window' && !isSetupProjectAction(action)) return uiDriveFailure('invalid')
+    if (action.kind==='open-yolo' && !isYoloWindowAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-work' && !isUiDriveWorkAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-ludicrous' && !isUiDriveLudicrousAction(action)) return uiDriveFailure('invalid')
     if(action.kind==='voice-window'&&!isVoiceWindowAction(action)||action.kind==='voice-settings-focus'&&!voiceSettingsAction(action))return uiDriveFailure('invalid')
@@ -254,6 +262,8 @@ export class UiDrive {
     if (!target) return uiDriveFailure('no-window')
     const [socket, seat] = target
     if (this.pending || seat.outstanding) return uiDriveFailure('unavailable')
+    const observedYoloChoices = seat.yoloChoices
+    seat.yoloChoices = null // Consume the offer before any later validation can fail.
     const epoch = this.captureEpoch()
     if ((action.kind === 'history-window' || action.kind === 'chat-window' || action.kind === 'question-window') && (!epoch || this.historyEpoch?.() !== epoch)) return uiDriveFailure('stale')
     if (!epoch) return uiDriveFailure('unavailable')
@@ -268,6 +278,11 @@ export class UiDrive {
     }
     const observedChrome = seat.chrome
     seat.chrome = null // A chrome operation consumes the observation, and intervening requests invalidate it.
+    let yoloOffer: YoloChoiceOffer | undefined
+    if (action.kind === 'open-yolo' && 'follow' in action) {
+      if (!observedYoloChoices || observedYoloChoices.home !== canonicalHome || observedYoloChoices.epoch !== epoch || observedYoloChoices.revision !== seat.revision || observedYoloChoices.project !== action.project || !observedYoloChoices.targets.some(target => target.ref === action.follow)) return uiDriveFailure('stale')
+      yoloOffer = observedYoloChoices
+    }
     if (action.kind === 'browser-chrome' && action.op !== 'status') {
       if (!observedChrome || observedChrome.owner !== action.owner || observedChrome.revision !== action.revision || performance.now() >= observedChrome.expires) return uiDriveFailure('stale')
       if (!observedChrome.available.includes(action.control)) return uiDriveFailure('unavailable')
@@ -286,7 +301,7 @@ export class UiDrive {
     const expires = performance.now() + this.timeoutMs
     const request: UiDriveRequest = { type: 'ui-request', id: randomUUID(), windowId: seat.id, home: this.root, action, expiresAt: Date.now() + this.timeoutMs }
     return new Promise(resolve => {
-      const call: Pending = { socket, seat, request, beforeLayout, canonicalHome, resolve, expires, collectionLifetime, goalBinding, workflowGuard:workflowGuard??undefined,
+      const call: Pending = { socket, seat, request, beforeLayout, canonicalHome, epoch, yoloOffer, resolve, expires, collectionLifetime, goalBinding, workflowGuard:workflowGuard??undefined,
         timer: setTimeout(() => this.finish(call, uiDriveFailure('timeout')), this.timeoutMs),
       }
       this.pending = call
@@ -493,6 +508,26 @@ export class UiDrive {
       seat.revision = view.revision
       return this.finish(call, {ok:true,windowId:seat.id,home:call.canonicalHome,view})
     }
+    if (isYoloWindowAction(action)) {
+      if (!matchesYoloWindow(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      if (action.kind === 'open-yolo' && 'follow' in action) {
+        const offer = call.yoloOffer
+        const target = offer?.targets.find(candidate => candidate.ref === action.follow)
+        const receipt = view.yolo
+        if (!offer || !target || offer.home !== call.canonicalHome || offer.epoch !== call.epoch || offer.revision !== seat.revision || offer.project !== action.project) return fail('stale')
+        const expectedStatus = target.effect === 'navigate' ? 'opened' : 'awaiting-user'
+        if (!isYoloChoiceReceipt(receipt,view.screen) || !('follow' in receipt) || receipt.follow !== action.follow || receipt.kind !== target.kind || receipt.target !== target.target || receipt.status !== expectedStatus || receipt.screen !== yoloChoiceScreen(target.kind,target.effect)) return fail('invalid')
+      }
+      if (action.kind === 'open-yolo' && 'inspect' in action) {
+        const receipt = view.yolo
+        if (!isYoloChoiceReceipt(receipt,view.screen) || !('targets' in receipt)) return fail('invalid')
+        seat.yoloChoices = {home:call.canonicalHome,epoch:call.epoch,revision:view.revision,project:receipt.project,targets:receipt.targets.map(({ref,kind,target,effect})=>({ref,kind,target,effect}))}
+      }
+      seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (Object.hasOwn(view,'yolo')) return fail('invalid')
     if (isUiDriveWorkAction(action)) {
       if (!isUiDriveWorkView(view) || !matchesWorkReceipt(action, view.work)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')

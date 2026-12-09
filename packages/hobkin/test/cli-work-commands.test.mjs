@@ -9,7 +9,7 @@ import { initialize } from '../src/cli/config.mjs';
 import { main, parseArguments } from '../src/cli/main.mjs';
 import { runWorkCommand } from '../src/cli/work/commands.mjs';
 import {
-  chooseProject, fileItem, itemTree, noteDiscovery, paths, proposeProject, readDiscovery, readItems, readMode, readProjects, writeMode, writeOwnerView, writeState,
+  chooseProject, fileItem, itemTree, noteDiscovery, paths, proposeProject, readDiscovery, readItems, readMode, readProjects, updateItem, writeMode, writeOwnerView, writeState,
 } from '../src/cli/work/store.mjs';
 import { prepareTree } from '../src/cli/work/tree.mjs';
 
@@ -341,3 +341,21 @@ test('what a closed owner left behind stops no reset, because with no owner noth
   assert.deepEqual(readProjects(root), []);
 });
 
+
+test('YOLO control grammar reserves subcommands but preserves namesake project reads and piped records',async t=>{
+  const root=dataRoot(t);
+  for(const name of ['settings','readiness','propose']){
+    await work(root,['choose',`/repos/${name}`,'important']);
+    const before=await work(root,['yolo',name]);assert.equal(before.code,0);assert.equal(typeof before.result.ready,'boolean');
+    const item=fileItem(root,name,{key:'yolo:ready',kind:'feature',title:'Fixture readiness',brief:'Fixture only',impact:'high',effort:'medium'});
+    updateItem(root,name,item.id,{state:'doing'});
+    const recorded=await work(root,['yolo',name],Object.fromEntries(['tests','errors','slowQueries','performance','logs','alerts','rollback','deploy'].map(part=>[part,{ready:true,how:'fixture result'}])));
+    assert.equal(recorded.code,0,JSON.stringify(recorded.result));assert.match(recorded.result.message,/Recorded the readiness/);
+  }
+  assert.deepEqual(parseArguments(['work','--home',root,'yolo','settings','show','--project','settings']).args,['yolo','settings','show','--project','settings']);
+  assert.deepEqual(parseArguments(['work','yolo','readiness','run','readiness','--preview','--home',root]).args,['yolo','readiness','run','readiness','--preview']);
+  // The new command is host-only even when there is evidence on stdin: refusal cannot record against the namesake project.
+  const view=await work(root,['yolo','settings']);
+  await assert.rejects(work(root,['yolo','settings','show'],{tests:{ready:false,how:'must not be recorded'}}),/Hobkin is not running/);
+  assert.deepEqual(await work(root,['yolo','settings']),view);
+});

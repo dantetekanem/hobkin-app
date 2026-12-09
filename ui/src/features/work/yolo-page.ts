@@ -349,6 +349,8 @@ export function mergedDays(project: YoloProject, { zone, now }: { zone: string; 
 /** One figure of the trust row under the switchboard, in the shape of a tile of Work's (`StatTile`). */
 export interface TrustTile {
   key: 'by-itself' | 'regressed' | 'held'
+  value: number | null
+  unit: 'share' | 'count'
   label: string
   /** The figure, or "no data yet". */
   figure: string
@@ -384,6 +386,8 @@ export function trustTiles(known: readonly MetricsDay[] | null, note: string | n
   return [
     {
       key: 'by-itself',
+      value: known ? shareOf(byItself, merged) : null,
+      unit: 'share',
       label: 'By itself',
       figure: known ? shareWords(shareOf(byItself, merged)) : NO_DATA,
       context: !known ? missing : merged ? `${countWords(byItself)} of ${countWords(merged)} merges in 30 days` : 'nothing merged in 30 days',
@@ -393,6 +397,8 @@ export function trustTiles(known: readonly MetricsDay[] | null, note: string | n
     },
     {
       key: 'regressed',
+      value: known && byItself ? total.regressed : null,
+      unit: 'count',
       label: 'Regressed after deploy',
       ...(known && byItself ? { figure: countWords(total.regressed), after: `of ${countWords(byItself)}` } : { figure: NO_DATA }),
       context: !known ? missing : byItself ? 'merged by itself in 30 days' : 'nothing by itself in 30 days',
@@ -401,6 +407,8 @@ export function trustTiles(known: readonly MetricsDay[] | null, note: string | n
     },
     {
       key: 'held',
+      value: known ? held : null,
+      unit: 'count',
       label: 'Held for you',
       figure: known ? countWords(held) : NO_DATA,
       context: !known ? missing : 'decided by you in 30 days',

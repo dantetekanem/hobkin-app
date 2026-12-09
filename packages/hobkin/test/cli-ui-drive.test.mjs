@@ -252,7 +252,7 @@ test('public shell verbs use only versioned bounded payloads; unsupported and st
     [['menu', 'choose', 'route-ref'], { op: 'menu-choose', ref: 'route-ref' }], [['menu', 'close'], { op: 'menu-close' }],
     ...['back', 'forward', 'trail', 'leave'].map(op => [['ui', op], { op }]),
     [['ui', 'focus', 'dock'], { op: 'focus', pane: 'dock' }], [['ui', 'search', 'filters only'], { op: 'search', text: 'filters only' }],
-    [['open', 'spotlight'], { op: 'spotlight' }], [['open', 'world'], { op: 'open-target', target: 'world' }],
+    [['open', 'spotlight'], { op: 'spotlight' }], [['open', 'world'], { kind: 'open-project-window', screen: 'world' }],
     [['open', 'agent', 'stable-id'], { op: 'open-target', target: 'agent', id: 'stable-id' }],
     [['ui', 'choose', 'ref', 'open'], { op: 'choose', ref: 'ref', value: 'open' }], [['ui', 'type', 'ref', 'query'], { op: 'type', ref: 'ref', text: 'query' }],
     [['ui', 'press', 'Escape', '--within', 'ref'], { op: 'press', ref: 'ref', key: 'Escape' }],
@@ -283,7 +283,17 @@ test('public shell receipts must contain the observed scoped menu, destination o
   assert.equal((await run('ui', 'focus', 'dock')).status, 0);
   assert.notEqual((await run('ui', 'focus', 'agent')).status, 0);
   observed = { ...view, screen: 'world' };
-  assert.equal((await run('open', 'world')).status, 0);
+  const unboundWorld = await run('open', 'world');
+  assert.notEqual(unboundWorld.status, 0);
+  assert.equal(unboundWorld.stdout, '');
+  observed = { screen: 'world', revision: 1, visible: true, focus: null, overlay: null, selection: null, overlayStack: [], projectWindow: { screen: 'world' } };
+  const world = await run('open', 'world', '--json');
+  assert.equal(world.status, 0, world.stderr);
+  assert.deepEqual(JSON.parse(world.stdout), { ok: true, windowId: 'fixture-window', home: root, view: observed });
+  observed = { ...observed, projectWindow: { screen: 'world', island: 'other' } };
+  const mismatchedWorld = await run('open', 'world', '--json');
+  assert.notEqual(mismatchedWorld.status, 0);
+  assert.equal(mismatchedWorld.stdout, '');
   assert.notEqual((await run('open', 'mind')).status, 0);
   observed = { ...view, trail: [{ screen: 'work', selection: null }, { screen: 'home', selection: null }] };
   assert.match((await run('ui', 'trail')).stdout, /Trail: work\nTrail: home/);
@@ -666,4 +676,32 @@ test('public exact experiment dashboard route reports native history and Resume 
   const count=requests.length;
   for(const args of [['open','autoresearch','Twin'],['open','autoresearch',id,'--all','--resume'],['open','autoresearch',id,'--keep']])assert.notEqual((await run(...args)).status,0);
   assert.equal(requests.length,count);
+});
+
+test('YOLO opens exact scope and rule/readiness, never issuing a work or external action', async t=>{
+  const base={screen:'yolo',revision:2,visible:true,focus:null,selection:null};
+  let altered;
+  const {run,requests}=fixture(t,(_req,{action},root)=>{
+    if(action.project==='missing')return Response.json({ok:false,error:{code:'unavailable',message:'not present'}});
+    if(action.project==='covered')return Response.json({ok:false,error:{code:'protected',message:'covered'}});
+    if(action.project==='expired')return Response.json({ok:false,error:{code:'timeout',message:'expired'}});
+    const projected=action.rule?{...base,overlay:'dialog',overlayStack:['dialog'],yolo:{project:action.project,rule:action.rule,source:action.project==='first'?'override':action.project?'inherited':'global',value:action.project==='first'?700:900}}:
+      {...base,overlay:null,overlayStack:[],yolo:{project:action.project,readiness:true,checkedAt:'2026-01-01T00:00:00.000Z',ready:false,parts:[{name:'tests',state:'todo'}]}};
+    return Response.json({ok:true,windowId:'fixture-window',home:root,view:altered?.(projected)??projected});
+  });
+  for(const [project,source,value] of [['first','override',700],['second','inherited',900]]){
+    const result=await run('open','yolo','--project',project,'--rule','mostLines','--json');
+    assert.equal(result.status,0,result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).view.yolo,{project,rule:'mostLines',source,value});
+  }
+  const ready=await run('open','yolo','--project','first','--readiness','--json');
+  assert.equal(ready.status,0,ready.stderr);assert.equal(JSON.parse(ready.stdout).view.yolo.ready,false);
+  for(const project of ['missing','covered','expired'])assert.notEqual((await run('open','yolo','--project',project,'--readiness','--json')).status,0);
+  for(const change of [v=>({...v,yolo:{...v.yolo,project:'second'}}),v=>({...v,overlay:'dialog',overlayStack:['dialog','menu']}),v=>({...v,yolo:{...v.yolo,deployed:true}}),v=>({...v,yolo:{...v.yolo,parts:[{name:token,state:'done'}]}})]){
+    altered=change;const result=await run('open','yolo','--project','first','--readiness','--json');assert.notEqual(result.status,0);assert.equal(result.stdout,'');assert.doesNotMatch(result.stderr,new RegExp(token));
+  }
+  const count=requests.length;
+  for(const args of [['--readiness'],['--project','first','--rule','tries'],['--project','first','--rule','mostLines','--readiness'],['--project','first','--run'],['--rule','unknown'],['--project','first','--project','second']])assert.notEqual((await run('open','yolo',...args)).status,0);
+  assert.equal(requests.length,count);
+  assert(requests.every(r=>r.url==='/ui/run'&&r.authorization===`Bearer ${token}`&&r.body.action.kind==='open-yolo'));
 });

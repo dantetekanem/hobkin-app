@@ -193,7 +193,7 @@ export function everyProjectPatch(mode, change) {
   return { rules: { ...plain(yolo.rules), ...rules }, ...rate, ...pulls };
 }
 
-function projectPatch(mode, slug, change) {
+export function projectPatch(mode, slug, change) {
   const picked = checkedChange(change);
   const returned = sameNames(change);
   const apart = ALL_PROJECTS_ONLY.filter(name => hasOwn(picked, name) || returned.includes(name));

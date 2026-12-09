@@ -6,9 +6,11 @@ import { autoresearchScope, eligibleAutoresearch } from '#shared/protocol/autore
 import { readMountedAutoresearch } from '@/features/autoresearch/operator-dashboard.ts'
 import { proofOwner } from '@/features/proofs/ended-runs.ts'
 import { openMountedProof } from '@/features/proofs/proof-window.ts'
-import {dispatchReviewJourney} from '@/features/review/review-journey-drive.ts'
+import {dispatchReviewJourney,openPreparedReviewFor} from '@/features/review/review-journey-drive.ts'
 import {mountedReviewWorkspace} from '@/features/review/state/live-session.ts'
 import {dispatchReviewWorkspace} from '@/features/review/review-workspace-drive.ts'
+import {openMountedYolo} from './yolo-window.ts'
+import {mountedYoloChoices} from './yolo-choices.ts'
 import { openSetupProjectQuestion } from './setup-project-window.ts'
 import { openMountedGoal } from './project-goal-window.ts'
 import { openMountedProject } from './project-window.ts'
@@ -197,7 +199,7 @@ function observe(page: Document): UiDriveObservation {
   const selectedEntity = owner && canObserve ? observedEntity(owner, screen, selection, drawn) ?? (showingAgent && agent ? {kind: 'agent' as const, id: agent} : undefined) : undefined
   // Command-I is a built-in app destination even while its Settings link is not drawn. Only offer the shortcut
   // while the real screen navigation is present and there is no overlay, sign-in screen or obscured canvas.
-  const shortcuts: Screen[] = controls.some(control => control.key !== 'settings' && !control.disabled) ? ['integrations'] : []
+  const shortcuts: Screen[] = controls.some(control => control.key !== 'settings' && !control.disabled) ? ['integrations','yolo'] : []
   // The main's data key may change before Suspense has committed its actual destination.
   const pane = visible ? focusedPane(page, section, overlay) : null
   // An overlay may prevent the current background focus from being actionable. Only
@@ -375,6 +377,8 @@ export function createMountedUiDrive(page: Document = document) {
       const receipt=dispatchReviewWorkspace(action,same)
       return same()?receipt:undefined
     },
+    yoloChoices: mountedYoloChoices(page,drawn,reachable,openPreparedReviewFor),
+    openYolo:(action,before,mayAct)=>openMountedYolo(action,before,page,drawn,reachable,mayAct),
     openWork: (action, before, mayAct) => openMountedWork(action, before, page, drawn, reachable, mayAct),
     openLudicrous: (action, before, mayAct) => openMountedLudicrous(action, before, page, drawn, reachable, mayAct),
     shell: shell.shell, integrationCapabilities: shell.integrationCapabilities, takeover: () => takeover,

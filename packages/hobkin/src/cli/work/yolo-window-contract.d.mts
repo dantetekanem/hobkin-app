@@ -1,0 +1,11 @@
+import type {YoloRuleValue,YoloPartState} from '../../../../../shared/protocol/work.ts';
+import type {YoloChoiceAction,YoloChoiceReceipt,YoloChoiceScreen} from './yolo-choice-contract.mjs';
+export const YOLO_RULE_KEYS: readonly string[];
+export type OpenYoloAction=YoloChoiceAction|({kind:'open-yolo'}&({project:string|null;rule:string}|{project:string;readiness:true}|{project:string}));
+export type YoloReceipt=YoloChoiceReceipt|{project:string|null;rule:string;source:'global'|'override'|'inherited';value:YoloRuleValue}|{project:string;readiness:true;checkedAt:string|null;ready:boolean;parts:{name:string;state:YoloPartState}[]}|{project:string};
+export type YoloWindowView={screen:YoloChoiceScreen;revision:number;visible:true;focus:null;selection:null;overlay:'dialog'|null;overlayStack:('dialog')[];yolo:YoloReceipt};
+export function isYoloWindowAction(value:unknown):value is OpenYoloAction;
+export function isYoloWindowView(value:unknown):value is YoloWindowView;
+export function matchesYoloWindow(action:unknown,view:unknown):boolean;
+export function parseOpenYoloArgs(args:string[]):{action:OpenYoloAction|{kind:'open';screen:'yolo'};json:boolean};
+export function projectYoloWindowView(action:unknown,view:unknown,token:string):YoloWindowView;

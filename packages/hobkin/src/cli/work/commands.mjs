@@ -58,6 +58,10 @@ const HELP = `Usage: hobkin work [command] [--home folder]. Reads print JSON.
   review [project item], search <text>  recent/requested review; find work
   attention, offers, watching, signals <project>  user steps, offers and signals
   yolo [project], proofs [land]        YOLO mode; proof work, or land it now
+  yolo propose on|off [--project SLUG]  preview/confirm a switch through the user
+  yolo settings show|propose|inherit [--project SLUG]  inspect or propose settings
+  yolo readiness show|run SLUG           view or request readiness (not deployment)
+  open yolo --project SLUG --readiness  (top-level open command) navigate without running
 Change, printing ok and message. Project: name, slug or path. Item: id start.
   start [folder] [--auto], stop, pause, resume [project]  agents finish if held
   trigger <project> [look|study|item]  run it next, inside limits (was run)

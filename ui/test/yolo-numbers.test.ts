@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { TrustRow, PartButton } from '../src/features/work/YoloScreen.tsx'
 import { emptyMetricsDay, type MetricsDay } from '#shared/protocol/metrics.ts'
 import type { YoloChange, YoloProject, YoloState } from '#shared/protocol/work.ts'
 import { byItselfBars, gates, mergedLine, trustTiles } from '../src/features/work/yolo-page.ts'
@@ -23,6 +26,7 @@ test("YOLO mode's trust row says over 30 days the share merged by itself, how ma
       { key: 'held', label: 'Held for you', figure: '4', after: undefined, context: 'decided by you in 30 days' },
     ],
   )
+  assert.deepEqual(tiles.map(({ key, value, unit }) => [key, value, unit]), [['by-itself', 5 / 8, 'share'], ['regressed', 1, 'count'], ['held', 4, 'count']])
   // Each says in a sentence what it counts, and draws one bar a day for the 30 days.
   for (const entry of tiles) {
     assert.match(entry.counts, /30 days/)
@@ -45,6 +49,8 @@ test('a trust row says "0 of 12" when nothing regressed, and "no data yet" when 
 
   const quiet = trustTiles(month())
   assert.deepEqual(quiet.map(({ figure }) => figure), ['no data yet', 'no data yet', '0'])
+  assert.deepEqual(quiet.map(({ value }) => value), [null, null, 0])
+  assert.equal(tile(clean, 'regressed').value, 0)
   assert.equal(tile(quiet, 'by-itself').context, 'nothing merged in 30 days')
 })
 
@@ -58,6 +64,7 @@ test('a trust row with no numbers says "no data yet" in each tile and why on its
       ['no data yet', 'This host sends no numbers yet.'],
     ],
   )
+  assert.deepEqual(none.map(({ value }) => value), [null, null, null])
   assert.ok(none.every(({ series }) => series.length === 30 && series.every((value) => value === null)))
 })
 
@@ -128,4 +135,19 @@ test('the chart of merges by itself has one bar for each of the 30 days, and say
   assert.equal(bars.figure, '4 in 30 days')
   assert.equal(byItselfBars(month())!.figure, 'none in 30 days')
   assert.equal(byItselfBars(null), null)
+})
+
+// These are the real native components, rendered without running effects or pressing a control.
+test('native trust tiles mark missing separately from zero, and only actual part offers carry identities', () => {
+  const markup = renderToStaticMarkup(createElement(TrustRow, { tiles: trustTiles(month()), loading: false }))
+  assert.match(markup, /data-yolo-trust-key="by-itself" data-yolo-trust-value="missing" data-yolo-trust-unit="share"/)
+  assert.match(markup, /data-yolo-trust-key="held" data-yolo-trust-value="0" data-yolo-trust-unit="count"/)
+  const reading = renderToStaticMarkup(createElement(TrustRow, { tiles: trustTiles(month()), loading: true }))
+  assert.match(reading, /data-yolo-trust-key="held" data-yolo-trust-value="missing"/)
+  const url = 'https://example.test/pull/12'
+  const pr = renderToStaticMarkup(createElement(PartButton, { label: 'Tests', open: { to: 'pr', url, label: 'Open PR' } }))
+  assert.match(pr, /data-yolo-follow-kind="pr" data-yolo-follow-target="https:\/\/example.test\/pull\/12" data-yolo-follow-effect="handoff"/)
+  const action = renderToStaticMarkup(createElement(PartButton, { label: 'Tests', open: { to: 'action', id: 'actual-id', label: 'Open item' } }))
+  assert.match(action, /data-yolo-follow-kind="action" data-yolo-follow-target="actual-id" data-yolo-follow-effect="navigate"/)
+  assert.doesNotMatch(renderToStaticMarkup(createElement(PartButton, { label: 'Tests', open: null })), /data-yolo-follow-/)
 })

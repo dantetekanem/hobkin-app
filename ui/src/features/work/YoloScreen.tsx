@@ -67,6 +67,7 @@ import {
   type YoloOpen,
 } from './yolo-page.ts'
 import { openAddress, openLink } from '@/lib/open-link.ts'
+import type { YoloDailyMerges, YoloGatesNow } from 'hobkin/src/cli/work/yolo-choice-contract.mjs'
 
 type SetSample = Dispatch<SetStateAction<YoloState>>
 
@@ -130,7 +131,7 @@ export function YoloScreen() {
   useStops(root)
   const { work, live } = useWorkView()
   // Each review the host knows, for the ratings of the changes waiting (spec 058). With no host, the YOLO sample's own.
-  const { list: reviewList } = useReviewList(live)
+  const { list: reviewList, error: reviewError } = useReviewList(live)
   const reviews = live ? (reviewList?.reviews ?? NO_REVIEWS) : SAMPLE_REVIEWS
   const [sample, setSample] = useState(() => withSampleRules(SAMPLE_YOLO))
   // A card's press on a holding setting, which opens it in the Settings popup.
@@ -167,7 +168,7 @@ export function YoloScreen() {
   const counted = useMemo(() => (yolo ? gates(yolo, { waits, paused }) : null), [yolo, waits, paused])
 
   return (
-    <div ref={root} onKeyDownCapture={onKeyDownCapture} className={SCREEN_SCROLLER}>
+    <div ref={root} data-yolo-page="" onKeyDownCapture={onKeyDownCapture} className={SCREEN_SCROLLER}>
       <div className={`${SCREEN_COLUMN} flex flex-col gap-6 pb-20`}>
         {/* Where the page is, and the way back, are the trail's (053). */}
         <header className="flex items-center justify-between gap-4">
@@ -181,7 +182,7 @@ export function YoloScreen() {
             <TrustRow tiles={trust} loading={reading} />
             {counted ? <GatesRow counted={counted} rate={yolo.rate} merged={merged} /> : null}
             <ByItselfChart bars={bars} reading={reading} note={READ_WORDS[state] ?? undefined} />
-            <Projects yolo={yolo} live={live} workOn={workOn} workProjects={work?.projects ?? []} finished={work?.finished ?? []} reviews={reviews} setting={setting} setSample={setSample} onSetting={openSetting} onNewProject={openNewProject} newProjectRef={newProjectButton} />
+            <Projects yolo={yolo} live={live} workOn={workOn} workProjects={work?.projects ?? []} finished={work?.finished ?? []} reviews={reviews} currentReviews={live && !!reviewList && !reviewError} setting={setting} setSample={setSample} onSetting={openSetting} onNewProject={openNewProject} newProjectRef={newProjectButton} />
           </>
         ) : (
           <p className="text-[13.5px] text-muted-foreground">This hobkin has not said how YOLO mode stands yet.</p>
@@ -234,12 +235,14 @@ function Switchboard({ yolo, setting: { saving, problem, change } }: { yolo: Yol
 }
 
 /** Whether merging by itself can be trusted, over 30 days: the share made by itself, how many of those regressed, and how many were held for the user. */
-const TrustRow = memo(function TrustRow({ tiles, loading }: { tiles: readonly TrustTile[]; loading: boolean }) {
+export const TrustRow = memo(function TrustRow({ tiles, loading }: { tiles: readonly TrustTile[]; loading: boolean }) {
   return (
     <section aria-label="How far merging by itself can be trusted, over 30 days" className="@container">
       <div className="grid grid-cols-1 gap-3 @xl:grid-cols-3">
-        {tiles.map(({ key, ...tile }) => (
-          <StatTile key={key} {...tile} loading={loading} />
+        {tiles.map(({ key, value, unit, ...tile }) => (
+          <div key={key} className="min-w-0" data-yolo-trust-key={key} data-yolo-trust-value={loading || value === null ? 'missing' : value} data-yolo-trust-unit={unit}>
+            <StatTile {...tile} loading={loading} />
+          </div>
         ))}
       </div>
     </section>
@@ -253,13 +256,14 @@ const GATES_BOX = 3 * 28 + 24
  * The gates, as the changes finished now pass them, and beside them what holds the rest, in hobkin's words, with what
  * merged over 30 days under it. hobkin keeps no history of each gate, so the funnel counts now and says so.
  */
-const GatesRow = memo(function GatesRow({ counted, rate, merged }: { counted: Gates; rate: number; merged: string }) {
+export const GatesRow = memo(function GatesRow({ counted, rate, merged }: { counted: Gates; rate: number; merged: string }) {
   const { steps, waiting, holds, shown } = counted
   const finished = steps[0]!.count
+  const now: YoloGatesNow = { finished, rated: steps[1]!.count, free: steps[2]!.count, waiting }
   const said = holds.map(({ reason, count }) => `${countWords(count)}: ${reason}`).join(' ')
   const holdsSaid = waiting ? `${countWords(waiting)} wait for you. ${said}` : 'Nothing holds a finished change now.'
   return (
-    <section aria-label="Gates" className="@container">
+    <section aria-label="Gates" className="@container" data-yolo-gates-now={JSON.stringify(now)}>
       <div className="grid grid-cols-1 gap-3 @3xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <Funnel
           title="Gates now"
@@ -307,17 +311,22 @@ const NO_SERIES: ByItselfBars['series'] = []
  * Merges by itself for each of the 30 days, over all projects. Its box keeps its size while the numbers load. Each project
  * card keeps its own list of what merged instead: a chart that tall on every card would repeat this one.
  */
-function ByItselfChart({ bars, reading, note }: { bars: ByItselfBars | null; reading: boolean; note: string | undefined }) {
+export function ByItselfChart({ bars, reading, note }: { bars: ByItselfBars | null; reading: boolean; note: string | undefined }) {
+  const daily: YoloDailyMerges = bars
+    ? { status: 'ready', days: bars.days.map((day, i) => ({ day, count: bars.series[0]!.values[i]! })) }
+    : { status: reading ? 'loading' : 'no-data' }
   return (
-    <DayBars
-      title="Merged by itself by day"
-      counts="Changes hobkin merged by itself in YOLO mode each day, over all projects."
-      figure={bars?.figure}
-      days={bars?.days ?? NO_DAYS}
-      series={bars?.series ?? NO_SERIES}
-      status={bars ? 'ready' : reading ? 'loading' : 'no-data'}
-      note={note}
-    />
+    <div className="min-w-0" data-yolo-daily-merges={JSON.stringify(daily)}>
+      <DayBars
+        title="Merged by itself by day"
+        counts="Changes hobkin merged by itself in YOLO mode each day, over all projects."
+        figure={bars?.figure}
+        days={bars?.days ?? NO_DAYS}
+        series={bars?.series ?? NO_SERIES}
+        status={daily.status}
+        note={note}
+      />
+    </div>
   )
 }
 
@@ -332,7 +341,8 @@ interface CardContext {
   /** Opens a setting in the Settings popup, for the project that holds a change. */
   onSetting: (name: string, slug: string) => void
   /** The reviews the host knows, each with its id, commit and ratings. */
-  reviews: readonly ({ id: string } & ReviewRatings)[]
+  reviews: readonly ({ id: string; state?: string } & ReviewRatings)[]
+  currentReviews?: boolean
 }
 
 /** The one line under Projects. The longer notes about switches and pull requests are its tooltip. */
@@ -399,7 +409,7 @@ interface Said {
  * each with its press, the changes waiting one line each, what merged by itself, then its readiness in one closed line.
  * The switch and the verdict keep their place whatever the data says.
  */
-function ProjectCard({ project, workProject, yolo, live, workOn, finished, reviews, setting, setSample, onSetting, initiallyOpen = false }: CardContext & { project: YoloProject; workProject: WorkProject | undefined; initiallyOpen?: boolean }) {
+function ProjectCard({ project, workProject, yolo, live, workOn, finished, reviews, currentReviews, setting, setSample, onSetting, initiallyOpen = false }: CardContext & { project: YoloProject; workProject: WorkProject | undefined; initiallyOpen?: boolean }) {
   // The card says when readiness was last checked, so it follows the clock itself: the page around it does not.
   const now = useNow(true, 30_000)
   const readiness = readinessRow(project, { workOn, now, zone: ZONE, waiting: waitingChange(project, finished) })
@@ -414,6 +424,10 @@ function ProjectCard({ project, workProject, yolo, live, workOn, finished, revie
     readiness,
   }
   const card = projectCard(project, context, reviewsOf(project, reviews))
+  const preparedHead = (id: string) => {
+    const rows = currentReviews ? reviews.filter(row => row.id === id) : []
+    return rows.length === 1 && rows[0]?.state === 'ready' && /^[0-9a-f]{7,64}$/.test(rows[0].head ?? '') ? rows[0].head : null
+  }
   // Readiness is one closed line that opens to its parts.
   const [open, setOpen] = useState(initiallyOpen)
   const reportId = useReports((state) => yoloReportId(project, state.inbox.reports))
@@ -505,7 +519,7 @@ function ProjectCard({ project, workProject, yolo, live, workOn, finished, revie
       ) : null}
       <h3 className="min-w-0 font-heading text-[15px] font-semibold">
         {/* A box rather than a button: WebKit lays a button's content out in a box of its own, which cut the name short. */}
-        <span {...pressProps(() => go(projectOpens(project.slug)))} aria-label={`${project.name}: opens its page`} className="pressable -mx-1.5 flex h-7 min-w-0 items-center gap-1 rounded-lg px-1.5">
+        <span {...pressProps(() => go(projectOpens(project.slug)))} {...follow('project', project.slug, 'navigate')} aria-label={`${project.name}: opens its page`} className="pressable -mx-1.5 flex h-7 min-w-0 items-center gap-1 rounded-lg px-1.5">
           <span className="truncate">{project.name}</span>
           <OpenArrow className="size-3.5" />
         </span>
@@ -513,33 +527,62 @@ function ProjectCard({ project, workProject, yolo, live, workOn, finished, revie
       <Mark tone={on ? card.verdict.tone : 'quiet'}>{on ? card.verdict.text : 'Off'}</Mark>
       {/* Last on the line, so nothing before it moves when hobkin writes the first one. */}
       {on && reportId ? (
-        <Button variant="ghost" size="xs" data-stop="" aria-label={`YOLO report on ${project.name}`} onClick={() => openTarget({ to: 'report', id: reportId })} className="ml-auto shrink-0">
+        <Button variant="ghost" size="xs" data-stop="" {...follow('report', reportId, 'navigate')} aria-label={`YOLO report on ${project.name}`} onClick={() => openTarget({ to: 'report', id: reportId })} className="ml-auto shrink-0">
           Report
         </Button>
       ) : null}
     </div>
   )
 
-  // Off, the card folds to its heading and one quiet line of what is not happening.
+  const setUp = stillToSetUp(project)
+  const placed = inPlace(project)
+  const evidence = {
+    checkedAt: project.checkedAt ?? null,
+    ready: project.ready,
+    parts: (project.parts ?? []).map(({name,state}) => ({name,state})),
+  }
+  // A project that is off can still show saved evidence; opening it never enables anything.
+  const readySection = (
+    <section aria-label={`Readiness of ${project.name}`} data-yolo-readiness={project.slug} data-yolo-evidence={project.parts !== undefined && project.checkedAt !== undefined && open ? JSON.stringify(evidence) : undefined} className="flex flex-col gap-1">
+      <div className="flex h-7 items-center gap-2">
+        <button type="button" data-stop="" data-yolo-readiness-toggle="" aria-expanded={open} onClick={() => setOpen((was) => !was)} className="pressable -mx-1.5 flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-1.5 text-left text-[12.5px] text-muted-foreground hover:text-foreground">
+          <ChevronRightIcon aria-hidden="true" className={cn('size-3.5 shrink-0', open && 'rotate-90')} />
+          <span className="truncate tabular-nums">{readinessLine(project, readiness)}</span>
+        </button>
+        {on ? <Button variant="ghost" size="xs" data-stop="" {...(busy || !readiness.canRun ? {} : readinessFollow(project.slug, readiness.press))} disabled={busy || !readiness.canRun} focusableWhenDisabled title={readiness.title} aria-label={`${readiness.title ?? readiness.action} on ${project.name}`} onClick={() => void runReadiness(readiness.press)} className="shrink-0 data-disabled:opacity-50">{readiness.action}</Button> : null}
+      </div>
+      {open ? (<>
+        {setUp.map(({ heading, rows }) => (
+          <section key={heading} aria-label={heading} className="flex flex-col">
+            <h5 className="pt-1 pb-0.5 text-[11.5px] font-medium text-muted-foreground">{heading}</h5>
+            <ul className="flex flex-col">{rows.map((row) => <PartLine key={row.name} row={row} />)}</ul>
+          </section>
+        ))}
+        {placed ? <p title={placed} className="truncate pt-1 text-[12.5px] text-muted-foreground">{placed}</p> : null}
+        <div data-models="" className="empty:hidden"><ProjectModels models={project.models ?? []} live={live} /></div>
+      </>) : null}
+    </section>
+  )
+
+  // Off, the card folds other content to its heading and one quiet line of what is not happening.
   if (!on) {
     const refused = said?.tone === 'refused'
     const line = refused ? `Not saved. ${said.text}` : offLine(project)
     return (
-      <li aria-label={project.name} className="flex flex-col gap-1 rounded-2xl bg-background px-4 py-3">
+      <li aria-label={project.name} data-yolo-card={project.slug} tabIndex={-1} className="flex flex-col gap-1 rounded-2xl bg-background px-4 py-3">
         {heading}
         <p role={refused ? 'alert' : undefined} title={line} className={cn('h-5 truncate pl-11 text-[13px] leading-5', refused ? 'text-bad-fg' : 'text-muted-foreground')}>
           {line}
         </p>
+        {readySection}
       </li>
     )
   }
 
   const days = mergedDays(project, { zone: ZONE, now })
-  const setUp = stillToSetUp(project)
-  const placed = inPlace(project)
 
   return (
-    <li aria-label={project.name} className="flex flex-col gap-2 rounded-2xl bg-background px-4 py-3">
+    <li aria-label={project.name} data-yolo-card={project.slug} tabIndex={-1} className="flex flex-col gap-2 rounded-2xl bg-background px-4 py-3">
       {heading}
       {said ? (
         <p role={said.tone === 'refused' ? 'alert' : undefined} title={said.text} className={cn('truncate text-[13px] leading-5', said.tone === 'refused' ? 'text-bad-fg' : 'text-foreground/85')}>
@@ -549,14 +592,14 @@ function ProjectCard({ project, workProject, yolo, live, workOn, finished, revie
       {card.blockers.length ? (
         <ul aria-label={`What stops changes merging on ${project.name}`} className="flex flex-col">
           {card.blockers.map((blocker) => (
-            <BlockerLine key={blocker.key} blocker={blocker} name={project.name} busy={busy || setting.saving} onPress={act} />
+            <BlockerLine key={blocker.key} blocker={blocker} name={project.name} busy={busy || setting.saving} onPress={act} markers={blocker.press ? verdictFollow(project.slug, blocker.press, readiness.press, live, preparedHead) : {}} />
           ))}
         </ul>
       ) : null}
       {card.changes.length ? (
         <Part heading="Waiting" count={card.changes.length}>
           {card.changes.map((row) => (
-            <ChangeLine key={row.item} row={row} name={project.name} onReview={() => go(changeOpens(project.slug, row.item, live))} />
+            <ChangeLine key={row.item} row={row} name={project.name} markers={changeFollow(project.slug, row.item, live, preparedHead)} onReview={() => go(changeOpens(project.slug, row.item, live))} />
           ))}
         </Part>
       ) : null}
@@ -574,58 +617,42 @@ function ProjectCard({ project, workProject, yolo, live, workOn, finished, revie
           ))}
         </Part>
       ) : null}
-      <section aria-label={`Readiness of ${project.name}`} className="flex flex-col gap-1">
-        <div className="flex h-7 items-center gap-2">
-          <button
-            type="button"
-            data-stop=""
-            aria-expanded={open}
-            onClick={() => setOpen((was) => !was)}
-            className="pressable -mx-1.5 flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-1.5 text-left text-[12.5px] text-muted-foreground hover:text-foreground"
-          >
-            <ChevronRightIcon aria-hidden="true" className={cn('size-3.5 shrink-0', open && 'rotate-90')} />
-            <span className="truncate tabular-nums">{readinessLine(project, readiness)}</span>
-          </button>
-          <Button
-            variant="ghost"
-            size="xs"
-            data-stop=""
-            disabled={busy || !readiness.canRun}
-            focusableWhenDisabled
-            title={readiness.title}
-            aria-label={`${readiness.title ?? readiness.action} on ${project.name}`}
-            onClick={() => void runReadiness(readiness.press)}
-            className="shrink-0 data-disabled:opacity-50"
-          >
-            {readiness.action}
-          </Button>
-        </div>
-        {open ? (
-          <>
-            {setUp.map(({ heading, rows }) => (
-              <section key={heading} aria-label={heading} className="flex flex-col">
-                <h5 className="pt-1 pb-0.5 text-[11.5px] font-medium text-muted-foreground">{heading}</h5>
-                <ul className="flex flex-col">
-                  {rows.map((row) => (
-                    <PartLine key={row.name} row={row} />
-                  ))}
-                </ul>
-              </section>
-            ))}
-            {placed ? (
-              <p title={placed} className="truncate pt-1 text-[12.5px] text-muted-foreground">
-                {placed}
-              </p>
-            ) : null}
-            {/* Its state machines' models on main, a part of its readiness when it has any (050-tla-proofs). */}
-            <div data-models="" className="empty:hidden">
-              <ProjectModels models={project.models ?? []} live={live} />
-            </div>
-          </>
-        ) : null}
-      </section>
+      {readySection}
     </li>
   )
+}
+
+/** The offer describes the actual native control; it does not add or invoke a handler. */
+function follow(kind: string, target: string, effect: 'navigate' | 'handoff') {
+  return { 'data-yolo-follow-kind': kind, 'data-yolo-follow-target': target, 'data-yolo-follow-effect': effect }
+}
+
+function changeFollow(slug: string, item: string, live: boolean, preparedHead: (id: string) => string | null, kind: 'review'|'rating' = 'review') {
+  const open = changeOpens(slug, item, live)
+  if (open.to !== 'review') return follow('work', `${slug}:${item}`, 'navigate')
+  // Opening a missing review may start work. Offer that native control to the user instead.
+  const head = preparedHead(open.id)
+  return { ...follow(kind, open.id, head ? 'navigate' : 'handoff'), 'data-yolo-follow-head': head ?? undefined }
+}
+
+function readinessFollow(slug: string, press: ReadinessPress) {
+  if (press.do === 'open') return follow('work', press.key ?? 'work', 'navigate')
+  return follow('remediation', press.do === 'yes' ? press.change.key : slug, 'handoff')
+}
+
+function verdictFollow(slug: string, { press }: VerdictAction, readiness: ReadinessPress, live: boolean, preparedHead: (id: string) => string | null) {
+  switch (press.do) {
+    case 'action': return follow('action', press.id, 'navigate')
+    case 'pr': return follow('pr', press.url, 'handoff')
+    case 'work': return follow('work', press.key ?? 'work', 'navigate')
+    case 'review': {
+      // The blocker specifically offers opening a review to see its missing rating; the waiting row separately opens the review.
+      return changeFollow(press.slug, press.item, live, preparedHead, 'rating')
+    }
+    case 'readiness': return readinessFollow(slug, readiness)
+    case 'rate': return follow('remediation', `${slug}:rate:${press.rate}`, 'handoff')
+    case 'setting': return follow('remediation', `${press.slug}:setting:${press.name}`, 'handoff')
+  }
 }
 
 /** Where a click goes: a project's page, a change's review in Change Review, or the change's card on Work when there is no review to name. */
@@ -636,7 +663,7 @@ function go(open: YoloOpen) {
 }
 
 /** One thing that stops changes merging: the reason, how many changes it holds, and the press that moves it. Each keeps its column, so nothing moves. */
-function BlockerLine({ blocker, name, busy, onPress }: { blocker: Blocker; name: string; busy: boolean; onPress: (action: VerdictAction) => void }) {
+function BlockerLine({ blocker, name, busy, onPress, markers }: { blocker: Blocker; name: string; busy: boolean; onPress: (action: VerdictAction) => void; markers: object }) {
   const { press } = blocker
   return (
     <li className="grid h-7 grid-cols-[minmax(0,1fr)_64px_136px] items-center gap-x-3 text-[12.5px]">
@@ -650,6 +677,7 @@ function BlockerLine({ blocker, name, busy, onPress }: { blocker: Blocker; name:
           variant="outline"
           size="xs"
           data-stop=""
+          {...(busy ? {} : markers)}
           disabled={busy}
           focusableWhenDisabled
           title={press.title}
@@ -682,11 +710,12 @@ function Part({ heading, count, children }: { heading: string; count: number; ch
  * A change waiting to merge, in one line: its title, its rate with the review's five numbers, and where it stands. The reason and the review's scores are the
  * line's tooltip. The row opens the change's review, and its arrow shows that it does.
  */
-function ChangeLine({ row, name, onReview }: { row: CardChange; name: string; onReview: () => void }) {
+function ChangeLine({ row, name, onReview, markers }: { row: CardChange; name: string; onReview: () => void; markers: object }) {
   return (
     <li className="border-t border-border/60 first:border-t-0">
       <div
         {...pressProps(onReview)}
+        {...markers}
         title={row.tip}
         aria-label={`${row.title} on ${name}: ${row.state}, ${row.rating.text}${row.rating.older ? `, ${row.rating.older}` : ''}. Opens its review.`}
         className="pressable -mx-2 grid h-8 grid-cols-[minmax(0,1fr)_230px_156px_16px] items-center gap-x-3 rounded-lg px-2 outline-offset-[-2px]"
@@ -738,12 +767,13 @@ function PartLine({ row }: { row: PartRow }) {
 }
 
 /** A part's PR opens on GitHub, its Action Item under Action Items, and a branch whose PR did not open its card on Work. */
-function PartButton({ open, label }: { open: PartOpen | null; label: string }) {
+export function PartButton({ open, label }: { open: PartOpen | null; label: string }) {
   if (!open) return <span aria-hidden="true" />
   if (open.to === 'pr') {
     return (
       <a
         href={open.url}
+        {...follow('pr', open.url, 'handoff')}
         target="_blank"
         rel="noopener noreferrer"
         data-stop=""
@@ -757,7 +787,7 @@ function PartButton({ open, label }: { open: PartOpen | null; label: string }) {
   }
   const go = () => (open.to === 'action' ? openTarget({ to: 'action', id: open.id }) : openOnWork(`[data-change="${open.key}"]`))
   return (
-    <Button variant="ghost" size="xs" data-stop="" aria-label={`${open.label} for ${label}`} onClick={go} className="justify-self-end">
+    <Button variant="ghost" size="xs" data-stop="" {...(open.to === 'action' ? follow('action', open.id, 'navigate') : follow('work', open.key, 'navigate'))} aria-label={`${open.label} for ${label}`} onClick={go} className="justify-self-end">
       {open.label}
     </Button>
   )

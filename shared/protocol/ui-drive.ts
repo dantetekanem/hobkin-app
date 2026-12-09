@@ -4,6 +4,7 @@ import { isAutoresearchDetail, isAutoresearchReceipt, type AutoresearchDetail, t
 import { isOpenProofAction, isProofWindowView, type OpenProofAction, type ProofWindowReceipt } from 'hobkin/src/cli/proof/window-contract.mjs'
 import {isReviewJourneyAction,isReviewJourneyView,type ReviewJourneyAction,type ReviewJourneyReceipt} from 'hobkin/src/cli/review-journey-contract.mjs'
 import {isReviewWorkspaceAction,isReviewWorkspaceView,type ReviewWorkspaceAction,type ReviewWorkspaceReceipt} from 'hobkin/src/cli/review-workspace-contract.mjs'
+import {isYoloWindowAction,isYoloWindowView,type OpenYoloAction,type YoloReceipt} from 'hobkin/src/cli/work/yolo-window-contract.mjs'
 import { isSetupProjectAction, isSetupProjectView, type SetupProjectAction } from 'hobkin/src/cli/work/setup-project-window-contract.mjs'
 import { isUiDriveGoalWindowAction, type OpenGoalWindowAction, type GoalWindowReceipt } from 'hobkin/src/cli/work/goal-window-contract.mjs'
 import { isGoalWindowView } from 'hobkin/src/cli/work/goal-window-view.mjs'
@@ -39,7 +40,7 @@ import { isUiDriveLayoutAction, isUiDriveLayoutView, type LayoutAction, type Lay
 import { INTEGRATION_ID } from '../integration/manifest.ts'
 
 /** Closed v1 allowlist. A new integration, host command or nudge destination does not extend CLI authority. */
-const screens = ['home', 'reports', 'routines', 'actions', 'work', 'settings', 'integrations'] as const
+const screens = ['home', 'reports', 'routines', 'actions', 'work', 'settings', 'integrations', 'yolo'] as const
 
 /** An opt-in window can attest a view or navigate. Ref clicks only activate reviewed shell navigation. */
 export const UI_DRIVE_ID_TARGETS = ['agent', 'digest', 'project', 'proof', 'review', 'canvas', 'report', 'routine', 'integration'] as const
@@ -72,7 +73,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = ReviewJourneyAction | ReviewWorkspaceAction | BackupWindowAction | OpenProofAction | AutoresearchLaunch | SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
+export type UiDriveAction = OpenYoloAction | ReviewJourneyAction | ReviewWorkspaceAction | BackupWindowAction | OpenProofAction | AutoresearchLaunch | SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -167,6 +168,7 @@ export interface UiDriveView {
   collection?: CollectionDestination
   reviewJourney?: ReviewJourneyReceipt
   reviewWorkspace?: ReviewWorkspaceReceipt
+  yolo?: YoloReceipt
   work?: WorkReceipt
   projectWindow?: ProjectWindowReceipt
   goalWindow?: GoalWindowReceipt
@@ -258,6 +260,7 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
     case 'open-project-window': return isUiDriveProjectWindowAction(value)
     case 'review-journey': return isReviewJourneyAction(value)
     case 'review-workspace': return isReviewWorkspaceAction(value)
+    case 'open-yolo': return isYoloWindowAction(value)
     case 'open-work': return isUiDriveWorkAction(value)
     default: return isUiDriveSettingsAction(value)
   }
@@ -394,6 +397,7 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (Object.hasOwn(value, 'projectWindow')) return isProjectWindowView(value)
   if (Object.hasOwn(value, 'reviewJourney')) return isReviewJourneyView(value)
   if (Object.hasOwn(value, 'reviewWorkspace')) return isReviewWorkspaceView(value)
+  if (Object.hasOwn(value,'yolo')) return isYoloWindowView(value)
   if (Object.hasOwn(value, 'work')) return isUiDriveWorkView(value)
   if (Object.hasOwn(value, 'backupWindow')) return isBackupWindowView(value)
   if (Object.hasOwn(value, 'settings')) return isUiDriveSettingsView(value)

@@ -4,6 +4,7 @@ import { isAutoresearchDetail, matchesAutoresearchReceipt } from './autoresearch
 import { PROOF_OPEN_USAGE, parseProofOpen, matchesProofWindow } from './proof/window-contract.mjs';
 import { parseReviewJourneyArgs,isReviewJourneyAction,matchesReviewJourney,REVIEW_JOURNEY_HELP } from './review-journey-contract.mjs';
 import { parseReviewWorkspaceArgs,isReviewWorkspaceAction,matchesReviewWorkspace } from './review-workspace-contract.mjs';
+import {parseOpenYoloArgs,isYoloWindowAction,projectYoloWindowView} from './work/yolo-window-contract.mjs';
 import { parseOpenGoalArgs,isUiDriveGoalWindowAction } from './work/goal-window-contract.mjs';
 import { goalWindowView } from './work/goal-window-view.mjs';
 import { parseOpenProjectArgs, isUiDriveProjectWindowAction } from './work/project-window-contract.mjs';
@@ -37,7 +38,7 @@ import { parseOpenLudicrousArgs, isUiDriveLudicrousAction, projectLudicrousWindo
 import { isReportPart, isReportWindowId, isUiDriveReportAction, isUiDriveReportView, matchesReportReceipt } from './report-window-contract.mjs';
 import { parseLayoutArgs, projectLayoutWindowView, LAYOUT_HELP, formatLayout } from './layout/window-contract.mjs';
 
-const screens = ['home', 'reports', 'routines', 'actions', 'work', 'settings', 'integrations'];
+const screens = ['home', 'reports', 'routines', 'actions', 'work', 'settings', 'integrations', 'yolo'];
 const entityTargets = ['agent', 'digest', 'project', 'proof', 'review', 'canvas', 'report', 'routine', 'integration'];
 const targets = ['mind', 'world', 'spotlight', 'shortcuts', ...entityTargets];
 // Keep these read-only enums in lockstep with the closed shared v1 protocol.
@@ -76,6 +77,7 @@ export const UI_DRIVE_HELP = `${WINDOW_HELP}${ALERTS_HELP}${UPDATE_HELP}${REVIEW
   open work --section workload --item autoPick  focus the existing switch; work auto on|off explicitly stores the global choice, not a Work start
   open world [--island PROJECT [--worker ID --started-at ISO]] | open project SLUG [--section SECTION | --goal GOAL [--planner]]
   open project SLUG --section waiting|merged|readiness --inspect | --follow REF --row ROW --target TARGET  inspect or focus an exact native review/PR from the already selected project; human handoff, nothing opened
+  open yolo [--project SLUG] [--readiness | --rule KEY | --inspect | --follow REF] [--json]  inspect or follow a visible control without starting Work
   open work [--tab work|reviews|statistics] [--project SLUG|--all-projects] [--section ID] [--item ID] [--part summary|details|try-it|proof|review|pr] [--run ID] [--head SHA] [--order ORDER] [--days N --chart C --from D --to D --follow|--return]
     Finished proof requires exact run and full head; review/PR focus their native handoff only.
     An expiring confirmed change handoff uses --part action --verb VERB --version HASH --expires TIME. Reply/ask handoffs may add --draft TEXT to fill an empty native unsent reply.
@@ -147,6 +149,7 @@ export function parseUiDrive(command, args) {
   const invalid = hint => { throw Error(`Invalid ${command} command${hint ? `: ${hint}` : ''}. Run hobkin ${command} --help.`); };
   if (!valid.includes(operation)) invalid('unknown or missing operation');
   if (words.length === 1 && ['--help', '-h'].includes(words[0])) return { help: true };
+  if (command === 'open' && operation === 'yolo') return parseOpenYoloArgs(words);
   if (command === 'open' && operation === 'work') return parseOpenWorkArgs(words);
   if (command === 'open' && operation === 'ludicrous') return parseOpenLudicrousArgs(words);
   const take = (check, hint) => {
@@ -391,6 +394,10 @@ function receipt(body, token, action) {
   if (isReviewJourneyAction(action)||isReviewWorkspaceAction(action)) {
     if(body.ok!==true||!(isReviewJourneyAction(action)?matchesReviewJourney(action,view):matchesReviewWorkspace(action,view))||JSON.stringify(view).includes(token)) invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (isYoloWindowAction(action)) {
+    if(body.ok!==true) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view:projectYoloWindowView(action,view,token)};
   }
   if (isUiDriveWorkAction(action)) {
     if (body.ok !== true) invalid();
@@ -718,6 +725,11 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
   if(view.reviewJourney) lines.push(JSON.stringify(view.reviewJourney,null,2));
   if(view.reviewWorkspace) lines.push(JSON.stringify(view.reviewWorkspace,null,2));
   if(view.goalWindow) lines.push(`Project: ${view.goalWindow.project}  Goal: ${view.goalWindow.goal}${view.goalWindow.planner ? `  Planner: ${view.goalWindow.planner}` : ""}`);
+  if(view.yolo?.inspect) {
+    lines.push('YOLO trust (shown on the page):',...view.yolo.trust.map(r=>`  ${r.key}: ${r.value === null ? 'unavailable' : r.unit === 'share' ? Math.round(100*r.value)+'%' : r.value}`));
+    lines.push('Visible controls:',...view.yolo.targets.map(r=>`  ${r.ref}  ${r.label} — ${r.target} (${r.effect === 'handoff' ? 'requires you' : 'open'})`));
+  } else if(view.yolo?.follow) lines.push(`YOLO: ${view.yolo.target} — ${view.yolo.status==='opened'?'opened':'focused for you; not activated'}`);
+  else if(view.yolo) lines.push(`YOLO: ${view.yolo.project??'all projects'}${view.yolo.rule?`  ${view.yolo.rule}: ${JSON.stringify(view.yolo.value)} (${view.yolo.source})`:view.yolo.readiness?`  readiness ${view.yolo.ready?'ready':'not ready'}; checked ${view.yolo.checkedAt??'never'}; ${view.yolo.parts.map(p=>`${p.name}: ${p.state}`).join(', ')} (not deployment)` : ''}`);
   if (view.work) lines.push(`Work tab: ${view.work.tab}${Object.hasOwn(view.work, 'project') ? `  Project: ${view.work.project ?? 'all'}` : ''}${view.work.section ? `  Section: ${view.work.section}` : ''}${view.work.item ? `  Item: ${view.work.item}` : ''}`);
   if (view.backupWindow) lines.push(`Backup ${view.backupWindow.name}: ${view.backupWindow.status}. No restore or restart requested.`);
   if (view.settings?.kind === 'open-settings' && view.settings.section) lines.push(`Section: ${view.settings.section}`);

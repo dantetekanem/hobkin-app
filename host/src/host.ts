@@ -1,3 +1,5 @@
+import {workYoloSettingsHttp} from './work-yolo-settings-http.ts'
+import {workYoloReadinessHttp} from './work-yolo-readiness-http.ts'
 import { workProjectSetupHttp } from './work-project-setup-http.ts'
 import { workProjectDetailHttp } from './work-project-detail-http.ts'
 import { workProjectGoalsHttp } from './work-project-goals-http.ts'
@@ -784,6 +786,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   const serveWorkInspect = workInspectHttp(token, workExecution)
   const projectConfirm = desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : async () => { throw new Unavailable('Open the Mac app to confirm this Work change.') }
   const serveWorkProjectSetup = workProjectSetupHttp(token,workExecution,projectConfirm)
+  const serveYoloSettings = workYoloSettingsHttp(token,workExecution,desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined)
+  const serveYoloReadiness = workYoloReadinessHttp(token,workExecution,projectConfirm)
   const serveWorkProjectDetail = workProjectDetailHttp(token,workExecution,workOf)
   const serveWorkProjectGoals = workProjectGoalsHttp(token,() => {
     const seat=workExecution()
@@ -1979,6 +1983,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       serveFinishedAction(request, response) ||
       serveWorkControl(request, response) ||
       serveWorkProjectSetup(request,response) ||
+      serveYoloSettings(request,response) ||
+      serveYoloReadiness(request,response) ||
       serveWorkProjectDetail(request,response) ||
       serveWorkProjectGoals(request,response) ||
       serveIntegrationInventory(request, response) ||

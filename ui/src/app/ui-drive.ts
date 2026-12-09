@@ -5,6 +5,10 @@ import { isOpenProofAction, matchesProofWindow, type OpenProofAction } from 'hob
 import type { ProofLanding } from '@/features/proofs/proof-window.ts'
 import {isReviewJourneyAction,matchesReviewJourney,type ReviewJourneyAction,type ReviewJourneyReceipt} from 'hobkin/src/cli/review-journey-contract.mjs'
 import {isReviewWorkspaceAction,matchesReviewWorkspace,type ReviewWorkspaceAction,type ReviewWorkspaceReceipt} from 'hobkin/src/cli/review-workspace-contract.mjs'
+import {isYoloWindowAction,isYoloWindowView,matchesYoloWindow,type OpenYoloAction,type YoloWindowView} from 'hobkin/src/cli/work/yolo-window-contract.mjs'
+import type { openMountedYolo } from './yolo-window.ts'
+import type { mountedYoloChoices } from './yolo-choices.ts'
+import { isYoloChoiceAction } from 'hobkin/src/cli/work/yolo-choice-contract.mjs'
 import { isSetupProjectAction, isSetupProjectView, type SetupProjectAction, type SetupProjectView } from 'hobkin/src/cli/work/setup-project-window-contract.mjs'
 import { isUiDriveGoalWindowAction,matchesGoalWindowReceipt,type OpenGoalWindowAction } from 'hobkin/src/cli/work/goal-window-contract.mjs'
 import { isGoalWindowView } from 'hobkin/src/cli/work/goal-window-view.mjs'
@@ -134,6 +138,8 @@ interface WindowPort {
   openProjectWindow?(action: OpenProjectWindowAction,before:UiDriveObservation,mayAct:()=>boolean):ProjectWindowLanding|undefined
   reviewJourney?(action:ReviewJourneyAction,mayAct:()=>boolean):Promise<ReviewJourneyReceipt|undefined>
   reviewWorkspace?(action:ReviewWorkspaceAction,mayAct:()=>boolean):Promise<ReviewWorkspaceReceipt|undefined>|ReviewWorkspaceReceipt|undefined
+  yoloChoices?: ReturnType<typeof mountedYoloChoices>
+  openYolo?(action:OpenYoloAction,before:UiDriveObservation,mayAct:()=>boolean):ReturnType<typeof openMountedYolo>
   openWork?(action: OpenWorkAction, before: UiDriveObservation, mayAct: () => boolean): WorkLanding | undefined
   openLudicrous?(action: OpenLudicrousAction, before: UiDriveObservation, mayAct: () => boolean): LudicrousLanding | undefined
   shell?(action: UiDriveShellAction, before: UiDriveObservation, control?: Control): ShellLanding | undefined
@@ -162,6 +168,7 @@ export function createUiDrive(port: WindowPort) {
   const epoch = crypto.randomUUID()
   let revision = 0
   let projectOfferRevision:number|undefined
+  let yoloOfferRevision:number|undefined
   let selectionNumber = 0
   let selectionIdentity: string | null = null
   let previous: UiDriveObservation | undefined
@@ -176,6 +183,8 @@ export function createUiDrive(port: WindowPort) {
   let interruption = 0
   let workLanding: WorkLanding | undefined
   let working = false
+  let yoloNavigation=false
+  let yoloLanding:ReturnType<typeof openMountedYolo>
   const ownsWorkSheet = (next: UiDriveObservation) => Boolean(workLanding?.expectedTryMenu && next.workMenu === workLanding.expectedTryMenu && next.overlayStack?.length === 1 && next.overlayStack[0] === 'menu' && !next.surface || workLanding?.expectedOverlay && next.workSheet === workLanding.expectedOverlay && next.overlayStack?.length === 1 && next.overlayStack[0] === next.workSheet && !next.surface)
   let reviewNavigation: {kind:'finder'|'shortcuts';owner:object;seat:object;identity:string;node?:object}|undefined
   const ownsReviewPanel=(next:UiDriveObservation)=>Boolean(reviewNavigation && next.owner===reviewNavigation.owner && next.reviewSeat===reviewNavigation.seat && next.reviewIdentity===reviewNavigation.identity && next.screen==='review' && next.overlay==='dialog' && next.overlayStack?.length===1 && next.overlayStack[0]===reviewNavigation.kind && next.reviewPanel?.kind===reviewNavigation.kind && (!reviewNavigation.node||next.reviewPanel.node===reviewNavigation.node) && !next.surface)
@@ -187,7 +196,7 @@ export function createUiDrive(port: WindowPort) {
   let agentChildNavigation = false
   const refs = new Map<string, Control>()
   const homeRefs = new Map<string, { owner: object; widget: string; id: string; title:string; label:string; destination:string; button:HTMLButtonElement; draft?:string;external?:string }>()
-  const revoke = () => { revision++; refs.clear(); homeRefs.clear(); projectOfferRevision=undefined }
+  const revoke = () => { revision++; refs.clear(); homeRefs.clear(); projectOfferRevision=undefined; yoloOfferRevision=undefined; port.yoloChoices?.clear() }
   let intent = port.takeover?.()
   const capture = () => {
     const nextIntent = port.takeover?.()
@@ -197,7 +206,7 @@ export function createUiDrive(port: WindowPort) {
     routineOutcomeSlot.observeSeat(epoch,next.owner,next.visible && next.routeKey==='routines' && !next.overlay && !next.overlayStack?.length && !next.surface)
     if (!busy) port.openLayout?.verify(next)
     if (busy && reviewNavigation && !reviewNavigation.node && ownsReviewPanel(next)) reviewNavigation.node=next.reviewPanel!.node
-    if (busy && (!next.visible || (reviewNavigation ? next.owner!==reviewNavigation.owner || next.reviewSeat!==reviewNavigation.seat || next.reviewIdentity!==reviewNavigation.identity || (Boolean(protectedView(next)||next.surface)&&!ownsReviewPanel(next)) : guideNavigation ? guideNavigation==='tour' ? Boolean(next.overlay && next.overlay!=='tour' || next.overlayStack?.some(layer=>layer!=='tour') || (next.overlayStack?.length ?? 0)>1) : Boolean(next.overlay||next.overlayStack?.length||next.surface) : canvasNavigation ? !next.canvasWindowClear || Boolean(next.surface) : (ludicrousNavigation || collectionNavigation || layoutNavigation) ? protectedView(next) || next.surface : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : agentChildNavigation && next.overlay === 'dialog' && next.overlayStack?.length === 1 && next.overlayStack[0] === 'popover' ? false : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
+    if (busy && (!next.visible || (reviewNavigation ? next.owner!==reviewNavigation.owner || next.reviewSeat!==reviewNavigation.seat || next.reviewIdentity!==reviewNavigation.identity || (Boolean(protectedView(next)||next.surface)&&!ownsReviewPanel(next)) : guideNavigation ? guideNavigation==='tour' ? Boolean(next.overlay && next.overlay!=='tour' || next.overlayStack?.some(layer=>layer!=='tour') || (next.overlayStack?.length ?? 0)>1) : Boolean(next.overlay||next.overlayStack?.length||next.surface) : canvasNavigation ? !next.canvasWindowClear || Boolean(next.surface) : (ludicrousNavigation || collectionNavigation || layoutNavigation) ? protectedView(next) || next.surface : yoloNavigation ? (protectedView(next)||next.surface)&&!yoloLanding?.ownsDialog() : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : agentChildNavigation && next.overlay === 'dialog' && next.overlayStack?.length === 1 && next.overlayStack[0] === 'popover' ? false : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
     if (previous && !same(previous, next)) revoke()
     if (next.selection !== selectionIdentity) {
       selectionIdentity = next.selection
@@ -211,16 +220,17 @@ export function createUiDrive(port: WindowPort) {
   const stopRoute = port.subscribeView(() => {
     const next = currentRoute()
     if (next !== route) { route = next; routeChanges++; revoke(); port.routineExact?.reset(); if (next!=='routines') routineOutcomeSlot.revokeSeat(epoch); if (watchSettings || watchReport || port.routineExact?.hasReference() || port.openLayout?.hasReference()) capture() }
-    else if (!disposed && (busy || (refs.size > 0 || homeRefs.size > 0 || projectOfferRevision!==undefined) || port.routineExact?.hasReference() || port.openLayout?.hasReference() || routineOutcomeSlot.watching(epoch))) capture()
+    else if (!disposed && (busy || (refs.size > 0 || homeRefs.size > 0 || projectOfferRevision!==undefined || yoloOfferRevision!==undefined) || port.routineExact?.hasReference() || port.openLayout?.hasReference() || routineOutcomeSlot.watching(epoch))) capture()
   })
   // Passive window changes matter while navigation is pending or refs have been entitled; other reads capture on demand.
-  const stopObservation = port.watchObservation?.(() => { if (!disposed && (busy || (refs.size > 0 || homeRefs.size > 0 || projectOfferRevision!==undefined) || port.routineExact?.hasReference() || port.openLayout?.hasReference() || routineOutcomeSlot.watching(epoch))) capture() })
+  const stopObservation = port.watchObservation?.(() => { if (!disposed && (busy || (refs.size > 0 || homeRefs.size > 0 || projectOfferRevision!==undefined || yoloOfferRevision!==undefined) || port.routineExact?.hasReference() || port.openLayout?.hasReference() || routineOutcomeSlot.watching(epoch))) capture() })
   const dispose = () => {
     if (disposed) return
     disposed = true
     reloadPending=undefined
     routineOutcomeSlot.revokeSeat(epoch)
     settingsController?.abort()
+    port.yoloChoices?.clear()
     refs.clear()
     homeRefs.clear()
     port.routineExact?.reset()
@@ -979,6 +989,57 @@ export function createUiDrive(port: WindowPort) {
         if(opening)workspace.state.panel=after.reviewPanel!.text
         const view={...base,...(opening?{overlay:'dialog',overlayStack:[panel!]}:{}),selection:action.id,reviewWorkspace:workspace};return matchesReviewWorkspace(action,view)?{ok:true,view}:unavailable()
       }finally{busy=false;reviewNavigation=undefined}
+    }
+    if (isYoloChoiceAction(action)) {
+      if(!currentWindow(before)||protectedView(before)||before.surface||!port.yoloChoices)return unavailable()
+      if('follow' in action && (before.screen!=='yolo'||yoloOfferRevision!==revision))return stale()
+      const safeAt=interruption, routeAt=routeChanges, intentAt=port.takeover?.(), deadline=now()+2500
+      const mayAct=()=>!disposed&&!signal?.aborted&&(wireReady?.()??true)&&now()<deadline&&interruption===safeAt&&port.takeover?.()===intentAt&&routeChanges<=routeAt+1
+      busy=yoloNavigation=true
+      try {
+        const check=port.yoloChoices.start(action,before,mayAct)
+        if(!check)return unavailable()
+        do {
+          const after=capture()
+          if(!mayAct())return stale()
+          const receipt=check(after)
+          if(receipt==='unavailable')return unavailable()
+          if(receipt!=='pending'){
+            const screen='screen' in receipt?receipt.screen:'yolo'
+            if(!mayAct()||!currentWindow(after)||after.screen!==screen||protectedView(after)||after.surface)return stale()
+            const view:YoloWindowView={screen,revision,visible:true,focus:null,selection:null,overlay:null,overlayStack:[],yolo:receipt}
+            if(!matchesYoloWindow(action,view))return unavailable()
+            yoloOfferRevision='inspect' in receipt?revision:undefined
+            return {ok:true,view}
+          }
+          await port.wait()
+        }while(now()<deadline)
+        return fail('timeout','The YOLO destination was not observed in time.')
+      } finally {busy=yoloNavigation=false}
+    }
+    if (isYoloWindowAction(action)) {
+      if(!currentWindow(before)||protectedView(before)||before.surface||!port.openYolo)return unavailable()
+      busy=yoloNavigation=true
+      const routeAt=routeChanges,intentAt=port.takeover?.(),safeAt=interruption,deadline=now()+2500
+      const mayAct=()=>!disposed&&!signal?.aborted&&(wireReady?.()??true)&&now()<deadline&&intentAt===port.takeover?.()&&interruption===safeAt&&routeChanges<=routeAt+(before.screen==='yolo'?0:1)&&(currentRoute()==='yolo'||routeChanges===routeAt)
+      try {
+        yoloLanding=port.openYolo(action,before,mayAct)
+        if(!yoloLanding)return unavailable()
+        do {
+          if(!mayAct()||currentRoute()!=='yolo')return stale()
+          const after=capture()
+          if(!after.visible||interruption!==safeAt||after.surface||protectedView(after)&&!yoloLanding.ownsDialog())return unavailable()
+          const receipt=yoloLanding(after)
+          if(receipt&&mayAct()) {
+            const overlay='rule' in receipt?'dialog':null
+            if(overlay ? !yoloLanding.ownsDialog()||after.overlay!=='dialog'||after.overlayStack?.length!==1||after.overlayStack[0]!=='dialog' : protectedView(after)||!after.owner)return unavailable()
+            const view:YoloWindowView={screen:'yolo',revision,visible:true,focus:null,selection:null,overlay,overlayStack:overlay?[overlay]:[],yolo:receipt}
+            return isYoloWindowView(view)&&matchesYoloWindow(action,view)?{ok:true,view}:unavailable()
+          }
+          await port.wait()
+        }while(now()<deadline)
+        return fail('timeout','The requested YOLO state was not observed in time.')
+      } finally {yoloNavigation=busy=false;yoloLanding=undefined}
     }
     if (isUiDriveWorkAction(action)) {
       if (!currentWindow(before) || protectedView(before) || before.surface || !port.openWork) return unavailable()
