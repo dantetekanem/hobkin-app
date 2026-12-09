@@ -1,6 +1,8 @@
 import { CircleArrowUp, Folder, GitBranch, LoaderCircle, Package, RotateCw, type LucideIcon } from 'lucide-react'
 import { motion } from 'motion/react'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { extensionAt, mountExtensions, selectionIn, type ExtensionChoice, type ExtensionSelection } from '@/app/extensions-window-drive.ts'
+import { hostStore, isLive } from '@/lib/host/index.ts'
 import type { ExtensionEntry, ExtensionsState, PiPackage } from '#shared/pi-resources/wire.ts'
 import { Hero, Rise } from '@/app/Reveal.tsx'
 import { SCREEN_COLUMN, SCREEN_SCROLLER } from '@/app/screen-layout.ts'
@@ -10,7 +12,7 @@ import { Switch } from '@/components/ui/switch.tsx'
 import { Empty, messageOf, Notices, PageHeading, Part, pieces, sentence, timeOf, useLanding, walkWithArrows } from '@/features/skills/page-parts.tsx'
 import { cn } from '@/lib/utils.ts'
 import { extensionActions, useExtensions, useShownExtensions } from './store.ts'
-import { needsUpdateCheck, updateLine } from './updates.ts'
+import { updateLine } from './updates.ts'
 
 /** What each extension built into Pi does, in Pi's own words for it. */
 const BUILT_IN: Record<string, string> = {
@@ -30,7 +32,8 @@ const KIND: Record<PiPackage['kind'], { icon: LucideIcon; label: string }> = {
 function sourceLine(live: boolean, state: ExtensionsState | null, checking: boolean): string {
   if (!live) return "Sample data. Nothing here changes Pi's settings."
   if (!state) return "Reading Pi's packages and extensions."
-  const from = `From Pi's settings, ${state.settings ?? 'which the host reads when asked'}.`
+  const read = state.readAt ? ` Catalog read at ${timeOf(state.readAt)}.` : ''
+  const from = `From Pi's settings, ${state.settings ?? 'which the host reads when asked'}.${read}`
   if (checking) return `${from} Asking each package's registry for a newer version.`
   return state.updates.checkedAt ? `${from} ${sentence(`Checked for updates at ${timeOf(state.updates.checkedAt)}`)}` : from
 }
@@ -56,6 +59,8 @@ export function ExtensionsScreen() {
   const turning = useExtensions((store) => store.turning)
   const asking = useExtensions((store) => store.checking)
   const [notice, setNotice] = useState<string | null>(null)
+  const [selection, setSelection] = useState<ExtensionSelection | null>(null)
+  const [pending, setPending] = useState<{choice:ExtensionChoice;on:boolean;home:string|null;epoch:number}|null>(null)
   const root = useRef<HTMLDivElement | null>(null)
   const scroller = useRef<HTMLDivElement | null>(null)
   const still = useStill()
@@ -63,27 +68,49 @@ export function ExtensionsScreen() {
 
   useLanding(root, scroller)
 
-  // Opening the page reads Pi's packages, then asks Pi to check for updates unless it did in the last ten minutes.
+  // Discovery is read-only. Network update checks are never implicit on mount or refresh.
   useEffect(() => {
     let active = true
-    const open = async () => {
-      await actions.refresh()
-      const checkIsStale = needsUpdateCheck(useExtensions.getState().live, Date.now())
-      if (live && active && checkIsStale) await actions.checkUpdates()
-    }
-
-    setNotice(null)
-    open().catch((error: unknown) => {
-      if (active) setNotice(messageOf(error))
-    })
-    return () => {
-      active = false
-    }
+    if (live && !useExtensions.getState().live) actions.refresh().catch((error: unknown) => { if (active) setNotice(messageOf(error)) })
+    return () => { active = false }
   }, [actions, live])
 
-  const turn = (entry: ExtensionEntry, on: boolean) => {
+  const prepare = (choice: ExtensionChoice, on: boolean) => {
+    const {home,epoch}=hostStore.getState()
     setNotice(null)
-    actions.turn(entry.path, on).catch((error: unknown) => setNotice(messageOf(error)))
+    setSelection({path:choice.entry.path})
+    setPending({choice,on,home,epoch})
+  }
+  useEffect(() => {
+    if (!live || !root.current) return
+    const remove = mountExtensions({root:root.current,select:target=>{setPending(null);setSelection(target)},prepare})
+    const unsubscribe = hostStore.subscribe((now,before)=>{
+      if(now.home!==before.home||now.epoch!==before.epoch){setPending(null);setSelection(null);setNotice(null)}
+    })
+    return ()=>{remove();unsubscribe()}
+  }, [live])
+  useEffect(()=>{
+    if(!selection||!root.current)return
+    const key='path' in selection?selection.path:selection.source
+    Array.from(root.current.querySelectorAll<HTMLElement>('[data-extension-selection]')).find(el=>el.dataset.extensionSelection===key)?.scrollIntoView({block:'nearest'})
+  },[selection])
+  const turn = (entry: ExtensionEntry, on: boolean) => {
+    const choice = state && extensionAt(state,entry.path)
+    if (choice) prepare(choice,on)
+  }
+  const confirm = async () => {
+    if (!pending) return
+    const owner=hostStore.getState()
+    const {home,epoch}=owner
+    const choice = state && extensionAt(state,pending.choice.entry.path)
+    if (!choice || (live&&!isLive(owner)) || pending.home!==home || pending.epoch!==epoch || choice.package!==pending.choice.package || choice.version!==pending.choice.version || choice.entry.from!==pending.choice.entry.from || choice.entry.on!==pending.choice.entry.on) {
+      setPending(null);setNotice('That discovered extension changed. Select it again.');return
+    }
+    setPending(null)
+    try {
+      await actions.turn(choice.entry.path,pending.on,{from:choice.entry.from,package:choice.package,on:choice.entry.on,version:choice.version})
+      setNotice(live?'Saved in Pi’s settings. Takes effect when Pi next starts or reloads.':'Sample changed only.')
+    } catch(error) {setNotice(messageOf(error))}
   }
 
   const checkAgain = () => {
@@ -94,14 +121,18 @@ export function ExtensionsScreen() {
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => walkWithArrows(event, scroller.current, still)
 
   const packages = state?.packages ?? []
+  const selected = state && selection && selectionIn(state,selection) ? selection : null
+  const chosen = state && selected && 'path' in selected ? extensionAt(state,selected.path) : null
+  const chosenPackage = selected && 'source' in selected ? packages.find(pkg=>pkg.source===selected.source) : null
   // What did not go as asked, then what kept Pi from reading, then what it could not read.
   const notices = [
     ...(notice ? [notice] : []),
     ...(state?.error ? [state.error] : []),
     ...(state?.problems ?? []),
   ]
+  const select = (target: ExtensionSelection) => {setPending(null);setSelection(target)}
   const row = (entry: ExtensionEntry, line?: string) => (
-    <ExtensionRow key={entry.path} entry={entry} line={line} busy={turning.includes(entry.path)} onTurn={turn} />
+    <ExtensionRow key={entry.path} entry={entry} line={line} busy={turning.includes(entry.path)} onTurn={turn} onSelect={()=>select({path:entry.path})} />
   )
 
   return (
@@ -115,16 +146,25 @@ export function ExtensionsScreen() {
               line="Packages and extensions that give Pi's agents more tools, commands and behavior. A switch writes Pi's settings, as pi config does, and takes hold when Pi next starts or reloads."
             />
           </Hero>
+          {selected ? <Rise><Part label="Selected resource" title={chosen?.entry.name ?? chosenPackage?.name ?? 'Extension'} line="Exact discovered path or package source." aside={<Button size="sm" variant="outline" onClick={()=>{setPending(null);setSelection(null)}}>Close detail</Button>}>
+            <p className="break-all font-mono text-sm" data-extension-selection={chosen?.entry.path ?? chosenPackage?.source}>{chosen?.entry.path ?? chosenPackage?.source}</p>
+            {chosen ? <p className="text-sm">{chosen.entry.from} · {chosen.package ?? 'No package'} · {chosen.version ?? 'Version unknown'} · {chosen.entry.on?'Enabled':'Disabled'}</p> : null}
+            {chosenPackage ? <p className="text-sm">{chosenPackage.kind} · {chosenPackage.version ?? 'Version unknown'} · {chosenPackage.folder ?? 'Not installed'} · {updateLine(chosenPackage,checking).text}</p> : null}
+            {pending && chosen?.entry.path===pending.choice.entry.path ? <div className="space-y-2" data-extension-confirm={pending.choice.entry.path} data-extension-intent={pending.on?'enable':'disable'}>
+              <p>{pending.on?'Enable':'Disable'} this exact extension in Pi’s settings? Running engines are unchanged until reload.</p>
+              <div className="flex gap-2"><Button onClick={()=>void confirm()}>{pending.on?'Confirm enable':'Confirm disable'}</Button><Button variant="outline" onClick={()=>setPending(null)}>Cancel</Button></div>
+            </div> : null}
+          </Part></Rise> : null}
           <Rise>
             <Part
               label="Packages"
               title={state ? summaryOf(packages) : 'Reading'}
               line={sourceLine(live, state, checking)}
               aside={
-                <Button variant="outline" size="sm" data-key-stop="" disabled={checking || !state} onClick={checkAgain}>
+                <div className="flex gap-2"><Button variant="outline" size="sm" data-key-stop="" disabled={checking} onClick={()=>{setPending(null);actions.refresh().catch(error=>setNotice(messageOf(error)))}}>Refresh</Button><Button variant="outline" size="sm" data-key-stop="" disabled={checking || !state} onClick={checkAgain}>
                   {checking ? <LoaderCircle className={cn(!still && 'animate-spin')} aria-hidden="true" /> : <RotateCw aria-hidden="true" />}
                   {checking ? 'Checking' : 'Check for updates'}
-                </Button>
+                </Button></div>
               }
             >
               <Notices items={notices} />
@@ -132,7 +172,7 @@ export function ExtensionsScreen() {
                 {packages.length === 0 ? (
                   <Empty>{state ? 'Pi has no packages yet. pi install adds one.' : "Reading Pi's settings."}</Empty>
                 ) : (
-                  packages.map((pkg) => <PackageCard key={pkg.source} pkg={pkg} checking={checking} row={row} />)
+                  packages.map((pkg) => <PackageCard key={pkg.source} pkg={pkg} checking={checking} row={row} onSelect={()=>select({source:pkg.source})} />)
                 )}
               </div>
             </Part>
@@ -164,7 +204,7 @@ export function ExtensionsScreen() {
 const countOf = (count: number) => (count === 1 ? '1 extension' : `${count} extensions`)
 
 /** One package: where it comes from, its version, what Pi's check found, and its extensions. */
-function PackageCard({ pkg, checking, row }: { pkg: PiPackage; checking: boolean; row: (entry: ExtensionEntry) => ReactNode }) {
+function PackageCard({ pkg, checking, row, onSelect }: { pkg: PiPackage; checking: boolean; row: (entry: ExtensionEntry) => ReactNode; onSelect:()=>void }) {
   const kind = KIND[pkg.kind]
   const update = updateLine(pkg, checking)
   return (
@@ -174,7 +214,7 @@ function PackageCard({ pkg, checking, row }: { pkg: PiPackage; checking: boolean
           <kind.icon className="size-[18px]" aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1">
-          <h4 className="truncate font-heading text-[15px] leading-tight font-semibold tracking-[-0.015em]">{pkg.name}</h4>
+          <h4 className="truncate font-heading text-[15px] leading-tight font-semibold tracking-[-0.015em]"><button type="button" data-key-stop="" onClick={onSelect}>{pkg.name}</button></h4>
           <p className="mt-0.5 truncate font-mono text-[12px] text-muted-foreground" title={pkg.source}>
             {pkg.source}
           </p>
@@ -196,13 +236,13 @@ function PackageCard({ pkg, checking, row }: { pkg: PiPackage; checking: boolean
 }
 
 /** One extension and its switch. */
-function ExtensionRow({ entry, line, busy, onTurn }: { entry: ExtensionEntry; line?: string; busy: boolean; onTurn: (entry: ExtensionEntry, on: boolean) => void }) {
+function ExtensionRow({ entry, line, busy, onTurn, onSelect }: { entry: ExtensionEntry; line?: string; busy: boolean; onTurn: (entry: ExtensionEntry, on: boolean) => void; onSelect:()=>void }) {
   return (
     <li className="flex items-center gap-3 rounded-xl bg-tone-1 py-2 pr-3 pl-3">
       <span className="min-w-0 flex-1">
-        <span className={cn('block truncate font-mono text-[12px]', !entry.on && 'text-muted-foreground')} title={entry.file ?? undefined}>
+        <button type="button" data-key-stop="" onClick={onSelect} className={cn('block max-w-full truncate text-left font-mono text-[12px]', !entry.on && 'text-muted-foreground')} title={entry.file ?? undefined}>
           {entry.name}
-        </span>
+        </button>
         {line ? <span className="block text-[12px] text-muted-foreground">{line}</span> : null}
       </span>
       <span className="shrink-0 text-[12px] text-muted-foreground">{entry.on ? 'On' : 'Off'}</span>

@@ -1,13 +1,13 @@
 import { Link2, LoaderCircle, Power, Send, X } from 'lucide-react'
 import { motion, type Variants } from 'motion/react'
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { SkillEntry, SkillFile } from '#shared/pi-resources/wire.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { useChat } from '@/features/chat/chat-store.ts'
-import { Prose } from '@/features/routines/Prose.tsx'
 import { hostStore } from '@/lib/host/client.ts'
 import { spring, staggerDelay, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
+import { canToggle, commitSkillDetail } from './drive-binding.ts'
 import { askForChange } from './ask.ts'
 import { messageOf, stopsIn } from './page-parts.tsx'
 import type { SkillActions } from './store.ts'
@@ -36,6 +36,8 @@ interface SkillDetailProps {
   skill: SkillEntry
   /** Opened to ask for a change: the keyboard starts in the request. */
   ask: boolean
+  confirm?:'enable'|'disable'
+  expectedVersion?:string
   still: boolean
   actions: SkillActions
   /** It is being turned off or on now. */
@@ -48,7 +50,7 @@ interface SkillDetailProps {
  * View more: a skill's description, its state, where Pi found it, its file, and the rest of the file as Markdown, with
  * a way to turn it off or on and to ask hobkin for a change.
  */
-export function SkillDetail({ skill, ask, still, actions, busy, onTurn, onClose }: SkillDetailProps) {
+export function SkillDetail({ skill, ask, confirm, expectedVersion, still, actions, busy, onTurn, onClose }: SkillDetailProps) {
   const panel = useRef<HTMLElement | null>(null)
   const field = useRef<HTMLInputElement | null>(null)
   const [file, setFile] = useState<SkillFile | null>(null)
@@ -69,14 +71,19 @@ export function SkillDetail({ skill, ask, still, actions, busy, onTurn, onClose 
     }
   }, [actions, skill.path])
 
+  useLayoutEffect(() => {
+    if (!panel.current) return
+    return commitSkillDetail({root:panel.current,path:skill.path,file,ask,confirm,dirty:()=>Boolean(field.current?.value.trim()),ready:()=>!ask&&!confirm||Boolean(panel.current&&(ask?field.current:panel.current.querySelector('button[data-skill-toggle]'))===panel.current.ownerDocument.activeElement)})
+  },[skill.path,file,ask,confirm])
+
   // The keyboard lands in the panel as it opens: in the request when it was opened to ask, and otherwise on its first control.
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      const landing = ask ? field.current : panel.current && stopsIn(panel.current)[0]
+      const landing = ask ? field.current : confirm ? panel.current?.querySelector<HTMLElement>('button[data-skill-toggle]') : panel.current && stopsIn(panel.current)[0]
       landing?.focus({ preventScroll: true })
     })
     return () => cancelAnimationFrame(frame)
-  }, [ask])
+  }, [ask,confirm])
 
   return (
     <motion.div className="absolute inset-0 z-20" initial="away" animate="here" exit="away">
@@ -108,11 +115,11 @@ export function SkillDetail({ skill, ask, still, actions, busy, onTurn, onClose 
             </header>
 
             <div className="flex flex-wrap items-center gap-3">
-              <Button variant={skill.on ? 'outline' : 'default'} data-key-stop="" disabled={busy} onClick={() => onTurn(!skill.on)}>
+              <Button variant={skill.on ? 'outline' : 'default'} data-key-stop="" disabled={busy || !canToggle(skill) || confirm && expectedVersion!==skill.version || (confirm === 'enable' && skill.on) || (confirm === 'disable' && !skill.on)} data-skill-toggle="" onClick={(event) => { if(!confirm || event.nativeEvent.isTrusted)onTurn(!skill.on) }}>
                 {busy ? <LoaderCircle className={cn(!still && 'animate-spin')} aria-hidden="true" /> : <Power aria-hidden="true" />}
-                {skill.on ? 'Turn off' : 'Turn on'}
+                {confirm ? (confirm === 'enable' ? 'Confirm turn on' : 'Confirm turn off') : skill.on ? 'Turn off' : 'Turn on'}
               </Button>
-              <span className="text-[13px] text-muted-foreground">{skill.on ? 'Pi loads it when a task calls for it.' : 'Pi does not load it.'} A change takes hold when Pi next starts or reloads.</span>
+              <span className="text-[13px] text-muted-foreground">{skill.problem || skill.shadowedBy ? 'Pi skips this file.' : !skill.on ? 'Pi does not load it.' : skill.commandOnly ? 'Pi only offers this when named.' : 'Pi loads it when a task calls for it.'} A change takes hold when Pi next starts or reloads.</span>
             </div>
 
             {skill.problem ? <p className="rounded-2xl bg-warn/15 px-4 py-3 text-[13px] text-warn-fg">Pi skips this file: {skill.problem}.</p> : null}
@@ -140,7 +147,7 @@ export function SkillDetail({ skill, ask, still, actions, busy, onTurn, onClose 
             <Block label="The skill">
               {file ? (
                 <>
-                  {file.body ? <Prose text={file.body} className="rounded-2xl bg-tone-1 px-5 py-4" /> : <p className="text-[13px] text-muted-foreground">Nothing after its description.</p>}
+                  {file.body ? <pre className="rounded-2xl bg-tone-1 px-5 py-4 whitespace-pre-wrap break-words text-[13px]">{file.body}</pre> : <p className="text-[13px] text-muted-foreground">Nothing after its description.</p>}
                   {file.cut ? <p className="text-[12px] text-muted-foreground">The file goes on past 256 KB. Open it to read the rest.</p> : null}
                 </>
               ) : failure ? (
@@ -189,6 +196,7 @@ function AskForChange({ skill, field }: { skill: SkillEntry; field: RefObject<HT
           <input
             ref={field}
             data-key-stop=""
+            data-skill-ask=""
             aria-label={`What should change in ${skill.name}`}
             aria-describedby="skill-ask-status"
             value={words}

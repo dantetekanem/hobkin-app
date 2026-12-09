@@ -1,3 +1,11 @@
+import { parseSkillsDrive, isSkillsDriveAction, matchesSkillsDrive } from './skills-drive-contract.mjs'
+import { parseExtensionsDrive, isExtensionsDriveAction, matchesExtensionsDrive } from './extensions-command.mjs'
+import { parseMemoryDrive, isMemoryDriveAction, matchesMemoryDrive } from './memory-drive-contract.mjs'
+import { parseMemoryNowDrive, isMemoryNowDriveAction, matchesMemoryNowDrive } from './memory-now-drive-contract.mjs'
+import { EXTENSIONS_DRIVE_HELP } from './extensions-command.mjs'
+import { SKILLS_DRIVE_HELP } from './skills-drive-contract.mjs'
+import { MEMORY_DRIVE_HELP } from './memory-drive-contract.mjs'
+import { MEMORY_NOW_DRIVE_HELP } from './memory-now-drive-contract.mjs'
 import { parseBackupWindow, matchesBackupWindow } from './backup-window-contract.mjs';
 import { isPresentationAction, matchesPresentationView, presentationNouns, parsePresentationArgs } from './presentation-settings-contract.mjs';
 import { matchesAutoresearchLaunch } from './autoresearch-launch-contract.mjs';
@@ -54,7 +62,8 @@ const gestures = ['click', 'choose', 'type', 'press', 'scroll', 'hover', 'drag']
 const effects = ['menu-choose', 'choose', 'search', 'back', 'leave', 'menu-close', 'type', 'press', 'hover', 'scroll', 'integration-menu'];
 const uiOps = ['history-back', 'state', 'read', 'back', 'forward', 'trail', 'leave', 'focus', 'search', ...gestures];
 const menuOps = ['list', 'open', 'choose', 'close'];
-export const UI_DRIVE_HELP = `${WINDOW_HELP}${ALERTS_HELP}${UPDATE_HELP}${REVIEW_JOURNEY_HELP}  reviews view|graph|focus|outline|finder|shortcuts|seen|wire OP [VALUE ...] --id ID --head SHA --layer ITEM [--json]  local mounted review only
+export const UI_DRIVE_HELP = `${WINDOW_HELP}${ALERTS_HELP}${UPDATE_HELP}${REVIEW_JOURNEY_HELP}${SKILLS_DRIVE_HELP}  ${EXTENSIONS_DRIVE_HELP}${MEMORY_DRIVE_HELP}  ${MEMORY_NOW_DRIVE_HELP}
+  reviews view|graph|focus|outline|finder|shortcuts|seen|wire OP [VALUE ...] --id ID --head SHA --layer ITEM [--json]  local mounted review only
   home show [--json]  read the mounted Home board without running widgets
   open voice | voice status|start|end|pause|resume|cancel|interrupt|retry|settings|companion PRESET [--json]  native Voice Mode; open is preview-only; use the offered control after opening
   voice settings get|set FIELD VALUE --version VERSION|focus FIELD [--json]  stored choices or human-only credential setup; see voice settings --help
@@ -118,6 +127,8 @@ const printable = (value, min, max) => typeof value === 'string' && value.length
 const failures = new Set(['no-window', 'ambiguous-window', 'stale', 'unavailable', 'invalid', 'timeout']);
 
 export function parseUiDrive(command, args) {
+  const resource=parseSkillsDrive(command,args)??parseExtensionsDrive(command,args)??parseMemoryNowDrive(command,args)??parseMemoryDrive(command,args);
+  if(resource)return resource;
   if (command === 'open' && args[0] === 'backup') return args.length === 2 && ['--help','-h','help'].includes(args[1]) ? {help:true} : parseBackupWindow(args.slice(1));
   if (command === 'open' && args[0] === 'proof') return args.length === 2 && ['--help','-h','help'].includes(args[1]) ? {help:true} : parseProofOpen(args.slice(1));
   if (presentationNouns.includes(command)) return parsePresentationArgs(command,args);
@@ -404,6 +415,22 @@ function receipt(body, token, action) {
   if (isUiDriveProjectWindowAction(action)) {
     if (body.ok !== true) invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view:projectWindowView(action,view,token)};
+  }
+  if (isSkillsDriveAction(action)) {
+    if(body.ok!==true||!matchesSkillsDrive(action,view)||JSON.stringify(view).includes(token))invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (isExtensionsDriveAction(action)) {
+    if(body.ok!==true||!matchesExtensionsDrive(action,view)||JSON.stringify(view).includes(token))invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (isMemoryDriveAction(action)) {
+    if(body.ok!==true||!matchesMemoryDrive(action,view)||JSON.stringify(view).includes(token))invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (isMemoryNowDriveAction(action)) {
+    if(body.ok!==true||!matchesMemoryNowDrive(action,view)||JSON.stringify(view).includes(token))invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
   }
   if (isReviewJourneyAction(action)||isReviewWorkspaceAction(action)) {
     if(body.ok!==true||!(isReviewJourneyAction(action)?matchesReviewJourney(action,view):matchesReviewWorkspace(action,view))||JSON.stringify(view).includes(token)) invalid();
@@ -743,7 +770,7 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
   if (view.link) lines.push(`Link: ${view.link.kind} (${view.link.status})${view.link.status === 'handoff' ? ' — confirm in Hobkin; nothing opened yet.' : ''}`);
   if (view.file) lines.push(`File: ${view.file.path} (${view.file.status})`);
   if (view.question) lines.push(JSON.stringify(view.question,null,2));
-  if (view.chat) { lines.push(`Composer: ${view.chat.target}`, JSON.stringify(view.chat)); if (view.chat.experiment) lines.push('Native Start experiment control prepared. Review and click it in Hobkin; no experiment was started.'); else if (view.chat.noEffect) lines.push('Native handoff only: this command did not send, stop, or dequeue anything.'); }
+  if (view.chat) { lines.push(`Composer: ${view.chat.target}`, JSON.stringify(view.chat)); if (view.chat.experiment) lines.push('Native Start experiment control prepared. Review and click it in Hobkin; no experiment was started.'); else if (['memory-see-in-window','memory-undo-in-window'].includes(view.chat.handoff)) lines.push('Human handoff: exact native memory See/Undo control focused; use it in Hobkin. Nothing opened and no memory changed.'); else if (view.chat.noEffect) lines.push('Native handoff only: this command did not send, stop, or dequeue anything.'); }
   if (view.history) lines.push(`History: ${view.history.id ?? 'list'}`);
   if (view.reportBriefing) lines.push(JSON.stringify(view.reportBriefing,null,2));
   if (view.actionItems) {lines.push(JSON.stringify(view.actionItems,null,2));if(view.actionItems.handoff)lines.push('Human handoff: the exact native control is focused; no review, external link or decision was activated.');}
@@ -761,6 +788,10 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
   if(view.projectWindow) lines.push(`Project: ${view.projectWindow.project ?? view.projectWindow.island ?? "world"}${view.projectWindow.section ? `  Section: ${view.projectWindow.section}` : ""}${view.projectWindow.worker ? `  Worker: ${view.projectWindow.worker}` : ""}`);
   if(view.projectWindow?.offers) lines.push(...view.projectWindow.offers.map(o=>`${o.ref}  ${o.row}  ${o.target}`));
   if(view.projectWindow?.handoff) lines.push(`Human handoff: ${view.projectWindow.handoff.row} — ${view.projectWindow.handoff.target}. Native control focused; nothing opened.`);
+  if(view.skillsDrive) lines.push(JSON.stringify(view.skillsDrive,null,2));
+  if(view.extensionsDrive) lines.push(JSON.stringify(view.extensionsDrive,null,2));
+  if(view.memoryDrive) lines.push(JSON.stringify(view.memoryDrive,null,2));
+  if(view.memoryNowDrive) lines.push(JSON.stringify(view.memoryNowDrive,null,2));
   if(view.reviewJourney) lines.push(JSON.stringify(view.reviewJourney,null,2));
   if(view.reviewWorkspace) lines.push(JSON.stringify(view.reviewWorkspace,null,2));
   if(view.goalWindow) lines.push(`Project: ${view.goalWindow.project}  Goal: ${view.goalWindow.goal}${view.goalWindow.planner ? `  Planner: ${view.goalWindow.planner}` : ""}`);

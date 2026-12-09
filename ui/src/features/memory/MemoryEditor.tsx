@@ -57,7 +57,7 @@ export function MemoryEditor({ label, draft, dirty, busy, refused, onChange, onS
   const status = refused ?? (busy ? 'Saving…' : warned ? 'Unsaved changes. Press Escape again to drop them.' : '')
 
   return (
-    <div className="flex flex-col gap-3" onKeyDown={onKeyDown}>
+    <div data-ui-drive-private="" data-memory-editor="" data-memory-private={draft.private} className="flex flex-col gap-3" onKeyDown={onKeyDown}>
       <label className="flex flex-col gap-1.5" htmlFor={`${id}-description`}>
         <span className="eyebrow">Description</span>
         <input
@@ -108,6 +108,7 @@ export function MemoryEditor({ label, draft, dirty, busy, refused, onChange, onS
             <input
               id={`${id}-until`}
               data-key-stop=""
+              data-memory-until=""
               type="date"
               value={draft.until}
               onChange={(event) => change({ until: event.currentTarget.value })}
@@ -115,7 +116,7 @@ export function MemoryEditor({ label, draft, dirty, busy, refused, onChange, onS
             />
             {/* Last on its line, so it comes and goes without moving anything. */}
             {draft.until ? (
-              <Button variant="ghost" size="sm" data-key-stop="" onClick={() => change({ until: '' })}>
+              <Button variant="ghost" size="sm" data-key-stop="" data-memory-clear="" onClick={() => change({ until: '' })}>
                 Clear
               </Button>
             ) : null}
@@ -144,10 +145,10 @@ export function MemoryEditor({ label, draft, dirty, busy, refused, onChange, onS
         <p role="status" className={cn('min-w-0 flex-1 text-[12.5px] leading-snug break-words', refused ? 'text-bad-fg' : 'text-muted-foreground')}>
           {status}
         </p>
-        <Button variant="ghost" data-key-stop="" disabled={busy} onClick={onCancel}>
+        <Button variant="ghost" data-key-stop="" data-memory-cancel="" disabled={busy} onClick={onCancel}>
           Cancel
         </Button>
-        <Button data-key-stop="" disabled={busy} aria-busy={busy || undefined} onClick={onSave}>
+        <Button data-key-stop="" data-memory-save="" disabled={busy} aria-busy={busy || undefined} onClick={onSave}>
           Save
         </Button>
       </div>

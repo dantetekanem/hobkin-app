@@ -1,0 +1,10 @@
+type Filter='all'|'user'|'preference'|'date'|'decision'|'project'|'pointer'|'now'|'past'|'unkept';
+export type MemoryDriveOperation='keep'|'edit'|'privacy'|'undo';
+export type MemoryExactControl={control:'new';target?:never}|{control:'make-private'|'copy-name'|'forget'|'until'|'clear'|'save'|'cancel';target:string};
+export type MemoryDriveAction={kind:'memory-drive'} & ({op:'open';name?:string;filter?:Filter;query?:string}|{op:MemoryDriveOperation;receipt:string}|({op:'control'}&MemoryExactControl));
+export type MemoryDriveReceipt={op:'open';status:'revealed';private:false;receipt?:string;filter?:Filter;search?:true}|{op:MemoryDriveOperation;status:'human-handoff';private:false;receipt:string}|({op:'control';status:'human-handoff';private:false}&MemoryExactControl);
+export const MEMORY_DRIVE_HELP:string;
+export function parseMemoryDrive(command:string,args:string[]):{action:MemoryDriveAction;json:boolean}|{help:true}|undefined;
+export function isMemoryDriveAction(value:unknown):value is MemoryDriveAction;
+export function isMemoryDriveView(value:unknown):boolean;
+export function matchesMemoryDrive(action:unknown,value:unknown):boolean;

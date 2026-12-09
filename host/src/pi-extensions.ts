@@ -41,7 +41,7 @@ export interface ExtensionSource {
   /** Every package and extension as `pi config` lists them, in Pi's order, and what Pi could not read. It installs nothing. */
   list(): Promise<{ packages: PiPackageInfo[]; extensions: PiExtension[]; problems: string[] }>
   /** Turns one extension off or on through `pi config`'s own code. Throws with Pi's reason when it could not write. */
-  setEnabled(path: string, on: boolean): Promise<void>
+  setEnabled(path: string, on: boolean, expected?: ExtensionIdentity): Promise<void>
   /** Pi's own check for updates: the sources of the packages a newer version waits for. It only reads. */
   updates(): Promise<string[]>
 }
@@ -59,6 +59,8 @@ const entryOf = (extension: PiExtension): ExtensionEntry => ({
   from: extension.from,
 })
 
+export interface ExtensionIdentity { from: PiExtension['from']; package: string | null; on: boolean; version: string | null }
+
 export interface PiExtensionsOptions {
   /** Pi's packages and extensions. Opened when first needed, since it loads Pi. */
   source: () => Promise<ExtensionSource>
@@ -72,7 +74,7 @@ export class PiExtensions {
   private checking: Promise<ExtensionsState> | null = null
   private listed: Awaited<ReturnType<ExtensionSource['list']>> = { packages: [], extensions: [], problems: [] }
   /** What Pi's last check looked at, and what it found an update for, by source. */
-  private checked = new Set<string>()
+  private checked = new Map<string, string>()
   private available = new Set<string>()
   private readonly options: PiExtensionsOptions
 
@@ -100,40 +102,51 @@ export class PiExtensions {
     return this.checking
   }
 
-  turnOff(path: string): Promise<ExtensionsState> {
-    return this.turn(path, false)
+  turnOff(path: string, expected?: ExtensionIdentity): Promise<ExtensionsState> {
+    return this.turn(path, false, expected)
   }
 
-  turnOn(path: string): Promise<ExtensionsState> {
-    return this.turn(path, true)
+  turnOn(path: string, expected?: ExtensionIdentity): Promise<ExtensionsState> {
+    return this.turn(path, true, expected)
   }
 
   /** Writes the change through Pi, then reads Pi's list again, so what the page shows is what Pi now has. */
-  private async turn(path: string, on: boolean): Promise<ExtensionsState> {
+  private async turn(path: string, on: boolean, expected?: ExtensionIdentity): Promise<ExtensionsState> {
     const source = await this.source()
-    const extension = await this.known(source, path)
+    const extension = await this.known(source, path, expected)
+    const identity = this.identityOf(extension)
     try {
-      await source.setEnabled(path, on)
+      await source.setEnabled(path, on, identity)
     } catch (error) {
       throw new Unavailable(`Pi could not turn ${extension.name} ${on ? 'on' : 'off'}: ${scrubText(messageOf(error))}`)
     }
 
     const state = await this.relist(source)
-    const unchanged = this.extensionAt(path)?.enabled === !on
-    if (unchanged) throw new Unavailable(`Pi still has ${extension.name} ${on ? 'off' : 'on'}. Its settings are in ${state.settings ?? 'settings.json'}.`)
+    const after = this.extensionAt(path)
+    if (state.error || !after || after.package !== extension.package || !this.sameIdentity({...identity,on}, this.identityOf(after))) throw new Unavailable(`Could not verify the persisted state of ${extension.name}. Its settings are in ${state.settings ?? 'settings.json'}.`)
     return state
   }
 
-  /** The extension at this path, reading Pi's list again when the last one does not have it. */
-  private async known(source: ExtensionSource, path: string): Promise<PiExtension> {
-    if (!this.extensionAt(path)) await this.relist(source)
+  /** Mutations require fresh discovery, not a cached or same-name entry. */
+  private async known(source: ExtensionSource, path: string, expected?: ExtensionIdentity): Promise<PiExtension> {
+    const state = await this.relist(source)
     const extension = this.extensionAt(path)
-    if (!extension) throw new Unavailable(`Pi has no extension at ${shownPath(path)}.`)
+    if (state.error || state.problems.length || !extension || (extension.package!==null && scrubText(extension.package)!==extension.package) || (expected && !this.sameIdentity(expected, this.identityOf(extension)))) throw new Unavailable(`Pi has no matching discovered extension at ${shownPath(path)}.`)
     return extension
   }
 
+  private identityOf(extension: PiExtension): ExtensionIdentity {
+    const pkg = this.listed.packages.find(p=>p.source===extension.package)
+    return {from:extension.from,package:extension.package===null?null:scrubText(extension.package),on:extension.enabled,version:pkg?.version ?? null}
+  }
+
+  private sameIdentity(a: ExtensionIdentity, b: ExtensionIdentity): boolean {
+    return a.from===b.from&&a.package===b.package&&a.on===b.on&&a.version===b.version
+  }
+
   private extensionAt(path: string): PiExtension | undefined {
-    return this.listed.extensions.find((candidate) => candidate.path === path)
+    const found = this.listed.extensions.filter((candidate) => candidate.path === path)
+    return found.length === 1 ? found[0] : undefined
   }
 
   private async look(): Promise<ExtensionsState> {
@@ -143,8 +156,10 @@ export class PiExtensions {
 
   private async check(): Promise<ExtensionsState> {
     const source = await this.source()
-    if (this.current.readAt === null) await this.relist(source)
+    const state = await this.relist(source)
+    if (state.error || state.problems.length) throw new Unavailable('Pi could not read a valid package catalog for the update check.')
 
+    const against = this.listed.packages.filter(checkable)
     this.change({ updates: { ...this.current.updates, checking: true } })
     let found: string[]
     try {
@@ -154,7 +169,7 @@ export class PiExtensions {
       throw new Unavailable(`Pi could not check for updates: ${scrubText(messageOf(error))}`)
     }
 
-    this.checked = new Set(this.listed.packages.filter(checkable).map((pkg) => pkg.source))
+    this.checked = new Map(against.map(pkg => [pkg.source, this.updateIdentity(pkg)]))
     this.available = new Set(found)
     return this.change({
       ...this.composed(),
@@ -214,8 +229,12 @@ export class PiExtensions {
 
   /** What Pi's last check found for a package, or null when that check did not look at it. */
   private updateOf(pkg: PiPackageInfo): PiPackage['update'] {
-    if (!this.checked.has(pkg.source) || !checkable(pkg)) return null
+    if (this.checked.get(pkg.source)!==this.updateIdentity(pkg) || !checkable(pkg)) return null
     return this.available.has(pkg.source) ? 'available' : 'none'
+  }
+
+  private updateIdentity(pkg: PiPackageInfo): string {
+    return JSON.stringify([pkg.kind,pkg.folder,pkg.version,pkg.pinned,pkg.installed])
   }
 
   private change(change: Partial<ExtensionsState>): ExtensionsState {

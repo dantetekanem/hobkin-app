@@ -81,7 +81,7 @@ export function parseArguments(args) {
     else options.args.push(flag);
   }
   // UI driving has a closed argument grammar; no unrelated global flags can be swallowed.
-  while (([...presentationNouns, 'home', 'voice', 'ui', 'open', 'menu', 'window', 'alerts', 'update', 'reviews', 'chat', 'ludicrous', 'autoresearch', 'integrations', 'mcp', 'settings', 'agents', 'agent-schedules', 'questions', 'reminders', 'actions', 'workflows'].includes(options.command) || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0] ?? values[0])) && values.length) {
+  while (([...presentationNouns, 'home', 'voice', 'ui', 'open', 'menu', 'window', 'alerts', 'update', 'reviews', 'chat', 'ludicrous', 'autoresearch', 'integrations', 'mcp', 'settings', 'agents', 'agent-schedules', 'questions', 'reminders', 'actions', 'workflows', 'skills', 'extensions'].includes(options.command) || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0] ?? values[0])) && values.length) {
     const flag = values.shift();
     if (options.command === 'working-verbs' && options.args[0] === 'set' && options.args.length === 2) options.args.push(flag);
     else if ((options.command === 'questions' && ['--value','--typed','--revision','--step','--answers-json'].includes(flag) || options.command === 'open' && options.args[0] === 'work' && flag === '--draft' || flag === '--within' || options.command === 'actions' && flag === '--typed' || options.command === 'chat' && (flag === '--text' || options.args[0] === 'send' && ['--to', '--text-file', '--request-id'].includes(flag))) && values.length) options.args.push(flag, values.shift());
@@ -311,7 +311,7 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     const protectedReview=parseReviewPrepareArgs(options.command,words);
     if(protectedReview) {await runReviewPrepare(options.root,protectedReview,{output});return 0;}
   }
-  if (['window','alerts','update','reviews'].includes(options.command) || options.command === 'voice' || options.command === 'home' || options.command === 'actions' || options.command === 'ui' || options.command === 'open' || options.command === 'menu' || options.command === 'chat' || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0])) {
+  if ((['window','alerts','update','reviews','skills','extensions'].includes(options.command) || options.command==='memory' && ['keep','edit','privacy','undo','control','now'].includes(options.args[0])) || options.command === 'voice' || options.command === 'home' || options.command === 'actions' || options.command === 'ui' || options.command === 'open' || options.command === 'menu' || options.command === 'chat' || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0])) {
     const parsed = parseUiDrive(options.command, options.args);
     output.write(parsed.help ? UI_DRIVE_HELP : await runUiDrive(options.root, parsed));
     return 0;
@@ -464,7 +464,13 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     return 0;
   }
   if (options.command === 'memory') {
-    const { runMemoryCommand } = await import('./memory-command.mjs');
+    const { runMemoryCommand, MEMORY_USAGE } = await import('./memory-command.mjs');
+    if(options.args.length===1&&['help','--help','-h'].includes(options.args[0])) {
+      const { MEMORY_DRIVE_HELP }=await import('./memory-drive-contract.mjs');
+      const { MEMORY_NOW_DRIVE_HELP }=await import('./memory-now-drive-contract.mjs');
+      output.write(`${MEMORY_USAGE}\n${MEMORY_DRIVE_HELP}  ${MEMORY_NOW_DRIVE_HELP}\n`);
+      return 0;
+    }
     // Inside a durable hobkin's turn it asks the running hobkin of HOBKIN_HOME; anywhere else it reads the home itself.
     const result = await runMemoryCommand(resolveDataRoot(options.root), options.args, { env: dependencies.env, input: dependencies.input });
     output.write(`${result.text}\n`);

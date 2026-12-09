@@ -101,7 +101,7 @@ function undone(answer: unknown): MemoryUndone {
 }
 
 function nowChanged(answer: unknown): MemoryNowChanged {
-  const { ok, reason, now, nowVersion } = answerOf(answer)
+  const { ok, reason, now, nowVersion, receipt } = answerOf(answer)
   if (ok !== true) return notDone(refusalWords(ok === false, reason, UNSAID.now))
 
   // The list after the change, read as memory.list reads it.
@@ -110,6 +110,7 @@ function nowChanged(answer: unknown): MemoryNowChanged {
     ok: true,
     ...(list.now && { now: list.now }),
     ...(list.nowVersion && { nowVersion: list.nowVersion }),
+    ...(typeof receipt === 'string' && /^now-[0-9a-f-]{36}$/.test(receipt) && { receipt }),
   }
 }
 

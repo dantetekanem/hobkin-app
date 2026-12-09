@@ -1,4 +1,4 @@
-import { readMemoryList, type MemoryEntry, type MemorySave } from '#shared/protocol/memory.ts'
+import { readMemoryList, type MemoryEntry, type MemorySave, type MemoryNowChange } from '#shared/protocol/memory.ts'
 import { NEW_DRAFT, draftOf, refusalWords, without, type LineUndo, type MemoryDraft, type MemorySend, type MemoryStore } from './store.ts'
 
 /**
@@ -69,15 +69,16 @@ export function createMemoryActions(store: MemoryStore, send: MemorySend) {
 
   /**
    * A change to a memory was refused. The list is read again at once, though a row is being edited, so a memory that
-   * moved on shows as it is now and the next Save goes against that. When it did move on, a row with a draft says so in
-   * its own words and keeps the draft; one without says to try again. Any other refusal is shown in the host's words.
+   * moved on shows as it is now. A draft remains tied to its original version; the user cancels and edits again
+   * before saving against the new version.
    */
-  const afterRefusal = async (key: string, sentVersion: string | undefined, refused: string) => {
+  const afterRefusal = async (key: string, sentVersion: string | undefined, refused: string, current: () => boolean) => {
     await store.read()
+    if (!current()) return
     const nowVersion = store.memoryNamed(key)?.version
     const movedOn = sentVersion !== undefined && nowVersion !== undefined && nowVersion !== sentVersion
     if (!movedOn) setRefusal(key, refused)
-    else if (store.getState().drafts[key]) setRefusal(key, null)
+    else if (store.getState().drafts[key]) setRefusal(key, 'It changed meanwhile. Cancel this draft and open the current version to edit again.')
     else setRefusal(key, 'It changed meanwhile, so nothing was saved. It now shows as it is: try again.')
   }
 
@@ -89,17 +90,19 @@ export function createMemoryActions(store: MemoryStore, send: MemorySend) {
       return
     }
 
+    const generation = store.hostGeneration(), current = () => generation === store.hostGeneration()
     markBusy(key, true)
     setRefusal(key, null)
     try {
       const answer = answerOf(await send('memory.save', args))
+      if (!current()) return
       const refused = refusalIn(answer)
       if (refused !== null && key === NEW_DRAFT) {
         setRefusal(key, refused)
         return
       }
       if (refused !== null) {
-        await afterRefusal(key, args.version, refused)
+        await afterRefusal(key, args.version, refused, current)
         return
       }
       const memory = memoryIn(answer.memory)
@@ -117,31 +120,36 @@ export function createMemoryActions(store: MemoryStore, send: MemorySend) {
       }))
       store.settled()
     } catch (error) {
-      setRefusal(key, refusalWords(error))
+      if (current()) setRefusal(key, refusalWords(error))
     } finally {
-      markBusy(key, false)
+      if (current()) markBusy(key, false)
     }
   }
 
-  /** Sends a Right now change, and says whether it went through. Once it has, the list is read again for its new version. */
-  const sendNow = async (change: { action: 'add' | 'replace' | 'remove'; item?: string; text?: string }): Promise<boolean> => {
-    if (store.getState().nowBusy) return false
-    const version = store.getState().list?.nowVersion
-
+  /** Send against the revision the row was read at, and retain only an actual native receipt. */
+  const sendNow = async (change: MemoryNowChange): Promise<Answer | null> => {
+    if (store.getState().nowBusy) return null
+    if (!change.version || change.version !== store.getState().list?.nowVersion) {
+      set({ nowRefused: 'The Right now list moved on. Read it again before changing it.' })
+      return null
+    }
+    const generation = store.hostGeneration(), current = () => generation === store.hostGeneration()
     set({ nowBusy: true, nowRefused: null })
     try {
-      const refused = refusalIn(answerOf(await send('memory.now.change', { ...change, ...(version ? { version } : {}) })))
-      if (refused !== null) {
-        set({ nowRefused: refused })
-        return false
+      const answer = answerOf(await send('memory.now.change', change))
+      if (!current()) return null
+      const refused = refusalIn(answer)
+      if (answer.ok !== true) {
+        set({ nowRefused: refused ?? 'hobkin did not say the list changed.' })
+        return null
       }
-      void store.read()
-      return true
+      await store.read()
+      return current() ? answer : null
     } catch (error) {
-      set({ nowRefused: refusalWords(error) })
-      return false
+      if (current()) set({ nowRefused: refusalWords(error) })
+      return null
     } finally {
-      set({ nowBusy: false })
+      if (current()) set({ nowBusy: false })
     }
   }
 
@@ -157,32 +165,39 @@ export function createMemoryActions(store: MemoryStore, send: MemorySend) {
         setRefusal(key, 'That memory is not here any more.')
         return
       }
-      return sendSave(key, saveOf(draft, memory))
+      const version = store.getState().draftFrom[key]
+      if (!version || memory.version !== version) {
+        setRefusal(key, 'The memory changed or its original version is unavailable. Cancel this draft and open it again.')
+        return
+      }
+      return sendSave(key, { ...saveOf(draft, memory), version })
     },
 
     /** Make private, or Share with every agent: the memory saved as it is, but for that. */
-    async setPrivate(name: string, keepPrivate: boolean): Promise<void> {
+    async setPrivate(name: string, keepPrivate: boolean, expectedVersion?: string): Promise<void> {
       const memory = store.memoryNamed(name)
-      if (!memory) return
+      if (!memory?.version || (expectedVersion !== undefined && expectedVersion !== memory.version) || store.getState().drafts[name]) return
       return sendSave(name, saveOf({ ...draftOf(memory), private: keepPrivate }, memory))
     },
 
     /** Keep: a memory another session handed over, saved as it is by the user, so every agent may read it from now on. */
-    async keep(name: string): Promise<void> {
+    async keep(name: string, expectedVersion?: string): Promise<void> {
       const memory = store.memoryNamed(name)
-      if (!memory) return
+      if (!memory?.version || (expectedVersion !== undefined && expectedVersion !== memory.version) || !memory.unconfirmed || store.getState().drafts[name]) return
       return sendSave(name, saveOf(draftOf(memory), memory))
     },
 
     /** Forgets a memory. Its row stays where it was as one line with Undo until the page is left. */
-    async forget(name: string): Promise<void> {
+    async forget(name: string, expectedVersion?: string): Promise<void> {
       const memory = store.memoryNamed(name)
-      if (!memory || isBusy(name)) return
+      if (!memory?.version || (expectedVersion !== undefined && expectedVersion !== memory.version) || store.getState().drafts[name] || isBusy(name)) return
 
+      const generation = store.hostGeneration(), current = () => generation === store.hostGeneration()
       markBusy(name, true)
       setRefusal(name, null)
       try {
         const answer = answerOf(await send('memory.forget', { name, ...(memory.version ? { version: memory.version } : {}) }))
+        if (!current()) return
         const refused = refusalIn(answer)
         const change = changeIn(answer)
         if (refused !== null || change === null) {
@@ -195,20 +210,22 @@ export function createMemoryActions(store: MemoryStore, send: MemorySend) {
           saved: without(saved, name),
         }))
       } catch (error) {
-        setRefusal(name, refusalWords(error))
+        if (current()) setRefusal(name, refusalWords(error))
       } finally {
-        markBusy(name, false)
+        if (current()) markBusy(name, false)
       }
     },
 
     /** Brings back a memory forgotten on this page, in its place, then reads the list for it as kept. */
-    async undoForget(name: string): Promise<void> {
+    async undoForget(name: string, expectedChange?: string): Promise<void> {
       const lost = store.getState().forgotten[name]
-      if (!lost || isBusy(name)) return
+      if (!lost || (expectedChange !== undefined && expectedChange !== lost.change) || isBusy(name)) return
 
+      const generation = store.hostGeneration(), current = () => generation === store.hostGeneration()
       markBusy(name, true)
       try {
         const refused = refusalIn(answerOf(await send('memory.undo', { change: lost.change })))
+        if (!current()) return
         if (refused !== null) {
           setForgotten(name, refused)
           return
@@ -217,21 +234,23 @@ export function createMemoryActions(store: MemoryStore, send: MemorySend) {
         keepMemory(lost.entry)
         void store.read()
       } catch (error) {
-        setForgotten(name, refusalWords(error))
+        if (current()) setForgotten(name, refusalWords(error))
       } finally {
-        markBusy(name, false)
+        if (current()) markBusy(name, false)
       }
     },
 
     /** Takes back a save made on this page: an added memory goes, a changed one reads as it did. */
-    async undoSave(name: string): Promise<void> {
+    async undoSave(name: string, expectedChange?: string): Promise<void> {
       const change = store.getState().saved[name]
-      if (!change || isBusy(name)) return
+      if (!change || (expectedChange !== undefined && expectedChange !== change) || isBusy(name)) return
 
+      const generation = store.hostGeneration(), current = () => generation === store.hostGeneration()
       markBusy(name, true)
       setRefusal(name, null)
       try {
         const refused = refusalIn(answerOf(await send('memory.undo', { change })))
+        if (!current()) return
         if (refused !== null) {
           setRefusal(name, refused)
           return
@@ -239,20 +258,22 @@ export function createMemoryActions(store: MemoryStore, send: MemorySend) {
         set(({ saved }) => ({ saved: without(saved, name) }))
         void store.read()
       } catch (error) {
-        setRefusal(name, refusalWords(error))
+        if (current()) setRefusal(name, refusalWords(error))
       } finally {
-        markBusy(name, false)
+        if (current()) markBusy(name, false)
       }
     },
 
     /** A chat line's Undo: sent once, and the line then says it was undone or why it could not be. */
     async undoLine(change: string): Promise<void> {
       if (store.getState().lines[change]) return
-      const record = (undo: LineUndo) => set(({ lines }) => ({ lines: { ...lines, [change]: undo } }))
+      const generation = store.hostGeneration(), current = () => generation === store.hostGeneration()
+      const record = (undo: LineUndo) => { if (current()) set(({ lines }) => ({ lines: { ...lines, [change]: undo } })) }
 
       record({ state: 'sending' })
       try {
         const refused = refusalIn(answerOf(await send('memory.undo', { change })))
+        if (!current()) return
         if (refused !== null) {
           record({ state: 'refused', reason: refused })
           return
@@ -278,20 +299,25 @@ export function createMemoryActions(store: MemoryStore, send: MemorySend) {
         return
       }
 
-      const change = edit.item === null ? { action: 'add' as const, text } : { action: 'replace' as const, item: edit.item, text }
-      if (await sendNow(change)) store.nowCancel()
+      const change = edit.item === null ? { action: 'add' as const, text } : { action: 'replace' as const, item: edit.item, row: edit.row, text }
+      if (await sendNow({ ...change, version: edit.version })) store.nowCancel()
     },
 
-    /** Removes a Right now line. It stays where it was as one line with Undo until the page is left. */
+    /** Removes the exact row. Its receipt alone can undo that original change. */
     async nowRemove(item: string, index: number): Promise<void> {
-      if (!(await sendNow({ action: 'remove', item }))) return
-      set(({ nowRemoved }) => ({ nowRemoved: [...nowRemoved, { text: item, index }] }))
+      const version = store.getState().list?.nowVersion
+      const answer = await sendNow({ action: 'remove', item, row: index + 1, version })
+      if (!answer || typeof answer.receipt !== 'string' || typeof answer.nowVersion !== 'string') return
+      const receipt = answer.receipt, revision = answer.nowVersion
+      set({ nowRemoved: [{ text: item, index, receipt, version: revision }] })
     },
 
-    /** Puts a removed line back on the list. */
-    async nowUndoRemove(text: string): Promise<void> {
-      if (!(await sendNow({ action: 'add', text }))) return
-      set(({ nowRemoved }) => ({ nowRemoved: nowRemoved.filter((one) => one.text !== text) }))
+    /** Undo the specific removal, not an add of the same words after later changes. */
+    async nowUndoRemove(receipt: string): Promise<void> {
+      const removed = store.getState().nowRemoved.find(one => one.receipt === receipt)
+      if (!removed) return
+      if (!(await sendNow({ action: 'undo', receipt, version: removed.version }))) return
+      set(({ nowRemoved }) => ({ nowRemoved: nowRemoved.filter(one => one.receipt !== receipt) }))
     },
   }
 }

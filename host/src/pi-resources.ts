@@ -1,7 +1,8 @@
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { piAgentDirFor } from './integrations.ts'
-import type { ExtensionSource, PiExtension, PiPackageInfo } from './pi-extensions.ts'
+import type { ExtensionIdentity, ExtensionSource, PiExtension, PiPackageInfo } from './pi-extensions.ts'
+import { scrubText } from '#shared/integrations/redact.ts'
 import { loadPiCodingAgent, piCodingAgentFile } from './pi.ts'
 import type { PiSkill, SkillSource } from './skills.ts'
 
@@ -47,6 +48,8 @@ interface PiPackageManager {
   listConfiguredPackages(): { source: string; scope: 'user' | 'project'; installedPath?: string }[]
   checkForAvailableUpdates(): Promise<{ source: string }[]>
   parseSource?(source: string): PiParsedSource
+  /** Pi's legacy machine-global npm fallback, independently of the selected agent directory. */
+  getLegacyGlobalNpmInstallPath?(source: PiParsedSource): string | undefined
 }
 
 interface PiLoadedSkills {
@@ -97,7 +100,7 @@ interface PiView {
 }
 
 /** Pi's settings and package manager at `agentDir`, and `pi config`'s own turn off or on, over Pi's code loaded once. */
-async function piAt({ agentDir, cwd }: { agentDir: string; cwd: string }) {
+async function piAt({ agentDir, cwd, isolatePackages = false }: { agentDir: string; cwd: string; isolatePackages?: boolean }) {
   const [sdk, selector, builtIns] = (await Promise.all([
     loadPiCodingAgent(),
     import(piCodingAgentFile('./modes/interactive/components/config-selector.js')),
@@ -112,6 +115,11 @@ async function piAt({ agentDir, cwd }: { agentDir: string; cwd: string }) {
     const problems = settings.drainErrors().map(({ error }) => `Pi could not read its settings: ${error.message}`)
     const manager = new sdk.DefaultPackageManager({ cwd, agentDir, settingsManager: settings, builtinExtensions })
     if (typeof manager.parseSource !== 'function') throw Error('this Pi reads package sources in a way hobkin does not know')
+    if (isolatePackages) {
+      if (typeof manager.getLegacyGlobalNpmInstallPath !== 'function') throw Error('This Pi cannot isolate the selected agent package root.')
+      // A scripted agent cannot discover or mutate a same-name package in the desktop user's global npm tree.
+      manager.getLegacyGlobalNpmInstallPath = () => undefined
+    }
     return { settings, manager, problems }
   }
 
@@ -133,10 +141,23 @@ async function piAt({ agentDir, cwd }: { agentDir: string; cwd: string }) {
   }
 
   /** What `pi config` does when space is pressed on this resource: the entry it writes, through Pi's settings code. */
-  const setEnabled = async (type: 'skills' | 'extensions', path: string, on: boolean): Promise<void> => {
-    const { settings, resolved, problems } = await read()
+  const setEnabled = async (type: 'skills' | 'extensions', path: string, on: boolean, expected?: ExtensionIdentity, expectedSkill?: PiSkill): Promise<void> => {
+    const { settings, manager, resolved, problems } = await read()
     // Pi does not write a settings file it could not read, so the reason goes back instead.
     if (problems.length > 0) throw Error(problems.join(' '))
+    if (type === 'extensions' && expected) {
+      const found = resolved.extensions.filter(resource => resource.path === path)
+      const resource = found.length === 1 ? found[0] : undefined
+      const source = resource?.metadata.origin === 'package' ? resource.metadata.source : null
+      const pkg = source === null ? undefined : packagesOf(manager).find(p => p.source === source)
+      const version = pkg?.folder ? versionIn(pkg.folder) : null
+      if (!resource || extensionOrigin(resource) !== expected.from || (source===null?null:scrubText(source)) !== expected.package || resource.enabled !== expected.on || version !== expected.version) throw Error('The discovered extension changed since it was selected.')
+    }
+
+    if (type === 'skills' && expectedSkill) {
+      const found = projectSkills(sdk, cwd, agentDir, resolved, manager).filter(skill => skill.path === path)
+      if (found.length !== 1 || JSON.stringify(found[0]) !== JSON.stringify(expectedSkill)) throw Error('The discovered skill changed since it was selected.')
+    }
 
     // `pi config`'s own screen, built but never drawn or closed, for its list and the toggle behind its space key.
     const terminalRows = 24
@@ -245,9 +266,13 @@ function extensionName({ path, metadata }: PiResolvedResource): string {
 
 /** The start of a file, at most `limit` bytes. */
 function readStart(path: string, limit: number): { text: string; cut: boolean } {
-  const descriptor = openSync(path, 'r')
+  const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
-    const size = fstatSync(descriptor).size
+    const stat = fstatSync(descriptor)
+    if (!stat.isFile() || realpathSync(path) !== path) throw Error('The discovered resource is not a regular canonical file.')
+    const current = statSync(path)
+    if (current.dev !== stat.dev || current.ino !== stat.ino) throw Error('The discovered resource changed before reading.')
+    const size = stat.size
     const buffer = Buffer.alloc(Math.min(size, limit))
     const read = readSync(descriptor, buffer, 0, buffer.length, 0)
     return { text: buffer.subarray(0, read).toString('utf8'), cut: size > limit }
@@ -256,48 +281,53 @@ function readStart(path: string, limit: number): { text: string; cut: boolean } 
   }
 }
 
-/** Pi's skills in `agentDir`: every one `pi config` lists for the user, each as Pi's own `loadSkills` reads it. */
-export async function piSkillSource({ agentDir, cwd }: { agentDir: string; cwd: string }): Promise<SkillSource> {
-  const pi = await piAt({ agentDir, cwd })
-  const loadSkills = (skillPaths: string[]) => pi.sdk.loadSkills({ cwd, agentDir, skillPaths, includeDefaults: false })
+/** Project the exact same Pi reading for discovery and for revalidation in the selector write. */
+function projectSkills(sdk:PiResourcesSdk, cwd:string, agentDir:string, resolved:PiResolvedPaths, manager:PiPackageManager): PiSkill[] {
+  const loadSkills = (skillPaths: string[]) => sdk.loadSkills({ cwd, agentDir, skillPaths, includeDefaults: false })
+  const names = new Map(packagesOf(manager).map(({ source, name }) => [source, name]))
+  // Read one file at a time to retain shadowed and invalid resources in Pi's list.
+  const files = resolved.skills.map((resource) => {
+    const file = skillFile(resource.path)
+    const one = loadSkills([file])
+    return { resource, file, skill: one.skills[0] ?? null, diagnostics: one.diagnostics }
+  })
+  const together = loadSkills(files.filter(({ resource }) => resource.enabled).map(({ file }) => file))
+  const shadowedBy = keptInstead(together.diagnostics)
+  return files.map(({ resource, file, skill, diagnostics }): PiSkill => ({
+    path: resource.path,
+    file: realFile(file),
+    enabled: resource.enabled,
+    from: skillOrigin(resource, agentDir),
+    package: packageOf(resource, names),
+    name: skill?.name ?? fallbackName(file),
+    description: skill?.description ?? '',
+    commandOnly: skill?.disableModelInvocation ?? false,
+    shadowedBy: shadowedBy.get(file) ?? null,
+    problem: skill ? null : problemIn(diagnostics),
+  }))
+}
 
+/** Pi's skills in `agentDir`: every one `pi config` lists for the user, each as Pi's own `loadSkills` reads it. */
+export async function piSkillSource({ agentDir, cwd, isolatePackages = true }: { agentDir: string; cwd: string; isolatePackages?: boolean }): Promise<SkillSource> {
+  const pi = await piAt({ agentDir, cwd, isolatePackages })
   return {
     settingsPath: pi.settingsPath,
     list: async () => {
       const { resolved, manager, problems } = await pi.read()
-      const names = new Map(packagesOf(manager).map(({ source, name }) => [source, name]))
-      // One file at a time, so each says what Pi reads in it even when another has its name.
-      const files = resolved.skills.map((resource) => {
-        const file = skillFile(resource.path)
-        const one = loadSkills([file])
-        return { resource, file, skill: one.skills[0] ?? null, diagnostics: one.diagnostics }
-      })
-      // Then the ones that are on, together and in Pi's order, as Pi loads them: the first of a name is the one it keeps.
-      const together = loadSkills(files.filter(({ resource }) => resource.enabled).map(({ file }) => file))
-      const shadowedBy = keptInstead(together.diagnostics)
-
-      const skills = files.map(({ resource, file, skill, diagnostics }): PiSkill => ({
-        path: resource.path,
-        file: realFile(file),
-        enabled: resource.enabled,
-        from: skillOrigin(resource, agentDir),
-        package: packageOf(resource, names),
-        name: skill?.name ?? fallbackName(file),
-        description: skill?.description ?? '',
-        commandOnly: skill?.disableModelInvocation ?? false,
-        shadowedBy: shadowedBy.get(file) ?? null,
-        problem: skill ? null : problemIn(diagnostics),
-      }))
-      return { skills, problems }
+      return { skills: projectSkills(pi.sdk,cwd,agentDir,resolved,manager), problems }
     },
-    setEnabled: (path, on) => pi.setEnabled('skills', path, on),
-    read: (path, limit) => readStart(skillFile(path), limit),
+    setEnabled: (path, on, expectedSkill) => pi.setEnabled('skills', path, on, undefined, expectedSkill),
+    read: (path, limit, expectedFile) => {
+      const file = realpathSync(skillFile(path))
+      if (expectedFile !== undefined && file !== expectedFile) throw Error('The discovered skill now resolves to a different file.')
+      return readStart(file, limit)
+    },
   }
 }
 
 /** Pi's packages and extensions in `agentDir`, as `pi config` lists them for the user, and Pi's own check for updates. */
-export async function piExtensionSource({ agentDir, cwd }: { agentDir: string; cwd: string }): Promise<ExtensionSource> {
-  const pi = await piAt({ agentDir, cwd })
+export async function piExtensionSource({ agentDir, cwd, isolatePackages = true }: { agentDir: string; cwd: string; isolatePackages?: boolean }): Promise<ExtensionSource> {
+  const pi = await piAt({ agentDir, cwd, isolatePackages })
 
   return {
     settingsPath: pi.settingsPath,
@@ -327,7 +357,7 @@ export async function piExtensionSource({ agentDir, cwd }: { agentDir: string; c
       )
       return { packages, extensions, problems }
     },
-    setEnabled: (path, on) => pi.setEnabled('extensions', path, on),
+    setEnabled: (path, on, expected) => pi.setEnabled('extensions', path, on, expected),
     updates: async () => {
       // Offline, Pi checks nothing (its own reading of PI_OFFLINE), and "no update found" would then be wrong.
       const offline = /^(1|true|yes)$/i.test(process.env.PI_OFFLINE ?? '')
@@ -351,10 +381,10 @@ async function agentDirFor({ live, root }: { live: boolean; root: string }): Pro
 
 export async function piSkillSourceFor(where: { live: boolean; root: string }): Promise<SkillSource> {
   const agentDir = await agentDirFor(where)
-  return piSkillSource({ agentDir, cwd: agentDir })
+  return piSkillSource({ agentDir, cwd: agentDir, isolatePackages: !where.live || Boolean(process.env.PI_CODING_AGENT_DIR) })
 }
 
 export async function piExtensionSourceFor(where: { live: boolean; root: string }): Promise<ExtensionSource> {
   const agentDir = await agentDirFor(where)
-  return piExtensionSource({ agentDir, cwd: agentDir })
+  return piExtensionSource({ agentDir, cwd: agentDir, isolatePackages: !where.live || Boolean(process.env.PI_CODING_AGENT_DIR) })
 }

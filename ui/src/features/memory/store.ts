@@ -55,6 +55,8 @@ export interface LineUndo {
 export interface NowEdit {
   item: string | null
   text: string
+  row?: number
+  version?: string
 }
 
 export interface MemoryState {
@@ -82,7 +84,7 @@ export interface MemoryState {
   nowBusy: boolean
   nowRefused: string | null
   /** Right now lines removed while the page is open, where they were, so each can be put back. */
-  nowRemoved: readonly { text: string; index: number }[]
+  nowRemoved: readonly { text: string; index: number; receipt: string; version: string }[]
   /** The page is showing. */
   open: boolean
   /** The stamp changed while a row was being edited: read once it closes. */
@@ -120,7 +122,7 @@ export function without<Value>(record: Readonly<Record<string, Value>>, key: str
 
 /**
  * The memory changed after its row was opened for editing (another agent, or another window, saved it meanwhile). The
- * row then shows what it says now under the draft, and Save puts the draft in its place.
+ * row then shows what it says now under the draft; saving stays bound to the original version.
  */
 export function changedMeanwhile(state: Pick<MemoryState, 'drafts' | 'draftFrom'>, memory: MemoryEntry): boolean {
   const openedFrom = state.draftFrom[memory.name]
@@ -140,6 +142,7 @@ export const draftOf = (memory: MemoryEntry): MemoryDraft => ({
 export function createMemoryStore({ send }: { send: MemorySend }) {
   const store = createStore<MemoryState>(() => INITIAL)
   let reads = 0
+  let generation = 0
 
   const editing = (state: MemoryState) => Object.keys(state.drafts).length > 0 || state.nowEdit !== null
 
@@ -169,6 +172,7 @@ export function createMemoryStore({ send }: { send: MemorySend }) {
     read,
     settled,
     memoryNamed,
+    hostGeneration: () => generation,
     /** The page came into view: it reads the list. */
     opened() {
       store.setState({ open: true })
@@ -189,12 +193,14 @@ export function createMemoryStore({ send }: { send: MemorySend }) {
     },
     /** The window found or lost its host: the list it showed is another one's, so it is read again. */
     hostChanged() {
-      store.setState({ list: null, problem: null, forgotten: {}, saved: {}, nowRemoved: [], lines: {} })
+      ++generation
+      ++reads
+      store.setState({ list: null, problem: null, forgotten: {}, saved: {}, nowRemoved: [], nowEdit: null, nowBusy: false, nowRefused: null, lines: {}, drafts: {}, draftFrom: {}, refused: {}, busy: {}, reading: false })
       if (store.getState().open) void read()
     },
-    edit(name: string) {
+    edit(name: string, expectedVersion?: string) {
       const memory = memoryNamed(name)
-      if (!memory) return
+      if (!memory?.version || (expectedVersion !== undefined && expectedVersion !== memory.version) || store.getState().drafts[name] || store.getState().busy[name]) return
       store.setState(({ drafts, draftFrom, refused }) => ({
         drafts: { ...drafts, [name]: draftOf(memory) },
         draftFrom: memory.version ? { ...draftFrom, [name]: memory.version } : without(draftFrom, name),
@@ -224,8 +230,10 @@ export function createMemoryStore({ send }: { send: MemorySend }) {
     sought() {
       store.setState({ seek: null })
     },
-    nowStart(item: string | null) {
-      store.setState({ nowEdit: { item, text: item ?? '' }, nowRefused: null })
+    nowStart(item: string | null, index?: number) {
+      const { list } = store.getState()
+      const row = item === null ? undefined : index === undefined ? (list?.now?.indexOf(item) ?? -1) + 1 : index + 1
+      store.setState({ nowEdit: { item, text: item ?? '', row, version: list?.nowVersion }, nowRefused: null })
     },
     nowType(text: string) {
       store.setState(({ nowEdit }) => (nowEdit ? { nowEdit: { ...nowEdit, text } } : {}))

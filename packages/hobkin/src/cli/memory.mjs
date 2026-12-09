@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileVersion } from './file-version.mjs';
 import { Type } from 'typebox';
 import { Check } from 'typebox/value';
 import { defineTool } from '@earendil-works/pi-coding-agent';
@@ -25,16 +26,28 @@ const parameters = Type.Object({
 const memoryPath = root => join(root, 'memory.md');
 const bulletList = items => items.map(item => `- ${item}`).join('\n');
 
-function storedItems(root) {
-  const file = memoryPath(root);
-  const stat = lstatSync(file, { throwIfNoEntry: false });
-  if (!stat) return [];
-  if (!stat.isFile() || stat.size > MAX_FILE_BYTES) throw Error('Memory must be a regular bounded file.');
-  return readFileSync(file, 'utf8')
-    .split('\n')
+function parseItems(body) {
+  return body.toString('utf8').split('\n')
     .map(entry => entry.replace(/^\s*[-*]\s+/, '').trim())
     .filter(Boolean);
 }
+
+/** The file revision and exact bytes are read together. File identity prevents an old receipt
+ * from becoming current again if a later writer happens to restore the same words. */
+export function memoryListSnapshot(root) {
+  const file = memoryPath(root);
+  const identity = fileVersion(file);
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (stat && (!stat.isFile() || stat.size > MAX_FILE_BYTES)) throw Error('Memory must be a regular bounded file.');
+  const body = stat ? readFileSync(file) : Buffer.alloc(0);
+  // If no list exists, the containing directory's revision also notices an intervening creation/deletion.
+  const parent = stat ? null : lstatSync(root, { bigint: true, throwIfNoEntry: false });
+  if (body.length > MAX_FILE_BYTES || fileVersion(file) !== identity) throw Error('The list changed while it was read.');
+  const missing = parent ? `missing:${parent.dev}:${parent.ino}:${parent.mtimeNs}:${parent.ctimeNs}` : 'missing';
+  return { body, items: parseItems(body), missing: !stat, version: createHash('sha256').update(identity ?? missing).update(body).digest('hex') };
+}
+
+const storedItems = root => memoryListSnapshot(root).items;
 
 /** The bounded list agents see. A hand-edited file may hold more. */
 export const readMemory = root => storedItems(root)
@@ -66,11 +79,49 @@ function applyChange(items, { action, item, text }) {
 /** Every item the list holds as written, for the window, which changes one by its exact text. */
 export const readMemoryItems = root => storedItems(root);
 
-/** A fingerprint of the list's file as it is now, empty or missing alike, so a change made meanwhile is not lost. */
-export const memoryListVersion = root => {
-  const stat = lstatSync(memoryPath(root), { throwIfNoEntry: false });
-  return createHash('sha256').update(stat?.isFile() ? readFileSync(memoryPath(root)) : '').digest('hex');
-};
+/** A fingerprint of the list's file revision, so a change made meanwhile is not lost. */
+export const memoryListVersion = root => memoryListSnapshot(root).version;
+
+/** Write only the exact observed revision and return the resulting snapshot. */
+export function writeMemoryListSnapshot(root, before, body) {
+  if (Buffer.byteLength(body) > MAX_FILE_BYTES) throw Error('Memory must be a regular bounded file.');
+  if (memoryListVersion(root) !== before.version) throw Error('The list changed since you opened it.');
+  writePrivate(memoryPath(root), body, () => {
+    // The private temporary file itself advances a directory's missing-list revision. A file appearing before
+    // commit is still a conflict; a present list can use its full revision throughout.
+    if (before.missing ? lstatSync(memoryPath(root), { throwIfNoEntry: false }) : memoryListVersion(root) !== before.version) {
+      throw Error('The list changed since you opened it.');
+    }
+  });
+  const after = memoryListSnapshot(root);
+  if (!after.body.equals(Buffer.from(body))) throw Error('The list changed after the write.');
+  return after;
+}
+
+/** Exact native selection, with one-based row and words from that revision. */
+export function nativeMemoryListChange(root, before, { action, row, item, text }) {
+  const request = { action, ...(item === undefined ? {} : { item }), ...(text === undefined ? {} : { text }) };
+  if (!Check(parameters, request) || (action !== 'remove' && !text?.trim())
+    || (action !== 'add' && !item)) throw Error(`Invalid memory change: use one line of at most ${MAX_ITEM_LENGTH} characters; replace and remove need the exact item.`);
+  const next = [...before.items];
+  if (action === 'add') {
+    if (row !== undefined || item !== undefined) throw Error('Add does not name a row.');
+    if (next.length >= MAX_ITEMS) throw Error(`Memory is full at ${MAX_ITEMS} items. Replace or remove one first.`);
+    next.push(text.trim());
+  } else {
+    if (row === undefined) {
+      // Older native callers supplied words alone. Never change several equal rows.
+      const matches = next.flatMap((entry, index) => entry === item ? [index + 1] : []);
+      if (matches.length !== 1) throw Error('Memory has no item with that exact text, or it names more than one row.');
+      row = matches[0];
+    }
+    if (!Number.isSafeInteger(row) || row < 1 || row > next.length || next[row - 1] !== item) throw Error('Memory has no item with that exact text at the selected row.');
+    if (action === 'remove') next.splice(row - 1, 1);
+    else next[row - 1] = text.trim();
+  }
+  if (next.length === before.items.length && next.every((entry, index) => entry === before.items[index])) throw Error('Nothing changed.');
+  return writeMemoryListSnapshot(root, before, next.length ? `${bulletList(next)}\n` : '');
+}
 
 /** One change to the list by the tool's rules, written at once. It answers the items the list holds after it. */
 export function changeMemoryList(root, request) {

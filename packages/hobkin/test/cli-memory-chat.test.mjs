@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { atomicJson, initialize } from '../src/cli/config.mjs';
 import { HobkinApplication } from '../src/cli/application.mjs';
-import { addMemory } from '../src/cli/memories.mjs';
+import { addMemory, changeMemory, publicMemoryLineOffers, supersedeMemory } from '../src/cli/memories.mjs';
 import { memoryList, memorySave, memoryUndo } from '../src/cli/memory-window.mjs';
 import { fakePi } from './helpers/pi-session.mjs';
 
@@ -72,5 +72,53 @@ test('the main chat keeping a memory another session handed over says it was kep
   assert.deepEqual(lines.map(({ content, memory }) => [content, memory.did]), [
     ['hobkin kept: Prefers trains under 600 km. Every agent hobkin runs reads it now.', 'changed'],
     ['hobkin changed: Prefers trains under 600 km', 'changed'],
+  ]);
+});
+
+test('native memory-line offers expose only current changes positively proved public', async t => {
+  const { root } = await open(t);
+  let now = Date.parse('2026-01-01T00:00:00Z');
+  const tick = () => (now += 1000);
+  const add = (name, description, fields = {}, actor = {}) => addMemory(root, {
+    name, kind: 'project', description, ...fields,
+  }, { by: { kind: 'user' }, now: tick(), ...actor });
+  const line = ({ name, change, did }) => ({ role: 'notice', tone: 'quiet', content: `Changed ${name}`, memory: { name, change, did } });
+
+  const eligible = add('public-plan', 'Blue lanterns mark the Tuesday reading circle');
+  const superseded = add('old-plan', 'Copper compass guides the winter packing list');
+  add('replacement-plan', 'Amber notebook records the spring packing list');
+  supersedeMemory(root, 'old-plan', { supersededBy: 'replacement-plan' }, { by: { kind: 'user' }, now: tick() });
+
+  const legacy = add('legacy-note', 'Quiet observatory keeps a record of meteor showers');
+  const changesPath = join(root, 'memories', 'changes.jsonl');
+  const records = readFileSync(changesPath, 'utf8').trimEnd().split('\n').map(source => JSON.parse(source));
+  const legacyRecord = records.find(record => record.id === legacy.change);
+  delete legacyRecord.windowPublic;
+  writeFileSync(changesPath, `${records.map(record => JSON.stringify(record)).join('\n')}\n`);
+
+  const privateMemory = add('private-note', 'Violet key belongs in the locked drawer', { private: true });
+  const unconfirmed = add('unconfirmed-note', 'Silver kite waits by the northern window', {}, { unconfirmed: true });
+
+  add('public-to-private', 'Canvas map marks the west garden gate');
+  const privateTransition = changeMemory(root, 'public-to-private', { private: true }, { by: { kind: 'user' }, now: tick() });
+  add('private-to-public', 'Granite bowl stands beside the studio entrance', { private: true });
+  const publicTransition = changeMemory(root, 'private-to-public', { private: false }, { by: { kind: 'user' }, now: tick() });
+
+  const stamp = '0123456789abcdef';
+  const input = [
+    { role: 'user', content: 'A non-memory message stays unchanged.' },
+    line({ name: 'public-plan', change: eligible.change, did: 'added' }),
+    line({ name: 'old-plan', change: superseded.change, did: 'added' }),
+    line({ name: 'legacy-note', change: legacy.change, did: 'added' }),
+    line({ name: 'private-note', change: privateMemory.change, did: 'added' }),
+    line({ name: 'unconfirmed-note', change: unconfirmed.change, did: 'added' }),
+    line({ name: 'public-to-private', change: privateTransition.change, did: 'changed' }),
+    line({ name: 'private-to-public', change: publicTransition.change, did: 'changed' }),
+  ];
+  const actual = publicMemoryLineOffers(root, input, stamp, now);
+  assert.deepEqual(actual, [
+    input[0],
+    { ...input[1], memory: { ...input[1].memory, windowOffer: stamp } },
+    ...input.slice(2),
   ]);
 });

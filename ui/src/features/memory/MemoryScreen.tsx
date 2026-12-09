@@ -1,6 +1,7 @@
 import { Plus, Search } from 'lucide-react'
 import { motion } from 'motion/react'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { mountMemoryDrive } from '@/app/memory-window-drive.ts'
 import { MEMORY_KINDS, MEMORY_NOW_MAX, type MemoryEntry, type MemoryKind, type MemoryList } from '#shared/protocol/memory.ts'
 import { Hero, Rise } from '@/app/Reveal.tsx'
 import { SCREEN_COLUMN, SCREEN_SCROLLER } from '@/app/screen-layout.ts'
@@ -44,6 +45,8 @@ export function MemoryScreen() {
   const adding = useMemory((state) => state.drafts[NEW_DRAFT] !== undefined)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<MemoryFilter>('all')
+  const committedSelection = useRef({ filter, query })
+  useLayoutEffect(() => { committedSelection.current = { filter, query } }, [filter, query])
   const [notice, setNotice] = useState<string | null>(null)
   const root = useRef<HTMLDivElement | null>(null)
   const scroller = useRef<HTMLDivElement | null>(null)
@@ -54,6 +57,10 @@ export function MemoryScreen() {
   const today = useMemo(() => todayOf(new Date(at.now)), [at])
 
   useLanding(root, scroller)
+  useLayoutEffect(() => {
+    if (!root.current) return
+    return mountMemoryDrive({ root: root.current, current: () => committedSelection.current, select: (nextFilter, nextQuery) => { setFilter(nextFilter); setQuery(nextQuery) } })
+  }, [])
 
   // A memory forgotten here stays in its place, as one line, until the page is left.
   const memories = useMemo(() => {
@@ -97,7 +104,7 @@ export function MemoryScreen() {
   const searching = query.trim().length > 0
 
   return (
-    <div ref={root} tabIndex={-1} onKeyDown={onKeyDown} className="relative h-full outline-none">
+    <div ref={root} data-memory-page="" data-ui-drive-private="" tabIndex={-1} onKeyDown={onKeyDown} className="relative h-full outline-none">
       <div ref={scroller} className={`${SCREEN_SCROLLER} pb-12`}>
         {/* The page loads on demand and may arrive after the canvas has played its entrance, so it starts its own. */}
         <motion.div variants={pieces} initial="enter" animate="center" className={`flex flex-col gap-8 ${SCREEN_COLUMN}`}>
@@ -121,7 +128,7 @@ export function MemoryScreen() {
                     className="h-8 w-full max-w-[360px] rounded-full border border-input bg-surface pr-3 pl-8 text-[13px] outline-offset-2 placeholder:text-muted-foreground/70"
                   />
                 </label>
-                <Button data-key-stop="" disabled={!canAdd} onClick={() => memoryStore.add(kindToAdd(filter))}>
+                <Button data-key-stop="" data-memory-new="" disabled={!canAdd} onClick={() => memoryStore.add(kindToAdd(filter))}>
                   <Plus aria-hidden="true" />
                   Add a memory
                 </Button>
@@ -269,7 +276,7 @@ function NewMemory() {
   if (!draft) return null
   const dirty = draft.description !== BLANK.description || draft.text !== BLANK.text || draft.until !== BLANK.until || draft.private !== BLANK.private
   return (
-    <section ref={field} aria-label="New memory" className="flex flex-col gap-3">
+    <section ref={field} data-memory-new-editor="" aria-label="New memory" className="flex flex-col gap-3">
       <h3 className="eyebrow">New memory</h3>
       <div className="rounded-[22px] bg-background p-4 ring-1 ring-border-strong/50">
         <MemoryEditor

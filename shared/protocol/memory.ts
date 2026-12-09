@@ -110,7 +110,11 @@ export type MemoryUndone = { ok: true } | { ok: false; reason: string }
 
 /** What `memory.now.change` takes: one change to the "right now" list, by the main chat's own rules for it. */
 export interface MemoryNowChange {
-  action: 'add' | 'replace' | 'remove'
+  action: 'add' | 'replace' | 'remove' | 'undo'
+  /** One-based row from the observed list; older callers supplied only its exact words. */
+  row?: number
+  /** The original native change receipt, for undo only. */
+  receipt?: string
   /** The item as it reads now, for `replace` and `remove`. */
   item?: string
   /** The new words, for `add` and `replace`. */
@@ -119,7 +123,7 @@ export interface MemoryNowChange {
 }
 
 /** What `memory.now.change` answers with: the list as it stands after the change, or why it was refused, in plain words. */
-export type MemoryNowChanged = { ok: true; now?: readonly string[]; nowVersion?: string } | { ok: false; reason: string }
+export type MemoryNowChanged = { ok: true; now?: readonly string[]; nowVersion?: string; receipt?: string } | { ok: false; reason: string }
 
 /**
  * On a chat line hobkin posts when an agent adds, changes or forgets a memory: which one and the change's id, so the
@@ -129,6 +133,8 @@ export interface MemoryNote {
   change: string
   name: string
   did?: 'added' | 'changed' | 'forgot' | 'restored'
+  /** Native snapshot stamp proving this exact change is current and public; absent for unclassified or private lines. */
+  windowOffer?: string
 }
 
 /** The most memories a home keeps, and so the most the window is given. */
@@ -283,5 +289,5 @@ export function readMemoryNote(value: unknown): MemoryNote | undefined {
   const change = idOf(value.change)
   const name = nameOf(value.name)
   if (!change || !name) return undefined
-  return present<MemoryNote>({ change, name, did: oneOf(DIDS, value.did) })
+  return present<MemoryNote>({ change, name, did: oneOf(DIDS, value.did), windowOffer: idOf(value.windowOffer) })
 }

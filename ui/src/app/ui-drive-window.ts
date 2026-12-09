@@ -1,4 +1,8 @@
 import { useTiers } from '@/features/tiers/store.ts'
+import {dispatchSkillsDrive} from './skills-window-drive.ts'
+import {dispatchExtensionsDrive} from './extensions-window-drive.ts'
+import {dispatchMemoryDrive} from './memory-window-drive.ts'
+import {dispatchMemoryNowDrive} from './memory-now-window-drive.ts'
 import { driveMountedBackup } from '@/features/settings/backup-window.ts'
 import { isPetsAction } from 'hobkin/src/cli/pets-settings-contract.mjs'
 import { isThemesAction } from 'hobkin/src/cli/themes-settings-contract.mjs'
@@ -170,6 +174,10 @@ function observe(page: Document): UiDriveObservation {
   const workMenu = screen === 'work' && visible && content && !hold && !native && !useSetup.getState().open && !useTour.getState().open && !useVoice.getState().open && !useView.getState().veil && !useView.getState().spotlight && overlayStack.length === 1 && sheet?.kind === 'menu' && drawn(sheet.node) && reachable(sheet.node) &&
     ![...page.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"], [role="listbox"]')].some(node=>node!==sheet.node && !node.matches('[data-agents-dock]') && (drawn(node,true) || node.matches('dialog[open]') || node.getClientRects().length>0 && node.hasAttribute('data-starting-style')))
     ? sheet.node.getAttribute('data-work-try-popup') ?? undefined : undefined
+  // Only the human-open, sole public Memory row popup may be used for a closed memory control.
+  // The row/receipt/trigger association is verified separately by the Memory feature.
+  const memoryMenu=screen==='memory'&&visible&&content&&!hold&&!native&&protection==='menu'&&!useView.getState().spotlight&&overlayStack.length===1&&sheet?.kind==='menu'&&sheet.node.matches('[data-memory-menu][role="menu"][data-open]:not([data-closed])')&&drawn(sheet.node)&&reachable(sheet.node)&&
+    ![...page.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"], [role="listbox"]')].some(node=>node!==sheet.node&&!node.matches('[data-agents-dock]')&&(drawn(node,true)||node.matches('dialog[open]')||node.getClientRects().length>0&&node.hasAttribute('data-starting-style')))?sheet.node:undefined
   const registered=mountedReviewWorkspace()
   const reviewRoot=registered?.workspaceRoot?.()
   const reviewHost=hostStore.getState()
@@ -190,18 +198,18 @@ function observe(page: Document): UiDriveObservation {
     if (!disabled && !reachable(element)) return
     controls.push({ key, owner: element, role: 'button', label, disabled })
   }
-  if (owner && !overlay && screen !== 'connect') {
+  if (owner && !overlay && screen !== 'connect' && screen!=='memory') {
     for (const [id, label] of TABS) add(nav, `button[data-ui-drive-tab="${id}"]`, id, label)
     add(page.querySelector('[data-chat-side]'), 'button[aria-label="Settings"]', 'settings', 'Settings')
     if (screen === 'settings') add(owner, 'button[data-opens="integrations"]', 'integrations', 'Integrations')
   }
   const selectedRoot = owner?.firstElementChild
-  const selected = drawn(selectedRoot) ? selectedRoot.getAttribute('data-ui-drive-selection') : null
+  const selected = screen!=='memory' && drawn(selectedRoot) ? selectedRoot.getAttribute('data-ui-drive-selection') : null
   const agent = screen === 'agent' && key?.startsWith('agent:') ? key.slice(6) : null
   const showingAgent = agent && [...(owner?.querySelectorAll<HTMLElement>('[data-ui-drive-shown-agent], [data-agent-pane]') ?? [])].some(node => (node.dataset.uiDriveShownAgent ?? node.dataset.agentPane) === agent && drawn(node))
   const selection = selected ? `${screen}:${selected}` : showingAgent ? `agent:${agent}` : null
   const host = hostStore.getState()
-  const canObserve = Boolean(owner && !overlay && !overlayStack.length && screen !== 'connect' && isLive(host) && host.snapshotReady && host.snapshot.connection === 'connected')
+  const canObserve = Boolean(screen!=='memory' && owner && !overlay && !overlayStack.length && screen !== 'connect' && isLive(host) && host.snapshotReady && host.snapshot.connection === 'connected')
   const states = owner && canObserve && screen === 'reports' ? observedControls(owner, drawn, reachable, page.hasFocus() ? page.activeElement : null) : undefined
   const selectedTab = owner && canObserve ? observedTab(nav, owner, screen, drawn, reachable) : undefined
   const selectedEntity = owner && canObserve ? observedEntity(owner, screen, selection, drawn) ?? (showingAgent && agent ? {kind: 'agent' as const, id: agent} : undefined) : undefined
@@ -216,7 +224,7 @@ function observe(page: Document): UiDriveObservation {
     page.hasFocus() && page.activeElement && drawn(page.activeElement) && layers.top.node.contains(page.activeElement) ? 'overlay' : null :
     pane === 'overlay' ? pane : null
   return { canvasWindowClear: Boolean(visible && !hold && !protection && !overlayStack.length), screen: content ? screen : 'unavailable', routeKey: content ? key : undefined, owner, visible, focus, overlay, selection, controls, shortcuts,
-    reviewSeat:mountedReview,reviewIdentity,reviewPanel, workSheet, workMenu, overlayStack: visible ? overlayStack : undefined, selectedTab, selectedEntity, controlStates: states?.states, focusedControl: states?.focus }
+    reviewSeat:mountedReview,reviewIdentity,reviewPanel, memoryMenu, workSheet, workMenu, overlayStack: visible ? overlayStack : undefined, selectedTab, selectedEntity, controlStates: states?.states, focusedControl: states?.focus }
 }
 
 /** Install once per authenticated UI socket. Its caller must dispose this adapter when the socket/owner changes. */
@@ -395,6 +403,10 @@ export function createMountedUiDrive(page: Document = document) {
     openCanvas: (id, before, mayAct, pane) => openMountedCanvas(id, before, page, node => drawn(node) && reachable(node), mayAct, pane),
     openGoalWindow:({kind,...destination},before,mayAct)=>openMountedGoal(destination,before,page,drawn,reachable,mayAct),
     openProjectWindow: ({kind,...destination}, before, mayAct) => openMountedProject(destination,before,page,drawn,reachable,mayAct),
+    skillsDrive:(action,mayAct)=>dispatchSkillsDrive(action,mayAct,(screen,root)=>{const state=observe(page);return state.screen===screen&&Boolean(state.owner)&&state.visible&&!state.overlay&&!state.overlayStack?.length&&!state.surface&&(!root||drawn(root)&&root.ownerDocument===page)}),
+    extensionsDrive:(action,mayAct)=>dispatchExtensionsDrive(action,mayAct,screen=>{const state=observe(page);return state.screen===screen&&Boolean(state.owner)&&state.visible&&!state.overlay&&!state.overlayStack?.length&&!state.surface}),
+    memoryDrive:(action,mayAct,popup)=>dispatchMemoryDrive(action,mayAct,(screen,menu,root)=>{const state=observe(page);return state.screen===screen&&Boolean(state.owner)&&state.visible&&!state.surface&&(!root||drawn(root)&&(state.owner as HTMLElement).contains(root)&&root.ownerDocument===page)&&(menu?state.memoryMenu===menu:!state.overlay&&!state.overlayStack?.length)},popup),
+    memoryNowDrive:(action,mayAct)=>dispatchMemoryNowDrive(action,mayAct,screen=>{const state=observe(page);return state.screen===screen&&Boolean(state.owner)&&state.visible&&!state.overlay&&!state.overlayStack?.length&&!state.surface}),
     reviewJourney:(action,mayAct)=>dispatchReviewJourney(action,mayAct,screen=>{const state=observe(page);return state.screen===screen&&Boolean(state.owner)&&state.visible&&!state.overlay&&!state.surface}),
     reviewWorkspace:(action,mayAct)=>{
       if(action.family!=='outline'&&!(action.family==='graph'&&action.op==='outline')) return dispatchReviewWorkspace(action,mayAct)

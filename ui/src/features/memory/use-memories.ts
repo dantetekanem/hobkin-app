@@ -18,7 +18,7 @@ import { createMemoryStore, refusalWords, type MemoryCommand, type MemorySend, t
  * Raised whenever the store's state or its actions change shape. A hot update that finds an older pair makes them afresh
  * (the drafts open in it are lost), so a page drawn by new code never reads state or calls actions the old pair lacks.
  */
-const RULES = 2
+const RULES = 3
 
 interface Kept {
   rules?: number
@@ -47,14 +47,16 @@ function sender(sample: ReturnType<typeof createSampleHost>): MemorySend {
 function make(): Kept {
   const send = sender(createSampleHost(sampleMemoryList()))
   const store = createMemoryStore({ send })
-  let live = hasHost(hostStore.getState())
-  store.stampSeen(hostStore.getState().snapshot.memoriesStamp)
+  let owner = hostStore.getState()
+  let live = hasHost(owner)
+  store.stampSeen(owner.snapshot.memoriesStamp)
   const stop = hostStore.subscribe((state) => {
     const now = hasHost(state)
-    if (now !== live) {
+    if (now !== live || state.home !== owner.home || state.epoch !== owner.epoch) {
       live = now
       store.hostChanged()
     }
+    owner = state
     store.stampSeen(state.snapshot.memoriesStamp)
   })
   return { rules: RULES, store, actions: createMemoryActions(store, send), stop }

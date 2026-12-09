@@ -1,5 +1,6 @@
 import { addMemory, changeMemory, forgetMemory, isMemoryRefusal, memoryNameFrom, readMemories, undoMemoryChange } from './memories.mjs';
-import { changeMemoryList, memoryListVersion, readMemoryItems } from './memory.mjs';
+import { memoryListSnapshot } from './memory.mjs';
+import { changeNativeMemoryNow } from './memory-now-controls.mjs';
 
 /**
  * What the app's host calls for the window's Memory page (057-shared-memory), one function a command: `memory.list`,
@@ -19,7 +20,8 @@ function refusedAs(error, wrap) {
 
 function nowList(root) {
   try {
-    return { now: readMemoryItems(root), nowVersion: memoryListVersion(root) };
+    const { items, version } = memoryListSnapshot(root);
+    return { now: items, nowVersion: version };
   } catch {
     // A list that is not a bounded file is shown as none, and no change is offered on it.
     return { now: [] };
@@ -87,19 +89,6 @@ export function memoryUndo(root, { change } = {}, { now = Date.now() } = {}) {
  * `memory.now.change`: one change to the right-now list by the main chat's own rules for it, refused when the list
  * changed since `version`. It answers the list after it and its new version.
  */
-export function memoryNowChange(root, { action, item, text, version } = {}) {
-  let before;
-  try {
-    before = memoryListVersion(root);
-  } catch (error) {
-    return { ok: false, reason: message(error) };
-  }
-  if (version !== before) return { ok: false, reason: 'Nothing was changed: the list changed since you opened it. Read it again and make your change there.' };
-  try {
-    const request = { action, ...(item === undefined ? {} : { item }), ...(text === undefined ? {} : { text }) };
-    const now = changeMemoryList(root, request);
-    return { ok: true, now, nowVersion: memoryListVersion(root) };
-  } catch (error) {
-    return { ok: false, reason: message(error) };
-  }
+export function memoryNowChange(root, request = {}) {
+  return changeNativeMemoryNow(root, request);
 }

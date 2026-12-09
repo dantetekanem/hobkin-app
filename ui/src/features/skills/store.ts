@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { SkillFile, SkillsState } from '#shared/pi-resources/wire.ts'
-import { runCommand, useHasHost } from '@/lib/host/index.ts'
+import { hostStore, isLive, runCommand, useHasHost } from '@/lib/host/index.ts'
 import { SAMPLE_SKILLS, sampleFile } from './sample-data.ts'
 
 /**
@@ -17,11 +17,17 @@ interface SkillsStore {
 }
 
 export const useSkills = create<SkillsStore>()(() => ({ live: null, sample: SAMPLE_SKILLS, turning: [] }))
+hostStore.subscribe((next,previous)=>{ if(next.home!==previous.home||next.epoch!==previous.epoch||next.owner!==previous.owner)useSkills.setState({live:null,turning:[]}) })
+const owned = async <T,>(work:()=>Promise<T>):Promise<T> => {
+  const origin=hostStore.getState(),value=await work(),next=hostStore.getState()
+  if(next.home!==origin.home||next.epoch!==origin.epoch||next.owner!==origin.owner||!isLive(next)||next.snapshot.connection!=='connected')throw Error('The skills home changed.')
+  return value
+}
 
 /** What the page can do. Each rejects with the reason it did not happen, in words the page shows. */
 export interface SkillActions {
   refresh(): Promise<void>
-  turn(path: string, on: boolean): Promise<void>
+  turn(path: string, on: boolean, version?: string): Promise<void>
   read(path: string): Promise<SkillFile>
 }
 
@@ -37,13 +43,13 @@ async function turning(path: string, work: () => Promise<void>): Promise<void> {
 /** With a host, each action is a command the host carries out through Pi's own code, and the page draws its answer. */
 const hostActions: SkillActions = {
   refresh: async () => {
-    useSkills.setState({ live: await runCommand('skills.refresh') })
+    useSkills.setState({ live: await owned(()=>runCommand('skills.refresh')) })
   },
-  turn: (path, on) =>
+  turn: (path, on, version) =>
     turning(path, async () => {
-      useSkills.setState({ live: await (on ? runCommand('skills.turn-on', { path }) : runCommand('skills.turn-off', { path })) })
+      useSkills.setState({ live: await owned(()=>on ? runCommand('skills.turn-on', { path, version }) : runCommand('skills.turn-off', { path, version })) })
     }),
-  read: (path) => runCommand('skills.read', { path }),
+  read: (path) => owned(()=>runCommand('skills.read', { path })),
 }
 
 const sampleActions: SkillActions = {

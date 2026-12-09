@@ -4,6 +4,7 @@ import type { MemoryEntry } from '#shared/protocol/memory.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu.tsx'
 import { cn } from '@/lib/utils.ts'
+import { memoryControlReceipt } from '@/app/memory-window-drive.ts'
 import { fromWords, linksIn, nameWords, saidWords, textParts, untilWords, type WordsAt } from './groups.ts'
 import { LinkPress } from './LinkPress.tsx'
 import { MemoryEditor } from './MemoryEditor.tsx'
@@ -14,6 +15,11 @@ import { memoryActions, memoryStore, useMemory } from './use-memories.ts'
 const sameDraft = (a: MemoryDraft, b: MemoryDraft) => a.description === b.description && a.kind === b.kind && a.until === b.until && a.private === b.private && a.text === b.text
 
 const goToMemory = (name: string) => memoryStore.seekMemory(name)
+
+function copyControlReceipt(name: string, version: string | undefined, change: string | undefined) {
+  const receipt = memoryControlReceipt(name, version, change)
+  if (receipt) void navigator.clipboard?.writeText(receipt)
+}
 
 /** The text with each `[[name]]` as a press that goes to that memory. */
 function TextWithLinks({ text }: { text: string }) {
@@ -64,7 +70,7 @@ export const MemoryRow = memo(function MemoryRow({ memory, forgotten, past, at }
   const moved = useMemory((state) => changedMeanwhile(state, memory))
   const busy = useMemory((state) => state.busy[name] === true)
   const refused = useMemory((state) => state.refused[name] ?? null)
-  const saved = useMemory((state) => state.saved[name] !== undefined)
+  const saved = useMemory((state) => state.saved[name])
   const root = useRef<HTMLElement | null>(null)
   const mode: RowMode = forgotten ? 'forgotten' : draft ? 'editing' : 'shown'
   const shownMode = useRef(mode)
@@ -88,12 +94,13 @@ export const MemoryRow = memo(function MemoryRow({ memory, forgotten, past, at }
 
   if (forgotten) {
     return (
-      <article ref={root} data-memory={name} tabIndex={-1} aria-label={`Forgot ${description}`} className="flex min-h-12 items-center gap-3 rounded-[22px] border border-dashed border-border-strong/40 px-4 py-2 outline-offset-2 focus:outline-2 focus:outline-ring">
+      <article ref={root} data-memory={name} data-memory-private={memory.private === true} data-memory-version={memory.private ? undefined : memory.version} data-memory-change={memory.private ? undefined : forgotten.change} tabIndex={-1} aria-label={`Forgot ${description}`} className="flex min-h-12 items-center gap-3 rounded-[22px] border border-dashed border-border-strong/40 px-4 py-2 outline-offset-2 focus:outline-2 focus:outline-ring">
         <p className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground">
           Forgot <span className="text-foreground">“{description}”</span>
         </p>
         {forgotten.refused ? <p className="max-w-[45%] shrink truncate text-[12.5px] text-bad-fg" title={forgotten.refused}>{forgotten.refused}</p> : null}
-        <Button variant="outline" size="sm" data-key-stop="" data-row-undo="" disabled={busy} onClick={() => void memoryActions.undoForget(name)}>
+        {!memory.private ? <Button variant="ghost" size="sm" disabled={busy} onClick={() => copyControlReceipt(name, memory.version, forgotten.change)}>Copy control receipt</Button> : null}
+        <Button variant="outline" size="sm" data-key-stop="" data-row-undo="" disabled={busy} onClick={() => void memoryActions.undoForget(name, forgotten.change)}>
           Undo
         </Button>
       </article>
@@ -102,7 +109,7 @@ export const MemoryRow = memo(function MemoryRow({ memory, forgotten, past, at }
 
   if (draft) {
     return (
-      <article ref={root} data-memory={name} aria-label={`Editing ${description}`} className="rounded-[22px] bg-background p-4 ring-1 ring-border-strong/50">
+      <article ref={root} data-memory={name} data-memory-private={memory.private === true || draft.private} data-memory-version={memory.private || draft.private ? undefined : memory.version} data-memory-change={memory.private || draft.private ? undefined : saved} aria-label={`Editing ${description}`} className="rounded-[22px] bg-background p-4 ring-1 ring-border-strong/50">
         <MemoryEditor
           label={description}
           draft={draft}
@@ -128,20 +135,20 @@ export const MemoryRow = memo(function MemoryRow({ memory, forgotten, past, at }
   const unkept = memory.unconfirmed === true
 
   return (
-    <article ref={root} data-memory={name} tabIndex={-1} aria-label={description} className="flex flex-col gap-2 rounded-[22px] bg-background p-4 outline-offset-2 focus:outline-2 focus:outline-ring">
+    <article ref={root} data-memory={name} data-memory-private={memory.private === true} data-memory-version={memory.private ? undefined : memory.version} data-memory-change={memory.private ? undefined : saved} tabIndex={-1} aria-label={description} className="flex flex-col gap-2 rounded-[22px] bg-background p-4 outline-offset-2 focus:outline-2 focus:outline-ring">
       <header className="flex items-start gap-3">
         <h4 className={cn('min-w-0 flex-1 pt-1 text-[15px] leading-snug font-semibold tracking-[-0.01em] text-pretty break-words', past && 'text-muted-foreground')}>{description}</h4>
         {/* Right-aligned, with Keep first: when Keep goes, Edit and the menu stay where they are. */}
         <div className="flex shrink-0 items-center gap-1">
           {unkept ? (
-            <Button size="sm" data-key-stop="" disabled={busy} onClick={() => void memoryActions.keep(name)} aria-label={`Keep ${description}, so every agent may read it`}>
+            <Button size="sm" data-key-stop="" data-memory-keep="" disabled={busy} onClick={() => void memoryActions.keep(name, memory.version)} aria-label={`Keep ${description}, so every agent may read it`}>
               Keep
             </Button>
           ) : null}
-          <Button variant="outline" size="sm" data-key-stop="" data-tip-use="memory" data-row-edit="" disabled={busy} onClick={() => memoryStore.edit(name)} aria-label={`Edit ${description}`}>
+          <Button variant="outline" size="sm" data-key-stop="" data-tip-use="memory" data-row-edit="" disabled={busy} onClick={() => memoryStore.edit(name, memory.version)} aria-label={`Edit ${description}`}>
             Edit
           </Button>
-          <RowMenu name={name} description={description} isPrivate={memory.private === true} busy={busy} />
+          <RowMenu name={name} description={description} isPrivate={memory.private === true} busy={busy} version={memory.version} change={saved} />
         </div>
       </header>
       {memory.text ? (
@@ -176,9 +183,9 @@ export const MemoryRow = memo(function MemoryRow({ memory, forgotten, past, at }
             </span>
           ) : null,
           saved ? (
-            <LinkPress onPress={() => void memoryActions.undoSave(name)} label={`Undo your change to ${description}`}>
+            <span data-memory-undo=""><LinkPress onPress={() => void memoryActions.undoSave(name, saved)} label={`Undo your change to ${description}`}>
               Undo your change
-            </LinkPress>
+            </LinkPress></span>
           ) : null,
         ]}
       />
@@ -197,7 +204,7 @@ function ItSaysNow({ memory, at }: { memory: MemoryEntry; at: WordsAt }) {
   return (
     <section aria-label="What it says now" className="mt-3 flex flex-col gap-1.5 rounded-2xl bg-surface px-4 py-3">
       <p role="status" className="text-[12.5px] leading-snug text-foreground">
-        It changed while you were editing it. This is what it says now. Save puts your words above in its place; Cancel keeps it as it is.
+        It changed while you were editing it. This is what it says now. Cancel this draft and open the current version before saving another change.
       </p>
       <p className="text-[14px] leading-snug font-semibold break-words">{memory.description || memory.name}</p>
       {memory.text ? <p className="text-[13px] leading-relaxed whitespace-pre-line break-words text-muted-foreground">{memory.text}</p> : null}
@@ -223,17 +230,18 @@ function MetaLine({ parts }: { parts: readonly ReactNode[] }) {
 }
 
 /** Forget, Make private or Share with every agent, and Copy name: a popover, the one thing that may cover the list. */
-function RowMenu({ name, description, isPrivate, busy }: { name: string; description: string; isPrivate: boolean; busy: boolean }) {
+function RowMenu({ name, description, isPrivate, busy, version, change }: { name: string; description: string; isPrivate: boolean; busy: boolean; version?: string; change?: string }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" data-key-stop="" disabled={busy} aria-label={`More for ${description}`} />}>
+      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" data-key-stop="" data-memory-more="" disabled={busy} aria-label={`More for ${description}`} />}>
         <Ellipsis aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-auto min-w-52">
-        <DropdownMenuItem onClick={() => void memoryActions.setPrivate(name, !isPrivate)}>{isPrivate ? 'Share with every agent' : 'Make private'}</DropdownMenuItem>
-        <DropdownMenuItem onClick={() => void navigator.clipboard?.writeText(name)}>Copy name</DropdownMenuItem>
+      <DropdownMenuContent data-memory-menu={isPrivate ? undefined : ""} align="end" className="w-auto min-w-52">
+        <DropdownMenuItem data-memory-make-private={isPrivate ? undefined : ""} onClick={() => void memoryActions.setPrivate(name, !isPrivate, version)}>{isPrivate ? 'Share with every agent' : 'Make private'}</DropdownMenuItem>
+        <DropdownMenuItem data-memory-copy-name={isPrivate ? undefined : ""} onClick={() => void navigator.clipboard?.writeText(name)}>Copy name</DropdownMenuItem>
+        {!isPrivate ? <DropdownMenuItem onClick={() => copyControlReceipt(name, version, change)}>Copy control receipt</DropdownMenuItem> : null}
         <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" onClick={() => void memoryActions.forget(name)}>
+        <DropdownMenuItem data-memory-forget={isPrivate ? undefined : ""} variant="destructive" onClick={() => void memoryActions.forget(name, version)}>
           Forget
         </DropdownMenuItem>
       </DropdownMenuContent>

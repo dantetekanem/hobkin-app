@@ -142,10 +142,13 @@ const Row = memo(function Row({ entry, order, ask }: { entry: Entry; order: numb
   // As before the first word arrives, nothing is drawn before the first whole word.
   if (writing && (!text || !visible)) return null
   const mine = entry.kind === 'message' && entry.role === 'user'
+  const memoryOffer = entry.kind === 'notice' && Boolean(entry.memory?.windowOffer)
+  const addressed = memoryOffer || entry.kind==='message'&&entry.role!=='note'&&!entry.state&&!isLive(entry)&&!entry.key.startsWith('outbox:')
   return (
     <li
-      data-chat-message-target={entry.kind==='message'&&entry.role!=='note'&&!entry.state&&!isLive(entry)&&!entry.key.startsWith('outbox:')?'main:main':undefined}
-      data-chat-message-id={entry.kind==='message'&&entry.role!=='note'&&!entry.state&&!isLive(entry)&&!entry.key.startsWith('outbox:')?entry.key:undefined}
+      data-chat-message-target={addressed?'main:main':undefined}
+      data-chat-message-id={addressed?entry.key:undefined}
+      data-chat-memory-row={memoryOffer?'':undefined}
       data-notice={entry.kind === 'notice' ? '' : undefined}
       // Extend only the background paint; the scroll pane clips it at its edges without changing row widths.
       className={cn('min-w-0', entry.kind === 'notice' && 'relative isolate [--notice-bg:var(--hb-surface-2)] dark:[--notice-bg:var(--hb-surface)] px-2 py-3 before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:bg-[var(--notice-bg)] before:opacity-[var(--hb-opacity,1)] before:[box-shadow:0_0_0_100vmax_var(--notice-bg)] before:[clip-path:inset(0_-100vmax)]')}
@@ -312,7 +315,7 @@ function Notice({ entry }: { entry: NoticeEntry }) {
         {entry.text}
         {entry.count > 1 ? <span className="ml-1.5 text-muted-foreground tabular-nums">×{entry.count}</span> : null}
         {review ? <OpenReview review={review} merged={entry.reviewMerged} /> : null}
-        {entry.memory ? <MemoryLine note={entry.memory} /> : null}
+        {entry.memory ? <MemoryLine note={entry.memory} message={entry.key} /> : null}
         {entry.tone === 'system' ? <ContinueStopped line={entry.key} /> : null}
       </span>
       {entry.at === null ? null : (

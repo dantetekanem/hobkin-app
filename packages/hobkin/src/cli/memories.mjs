@@ -799,7 +799,7 @@ function addingMemory(root, fields = {}, actor = {}) {
   if (twin && twin.private && actor.seesPrivate === false) refuse('Nothing was saved: another memory already says nearly the same.');
   if (twin) refuse(`Nothing was saved: "${twin.name}" already says nearly the same ("${twin.description}"). Change that one instead, or say in the description what makes this one different.`);
   const memory = createdOnce(root, name, body, isPrivate, now);
-  const change = logChange(root, { at: iso(now), by, name, did: 'added', before: null, after: body });
+  const change = logChange(root, { at: iso(now), by, name, did: 'added', before: null, after: body, windowPublic: !isPrivate && !unconfirmed });
   clearForgotten(root, now);
   return { memory, change };
 }
@@ -841,7 +841,7 @@ function changingMemory(root, name, fields = {}, actor = {}) {
   stillAsRead(found.file, found.source);
   const memory = written(root, name, body, isPrivate, now);
   if (isPrivate !== found.isPrivate) rmSync(found.file, { force: true });
-  const change = logChange(root, { at: iso(now), by, name, did: 'changed', before: found.source, after: body });
+  const change = logChange(root, { at: iso(now), by, name, did: 'changed', before: found.source, after: body, windowPublic: !found.isPrivate && !isPrivate && !current.unconfirmed });
   return { memory, change };
 }
 
@@ -888,7 +888,7 @@ function supersedingMemory(root, name, { supersededBy, reason } = {}, actor = {}
   }, nextText);
   stillAsRead(found.file, found.source);
   const memory = written(root, target, body, found.isPrivate, now);
-  const change = logChange(root, { at: iso(now), by, name: target, did: 'changed', before: found.source, after: body });
+  const change = logChange(root, { at: iso(now), by, name: target, did: 'changed', before: found.source, after: body, windowPublic: !found.isPrivate && !current.unconfirmed });
   return { memory, change };
 }
 
@@ -917,7 +917,7 @@ function forgettingMemory(root, name, actor = {}) {
   const kept = keptPath(root, name, now);
   stillAsRead(found.file, found.source);
   renameSync(found.file, kept);
-  const change = logChange(root, { at: iso(now), by, name, did: 'forgot', before: found.source ?? null, after: null, kept: kept.slice(folderOf(root).length + 1) });
+  const change = logChange(root, { at: iso(now), by, name, did: 'forgot', before: found.source ?? null, after: null, kept: kept.slice(folderOf(root).length + 1), windowPublic: !found.isPrivate && !!found.memory && !found.memory.unconfirmed });
   clearForgotten(root, now);
   return { change };
 }
@@ -929,7 +929,7 @@ function putBack(root, name, keptFile, by, now) {
   ensureFolder(root, isPrivate);
   renameSync(keptFile, fileOf(root, name, isPrivate));
   const memory = parse(name, source, { isPrivate, now });
-  const change = logChange(root, { at: iso(now), by, name, did: 'restored', before: null, after: source });
+  const change = logChange(root, { at: iso(now), by, name, did: 'restored', before: null, after: source, windowPublic: !isPrivate && !!memory && !memory.unconfirmed });
   return { memory, change };
 }
 
@@ -965,6 +965,34 @@ function restoringMemory(root, name, actor = {}) {
 function keptFileOf(root, record) {
   if (typeof record.kept !== 'string' || !KEPT.test(record.kept.replace(/^forgotten\//, ''))) return null;
   return join(folderOf(root), record.kept);
+}
+
+/**
+ * Project only still-current, positively public change records as native window offers. Older and ambiguous
+ * records stay on the native line, but cannot be exposed by the ordinary window driver's transcript inventory.
+ * The stamp changes on any memory write; the window also checks that the exact notice is still present.
+ */
+export function publicMemoryLineOffers(root, messages, stamp, now = Date.now()) {
+  if (!stamp || !messages.some(message => message.memory)) return messages;
+  const latest = new Map(readChanges(root).filter(record => typeof record?.name === 'string' && NAME.test(record.name)).map(record => [record.name, record]));
+  return messages.map(message => {
+    if (!message.memory) return message;
+    const { windowOffer: _old, ...note } = message.memory;
+    const record = latest.get(note.name);
+    try {
+      if (record?.id === note.change && record.did === note.did && record.windowPublic === true && !record.scrubbed && ['added', 'changed', 'forgot', 'restored'].includes(record.did)) {
+        const found = locate(root, note.name, now);
+        const kept = record.did === 'forgot' ? keptFileOf(root, record) : null;
+        const current = record.did === 'forgot'
+          ? !found && !!kept && typeof record.before === 'string' && readFile(kept)?.source === record.before
+          : !!found?.memory && !found.isPrivate && !found.memory.unconfirmed && found.source === record.after;
+        if (current) return { ...message, memory: { ...note, windowOffer: stamp } };
+      }
+    } catch {
+      // Failure to prove the change still current is not permission to disclose it.
+    }
+    return { ...message, memory: note };
+  });
 }
 
 /**

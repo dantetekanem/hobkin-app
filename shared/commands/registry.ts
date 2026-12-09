@@ -219,6 +219,8 @@ const clock = Type.String({ pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' })
 const mcpServer = Type.Object({ name: Type.String({ pattern: '^[A-Za-z0-9_-]{1,64}$' }) }, { additionalProperties: false })
 /** A skill or an extension by Pi's own path for it: its file, or `builtin:<name>` for an extension built into Pi (039-skills-and-extensions). */
 const piResource = Type.Object({ path: Type.String({ minLength: 2, maxLength: 4096, pattern: '^(/|builtin:[a-z0-9.-]+$)' }) }, { additionalProperties: false })
+const skillToggle = Type.Object({ path: Type.String({minLength:2,maxLength:4096,pattern:'^/'}), version: Type.Optional(Type.String({pattern:'^[a-f0-9]{64}$'})) }, {additionalProperties:false})
+const extensionToggle = Type.Object({path:Type.String({minLength:2,maxLength:4096,pattern:'^(/|builtin:[a-z0-9.-]+$)'}),expected:Type.Optional(Type.Object({from:Type.Union([Type.Literal('folder'),Type.Literal('settings'),Type.Literal('package'),Type.Literal('built-in')]),package:Type.Union([Type.String({maxLength:4096}),Type.Null()]),on:Type.Boolean(),version:Type.Union([Type.String({maxLength:512}),Type.Null()])},{additionalProperties:false}))},{additionalProperties:false})
 /** A review by what it reviews: a finished change, `change:<slug>:<item>`, or a pull request, `pr:<owner>/<repo>/<number>`. */
 const reviewId = Type.String({ pattern: '^(change|pr):\\S{3,300}$' })
 const verdict = oneOf(['comment', 'approve', 'approve-merge', 'request-changes', 'discard', 'discard-branch'])
@@ -869,13 +871,13 @@ export const COMMANDS = {
   'skills.turn-off': {
     description: "Turn a skill off in Pi's settings, as `pi config` does: Pi stops loading it from its next start or reload. The skill's file stays as it is.",
     runs: 'host',
-    args: piResource,
+    args: skillToggle,
     outside: true,
   },
   'skills.turn-on': {
     description: "Turn a skill back on in Pi's settings, as `pi config` does. Pi loads it again from its next start or reload.",
     runs: 'host',
-    args: piResource,
+    args: skillToggle,
     outside: true,
   },
   'extensions.refresh': {
@@ -891,13 +893,13 @@ export const COMMANDS = {
   'extensions.turn-off': {
     description: "Turn an extension off in Pi's settings, as `pi config` does, by its path: Pi stops loading it from its next start or reload. Its files stay as they are.",
     runs: 'host',
-    args: piResource,
+    args: extensionToggle,
     outside: true,
   },
   'extensions.turn-on': {
     description: "Turn an extension back on in Pi's settings, as `pi config` does. Pi loads it again from its next start or reload.",
     runs: 'host',
-    args: piResource,
+    args: extensionToggle,
     outside: true,
   },
   'system.open': {
@@ -1921,16 +1923,21 @@ export const COMMANDS = {
     runs: 'host',
     args: Type.Object(
       {
-        action: oneOf(['add', 'replace', 'remove']),
+        action: oneOf(['add', 'replace', 'remove', 'undo']),
+        row: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 })),
+        receipt: Type.Optional(Type.String({ pattern: '^now-[0-9a-f-]{36}$' })),
         item: Type.Optional(Type.String({ minLength: 1, maxLength: 65536 })),
         text: Type.Optional(oneLine(200)),
         version: Type.Optional(memoryMark),
       },
       { additionalProperties: false },
     ),
-    rule: ({ action, item, text }) => {
+    rule: ({ action, item, text, row, receipt }) => {
+      if (action === 'undo') return receipt && item === undefined && text === undefined && row === undefined ? null : 'need only the original Right now undo receipt and revision'
+      if (receipt !== undefined) return 'only undo takes a receipt'
       if (action !== 'remove' && text === undefined) return 'need the new words as text'
       if (action !== 'add' && item === undefined) return 'need the line as it reads now as item'
+      if (action === 'add' && (row !== undefined || item !== undefined)) return 'add does not name a row'
       return null
     },
     outside: true,

@@ -55,7 +55,7 @@ import { executionGeneration, jobLifecycleAgent, staleLifecycle, stopLifecycleJo
 import { answerRequest, takeRequests, tellRequests, turnToken } from './hobkin-tell.mjs';
 import { SCHEDULE_ENVIRONMENT, SCHEDULE_REQUESTS, scheduleAskedHere } from './agent-schedule-command.mjs';
 import { memoryHandler } from './memory-tools.mjs';
-import { memoriesStamp, RUN_MARKER } from './memories.mjs';
+import { memoriesStamp, publicMemoryLineOffers, RUN_MARKER } from './memories.mjs';
 import { fileTemplateNews, tickRoutineCare } from './routine-care.mjs';
 import { templateNews, templateNotice } from './routine-templates.mjs';
 import { cardActionNotice, cardActionsToPost, cardActionsToTell, markCardActionsHeard, markCardActionsPosted, recordCardAction } from './work/card-actions.mjs';
@@ -1002,6 +1002,7 @@ export class HobkinApplication {
       if (!noticeIds.has(id)) notices.push({ id, role: 'notice', tone: 'quiet', content: step.text, at: new Date(step.at).toISOString() });
     }
     const unsettled = this.runtime.mainBusy || this.runtime.main?.isStreaming || this.runtime.mainFault;
+    const memoryStamp = this.memoriesStamp();
     const messages = foldFinishedLines([
       ...inReadOrder(this.shownChat().map((message, index, shown) => chatMessage(message, index, shown, unsettled))),
       ...notices.map(message => ({ message, time: messageTime(message) })),
@@ -1038,7 +1039,7 @@ export class HobkinApplication {
         this.dreamSteps?.observe(carried);
         return carried;
       })(),
-      messages,
+      messages: publicMemoryLineOffers(this.runtime.directory, messages, memoryStamp, this.now()),
       context: this.runtime.contextInfo(),
       runs: [
         ...loaded.errors.map(error => ({ title: `${error.path}: ${error.message}`, state: 'invalid' })),
@@ -1148,7 +1149,7 @@ export class HobkinApplication {
       // The schedules agents keep for themselves, live and ended in the last hour (056-agent-schedules), not the routines above.
       agentSchedules: this.agentScheduleView(state),
       // Moves when any memory or the right-now list changes, so an open Memory page reads the list again (057-shared-memory).
-      memoriesStamp: this.memoriesStamp(),
+      memoriesStamp: memoryStamp,
       usage: this.usageOf(state, version),
       memoryBytes: memoryBytes(this.runtime.directory),
       reportAttention: this.telemetry.attention(runs.filter(run => !run.hobkin), this.now(), this.ledger),

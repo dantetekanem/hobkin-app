@@ -12,6 +12,8 @@ export interface PackageRef {
 }
 
 export interface SkillEntry {
+  /** Exact discovered identity and enabled-state version. Absent on offline/sample entries. */
+  version?: string
   /** The skill's file as Pi resolves it. */
   path: string
   /** The file to read or change, with ~ for the home folder: where a link leads, when Pi reaches the skill through one. */

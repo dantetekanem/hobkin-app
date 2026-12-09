@@ -1,4 +1,8 @@
 import type { ReviewedControlDescriptor } from '#shared/integration/manifest.ts'
+import { isSkillsDriveAction, matchesSkillsDrive } from 'hobkin/src/cli/skills-drive-contract.mjs'
+import { isExtensionsDriveAction, matchesExtensionsDrive } from 'hobkin/src/cli/extensions-command.mjs'
+import { isMemoryDriveAction, matchesMemoryDrive } from 'hobkin/src/cli/memory-drive-contract.mjs'
+import { isMemoryNowDriveAction, matchesMemoryNowDrive } from 'hobkin/src/cli/memory-now-drive-contract.mjs'
 import { isBackupWindowAction, matchesBackupWindow } from 'hobkin/src/cli/backup-window-contract.mjs'
 import { isPresentationAction, matchesPresentationView, presentationNouns } from 'hobkin/src/cli/presentation-settings-contract.mjs'
 import { isAutoresearchLaunch, matchesAutoresearchLaunch } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
@@ -259,6 +263,10 @@ export class UiDrive {
     if (action.kind==='workflow-target' && !isWorkflowTargetAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'routine-outcome' && !isRoutineOutcomeAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'routine-window' && !isRoutineWindowAction(action) || action.kind === 'routine-definition' && !isRoutineDefinitionAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'skills-drive' && !isSkillsDriveAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'extensions-drive' && !isExtensionsDriveAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'memory-drive' && !isMemoryDriveAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'memory-now-drive' && !isMemoryNowDriveAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'report-browse' && !isBrowseReportsAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-proof' && !isOpenProofAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-report' && !isUiDriveReportAction(action)) return uiDriveFailure('invalid')
@@ -372,6 +380,30 @@ export class UiDrive {
     }
     const { view } = message
     if (message.ok !== true || !isUiDriveView(view)) return fail('invalid')
+    if (action.kind === 'skills-drive' || Object.hasOwn(view,'skillsDrive')) {
+      if (!matchesSkillsDrive(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (action.kind === 'extensions-drive' || Object.hasOwn(view,'extensionsDrive')) {
+      if (!matchesExtensionsDrive(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (action.kind === 'memory-drive' || Object.hasOwn(view,'memoryDrive')) {
+      if (!matchesMemoryDrive(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (action.kind === 'memory-now-drive' || Object.hasOwn(view,'memoryNowDrive')) {
+      if (!isMemoryNowDriveAction(action)||!matchesMemoryNowDrive(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
     if (action.kind === 'backup-window' || Object.hasOwn(view,'backupWindow')) {
       if (!matchesBackupWindow(action,view)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')

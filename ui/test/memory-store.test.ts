@@ -45,7 +45,7 @@ test('a save the host refuses because the memory changed meanwhile keeps the dra
   assert.equal(state.busy['lives-in-lisbon'], undefined)
 })
 
-test('a save refused because the memory moved on reads it again: the draft stays, the row knows it changed, and the next Save goes against it as it is now', async () => {
+test('a stale draft stays bound to its original version until the user cancels and edits again', async () => {
   const moved = { ...LISBON, description: 'Lives in Lisbon, near the river', version: 'v2' }
   let onDisk: MemoryEntry = LISBON
   const { host, store, actions } = pageWith({ memories: [] }, {
@@ -67,8 +67,13 @@ test('a save refused because the memory moved on reads it again: the draft stays
   assert.equal(state.drafts['lives-in-lisbon']?.description, 'Lives in Lisbon since March 2025', 'the words typed stay')
   assert.equal(store.memoryNamed('lives-in-lisbon')?.description, 'Lives in Lisbon, near the river', 'the row has what it says now')
   assert.equal(changedMeanwhile(state, store.memoryNamed('lives-in-lisbon')!), true)
-  assert.equal(state.refused['lives-in-lisbon'], undefined, 'the row says it changed in its own words instead')
+  assert.match(state.refused['lives-in-lisbon'] ?? '', /changed/i)
 
+  await actions.save('lives-in-lisbon')
+  assert.deepEqual(host.named('memory.save').map(({ args }) => args.version), ['v1'], 'a retry cannot silently rebase the draft')
+  store.cancel('lives-in-lisbon')
+  store.edit('lives-in-lisbon')
+  store.change('lives-in-lisbon', { description: 'Lives in Lisbon since March 2025' })
   await actions.save('lives-in-lisbon')
   assert.deepEqual(host.named('memory.save').map(({ args }) => args.version), ['v1', 'v2'])
   assert.equal(store.getState().drafts['lives-in-lisbon'], undefined)
@@ -211,27 +216,36 @@ test('a command the running hobkin does not have reads as not available yet', as
   assert.equal(store.getState().problem, NOT_AVAILABLE_YET)
 })
 
-test('the Right now list changes through its own command, with its version, and a removed line can be put back', async () => {
-  const { host, store, actions } = pageWith({ memories: [], now: ['Call the bank'], nowVersion: 'n1' }, { 'memory.now.change': () => ({ ok: true }) })
+test('the Right now list changes exact duplicate rows, and undo uses the original removal receipt once', async () => {
+  const sample = createSampleHost({ memories: [], now: ['Call the bank', 'Call the bank'], nowVersion: 'n1' })
+  const sent: object[] = []
+  const send: MemorySend = async (name, args) => {
+    if (name === 'memory.now.change') sent.push(args)
+    return sample.send(name, args)
+  }
+  const store = createMemoryStore({ send }), actions = createMemoryActions(store, send)
   store.opened()
   await settle()
   store.nowStart(null)
   store.nowType('  Book the dentist ')
   await actions.nowSave()
-  store.nowStart('Call the bank')
+  const added = store.getState().list?.nowVersion
+  store.nowStart('Call the bank', 1)
   store.nowType('Call the bank on Monday')
   await actions.nowSave()
-  await actions.nowRemove('Call the bank on Monday', 0)
-  await actions.nowUndoRemove('Call the bank on Monday')
-  assert.deepEqual(
-    host.named('memory.now.change').map(({ args }) => args),
-    [
-      { action: 'add', text: 'Book the dentist', version: 'n1' },
-      { action: 'replace', item: 'Call the bank', text: 'Call the bank on Monday', version: 'n1' },
-      { action: 'remove', item: 'Call the bank on Monday', version: 'n1' },
-      { action: 'add', text: 'Call the bank on Monday', version: 'n1' },
-    ],
-  )
+  const edited = store.getState().list?.nowVersion
+  assert.deepEqual(store.getState().list?.now, ['Call the bank', 'Call the bank on Monday', 'Book the dentist'])
+  await actions.nowRemove('Call the bank on Monday', 1)
+  const removal = store.getState().nowRemoved[0]!
+  await actions.nowUndoRemove(removal.receipt)
+  await actions.nowUndoRemove(removal.receipt)
+  assert.deepEqual(sent, [
+    { action: 'add', text: 'Book the dentist', version: 'n1' },
+    { action: 'replace', item: 'Call the bank', row: 2, text: 'Call the bank on Monday', version: added },
+    { action: 'remove', item: 'Call the bank on Monday', row: 2, version: edited },
+    { action: 'undo', receipt: removal.receipt, version: removal.version },
+  ])
+  assert.deepEqual(store.getState().list?.now, ['Call the bank', 'Call the bank on Monday', 'Book the dentist'])
   assert.deepEqual(store.getState().nowRemoved, [])
 })
 

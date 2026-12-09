@@ -116,8 +116,17 @@ export function createSampleHost(start: MemoryList, now: () => number = Date.now
     return { ok: true }
   }
 
-  function changeNow({ action, item, text, version }: MemoryNowChange) {
-    if (version !== undefined && version !== nowVersion) return { ok: false, reason: 'The list changed since the page read it. Look at it again first.' }
+  let nowGrant: { receipt: string; version: string; before: string[] } | undefined
+  function changeNow({ action, item, text, version, row, receipt }: MemoryNowChange) {
+    if (version !== nowVersion) return { ok: false, reason: 'The list changed since the page read it. Look at it again first.' }
+    if (action === 'undo') {
+      if (!nowGrant || nowGrant.version !== version || nowGrant.receipt !== receipt) return { ok: false, reason: 'That change is not current.' }
+      lines = nowGrant.before
+      nowGrant = undefined
+      nowVersion = `sample-now-${++serial}`
+      return { ok: true, now: [...lines], nowVersion }
+    }
+    const before = [...lines]
     const words = text?.trim() ?? ''
     if (action !== 'remove' && !words) return { ok: false, reason: 'Write the line first.' }
     if (words.length > 200) return { ok: false, reason: 'A line holds at most 200 characters.' }
@@ -126,13 +135,14 @@ export function createSampleHost(start: MemoryList, now: () => number = Date.now
       if (lines.length >= MEMORY_NOW_MAX) return { ok: false, reason: `The list is full: ${MEMORY_NOW_MAX} lines. Remove one first.` }
       lines = [...lines, words]
     } else {
-      const at = lines.indexOf(item ?? '')
-      if (at < 0) return { ok: false, reason: 'That line is not on the list any more.' }
+      const at = row === undefined ? lines.indexOf(item ?? '') : row - 1
+      if (at < 0 || lines[at] !== item) return { ok: false, reason: 'That line is not on the list any more.' }
       lines = action === 'remove' ? lines.toSpliced(at, 1) : lines.with(at, words)
     }
 
     nowVersion = `sample-now-${++serial}`
-    return { ok: true }
+    nowGrant = { before, version: nowVersion, receipt: `sample-now-change-${serial}` }
+    return { ok: true, now: [...lines], nowVersion, receipt: nowGrant.receipt }
   }
 
   const list = (): MemoryList => ({ memories: memories.map(withPast), now: [...lines], nowVersion })

@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { ExtensionEntry, ExtensionsState } from '#shared/pi-resources/wire.ts'
-import { runCommand, useHasHost } from '@/lib/host/index.ts'
+import { hostStore, runCommand, useHasHost } from '@/lib/host/index.ts'
 import { SAMPLE_EXTENSIONS } from './sample-data.ts'
 
 /**
@@ -24,7 +24,7 @@ export const useExtensions = create<ExtensionsStore>()(() => ({ live: null, samp
 export interface ExtensionActions {
   refresh(): Promise<void>
   checkUpdates(): Promise<void>
-  turn(path: string, on: boolean): Promise<void>
+  turn(path: string, on: boolean, expected?: {from: ExtensionEntry['from']; package: string | null; on: boolean; version: string | null}): Promise<void>
 }
 
 async function turning(path: string, work: () => Promise<void>): Promise<void> {
@@ -37,19 +37,28 @@ async function turning(path: string, work: () => Promise<void>): Promise<void> {
 }
 
 /** Every answer is the host's whole reading as it stands then, with what Pi's last check found, so the latest is kept. */
-const keep = (state: ExtensionsState) => useExtensions.setState({ live: state })
+const keep = async (read: () => Promise<ExtensionsState>) => {
+  const owner = hostStore.getState()
+  const state = await read()
+  const now = hostStore.getState()
+  if (now.home !== owner.home || now.epoch !== owner.epoch) throw Error('The Pi settings owner changed.')
+  useExtensions.setState({ live: state })
+}
+hostStore.subscribe((now, before) => {
+  if (now.home !== before.home || now.epoch !== before.epoch) useExtensions.setState({ live: null, turning: [], checking: false })
+})
 
 const hostActions: ExtensionActions = {
-  refresh: async () => keep(await runCommand('extensions.refresh')),
+  refresh: () => keep(() => runCommand('extensions.refresh')),
   checkUpdates: async () => {
     useExtensions.setState({ checking: true })
     try {
-      keep(await runCommand('extensions.check-updates'))
+      await keep(() => runCommand('extensions.check-updates'))
     } finally {
       useExtensions.setState({ checking: false })
     }
   },
-  turn: (path, on) => turning(path, async () => keep(await (on ? runCommand('extensions.turn-on', { path }) : runCommand('extensions.turn-off', { path })))),
+  turn: (path, on, expected) => turning(path, () => keep(() => on ? runCommand('extensions.turn-on', { path, expected }) : runCommand('extensions.turn-off', { path, expected }))),
 }
 
 const flip = (entries: ExtensionEntry[], path: string, on: boolean) => entries.map((entry) => (entry.path === path ? { ...entry, on } : entry))

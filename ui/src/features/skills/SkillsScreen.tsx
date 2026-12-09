@@ -1,6 +1,6 @@
 import { BookOpen, MessageSquarePlus, RotateCw, Search } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { SkillEntry, SkillsState } from '#shared/pi-resources/wire.ts'
 import { Hero, Rise } from '@/app/Reveal.tsx'
 import { SCREEN_COLUMN, SCREEN_SCROLLER } from '@/app/screen-layout.ts'
@@ -10,6 +10,9 @@ import { Switch } from '@/components/ui/switch.tsx'
 import { cn } from '@/lib/utils.ts'
 import { groupsOf, matching } from './groups.ts'
 import { Empty, messageOf, Notices, PageHeading, Part, pieces, sentence, timeOf, useLanding, walkWithArrows } from './page-parts.tsx'
+import { hostStore } from '@/lib/host/client.ts'
+import { useHost } from '@/lib/host/index.ts'
+import { canToggle, commitSkills, type SkillSelection } from './drive-binding.ts'
 import { SkillDetail } from './SkillDetail.tsx'
 import { skillActions, useShownSkills, useSkills } from './store.ts'
 
@@ -48,11 +51,13 @@ function noteOf(skill: SkillEntry): { text: string; warn: boolean } | null {
  */
 export function SkillsScreen() {
   const { live, state } = useShownSkills()
+  const home = useHost((host)=>host.home)
+  const epoch = useHost((host)=>host.epoch)
   const actions = skillActions(live)
   const turning = useSkills((store) => store.turning)
   const [notice, setNotice] = useState<string | null>(null)
   const [query, setQuery] = useState('')
-  const [open, setOpen] = useState<{ path: string; ask: boolean } | null>(null)
+  const [open, setOpen] = useState<SkillSelection | null>(null)
   const root = useRef<HTMLDivElement | null>(null)
   const scroller = useRef<HTMLDivElement | null>(null)
   /** The control to give the keyboard back to once the open skill has closed. */
@@ -65,7 +70,7 @@ export function SkillsScreen() {
   useEffect(() => {
     setNotice(null)
     actions.refresh().catch((error: unknown) => setNotice(messageOf(error)))
-  }, [actions])
+  }, [actions,home,epoch])
 
   const skills = useMemo(() => state?.skills ?? [], [state])
   const groups = useMemo(() => groupsOf(matching(skills, query)), [skills, query])
@@ -73,12 +78,13 @@ export function SkillsScreen() {
 
   // A skill that went away while it was open takes its detail with it.
   useEffect(() => {
-    if (open && !shownSkill) setOpen(null)
-  }, [open, shownSkill])
+    if (open && state && !shownSkill) setOpen(null)
+  }, [open, shownSkill, state])
 
   const turn = (skill: SkillEntry, on: boolean) => {
     setNotice(null)
-    actions.turn(skill.path, on).catch((error: unknown) => setNotice(messageOf(error)))
+    if (!canToggle(skill) || live && !skill.version || open?.confirm && open.path===skill.path && open.version!==skill.version) return
+    actions.turn(skill.path, on, skill.version).catch((error: unknown) => setNotice(messageOf(error)))
   }
 
   const show = (skill: SkillEntry, ask: boolean) => {
@@ -87,6 +93,12 @@ export function SkillsScreen() {
   }
 
   const close = () => setOpen(null)
+
+  useLayoutEffect(() => {
+    const host = hostStore.getState()
+    if (!live || !root.current || !host.home || host.home!==home || host.epoch!==epoch) return
+    return commitSkills({root: root.current, home:host.home, epoch:host.epoch,live:state,query,selection:open,filter:setQuery,select:next=>{if(next)opener.current=document.activeElement instanceof HTMLElement?document.activeElement:null;setOpen(next)},refresh:actions.refresh})
+  },[live,state,query,open,actions,home,epoch])
 
   const readAgain = () => {
     setNotice(null)
@@ -182,7 +194,7 @@ export function SkillsScreen() {
         }}
       >
         {shownSkill && open ? (
-          <SkillDetail key={shownSkill.path} skill={shownSkill} ask={open.ask} still={still} actions={actions} busy={turning.includes(shownSkill.path)} onTurn={(on) => turn(shownSkill, on)} onClose={close} />
+          <SkillDetail key={shownSkill.path} skill={shownSkill} ask={open.ask} confirm={open.confirm} expectedVersion={open.version} still={still} actions={actions} busy={turning.includes(shownSkill.path)} onTurn={(on) => turn(shownSkill, on)} onClose={close} />
         ) : null}
       </AnimatePresence>
     </div>
@@ -207,7 +219,7 @@ function SkillTile({ skill, busy, onTurn, onShow }: SkillTileProps) {
           <h4 className={cn('truncate font-heading text-[15px] leading-tight font-semibold tracking-[-0.015em]', !skill.on && 'text-muted-foreground')}>{skill.name}</h4>
           <p className="mt-1 line-clamp-2 text-[13px] leading-snug text-muted-foreground">{skill.description || 'No description.'}</p>
         </div>
-        <Switch data-key-stop="" checked={skill.on} disabled={busy} aria-label={`${skill.name}, ${skill.on ? 'on' : 'off'}`} onCheckedChange={(on) => onTurn(skill, on)} className="mt-0.5" />
+        <Switch data-key-stop="" checked={skill.on} disabled={busy || !canToggle(skill)} aria-label={`${skill.name}, ${skill.on ? 'on' : 'off'}`} onCheckedChange={(on) => onTurn(skill, on)} className="mt-0.5" />
       </header>
       {note ? <p className={cn('text-[12px] break-words', note.warn ? 'text-warn-fg' : 'text-muted-foreground')}>{note.text}</p> : null}
       <footer className="mt-auto flex flex-wrap gap-1.5">

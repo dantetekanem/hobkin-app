@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { sep } from 'node:path'
 import { scrubText } from '#shared/integrations/redact.ts'
@@ -33,9 +34,9 @@ export interface SkillSource {
   /** Every skill as `pi config` lists it, in Pi's order, and what Pi could not read. It installs nothing. */
   list(): Promise<{ skills: PiSkill[]; problems: string[] }>
   /** Turns one skill off or on through `pi config`'s own code. Throws with Pi's reason when it could not write. */
-  setEnabled(path: string, on: boolean): Promise<void>
+  setEnabled(path: string, on: boolean, expected?: PiSkill): Promise<void>
   /** The start of a skill's file, at most `limit` bytes of it. */
-  read(path: string, limit: number): { text: string; cut: boolean }
+  read(path: string, limit: number, expectedFile?: string): { text: string; cut: boolean }
 }
 
 /** The most of one skill's file that View more shows. */
@@ -59,7 +60,10 @@ export function afterFrontmatter(text: string): string {
   return end === -1 ? normalized.trim() : normalized.slice(end + 4).trim()
 }
 
+const versionOf = (skill: PiSkill) => createHash('sha256').update(JSON.stringify(skill)).digest('hex')
+
 const entryOf = (skill: PiSkill): SkillEntry => ({
+  version: versionOf(skill),
   path: skill.path,
   file: shownPath(skill.file),
   name: skill.name,
@@ -104,10 +108,13 @@ export class Skills {
 
   /** One skill in full: its description and the rest of its file. Only a file on Pi's list is read. */
   async read(path: string): Promise<SkillFile> {
-    const { source, skill } = await this.known(path)
+    const source = await this.source()
+    const list = await this.relist(source)
+    if (list.error) throw new Unavailable('The current skills list is unavailable.')
+    const { skill } = await this.known(path)
     let start: { text: string; cut: boolean }
     try {
-      start = source.read(path, SKILL_READ_LIMIT)
+      start = source.read(path, SKILL_READ_LIMIT, skill.file)
     } catch (error) {
       throw new Unavailable(`Could not read ${skill.name}: ${scrubText(messageOf(error))}`)
     }
@@ -121,19 +128,24 @@ export class Skills {
     }
   }
 
-  turnOff(path: string): Promise<SkillsState> {
-    return this.turn(path, false)
+  turnOff(path: string, version?: string): Promise<SkillsState> {
+    return this.turn(path, false, version)
   }
 
-  turnOn(path: string): Promise<SkillsState> {
-    return this.turn(path, true)
+  turnOn(path: string, version?: string): Promise<SkillsState> {
+    return this.turn(path, true, version)
   }
 
   /** Writes the change through Pi, then reads Pi's list again, so what the page shows is what Pi now has. */
-  private async turn(path: string, on: boolean): Promise<SkillsState> {
-    const { source, skill } = await this.known(path)
+  private async turn(path: string, on: boolean, version?: string): Promise<SkillsState> {
+    const source = await this.source()
+    const current = await this.relist(source)
+    const skill = this.listed.get(path)
+    if (current.error || !skill || (version !== undefined && version !== versionOf(skill))) throw new Unavailable('The discovered skill changed; read skills again.')
+    if (skill.problem || skill.shadowedBy) throw new Unavailable('Pi skips this skill; its settings cannot be changed here.')
+    if (skill.enabled === on) return current
     try {
-      await source.setEnabled(path, on)
+      await source.setEnabled(path, on, skill)
     } catch (error) {
       throw new Unavailable(`Pi could not turn ${skill.name} ${on ? 'on' : 'off'}: ${scrubText(messageOf(error))}`)
     }
@@ -179,7 +191,9 @@ export class Skills {
       this.options.log?.(message)
       return this.change({ settings: shownPath(source.settingsPath), error: message })
     }
-    this.listed = new Map(listed.skills.map((skill) => [skill.path, skill]))
+    const counts=new Map<string,number>()
+    for(const skill of listed.skills)counts.set(skill.path,(counts.get(skill.path)??0)+1)
+    this.listed = new Map(listed.skills.filter(skill=>counts.get(skill.path)===1).map((skill) => [skill.path, skill]))
     return this.change({
       settings: shownPath(source.settingsPath),
       skills: listed.skills.map(entryOf),

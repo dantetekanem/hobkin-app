@@ -1,3 +1,7 @@
+import { isSkillsDriveAction, matchesSkillsDrive, type SkillsDriveAction, type SkillsDriveReceipt } from 'hobkin/src/cli/skills-drive-contract.mjs'
+import { isExtensionsDriveAction, matchesExtensionsDrive, type ExtensionsDriveAction, type ExtensionsDriveReceipt } from 'hobkin/src/cli/extensions-command.mjs'
+import { isMemoryDriveAction, matchesMemoryDrive, type MemoryDriveAction, type MemoryDriveReceipt } from 'hobkin/src/cli/memory-drive-contract.mjs'
+import { isMemoryNowDriveAction, matchesMemoryNowDrive, type MemoryNowDriveAction, type MemoryNowDriveReceipt } from 'hobkin/src/cli/memory-now-drive-contract.mjs'
 import { matchesBackupWindow, type BackupWindowAction } from 'hobkin/src/cli/backup-window-contract.mjs'
 import { isPresentationAction, matchesPresentationView, presentationNavigatesSettings, type PresentationAction, type PresentationReceipt, type PresentationView } from 'hobkin/src/cli/presentation-settings-contract.mjs'
 import type { AutoresearchLaunch, AutoresearchLaunchReceipt } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
@@ -74,6 +78,7 @@ export interface UiDriveObservation {
   reviewPanel?: {kind:'finder'|'shortcuts';node:object;text:string}
   workSheet?: WorkOverlay
   workMenu?: string
+  memoryMenu?: HTMLElement
   /** Private proof that no shell overlay owns the native canvas. */
   canvasWindowClear?: boolean
   selectedTab?: UiDriveView['selectedTab']
@@ -138,6 +143,10 @@ interface WindowPort {
   openLayout?: ReturnType<typeof createMountedLayout>
   openGoalWindow?(action:OpenGoalWindowAction,before:UiDriveObservation,mayAct:()=>boolean):GoalWindowLanding|undefined
   openProjectWindow?(action: OpenProjectWindowAction,before:UiDriveObservation,mayAct:()=>boolean):ProjectWindowLanding|undefined
+  skillsDrive?(action:SkillsDriveAction,mayAct:()=>boolean):Promise<SkillsDriveReceipt|undefined>
+  extensionsDrive?(action:ExtensionsDriveAction,mayAct:()=>boolean):Promise<ExtensionsDriveReceipt|undefined>
+  memoryDrive?(action:MemoryDriveAction,mayAct:()=>boolean,popup?:HTMLElement):Promise<MemoryDriveReceipt|undefined>
+  memoryNowDrive?(action:MemoryNowDriveAction,mayAct:()=>boolean):Promise<MemoryNowDriveReceipt|undefined>
   reviewJourney?(action:ReviewJourneyAction,mayAct:()=>boolean):Promise<ReviewJourneyReceipt|undefined>
   reviewWorkspace?(action:ReviewWorkspaceAction,mayAct:()=>boolean):Promise<ReviewWorkspaceReceipt|undefined>|ReviewWorkspaceReceipt|undefined
   yoloChoices?: ReturnType<typeof mountedYoloChoices>
@@ -206,6 +215,8 @@ export function createUiDrive(port: WindowPort) {
   let intent = port.takeover?.()
   let reviewedOffer = false
   const revokeReviewed = () => { reviewedOffer = false; port.invalidateReviewedControlRefs?.() }
+  let memoryMenuNavigation: {owner:object;node:HTMLElement}|undefined
+  const ownsMemoryMenu=(next:UiDriveObservation,node:HTMLElement,owner:object)=>next.screen==='memory'&&next.owner===owner&&next.memoryMenu===node&&next.overlay==='menu'&&next.overlayStack?.length===1&&next.overlayStack[0]==='menu'&&!next.surface
   const capture = () => {
     const nextIntent = port.takeover?.()
     if (nextIntent !== intent) { revokeReviewed(); revoke(); intent = nextIntent }
@@ -214,7 +225,7 @@ export function createUiDrive(port: WindowPort) {
     routineOutcomeSlot.observeSeat(epoch,next.owner,next.visible && next.routeKey==='routines' && !next.overlay && !next.overlayStack?.length && !next.surface)
     if (!busy) port.openLayout?.verify(next)
     if (busy && reviewNavigation && !reviewNavigation.node && ownsReviewPanel(next)) reviewNavigation.node=next.reviewPanel!.node
-    if (busy && (!next.visible || (reviewNavigation ? next.owner!==reviewNavigation.owner || next.reviewSeat!==reviewNavigation.seat || next.reviewIdentity!==reviewNavigation.identity || (Boolean(protectedView(next)||next.surface)&&!ownsReviewPanel(next)) : guideNavigation ? guideNavigation==='tour' ? Boolean(next.overlay && next.overlay!=='tour' || next.overlayStack?.some(layer=>layer!=='tour') || (next.overlayStack?.length ?? 0)>1) : Boolean(next.overlay||next.overlayStack?.length||next.surface) : canvasNavigation ? !next.canvasWindowClear || Boolean(next.surface) : (ludicrousNavigation || collectionNavigation || layoutNavigation) ? protectedView(next) || next.surface : yoloNavigation ? (protectedView(next)||next.surface)&&!yoloLanding?.ownsDialog() : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : agentChildNavigation && next.overlay === 'dialog' && next.overlayStack?.length === 1 && next.overlayStack[0] === 'popover' ? false : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
+    if (busy && (!next.visible || (memoryMenuNavigation ? !ownsMemoryMenu(next,memoryMenuNavigation.node,memoryMenuNavigation.owner) : reviewNavigation ? next.owner!==reviewNavigation.owner || next.reviewSeat!==reviewNavigation.seat || next.reviewIdentity!==reviewNavigation.identity || (Boolean(protectedView(next)||next.surface)&&!ownsReviewPanel(next)) : guideNavigation ? guideNavigation==='tour' ? Boolean(next.overlay && next.overlay!=='tour' || next.overlayStack?.some(layer=>layer!=='tour') || (next.overlayStack?.length ?? 0)>1) : Boolean(next.overlay||next.overlayStack?.length||next.surface) : canvasNavigation ? !next.canvasWindowClear || Boolean(next.surface) : (ludicrousNavigation || collectionNavigation || layoutNavigation) ? protectedView(next) || next.surface : yoloNavigation ? (protectedView(next)||next.surface)&&!yoloLanding?.ownsDialog() : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : agentChildNavigation && next.overlay === 'dialog' && next.overlayStack?.length === 1 && next.overlayStack[0] === 'popover' ? false : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
     if (previous && (previous.owner !== next.owner || previous.homeIdentity !== next.homeIdentity || previous.routeKey !== next.routeKey || previous.visible !== next.visible || previous.surface !== next.surface || previous.overlay !== next.overlay || JSON.stringify(previous.overlayStack) !== JSON.stringify(next.overlayStack))) revokeReviewed()
     if (previous && !same(previous, next)) revoke()
     if (next.selection !== selectionIdentity) {
@@ -986,6 +997,61 @@ export function createUiDrive(port: WindowPort) {
         return fail('timeout','The requested project view was not observed in time.')
       } finally {busy=ludicrousNavigation=false}
     }
+    if (isSkillsDriveAction(action)) {
+      if (!currentWindow(before)||protectedView(before)||before.surface||!port.skillsDrive) return unavailable()
+      const at=routeChanges,safe=interruption,owner=port.takeover?.(),deadline=now()+6000
+      const mayAct=()=>!disposed&&!signal?.aborted&&(wireReady?.()??true)&&owner===port.takeover?.()&&safe===interruption&&routeChanges<=at+1&&now()<deadline
+      busy=true
+      try {
+        const skillsDrive=await port.skillsDrive(action,mayAct)
+        const after=capture()
+        if(!mayAct()||!skillsDrive||!currentWindow(after)||after.screen!=='skills'||protectedView(after)||after.surface)return unavailable()
+        const view={screen:after.screen,revision,visible:true,focus:null,selection:null,overlay:null,overlayStack:[],skillsDrive}
+        return matchesSkillsDrive(action,view)?{ok:true,view}:unavailable()
+      } finally{busy=false}
+    }
+    if (isExtensionsDriveAction(action)) {
+      if (!currentWindow(before)||protectedView(before)||before.surface||!port.extensionsDrive) return unavailable()
+      const at=routeChanges,safe=interruption,owner=port.takeover?.(),deadline=now()+6000
+      const mayAct=()=>!disposed&&!signal?.aborted&&(wireReady?.()??true)&&owner===port.takeover?.()&&safe===interruption&&routeChanges<=at+1&&now()<deadline
+      busy=true
+      try {
+        const extensionsDrive=await port.extensionsDrive(action,mayAct)
+        const after=capture()
+        if(!mayAct()||!extensionsDrive||!currentWindow(after)||after.screen!=='extensions'||protectedView(after)||after.surface)return unavailable()
+        const view={screen:after.screen,revision,visible:true,focus:null,selection:null,overlay:null,overlayStack:[],extensionsDrive}
+        return matchesExtensionsDrive(action,view)?{ok:true,view}:unavailable()
+      } finally{busy=false}
+    }
+    if (isMemoryDriveAction(action)) {
+      const menuAction=action.op==='control'&&['make-private','copy-name','forget'].includes(action.control)
+      const popup=menuAction?before.memoryMenu:undefined
+      if (!currentWindow(before)||before.surface||!port.memoryDrive||(menuAction?!popup||!before.owner||!ownsMemoryMenu(before,popup,before.owner):protectedView(before))) return unavailable()
+      const at=routeChanges,safe=interruption,owner=port.takeover?.(),deadline=now()+6000
+      const mayAct=()=>!disposed&&!signal?.aborted&&(wireReady?.()??true)&&owner===port.takeover?.()&&safe===interruption&&routeChanges<=at+(action.op==='open'?1:0)&&now()<deadline
+      memoryMenuNavigation=popup&&before.owner?{owner:before.owner,node:popup}:undefined
+      busy=true
+      try {
+        const memoryDrive=await port.memoryDrive(action,mayAct,popup)
+        const after=capture()
+        if(!mayAct()||!memoryDrive||!currentWindow(after)||after.screen!=='memory'||after.surface||(popup?!before.owner||!ownsMemoryMenu(after,popup,before.owner)||after.focus!=='overlay':protectedView(after))||action.op!=='open'&&after.owner!==before.owner)return unavailable()
+        const view:UiDriveView={screen:after.screen,revision,visible:true,focus:popup?'overlay':null,selection:null,overlay:popup?'menu':null,overlayStack:popup?['menu']:[],memoryDrive}
+        return matchesMemoryDrive(action,view)?{ok:true,view}:unavailable()
+      } finally{memoryMenuNavigation=undefined;busy=false}
+    }
+    if (isMemoryNowDriveAction(action)) {
+      if (!currentWindow(before)||protectedView(before)||before.surface||!port.memoryNowDrive) return unavailable()
+      const at=routeChanges,safe=interruption,owner=port.takeover?.(),deadline=now()+6000
+      const mayAct=()=>!disposed&&!signal?.aborted&&(wireReady?.()??true)&&owner===port.takeover?.()&&safe===interruption&&routeChanges<=at+1&&now()<deadline
+      busy=true
+      try {
+        const memoryNowDrive=await port.memoryNowDrive(action,mayAct)
+        const after=capture()
+        if(!mayAct()||!memoryNowDrive||!currentWindow(after)||after.screen!=='memory'||protectedView(after)||after.surface)return unavailable()
+        const view={screen:after.screen,revision,visible:true,focus:null,selection:null,overlay:null,overlayStack:[],memoryNowDrive}
+        return matchesMemoryNowDrive(action,view)?{ok:true,view}:unavailable()
+      } finally{busy=false}
+    }
     if (isReviewJourneyAction(action)||isReviewWorkspaceAction(action)) {
       const panel=isReviewWorkspaceAction(action)&&(action.family==='finder'||action.family==='shortcuts')?action.family:undefined
       const outline=isReviewWorkspaceAction(action)&&(action.family==='outline'||action.family==='graph'&&action.op==='outline')
@@ -1214,6 +1280,7 @@ export function createUiDrive(port: WindowPort) {
         return fail('timeout', 'The requested Ludicrous window was not observed in time.')
       } finally { ludicrousNavigation = busy = false }
     }
+    if(before.screen==='memory'&&(action.kind==='open-file'||action.kind==='click'||action.kind==='shell'&&['choose','type','press','scroll','drag','hover'].includes(action.op)))return unavailable()
     const fileClick = action.kind === 'click' ? refs.get(action.ref) : undefined
     const fileBack = action.kind === 'shell' && ['back','leave'].includes(action.op) && port.files?.owns(before)
     if (action.kind === 'open-file' || (fileClick?.role === 'file-link' || fileClick?.role === 'native-link') || fileBack) {

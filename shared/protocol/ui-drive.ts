@@ -1,3 +1,7 @@
+import { isSkillsDriveAction, isSkillsDriveView, type SkillsDriveAction, type SkillsDriveReceipt } from 'hobkin/src/cli/skills-drive-contract.mjs'
+import { isExtensionsDriveAction, isExtensionsDriveView, type ExtensionsDriveAction, type ExtensionsDriveReceipt } from 'hobkin/src/cli/extensions-command.mjs'
+import { isMemoryDriveAction, isMemoryDriveView, type MemoryDriveAction, type MemoryDriveReceipt } from 'hobkin/src/cli/memory-drive-contract.mjs'
+import { isMemoryNowDriveAction, isMemoryNowDriveView, type MemoryNowDriveAction, type MemoryNowDriveReceipt } from 'hobkin/src/cli/memory-now-drive-contract.mjs'
 import { isBackupWindowAction, isBackupWindowView, type BackupWindowAction, type BackupWindowReceipt } from 'hobkin/src/cli/backup-window-contract.mjs'
 import { isPresentationAction, isPresentationView, type PresentationAction, type PresentationReceipt } from 'hobkin/src/cli/presentation-settings-contract.mjs'
 import { isAutoresearchLaunch, isAutoresearchLaunchView, type AutoresearchLaunch, type AutoresearchLaunchReceipt } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
@@ -77,7 +81,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = {kind:'tiers-window'; op:'open'} | OpenYoloAction | ReviewJourneyAction | ReviewWorkspaceAction | PresentationAction | BackupWindowAction | OpenProofAction | AutoresearchLaunch | SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
+export type UiDriveAction = SkillsDriveAction | ExtensionsDriveAction | MemoryDriveAction | MemoryNowDriveAction | {kind:'tiers-window'; op:'open'} | OpenYoloAction | ReviewJourneyAction | ReviewWorkspaceAction | PresentationAction | BackupWindowAction | OpenProofAction | AutoresearchLaunch | SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -171,6 +175,10 @@ export interface UiDriveView {
   reportBrowse?: BrowseReportsReceipt
   reportBriefing?: BriefingReceipt
   collection?: CollectionDestination
+  skillsDrive?: SkillsDriveReceipt
+  extensionsDrive?: ExtensionsDriveReceipt
+  memoryDrive?: MemoryDriveReceipt
+  memoryNowDrive?: MemoryNowDriveReceipt
   reviewJourney?: ReviewJourneyReceipt
   reviewWorkspace?: ReviewWorkspaceReceipt
   yolo?: YoloReceipt
@@ -266,6 +274,10 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
     case 'layout': return isUiDriveLayoutAction(value)
     case 'open-goal-window': return isUiDriveGoalWindowAction(value)
     case 'open-project-window': return isUiDriveProjectWindowAction(value)
+    case 'skills-drive': return isSkillsDriveAction(value)
+    case 'extensions-drive': return isExtensionsDriveAction(value)
+    case 'memory-drive': return isMemoryDriveAction(value)
+    case 'memory-now-drive': return isMemoryNowDriveAction(value)
     case 'review-journey': return isReviewJourneyAction(value)
     case 'review-workspace': return isReviewWorkspaceAction(value)
     case 'open-yolo': return isYoloWindowAction(value)
@@ -420,6 +432,10 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (Object.hasOwn(value, 'layout')) return isUiDriveLayoutView(value)
   if (Object.hasOwn(value, 'goalWindow')) return isGoalWindowView(value)
   if (Object.hasOwn(value, 'projectWindow')) return isProjectWindowView(value)
+  if (Object.hasOwn(value, 'skillsDrive')) return isSkillsDriveView(value)
+  if (Object.hasOwn(value, 'extensionsDrive')) return isExtensionsDriveView(value)
+  if (Object.hasOwn(value, 'memoryDrive')) return isMemoryDriveView(value)
+  if (Object.hasOwn(value, 'memoryNowDrive')) return isMemoryNowDriveView(value)
   if (Object.hasOwn(value, 'reviewJourney')) return isReviewJourneyView(value)
   if (Object.hasOwn(value, 'reviewWorkspace')) return isReviewWorkspaceView(value)
   if (Object.hasOwn(value,'yolo')) return isYoloWindowView(value)

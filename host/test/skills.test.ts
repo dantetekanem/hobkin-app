@@ -193,3 +193,22 @@ test('a scripted host reads the skills of its own Pi folder', { timeout: 30000 }
     [['alpha', file]],
   )
 })
+
+test('an exact skill version cannot toggle a changed, skipped or shadowed resource',async()=>{
+  const path='/synthetic/skills/alpha/SKILL.md'
+  let found:PiSkill={...piSkill(path,false),commandOnly:true},writes=0
+  const service=new Skills({source:async()=>({settingsPath:'/synthetic/settings.json',list:async()=>({skills:[found],problems:[]}),setEnabled:async(_path,on)=>{writes++;found={...found,enabled:on}},read:()=>({text:'Only data, no execution',cut:false})})})
+  const first=(await service.refresh()).skills[0]!
+  assert.match(first.version??'',/^[a-f0-9]{64}$/)
+  found={...found,description:'Changed outside the window'}
+  await assert.rejects(service.turnOn(path,first.version),Unavailable)
+  for(const extra of [{problem:'invalid'},{problem:null,shadowedBy:'/synthetic/other/SKILL.md'}]){
+    found={...found,...extra};const version=(await service.refresh()).skills[0]!.version
+    await assert.rejects(service.turnOn(path,version),Unavailable)
+  }
+  assert.equal(writes,0)
+  found={...found,problem:null,shadowedBy:null}
+  const before=(await service.refresh()).skills[0]!
+  const turned=(await service.turnOn(path,before.version)).skills[0]!
+  assert.equal(turned.commandOnly,true);assert.equal(turned.on,true);assert.notEqual(turned.version,before.version);assert.equal(writes,1)
+})

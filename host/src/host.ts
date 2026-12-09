@@ -1521,12 +1521,12 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     // Skills and Pi extensions change Pi's settings only on the user's word, through the code `pi config` runs (039-skills-and-extensions).
     'skills.refresh': () => skills.refresh(),
     'skills.read': ({ path }) => skills.read(path),
-    'skills.turn-off': ({ path }) => skills.turnOff(path),
-    'skills.turn-on': ({ path }) => skills.turnOn(path),
+    'skills.turn-off': ({ path, version }) => skills.turnOff(path, version),
+    'skills.turn-on': ({ path, version }) => skills.turnOn(path, version),
     'extensions.refresh': () => piExtensions.refresh(),
     'extensions.check-updates': () => piExtensions.checkUpdates(),
-    'extensions.turn-off': ({ path }) => piExtensions.turnOff(path),
-    'extensions.turn-on': ({ path }) => piExtensions.turnOn(path),
+    'extensions.turn-off': ({ path, expected }) => piExtensions.turnOff(path, expected),
+    'extensions.turn-on': ({ path, expected }) => piExtensions.turnOn(path, expected),
     'system.open': ({ url }) => {
       // Checked again here, so no opener is ever handed an address the registry's pattern let through.
       ;(options.openSystem ?? (() => {}))(openableUrl(url).href)
