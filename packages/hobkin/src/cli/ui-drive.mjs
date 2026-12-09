@@ -17,6 +17,7 @@ import { isPresentationAction, matchesPresentationView, presentationNouns, parse
 import { matchesAutoresearchLaunch } from './autoresearch-launch-contract.mjs';
 import { isAutoresearchDetail, matchesAutoresearchReceipt } from './autoresearch-window-contract.mjs';
 import { PROOF_OPEN_USAGE, parseProofOpen, matchesProofWindow } from './proof/window-contract.mjs';
+import {parseReviewDetailArgs,isReviewDetailAction,matchesReviewDetail,REVIEW_DETAIL_HELP} from './review-detail-contract.mjs';
 import { parseReviewJourneyArgs,isReviewJourneyAction,matchesReviewJourney,REVIEW_JOURNEY_HELP } from './review-journey-contract.mjs';
 import { parseReviewWorkspaceArgs,isReviewWorkspaceAction,matchesReviewWorkspace } from './review-workspace-contract.mjs';
 import {parseOpenYoloArgs,isYoloWindowAction,projectYoloWindowView} from './work/yolo-window-contract.mjs';
@@ -68,7 +69,7 @@ const gestures = ['click', 'choose', 'type', 'press', 'scroll', 'hover', 'drag']
 const effects = ['menu-choose', 'choose', 'search', 'back', 'leave', 'menu-close', 'type', 'press', 'hover', 'scroll', 'integration-menu'];
 const uiOps = ['history-back', 'state', 'read', 'back', 'forward', 'trail', 'leave', 'focus', 'search', ...gestures];
 const menuOps = ['list', 'open', 'choose', 'close'];
-export const UI_DRIVE_HELP = `${MODEL_PICKER_HELP}\n${SETUP_CONTROLS_HELP}${SETUP_MAC_HELP}\n${SETUP_SIGNIN_HELP}\n${SETUP_SUGGESTIONS_HELP}\n${WINDOW_HELP}${ALERTS_HELP}${UPDATE_HELP}${REVIEW_JOURNEY_HELP}${SKILLS_DRIVE_HELP}  ${EXTENSIONS_DRIVE_HELP}${MEMORY_DRIVE_HELP}  ${MEMORY_NOW_DRIVE_HELP}
+export const UI_DRIVE_HELP = `${MODEL_PICKER_HELP}\n${SETUP_CONTROLS_HELP}${SETUP_MAC_HELP}\n${SETUP_SIGNIN_HELP}\n${SETUP_SUGGESTIONS_HELP}\n${WINDOW_HELP}${ALERTS_HELP}${UPDATE_HELP}${REVIEW_JOURNEY_HELP}${REVIEW_DETAIL_HELP}${SKILLS_DRIVE_HELP}  ${EXTENSIONS_DRIVE_HELP}${MEMORY_DRIVE_HELP}  ${MEMORY_NOW_DRIVE_HELP}
   reviews view|graph|focus|outline|finder|shortcuts|seen|wire OP [VALUE ...] --id ID --head SHA --layer ITEM [--json]  local mounted review only
   home show [--json]  read the mounted Home board without running widgets
   open voice | voice status|start|end|pause|resume|cancel|interrupt|retry|settings|companion PRESET [--json]  native Voice Mode; open is preview-only; use the offered control after opening
@@ -158,7 +159,7 @@ export function parseUiDrive(command, args) {
   if (command === 'open' && args[0] === 'proof') return args.length === 2 && ['--help','-h','help'].includes(args[1]) ? {help:true} : parseProofOpen(args.slice(1));
   if (presentationNouns.includes(command)) return parsePresentationArgs(command,args);
   if (command==='open' && ['stats','about'].includes(args[0])) return args.length===2 && ['--help','-h','help'].includes(args[1]) ? {help:true} : parsePresentationArgs(args[0],['open',...args.slice(1)]);
-  const review = (command==='reviews'?parseReviewWorkspaceArgs(args[0],args.slice(1)):undefined) ?? parseReviewJourneyArgs(command,args);
+  const review = parseReviewDetailArgs(command,args) ?? (command==='reviews'?parseReviewWorkspaceArgs(args[0],args.slice(1)):undefined) ?? parseReviewJourneyArgs(command,args);
   if (review) return review;
   if(command==='voice'||command==='open'&&args[0]==='voice') return ((command==='voice'&&args.length===1||command==='open'&&args.length===2)&&['--help','help','-h'].includes(args.at(-1)))?{help:true}:parseVoiceWindow(command,args);
   if (command === 'window') return parseNativeWindow(args);
@@ -478,6 +479,10 @@ function receipt(body, token, action) {
     if(body.ok!==true||!matchesMemoryNowDrive(action,view)||JSON.stringify(view).includes(token))invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
   }
+  if (isReviewDetailAction(action)) {
+    if(body.ok!==true||!matchesReviewDetail(action,view)||JSON.stringify(view).includes(token)) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
   if (isShortcutSheetAction(action)) {
     if(body.ok!==true||!matchesShortcutSheet(action,view)||JSON.stringify(view).includes(token)) invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
@@ -750,7 +755,15 @@ function acknowledgeShell(action, view) {
   }
 }
 
-export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
+export async function runUiDrive(root, parsed, fetchImpl = fetch) {
+  try { return await runUiDriveRequest(root, parsed, fetchImpl); }
+  catch(error) {
+    const {action}=parsed;
+    if(isReviewDetailAction(action)&&action.op==='proof-repeat')throw Error(`${error instanceof Error?error.message:'UI request unavailable.'} No repeat was dispatched by this command. To repeat explicitly, run hobkin proof again ${action.run}.`);
+    throw error;
+  }
+}
+async function runUiDriveRequest(root, { action, json }, fetchImpl) {
   const { port, token } = await hostAddress(root);
   let canonicalHome;
   try { canonicalHome = await realpath(root); }
@@ -864,6 +877,7 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
   if(view.reviewJourney) lines.push(JSON.stringify(view.reviewJourney,null,2));
   if(view.shortcutSheet) lines.push(view.shortcutSheet.text===null?'All Shortcuts closed; focus restored.':'All Shortcuts (native Settings dialog):\n'+view.shortcutSheet.text);
   if(view.reviewWorkspace) lines.push(JSON.stringify(view.reviewWorkspace,null,2));
+  if(view.reviewDetail) {lines.push(JSON.stringify(view.reviewDetail,null,2));if(view.reviewDetail.action.op==='suggestion-focus')lines.push('Focused the native suggestion for you; no note was edited and no verdict was submitted.');if(view.reviewDetail.action.op==='proof-repeat')lines.push(`No check was dispatched by this command. To repeat explicitly, run ${view.reviewDetail.state.command}.`);}
   if(view.goalWindow) lines.push(`Project: ${view.goalWindow.project}  Goal: ${view.goalWindow.goal}${view.goalWindow.planner ? `  Planner: ${view.goalWindow.planner}` : ""}`);
   if(view.yolo?.inspect) {
     lines.push('YOLO trust (shown on the page):',...view.yolo.trust.map(r=>`  ${r.key}: ${r.value === null ? 'unavailable' : r.unit === 'share' ? Math.round(100*r.value)+'%' : r.value}`));

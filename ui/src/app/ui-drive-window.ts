@@ -26,6 +26,7 @@ import { proofOwner } from '@/features/proofs/ended-runs.ts'
 import { openMountedProof } from '@/features/proofs/proof-window.ts'
 import {dispatchReviewJourney,openPreparedReviewFor} from '@/features/review/review-journey-drive.ts'
 import {mountedReviewWorkspace} from '@/features/review/state/live-session.ts'
+import {openReviewDetail} from '@/features/review/review-detail-drive.ts'
 import {dispatchReviewWorkspace} from '@/features/review/review-workspace-drive.ts'
 import {openMountedYolo} from './yolo-window.ts'
 import {mountedYoloChoices} from './yolo-choices.ts'
@@ -167,7 +168,7 @@ function observe(page: Document): UiDriveObservation {
   // Preserve conservative legacy blockers (including unmounted draft owners). A newly
   // observed layer may block more actions but can never unlock an existing protected owner.
   const top = layers?.top?.kind
-  const semantic = top?.startsWith('detail-') ? 'detail' : top === 'submenu' || top === 'select' ? 'menu' : top === 'popover' || top === 'question' ? 'dialog' : top
+  const semantic = top?.startsWith('detail-') ? 'detail' : top === 'submenu' || top === 'select' ? 'menu' : top === 'popover' || top === 'question' || top === 'review-verdict' ? 'dialog' : top
   const overlay = legacy === 'spotlight' && overlayStack.some(kind => kind !== 'spotlight') ? 'dialog' : legacy ?? semantic ?? null
   // Request-local Work evidence: a sole marked, painted and reachable sheet may own
   // the window. Keep the conservative legacy overlay intact for all ordinary actions.
@@ -191,7 +192,7 @@ function observe(page: Document): UiDriveObservation {
   const mountedReview=screen==='review'&&visible&&drawn(reviewRoot)&&content?.contains(reviewRoot)&&reviewRoot.hasAttribute('data-rv-root')&&isLive(reviewHost)&&reviewHost.snapshotReady&&reviewHost.snapshot.connection==='connected'&&registered?.workspaceReady?.()===true&&registered.workspaceEpoch===reviewHost.epoch?registered:undefined
   const reviewVersion=mountedReview?.session.getState().review
   const reviewIdentity=reviewVersion?JSON.stringify([reviewVersion.id,reviewVersion.change.head,reviewVersion.change.item,reviewVersion.snapshot]):undefined
-  const reviewPanel= mountedReview && reviewRoot && !hold && !native && !useSetup.getState().open && !useTour.getState().open && !useVoice.getState().open && !useView.getState().veil && !useView.getState().spotlight && !page.getElementById('root')?.hasAttribute('data-base-ui-inert') && overlay==='dialog' && overlayStack.length===1 && sheet && (sheet.kind==='finder'||sheet.kind==='shortcuts') && reviewRoot.contains(sheet.node) && sheet.node.matches('[role="dialog"]') && drawn(sheet.node) && reachable(sheet.node) &&
+  const reviewPanel= mountedReview && reviewRoot && !hold && !native && !useSetup.getState().open && !useTour.getState().open && !useVoice.getState().open && !useView.getState().veil && !useView.getState().spotlight && !page.getElementById('root')?.hasAttribute('data-base-ui-inert') && overlay==='dialog' && overlayStack.length===1 && sheet && (sheet.kind==='finder'||sheet.kind==='shortcuts'||sheet.kind==='review-verdict') && reviewRoot.contains(sheet.node) && sheet.node.matches('[role="dialog"]') && drawn(sheet.node) && reachable(sheet.node) &&
     ![...page.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"], [role="listbox"]')].some(node=>node!==sheet.node && !(sheet.kind==='finder' && sheet.node.contains(node) && node.matches('#rv-finder-list[role="listbox"]')) && !node.matches('[data-agents-dock]') && (drawn(node,true)||node.matches('dialog[open]')||node.getClientRects().length>0&&node.hasAttribute('data-starting-style'))) ? {kind:sheet.kind,node:sheet.node,text:sheet.node.innerText??sheet.node.textContent??''} : undefined
   const owner = visible && drawn(content) ? content : null
   const nav = main?.querySelector<HTMLElement>('[data-screen-menu] nav[aria-label="Screens"]')
@@ -481,6 +482,7 @@ export function createMountedUiDrive(page: Document = document) {
     extensionsDrive:(action,mayAct)=>dispatchExtensionsDrive(action,mayAct,screen=>{const state=observe(page);return state.screen===screen&&Boolean(state.owner)&&state.visible&&!state.overlay&&!state.overlayStack?.length&&!state.surface}),
     memoryDrive:(action,mayAct,popup)=>dispatchMemoryDrive(action,mayAct,(screen,menu,root)=>{const state=observe(page);return state.screen===screen&&Boolean(state.owner)&&state.visible&&!state.surface&&(!root||drawn(root)&&(state.owner as HTMLElement).contains(root)&&root.ownerDocument===page)&&(menu?state.memoryMenu===menu:!state.overlay&&!state.overlayStack?.length)},popup),
     memoryNowDrive:(action,mayAct)=>dispatchMemoryNowDrive(action,mayAct,screen=>{const state=observe(page);return state.screen===screen&&Boolean(state.owner)&&state.visible&&!state.overlay&&!state.overlayStack?.length&&!state.surface}),
+    reviewDetail:(action,mayAct)=>openReviewDetail(action,mayAct,screen=>{const state=observe(page);return state.screen===screen&&Boolean(state.owner)&&state.visible&&!state.overlay&&!state.surface}),
     reviewJourney:(action,mayAct)=>dispatchReviewJourney(action,mayAct,screen=>{const state=observe(page);return state.screen===screen&&Boolean(state.owner)&&state.visible&&!state.overlay&&!state.surface}),
     reviewWorkspace:(action,mayAct)=>{
       if(action.family!=='outline'&&!(action.family==='graph'&&action.op==='outline')) return dispatchReviewWorkspace(action,mayAct)

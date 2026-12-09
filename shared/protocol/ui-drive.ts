@@ -13,6 +13,7 @@ import { isPresentationAction, isPresentationView, type PresentationAction, type
 import { isAutoresearchLaunch, isAutoresearchLaunchView, type AutoresearchLaunch, type AutoresearchLaunchReceipt } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
 import { isAutoresearchDetail, isAutoresearchReceipt, type AutoresearchDetail, type AutoresearchReceipt } from 'hobkin/src/cli/autoresearch-window-contract.mjs'
 import { isOpenProofAction, isProofWindowView, type OpenProofAction, type ProofWindowReceipt } from 'hobkin/src/cli/proof/window-contract.mjs'
+import {isReviewDetailAction,isReviewDetailView,type ReviewDetailAction,type ReviewDetailReceipt} from 'hobkin/src/cli/review-detail-contract.mjs'
 import {isReviewJourneyAction,isReviewJourneyView,type ReviewJourneyAction,type ReviewJourneyReceipt} from 'hobkin/src/cli/review-journey-contract.mjs'
 import {isReviewWorkspaceAction,isReviewWorkspaceView,type ReviewWorkspaceAction,type ReviewWorkspaceReceipt} from 'hobkin/src/cli/review-workspace-contract.mjs'
 import {isYoloWindowAction,isYoloWindowView,type OpenYoloAction,type YoloReceipt} from 'hobkin/src/cli/work/yolo-window-contract.mjs'
@@ -87,7 +88,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = ModelPickerAction | SetupControlsAction | SetupMacAction | SetupSigninAction | SetupSuggestionsAction | ShortcutSheetAction | SkillsDriveAction | ExtensionsDriveAction | MemoryDriveAction | MemoryNowDriveAction | {kind:'tiers-window'; op:'open'} | OpenYoloAction | ReviewJourneyAction | ReviewWorkspaceAction | PresentationAction | BackupWindowAction | OpenProofAction | AutoresearchLaunch | SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
+export type UiDriveAction = ShortcutSheetAction | ModelPickerAction | SetupControlsAction | SetupMacAction | SetupSigninAction | SetupSuggestionsAction | SkillsDriveAction | ExtensionsDriveAction | MemoryDriveAction | MemoryNowDriveAction | {kind:'tiers-window'; op:'open'} | OpenYoloAction | ReviewDetailAction | ReviewJourneyAction | ReviewWorkspaceAction | PresentationAction | BackupWindowAction | OpenProofAction | AutoresearchLaunch | SetupProjectAction | OpenProjectWindowAction | OpenGoalWindowAction | NativeWindowAction | AlertWindowAction | UpdateWindowAction | BriefingAction | HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | WorkflowTargetAction | RoutineExactAction | RoutineOutcomeAction | RoutineWindowAction | RoutineDefinitionAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction | QuestionWindowAction | ActionWindowAction | VoiceWindowAction | VoiceSettingsFocusAction | BrowserChromeAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -107,7 +108,7 @@ export interface UiDriveControl {
 }
 
 /** Read-only semantic observations; none of these IDs can be dispatched as actions. */
-export const UI_DRIVE_OVERLAYS = ['setup', 'tour', 'voice', 'veil', 'dialog', 'menu', 'submenu', 'popover', 'select', 'spotlight', 'closing-spotlight', 'native-browser', 'detail', 'shortcuts', 'finder', 'question', 'detail-workload', 'detail-queue', 'detail-new-project', 'detail-discover', 'detail-decided', 'detail-try-it'] as const
+export const UI_DRIVE_OVERLAYS = ['setup', 'tour', 'voice', 'veil', 'dialog', 'menu', 'submenu', 'popover', 'select', 'spotlight', 'closing-spotlight', 'native-browser', 'detail', 'shortcuts', 'finder', 'review-verdict', 'question', 'detail-workload', 'detail-queue', 'detail-new-project', 'detail-discover', 'detail-decided', 'detail-try-it'] as const
 export type UiDriveOverlay = typeof UI_DRIVE_OVERLAYS[number]
 export const UI_DRIVE_TABS = [...screens, 'reviews', 'numbers'] as const
 export type UiDriveTab = typeof UI_DRIVE_TABS[number]
@@ -194,6 +195,7 @@ export interface UiDriveView {
   extensionsDrive?: ExtensionsDriveReceipt
   memoryDrive?: MemoryDriveReceipt
   memoryNowDrive?: MemoryNowDriveReceipt
+  reviewDetail?: ReviewDetailReceipt
   reviewJourney?: ReviewJourneyReceipt
   reviewWorkspace?: ReviewWorkspaceReceipt
   shortcutSheet?: ShortcutSheetReceipt
@@ -299,6 +301,7 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
     case 'extensions-drive': return isExtensionsDriveAction(value)
     case 'memory-drive': return isMemoryDriveAction(value)
     case 'memory-now-drive': return isMemoryNowDriveAction(value)
+    case 'review-detail': return isReviewDetailAction(value)
     case 'review-journey': return isReviewJourneyAction(value)
     case 'shortcut-sheet': return isShortcutSheetAction(value)
     case 'review-workspace': return isReviewWorkspaceAction(value)
@@ -463,6 +466,7 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (Object.hasOwn(value, 'extensionsDrive')) return isExtensionsDriveView(value)
   if (Object.hasOwn(value, 'memoryDrive')) return isMemoryDriveView(value)
   if (Object.hasOwn(value, 'memoryNowDrive')) return isMemoryNowDriveView(value)
+  if (Object.hasOwn(value, 'reviewDetail')) return isReviewDetailView(value)
   if (Object.hasOwn(value, 'reviewJourney')) return isReviewJourneyView(value)
   if (Object.hasOwn(value, 'shortcutSheet')) return isShortcutSheetView(value)
   if (Object.hasOwn(value, 'reviewWorkspace')) return isReviewWorkspaceView(value)

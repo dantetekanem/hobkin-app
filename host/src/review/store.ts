@@ -6,7 +6,7 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { reviewFolder, targetOfReviewFolder, type ReviewTarget } from '#shared/review/ids.ts'
-import type { NoteEntry } from '#shared/review/notes.ts'
+import type { NoteDraft, NoteEntry } from '#shared/review/notes.ts'
 import type { MergeAsked, PullOwner, ReviewStatus } from '#shared/review/status.ts'
 import type { Review, ReviewFileContents } from '#shared/review/types.ts'
 import { NO_RISK_RECORD, type RiskRecord } from './risk-fix.ts'
@@ -14,7 +14,9 @@ import { NO_RISK_RECORD, type RiskRecord } from './risk-fix.ts'
 /** The reviewer's notes, sent and not, and the note they were writing. */
 export interface NotesFile {
   entries: NoteEntry[]
-  draft: { intent: 'comment' | 'question'; text: string; editing?: string } | null
+  draft: NoteDraft | null
+  /** Retained targets from distinct captured revisions; not exposed as a user's current draft. */
+  drafts?: Record<string, NoteDraft>
 }
 
 /** How a review came to be. */
@@ -215,12 +217,14 @@ export function reviewStore(root: string): ReviewStore {
     },
     notes(target) {
       const saved = readJson<Partial<NotesFile>>(join(folderOf(target), 'notes.json'))
-      return saved ? { entries: Array.isArray(saved.entries) ? saved.entries : [], draft: saved.draft ?? null } : NO_NOTES
+      return saved ? { entries: Array.isArray(saved.entries) ? saved.entries : [], draft: saved.draft ?? null, ...(saved.drafts&&typeof saved.drafts==='object'?{drafts:saved.drafts}:{}) } : NO_NOTES
     },
     saveNotes(target, notes) {
       const folder = folderOf(target)
       mkdirSync(folder, { recursive: true, mode: 0o700 })
-      writeWhole(join(folder, 'notes.json'), JSON.stringify(notes))
+      const old=readJson<Partial<NotesFile>>(join(folder,'notes.json'))
+      const drafts=notes.drafts??old?.drafts
+      writeWhole(join(folder, 'notes.json'), JSON.stringify({...notes,...(drafts?{drafts}:{})}))
     },
     mergeAsked(target) {
       const saved = readJson<Partial<MergeAsked>>(join(folderOf(target), 'merge-asked.json'))

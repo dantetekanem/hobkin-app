@@ -5,7 +5,7 @@ import type { Review } from '#shared/review/types.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { cn } from '@/lib/utils.ts'
 import { inputKey, opensAgent } from '../keys.ts'
-import { targetLabel, type Note, type NoteIntent } from '../notes/notes.ts'
+import { draftMatches, targetLabel, type Note, type NoteIntent } from '../notes/notes.ts'
 import { reviewMemory, useReviewMemory, useSession, useSessionStore } from '../state/context.tsx'
 import type { SessionStore } from '../state/session.ts'
 import { runCommand } from '@/lib/host/index.ts'
@@ -155,7 +155,9 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
     // Words typed with no note open, as after a question went, are about what the reviewer is on now.
     if (!store.getState().editor) store.getState().startNote(change.intent ?? intent, { ask: asks })
     const now = reviewMemory.getState().of(review).draft
-    reviewMemory.getState().setDraft(review, { intent: now?.intent ?? intent, text: now?.text ?? '', ...(now?.editing ? { editing: now.editing } : {}), ...change })
+    const currentEditor=store.getState().editor
+    if(!now||!currentEditor||!draftMatches(now,review,currentEditor))return
+    reviewMemory.getState().setDraft(review, { ...now, ...change })
   }
   const choose = (kind: NoteMode) => {
     setChosen(kind)
@@ -237,6 +239,7 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
           </div>
           <textarea
             ref={field}
+            data-rv-ask-input={send ? true : undefined}
             value={text}
             rows={1}
             aria-label={`${FIELD_WORDS[mode]} ${target ?? 'what you are on'}`}
@@ -272,6 +275,7 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
           />
           <button
             type="button"
+            data-rv-ask-send={asking && send ? true : undefined}
             aria-label={asking && send ? 'Send to the agent' : 'Keep this note'}
             title={asking && send ? 'Send to the agent (Enter)' : 'Keep this note (Enter)'}
             disabled={!text.trim()}

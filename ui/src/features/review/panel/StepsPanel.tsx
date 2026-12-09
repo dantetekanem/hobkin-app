@@ -22,6 +22,8 @@ import { panelSections } from './sections.ts'
 import { whatMatters } from './sidebar.ts'
 import { useAskHobkin } from './use-ask.ts'
 import { WhatMatters } from './WhatMatters.tsx'
+import { useModelRows } from '../story/use-model-checks.ts'
+import { bindEvidencePanel, readEvidencePart } from './evidence-drive.ts'
 
 export { NoteMarks } from './notes.tsx'
 
@@ -142,6 +144,18 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
   const matters = useMemo(() => whatMatters(review, chrome.assessment, steps, nodes), [chrome.assessment, nodes, review, steps])
   // A pull request's merge and CI, as its code host last said them, show in the evidence before any press.
   const merge = useMemo(() => pullMergeOf(chrome.preparation), [chrome.preparation])
+  const models = useModelRows()
+  const seen = useSession((session) => session.seen)
+  const status = chrome.preparation ? assessmentOf(chrome.preparation) : undefined
+  const ci = chrome.preparation?.ci ?? (chrome.live ? unavailableCi(review.change.head) : null)
+  useLayoutEffect(() => bindEvidencePanel(store, {
+    open,
+    toggle: (show) => {
+      setHiding((before) => showPanel(before, show))
+      if (!show) panel.current?.closest<HTMLElement>('[data-rv-root]')?.focus({ preventScroll: true })
+    },
+    read: (part) => readEvidencePart(part, { session: store, open, review, matters, preparation: chrome.preparation, assessment: chrome.assessment, status, models, seen, merge, ci, panel: panel.current }),
+  }), [store, open, steps, review, matters, chrome.assessment, chrome.preparation, status, merge, ci, models, seen])
   // A quick link's words go to the review's agent at once, which answers beside the review.
   const ask = useAskHobkin(chrome.ask)
   const draftWork = draftWorkRequest(review, notes, chrome.preparation)
@@ -243,7 +257,7 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
 
           {/* What the verdict rests on, last in the middle, right above the foot (spec 053). */}
           <div className="flex flex-col gap-2.5 border-t border-border px-4 pt-3 pb-3">
-            <Evidence assessment={chrome.assessment} status={chrome.preparation ? assessmentOf(chrome.preparation) : undefined} parts={matters.units} merge={merge} ci={chrome.preparation?.ci ?? (chrome.live ? unavailableCi(review.change.head) : null)} heading={HEADING} />
+            <Evidence assessment={chrome.assessment} status={status} parts={matters.units} merge={merge} ci={ci} heading={HEADING} />
           </div>
 
           {looks > 0 ? (

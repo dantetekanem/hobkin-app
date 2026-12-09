@@ -1,0 +1,7 @@
+import { exactId, sha } from './review-journey-contract.mjs';
+const controls={approve:['Approve'],'approve-merge':['Approve and merge'],'request-changes':['Request changes'],comment:['Publish comments'],discuss:['Discuss'],'remove-review':['Only remove the review','Remove the review','Remove'],'discard-branch':['Remove it and delete the branch','Remove']};
+const handoffVerdicts=['approve','approve-merge','request-changes','comment','discuss','discard-branch','remove-review'];
+const layerOf=id=>id.startsWith('change:')?id.split(':')[2]:`#${id.split('/').at(-1)}`;
+export const repoWord=v=>typeof v==='string'&&v.length>0&&v.length<=512&&!/[\p{Cc}\p{Cf}]/u.test(v);
+export function isVerdictFocusAction(a){return !!a&&typeof a==='object'&&!Array.isArray(a)&&Object.keys(a).length===7&&Object.keys(a).every(k=>['kind','op','id','repo','head','layer','verdict'].includes(k))&&a.kind==='review-detail'&&a.op==='verdict-focus'&&exactId(a.id)&&sha(a.head)&&repoWord(a.repo)&&a.layer===layerOf(a.id)&&handoffVerdicts.includes(a.verdict);}
+export function matchesVerdictFocus(a,view){const r=view?.reviewDetail;return !!(isVerdictFocusAction(a)&&view?.screen==='review'&&view.visible===true&&r&&isVerdictFocusAction(r.action)&&Object.keys(a).every(k=>a[k]===r.action[k])&&r.state&&Object.keys(r.state).sort().join('|')==='control|status'&&r.state.status==='human-handoff'&&controls[a.verdict].includes(r.state.control));}

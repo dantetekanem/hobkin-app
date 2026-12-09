@@ -145,8 +145,8 @@ export function CodeView({ ask, units, verdict }: { ask: AskCommand | null; unit
   const store = useSessionStore()
   const source = useSource()
   const rig = useRig()
-  const code = codeViewStore(store)
   const review = useSession((session) => session.review)
+  const code = codeViewStore(store,`${review.change.head}:${review.snapshot}`)
   const reviewView = useSession((session) => session.view)
   const notes = useSession((session) => session.notes)
   const seen = useSession((session) => session.seen)
@@ -230,12 +230,15 @@ export function CodeView({ ask, units, verdict }: { ask: AskCommand | null; unit
       code.reading.add(id)
       const keep = (read: ReviewFileContents | { failed: string }) => {
         code.reading.delete(id)
+        // A pinned operator read may already have filled this file while the normal view read was in flight.
+        // Never replace the attested captured bytes with an earlier unstamped reply.
+        if((store.getState().review.change.head!==review.change.head || store.getState().review.snapshot!==review.snapshot) || code.getState().files[id])return
         code.setState((state) => ({ files: { ...state.files, [id]: read } }))
       }
       const fail = (error: unknown) => keep({ failed: error instanceof Error ? error.message : 'The file did not load.' })
       source.getFile(review.id, id).then(keep, fail)
     }
-  }, [code, file, files, review.id, source])
+  }, [code, file, files, review.id, review.change.head, review.snapshot, source, store])
 
   // While the diff has the keyboard, the session's selection is the cursor's lines, so a note is about them. While the
   // files have it, there is none, and a note is about the file.

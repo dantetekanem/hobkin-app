@@ -9,7 +9,7 @@ import { createReviewMemory, memoryStorage } from '../src/features/review/state/
 import { createReviewLoader, type ReviewCommands } from '../src/features/review/loader.ts'
 import { ReviewLoad } from '../src/features/review/ReviewLoad.ts'
 
-const review = { id: 'change:project:item', snapshot: 'a'.repeat(64), nodes: [], edges: [], story: [] } as unknown as Review
+const review = { id: 'change:project:item', snapshot: 'a'.repeat(64), change:{head:'a'.repeat(40),item:'item',project:'project'}, nodes: [], edges: [], story: [] } as unknown as Review
 const ready = { ...IDLE_STATUS(review.id), state: 'ready' as const }
 const opened = (): OpenedReview => ({ review, status: ready, notes: { entries: [], draft: { intent: 'comment', text: 'Stored draft' } } })
 function fixture(get = async () => opened()) {
@@ -39,7 +39,7 @@ test('host data reaches the rendered loading boundary and file source, with rest
   loader.dispose()
 })
 
-test('refresh asks the host to replace its cache and preserves newer local draft edits', async () => {
+test('refresh asks the host to replace its cache and retains newer local draft edits on the old snapshot', async () => {
   let release!: (value: OpenedReview) => void
   let delayed = false
   const { loader, memory, calls } = fixture(() => delayed ? new Promise((resolve) => { release = resolve }) : Promise.resolve(opened()))
@@ -52,7 +52,8 @@ test('refresh asks the host to replace its cache and preserves newer local draft
   release({ ...opened(), review: { ...review, snapshot: 'b'.repeat(64) } })
   await refreshing
   await loader.flushNotes()
-  assert.equal(memory.getState().of(loader.getState().review!).draft?.text, 'New local words')
+  assert.equal(memory.getState().of(loader.getState().review!).draft?.text, 'Stored draft')
+  assert.equal(memory.getState().of(first).draft?.text,'New local words')
   assert.ok(calls.some(({ name, args }) => name === 'review.prepare' && args.refresh === true))
   assert.equal(calls.filter(({ name }) => name === 'review.notes').at(-1)?.args.draft.text, 'New local words')
   loader.dispose()
@@ -97,7 +98,7 @@ test('snapshot history and layout-only caches never overwrite target-level host 
   loader.dispose()
 })
 
-test('persisted unsynced words survive reopening on another snapshot and clear only after saving', async () => {
+test('persisted unsynced words survive reopening but never replay into another snapshot', async () => {
   const storage = memoryStorage()
   let memory = createReviewMemory(storage)
   let fail = true
@@ -120,9 +121,13 @@ test('persisted unsynced words survive reopening on another snapshot and clear o
   host = { ...host, review: { ...review, snapshot: 'b'.repeat(64) } }
   loader = createReviewLoader({ id: review.id, scope: 'fixture', memory, command })
   await loader.load()
-  assert.equal(memory.getState().of(loader.getState().review!).draft?.text, 'Offline words')
+  assert.equal(memory.getState().of(loader.getState().review!).draft?.text, 'Stored draft')
   fail = false
   await loader.saveNotes()
+  loader.dispose()
+  host={...host,review}
+  loader=createReviewLoader({id:review.id,scope:'fixture',memory,command});await loader.load()
+  assert.equal(memory.getState().of(loader.getState().review!).draft?.text,'Offline words');await loader.saveNotes()
   host = { ...host, notes: { entries: [], draft: { intent: 'comment', text: 'Later host words' } } }
   await loader.load()
   assert.equal(memory.getState().of(loader.getState().review!).draft?.text, 'Later host words')

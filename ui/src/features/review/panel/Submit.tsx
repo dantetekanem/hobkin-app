@@ -14,6 +14,7 @@ import { assessmentOf } from '@/features/work/review-follow.ts'
 import { tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import type { Note } from '../notes/notes.ts'
+import { registerNativeSuggestion } from '../review-suggestion-drive.ts'
 import '../preparing/preparing.css'
 import { underWay } from '../preparing-model.ts'
 import { reviewMemory, useSession } from '../state/context.tsx'
@@ -156,6 +157,18 @@ export function Submit({ review, notes, live, verdict, saveNotes, landed, ask, s
   // the choice shown, to be shown again with the words as they are now.
   const suggestion: Suggestion = {
     takes: (original) => suggestionNote(notes, original) != null,
+    register: (button, preview, original, words) => {
+      const currentNotes = reviewMemory.getState().notesOf(review)
+      const matches = currentNotes.filter(note => suggestionNote([note], original))
+      const note = matches.length === 1 ? matches[0] : undefined
+      if (!note || !notes.some(n => n.id === note.id && n.text === note.text) || preview.suggested?.filter(row => row.original.trim() === original.trim()).length !== 1) return
+      const revision = reviewMemory.getState().of(review).notes
+      const identity = JSON.stringify([review.snapshot,preview.confirm,note,original,words])
+      return registerNativeSuggestion(button, {
+        review, note:note.id, identity,
+        current: () => live && !!verdict && !landing && (status?.head == null || status.head === head) && !doing.current && !choices.getState().busy && choices.getState().preview === preview && preview.suggested?.filter(row => row.original.trim() === original.trim()).length === 1 && preview.suggested.some(row => row.original === original && row.suggestion === words) && reviewMemory.getState().of(review).notes === revision && !reviewMemory.getState().of(review).draft && JSON.stringify([review.snapshot,preview.confirm,reviewMemory.getState().notesOf(review).find(n => n.id === note.id),original,words]) === identity,
+      })
+    },
     take: (original, words) => {
       const note = suggestionNote(reviewMemory.getState().notesOf(review), original)
       if (note) reviewMemory.getState().editNote(review, note.id, { text: words, intent: note.intent })
@@ -371,6 +384,7 @@ export function Submit({ review, notes, live, verdict, saveNotes, landed, ask, s
         data-submit-line
         data-verdict={line.kind === 'verdict' ? line.verdict : undefined}
         data-remove={line.kind === 'remove' ? '' : undefined}
+        data-remove-kind={line.kind === 'remove' ? ways : undefined}
         data-armed={waitingHere}
         aria-pressed={line.kind === 'discuss' ? undefined : waitingHere}
         aria-keyshortcuts={line.keys}
@@ -427,6 +441,7 @@ export function Submit({ review, notes, live, verdict, saveNotes, landed, ask, s
       <motion.div
         ref={dialog}
         role="dialog"
+        data-ui-drive-overlay="review-verdict"
         aria-label="Review actions"
         tabIndex={-1}
         initial={{ opacity: 0, transform: 'translateY(6px) scale(0.98)' }}
@@ -587,6 +602,7 @@ const isYes = (verdict: Verdict) => verdict === 'approve' || verdict === 'approv
 interface Suggestion {
   takes(original: string): boolean
   take(original: string, words: string): void
+  register(button: HTMLButtonElement, preview: VerdictPreview, original: string, words: string): (() => void) | undefined
 }
 
 /** What a yes is told while hobkin's own review gives it nothing to go on, and the way to run that review again. */
@@ -641,7 +657,7 @@ function Preview({ kind, codeHost, preview, unseen, unanswered, suggestion }: { 
               <p className="text-[13.5px] leading-[1.45] [overflow-wrap:anywhere] whitespace-pre-wrap text-muted-foreground">{original}</p>
               <p className="text-[13.5px] leading-[1.45] [overflow-wrap:anywhere] whitespace-pre-wrap">{words}</p>
               {suggestion.takes(original) ? (
-                <Button data-stop size="sm" variant="outline" className="h-7 self-start rounded-full px-2.5 text-[13px]" onClick={() => suggestion.take(original, words)}>
+                <Button data-stop data-rv-suggestion ref={button => button ? suggestion.register(button, preview, original, words) : undefined} size="sm" variant="outline" className="h-7 self-start rounded-full px-2.5 text-[13px]" onClick={() => suggestion.take(original, words)}>
                   Use it
                 </Button>
               ) : null}

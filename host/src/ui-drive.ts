@@ -52,6 +52,7 @@ import type { RawData, WebSocket } from 'ws'
 import { isUiDriveSettingsAction, matchesSettingsReceipt, isUiDriveSettingsView } from '#shared/protocol/ui-drive-settings.ts'
 import { isUiDriveWorkAction, isUiDriveWorkView, matchesWorkReceipt } from '#shared/protocol/ui-drive-work.ts'
 import { isUiDriveReportAction, isUiDriveReportView, matchesReportReceipt } from '#shared/protocol/ui-drive-report.ts'
+import { matchesReviewDetail } from 'hobkin/src/cli/review-detail-contract.mjs'
 import { isUiDriveScreen, isUiDriveView, UI_DRIVE_MENUS, UI_DRIVE_TIMEOUT_MS, type UiDriveAction, type UiDriveRequest, type UiDriveShellAction, type UiDriveView } from '#shared/protocol/ui-drive.ts'
 
 const errors = {
@@ -490,6 +491,12 @@ export class UiDrive {
     }
     if (action.kind === 'memory-now-drive' || Object.hasOwn(view,'memoryNowDrive')) {
       if (!isMemoryNowDriveAction(action)||!matchesMemoryNowDrive(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (action.kind === 'review-detail' || Object.hasOwn(view,'reviewDetail')) {
+      if (!matchesReviewDetail(action,view)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')
       seat.revision=view.revision
       return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})

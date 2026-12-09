@@ -90,7 +90,7 @@ export function AgentPane({ review, onBack, onRetry }: { review: string; onBack:
   }
 
   return (
-    <aside aria-label="The review's agent" data-review-agent className="relative flex h-full flex-col" onKeyDown={onKeyDown}>
+    <aside aria-label="The review's agent" data-review-agent={review} className="relative flex h-full flex-col" onKeyDown={onKeyDown}>
       {/* Where the chat's header was, the window is dragged by the top of the agent, as by a split's page. */}
       <div data-tauri-drag-region className="select-none-chrome absolute inset-x-0 top-0 z-10 h-12" />
       <button

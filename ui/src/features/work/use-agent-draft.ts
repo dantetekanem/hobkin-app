@@ -9,6 +9,11 @@ export const hasAgentDrafts = () => useDrafts.getState().size > 0
 
 export const agentDraftOf = (agent:string) => useDrafts.getState().get(agent) ?? ''
 
+/** Observe a single recipient's draft, including a manual edit or successful send. */
+export const observeAgentDraft = (agent:string, changed:()=>void) => useDrafts.subscribe((next,previous)=>{
+  if(next.get(agent)!==previous.get(agent))changed()
+})
+
 /** The same per-recipient draft change that the agent talk box uses. */
 export function changeAgentDraft(agent:string, update:SetStateAction<string>) {
   useDrafts.setState((drafts) => {

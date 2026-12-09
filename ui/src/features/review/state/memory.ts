@@ -12,7 +12,8 @@ import type { Review, ReviewEdge, ReviewNode } from '#shared/review/types.ts'
 import type { ReviewNotes } from '#shared/review/status.ts'
 import { arrange, isTestGroup, type Arranged, type ViewStep } from '../graph/arrange.ts'
 import { foldArranged, hasAttention, NO_FOCUS, planFocus, type FocusState, type Folded } from '../graph/focus.ts'
-import { foldNotes, type Note, type NoteEntry, type NoteIntent, type NoteTarget } from '../notes/notes.ts'
+import { foldNotes, type Note, type NoteDraft, type NoteDraftBinding, type NoteEntry, type NoteIntent, type NoteTarget } from '../notes/notes.ts'
+export type { NoteDraft } from '../notes/notes.ts'
 import { readMode, type ReviewMode } from '../story/mode.ts'
 import { marksOf } from './seen.ts'
 
@@ -33,13 +34,6 @@ export interface StoredProgress {
   revealed: string[]
 }
 
-/** A note being written. It is kept when the reviewer leaves the editor, so Escape never loses words. */
-export interface NoteDraft {
-  intent: NoteIntent
-  text: string
-  /** The id of the note being edited, when this is not a new one. */
-  editing?: string
-}
 
 /**
  * The layout the saved positions were made for. A node moved on another layout would stand in the wrong place, so
@@ -157,11 +151,13 @@ function readMemory(value: unknown): ReviewMemory {
     ? { step: saved.step, seen: strings(saved.seen), revealed: strings(saved.revealed) }
     : null
 
+  const binding = isRecord(value.draft) ? readDraftBinding(value.draft.binding) : undefined
   const draft = isRecord(value.draft) && typeof value.draft.text === 'string'
     ? {
         intent: value.draft.intent === 'question' ? ('question' as const) : ('comment' as const),
         text: value.draft.text,
         ...(typeof value.draft.editing === 'string' ? { editing: value.draft.editing } : {}),
+        ...(binding ? { binding } : {}),
       }
     : null
 
@@ -178,10 +174,17 @@ function readMemory(value: unknown): ReviewMemory {
   }
 }
 
+function readDraftBinding(v:unknown):NoteDraftBinding|undefined {
+  if(!isRecord(v)||!['id','layer','head','snapshot','step'].every(k=>typeof v[k]==='string'&&!!v[k])||!isRecord(v.target))return
+  const t=v.target
+  if(!(t.kind==='step'||t.kind==='node'&&typeof t.node==='string'||t.kind==='wire'&&typeof t.wire==='string'||t.kind==='lines'&&typeof t.fileId==='string'&&['added','deleted'].includes(String(t.side))&&Number.isSafeInteger(t.startLine)&&Number.isSafeInteger(t.endLine)&&Number(t.startLine)>0&&Number(t.endLine)>=Number(t.startLine)&&typeof t.hash==='string'))return
+  return {id:v.id as string,layer:v.layer as string,head:v.head as string,snapshot:v.snapshot as string,step:v.step as string,target:t as unknown as NoteTarget}
+}
+
 const TARGET_KINDS = ['step', 'node', 'wire', 'lines']
 
 /** The notes log as it was saved, with anything that is not a note left out. Folded, so the log does not grow with every edit. */
-function readNotes(value: unknown): NoteEntry[] {
+function readNotes(value: unknown, preserveLog=false): NoteEntry[] {
   if (!Array.isArray(value)) return []
   const entries: NoteEntry[] = []
   for (const entry of value) {
@@ -192,7 +195,7 @@ function readNotes(value: unknown): NoteEntry[] {
     if (typeof note.id !== 'string' || typeof note.step !== 'string' || typeof note.text !== 'string' || !TARGET_KINDS.includes(note.target.kind as string)) continue
     entries.push({ op: 'put', note: note as unknown as Note })
   }
-  return foldNotes(entries).map((note) => ({ op: 'put', note }))
+  return preserveLog?entries:foldNotes(entries).map((note) => ({ op: 'put', note }))
 }
 
 /** A storage that lives in memory, for tests and for when the browser's storage is unavailable. */
@@ -394,7 +397,7 @@ export function createReviewMemory(storage: StateStorage = memoryStorage(), { ev
             const sent = get().notesOf(review).filter((note) => ids.includes(note.id) && note.sent == null)
             if (sent.length > 0) keepWords(review, (memory) => ({ ...memory, notes: [...memory.notes, ...sent.map((note) => ({ op: 'put' as const, note: { ...note, sent: at } }))] }))
           },
-          setDraft: (review, draft) => keepWords(review, (memory) => ({ ...memory, draft })),
+          setDraft: (review, draft) => keepWords(review, (memory) => ({ ...memory, draft: draft && !draft.binding && memory.draft?.binding && draft.editing === memory.draft.editing ? { ...draft, binding: memory.draft.binding } : draft })),
           setPanelShare: (panelShare) => set({ panelShare }),
           setSplitDiff: (splitDiff) => set({ splitDiff }),
           setPanelPinned: (panelPinned) => set({ panelPinned }),
@@ -444,7 +447,8 @@ export function createReviewMemory(storage: StateStorage = memoryStorage(), { ev
           for (const [key, value] of Object.entries(isRecord(saved.unsyncedNotes) ? saved.unsyncedNotes : {})) {
             if (!isRecord(value)) continue
             const restored = readMemory({ notes: value.entries, draft: value.draft })
-            unsyncedNotes[key] = { entries: restored.notes, draft: restored.draft }
+            // Retry the exact log (including removals and the previous note versions used for conflict detection).
+            unsyncedNotes[key] = { entries: readNotes(value.entries,true), draft: restored.draft }
           }
           return {
             ...current,

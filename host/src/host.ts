@@ -194,6 +194,7 @@ import { discussHandlers, reviewAgentOf } from './review/discuss.ts'
 import { descriptionHandlers, ghTokenOf } from './review/description.ts'
 import { takeAgentRequests, type AgentRequestsSeat } from './review/agent-requests.ts'
 import { stackService } from './review/stack.ts'
+import { reviewVerdictHttp } from './review/verdict-operator.ts'
 import { reviewPreparationHttp } from './review/prepare-operator.ts'
 import { pullsOf } from './review/rules.ts'
 
@@ -1186,6 +1187,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     confirm: desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined,
     stack: stacks.exact,
   })
+  const serveReviewVerdict = reviewVerdictHttp(token,{capture:()=>{const seat=operatorExecution();return seat?{...seat.directories,epoch:seat.execution.epoch}:null},read:r=>reviews.operatorVerdictPreview(r),remove:(r,guard,fingerprint)=>reviews.operatorRemove(r,guard,fingerprint),confirm:desktop&&real&&live&&process.platform==='darwin'?confirmNativeChange:undefined})
   const handlers: HostHandlers = {
     ...appStateHandlers({ root, owner, revision: () => sync.full().rev }),
     'conversation.send': async ({ text, images = [], report, review, item, during, sentAt }) => {
@@ -2097,6 +2099,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       serveAgentLaunch(request, response) ||
       serveAgentLifecycle(request, response) ||
       serveReviewPreparation(request, response) ||
+      serveReviewVerdict(request, response) ||
       serveChatSend(request, response) ||
       serveWorkInspect(request, response) ||
       serveWorkMetrics(request, response) ||

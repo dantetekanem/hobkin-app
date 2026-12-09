@@ -208,6 +208,7 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write('  proof again RUN | proof trace RUN [--step N] | proof states RUN [--search TEXT] | proof math RUN [--definition D|--step N]\n  open proof RUN [--part run|graph|math [--failure|--step N|--definition D]] [--json]  open the exact native proof part; no check is started\n  open proof RUN --part graph [--view path|around|grouped] [--lens LABEL] [--search TEXT] [--state QUALIFIED]\n  open proof RUN --part math [--mode math|words|both] [--steps all|fewer]\n  open proof RUN --adjacent previous|next\n');
     output.write(PRESENTATION_SETTINGS_HELP);
     output.write(UI_DRIVE_HELP);
+    output.write((await import('./review-verdict-contract.mjs')).REVIEW_VERDICT_HELP+'\n');
     output.write((await import('./question-window-contract.mjs')).QUESTION_HELP);
     output.write((await import('./reminder-window-contract.mjs')).REMINDER_HELP);
     output.write((await import('./decision-operator-contract.mjs')).DECISION_OPERATOR_HELP);
@@ -296,16 +297,20 @@ export async function main(args = process.argv.slice(2), output = process.stdout
   if(options.command==='reviews') {
     const {parseReviewPrepareArgs,runReviewPrepare,REVIEW_PREPARE_HELP}=await import('./review-prepare-contract.mjs');
     const words=options.args;
+    const {parseReviewVerdictArgs,runReviewVerdict,REVIEW_VERDICT_HELP}=await import('./review-verdict-contract.mjs');
+    const {REVIEW_DETAIL_HELP}=await import('./review-detail-contract.mjs');
     if(!words.length || (words.length<=2 && ['help','--help','-h'].includes(words.at(-1)))) {
       const { reviewWorkspaceHelp }=await import('./review-workspace-contract.mjs');
       const { REVIEW_JOURNEY_HELP }=await import('./review-journey-contract.mjs');
       const family=words.length===2 ? words[0] : undefined;
-      const help=family===undefined ? REVIEW_JOURNEY_HELP+reviewWorkspaceHelp()+REVIEW_PREPARE_HELP+'\n'
+      const help=family===undefined ? REVIEW_JOURNEY_HELP+reviewWorkspaceHelp()+REVIEW_DETAIL_HELP+REVIEW_VERDICT_HELP+'\n'+REVIEW_PREPARE_HELP+'\n'
+        : family==='show' ? REVIEW_JOURNEY_HELP+REVIEW_DETAIL_HELP : ['code','evidence','proof','notes','discuss','ask','suggestion'].includes(family) ? REVIEW_DETAIL_HELP : ['preview','submit'].includes(family) ? REVIEW_VERDICT_HELP+'\n'
         : reviewWorkspaceHelp(family) ?? (['prepare','refresh','stop','make-stack'].includes(family) ? REVIEW_PREPARE_HELP+'\n'
         : ['list','show','story-start','story-next','layer-next','layer-prev','layer-select'].includes(family) ? REVIEW_JOURNEY_HELP : null);
       if(!help) throw Error('Unknown review action family. Use hobkin reviews --help.');
       output.write(help);return 0;
     }
+    const verdict=parseReviewVerdictArgs(options.command,words);if(verdict){await runReviewVerdict(options.root,verdict,{output,env:dependencies.env??process.env});return 0;}
     const {parseSavedReviews,readSavedReviews}=await import('./review-saved.mjs');
     const saved=parseSavedReviews(options.command,words);if(saved){output.write(await readSavedReviews(options.root,saved));return 0;}
     const protectedReview=parseReviewPrepareArgs(options.command,words);
@@ -313,6 +318,7 @@ export async function main(args = process.argv.slice(2), output = process.stdout
   }
   if ((['window','alerts','update','reviews','skills','extensions'].includes(options.command) || options.command==='memory' && ['keep','edit','privacy','undo','control','now'].includes(options.args[0])) || options.command === 'voice' || options.command === 'home' || options.command === 'actions' || options.command === 'ui' || options.command === 'open' || options.command === 'menu' || options.command === 'chat' || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0])) {
     const parsed = parseUiDrive(options.command, options.args);
+    if(!parsed.help&&parsed.action.kind==='review-detail'&&(dependencies.env??process.env).HOBKIN_TURN)throw Error('Review operator details are for the user. Inside a review agent turn use hobkin review.');
     output.write(parsed.help ? UI_DRIVE_HELP : await runUiDrive(options.root, parsed));
     return 0;
   }

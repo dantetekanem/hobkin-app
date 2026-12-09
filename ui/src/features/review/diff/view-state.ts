@@ -36,12 +36,15 @@ export interface CodeViewStore extends StoreApi<CodeViewState> {
 
 const NO_PLACE: FilePlace = { cursor: null, view: null, reveal: null }
 
-const stores = new WeakMap<object, CodeViewStore>()
+const stores = new WeakMap<object, { revision?: string; store: CodeViewStore }>()
 
-/** The code view's state for a review's session, made the first time the code view opens in it. */
-export function codeViewStore(session: object): CodeViewStore {
+/** A cursor and captured file cache belong to this review session and snapshot, never its replacement. */
+export function codeViewStore(session: object, revision?: string): CodeViewStore {
   const kept = stores.get(session)
-  if (kept) return kept
+  if (kept && (revision===undefined || kept.revision===undefined || kept.revision===revision)) {
+    if (revision!==undefined) kept.revision=revision
+    return kept.store
+  }
 
   const store = createStore<CodeViewState>()(() => ({ pane: 'files', handled: 0, places: {}, files: {} }))
   const place = (fileId: string, change: Partial<FilePlace>) =>
@@ -50,7 +53,7 @@ export function codeViewStore(session: object): CodeViewStore {
       return { places: { ...state.places, [fileId]: { ...before, ...change } } }
     })
   const made = Object.assign(store, { reading: new Set<string>(), place })
-  stores.set(session, made)
+  stores.set(session, {revision,store:made})
   return made
 }
 

@@ -32,6 +32,29 @@ export interface Note {
   sent?: number
 }
 
+/** A retained draft must not silently attach its words to another review or target. Legacy drafts are readable but unbound. */
+export interface NoteDraftBinding {
+  id: string
+  layer: string
+  head: string
+  snapshot: string
+  step: string
+  target: NoteTarget
+}
+export interface NoteDraft {
+  intent: NoteIntent
+  text: string
+  editing?: string
+  binding?: NoteDraftBinding
+}
+export const draftRevisionKey = (id:string,head:string,snapshot:string,layer:string):string=>JSON.stringify([id,head,snapshot,layer])
+export const draftKeyOf=(b:NoteDraftBinding):string=>draftRevisionKey(b.id,b.head,b.snapshot,b.layer)
+export const bindNoteDraft = (review: Review, place: Pick<Note, 'step' | 'target'>): NoteDraftBinding => ({id:review.id,layer:review.change.item,head:review.change.head,snapshot:review.snapshot,step:place.step,target:place.target})
+export const draftMatches = (draft: NoteDraft, review: Review, place: Pick<Note, 'step' | 'target'>): boolean => {
+  const b=draft.binding
+  return !!b&&b.id===review.id&&b.layer===review.change.item&&b.head===review.change.head&&b.snapshot===review.snapshot&&b.step===place.step&&JSON.stringify(b.target)===JSON.stringify(place.target)
+}
+
 /** The notes are a log: a `put` adds a note or replaces the one with its id, and a `remove` drops it. */
 export type NoteEntry = { op: 'put'; note: Note } | { op: 'remove'; id: string }
 

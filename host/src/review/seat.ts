@@ -429,13 +429,17 @@ export function hostReviews(seat: ReviewSeat): Reviews {
       pull,
     },
     work: seat.app,
+    projectRepository: slug => {
+      const project=seat.work()?.projects.find(p=>p.slug===slug)
+      return project ? project.repo??null : undefined
+    },
     // A finished change's commit is on its card already. A pull request's is asked of GitHub when its review is open.
     head: (target) => (target.kind === 'change' ? (find(target.slug, target.item)?.head ?? null) : null),
     card: (slug, item) => {
       const change = find(slug, item)
       // hobkin's scores as ratings travel beside the card's words (`HobkinScoring` in host/src/work.ts).
       const hobkinNeeds = readNeeds((change?.scoring as { needs?: unknown } | null | undefined)?.needs) ?? null
-      return change && { landing: change.landing, yes: change.yes, branch: change.branch, pr: change.pr, scores: change.scoring ?? null, hobkinNeeds, code: codeOf({ behind: change.behind, conflict: change.conflict, base: intoNow(slug) }) }
+      return change && { landing: change.landing, yes: change.yes, branch: change.branch, pr: change.pr, scores: change.scoring ?? null, hobkinNeeds, stack: change.stack ?? null, code: codeOf({ behind: change.behind, conflict: change.conflict, base: intoNow(slug) }) }
     },
     // Only a live host posts to GitHub or opens a pull request, and only for a verdict the user confirmed.
     ...(seat.live && seat.gh ? { gh: seat.gh, publish: gitPublisher({ repoOf, baseOf: defaultBranch, gh: seat.gh, prModeOf: (slug) => {
@@ -782,9 +786,10 @@ export function reviewHandlers(reviews: Reviews, from: 'window' | 'hobkin' = 'wi
       return reviews.status(id)
     },
     'review.get': ({ id, exactHead }) => {if(exactHead&&from!=='window')throw new Unavailable('Exact prepared review is a window read.');return reviews.get(id,exactHead)},
-    'review.file': ({ id, fileId }) => reviews.file(id, fileId),
-    'review.notes': ({ id, entries, draft }) => {
-      reviews.saveNotes(id, { entries, draft })
+    'review.file': ({ id, fileId, exactHead, snapshot }) => reviews.file(id, fileId, exactHead, snapshot),
+    'review.notes': ({ id, exactHead, snapshot, layer, entries, draft }) => {
+      if(from!=='window')throw new Unavailable('User review note saves require the mounted window.')
+      reviews.saveNotes(id, { entries, draft }, exactHead, snapshot, layer)
       return { ok: true }
     },
     'review.map': ({ id }) => reviewMap(reviews, id),

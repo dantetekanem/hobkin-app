@@ -10,7 +10,7 @@ import { storyOrder } from '../diff/files.ts'
 import { FOCUS_BUDGET, isFoldGroup, NO_FOCUS, type FocusState } from '../graph/focus.ts'
 import { focusLevels, hoverLevels, type HoverLevel, type Levels, type NodeLevel, type WireLevel } from '../graph/levels.ts'
 import { readingOrder } from '../graph/navigate.ts'
-import { countNotes, noteTarget, type Note, type NoteCounts, type NoteIntent, type NoteTarget } from '../notes/notes.ts'
+import { bindNoteDraft, draftMatches, countNotes, noteTarget, type Note, type NoteCounts, type NoteIntent, type NoteTarget } from '../notes/notes.ts'
 import { commitDigits, NO_DIGITS, pressDigit } from '../story/digits.ts'
 import { goBack, goForward, NO_HISTORY, recordFocus, type FocusEntry, type FocusHistory } from '../story/history.ts'
 import type { PendingAsk } from '../panel/ask.ts'
@@ -719,17 +719,21 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
           const target = selection ?? fileTarget
           const on = stepShowing(view.story, (id) => reviewNodesOf(view, id), partOf, target) ?? step.id
           const draft = memory.getState().of(review).draft
-          memory.getState().setDraft(review, { intent, text: draft && !draft.editing ? draft.text : '' })
-          set({ editor: { step: on, target, ...asks } })
+          const place={step:on,target}
+          if(draft&&(draft.editing||!draftMatches(draft,review,place)))return
+          memory.getState().setDraft(review, { intent, text: draft?.text ?? '', binding:bindNoteDraft(review,place) })
+          set({ editor: { ...place, ...asks } })
           return
         }
         // A note on a card of folded tests is about its first test: a node of the review, which hobkin can read.
         const on = story.detour ?? pointed
         const target = noteTarget({ step: step.id, detour: on ? (get().view.groups[on]?.tests[0] ?? on) : null, wire, selection })
         const draft = memory.getState().of(review).draft
-        // A draft left behind is picked up again, unless it was an edit of another note.
-        memory.getState().setDraft(review, { intent, text: draft && !draft.editing ? draft.text : '' })
-        set({ editor: { step: step.id, target, ...asks } })
+        const place={step:step.id,target}
+        // A retained draft can only be picked up on its original target and review.
+        if(draft&&(draft.editing||!draftMatches(draft,review,place)))return
+        memory.getState().setDraft(review, { intent, text: draft?.text ?? '', binding:bindNoteDraft(review,place) })
+        set({ editor: { ...place, ...asks } })
       },
       setAsk: (ask) => {
         const { editor } = get()
@@ -739,8 +743,9 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
       },
       editNote: (noteId) => {
         const note = get().notes.find((entry) => entry.id === noteId)
-        if (!note) return
-        memory.getState().setDraft(review, { intent: note.intent, text: note.text, editing: note.id })
+        const draft=memory.getState().of(review).draft
+        if (!note||note.sent!=null||draft&&(draft.editing!==note.id||!draftMatches(draft,review,note))) return
+        memory.getState().setDraft(review, { intent: draft?.intent??note.intent, text: draft?.text??note.text, editing: note.id, binding:bindNoteDraft(review,note) })
         set({ editor: { step: note.step, target: note.target, editing: note.id } })
       },
       saveNote: () => {
@@ -750,6 +755,8 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
           set({ editor: null })
           return null
         }
+        if(!draftMatches(draft,review,editor)||draft.editing!==editor.editing)return null
+        if(editor.editing){const note=memory.getState().notesOf(review).find(n=>n.id===editor.editing);if(!note||note.sent!=null||!draftMatches(draft,review,note))return null}
         let kept: Note | null = null
         if (editor.editing) memory.getState().editNote(review, editor.editing, { text: draft.text, intent: draft.intent })
         else kept = memory.getState().addNote(review, { step: editor.step, target: editor.target, intent: draft.intent, text: draft.text })
@@ -761,7 +768,8 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
       },
       closeEditor: () => {
         // An edit that was abandoned leaves the note as it was, and no draft behind.
-        if (get().editor?.editing) memory.getState().setDraft(review, null)
+        const draft=memory.getState().of(review).draft
+        if (get().editor?.editing||draft&&!draft.text.trim()) memory.getState().setDraft(review, null)
         set({ editor: null })
       },
       selectLines: (selection) => set({ selection }),
@@ -1059,11 +1067,14 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
         const sameSteps = before.view.story.length === view.story.length && before.view.story.every((step, at) => step.id === view.story[at]!.id)
         // The code view stays on its file while the review still has it.
         const fileStays = before.diff.file == null || review.files.some((file) => file.id === before.diff.file)
-        if (code == null) beforeCode = null
+        const sameRevision = before.review.id===next.id&&before.review.change.item===next.change.item&&before.review.change.head === next.change.head && before.review.snapshot === next.snapshot
+        if (code == null || !sameRevision) beforeCode = null
+        const notes=visibleNotes(memory.getState())
         set({
           review,
           fold,
           seen: seenNow(),
+          notes, counts:countNotes(notes), editor:sameRevision?before.editor:null,
           ...shaped,
           move: { key: before.move.key + 1, fresh: { nodes: [], wires: [] }, travel: null, kind: story.whole ? 'whole' : story.detour != null ? 'detour' : 'jump' },
           // The places to go back to are steps by their place in the story, so they go with a story that changed.
@@ -1073,9 +1084,9 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
           hover: hoverLevels(view, hovered),
           pointed: has(before.pointed) ? before.pointed : null,
           code,
-          // The code view keeps its lines.
-          selection: code == null && before.look !== 'code' ? null : before.selection,
-          diff: fileStays ? before.diff : { file: null, at: null, ask: before.diff.ask + 1 },
+          // Keep selection only on the exact captured revision. A replacement may have different bytes at the same lines.
+          selection: !sameRevision || code == null && before.look !== 'code' ? null : before.selection,
+          diff: fileStays && sameRevision ? before.diff : { file: fileStays ? before.diff.file : null, at: null, ask: before.diff.ask + 1 },
           notesShown: shown && (shown.kind === 'node' ? has(shown.node) : view.stepOf[shown.step] != null) ? shown : null,
           opened: before.opened != null && view.groups[before.opened] ? before.opened : null,
         })

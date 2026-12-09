@@ -145,7 +145,18 @@ test("a question asked in the review's input goes to the review's agent with whe
   assert.deepEqual(memory.getState().notesOf(review), [])
   assert.equal(session.getState().counts.steps[step.id], undefined)
   // The input is empty and ready for the next question, about the same place.
-  assert.deepEqual(memory.getState().of(review).draft, { intent: 'question', text: '' })
+  assert.deepEqual(memory.getState().of(review).draft, {
+    intent: 'question',
+    text: '',
+    binding: {
+      id: review.id,
+      layer: review.change.item,
+      head: review.change.head,
+      snapshot: review.snapshot,
+      step: step.id,
+      target: { kind: 'step' },
+    },
+  })
   assert.deepEqual(session.getState().editor, { step: step.id, target: { kind: 'step' }, ask: true })
 })
 

@@ -87,7 +87,13 @@ class Node {
   matches(selector:string):boolean {
     return selector.split(',').some(part => {
       part=part.trim()
-      return part.startsWith('[') ? part.slice(1,-1) in this.attributes : this.tagName===part.toUpperCase()
+      if (part.includes(':disabled') && !this.disabled) return false
+      const tag=part.match(/^[a-zA-Z][\w-]*/)?.[0]
+      if(tag&&this.tagName!==tag.toUpperCase())return false
+      for(const [,name,value] of part.matchAll(/\[([^\]=]+)(?:="([^"]*)")?\]/g)) {
+        if(!Object.hasOwn(this.attributes,name!)||value!==undefined&&this.attributes[name!]!==value)return false
+      }
+      return Boolean(tag||part.includes('[')||part===':disabled')
     })
   }
   get parentElement() { return this.parentNode }
@@ -98,7 +104,11 @@ class Node {
   querySelector(selector:string):Node|null { for(const child of this.childNodes){if(child.matches(selector))return child;const nested=child.querySelector(selector);if(nested)return nested}return null }
   value = ''
   files: File[] = []
-  focus() {}
+  focus() { (this.ownerDocument as { activeElement?: Node }).activeElement = this }
+  getAttribute(name: string) { return this.attributes[name] ?? null }
+  hasAttribute(name: string) { return Object.hasOwn(this.attributes, name) }
+  getClientRects() { return this.isConnected ? [this.getBoundingClientRect()] : [] }
+  getBoundingClientRect() { return { x: 0, y: 0, left: 0, top: 0, right: 180, bottom: 32, width: 180, height: 32 } }
   setSelectionRange() {}
   scrollIntoView() {}
   contains(node: Node): boolean { return node === this || this.childNodes.some(child => child.contains(node)) }
@@ -135,23 +145,33 @@ export async function mountView(tree: () => ReactNode, useDocument = false) {
   const global = globalThis as unknown as { window?: Record<string, unknown>; IS_REACT_ACT_ENVIRONMENT?: boolean }
   global.IS_REACT_ACT_ENVIRONMENT = true
   global.window ??= {}
-  global.window.HTMLIFrameElement ??= class {}
-  const page: Record<string, unknown> = { nodeType: 9, addEventListener() {}, removeEventListener() {} }
+  const pageWindow = global.window!
+  pageWindow.HTMLIFrameElement ??= class {}
+  pageWindow.HTMLElement ??= Node
+  pageWindow.Element ??= Node
+  pageWindow.innerWidth ??= 1024
+  pageWindow.innerHeight ??= 768
+  pageWindow.getComputedStyle ??= () => ({ visibility: 'visible', display: 'block', opacity: '1', overflowX: 'visible', overflowY: 'visible' })
+  const page: Record<string, unknown> = { nodeType: 9, HTMLIFrameElement: pageWindow.HTMLIFrameElement, defaultView: pageWindow, addEventListener() {}, removeEventListener() {} }
   page.createElement = (tag: string) => new Node(1, tag.toUpperCase(), page)
   page.createElementNS = (_space: string, tag: string) => new Node(1, tag, page)
   page.createTextNode = (text: string) => Object.assign(new Node(3, '#text', page), { nodeValue: text })
-  const { createRoot } = await import('react-dom/client')
   const container = new Node(1, 'DIV', page)
   const before = Object.getOwnPropertyDescriptor(globalThis, 'document')
   const beforeElement = Object.getOwnPropertyDescriptor(globalThis, 'Element')
   const beforeHTMLElement = Object.getOwnPropertyDescriptor(globalThis, 'HTMLElement')
+  const beforeWindowDocument = Object.getOwnPropertyDescriptor(pageWindow, 'document')
   if (useDocument) {
     page.body = new Node(1, 'BODY', page)
     page.getElementById = () => null
+    pageWindow.document = page
     Object.defineProperty(globalThis, 'document', { configurable:true, value:page })
     Object.defineProperty(globalThis, 'Element', { configurable:true, value:Node })
     Object.defineProperty(globalThis, 'HTMLElement', { configurable:true, value:Node })
+  } else {
+    delete pageWindow.document
   }
+  const { createRoot } = await import('react-dom/client')
   const root = createRoot(container as never)
   await act(async () => root.render(createElement(() => tree())))
   return {
@@ -168,6 +188,7 @@ export async function mountView(tree: () => ReactNode, useDocument = false) {
         if (beforeElement) Object.defineProperty(globalThis, 'Element', beforeElement); else Reflect.deleteProperty(globalThis, 'Element')
         if (beforeHTMLElement) Object.defineProperty(globalThis, 'HTMLElement', beforeHTMLElement); else Reflect.deleteProperty(globalThis, 'HTMLElement')
       }
+      if (beforeWindowDocument) Object.defineProperty(pageWindow, 'document', beforeWindowDocument); else Reflect.deleteProperty(pageWindow, 'document')
     },
   }
 }

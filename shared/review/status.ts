@@ -6,7 +6,7 @@ import type { ReviewCi } from './ci.ts'
 import type { ChangeScores } from '../protocol/work.ts'
 import type { AssessmentStatus, ChangeAssessment } from './assessment.ts'
 import type { ReviewNeeds } from './needs.ts'
-import type { NoteEntry, NoteIntent, NoteTarget } from './notes.ts'
+import type { NoteDraft, NoteEntry, NoteIntent, NoteTarget } from './notes.ts'
 import { isCleanProse } from './prose.ts'
 import type { NodeIO, NodeKind, NodeStatus, Review, ReviewPath } from './types.ts'
 import type { PullReviewPost, Verdict } from './verdict.ts'
@@ -164,7 +164,7 @@ export interface ReviewCursor {
 
 export interface ReviewNotes {
   entries: NoteEntry[]
-  draft: { intent: 'comment' | 'question'; text: string; editing?: string } | null
+  draft: NoteDraft | null
 }
 
 export interface OpenedReview {

@@ -8,12 +8,12 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
-import type { ChangeScores, Grade } from '#shared/protocol/work.ts'
+import type { ChangeScores, Grade, StackPlace } from '#shared/protocol/work.ts'
 import { agentMessage } from '#shared/agent-message.ts'
 import { CLIENT_PRODUCER_VERSION } from '../producer-version.ts'
 import { completeReview, draftReview } from '#shared/review/prepare.ts'
 import { reviewIdOf, targetOfReviewId, type NamedCodeHost, type ReviewTarget } from '#shared/review/ids.ts'
-import { detached as detachedNotes, foldNotes, type Note, type NoteEntry, type NoteIntent, type NoteTarget } from '#shared/review/notes.ts'
+import { detached as detachedNotes, draftKeyOf, draftMatches, draftRevisionKey, foldNotes, type Note, type NoteEntry, type NoteIntent, type NoteTarget } from '#shared/review/notes.ts'
 import { deployOf, deployWhy, type AssessmentLogLine, type AssessmentRequest, type AssessmentStatus } from '#shared/review/assessment.ts'
 import { unavailableCi, validatedCi, type ReviewCi } from '#shared/review/ci.ts'
 import type { ReviewNeeds } from '#shared/review/needs.ts'
@@ -26,7 +26,7 @@ import { openReview } from '#shared/review/validate.ts'
 import { githubApi, type HostApi } from './code-hosts.ts'
 import { layerNames, pullLayers } from './pull-layers.ts'
 import { checkGrammar, grammarLines, type GrammarAsk, type GrammarResult, type GrammarTexts } from '#shared/review/grammar.ts'
-import { askForChanges, closingComment, postedComments, pullReviewPost, saysNothing, type PullReviewPost, type Verdict } from '#shared/review/verdict.ts'
+import { askForChanges, closingComment, postedComments, questionsToDiscuss, pullReviewPost, saysNothing, type PullReviewPost, type Verdict } from '#shared/review/verdict.ts'
 import { partLines, placeComments, toPlace, type Commentable, type PlacedComment } from '#shared/review/placement.ts'
 import { agentPlaces, readCommentable, type PlaceAsk, type ReadSide } from './comment-places.ts'
 import { Unavailable } from '../commands.ts'
@@ -42,6 +42,7 @@ import type { ReviewSource } from './sources.ts'
 import type { BuildFailed, Prepared, PullObservation, ReviewStore } from './store.ts'
 import { FAILED_WAITS_MS, KEPT_CURRENT, lineOf, type Line, type LineChange } from './turns.ts'
 import type { Carried } from './carry.ts'
+import type { VerdictFacts, VerdictRequest } from './verdict-operator.ts'
 
 /** How often reviewed pull requests are asked of GitHub, to see which are no longer open. */
 const SWEEP_EVERY_MS = 2 * 60_000
@@ -99,6 +100,7 @@ export interface ChangeCard {
   hobkinNeeds?: ReviewNeeds | null
   /** Where its branch stands against the branch it merges into, as hobkin's survey has it. */
   code?: ReviewStatus['code']
+  stack?: StackPlace | null
 }
 
 /** Where a finished change's pull request goes: its GitHub repository as `owner/name`, the branch it merges into, and its own. */
@@ -122,6 +124,8 @@ export interface ReviewsOptions {
   sources: { change: ReviewSource; pull: ReviewSource }
   /** hobkin's work actions, for a verdict on a finished change. Throws with the reason while hobkin is not open. */
   work: () => { workAction(action: string, slug?: unknown, value?: unknown, extra?: unknown): Promise<unknown> }
+  /** Registered Work repository (null for a project without one; undefined for an unknown project). */
+  projectRepository?: (slug: string) => string | null | undefined
   /** The card of a finished change, or null when hobkin no longer lists it. */
   card: (slug: string, item: string) => ChangeCard | null
   /** gh, for a verdict on a pull request. A host given none posts nothing. */
@@ -1329,13 +1333,13 @@ export class Reviews {
   }
 
   /** Read the authoritative source without preparing, changing the queue, or arming a retry. */
-  async operatorPreparation(id: string) {
+  async operatorPreparation(id: string, readOnly?: { head: () => Promise<string | null>; savedRange?: boolean }) {
     const target = this.target(id)
     if (reviewIdOf(target) !== id || !this.list().reviews.some(item => item.id === id) || this.closedOn(target)) throw new Unavailable('This review is not currently offered.')
     const source = this.options.sources[target.kind]
-    const head = await source.head(target)
+    const head = await (readOnly?.head() ?? source.head(target))
     if (!head || !/^[0-9a-f]{40}$/.test(head)) throw new Unavailable('The current review commit could not be verified.')
-    const base = source.start ? await source.start(target, head) : this.options.store.latest(target)?.review.change.base ?? null
+    const base = !readOnly?.savedRange && source.start ? await source.start(target, head) : this.options.store.latest(target)?.review.change.base ?? null
     if (!base || !/^[0-9a-f]{40}$/.test(base) || base === head) throw new Unavailable('The current review range is unavailable or integrated.')
     const status = this.status(id)
     const rejected = this.closedOn(target) || this.mergeOrdered(target, head) || (target.kind === 'change' && (this.isBackAtWork(target) || this.isClosed(target)))
@@ -1714,6 +1718,107 @@ export class Reviews {
 
   exactStatus(id:string,head:string):ReviewStatus {return this.exactPrepared(id,head).status}
 
+  private verdictRepository(target: ReviewTarget, repo?: string) {
+    const repository=target.kind==='pull'?`${target.owner}/${target.repo}`:this.options.projectRepository?.(target.slug)
+    if(repo!==undefined && (repository===undefined || (repo!==repository && !(target.kind==='change' && repo===target.slug)))) throw new Unavailable('The review repository does not match; nothing was dispatched.')
+    return repository
+  }
+
+  /** Read exact saved identity without arming the native Submit flow. Local removal cannot act on a replaced artifact. */
+  private verdictIdentity(id: string, head: string, repo?: string) {
+    const target=this.target(id)
+    const repository=this.verdictRepository(target,repo)
+    const {prepared,status}=this.exactPrepared(id,head)
+    const notes=this.options.store.notes(target)
+    const review=this.shown(target,prepared)
+    const fingerprint=sha256(JSON.stringify([prepared.review,prepared.meta,review,notes,status.preparedAt,status.owner,target.kind==='change'?this.options.card(target.slug,target.item):null,this.operatorGeneration(id,head),repository]))
+    return {target,prepared,review,notes,status,repository,fingerprint}
+  }
+
+  async operatorVerdictPreview(request: VerdictRequest): Promise<VerdictFacts> {
+    const {id,head,verdict,repo}=request
+    const identity=this.verdictIdentity(id,head,repo)
+    const {target,prepared,review,notes,status,repository,fingerprint}=identity
+    const checkRepository=()=>{
+      if(this.verdictRepository(target,repo)!==repository)throw new Unavailable('The review repository changed; nothing was dispatched.')
+    }
+    const localCard=target.kind==='change'?this.options.card(target.slug,target.item):null
+    const linked=localCard?.pr?targetOfReviewId(localCard.pr):null
+    if(localCard?.pr&&linked?.kind!=='pull')throw new Unavailable('The linked pull request cannot be verified.')
+    const pull=target.kind==='pull'?target:linked?.kind==='pull'?linked:null
+    // A published change's usual head lookup may fetch a missing commit; a named host's range lookup may fetch its base.
+    // Preview only reads the host page; a range which needs a checkout is explicit unknown and cannot admit removal.
+    const rangeVerified=!pull?.host
+    const readCurrent=()=>{
+      checkRepository()
+      return this.operatorPreparation(id,pull?{head:()=>this.options.sources.pull.head(pull),savedRange:!rangeVerified}:undefined)
+    }
+    const current=await readCurrent()
+    if(current.head!==head || current.base!==review.change.base || current.active || current.stale || !current.current()) throw new Unavailable('The prepared review no longer matches the live change.')
+    const comments=foldNotes(notes.entries)
+    const local=verdict==='remove-review'
+    const discuss=verdict==='discuss'
+    let lines:string[], post:VerdictPreview['post'], note:string|undefined, blocked:string|undefined
+    let handoff:string|null=null
+    let stack:unknown=localCard?.stack??null
+    let conflict=status.code?.conflict??null
+    let pullDraft:boolean|null=null
+    if(pull) {
+      checkRepository()
+      const api=this.apiFor(pull)
+      if(api) {
+        const pr=JSON.parse(await api({path:`repos/${pull.owner}/${pull.repo}/pulls/${pull.number}`})) as {head?:{sha?:string;ref?:string};base?:{ref?:string};draft?:boolean;mergeable?:boolean;state?:string}
+        if(pr.head?.sha!==head || pr.state!=='open') throw new Unavailable('The pull request moved or closed.')
+        conflict=typeof pr.mergeable==='boolean'?!pr.mergeable:null
+        pullDraft=typeof pr.draft==='boolean'?pr.draft:null
+        checkRepository()
+        const facts=await this.pullFacts(pull)
+        if(facts.head!==head) throw new Unavailable('The pull request moved.')
+        if(facts.ref&&facts.defaultBranch) {
+          checkRepository()
+          const remoteStack=await pullLayers(api,{owner:pull.owner,repo:pull.repo,head:facts.ref,base:facts.base,defaultBranch:facts.defaultBranch})
+          stack=localCard?.stack?{work:localCard.stack,remote:remoteStack}:remoteStack
+        }
+        if(pr.draft&&verdict==='approve-merge') handoff='Review actions / Approve and merge (draft must be made ready by the user)'
+      }
+    }
+    if(local) {
+      lines=['Remove only the saved review, maps and notes from Hobkin. End its review agent if present and cancel its pending automatic re-review until another push. Keep the branch and pull request exactly as they are.']
+      if(!rangeVerified){blocked='The named host cannot attest the current comparison without a checkout.';handoff='Review actions / Only remove the review'}
+    }
+    else if(discuss) {
+      if(!questionsToDiscuss(comments).length) throw new Unavailable('No unsent questions to discuss.')
+      lines=['Open the review agent with the pending questions. Do not publish comments or approve the change.']
+      handoff='Discuss'
+    } else {
+      // Use the native plan, but do not arm its confirmation or dispatch an unpinned operation.
+      checkRepository()
+      try {
+        if(linked?.kind==='pull'&&(verdict==='approve'||verdict==='approve-merge'))throw new Unavailable('The linked change needs the native review actions to avoid checking out a moved commit from a preview.')
+        const planned=await this.planned(id,verdict,'',head,true,prepared)
+        lines=planned.preview.lines; post=planned.preview.post; note=planned.preview.note
+      } catch(error) {
+        // An exact refusal is evidence, not permission to retry without the head pin.
+        blocked=messageOf(error);lines=[]
+      }
+      if(!handoff) handoff=verdict==='discard' ? 'Close without deleting branch (not offered as a separate Submit control)' : verdict==='discard-branch' ? 'Review actions / Remove / Remove it and delete the branch' : `Review actions / ${verdict==='approve-merge'?'Approve and merge':verdict==='request-changes'?'Request changes':verdict==='comment'?'Publish comments':'Approve'}`
+    }
+    if(verdict==='approve-merge'&&localCard?.stack?.below) blocked=blocked??`Layer ${localCard.stack.layer} of ${localCard.stack.of}: land ${localCard.stack.below} first.`
+    const after=await readCurrent()
+    if(after.head!==head||after.base!==current.base||after.active||after.stale||!after.current()||!current.current() || this.verdictIdentity(id,head,repo).fingerprint!==fingerprint) throw new Unavailable('The review or its notes changed while preparing its preview.')
+    return {id,head,...(repo!==undefined?{repo}:{}),base:review.change.base,project:review.change.project,layer:review.change.item,snapshot:review.snapshot,fingerprint,lines,notes:notes.entries,draft:notes.draft,unseen:null,needsReview:review.nodes.some(n=>n.attention)?review.nodes.filter(n=>n.attention?.tier==='needs-you').length:null,pullDraft,rangeVerified,stack,conflict,pendingComments:postedComments(comments).length,pendingQuestions:questionsToDiscuss(comments).length,...(blocked?{blocked}:{}),...(post?{post}:{}),...(note?{note}:{}),handoff}
+  }
+
+  operatorRemove(request: VerdictRequest, guard: () => void, fingerprint: string) {
+    guard()
+    if(request.verdict!=='remove-review'||request.op!=='submit') throw new Unavailable('The review or its notes changed; nothing was removed.')
+    const identity=this.verdictIdentity(request.id,request.head,request.repo)
+    if(identity.fingerprint!==fingerprint) throw new Unavailable('The review or its notes changed; nothing was removed.')
+    guard()
+    if(this.verdictRepository(identity.target,request.repo)!==identity.repository) throw new Unavailable('The review repository changed; nothing was removed.')
+    return this.remove(request.id)
+  }
+
   /** The prepared review as the user reads it, with the reviewer's notes. */
   get(id: string, exactHead?: string): OpenedReview {
     const exact=exactHead?this.exactPrepared(id,exactHead):null
@@ -1728,18 +1833,24 @@ export class Reviews {
     const { assessments } = this.options
     const assessment = status.comparison ? status.assessment : this.assessmentOf(id, target, review.change.head)
     const showAssessment = !status.comparison || (status.comparison === 'pending' && status.head === review.change.head && status.startsAt === review.change.base)
+    const saved=this.options.store.notes(target)
+    const key=draftRevisionKey(review.id,review.change.head,review.snapshot,review.change.item)
+    const draft=saved.drafts?.[key]??(saved.draft?.binding&&draftKeyOf(saved.draft.binding)!==key?null:saved.draft)
     return {
       review: this.shown(target, prepared),
-      notes: this.options.store.notes(target),
+      notes: {entries:saved.entries,draft},
       status: { ...status, stale: status.stale || (status.head != null && status.head !== review.change.head && status.landing?.state !== 'refreshing'), ...(assessment ? { assessment } : {}) },
       ...(assessments ? { assessment: showAssessment ? assessments.read(target, review.change.head, review.change.base) : null } : {}),
     }
   }
 
   /** Both sides of one file of a prepared review. */
-  file(id: string, fileId: string): ReviewFileContents {
-    this.noteRead(id)
-    const { files, review } = this.loaded(id)
+  file(id: string, fileId: string, exactHead?: string, snapshot?: string): ReviewFileContents {
+    if ((exactHead === undefined) !== (snapshot === undefined)) throw new Unavailable('A pinned file read requires both head and snapshot.')
+    if (exactHead === undefined) this.noteRead(id)
+    const prepared = exactHead === undefined ? this.loaded(id) : this.exactPrepared(id, exactHead).prepared
+    if (snapshot !== undefined && prepared.review.snapshot !== snapshot) throw new Unavailable('The captured review changed; reopen the review.')
+    const { files, review } = prepared
     // A test file the change review found joins the review as it is shown, read at its commit.
     const file = files.find((entry) => entry.fileId === fileId) ?? this.options.assessments?.shownFile(this.target(id), review.change.head, fileId)
     if (!file) throw new Error(`${fileId} is not a file of this review.`)
@@ -1750,17 +1861,64 @@ export class Reviews {
    * Keeps the reviewer's notes in the home, sent or not, so they come back after a restart. The window's log is laid
    * over what the home has, so a note hobkin left that the window has not seen yet stays, and one the window removed goes.
    */
-  saveNotes(id: string, notes: ReviewNotes): void {
+  saveNotes(id: string, notes: ReviewNotes, head?: string, snapshot?: string, layer?: string): void {
     const target = this.target(id)
-    const saved = this.options.store.notes(target).entries as NoteEntry[]
-    // Folded, so the file holds each note once however often it was changed.
-    const receipts = new Map(foldNotes(saved).map((note) => [note.id, note.sent]))
-    const entries = foldNotes([...saved, ...notes.entries]).map((note) => {
-      // A window may have loaded this note before the host recorded its delivery.
-      const sent = receipts.get(note.id)
-      return { op: 'put' as const, note: sent == null ? note : { ...note, sent } }
+    // Internal legacy callers (not the closed window protocol) seed and maintain historical notes.
+    if(head===undefined&&snapshot===undefined&&layer===undefined){
+      const saved=this.options.store.notes(target)
+      const receipts=new Map(foldNotes(saved.entries).map(note=>[note.id,note.sent]))
+      const entries=foldNotes([...saved.entries,...notes.entries]).map(note=>{const sent=receipts.get(note.id);return {op:'put' as const,note:sent==null?note:{...note,sent}}})
+      this.options.store.saveNotes(target,{entries,draft:notes.draft})
+      return
+    }
+    if(!head||!snapshot||!layer)throw new Unavailable('A review note save needs the full captured revision.')
+    const {prepared} = this.exactPrepared(id, head)
+    const review=this.shown(target,prepared)
+    if(prepared.review.snapshot!==snapshot||review.change.item!==layer)throw new Unavailable('The review revision changed; reopen before saving notes.')
+    const current = this.options.store.notes(target)
+    const existing = new Map(foldNotes(current.entries).map(n=>[n.id,n]))
+    const valid=(p:Pick<Note,'step'|'target'>)=>{
+      if(!review.story.some(s=>s.id===p.step))return false
+      const t=p.target
+      if(t.kind==='step')return true
+      if(t.kind==='node')return review.nodes.some(n=>n.id===t.node)
+      if(t.kind==='wire')return review.edges.some(e=>e.id===t.wire)
+      const f=prepared.files.find(f=>f.fileId===t.fileId)??this.options.assessments?.shownFile(target,head,t.fileId)
+      const text=t.side==='added'?f?.head:f?.base
+      return !!f&&!f.binary&&text!=null&&Number.isSafeInteger(t.startLine)&&Number.isSafeInteger(t.endLine)&&t.startLine>0&&t.endLine>=t.startLine&&t.endLine<=lineCount(text)&&hashLines(text,t.startLine,t.endLine)===t.hash
+    }
+    if(notes.draft){
+      const b=notes.draft.binding
+      if(!b||!draftMatches(notes.draft,review,b)||!valid(b))throw new Unavailable('The note draft is not bound to this review and target.')
+      if(notes.draft.editing){const note=existing.get(notes.draft.editing); if(!note||note.sent!=null||note.step!==b.step||JSON.stringify(note.target)!==JSON.stringify(b.target))throw new Unavailable('The edited note was replaced.')}
+    }
+    // The native editor carries the previously observed note in its log. Reject a stale replace/remove of a host note
+    // (including one whose author, anchor, words or sent receipt changed since the window observed it).
+    const equal=(a:Note,b:Note)=>a.id===b.id&&a.step===b.step&&a.author===b.author&&a.intent===b.intent&&a.text===b.text&&a.at===b.at&&a.sent===b.sent&&JSON.stringify(a.target)===JSON.stringify(b.target)
+    for(const [id,before] of existing){
+      const changes=notes.entries.filter(e=>e.op==='put'?e.note.id===id:e.id===id)
+      const last=changes.at(-1)
+      if(!last||last.op==='put'&&equal(last.note,before))continue
+      // Re-reading a host delivery receipt cannot overwrite it. A real edit/remove requires the current version.
+      if(last.op==='put'&&before.sent!=null&&equal({...last.note,sent:before.sent},before))continue
+      if(!changes.slice(0,-1).some(e=>e.op==='put'&&equal(e.note,before)))throw new Unavailable('The note changed since it was observed.')
+      if(before.sent!=null)throw new Unavailable('The note has already been sent.')
+    }
+    // Preserve unchanged historical detached notes and host delivery receipts, while checking every new or edited target.
+    const entries = foldNotes([...current.entries, ...notes.entries]).map((note) => {
+      const before=existing.get(note.id)
+      if(!before&&note.author!=='user'||before&&before.author!==note.author)throw new Unavailable('The note author changed.')
+      const unchanged=before&&before.step===note.step&&JSON.stringify(before.target)===JSON.stringify(note.target)&&before.intent===note.intent&&before.text===note.text
+      if(!unchanged&&!valid(note))throw new Unavailable('The note target changed or is detached.')
+      return { op: 'put' as const, note: before?.sent==null?note:{...note,sent:before.sent} }
     })
-    this.options.store.saveNotes(target, { entries, draft: notes.draft })
+    const key=draftRevisionKey(id,head,snapshot,layer)
+    const drafts={...current.drafts}
+    const prior=current.draft?.binding
+    if(prior&&draftKeyOf(prior)!==key&&!drafts[draftKeyOf(prior)])drafts[draftKeyOf(prior)]=current.draft!
+    if(notes.draft)drafts[key]=notes.draft
+    else delete drafts[key]
+    this.options.store.saveNotes(target,{entries,draft:notes.draft,drafts})
   }
 
   /**
@@ -2125,14 +2283,14 @@ export class Reviews {
    * merge goes only at that very commit, read fresh where it lives, and one that moved, has no review, or cannot be held
    * to that commit is refused before anything is sent.
    */
-  private async planned(id: string, verdict: Verdict, summary: string, head?: string, exact = false): Promise<Planned> {
+  private async planned(id: string, verdict: Verdict, summary: string, head?: string, exact = false, preparedOverride?: Prepared): Promise<Planned> {
     const target = this.target(id)
     if (exact && (head == null || !FULL_COMMIT.test(head))) throw new Unavailable('Nothing was done: an exact verdict names the full commit its review was built from.')
     if (verdict === 'approve-merge' && !this.opened.has(id) && !this.options.store.latest(target)) {
       if (exact) throw new Unavailable('Nothing was merged: there is no review of it here to hold its merge to.')
       return this.unreviewedMerge(id, target, head)
     }
-    const loaded = this.loaded(id)
+    const loaded = preparedOverride ?? this.loaded(id)
     const { files, review: prepared, meta } = loaded
     const review = this.shown(target, loaded)
     const at = review.change.head

@@ -185,7 +185,7 @@ function PanelHeading({ run, siblings, onMove, control, onClose, onExpand }: Pan
           <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', DOT[phase.tone])} />
           <span className="truncate">{phase.label}</span>
         </span>
-        <Button variant="outline" data-stop="" disabled={control.busy} focusableWhenDisabled onClick={() => void control.press()} className="h-8 w-[104px] shrink-0 rounded-xl text-[13px]">
+        <Button variant="outline" data-stop="" data-proof-repeat={control.control.command === 'proof.again' ? run.id : undefined} disabled={control.busy} focusableWhenDisabled onClick={() => void control.press()} className="h-8 w-[104px] shrink-0 rounded-xl text-[13px]">
           {control.control.label}
         </Button>
       </div>

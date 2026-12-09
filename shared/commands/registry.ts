@@ -231,20 +231,18 @@ const extensionToggle = Type.Object({path:Type.String({minLength:2,maxLength:409
 /** A review by what it reviews: a finished change, `change:<slug>:<item>`, or a pull request, `pr:<owner>/<repo>/<number>`. */
 const reviewId = Type.String({ pattern: '^(change|pr):\\S{3,300}$' })
 const verdict = oneOf(['comment', 'approve', 'approve-merge', 'request-changes', 'discard', 'discard-branch'])
+const noteTarget = Type.Union([
+  Type.Object({ kind: Type.Literal('step') }, { additionalProperties: false }),
+  Type.Object({ kind: Type.Literal('node'), node: words(512) }, { additionalProperties: false }),
+  Type.Object({ kind: Type.Literal('wire'), wire: words(512) }, { additionalProperties: false }),
+  Type.Object({ kind: Type.Literal('lines'), fileId: words(1024), side: oneOf(['added', 'deleted']), startLine: Type.Integer({ minimum: 1 }), endLine: Type.Integer({ minimum: 1 }), hash: words(128) }, { additionalProperties: false }),
+])
 /** A reviewer's note as `shared/review/notes.ts` has it, so nothing else is kept in the home or sent with a verdict. */
 const note = Type.Object(
   {
     id: words(64),
     step: words(256),
-    target: Type.Union([
-      Type.Object({ kind: Type.Literal('step') }, { additionalProperties: false }),
-      Type.Object({ kind: Type.Literal('node'), node: words(512) }, { additionalProperties: false }),
-      Type.Object({ kind: Type.Literal('wire'), wire: words(512) }, { additionalProperties: false }),
-      Type.Object(
-        { kind: Type.Literal('lines'), fileId: words(1024), side: oneOf(['added', 'deleted']), startLine: Type.Integer({ minimum: 1 }), endLine: Type.Integer({ minimum: 1 }), hash: words(128) },
-        { additionalProperties: false },
-      ),
-    ]),
+    target: noteTarget,
     intent: oneOf(['comment', 'question']),
     text: Type.String({ minLength: 1, maxLength: 20000 }),
     author: oneOf(['user', 'hobkin']),
@@ -259,7 +257,7 @@ const noteEntry = Type.Union([
 ])
 const noteDraft = Type.Union([
   Type.Null(),
-  Type.Object({ intent: oneOf(['comment', 'question']), text: Type.String({ maxLength: 20000 }), editing: Type.Optional(words(64)) }, { additionalProperties: false }),
+  Type.Object({ intent: oneOf(['comment', 'question']), text: Type.String({ maxLength: 20000 }), editing: Type.Optional(words(64)), binding: Type.Optional(Type.Object({id:reviewId,layer:words(512),head:commit,snapshot:words(128),step:words(256),target:noteTarget}, {additionalProperties:false})) }, { additionalProperties: false }),
 ])
 /** When the user sent a message, in milliseconds since the epoch on the window's clock, for hobkin's timing of the turn. Only to a host that takes it (`../protocol/timings.ts`). */
 const sentAt = Type.Optional(Type.Integer({ minimum: 0 }))
@@ -1449,12 +1447,13 @@ export const COMMANDS = {
   'review.file': {
     description: 'Both sides of one file of a prepared review: as it was, and as the change leaves it.',
     runs: 'host',
-    args: Type.Object({ id: reviewId, fileId: words(1024) }, { additionalProperties: false }),
+    args: Type.Object({ id: reviewId, fileId: words(1024), exactHead: Type.Optional(Type.String({ pattern: '^[0-9a-f]{40}$' })), snapshot: Type.Optional(Type.String({ pattern: '^[0-9a-f]{64}$' })) }, { additionalProperties: false }),
+    rule: ({ exactHead, snapshot }) => (exactHead === undefined) === (snapshot === undefined) ? null : 'A pinned file read requires both the full head and snapshot.',
   },
   'review.notes': {
     description: "Keep the reviewer's notes on a review in the home, with the note being written, so they come back after a restart. Nothing is sent anywhere.",
     runs: 'host',
-    args: Type.Object({ id: reviewId, entries: Type.Array(noteEntry, { maxItems: 2000 }), draft: noteDraft }, { additionalProperties: false }),
+    args: Type.Object({ id: reviewId, exactHead: commit, snapshot: words(128), layer: words(512), entries: Type.Array(noteEntry, { maxItems: 2000 }), draft: noteDraft }, { additionalProperties: false }),
   },
   'review.preview': {
     description:

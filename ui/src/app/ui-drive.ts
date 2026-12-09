@@ -14,6 +14,7 @@ import type { AutoresearchLaunch, AutoresearchLaunchReceipt } from 'hobkin/src/c
 import { isAutoresearchDetail, matchesAutoresearchReceipt, type AutoresearchReceipt } from 'hobkin/src/cli/autoresearch-window-contract.mjs'
 import { isOpenProofAction, matchesProofWindow, type OpenProofAction } from 'hobkin/src/cli/proof/window-contract.mjs'
 import type { ProofLanding } from '@/features/proofs/proof-window.ts'
+import {isReviewDetailAction,matchesReviewDetail,type ReviewDetailAction,type ReviewDetailReceipt} from 'hobkin/src/cli/review-detail-contract.mjs'
 import {isReviewJourneyAction,matchesReviewJourney,type ReviewJourneyAction,type ReviewJourneyReceipt} from 'hobkin/src/cli/review-journey-contract.mjs'
 import {isReviewWorkspaceAction,matchesReviewWorkspace,type ReviewWorkspaceAction,type ReviewWorkspaceReceipt} from 'hobkin/src/cli/review-workspace-contract.mjs'
 import {isYoloWindowAction,isYoloWindowView,matchesYoloWindow,type OpenYoloAction,type YoloWindowView} from 'hobkin/src/cli/work/yolo-window-contract.mjs'
@@ -81,7 +82,7 @@ export interface UiDriveObservation {
   /** Private, independent proof of the sole currently exposed Work sheet. */
   reviewSeat?: object
   reviewIdentity?: string
-  reviewPanel?: {kind:'finder'|'shortcuts';node:object;text:string}
+  reviewPanel?: {kind:'finder'|'shortcuts'|'review-verdict';node:object;text:string}
   reviewShortcutFocusRestored?: boolean
   workSheet?: WorkOverlay
   workMenu?: string
@@ -160,6 +161,7 @@ interface WindowPort {
   extensionsDrive?(action:ExtensionsDriveAction,mayAct:()=>boolean):Promise<ExtensionsDriveReceipt|undefined>
   memoryDrive?(action:MemoryDriveAction,mayAct:()=>boolean,popup?:HTMLElement):Promise<MemoryDriveReceipt|undefined>
   memoryNowDrive?(action:MemoryNowDriveAction,mayAct:()=>boolean):Promise<MemoryNowDriveReceipt|undefined>
+  reviewDetail?(action:ReviewDetailAction,mayAct:()=>boolean):Promise<ReviewDetailReceipt|undefined>
   reviewJourney?(action:ReviewJourneyAction,mayAct:()=>boolean):Promise<ReviewJourneyReceipt|undefined>
   shortcutSheet?(action:ShortcutSheetAction,mayAct:()=>boolean):Promise<{receipt:ShortcutSheetReceipt;focus:string}|undefined>
   reviewWorkspace?(action:ReviewWorkspaceAction,mayAct:()=>boolean):Promise<ReviewWorkspaceReceipt|undefined>|ReviewWorkspaceReceipt|undefined
@@ -215,7 +217,7 @@ export function createUiDrive(port: WindowPort) {
   let yoloNavigation=false
   let yoloLanding:ReturnType<typeof openMountedYolo>
   const ownsWorkSheet = (next: UiDriveObservation) => Boolean(workLanding?.expectedTryMenu && next.workMenu === workLanding.expectedTryMenu && next.overlayStack?.length === 1 && next.overlayStack[0] === 'menu' && !next.surface || workLanding?.expectedOverlay && next.workSheet === workLanding.expectedOverlay && next.overlayStack?.length === 1 && next.overlayStack[0] === next.workSheet && !next.surface)
-  let reviewNavigation: {kind:'finder'|'shortcuts';owner:object;seat:object;identity:string;node?:object}|undefined
+  let reviewNavigation: {kind:'finder'|'shortcuts'|'review-verdict';owner:object;seat:object;identity:string;node?:object}|undefined
   const ownsReviewPanel=(next:UiDriveObservation)=>Boolean(reviewNavigation && next.owner===reviewNavigation.owner && next.reviewSeat===reviewNavigation.seat && next.reviewIdentity===reviewNavigation.identity && next.screen==='review' && next.overlay==='dialog' && next.overlayStack?.length===1 && next.overlayStack[0]===reviewNavigation.kind && next.reviewPanel?.kind===reviewNavigation.kind && (!reviewNavigation.node||next.reviewPanel.node===reviewNavigation.node) && !next.surface)
   let guideNavigation: HomeGuide['surface']|undefined
   let canvasNavigation = false
@@ -1187,6 +1189,42 @@ export function createUiDrive(port: WindowPort) {
         const view={screen:after.screen,revision,visible:true,focus:null,selection:null,overlay:null,overlayStack:[],memoryNowDrive}
         return matchesMemoryNowDrive(action,view)?{ok:true,view}:unavailable()
       } finally{busy=false}
+    }
+    if (isReviewDetailAction(action)) {
+      const canOpen=action.op==='proof-open'||action.op==='code'&&'file' in action
+      const identity=(next:UiDriveObservation)=>{
+        if(!next.reviewIdentity)return false
+        try{const value=JSON.parse(next.reviewIdentity);return Array.isArray(value)&&value[0]===action.id&&value[1]===action.head&&value[2]===action.layer}catch{return false}
+      }
+      const opening=canOpen&&(!identity(before)||before.screen!=='review')
+      if(!currentWindow(before)||!before.owner||before.surface||!port.reviewDetail||!opening&&(before.screen!=='review'||!before.reviewSeat||!identity(before)))return unavailable()
+      const verdict=action.op==='verdict-focus'||action.op==='suggestion-list'||action.op==='suggestion-focus', full=action.op==='proof-full'
+      if(verdict&&before.reviewSeat&&before.reviewIdentity)reviewNavigation={kind:'review-verdict',owner:before.owner,seat:before.reviewSeat,identity:before.reviewIdentity,node:before.reviewPanel?.node}
+      if(protectedView(before)&&!ownsReviewPanel(before)){reviewNavigation=undefined;return unavailable()}
+      const at=routeChanges,safe=interruption,owner=port.takeover?.(),deadline=now()+2500
+      let landedSeat:object|undefined,landedOwner:object|undefined
+      const seat=(next:UiDriveObservation)=>next.screen==='review'&&Boolean(next.owner&&next.reviewSeat)&&identity(next)&&(!protectedView(next)||verdict&&ownsReviewPanel(next))&&!next.surface&&(opening?(!landedSeat||landedSeat===next.reviewSeat&&landedOwner===next.owner):next.owner===before.owner&&next.reviewSeat===before.reviewSeat&&next.reviewIdentity===before.reviewIdentity)
+      const allowed=()=>!disposed&&!signal?.aborted&&(wireReady?.()??true)&&owner===port.takeover?.()&&safe===interruption&&routeChanges<=at+(opening?2:full?1:0)&&now()<deadline
+      const mayAct=()=>{
+        if(!allowed())return false
+        const next=port.observe()
+        if(seat(next)){landedSeat=next.reviewSeat;landedOwner=next.owner??undefined;return true}
+        return opening&&!landedSeat&&next.visible&&!protectedView(next)&&!next.surface&&(next.screen==='work'||next.screen===before.screen||next.screen==='review'||next.screen==='unavailable')
+      }
+      busy=true
+      try{
+        if(!mayAct())return stale()
+        const receipt=await port.reviewDetail(action,mayAct)
+        if(!receipt||!allowed())return unavailable()
+        let after=capture()
+        if(full){
+          while(allowed()&&(!currentWindow(after)||after.screen!=='proof'||after.selection!==`proof:${action.run}`)){await port.wait();after=capture()}
+          if(!allowed()||!currentWindow(after)||after.screen!=='proof'||after.selection!==`proof:${action.run}`||protectedView(after)||after.surface)return unavailable()
+        }else if(!currentWindow(after)||!seat(after))return unavailable()
+        const dialog=verdict&&ownsReviewPanel(after)
+        const view={screen:after.screen,revision,visible:true,focus:null,selection:action.id,overlay:dialog?'dialog':null,overlayStack:dialog?['review-verdict' as const]:[],reviewDetail:receipt}
+        return matchesReviewDetail(action,view)?{ok:true,view}:unavailable()
+      }finally{busy=false;reviewNavigation=undefined}
     }
     if (isShortcutSheetAction(action)) {
       if(before.screen!=='settings'||!port.shortcutSheet||!before.visible||before.routeKey!==currentRoute())return unavailable()

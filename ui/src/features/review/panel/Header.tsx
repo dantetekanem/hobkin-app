@@ -155,7 +155,7 @@ function placeName(review: Review, openedNumber: number | null): string {
 function ByLine({ id }: { id: string }) {
   const people = usePullPeople(id, true)
   return (
-    <p className="mt-1 min-h-[1.375em] text-[13px] leading-snug text-muted-foreground [overflow-wrap:anywhere]">
+    <p data-rv-author className="mt-1 min-h-[1.375em] text-[13px] leading-snug text-muted-foreground [overflow-wrap:anywhere]">
       <ByLineNames people={people} />
     </p>
   )

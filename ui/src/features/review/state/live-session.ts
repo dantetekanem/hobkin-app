@@ -36,6 +36,17 @@ let lastEmittedKey = ''
 let pendingCursor: { event: VoiceReviewCursorEvent; queuedAt: number } | null = null
 let lastVoiceCursor: AppliedVoiceCursor | null = null
 const listeners = new Set<() => void>()
+const workspaceListeners = new Set<() => void>()
+function notifyWorkspaceListeners():void {
+  for(const listener of workspaceListeners) {
+    try { listener() } catch { /* A handoff observer must not interrupt native review mounting. */ }
+  }
+}
+/** Registration changes even when the new review has the same cursor and id. */
+export function subscribeMountedReviewWorkspace(listener:()=>void):()=>void {
+  workspaceListeners.add(listener)
+  return ()=>workspaceListeners.delete(listener)
+}
 
 function deriveReviewState(session: SessionStore): VoiceActiveReviewState {
   const state = session.getState()
@@ -107,6 +118,7 @@ export function registerActiveReviewSession(entry: ActiveReviewRegistration): ()
   }
 
   notifyListeners()
+  notifyWorkspaceListeners()
 
   return () => {
     if (active !== entry) return
@@ -114,6 +126,7 @@ export function registerActiveReviewSession(entry: ActiveReviewRegistration): ()
     activeUnsubscribe = null
     active = null
     notifyListeners()
+    notifyWorkspaceListeners()
   }
 }
 
@@ -243,4 +256,6 @@ export function resetActiveReviewSessionForTest(): void {
   pendingCursor = null
   lastVoiceCursor = null
   listeners.clear()
+  notifyWorkspaceListeners()
+  workspaceListeners.clear()
 }

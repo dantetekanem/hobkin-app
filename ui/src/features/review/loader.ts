@@ -134,15 +134,18 @@ export function createReviewLoader({ id, exactHead, scope, memory, command, samp
   let looked = false
   let disposed = false
   let unsubscribe = () => {}
-  let pending: ReviewNotes | null = null
+  type NoteWrite={key:string;head:string;snapshot:string;layer:string;notes:ReviewNotes}
+  let pending: NoteWrite | null = null
   let writing: Promise<void> | null = null
-  let latest: ReviewNotes | null = null
+  let watchedKey:string|null=null
+  const latest=new Map<string,{revision:number;notes:ReviewNotes}>()
   let notesRevision = 0
   let loading: Promise<void> | null = null
   let checking = false
   /** The finished change review last fetched (`finishedOf`), so each one is fetched once, a run again at the same commit too. */
   let assessed: string | null = null
-  const notesKey = JSON.stringify([scope, id])
+  const notesKey = (review:Review)=>JSON.stringify([scope,id,review.change?.head??'',review.snapshot,review.change?.item??''])
+  const noteWrite=(review:Review,notes:ReviewNotes):NoteWrite=>({key:notesKey(review),head:review.change?.head??'',snapshot:review.snapshot,layer:review.change?.item??'',notes})
   /**
    * Sets what changed, and nothing when nothing did. The host's replies are parsed anew each time, so a status, review
    * or change review equal to the one held is kept as it was: what reads the loader draws again only when the host says
@@ -166,20 +169,21 @@ export function createReviewLoader({ id, exactHead, scope, memory, command, samp
     if (!command || writing || !pending) return writing ?? Promise.resolve()
     writing = (async () => {
       patch({ saving: true })
-      while (pending) {
-        const notes = pending
+      while (pending&&pending.key===watchedKey) {
+        const write:NoteWrite = pending
         pending = null
         try {
-          await command('review.notes', { id, ...notes })
-          if (memory.getState().unsyncedNotes[notesKey] === notes) {
+          await command('review.notes', { id, exactHead:write.head, snapshot:write.snapshot,layer:write.layer,...write.notes })
+          if (memory.getState().unsyncedNotes[write.key] === write.notes) {
             memory.setState((state) => {
-              const { [notesKey]: _saved, ...unsyncedNotes } = state.unsyncedNotes
+              const { [write.key]: _saved, ...unsyncedNotes } = state.unsyncedNotes
               return { unsyncedNotes }
             })
           }
-          patch({ notesError: null })
+          if(watchedKey===write.key)patch({ notesError: null })
         } catch (error) {
-          pending ??= notes
+          if(watchedKey!==write.key)continue
+          pending ??= write
           patch({ notesError: reason(error) })
           break
         }
@@ -192,15 +196,16 @@ export function createReviewLoader({ id, exactHead, scope, memory, command, samp
   }
   const watch = (review: Review) => {
     unsubscribe()
+    const key=notesKey(review)
+    if(watchedKey!==key){watchedKey=key;pending=null;patch({notesError:null})}
     let known = notesOf(review)
     unsubscribe = memory.subscribe(() => {
       const next = notesOf(review)
       if (next.entries === known.entries && next.draft === known.draft) return
       known = next
-      latest = next
-      notesRevision++
-      if (command) memory.setState((state) => ({ unsyncedNotes: { ...state.unsyncedNotes, [notesKey]: next } }))
-      pending = next
+      latest.set(key,{revision:++notesRevision,notes:next})
+      if (command) memory.setState((state) => ({ unsyncedNotes: { ...state.unsyncedNotes, [key]: next } }))
+      pending = noteWrite(review,next)
       void flushNotes()
     })
   }
@@ -242,7 +247,7 @@ export function createReviewLoader({ id, exactHead, scope, memory, command, samp
     if(refresh)pinnedHead=undefined
     const turn = ++generation
     const revision = notesRevision
-    const unsavedAtStart = memory.getState().unsyncedNotes[notesKey]
+    const unsavedAtStart = memory.getState().unsyncedNotes
     const current = store.getState()
     // Polling a review being prepared keeps its view; only a first look shows "loading".
     patch({ error: null, ...(current.review || current.status === 'preparing' || current.status === 'awaiting' ? {} : { status: 'loading' as const }) })
@@ -323,19 +328,19 @@ export function createReviewLoader({ id, exactHead, scope, memory, command, samp
       // The model id stays intact for host commands; only browser memory is namespaced by its source.
       review = { ...review, memoryScope: scope } as Review
       unsubscribe()
-      const unsaved = memory.getState().unsyncedNotes[notesKey]
-      // Only unsynced revisions may override host notes; snapshot memory owns layout/history.
-      const restore = command ? (notesRevision !== revision ? latest : unsaved ?? unsavedAtStart ?? notes) : null
+      const key=notesKey(review)
+      const unsaved = memory.getState().unsyncedNotes[key]
+      const changed=latest.get(key)
+      // Only updates on this exact head/snapshot can override its newly fetched host notes.
+      const restore = command ? (changed&&changed.revision>revision?changed.notes:unsaved??unsavedAtStart[key]??notes) : null
       if (restore) {
-        const key = memoryKey(review)
-        memory.setState((state) => ({ reviews: { ...state.reviews, [key]: { ...state.of(review), notes: restore.entries, draft: restore.draft } } }))
-        latest = restore
-        if (unsaved) {
-          pending = unsaved
-          void flushNotes()
-        }
+        const memoryId=memoryKey(review)
+        const b=restore.draft?.binding
+        const draft=b&&(b.id!==review.id||b.head!==review.change?.head||b.snapshot!==review.snapshot||b.layer!==review.change?.item)?null:restore.draft
+        memory.setState((state) => ({ reviews: { ...state.reviews, [memoryId]: { ...state.of(review), notes: restore.entries, draft } } }))
       }
       watch(review)
+      if(unsaved){pending=noteWrite(review,unsaved);void flushNotes()}
       if (assessment) {
         assessed = finishedOf(assessment.head, assessment.summary)
       } else if (preparation?.assessment?.state === 'ready') {
@@ -431,13 +436,25 @@ export function createReviewLoader({ id, exactHead, scope, memory, command, samp
       const opened = await command('review.get', selector())
       if (disposed || store.getState().review !== review) return
       requireExact(opened.status,opened.review)
-      if (finished || withdrawn) patch({ review: { ...opened.review, memoryScope: scope } as Review, assessment: opened.assessment ?? null })
-      const key = memoryKey(review)
-      memory.setState((state) => {
-        const mine = state.of(review)
-        const notes = mergeHostNotes(mine.notes, opened.notes.entries)
-        return notes === mine.notes ? state : { reviews: { ...state.reviews, [key]: { ...mine, notes: [...notes] } } }
-      })
+      const updated=finished||withdrawn?{...opened.review,memoryScope:scope} as Review:review
+      if(notesKey(updated)!==notesKey(review)){
+        unsubscribe()
+        const unsaved=memory.getState().unsyncedNotes[notesKey(updated)]
+        const notes=unsaved??opened.notes
+        memory.setState(state=>({reviews:{...state.reviews,[memoryKey(updated)]:{...state.of(updated),notes:notes.entries,draft:notes.draft}}}))
+        watch(updated)
+        if(unsaved){pending=noteWrite(updated,unsaved);void flushNotes()}
+      }else{
+        unsubscribe()
+        const key = memoryKey(review)
+        memory.setState((state) => {
+          const mine = state.of(review)
+          const notes = mergeHostNotes(mine.notes, opened.notes.entries)
+          return notes === mine.notes ? state : { reviews: { ...state.reviews, [key]: { ...mine, notes: [...notes] } } }
+        })
+        watch(updated)
+      }
+      if (finished || withdrawn) patch({ review:updated, assessment: opened.assessment ?? null })
     } catch (error) {
       if(pinnedHead&&!disposed)patch({status:'error',error:reason(error),preparation:null})
       // Ordinary native reads retry on the next check.
