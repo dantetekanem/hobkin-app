@@ -300,3 +300,132 @@ test('css clicks on un-interactive elements are rejected with clickable control 
     /not interactive[\s\S]*e1 text "Title"/,
   )
 })
+
+test('scrolled-off and sticky-header-covered controls never emit negative coordinates', () => {
+  const url = 'https://www.google.com/search?q=hobkin'
+  let scrollY = 1200
+  let headerTop = -40
+  let resultTop = 5
+  let resultCentered = false
+  const scrolled: string[] = []
+
+  const stickyCover = { localName: 'header', contains: () => false }
+  const searchBox = {
+    localName: 'textarea',
+    type: '',
+    value: 'hobkin',
+    isConnected: true,
+    readOnly: false,
+    disabled: false,
+    getAttribute: (name: string) => (name === 'aria-label' ? 'Search' : name === 'role' ? 'combobox' : null),
+    hasAttribute: () => false,
+    getClientRects: () => [1],
+    getBoundingClientRect: () => ({ left: 100, top: headerTop, right: 500, bottom: headerTop + 30, width: 400, height: 30 }),
+    scrollIntoView: () => { scrolled.push('search') },
+    closest: () => null,
+    matches: (sel: string) => sel.startsWith('textarea,'),
+    contains: () => false,
+    getRootNode: () => ({ elementFromPoint: (_x: number, y: number) => (y >= 0 ? searchBox : null) }),
+  }
+  const resultLink = {
+    localName: 'a',
+    href: 'https://example.org/hobkin',
+    protocol: 'https:',
+    innerText: 'Hobkin Docs',
+    textContent: 'Hobkin Docs',
+    isConnected: true,
+    getAttribute: () => null,
+    hasAttribute: () => false,
+    getClientRects: () => [1],
+    getBoundingClientRect: () => ({ left: 100, top: resultTop, right: 400, bottom: resultTop + 20, width: 300, height: 20 }),
+    scrollIntoView: (opts?: { block?: string }) => {
+      scrolled.push(`result:${opts?.block ?? ''}`)
+      if (opts?.block === 'center') {
+        resultTop = 380
+        resultCentered = true
+      }
+    },
+    closest: () => null,
+    matches: (sel: string) => sel === 'a[href]',
+    contains: () => false,
+    getRootNode: () => ({ elementFromPoint: () => (resultCentered ? resultLink : stickyCover) }),
+  }
+  const offscreenBtn = {
+    localName: 'button',
+    innerText: 'Offscreen',
+    textContent: 'Offscreen',
+    isConnected: true,
+    getAttribute: () => null,
+    hasAttribute: () => false,
+    getClientRects: () => [1],
+    getBoundingClientRect: () => ({ left: -500, top: -500, right: -450, bottom: -470, width: 50, height: 30 }),
+    scrollIntoView: () => {},
+    closest: () => null,
+    matches: () => false,
+    contains: () => false,
+    getRootNode: () => ({ elementFromPoint: () => null }),
+  }
+  const crossOriginIframe = {
+    localName: 'iframe',
+    get contentDocument() { throw new Error('SecurityError: blocked cross-origin frame') },
+  }
+
+  const controls = [searchBox, resultLink, offscreenBtn]
+  const document: Record<string, unknown> = {
+    title: 'hobkin - Google Search',
+    activeElement: crossOriginIframe,
+    querySelector: (sel: string) => {
+      if (sel.includes('[')) throw new SyntaxError('invalid selector')
+      return null
+    },
+    querySelectorAll: (sel: string) => {
+      if (sel === '[invalid') throw new SyntaxError('invalid selector')
+      return sel === '*' ? [] : controls
+    },
+    getElementById: () => null,
+    body: {
+      querySelectorAll: (sel: string) => (sel === '*' ? [] : controls),
+      innerText: 'Hobkin Docs',
+    },
+    documentElement: { scrollHeight: 2400 },
+  }
+  const win = {
+    get scrollX() { return 0 },
+    get scrollY() { return scrollY },
+    scrollBy() {},
+    scrollTo(_x: number, y: number) {
+      scrollY = y
+      if (y === 0) headerTop = 40
+    },
+  }
+  const act = runInNewContext(`(${source})`, {
+    document,
+    window: win,
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+    innerWidth: 1000,
+    innerHeight: 800,
+    location: new URL(url),
+  })
+
+  // Cross-origin activeElement iframe never breaks read.
+  const readOut = act({ do: 'read' }, url) as string
+  assert.match(readOut, /combobox "Search" = "hobkin"/)
+
+  // Clicking Google's fixed header search box when scrolled down scrolls to top instead of emitting negative Y.
+  const searchPoint = JSON.parse(act({ do: 'click', on: 'Search' }, url) as string) as [number, number]
+  assert.ok(searchPoint[0] > 0 && searchPoint[0] < 1, `x=${searchPoint[0]}`)
+  assert.ok(searchPoint[1] > 0 && searchPoint[1] < 1, `y=${searchPoint[1]}`)
+  assert.equal(scrollY, 0)
+
+  // Clicking a result covered by a sticky top header re-centers it before clicking.
+  const resultPoint = JSON.parse(act({ do: 'click', on: 'Hobkin Docs' }, url) as string) as [number, number]
+  assert.ok(scrolled.includes('result:center'))
+  assert.ok(resultPoint[1] > 0.4 && resultPoint[1] < 0.6, `centered y=${resultPoint[1]}`)
+
+  // Permanently off-screen controls raise a clear error instead of returning negative coordinates.
+  assert.throws(() => act({ do: 'click', on: 'Offscreen' }, url), /outside the visible canvas/)
+
+  // Invalid CSS selectors report a clear error instead of a raw parser exception.
+  assert.throws(() => act({ do: 'click', on: 'css:[invalid' }, url), /Invalid CSS selector/)
+  assert.throws(() => act({ do: 'read', within: '[invalid' }, url), /Invalid CSS selector/)
+})

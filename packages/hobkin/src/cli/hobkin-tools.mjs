@@ -46,7 +46,7 @@ export function createScheduleTool(triggerSchedule) {
   return defineTool({
     name: 'run_routine',
     label: 'Run a routine once',
-    description: 'Only on an explicit user request, run one exact native routine ID now, even if paused or outside its calendar. No settings change. Omit routineId to list up to 20 candidates. Returns admission, not completion; results appear in Reports.',
+    description: 'Only on an explicit user request, run one exact native routine ID now, even if paused or outside its calendar. No settings change. A routine with its own approval must be started from its confirmation in Action Items, not through this tool. Omit routineId to list up to 20 candidates. Returns admission, not completion; results appear in Reports.',
     parameters,
     async execute(id, request, signal) {
       if (!Check(parameters, request)) throw Error('Invalid routine request.');

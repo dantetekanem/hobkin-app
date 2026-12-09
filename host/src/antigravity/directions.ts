@@ -5,7 +5,19 @@ import { readPiAgentsDirections, scheduleDirections, withSharedPi } from '../cla
 
 export { scheduleDirections, withSharedPi }
 
-const NOTE = readFileSync(new URL('./directions.md', import.meta.url), 'utf8').trim()
+function readDirectionsTemplate(file: URL): { base: string; marked: Map<string, string> } {
+  const text = readFileSync(file, 'utf8')
+  const [base = '', ...parts] = text.split(/^<!-- (.+) -->\n/m)
+  const marked = new Map<string, string>()
+  for (let index = 0; index < parts.length; index += 2) {
+    marked.set(parts[index]!, parts[index + 1]!.trim())
+  }
+  return { base: base.trim(), marked }
+}
+
+const ANTIGRAVITY_TEMPLATE = readDirectionsTemplate(new URL('./directions.md', import.meta.url))
+export const antigravityNote = (nativeBrowser = false): string =>
+  ANTIGRAVITY_TEMPLATE.base.replace('{{browser}}', ANTIGRAVITY_TEMPLATE.marked.get(nativeBrowser ? 'browser:native' : 'browser:default') ?? '')
 const PI_CONTEXT_NAMES = ['AGENTS.override.md', 'AGENTS.md', 'AGENTS.MD', 'CLAUDE.md', 'CLAUDE.MD']
 
 function realOrSame(path: string): string {
@@ -66,13 +78,14 @@ export function sharedPiDirectionsForAntigravity({
  * Combines Antigravity's adapter note, Hobkin's own directions, optional shared Pi AGENTS.md, and
  * optional Hobkin & Pi skills into one prompt-cache-stable directions string.
  */
-export function withAntigravityDirections(own: string, shared = '', skills = ''): string {
+export function withAntigravityDirections(own: string, shared = '', skills = '', nativeBrowser = false): string {
+  const note = antigravityNote(nativeBrowser)
   const trimmedOwn = own.trim()
   const base = trimmedOwn.startsWith('# Running on Antigravity CLI')
     ? trimmedOwn
     : trimmedOwn
-      ? `${NOTE}\n\n${trimmedOwn}`
-      : NOTE
+      ? `${note}\n\n${trimmedOwn}`
+      : note
   const withPi = withSharedPi(base, shared)
   const trimmedSkills = skills.trim()
   return trimmedSkills ? `${withPi}\n\n${trimmedSkills}` : withPi
@@ -85,9 +98,12 @@ export function withAntigravityDirections(own: string, shared = '', skills = '')
 export const antigravityDirections =
   (
     workDirections: (purpose: string) => string,
-    background: string,
+    background: string | (() => string),
     shared: () => string = () => '',
     skills: () => string = () => '',
+    nativeBrowser: () => boolean = () => false,
   ) =>
-  (purpose: string | undefined): string =>
-    withAntigravityDirections(purpose ? workDirections(purpose) : background, shared(), skills())
+  (purpose: string | undefined): string => {
+    const body = purpose ? workDirections(purpose) : typeof background === 'function' ? background() : background
+    return withAntigravityDirections(body, shared(), skills(), nativeBrowser())
+  }

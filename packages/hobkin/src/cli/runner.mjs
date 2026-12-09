@@ -1,3 +1,4 @@
+import { staleChat } from './chat-send-native.mjs';
 import { randomUUID, createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
@@ -442,6 +443,8 @@ export class HobkinRunner {
         if (state.runs[id].scheduleId !== scheduleId) throw Error('Request ID already belongs to another routine.');
         return { id, status: state.runs[id].status, replay: true };
       }
+      // Only the routine’s own approval runs its configured command and supplies the verifier’s receipt.
+      if (schedule.confirm) throw Error(`This routine needs its own approval in Action Items: “${schedule.confirm.question}” Answer it when it appears.`);
       const running = Object.values(state.runs).filter(run => run.kind === 'background' && run.status === 'running');
       if (running.some(run => run.scheduleId === scheduleId)) throw Error('Routine is already running.');
       if (this.scheduledJobCount(state) >= this.config.concurrency) throw Error('Background capacity is full.');
@@ -770,14 +773,35 @@ export class HobkinRunner {
     return (await this.runtime.cancel(runId, stop)) !== false;
   }
 
+  /** Bind to the actual tracked dispatch and inbox; a resumed run can reuse the same run ID. */
+  bindJobChat(runId, active) {
+    const inbox = this.inboxes.get(runId), tracked = this.jobs.get(runId), controller = active?.controller, transport = active?.transport;
+    const request = active?.request;
+    const check = () => {
+      if (!request?.scheduleId || !request.harnessId || !inbox || !tracked || !controller || !transport || this.stopped
+        || this.runtime.active.get(runId) !== active || this.jobs.get(runId) !== tracked || this.inboxes.get(runId) !== inbox
+        || active.controller !== controller || active.transport !== transport || controller.signal.aborted || !active.admitted
+        || active.finished || active.turnEnded || active.transportClosed || active.forceRequested) throw staleChat();
+    };
+    try { check(); } catch { return null; }
+    return async (text, noteId, guard) => {
+      const bound = { inbox, harnessId: request.harnessId, check: () => { guard(); check(); } };
+      const sent = await this.messageCheck({ scheduleId: request.scheduleId, runId, noteId, message: text }, { bound });
+      if (!['queued', 'handled'].includes(sent?.status)) throw Error('Bound send outcome unconfirmed.');
+      return { run: runId };
+    };
+  }
+
   /**
    * A check shows as running before Pi is ready for it, so a message sent that early waits. With no schedule named, lists what is running.
    * `images` are the pictures the user attached to the words, as Pi's image content, and go with them.
    */
-  async messageCheck({ scheduleId, runId, noteId, message, images, queue }, { durable = false, maxLength = 4096 } = {}) {
+  async messageCheck({ scheduleId, runId, noteId, message, images, queue }, { durable = false, maxLength = 4096, bound } = {}) {
+    if (bound) bound.check();
     const takenAt = new Date(this.now()).getTime();
     const idleAtSend = noteId ? this.idle.get(runId) : undefined;
     const reachable = await this.reachableRuns(durable);
+    if (bound) bound.check();
     if (!scheduleId) return { running: reachable.map(run => ({ scheduleId: run.scheduleId, title: run.title })) };
 
     const run = reachable.find(item => item.scheduleId === scheduleId && (runId === undefined || item.id === runId));
@@ -789,8 +813,13 @@ export class HobkinRunner {
     if (unsendable) throw notQueued(unsendable);
     const pictures = images?.length ? images : undefined;
     const inbox = this.inboxes.get(run.id);
+    if (bound && inbox !== bound.inbox) throw staleChat();
     const send = await inbox.promise;
     const current = (await this.runtime.state()).runs[run.id];
+    if (bound) {
+      bound.check();
+      if (current?.harnessId !== bound.harnessId || current?.status !== 'running' || current.hobkin) throw staleChat();
+    }
     if (current?.status !== 'running' || this.inboxes.get(run.id) !== inbox) throw notQueued('That check has finished.');
     const key = JSON.stringify([run.id, noteId]);
     const text = noteId === undefined ? message : `[hobkin-note:${noteId}]\n${message}`;
@@ -824,7 +853,7 @@ export class HobkinRunner {
           ...(pictures ? { images: pictures.length } : {}),
         }
         : null;
-      await this.keepNotes(run.id, { added, takenBack: unsent });
+      await this.keepNotes(run.id, { added, takenBack: unsent, ...(bound ? { bound } : {}) });
       return { scheduleId, status, ...(unsent ? { unsent } : {}) };
     } catch (error) {
       if (error.commandRejected || error.notQueued === true) {
@@ -857,13 +886,14 @@ export class HobkinRunner {
    * kept. A note given back unread leaves the record, as it leaves the page. A run with no record keeps nothing, and a
    * store that cannot take the change costs the page its copy, never the message, which has gone already.
    */
-  async keepNotes(runId, { added = null, takenBack = [] }) {
+  async keepNotes(runId, { added = null, takenBack = [], bound }) {
     const takenBackIds = new Set(takenBack.flatMap(({ noteId }) => (noteId ? [noteId] : [])));
     if (!added && !takenBackIds.size) return;
 
     await this.runtime.change(state => {
       const run = state.runs[runId];
       if (!run) return;
+      if (bound) { bound.check(); if (run.harnessId !== bound.harnessId) return; }
 
       const notes = (run.notes ?? []).filter(note => !takenBackIds.has(note.noteId));
       if (added) {

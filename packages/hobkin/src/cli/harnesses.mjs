@@ -35,6 +35,8 @@ import { skillArguments } from './skills-extension.mjs';
 import { outwardGuardExtension, RUN_KIND_ENV } from './outward-guard-extension.mjs';
 import { integrationEnvironment, isIntegrationCall, serveIntegration } from './integrations.mjs';
 import { CONTEXT_EVENT, piCompactionSettings, piContextMeter } from './context-meter.mjs';
+import { nativeBrowserEnabled } from './config.mjs';
+import { applyBrowserPrompt } from './browser-prompt.mjs';
 
 const workPurposes = ['work-discover', 'work-look', 'work-do'];
 // A durable hobkin's turn works like a delegated job, with its own directions in place of a check's.
@@ -50,8 +52,12 @@ function workPromptOf({ purpose, workPrompt }) {
 }
 const usesTools = purpose => purpose === undefined || purpose === 'compatibility-check' || purpose === 'durable' || workPurposes.includes(purpose);
 const prompt = name => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), 'utf8');
+/** What a background check is told, with native browser guidance only when opted in. */
+export const backgroundDirections = ({ nativeBrowser = false } = {}) =>
+  applyBrowserPrompt(prompt('background'), 'background', nativeBrowser);
 /** What a work run is told, for a harness that cannot take it as a system prompt. */
-export const workDirections = purpose => `${prompt('background')}\n${prompt(purpose)}`;
+export const workDirections = (purpose, { nativeBrowser = false } = {}) =>
+  `${backgroundDirections({ nativeBrowser })}\n${prompt(purpose)}`;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const validCost = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 // Pi's `agent_end` repeats a whole run, so a long run's biggest record comes when its work is done. Hobkin reads none of it.
@@ -200,8 +206,15 @@ export function buildInvocation(request, root) {
   const noTools = !usesTools(request.purpose);
   const lives = livesUntilDone(request);
   if (lives && request.purpose !== undefined) throw Error('Only a job of its own lives until it is done.');
+  const nativeBrowser = Boolean(root && nativeBrowserEnabled(root));
   // A living job reads its own short prompt (072-jobs-live-until-done), never the routines' one.
-  const system = durable ? request.directions ?? prompt('durable') : prompt(lives ? 'session-job' : isWork ? 'background' : request.purpose ?? 'background');
+  const system = durable
+    ? request.directions ?? applyBrowserPrompt(prompt('durable'), 'durable', nativeBrowser)
+    : lives
+      ? applyBrowserPrompt(prompt('session-job'), 'session-job', nativeBrowser)
+      : isWork || request.purpose === undefined
+        ? applyBrowserPrompt(prompt('background'), 'background', nativeBrowser)
+        : prompt(request.purpose);
   if (!isAbsolute(request.sessionFile ?? '')) throw Error('Pi requires an explicit job session file.');
   const args = [
     '--mode', 'rpc',

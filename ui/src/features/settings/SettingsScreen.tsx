@@ -21,6 +21,7 @@ import { effectiveTier, followsWords } from '@/features/tiers/host-tiers.ts'
 import { useModelChoices } from '@/features/tiers/models.ts'
 import { useTiers } from '@/features/tiers/store.ts'
 import { BackupTile } from './BackupTile.tsx'
+import { BrowserTile } from './BrowserTile.tsx'
 import { CatchUpTile } from './CatchUpTile.tsx'
 import { DreamTile } from './DreamTile.tsx'
 import { DirectionsSection } from './DirectionsTile.tsx'
@@ -81,6 +82,7 @@ export function SettingsScreen() {
         <ExternalComputeTile />
         <ReviewTile />
         <IntegrationsTile />
+        <BrowserTile />
         <Tile name="Personalization" value="Directions and memory" className="col-span-full">
           <div className="grid gap-5 @min-[820px]:grid-cols-2">
             <DirectionsSection />

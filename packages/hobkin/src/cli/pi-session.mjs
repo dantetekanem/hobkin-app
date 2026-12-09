@@ -23,6 +23,8 @@ import hobkinBridge, { HOBKIN_BRIDGE_TOOLS } from './hobkin-extension.mjs';
 import { createIntegrationExtension } from './integration-extension.mjs';
 import { agentScheduleTools } from './schedule-tools.mjs';
 import { mainMemoryTools, memoryHandler } from './memory-tools.mjs';
+import { nativeBrowserEnabled } from './config.mjs';
+import { applyBrowserPrompt } from './browser-prompt.mjs';
 
 /** Caller holds the conversation reservation until the SDK and its compaction/retries settle. */
 export async function withPiCancellation(session, signal, operation) {
@@ -133,8 +135,10 @@ const promptText = name => readFileSync(new URL(`../prompts/${name}.md`, import.
 const mainPromptText = name => (name === 'memory' ? `${promptText('memory').trimEnd()}\n\n${promptText('memories')}` : promptText(name));
 
 function mainPrompts(root, config) {
-  const prompts = ['taste', 'v2-runtime', 'memory', 'canvas', 'widgets', 'pet'].map(name =>
-    mainPromptText(name).replace('{{runtime}}', JSON.stringify({
+  const nativeBrowser = nativeBrowserEnabled(root);
+  const prompts = ['taste', 'v2-runtime', 'memory', 'canvas', 'widgets', 'pet'].map(name => {
+    const raw = name === 'v2-runtime' ? applyBrowserPrompt(mainPromptText(name), 'main', nativeBrowser) : mainPromptText(name);
+    return raw.replace('{{runtime}}', JSON.stringify({
       root,
       notes: join(root, 'notes'),
       routines: routinesFolder(root),
@@ -143,7 +147,8 @@ function mainPrompts(root, config) {
       learningAnswer: hobkinCommand(root, 'learning answer <id> yes|later|no'),
       profile: hobkinCommand(root, 'profile'),
       version: HOBKIN_VERSION,
-    }, null, 2)));
+    }, null, 2));
+  });
   return [...prompts, presidentialBrief()];
 }
 

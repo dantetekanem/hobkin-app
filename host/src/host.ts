@@ -2,6 +2,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { offlineVerifier } from 'hobkin/src/cli/work/offline-readiness.mjs'
+import { nativeBrowserEnabled, setNativeBrowser } from 'hobkin/src/cli/config.mjs'
 import { verifyOfflineChecks } from 'hobkin/src/cli/work/offline-checks.mjs'
 import { nativeCheckoutRollback } from 'hobkin/src/cli/work/offline-native.mjs'
 import { guestChecks } from 'hobkin/src/cli/work/offline-mac.mjs'
@@ -117,6 +118,7 @@ import { agentChildHttp, type ChildSeat } from './agent-child-control.ts'
 import { agentScheduleCancelHttp, type ScheduleCancelSeat } from './agent-schedule-control.ts'
 import { historyDiscoveryHttp } from './history-discovery-http.ts'
 import { agentOperatorSeat } from './agent-operator-seat.ts'
+import { chatSendHttp } from './chat-send-http.ts'
 import { agentLifecycleHttp } from './agent-lifecycle-http.ts'
 import { agentLaunchHttp } from './agent-launch-http.ts'
 import { integrationInventoryHttp } from './integration-inventory-http.ts'
@@ -315,7 +317,12 @@ function parentCommand(): string {
   }
 }
 
-export async function startHost(options: HostOptions): Promise<RunningHost> {
+// The optional private in-process fixture is restricted to the scripted model; there is no CLI, environment or request switch.
+export function scriptedChatConfirmation(options: Pick<HostOptions, 'live' | 'real' | 'scripted'>, confirmation?: typeof confirmNativeChange): typeof confirmNativeChange | undefined {
+  return !options.live && !options.real && options.scripted ? confirmation : undefined
+}
+
+export async function startHost(options: HostOptions, testChatConfirmation?: typeof confirmNativeChange): Promise<RunningHost> {
   // When this host loaded its code, to tell when the code on disk is newer.
   const startedAt = Date.now()
   const { root, live = false, real = false, dev = false, port = 0, log = () => {} } = options
@@ -409,6 +416,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
   /** How hobkin's other agents use Claude Code (033-claude-code-agents), kept beside the custom theme in the home's data root. */
   const { resolveDataRoot } = await import('hobkin/src/cli/migration/admission.mjs')
   const dataRootPath = resolveDataRoot(root)
+  const useNativeBrowser = () => nativeBrowserEnabled(owner?.app?.runtime.directory ?? dataRootPath)
   const claudeCode = new ClaudeCodeSettingsFile(dataRootPath)
   const antigravity = new AntigravitySettingsFile(dataRootPath)
   // The window each model last reported, which a run on Claude Code shows until it reports its own (083-context-meter).
@@ -471,6 +479,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       runs: claudeRuns,
       windows: contextWindows,
       mcp: antigravityMcp,
+      nativeBrowser: useNativeBrowser,
       // A run on Claude Code keeps its schedules through `hobkin schedule`, with a token hobkin gives it (056-agent-schedules).
       scheduling: (harnessId, options) => scheduleEnvironmentOf(owner.app, harnessId, options),
       antigravity: {
@@ -481,6 +490,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
         subagents: antigravitySubagents,
         commands: antigravityCommands,
         mcp: antigravityMcp,
+        nativeBrowser: useNativeBrowser,
       },
     },
   })
@@ -625,6 +635,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     hobkin,
     dataRoot: () => hobkin().runtime.directory,
     pauseDataRoot: dataRootPath,
+    shouldStart: (id, paused) => (id === 'browser' ? nativeBrowserEnabled(dataRootPath) : !paused),
     canChangeRunning: () => owner.state.state === 'live' && owner.app?.runtime.directory === dataRootPath,
     snapshotWork: () => owner.snapshot?.work,
     snapshotWorkView: () => owner.snapshot ? workOf(owner.snapshot) : null,
@@ -916,8 +927,9 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     },
   } satisfies Pick<HobkinsSeat, 'tierOverrides' | 'claudeMissing' | 'antigravityMissing' | 'antigravityModels' | 'onEnd' | 'modelProblem'>
   const operator = agentOperatorSeat({ owner, operatorHome, root, dataRoot: dataRootPath, home: () => uiDrive.home,
-    native: desktop && real && live && process.platform === 'darwin', ...agentChoices, onEnd: file => keptAcp.closeForEnd(file) })
+    native: desktop && real && live && process.platform === 'darwin', ...agentChoices, onEnd: file => keptAcp.closeForEnd(file) }, undefined, scriptedChatConfirmation({ live, real, scripted: options.scripted }, testChatConfirmation))
   const serveAgentLaunch = agentLaunchHttp(token, operator.launch)
+  const serveChatSend = chatSendHttp(token, operator.captureChat, operator.chat)
   const serveAgentLifecycle = agentLifecycleHttp(token, operator.captureLifecycle, operator.lifecycle)
   const handlers: HostHandlers = {
     ...appStateHandlers({ root, owner, revision: () => sync.full().rev }),
@@ -1230,8 +1242,18 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     }),
     'integrations.setRunning': async ({ id, running }) => {
       await loadedIntegrations.setRunning(id, running)
+      if (id === 'browser' && owner.app) setNativeBrowser(owner.app.runtime.directory, running)
       replyAudio.clear(id)
       return { id, running }
+    },
+    'native-browser.read': () => ({ on: useNativeBrowser() }),
+    'native-browser.set': async ({ on }) => {
+      const directory = hobkin().runtime.directory
+      const hasBrowser = loadedIntegrations.catalog().some((entry) => entry.id === 'browser')
+      if (hasBrowser) await loadedIntegrations.setRunning('browser', on)
+      setNativeBrowser(directory, on)
+      publish()
+      return { on }
     },
     // Integrations changes Pi's configuration only on the user's word, through Pi's own code (023-integrations).
     'integrations.refresh': () => integrations.refresh(),
@@ -1478,7 +1500,11 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       },
       stopRun: async (runId) => handlers['agent.stop']!({ run: runId, how: 'for-now' }),
       sayRun: async (runId, text) => handlers['agent.say']!({ run: runId, text }),
+      nativeBrowserEnabled: useNativeBrowser,
       browserRun: async (action, canvasOwner = 'main', callerSignal) => {
+        if (!useNativeBrowser()) {
+          return { ok: false, text: 'Native Hobkin browser is turned off. Turn on "Use native Hobkin browser" in Settings to use it.' }
+        }
         const targetOwner = canvasOwner || 'main'
         const agent = targetOwner === 'main' ? '#main' : `hobkin:${targetOwner}:0`
         const runtime = integrationHost?.runtimeOption()
@@ -1654,7 +1680,7 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
     }
     if (message?.type === 'command' && typeof message.id === 'string' && typeof message.name === 'string') {
       // A part cannot redirect or veto the user's command to pause it.
-      const hooks = message.name === 'integrations.setRunning' ? undefined : loadedIntegrations.hooks('window')
+      const hooks = message.name === 'integrations.setRunning' || message.name === 'native-browser.set' ? undefined : loadedIntegrations.hooks('window')
       const outcome = await runCommand({ ...handlers, ...loadedIntegrations.handlers() }, message.name, message.args, hooks, log)
       if (outcome.ok && owner.app && message.name !== 'pool.pair') {
         // Observe the window boundary, not the handler: agents and scheduled wakes call those handlers too.
@@ -1728,6 +1754,12 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
           response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'Invalid JSON body.' }))
           return
         }
+        if (!useNativeBrowser()) {
+          response.writeHead(503, { 'content-type': 'application/json' }).end(
+            JSON.stringify({ ok: false, error: 'Native Hobkin browser is turned off. Turn on "Use native Hobkin browser" in Settings to use hobkin browser.' }),
+          )
+          return
+        }
         const runtime = integrationHost?.runtimeOption()
         if (!runtime) {
           response.writeHead(503, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'Browser integration is not ready.' }))
@@ -1779,10 +1811,11 @@ export async function startHost(options: HostOptions): Promise<RunningHost> {
       serveAgentChild(request, response) ||
       serveAgentScheduleCancel(request, response) ||
       serveHistoryDiscovery(request, response) ||
-      serveWorkInspect(request, response) ||
-      serveWorkControl(request, response) ||
       serveAgentLaunch(request, response) ||
       serveAgentLifecycle(request, response) ||
+      serveChatSend(request, response) ||
+      serveWorkInspect(request, response) ||
+      serveWorkControl(request, response) ||
       serveIntegrationInventory(request, response) ||
       serveIntegrationCollections(request, response) ||
       serveIntegrationControl(request, response) ||

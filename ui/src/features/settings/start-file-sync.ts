@@ -7,6 +7,7 @@ import { extraPreferences } from './extra-preferences.ts'
 import { pickFilePreferences, readFilePreferences } from './file-preferences.ts'
 import { useSettingsFileStatus } from './file-status.ts'
 import { SettingsSync } from './file-sync.ts'
+import { useNativeBrowser } from './native-browser.ts'
 import { useSettings } from './store.ts'
 
 // The old stores still supply first paint and work without a host. Track only *which* edits await delivery.
@@ -125,7 +126,7 @@ export function startFileSettings() {
   }
   const interactive = () => {
     const active = document.activeElement
-    return overlayOpen(document) ||
+    return useNativeBrowser.getState().saving || overlayOpen(document) ||
       (active?.closest('[data-settings-root]') && active.matches('input, textarea, [contenteditable="true"]'))
   }
   const observedValue = (path: readonly string[]) => {

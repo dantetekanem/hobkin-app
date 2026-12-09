@@ -1,3 +1,4 @@
+import { staleChat } from './chat-send-native.mjs';
 import { chmodSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -144,6 +145,7 @@ export class HobkinRuntime {
     this.active = new Map();
     this.busySessions = new Set();
     this.mainTurn = null;
+    this.mainChatGeneration = 0;
     this.ownCompaction = null;
     this.resetting = false;
     this.closing = false;
@@ -593,6 +595,7 @@ export class HobkinRuntime {
     this.check();
     if (!sessionId || !this.sessionReady(sessionId)) throw Error('Conversation is busy.');
     this.busySessions.add(sessionId);
+    if (sessionId === this.main?.sessionId) this.mainChatGeneration = (this.mainChatGeneration ?? 0) + 1;
     this.notify();
     return () => {
       this.busySessions.delete(sessionId);
@@ -1230,9 +1233,21 @@ export class HobkinRuntime {
    * whether a message steered into a running turn was read (`awaitRead`). A message that starts its own turn is read, and hears nothing.
    * `queue` is how a message sent during a turn waits for it (`QUEUES`); with no turn running, every message starts one.
    */
-  async send(text, id = randomUUID(), images, began, onRead, queue = 'steer') {
+  // Capture a free, connected main session. The generation also advances for a brief intervening turn/compaction
+  // that has already released the same session before approval returns.
+  bindMainChat() {
+    const session = this.main, sessionId = session?.sessionId, sessionFile = session?.sessionFile, generation = this.mainChatGeneration;
+    const check = () => {
+      if (!sessionId || this.main !== session || session.sessionId !== sessionId || session.sessionFile !== sessionFile || this.mainChatGeneration !== generation || this.closing || this.fault || this.mainFault
+        || this.resetting || this.reopening || this.mainTurn || this.mainBusy || session.isStreaming || session.isCompacting || !this.sessionReady(sessionId)) throw staleChat();
+    };
+    try { check(); return check; } catch { return null; }
+  }
+
+  async send(text, id = randomUUID(), images, began, onRead, queue = 'steer', bound) {
     // When the runtime took the words: a turn nobody timed counts from here.
     const handed = Date.now();
+    if (bound) bound();
     this.check();
     if (!this.main) throw Error('Main conversation is not connected.');
     if (this.mainFault) throw Error(`Main chat stopped: ${this.mainFault.message} The next message opens it again.`);
@@ -1243,6 +1258,7 @@ export class HobkinRuntime {
 
     const activeTurn = this.mainTurn;
     if (activeTurn?.session === this.main) {
+      if (bound) throw staleChat();
       if (activeTurn.stopping) throw Error(activeTurn.heldForUnread ? STOP_AGAIN : MAIN_STOPPING);
       if (activeTurn.preflight && this.main.isStreaming && typeof this.main[QUEUES[queue].method] === 'function') {
         return this.queueSteering(text, id, activeTurn, images, onRead, queue);
@@ -1255,6 +1271,7 @@ export class HobkinRuntime {
     }
     if (this.mainBusy || this.main.isStreaming) throw Error(MAIN_BUSY);
 
+    if (bound) bound();
     const release = this.reserveSession(this.main.sessionId);
     const accepted = Promise.withResolvers();
     const session = this.main;

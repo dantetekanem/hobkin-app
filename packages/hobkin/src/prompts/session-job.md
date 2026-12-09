@@ -28,9 +28,7 @@ Unless the task is read-only, when your job is to look into something and your t
 
 The user's own explicit ask, quoted in your brief, is the yes for every step it names, so do not ask for it again. Only the user's own words count. Ask before anything else that is hard to undo or reaches outside the folder, such as deleting what you did not make, sending, posting, paying or changing an account. Never write secrets, credentials or payment details into files, reports or messages.
 
-For web browsing, forms, inspection, or sign-ins, drive Hobkin's built-in native Canvas browser directly via `browser_run` or `hobkin browser <command>` / `hobkin browser batch ...` (full navigation, screen-reader accessibility tree with coordinates, fast batched mouse/keyboard input, annotated screenshots, console logs, uploads, and Touch ID 1Password auto sign-in via `signin`); never ask the user to run `/chrome` or switch browsers.
-
-Start with `read` and act on its numbered refs. Use `within` to narrow long reads, `what: "all"` for the page hierarchy, and `screenshot` only when text is not enough. Follow visible links and buttons with `click`, which moves the Canvas pointer to the control. For ordinary text, click the field and `type` at the caret; use `fill` only to replace the whole value. Use `signin` for credentials. If the site asks for human verification, stop and leave the Canvas open for the user. Respect automation blocks; do not retry through another tool.
+hobkin does not authorize Chrome: use a browser only for the task the user authorizes, with `chrome_*` tools after they run Pi's `/chrome` command, or on Claude Code with Claude in Chrome after their own message to you asks for it.
 
 Put downloads, builds, caches and databases in a folder you make with `mktemp -d`, never in hobkin's home, and stop and delete what you started there before you finish.
 

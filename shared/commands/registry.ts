@@ -2001,6 +2001,18 @@ export const COMMANDS = {
     runs: 'host',
     args: Type.Object({ on: Type.Boolean() }, { additionalProperties: false }),
   },
+  'native-browser.read': {
+    description: "Read whether agents use Hobkin's built-in native Canvas browser. Off by default so agents fall back to Chrome and their own default tooling.",
+    runs: 'host',
+    args: nothing,
+    hobkin: true,
+  },
+  // Only the user's click in Settings opts agents into Hobkin's built-in native Canvas browser.
+  'native-browser.set': {
+    description: "Turn Hobkin's built-in native Canvas browser on or off for agents. When off, agents fall back to Chrome and their own default tooling.",
+    runs: 'host',
+    args: Type.Object({ on: Type.Boolean() }, { additionalProperties: false }),
+  },
   'reports.catchup.read': {
     description:
       "Read the reports catch-up (069-report-catch-up): its daily time (`HH:MM` local, or null when off), the pile size that starts one (or null when off), whether one is running, when the last one finished, and how many unread reports no catch-up has covered yet.",
@@ -2430,6 +2442,8 @@ export interface CommandResults {
   'report.read': { ok: true }
   'short-reports.read': { on: boolean }
   'short-reports.set': { on: boolean }
+  'native-browser.read': { on: boolean }
+  'native-browser.set': { on: boolean }
   'reports.catchup.read': CatchUpState
   'reports.catchup.set': CatchUpState
   'reports.catchup.run': { message: string }

@@ -1,3 +1,4 @@
+import { staleChat } from './chat-send-native.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -7,7 +8,8 @@ import { experimentCheckout, experimentRequest } from './experiment-handoff.mjs'
 import { autoresearchMissing as checkAutoresearch } from './pi-extensions.mjs';
 import { presidentialBrief } from './presidential-brief.mjs';
 import { canvasSkill, closeCanvas, readCanvases } from './canvas.mjs';
-import { loadConfig } from './config.mjs';
+import { loadConfig, nativeBrowserEnabled } from './config.mjs';
+import { applyBrowserPrompt } from './browser-prompt.mjs';
 import { bindingChange, closeKept, keptCommands } from './harnesses.mjs';
 import { turnRunId, turnSchedule } from './hobkin-ids.mjs';
 import { answerTell, takeTellRequests, TELL_MAX, TOO_LONG, TURN_HOME, TURN_TOKEN, turnToken } from './hobkin-tell.mjs';
@@ -91,8 +93,8 @@ export { turnRunId };
  * and its id for the canvas commands, Home's widgets (078-home-widgets), then the user's directions with the line that
  * names them, and the index of hobkin's memories when there are any (057-shared-memory).
  */
-export function durableDirections(id, { directions = '', memories = '' } = {}) {
-  const own = `${prompt('durable').trim()}\n\n${prompt('memories').trim()}\n\n${canvasSkill().trim()}\n\nYour id is ${id}. Pass \`--hobkin ${id}\` to every \`hobkin canvas\` command, so it uses your own canvas.\n\n${prompt('widgets').trim()}\n\n${prompt('pet').trim()}\n\n${presidentialBrief()}\n`;
+export function durableDirections(id, { directions = '', memories = '', nativeBrowser = false } = {}) {
+  const own = `${applyBrowserPrompt(prompt('durable'), 'durable', nativeBrowser).trim()}\n\n${prompt('memories').trim()}\n\n${canvasSkill().trim()}\n\nYour id is ${id}. Pass \`--hobkin ${id}\` to every \`hobkin canvas\` command, so it uses your own canvas.\n\n${prompt('widgets').trim()}\n\n${prompt('pet').trim()}\n\n${presidentialBrief()}\n`;
   return [own, ...[directions && directionsSection(directions.trim()), memories].filter(Boolean).map(part => `\n${part}\n`)].join('');
 }
 
@@ -607,7 +609,11 @@ export class Hobkins {
       cwd: record.cwd,
       sessionFile: record.sessionFile,
       purpose: 'durable',
-      directions: durableDirections(record.id, { directions: usersDirections(this.root), memories: this.keptMemories(record).memories() }),
+      directions: durableDirections(record.id, {
+        directions: usersDirections(this.root),
+        memories: this.keptMemories(record).memories(),
+        nativeBrowser: nativeBrowserEnabled(this.root),
+      }),
       // The token says who the process is, and the home is where `hobkin tell` reaches hobkin.
       env: { [TURN_TOKEN]: this.tokenOf(record.sessionFile), [TURN_HOME]: this.root },
       // It keeps schedules for itself, which wake it with a turn or a message (056-agent-schedules).
@@ -637,6 +643,28 @@ export class Hobkins {
     }
   }
 
+  /** Capture only a local waiting conversation: a bound human message is its next turn, never a retry or steering note. */
+  bindChat(id) {
+    const eligible = record => record?.state === 'waiting' && record.run === null && !record.compute && !record.workspaceGrant && !record.handoff && !record.projectSessionTurn
+      && record.mode !== 'autoresearch' && !this.runner.stopped && !this.closing.has(id) && record.engine && this.binding(record.engine).harness === 'pi';
+    const generation = record => fingerprint([record.id, record.createdAt, record.lifecycleRevision, record.sessionFile, record.turns, record.count,
+      record.cwd, record.engine, this.binding(record.engine), record.engineSession, record.handoff, record.compute, record.workspaceGrant, record.projectSessionTurn, record.mode, record.waiting?.since]);
+    const record = this.records[id];
+    let held;
+    try { if (!eligible(record)) return null; held = generation(record); } catch { return null; }
+    return async (text, noteId, guard) => {
+      const check = current => {
+        guard();
+        try { if (eligible(current) && generation(current) === held) return; } catch { /* changed/unavailable binding */ }
+        throw staleChat();
+      };
+      check(this.records[id]);
+      const accepted = await this.#say(id, { text, noteId }, undefined, undefined, { check });
+      if (!accepted.started || accepted.queued) throw Error('Bound send outcome unconfirmed.');
+      return { run: accepted.run };
+    };
+  }
+
   /**
    * A waiting hobkin takes the words as its next turn. A working one hears them in the turn it is on, as `queue` says, the
    * way Pi's keys queue a message: `steer` (the default), `follow-up` once the turn would end, or `interrupt`, which stops
@@ -656,7 +684,7 @@ export class Hobkins {
     return this.#say(id, args, expectedWorker);
   }
 
-  async #say(id, { text, noteId, sentAt, images, queue, workspace, from } = {}, expectedWorker, approved) {
+  async #say(id, { text, noteId, sentAt, images, queue, workspace, from } = {}, expectedWorker, approved, bound) {
     if (workspace !== undefined) throw Error('A workspace is chosen only when the conversation starts.');
     // Where the turn these words start begins: the user's Enter, when the window said when that was.
     const began = turnFrom(sentAt);
@@ -675,6 +703,7 @@ export class Hobkins {
     };
     for (let tries = 0; tries < SAY_TRIES; tries++) {
       const state = await this.runtime.state();
+      if (bound) bound.check(state.hobkins?.[id]);
       const record = live(state, id);
       checkApproved(record, state);
       if (tries === 0) originalContext = record.handoff?.intent;
@@ -698,6 +727,7 @@ export class Hobkins {
         this.starting();
         const next = await this.change((hobkins, state) => {
           const current = hobkins[id];
+          if (bound) bound.check(current);
           checkContext(current);
           checkApproved(current, state);
           if (current?.state !== 'waiting') return null;
@@ -708,11 +738,12 @@ export class Hobkins {
           if (current.compute?.machine) admitChatTurn(state, current, asked, this.at(), noteId);
           return current;
         });
-        if (!next) { if (approved) throw Error('That reply approval is stale. Nothing was sent.'); continue; }
+        if (!next) { if (bound) throw staleChat(); if (approved) throw Error('That reply approval is stale. Nothing was sent.'); continue; }
         const turnFromSender = from?.kind === 'dream' && next.origin === 'dream' && asked.trimStart().startsWith('<hobkin-dream>') ? { kind: 'dream' } : null;
-        if (!next.compute?.machine) this.startTurn(next, asked, turnFromSender, began, pictures);
+        if (!next.compute?.machine) this.startTurn(next, asked, turnFromSender, began, pictures, undefined, bound ? noteId : undefined);
         return { started: true, queued: false, run: next.run };
       }
+      if (bound) throw staleChat();
       if (asked.length > NOTE_MAX) throw Error(`While it works, a message is at most ${NOTE_MAX} characters. Send the rest when it waits.`);
       try {
         const note = {
@@ -805,7 +836,7 @@ export class Hobkins {
    * runs, so `hobkin tell` from it is sent as this hobkin and spends the turn's count (`record.count`), and the home to
    * reach hobkin through. `images` are what the user attached to the words, as `{ images }`, or nothing.
    */
-  startTurn(record, asked, from = null, began = { since: Date.now(), origin: 'run', marks: {} }, images = {}, beforeFirstModel) {
+  startTurn(record, asked, from = null, began = { since: Date.now(), origin: 'run', marks: {} }, images = {}, beforeFirstModel, noteId) {
     const n = record.turns;
     const runId = turnRunId(record.id, n);
     const moving = record.handoff?.run === runId;
@@ -833,7 +864,7 @@ export class Hobkins {
     const request = {
       id: runId, kind: 'background', scheduleId: turnSchedule(record.id), title: record.title,
       harness, model, effort, ...(tier ? { tier } : {}), cwd: record.cwd, harnessId,
-      hobkin: { id: record.id, turn: n, asked, ...(from ? { from } : {}),
+      hobkin: { id: record.id, turn: n, asked, ...(noteId ? { noteId } : {}), ...(from ? { from } : {}),
         ...(record.projectSessionTurn ? { projectSessionTurn: record.projectSessionTurn } : {}) },
       ...(inHome && !from ? { homeBinding: homeBinding(record, binding) } : {}),
       ...(!from && (n === 1 || moving) && record.compute?.subagentMachine ? { subagentCompute: { ...record.compute.subagentMachine, project: record.compute.project, revision: record.compute.revision, relativeCwd: record.compute.relativeCwd } } : {}),

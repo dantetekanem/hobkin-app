@@ -19,6 +19,68 @@ fn ready<R: Runtime>(view: &Webview<R>) -> bool {
     state.current().as_deref() == Some(view.label()) && state.visible.load(Ordering::Acquire)
 }
 
+/// Formats a WebKit `WKJavaScriptExceptionMessage` for callers. Intentional `Error(...)` messages thrown by
+/// `interact.js` are returned verbatim without the redundant `"Error: "` prefix; unexpected JS exceptions keep
+/// their type and source location so failures are actionable instead of `"A JavaScript exception occurred"`.
+fn format_js_exception(raw_message: &str, line: Option<i64>, column: Option<i64>) -> Option<String> {
+    let trimmed = raw_message.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(clean) = trimmed.strip_prefix("Error: ") {
+        let clean = clean.trim();
+        if !clean.is_empty() {
+            return Some(clean.to_owned());
+        }
+    }
+    match (line.filter(|&n| n > 0), column.filter(|&n| n > 0)) {
+        (Some(l), Some(c)) => Some(format!("{trimmed} (line {l}:{c})")),
+        (Some(l), None) => Some(format!("{trimmed} (line {l})")),
+        _ => Some(trimmed.to_owned()),
+    }
+}
+
+/// Extracts the concrete JavaScript exception message from a WebKit `NSError` when present, falling back to
+/// `localizedDescription` for non-JS WebKit errors.
+///
+/// # Safety
+/// Must run on the main thread with a live `NSError` reference and `NSString` class pointer.
+unsafe fn describe_webkit_error(error: &NSError, ns_string_cls: &AnyClass) -> String {
+    let user_info: *mut AnyObject = msg_send![error, userInfo];
+    if !user_info.is_null() {
+        let msg_key = NSString::from_str("WKJavaScriptExceptionMessage");
+        let msg_obj: *mut AnyObject = msg_send![user_info, objectForKey: &*msg_key];
+        if !msg_obj.is_null() {
+            let is_string: bool = msg_send![msg_obj, isKindOfClass: ns_string_cls];
+            if is_string {
+                let raw_msg = (&*msg_obj.cast::<NSString>()).to_string();
+                let read_num = |key_name: &str| -> Option<i64> {
+                    let ns_number_cls = AnyClass::get(c"NSNumber")?;
+                    let key = NSString::from_str(key_name);
+                    let obj: *mut AnyObject = msg_send![user_info, objectForKey: &*key];
+                    if obj.is_null() {
+                        return None;
+                    }
+                    let is_num: bool = msg_send![obj, isKindOfClass: ns_number_cls];
+                    if !is_num {
+                        return None;
+                    }
+                    let val: isize = msg_send![obj, integerValue];
+                    Some(val as i64)
+                };
+                if let Some(formatted) = format_js_exception(
+                    &raw_msg,
+                    read_num("WKJavaScriptExceptionLineNumber"),
+                    read_num("WKJavaScriptExceptionColumnNumber"),
+                ) {
+                    return formatted;
+                }
+            }
+        }
+    }
+    error.localizedDescription().to_string()
+}
+
 fn eval_in_world<R: Runtime>(
     view: &Webview<R>,
     script: String,
@@ -41,10 +103,10 @@ fn eval_in_world<R: Runtime>(
             return;
         };
         let completion = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
-            // SAFETY: WebKit supplies its result and NSError for the lifetime of this callback. Only NSString is read.
+            // SAFETY: WebKit supplies its result and NSError for the lifetime of this callback. Only NSString/NSNumber are read.
             let result = unsafe {
                 if !error.is_null() {
-                    Err((*error).localizedDescription().to_string())
+                    Err(describe_webkit_error(&*error, ns_string_cls))
                 } else if value.is_null() {
                     Err("No result from WebKit.".into())
                 } else {
@@ -525,12 +587,32 @@ fn parse_key(description: &str) -> Result<Key, String> {
     Ok(keys.remove(0))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyPhaseOutcome {
+    Dispatched,
+    /// `keyDown` already succeeded and triggered a page navigation or canvas state change before `keyUp` ran.
+    Navigated,
+}
+
+fn key_phase_transition(down: bool, is_ready: bool, same_url: bool) -> Result<Option<KeyPhaseOutcome>, String> {
+    if is_ready && same_url {
+        return Ok(None);
+    }
+    if down {
+        Err("The canvas page changed.".into())
+    } else {
+        // Key-down already fired on the expected page (e.g. pressing Enter to submit Google search);
+        // skip dispatching key-up to the new page and complete the press cleanly.
+        Ok(Some(KeyPhaseOutcome::Navigated))
+    }
+}
+
 fn dispatch_keys_phase<R: Runtime>(
     view: &Webview<R>,
     keys: &[Key],
     expected_url: &str,
     down: bool,
-) -> Result<(), String> {
+) -> Result<KeyPhaseOutcome, String> {
     let held = view.clone();
     let batch: Vec<Key> = if down {
         keys.to_vec()
@@ -539,7 +621,7 @@ fn dispatch_keys_phase<R: Runtime>(
     };
     let expected = expected_url.to_owned();
     let kind: usize = if down { 10 } else { 11 };
-    let (tx, rx) = mpsc::channel::<Result<(), String>>();
+    let (tx, rx) = mpsc::channel::<Result<KeyPhaseOutcome, String>>();
     view.with_webview(move |platform| {
         let _synthetic = super::focus_guard::SyntheticInputGuard::new();
         // SAFETY: target only this WKWebView (or its focused descendant), on its main thread; never the OS event queue.
@@ -548,8 +630,8 @@ fn dispatch_keys_phase<R: Runtime>(
                 return Err("AppKit NSEvent class unavailable.".into());
             };
             let wk = &*platform.inner().cast::<AnyObject>();
-            if !ready(&held) || !at_url(wk, &expected) {
-                return Err("The canvas page changed.".into());
+            if let Some(early) = key_phase_transition(down, ready(&held), at_url(wk, &expected))? {
+                return Ok(early);
             }
             let win: *mut AnyObject = msg_send![wk, window];
             if win.is_null() {
@@ -590,7 +672,7 @@ fn dispatch_keys_phase<R: Runtime>(
                     let _: () = msg_send![target, keyUp: event];
                 }
             }
-            Ok(())
+            Ok(KeyPhaseOutcome::Dispatched)
         })();
         let _ = tx.send(result);
     })
@@ -617,18 +699,22 @@ pub fn press<R: Runtime>(
             .unwrap_or(if has_shortcut_mod { 10 } else { 40 })
             .min(2000),
     );
+    let mut sent = 0u8;
     for i in 0..count {
         if i > 0 && !pause.is_zero() {
             std::thread::sleep(pause);
         }
         dispatch_keys_phase(view, &keys, &expected, true)?;
+        sent += 1;
         if !hold.is_zero() {
             std::thread::sleep(hold);
         }
-        dispatch_keys_phase(view, &keys, &expected, false)?;
+        if dispatch_keys_phase(view, &keys, &expected, false)? == KeyPhaseOutcome::Navigated {
+            break;
+        }
     }
-    Ok(if count > 1 {
-        format!("Sent {description} ×{count} to the canvas.")
+    Ok(if sent > 1 {
+        format!("Sent {description} ×{sent} to the canvas.")
     } else {
         "Sent the key to the canvas.".into()
     })
@@ -663,5 +749,39 @@ mod tests {
 
         assert!(parse_key("Hyper+a").is_err());
         assert!(parse_key("NotAKey").is_err());
+    }
+
+    #[test]
+    fn format_js_exception_unwraps_interact_errors_and_preserves_runtime_locations() {
+        assert_eq!(
+            format_js_exception("Error: Read this canvas page before interacting with it.", Some(1), Some(20)),
+            Some("Read this canvas page before interacting with it.".into())
+        );
+        assert_eq!(
+            format_js_exception("TypeError: null is not an object", Some(42), Some(10)),
+            Some("TypeError: null is not an object (line 42:10)".into())
+        );
+        assert_eq!(
+            format_js_exception("SyntaxError: Unexpected token", Some(7), None),
+            Some("SyntaxError: Unexpected token (line 7)".into())
+        );
+        assert_eq!(format_js_exception("   ", Some(1), Some(1)), None);
+    }
+
+    #[test]
+    fn key_phase_transition_treats_navigation_after_keydown_as_clean_completion() {
+        assert_eq!(key_phase_transition(true, true, true), Ok(None));
+        assert_eq!(key_phase_transition(false, true, true), Ok(None));
+        assert!(key_phase_transition(true, true, false).is_err());
+        assert!(key_phase_transition(true, false, true).is_err());
+        // Pressing Enter submits Google search during keyDown before the 40ms keyUp runs.
+        assert_eq!(
+            key_phase_transition(false, true, false),
+            Ok(Some(KeyPhaseOutcome::Navigated))
+        );
+        assert_eq!(
+            key_phase_transition(false, false, true),
+            Ok(Some(KeyPhaseOutcome::Navigated))
+        );
     }
 }

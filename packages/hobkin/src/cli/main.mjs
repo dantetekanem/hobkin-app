@@ -45,7 +45,7 @@ export function parseArguments(args) {
   // UI driving has a closed argument grammar; no unrelated global flags can be swallowed.
   while (['ui', 'open', 'menu', 'chat', 'ludicrous', 'integrations', 'mcp', 'settings', 'agents', 'agent-schedules'].includes(options.command) && values.length) {
     const flag = values.shift();
-    if ((flag === '--within' || options.command === 'chat' && flag === '--text') && values.length) options.args.push(flag, values.shift());
+    if ((flag === '--within' || options.command === 'chat' && (flag === '--text' || options.args[0] === 'send' && ['--to', '--text-file', '--request-id'].includes(flag))) && values.length) options.args.push(flag, values.shift());
     else if (flag === '--home' && !options.explicitRoot && values[0] && !values[0].startsWith('-')) {
       options.root = resolve(values.shift());
       options.explicitRoot = true;
@@ -153,6 +153,7 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write('  settings set KEY VALUE | reset KEY  (both: --if-version REV [--json])  save one supported preference and report whether the window applied it\n');
     output.write('  proof list [--project P] [--item I] [--json] | proof show RUN [--view summary|trace|graph|math] [--json]  inspect saved proof results without starting a check\n');
     output.write(UI_DRIVE_HELP);
+    output.write((await import('./chat-send.mjs')).CHAT_SEND_HELP);
     return 0;
   }
   if ((options.command === 'integrations' && options.args[0] === 'github') ||
@@ -162,6 +163,12 @@ export async function main(args = process.argv.slice(2), output = process.stdout
       output.write(await runGitHubCommand(options.root, options.command, options.args));
       return 0;
     }
+  }
+  if (options.command === 'chat' && options.args[0] === 'send') {
+    const { runChatSend } = await import('./chat-send.mjs');
+    const sent = await runChatSend(options.root, options.args.slice(1));
+    output.write(sent.help ?? `${JSON.stringify(sent.result)}\n`);
+    return sent.code;
   }
   if (options.command === 'ui' || options.command === 'open' || options.command === 'menu' || options.command === 'chat') {
     const parsed = parseUiDrive(options.command, options.args);

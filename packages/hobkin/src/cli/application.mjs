@@ -1,3 +1,4 @@
+import { staleChat } from './chat-send-native.mjs';
 import { existsSync, watch } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -1200,11 +1201,11 @@ export class HobkinApplication {
 
   // Messages go out in the order they were typed, and one the conversation cannot take yet waits here. During a turn `queue` says how it
   // waits for that turn: `steer`, or `follow-up` once the turn would end.
-  send(text, report, images = [], { sentAt, queue } = {}) {
+  send(text, report, images = [], { sentAt, queue, bound } = {}) {
     // Where the turn's clock starts, read before the message waits its place: the user's Enter when the window said when that was.
     const turn = turnFrom(sentAt);
     this.sending++;
-    const sent = this.outgoing.then(() => this.deliver(text, report, images, turn, queue)).finally(() => { this.sending--; });
+    const sent = this.outgoing.then(() => this.deliver(text, report, images, turn, queue, bound)).finally(() => { this.sending--; });
     this.outgoing = sent.catch(() => {});
     return sent;
   }
@@ -1230,7 +1231,16 @@ export class HobkinApplication {
       report: savedReportPath(this.runtime.directory, id), partialResult: Boolean(run.result.text) };
   }
 
-  async deliver(text, report, images = [], turn, queue) {
+  async deliver(text, report, images = [], turn, queue, bound) {
+    if (bound) {
+      // Bound native user chat cannot reopen, steer, or wait for another turn. Preserve the exact words.
+      bound.check();
+      const accepted = await this.runtime.send(text, bound.id, undefined, turn, undefined, 'steer', bound.check);
+      this.hobkins.userWrote();
+      this.dropUnread();
+      this.requestRefresh();
+      return accepted;
+    }
     // A main chat whose Pi ended opens the same conversation again for the user's next message.
     await this.runtime.reopenMain();
     const message = report ? referToReport(this.runtime.directory, report, text) : text;
@@ -1682,6 +1692,36 @@ export class HobkinApplication {
     const alreadyReturned = turn.draftsReturned === true;
     turn.draftsReturned = true;
     return { status: 'confirmed', unsent: alreadyReturned ? [] : turn.unread.map(text => typedPart(text).text), ...(alreadyReturned ? { alreadyReturned: true } : {}) };
+  }
+
+  // Independent chat authority; no lifecycle grants or saved/history observations may send words.
+  bindChatSend(target) {
+    const available = () => !this.closing && !this.runner.stopped && !this.runtime.closing && !this.runtime.fault;
+    if (!available()) return null;
+    const owned = guard => () => { guard(); if (!available()) throw staleChat(); };
+    if (target === 'main:main') {
+      const held = this.runtime.bindMainChat();
+      if (!held || this.sending) return null;
+      return { dispatch: async (text, id, guard) => {
+        const check = () => { owned(guard)(); held(); };
+        check();
+        const accepted = await this.send(text, undefined, [], { bound: { id, check } });
+        if (accepted?.id !== id || accepted.queued) throw Error('Bound send outcome unconfirmed.');
+        return { run: accepted.id };
+      } };
+    }
+    if (target.startsWith('durable:')) {
+      const held = this.hobkins.bindChat(target.slice('durable:'.length));
+      return held && { dispatch: (text, id, guard) => held(text, id, owned(guard)) };
+    }
+    if (target.startsWith('job:')) {
+      const id = target.slice('job:'.length), active = this.runtime.active.get(id);
+      const agent = jobLifecycleAgent(this, active);
+      if (!agent || agent.engine !== 'pi') return null;
+      const held = this.runner.bindJobChat(id, active);
+      return held && { dispatch: (text, noteId, guard) => held(text, noteId, owned(guard)) };
+    }
+    return null;
   }
 
   // Private operator seat: no audit readers, public command dispatch, or fallback to a kill by run ID.

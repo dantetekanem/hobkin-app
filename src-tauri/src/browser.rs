@@ -7,12 +7,12 @@
 //! and every command here answers the main window's own webview only. It keeps its own cookies and storage, apart from
 //! the app's. Only http and https pages load, with the canvas's rule, and never the app's own address.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tauri::webview::{NewWindowResponse, PermissionResponse, WebviewBuilder};
+use tauri::webview::{NewWindowResponse, PageLoadEvent, PermissionResponse, WebviewBuilder};
 use tauri::{AppHandle, Emitter, EventTarget, LogicalPosition, LogicalSize, Manager, Rect, Runtime, Url, Webview, WebviewUrl};
 
 /// What the browser's webviews are called, each with a number of its own. No capability names them.
@@ -42,13 +42,15 @@ const CONSOLE_CAPTURE_SCRIPT: &str = r#"(() => {
     if (entries.length > 200) entries.shift();
   };
   for (const level of ['log', 'info', 'warn', 'error', 'debug']) {
-    const orig = console[level];
-    if (typeof orig === 'function') {
-      console[level] = function(...args) {
-        push(level, args);
-        return orig.apply(this, args);
-      };
-    }
+    try {
+      const orig = console[level];
+      if (typeof orig === 'function') {
+        console[level] = function(...args) {
+          push(level, args);
+          return orig.apply(this, args);
+        };
+      }
+    } catch {}
   }
   window.addEventListener('error', (event) => {
     push('error', [event?.message || 'Uncaught error']);
@@ -56,12 +58,14 @@ const CONSOLE_CAPTURE_SCRIPT: &str = r#"(() => {
   window.addEventListener('unhandledrejection', (event) => {
     push('error', ['Unhandled rejection:', event?.reason]);
   });
-  Object.defineProperty(window, key, {
-    value: () => stringify(entries.slice(-100)),
-    configurable: false,
-    writable: false,
-    enumerable: false,
-  });
+  try {
+    Object.defineProperty(window, key, {
+      value: () => stringify(entries.slice(-100)),
+      configurable: false,
+      writable: false,
+      enumerable: false,
+    });
+  } catch {}
 })();"#;
 
 /// Where the page area is, in the window's points from its top left.
@@ -83,6 +87,15 @@ pub struct Shown {
     forward: bool,
 }
 
+/// Tracks an initiated navigation so `ready_canvas` never observes a stale pre-navigation document
+/// before WebKit transitions `isLoading` to true.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingNavigation {
+    pub seq: u64,
+    pub started_at: Instant,
+    pub previous_url: Option<String>,
+}
+
 /// Which webview is the browser now. A closed one leaves at once, so the next open makes a new one, even while WebKit
 /// is still taking the old one down.
 #[derive(Default)]
@@ -90,11 +103,49 @@ pub struct Browser {
     current: Mutex<Option<String>>,
     made: AtomicU32,
     visible: AtomicBool,
+    nav_seq: AtomicU64,
+    page_finished_seq: AtomicU64,
+    pending_nav: Mutex<Option<PendingNavigation>>,
 }
 
 impl Browser {
     fn current(&self) -> std::sync::MutexGuard<'_, Option<String>> {
         self.current.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn pending_nav(&self) -> std::sync::MutexGuard<'_, Option<PendingNavigation>> {
+        self.pending_nav.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn begin_navigation(&self, previous_url: Option<String>) -> u64 {
+        let seq = self.nav_seq.fetch_add(1, Ordering::AcqRel) + 1;
+        *self.pending_nav() = Some(PendingNavigation {
+            seq,
+            started_at: Instant::now(),
+            previous_url,
+        });
+        seq
+    }
+
+    pub(crate) fn clear_pending_navigation(&self, up_to_seq: Option<u64>) {
+        let mut slot = self.pending_nav();
+        match (slot.as_ref(), up_to_seq) {
+            (_, None) => *slot = None,
+            (Some(pending), Some(seq)) if pending.seq <= seq => *slot = None,
+            _ => {}
+        }
+    }
+
+    pub(crate) fn mark_page_finished(&self) {
+        let finished = self.nav_seq.load(Ordering::Acquire);
+        self.page_finished_seq.fetch_max(finished, Ordering::AcqRel);
+        self.clear_pending_navigation(Some(finished));
+    }
+
+    pub(crate) fn navigation_snapshot(&self) -> (Option<PendingNavigation>, u64) {
+        let pending = self.pending_nav().clone();
+        let finished = self.page_finished_seq.load(Ordering::Acquire);
+        (pending, finished)
     }
 }
 
@@ -248,7 +299,12 @@ pub async fn browser_open<R: Runtime>(app: AppHandle<R>, webview: Webview<R>, ur
     let scoped = scope.is_some();
     if scoped { close(&app); }
     if let Some(open) = browser(&app) {
-        open.navigate(url).map_err(text)?;
+        let previous = read(&open).map(|s| s.url);
+        let seq = app.state::<Browser>().begin_navigation(previous);
+        if let Err(err) = open.navigate(url).map_err(text) {
+            app.state::<Browser>().clear_pending_navigation(Some(seq));
+            return Err(err);
+        }
         open.set_bounds(bounds(area)).map_err(text)?;
         return open.show().map_err(text);
     }
@@ -271,22 +327,39 @@ pub async fn browser_open<R: Runtime>(app: AppHandle<R>, webview: Webview<R>, ur
                 let app = on_new.clone();
                 tauri::async_runtime::spawn(async move {
                     if let Some(open) = browser(&app) {
-                        let _ = open.navigate(next);
+                        let previous = read(&open).map(|s| s.url);
+                        let seq = app.state::<Browser>().begin_navigation(previous);
+                        if open.navigate(next).is_err() {
+                            app.state::<Browser>().clear_pending_navigation(Some(seq));
+                        }
                     }
                 });
             }
             NewWindowResponse::Deny
         })
-        .on_page_load(move |_, _| report(on_load.clone()))
+        .on_page_load(move |_, payload| {
+            if matches!(payload.event(), PageLoadEvent::Finished) {
+                on_load.state::<Browser>().mark_page_finished();
+            }
+            report(on_load.clone());
+        })
         .on_document_title_changed(move |_, _| report(on_title.clone()))
         // No camera, microphone, location or other device for a page in here, and no downloads.
         .on_permission_request(|_, _| PermissionResponse::Deny)
         .on_download(|_, _| false);
     let (x, y) = (area.x.max(0.0), area.y.max(0.0));
-    let child = webview
+    let nav_seq = app.state::<Browser>().begin_navigation(None);
+    let child = match webview
         .window()
         .add_child(builder, LogicalPosition::new(x, y), LogicalSize::new(area.width.max(1.0), area.height.max(1.0)))
-        .map_err(text)?;
+        .map_err(text)
+    {
+        Ok(child) => child,
+        Err(err) => {
+            app.state::<Browser>().clear_pending_navigation(Some(nav_seq));
+            return Err(err);
+        }
+    };
     escape::keep(&child);
     focus_guard::keep(&child);
     *app.state::<Browser>().current() = Some(label);
@@ -314,7 +387,15 @@ pub async fn browser_navigate<R: Runtime>(app: AppHandle<R>, webview: Webview<R>
     from_main(&webview)?;
     let url = page(&url)?;
     match browser(&app) {
-        Some(open) => open.navigate(url).map_err(text),
+        Some(open) => {
+            let previous = read(&open).map(|s| s.url);
+            let seq = app.state::<Browser>().begin_navigation(previous);
+            if let Err(err) = open.navigate(url).map_err(text) {
+                app.state::<Browser>().clear_pending_navigation(Some(seq));
+                return Err(err);
+            }
+            Ok(())
+        }
         None => Ok(()),
     }
 }
@@ -323,7 +404,12 @@ pub async fn browser_navigate<R: Runtime>(app: AppHandle<R>, webview: Webview<R>
 pub async fn browser_back<R: Runtime>(app: AppHandle<R>, webview: Webview<R>) -> Result<(), String> {
     from_main(&webview)?;
     if let Some(open) = browser(&app) {
-        step(&open, false)?;
+        let previous = read(&open).map(|s| s.url);
+        let seq = app.state::<Browser>().begin_navigation(previous);
+        if let Err(err) = step(&open, false) {
+            app.state::<Browser>().clear_pending_navigation(Some(seq));
+            return Err(err);
+        }
         report(app);
     }
     Ok(())
@@ -333,7 +419,12 @@ pub async fn browser_back<R: Runtime>(app: AppHandle<R>, webview: Webview<R>) ->
 pub async fn browser_forward<R: Runtime>(app: AppHandle<R>, webview: Webview<R>) -> Result<(), String> {
     from_main(&webview)?;
     if let Some(open) = browser(&app) {
-        step(&open, true)?;
+        let previous = read(&open).map(|s| s.url);
+        let seq = app.state::<Browser>().begin_navigation(previous);
+        if let Err(err) = step(&open, true) {
+            app.state::<Browser>().clear_pending_navigation(Some(seq));
+            return Err(err);
+        }
         report(app);
     }
     Ok(())
@@ -343,7 +434,15 @@ pub async fn browser_forward<R: Runtime>(app: AppHandle<R>, webview: Webview<R>)
 pub async fn browser_reload<R: Runtime>(app: AppHandle<R>, webview: Webview<R>) -> Result<(), String> {
     from_main(&webview)?;
     match browser(&app) {
-        Some(open) => open.reload().map_err(text),
+        Some(open) => {
+            let previous = read(&open).map(|s| s.url);
+            let seq = app.state::<Browser>().begin_navigation(previous);
+            if let Err(err) = open.reload().map_err(text) {
+                app.state::<Browser>().clear_pending_navigation(Some(seq));
+                return Err(err);
+            }
+            Ok(())
+        }
         None => Ok(()),
     }
 }
@@ -371,6 +470,7 @@ mod native_input;
 /// Closes the browser, if it is open. Also when the window's own page loads again, since a reloaded window no longer
 /// drives the browser it had.
 pub fn close<R: Runtime>(app: &AppHandle<R>) {
+    app.state::<Browser>().clear_pending_navigation(None);
     let label = app.state::<Browser>().current().take();
     if let Some(open) = label.and_then(|label| app.get_webview(&label)) {
         escape::let_go(&open);

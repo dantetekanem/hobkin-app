@@ -62,6 +62,8 @@ export interface IntegrationHostOptions {
   dataRoot: () => string
   /** The resolved data home when known before hobkin opens (dataRoot may not yet be available to a part). */
   pauseDataRoot?: string
+  /** Optional policy deciding whether an installed integration starts at boot (`!paused` when omitted). */
+  shouldStart?: (id: string, paused: boolean) => boolean
   /** Whether this host owns the home now; rechecked after asynchronous setup before saving a user change. */
   canChangeRunning?: () => boolean
   snapshotWork: () => unknown
@@ -271,7 +273,8 @@ export class IntegrationHost {
           declaredScreens: Array.from(manifest.screens, ({ id }) => id),
           declaredCommands: Object.entries(manifest.commands).map(([id, { runs }]) => ({ id, runs })),
         }
-        if (!host.pauses.has(folder)) await host.activate(entry, false)
+        const paused = host.pauses.has(folder)
+        if (options.shouldStart ? options.shouldStart(folder, paused) : !paused) await host.activate(entry, false)
         host.installed.set(folder, entry)
         for (const { id } of manifest.screens) screens.add(id)
       } catch (error) {

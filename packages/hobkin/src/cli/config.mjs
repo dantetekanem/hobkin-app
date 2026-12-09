@@ -52,7 +52,12 @@ export function loadConfig(root) {
 // dashboard on its next look. Null when the file cannot be read, which is not worth failing a refresh. Only the switches below read this.
 const savedSettings = new Map();
 function savedConfig(root) {
-  const home = resolveDataRoot(root);
+  let home;
+  try {
+    home = resolveDataRoot(root);
+  } catch {
+    return null;
+  }
   return readVersioned(savedSettings, join(home, 'config.json'), () => {
     try {
       return loadConfig(home);
@@ -74,6 +79,14 @@ function setSetting(root, name, enabled) {
 export const learningEnabled = root => settingOn(root, 'learning');
 
 export const setLearning = (root, enabled) => setSetting(root, 'learning', enabled);
+
+/** Whether agents use Hobkin's built-in native Canvas browser. Off until opted in from Settings. */
+export const nativeBrowserEnabled = root => settingOn(root, 'nativeBrowser');
+
+export function setNativeBrowser(root, enabled) {
+  if (typeof enabled !== 'boolean') throw Error('Native Hobkin browser must be on or off.');
+  return setSetting(root, 'nativeBrowser', enabled);
+}
 
 /** On unless the user turned it off. A configuration hobkin cannot read sends nothing. */
 function settingNotOff(root, name) {

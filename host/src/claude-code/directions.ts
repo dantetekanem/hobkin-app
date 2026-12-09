@@ -2,7 +2,19 @@ import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
-const NOTE = readFileSync(new URL('./directions.md', import.meta.url), 'utf8').trim()
+function readDirectionsTemplate(file: URL): { base: string; marked: Map<string, string> } {
+  const text = readFileSync(file, 'utf8')
+  const [base = '', ...parts] = text.split(/^<!-- (.+) -->\n/m)
+  const marked = new Map<string, string>()
+  for (let index = 0; index < parts.length; index += 2) {
+    marked.set(parts[index]!, parts[index + 1]!.trim())
+  }
+  return { base: base.trim(), marked }
+}
+
+const CLAUDE_TEMPLATE = readDirectionsTemplate(new URL('./directions.md', import.meta.url))
+export const claudeNote = (nativeBrowser = false): string =>
+  CLAUDE_TEMPLATE.base.replace('{{browser}}', CLAUDE_TEMPLATE.marked.get(nativeBrowser ? 'browser:native' : 'browser:default') ?? '')
 
 // The cap hobkin keeps on its own AGENTS.md. A larger file is not shared.
 const MOST_PI_BYTES = 65536
@@ -101,9 +113,16 @@ export function withSharedPi(own: string, shared: string): string {
  * which go last under a heading of their own.
  */
 export const claudeDirections =
-  (workDirections: (purpose: string) => string, background: string, shared: () => string = () => '') =>
-  (purpose: string | undefined): string =>
-    withSharedPi(`${NOTE}\n\n${purpose ? workDirections(purpose) : background}`, shared())
+  (
+    workDirections: (purpose: string) => string,
+    background: string | (() => string),
+    shared: () => string = () => '',
+    nativeBrowser: () => boolean = () => false,
+  ) =>
+  (purpose: string | undefined): string => {
+    const body = purpose ? workDirections(purpose) : typeof background === 'function' ? background() : background
+    return withSharedPi(`${claudeNote(nativeBrowser())}\n\n${body}`, shared())
+  }
 
 /** The paragraphs `schedules.md` gives only some runs, each after a line `<!-- name -->`. */
 type MarkedParagraph = 'session' | 'durable' | 'wakes only'

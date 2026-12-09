@@ -80,6 +80,7 @@ export interface HarnessRoute {
     directions: (purpose: string | undefined) => string
     sharedPi?: () => string
     skills?: () => string
+    nativeBrowser?: () => boolean
   }
   /**
    * The environment a run on Claude Code keeps its schedules with through `hobkin schedule` (056-agent-schedules), or null
@@ -301,6 +302,7 @@ export function routeHarness(route: HarnessRoute): Harness {
               typeof request.directions === 'string' ? request.directions : '',
               route.antigravity.sharedPi?.() ?? '',
               route.antigravity.skills?.() ?? '',
+              route.antigravity.nativeBrowser?.() ?? false,
             ),
             ...(isEnv(request.env) ? { env: { ...process.env, ...request.env } } : {}),
           },

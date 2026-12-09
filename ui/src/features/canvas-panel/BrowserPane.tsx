@@ -1,6 +1,6 @@
 import { useIsPresent } from 'motion/react'
 import { ArrowLeft, ArrowRight, ExternalLink, KeyRound, LoaderCircle, RotateCw, X } from 'lucide-react'
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useStill } from '@/app/still.ts'
 import { sameFields } from '@/lib/host/frame.ts'
 import { shell, type BrowserShell, type BrowserShown, type OnePasswordCandidate } from '@/lib/native.ts'
@@ -111,8 +111,9 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
     }
   }, [browser, scope])
 
-  // Navigate immediately when Hobkin updates the page URL/revision so CanvasNavigation's queue flush sees the new navigation.
-  useEffect(() => {
+  // Navigate synchronously in layout phase when Hobkin updates URL/revision so child CanvasNavigation's
+  // useEffect queue flush always observes the new browser_navigate call before running actions.
+  useLayoutEffect(() => {
     syncNow.current?.()
   }, [url, revision])
 

@@ -62,11 +62,15 @@ test('the host takes the folder as it is, and offers agents one native tool name
   assert.deepEqual(logs.filter((line) => line.includes('failed')), [], 'a refusal is an answer, not a fault in the log')
 })
 
-test('a running host syncs the native browser slice under slices.browser', { timeout: 30000 }, async (t) => {
+test('a running host keeps the native browser off until opted in, then syncs slices.browser', { timeout: 30000 }, async (t) => {
   const host = await hostFor(t)
   const client = await Client.connect(host)
   afterTest(t, () => client.close())
+  await client.live()
 
+  assert.equal(browserOf(client), null, 'fresh homes leave native browser off until opted in')
+
+  await client.run('native-browser.set', { on: true })
   await client.until(() => browserOf(client) !== null, 'the browser state')
   assert.equal(client.received.some((message) => message.type === 'state' && 'browser' in message), false, 'the core has no browser key')
   assert.deepEqual(browserOf(client), {})

@@ -9,8 +9,10 @@ declare module 'hobkin/src/cli/harnesses.mjs' {
   export const runHarness: Harness
   /** A job that loads tools gets its extensions named up front. */
   export function namingExtensions(run: Harness): Harness
+  /** What a background check is told, with native browser guidance only when opted in. */
+  export function backgroundDirections(options?: { nativeBrowser?: boolean }): string
   /** What a work run is told, for a harness that cannot take it as a system prompt. */
-  export function workDirections(purpose: string): string
+  export function workDirections(purpose: string, options?: { nativeBrowser?: boolean }): string
 }
 
 declare module 'hobkin/src/cli/work/usage.mjs' {

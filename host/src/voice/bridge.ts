@@ -20,7 +20,7 @@ import {
   buildVoiceSystemInstruction,
   executeVoiceTool,
   gatherVoiceBrainSnapshot,
-  VOICE_TOOL_DECLARATIONS,
+  voiceToolDeclarations,
   type VoiceBrainSnapshot,
   type VoiceHostSeat,
   type VoiceToolSessionState,
@@ -554,18 +554,20 @@ export class VoiceBridge {
       })
     }
 
-    const systemInstruction = buildVoiceSystemInstruction(session.context, brain, voice, personality)
+    const nativeBrowser = this.seat.nativeBrowserEnabled ? this.seat.nativeBrowserEnabled() : true
+    const tools = voiceToolDeclarations(nativeBrowser)
+    const systemInstruction = buildVoiceSystemInstruction(session.context, brain, voice, personality, { nativeBrowser })
 
     session.live = this.createLiveClient({
       apiKey: resolved.apiKey,
       model,
       voice,
       systemInstruction,
-      tools: VOICE_TOOL_DECLARATIONS,
+      tools,
       callbacks: {
         onSetupComplete: () => {
           if (session.closed) return
-          this.log(`Voice session ready (model=${model}, voice=${voice}, tools=${VOICE_TOOL_DECLARATIONS.length})`)
+          this.log(`Voice session ready (model=${model}, voice=${voice}, tools=${tools.length})`)
           this.sendEvent(session, { type: 'ready', model, voice, thinking, keySource: resolved.source })
           this.setPhase(session, session.paused ? 'paused' : 'listening')
           if (session.context?.openReview) {

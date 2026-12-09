@@ -130,8 +130,13 @@
   const activeInDoc = doc => {
     let active = doc?.activeElement || null
     while (active) {
-      const nested = active.shadowRoot?.activeElement
-        || (active.localName === 'iframe' ? active.contentDocument?.activeElement : null)
+      let nested = null
+      try {
+        nested = active.shadowRoot?.activeElement
+          || (active.localName === 'iframe' ? active.contentDocument?.activeElement : null)
+      } catch {
+        break
+      }
       if (!nested) break
       active = nested
     }
@@ -398,7 +403,12 @@
         entries = [{ el, offset: refs.offsets.get(el) || { x: 0, y: 0 } }]
       }
     } else if (on.startsWith('css:')) {
-      entries = collect(document, on.slice(4).trim())
+      const selector = on.slice(4).trim()
+      try {
+        entries = collect(document, selector)
+      } catch {
+        throw Error(`Invalid CSS selector ${JSON.stringify(selector)}.`)
+      }
     } else {
       const wanted = plain(on)
       const allInteractive = dedupeEntries(collect(document, INTERACTIVE_QUERY))
@@ -437,22 +447,56 @@
 
   function viewportPointOf(entry) {
     const { el, offset } = entry
-    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    const box = el.getBoundingClientRect()
-    const left = box.left + offset.x
-    const right = box.right + offset.x
-    const top = box.top + offset.y
-    const bottom = box.bottom + offset.y
-    const x = (Math.max(0, left) + Math.min(vw(), right)) / 2
-    const y = (Math.max(0, top) + Math.min(vh(), bottom)) / 2
-    const localX = x - offset.x
-    const localY = y - offset.y
-    const root = typeof el.getRootNode === 'function' ? el.getRootNode() : document
-    const hit = typeof root?.elementFromPoint === 'function' ? root.elementFromPoint(localX, localY) : null
-    if (hit && !(hit === el || (typeof el.contains === 'function' && el.contains(hit)) || hit.control === el || (typeof hit.contains === 'function' && hit.contains(el)))) {
+    const w = vw(), h = vh()
+    const measure = () => {
+      const box = el.getBoundingClientRect()
+      const left = box.left + offset.x
+      const right = box.right + offset.x
+      const top = box.top + offset.y
+      const bottom = box.bottom + offset.y
+      const visibleLeft = Math.max(0, left)
+      const visibleRight = Math.min(w, right)
+      const visibleTop = Math.max(0, top)
+      const visibleBottom = Math.min(h, bottom)
+      const inView = visibleRight > visibleLeft && visibleBottom > visibleTop
+      return { left, right, top, bottom, x: (visibleLeft + visibleRight) / 2, y: (visibleTop + visibleBottom) / 2, inView }
+    }
+    const isCovered = (pt) => {
+      const localX = pt.x - offset.x
+      const localY = pt.y - offset.y
+      const root = typeof el.getRootNode === 'function' ? el.getRootNode() : document
+      const hit = typeof root?.elementFromPoint === 'function' ? root.elementFromPoint(localX, localY) : null
+      return Boolean(hit && !(hit === el || (typeof el.contains === 'function' && el.contains(hit)) || hit.control === el || (typeof hit.contains === 'function' && hit.contains(el))))
+    }
+
+    let rect = measure()
+    let centered = false
+    if (!rect.inView || rect.top < 0 || rect.bottom > h || rect.left < 0 || rect.right > w) {
+      if (typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ block: 'center', inline: 'center' })
+        centered = true
+      }
+      rect = measure()
+    }
+    // Fixed/sticky top headers (e.g. Google's search header bar) can hide above the top edge when scrolled down.
+    if (!rect.inView && rect.bottom <= 0 && typeof window !== 'undefined' && typeof window.scrollTo === 'function' && window.scrollY > 0) {
+      window.scrollTo(0, 0)
+      rect = measure()
+    }
+    if (!rect.inView) {
+      throw Error('The control is outside the visible canvas. Scroll to it first.')
+    }
+    if (isCovered(rect) && !centered && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'center', inline: 'center' })
+      rect = measure()
+    }
+    if (!rect.inView) {
+      throw Error('The control is outside the visible canvas. Scroll to it first.')
+    }
+    if (isCovered(rect)) {
       throw Error('The control is covered. Nothing was clicked.')
     }
-    return [x / vw(), y / vh()]
+    return [rect.x / w, rect.y / h]
   }
 
   function normCoord(x, y) {
@@ -566,12 +610,27 @@
         'opacity:0',
         'filter:drop-shadow(0 3px 10px rgba(0,0,0,0.42))',
       ].join(';')
-      ptr.innerHTML = [
-        '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" style="display:block;transform:translate(-2px,-2px)">',
-        '<path d="M4.5 2.5L20 11.2L12.6 13.4L9.8 20.6L4.5 2.5Z" fill="#16181f" stroke="#ffc940" stroke-width="1.8" stroke-linejoin="round"/>',
-        '</svg>',
-        '<span style="position:absolute;left:16px;top:16px;padding:1px 6px;border-radius:9999px;background:rgba(22,24,31,0.92);color:#ffc940;border:1px solid rgba(255,201,64,0.68);font:600 10px/14px -apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:0.01em;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.35);">Hobkin</span>',
-      ].join('')
+      if (typeof document.createElementNS === 'function') {
+        const svgNS = 'http://www.w3.org/2000/svg'
+        const svg = document.createElementNS(svgNS, 'svg')
+        svg.setAttribute('width', '24')
+        svg.setAttribute('height', '24')
+        svg.setAttribute('viewBox', '0 0 24 24')
+        svg.setAttribute('fill', 'none')
+        svg.style.cssText = 'display:block;transform:translate(-2px,-2px)'
+        const path = document.createElementNS(svgNS, 'path')
+        path.setAttribute('d', 'M4.5 2.5L20 11.2L12.6 13.4L9.8 20.6L4.5 2.5Z')
+        path.setAttribute('fill', '#16181f')
+        path.setAttribute('stroke', '#ffc940')
+        path.setAttribute('stroke-width', '1.8')
+        path.setAttribute('stroke-linejoin', 'round')
+        svg.appendChild(path)
+        ptr.appendChild(svg)
+      }
+      const badge = document.createElement('span')
+      badge.textContent = 'Hobkin'
+      badge.style.cssText = 'position:absolute;left:16px;top:16px;padding:1px 6px;border-radius:9999px;background:rgba(22,24,31,0.92);color:#ffc940;border:1px solid rgba(255,201,64,0.68);font:600 10px/14px -apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:0.01em;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.35);'
+      ptr.appendChild(badge)
       layer.appendChild(ptr)
       document.documentElement.appendChild(layer)
     }
@@ -928,7 +987,16 @@
 
   // ── read ────────────────────────────────────────────────────────────────────────────────────
   if (action.do === 'read') {
-    const root = action.within ? document.querySelector(action.within) : document.body
+    let root
+    if (action.within) {
+      try {
+        root = document.querySelector(action.within)
+      } catch {
+        throw Error(`Invalid CSS selector ${JSON.stringify(action.within)}.`)
+      }
+    } else {
+      root = document.body || document.documentElement
+    }
     if (!root) throw Error('No such area on this page.')
     refs.readURL = location.href
     const header = pageHeader()

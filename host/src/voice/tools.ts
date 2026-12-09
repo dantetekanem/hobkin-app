@@ -92,6 +92,8 @@ export interface VoiceHostSeat {
   listRuns: () => Array<{ id: string; title?: string; status?: string; kind?: string; project?: string }>
   stopRun: (runId: string) => Promise<unknown>
   sayRun: (runId: string, text: string) => Promise<unknown>
+  /** Whether Hobkin's built-in native Canvas browser is opted in for agents and voice control (defaults to true if omitted in tests). */
+  nativeBrowserEnabled?: () => boolean
   /** Drives Hobkin's native Canvas browser beside the active conversation (owner = 'main' or durable hobkin id). */
   browserRun?: (action: VoiceBrowserAction, owner?: string, signal?: AbortSignal) => Promise<{ ok: boolean; text: string }>
   /** Reads whether an owner's canvas currently holds an interactive browser page or an un-interactive drawing iframe. */
@@ -577,12 +579,29 @@ export const VOICE_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
   },
 ]
 
+export function voiceToolDeclarations(nativeBrowser = true): readonly GeminiFunctionDeclaration[] {
+  if (nativeBrowser) return VOICE_TOOL_DECLARATIONS
+  return VOICE_TOOL_DECLARATIONS
+    .filter((tool) => tool.name !== 'browser_control')
+    .map((tool) =>
+      tool.name === 'open_url'
+        ? {
+            ...tool,
+            description:
+              'Open ANY website or URL immediately in the Mac’s default browser. ALWAYS call this tool whenever asked to open a URL, link, website, or search the web—never say you cannot open URLs.',
+          }
+        : tool,
+    )
+}
+
 export function buildVoiceSystemInstruction(
   context?: VoiceActiveContext,
   brain?: VoiceBrainSnapshot,
   voice?: VoiceName,
   personality?: string,
+  options?: { nativeBrowser?: boolean },
 ): string {
+  const nativeBrowser = options?.nativeBrowser ?? true
   const preset = voicePresetOf(voice)
   const customPersonality = sanitizeVoicePersonality(personality)
   const activeHobkinId = context?.openAgent ? hobkinOfAgent(context.openAgent) : null
@@ -612,7 +631,9 @@ export function buildVoiceSystemInstruction(
     'Identity: speak directly in first person as Hobkin itself. NEVER refer to "main Hobkin", NEVER say you are "an internal assistant who cannot control windows", and NEVER say you forwarded a request to another Hobkin.',
     contextLine,
     'HONESTY RULE (CRITICAL): NEVER claim you opened a webpage, rendered HTML, clicked a control, spawned/messaged an agent, inspected a review, left a comment, or executed a verdict unless you ACTUALLY called the tool in this turn and received `ok: true`. If a tool was cancelled because the user interrupted, drop it immediately and follow the user’s new instruction.',
-    'NATURAL FAST BROWSER & HTML: Always prefer the real interactive browser over un-interactive drawing iframes—use `render_html` whenever rendering raw HTML so you keep full interactive browser control. For web searches, open the direct search URL with `open_url` in ONE step instead of clicking a search box. When interacting with a page, batch multi-step flows in ONE `browser_control` call (`steps` array or `action="type"` + `submit="true"`). Never click un-interactive elements—use real interactive refs returned by `read`.',
+    nativeBrowser
+      ? 'NATURAL FAST BROWSER & HTML: Always prefer the real interactive browser over un-interactive drawing iframes—use `render_html` whenever rendering raw HTML so you keep full interactive browser control. For web searches, open the direct search URL with `open_url` in ONE step instead of clicking a search box. When interacting with a page, batch multi-step flows in ONE `browser_control` call (`steps` array or `action="type"` + `submit="true"`). Never click un-interactive elements—use real interactive refs returned by `read`.'
+      : 'BROWSER & HTML: Native Hobkin browser is turned off, so `open_url` opens websites in the user’s default external browser. Use `render_html` when rendering raw HTML previews or mockups inside Hobkin’s canvas.',
     'OPENING & CLOSING WINDOWS/PAGES: Use `navigate_hobkin` immediately when asked to open ANY Hobkin page (Action Items -> `screen="actions"`, Home, Work, Reports, Routines, Settings, Memory, Integrations, Mind, Browser/Canvas) OR close a window/browser/review/settings/pane (`action="close"`, `"close_browser"`, `"close_review"`, `"close_settings"`, `"close_voice"`, or `"back"`).',
     'DELEGATE HEAVY WORK — BE THE CONDUCTOR: Do NOT try to do deep codebase analysis, architecture, or multi-file coding inside voice. Delegate immediately via `start_agent` (use `engine="gemini"` + `effort="xhigh"` or `tier="high"`/`"max"` for complex tasks; `phase="discuss"` for read-only planning & Q&A before edits; `focus="false"` when spawning parallel background features). Confirm in one short line and move right on; you automatically receive `[LIVE AGENT UPDATE]` notifications when background agents finish or ask questions.',
     'INTERACTIVE REVIEW CONDUCTOR (TOP PRIORITY — KEYBOARD-FAST): When walking through a PR or change review, call `open_review` if not open yet, then move instantly with ONE `review_step` call (`step="next"`, `"prev"`, `"3"`, `"first"`, `"last"`, or `node` / `show_code="true"` / `show_code="false"` / `whole_graph="true"`). `review_step` moves the screen instantaneously AND returns COMPLETE step intel (story, risk level & catch, unit explanation, proof/tests, callers, code diff, notes, next step) in ONE single call—NEVER make a second tool call just to read code on that step unless explicitly asked to open the code panel on screen. When the user steps manually with the keyboard, you automatically receive silent `[REVIEW STEP INTEL]` updates—answer straight from that intel without calling `review_step` again unless asked to move. Check review queue status (`list_reviews` / `open_review`): if a review is "waiting its turn" (queued behind other reviews) or actively preparing (phase/percent/now), tell the user plainly how many are ahead or what stage it is running instead of saying it failed. Stage comments effortlessly on the current step/node with `review_comment`, and ALWAYS call `review_verdict(action="preview")` → read the exact action in 1 short line → get explicit verbal confirmation → `review_verdict(action="execute", confirmed_by_user="true")`.',
@@ -948,7 +969,8 @@ export async function executeVoiceTool(
         }
       }
       const owner = resolveCanvasOwner(seat, context)
-      if (seat.browserRun) {
+      const useNativeBrowser = seat.nativeBrowserEnabled ? seat.nativeBrowserEnabled() : true
+      if (useNativeBrowser && seat.browserRun) {
         try {
           const res = await seat.browserRun({ do: 'open', url }, owner, callerSignal)
           if (res.ok) {
@@ -993,6 +1015,9 @@ export async function executeVoiceTool(
     }
 
     case 'browser_control': {
+      if (seat.nativeBrowserEnabled && !seat.nativeBrowserEnabled()) {
+        throw new Error('Native Hobkin browser is turned off. Turn on "Use native Hobkin browser" in Settings to control pages inside Hobkin.')
+      }
       if (!seat.browserRun) throw new Error('Hobkin’s interactive browser is not available right now.')
       const owner = resolveCanvasOwner(seat, context)
       const batched = parseBatchedBrowserSteps(args.steps)

@@ -495,6 +495,9 @@ declare module 'hobkin/src/cli/config.mjs' {
    * yes, hobkin enrolls the home with its server and sends usage.
    */
   export function telemetryUploadEnabled(root: string): boolean
+  /** Whether agents opt into Hobkin's built-in native Canvas browser (false by default). */
+  export function nativeBrowserEnabled(root: string): boolean
+  export function setNativeBrowser(root: string, enabled: boolean): { enabled: boolean }
   /** Writes JSON whole under another name and moves it into place, private to the user. */
   export function atomicJson(file: string, value: unknown): void
   /** The home's configuration, checked. */

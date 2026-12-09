@@ -9,11 +9,16 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime, Url, Webview};
 
 use super::onepassword::{self, LoginCandidate};
-use super::{browser, from_main, page, read, step, text, Browser, Ordering, Shown, LABEL};
+use super::{browser, from_main, page, read, step, text, Browser, Ordering, PendingNavigation, Shown, LABEL};
 
 static SHOT_SEQ: AtomicU64 = AtomicU64::new(1);
 const MAX_BATCH_ACTIONS: usize = 50;
 const MAX_WAIT_MS: u64 = 60_000;
+/// Grace window for WebKit to start provisional loading after `navigate`/`reload`/`back`/`forward`.
+const PENDING_NAV_START_GRACE: Duration = Duration::from_millis(600);
+/// Brief settle window when a loaded page still has an empty title (catches client-side JS redirects
+/// such as Google Search's bootstrap page redirecting to `&sei=...` ~140ms after first `didFinish`).
+const EMPTY_TITLE_SETTLE: Duration = Duration::from_millis(400);
 
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "do", rename_all = "lowercase", deny_unknown_fields)]
@@ -249,6 +254,81 @@ fn active_canvas<R: Runtime>(app: &AppHandle<R>, scope: &str) -> Result<Webview<
         .ok_or_else(|| "That canvas is no longer visible.".to_string())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadyDecision {
+    Ready,
+    Wait,
+    /// Pending navigation did not transition within its start grace (e.g. same-URL or hash-only navigation);
+    /// clear the pending marker and continue settling.
+    ClearPendingAndProceed(u64),
+}
+
+/// Pure readiness state machine for `ready_canvas`: waits for active WebKit loads, newly initiated
+/// navigations that have not yet flipped `isLoading`, and brief empty-title client-side redirect bootstraps.
+fn evaluate_ready_state(
+    wait_for_load: bool,
+    shown: &Shown,
+    pending: Option<&PendingNavigation>,
+    finished_seq: u64,
+    empty_title_since: &mut Option<(Instant, String)>,
+    now: Instant,
+) -> ReadyDecision {
+    if !wait_for_load {
+        return ReadyDecision::Ready;
+    }
+    if shown.loading || shown.url.is_empty() || shown.url == "about:blank" {
+        *empty_title_since = None;
+        return ReadyDecision::Wait;
+    }
+    if let Some(nav) = pending {
+        if finished_seq < nav.seq {
+            let still_on_previous = nav
+                .previous_url
+                .as_deref()
+                .is_some_and(|prev| prev == shown.url);
+            if still_on_previous && now.saturating_duration_since(nav.started_at) < PENDING_NAV_START_GRACE {
+                *empty_title_since = None;
+                return ReadyDecision::Wait;
+            }
+            return ReadyDecision::ClearPendingAndProceed(nav.seq);
+        }
+    }
+    if shown.title.trim().is_empty() {
+        let same_url_started = empty_title_since
+            .as_ref()
+            .filter(|(_, url)| url == &shown.url)
+            .map(|(at, _)| *at);
+        let first_seen = match same_url_started {
+            Some(at) => at,
+            None => {
+                *empty_title_since = Some((now, shown.url.clone()));
+                now
+            }
+        };
+        if now.saturating_duration_since(first_seen) < EMPTY_TITLE_SETTLE {
+            return ReadyDecision::Wait;
+        }
+    } else {
+        *empty_title_since = None;
+    }
+    ReadyDecision::Ready
+}
+
+/// Whether an interaction error reflects a transient mid-navigation race where retrying a read-only `read` is safe.
+fn is_transient_read_navigation_error(err: &str, had_within: bool) -> bool {
+    let lower = err.to_ascii_lowercase();
+    err.contains("The canvas page changed.")
+        || (!had_within && err.contains("No such area on this page."))
+        || lower.contains("frame load interrupted")
+        || lower.contains("navigation")
+        || err == "A JavaScript exception occurred"
+}
+
+fn is_navigation_key(key: &str) -> bool {
+    let lower = key.trim().to_ascii_lowercase();
+    matches!(lower.as_str(), "enter" | "return") || lower.ends_with("+enter") || lower.ends_with("+return")
+}
+
 /// Waits briefly for a newly opened or loading canvas view to become visible and settle.
 async fn ready_canvas<R: Runtime>(
     app: &AppHandle<R>,
@@ -262,11 +342,13 @@ async fn ready_canvas<R: Runtime>(
     tauri::async_runtime::spawn_blocking(move || {
         let visible_deadline = Instant::now() + Duration::from_secs(5);
         let load_deadline = Instant::now() + Duration::from_secs(12);
+        let mut empty_title_since: Option<(Instant, String)> = None;
         loop {
+            let now = Instant::now();
             let view = match active_canvas(&app_owned, &scope_owned) {
                 Ok(v) => v,
                 Err(err) => {
-                    if Instant::now() >= visible_deadline {
+                    if now >= visible_deadline {
                         return Err(err);
                     }
                     std::thread::sleep(Duration::from_millis(30));
@@ -276,20 +358,45 @@ async fn ready_canvas<R: Runtime>(
             let shown = match read(&view) {
                 Some(s) => s,
                 None => {
-                    if Instant::now() >= visible_deadline {
+                    if now >= visible_deadline {
                         return Err("The page is not ready.".into());
                     }
                     std::thread::sleep(Duration::from_millis(30));
                     continue;
                 }
             };
-            let waiting = wait_for_load
-                && (shown.loading || shown.url.is_empty() || shown.url == "about:blank");
-            if !waiting {
-                let url = destination(&shown.url, own.as_ref())?;
-                return Ok((view, shown, url));
+            let (pending, finished_seq) = app_owned.state::<Browser>().navigation_snapshot();
+            match evaluate_ready_state(
+                wait_for_load,
+                &shown,
+                pending.as_ref(),
+                finished_seq,
+                &mut empty_title_since,
+                now,
+            ) {
+                ReadyDecision::Ready => {
+                    let url = destination(&shown.url, own.as_ref())?;
+                    return Ok((view, shown, url));
+                }
+                ReadyDecision::ClearPendingAndProceed(seq) => {
+                    app_owned.state::<Browser>().clear_pending_navigation(Some(seq));
+                    // Re-evaluate immediately so an empty-title page at the new URL still gets its settle check.
+                    if evaluate_ready_state(
+                        wait_for_load,
+                        &shown,
+                        None,
+                        finished_seq,
+                        &mut empty_title_since,
+                        now,
+                    ) == ReadyDecision::Ready
+                    {
+                        let url = destination(&shown.url, own.as_ref())?;
+                        return Ok((view, shown, url));
+                    }
+                }
+                ReadyDecision::Wait => {}
             }
-            if Instant::now() >= load_deadline {
+            if now >= load_deadline {
                 return Err("The page is still loading.".into());
             }
             std::thread::sleep(Duration::from_millis(35));
@@ -493,8 +600,22 @@ async fn type_realistically<R: Runtime>(
         super::native_input::pointer(view, &point_json, shown_url.to_owned(), Pointer::Click(PointerOptions::default()))?;
     }
     if !replace {
-        let start_script = raw_script(serde_json::json!({ "do": "__type_start" }), shown_url)?;
-        super::native_input::interact(view, start_script)?;
+        let clicked_target = plan.point.is_some();
+        let focus_deadline = Instant::now() + Duration::from_millis(if clicked_target { 250 } else { 0 });
+        loop {
+            let start_script = raw_script(serde_json::json!({ "do": "__type_start" }), shown_url)?;
+            match super::native_input::interact(view, start_script) {
+                Ok(_) => break,
+                Err(err)
+                    if clicked_target
+                        && err.contains("lost focus")
+                        && Instant::now() < focus_deadline =>
+                {
+                    sleep_ms(25).await?;
+                }
+                Err(err) => return Err(err),
+            }
+        }
     }
 
     let chars: Vec<char> = text_value.chars().collect();
@@ -562,11 +683,16 @@ async fn execute_one<R: Runtime>(
                     let rep = repeat.unwrap_or(1);
                     let delay = delay_ms.unwrap_or(25);
                     let hold = *hold_ms;
-                    return tauri::async_runtime::spawn_blocking(move || {
+                    let nav_key = is_navigation_key(key);
+                    let res = tauri::async_runtime::spawn_blocking(move || {
                         super::native_input::press(&view, &key_owned, expected_url, rep, delay, hold)
                     })
                     .await
                     .map_err(text)?;
+                    if nav_key {
+                        *fast_url = None;
+                    }
+                    return res;
                 }
             }
         }
@@ -609,12 +735,20 @@ async fn execute_one<R: Runtime>(
             if !(if forward { shown.forward } else { shown.back }) {
                 return Err("No page in that direction.".into());
             }
-            step(&view, forward)?;
+            let seq = app.state::<Browser>().begin_navigation(Some(shown.url));
+            if let Err(err) = step(&view, forward) {
+                app.state::<Browser>().clear_pending_navigation(Some(seq));
+                return Err(err);
+            }
             Ok("Navigated in the canvas.".into())
         }
         Action::Reload => {
             *fast_url = None;
-            view.reload().map_err(text)?;
+            let seq = app.state::<Browser>().begin_navigation(Some(shown.url));
+            if let Err(err) = view.reload().map_err(text) {
+                app.state::<Browser>().clear_pending_navigation(Some(seq));
+                return Err(err);
+            }
             Ok("Reloading the canvas.".into())
         }
         #[cfg(target_os = "macos")]
@@ -763,11 +897,30 @@ async fn execute_one<R: Runtime>(
             let hold = *hold_ms;
             let expected_url = shown.url.clone();
             let view_owned = view.clone();
-            tauri::async_runtime::spawn_blocking(move || {
+            let nav_key = is_navigation_key(key);
+            let res = tauri::async_runtime::spawn_blocking(move || {
                 super::native_input::press(&view_owned, &key_owned, expected_url, rep, delay, hold)
             })
             .await
-            .map_err(text)?
+            .map_err(text)?;
+            if nav_key {
+                *fast_url = None;
+            }
+            res
+        }
+        #[cfg(target_os = "macos")]
+        Action::Read { ref within, .. } => {
+            match super::native_input::interact(&view, interaction_script(action, &shown.url)?) {
+                Ok(out) => Ok(out),
+                Err(err) if is_transient_read_navigation_error(&err, within.is_some()) => {
+                    // A client-side redirect (e.g. Google Search bootstrap) navigated mid-read; wait once and re-read.
+                    *fast_url = None;
+                    let (retry_view, retry_shown, _) = ready_canvas(app, scope, true).await?;
+                    *fast_url = Some(retry_shown.url.clone());
+                    super::native_input::interact(&retry_view, interaction_script(action, &retry_shown.url)?)
+                }
+                Err(err) => Err(err),
+            }
         }
         #[cfg(target_os = "macos")]
         _ => super::native_input::interact(&view, interaction_script(action, &shown.url)?),
@@ -923,5 +1076,123 @@ mod tests {
         let formatted = format_console(r#"[{"type":"warn","text":"careful"},{"type":"error","text":"boom"}]"#);
         assert!(formatted.contains("[warn] careful"));
         assert!(formatted.contains("[error] boom"));
+    }
+
+    #[test]
+    fn ready_state_waits_for_pending_navigation_and_empty_title_bootstrap_redirect() {
+        let t0 = Instant::now();
+        let mut empty_since = None;
+        let pending = PendingNavigation {
+            seq: 2,
+            started_at: t0,
+            previous_url: Some("https://www.google.com/".into()),
+        };
+
+        // Immediately after navigate(), WebKit may still report the old page with loading=false.
+        let stale_old = Shown {
+            url: "https://www.google.com/".into(),
+            title: "Google".into(),
+            loading: false,
+            back: false,
+            forward: false,
+        };
+        assert_eq!(
+            evaluate_ready_state(true, &stale_old, Some(&pending), 1, &mut empty_since, t0 + Duration::from_millis(50)),
+            ReadyDecision::Wait
+        );
+        // Once start grace passes on a same-URL/no-op navigation, clear pending and proceed.
+        assert_eq!(
+            evaluate_ready_state(
+                true,
+                &stale_old,
+                Some(&pending),
+                1,
+                &mut empty_since,
+                t0 + PENDING_NAV_START_GRACE + Duration::from_millis(1)
+            ),
+            ReadyDecision::ClearPendingAndProceed(2)
+        );
+
+        // First Google Search finish: empty title bootstrap that JS-redirects ~140ms later.
+        let bootstrap = Shown {
+            url: "https://www.google.com/search?q=hobkin".into(),
+            title: String::new(),
+            loading: false,
+            back: true,
+            forward: false,
+        };
+        assert_eq!(
+            evaluate_ready_state(true, &bootstrap, None, 2, &mut empty_since, t0),
+            ReadyDecision::Wait
+        );
+        assert_eq!(
+            evaluate_ready_state(true, &bootstrap, None, 2, &mut empty_since, t0 + Duration::from_millis(150)),
+            ReadyDecision::Wait
+        );
+
+        // Redirect kicks in: loading becomes true and clears empty_since.
+        let redirecting = Shown {
+            url: "https://www.google.com/search?q=hobkin&sei=abc".into(),
+            title: String::new(),
+            loading: true,
+            back: true,
+            forward: false,
+        };
+        assert_eq!(
+            evaluate_ready_state(true, &redirecting, None, 2, &mut empty_since, t0 + Duration::from_millis(160)),
+            ReadyDecision::Wait
+        );
+        assert!(empty_since.is_none());
+
+        // Real results page finishes with title: immediately ready.
+        let results = Shown {
+            url: "https://www.google.com/search?q=hobkin&sei=abc".into(),
+            title: "hobkin - Google Search".into(),
+            loading: false,
+            back: true,
+            forward: false,
+        };
+        assert_eq!(
+            evaluate_ready_state(true, &results, None, 2, &mut empty_since, t0 + Duration::from_millis(300)),
+            ReadyDecision::Ready
+        );
+
+        // A genuinely titleless page proceeds once the brief empty-title settle window passes.
+        let titleless = Shown {
+            url: "http://127.0.0.1:3000/".into(),
+            title: String::new(),
+            loading: false,
+            back: false,
+            forward: false,
+        };
+        assert_eq!(
+            evaluate_ready_state(true, &titleless, None, 2, &mut empty_since, t0),
+            ReadyDecision::Wait
+        );
+        assert_eq!(
+            evaluate_ready_state(
+                true,
+                &titleless,
+                None,
+                2,
+                &mut empty_since,
+                t0 + EMPTY_TITLE_SETTLE + Duration::from_millis(1)
+            ),
+            ReadyDecision::Ready
+        );
+    }
+
+    #[test]
+    fn transient_read_error_and_navigation_key_classifiers_are_narrow() {
+        assert!(is_transient_read_navigation_error("The canvas page changed. Read it again.", false));
+        assert!(is_transient_read_navigation_error("No such area on this page.", false));
+        assert!(!is_transient_read_navigation_error("No such area on this page.", true));
+        assert!(!is_transient_read_navigation_error("No visible control matches \"Search\".", false));
+
+        assert!(is_navigation_key("Enter"));
+        assert!(is_navigation_key("Return"));
+        assert!(is_navigation_key("Command+Enter"));
+        assert!(!is_navigation_key("Space"));
+        assert!(!is_navigation_key("ArrowDown"));
     }
 }

@@ -6,6 +6,7 @@ import type { HomeOwner } from './owner.ts'
 import type { OperatorHome } from './operator-home.ts'
 import type { HobkinsSeat } from './hobkins.ts'
 import { poolHandlers } from './pool.ts'
+import { ChatSend, type ChatBinding } from './chat-send.ts'
 import { confirmNativeChange } from './native-confirmation.ts'
 import { AgentLifecycle, lifecyclePrompt, type LifecycleAgent, type LifecycleIntent, type LifecycleSeat } from './agent-lifecycle.ts'
 import type { AgentLaunchSeat, AgentLaunchBinding, AgentLaunchPlan, AgentLaunchArgs, LaunchEngine } from './agent-launch-http.ts'
@@ -27,6 +28,7 @@ interface OperatorOptions extends Pick<HobkinsSeat, 'tierOverrides' | 'modelProb
   native: boolean
 }
 interface NativeApp extends HobkinApplication {
+  bindChatSend?(target: string): ChatBinding | null
   lifecycleAgents?(): LifecycleAgent[]
   supportsLifecycle?(intent: LifecycleIntent): boolean
   applyLifecycle?(intent: LifecycleIntent, guard: () => void, closeEndedSession?: (actualSessionFile: string) => void | Promise<void>): Promise<{ message?: string; outcome?: 'cancellation-requested' }>
@@ -37,10 +39,11 @@ interface BoundLaunch {
 
 const sameEngine = (a: LaunchEngine | null, b: LaunchEngine) => Boolean(a && a.kind === b.kind && (a.kind === 'tier' && b.kind === 'tier' ? a.tier === b.tier : a.kind !== 'tier' && b.kind !== 'tier' && a.model === b.model && a.effort === b.effort))
 
-/** Fixed production composition. The optional second argument is a private in-process test seam, never exposed by the host or HTTP. */
-export function agentOperatorSeat(options: OperatorOptions, testConfirmation?: AgentLaunchSeat['confirm']) {
+/** Fixed production composition. The optional arguments are distinct private in-process launch/lifecycle and chat test seams. */
+export function agentOperatorSeat(options: OperatorOptions, testConfirmation?: AgentLaunchSeat['confirm'], testChatConfirmation?: AgentLaunchSeat['confirm']) {
   const { owner, root, dataRoot } = options
-  const confirm = testConfirmation ?? (options.native && process.platform === 'darwin' ? confirmNativeChange : undefined)
+  const nativeConfirmation = options.native && process.platform === 'darwin' ? confirmNativeChange : undefined
+  const confirm = testConfirmation ?? nativeConfirmation
   const execution = () => {
     try {
       const directories = options.operatorHome.current(options.home(), dataRoot)
@@ -186,5 +189,14 @@ export function agentOperatorSeat(options: OperatorOptions, testConfirmation?: A
       return durable.startBound(launchArgs, { plan, assertCurrent, assertDispatchable, placementPin, ...(selectedTier === undefined ? {} : { selectedTier }) })
     },
   }
-  return { launch, lifecycle, captureLifecycle }
+  const captureChat = () => execution()?.binding ?? null
+  const chat = new ChatSend({ capture: captureChat, confirm: testChatConfirmation ?? nativeConfirmation, bind: (target, binding) => {
+    const app = current(binding)
+    const bound = app.bindChatSend?.(target)
+    return bound ? { dispatch: (text, id, guard) => bound.dispatch(text, id, () => {
+      guard()
+      if (current(binding) !== app) throw Object.assign(Error('The active home changed.'), { code: 'CHAT_STALE' })
+    }) } : null
+  } })
+  return { launch, lifecycle, captureLifecycle, chat, captureChat }
 }

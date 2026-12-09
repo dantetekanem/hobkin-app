@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import type { AntigravitySettings } from '#shared/protocol/antigravity.ts'
 import type { ClaudeCodeSettings } from '#shared/protocol/claude-code.ts'
 import type { AntigravityTiers } from '#shared/tiers/antigravity.ts'
@@ -28,6 +27,8 @@ export interface AntigravityHooks {
   mcp?: AntigravityMcpBridge
   sharedPi?: () => string
   skills?: () => string
+  /** Whether agents have opted into Hobkin's native Canvas browser (false by default). */
+  nativeBrowser?: () => boolean
 }
 
 /** What the host lends the agents' harness: Claude Code & Antigravity settings, binaries, and the question sheet. */
@@ -44,6 +45,8 @@ export interface ClaudeCodeHooks {
   windows?: ContextWindows
   /** Integration MCP bridge exposing Hobkin tools (including `browser_run` on Canvas) to Claude Code. */
   mcp?: AntigravityMcpBridge
+  /** Whether agents have opted into Hobkin's native Canvas browser (false by default). */
+  nativeBrowser?: () => boolean
   /** Antigravity CLI routing hooks (`092-antigravity-cli`). */
   antigravity?: AntigravityHooks
 }
@@ -58,7 +61,12 @@ export async function agentHarness(hooks: ClaudeCodeHooks, runFor: HarnessRoute[
   const { readingUsage } = await import('hobkin/src/cli/work/usage.mjs')
   const store = await import('hobkin/src/cli/work/store.mjs')
   const piHarness = harnesses.namingExtensions(readingUsage(harnesses.runHarness))
-  const background = readFileSync(new URL('../prompts/background.md', import.meta.resolve('hobkin/src/cli/harnesses.mjs')), 'utf8')
+  const claudeNativeBrowser = hooks.nativeBrowser ?? (() => false)
+  const agyNativeBrowser = hooks.antigravity?.nativeBrowser ?? claudeNativeBrowser
+  const claudeWorkDirections = (purpose: string) => harnesses.workDirections(purpose, { nativeBrowser: claudeNativeBrowser() })
+  const claudeBackground = () => harnesses.backgroundDirections({ nativeBrowser: claudeNativeBrowser() })
+  const agyWorkDirections = (purpose: string) => harnesses.workDirections(purpose, { nativeBrowser: agyNativeBrowser() })
+  const agyBackground = () => harnesses.backgroundDirections({ nativeBrowser: agyNativeBrowser() })
   return routeHarness({
     pi: (request, options) => {
       hooks.runs?.onPi(String(request.id))
@@ -89,9 +97,10 @@ export async function agentHarness(hooks: ClaudeCodeHooks, runFor: HarnessRoute[
             },
             settings: hooks.antigravity.settings,
             findAgy: hooks.antigravity.findAgy,
-            directions: antigravityDirections(harnesses.workDirections, background, hooks.antigravity.sharedPi, hooks.antigravity.skills),
+            directions: antigravityDirections(agyWorkDirections, agyBackground, hooks.antigravity.sharedPi, hooks.antigravity.skills, agyNativeBrowser),
             ...(hooks.antigravity.sharedPi ? { sharedPi: hooks.antigravity.sharedPi } : {}),
             ...(hooks.antigravity.skills ? { skills: hooks.antigravity.skills } : {}),
+            nativeBrowser: agyNativeBrowser,
           },
         }
       : {}),
@@ -99,7 +108,7 @@ export async function agentHarness(hooks: ClaudeCodeHooks, runFor: HarnessRoute[
     workTier: (run, root) => (root ? workTier(store, root, run) : null),
     findClaude: hooks.findClaude,
     runFor,
-    directions: claudeDirections(harnesses.workDirections, background, hooks.sharedPi),
+    directions: claudeDirections(claudeWorkDirections, claudeBackground, hooks.sharedPi, claudeNativeBrowser),
     ...(hooks.sharedPi ? { sharedPi: hooks.sharedPi } : {}),
     ...(hooks.scheduling ? { scheduling: hooks.scheduling } : {}),
   })
