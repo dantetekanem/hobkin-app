@@ -23,6 +23,7 @@ export function pickFirst(choices: Choice[], recommended: string | undefined): C
 /** A question, with what its card says of itself when hobkin filed it with `hobkin decide`. */
 export interface Question extends CardFacts {
   id: string
+  revision?: string
   /** Who asks: hobkin, or the routine or agent it asks for. */
   from: string
   question: string
@@ -49,7 +50,7 @@ export interface QuestionQueue {
   waiting: Question[]
   /** Put off or timed out. These wait under Action Items. */
   deferred: Question[]
-  answered: { id: string; answer: Answer }[]
+  answered: { id: string; revision?: string; answer: Answer }[]
   /** How long the question on screen has waited with the user idle. */
   idleMs: number
 }
@@ -91,16 +92,16 @@ export function answer(queue: QuestionQueue, id: string, given: Answer): Questio
 
   if ('answers' in given) {
     if (!answersEach(question.steps, given.answers)) return queue
-    return { ...leave(queue, id), answered: [...queue.answered, { id, answer: given }] }
+    return { ...leave(queue, id), answered: [...queue.answered, { id, ...(question.revision ? { revision:question.revision } : {}), answer: given }] }
   }
   if (question.steps?.length) return queue
   if ('typed' in given) {
     const typed = given.typed.trim()
     if (!typed) return queue
-    return { ...leave(queue, id), answered: [...queue.answered, { id, answer: { typed } }] }
+    return { ...leave(queue, id), answered: [...queue.answered, { id, ...(question.revision ? { revision:question.revision } : {}), answer: { typed } }] }
   }
   if (!question.choices.some((choice) => choice.value === given.value)) return queue
-  return { ...leave(queue, id), answered: [...queue.answered, { id, answer: given }] }
+  return { ...leave(queue, id), answered: [...queue.answered, { id, ...(question.revision ? { revision:question.revision } : {}), answer: given }] }
 }
 
 /** Puts a waiting question off. It then waits under Action Items with the same choices. */

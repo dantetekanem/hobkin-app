@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react'
 import { Check, ListChecks, PenLine } from 'lucide-react'
-import { Fragment, useEffect, useEffectEvent, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
+import { flushSync } from 'react-dom'
+import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { focusHome } from '@/app/focus-home.ts'
 import { stillVariants, useStill } from '@/app/still.ts'
 import { Hob } from '@/avatar/Hob.tsx'
@@ -13,7 +14,7 @@ import { useSetup } from '@/features/onboarding/store.ts'
 import { useTour } from '@/features/tour/store.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
-import type { QuestionStep, StepReply } from '../../../../shared/protocol/question.ts'
+import { stepReplyProblem, type QuestionStep, type StepReply } from '../../../../shared/protocol/question.ts'
 import { CardFactsLine, ChoiceText, PickMark } from './CardParts.tsx'
 import { WAIT_MS, onSheet, shouldPeek, timeLeft, type Choice, type Question } from './queue.ts'
 import { answersOf, draftOf, finalAnswer, give, goTo, keyIntent, replyWords, reviewing, severalReply, startProgress, stepsOf, toggle, type Draft, type KeyIntent, type Progress } from './steps.ts'
@@ -21,6 +22,9 @@ import { useQuestions } from './store.ts'
 import { watchAskTyping } from './typing.ts'
 // hobkin's own questions rise on this sheet, and the answers go back to it (022 S4).
 import './host-bridge.ts'
+import { hostStore } from '@/lib/host/client.ts'
+import { markNativeQuestionTerminal, mountQuestionDrive, orderedReply } from './drive.ts'
+import type { QuestionWindowAction, QuestionWindowReceipt } from '../../../../packages/hobkin/src/cli/question-window-contract.mjs'
 
 const TICK_MS = 250
 /** After this long without a key or a pointer move in the sheet, the user counts as idle again. */
@@ -29,6 +33,12 @@ const ENGAGED_MS = 4000
 const STEP_TRAVEL = 36
 /** The rows' shared corner, a step below the sheet's own. */
 const ROW = 'rounded-[18px]'
+
+/** A covered or disconnected window does not own an actionable question. */
+function currentHostQuestion() {
+  const host = hostStore.getState()
+  return host.link === 'open' && !useSetup.getState().open && !useTour.getState().open && document.visibilityState === 'visible' ? host.question : null
+}
 
 /**
  * A question from hobkin, on a surface of its own: a sheet that rises from the bottom of the window while
@@ -50,7 +60,7 @@ export function QuestionSheet() {
   const still = useStill()
   const [typing, setTyping] = useState(false)
   const opened = useQuestions(state => state.opened)
-  const id = question?.id
+  const id = question?.revision ?? question?.id
   const lastHeard = useRef<string | undefined>(undefined)
   useEffect(() => {
     if (id && id !== lastHeard.current && document.hasFocus() && document.visibilityState === 'visible') {
@@ -62,7 +72,17 @@ export function QuestionSheet() {
   useEffect(() => {
     if ((!promptOpen && !typing) || !id) useQuestions.setState({ opened: id })
   }, [promptOpen, typing, id])
-  const peek = question && shouldPeek(question.id, promptOpen, typing, opened)
+  const peek = question && shouldPeek(id!, promptOpen, typing, opened)
+  useLayoutEffect(() => {
+    if (!question?.revision || !peek) return
+    const { id, revision, from } = question
+    const steps = stepsOf(question)
+    return mountQuestionDrive({ revision, current: currentHostQuestion, apply: (action) => {
+      if (action.op !== 'current' && action.op !== 'open') return null
+      if (action.op === 'open') flushSync(() => useQuestions.setState({ opened: revision }))
+      return { op:action.op,id,revision,from,state:'waiting',at:0,steps,given:steps.map(()=>null) }
+    } })
+  }, [question, peek])
 
   // Stepping aside and coming back, the question gets its whole wait.
   useEffect(() => {
@@ -75,6 +95,7 @@ export function QuestionSheet() {
         <div key={`peek:${id}`} className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex justify-center px-4">
           <motion.button
             type="button"
+            data-ui-question-peek={question.revision}
             aria-label="Open waiting question"
             onClick={() => useQuestions.setState({ opened: id })}
             initial={still ? false : { y: 4 }}
@@ -89,7 +110,7 @@ export function QuestionSheet() {
           </motion.button>
         </div>
       ) : question ? (
-        <Sheet key={question.id} question={question} at={1} of={queue.waiting.length} left={timeLeft(queue)} />
+        <Sheet key={question.revision ?? question.id} question={question} at={1} of={queue.waiting.length} left={timeLeft(queue)} />
       ) : null}
     </AnimatePresence>
   )
@@ -117,6 +138,9 @@ function Sheet({ question, at, of, left }: { question: Question; at: number; of:
   const fields = useRef<(HTMLInputElement | null)[]>([])
   const review = useRef<HTMLDivElement | null>(null)
   const touchedAt = useRef(0)
+  const trustedGesture = useRef(false)
+  const primaryControl = useRef<HTMLButtonElement>(null)
+  const laterControl = useRef<HTMLButtonElement>(null)
   const onReview = reviewing(progress)
   const step = onReview ? null : steps[progress.at]!
   const draft = onReview ? null : drafts[progress.at]!
@@ -161,11 +185,19 @@ function Sheet({ question, at, of, left }: { question: Question; at: number; of:
   const touch = () => {
     touchedAt.current = Date.now()
   }
-  const later = () => defer(question.id)
+  const stillCurrent = () => !question.revision || hostStore.getState().question?.revision === question.revision
+  const later = () => {
+    if (!stillCurrent()) return
+    if (question.revision && trustedGesture.current) markNativeQuestionTerminal(question.revision, 'deferred')
+    defer(question.id)
+  }
 
   const send = (answers: readonly StepReply[]) => {
     const given = finalAnswer(question, answers)
-    if (given) answer(question.id, given)
+    if (given && stillCurrent()) {
+      if (question.revision && trustedGesture.current) markNativeQuestionTerminal(question.revision, 'answered')
+      answer(question.id, given)
+    }
   }
 
   const setDraft = (index: number, change: Partial<Draft>) => {
@@ -241,7 +273,56 @@ function Sheet({ question, at, of, left }: { question: Question; at: number; of:
     else sendAll()
   }
 
+  // The CLI can stage exact drafts and point at native controls; only a human presses Answer, Send answers, or Later.
+  const applyDrive = (action: QuestionWindowAction): QuestionWindowReceipt | null => {
+    if (!question.revision) return null
+    let next = progress
+    let state: QuestionWindowReceipt['state'] = onReview ? 'review' : 'open'
+    if (action.op === 'answer') {
+      if (action.answers.length !== steps.length || action.answers.some((reply,index) => {
+        const step = steps[index]!
+        return stepReplyProblem(step, reply) || !orderedReply(step.choices, reply) || (step.multiple === true && 'value' in reply)
+      })) return null
+      touch()
+      next = {at:inSet ? steps.length : 0,given:[...action.answers]}
+      flushSync(() => {
+        setDrafts(steps.map((step,index) => draftOf(step, action.answers[index]!)))
+        setProgress(next)
+      })
+      state = inSet ? 'review' : 'open'
+    } else if (action.op === 'step' || action.op === 'review') {
+      if (!inSet || (action.op === 'step' && action.step > steps.length) || (action.op === 'review' && !answersOf(progress))) return null
+      next = goTo(progress, action.op === 'review' ? steps.length : action.step-1)
+      flushSync(() => setProgress(next))
+      state = reviewing(next) ? 'review' : 'open'
+      touch()
+    } else if (action.op === 'submit') {
+      if (!answersOf(progress) || (inSet && !onReview) || !primaryControl.current || primaryControl.current.disabled) return null
+      if (!inSet && step && draft) {
+        const choice = step.choices[draft.selected]
+        const reply = step.multiple ? severalReply(draft.picks, draft.typed) : choice ? {value:choice.value} : draft.typed.trim() ? {typed:draft.typed.trim()} : null
+        if (!reply || JSON.stringify(reply) !== JSON.stringify(progress.given[0])) return null
+      }
+      primaryControl.current.focus()
+      if (document.activeElement !== primaryControl.current) return null
+      state = 'human-submit'
+      touch()
+    } else if (action.op === 'defer') {
+      if (!laterControl.current) return null
+      laterControl.current.focus()
+      if (document.activeElement !== laterControl.current) return null
+      state = 'human-later'
+      touch()
+    }
+    return {op:action.op,id:question.id,revision:question.revision,from:question.from,state,at:next.at,steps,given:next.given}
+  }
+  useLayoutEffect(() => {
+    if (!question.revision) return
+    return mountQuestionDrive({ revision:question.revision, current:currentHostQuestion, apply: applyDrive })
+  })
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    trustedGesture.current = event.nativeEvent.isTrusted
     touch()
     if (event.nativeEvent.isComposing) return
     if ((event.metaKey || event.ctrlKey || event.altKey) && event.key !== 'Escape') return
@@ -274,6 +355,7 @@ function Sheet({ question, at, of, left }: { question: Question; at: number; of:
       role="dialog"
       aria-modal="true"
       data-ask-sheet=""
+      data-ui-question-sheet={question.revision}
       data-ui-drive-overlay="question"
       aria-label={question.question}
       className="fixed inset-0 z-50"
@@ -282,6 +364,7 @@ function Sheet({ question, at, of, left }: { question: Question; at: number; of:
       exit="away"
       variants={{ away: {}, here: {} }}
       onPointerMove={touch}
+      onClickCapture={(event) => { trustedGesture.current = event.nativeEvent.isTrusted }}
       onKeyDown={onKeyDown}
     >
       {/* The window behind blurs and darkens in the same movement as the sheet rises. A click there puts the question off. */}
@@ -367,11 +450,11 @@ function Sheet({ question, at, of, left }: { question: Question; at: number; of:
 
           <footer className="flex items-center gap-2 px-8 pt-4 pb-6">
             <Hints step={step} steps={steps.length} />
-            <Button variant="ghost" size="lg" tabIndex={-1} onClick={later} className="gap-2 px-3">
+            <Button ref={laterControl} variant="ghost" size="lg" tabIndex={-1} onClick={later} className="gap-2 px-3">
               Later
               <Kbd className="bg-secondary">esc</Kbd>
             </Button>
-            <Button size="lg" tabIndex={-1} disabled={!ready} onClick={() => (onReview ? sendAll() : done())} className="gap-2 pr-2 pl-4">
+            <Button ref={primaryControl} size="lg" tabIndex={-1} disabled={!ready} onClick={() => (onReview ? sendAll() : done())} className="gap-2 pr-2 pl-4">
               {primary}
               <Kbd className="bg-primary-foreground/15 text-primary-foreground">↵</Kbd>
             </Button>

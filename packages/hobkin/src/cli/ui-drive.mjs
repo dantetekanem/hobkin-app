@@ -1,7 +1,9 @@
+import { isActionWindowAction, matchesActionWindow, parseActionWindow } from './action-window-contract.mjs';
 import { canvasControls, isCanvasToolbarAction, matchesCanvasToolbar } from './canvas-window-contract.mjs';
 import { isHomeChoiceView, isHomeGuideView, isHomeWindowView } from './home-window-contract.mjs';
 import { isBrowseReportsAction, matchesBrowseReports } from './report-browse-contract.mjs';
 import { filePath, isFileWindowAction, matchesFileWindow, matchesLinkWindow } from './file-window-contract.mjs';
+import { isQuestionWindowAction, isQuestionWindowView, matchesQuestionWindowReceipt } from './question-window-contract.mjs';
 import { CHAT_HELP, parseChatWindow, isChatWindowAction, matchesChatWindow } from './chat-window-contract.mjs';
 import { historyWindowId, isHistoryWindowAction, matchesHistoryWindow } from './history-window-contract.mjs';
 import { isCollectionAction, isCollectionView, matchesCollectionReceipt } from './collection-window-contract.mjs';
@@ -53,6 +55,9 @@ export const UI_DRIVE_HELP = `  home show [--json]  read the mounted Home board 
   canvas focus --owner main|durable:ID --pane conversation|canvas  focus an exact pane
   open file PATH [--system]  preview an exact visible file link; system-open requires the human in the window
 ${CHAT_HELP}  open history [ID] | ui history-back  open a read-only earlier transcript or return to the native list
+  actions review ID | link ID ORDINAL  focus exact native Review/PR/link control; human handoff only\n  actions discuss ID | local-test ID [--refresh|--back|--guide 1|2]  attach unsent context, or inspect/refresh/close the optional preview; guide focuses the displayed file link
+  open actions --item ID [--part local-test]  open exact waiting card; answer/dismiss have separate confirmed routes
+  After a local-test guide is focused, open file PATH opens the displayed native guide in Hobkin; preview never starts the server.
   open report ID --saved-inspect | --saved-focus REF | --saved-toggle REF  inspect and navigate the already open saved branch
   open report ID [--part full|short | --saved-run | --back]  select the exact published report, its saved run, or return from that run
   open reports --inspect | --kind all|scheduled|done | --category KEY | --title TEXT | --clear-category | --clear-title | --routine ID | --clear-routine | --more  browse native Reports; routine scope enters from the open Routine detail
@@ -79,6 +84,7 @@ export function parseUiDrive(command, args) {
     if (args[0] !== 'show' || args.length > 2 || (args.length === 2 && args[1] !== '--json')) throw Error('Usage: hobkin home show [--json]');
     return {action:{kind:'home-show'},json:args.length === 2};
   }
+  if (command === 'actions' || command === 'open' && args[0] === 'actions' && args.includes('--item')) return parseActionWindow(command,args);
   if (command === 'chat') return parseChatWindow(command,args);
   if (command === 'open' && args[0] === 'prompt') return parseChatWindow(command,args.slice(1));
   const words = [...args];
@@ -219,6 +225,10 @@ function receipt(body, token, action) {
   const fields = ['screen', 'revision', 'visible', 'focus', 'overlay', 'selection'];
   shape(body, ['ok', 'windowId', 'home', 'view']);
   const { view } = body;
+  if (isActionWindowAction(action) || Object.hasOwn(view ?? {},'actionItems')) {
+    if(body.ok!==true||!matchesActionWindow(action,view)||JSON.stringify(view).includes(token))invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
   if (action.kind === 'canvas-toolbar' || Object.hasOwn(view ?? {},'canvasToolbar')) {
     if(body.ok!==true||!matchesCanvasToolbar(action,view)||JSON.stringify(view).includes(token))invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
@@ -237,6 +247,10 @@ function receipt(body, token, action) {
   }
   if (isFileWindowAction(action) || Object.hasOwn(view ?? {}, 'file') || Object.hasOwn(view ?? {}, 'link')) {
     if (body.ok !== true || !(matchesFileWindow(action,view) || matchesLinkWindow(action,view)) || JSON.stringify(view).includes(token)) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (isQuestionWindowAction(action) || Object.hasOwn(view ?? {}, 'question')) {
+    if (body.ok !== true || !isQuestionWindowView(view) || !matchesQuestionWindowReceipt(action,view.question) || JSON.stringify(view).includes(token)) invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
   }
   if (isChatWindowAction(action)) {
@@ -538,8 +552,10 @@ export async function runUiDrive(root, { action, json }) {
   if (view.home) lines.push(JSON.stringify(view.home,null,2));
   if (view.link) lines.push(`Link: ${view.link.kind} (${view.link.status})${view.link.status === 'handoff' ? ' — confirm in Hobkin; nothing opened yet.' : ''}`);
   if (view.file) lines.push(`File: ${view.file.path} (${view.file.status})`);
+  if (view.question) lines.push(JSON.stringify(view.question,null,2));
   if (view.chat) { lines.push(`Composer: ${view.chat.target}`, JSON.stringify(view.chat)); if (view.chat.noEffect) lines.push('Native handoff only: this command did not send, stop, or dequeue anything.'); }
   if (view.history) lines.push(`History: ${view.history.id ?? 'list'}`);
+  if (view.actionItems) {lines.push(JSON.stringify(view.actionItems,null,2));if(view.actionItems.handoff)lines.push('Human handoff: the exact native control is focused; no review, external link or decision was activated.');}
   if (view.reportBrowse) lines.push(JSON.stringify(view.reportBrowse,null,2));
   if (view.report) lines.push(view.report.part === 'pending-delete' ? `Report: ${view.report.id}  Pending deletion; undo by ${new Date(view.report.until).toISOString()}` : `Report: ${view.report.id}  Part: ${view.report.part}`);
   if (view.layout) lines.push(formatLayout(view.layout));

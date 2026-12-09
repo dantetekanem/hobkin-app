@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { constants, closeSync, fstatSync, fsyncSync, lstatSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
-import { decodeOccurrences, type ReminderState } from '#shared/protocol/reminders.ts'
+import { decodeOccurrences, type ReminderOccurrence, type ReminderState } from '#shared/protocol/reminders.ts'
 import { Unavailable, type HostHandlers } from './commands.ts'
 
 const MAX_BYTES = 64 * 1024
@@ -72,11 +72,18 @@ export class ReminderReader {
 }
 
 /** The first explicit terminal choice wins. No TTL, read receipt or archival can reopen it. */
-function resolveReminder(home: string, id: string, status: 'done' | 'dismissed'): void {
+/** Compare the immutable details captured for a native approval; terminal choices are independent. */
+export function sameReminderOccurrence(a: ReminderOccurrence, b: ReminderOccurrence): boolean {
+  return a.id === b.id && a.routineId === b.routineId && a.on === b.on && a.dueAt === b.dueAt &&
+    a.timezone === b.timezone && a.deliveredAt === b.deliveredAt && a.title === b.title && a.next === b.next
+}
+
+export function resolveReminder(home: string, id: string, status: 'done' | 'dismissed', expected?: ReminderOccurrence): ReminderOccurrence {
   const state = reminderState(home)
   const entry = state.entries.find(row => row.id === id)
   if (!entry) throw new Unavailable('That reminder is not in this home.')
-  if (entry.status !== 'pending-confirmation') return
+  if (expected && !sameReminderOccurrence(entry, expected)) throw new Unavailable('The reminder occurrence changed.')
+  if (entry.status !== 'pending-confirmation') return entry
   entry.status = status
   entry.resolvedAt = new Date().toISOString()
   const content = `${JSON.stringify({ version: 1, entries: state.entries }, null, 2)}\n`
@@ -94,6 +101,7 @@ function resolveReminder(home: string, id: string, status: 'done' | 'dismissed')
   } finally { closeSync(fd) }
   try { renameSync(temporary, path) }
   catch (error) { unlinkSync(temporary); throw error }
+  return entry
 }
 
 export function reminderHandlers({ root, changed }: { root: () => string; changed: () => void }): HostHandlers {

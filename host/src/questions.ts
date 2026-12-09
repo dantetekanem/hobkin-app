@@ -137,6 +137,7 @@ export class Questions {
           choices: request.choices.map(({ value, label }) => ({ value, label })),
           other: request.other === true,
           askedAt,
+          revision: randomUUID(),
           expiresAt: waitMs === null ? null : askedAt + waitMs,
           // One that names its sender is an agent's own question, so a decision filed with the same words does not speak for it.
           ...(request.from ? {} : this.options.describe?.(request)),
@@ -160,8 +161,8 @@ export class Questions {
     })
   }
 
-  private opened(id: string): Open {
-    if (this.open?.question.id !== id) throw new Unavailable(GONE)
+  private opened(id: string, revision?: string): Open {
+    if (this.open?.question.id !== id || (revision !== undefined && this.open.question.revision !== revision)) throw new Unavailable(GONE)
     return this.open
   }
 
@@ -169,8 +170,8 @@ export class Questions {
    * The user's answer: one of the choices, or their own words where the question takes them. Questions asked in a row
    * take `answers`, one for each, in their order, and resolve to them together.
    */
-  answer(id: string, reply: Partial<{ value: string; typed: string; answers: readonly GivenReply[] }>): void {
-    const open = this.opened(id)
+  answer(id: string, reply: Partial<{ value: string; typed: string; answers: readonly GivenReply[] }>, revision?: string): void {
+    const open = this.opened(id, revision)
     const { steps } = open.question
     if (steps) {
       if (reply.value !== undefined || reply.typed !== undefined) throw Error(EACH)
@@ -190,8 +191,8 @@ export class Questions {
   }
 
   /** "Later": it leaves the screen, and hobkin keeps it under Action items. */
-  defer(id: string): void {
-    this.opened(id).finish(null)
+  defer(id: string, revision?: string): void {
+    this.opened(id, revision).finish(null)
   }
 
   /**

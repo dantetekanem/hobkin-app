@@ -125,7 +125,8 @@ test("an agent's question keeps its sender and summary and gets no recommendatio
   const describe = () => ({ from: 'deploy session', tldr: 'Promote staging?', recommended: 'promote', why: 'Only you can approve a release.' })
   const questions = new Questions({ onChange: () => {}, canShow: () => true, typing: () => false, describe })
   const asked = questions.ask({ question: QUESTION, choices: CHOICES, other: true, from: 'Fix the flaky cache test', tldr: 'Deploy' })
-  const { id: _id, askedAt: _at, ...shown } = questions.current()!
+  const { id: _id, askedAt: _at, revision, ...shown } = questions.current()!
+  assert.ok(revision)
   assert.deepEqual(shown, { from: 'Fix the flaky cache test', question: QUESTION, tldr: 'Deploy', choices: CHOICES, other: true, expiresAt: null })
   questions.close()
   assert.equal(await asked, undefined)
@@ -137,8 +138,10 @@ test('a question times out to action items and an answer resolves it', async (t)
 
   const first = file()
   const question = await asked()
+  const { revision, ...details } = question
+  assert.ok(revision)
   assert.deepEqual(
-    { ...question, id: 'x', askedAt: 0, expiresAt: 0 },
+    { ...details, id: 'x', askedAt: 0, expiresAt: 0 },
     { id: 'x', from: 'deploy session', question: QUESTION, tldr: 'Promote staging?', choices: CHOICES, other: true, recommended: 'wait', why: 'Only you can approve a release.', askedAt: 0, expiresAt: 0 },
   )
   assert.equal(question.expiresAt! - question.askedAt, 400)

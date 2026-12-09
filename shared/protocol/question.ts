@@ -164,6 +164,8 @@ export interface PendingQuestion extends CardFacts {
   why?: string
   /** Milliseconds since the epoch. */
   askedAt: number
+  /** Unique to this asking, even when an asker reuses its request ID. */
+  revision?: string
   /** When it leaves the screen by itself and waits under Action items, or null when someone is waiting on it. */
   expiresAt: number | null
   /**

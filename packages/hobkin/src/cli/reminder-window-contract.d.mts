@@ -1,0 +1,10 @@
+import type { ReportReceipt } from './report-window-contract.mjs';
+export type ReminderRequest = {op:'list'} | {op:'done'|'dismiss'|'open';id:string};
+export type ReminderRow = {id:string;title:string;dueAt:string;deliveredAt:string;status:'pending-confirmation'|'done'|'dismissed';resolvedAt:string|null;supportingReport:string|null};
+type ReportView = {screen:'reports';revision:number;visible:true;focus:null;overlay:null;selection:null;overlayStack:[];report:ReportReceipt};
+export type ReminderReceipt = {ok:true;home:string} & ({rows:ReminderRow[]} | {occurrence:ReminderRow;result:'already-resolved'|'resolved';requested:'done'|'dismiss'} | {report:ReportView});
+export function isReminderOccurrenceId(value:unknown):value is string;
+export function isReminderRequest(value:unknown):value is ReminderRequest;
+export function matchesReminderReceipt(action:unknown,receipt:unknown,home:string):receipt is ReminderReceipt;
+export function parseReminderCommand(args:string[]):{help:true}|{action:ReminderRequest;json:boolean};
+export const REMINDER_HELP:string;

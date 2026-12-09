@@ -56,8 +56,14 @@ export function beginActionSelection(root, { id, title, choice }, now) {
   appendReceipt(root, { selection: { id, title, choice, at: new Date(now).toISOString() } });
 }
 
-export function finishActionSelection(root, id, outcome) {
-  appendReceipt(root, { selection: { id, outcome } });
+export function finishActionSelection(root, id, outcome, delivery) {
+  appendReceipt(root, { selection: { id, outcome, ...(delivery ? { delivery } : {}) } });
+}
+
+/** Main's accepted message/run ID is distinct from actual execution; a queued receipt must remain queued. */
+export function acceptedActionDelivery(accepted) {
+  if (!accepted || typeof accepted.id !== 'string' || !accepted.id || (accepted.queued !== undefined && typeof accepted.queued !== 'boolean')) throw Error('No verified recipient receipt.');
+  return { recipient: 'main', message: accepted.id, status: accepted.queued ? 'queued' : 'accepted' };
 }
 
 const reasons = {

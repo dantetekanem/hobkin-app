@@ -80,7 +80,7 @@ import { prView } from './work/reads.mjs';
 import { LandOffers, lastOfferAt, offerDecisions, retireOffers } from './work/land-offer.mjs';
 import { fileFirstPair } from './work/pairs.mjs';
 import { stalled } from './checks.mjs';
-import { DISMISSALS_FILE, actionSelection, actionSelectionNotices, beginActionSelection, finishActionSelection, readDismissedActionIds } from './action-dismissal.mjs';
+import { acceptedActionDelivery, DISMISSALS_FILE, actionSelection, actionSelectionNotices, beginActionSelection, finishActionSelection, readDismissedActionIds } from './action-dismissal.mjs';
 import { fileDecision, findDecision, findOpenDecision, markShown, QUESTION_WAIT_MS, tickDecisionDefaults } from './decisions.mjs';
 import { isPresent } from './pending.mjs';
 import { Desk } from './desk-queue.mjs';
@@ -2413,7 +2413,7 @@ export class HobkinApplication {
       outcome = 'unknown';
     }
     try {
-      finishActionSelection(root, id, outcome);
+      finishActionSelection(root, id, outcome, outcome === 'completed' ? result?.delivery : undefined);
     } catch {
       // The saved selection still gives Chat an unknown-outcome notice after a failed completion write.
       outcome = 'unknown';
@@ -2430,7 +2430,8 @@ export class HobkinApplication {
     const { answerTo } = decision;
     const deliverMain = actionItem ? this.deliverActionChoice.bind(this) : undefined;
     const onConfirmRoutine = (card, picked) => this.confirmRoutines?.answer(card, picked);
-    const result = await carryOutAnswer(root, id, { value, deliverMain, onConfirmRoutine }, this.now());
+    let delivery;
+    const result = await carryOutAnswer(root, id, { value, deliverMain, onConfirmRoutine, ...(actionItem ? { recordDelivery: receipt => { delivery = receipt; } } : {}) }, this.now());
     if (result.ok === false) return result;
     // The desktop path awaited delivery before recording an answer; the older paths keep their original behavior.
     if (!actionItem && answerTo?.kind === 'chat') void this.tellMain(decision, choice.label).catch(() => {});
@@ -2438,7 +2439,7 @@ export class HobkinApplication {
     if (answerTo?.kind === 'land' && value === 'walk') this.showDone?.();
     if (value === 'read' && ['merge', 'read'].includes(answerTo?.kind)) this.showDone?.(answerTo);
     if (answerTo?.kind === 'pair' && value === 'read') this.showDone?.();
-    return result;
+    return delivery ? { ...result, delivery } : result;
   }
 
   /**
@@ -2448,10 +2449,11 @@ export class HobkinApplication {
   async answerInWords(decision, words, actionItem = false) {
     const root = this.runtime.directory;
     const deliverMain = actionItem ? this.deliverActionChoice.bind(this) : undefined;
-    const result = await carryOutAnswer(root, decision.id, { typed: words, deliverMain }, this.now());
+    let delivery;
+    const result = await carryOutAnswer(root, decision.id, { typed: words, deliverMain, ...(actionItem ? { recordDelivery: receipt => { delivery = receipt; } } : {}) }, this.now());
     if (!actionItem && !['work', 'routine', 'outside'].includes(decision.answerTo?.kind)) void this.tellMain(decision, words).catch(() => {});
     if (!actionItem) await this.refresh();
-    return result;
+    return delivery ? { ...result, delivery } : result;
   }
 
   /** The user's answer goes to the main agent in Chat, with the question it answers. */
@@ -2479,7 +2481,7 @@ export class HobkinApplication {
   /** Words typed under a question in Decisions answer that question. */
   async answerWords(id, words, actionItem = false) {
     const result = await this.answerInWords(findOpenDecision(this.runtime.directory, id), words, actionItem);
-    return result.ok === false ? result : { ok: true, message: 'Answered in your own words.' };
+    return result.ok === false ? result : { ok: true, message: 'Answered in your own words.', ...(result.delivery ? { delivery: result.delivery } : {}) };
   }
 
   /** The oldest decision that has not had its moment on screen. The tick awaits nothing, so a log that cannot be read costs this look and nothing more. */
@@ -2705,9 +2707,10 @@ export class HobkinApplication {
     const proposal = learningState(root).proposals.find(entry => entry.id === id);
     if (!proposal) throw Error('That proposal was already answered.');
     const about = { id: `learning:${id}`, title: 'Learning proposal', at: proposal.at, body: `${proposalMessage(proposal)}\nProposal ID: ${id}` };
+    let delivery;
     if (actionItem && value === 'yes') {
       this.showRow?.({ tab: 'chat' });
-      await this.send('Yes, plan it.', about);
+      delivery = acceptedActionDelivery(await this.send('Yes, plan it.', about));
     }
     runLearningCommand(root, ['answer', id, value], { now: this.now() });
     if (value === 'later') return { ok: true, message: `"${proposal.title}" comes up again in a week.` };
@@ -2723,7 +2726,7 @@ export class HobkinApplication {
       this.showRow?.({ tab: 'chat' });
       void this.send('Yes, plan it.', about).catch(() => {});
     }
-    return { ok: true, message: 'The main agent writes the plan, and asks before changing anything.' };
+    return { ok: true, message: 'The main agent writes the plan, and asks before changing anything.', ...(delivery ? { delivery } : {}) };
   }
 
   recordReportRead(read) {

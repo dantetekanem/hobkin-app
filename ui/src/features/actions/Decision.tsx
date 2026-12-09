@@ -1,6 +1,6 @@
 import { ArrowLeft, ArrowUpRight, ExternalLink, MessagesSquare, Waypoints, X } from 'lucide-react'
 import { AnimatePresence, motion, type Variants } from 'motion/react'
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { useStops } from '@/app/stops.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
@@ -15,6 +15,7 @@ import { discussesKey } from './discuss.ts'
 import { answersOf, type WaitingRow } from './items.ts'
 import { KIND } from './kinds.ts'
 import { TestLocally } from './TestLocally.tsx'
+import { bindActionCard } from './drive-binding.ts'
 import { SCREEN_PANES } from '@/app/screen-layout.ts'
 
 interface OpenItemProps {
@@ -133,6 +134,8 @@ const flat = (text: string) => text.replace(/\s+/g, ' ').trim()
  * away unanswered. Neither answers anything.
  */
 function Card({ row, sample, now, onClose, onAnswer, onReview, reads, onOpenElsewhere, onDiscuss, onDismiss }: Pick<OpenItemProps, 'row' | 'sample' | 'now' | 'onClose' | 'onAnswer' | 'onReview' | 'reads' | 'onOpenElsewhere' | 'onDiscuss' | 'onDismiss'>) {
+  const driveCard=useRef<HTMLDivElement | null>(null)
+  useLayoutEffect(()=>driveCard.current?bindActionCard(driveCard.current,{row,discuss:()=>onDiscuss(row)}):undefined,[row,onDiscuss])
   const back = useRef<HTMLButtonElement | null>(null)
   const titleId = useId()
   const [words, setWords] = useState('')
@@ -166,7 +169,7 @@ function Card({ row, sample, now, onClose, onAnswer, onReview, reads, onOpenElse
   }
 
   return (
-    <div role="region" aria-labelledby={titleId} onKeyDown={byNumber} className="absolute inset-0 overflow-hidden rounded-[28px] bg-background">
+    <div ref={driveCard} data-action-drive-card={row.id} role="region" aria-labelledby={titleId} onKeyDown={byNumber} className="absolute inset-0 overflow-hidden rounded-[28px] bg-background">
       <div className="scroll-quiet h-full overflow-y-auto overscroll-contain px-8 pt-4 pb-10">
         <article className="mx-auto flex max-w-[660px] flex-col gap-4">
           <div>
@@ -250,7 +253,7 @@ function Card({ row, sample, now, onClose, onAnswer, onReview, reads, onOpenElse
               </Button>
             ) : null}
             {row.branch ? (
-              <Button variant="outline" size="sm" data-stop="" onClick={() => onReview(row)}>
+              <Button variant="outline" size="sm" data-stop="" data-action-drive-review="" onClick={() => onReview(row)}>
                 <Waypoints aria-hidden="true" />
                 Review
               </Button>
@@ -263,7 +266,7 @@ function Card({ row, sample, now, onClose, onAnswer, onReview, reads, onOpenElse
               </Button>
             ) : null}
             {row.links.filter((link) => link.url !== context?.change?.url).map((link) => (
-              <a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer" data-stop="" className="inline-flex items-center gap-1 rounded-sm text-[13px] underline decoration-border-strong underline-offset-[3px] hover:decoration-foreground">
+              <a key={link.url} href={link.url} data-action-drive-link="" data-ui-native-address="" target="_blank" rel="noopener noreferrer" data-stop="" className="inline-flex items-center gap-1 rounded-sm text-[13px] underline decoration-border-strong underline-offset-[3px] hover:decoration-foreground">
                 {link.label}
                 <ExternalLink className="size-3" aria-hidden="true" />
               </a>

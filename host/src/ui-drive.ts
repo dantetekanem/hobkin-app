@@ -1,6 +1,8 @@
+import { matchesActionWindow } from 'hobkin/src/cli/action-window-contract.mjs'
 import { isCanvasToolbarAction, matchesCanvasToolbar } from '../../packages/hobkin/src/cli/canvas-window-contract.mjs'
 import { isBrowseReportsAction, matchesBrowseReports } from 'hobkin/src/cli/report-browse-contract.mjs'
 import { isFileWindowAction, matchesFileWindow, matchesLinkWindow } from 'hobkin/src/cli/file-window-contract.mjs'
+import { isQuestionWindowAction, isQuestionWindowView, matchesQuestionWindowReceipt } from 'hobkin/src/cli/question-window-contract.mjs'
 import { isChatWindowAction, matchesChatWindow } from 'hobkin/src/cli/chat-window-contract.mjs'
 import { isHistoryWindowAction, matchesHistoryWindow } from 'hobkin/src/cli/history-window-contract.mjs'
 import { isCollectionAction, isCollectionView, matchesCollectionReceipt } from '#shared/protocol/ui-drive-collection.ts'
@@ -180,6 +182,7 @@ export class UiDrive {
     if (this.closed) return uiDriveFailure('unavailable')
     if ((action.kind === 'open-settings' || action.kind === 'read-setting' || action.kind === 'refresh-settings') && !isUiDriveSettingsAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-file' && !isFileWindowAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'question-window' && !isQuestionWindowAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'chat-window' && !isChatWindowAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'history-window' && !isHistoryWindowAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'report-browse' && !isBrowseReportsAction(action)) return uiDriveFailure('invalid')
@@ -201,7 +204,7 @@ export class UiDrive {
     const [socket, seat] = target
     if (this.pending || seat.outstanding) return uiDriveFailure('unavailable')
     const epoch = this.captureEpoch()
-    if ((action.kind === 'history-window' || action.kind === 'chat-window') && (!epoch || this.historyEpoch?.() !== epoch)) return uiDriveFailure('stale')
+    if ((action.kind === 'history-window' || action.kind === 'chat-window' || action.kind === 'question-window') && (!epoch || this.historyEpoch?.() !== epoch)) return uiDriveFailure('stale')
     if (!epoch) return uiDriveFailure('unavailable')
     seat.epoch ??= epoch // hello may have been sent while the home was still opening
     if (seat.epoch !== epoch || (action.kind === 'shell' && action.op === 'integration-capabilities' && action.epoch !== epoch) || !this.currentIntegration(action)) return uiDriveFailure('stale')
@@ -240,7 +243,7 @@ export class UiDrive {
     const { action } = call.request
     const epoch = this.captureEpoch()
     if (socket.readyState !== socket.OPEN || seat.epoch !== epoch || (action.kind === 'shell' && action.op === 'integration-capabilities' && action.epoch !== epoch) || this.home !== call.canonicalHome || !this.currentIntegration(action)) return fail('stale')
-    if ((action.kind === 'history-window' || action.kind === 'chat-window') && (!epoch || this.historyEpoch?.() !== epoch)) return fail('stale')
+    if ((action.kind === 'history-window' || action.kind === 'chat-window' || action.kind === 'question-window') && (!epoch || this.historyEpoch?.() !== epoch)) return fail('stale')
     if (action.kind === 'open-collection' && (!call.collectionLifetime || call.collectionLifetime.aborted || this.admittedCollection(action) !== call.collectionLifetime)) return fail('stale')
     if (bytesOf(raw) > 64 * 1024 || Object.keys(message).length !== 4) return fail('invalid')
     if (message.ok === false) {
@@ -254,6 +257,12 @@ export class UiDrive {
     }
     const { view } = message
     if (message.ok !== true || !isUiDriveView(view)) return fail('invalid')
+    if (action.kind === 'actions-window' || Object.hasOwn(view,'actionItems')) {
+      if (!matchesActionWindow(action,view)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision=view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
     if (action.kind === 'canvas-toolbar' || Object.hasOwn(view,'canvasToolbar')) {
       if (!matchesCanvasToolbar(action,view)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')
@@ -265,6 +274,12 @@ export class UiDrive {
       if (view.revision < seat.revision) return fail('stale')
       seat.revision = view.revision
       return this.finish(call, {ok:true,windowId:seat.id,home:call.canonicalHome,view})
+    }
+    if (action.kind === 'question-window' || Object.hasOwn(view,'question')) {
+      if (action.kind !== 'question-window' || !isQuestionWindowView(view) || !matchesQuestionWindowReceipt(action,view.question)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      return this.finish(call,{ok:true,windowId:seat.id,home:call.canonicalHome,view})
     }
     if (action.kind === 'chat-window') {
       if (!matchesChatWindow(action, view)) return fail('invalid')

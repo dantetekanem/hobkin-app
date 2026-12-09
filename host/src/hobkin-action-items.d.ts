@@ -4,6 +4,9 @@
  */
 
 declare module 'hobkin/src/cli/pending-read.mjs' {
+  export function readActionDecisions(root:string):unknown[]
+  export function readWaiting(root:string):Record<string,unknown>
+
   /** One card as hobkin's hobkin_action_items tool lists it: its stable id, its group and its title. */
   export interface ListedActionItem {
     id: string
@@ -23,4 +26,13 @@ declare module 'hobkin/src/cli/pending-read.mjs' {
     selector: { id: string } | { ids: string[] } | { all: true },
     options?: { now?: number },
   ): { dismissed: number; remaining: number }
+}
+
+
+declare module 'hobkin/src/cli/action-dismissal.mjs' {
+  export function beginActionSelection(root:string,selection:{id:string;title:string;choice:string},now:number):void
+  export function finishActionSelection(root:string,id:string,outcome:string,delivery?:unknown):void
+  export function actionSelection(root:string,id:string):{id:string;choice:string;outcome?:string;delivery?:unknown}|undefined
+  export function actionSelectionNotices(root:string):{id:string}[]
+  export function readDismissedActionIds(root:string):string[]
 }

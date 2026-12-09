@@ -108,13 +108,13 @@ export function reportShown(facts: ShownFacts): void {
 }
 
 /** Answers the question hobkin is asking: one of its choices by value, or the user's own words, or for one asked in steps, an answer for each. */
-export async function answerQuestion(id: string, answer: QuestionReply | StepsReply): Promise<void> {
-  await runCommand('question.answer', { id, ...answer })
+export async function answerQuestion(id: string, answer: QuestionReply | StepsReply, revision?: string): Promise<void> {
+  await runCommand('question.answer', { id, ...answer, ...(revision ? { revision } : {}) })
 }
 
 /** "Later": the question leaves the screen and waits under Action items, as it does by itself after thirty seconds. */
-export async function deferQuestion(id: string): Promise<void> {
-  await runCommand('question.defer', { id })
+export async function deferQuestion(id: string, revision?: string): Promise<void> {
+  await runCommand('question.defer', { id, ...(revision ? { revision } : {}) })
 }
 
 /** A thinking level hobkin's main conversation takes. */

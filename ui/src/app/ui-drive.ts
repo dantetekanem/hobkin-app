@@ -1,6 +1,8 @@
+import { matchesActionWindow, type ActionWindowAction, type ActionWindowReceipt } from 'hobkin/src/cli/action-window-contract.mjs'
 import { isBrowseReportsAction, matchesBrowseReports, type BrowseReportsAction, type BrowseReportsReceipt } from 'hobkin/src/cli/report-browse-contract.mjs'
 import type { HomeGuide } from '#shared/protocol/ui-drive-home.ts'
 import type { mountedFiles } from './file-window.ts'
+import { matchesQuestionWindowReceipt, type QuestionWindowAction, type QuestionWindowReceipt } from 'hobkin/src/cli/question-window-contract.mjs'
 import { matchesChatWindow, type ChatWindowAction, type ChatWindowReceipt } from 'hobkin/src/cli/chat-window-contract.mjs'
 import { matchesHistoryWindow, type HistoryWindowAction } from 'hobkin/src/cli/history-window-contract.mjs'
 import { isCollectionAction, type OpenCollectionAction } from '#shared/protocol/ui-drive-collection.ts'
@@ -70,8 +72,10 @@ interface WindowPort {
   navigate(screen: Screen): void
   subscribeView(changed: () => void): () => void
   watchObservation?(changed: () => void): () => void
+  driveQuestion?(action:QuestionWindowAction,before:UiDriveObservation,signal:AbortSignal):QuestionWindowReceipt | undefined
   openChat?(action: ChatWindowAction, before:UiDriveObservation, mayAct:()=>boolean): ((next:UiDriveObservation)=>ChatWindowReceipt|'pending'|'unavailable') | undefined
   openHistory?(action: HistoryWindowAction, before: UiDriveObservation, mayAct: () => boolean): ((next: UiDriveObservation) => 'pending'|'landed'|'unavailable') | undefined
+  openActions?(action:ActionWindowAction,before:UiDriveObservation,mayAct:()=>boolean): ((next:UiDriveObservation)=>ActionWindowReceipt|'pending'|'unavailable')|undefined
   openReportBrowse?(action:BrowseReportsAction,before:UiDriveObservation,mayAct:()=>boolean): ((next:UiDriveObservation)=>BrowseReportsReceipt|'pending'|'unavailable')|undefined
   openReport?(action: OpenReportAction, before: UiDriveObservation, mayAct: () => boolean): ReportLanding | undefined
   openCollection?(action: OpenCollectionAction, before: UiDriveObservation, mayAct: () => boolean): CollectionStep | undefined
@@ -346,6 +350,22 @@ export function createUiDrive(port: WindowPort) {
         return fail('timeout', 'The requested canvas was not observed in time.')
       } finally { busy = canvasNavigation = false }
     }
+    if (action.kind === 'question-window') {
+      if (!port.driveQuestion || !currentWindow(before) || before.surface || (wireReady && !wireReady())) return unavailable()
+      const allowed = (v:UiDriveObservation) => currentWindow(v) && v.owner===before.owner && !v.surface &&
+        ((!v.overlay && !v.overlayStack?.length) || (v.overlay==='dialog' && v.overlayStack?.length===1 && v.overlayStack[0]==='question'))
+      if (!allowed(before)) return unavailable()
+      busy=true
+      try {
+        const result=port.driveQuestion(action,before,signal ?? new AbortController().signal)
+        const after=capture()
+        if (disposed || signal?.aborted || wireReady && !wireReady() || !allowed(after)) return stale()
+        if (!result || !matchesQuestionWindowReceipt(action,result)) return unavailable()
+        const overlay = ['waiting','answered','deferred'].includes(result.state) ? null : 'question'
+        if (overlay==='question' ? after.overlayStack?.[0]!=='question' : !!after.overlay) return unavailable()
+        return {ok:true,view:{screen:'questions',revision,visible:true,focus:null,overlay,selection:null,question:result}}
+      } finally {busy=false}
+    }
     if(action.kind==='chat-window') {
       if(!port.openChat||!currentWindow(before))return unavailable()
       busy=true
@@ -390,6 +410,36 @@ export function createUiDrive(port: WindowPort) {
         } while (now() < deadline)
         return fail('timeout', 'The requested history view was not observed in time.')
       } finally { busy = false }
+    }
+    if (action.kind === 'actions-window') {
+      if (!port.openActions || !currentWindow(before) || protectedView(before) || before.surface) return unavailable()
+      busy=true
+      const routeAt=routeChanges, intentAt=port.takeover?.(), deadline=now()+2500
+      let owner=before.routeKey==='actions'?before.owner:null, covered=false, replaced=false
+      const track=(next:UiDriveObservation)=>{
+        if (!next.visible || protectedView(next) || next.surface) covered=true
+        if (owner && (next.owner!==owner || next.routeKey!=='actions')) replaced=true
+        else if (next.owner && next.routeKey==='actions') owner=next.owner
+      }
+      watchReport=track
+      const mayAct=()=>watchReport===track&&!disposed&&!signal?.aborted&&(wireReady?.()??true)&&now()<deadline&&!covered&&!replaced&&intentAt===port.takeover?.()&&(routeChanges===routeAt&&currentRoute()===before.routeKey || before.routeKey!=='actions'&&routeChanges===routeAt+1&&currentRoute()==='actions')
+      try {
+        const landing=port.openActions(action,before,mayAct)
+        if (!landing) return unavailable()
+        do {
+          const next=capture()
+          if (!mayAct()) return stale()
+          const status=landing(next)
+          if (!mayAct()) return stale()
+          if (status==='unavailable') return unavailable()
+          if (status!=='pending') {
+            const view:UiDriveView={screen:'actions',revision,visible:true,focus:null,overlay:null,selection:null,overlayStack:[],actionItems:status}
+            return matchesActionWindow(action,view)?{ok:true,view}:unavailable()
+          }
+          await port.wait()
+        }while(now()<deadline)
+        return fail('timeout','The requested Action Items view was not observed in time.')
+      } finally { watchReport=undefined;busy=false }
     }
     if (action.kind === 'open-report' || action.kind === 'report-browse') {
       if (!(action.kind === 'open-report' ? isUiDriveReportAction(action) && port.openReport : isBrowseReportsAction(action) && port.openReportBrowse) || !currentWindow(before) || protectedView(before) || before.surface) return unavailable()

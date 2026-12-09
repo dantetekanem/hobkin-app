@@ -1,7 +1,8 @@
-import { useRef, useState, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { runCommand } from '@/lib/host/client.ts'
 import { useViewer } from '@/features/viewer/store.ts'
 import type { AnswerTo } from './items.ts'
+import { bindLocalTest } from './drive-binding.ts'
 import { localTestGuides, revisionComparison, type LocalTest } from './test-locally.ts'
 
 /** The deploy decision is unchanged: opening or closing these instructions never answers it. */
@@ -9,10 +10,12 @@ export function TestLocally({ answerTo }: { answerTo?: AnswerTo | null }) {
   const labels = localTestGuides(answerTo)
   const [info, setInfo] = useState<LocalTest | null>(null)
   const [loading, setLoading] = useState(false)
+  const [generation,setGeneration]=useState(0)
   const request = useRef(0)
-  if (!labels || answerTo?.slug !== 'rpsleague') return null
+  const panel=useRef<HTMLDetailsElement|null>(null)
   const refresh = () => {
     const current = ++request.current
+    setGeneration(current)
     setLoading(true)
     setInfo(null)
     void runCommand('work.local-test', { slug: 'rpsleague' }).then((result) => {
@@ -21,11 +24,13 @@ export function TestLocally({ answerTo }: { answerTo?: AnswerTo | null }) {
       if (current === request.current) setLoading(false)
     })
   }
-  return <LocalTestPanel labels={labels} info={info} loading={loading} refresh={refresh} openFile={useViewer.getState().openFile} />
+  useLayoutEffect(()=>panel.current&&labels?bindLocalTest(panel.current,{generation,info,loading,labels,refresh}):undefined,[generation,info,loading,labels,refresh])
+  if (!labels || answerTo?.slug !== 'rpsleague') return null
+  return <LocalTestPanel panelRef={panel} labels={labels} info={info} loading={loading} refresh={refresh} openFile={useViewer.getState().openFile} />
 }
 
-export function LocalTestPanel({ labels, info, loading, refresh, openFile }: {
-  labels: string[]; info: LocalTest | null; loading: boolean; refresh: () => void; openFile: (path: string) => void
+export function LocalTestPanel({ panelRef, labels, info, loading, refresh, openFile }: {
+  panelRef?:React.Ref<HTMLDetailsElement>; labels: string[]; info: LocalTest | null; loading: boolean; refresh: () => void; openFile: (path: string) => void
 }) {
   const close = (details: HTMLDetailsElement | null) => {
     if (!details) return
@@ -44,7 +49,7 @@ export function LocalTestPanel({ labels, info, loading, refresh, openFile }: {
   }
 
   return (
-    <details
+    <details ref={panelRef} data-action-local-test=""
       onKeyDown={keys}
       onToggle={(event) => {
         const details = event.currentTarget
@@ -65,7 +70,7 @@ export function LocalTestPanel({ labels, info, loading, refresh, openFile }: {
           : <p>Checkout unavailable. Check <code>git rev-parse HEAD</code> and <code>git status --short</code> in your RpsLeague folder before testing.</p>)}
         {labels.map((label, index) => {
           const path = info?.guides[index]
-          return path ? <button key={label} type="button" data-local-test-stop="" ref={(button) => { if (button) button.toggleAttribute('data-stop', Boolean(button.closest('details')?.open)) }} onClick={() => openFile(path)} className="self-start underline underline-offset-[3px]">{label}</button> : <p key={label}>{label}: {loading ? 'loading' : 'guide unavailable'}</p>
+          return path ? <a key={label} href="#" data-file={path} data-action-local-guide={index+1} data-local-test-stop="" ref={(link) => { if (link) link.toggleAttribute('data-stop', Boolean(link.closest('details')?.open)) }} onClick={(event) => {event?.preventDefault();event?.stopPropagation();openFile(path)}} className="self-start underline underline-offset-[3px]">{label}</a> : <p key={label}>{label}: {loading ? 'loading' : 'guide unavailable'}</p>
         })}
         <p className="text-muted-foreground">Closing or skipping does not record a pass, approve or deploy anything.</p>
         <button type="button" data-local-test-stop="" onClick={refresh} className="self-start underline underline-offset-[3px]">Refresh local comparison</button>

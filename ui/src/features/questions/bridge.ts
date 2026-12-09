@@ -1,6 +1,8 @@
 import type { PendingQuestion, QuestionReply, QuestionStep, StepsReply } from '../../../../shared/protocol/question.ts'
 import { headingOf } from '../actions/items.ts'
-import { pickFirst, type Answer, type Question, type QuestionQueue } from './queue.ts'
+import { recordQuestionReceipt, takeNativeQuestionTerminal } from './drive.ts'
+import { stepsOf } from './steps.ts'
+import { pickFirst, type Question, type QuestionQueue } from './queue.ts'
 
 /**
  * hobkin's own questions on the sheet (022-questions S4, 012 A6): the rules, with the host and the sheet handed in,
@@ -27,8 +29,8 @@ interface Sheet {
 export interface QuestionLinks {
   host: Watched<{ question: PendingQuestion | null }>
   sheet: Watched<Sheet>
-  answer(id: string, reply: QuestionReply | StepsReply): Promise<void>
-  defer(id: string): Promise<void>
+  answer(id: string, reply: QuestionReply | StepsReply, revision?: string): Promise<void>
+  defer(id: string, revision?: string): Promise<void>
 }
 
 /** A step as the sheet asks it, headed as a plain question is. */
@@ -48,6 +50,7 @@ export function fromHost(pending: PendingQuestion): Question {
 
   return {
     id,
+    ...(pending.revision ? { revision: pending.revision } : {}),
     from,
     question: heading,
     choices: pickFirst(choices, recommended),
@@ -68,33 +71,49 @@ export function connectQuestions({ host, sheet, answer, defer }: QuestionLinks):
   // The questions raised for hobkin, and those already given back an answer or a "later".
   const raised = new Set<string>()
   const settled = new Set<string>()
+  const key = (question: {id:string;revision?:string}) => question.revision ?? question.id
 
   const follow = (question: PendingQuestion | null, before: PendingQuestion | null) => {
-    if (question && !raised.has(question.id)) {
-      raised.add(question.id)
-      sheet.getState().raise(fromHost(question))
-    }
-    if (before && before.id !== question?.id && raised.has(before.id) && !settled.has(before.id)) {
-      settled.add(before.id)
+    if (before && (!question || key(before) !== key(question)) && raised.has(key(before)) && !settled.has(key(before))) {
+      settled.add(key(before))
       sheet.getState().defer(before.id)
     }
-  }
-
-  const giveBack = (id: string, given: Answer) => {
-    settled.add(id)
-    // A refusal, such as own words for a question that takes only its choices, puts it off instead.
-    void answer(id, given).catch(() => defer(id).catch(() => {}))
+    if (question && !raised.has(key(question))) {
+      recordQuestionReceipt(undefined)
+      raised.add(key(question))
+      sheet.getState().raise(fromHost(question))
+    }
   }
 
   const stopHost = host.subscribe((state, previous) => {
     if (state.question !== previous.question) follow(state.question, previous.question)
   })
   const stopSheet = sheet.subscribe(({ queue }) => {
-    for (const { id, answer: given } of queue.answered) if (raised.has(id) && !settled.has(id)) giveBack(id, given)
-    for (const { id } of queue.deferred) {
-      if (!raised.has(id) || settled.has(id)) continue
-      settled.add(id)
-      void defer(id).catch(() => {})
+    for (const { id, revision, answer: given } of queue.answered) {
+      const identity = key({id,revision})
+      if (!raised.has(identity) || settled.has(identity)) continue
+      settled.add(identity)
+      // A guarded refusal must never be transformed into Later, especially when the asking was replaced.
+      const pending = host.getState().question
+      const human = takeNativeQuestionTerminal(revision, 'answered')
+      void answer(id, given, revision).then(() => {
+        if (!human || !revision || pending?.revision !== revision || (host.getState().question && host.getState().question?.revision !== revision)) return
+        const steps = stepsOf(fromHost(pending))
+        const replies = 'answers' in given ? given.answers : [given]
+        recordQuestionReceipt({op:'receipt',id,revision,from:pending.from,state:'answered',at:steps.length,steps,given:replies})
+      }).catch(() => { if (!revision) void defer(id).catch(() => {}) })
+    }
+    for (const { id, revision } of queue.deferred) {
+      const identity = key({id,revision})
+      if (!raised.has(identity) || settled.has(identity)) continue
+      settled.add(identity)
+      const pending = host.getState().question
+      const human = takeNativeQuestionTerminal(revision, 'deferred')
+      void defer(id, revision).then(() => {
+        if (!human || !revision || pending?.revision !== revision || (host.getState().question && host.getState().question?.revision !== revision)) return
+        const steps = stepsOf(fromHost(pending))
+        recordQuestionReceipt({op:'receipt',id,revision,from:pending.from,state:'deferred',at:0,steps,given:steps.map(()=>null)})
+      }).catch(() => {})
     }
   })
   // A question already up when this window connected.

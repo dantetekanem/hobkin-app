@@ -432,6 +432,7 @@ export const COMMANDS = {
     args: Type.Object(
       {
         id: words(64),
+        revision: Type.Optional(words(64)),
         value: Type.Optional(words(80)),
         typed: Type.Optional(words(1000)),
         answers: Type.Optional(Type.Array(stepAnswer, { minItems: 1, maxItems: MOST_STEPS })),
@@ -447,7 +448,7 @@ export const COMMANDS = {
   'question.defer': {
     description: 'Put the question off. It leaves the screen and waits under Action items.',
     runs: 'host',
-    args: Type.Object({ id: words(64) }, { additionalProperties: false }),
+    args: Type.Object({ id: words(64), revision: Type.Optional(words(64)) }, { additionalProperties: false }),
     hobkin: true,
   },
   'models.list': {

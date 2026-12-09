@@ -173,6 +173,7 @@ export function mountedPage() {
         return root
       })
       changed()
+      return overlays
     },
     focusCalls: () => focusCalls,
     activeElement: () => document.activeElement,

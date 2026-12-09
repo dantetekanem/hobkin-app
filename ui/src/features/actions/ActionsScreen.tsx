@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { requestCanvasFocus } from '@/app/focus.ts'
 import { focusInput } from '@/app/keys.ts'
 import { useRemembered } from '@/app/location.ts'
@@ -27,6 +27,7 @@ import { readsHere } from './read.ts'
 import { discussesKey, discussItem } from './discuss.ts'
 import { dismissesKey } from './dismiss.ts'
 import { dismissItem } from './dismiss-item.ts'
+import { bindActionScreen } from './drive-binding.ts'
 import { useWorkView } from '@/features/work/store.ts'
 
 /**
@@ -37,10 +38,12 @@ import { useWorkView } from '@/features/work/store.ts'
  * finish) opens where it is handled. This file is the entry the frame mounts. Spec: 012-reports-actions.
  */
 export function ActionsScreen() {
+  const driveRoot = useRef<HTMLDivElement | null>(null)
   const root = useRef<HTMLDivElement | null>(null)
   useStops(root)
   const still = useStill()
   const rows = useWaitingRows()
+  useLayoutEffect(()=>driveRoot.current?bindActionScreen(driveRoot.current,rows):undefined,[rows])
   const sample = useActionItems((state) => state.sample)
   const shown = useRef(rows)
   shown.current = rows
@@ -251,7 +254,7 @@ export function ActionsScreen() {
   }
 
   return (
-    <div data-ui-drive-selection={open?.id} data-ui-drive-entity-kind="action" data-ui-drive-entity-id={open?.id} className="relative h-full">
+    <div ref={driveRoot} data-action-drive-root="" data-ui-drive-selection={open?.id} data-ui-drive-entity-kind="action" data-ui-drive-entity-id={open?.id} className="relative h-full">
       <motion.div ref={root} layoutScroll inert={open !== null} className={`${SCREEN_SCROLLER} pb-16`} onKeyDownCapture={onKeyDownCapture}>
         {/* The list slides aside while an item is open, as the week does in Reports, and stays as it was. It spans the
             canvas, centered by its padding, so sliding its own width takes all of it out of view. */}

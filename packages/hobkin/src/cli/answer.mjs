@@ -1,3 +1,4 @@
+import { acceptedActionDelivery } from './action-dismissal.mjs';
 import { noteForCheck } from './checks.mjs';
 import { CONFIRM_KIND } from './confirm-routine.mjs';
 import { answerDecision, decisionRow, findOpenDecision, handDecision, isActionItem, openDecisions } from './decisions.mjs';
@@ -61,7 +62,7 @@ function holdWhileTheyAct(root, { answerTo }, now) {
  * asker hears first, in the words the answer came in, so an answer that cannot reach it stays open for another try. A merge that fails is the
  * same: it throws, and the reason goes back to where they answered. Their own words carry out nothing by themselves: whoever hears them acts.
  */
-export async function carryOutAnswer(root, id, { value = null, typed = null, deliverMain, onConfirmRoutine } = {}, now = Date.now()) {
+export async function carryOutAnswer(root, id, { value = null, typed = null, deliverMain, onConfirmRoutine, recordDelivery } = {}, now = Date.now()) {
   const words = typed?.trim() || null;
   if (!value && !words) throw Error('Give one of its choices or their own words.');
   const decision = findOpenDecision(root, id);
@@ -80,28 +81,43 @@ export async function carryOutAnswer(root, id, { value = null, typed = null, del
   const said = words
     ? `The user was asked: ${question} They answered in their own words: ${words}`
     : `The user was asked: ${question} They answered: ${choice.label}`;
-  if (answerTo?.kind === 'work') askAgent(root, answerTo.slug, answerTo.item, said, { answering: true });
-  if (answerTo?.kind === 'routine') noteForCheck(root, answerTo.id, said);
+  if (answerTo?.kind === 'work') {
+    askAgent(root, answerTo.slug, answerTo.item, said, { answering: true });
+    recordDelivery?.({ recipient: 'work', project: answerTo.slug, item: answerTo.item, status: 'queued-work' });
+  }
+  const note = text => {
+    noteForCheck(root, answerTo.id, text);
+    recordDelivery?.({ recipient: 'routine', routine: answerTo.id, status: 'durable-note' });
+  };
+  if (answerTo?.kind === 'routine') note(said);
   // A routine's action item tells that routine. One YOLO readiness filed names no routine, and its next check reads the answer itself.
-  if (answerTo?.kind === 'action' && answerTo.id) noteForCheck(root, answerTo.id, `The user answered the action item "${decision.tldr}": ${choice?.label ?? words}.`);
-  if (answerTo?.kind === 'outside') handAnswer(root, { from, question, answer: words ?? choice.label }, now);
+  if (answerTo?.kind === 'action' && answerTo.id) note(`The user answered the action item "${decision.tldr}": ${choice?.label ?? words}.`);
+  if (answerTo?.kind === 'outside') {
+    handAnswer(root, { from, question, answer: words ?? choice.label }, now);
+    recordDelivery?.({ recipient: 'outside', status: 'durable-inbox' });
+  }
+  const main = async (...args) => {
+    const accepted = await deliverMain(...args);
+    if (recordDelivery) recordDelivery(acceptedActionDelivery(accepted));
+  };
   // Doing it with hobkin keeps an action item open while the main agent helps, so it is handed on, not answered. It no longer waits on the user.
   const asked = words ? null : ROUTINE_ASKS[value];
   if (!words && value === 'hobkin' && isActionItem(decision)) {
     if (decision.handedAt) return { ok: true, message: 'hobkin already has it in Chat.' };
-    if (deliverMain) await deliverMain(decision, 'Help me do this.', true);
+    if (deliverMain) await main(decision, 'Help me do this.', true);
     handDecision(root, id, now);
     recordEvent(root, 'action_handed', { id, routine: answerTo?.id }, now);
     return { ok: true, handOff: decision, message: 'The main agent takes it in Chat, and it leaves Action Items.' };
   }
   if (words) await holdWhileTheyAct(root, decision, now);
   const came = words ? null : await carryOutChoice(root, decision, value, now, { onConfirmRoutine });
+  if (recordDelivery && kind === 'deploy' && value === 'deploy' && came?.ok === true) recordDelivery({ recipient: 'deploy', project: answerTo.slug, approval: id, status: 'queued-deploy' });
   if (deliverMain) {
     if (came?.unavailable) return { ok: false, unavailable: 'target' };
     if (came?.ok === false) return came;
-    if (came?.handOffText && ['deploy', 'risk-check'].includes(kind)) await deliverMain(decision, came.handOffText, true);
-    else if (asked && kind === 'routines') await deliverMain(decision, asked, true);
-    else if (kind === 'chat' || (words && !['work', 'routine', 'outside'].includes(kind))) await deliverMain(decision, words ?? choice.label);
+    if (came?.handOffText && ['deploy', 'risk-check'].includes(kind)) await main(decision, came.handOffText, true);
+    else if (asked && kind === 'routines') await main(decision, asked, true);
+    else if (kind === 'chat' || (words && !['work', 'routine', 'outside'].includes(kind))) await main(decision, words ?? choice.label);
   }
   answerDecision(root, id, words ? 'typed' : value, now, { typed: words });
   recordEvent(root, 'decision_answered', { id, source: answerTo?.kind, ms: now - Date.parse(at) });

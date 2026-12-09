@@ -1,8 +1,10 @@
 import { observedHomeGuide } from '@/features/home/guide-window.ts'
 import { useChat } from '@/features/chat/chat-store.ts'
 import { homeControl, observedHome } from '@/features/home/window.ts'
+import { mountedActionWindow } from './action-window.ts'
 import { openMountedReportBrowse } from './report-browse-window.ts'
 import { mountedFiles } from './file-window.ts'
+import { driveQuestionWindow, recordQuestionReceipt } from '@/features/questions/drive.ts'
 import { mountedChat } from './chat-window.ts'
 import { mountedHistory } from './history-window.ts'
 import { openMountedCollection } from './collection-window.ts'
@@ -173,6 +175,8 @@ function observe(page: Document): UiDriveObservation {
 
 /** Install once per authenticated UI socket. Its caller must dispose this adapter when the socket/owner changes. */
 export function createMountedUiDrive(page: Document = document) {
+  // A new admitted socket cannot certify a previous window's question acknowledgement.
+  if (typeof document !== 'undefined' && page === document) recordQuestionReceipt(undefined)
   const shell = mountedShell(page, drawn, reachable)
   const files = mountedFiles(page, drawn, reachable)
   let takeover = 0
@@ -197,8 +201,27 @@ export function createMountedUiDrive(page: Document = document) {
     },
     files,
     applyLiveSettings: (action, signal) => typeof document !== 'undefined' && page === document ? applyLiveSettings(action, signal) : Promise.resolve({status: 'unavailable'}),
+    driveQuestion: (action,before,signal) => {
+      const host=hostStore.getState()
+      if (page!==document || !isLive(host) || !host.snapshotReady || host.snapshot.connection!=='connected' || signal.aborted) return
+      const usable = (element:Element) => drawn(element) && reachable(element)
+      const native = [...page.querySelectorAll('[data-ui-question-sheet], [data-ui-question-peek]')].filter(usable)
+      // A legacy unmarked dialog/menu remains a blocker even if a marked question is painted.
+      if ([...page.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], [role="menu"], [role="listbox"]')].some(node => !native.includes(node) && !node.matches('[data-agents-dock]') && (drawn(node,true) || node.matches('dialog[open]') || node.getClientRects().length > 0 && node.hasAttribute('data-starting-style')))) return
+      if (action.op==='receipt') {
+        if (native.length || before.overlay || before.overlayStack?.length) return
+      } else {
+        if (native.length!==1) return
+        const revision = native[0]!.getAttribute('data-ui-question-sheet') ?? native[0]!.getAttribute('data-ui-question-peek')
+        if (!revision || revision!==host.question?.revision || ('revision' in action && action.revision!==revision)) return
+        const isSheet=native[0]!.hasAttribute('data-ui-question-sheet')
+        if (isSheet ? before.overlayStack?.length!==1 || before.overlayStack[0]!=='question' : !!before.overlay || !!before.overlayStack?.length) return
+      }
+      return driveQuestionWindow(action,signal)
+    },
     openChat: mountedChat(page, element => drawn(element), reachable),
     openHistory: mountedHistory(page, element => drawn(element)),
+    openActions: mountedActionWindow(drawn),
     openReportBrowse: (action,before,mayAct) => openMountedReportBrowse(action,before,drawn,reachable,mayAct),
     openReport: (action, before, mayAct) => openMountedReport(action, before, page, drawn, reachable, mayAct),
     openCollection: (action, before, mayAct) => openMountedCollection(action, before, node => drawn(node, false, true) && !node.matches(':disabled, [aria-disabled="true"]'), mayAct),

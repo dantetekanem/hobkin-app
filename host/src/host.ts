@@ -109,10 +109,14 @@ import * as widgetStore from 'hobkin/src/cli/widgets.mjs'
 import { HomeWidgets, widgetHandlers } from './home-widgets.ts'
 import { Nudges } from './nudge.ts'
 import { UiDrive } from './ui-drive.ts'
+import { ReminderOperator, reminderReportAvailable, type ReminderSeat } from './reminder-operator.ts'
+import { reminderOperatorHttp } from './reminder-operator-http.ts'
 import { uiDriveHttp } from './ui-drive-http.ts'
 import { uiPreferencesHttp } from './ui-preferences-http.ts'
 import { preferenceWindowObserver } from './ui-preferences-window.ts'
 import { agentInventoryHttp, activeAgentIdentity } from './agent-inventory-http.ts'
+import { decisionOperatorHttp, DecisionOperator } from './decision-operator.ts'
+import { actionOperatorSeat } from './action-operator-seat.ts'
 import { agentReplyHttp, type ReplySeat } from './agent-reply-control.ts'
 import { agentChildHttp, type ChildSeat } from './agent-child-control.ts'
 import { agentScheduleCancelHttp, type ScheduleCancelSeat } from './agent-schedule-control.ts'
@@ -790,6 +794,17 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     if (!server || !directories || !execution || execution.home !== root || owner.state.state !== 'live' || owner.snapshot?.connection !== 'connected' || execution.app.snapshot !== owner.snapshot || execution.app.runtime.fault || execution.app.runtime.directory !== dataRootPath) return null
     return { directories, execution }
   }
+  const reminderSeat = (): ReminderSeat | null => {
+    const seat = operatorExecution()
+    return seat && { ...seat.directories, epoch: seat.execution.epoch,
+      reportAvailable: id => reminderReportAvailable(seat.execution.app.snapshot.reports, id) }
+  }
+  const serveReminderOperator = reminderOperatorHttp(token, reminderSeat, new ReminderOperator({
+    capture: reminderSeat,
+    confirm: desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined,
+    changed: publish,
+    openReport: (home,id) => uiDrive.run({kind:'open-report',id},home),
+  }))
   // Exact History reads cannot cross a replaced startup directory or owner while the window has them in flight.
   const boundHistoryRead = async <T>(discoveryOnly: boolean | undefined, read: () => Promise<T>): Promise<T> => {
     if (!discoveryOnly) return read()
@@ -812,6 +827,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     const binding = operatorExecution()
     return binding && { home: binding.directories.home, root: binding.directories.dataRoot, epoch: binding.execution.epoch }
   }
+  const serveDecisionOperator=decisionOperatorHttp(token,new DecisionOperator(()=>{
+    const seat=operatorExecution()
+    return seat&&actionOperatorSeat(seat.execution.app,{...seat.directories,epoch:seat.execution.epoch})
+  },desktop&&real&&live&&process.platform==='darwin'?confirmNativeChange:undefined))
   const serveAgentReply = agentReplyHttp(token, () => {
     const seat = operatorExecution()
     if (!seat) return null
@@ -999,12 +1018,12 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       hobkin().moods.react({ event: 'woken' })
       return done
     },
-    'question.answer': ({ id, value, typed, answers }) => {
-      questions.answer(id, { value, typed, answers })
+    'question.answer': ({ id, revision, value, typed, answers }) => {
+      questions.answer(id, { value, typed, answers }, revision)
       return done
     },
-    'question.defer': ({ id }) => {
-      questions.defer(id)
+    'question.defer': ({ id, revision }) => {
+      questions.defer(id, revision)
       return done
     },
     'models.list': async () => {
@@ -1805,8 +1824,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     dev,
     serve: (request, response) =>
       serveUiDrive(request, response) ||
+      serveReminderOperator(request, response) ||
       serveUiPreferences(request, response) ||
       serveAgentInventory(request, response) ||
+      serveDecisionOperator(request,response) ||
       serveAgentReply(request, response) ||
       serveAgentChild(request, response) ||
       serveAgentScheduleCancel(request, response) ||

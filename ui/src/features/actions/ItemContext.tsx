@@ -10,7 +10,7 @@ export function ItemContext({ row, list = false }: { row: WaitingRow; list?: boo
     <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[13px] leading-snug">
       {context.project ? <span className="min-w-0 break-words"><span className="eyebrow mr-1.5">Project</span><strong className="font-semibold">{context.project}</strong></span> : null}
       {context.change ? context.change.url ? (
-        <a href={context.change.url} target="_blank" rel="noopener noreferrer" data-stop={list ? undefined : ''} data-row-control={list ? '' : undefined} tabIndex={list ? -1 : undefined} className="pointer-events-auto min-w-0 break-words rounded-sm underline decoration-border-strong underline-offset-[3px] hover:decoration-foreground">
+        <a href={context.change.url} data-action-drive-link={list?undefined:''} data-ui-native-address={list?undefined:''} target="_blank" rel="noopener noreferrer" data-stop={list ? undefined : ''} data-row-control={list ? '' : undefined} tabIndex={list ? -1 : undefined} className="pointer-events-auto min-w-0 break-words rounded-sm underline decoration-border-strong underline-offset-[3px] hover:decoration-foreground">
           {context.change.label} <ExternalLink className="inline size-3" aria-hidden="true" />
         </a>
       ) : <span className="min-w-0 break-words text-muted-foreground">{context.change.label}</span> : null}

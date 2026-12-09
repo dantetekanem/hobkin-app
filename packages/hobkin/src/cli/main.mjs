@@ -43,9 +43,9 @@ export function parseArguments(args) {
     else options.args.push(flag);
   }
   // UI driving has a closed argument grammar; no unrelated global flags can be swallowed.
-  while ((['home', 'ui', 'open', 'menu', 'chat', 'ludicrous', 'integrations', 'mcp', 'settings', 'agents', 'agent-schedules'].includes(options.command) || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0] ?? values[0])) && values.length) {
+  while ((['home', 'ui', 'open', 'menu', 'chat', 'ludicrous', 'integrations', 'mcp', 'settings', 'agents', 'agent-schedules', 'questions', 'reminders', 'actions'].includes(options.command) || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0] ?? values[0])) && values.length) {
     const flag = values.shift();
-    if ((flag === '--within' || options.command === 'chat' && (flag === '--text' || options.args[0] === 'send' && ['--to', '--text-file', '--request-id'].includes(flag))) && values.length) options.args.push(flag, values.shift());
+    if ((options.command === 'questions' && ['--value','--typed','--revision','--step','--answers-json'].includes(flag) || flag === '--within' || options.command === 'actions' && flag === '--typed' || options.command === 'chat' && (flag === '--text' || options.args[0] === 'send' && ['--to', '--text-file', '--request-id'].includes(flag))) && values.length) options.args.push(flag, values.shift());
     else if (flag === '--home' && !options.explicitRoot && values[0] && !values[0].startsWith('-')) {
       options.root = resolve(values.shift());
       options.explicitRoot = true;
@@ -153,6 +153,9 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write('  settings set KEY VALUE | reset KEY  (both: --if-version REV [--json])  save one supported preference and report whether the window applied it\n');
     output.write('  proof list [--project P] [--item I] [--json] | proof show RUN [--view summary|trace|graph|math] [--json]  inspect saved proof results without starting a check\n');
     output.write(UI_DRIVE_HELP);
+    output.write((await import('./question-window-contract.mjs')).QUESTION_HELP);
+    output.write((await import('./reminder-window-contract.mjs')).REMINDER_HELP);
+    output.write((await import('./decision-operator-contract.mjs')).DECISION_OPERATOR_HELP);
     output.write((await import('./chat-send.mjs')).CHAT_SEND_HELP);
     return 0;
   }
@@ -163,6 +166,29 @@ export async function main(args = process.argv.slice(2), output = process.stdout
       output.write(await runGitHubCommand(options.root, options.command, options.args));
       return 0;
     }
+  }
+  if (options.command === 'questions') {
+    const { parseQuestionsArgs, QUESTION_HELP } = await import('./question-window-contract.mjs');
+    let input;
+    if (options.args.includes('--answers-json')) {
+      const chunks = [];
+      let bytes = 0;
+      for await (const chunk of dependencies.input ?? process.stdin) {
+        const buffer = Buffer.from(chunk);
+        bytes += buffer.byteLength;
+        if (bytes > 4096) throw Error('Question answers input is too large.');
+        chunks.push(buffer);
+      }
+      input = new TextDecoder('utf-8', {fatal:true}).decode(Buffer.concat(chunks));
+    }
+    const parsed = parseQuestionsArgs(options.args,input);
+    output.write(parsed.help ? QUESTION_HELP : await runUiDrive(options.root,parsed));
+    return 0;
+  }
+  if (options.command === 'reminders') {
+    const { runReminderCommand } = await import('./reminder-command.mjs');
+    output.write(await runReminderCommand(options.root,options.args));
+    return 0;
   }
   if (options.command === 'chat' && options.args.length === 1 && ['--help', '-h', 'help'].includes(options.args[0])) {
     output.write(UI_DRIVE_HELP);
@@ -181,7 +207,12 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write(sent.help ?? `${JSON.stringify(sent.result)}\n`);
     return sent.code;
   }
-  if (options.command === 'home' || options.command === 'ui' || options.command === 'open' || options.command === 'menu' || options.command === 'chat' || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0])) {
+  if (options.command === 'actions' && !['discuss','local-test','open','review','link'].includes(options.args[0])) {
+    const {runDecisionOperator}=await import('./decision-operator-client.mjs');
+    output.write(await runDecisionOperator(options.root,options.args));
+    return 0;
+  }
+  if (options.command === 'home' || options.command === 'actions' || options.command === 'ui' || options.command === 'open' || options.command === 'menu' || options.command === 'chat' || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0])) {
     const parsed = parseUiDrive(options.command, options.args);
     output.write(parsed.help ? UI_DRIVE_HELP : await runUiDrive(options.root, parsed));
     return 0;
