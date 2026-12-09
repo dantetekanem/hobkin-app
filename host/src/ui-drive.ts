@@ -48,7 +48,7 @@ interface Pending {
 const bytesOf = (data: RawData | string) => typeof data === 'string' ? Buffer.byteLength(data) : Array.isArray(data) ? data.reduce((n, b) => n + b.byteLength, 0) : data.byteLength
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
 
-const deferredTarget = (target: string) => ['canvas', 'review', 'shortcuts'].includes(target)
+const deferredTarget = (target: string) => ['review', 'shortcuts'].includes(target)
 /** The grammar reserves some operations for future reviewed handlers; do not dispatch them. */
 function unsupportedShell(action: UiDriveShellAction): boolean {
   switch (action.op) {
@@ -56,7 +56,7 @@ function unsupportedShell(action: UiDriveShellAction): boolean {
     case 'choose': return action.value !== 'open'
     case 'press': return action.key !== 'Escape'
     case 'scroll': return action.direction !== 'up' && action.direction !== 'down'
-    case 'open-target': return deferredTarget(action.target)
+    case 'open-target': return deferredTarget(action.target) || (action.target === 'canvas' && !/^(?:main|durable:[0-9a-f]{8})$/.test(action.id))
     case 'menu-open': return !UI_DRIVE_MENUS.some(id => id === action.id)
     default: return false
   }
@@ -94,6 +94,7 @@ function shellReceiptError(action: UiDriveShellAction, view: UiDriveView): UiDri
         const route = view.integrationRoute
         return route?.id === action.id && (action.screen === undefined || route.screen === action.screen) && view.screen === 'integration-screen' && view.selection === `integration-screen:${route.screen}` ? undefined : 'stale'
       }
+      if (action.target === 'canvas') return !view.overlay && !view.overlayStack?.length && !view.surface && view.focus === 'canvas' && view.screen === (action.id === 'main' ? 'canvas' : 'agent') && view.selection === action.id && view.selectedEntity?.kind === 'canvas' && view.selectedEntity.id === action.id ? undefined : 'stale'
       if (action.target === 'spotlight') return view.surface === action.target && view.controls ? undefined : 'stale'
       if (view.overlay || deferredTarget(action.target)) return 'unavailable'
       const target = action.target

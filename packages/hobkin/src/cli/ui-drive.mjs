@@ -35,6 +35,7 @@ export const UI_DRIVE_HELP = `  ui state [--json] [--home directory]  show the l
   open work [--tab work|reviews|statistics] [--project SLUG|--all-projects] [--section ID] [--item ID]
   open settings [--section ID]  open live Settings and optionally focus a reviewed section
   open ludicrous [--project SLUG] [--run ID] [--source preflight|run] [--phase PHASE]  open without approving work
+  open canvas --owner main|durable:ID  focus existing Canvas without changing its content
   open report ID [--part full|short | --saved-run | --back]  select the exact published report, its saved run, or return from that run
   open integration ID [--screen ID]  open an exact current integration screen (omit screen only when unambiguous)
   ui choose REF open | type REF TEXT | press Escape --within REF | scroll REF up|down | hover REF
@@ -75,6 +76,11 @@ export function parseUiDrive(command, args) {
   let action;
   if (command === 'open') {
     if (screens.includes(operation)) action = { kind: 'open', screen: operation };
+    else if (operation === 'canvas') {
+      if (words.shift() !== '--owner') invalid('canvas requires --owner main|durable:ID');
+      const owner = take(value => /^(?:main(?::main)?|durable:[0-9a-f]{8})$/.test(value), 'expected main or durable:ID');
+      action = shell('open-target', { target: 'canvas', id: owner === 'main:main' ? 'main' : owner });
+    }
     else if (operation === 'report') action = { kind: 'open-report', id: take(isReportWindowId, 'expected an exact ID from hobkin reports list') };
     else if (operation === 'integration') action = shell('open-target', { target: operation, id: take(value => integrationId.test(value), 'expected an integration ID') });
     else if (operation === 'spotlight') action = shell('spotlight');
@@ -358,7 +364,11 @@ function acknowledgeShell(action, view) {
         if (view.overlay || view.overlayStack?.length || view.surface || view.screen !== screen || view.selection !== action.id || view.selectedEntity?.kind !== 'agent' || view.selectedEntity.id !== action.id) invalid();
         break;
       }
-      const screen = action.target === 'canvas' && action.id !== 'main' ? 'agent' : ({ report: 'reports', routine: 'routines' }[action.target] ?? action.target);
+      if (action.target === 'canvas') {
+        if (!/^(?:main|durable:[0-9a-f]{8})$/.test(action.id) || view.overlay || view.overlayStack?.length || view.surface || view.focus !== 'canvas' || view.screen !== (action.id === 'main' ? 'canvas' : 'agent') || view.selection !== action.id || view.selectedEntity?.kind !== 'canvas' || view.selectedEntity.id !== action.id) invalid();
+        break;
+      }
+      const screen = ({ report: 'reports', routine: 'routines' }[action.target] ?? action.target);
       if (action.target === 'shortcuts' ? view.surface !== 'shortcuts' || !view.controls : view.overlay !== null || view.screen !== screen || (action.id !== undefined && view.selection !== action.id)) invalid();
       break;
     }

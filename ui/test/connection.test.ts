@@ -443,3 +443,29 @@ test('a pending report landing consults the socket deadline even before the time
     assert.deepEqual(receipts(socket).map(r => r.ok ? null : [r.id, r.error.code]), [['part', 'timeout']])
   } finally { Date.now = now; h.connection.stop() }
 })
+
+// The socket passes the absolute deadline to precisely the newly reviewed action kinds.
+test('layout receives the wire deadline but unrelated shell actions retain their two-argument adapter shape', async () => {
+  const calls: number[] = []
+  let resize = 0
+  const clock = Date.now
+  const h = harness([address], () => ({ dispose() {}, run(...args) {
+    calls.push(args.length)
+    if (args[0].kind === 'layout') {
+      Date.now = () => expiry + 1
+      if (args[2]?.() ?? true) resize++
+    }
+    return {ok:true, view:driveView}
+  } }))
+  const expiry = clock() + 3000
+  try {
+    h.connection.start(); await settle()
+    const socket = h.sockets[0]!
+    socket.receive(hello('/home/one'))
+    socket.receive(request('legacy', {kind:'shell',op:'menu-list'})); await settle()
+    socket.receive(request('layout', {kind:'layout',op:'show'}, '/home/one', 'window-one', expiry)); await settle()
+    assert.equal(resize, 0)
+    assert.deepEqual(calls, [2,3])
+    assert.deepEqual(receipts(socket).map(r => [r.id, r.ok ? 'ok' : r.error.code]), [['legacy','ok'],['layout','timeout']])
+  } finally { Date.now = clock; h.connection.stop() }
+})

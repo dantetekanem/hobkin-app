@@ -1,6 +1,7 @@
 import { isCollectionAction, type OpenCollectionAction } from '#shared/protocol/ui-drive-collection.ts'
 import type { CollectionStep } from './collection-window.ts'
 import { isUiDriveLayoutAction, isUiDriveLayoutView } from '#shared/protocol/ui-drive-layout.ts'
+import type { openMountedCanvas } from './canvas-window.ts'
 import type { createMountedLayout } from './layout-window.ts'
 import { isUiDriveLudicrousAction, isUiDriveLudicrousView, matchesLudicrousReceipt, type OpenLudicrousAction } from '#shared/protocol/ui-drive-ludicrous.ts'
 import type { LudicrousLanding } from './ludicrous-window.ts'
@@ -30,6 +31,8 @@ export interface UiDriveObservation {
   overlayStack?: UiDriveView['overlayStack']
   /** Private, independent proof of the sole currently exposed Work sheet. */
   workSheet?: WorkOverlay
+  /** Private proof that no shell overlay owns the native canvas. */
+  canvasWindowClear?: boolean
   selectedTab?: UiDriveView['selectedTab']
   /** Internal exact ID; ordinary projection uses its opaque selection token. */
   selectedEntity?: UiDriveView['selectedEntity']
@@ -58,6 +61,7 @@ interface WindowPort {
   watchObservation?(changed: () => void): () => void
   openReport?(action: OpenReportAction, before: UiDriveObservation, mayAct: () => boolean): ReportLanding | undefined
   openCollection?(action: OpenCollectionAction, before: UiDriveObservation, mayAct: () => boolean): CollectionStep | undefined
+  openCanvas?(id: string, before: UiDriveObservation, mayAct: () => boolean): ReturnType<typeof openMountedCanvas>
   openLayout?: ReturnType<typeof createMountedLayout>
   openWork?(action: OpenWorkAction, before: UiDriveObservation, mayAct: () => boolean): WorkLanding | undefined
   openLudicrous?(action: OpenLudicrousAction, before: UiDriveObservation, mayAct: () => boolean): LudicrousLanding | undefined
@@ -100,6 +104,7 @@ export function createUiDrive(port: WindowPort) {
   let workLanding: WorkLanding | undefined
   let working = false
   const ownsWorkSheet = (next: UiDriveObservation) => Boolean(workLanding?.expectedOverlay && next.workSheet === workLanding.expectedOverlay && next.overlayStack?.length === 1 && next.overlayStack[0] === next.workSheet && !next.surface)
+  let canvasNavigation = false
   let layoutNavigation = false
   let ludicrousNavigation = false
   let collectionNavigation = false
@@ -111,7 +116,7 @@ export function createUiDrive(port: WindowPort) {
     if (nextIntent !== intent) { revoke(); intent = nextIntent }
     const next = port.observe()
     if (!busy) port.openLayout?.verify(next)
-    if (busy && (!next.visible || ((ludicrousNavigation || collectionNavigation || layoutNavigation) ? protectedView(next) || next.surface : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
+    if (busy && (!next.visible || (canvasNavigation ? !next.canvasWindowClear || Boolean(next.surface) : (ludicrousNavigation || collectionNavigation || layoutNavigation) ? protectedView(next) || next.surface : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
     if (previous && !same(previous, next)) revoke()
     if (next.selection !== selectionIdentity) {
       selectionIdentity = next.selection
@@ -166,6 +171,26 @@ export function createUiDrive(port: WindowPort) {
     if (disposed || signal?.aborted) return stale()
     if (busy) return fail('unavailable', 'A window navigation is already in progress.')
     const before = capture()
+    if (action.kind === 'shell' && action.op === 'open-target' && action.target === 'canvas') {
+      if (!currentWindow(before) || !before.canvasWindowClear || before.surface || !port.openCanvas) return unavailable()
+      busy = canvasNavigation = true
+      const routeAt = routeChanges, intentAt = port.takeover?.(), safeAt = interruption, deadline = now() + 2500
+      const mayAct = () => !disposed && !signal?.aborted && now() < deadline && intentAt === port.takeover?.() && interruption === safeAt && routeChanges <= routeAt + 1 && (wireReady?.() ?? true)
+      try {
+        const landed = port.openCanvas(action.id, before, mayAct)
+        if (!landed) return unavailable()
+        const expectedRoute = currentRoute()
+        do {
+          const after = capture()
+          if (!mayAct() || expectedRoute !== currentRoute()) return stale()
+          const status = landed(after)
+          if (!mayAct() || status === 'unavailable') return unavailable()
+          if (status === 'selected') return {ok:true, view:{screen:action.id === 'main' ? 'canvas' : 'agent',revision,visible:true,focus:'canvas',overlay:null,selection:action.id,overlayStack:[],selectedEntity:{kind:'canvas',id:action.id}}}
+          await port.wait()
+        } while (now() < deadline)
+        return fail('timeout', 'The requested canvas was not observed in time.')
+      } finally { busy = canvasNavigation = false }
+    }
     if (action.kind === 'open-report') {
       if (!isUiDriveReportAction(action) || !port.openReport || !currentWindow(before) || protectedView(before) || before.surface) return unavailable()
       busy = true
