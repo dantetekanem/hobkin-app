@@ -2,7 +2,9 @@ import { isReportWindowId } from './report-window-contract.mjs';
 const HANDLE = /^(?:main:main|durable:[a-f0-9]{8}|job:[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/;
 const ID = /^(?:local:\d+|[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/;
 const COMMAND = /^\/[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
-const ops = new Set(['draft-show','draft-list','draft-set','draft-append','draft-keep','draft-restore','draft-delete','open-prompt','commands','complete','command-cancel','command-handoff','detach-image','detach-quote','detach-context','attach-image','quote-selection','selection','attach-context','transcript-show','transcript-fold','transcript-handoff','pet-handoff']);
+const ops = new Set(['draft-show','draft-list','draft-set','draft-append','draft-keep','draft-restore','draft-delete','open-prompt','commands','complete','command-cancel','command-handoff','detach-image','detach-quote','detach-context','attach-image','quote-selection','selection','attach-context','transcript-show','transcript-fold','transcript-handoff','pet-handoff','take-back','interrupt-send','stop-handoff']);
+const turnHandoffs = new Set(['take-back','interrupt-send','stop-handoff']);
+const turnValue = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,195}$/.test(value);
 const noField = new Set(['draft-show','draft-list','draft-keep','open-prompt','commands','command-cancel','attach-image','selection','pet-handoff']);
 const IDs = new Set(['draft-restore','draft-delete','detach-image','detach-quote','quote-selection','transcript-handoff']);
 const names = new Set(['complete','command-handoff']);
@@ -19,6 +21,7 @@ export const chatCommand = value => matches(COMMAND,value);
 export function isChatWindowAction(a) {
   if (!a || a.kind !== 'chat-window' || !chatTarget(a.target) || !ops.has(a.op)) return false;
   const base = ['kind','op','target'];
+  if (turnHandoffs.has(a.op)) return keys(a,...base,'run','generation') && turnValue(a.run) && turnValue(a.generation);
   if (a.op==='transcript-show') return keys(a,...base) || keys(a,...base,'since') && id(a.since);
   if (a.op==='pet-handoff' && a.target!=='main:main') return false;
   if (noField.has(a.op)) return keys(a,...base);
@@ -35,9 +38,10 @@ const commandRows = v => bounded(v,512) && v.every(row=>keys(row,'name','source'
 export function isChatWindowView(v) {
   if (!keys(v,'screen','revision','visible','focus','overlay','selection','chat') || v.screen!=='chat' || !Number.isSafeInteger(v.revision) || v.revision<0 || v.visible!==true || v.focus!==null || !['dialog','menu',null].includes(v.overlay) || v.selection!==null) return false;
   const r=v.chat;
-  if (!r || !keys(r,'op','target','state','commands','handoff','chosen','transcript') || !ops.has(r.op) || !chatTarget(r.target) || !stateOk(r.state) || !(r.commands===null || commandRows(r.commands)) || !(r.transcript===null || transcriptRows(r.transcript)) || !(r.handoff===null || ['execute-in-composer','choose-image','choose-delete','copy-in-window','gloss-in-window','link-in-window','inline-in-window','pet-in-window'].includes(r.handoff)) || !(r.chosen===null || contextId(r.chosen) || chatCommand(r.chosen))) return false;
+  if (!r || !keys(r,'op','target','state','commands','handoff','chosen','transcript',...(turnHandoffs.has(r.op)?['noEffect']:[])) || !ops.has(r.op) || !chatTarget(r.target) || !stateOk(r.state) || !(r.commands===null || commandRows(r.commands)) || !(r.transcript===null || transcriptRows(r.transcript)) || !(r.handoff===null || ['execute-in-composer','choose-image','choose-delete','copy-in-window','gloss-in-window','link-in-window','inline-in-window','pet-in-window','take-back-in-composer','interrupt-in-composer','stop-in-composer'].includes(r.handoff)) || !(r.chosen===null || contextId(r.chosen) || chatCommand(r.chosen))) return false;
   if(v.overlay !== (r.state.editor?'dialog':r.state.slashVisible?'menu':null) || r.state.editor&&r.state.slashVisible)return false;
   if(r.op.startsWith('transcript-') !== (r.transcript!==null)) return false;
+  if(turnHandoffs.has(r.op)) return r.noEffect===true && !r.state.editor && !r.state.slashVisible && r.state.writable && r.chosen===null && r.handoff===({'take-back':'take-back-in-composer','interrupt-send':'interrupt-in-composer','stop-handoff':'stop-in-composer'})[r.op];
   if(r.op==='transcript-handoff') return ['copy-in-window','gloss-in-window','link-in-window','inline-in-window'].includes(r.handoff);
   if(r.op==='pet-handoff')return r.target==='main:main'&&r.handoff==='pet-in-window'&&r.chosen===null&&!r.state.editor&&!r.state.slashVisible;
   if ((r.op==='commands') !== (r.commands!==null)) return false;
@@ -69,6 +73,8 @@ export const CHAT_HELP = `  chat draft show|list --to HANDLE  observe metadata o
   chat command-cancel --target HANDLE  close the exact native slash list without pressing Escape on the conversation
   chat detach image|quote ID --to HANDLE | chat detach report|routine|item ID --to HANDLE
   chat attach report|routine|item ID --to main:main  attach the exact currently shown source (does not send)
+  chat take-back|interrupt-send|stop-handoff --to HANDLE --run ID --generation GENERATION
+    Identify the exact visible native control; no queue, draft, or run effect. Take-back edits the whole native queue with Alt+Up; interrupt-send is Control+Enter in a ready composer.
   chat show [--since MESSAGE_ID] --to HANDLE  inspect the visible stored transcript identities and reviewed controls (no words)
   chat transcript-fold REF open|close --to HANDLE  open or close the exact native fold
   chat transcript-handoff REF --to HANDLE  point out an exact visible copy, gloss, link or inline offer; human-only
@@ -92,7 +98,7 @@ export function parseChatWindow(command,args) {
     else if(op==='quote-selection'){action.op=op;action.id=w.shift();}
     else {action.op=op; if(names.has(op))action.name=w.shift();}
   }
-  while(w.length){const flag=w.shift();if(flag==='--json'&&!json)json=true;else if((flag==='--to'||flag==='--target')&&action.target===undefined)action.target=w.shift();else if(flag==='--since'&&action.op==='transcript-show'&&action.since===undefined)action.since=w.shift();else if(flag==='--text'&&action.text===undefined)action.text=w.shift();else invalid()}
+  while(w.length){const flag=w.shift();if(flag==='--json'&&!json)json=true;else if((flag==='--to'||flag==='--target')&&action.target===undefined)action.target=w.shift();else if(flag==='--run'&&turnHandoffs.has(action.op)&&action.run===undefined)action.run=w.shift();else if(flag==='--generation'&&turnHandoffs.has(action.op)&&action.generation===undefined)action.generation=w.shift();else if(flag==='--since'&&action.op==='transcript-show'&&action.since===undefined)action.since=w.shift();else if(flag==='--text'&&action.text===undefined)action.text=w.shift();else invalid()}
   if(!isChatWindowAction(action)||Buffer.byteLength(JSON.stringify({v:1,action}))>4096)invalid();
   return {action,json};
 }

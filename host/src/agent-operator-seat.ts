@@ -6,7 +6,7 @@ import type { HomeOwner } from './owner.ts'
 import type { OperatorHome } from './operator-home.ts'
 import type { HobkinsSeat } from './hobkins.ts'
 import { poolHandlers } from './pool.ts'
-import { ChatSend, type ChatBinding } from './chat-send.ts'
+import { ChatSend, type ChatBinding, type ChatRequest, type ChatTurn } from './chat-send.ts'
 import { confirmNativeChange } from './native-confirmation.ts'
 import { AgentLifecycle, lifecyclePrompt, type LifecycleAgent, type LifecycleIntent, type LifecycleSeat } from './agent-lifecycle.ts'
 import type { AgentLaunchSeat, AgentLaunchBinding, AgentLaunchPlan, AgentLaunchArgs, LaunchEngine } from './agent-launch-http.ts'
@@ -28,7 +28,8 @@ interface OperatorOptions extends Pick<HobkinsSeat, 'tierOverrides' | 'modelProb
   native: boolean
 }
 interface NativeApp extends HobkinApplication {
-  bindChatSend?(target: string): ChatBinding | null
+  inspectChatTurn?(target: string): ChatTurn | null
+  bindChatSend?(target: string, request?: ChatRequest): ChatBinding | null
   lifecycleAgents?(): LifecycleAgent[]
   supportsLifecycle?(intent: LifecycleIntent): boolean
   applyLifecycle?(intent: LifecycleIntent, guard: () => void, closeEndedSession?: (actualSessionFile: string) => void | Promise<void>): Promise<{ message?: string; outcome?: 'cancellation-requested' }>
@@ -190,10 +191,10 @@ export function agentOperatorSeat(options: OperatorOptions, testConfirmation?: A
     },
   }
   const captureChat = () => execution()?.binding ?? null
-  const chat = new ChatSend({ capture: captureChat, confirm: testChatConfirmation ?? nativeConfirmation, bind: (target, binding) => {
+  const chat = new ChatSend({ capture: captureChat, confirm: testChatConfirmation ?? nativeConfirmation, inspect: (target, binding) => current(binding).inspectChatTurn?.(target) ?? null, bind: (target, binding, request) => {
     const app = current(binding)
-    const bound = app.bindChatSend?.(target)
-    return bound ? { dispatch: (text, id, guard) => bound.dispatch(text, id, () => {
+    const bound = app.bindChatSend?.(target, request)
+    return bound ? { description: bound.description, dispatch: (text, id, guard) => bound.dispatch(text, id, () => {
       guard()
       if (current(binding) !== app) throw Object.assign(Error('The active home changed.'), { code: 'CHAT_STALE' })
     }) } : null

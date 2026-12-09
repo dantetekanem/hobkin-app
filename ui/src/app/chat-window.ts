@@ -8,6 +8,7 @@ import { isLive } from '@/lib/host/state.ts'
 import { useChat } from '@/features/chat/chat-store.ts'
 import { useAgentPrompt } from '@/features/chat/prompt-target.ts'
 import { slashList } from '@/features/chat/slash.ts'
+import { executionTargets } from '@/features/work/actions.ts'
 import { agentDraftOf, changeAgentDraft } from '@/features/work/use-agent-draft.ts'
 import { useAgentImages } from '@/features/work/agent-images.ts'
 import { dropQuote, quotesOf, useQuotes } from '@/features/selection/quotes.ts'
@@ -104,9 +105,30 @@ export function mountedChat(page:Document, drawn:(element:Element|null)=>boolean
     let commands: ChatWindowReceipt['commands']=null, handoff:ChatWindowReceipt['handoff']=null
     let beforeQuotes:string[]|null=null
     let acted=false, initialNode:HTMLElement|null=null, petNode:HTMLElement|null=null, expectedText:string|null=null, waitingEditor:boolean|null=null, expectedLeaving=false
+    const nativeTurnHandoff = (found:NonNullable<ReturnType<typeof locate>>) => {
+      if (!('generation' in action) || found.editor || found.slash || !found.writable) return null
+      const snapshot=hostStore.getState(), run=main ? action.run : target.startsWith('durable:') ? snapshot.snapshot.hobkins?.find(row=>row.id===target.slice(8)&&row.state==='working')?.run : agent
+      if (run!==action.run) return null
+      const controls=executionTargets(snapshot).filter(row=>row.kind===(main?'main':'run')&&row.agentId===undefined&&row.runId===run&&row.generation===action.generation)
+      if (controls.length!==1 || !controls[0]!.canStop) return null
+      const form=found.node.closest('form')
+      if (!form) return null
+      if (action.op==='take-back') {
+        const durable=target.startsWith('durable:') ? snapshot.snapshot.hobkins?.find(row=>row.id===target.slice(8)) : undefined
+        const active=snapshot.snapshot.runs?.find(row=>row.id===run)
+        // Claude's native queue contract returns an empty queue; external worker turns have no local inbox.
+        if (durable?.machine || durable?.engine.kind==='claude' || active?.onClaudeCode || active?.harness==='claude') return null
+        const queues=exact('[data-chat-queue-target]','data-chat-queue-target',target)
+        return queues.length===1&&[...queues[0]!.querySelectorAll('[data-chat-queued-entry]')].some(drawn) ? 'take-back-in-composer' : null
+      }
+      if (action.op==='interrupt-send' && target.startsWith('durable:') && snapshot.snapshot.hobkins?.some(row=>row.id===target.slice(8)&&row.machine)) return null
+      const marker=action.op==='interrupt-send'?'[data-chat-interrupt-control="true"]':'[data-chat-stop-control="true"]'
+      const buttons=[...form.querySelectorAll<HTMLElement>(marker)].filter(node=>reachable(node)&&!node.matches(':disabled,[aria-disabled="true"]'))
+      return buttons.length===1 ? action.op==='interrupt-send'?'interrupt-in-composer':'stop-in-composer' : null
+    }
     const beforeFound=locate(before)
     if(!beforeFound)return undefined
-    const readonly=action.op==='draft-show'||action.op==='draft-list'||action.op==='commands'||action.op==='selection'||action.op==='transcript-show'||action.op==='transcript-handoff'||action.op==='pet-handoff'
+    const readonly=('generation' in action)||action.op==='draft-show'||action.op==='draft-list'||action.op==='commands'||action.op==='selection'||action.op==='transcript-show'||action.op==='transcript-handoff'||action.op==='pet-handoff'
     const pet=()=>visible('button[data-hob-home][data-chat-pet]').filter(node=>reachable(node)&&!node.matches(':disabled,[aria-disabled="true"]'))
     const menu=()=>visible('[data-chat-selection-id]').filter(node=>node.getAttribute('data-chat-selection-target')===agent)
     const nativeScope=(found:NonNullable<ReturnType<typeof locate>>)=>found.editor?found.node:found.node.closest('form')
@@ -132,11 +154,12 @@ export function mountedChat(page:Document, drawn:(element:Element|null)=>boolean
             transcriptResult=current.slice(indices[0]!+1).map(item=>item.row)
           }else transcriptResult=current.map(item=>item.row)
         }
+        if('generation' in action&&nativeTurnHandoff(found)!==handoff)return 'unavailable'
         if(action.op==='pet-handoff'){const visible=pet();if(visible.length!==1||visible[0]!==petNode)return 'unavailable'}
         if(action.op==='command-handoff'&&row(found,action.name).filter(node=>node.getAttribute('aria-selected')==='true').length!==1) return 'pending'
         if(action.op==='quote-selection'&&beforeQuotes&&!quotes().some(quote=>!beforeQuotes!.includes(quote.id)))return 'pending'
         if(action.op==='command-cancel'&&found.slash) return 'pending'
-        return {op:action.op,target,state:metadata(found),commands,handoff,chosen,transcript:transcriptResult}
+        return {op:action.op,target,state:metadata(found),commands,handoff,chosen,transcript:transcriptResult,...('generation' in action?{noEffect:true as const}:{})}
       }
       if(found.node!==beforeFound.node || found.editor!==beforeFound.editor || (!readonly&&!found.writable)) return 'unavailable'
       initialNode=found.node
@@ -144,6 +167,7 @@ export function mountedChat(page:Document, drawn:(element:Element|null)=>boolean
       if (!mayAct()) return 'unavailable'
       switch(action.op) {
         case 'draft-show': case 'draft-list': break
+        case 'take-back': case 'interrupt-send': case 'stop-handoff': {const native=nativeTurnHandoff(found);if(!native)return 'unavailable';handoff=native;break}
         case 'pet-handoff': {const visible=pet();if(!main||found.editor||found.slash||visible.length!==1)return 'unavailable';petNode=visible[0]!;handoff='pet-in-window';break}
         case 'transcript-show': {if(found.editor||found.slash||!transcript())return 'unavailable';break}
         case 'transcript-fold': case 'transcript-handoff': {

@@ -1073,7 +1073,7 @@ export class HobkinRuntime {
     return { targets: [...targets, ...(this.ownedLifecycle?.targets?.() ?? [])] };
   }
 
-  async queueSteering(text, id, turn, images, onRead, queue = 'steer') {
+  async queueSteering(text, id, turn, images, onRead, queue = 'steer', bound) {
     const { method, title } = QUEUES[queue];
     const request = {
       id,
@@ -1090,6 +1090,7 @@ export class HobkinRuntime {
     let admitted = false;
     const queued = Promise.resolve().then(async () => {
       try {
+        if (bound) bound();
         if (!await this.admit(request)) {
           const existing = (await this.state()).runs[id];
           if (existing?.status === 'running' && existing.parentRunId === turn.id && existing.prompt === text) {
@@ -1100,6 +1101,7 @@ export class HobkinRuntime {
           throw Error('A dispatch with this identity already exists.');
         }
         admitted = true;
+        if (bound) bound();
         this.check();
         interruptedByReset = this.resetting || turn.stopping || this.mainTurn !== turn;
         if (interruptedByReset) throw Error('Main conversation is stopping or resetting.');
@@ -1258,11 +1260,12 @@ export class HobkinRuntime {
 
     const activeTurn = this.mainTurn;
     if (activeTurn?.session === this.main) {
-      if (bound) throw staleChat();
+      if (bound) bound();
       if (activeTurn.stopping) throw Error(activeTurn.heldForUnread ? STOP_AGAIN : MAIN_STOPPING);
       if (activeTurn.preflight && this.main.isStreaming && typeof this.main[QUEUES[queue].method] === 'function') {
-        return this.queueSteering(text, id, activeTurn, images, onRead, queue);
+        return this.queueSteering(text, id, activeTurn, images, onRead, queue, bound);
       }
+      if (bound) throw staleChat();
       if (this.mainBusy || this.main.isStreaming) throw Error(MAIN_BUSY);
       await this.mainWork;
       this.check();

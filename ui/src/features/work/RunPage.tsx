@@ -577,7 +577,7 @@ function TalkBox({ agentId, split, name, hue, mood, answering, idle, finished }:
   return (
     <div className="shrink-0 px-[var(--page-gutter,10%)] pt-2 pb-2">
       {answer ? <CommandAnswerCard answer={answer} onClose={() => setAnswer(null)} /> : null}
-      <QueuedRows rows={rows} className="pl-4" />
+      <QueuedRows owner={`job:${agentId}`} rows={rows} className="pl-4" />
       {controls.working && !answering && !idle ? <ThinkingLine agentId={agentId} waiting={answering} idle={idle} /> : null}
       <form
         ref={box}

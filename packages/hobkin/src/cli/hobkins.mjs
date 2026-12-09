@@ -1,4 +1,5 @@
 import { staleChat } from './chat-send-native.mjs';
+import { waitingPlacement } from './chat-waiting-placement.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -643,26 +644,37 @@ export class Hobkins {
     }
   }
 
-  /** Capture only a local waiting conversation: a bound human message is its next turn, never a retry or steering note. */
+  /** Capture a waiting conversation: a bound human message is its next turn, never a retry or steering note. */
   bindChat(id) {
-    const eligible = record => record?.state === 'waiting' && record.run === null && !record.compute && !record.workspaceGrant && !record.handoff && !record.projectSessionTurn
-      && record.mode !== 'autoresearch' && !this.runner.stopped && !this.closing.has(id) && record.engine && this.binding(record.engine).harness === 'pi';
+    const eligible = record => record?.state === 'waiting' && record.run === null && record.mode !== 'autoresearch'
+      && !this.runner.stopped && !this.closing.has(id) && record.engine;
+    const placement = record => waitingPlacement(this.root, this.home, record, record.compute?.binding ?? this.binding(record.engine));
     const generation = record => fingerprint([record.id, record.createdAt, record.lifecycleRevision, record.sessionFile, record.turns, record.count,
-      record.cwd, record.engine, this.binding(record.engine), record.engineSession, record.handoff, record.compute, record.workspaceGrant, record.projectSessionTurn, record.mode, record.waiting?.since]);
-    const record = this.records[id];
-    let held;
-    try { if (!eligible(record)) return null; held = generation(record); } catch { return null; }
-    return async (text, noteId, guard) => {
+      record.cwd, record.engine, this.binding(record.engine), record.engineSession, record.handoff, record.compute, record.workspaceGrant, record.projectSessionTurn, record.mode, record.waiting?.since, record.last?.status, placement(record)?.identity]);
+    const record = structuredClone(this.records[id]);
+    let held, destination;
+    try { if (!eligible(record)) return null; held = generation(record); destination = placement(record); } catch { return null; }
+    const dispatch = async (text, noteId, guard) => {
       const check = current => {
         guard();
         try { if (eligible(current) && generation(current) === held) return; } catch { /* changed/unavailable binding */ }
         throw staleChat();
       };
       check(this.records[id]);
-      const accepted = await this.#say(id, { text, noteId }, undefined, undefined, { check });
+      // After native admission a request cancellation cannot undo the reserved turn. Recheck
+      // the placement itself at its first model dispatch without redirecting to another engine.
+      const beforeFirstModel = destination && ((current, binding) => {
+        const prior = { ...current, turns: record.turns };
+        if (current.id !== record.id || current.createdAt !== record.createdAt || current.lifecycleRevision !== record.lifecycleRevision
+          || fingerprint(current.engine) !== fingerprint(record.engine) || fingerprint(binding) !== fingerprint(this.binding(current.engine))
+          || placement(prior)?.identity !== destination.identity) throw staleChat();
+      });
+      const accepted = await this.#say(id, { text, noteId }, destination?.worker, undefined, { check, beforeFirstModel, checkout: destination?.checkout });
       if (!accepted.started || accepted.queued) throw Error('Bound send outcome unconfirmed.');
       return { run: accepted.run };
     };
+    if (destination) dispatch.description = JSON.stringify(destination.placement);
+    return dispatch;
   }
 
   /**
@@ -735,12 +747,12 @@ export class Hobkins {
           Object.assign(current, { state: 'working', turns: current.turns + 1, run: turnRunId(id, current.turns + 1), waiting: null, count: randomUUID() });
           // One that nothing has named yet takes its name from the first thing it is asked.
           if (current.titleBy === 'none') Object.assign(current, { title: madeTitle(asked) || current.title, titleBy: 'message' });
-          if (current.compute?.machine) admitChatTurn(state, current, asked, this.at(), noteId);
+          if (current.compute?.machine) admitChatTurn(state, current, asked, this.at(), noteId, bound?.checkout);
           return current;
         });
         if (!next) { if (bound) throw staleChat(); if (approved) throw Error('That reply approval is stale. Nothing was sent.'); continue; }
         const turnFromSender = from?.kind === 'dream' && next.origin === 'dream' && asked.trimStart().startsWith('<hobkin-dream>') ? { kind: 'dream' } : null;
-        if (!next.compute?.machine) this.startTurn(next, asked, turnFromSender, began, pictures, undefined, bound ? noteId : undefined);
+        if (!next.compute?.machine) this.startTurn(next, asked, turnFromSender, began, pictures, bound?.beforeFirstModel, bound ? noteId : undefined);
         return { started: true, queued: false, run: next.run };
       }
       if (bound) throw staleChat();

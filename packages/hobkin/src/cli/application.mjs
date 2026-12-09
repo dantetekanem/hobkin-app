@@ -1,7 +1,10 @@
 import { staleChat } from './chat-send-native.mjs';
+import { checkChatGrant } from './pool/chat.mjs';
+import { fingerprint } from './pool/profile-wire.mjs';
+import { launchPlacementPin } from './pool/launch-placement.mjs';
 import { existsSync, watch } from 'node:fs';
 import { join } from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { HobkinRuntime, MAIN_BUSY, MAX_MESSAGE_BYTES, controlWait, descendantReceipt } from './runtime.mjs';
 import { ChatImages } from './chat-images.mjs';
@@ -48,7 +51,7 @@ import { tierBinding } from './tiers.mjs';
 import { TeamsTiers } from './teams-tiers.mjs';
 import { agentSchedulesBrief, failureKey, handOffBrief, isQuietScheduledRun, isWakeBrief, jobsBrief, messagesBrief, scheduledBrief, scheduledFailure, sessionsBrief } from './wake.mjs';
 import { Hobkins, hobkinSummaries } from './hobkins.mjs';
-import { jobLifecycleAgent, staleLifecycle, stopLifecycleJob, supportsJobStop, supportsJobBinding, changeLifecycleJob, mainLifecycleAgent, lifecycleTurnTarget, stopLifecycleTurn } from './agent-lifecycle-runtime.mjs';
+import { executionGeneration, jobLifecycleAgent, staleLifecycle, stopLifecycleJob, supportsJobStop, supportsJobBinding, changeLifecycleJob, mainLifecycleAgent, lifecycleTurnTarget, stopLifecycleTurn } from './agent-lifecycle-runtime.mjs';
 import { answerRequest, takeRequests, tellRequests, turnToken } from './hobkin-tell.mjs';
 import { SCHEDULE_ENVIRONMENT, SCHEDULE_REQUESTS, scheduleAskedHere } from './agent-schedule-command.mjs';
 import { memoryHandler } from './memory-tools.mjs';
@@ -1235,7 +1238,7 @@ export class HobkinApplication {
     if (bound) {
       // Bound native user chat cannot reopen, steer, or wait for another turn. Preserve the exact words.
       bound.check();
-      const accepted = await this.runtime.send(text, bound.id, undefined, turn, undefined, 'steer', bound.check);
+      const accepted = await this.runtime.send(text, bound.id, undefined, turn, undefined, queue ?? 'steer', bound.check);
       this.hobkins.userWrote();
       this.dropUnread();
       this.requestRefresh();
@@ -1695,9 +1698,10 @@ export class HobkinApplication {
   }
 
   // Independent chat authority; no lifecycle grants or saved/history observations may send words.
-  bindChatSend(target) {
+  bindChatSend(target, request) {
     const available = () => !this.closing && !this.runner.stopped && !this.runtime.closing && !this.runtime.fault;
     if (!available()) return null;
+    if (request?.action) return this.bindChatTurn(target, request, available);
     const owned = guard => () => { guard(); if (!available()) throw staleChat(); };
     if (target === 'main:main') {
       const held = this.runtime.bindMainChat();
@@ -1712,7 +1716,7 @@ export class HobkinApplication {
     }
     if (target.startsWith('durable:')) {
       const held = this.hobkins.bindChat(target.slice('durable:'.length));
-      return held && { dispatch: (text, id, guard) => held(text, id, owned(guard)) };
+      return held && { description: held.description, dispatch: (text, id, guard) => held(text, id, owned(guard)) };
     }
     if (target.startsWith('job:')) {
       const id = target.slice('job:'.length), active = this.runtime.active.get(id);
@@ -1720,6 +1724,124 @@ export class HobkinApplication {
       if (!agent || agent.engine !== 'pi') return null;
       const held = this.runner.bindJobChat(id, active);
       return held && { dispatch: (text, noteId, guard) => held(text, noteId, owned(guard)) };
+    }
+    return null;
+  }
+
+  inspectChatTurn(target) {
+    if (target === 'main:main' && this.runtime.stoppedTurn) {
+      const run = this.runtime.stoppedTurn, generation = executionGeneration(this.runtime.stopped, this.runtime.main);
+      if (this.bindChatSend(target, { action: 'continue', run, generation })) return { run, generation, actions: ['continue'] };
+    }
+    if (target.startsWith('durable:')) {
+      const record = this.hobkins.records[target.slice(8)];
+      if (record?.state === 'waiting' && record.last?.status === 'interrupted') {
+        const run = `hobkin:${record.id}:${record.turns}`, generation = this.hobkins.lifecycleAgent(record)?.generation;
+        if (generation && this.bindChatSend(target, { action: 'continue', run, generation })) return { run, generation, actions: ['continue'] };
+      }
+    }
+    const run = target === 'main:main' ? this.runtime.mainTurn?.id : target.startsWith('durable:') ? this.hobkins.records[target.slice(8)]?.run : target.slice(4);
+    const kind = target === 'main:main' ? 'main' : 'run';
+    const held = this.stopControls().targets.find(row => row.kind === kind && row.runId === run && row.agentId === undefined);
+    if (!held?.generation) return null;
+    const actions = ['steer', 'follow-up', 'stop', 'force', 'continue'].filter(action => this.bindChatSend(target, { action, run, generation: held.generation }));
+    return { run, generation: held.generation, actions };
+  }
+
+  /** Exact native execution control, independent of lifecycle delegation. */
+  bindChatTurn(target, request, available) {
+    const { action, run, generation } = request;
+    if (action === 'continue') {
+      if (target === 'main:main') {
+        const stopped = this.runtime.stopped;
+        const held = this.runtime.bindMainChat();
+        if (!held || this.sending || this.runtime.stoppedTurn !== run || generation !== executionGeneration(stopped, this.runtime.main)) return null;
+        return { dispatch: async (text, id, guard) => {
+          const check = () => { guard(); held(); if (!available() || this.runtime.stopped !== stopped || this.runtime.stoppedTurn !== run) throw staleChat(); };
+          check();
+          const accepted = await this.send(text, undefined, [], { bound: { id, check } });
+          if (accepted?.id !== id || accepted.queued) throw Error('Bound continuation unconfirmed.');
+          return { run: id, outcome: 'accepted' };
+        } };
+      }
+      if (target.startsWith('durable:')) {
+        const record = this.hobkins.records[target.slice(8)];
+        if (record?.state !== 'waiting' || record.last?.status !== 'interrupted' || run !== `hobkin:${record.id}:${record.turns}` || this.hobkins.lifecycleAgent(record)?.generation !== generation) return null;
+        const bound = this.hobkins.bindChat(record.id);
+        return bound && { description: bound.description, dispatch: async (text, id, guard) => ({ ...await bound(text, id, () => { guard(); if (!available()) throw staleChat(); }), outcome: 'accepted' }) };
+      }
+      return null;
+    }
+    const own = () => {
+      if (target === 'main:main') return this.runtime.mainTurn?.id === run;
+      if (target.startsWith('durable:')) {
+        const record = this.hobkins.records[target.slice(8)];
+        return record?.run === run && record.state === 'working';
+      }
+      return target === `job:${run}` && Boolean(jobLifecycleAgent(this, this.runtime.active.get(run)));
+    };
+    const kind = target === 'main:main' ? 'main' : 'run';
+    const control = () => available() && own() && this.stopControls().targets.find(row => row.kind === kind && row.runId === run && row.agentId === undefined && row.generation === generation);
+    const held = control();
+    if (!held || !(action === 'force' ? held.canForce : held.canStop)) return null;
+    const check = guard => { guard(); const current = control(); if (!current || !(action === 'force' ? current.canForce : current.canStop)) throw staleChat(); };
+    if (kind !== 'main' && ['stop', 'force'].includes(action)) {
+      const agent = target.startsWith('durable:') ? this.hobkins.lifecycleAgent(this.hobkins.records[target.slice(8)]) : jobLifecycleAgent(this, this.runtime.active.get(run));
+      const intent = { action, agent, scope: 'current-run', ...(action === 'stop' ? { value: 'for-now' } : {}) };
+      if (!agent || !this.supportsLifecycle(intent)) return null;
+      return { dispatch: async (_text, _id, guard) => {
+        check(guard);
+        const result = await this.applyLifecycle(intent, () => check(guard));
+        return { run, outcome: result?.outcome === 'cancellation-requested' ? 'cancellation-requested' : 'stopped' };
+      } };
+    }
+    // Main Stop clears the native Pi queue and returns unread words to a window-owned draft.
+    // No guarded compare-and-recover operation is available on the RPC queue owner. Leave it to the composer.
+    if (target === 'main:main' && ['steer', 'follow-up'].includes(action)) {
+      const turn = this.runtime.mainTurn, method = action === 'steer' ? 'steer' : 'followUp';
+      if (this.sending || !turn?.preflight || turn.stopping || !turn.session.isStreaming || typeof turn.session[method] !== 'function') return null;
+      return { dispatch: async (text, id, guard) => {
+        const bound = () => { check(guard); if (turn !== this.runtime.mainTurn || turn.stopping || !turn.session.isStreaming) throw staleChat(); };
+        bound();
+        const accepted = await this.send(text, undefined, [], { queue: action, bound: { id, check: bound } });
+        if (accepted?.id !== id || !accepted.queued) throw Error('Bound queue outcome unconfirmed.');
+        return { run, outcome: 'queued' };
+      } };
+    }
+    if (kind === 'run' && ['steer', 'follow-up'].includes(action)) {
+      const active = this.runtime.active.get(run);
+      const durableId = target.startsWith('durable:') ? target.slice(8) : undefined;
+      const record = durableId && this.hobkins.records[durableId];
+      if (!['pi', 'claude', 'antigravity'].includes(active?.request.harness) || record && (record.compute?.machine || record.mode === 'autoresearch' || record.workspaceGrant && !record.compute)) return null;
+      if (!durableId && !jobLifecycleAgent(this, active)) return null;
+      // A local parent with remote subagents still uses the displayed native grant check on each user note.
+      const placement = current => {
+        if (!current) throw staleChat();
+        const worker = current.compute?.subagentMachine;
+        if (current.compute) checkChatGrant(this.runtime.directory, current);
+        const pin = worker && launchPlacementPin(this.runtime.directory, worker);
+        if (worker && !pin) throw staleChat();
+        return fingerprint([current.createdAt, current.cwd, current.handoff, current.compute, current.workspaceGrant, pin]);
+      };
+      let heldPlacement;
+      try { if (record) heldPlacement = placement(record); } catch { return null; }
+      const checkPlacement = () => {
+        if (!record) return;
+        try { if (placement(this.hobkins.records[durableId]) === heldPlacement) return; } catch { /* native grant changed */ }
+        throw staleChat();
+      };
+      const bound = this.runner.bindJobChat(run, active, { durableId, queue: action });
+      return bound && {
+        ...((active.request.harness === 'claude' || record?.compute?.subagentMachine) ? { description: [active.request.harness === 'claude' && 'Claude Code accepts both steering and follow-up only after the current response.', record?.compute?.subagentMachine && `Local parent with remote subagents: ${record.compute.subagentMachine.name}, revision ${record.compute.revision}`].filter(Boolean).join(' ') } : {}),
+        dispatch: async (text, id, guard) => {
+          const accepted = await bound(text, id, () => { check(guard); checkPlacement(); });
+          // Native durable say renews the inter-agent message count without changing a replacement turn.
+          if (durableId) await this.hobkins.change(records => {
+            if (records[durableId]?.run === run && this.runtime.active.get(run) === active) records[durableId].count = randomUUID();
+          });
+          return accepted;
+        },
+      };
     }
     return null;
   }

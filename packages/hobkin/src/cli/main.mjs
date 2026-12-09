@@ -164,9 +164,20 @@ export async function main(args = process.argv.slice(2), output = process.stdout
       return 0;
     }
   }
-  if (options.command === 'chat' && options.args[0] === 'send') {
+  if (options.command === 'chat' && options.args.length === 1 && ['--help', '-h', 'help'].includes(options.args[0])) {
+    output.write(UI_DRIVE_HELP);
+    output.write((await import('./chat-send.mjs')).CHAT_SEND_HELP);
+    return 0;
+  }
+  if (options.command === 'chat' && options.args[0] === 'turn') {
+    const { runChatTurn } = await import('./chat-send.mjs');
+    const result = await runChatTurn(options.root, options.args.slice(1));
+    output.write(result.help ?? `${JSON.stringify(result.result)}\n`);
+    return result.code;
+  }
+  if (options.command === 'chat' && ['send', 'steer', 'follow-up', 'stop', 'force', 'continue'].includes(options.args[0])) {
     const { runChatSend } = await import('./chat-send.mjs');
-    const sent = await runChatSend(options.root, options.args.slice(1));
+    const sent = await runChatSend(options.root, options.args.slice(1), { action: options.args[0] === 'send' ? undefined : options.args[0] });
     output.write(sent.help ?? `${JSON.stringify(sent.result)}\n`);
     return sent.code;
   }

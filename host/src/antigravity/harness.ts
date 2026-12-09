@@ -61,7 +61,7 @@ export type AntigravitySent = { disposition: 'queued'; unsent?: string[] } | { s
 
 export interface AntigravityHarnessOptions {
   onEvent?: (event: Record<string, unknown>) => void
-  onReady?: (send: (message: string | undefined, images?: ImageContent[], how?: SendHow) => Promise<AntigravitySent>) => void
+  onReady?: (send: (message: string | undefined, images?: ImageContent[], how?: SendHow, assertCurrent?: () => void) => Promise<AntigravitySent>) => void
   onControl?: (child: AntigravityChild) => void
   metricsRoot?: string
   turn?: TurnContext
@@ -844,7 +844,8 @@ async function runTurn(
     }
 
     try {
-      onReady(async (message, images, how = 'steer') => {
+      onReady(async (message, images, how = 'steer', assertCurrent) => {
+        assertCurrent?.()
         if (!promptActive || stopping || forced || !client.alive || !sessionId) {
           throw Object.assign(Error('That check has finished.'), { notQueued: true })
         }
@@ -872,7 +873,11 @@ async function runTurn(
         // Hold the delivery receipt (`message_end` role=user) until `agy` admits it so the UI shows it queued above the
         // box and session JSONL never splits an in-flight toolCall from its toolResult.
         if (!turn) throw Object.assign(Error('That check has finished.'), { notQueued: true })
-        await turn.steer(() => {
+        const selectedTurn = turn
+        await selectedTurn.steer(() => {
+          // A bound CLI note may have waited behind another ACP admission; recheck at the wire send.
+          assertCurrent?.()
+          if (assertCurrent && turn !== selectedTurn) throw Object.assign(Error('That turn changed.'), { code: 'CHAT_STALE' })
           if (stopping || forced || interruptedWith || !client.alive) {
             throw Object.assign(Error('That turn is stopping.'), { notQueued: true })
           }

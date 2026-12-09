@@ -774,7 +774,7 @@ export class HobkinRunner {
   }
 
   /** Bind to the actual tracked dispatch and inbox; a resumed run can reuse the same run ID. */
-  bindJobChat(runId, active) {
+  bindJobChat(runId, active, options) {
     const inbox = this.inboxes.get(runId), tracked = this.jobs.get(runId), controller = active?.controller, transport = active?.transport;
     const request = active?.request;
     const check = () => {
@@ -785,10 +785,10 @@ export class HobkinRunner {
     };
     try { check(); } catch { return null; }
     return async (text, noteId, guard) => {
-      const bound = { inbox, harnessId: request.harnessId, check: () => { guard(); check(); } };
-      const sent = await this.messageCheck({ scheduleId: request.scheduleId, runId, noteId, message: text }, { bound });
+      const bound = { inbox, harnessId: request.harnessId, durableId: options?.durableId, dispatchCheck: options && request.harness === 'antigravity', check: () => { guard(); check(); } };
+      const sent = await this.messageCheck({ scheduleId: request.scheduleId, runId, noteId, message: text, ...(options?.queue ? { queue: options.queue } : {}) }, { bound, durable: Boolean(options?.durableId) });
       if (!['queued', 'handled'].includes(sent?.status)) throw Error('Bound send outcome unconfirmed.');
-      return { run: runId };
+      return { run: runId, ...(options ? { outcome: sent.status === 'queued' ? 'queued' : 'accepted' } : {}) };
     };
   }
 
@@ -818,7 +818,7 @@ export class HobkinRunner {
     const current = (await this.runtime.state()).runs[run.id];
     if (bound) {
       bound.check();
-      if (current?.harnessId !== bound.harnessId || current?.status !== 'running' || current.hobkin) throw staleChat();
+      if (current?.harnessId !== bound.harnessId || current?.status !== 'running' || (bound.durableId ? current.hobkin?.id !== bound.durableId : current.hobkin)) throw staleChat();
     }
     if (current?.status !== 'running' || this.inboxes.get(run.id) !== inbox) throw notQueued('That check has finished.');
     const key = JSON.stringify([run.id, noteId]);
@@ -836,7 +836,7 @@ export class HobkinRunner {
       this.pendingNotes.set(key, { runId: run.id, noteId, text, images: pictures?.length ?? 0, userNote });
     }
     try {
-      const sent = await send(text, pictures, queue ?? 'steer');
+      const sent = await send(text, pictures, queue ?? 'steer', ...(bound?.dispatchCheck ? [bound.check] : []));
       const disposition = sent?.disposition;
       if (disposition === 'handled') this.pendingNotes.delete(key);
       const status = disposition === 'started' || disposition === 'queued' ? 'queued' : disposition === 'handled' ? 'handled' : 'unconfirmed';
@@ -856,6 +856,10 @@ export class HobkinRunner {
       await this.keepNotes(run.id, { added, takenBack: unsent, ...(bound ? { bound } : {}) });
       return { scheduleId, status, ...(unsent ? { unsent } : {}) };
     } catch (error) {
+      if (bound?.dispatchCheck && error?.code === 'CHAT_STALE') {
+        this.pendingNotes.delete(key);
+        throw error;
+      }
       if (error.commandRejected || error.notQueued === true) {
         this.pendingNotes.delete(key);
         throw notQueued(error.message);

@@ -52,6 +52,8 @@ export function SendButton({ turnRunning, canSend, stopping, onStop, onSendKey, 
             onClick={turnRunning ? onStop : undefined}
             disabled={turnRunning ? stopping : !canSend}
             aria-label={turnRunning ? stopLabel : sendLabel}
+            data-chat-stop-control={turnRunning && !stopping}
+            data-chat-interrupt-control={turnRunning && !stopping && canSend}
             className={cn(
               'grid size-8 shrink-0 place-items-center rounded-full border outline-offset-2 transition-[transform,opacity,background-color,border-color,color] duration-[140ms] ease-out active:scale-[0.97]',
               LOOK[look],
@@ -100,13 +102,14 @@ function TurnEntry({ label, keys, disabled, onClick }: { label: string; keys: Re
  * What the user sent that waits for the running turn, a quiet line each with how it waits, newest last, until the turn
  * reads it. Alt+Up brings them back into the box, as Pi's does.
  */
-export function QueuedRows({ rows, className }: { rows: readonly QueuedRow[]; className?: string }) {
+export function QueuedRows({ rows, owner, className }: { rows: readonly QueuedRow[]; owner?: string; className?: string }) {
   return (
-    <ul aria-label="Waiting for this turn" className={cn('flex flex-col px-3', className)}>
+    <ul data-chat-queue-target={owner} aria-label="Waiting for this turn" className={cn('flex flex-col px-3', className)}>
       <AnimatePresence initial={false}>
         {rows.map((row, index) => (
           <motion.li
             key={row.key}
+            data-chat-queued-entry={row.key}
             initial={{ opacity: 0, transform: 'translateY(4px)' }}
             animate={{ opacity: 1, transform: 'translateY(0px)', transition: spring.alive }}
             exit={{ opacity: 0, transition: tween.exit }}

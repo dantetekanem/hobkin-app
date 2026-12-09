@@ -48,6 +48,23 @@ test('bound confirmation, exact receipt, replay and changed content', async () =
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
+test('native destination too large to show exactly is refused before confirmation or dispatch', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'chat-context-'))
+  const seat = { home: root, dataRoot: root, epoch: 'epoch' }
+  let description = '', confirms = 0, dispatches = 0
+  const control = new ChatSend({ capture: () => seat, bind: () => ({ description,
+    dispatch: async (_text, id) => { dispatches++; return { run: id } },
+  }), confirm: async () => { confirms++; return true } })
+  try {
+    // First exceeds the raw byte bound, second exceeds the expanded printable bound.
+    for (const [requestId, context] of [['raw', 'x'.repeat(2001)], ['escaped', '\u202e'.repeat(600)]]) {
+      description = context
+      assert.equal((await control.run({ ...request, requestId }, seat, new AbortController().signal)).status, 'unsupported')
+    }
+    assert.equal(confirms, 0); assert.equal(dispatches, 0)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
 test('replay is durable across control recreation and data root change; queued home change cannot dispatch', async () => {
   const root = mkdtempSync(join(tmpdir(), 'chat-replay-'))
   let seat = { home: root, dataRoot: root, epoch: 'epoch' }, calls = 0, confirms = 0

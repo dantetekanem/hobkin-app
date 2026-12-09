@@ -242,7 +242,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
           is taller than it: its head rises beside that line without making any row taller (`face-place.ts`). */}
       <div className="conversation-rail grid grid-cols-[auto_minmax(0,1fr)]">
         <StatusLine reason={ready ? null : availability.reason} problem={problem} said={said} turnRunning={turnRunning} typing={text.length > 0 || attachments.length > 0} stopArmed={stopArmed} stopping={stopping} />
-        <QueuedRows rows={queued} className="col-start-2 row-start-2 pr-[7px] pl-4" />
+        <QueuedRows owner="main:main" rows={queued} className="col-start-2 row-start-2 pr-[7px] pl-4" />
         <div className="contents">
           <ChatAvatar followWithin={followWithin} typing={text.length > 0} />
           <div className="relative col-start-2 row-start-4 min-w-0">

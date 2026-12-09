@@ -292,3 +292,31 @@ test('Hobkins.say surfaces rejected Antigravity steers and serializes rapid corr
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('a bound chat steer rechecks the exact owner at delayed ACP submission, not just queue entry', async () => {
+  const root=mkdtempSync(join(tmpdir(),'hobkin-bound-acp-admission-')), logFile=join(root,'rpc.jsonl'), brainDir=join(root,'brain')
+  writeFileSync(logFile,'')
+  const agy=makeAdmissionAgy(root,logFile,brainDir), kept=new KeptAcpSessions()
+  let send!:Parameters<NonNullable<AntigravityHarnessOptions['onReady']>>[0]
+  let started!:()=>void
+  const began=new Promise<void>(resolve=>{started=resolve})
+  const work=runAntigravityHarness({id:'bound-guard',cwd:root,prompt:'WAIT_FOR_STEER initial task',sessionFile:join(root,'session.jsonl')}, {
+    onReady: value=>{send=value},onEvent:event=>{if(event.type==='tool_execution_start')started()},
+  }, {agy,brainDir,settings:{...ANTIGRAVITY_DEFAULTS,model:'gemini-4-neon',effort:'high',permissions:'all'},title:'Fixture only',directions:'',ask:async()=>null,durable:true,kept})
+  try {
+    await began
+    const first=send('FIRST accepted steering',undefined,'steer')
+    await waitForLog(logFile,lines=>lines.some(row=>row.type==='request'&&row.text?.includes('FIRST accepted steering')===true))
+    let current=true,checks=0
+    const late=send('STALE never submit this',undefined,'steer',()=>{checks++;if(!current)throw Object.assign(Error('Selected dispatch was replaced.'),{code:'CHAT_STALE'})})
+    // The first request is still awaiting its fake ACP handoff. The second entered the adapter, but cannot write yet.
+    current=false
+    await assert.rejects(late,(error:unknown)=>Boolean(error&&typeof error==='object'&&'code' in error&&error.code==='CHAT_STALE'))
+    assert.equal(checks,2)
+    assert.deepEqual(await first,{disposition:'queued'})
+    assert.equal((await work).status,'completed')
+    assert.equal(records(logFile).some(row=>row.type==='request'&&row.text?.includes('STALE never submit this')),false)
+  } finally {
+    await work.catch(()=>{});kept.closeAll();rmSync(root,{recursive:true,force:true})
+  }
+})

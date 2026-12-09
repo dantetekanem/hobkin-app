@@ -1,12 +1,13 @@
 import { timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { ChatSend, isChatRequest, type ChatSeat, type ChatResult } from './chat-send.ts'
+import { ChatSend, chatTarget, isChatRequest, type ChatSeat, type ChatResult } from './chat-send.ts'
 
 const MAX_BODY = 16_384
 export function chatSendHttp(token: string, capture: () => ChatSeat | null, control: ChatSend, inputTimeoutMs = 2000) {
   const expected = Buffer.from(`Bearer ${token}`)
   return (request: IncomingMessage, response: ServerResponse): boolean => {
-    if (request.url !== '/chat/send') return false
+    const inspecting = request.url === '/chat/turn'
+    if (!inspecting && request.url !== '/chat/send') return false
     const reply = (status: number, body: ChatResult) => {
       if (!response.destroyed && !response.writableEnded) response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' }).end(JSON.stringify(body))
     }
@@ -38,6 +39,11 @@ export function chatSendHttp(token: string, capture: () => ChatSeat | null, cont
       const text = Buffer.concat(chunks, bytes).toString('utf8'); finish()
       let body: unknown
       try { body = JSON.parse(text) } catch { reject(400); return }
+      if (inspecting) {
+        if (!body || typeof body !== 'object' || Object.keys(body).length !== 1 || !('target' in body) || typeof body.target !== 'string' || !chatTarget.test(body.target)) { reject(400); return }
+        try { const result = control.inspect(body.target, seat); reply(result.status === 'accepted' ? 200 : 409, result) } catch { reject(503, 'unknown') }
+        return
+      }
       if (!isChatRequest(body)) { reject(400); return }
       if (!response.destroyed) void control.run(body, seat, stop.signal).then(result => reply(result.status === 'accepted' ? 200 : result.status === 'unknown' ? 503 : 409, result), () => reject(503, 'unknown'))
     })

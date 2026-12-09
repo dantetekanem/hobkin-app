@@ -538,7 +538,7 @@ export async function runUiDrive(root, { action, json }) {
   if (view.home) lines.push(JSON.stringify(view.home,null,2));
   if (view.link) lines.push(`Link: ${view.link.kind} (${view.link.status})${view.link.status === 'handoff' ? ' — confirm in Hobkin; nothing opened yet.' : ''}`);
   if (view.file) lines.push(`File: ${view.file.path} (${view.file.status})`);
-  if (view.chat) lines.push(`Composer: ${view.chat.target}`, JSON.stringify(view.chat));
+  if (view.chat) { lines.push(`Composer: ${view.chat.target}`, JSON.stringify(view.chat)); if (view.chat.noEffect) lines.push('Native handoff only: this command did not send, stop, or dequeue anything.'); }
   if (view.history) lines.push(`History: ${view.history.id ?? 'list'}`);
   if (view.reportBrowse) lines.push(JSON.stringify(view.reportBrowse,null,2));
   if (view.report) lines.push(view.report.part === 'pending-delete' ? `Report: ${view.report.id}  Pending deletion; undo by ${new Date(view.report.until).toISOString()}` : `Report: ${view.report.id}  Part: ${view.report.part}`);

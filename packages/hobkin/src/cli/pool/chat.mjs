@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
 import { turnRunId, turnSchedule } from '../hobkin-ids.mjs';
@@ -91,13 +91,26 @@ export function checkRemoteWords(text, images) {
   if (text?.trimStart().startsWith('/')) throw Error('External chat does not support slash commands.');
 }
 
+// For a confirmed waiting send, pin the actual local checkout independently of the
+// persisted worker grant. Empty workspaces intentionally have no local checkout.
+export function chatCheckoutIdentity(record) {
+  if (record.compute.workspace?.source === 'empty') return fingerprint(null);
+  const path = realpathSync(record.cwd), stat = statSync(path);
+  if (!stat.isDirectory()) throw Error('The approved checkout is unavailable.');
+  return fingerprint([path, stat.dev, stat.ino]);
+}
+function checkChatCheckout(record, run) {
+  if (run.chatCheckoutIdentity !== undefined && run.chatCheckoutIdentity !== chatCheckoutIdentity(record)) throw Error('The approved checkout changed. Nothing was sent.');
+}
+
 // The thread pointer, user words and pool id commit together. No local agent is admitted or warmed.
-export function admitChatTurn(state, record, asked, at, noteId) {
+export function admitChatTurn(state, record, asked, at, noteId, confirmedCheckout) {
   const { binding, thread } = record.compute;
   const turn = record.turns;
   state.runs[record.run] = { id: record.run, kind: 'background', scheduleId: turnSchedule(record.id), title: record.title,
     cwd: record.cwd, ...binding, hobkin: { id: record.id, turn, asked, ...(noteId ? { noteId } : {}) },
     ...(record.workspaceGrant ? { workspaceGrant: record.workspaceGrant } : {}),
+    ...(confirmedCheckout ? { chatCheckoutIdentity: confirmedCheckout } : {}),
     poolChatJob: chatTurnJobId(thread, threadTurn(record.compute, turn)), status: 'running', cost: null, startedAt: at };
 }
 
@@ -155,6 +168,8 @@ export function checkEmptyChatSource(root, record, run) {
 export function checkWorkspaceDispatch(root, job, state) {
   const run = state.runs[job.caller?.run], record = state.hobkins?.[run?.hobkin?.id];
   checkWorkspaceTurn(root, record, run);
+  checkChatGrant(root, record);
+  checkChatCheckout(record, run);
   if (record.state !== 'working' || run.status !== 'running' || run.poolChatStopping) throw Error('This window turn is no longer accepting dispatch.');
   if (record.handoff?.run === run.id && resolveRevision(record.cwd, 'HEAD') !== record.compute.revision) throw Error('The approved project revision changed before transfer.');
   checkPrior(root, record, run, profileOf(record.compute, record.turns), job);
@@ -165,6 +180,7 @@ export function chatJob(root, record, run) {
   const { machine, project, revision } = record.compute;
   const profile = profileOf(record.compute, run.hobkin.turn);
   if (record.compute.workspace || boundPlainChat(record.compute) || record.workspaceGrant || run.workspaceGrant) checkWorkspaceTurn(root, record, run);
+  checkChatCheckout(record, run);
   const id = run.poolChatJob;
   const prior = storedJob(root, id);
   if (prior) {
