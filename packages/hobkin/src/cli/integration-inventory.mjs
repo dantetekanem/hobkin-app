@@ -7,7 +7,10 @@ export const INTEGRATION_INVENTORY_HELP = `  integrations list [--active|--pause
   integrations show ID [--json]  inspect one integration
   integrations capabilities ID [--json]  inspect declared, available, and currently observed window capabilities
   integrations enable|disable ID [--preview] [--json]  inspect or request a runtime change; approval required for changes
+  integrations controls ID --screen SCREEN [--json]  observe declared controls of the currently mounted reviewed screen
+  integrations choose ID REF --screen SCREEN [--json]  use an offered navigation-only reference; human-only controls cannot be invoked
   integrations menu show|hide ID --screen SCREEN [--json]  request a per-screen menu preference
+  Reviewed controls require the exact already open screen (open integration ID --screen SCREEN). Read does not navigate; choose uses a fresh opaque reference; neither operation invokes integration commands or accepts input values. Screen reports and acknowledgments come from the reviewed frame, not its DOM.
   Integration commands accept --home directory. Capabilities read the host and, if attestable, the current visible window; never open or focus it. Otherwise window facts remain unobserved.
 `;
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -18,15 +21,15 @@ const help = ['help', '--help', '-h'];
 const commandError = () => { throw Error('Invalid integrations command. Run hobkin integrations --help.'); };
 
 export function parseIntegrationInventory(args) {
-  if (args.length === 1 && help.includes(args[0]) || args.length === 2 && ['list', 'show', 'capabilities', 'enable', 'disable', 'menu'].includes(args[0]) && help.includes(args[1])) return { help: true };
+  if (args.length === 1 && help.includes(args[0]) || args.length === 2 && ['list', 'show', 'capabilities', 'enable', 'disable', 'menu', 'controls', 'choose'].includes(args[0]) && help.includes(args[1])) return { help: true };
   const [command, ...words] = args;
   const takeId = () => {
     const id = words.shift();
     if (typeof id !== 'string' || !idPattern.test(id)) commandError();
     return id;
   };
-  if (!['list', 'show', 'capabilities', 'enable', 'disable', 'menu'].includes(command)) commandError();
-  let id, visible, screen, json = false, preview = false, filter;
+  if (!['list', 'show', 'capabilities', 'enable', 'disable', 'menu', 'controls', 'choose'].includes(command)) commandError();
+  let id, visible, screen, ref, json = false, preview = false, filter;
   if (command === 'menu') {
     const verb = words.shift();
     if (!['show', 'hide'].includes(verb)) commandError();
@@ -36,16 +39,17 @@ export function parseIntegrationInventory(args) {
     id = takeId();
     if (!integrationId.test(id)) commandError();
   }
+  if (command === 'choose') { ref = words.shift(); if (typeof ref !== 'string' || !/^reviewed:[a-f0-9-]{36}$/.test(ref)) commandError(); }
   while (words.length) {
     const flag = words.shift();
     if (flag === '--json' && !json) json = true;
     else if (command === 'list' && !filter && ['--active', '--paused'].includes(flag)) filter = flag;
-    else if (command === 'menu' && flag === '--screen' && !screen) screen = takeId();
+    else if (['menu','controls','choose'].includes(command) && flag === '--screen' && !screen) screen = takeId();
     else if (['enable', 'disable'].includes(command) && flag === '--preview' && !preview) preview = true;
     else commandError();
   }
-  if (command === 'menu' && !screen) commandError();
-  return { command, id, filter, json, screen, visible, preview };
+  if (['menu','controls','choose'].includes(command) && !screen) commandError();
+  return { command, id, filter, json, screen, visible, preview, ref };
 }
 
 async function verifiedHome(root) {
@@ -61,9 +65,10 @@ const printJson = value => `${JSON.stringify(value)}\n`;
 const controlFailures = new Set(['invalid', 'forbidden', 'unauthorized', 'unavailable', 'stale', 'cancelled', 'busy', 'unconfirmed', 'awaiting-user']);
 
 export async function runIntegrationInventory(root, args, { observeBrowserGuidance = false } = {}) {
-  const { command, id, filter, json, screen, visible, preview, help: wantsHelp } = parseIntegrationInventory(args);
+  const { command, id, filter, json, screen, visible, preview, ref, help: wantsHelp } = parseIntegrationInventory(args);
   if (wantsHelp) return INTEGRATION_INVENTORY_HELP;
   const home = await verifiedHome(root);
+  if (command === 'controls' || command === 'choose') return runUiDrive(home, { action: { kind: 'shell', op: `integration-${command}`, id, screen, ...(command === 'choose' ? {ref} : {}) }, json });
   if (command === 'menu') return runUiDrive(home, { action: { kind: 'shell', op: 'integration-menu', id, screen, visible }, json });
   let address;
   try { address = JSON.parse(await readFile(join(home, 'client', 'host.json'), 'utf8')); }

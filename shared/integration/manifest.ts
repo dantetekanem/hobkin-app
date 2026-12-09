@@ -12,6 +12,15 @@ import type { CommandDefinition } from '../commands/registry.ts'
 /** An id is the folder's name. It names the integration's commands (`<id>.<name>`), its slice of the state, and its keys. */
 export const INTEGRATION_ID = /^[a-z][a-z0-9-]{0,31}$/
 
+/** A static declaration reviewed with an external screen's bundle, never a command or an assertion of live readiness. */
+export const REVIEWED_CONTROL_ROLES = ['tab', 'drilldown', 'reveal', 'cancel', 'private-input', 'audio-permission', 'external-owner'] as const
+export type ReviewedControlRole = typeof REVIEWED_CONTROL_ROLES[number]
+export interface ReviewedControlDescriptor {
+  readonly id: string
+  readonly label: string
+  readonly role: ReviewedControlRole
+}
+
 /** A screen of its own in the menu, after Work. The user can take it out of the menu, and the spotlight still finds it. */
 export interface IntegrationScreen {
   /** Unique across the app, and never a core screen's id. */
@@ -21,6 +30,8 @@ export interface IntegrationScreen {
   line: string
   /** Other names it is found by in the spotlight. */
   keywords: readonly string[]
+  /** External reviewed screens only: fixed, non-private labels and ids. No live values, targets, arguments or permissions. */
+  controls?: readonly ReviewedControlDescriptor[]
 }
 
 export interface IntegrationManifest {

@@ -25,7 +25,9 @@ async function fixture(t: TestContext, timeoutMs = 5000, inputTimeoutMs = 2000) 
   symlinkSync(home, root)
   let epoch: string | null = 'first-owner'
   const integrations = new Set(['fixture'])
-  const drive = new UiDrive({ root, captureEpoch: () => epoch, integrationActive: id => integrations.has(id), timeoutMs })
+  const descriptors = [{id:'one',label:'Twin',role:'tab' as const},{id:'two',label:'Twin',role:'tab' as const},{id:'private',label:'Private',role:'private-input' as const}]
+  let reviewedLifetime = new AbortController()
+  const drive = new UiDrive({ root, reviewedScreenLifetime:(id,screen)=>id==='fixture' && screen==='fixture.one' && integrations.has(id) ? reviewedLifetime.signal : undefined, captureEpoch: () => epoch, integrationActive: id => integrations.has(id), reviewedControls:(id,screen)=>id==='fixture' && screen==='fixture.one' ? descriptors : undefined, timeoutMs })
   const token = createToken()
   const server = await listen({ port: 0, token, origins: [APP_ORIGIN], dev: false, serve: uiDriveHttp(token, drive, inputTimeoutMs), onConnection: (socket, request) => {
     drive.open(socket, request.url)
@@ -59,7 +61,7 @@ async function fixture(t: TestContext, timeoutMs = 5000, inputTimeoutMs = 2000) 
     assert.equal(response.headers.get('cache-control'), 'no-store')
     return { status: response.status, result: await response.json() }
   }
-  return { home, root, address, window, post, integrations, changeOwner: (next: string | null) => { epoch = next } }
+  return { home, root, address, window, post, integrations, replaceReviewedPart:()=>{reviewedLifetime.abort(); reviewedLifetime=new AbortController()}, changeOwner: (next: string | null) => { epoch = next } }
 }
 
 async function requested(socket: WebSocket) {
@@ -681,4 +683,54 @@ test('exact dashboard receipt cannot attest another durable id, covered view or 
   for(const bad of [{...selected,autoresearch:{...autoresearch,id:'ffffffff'}},{...selected,autoresearch:{...autoresearch,resume:null}},{...selected,autoresearch:{...autoresearch,phase:'on'}},{...selected,overlayStack:['dialog']},{...selected,controls:[]}]) assert.equal((await run(action,bad)).ok,false)
   assert.equal((await run({kind:'state'},selected)).ok,false)
   assert.equal(isUiDriveAction({...action,id:'main:main'}),false)
+})
+
+
+test('reviewed controls are closed, request-only, declared and reference-bound to a single admitted seat',async t=>{
+  const f=await fixture(t)
+  const socket=await f.window()
+  const route={id:'fixture',screen:'fixture.one'}, read={kind:'shell',op:'integration-controls',...route}
+  const ref='reviewed:11111111-1111-4111-8111-111111111111', choose={kind:'shell',op:'integration-choose',...route,ref}
+  const row={id:'one',label:'Twin',role:'tab',state:'available',ref}
+  const projection={...route,status:'observed',controls:[row,{id:'private',label:'Private',role:'private-input',state:'human-only'}]}
+  const observation={screen:'integration-screen',revision:5,visible:true,focus:null,selection:null,overlay:null,overlayStack:[],integrationControls:projection}
+  const response=async(action:object,observed:object,ok:boolean)=>{
+    const next=requested(socket), pending=f.post({v:1,action}); const req=await next
+    answer(socket,req.id,{ok:true,view:observed}); const result=(await pending).result
+    assert.equal(result.ok,ok,JSON.stringify(result)); if(!ok) assert.equal(result.view,undefined)
+  }
+  const refused=async(action:object)=>{ const result=(await f.post({v:1,action})).result; assert.equal(result.ok,false) }
+  await refused(choose); await refused({...choose,ref:'one'}); await refused({...read,command:'generic'})
+  for(const bad of [
+    {...projection,status:'not-opted-in',controls:[]},
+    {...projection,controls:[{...row,label:'private runtime text'}]},
+    {...projection,controls:[{...row,id:'undeclared'}]},
+    {...projection,controls:[{...row,value:'private'}]},
+    {...projection,controls:[row,row]},
+    {...projection,controls:[{id:'private',label:'Private',role:'private-input',state:'human-only',ref}]},
+    {...projection,controls:[{id:'private',label:'Private',role:'tab',state:'available',ref}]},
+  ]) await response(read,{...observation,integrationControls:bad},false)
+  await response(read,{...observation,overlayStack:['dialog']},false)
+  await response({kind:'state'},observation,false)
+  await response(read,observation,true)
+  await refused({...choose,screen:'other'})
+  await refused(choose) // The offer is one-use even after a failed choice.
+  const navigation={...observation,integrationControls:{...projection,controls:[{id:'one',label:'Twin',role:'tab',state:'selected'}]},integrationNavigation:{ref,status:'acknowledged'}}
+  await response(read,observation,true)
+  await response(choose,navigation,true)
+  await refused(choose)
+  await response(read,observation,true)
+  f.replaceReviewedPart()
+  await refused(choose) // Same bytes and still running, but an old active instance.
+  await response(read,observation,true)
+  const pendingRead=requested(socket), readResult=f.post({v:1,action:read}); const readReq=await pendingRead
+  f.replaceReviewedPart(); answer(socket,readReq.id,{ok:true,view:observation})
+  assert.equal((await readResult).result.error.code,'stale')
+  await response(read,observation,true)
+  const pendingChoose=requested(socket), chooseResult=f.post({v:1,action:choose}); const chooseReq=await pendingChoose
+  f.replaceReviewedPart(); answer(socket,chooseReq.id,{ok:true,view:navigation})
+  assert.equal((await chooseResult).result.error.code,'stale')
+  await refused(choose)
+  await response(read,observation,true)
+  await response(choose,{...navigation,integrationNavigation:{ref:'reviewed:22222222-2222-4222-8222-222222222222',status:'acknowledged'}},false)
 })

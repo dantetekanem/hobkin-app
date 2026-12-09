@@ -1,3 +1,4 @@
+import type { ReviewedControlDescriptor } from '#shared/integration/manifest.ts'
 import { isBackupWindowAction, matchesBackupWindow } from 'hobkin/src/cli/backup-window-contract.mjs'
 import { isPresentationAction, matchesPresentationView, presentationNouns } from 'hobkin/src/cli/presentation-settings-contract.mjs'
 import { isAutoresearchLaunch, matchesAutoresearchLaunch } from 'hobkin/src/cli/autoresearch-launch-contract.mjs'
@@ -68,6 +69,7 @@ interface WindowSeat {
   chrome: { owner: string; revision: string; expires: number; available: readonly string[] } | null
   /** Most recent YOLO inspection, bound to this seat and its observed project context. */
   yoloChoices: YoloChoiceOffer | null
+  reviewedOffer?: { id:string; screen:string; declaration:string; lifetime:AbortSignal; refs:readonly string[] }
 }
 
 type YoloChoiceOffer = { home:string; epoch:string; revision:number; project:string|null; targets:readonly Pick<YoloTarget,'ref'|'kind'|'target'|'effect'>[] }
@@ -77,6 +79,8 @@ interface Pending {
   seat: WindowSeat
   request: UiDriveRequest
   beforeLayout: LayoutReceipt | null
+  reviewedDeclaration?: string
+  reviewedLifetime?: AbortSignal
   canonicalHome: string
   epoch: string
   yoloOffer?: YoloChoiceOffer
@@ -127,6 +131,11 @@ function shellReceiptError(action: UiDriveShellAction, view: UiDriveView): UiDri
     case 'type': case 'hover': return view.effect === action.op && view.surface === 'spotlight' && view.controls ? undefined : 'unavailable'
     case 'scroll': return view.effect === action.op && (action.direction === 'up' || action.direction === 'down') && view.surface === 'spotlight' && view.controls ? undefined : 'unavailable'
     case 'press': return view.effect === action.op && action.key === 'Escape' && !view.overlay ? undefined : 'unavailable'
+    case 'integration-controls': case 'integration-choose': {
+      const control = view.integrationControls
+      if (!control || control.id !== action.id || control.screen !== action.screen) return 'stale'
+      return action.op === 'integration-controls' ? view.integrationNavigation ? 'invalid' : undefined : control.status === 'observed' && view.integrationNavigation?.ref === action.ref ? undefined : 'unavailable'
+    }
     case 'integration-capabilities': return view.integrationCapabilities?.integration === action.id ? undefined : 'stale'
     case 'integration-menu': {
       const menu = view.integrationMenu
@@ -159,6 +168,8 @@ export class UiDrive {
   private readonly captureEpoch: () => string | null
   private readonly historyEpoch?: () => string | null
   private readonly integrationActive?: (id: string) => boolean
+  private readonly reviewedScreenLifetime?: (id:string, screen:string)=>AbortSignal|undefined
+  private readonly reviewedControls?: (id:string, screen:string) => readonly ReviewedControlDescriptor[] | undefined
   private readonly goalBinding?: (action: Extract<UiDriveAction,{kind:'open-goal-window'}>) => GoalBinding | null
   private readonly workflowGuard?: (action:WorkflowTargetAction)=>((returning?:boolean,candidate?:unknown)=>boolean)|null
   private readonly workflowObservations?: WorkflowObservations
@@ -169,11 +180,13 @@ export class UiDrive {
   private pending: Pending | null = null
   private closed = false
 
-  constructor({ root, captureEpoch, historyEpoch, integrationActive, collectionLifetime, workflowGuard, workflowObservations, goalBinding, timeoutMs = UI_DRIVE_TIMEOUT_MS }: { root: string; captureEpoch: () => string | null; historyEpoch?: () => string | null; integrationActive?: (id: string) => boolean; collectionLifetime?: (id: string, collection: string) => AbortSignal | undefined; workflowGuard?: (action:WorkflowTargetAction)=>((returning?:boolean,candidate?:unknown)=>boolean)|null; workflowObservations?: WorkflowObservations; goalBinding?: (action: Extract<UiDriveAction,{kind:'open-goal-window'}>) => GoalBinding | null; timeoutMs?: number }) {
+  constructor({ root, captureEpoch, historyEpoch, integrationActive, reviewedControls, reviewedScreenLifetime, collectionLifetime, workflowGuard, workflowObservations, goalBinding, timeoutMs = UI_DRIVE_TIMEOUT_MS }: { root: string; captureEpoch: () => string | null; historyEpoch?: () => string | null; integrationActive?: (id: string) => boolean; reviewedControls?: (id:string, screen:string) => readonly ReviewedControlDescriptor[] | undefined; reviewedScreenLifetime?: (id:string, screen:string)=>AbortSignal|undefined; collectionLifetime?: (id: string, collection: string) => AbortSignal | undefined; workflowGuard?: (action:WorkflowTargetAction)=>((returning?:boolean,candidate?:unknown)=>boolean)|null; workflowObservations?: WorkflowObservations; goalBinding?: (action: Extract<UiDriveAction,{kind:'open-goal-window'}>) => GoalBinding | null; timeoutMs?: number }) {
     this.root = root
     this.captureEpoch = captureEpoch
     this.historyEpoch = historyEpoch
     this.integrationActive = integrationActive
+    this.reviewedControls = reviewedControls
+    this.reviewedScreenLifetime = reviewedScreenLifetime
     this.workflowGuard=workflowGuard
     this.workflowObservations=workflowObservations
     this.collectionLifetime = collectionLifetime
@@ -185,8 +198,15 @@ export class UiDrive {
   /** A window may still show a part after it has stopped in the host. Check on both sides of the round trip. */
   private currentIntegration(action: UiDriveAction): boolean {
     if (action.kind === 'open-collection') return true // Exact collection admission is pinned separately.
-    if (action.kind !== 'shell' || !(action.op === 'integration-capabilities' || action.op === 'integration-menu' || (action.op === 'open-target' && action.target === 'integration'))) return true
+    if (action.kind !== 'shell' || !(action.op === 'integration-capabilities' || action.op === 'integration-menu' || action.op === 'integration-controls' || action.op === 'integration-choose' || (action.op === 'open-target' && action.target === 'integration'))) return true
     try { return this.integrationActive?.(action.id) === true } catch { return false }
+  }
+
+  private admittedReviewedScreen(id:string, screen:string):AbortSignal|undefined {
+    try {
+      const lifetime = this.reviewedScreenLifetime?.(id,screen)
+      return lifetime?.aborted === false ? lifetime : undefined
+    } catch { return undefined }
   }
 
   private admittedCollection(action: Extract<UiDriveAction, {kind: 'open-collection'}>): AbortSignal | undefined {
@@ -264,6 +284,17 @@ export class UiDrive {
     if (!target) return uiDriveFailure('no-window')
     const [socket, seat] = target
     if (this.pending || seat.outstanding) return uiDriveFailure('unavailable')
+    const reviewedOffer = seat.reviewedOffer
+    seat.reviewedOffer = undefined // A fresh read is required after any request.
+    let reviewedDeclaration: string | undefined
+    let reviewedLifetime: AbortSignal | undefined
+    if (action.kind === 'shell' && (action.op === 'integration-controls' || action.op === 'integration-choose')) {
+      if (!this.reviewedControls) return uiDriveFailure('unavailable')
+      reviewedLifetime = this.admittedReviewedScreen(action.id,action.screen)
+      if (!reviewedLifetime) return uiDriveFailure('stale')
+      reviewedDeclaration = JSON.stringify(this.reviewedControls(action.id, action.screen) ?? null)
+      if (action.op === 'integration-choose' && (!reviewedOffer || reviewedOffer.id !== action.id || reviewedOffer.screen !== action.screen || reviewedOffer.declaration !== reviewedDeclaration || reviewedOffer.lifetime !== reviewedLifetime || reviewedOffer.lifetime.aborted || !reviewedOffer.refs.includes(action.ref))) return uiDriveFailure('stale')
+    }
     const observedYoloChoices = seat.yoloChoices
     seat.yoloChoices = null // Consume the offer before any later validation can fail.
     const epoch = this.captureEpoch()
@@ -300,10 +331,11 @@ export class UiDrive {
       if (!canApplyLayout(action, beforeLayout)) return uiDriveFailure('unavailable')
     }
     seat.layout = null // Even a failed or timed-out request cannot reuse an earlier observation.
+    if (action.kind === 'shell' && (action.op === 'integration-controls' || action.op === 'integration-choose') && (!reviewedLifetime || reviewedLifetime.aborted || this.admittedReviewedScreen(action.id,action.screen) !== reviewedLifetime)) return uiDriveFailure('stale')
     const expires = performance.now() + this.timeoutMs
     const request: UiDriveRequest = { type: 'ui-request', id: randomUUID(), windowId: seat.id, home: this.root, action, expiresAt: Date.now() + this.timeoutMs }
     return new Promise(resolve => {
-      const call: Pending = { socket, seat, request, beforeLayout, canonicalHome, epoch, yoloOffer, resolve, expires, collectionLifetime, goalBinding, workflowGuard:workflowGuard??undefined,
+      const call: Pending = { reviewedDeclaration, reviewedLifetime, socket, seat, request, beforeLayout, canonicalHome, epoch, yoloOffer, resolve, expires, collectionLifetime, goalBinding, workflowGuard:workflowGuard??undefined,
         timer: setTimeout(() => this.finish(call, uiDriveFailure('timeout')), this.timeoutMs),
       }
       this.pending = call
@@ -325,6 +357,7 @@ export class UiDrive {
     const epoch = this.captureEpoch()
     if (socket.readyState !== socket.OPEN || seat.epoch !== epoch || (action.kind === 'shell' && action.op === 'integration-capabilities' && action.epoch !== epoch) || this.home !== call.canonicalHome || !this.currentIntegration(action)) return fail('stale')
     if ((action.kind === 'history-window' || action.kind === 'chat-window' || action.kind === 'question-window') && (!epoch || this.historyEpoch?.() !== epoch)) return fail('stale')
+    if (action.kind === 'shell' && (action.op === 'integration-controls' || action.op === 'integration-choose') && (!call.reviewedLifetime || call.reviewedLifetime.aborted || this.admittedReviewedScreen(action.id,action.screen) !== call.reviewedLifetime)) return fail('stale')
     if (action.kind === 'open-collection' && (!call.collectionLifetime || call.collectionLifetime.aborted || this.admittedCollection(action) !== call.collectionLifetime)) return fail('stale')
     if (bytesOf(raw) > 64 * 1024 || Object.keys(message).length !== 4) return fail('invalid')
     if (message.ok === false) {
@@ -583,6 +616,15 @@ export class UiDrive {
     const pin = action.kind === 'shell' && action.op === 'integration-menu'
     const inspect = action.kind === 'shell' && action.op === 'integration-capabilities'
     if ((view.integrationRoute && !namedOpen) || (view.integrationMenu && !pin) || (view.integrationCapabilities && !inspect)) return fail('invalid')
+    const reviewed = action.kind === 'shell' && (action.op === 'integration-controls' || action.op === 'integration-choose')
+    if (Boolean(view.integrationControls) !== reviewed || (view.integrationNavigation && (!reviewed || action.op !== 'integration-choose'))) return fail('invalid')
+    if (reviewed) {
+      if (!this.reviewedControls) return fail('unavailable')
+      const projection = view.integrationControls!
+      const declaration = this.reviewedControls(action.id, action.screen)
+      if (call.reviewedDeclaration !== JSON.stringify(declaration ?? null)) return fail('stale')
+      if (projection.id !== action.id || projection.screen !== action.screen || (projection.status === 'not-opted-in') !== (declaration === undefined) || projection.controls.some(row => !declaration?.some(control => control.id === row.id && control.label === row.label && control.role === row.role))) return fail('invalid')
+    }
     const spotScope = inspect && view.integrationCapabilities?.scope === 'spotlight' // exact sole surface checked by isUiDriveView
     if ((namedOpen || pin || (inspect && !spotScope)) && (view.overlay || view.overlayStack?.length || view.surface || view.screen === 'unavailable' || view.screen === 'connect')) return fail('unavailable')
     if (!view.visible && action.kind !== 'state') return fail('unavailable')
@@ -607,6 +649,7 @@ export class UiDrive {
     if (action.kind === 'read' && !view.controls) return fail('invalid')
     if (view.revision < seat.revision || (action.kind === 'open' && view.screen !== action.screen)) return fail('stale')
     seat.revision = view.revision
+    if (reviewed && action.op === 'integration-controls' && view.integrationControls?.status === 'observed' && call.reviewedDeclaration && call.reviewedLifetime) seat.reviewedOffer = {id:action.id,screen:action.screen,declaration:call.reviewedDeclaration,lifetime:call.reviewedLifetime,refs:view.integrationControls.controls.flatMap(row=>row.ref ? [row.ref] : [])}
     const observed = view.visible ? { ...view, selection: view.overlay || view.overlayStack?.length ? null : view.selection } : { screen: view.screen, revision: view.revision, visible: false, focus: null, overlay: null, selection: null }
     this.finish(call, { ok: true, windowId: seat.id, home: call.canonicalHome, view: observed })
   }

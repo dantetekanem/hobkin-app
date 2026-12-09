@@ -425,6 +425,29 @@ function receipt(body, token, action) {
     if (body.ok !== true) invalid();
     return {ok: true, windowId: id(body.windowId), home: text(body.home), view: projectLudicrousWindowView(action, view, token)};
   }
+  const reviewed = action.kind === 'shell' && ['integration-controls','integration-choose'].includes(action.op);
+  if (reviewed) {
+    const choosing = action.op === 'integration-choose';
+    shape(view, [...fields,'overlayStack','integrationControls',...(choosing ? ['integrationNavigation'] : [])]);
+    if (body.ok !== true || view.screen !== 'integration-screen' || view.visible !== true || view.focus !== null || view.overlay !== null || view.selection !== null || !Array.isArray(view.overlayStack) || view.overlayStack.length || !Number.isSafeInteger(view.revision) || view.revision < 0) invalid();
+    const c = view.integrationControls;
+    shape(c,['id','screen','status','controls']);
+    if (id(c.id) !== action.id || id(c.screen) !== action.screen || !['not-opted-in','not-observed','observed'].includes(c.status) || !Array.isArray(c.controls) || c.controls.length > 24 || (c.status !== 'observed' && c.controls.length) || (choosing && c.status !== 'observed')) invalid();
+    const ids = new Set(), refs = new Set(), validRef = value => typeof value === 'string' && /^reviewed:[a-f0-9-]{36}$/.test(text(value));
+    for (const row of c.controls) {
+      shape(row,['id','label','role','state'],['ref']);
+      if (!/^[a-z][a-z0-9-]{0,31}$/.test(id(row.id)) || ids.has(row.id) || text(row.label).length > 64 || !row.label.length) invalid();
+      const safe = ['tab','drilldown','reveal','cancel'].includes(row.role);
+      if (safe ? !['available','disabled','selected'].includes(row.state) : !['private-input','audio-permission','external-owner'].includes(row.role) || row.state !== 'human-only') invalid();
+      if (!choosing && safe && row.state === 'available' ? !validRef(row.ref) || refs.has(row.ref) : Object.hasOwn(row,'ref')) invalid();
+      ids.add(row.id); if (row.ref) refs.add(row.ref);
+    }
+    if (choosing) {
+      shape(view.integrationNavigation,['ref','status']);
+      if (!validRef(view.integrationNavigation.ref) || view.integrationNavigation.ref !== action.ref || view.integrationNavigation.status !== 'acknowledged') invalid();
+    }
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
   shape(view, fields, ['controls', 'surface', 'menu', 'menus', 'trail', 'effect', 'overlayStack', 'selectedTab', 'selectedEntity', 'focusedControl', 'controlStates', 'integrationRoute', 'integrationMenu', 'integrationCapabilities','agentDetail','autoresearch']);
   if (body.ok !== true || !Number.isSafeInteger(view.revision) || view.revision < 0) invalid();
   const agentDetail = action.kind === 'shell' && action.op === 'open-target' && action.target === 'agent' && action.detail;
@@ -606,6 +629,7 @@ function acknowledgeShell(action, view) {
       if (view.surface !== 'spotlight' || !view.controls) invalid(); break;
     case 'focus': if (view.overlay || !({ chat: ['chat'], dock: ['agents'], canvas: ['canvas', 'screen'], agent: ['agent-chat'] })[action.pane].includes(view.focus)) invalid(); break;
     case 'trail': if (!view.trail?.length || view.overlay !== null) invalid(); break;
+    case 'integration-controls': case 'integration-choose': if (view.integrationControls?.id !== action.id || view.integrationControls.screen !== action.screen) invalid(); break;
     case 'integration-capabilities':
       if (!view.integrationCapabilities || view.integrationCapabilities.integration !== action.id || ['connect', 'unavailable'].includes(view.screen)) invalid(); break;
     case 'integration-menu': {
@@ -771,6 +795,12 @@ export async function runUiDrive(root, { action, json }, fetchImpl = fetch) {
   }
   if (view.collection) lines.push(`Collection: ${view.collection.collection}  Project: ${view.collection.project ?? 'all'}  Order: ${view.collection.order}`);
   if (view.integrationRoute) lines.push(`Integration: ${view.integrationRoute.id}  Screen: ${view.integrationRoute.screen}`);
+  if (view.integrationControls) {
+    const c = view.integrationControls;
+    lines.push(`Reviewed controls: ${c.id} ${c.screen} — ${c.status === 'not-opted-in' ? 'no reviewed control opt-in' : c.status === 'not-observed' ? 'declared, not currently observed' : 'currently reported by reviewed frame'}`);
+    for (const row of c.controls) lines.push(`${row.ref ?? '—'}  ${row.label} (${row.role}; ${row.state})`);
+    if (view.integrationNavigation) lines.push('Navigation acknowledged by the current reviewed frame (integration attestation, not independent proof of inner UI state). Read controls again before choosing.');
+  }
   if (view.integrationMenu) lines.push(`Integration menu: ${view.integrationMenu.id} ${view.integrationMenu.screen} (${view.integrationMenu.visible ? 'shown' : 'hidden'})`);
   if (view.effect) lines.push(`Observed: ${view.effect}`);
   if (view.menu) lines.push(`Menu: ${view.menu}`);

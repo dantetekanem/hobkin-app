@@ -24,7 +24,7 @@ test('CLI through live scripted host and mounted reader: reviewed screens, pinni
   writeFileSync(join(temp, 'reviewed-window/window.js'), '/* inert fixture */')
   const window = new ReviewedWindow(temp)
   let factories = 0, starts = 0, closes = 0, calls = 0, modelCalls = 0
-  const manifest = defineIntegration({id, name:'Journey', line:'Fixture', screens:[one,two].map(id => ({id,label:'Twin screen',line:'Fixture',keywords:[]})), commands:{[`${id}.probe`]:{description:'Fixture',runs:'host',args:Type.Object({})}}})
+  const manifest = defineIntegration({id, name:'Journey', line:'Fixture', screens:[{id:one,label:'Twin screen',line:'Fixture',keywords:[],controls:[{id:'first',label:'Twin tab',role:'tab'},{id:'second',label:'Twin tab',role:'tab'},{id:'private-input',label:'Private input',role:'private-input'},{id:'audio',label:'Audio permission',role:'audio-permission'}]},{id:two,label:'Twin screen',line:'Fixture',keywords:[]}], commands:{[`${id}.probe`]:{description:'Fixture',runs:'host',args:Type.Object({})}}})
   const host = await hostFor(t, {root:home, keychain:false, scripted:{reply:() => { modelCalls++; return {text:'Fixture'} }}, integrationFolder:[{folder:id, manifest, external:true, window, host:() => {factories++; return {start:() => {starts++},close:() => {closes++},handlers:{[`${id}.probe`]:() => {calls++}}}}}]})
   const page = mountedPage()
   for (const [key, value] of [['location', {search:''}], ['MutationObserver', page.Observer]] as const) {
@@ -40,7 +40,7 @@ test('CLI through live scripted host and mounted reader: reviewed screens, pinni
   const { useVoice } = await import('../src/features/voice/store.ts')
   const { useSettings } = await import('../src/features/settings/store.ts')
   const { windowParts, setWindowParts } = await import('../src/integration/registry.ts')
-  const { partScreens } = await import('../src/integration/screens.ts')
+  const { partScreens, mountReviewedFrameControls, loadReviewedFrameControls } = await import('../src/integration/screens.ts')
   const { mountedIntegrationContent } = await import('../src/app/integration-window.ts')
   const { commitMenuIndicator } = await import('../src/integration/committed-menu-indicator.ts')
   const old = [hostStore.getState(),useView.getState(),useSetup.getState(),useTour.getState(),useVoice.getState(),useSettings.getState(),windowParts()] as const
@@ -67,12 +67,35 @@ test('CLI through live scripted host and mounted reader: reviewed screens, pinni
     page.changed()
   }
   afterTest(t, () => cleanup.forEach(fn => fn()))
+  let releaseFrame = () => {}, fixturePort: MessagePort | undefined, currentFrame: HTMLIFrameElement | undefined
+  const dispatched: string[] = []
+  let allowNavigation = true
+  const fixtureState = [{id:'first',state:'available'},{id:'second',state:'available'},{id:'private-input',state:'human-only'},{id:'audio',state:'human-only'}]
+  const reportState = async (payload:unknown) => { fixturePort?.postMessage(payload); await new Promise(resolve=>setTimeout(resolve,25)) }
+  afterTest(t, () => {releaseFrame(); fixturePort?.close()})
   const mount = (screen: string) => {
+    releaseFrame(); fixturePort?.close(); fixturePort = undefined
+    if (currentFrame) Object.assign(currentFrame,{isConnected:false})
     page.mount(screen)
     const destination = partScreens().find(row => row.id === screen)
     if (destination && !refuseCommit) {
       mountedIntegrationContent.set(page.content(), destination)
-      if (destination.reviewedUrl) page.addFrame(destination.reviewedUrl, 'allow-scripts')
+      if (destination.reviewedUrl) {
+        const node = page.addFrame(destination.reviewedUrl, 'allow-scripts')
+        const reviewed = hostStore.getState().reviewedScreens?.find(row => row.id === screen)!
+        currentFrame = Object.assign(node,{contentWindow:{postMessage:(message: unknown, _origin:string, transfer?:MessagePort[]) => {
+          if ((message as {type?:string})?.type !== 'hobkin:reviewed-controls:v1') return
+          fixturePort?.close(); fixturePort=transfer![0]!
+          fixturePort.onmessage = event => {
+            const {type,id,ref}=event.data
+            assert.equal(type,'choose'); assert.deepEqual(Object.keys(event.data).sort(),['id','ref','type'])
+            dispatched.push(id)
+            fixturePort?.postMessage({type:'ack',ref,accepted:allowNavigation})
+          }
+        }}}) as unknown as HTMLIFrameElement
+        releaseFrame = mountReviewedFrameControls(currentFrame,reviewed)
+        loadReviewedFrameControls(currentFrame)
+      }
     }
     page.changed()
   }
@@ -103,7 +126,7 @@ test('CLI through live scripted host and mounted reader: reviewed screens, pinni
     const child = spawn(process.execPath,[cli,...args,'--home',home,...(args[0] === 'work' ? [] : ['--json'])],{cwd:temp,env:{HOME:temp,HOBKIN_HOME:home,PATH:process.env.PATH ?? ''},stdio:['ignore','pipe','pipe']})
     let out='',err=''; child.stdout.on('data',chunk => {out+=chunk}); child.stderr.on('data',chunk => {err+=chunk}); child.on('error',reject); child.on('close',status => resolve({status,out,err}))
   })
-  const success = async (...args:string[]) => {const result = await run(...args); assert.equal(result.status,0,result.err); assert.ok(!result.out.includes(host.token)); return JSON.parse(result.out)}
+  const success = async (...args:string[]) => {const result = await run(...args); assert.equal(result.status,0,result.err); assert.ok(!result.out.includes(host.token) && !result.out.includes('private-fixture-secret')); return JSON.parse(result.out)}
   const failure = async (...args:string[]) => {const result=await run(...args); assert.notEqual(result.status,0,result.out); assert.equal(result.out,''); assert.ok(!result.err.includes(host.token)); return result.err}
   const capabilities = () => success('integrations','capabilities',id)
   const open = (screen:string) => success('open','integration',id,'--screen',screen)
@@ -126,10 +149,52 @@ test('CLI through live scripted host and mounted reader: reviewed screens, pinni
   const first = await open(one), second = await open(two)
   assert.deepEqual(first.view.integrationRoute,{id,screen:one}); assert.deepEqual(second.view.integrationRoute,{id,screen:two})
   assert.equal(first.home,home); assert.equal(first.windowId,second.windowId); assert.equal(second.view.selection,`integration-screen:${two}`); assert.equal(page.mounted(),two)
-  const frame = page.content().querySelector(':scope > iframe[data-ui-drive-reviewed-frame]')!
+  let frame = page.content().querySelector(':scope > iframe[data-ui-drive-reviewed-frame]')!
   assert.equal(frame.getAttribute('sandbox'),'allow-scripts'); assert.equal(frame.getAttribute('src'),hostStore.getState().reviewedScreens?.find(row => row.id === two)?.url)
   assert.ok(!JSON.stringify(second).includes(window.path))
   assert.ok(!JSON.stringify(active).includes(window.path))
+  const readControls = (screen=one) => success('integrations','controls',id,'--screen',screen)
+  const choose = (ref:string) => success('integrations','choose',id,ref,'--screen',one)
+  const rejectChoose = (ref:string) => failure('integrations','choose',id,ref,'--screen',one)
+  assert.deepEqual((await readControls(two)).view.integrationControls,{id,screen:two,status:'not-opted-in',controls:[]})
+  await failure('integrations','controls',id,'--screen',one) // The other same-integration route is not mounted.
+  await open(one)
+  assert.equal((await readControls()).view.integrationControls.status,'not-observed')
+  await reportState({type:'state',controls:[{id:'first',state:'available',value:'private-fixture-secret'}]})
+  assert.equal((await readControls()).view.integrationControls.status,'not-observed')
+  await reportState({type:'state',controls:fixtureState})
+  let controls=(await readControls()).view.integrationControls.controls
+  assert.equal(controls[0].label,controls[1].label); assert.notEqual(controls[0].ref,controls[1].ref)
+  assert.ok(controls.slice(2).every((row:{state:string,ref?:string}) => row.state === 'human-only' && !row.ref))
+  assert.deepEqual(dispatched,[],'reading and malformed state never activate anything')
+  const firstRef=controls[0].ref, secondRef=controls[1].ref
+  const receipt=await choose(secondRef)
+  assert.deepEqual(receipt.view.integrationNavigation,{ref:secondRef,status:'acknowledged'})
+  assert.ok(receipt.view.integrationControls.controls.every((row:{ref?:string}) => !row.ref))
+  assert.deepEqual(dispatched,['second'])
+  await rejectChoose(secondRef); await rejectChoose(firstRef); await rejectChoose('first')
+  controls=(await readControls()).view.integrationControls.controls
+  page.dialog(true); page.dialog(false)
+  await rejectChoose(controls[0].ref); assert.deepEqual(dispatched,['second'])
+  controls=(await readControls()).view.integrationControls.controls
+  loadReviewedFrameControls(currentFrame!)
+  await rejectChoose(controls[0].ref)
+  await reportState({type:'state',controls:fixtureState})
+  controls=(await readControls()).view.integrationControls.controls
+  allowNavigation=false; await rejectChoose(controls[0].ref); allowNavigation=true
+  assert.deepEqual(dispatched,['second','first'])
+  controls=(await readControls()).view.integrationControls.controls
+  await reportState({type:'state',controls:fixtureState.map(row=>row.id==='first' ? {...row,state:'disabled'} : row)})
+  await rejectChoose(controls[0].ref)
+  controls=(await readControls()).view.integrationControls.controls
+  assert.equal(controls[0].state,'disabled'); assert.equal(controls[0].ref,undefined)
+  assert.equal((await success('ui','state')).view.integrationControls,undefined)
+  await reportState({type:'state',controls:fixtureState})
+  controls=(await readControls()).view.integrationControls.controls
+  mount(one); await rejectChoose(controls[0].ref)
+  assert.deepEqual(dispatched,['second','first'])
+  await open(two)
+  frame = page.content().querySelector(':scope > iframe[data-ui-drive-reviewed-frame]')!
   frame.attrs.set('sandbox','allow-scripts allow-same-origin'); page.changed()
   await failure('open','integration',id,'--screen',two)
   frame.attrs.set('sandbox','allow-scripts'); page.changed()

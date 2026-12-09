@@ -16,7 +16,7 @@ import { resolveAgentOpenTarget } from './agent-open-target.ts'
 import { changeIntegrationMenu, integrationDestination, openIntegration, shownIntegration } from './integration-window.ts'
 import { useSettings } from '@/features/settings/store.ts'
 import { windowParts } from '@/integration/registry.ts'
-import { partScreens } from '@/integration/screens.ts'
+import { partScreens, inspectReviewedControls, chooseReviewedControl, invalidateReviewedControlRefs } from '@/integration/screens.ts'
 import { currentContributionObservations, observedIntegrationCapabilities, type ObservedIndicator } from '@/integration/observed-capabilities.ts'
 import { currentMenuIndicator, isCurrentMenuTab } from '@/integration/committed-menu-indicator.ts'
 import { spotlightFields, type Destination } from './shell-spotlight.ts'
@@ -213,6 +213,24 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
       return indicator === undefined ? screen : {...screen, indicator}
     })}
   }
+  async function integrationControls(action: Extract<UiDriveShellAction,{op:'integration-controls'|'integration-choose'}>, before:UiDriveObservation, current:()=>UiDriveObservation|undefined) {
+    const host = source(), parts = windowParts(), target = driveDestination(action.id,action.screen)
+    if (!host || !target || shownIntegration(before,drawn)?.component !== target.component || !before.owner) return
+    const frame = (before.owner as HTMLElement).querySelector(':scope > iframe[data-ui-drive-reviewed-frame]')
+    const isCurrent = (observedFrame?: HTMLIFrameElement) => {
+      if (observedFrame && observedFrame !== frame) return false
+      const after = current()
+      return !!after && after.owner === before.owner && catalogIsCurrent(host, parts) && shownIntegration(after,drawn)?.component === target.component && (before.owner as HTMLElement).querySelector(':scope > iframe[data-ui-drive-reviewed-frame]') === frame
+    }
+    if (!isCurrent()) return
+    if (action.op === 'integration-controls') {
+      const view = target.reviewedUrl ? inspectReviewedControls(action.id,action.screen,isCurrent) : {id:action.id,screen:action.screen,status:'not-opted-in' as const,controls:[]}
+      return isCurrent() ? {view} : undefined
+    }
+    if (!target.reviewedUrl) return
+    const receipt = await chooseReviewedControl(action.id,action.screen,action.ref,isCurrent)
+    return isCurrent() && receipt.status === 'acknowledged' ? {view: receipt.view, navigation:{ref:action.ref,status:'acknowledged' as const}} : undefined
+  }
   function shell(action: UiDriveShellAction, before: UiDriveObservation, control?: Control): ShellLanding | undefined {
     const view = useView.getState()
     if (!source() || view.screen === 'connect' || (view.screen === 'routines' && useRoutines.getState().deletion)) return
@@ -362,6 +380,6 @@ export function mountedShell(page: Document, drawn: Drawn, reachable: (node: HTM
     }
     return
   }
-  return { inspect, shell, reset, integrationCapabilities }
+  return { inspect, shell, reset, integrationCapabilities, integrationControls, invalidateReviewedControlRefs }
 }
 const viewActiveSpotlight = () => useView.getState().spotlight

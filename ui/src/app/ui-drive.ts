@@ -145,6 +145,8 @@ interface WindowPort {
   openWork?(action: OpenWorkAction, before: UiDriveObservation, mayAct: () => boolean): WorkLanding | undefined
   openLudicrous?(action: OpenLudicrousAction, before: UiDriveObservation, mayAct: () => boolean): LudicrousLanding | undefined
   shell?(action: UiDriveShellAction, before: UiDriveObservation, control?: Control): ShellLanding | undefined
+  invalidateReviewedControlRefs?(): void
+  integrationControls?(action: Extract<UiDriveShellAction,{op:'integration-controls'|'integration-choose'}>, before:UiDriveObservation, current:()=>UiDriveObservation|undefined): Promise<{view:NonNullable<UiDriveView['integrationControls']>; navigation?:UiDriveView['integrationNavigation']}|undefined>
   integrationCapabilities?(id: string, observed: UiDriveObservation): UiDriveView['integrationCapabilities']
   applyPresentation?(action:PresentationAction, signal:AbortSignal):Promise<PresentationReceipt>
   ownPresentationOverlay?(owner:'stats'|'verbs',opening?:boolean):boolean
@@ -202,20 +204,24 @@ export function createUiDrive(port: WindowPort) {
   const homeRefs = new Map<string, { owner: object; widget: string; id: string; title:string; label:string; destination:string; button:HTMLButtonElement; draft?:string;external?:string }>()
   const revoke = () => { revision++; refs.clear(); homeRefs.clear(); projectOfferRevision=undefined; yoloOfferRevision=undefined; port.yoloChoices?.clear() }
   let intent = port.takeover?.()
+  let reviewedOffer = false
+  const revokeReviewed = () => { reviewedOffer = false; port.invalidateReviewedControlRefs?.() }
   const capture = () => {
     const nextIntent = port.takeover?.()
-    if (nextIntent !== intent) { revoke(); intent = nextIntent }
+    if (nextIntent !== intent) { revokeReviewed(); revoke(); intent = nextIntent }
     const next = port.observe()
     port.routineExact?.verify(next)
     routineOutcomeSlot.observeSeat(epoch,next.owner,next.visible && next.routeKey==='routines' && !next.overlay && !next.overlayStack?.length && !next.surface)
     if (!busy) port.openLayout?.verify(next)
     if (busy && reviewNavigation && !reviewNavigation.node && ownsReviewPanel(next)) reviewNavigation.node=next.reviewPanel!.node
     if (busy && (!next.visible || (reviewNavigation ? next.owner!==reviewNavigation.owner || next.reviewSeat!==reviewNavigation.seat || next.reviewIdentity!==reviewNavigation.identity || (Boolean(protectedView(next)||next.surface)&&!ownsReviewPanel(next)) : guideNavigation ? guideNavigation==='tour' ? Boolean(next.overlay && next.overlay!=='tour' || next.overlayStack?.some(layer=>layer!=='tour') || (next.overlayStack?.length ?? 0)>1) : Boolean(next.overlay||next.overlayStack?.length||next.surface) : canvasNavigation ? !next.canvasWindowClear || Boolean(next.surface) : (ludicrousNavigation || collectionNavigation || layoutNavigation) ? protectedView(next) || next.surface : yoloNavigation ? (protectedView(next)||next.surface)&&!yoloLanding?.ownsDialog() : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : agentChildNavigation && next.overlay === 'dialog' && next.overlayStack?.length === 1 && next.overlayStack[0] === 'popover' ? false : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
+    if (previous && (previous.owner !== next.owner || previous.homeIdentity !== next.homeIdentity || previous.routeKey !== next.routeKey || previous.visible !== next.visible || previous.surface !== next.surface || previous.overlay !== next.overlay || JSON.stringify(previous.overlayStack) !== JSON.stringify(next.overlayStack))) revokeReviewed()
     if (previous && !same(previous, next)) revoke()
     if (next.selection !== selectionIdentity) {
       selectionIdentity = next.selection
       selectionNumber++
     }
+    if (reviewedOffer && previous?.integrationRoute && (previous.integrationRoute.id !== next.integrationRoute?.id || previous.integrationRoute.screen !== next.integrationRoute?.screen)) revokeReviewed()
     previous = next
     watchSettings?.(next)
     watchReport?.(next)
@@ -223,14 +229,15 @@ export function createUiDrive(port: WindowPort) {
   }
   const stopRoute = port.subscribeView(() => {
     const next = currentRoute()
-    if (next !== route) { route = next; routeChanges++; revoke(); port.routineExact?.reset(); if (next!=='routines') routineOutcomeSlot.revokeSeat(epoch); if (watchSettings || watchReport || port.routineExact?.hasReference() || port.openLayout?.hasReference()) capture() }
-    else if (!disposed && (busy || (refs.size > 0 || homeRefs.size > 0 || projectOfferRevision!==undefined || yoloOfferRevision!==undefined) || port.routineExact?.hasReference() || port.openLayout?.hasReference() || routineOutcomeSlot.watching(epoch))) capture()
+    if (next !== route) { route = next; routeChanges++; revokeReviewed(); revoke(); port.routineExact?.reset(); if (next!=='routines') routineOutcomeSlot.revokeSeat(epoch); if (watchSettings || watchReport || port.routineExact?.hasReference() || port.openLayout?.hasReference()) capture() }
+    else if (!disposed && (busy || (reviewedOffer || refs.size > 0 || homeRefs.size > 0 || projectOfferRevision!==undefined || yoloOfferRevision!==undefined) || port.routineExact?.hasReference() || port.openLayout?.hasReference() || routineOutcomeSlot.watching(epoch))) capture()
   })
   // Passive window changes matter while navigation is pending or refs have been entitled; other reads capture on demand.
-  const stopObservation = port.watchObservation?.(() => { if (!disposed && (busy || (refs.size > 0 || homeRefs.size > 0 || projectOfferRevision!==undefined || yoloOfferRevision!==undefined) || port.routineExact?.hasReference() || port.openLayout?.hasReference() || routineOutcomeSlot.watching(epoch))) capture() })
+  const stopObservation = port.watchObservation?.(() => { if (!disposed && (busy || (reviewedOffer || refs.size > 0 || homeRefs.size > 0 || projectOfferRevision!==undefined || yoloOfferRevision!==undefined) || port.routineExact?.hasReference() || port.openLayout?.hasReference() || routineOutcomeSlot.watching(epoch))) capture() })
   const dispose = () => {
     if (disposed) return
     disposed = true
+    revokeReviewed()
     reloadPending=undefined
     routineOutcomeSlot.revokeSeat(epoch)
     settingsController?.abort()
@@ -271,6 +278,7 @@ export function createUiDrive(port: WindowPort) {
     if (busy) return fail('unavailable', 'A window navigation is already in progress.')
     reloadPending=undefined
     const before = capture()
+    if (reviewedOffer && !(action.kind === 'shell' && (action.op === 'integration-controls' || action.op === 'integration-choose'))) revokeReviewed()
     if (action.kind === 'backup-window') {
       if (!port.driveBackup || !before.visible || before.surface || before.screen === 'connect' || !(currentWindow(before) || before.screen === 'settings' && before.overlay === 'dialog')) return unavailable()
       if (protectedView(before) && !(before.screen === 'settings' && before.overlay === 'dialog' && before.overlayStack?.length === 1)) return unavailable()
@@ -1252,6 +1260,25 @@ export function createUiDrive(port: WindowPort) {
       }
       if (!before.visible || (!before.owner && !before.overlay)) return unavailable()
       return read(before)
+    }
+    if (action.kind === 'shell' && (action.op === 'integration-controls' || action.op === 'integration-choose')) {
+      if (!canIntegrate(before) || !port.integrationControls || before.integrationRoute?.id !== action.id || before.integrationRoute.screen !== action.screen) { revokeReviewed(); return unavailable() }
+      if (action.op === 'integration-choose' && !reviewedOffer) return stale()
+      reviewedOffer = false // The selected ref is consumed by the frame; no second choice without a new read.
+      const routeAt = routeChanges, intentAt = port.takeover?.(), safeAt = interruption, deadline = now()+4000
+      const current = () => {
+        if (disposed || signal?.aborted || routeChanges !== routeAt || intentAt !== port.takeover?.() || now() >= deadline || !(wireReady?.() ?? true)) return
+        const after = capture()
+        return interruption === safeAt && canIntegrate(after) && after.owner === before.owner && after.homeIdentity === before.homeIdentity && after.integrationRoute?.id === action.id && after.integrationRoute.screen === action.screen ? after : undefined
+      }
+      busy = true
+      try {
+        const result = await port.integrationControls(action,before,current)
+        if (!current()) return stale()
+        if (!result) return unavailable()
+        reviewedOffer = action.op === 'integration-controls' && result.view.status === 'observed'
+        return {ok:true,view:{screen:'integration-screen',revision,visible:true,focus:null,overlay:null,selection:null,overlayStack:[],integrationControls:result.view,...(result.navigation ? {integrationNavigation:result.navigation} : {})}}
+      } finally { busy = false }
     }
     if (action.kind === 'shell') {
       const ref = 'ref' in action ? action.ref : 'from' in action ? action.from : undefined

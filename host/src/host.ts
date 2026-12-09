@@ -760,6 +760,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       if(action.planner&&!planner) return null
       return {identity:JSON.stringify([goal.id,goal.words,goal.at,goal.state,goal.hobkin]),planner}
     },
+    reviewedScreenLifetime: (id, screen) => loadedIntegrations.reviewedScreenLifetime(id,screen),
+    reviewedControls: (id, screen) => loadedIntegrations.reviewedScreens(server?.port ?? 0).find(row => row.integration === id && row.id === screen)?.controls,
     integrationActive: id => loadedIntegrations.catalog().some(row => row.id === id && row.running),
     collectionLifetime: (id, collection) => loadedIntegrations.operatorCollectionLifetime(id, collection),
     captureEpoch: () => {

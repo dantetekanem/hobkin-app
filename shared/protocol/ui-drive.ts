@@ -38,6 +38,7 @@ import { isUiDriveWorkAction, isUiDriveWorkView, type OpenWorkAction, type WorkR
 import { isUiDriveLudicrousAction, isUiDriveLudicrousView, type OpenLudicrousAction, type LudicrousReceipt } from './ui-drive-ludicrous.ts'
 import { isUiDriveReportAction, isUiDriveReportView, type OpenReportAction, type ReportReceipt } from './ui-drive-report.ts'
 import { isUiDriveLayoutAction, isUiDriveLayoutView, type LayoutAction, type LayoutReceipt } from './ui-drive-layout.ts'
+import type { ReviewedControlView } from '../integration/reviewed-controls.ts'
 import { INTEGRATION_ID } from '../integration/manifest.ts'
 
 /** Closed v1 allowlist. A new integration, host command or nudge destination does not extend CLI authority. */
@@ -67,6 +68,8 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'open-target'; target: 'canvas'; id: string; pane?: 'conversation' | 'canvas' }
   | { kind: 'shell'; op: 'open-target'; target: 'agent'; id: string; detail?: AgentDetailSelection }
   | { kind: 'shell'; op: 'open-target'; target: 'integration'; id: string; screen?: string }
+  | { kind: 'shell'; op: 'integration-controls'; id: string; screen: string }
+  | { kind: 'shell'; op: 'integration-choose'; id: string; screen: string; ref: string }
   | { kind: 'shell'; op: 'integration-menu'; id: string; screen: string; visible: boolean }
   | { kind: 'shell'; op: 'integration-capabilities'; id: string; epoch: string }
   | { kind: 'shell'; op: 'choose'; ref: string; value: string }
@@ -180,6 +183,8 @@ export interface UiDriveView {
   integrationRoute?: { id: string; screen: string }
   integrationMenu?: { id: string; screen: string; visible: boolean }
   integrationCapabilities?: UiDriveIntegrationCapabilities
+  integrationControls?: ReviewedControlView
+  integrationNavigation?: { ref: string; status: 'acknowledged' }
   autoresearchLaunch?: AutoresearchLaunchReceipt
   autoresearch?: AutoresearchReceipt
   agentDetail?: { owner: string; kind: AgentDetailSelection['kind']; id: string }
@@ -277,6 +282,20 @@ const integrationId = (v: unknown): v is string => typeof v === 'string' && INTE
 const identifierOrNull = (v: unknown) => v === null || identifier(v)
 const printable = (v: unknown, min: number, max: number): v is string => typeof v === 'string' && v.length >= min && v.length <= max && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(v)
 const oneOf = (values: readonly string[], v: unknown) => values.some(value => value === v)
+const reviewedRef = (v: unknown): v is string => typeof v === 'string' && /^reviewed:[a-f0-9-]{36}$/.test(v)
+const navigationRoles = ['tab', 'drilldown', 'reveal', 'cancel']
+function isReviewedControlView(v: unknown, navigation: boolean): boolean {
+  if (!record(v) || !keys(v,'id','screen','status','controls') || !integrationId(v.id) || !identifier(v.screen) || !oneOf(['not-opted-in','not-observed','observed'],v.status) || !Array.isArray(v.controls) || v.controls.length > 24 || (v.status !== 'observed' && v.controls.length !== 0)) return false
+  const ids = new Set(), refs = new Set()
+  for (const c of v.controls) {
+    if (!record(c) || !(keys(c,'id','label','role','state') || keys(c,'id','label','role','state','ref')) || typeof c.id !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(c.id) || ids.has(c.id) || !printable(c.label,1,64)) return false
+    const safe = oneOf(navigationRoles,c.role)
+    if (safe ? !oneOf(['available','disabled','selected'],c.state) : !oneOf(['private-input','audio-permission','external-owner'],c.role) || c.state !== 'human-only') return false
+    if (!navigation && safe && c.state === 'available' ? !reviewedRef(c.ref) || refs.has(c.ref) : Object.hasOwn(c,'ref')) return false
+    ids.add(c.id); if (c.ref) refs.add(c.ref)
+  }
+  return true
+}
 const surfaces = ['menu', 'spotlight', 'shortcuts'] as const
 
 function isUiDriveShellAction(v: Record<string, unknown>): boolean {
@@ -288,6 +307,8 @@ function isUiDriveShellAction(v: Record<string, unknown>): boolean {
     case 'menu-choose': case 'hover': return ref()
     case 'focus': return only('pane') && oneOf(UI_DRIVE_PANES, v.pane)
     case 'search': return only('text') && printable(v.text, 0, 256)
+    case 'integration-controls': return only('id','screen') && integrationId(v.id) && identifier(v.screen)
+    case 'integration-choose': return only('id','screen','ref') && integrationId(v.id) && identifier(v.screen) && reviewedRef(v.ref)
     case 'integration-capabilities': return only('id', 'epoch') && integrationId(v.id) && identifier(v.epoch)
     case 'integration-menu': return only('id', 'screen', 'visible') && integrationId(v.id) && identifier(v.screen) && typeof v.visible === 'boolean'
     case 'open-target':
@@ -407,6 +428,10 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   if (Object.hasOwn(value, 'settings')) return isUiDriveSettingsView(value)
   if (Object.hasOwn(value, 'ludicrous')) return isUiDriveLudicrousView(value)
   if (Object.hasOwn(value, 'collection')) return isCollectionView(value)
+  if (Object.hasOwn(value,'integrationControls') || Object.hasOwn(value,'integrationNavigation')) {
+    const navigation = value.integrationNavigation
+    return keys(value,'screen','revision','visible','focus','overlay','selection','overlayStack','integrationControls',...(Object.hasOwn(value,'integrationNavigation') ? ['integrationNavigation'] : [])) && value.screen === 'integration-screen' && value.visible === true && value.focus === null && value.overlay === null && value.selection === null && Array.isArray(value.overlayStack) && value.overlayStack.length === 0 && Number.isSafeInteger(value.revision) && (value.revision as number) >= 0 && isReviewedControlView(value.integrationControls, Object.hasOwn(value,'integrationNavigation')) && (!Object.hasOwn(value,'integrationNavigation') || record(navigation) && keys(navigation,'ref','status') && reviewedRef(navigation.ref) && navigation.status === 'acknowledged')
+  }
   const route = value.integrationRoute
   if (Object.hasOwn(value, 'integrationRoute') && (!record(route) || !keys(route, 'id', 'screen') || !integrationId(route.id) || !identifier(route.screen))) return false
   const namedSelection = record(route) && value.selection === `integration-screen:${route.screen}`

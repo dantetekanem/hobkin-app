@@ -49,6 +49,73 @@ For a host-only integration use `screens: []` and omit `window.tsx`. For a custo
 
 A reviewed screen can use the same design as a bundled one. Bundle the window’s `styles/globals.css`, presentational components (such as `Button`, `Input` and `PageTabStrip`) and any needed fonts into the reviewed assets. The frame leaves room for the screen menu. On load and when appearance changes, the desktop sends `hobkin:screen-appearance` to the frame. Only accept it from `window.parent`; `applyScreenAppearance` in `#shared/integration/screen-appearance.ts` applies it to your document root. The message contains no background photo, commands or credentials. Fonts can be embedded as data, not fetched.
 
+### Reviewed-screen controls (external screens)
+
+An external screen may declare a small, static list of controls for local navigation. Add descriptors to its manifest screen; keep ids and labels fixed, and don't put live values, arguments, URLs, permissions or private data in them:
+
+```ts
+screens: [{
+  id: 'echo', label: 'Echo', line: 'What echo said', keywords: ['say'],
+  controls: [
+    { id: 'overview', label: 'Overview', role: 'tab' },
+    { id: 'details', label: 'Details', role: 'drilldown' },
+  ],
+}]
+```
+
+The `role` is a closed declaration, not a command: `tab` switches a local tab, `drilldown` enters local detail, `reveal` reveals local content, and `cancel` backs out or cancels locally. These are the only navigation roles. `private-input` (private text or values), `audio-permission` (such as microphone access), and `external-owner` (a site or service outside the screen) are human-only handoffs. They never receive a CLI reference. Do not use a navigation handler to submit input, grant permission, call an integration command, or open an external destination.
+
+The public CLI reads controls only from the exact screen already open; reading does not open or navigate. Its report distinguishes no opt-in, declared-but-not-observed, and frame-reported controls; only available navigation controls carry refs (other rows show `—`). Open the screen, list its current controls, then copy a fresh `reviewed:<uuid>`:
+
+```sh
+hobkin ui open integration echo --screen echo
+hobkin integrations controls echo --screen echo
+# Copy the exact, fresh reviewed:<uuid> from the controls output:
+hobkin integrations choose echo reviewed:<uuid> --screen echo
+```
+
+`integrations choose` accepts that opaque ref—not a control id, label, selector, value or arbitrary action. Re-read controls after any state/screen change; refs are single-use and become stale when observation changes. Neither command runs integration commands or accepts input values. `--json` is available on both commands.
+
+In the reviewed bundle, opt in with the shared helper. The descriptors must match the manifest; the state is your own finite screen state, and handlers must perform only local navigation and return `true` when it succeeds:
+
+```ts
+import { consentToReviewedControls } from '#shared/integration/reviewed-control-window.ts'
+import type { ReviewedControlAttestation } from '#shared/integration/reviewed-controls.ts'
+import type { ReviewedControlDescriptor } from '#shared/integration/manifest.ts'
+
+const controls = [
+  { id: 'overview', label: 'Overview', role: 'tab' },
+  { id: 'details', label: 'Details', role: 'drilldown' },
+] satisfies readonly ReviewedControlDescriptor[]
+let page: 'overview' | 'details' = 'overview'
+const root = document.querySelector<HTMLElement>('#screen')
+if (!root) throw new Error('Missing #screen')
+const show = (next: typeof page) => {
+  page = next
+  root.dataset.page = next // This screen's local renderer uses data-page.
+  return true
+}
+const reviewed = consentToReviewedControls({
+  descriptors: controls,
+  state: (): readonly ReviewedControlAttestation[] => [
+    { id: 'overview', state: page === 'overview' ? 'selected' : 'available' },
+    { id: 'details', state: page === 'details' ? 'selected' : 'available' },
+  ],
+  navigation: {
+    overview: () => show('overview'),
+    details: () => show('details'),
+  },
+})
+// Elsewhere, after other local state changes:
+// reviewed.publish()
+// In screen teardown, if needed (pagehide disposes automatically):
+// reviewed.dispose()
+```
+
+Use your screen's actual local renderer in `show`. `publish()` reports your attested state; `dispose()` removes the listener and closes the document-scoped port. The helper publishes on invitation and after a choice. A new document must opt in again.
+
+“Observed” means the app matched the currently mounted reviewed frame and received its report over a document-scoped `MessagePort`; it does not mean the app inspected the frame's DOM or verified its pixels, paint, or underlying state. The frame supplies its own state and acknowledgment, so neither an `available` report nor an acknowledged choice independently proves what was visibly painted or that a resulting state is correct. Treat these as integration attestations, not verified paint or a substitute for a person handling a protected handoff.
+
 ## The folder
 
 ```

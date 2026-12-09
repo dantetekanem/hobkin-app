@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Check, Errors } from 'typebox/value'
 import { checkIntegration, registerIntegration, unregisterIntegration } from '#shared/commands/registry.ts'
-import type { IntegrationManifest } from '#shared/integration/manifest.ts'
+import { REVIEWED_CONTROL_ROLES, type IntegrationManifest, type IntegrationScreen, type ReviewedControlDescriptor } from '#shared/integration/manifest.ts'
 import type { PullRequest } from '#shared/protocol/pulls.ts'
 import { cleanGlosses, MOST_GLOSSES, type Dressing, type Gloss, type Spoken } from '#shared/protocol/replies.ts'
 import { Unavailable, type CommandHooks } from './commands.ts'
@@ -110,6 +110,34 @@ function manifestProblem(manifest: unknown): string | null {
   return null
 }
 
+/** Admit only bounded, explicit, static controls, capturing the reviewed declaration before host code runs. */
+function reviewedControlScreens(module: IntegrationModule): readonly IntegrationScreen[] {
+  const seen = new Set<string>()
+  return Object.freeze(module.manifest.screens.map(screen => {
+    if (seen.has(screen.id)) throw Error('Duplicate screen ids in the manifest.')
+    seen.add(screen.id)
+    const { id, label, line, keywords } = screen
+    const controls = screen.controls
+    const captured = { id, label, line, keywords: Object.freeze([...keywords]) }
+    if (controls === undefined) return Object.freeze(captured)
+    if (!module.external || !module.window) throw Error('Control descriptors require a reviewed external screen asset.')
+    if (!Array.isArray(controls) || controls.length < 1 || controls.length > 24) throw Error('Invalid reviewed control descriptors.')
+    const ids = new Set<string>()
+    const descriptors: ReviewedControlDescriptor[] = []
+    for (const control of controls) {
+      if (!control || typeof control !== 'object' || Object.getPrototypeOf(control) !== Object.prototype ||
+        Reflect.ownKeys(control).length !== 3 || !['id', 'label', 'role'].every(key => Object.hasOwn(Object.getOwnPropertyDescriptor(control, key) ?? {}, 'value')) ||
+        typeof control.id !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(control.id) ||
+        typeof control.label !== 'string' || control.label.length > 64 || !/^[\p{L}][\p{L}\p{M}0-9 ()&/-]*$/u.test(control.label) || control.label.trim() !== control.label ||
+        !REVIEWED_CONTROL_ROLES.includes(control.role)) throw Error('Invalid reviewed control descriptor.')
+      if (ids.has(control.id)) throw Error('Duplicate reviewed control ids.')
+      ids.add(control.id)
+      descriptors.push(Object.freeze({ id: control.id, label: control.label, role: control.role }))
+    }
+    return Object.freeze({ ...captured, controls: Object.freeze(descriptors) })
+  }))
+}
+
 /** Whether a folder holds an integration: not hidden, and a folder. */
 const isFolder = (path: string, name: string): boolean => !name.startsWith('.') && statSync(path, { throwIfNoEntry: false })?.isDirectory() === true
 
@@ -159,6 +187,7 @@ interface Installed extends Discovered {
   active?: Running
   /** Plain declarations captured at admission; inspection never asks a module for them again. */
   declaredScreens: string[]
+  reviewedScreens: readonly IntegrationScreen[]
   declaredCommands: { id: string; runs: 'host' | 'view' }[]
 }
 
@@ -166,6 +195,7 @@ interface Running {
   lifetime: AbortController
   handlers: Record<string, (args: never) => unknown>
   window?: ReviewedWindow
+  reviewedScreens: readonly IntegrationScreen[]
   manifest: IntegrationManifest
   part: HostPart
   log: (line: string) => void
@@ -268,15 +298,17 @@ export class IntegrationHost {
         checkIntegration(manifest)
         if (host.installed.has(folder)) throw Error(`the app already has an integration named ${folder}`)
         for (const { id } of manifest.screens) if (screens.has(id)) throw Error(`${id} is a screen the app already has.`)
+        const declared = reviewedControlScreens(module)
         const entry: Installed = {
           ...module,
-          declaredScreens: Array.from(manifest.screens, ({ id }) => id),
+          reviewedScreens: module.window ? declared : [],
+          declaredScreens: Array.from(declared, ({ id }) => id),
           declaredCommands: Object.entries(manifest.commands).map(([id, { runs }]) => ({ id, runs })),
         }
         const paused = host.pauses.has(folder)
         if (options.shouldStart ? options.shouldStart(folder, paused) : !paused) await host.activate(entry, false)
         host.installed.set(folder, entry)
-        for (const { id } of manifest.screens) screens.add(id)
+        for (const { id } of declared) screens.add(id)
       } catch (error) {
         log(`The integration ${folder} is left out: ${message(error)}`)
       }
@@ -398,7 +430,7 @@ export class IntegrationHost {
       }
       registerIntegration(manifest)
       try { if (resume) this.pauses.set(id, false) } catch (error) { unregisterIntegration(manifest); throw error }
-      entry.active = { manifest, part, log, tools, workflows, window, handlers, lifetime, operatorCollections: collections }
+      entry.active = { manifest, part, log, tools, workflows, window, reviewedScreens: entry.reviewedScreens, handlers, lifetime, operatorCollections: collections }
     } catch (error) {
       lifetime.abort()
       if (part) await this.closePart(part, log)
@@ -411,6 +443,14 @@ export class IntegrationHost {
   workflowLifetime(id: string): AbortSignal | undefined {
     const active = this.installed.get(id)?.active
     return !this.closed && !this.pauses.has(id) && active?.workflows && !active.lifetime.signal.aborted ? active.lifetime.signal : undefined
+  }
+
+  /** Pin an exact admitted reviewed screen to its active part, not to its reusable manifest or URL. */
+  reviewedScreenLifetime(id: string, screen: string): AbortSignal | undefined {
+    const entry = this.installed.get(id), active = entry?.active
+    if (this.closed || this.pauses.has(id) || !entry?.external || !active?.window || active.lifetime.signal.aborted ||
+        active.reviewedScreens.filter(row => row.id === screen).length !== 1) return undefined
+    return active.lifetime.signal
   }
 
   /** Pin a bundled collection's exact running host part across a window round trip. */
@@ -452,7 +492,7 @@ export class IntegrationHost {
   }
 
   reviewedScreens(port: number) {
-    return this.running.flatMap(({ manifest, window }) => !window ? [] : manifest.screens.map(screen => ({
+    return this.running.flatMap(({ manifest, window, reviewedScreens }) => !window ? [] : reviewedScreens.map(screen => ({
       ...screen, integration: manifest.id, url: `http://127.0.0.1:${port}${window.path}#${encodeURIComponent(screen.id)}`,
     })))
   }
