@@ -21,7 +21,7 @@ export interface SocketLike {
 }
 
 export interface WindowDrive {
-  run(action: UiDriveAction, signal?: AbortSignal): UiDriveResult | Promise<UiDriveResult>
+  run(action: UiDriveAction, signal?: AbortSignal, wireReady?: () => boolean): UiDriveResult | Promise<UiDriveResult>
   dispose(): void
 }
 
@@ -295,7 +295,9 @@ class SocketUiDrive {
         this.adapter = adapter
       }
       if (!ready()) return
-      const result = await this.adapter.run(request.action, pending.signal)
+      const result = request.action.kind === 'open-report'
+        ? await this.adapter.run(request.action, pending.signal, ready)
+        : await this.adapter.run(request.action, pending.signal)
       if (ready()) this.reply({ type: 'ui-receipt', id: request.id, ...result })
     } catch {
       if (ready()) this.fail(request.id, 'unavailable')

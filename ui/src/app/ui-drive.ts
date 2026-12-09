@@ -2,6 +2,8 @@ import { isUiDriveLudicrousAction, isUiDriveLudicrousView, matchesLudicrousRecei
 import type { LudicrousLanding } from './ludicrous-window.ts'
 import { isUiDriveScreen, type UiDriveAction, type UiDriveGesture, type UiDriveShellAction, type UiDriveView } from '#shared/protocol/ui-drive.ts'
 
+import { isUiDriveReportAction, matchesReportReceipt, type OpenReportAction } from '#shared/protocol/ui-drive-report.ts'
+import type { ReportLanding } from './report-window.ts'
 import { isUiDriveSettingsAction, type LiveSettingsAction, type LiveSettingsReceipt } from '#shared/protocol/ui-drive-settings.ts'
 import { isUiDriveWorkAction, isUiDriveWorkView, matchesWorkReceipt, workOverlay, type OpenWorkAction, type WorkOverlay } from '#shared/protocol/ui-drive-work.ts'
 import type { WorkLanding } from './work-window.ts'
@@ -50,6 +52,7 @@ interface WindowPort {
   navigate(screen: Screen): void
   subscribeView(changed: () => void): () => void
   watchObservation?(changed: () => void): () => void
+  openReport?(action: OpenReportAction, before: UiDriveObservation, mayAct: () => boolean): ReportLanding | undefined
   openWork?(action: OpenWorkAction, before: UiDriveObservation, mayAct: () => boolean): WorkLanding | undefined
   openLudicrous?(action: OpenLudicrousAction, before: UiDriveObservation, mayAct: () => boolean): LudicrousLanding | undefined
   shell?(action: UiDriveShellAction, before: UiDriveObservation, control?: Control): ShellLanding | undefined
@@ -86,6 +89,7 @@ export function createUiDrive(port: WindowPort) {
   let busy = false
   let settingsController: AbortController | undefined
   let watchSettings: ((next: UiDriveObservation) => void) | undefined
+  let watchReport: ((next: UiDriveObservation) => void) | undefined
   let interruption = 0
   let workLanding: WorkLanding | undefined
   let working = false
@@ -106,11 +110,12 @@ export function createUiDrive(port: WindowPort) {
     }
     previous = next
     watchSettings?.(next)
+    watchReport?.(next)
     return next
   }
   const stopRoute = port.subscribeView(() => {
     const next = currentRoute()
-    if (next !== route) { route = next; routeChanges++; revoke(); if (watchSettings) capture() }
+    if (next !== route) { route = next; routeChanges++; revoke(); if (watchSettings || watchReport) capture() }
     else if (!disposed && (busy || refs.size > 0)) capture()
   })
   // Passive window changes matter while navigation is pending or refs have been entitled; other reads capture on demand.
@@ -148,10 +153,47 @@ export function createUiDrive(port: WindowPort) {
   const unavailable = () => fail('unavailable', 'The screen or navigation is not currently available.')
   const now = port.now ?? Date.now
 
-  async function run(action: UiDriveAction, signal?: AbortSignal): Promise<UiDriveResult> {
+  async function run(action: UiDriveAction, signal?: AbortSignal, wireReady?: () => boolean): Promise<UiDriveResult> {
     if (disposed || signal?.aborted) return stale()
     if (busy) return fail('unavailable', 'A window navigation is already in progress.')
     const before = capture()
+    if (action.kind === 'open-report') {
+      if (!isUiDriveReportAction(action) || !port.openReport || !currentWindow(before) || protectedView(before) || before.surface) return unavailable()
+      busy = true
+      const routeAt = routeChanges, intentAt = port.takeover?.(), deadline = now() + 2500
+      let owner = before.screen === 'reports' ? before.owner : null
+      let covered = false, replaced = false
+      // Latch transient covers and owner changes too: a cleared overlay or a remounted
+      // Reports screen cannot regain the authority of this in-flight request.
+      const track = (next: UiDriveObservation) => {
+        if (!next.visible || protectedView(next) || next.surface) covered = true
+        if (owner && (next.owner !== owner || next.routeKey !== 'reports')) replaced = true
+        else if (next.owner && next.screen === 'reports' && next.routeKey === 'reports') owner = next.owner
+      }
+      watchReport = track
+      const mayAct = () => watchReport === track && !disposed && !signal?.aborted && (wireReady?.() ?? true) && now() < deadline &&
+        !covered && !replaced && intentAt === port.takeover?.() && (routeChanges === routeAt && currentRoute() === before.routeKey ||
+          before.routeKey !== 'reports' && routeChanges === routeAt + 1 && currentRoute() === 'reports')
+      try {
+        if (!mayAct()) return stale()
+        const landing = port.openReport(action, before, mayAct)
+        if (!landing) return unavailable()
+        do {
+          const next = capture()
+          if (covered) return unavailable()
+          if (!mayAct() || currentRoute() !== 'reports') return stale()
+          if (next.screen === 'reports' && currentWindow(next) && landing(next)) {
+            const after = capture()
+            if (!mayAct() || !currentWindow(after) || after.owner !== next.owner || after.selection !== `reports:${action.id}`) return stale()
+            const report = landing.receipt
+            if (!matchesReportReceipt(action, report)) return unavailable()
+            return { ok: true, view: { screen: 'reports', revision, visible: true, focus: null, overlay: null, selection: null, overlayStack: [], report } }
+          }
+          await port.wait()
+        } while (now() < deadline)
+        return fail('timeout', 'The requested report was not observed in time.')
+      } finally { watchReport = undefined; busy = false }
+    }
     if (isUiDriveWorkAction(action)) {
       if (!currentWindow(before) || protectedView(before) || before.surface || !port.openWork) return unavailable()
       busy = working = true

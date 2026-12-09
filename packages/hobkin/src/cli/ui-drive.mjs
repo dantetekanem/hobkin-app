@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { isUiDriveSettingsAction, projectSettingsWindowView, settingsSection } from './settings-window-client.mjs';
 import { parseOpenWorkArgs, isUiDriveWorkAction, projectWorkWindowView } from './work/window-contract.mjs';
 import { parseOpenLudicrousArgs, isUiDriveLudicrousAction, projectLudicrousWindowView } from './ludicrous/window-contract.mjs';
+import { isReportPart, isReportWindowId, isUiDriveReportAction, isUiDriveReportView, matchesReportReceipt } from './report-window-contract.mjs';
 
 const screens = ['home', 'reports', 'routines', 'actions', 'work', 'settings', 'integrations'];
 const entityTargets = ['agent', 'digest', 'project', 'proof', 'review', 'canvas', 'report', 'routine', 'integration'];
@@ -32,6 +33,7 @@ export const UI_DRIVE_HELP = `  ui state [--json] [--home directory]  show the l
   open work [--tab work|reviews|statistics] [--project SLUG|--all-projects] [--section ID] [--item ID]
   open settings [--section ID]  open live Settings and optionally focus a reviewed section
   open ludicrous [--project SLUG] [--run ID] [--source preflight|run] [--phase PHASE]  open without approving work
+  open report ID [--part full|short]  open a published report in the window; omit --part to keep the native reader choice
   open integration ID [--screen ID]  open an exact current integration screen (omit screen only when unambiguous)
   ui choose REF open | type REF TEXT | press Escape --within REF | scroll REF up|down | hover REF
     Only for currently reviewed controls with the corresponding gesture in ui read; these are not raw input.
@@ -67,6 +69,7 @@ export function parseUiDrive(command, args) {
   let action;
   if (command === 'open') {
     if (screens.includes(operation)) action = { kind: 'open', screen: operation };
+    else if (operation === 'report') action = { kind: 'open-report', id: take(isReportWindowId, 'expected an exact ID from hobkin reports list') };
     else if (operation === 'integration') action = shell('open-target', { target: operation, id: take(value => integrationId.test(value), 'expected an integration ID') });
     else if (operation === 'spotlight') action = shell('spotlight');
     else action = shell('open-target', { target: operation, ...(entityTargets.includes(operation) ? { id: takeId() } : {}) });
@@ -102,6 +105,7 @@ export function parseUiDrive(command, args) {
     const flag = words.shift();
     if (flag === '--json' && !json) json = true;
     else if (flag === '--section' && action.kind === 'open' && action.screen === 'settings') action = { kind: 'open-settings', section: take(settingsSection, 'expected a reviewed Settings section') };
+    else if (flag === '--part' && action.kind === 'open-report' && !Object.hasOwn(action, 'part')) action.part = take(isReportPart, 'expected full or short');
     else if (flag === '--screen' && action.target === 'integration' && !Object.hasOwn(action, 'screen')) action.screen = takeId();
     else if (flag === '--within' && action.kind === 'read' && !Object.hasOwn(action, 'within')) action.within = takeRef();
     else invalid('unexpected or duplicate argument');
@@ -140,6 +144,10 @@ function receipt(body, token, action) {
   const fields = ['screen', 'revision', 'visible', 'focus', 'overlay', 'selection'];
   shape(body, ['ok', 'windowId', 'home', 'view']);
   const { view } = body;
+  if (isUiDriveReportAction(action)) {
+    if (body.ok !== true || !isUiDriveReportView(view) || !matchesReportReceipt(action, view.report) || JSON.stringify(view).includes(token)) invalid();
+    return { ok: true, windowId: id(body.windowId), home: text(body.home), view };
+  }
   if (isUiDriveWorkAction(action)) {
     if (body.ok !== true) invalid();
     return {ok: true, windowId: id(body.windowId), home: text(body.home), view: projectWorkWindowView(action, view, token)};
@@ -391,6 +399,7 @@ export async function runUiDrive(root, { action, json }) {
   if (json) return `${JSON.stringify(result)}\n`;
   const { view } = result;
   const lines = [`${view.screen} (${view.visible ? 'visible' : 'hidden'}, revision ${view.revision})`, `Window: ${result.windowId}  Home: ${result.home}`, `Focus: ${view.focus ?? 'none'}  Overlay: ${view.overlay ?? 'none'}  Selection: ${view.selection ?? 'none'}`];
+  if (view.report) lines.push(`Report: ${view.report.id}  Part: ${view.report.part}`);
   if (view.work) lines.push(`Work tab: ${view.work.tab}${Object.hasOwn(view.work, 'project') ? `  Project: ${view.work.project ?? 'all'}` : ''}${view.work.section ? `  Section: ${view.work.section}` : ''}${view.work.item ? `  Item: ${view.work.item}` : ''}`);
   if (view.settings?.kind === 'open-settings' && view.settings.section) lines.push(`Section: ${view.settings.section}`);
   if (view.settings?.kind === 'read-setting') lines.push(view.settings.status === 'applied' ? `Setting ${view.settings.key}: ${JSON.stringify(view.settings.value)}` : `Setting ${view.settings.key}: ${view.settings.status}`);

@@ -186,6 +186,33 @@ function isReport(value: unknown): value is Report {
   )
 }
 
+/** The exact current publication, not the copy held open by a completion handoff. */
+export function publishedReport(id: string): Report | undefined {
+  const state = useReports.getState(), rows = hostStore.getState().snapshot.reports
+  if (state.sample || !state.ready || !Array.isArray(rows)) return
+  const matches = rows.filter(row => row?.id === id)
+  const admitted = state.inbox.reports.filter(row => row.id === id)
+  if (matches.length !== 1 || admitted.length !== 1 || !isReport(matches[0]) || withoutNothingNew(matches).length !== 1) return
+  const report = matches[0]
+  if (admitted[0] === report || (admitted[0] === completedOpen && state.openId === id)) return report
+}
+
+/** Explicitly opening a live publication releases a retained completion copy, preserving native selection/read handling. */
+export function openPublishedReport(report: Report): boolean {
+  if (publishedReport(report.id) !== report) return false
+  const state = useReports.getState()
+  const held = state.inbox.reports.find(row => row.id === report.id)
+  if (held !== report) {
+    useReports.setState({ inbox: { ...state.inbox, reports: state.inbox.reports.map(row => row === held ? report : row) } })
+    useReports.getState().open(report.id)
+  } else if (state.openId !== report.id) {
+    state.open(report.id)
+  } else {
+    completedOpen = null
+  }
+  return true
+}
+
 function syncReports(state: HostState, previous?: HostState): void {
   if (previous && state.home === previous.home && state.snapshot.reports === previous.snapshot.reports && state.epoch === previous.epoch && state.link === previous.link) {
     return

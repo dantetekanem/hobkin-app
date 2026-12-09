@@ -419,3 +419,27 @@ test('hello changes, manual takeover, and stop never let an old request satisfy 
   await settle()
   assert.deepEqual(receipts(socket), [{ type: 'ui-receipt', id: 'new', ...stale }])
 })
+
+test('a pending report landing consults the socket deadline even before the timeout callback runs', async () => {
+  let resume!: () => void
+  let delayedSelections = 0
+  const h = harness([address], () => ({ dispose() {}, async run(_action, _signal, ready) {
+    await new Promise<void>(resolve => { resume = resolve })
+    assert.ok(ready, 'the authenticated owner supplies the absolute/monotonic deadline predicate')
+    if (ready()) delayedSelections++
+    return {ok:true, view:driveView}
+  } }))
+  const now = Date.now
+  try {
+    h.connection.start(); await settle()
+    const socket = h.sockets[0]!
+    socket.receive(hello('/home/one'))
+    const expiry = now() + 3000
+    socket.receive(request('part', {kind:'open-report', id:'fixture', part:'full'}, '/home/one', 'window-one', expiry))
+    await settle()
+    Date.now = () => expiry + 1
+    resume(); await settle()
+    assert.equal(delayedSelections, 0)
+    assert.deepEqual(receipts(socket).map(r => r.ok ? null : [r.id, r.error.code]), [['part', 'timeout']])
+  } finally { Date.now = now; h.connection.stop() }
+})

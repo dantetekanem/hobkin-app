@@ -420,3 +420,67 @@ test('integration wire CLI binds screen, pin and bounded capability observations
     await assert.rejects(inspect(), /receipt|acknowledge/i);
   }
 });
+
+test('open report sends only the reviewed destination, accepts native part, and rejects old or mismatched receipts', { timeout: 30000 }, async t => {
+  const id = 'yolo:project-one:2026-01-02T03:04:05.000Z:01234567';
+  const expected = { screen: 'reports', revision: 3, visible: true, focus: null, overlay: null, selection: null, overlayStack: [], report: { id, part: 'short' } };
+  let receipt = expected;
+  const { run, requests, root } = fixture(t, (_req, _body, home) => Response.json({ ok: true, windowId: 'fixture-window', home, view: receipt }));
+  const opened = await run('open', 'report', id, '--part', 'short', '--json', '--home', root);
+  assert.equal(opened.status, 0, opened.stderr);
+  assert.deepEqual(JSON.parse(opened.stdout).view, expected);
+  const native = await run('open', 'report', id);
+  assert.equal(native.status, 0, native.stderr);
+  assert.match(native.stdout, /Part: short/);
+  assert.deepEqual(requests.map(({ body }) => body), [{ v: 1, action: { kind: 'open-report', id, part: 'short' } }, { v: 1, action: { kind: 'open-report', id } }]);
+  for (const args of [[id, '--part'], [id, '--part', 'all'], [id, '--part', 'short', '--part', 'full'], [id, '--saved-run'], ['#reader'], ['bad\n'], ['x'.repeat(257)], ['../report']]) {
+    const result = await run('open', 'report', ...args);
+    assert.notEqual(result.status, 0);
+    assert.equal(result.stdout, '');
+  }
+  assert.equal(requests.length, 2);
+  for (receipt of [
+    { ...view, screen: 'reports', selection: id }, // Older host: saw a selection, never attested its part.
+    { ...expected, report: { id, part: 'full' } }, { ...expected, report: { id: 'other', part: 'short' } },
+    { ...expected, report: { ...expected.report, body: 'private body' } }, { ...expected, controls: [] },
+    { ...expected, settings: {} }, { ...expected, overlayStack: ['menu'] }, { ...expected, visible: false },
+  ]) {
+    const result = await run('open', 'report', id, '--part', 'short', '--json');
+    assert.notEqual(result.status, 0);
+    assert.equal(result.stdout, '');
+    assert.doesNotMatch(result.stderr, /private body/);
+  }
+  receipt = expected;
+  for (const args of [['ui', 'state'], ['ui', 'read'], ['open', 'reports'], ['open', 'routine', id], ['open', 'work', '--tab', 'work'], ['open', 'settings', '--section', 'movement']]) {
+    assert.notEqual((await run(...args, '--json')).status, 0, args.join(' '));
+  }
+});
+
+test('open report accepts the canonical report and question IDs printed by reports list for migrated history', async t => {
+  const { initialize } = await import('../src/cli/config.mjs');
+  const { root, run, requests } = fixture(t, (_req, {action}, home) => Response.json({ok:true,windowId:'fixture-window',home,view:{
+    screen:'reports',revision:1,visible:true,focus:null,overlay:null,selection:null,overlayStack:[],report:{id:action.id,part:'full'},
+  }}));
+  initialize(root, {cwd:root});
+  const folder = join(root, 'imported');
+  mkdirSync(join(folder, 'sessions'), {recursive:true});
+  mkdirSync(join(folder, 'states'));
+  writeFileSync(join(folder, 'sessions/index.json'), JSON.stringify({sessions:[]}));
+  const origin = `session:${'a'.repeat(64)}`, at = '2026-01-01T00:00:00Z';
+  writeFileSync(join(folder, 'states/origin.json'), JSON.stringify({origin, source:{}, legacy:{
+    items:[{id:'r1',title:'Same',body:'Published.',savedAt:at}], experience:{questions:[{id:'q1',text:'Question?',status:'open',at}], evidence:[]},
+  }}));
+  const listed = await run('reports', 'list', '--json');
+  assert.equal(listed.status, 0, listed.stderr);
+  const ids = JSON.parse(listed.stdout).map(row => row.id);
+  assert.deepEqual(ids, [JSON.stringify([origin,'question','q1']), JSON.stringify([origin,'report','r1'])]);
+  for (const id of ids) {
+    const opened = await run('open','report',id,'--json');
+    assert.equal(opened.status, 0, opened.stderr);
+    assert.deepEqual(JSON.parse(opened.stdout).view.report, {id,part:'full'});
+  }
+  for (const bad of [JSON.stringify([origin,'review','r1']), JSON.stringify([origin,'report','../r1']), ids[0].replace(',', ', ')]) {
+    assert.notEqual((await run('open','report',bad)).status, 0);
+  }
+  assert.deepEqual(requests.map(({body}) => body.action), ids.map(id => ({kind:'open-report', id})));
+});

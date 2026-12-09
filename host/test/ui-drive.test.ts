@@ -562,3 +562,33 @@ test('integration wire accepts only named, current matching observations from th
   answer(socket, request.id, { ok: true, view: observed })
   assert.equal((await pending).result.error.code, 'stale')
 })
+
+test('report receipt belongs only to the exact request, owner epoch, revision, and unobscured reader', async t => {
+  const f = await fixture(t), socket = await f.window()
+  const id = 'session:fixture', action = {kind:'open-report', id, part:'full'} as const
+  const reportView = {screen:'reports', revision:5, visible:true, focus:null, overlay:null, selection:null, overlayStack:[], report:{id, part:'full'}}
+  const run = async (action: unknown, view: unknown, beforeReply?: () => void) => {
+    const next = requested(socket), result = f.post({v:1, action})
+    const request = await next
+    beforeReply?.()
+    answer(socket, request.id, {ok:true, view})
+    return (await result).result
+  }
+  for (const bad of [{...action, body:'private'}, {...action, part:'markdown'}, {...action, id:'../fixture'}, {...action, id:'["untrusted","report","fixture"]'}]) {
+    assert.equal((await f.post({v:1, action:bad})).result.error.code, 'invalid')
+  }
+  assert.equal((await run(action, reportView)).ok, true)
+  for (const other of [{kind:'state'}, {kind:'read'}, {kind:'open', screen:'reports'}, {kind:'click',ref:'ref'},
+    {kind:'open-settings',section:'movement'}, {kind:'open-work', tab:'work'}, {kind:'shell',op:'open-target',target:'report',id}]) {
+    assert.equal((await run(other, reportView)).error.code, 'invalid')
+  }
+  for (const view of [ {...reportView, report:{id, part:'short'}}, {...reportView, report:{id:'other', part:'full'}},
+    {...reportView, report:{id, part:'full', body:'private'}}, {...reportView, overlayStack:['menu']}, {...reportView, visible:false},
+    {...reportView, controls:[]}, {...reportView, work:{}}, {...reportView, settings:{}}, {...reportView, integrationRoute:{}},
+    {...reportView, ludicrous:{}}, {...reportView, collection:{}}, {...reportView, selection:id},
+    {screen:'reports',revision:5,visible:true,focus:null,overlay:null,selection:id},
+    {screen:'settings',revision:5,visible:true,focus:'screen',overlay:null,selection:null,settings:{kind:'open-settings',status:'applied',section:'movement'}},
+  ]) assert.equal((await run(action, view)).error.code, 'invalid')
+  assert.equal((await run(action, {...reportView, revision:4})).error.code, 'stale')
+  assert.equal((await run(action, reportView, () => f.changeOwner('replacement'))).error.code, 'stale')
+})

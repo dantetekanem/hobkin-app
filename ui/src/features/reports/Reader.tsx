@@ -1,9 +1,10 @@
 import { ChevronDown, ChevronLeft, ChevronRight, MessagesSquare, Trash, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { slideVariants } from './slide.ts'
 import { SavedRun } from './SavedRun.tsx'
 import { watchReportRead } from './store.ts'
+import { commitReportPage } from './report-drive-binding.ts'
 import { useStill } from './still.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
@@ -144,24 +145,28 @@ function Page({ report }: { report: Report }) {
   const kind = KIND_NAME[kindOf(report)]
   const source = sourceOf(report)
   // Chosen as the report opens. A short version that lands while it is open shows the next time, so nothing moves under the reader.
-  const [short] = useState(() => shortOf(report))
+  const [short, setShort] = useState(() => shortOf(report))
+  const article = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    if (article.current) return commitReportPage(article.current, report, short, () => setShort(shortOf(report)))
+  }, [report, short])
   const shortLinks = useMemo(
     () => (short && extractWebLinks(short, 1).length === 0 ? extractReportLinks(markdown) : []),
     [short, markdown],
   )
   const full = (
-    <>
+    <div data-report-drive-part="full">
       {triage ? <TriageBand triage={triage} /> : <OutcomeBand outcome={report.outcome} />}
       {markdown ? (
         <div className="mt-6 text-[15px] leading-relaxed">
           <ReportMarkdown text={markdown} />
         </div>
       ) : null}
-    </>
+    </div>
   )
 
   return (
-    <article className="mx-auto max-w-[660px]">
+    <article ref={article} data-report-drive-page className="mx-auto max-w-[660px]">
       <p className="eyebrow flex items-center gap-1.5">
         <KindIcon className="size-3 shrink-0" aria-hidden="true" />
         {source === kind ? kind : `${kind} · ${source}`}
@@ -186,7 +191,7 @@ function ShortFirst({ short, links, children }: { short: string; links: ReturnTy
 
   return (
     <>
-      <section aria-label="The short version" className="mt-5 text-[16px] leading-relaxed">
+      <section data-report-drive-part="short" aria-label="The short version" className="mt-5 text-[16px] leading-relaxed">
         <ReportMarkdown text={short} />
       </section>
       <Button variant="outline" size="sm" className="mt-4" data-ui-drive-control="report-full" aria-expanded={open} aria-controls={fullId} onClick={() => setOpen((was) => !was)}>

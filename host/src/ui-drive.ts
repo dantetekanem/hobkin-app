@@ -4,6 +4,7 @@ import { realpathSync } from 'node:fs'
 import type { RawData, WebSocket } from 'ws'
 import { isUiDriveSettingsAction, matchesSettingsReceipt, isUiDriveSettingsView } from '#shared/protocol/ui-drive-settings.ts'
 import { isUiDriveWorkAction, isUiDriveWorkView, matchesWorkReceipt } from '#shared/protocol/ui-drive-work.ts'
+import { isUiDriveReportAction, isUiDriveReportView, matchesReportReceipt } from '#shared/protocol/ui-drive-report.ts'
 import { isUiDriveScreen, isUiDriveView, UI_DRIVE_MENUS, UI_DRIVE_TIMEOUT_MS, type UiDriveAction, type UiDriveRequest, type UiDriveShellAction, type UiDriveView } from '#shared/protocol/ui-drive.ts'
 
 const errors = {
@@ -154,6 +155,7 @@ export class UiDrive {
   async run(action: UiDriveAction, canonicalHome: string): Promise<UiDriveResult> {
     if (this.closed) return uiDriveFailure('unavailable')
     if ((action.kind === 'open-settings' || action.kind === 'read-setting' || action.kind === 'refresh-settings') && !isUiDriveSettingsAction(action)) return uiDriveFailure('invalid')
+    if (action.kind === 'open-report' && !isUiDriveReportAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-work' && !isUiDriveWorkAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'open-ludicrous' && !isUiDriveLudicrousAction(action)) return uiDriveFailure('invalid')
     if (this.home !== canonicalHome) return uiDriveFailure('stale')
@@ -207,6 +209,13 @@ export class UiDrive {
     }
     const { view } = message
     if (message.ok !== true || !isUiDriveView(view)) return fail('invalid')
+    if (action.kind === 'open-report') {
+      if (!isUiDriveReportView(view) || !matchesReportReceipt(action, view.report)) return fail('invalid')
+      if (view.revision < seat.revision) return fail('stale')
+      seat.revision = view.revision
+      return this.finish(call, { ok: true, windowId: seat.id, home: call.canonicalHome, view })
+    }
+    if (Object.hasOwn(view, 'report')) return fail('invalid')
     if (isUiDriveWorkAction(action)) {
       if (!isUiDriveWorkView(view) || !matchesWorkReceipt(action, view.work)) return fail('invalid')
       if (view.revision < seat.revision) return fail('stale')

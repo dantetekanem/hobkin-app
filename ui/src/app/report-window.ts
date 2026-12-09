@@ -1,0 +1,111 @@
+import { committedReportPage } from '@/features/reports/report-drive-binding.ts'
+import { shortOf } from '@/features/reports/report.ts'
+import { openPublishedReport, publishedReport, useReports } from '@/features/reports/store.ts'
+import { hostStore } from '@/lib/host/client.ts'
+import { isLive } from '@/lib/host/state.ts'
+import { shownIntegration } from './integration-window.ts'
+import { useView } from './view-store.ts'
+import type { ShellLanding, UiDriveObservation } from './ui-drive.ts'
+
+interface ReportDestination { kind: 'open-report'; id: string; part?: 'full' | 'short' }
+export type ReportLanding = ShellLanding & { receipt?: { id: string; part: 'full' | 'short' } }
+type Drawn = (node: Element | null | undefined) => node is HTMLElement
+
+const clear = (observation: UiDriveObservation) => observation.visible && observation.owner && !observation.overlay && !observation.overlayStack?.length && !observation.surface
+const source = () => {
+  const host = hostStore.getState()
+  return isLive(host) && host.home !== null && host.snapshotReady && host.snapshot.connection === 'connected' ? host : null
+}
+const unique = (scope: ParentNode, selector: string) => {
+  const nodes = scope.querySelectorAll<HTMLElement>(selector)
+  return nodes.length === 1 ? nodes[0] : undefined
+}
+/** Select one live, published report through the ordinary Reports route, then use only the Reader's full/short control. */
+export function openMountedReport(action: ReportDestination, before: UiDriveObservation, page: Document, drawn: Drawn, reachable: (node: HTMLElement) => boolean, mayAct: () => boolean = () => true): ReportLanding | undefined {
+  const origin = source(), report = publishedReport(action.id)
+  if (!origin || !report || !mayAct() || !clear(before) || before.screen === 'connect') return
+  // A part screen has a normalized public name. Require its concrete route and admitted Canvas mount.
+  if (before.screen === 'integration-screen' ? !shownIntegration(before, drawn) : before.screen !== useView.getState().screen) return
+  const savedShort = shortOf(report)
+  if (action.part === 'short' && !savedShort) return // Never navigate or request a new short version.
+  if (!openPublishedReport(report)) return
+  const revision = useReports.getState().selectionRevision
+  if (!mayAct()) return
+  useView.getState().openScreen('reports')
+  if (!mayAct()) return
+  useView.getState().engageCanvas()
+
+  let owner = before.routeKey === 'reports' ? before.owner : null
+  let rootOwner: HTMLElement | undefined, articleOwner: HTMLElement | undefined, reopenedShort = false, toggled = false, invalid = false
+  const current = () => {
+    const host = source(), state = useReports.getState()
+    return !!host && host.home === origin.home && host.owner === origin.owner && host.epoch === origin.epoch && publishedReport(action.id) === report && state.inbox.reports.some(row => row === report) && state.openId === action.id && state.selectionRevision === revision
+  }
+  const exposed = (node: HTMLElement) => node.isConnected && !node.closest('[hidden], [inert], [aria-hidden="true"], [data-ending-style], [data-base-ui-inert]')
+  const present = (node: HTMLElement, part = false) => {
+    if (!mayAct() || !exposed(node)) return false
+    const painted = () => drawn(node) && (reachable(node) || (part &&
+      // Long Markdown may span many viewports. An actually reachable rendered child is sufficient;
+      // do not move a reader that is already showing the requested body just to center the wrapper.
+      [...node.querySelectorAll<HTMLElement>('p, li, pre, h1, h2, h3, h4, section, summary')].some(child => drawn(child) && reachable(child))))
+    if (!painted()) node.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
+    return painted()
+  }
+  const landing: ReportLanding = observed => {
+    delete landing.receipt
+    if (!current() || !mayAct() || !clear(observed) || useView.getState().screen !== 'reports') invalid = true
+    if (invalid || observed.screen !== 'reports' || observed.routeKey !== 'reports' || observed.selection !== `reports:${report.id}`) return false
+    const content = unique(page, '[data-active-canvas-screen="reports"] [data-canvas-screen="reports"] > [data-ui-drive-content]')
+    if (!content || content !== observed.owner) return false
+    if (owner && owner !== content) { invalid = true; return false }
+    owner = content
+    const root = unique(content, '[data-report-drive-root]')
+    if (!root || !drawn(root)) return false
+    if (rootOwner && rootOwner !== root) { invalid = true; return false }
+    rootOwner = root
+    // The saved run covers the reader; the exiting cards can have stale, still-mounted bodies.
+    if (root.querySelectorAll('[data-saved-run]').length) return false
+    const reader = unique(root, '[data-reader]')
+    if (!reader || reader.getAttribute('data-reader') !== report.id || !drawn(reader)) return false
+    const readerPage = unique(reader, '[data-reader-page]')
+    if (!readerPage || readerPage.getAttribute('data-reader-page') !== report.id || !drawn(readerPage)) return false
+    const article = unique(readerPage, '[data-report-drive-page]')
+    if (!article || !exposed(article)) return false
+    const binding = committedReportPage(article)
+    if (!binding || binding.report !== report) return false
+    if (articleOwner && articleOwner !== article) { invalid = true; return false }
+    articleOwner = article
+
+    if (action.part === 'short' && binding.short !== savedShort) {
+      // The native reader intentionally freezes a late-arriving short while reading. An explicit
+      // open-short request can reopen the saved version, but cannot generate one or change a preference.
+      if (reopenedShort || !savedShort || !binding.reopenSavedShort || !present(reader) || !current() || !mayAct()) return false
+      reopenedShort = true
+      binding.reopenSavedShort()
+      return false
+    }
+    const fullParts = article.querySelectorAll<HTMLElement>('[data-report-drive-part="full"]')
+    const shortParts = article.querySelectorAll<HTMLElement>('[data-report-drive-part="short"]')
+    const toggles = article.querySelectorAll<HTMLButtonElement>('button[data-ui-drive-control="report-full"]')
+    let part: 'full' | 'short' = 'full'
+    if (binding.short) {
+      if (shortParts.length !== 1 || toggles.length !== 1) return false
+      const toggle = toggles[0]!, expanded = toggle.getAttribute('aria-expanded')
+      if (expanded !== 'true' && expanded !== 'false') return false
+      part = expanded === 'true' ? 'full' : 'short'
+      if (fullParts.length !== (part === 'full' ? 1 : 0)) return false
+      if (action.part && action.part !== part) {
+        if (toggled || toggle.matches(':disabled, [aria-disabled="true"]') || !present(toggle) || !current() || !mayAct()) return false
+        toggled = true
+        toggle.click() // Native local expansion only. Wait for the next committed DOM before claiming it.
+        return false
+      }
+    } else if (shortParts.length || toggles.length || fullParts.length !== 1 || action.part === 'short') return false
+    if (part === 'short' && binding.short !== savedShort) return false
+    const body = part === 'full' ? fullParts[0] : shortParts[0]
+    if (!body || !present(body, true) || !current() || !mayAct()) return false
+    landing.receipt = {id:report.id,part}
+    return true
+  }
+  return landing
+}
