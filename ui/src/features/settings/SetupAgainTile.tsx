@@ -28,7 +28,7 @@ export function SetupAgainTile() {
           </p>
         </header>
         <div className="flex shrink-0 items-center gap-2">
-          <Button variant="ghost" data-stop="" onClick={startTour}>
+          <Button variant="ghost" data-stop="" data-ui-home-guide="open" onClick={startTour}>
             Take the tour
           </Button>
           <Button variant="ghost" data-stop="" disabled={!hasHost} onClick={() => setChecking(true)}>

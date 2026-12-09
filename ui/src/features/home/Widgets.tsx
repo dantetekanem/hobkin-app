@@ -11,6 +11,7 @@ import { runCommand, useHasHost } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
 import { timeOf, waited } from '../reports/time.ts'
 import { askAboutWidget, clockFace, computerRows, everyWords, uptimeWords, type MeterRow } from './board.ts'
+import { controlKey } from './window.ts'
 import { openTarget } from './navigate.ts'
 import { WeatherScene } from './WeatherScene.tsx'
 import { DOT, Empty, Section, TEXT, ToneDot } from './parts.tsx'
@@ -31,11 +32,11 @@ export function askHobkin(text: string): void {
 }
 
 /** The button that brings a widget's trouble, or the user's own wish, to hobkin in the composer. */
-export function AskButton({ text, children = 'Ask hobkin' }: { text: string; children?: ReactNode }) {
+export function AskButton({ text, homeKey, children = 'Ask hobkin' }: { text: string; homeKey?:string; children?: ReactNode }) {
   return (
     <button
       type="button"
-      onClick={() => askHobkin(text)}
+      data-ui-home-control={homeKey} data-ui-home-draft={homeKey ? text : undefined} onClick={() => askHobkin(text)}
       className="flex shrink-0 items-center gap-1.5 rounded-md text-[13px] font-medium text-muted-foreground hover:text-foreground [&_svg]:size-3.5"
     >
       <MessageSquarePlus aria-hidden="true" />
@@ -59,7 +60,7 @@ export function Clock({ widget }: { widget: ClockWidget }) {
   )
   return (
     <Section title={face.place} aside={aside} className={cn('grid grid-rows-[1fr_auto_1fr] [&>header]:self-start', widget.size === 'sixth' && 'home-pocket-clock px-4')}>
-      <div className="contents">
+      <div className="contents" data-ui-home-reading={JSON.stringify([`${face.time}:${digits(second)} ${face.period}`.trim(), face.date, face.offset ?? "Local time", widget.zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone])} data-ui-home-as-of={now}>
         <p className="relative flex items-center justify-self-center font-heading tabular-nums">
           <span className={cn('font-bold leading-none tracking-tight', widget.size === 'sixth' ? 'text-[32px]' : 'text-[44px]')}>{face.time}</span>
           <span className="absolute left-full ml-1.5 flex flex-col items-start gap-0.5 font-mono text-[10px] leading-none">
@@ -106,12 +107,12 @@ function Meters({ rows }: { rows: readonly MeterRow[] }) {
 }
 
 /** The last reading of this Mac, so Home shows it at once when it opens again, while it reads again. */
-let lastReading: SystemMetrics | null = null
+let lastReading: { metrics: SystemMetrics; asOf:number } | null = null
 
 /** This Mac's figures from the host, read now and every five seconds while the widget is on screen. */
-function useMetrics(): { metrics: SystemMetrics | null; unreadable: boolean } {
+function useMetrics(): { metrics: SystemMetrics | null; asOf:number|null; unreadable: boolean } {
   const hasHost = useHasHost()
-  const [metrics, setMetrics] = useState<SystemMetrics | null>(lastReading)
+  const [reading, setReading] = useState(lastReading)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     if (!hasHost) return
@@ -119,9 +120,9 @@ function useMetrics(): { metrics: SystemMetrics | null; unreadable: boolean } {
     const read = () => {
       void runCommand('system.metrics').then(
         (next) => {
-          lastReading = next
+          lastReading = {metrics:next,asOf:Date.now()}
           if (!live) return
-          setMetrics(next)
+          setReading(lastReading)
           setFailed(false)
         },
         () => {
@@ -136,17 +137,17 @@ function useMetrics(): { metrics: SystemMetrics | null; unreadable: boolean } {
       clearInterval(timer)
     }
   }, [hasHost])
-  return { metrics, unreadable: failed || !hasHost }
+  return { metrics:reading?.metrics ?? null, asOf:reading?.asOf ?? null, unreadable: failed || !hasHost }
 }
 
 /** This Mac: CPU, memory, disk and battery. */
 export function Computer({ widget }: { widget: ComputerWidget }) {
-  const { metrics, unreadable } = useMetrics()
+  const { metrics, asOf, unreadable } = useMetrics()
   const rows = metrics ? computerRows(metrics) : []
   const aside = metrics ? <span className={ASIDE}>{uptimeWords(metrics.uptimeSeconds)}</span> : null
   return (
     <Section title={widget.title ?? 'This Mac'} aside={aside}>
-      {rows.length ? <Meters rows={rows} /> : <Empty icon={<Cpu />}>{unreadable ? "This Mac can't be read right now." : 'Reading this Mac.'}</Empty>}
+      {rows.length ? <div className="contents" data-ui-home-as-of={asOf ?? undefined} data-ui-home-reading={JSON.stringify([...rows.map(row => `${row.label}: ${row.note ?? ''}`), ...(metrics ? [`Uptime: ${metrics.uptimeSeconds} seconds`] : []), ...(unreadable ? ['Last reading; current metrics unavailable'] : [])])}><Meters rows={rows} /></div> : <Empty icon={<Cpu />}>{unreadable ? "This Mac can't be read right now." : 'Reading this Mac.'}</Empty>}
     </Section>
   )
 }
@@ -181,7 +182,7 @@ type ListRow = Extract<WidgetBody, { view: 'list' }>['rows'][number]
 const LIST_ROW = '-mx-2 flex w-[calc(100%+1rem)] min-w-0 items-center gap-2.5 rounded-xl px-2 py-1.5 text-left'
 
 /** A list row's words; a row with a web page opens it in the browser. */
-function ListItem({ row }: { row: ListRow }) {
+function ListItem({ row, id }: { row: ListRow; id?:string }) {
   const meta = [row.detail, row.aside].filter(Boolean).join(' · ')
   const words = (
     <>
@@ -195,7 +196,7 @@ function ListItem({ row }: { row: ListRow }) {
   if (!row.url) return <div className={LIST_ROW}>{words}</div>
   const url = row.url
   return (
-    <button type="button" onClick={() => openTarget({ to: 'url', url })} className={cn(LIST_ROW, 'group transition-colors hover:bg-surface-2')}>
+    <button type="button" data-ui-home-control={id ? controlKey(id,"external:human") : undefined} data-ui-home-external={id ? url : undefined} onClick={() => openTarget({ to: 'url', url })} className={cn(LIST_ROW, 'group transition-colors hover:bg-surface-2')}>
       {words}
       <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground group-hover:text-foreground" />
     </button>
@@ -207,7 +208,7 @@ const toneText = (tone?: WidgetTone) => (tone ? TEXT[tone] : '')
 const NOTHING = <p className="text-sm text-muted-foreground">Nothing here right now.</p>
 
 /** The view a command's output asked for. One with rows and none to show says so. */
-function View({ body }: { body: WidgetBody }) {
+function View({ body, widgetId }: { body: WidgetBody; widgetId?:string }) {
   if ('rows' in body && !body.rows.length) return NOTHING
   switch (body.view) {
     case 'stat':
@@ -237,7 +238,7 @@ function View({ body }: { body: WidgetBody }) {
     case 'list':
       return (
         <ul className="flex flex-col gap-0.5">
-          {body.rows.map((row, at) => <li key={`${row.title}:${at}`}><ListItem row={row} /></li>)}
+          {body.rows.map((row, at) => <li key={`${row.title}:${at}`}><ListItem row={row} id={widgetId ? `${widgetId}:${at}` : undefined} /></li>)}
         </ul>
       )
     case 'meters':
@@ -248,11 +249,11 @@ function View({ body }: { body: WidgetBody }) {
 }
 
 /** What a command printed: its view, how many rows it left out, and its note. */
-export function Body({ body }: { body: WidgetBody }) {
+export function Body({ body, widgetId }: { body: WidgetBody; widgetId?:string }) {
   const more = 'more' in body && body.more ? body.more : 0
   return (
     <div className="flex min-w-0 flex-col gap-2.5">
-      <View body={body} />
+      <View body={body} widgetId={widgetId} />
       {more ? <p className="text-xs font-medium text-muted-foreground">+{more} more</p> : null}
       {body.note ? <p className="truncate text-xs text-muted-foreground">{body.note}</p> : null}
     </div>
@@ -305,12 +306,12 @@ export function Command({ widget, value, running }: { widget: CommandWidget; val
   const nothingYet = !value?.body && !value?.error
   return (
     <Section title={widget.title} aside={aside}>
-      {value?.body ? <Body body={value.body} /> : null}
+      {value?.body ? <Body body={value.body} widgetId={widget.id} /> : null}
       {nothingYet ? <Empty icon={<RotateCw />}>{running ? 'Running it for the first time.' : 'It runs in a moment.'}</Empty> : null}
       {value?.error ? (
         <div className="mt-auto flex min-w-0 items-start justify-between gap-3 rounded-xl bg-bad/10 px-3 py-2">
           <p role="status" className="line-clamp-3 min-w-0 break-words text-[13px] text-bad-fg">{value.body ? `The last run failed: ${value.error}` : value.error}</p>
-          <AskButton text={askAboutWidget(widget.title, widget.id, value.error)} />
+          <AskButton text={askAboutWidget(widget.title, widget.id, value.error)} homeKey={controlKey(`${widget.id}:repair`, "draft:unsent")} />
         </div>
       ) : null}
     </Section>

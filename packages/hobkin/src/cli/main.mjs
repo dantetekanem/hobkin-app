@@ -43,7 +43,7 @@ export function parseArguments(args) {
     else options.args.push(flag);
   }
   // UI driving has a closed argument grammar; no unrelated global flags can be swallowed.
-  while ((['ui', 'open', 'menu', 'chat', 'ludicrous', 'integrations', 'mcp', 'settings', 'agents', 'agent-schedules'].includes(options.command) || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0] ?? values[0])) && values.length) {
+  while ((['home', 'ui', 'open', 'menu', 'chat', 'ludicrous', 'integrations', 'mcp', 'settings', 'agents', 'agent-schedules'].includes(options.command) || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0] ?? values[0])) && values.length) {
     const flag = values.shift();
     if ((flag === '--within' || options.command === 'chat' && (flag === '--text' || options.args[0] === 'send' && ['--to', '--text-file', '--request-id'].includes(flag))) && values.length) options.args.push(flag, values.shift());
     else if (flag === '--home' && !options.explicitRoot && values[0] && !values[0].startsWith('-')) {
@@ -170,7 +170,7 @@ export async function main(args = process.argv.slice(2), output = process.stdout
     output.write(sent.help ?? `${JSON.stringify(sent.result)}\n`);
     return sent.code;
   }
-  if (options.command === 'ui' || options.command === 'open' || options.command === 'menu' || options.command === 'chat' || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0])) {
+  if (options.command === 'home' || options.command === 'ui' || options.command === 'open' || options.command === 'menu' || options.command === 'chat' || options.command === 'canvas' && ['focus','status','action','--help','-h'].includes(options.args[0])) {
     const parsed = parseUiDrive(options.command, options.args);
     output.write(parsed.help ? UI_DRIVE_HELP : await runUiDrive(options.root, parsed));
     return 0;

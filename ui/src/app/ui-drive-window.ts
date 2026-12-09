@@ -1,3 +1,6 @@
+import { observedHomeGuide } from '@/features/home/guide-window.ts'
+import { useChat } from '@/features/chat/chat-store.ts'
+import { homeControl, observedHome } from '@/features/home/window.ts'
 import { openMountedReportBrowse } from './report-browse-window.ts'
 import { mountedFiles } from './file-window.ts'
 import { mountedChat } from './chat-window.ts'
@@ -175,7 +178,23 @@ export function createMountedUiDrive(page: Document = document) {
   let takeover = 0
   const openLayout = createMountedLayout(page, node => drawn(node) && reachable(node), () => takeover)
   return createUiDrive({
-    observe: () => files.inspect(shell.inspect(observe(page))),
+    homeGuide: (surface,before) => {
+      const host=hostStore.getState()
+      if(!isLive(host)||!host.snapshotReady||host.snapshot.connection!=='connected'||!before.visible||before.surface) return
+      return observedHomeGuide(page,surface,before,drawn,reachable)
+    },
+    homeDraft: () => useChat.getState().draft.text,
+    homeControl: (owner, widget, id, destination) => homeControl(owner, widget, id, destination, node => drawn(node) && reachable(node)),
+    readHome: owner => {
+      const host = hostStore.getState()
+      if (!isLive(host) || !host.snapshotReady || host.snapshot.connection !== 'connected') return undefined
+      return observedHome(owner)
+    },
+    observe: () => {
+      const state=files.inspect(shell.inspect(observe(page)))
+      const home=state.screen==='home'&&state.owner&&!state.overlay&&!state.surface?observedHome(state.owner):undefined
+      return home?{...state,homeIdentity:JSON.stringify([home.selectedCard,home.sections.map(s=>[s.id,s.entries.map(e=>[e.id,e.title,e.actions])])])}:state
+    },
     files,
     applyLiveSettings: (action, signal) => typeof document !== 'undefined' && page === document ? applyLiveSettings(action, signal) : Promise.resolve({status: 'unavailable'}),
     openChat: mountedChat(page, element => drawn(element), reachable),
@@ -210,7 +229,7 @@ export function createMountedUiDrive(page: Document = document) {
       })]
       // Attribute observation is restricted to shell ownership and entitlement, never text or input values.
       const observer = new MutationObserver(changed)
-      observer.observe(page, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-ui-file-viewer', 'data-ui-file-generation', 'data-ui-file-status', 'data-ui-link-handoff', 'data-ui-link-target', 'data-ui-native-destination', 'data-ui-native-review', 'data-ui-native-address', 'data-review-id', 'data-file', 'href', 'data-active-canvas-screen', 'data-canvas-board', 'data-canvas-content', 'data-ui-drive-content', 'data-ui-drive-selection', 'data-ui-drive-entity-kind', 'data-ui-drive-entity-id', 'data-ui-drive-overlay', 'data-ui-drive-control', 'data-ui-drive-hold', 'data-detail', 'data-ui-drive-tab', 'data-ui-drive-integration-tab', 'data-ui-drive-integration', 'data-ui-drive-reviewed-frame', 'data-spotlight-key', 'data-chosen', 'data-ui-drive-shown-agent', 'data-agent-pane', 'data-agent-grid', 'data-layout-line', 'data-layout-after', 'data-layout-conversation-divider', 'data-resizing', 'aria-valuenow', 'data-ui-drive-agent', 'data-agent-row', 'data-base-ui-inert', 'data-ending-style', 'aria-hidden', 'aria-disabled', 'aria-expanded', 'aria-selected', 'aria-current', 'aria-checked', 'checked', 'data-open', 'data-closed', 'inert', 'hidden', 'disabled', 'role', 'open'] })
+      observer.observe(page, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-ui-file-viewer', 'data-ui-file-generation', 'data-ui-file-status', 'data-ui-link-handoff', 'data-ui-link-target', 'data-ui-native-destination', 'data-ui-native-review', 'data-ui-native-address', 'data-review-id', 'data-file', 'href', 'data-active-canvas-screen', 'data-canvas-board', 'data-canvas-content', 'data-ui-home-control', 'data-ui-home-external', 'data-ui-home-draft', 'data-ui-home-selected', 'data-ui-home-tour', 'data-ui-home-tour-at', 'data-ui-home-guide', 'data-ui-home-tip', 'aria-pressed', 'data-ui-drive-content', 'data-ui-drive-selection', 'data-ui-drive-entity-kind', 'data-ui-drive-entity-id', 'data-ui-drive-overlay', 'data-ui-drive-control', 'data-ui-drive-hold', 'data-detail', 'data-ui-drive-tab', 'data-ui-drive-integration-tab', 'data-ui-drive-integration', 'data-ui-drive-reviewed-frame', 'data-spotlight-key', 'data-chosen', 'data-ui-drive-shown-agent', 'data-agent-pane', 'data-agent-grid', 'data-layout-line', 'data-layout-after', 'data-layout-conversation-divider', 'data-resizing', 'aria-valuenow', 'data-ui-drive-agent', 'data-agent-row', 'data-base-ui-inert', 'data-ending-style', 'aria-hidden', 'aria-disabled', 'aria-expanded', 'aria-selected', 'aria-current', 'aria-checked', 'checked', 'data-open', 'data-closed', 'inert', 'hidden', 'disabled', 'role', 'open'] })
       const events = ['focusin', 'focusout', 'visibilitychange', 'change', 'transitionend', 'animationend'] as const
       events.forEach(event => page.addEventListener(event, changed))
       const intentEvents = ['pointerdown','keydown','input'] as const

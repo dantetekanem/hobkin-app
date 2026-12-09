@@ -341,6 +341,8 @@ export class UiDrive {
     }
     if (Object.hasOwn(view,'agentDetail')) return fail('invalid')
     // A window may publish integration evidence only in answer to that exact named request.
+    if (Boolean(view.homeGuide) !== (action.kind === 'home-guide') || (action.kind === 'home-guide' && view.homeGuide?.surface !== action.surface)) return fail('invalid')
+    if (Boolean(view.home) !== (action.kind === 'home-show') || Boolean(view.homeChoice) !== (action.kind === 'home-choose') || (action.kind === 'home-choose' && view.homeChoice?.ref !== action.ref)) return fail('invalid')
     const namedOpen = action.kind === 'shell' && action.op === 'open-target' && action.target === 'integration'
     const pin = action.kind === 'shell' && action.op === 'integration-menu'
     const inspect = action.kind === 'shell' && action.op === 'integration-capabilities'

@@ -163,7 +163,7 @@ export function ReviewScreen() {
   // review lands or it is built again at the same commit, is taken in where it is (`adopt`). The code look waits only for
   // the graph and its files, which ask no model, so it says it is opening the review rather than how a review runs.
   return (
-    <div className="flex h-full">
+    <div className="flex h-full" data-ui-drive-selection={live ? reviewId : undefined} data-ui-drive-entity-kind={live ? "review" : undefined} data-ui-drive-entity-id={live ? reviewId : undefined}>
       <AgentSide
         review={reviewId}
         shown={agentShown}

@@ -1,4 +1,5 @@
 import { canvasControls, isCanvasToolbarAction, matchesCanvasToolbar } from './canvas-window-contract.mjs';
+import { isHomeChoiceView, isHomeGuideView, isHomeWindowView } from './home-window-contract.mjs';
 import { isBrowseReportsAction, matchesBrowseReports } from './report-browse-contract.mjs';
 import { filePath, isFileWindowAction, matchesFileWindow, matchesLinkWindow } from './file-window-contract.mjs';
 import { CHAT_HELP, parseChatWindow, isChatWindowAction, matchesChatWindow } from './chat-window-contract.mjs';
@@ -27,7 +28,11 @@ const gestures = ['click', 'choose', 'type', 'press', 'scroll', 'hover', 'drag']
 const effects = ['menu-choose', 'choose', 'search', 'back', 'leave', 'menu-close', 'type', 'press', 'hover', 'scroll', 'integration-menu'];
 const uiOps = ['history-back', 'state', 'read', 'back', 'forward', 'trail', 'leave', 'focus', 'search', ...gestures];
 const menuOps = ['list', 'open', 'choose', 'close'];
-export const UI_DRIVE_HELP = `  ui state [--json] [--home directory]  show the live Hobkin window state
+export const UI_DRIVE_HELP = `  home show [--json]  read the mounted Home board without running widgets
+  home tour show|open|next|back|skip|done [--json]  use the native tour when its control is visible (open from Settings)
+  home tip show|close [--json]  inspect/close an offered Tip (no native manual open)
+  home choose REF [--json]  activate a currently offered native Home control
+  ui state [--json] [--home directory]  show the live Hobkin window state
   ui read [--within REF] [--json] [--home directory]  inspect visible controls without focusing the window
   ui click REF [--json] [--home directory]  activate a visible reviewed navigation-only ref (not arbitrary clicks)
   open ${screens.join('|')} [--json] [--home directory]  navigate the live window and report its acknowledged destination
@@ -67,6 +72,13 @@ const printable = (value, min, max) => typeof value === 'string' && value.length
 const failures = new Set(['no-window', 'ambiguous-window', 'stale', 'unavailable', 'invalid', 'timeout']);
 
 export function parseUiDrive(command, args) {
+  if (command === 'home') {
+    if (args.length === 1 && ['help','--help','-h'].includes(args[0])) return {help:true};
+    if ((args[0] === 'tour' && ['show','open','next','back','skip','done'].includes(args[1]) || args[0] === 'tip' && ['show','close'].includes(args[1])) && (args.length===2 || args.length===3 && args[2]==='--json')) return {action:{kind:'home-guide',surface:args[0],op:args[1]},json:args.length===3};
+    if (args[0] === 'choose' && opaqueRef(args[1]) && (args.length === 2 || args.length === 3 && args[2] === '--json')) return {action:{kind:'home-choose',ref:args[1]},json:args.length === 3};
+    if (args[0] !== 'show' || args.length > 2 || (args.length === 2 && args[1] !== '--json')) throw Error('Usage: hobkin home show [--json]');
+    return {action:{kind:'home-show'},json:args.length === 2};
+  }
   if (command === 'chat') return parseChatWindow(command,args);
   if (command === 'open' && args[0] === 'prompt') return parseChatWindow(command,args.slice(1));
   const words = [...args];
@@ -209,6 +221,18 @@ function receipt(body, token, action) {
   const { view } = body;
   if (action.kind === 'canvas-toolbar' || Object.hasOwn(view ?? {},'canvasToolbar')) {
     if(body.ok!==true||!matchesCanvasToolbar(action,view)||JSON.stringify(view).includes(token))invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (action.kind === 'home-guide' || Object.hasOwn(view ?? {}, 'homeGuide')) {
+    if (action.kind !== 'home-guide' || !isHomeGuideView(view) || view.homeGuide.surface !== action.surface || JSON.stringify(view).includes(token)) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (action.kind === 'home-choose' || Object.hasOwn(view ?? {}, 'homeChoice')) {
+    if (action.kind !== 'home-choose' || !isHomeChoiceView(view) || view.homeChoice.ref !== action.ref || JSON.stringify(view).includes(token)) invalid();
+    return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
+  }
+  if (action.kind === 'home-show' || Object.hasOwn(view ?? {}, 'home')) {
+    if (action.kind !== 'home-show' || body.ok !== true || !isHomeWindowView(view) || JSON.stringify(view).includes(token)) invalid();
     return {ok:true,windowId:id(body.windowId),home:text(body.home),view};
   }
   if (isFileWindowAction(action) || Object.hasOwn(view ?? {}, 'file') || Object.hasOwn(view ?? {}, 'link')) {
@@ -509,6 +533,9 @@ export async function runUiDrive(root, { action, json }) {
   const { view } = result;
   const lines = [`${view.screen} (${view.visible ? 'visible' : 'hidden'}, revision ${view.revision})`, `Window: ${result.windowId}  Home: ${result.home}`, `Focus: ${view.focus ?? 'none'}  Overlay: ${view.overlay ?? 'none'}  Selection: ${view.selection ?? 'none'}`];
   if(view.canvasToolbar) { lines.push(`Canvas: ${view.canvasToolbar.owner} revision ${view.canvasToolbar.revision}`, ...view.canvasToolbar.controls.map(row=>`${row.id}: ${row.state}`)); if(view.canvasToolbar.receipt) lines.push(`${view.canvasToolbar.receipt.control}: ${view.canvasToolbar.receipt.status}${view.canvasToolbar.receipt.status==='human-handoff'?' — use the visible button yourself; nothing opened.':''}`); }
+  if (view.homeGuide) lines.push(JSON.stringify(view.homeGuide,null,2));
+  if (view.homeChoice) lines.push(`Home: ${view.homeChoice.destination} (${view.homeChoice.id})${view.homeChoice.destination==='external:human' ? ' — confirm in Hobkin; nothing opened yet.' : ''}`);
+  if (view.home) lines.push(JSON.stringify(view.home,null,2));
   if (view.link) lines.push(`Link: ${view.link.kind} (${view.link.status})${view.link.status === 'handoff' ? ' — confirm in Hobkin; nothing opened yet.' : ''}`);
   if (view.file) lines.push(`File: ${view.file.path} (${view.file.status})`);
   if (view.chat) lines.push(`Composer: ${view.chat.target}`, JSON.stringify(view.chat));

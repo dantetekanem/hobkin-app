@@ -115,7 +115,7 @@ function HomeTips({ home, quiet }: { home: string | null; quiet: boolean }) {
   if (!card) return null
   const caption = card.dream ? 'Tip · From a dream' : 'Tip'
   const Icon = card.dream ? Moon : Compass
-  return <aside key={card.lesson} data-arrives={still || stillCard.current === card ? undefined : true} aria-label={caption} className="composer-tip col-span-2 row-start-1 mb-1">
+  return <aside key={card.lesson} data-arrives={still || stillCard.current === card ? undefined : true} data-ui-home-tip={card.lesson} aria-label={caption} className="composer-tip col-span-2 row-start-1 mb-1">
     <div title="Find this guidance again in ⌘K search" className="mb-1.5 flex items-center gap-1.5 px-1 text-sm font-medium text-muted-foreground"><Icon size={15} aria-hidden="true" />{caption}</div>
     <div className="relative w-full rounded-lg border border-[color-mix(in_oklab,var(--hb-accent)_30%,var(--hb-border))] bg-[color-mix(in_oklab,var(--hb-accent)_8%,var(--hb-surface))] px-4 py-2.5 text-[15px] leading-6 text-foreground">
       <svg aria-hidden="true" focusable="false" className="tip-perimeter pointer-events-none absolute inset-0 h-full w-full overflow-visible" fill="none" stroke="var(--hb-accent)" strokeLinecap="round" style={{ animationDuration: `${READ_MS}ms` }}>
@@ -123,7 +123,7 @@ function HomeTips({ home, quiet }: { home: string | null; quiet: boolean }) {
       </svg>
       <span aria-hidden="true" className="tip-ember" style={{ animationDuration: `${READ_MS}ms` }}><i /><i /><i /></span>
       <p className="min-w-0 break-words pr-7">{lessons[card.lesson].text}</p>
-      <button type="button" aria-label="Close tip" onClick={close} className="absolute right-2 top-2 grid size-7 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground">
+      <button type="button" aria-label="Close tip" data-ui-home-guide="close" onClick={close} className="absolute right-2 top-2 grid size-7 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground">
         <X size={15} aria-hidden="true" />
       </button>
     </div>

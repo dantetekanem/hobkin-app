@@ -5,6 +5,7 @@ import { cn } from '@/lib/utils.ts'
 import { useStill } from '@/features/reports/still.ts'
 import { clockTime } from '../reports/time.ts'
 import { dismiss } from './dismissals.ts'
+import { controlKey, openKey } from './window.ts'
 import { openTarget } from './navigate.ts'
 import { Empty, More, Row, Rows, Section, ToneDot } from './parts.tsx'
 import type { DayMark, HomeModel, HomeTarget, HomeYolo, NeedKind, NeedRow } from './types.ts'
@@ -14,9 +15,9 @@ const WAITING = 'Waiting for hobkin.'
 const screen = (name: Extract<HomeTarget, { to: 'screen' }>['screen']): HomeTarget => ({ to: 'screen', screen: name })
 
 /** A link in a section's header: "See all", or where the section's subject lives. */
-function HeaderLink({ target, children }: { target: HomeTarget; children: ReactNode }) {
+function HeaderLink({ target, children, homeKey }: { target: HomeTarget; children: ReactNode; homeKey?:string }) {
   return (
-    <button type="button" onClick={() => openTarget(target)} className="min-w-0 shrink truncate rounded-md text-[13px] text-muted-foreground hover:text-foreground">
+    <button type="button" data-ui-home-control={homeKey} onClick={() => openTarget(target)} className="min-w-0 shrink truncate rounded-md text-[13px] text-muted-foreground hover:text-foreground">
       {children}
     </button>
   )
@@ -62,7 +63,7 @@ export function Today({ upcoming, unavailable }: { upcoming: HomeModel['upcoming
                 type="button"
                 aria-label={`${clockTime(run.at)} ${run.title}, ${RUN_NOTE[run.state]}`}
                 aria-pressed={at === index}
-                onClick={() => setPicked(at)}
+                data-ui-home-control={controlKey(`${run.at}:${at}`, "local-select")} onClick={() => setPicked(at)}
                 style={{ left: position(run.at) }}
                 className="absolute top-[18px] -ml-3.5 grid size-7 place-items-center rounded-full"
               >
@@ -80,7 +81,7 @@ export function Today({ upcoming, unavailable }: { upcoming: HomeModel['upcoming
               <>
                 <span className="min-w-0 truncate font-semibold">{clockTime(mark.at)} {mark.title}</span>
                 <span className="shrink-0 text-muted-foreground">{RUN_NOTE[mark.state]}</span>
-                <button type="button" onClick={() => openTarget(mark.target)} className="ml-auto shrink-0 rounded-md text-[13px] text-muted-foreground hover:text-foreground">
+                <button type="button" data-ui-home-control={openKey(`${mark.at}:${index}`, mark.target)} onClick={() => openTarget(mark.target)} className="ml-auto shrink-0 rounded-md text-[13px] text-muted-foreground hover:text-foreground">
                   {mark.target.to === 'report' ? 'Read report' : 'See routine'}
                 </button>
               </>
@@ -127,7 +128,7 @@ export function Yolo({ yolo }: { yolo: HomeYolo | null }) {
   const page = screen('yolo')
   const allReady = yolo !== null && yolo.projects.length > 0 && yolo.projects.every(project => project.ready)
   return (
-    <Section title="YOLO mode" aside={<HeaderLink target={page}>Open</HeaderLink>}>
+    <Section title="YOLO mode" aside={<HeaderLink target={page} homeKey={openKey("yolo",page)}>Open</HeaderLink>}>
       {!yolo ? (
         <Empty icon={<Rocket />}>hobkin has not said how YOLO mode stands yet.</Empty>
       ) : (
@@ -176,14 +177,14 @@ export function Problems({ problems, unavailable }: { problems: HomeModel['probl
         <ul className="flex flex-col gap-2">
           {problems.rows.map(row => (
             <li key={row.id} className={cn('flex min-w-0 items-start rounded-[14px] border border-border', row.tone === 'bad' ? 'bg-bad/10' : 'bg-warn/10')}>
-              <button type="button" onClick={() => openTarget(row.action.target)} className="flex min-w-0 flex-1 flex-col gap-[3px] py-2.5 pl-3 text-left">
+              <button type="button" data-ui-home-control={openKey(row.id, row.action.target)} onClick={() => openTarget(row.action.target)} className="flex min-w-0 flex-1 flex-col gap-[3px] py-2.5 pl-3 text-left">
                 <span className="flex min-w-0 items-baseline justify-between gap-2">
                   <span className="min-w-0 truncate text-sm font-semibold">{row.title}</span>
                   {row.aside ? <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground">{row.aside}</span> : null}
                 </span>
                 {row.detail ? <span className="line-clamp-2 text-[13px] text-muted-foreground">{row.detail}</span> : null}
               </button>
-              <button type="button" aria-label={`Dismiss: ${row.title}`} onClick={() => dismiss(row.id)} className="m-1.5 grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-surface hover:text-foreground">
+              <button type="button" aria-label={`Dismiss: ${row.title}`} data-ui-home-control={controlKey(row.id, "local-dismiss")} onClick={() => dismiss(row.id)} className="m-1.5 grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-surface hover:text-foreground">
                 <X aria-hidden="true" className="size-3.5" />
               </button>
             </li>
@@ -231,7 +232,7 @@ export function Week({ week, unavailable }: { week: HomeModel['week']; unavailab
                   <button
                     type="button"
                     disabled={!day.openId}
-                    onClick={() => day.openId && openTarget({ to: 'report', id: day.openId })}
+                    data-ui-home-control={day.openId ? controlKey(day.key, `report:${day.openId}`) : undefined} onClick={() => day.openId && openTarget({ to: 'report', id: day.openId })}
                     aria-label={`${day.label}: ${day.completed} completed, ${day.failed} failed, ${day.stopped} stopped${day.good ? ', a good day' : ''}`}
                     style={{ height: Math.max(6, total / most * BAR) }}
                     className="flex w-full max-w-[34px] flex-col overflow-hidden rounded-t-lg rounded-b-sm enabled:hover:opacity-80"
@@ -260,7 +261,7 @@ export function Week({ week, unavailable }: { week: HomeModel['week']; unavailab
 
 export function Projects({ projects, connections, unavailable }: { projects: HomeModel['projects']; connections: HomeModel['connections']; unavailable: boolean }) {
   const aside = connections.known && connections.summary
-    ? <HeaderLink target={screen('integrations')}>Connections: {connections.summary}</HeaderLink>
+    ? <HeaderLink target={screen('integrations')} homeKey={openKey("connections",screen("integrations"))}>Connections: {connections.summary}</HeaderLink>
     : null
   return (
     <Section title="Projects" aside={aside}>
@@ -270,7 +271,7 @@ export function Projects({ projects, connections, unavailable }: { projects: Hom
             <li key={row.id} className="min-w-0">
               <button
                 type="button"
-                onClick={() => openTarget(row.action.target)}
+                data-ui-home-control={openKey(row.id, row.action.target)} onClick={() => openTarget(row.action.target)}
                 className="flex h-full w-full min-w-0 flex-col gap-2 rounded-[14px] border border-border bg-tone-2 px-3.5 py-3 text-left transition-colors hover:border-border-strong"
               >
                 <span className="flex min-w-0 items-center gap-2">

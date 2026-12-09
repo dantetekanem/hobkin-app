@@ -33,7 +33,7 @@ const sizeOf = (cell: string) => Object.entries(SPAN).find(([, classes]) => clas
 
 /** Each section's marker in the order Home draws them, with the size of the cell it sits in. */
 function placed(markup: string): [string, string][] {
-  const cells = markup.matchAll(/<div class="([^"]*flex-none[^"]*)"[^>]*>(?:<div[^>]*>)?<i data-section="(\w+)"/g)
+  const cells = markup.matchAll(/<div class="([^"]*flex-none[^"]*)"[^>]*>(?:<div[^>]*>){0,2}<i data-section="(\w+)"/g)
   return [...cells].map(([, cell, name]) => [name!, sizeOf(cell!)])
 }
 

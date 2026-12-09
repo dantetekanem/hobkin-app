@@ -10,6 +10,7 @@ import { tween, spring } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { useStill } from '@/features/reports/still.ts'
 import { clockTime } from '../reports/time.ts'
+import { controlKey, openKey } from './window.ts'
 import { openTarget } from './navigate.ts'
 import { DOT, leaves, More, Row, Section, TEXT, ToneDot } from './parts.tsx'
 import { cardText } from './scene.ts'
@@ -140,7 +141,7 @@ function CardActions({ card, unavailable, saving, onResolve, onLater }: {
       <>
         <Button disabled={saving} onClick={() => onResolve('done')} className={FIRST_SLOT}>Done</Button>
         <Button variant="outline" disabled={saving} onClick={() => onResolve('dismissed')} className={SECOND_SLOT}>Dismiss</Button>
-        <Button variant="ghost" onClick={() => openTarget(card.primary.target)} className={LAST_SLOT}>
+        <Button variant="ghost" data-ui-home-control={openKey(card.id, card.primary.target)} onClick={() => openTarget(card.primary.target)} className={LAST_SLOT}>
           <span className="truncate">{card.primary.label}</span>
         </Button>
       </>
@@ -151,13 +152,13 @@ function CardActions({ card, unavailable, saving, onResolve, onLater }: {
     const { primary, secondary } = card
     return (
       <>
-        <Button onClick={() => openTarget(primary.target)} className={FIRST_SLOT}>
+        <Button data-ui-home-control={openKey(card.id, primary.target)} onClick={() => openTarget(primary.target)} className={FIRST_SLOT}>
           <span className="truncate">{primary.label}</span>
           {leaves(primary.target) ? <ArrowUpRight aria-hidden="true" /> : null}
         </Button>
-        <Button variant="outline" onClick={() => onLater(card.id)} aria-label={`Later: ${card.title}`} className={SECOND_SLOT}>Later</Button>
+        <Button variant="outline" data-ui-home-control={controlKey(card.id, "local-dismiss")} onClick={() => onLater(card.id)} aria-label={`Later: ${card.title}`} className={SECOND_SLOT}>Later</Button>
         {secondary ? (
-          <Button variant="ghost" onClick={() => openTarget(secondary.target)} className={LAST_SLOT}>
+          <Button variant="ghost" data-ui-home-control={openKey(card.id, secondary.target)} onClick={() => openTarget(secondary.target)} className={LAST_SLOT}>
             <span className="truncate">{secondary.label}</span>
             {leaves(secondary.target) ? <ArrowUpRight aria-hidden="true" /> : null}
           </Button>
@@ -228,7 +229,7 @@ function StageCard({ model, unavailable, onDismiss, className }: { model: HomeMo
   if (card) words = { tone: card.tone, label: card.label, title: card.title, ...cardText(card) }
 
   return (
-    <div data-part="card" className={cn('flex min-w-0 flex-col gap-3 rounded-[20px] border border-border bg-surface px-[22px] py-5 shadow-panel', className)}>
+    <div data-part="card" data-ui-home-selected={card?.id ?? ''} className={cn('flex min-w-0 flex-col gap-3 rounded-[20px] border border-border bg-surface px-[22px] py-5 shadow-panel', className)}>
       <div className="flex min-w-0 items-baseline justify-between gap-3">
         <p className="eyebrow truncate text-xs">{greeting(now)} · {today.format(now)}</p>
         <p className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{clockTime(now)}</p>
@@ -241,7 +242,7 @@ function StageCard({ model, unavailable, onDismiss, className }: { model: HomeMo
             type="button"
             aria-label={`Show ${item.label}: ${item.title}`}
             aria-pressed={item.id === card?.id}
-            onClick={() => choose(at, at < index ? -1 : 1)}
+            data-ui-home-control={controlKey(item.id, "local-select")} onClick={() => choose(at, at < index ? -1 : 1)}
             className="group flex h-4 flex-1 items-center"
           >
             <span className={cn('h-1 w-full rounded-full transition-opacity', DOT[item.tone], item.id === card?.id ? 'opacity-100' : 'opacity-30 group-hover:opacity-70')} />
@@ -276,9 +277,9 @@ function StageCard({ model, unavailable, onDismiss, className }: { model: HomeMo
         </div>
         {cards.length > 1 ? (
           <div className="flex shrink-0 items-center gap-1.5">
-            <button type="button" aria-label="Previous card" onClick={() => choose(index - 1, -1)} className={PAGE}><ChevronLeft aria-hidden="true" /></button>
+            <button type="button" aria-label="Previous card" data-ui-home-control={card && controlKey(card.id, `local-prev:${cards[(index+cards.length-1)%cards.length]!.id}`)} onClick={() => choose(index - 1, -1)} className={PAGE}><ChevronLeft aria-hidden="true" /></button>
             <span className="w-12 text-center font-mono text-xs text-muted-foreground tabular-nums">{index + 1} of {cards.length}</span>
-            <button type="button" aria-label="Next card" onClick={() => choose(index + 1, 1)} className={PAGE}><ChevronRight aria-hidden="true" /></button>
+            <button type="button" aria-label="Next card" data-ui-home-control={card && controlKey(card.id, `local-next:${cards[(index+1)%cards.length]!.id}`)} onClick={() => choose(index + 1, 1)} className={PAGE}><ChevronRight aria-hidden="true" /></button>
           </div>
         ) : null}
       </div>
@@ -302,7 +303,7 @@ function Walker({ row, index, still }: { row: HomeRow; index: number; still: boo
     <li className={index % 2 ? 'home-walk-b' : 'home-walk-a'}>
       <button
         type="button"
-        onClick={() => openTarget(row.action.target)}
+        data-ui-home-control={openKey(row.id, row.action.target)} onClick={() => openTarget(row.action.target)}
         aria-label={`${row.title}: ${row.detail ?? row.action.label}`}
         title={row.title}
         className="flex max-w-[160px] flex-col items-center gap-1.5"
@@ -403,11 +404,11 @@ export function StatusChips({ header }: { header: HomeModel['header'] }) {
   if (!chips.length) return null
   return (
     <ul aria-label="Home status" className="flex flex-wrap gap-2">
-      {chips.map(chip => (
+      {chips.map((chip, at) => (
         <li key={chip.label}>
           <button
             type="button"
-            onClick={() => openTarget(chip.target)}
+            data-ui-home-control={openKey(`status:${at}`,chip.target)} onClick={() => openTarget(chip.target)}
             className="flex min-h-8 items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-xs transition-colors hover:border-border-strong"
           >
             <ToneDot tone={chip.tone} className="size-[7px]" />

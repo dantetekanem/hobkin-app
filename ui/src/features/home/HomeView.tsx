@@ -1,5 +1,5 @@
 import { motion, type Variants } from 'motion/react'
-import { memo, useRef, type ReactNode } from 'react'
+import { memo, useLayoutEffect, useRef, type ReactNode } from 'react'
 import type { BoardWidget } from 'hobkin/src/cli/widget-shapes.mjs'
 import type { WidgetsState } from '#shared/protocol/widgets.ts'
 import { Rise } from '@/app/Reveal.tsx'
@@ -11,6 +11,7 @@ import { dismiss } from './dismissals.ts'
 import { Needs, Problems, Projects, Today, Week, Yolo } from './Sections.tsx'
 import { Stage, StatusChips } from './Stage.tsx'
 import type { HomeModel } from './types.ts'
+import { commitHome, controlKey, projectHome } from './window.ts'
 import { AskButton, Clock, Command, Computer } from './Widgets.tsx'
 
 /** Home's pieces land one after another once the screen has arrived, the stage first. */
@@ -76,28 +77,30 @@ function Piece({ arrived, size, children }: { arrived: boolean; size: BoardWidge
 export function HomeView({ model, board }: { model: HomeModel; board: WidgetsState }) {
   // An available model always supplies seven days, including when there are no runs.
   const unavailable = model.week.days.length === 0
+  const root = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => root.current ? commitHome(root.current, projectHome(model, board)) : undefined, [model, board])
   const arrived = useRef<ReadonlySet<string> | null>(null)
   arrived.current ??= new Set(board.widgets.map((widget) => widget.id))
   return (
-    <div className={`${SCREEN_SCROLLER} pb-14`}>
+    <div ref={root} data-ui-home-board className={`${SCREEN_SCROLLER} pb-14`}>
       <motion.div variants={pieces} className={`${SCREEN_COLUMN} @container flex flex-col gap-5`}>
         {board.problem ? (
-          <div role="status" className="flex min-w-0 items-center justify-between gap-3 rounded-[14px] border border-warn/40 bg-warn/10 px-4 py-2.5">
+          <div role="status" data-ui-home-widget="board-problem" className="flex min-w-0 items-center justify-between gap-3 rounded-[14px] border border-warn/40 bg-warn/10 px-4 py-2.5">
             <p className="min-w-0 text-[13px] text-warn-fg">{board.problem}</p>
-            <AskButton text={askAboutBoard(board.problem)} />
+            <AskButton text={askAboutBoard(board.problem)} homeKey={controlKey("board-problem", "draft:unsent")} />
           </div>
         ) : null}
         <div className="-mx-2 flex flex-wrap gap-y-4">
           {board.widgets.map((widget) => (
             <Piece key={widget.id} arrived={arrived.current!.has(widget.id)} size={widget.size}>
-              <WidgetView widget={widget} model={model} board={board} unavailable={unavailable} />
+              <div data-ui-home-widget={widget.id} className="contents"><WidgetView widget={widget} model={model} board={board} unavailable={unavailable} /></div>
             </Piece>
           ))}
         </div>
         {unavailable ? null : (
-          <footer className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center text-[13px] text-muted-foreground">
+          <footer data-ui-home-widget="ask-for-widget" className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-center text-[13px] text-muted-foreground">
             <span>Home is made of widgets. Ask hobkin for one: a clock, this Mac, the weather, or anything hobkin keeps.</span>
-            <AskButton text={ASK_FOR_WIDGET}>Ask for a widget</AskButton>
+            <AskButton text={ASK_FOR_WIDGET} homeKey={controlKey("ask-for-widget", "draft:unsent")}>Ask for a widget</AskButton>
           </footer>
         )}
       </motion.div>

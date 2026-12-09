@@ -14,7 +14,7 @@ import type { Control, UiDriveObservation } from './ui-drive.ts'
 
 type Usable = (node: Element | null | undefined) => node is HTMLElement
 export type FileLanding = {file: FileWindowReceipt} | {link: LinkWindowReceipt} | 'pending' | 'unavailable'
-const selector = 'a[data-file], [data-ui-native-destination], [data-ui-native-review], a[data-ui-native-address]'
+const selector = 'a[data-file], [data-ui-native-destination], [data-ui-native-review], a[data-ui-native-address], button[data-ui-home-external]'
 const ready = () => { const host=hostStore.getState(); return isLive(host) && host.snapshotReady && host.snapshot.connection === 'connected' }
 const safe = (value: string, limit: number) => value.length > 0 && value.length <= limit && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)
 const addressKind = (address: string): HandoffKind | null => {
@@ -50,6 +50,10 @@ export function mountedFiles(page: Document, drawn: Usable, reachable: (node: HT
     if (node.hasAttribute('data-ui-native-review')) {
       const id=reviewOfLink(`#review/${node.getAttribute('data-review-id') ?? ''}`)
       if (id && safe(id,256)) return {kind:'review',target:id}
+    }
+    const homeAddress=node.getAttribute('data-ui-home-external')
+    if (homeAddress && safe(homeAddress,2048) && !/[\\\s]/.test(homeAddress)) {
+      try { const url=new URL(homeAddress); if (url.protocol==='https:' && url.hostname && !url.username && !url.password) return {kind:'web',target:homeAddress} } catch { /* Not an offered web address. */ }
     }
     const address=node.getAttribute('href')
     if (node.hasAttribute('data-ui-native-address') && address && decideLink({href:address,file:null},environment())==='system') {

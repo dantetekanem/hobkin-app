@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
-import { focusInput } from '@/app/keys.ts'
+import { focusInput } from '@/app/focus.ts'
 import { useStill } from '@/app/still.ts'
 import { Hob } from '@/avatar/Hob.tsx'
 import { Button } from '@/components/ui/button.tsx'
@@ -164,6 +164,10 @@ function TourLayer() {
       aria-modal="true"
       aria-label="A tour of hobkin"
       data-ui-drive-overlay="tour"
+      data-ui-home-tour={step.id}
+      data-ui-home-tour-title={step.title}
+      data-ui-home-tour-at={flow.at}
+      data-ui-home-tour-stops={steps.length}
       tabIndex={-1}
       onKeyDownCapture={onKeyDownCapture}
       className="fixed inset-0 z-[45] overflow-hidden text-foreground outline-none"
@@ -206,16 +210,16 @@ function TourLayer() {
         <div className="mt-4 flex flex-col gap-3">
           <Dots at={flow.at} ids={steps.map(({ id }) => id)} still={still} />
           <div className="flex items-center justify-between gap-2">
-            <Button variant="ghost" size="sm" className="-ml-2" onClick={() => go('end')}>
+            <Button variant="ghost" size="sm" className="-ml-2" data-ui-home-guide="skip" onClick={() => go('end')}>
               Skip tour
             </Button>
             <div className="flex items-center gap-1.5">
               {flow.at > 0 ? (
-                <Button variant="outline" size="sm" onClick={() => go('back')}>
+                <Button variant="outline" size="sm" data-ui-home-guide="back" onClick={() => go('back')}>
                   Back
                 </Button>
               ) : null}
-              <Button ref={next} size="sm" onClick={() => go('next')}>
+              <Button ref={next} size="sm" data-ui-home-guide={last ? "done" : "next"} onClick={() => go('next')}>
                 {last ? 'Done' : 'Next'}
               </Button>
             </div>

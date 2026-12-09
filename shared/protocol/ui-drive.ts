@@ -1,4 +1,6 @@
 import { isCanvasToolbarAction, isCanvasToolbarView, type CanvasToolbarAction, type CanvasToolbarReceipt } from '../../packages/hobkin/src/cli/canvas-window-contract.mjs'
+import { isHomeChoiceView, isHomeGuideView, isHomeWindowView } from '../../packages/hobkin/src/cli/home-window-contract.mjs'
+import type { HomeProjection, HomeChoice, HomeGuide, HomeGuideAction } from './ui-drive-home.ts'
 import { isBrowseReportsAction, isBrowseReportsView, type BrowseReportsAction, type BrowseReportsReceipt } from 'hobkin/src/cli/report-browse-contract.mjs'
 import { isFileWindowAction, isFileWindowView, isLinkWindowView, type FileWindowAction, type FileWindowReceipt, type LinkWindowReceipt } from 'hobkin/src/cli/file-window-contract.mjs'
 import { isChatWindowAction, isChatWindowView, type ChatWindowAction, type ChatWindowReceipt } from 'hobkin/src/cli/chat-window-contract.mjs'
@@ -45,7 +47,7 @@ export type UiDriveShellAction =
   | { kind: 'shell'; op: 'press'; ref: string; key: typeof UI_DRIVE_KEYS[number] }
   | { kind: 'shell'; op: 'scroll'; ref: string; direction: typeof UI_DRIVE_DIRECTIONS[number] }
   | { kind: 'shell'; op: 'drag'; from: string; to: string }
-export type UiDriveAction = { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction
+export type UiDriveAction = HomeGuideAction | {kind:'home-show'} | {kind:'home-choose';ref:string} | { kind: 'state' } | { kind: 'read'; within?: string } | { kind: 'open'; screen: typeof screens[number] } | { kind: 'click'; ref: string } | UiDriveShellAction | LiveSettingsAction | OpenWorkAction | OpenLudicrousAction | OpenReportAction | BrowseReportsAction | OpenCollectionAction | LayoutAction | FileWindowAction | HistoryWindowAction | ChatWindowAction | CanvasToolbarAction
 
 export function isUiDriveScreen(value: unknown): value is typeof screens[number] {
   return screens.some(screen => screen === value)
@@ -116,6 +118,9 @@ export interface UiDriveView {
   chat?: ChatWindowReceipt
   history?: HistoryWindowReceipt
   report?: ReportReceipt
+  home?: HomeProjection
+  homeChoice?: HomeChoice
+  homeGuide?: HomeGuide
   reportBrowse?: BrowseReportsReceipt
   collection?: CollectionDestination
   work?: WorkReceipt
@@ -168,6 +173,9 @@ export function isUiDriveAction(value: unknown): value is UiDriveAction {
   switch (value.kind) {
     case 'canvas-toolbar': return isCanvasToolbarAction(value)
     case 'open-file': return isFileWindowAction(value)
+    case 'home-guide': return keys(value,'kind','surface','op') && (value.surface==='tour' && ['show','open','next','back','skip','done'].includes(value.op as string) || value.surface==='tip' && ['show','close'].includes(value.op as string))
+    case 'home-show': return keys(value, 'kind')
+    case 'home-choose': return keys(value, 'kind', 'ref') && isUiDriveRef(value.ref)
     case 'state': return keys(value, 'kind')
     case 'read': return keys(value, 'kind') || (keys(value, 'kind', 'within') && isUiDriveRef(value.within))
     case 'open': return keys(value, 'kind', 'screen') && isUiDriveScreen(value.screen)
@@ -279,6 +287,9 @@ function isIntegrationCapabilities(v: unknown, view: Record<string, unknown>): v
 export function isUiDriveView(value: unknown): value is UiDriveView {
   if (!record(value)) return false
   if (Object.hasOwn(value, 'canvasToolbar')) return isCanvasToolbarView(value)
+  if (Object.hasOwn(value,'homeGuide')) return isHomeGuideView(value)
+  if (Object.hasOwn(value,'homeChoice')) return isHomeChoiceView(value)
+  if (Object.hasOwn(value, 'home')) return isHomeWindowView(value)
   if (Object.hasOwn(value, 'link')) return isLinkWindowView(value)
   if (Object.hasOwn(value, 'file')) return isFileWindowView(value)
   if (Object.hasOwn(value, 'chat')) return isChatWindowView(value)

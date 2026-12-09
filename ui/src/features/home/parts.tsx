@@ -4,6 +4,7 @@ import { ArrowUpRight, ChevronRight, X } from 'lucide-react'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { useStill } from '@/features/reports/still.ts'
+import { controlKey, openKey } from './window.ts'
 import { openTarget } from './navigate.ts'
 import type { HomeAction, HomeRow, HomeTarget, HomeTone } from './types.ts'
 
@@ -83,7 +84,7 @@ export function Row({ row, list, icon, lead, onDismiss }: { row: HomeRow; list?:
     >
       <button
         type="button"
-        onClick={() => openTarget(row.action.target)}
+        data-ui-home-control={openKey(row.id, row.action.target)} onClick={() => openTarget(row.action.target)}
         className={cn('group -mx-2 flex w-[calc(100%+1rem)] min-w-0 items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-surface-2', onDismiss ? 'pr-9' : '')}
       >
         {lead ?? <ToneIcon tone={row.tone}>{icon}</ToneIcon>}
@@ -103,7 +104,7 @@ export function Row({ row, list, icon, lead, onDismiss }: { row: HomeRow; list?:
         <button
           type="button"
           aria-label={`Dismiss: ${row.title}`}
-          onClick={() => onDismiss()}
+          data-ui-home-control={controlKey(row.id, "local-dismiss")} onClick={() => onDismiss()}
           className="absolute right-0 top-1/2 grid size-7 -translate-y-1/2 place-items-center rounded-full text-muted-foreground opacity-0 transition-[opacity,color,background-color] hover:bg-surface hover:text-foreground focus-visible:opacity-100 group-hover/row:opacity-100"
         >
           <X aria-hidden="true" className="size-3.5" />

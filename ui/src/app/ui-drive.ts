@@ -1,4 +1,5 @@
 import { isBrowseReportsAction, matchesBrowseReports, type BrowseReportsAction, type BrowseReportsReceipt } from 'hobkin/src/cli/report-browse-contract.mjs'
+import type { HomeGuide } from '#shared/protocol/ui-drive-home.ts'
 import type { mountedFiles } from './file-window.ts'
 import { matchesChatWindow, type ChatWindowAction, type ChatWindowReceipt } from 'hobkin/src/cli/chat-window-contract.mjs'
 import { matchesHistoryWindow, type HistoryWindowAction } from 'hobkin/src/cli/history-window-contract.mjs'
@@ -24,6 +25,7 @@ export type ShellLanding = (observed: UiDriveObservation) => boolean
 /** A synchronous observation of the mounted window, not a prediction from its routing store. */
 export interface UiDriveObservation {
   screen: string
+  homeIdentity?: string
   /** Internal mounted route identity; never returned to the caller. */
   routeKey?: string
   owner: object | null
@@ -57,6 +59,10 @@ export interface UiDriveObservation {
 }
 
 interface WindowPort {
+  homeGuide?(surface: HomeGuide['surface'], before:UiDriveObservation): {value:HomeGuide;controls:Map<string,HTMLButtonElement>;owner:object} | undefined
+  homeDraft?(): string
+  homeControl?(owner: object, widget: string, id: string, destination: string): HTMLButtonElement | undefined
+  readHome?(owner: object): UiDriveView['home']
   files?: ReturnType<typeof mountedFiles>
   observe(): UiDriveObservation
   currentScreen(): string
@@ -87,7 +93,7 @@ const fail = (code: string, message: string): UiDriveResult => ({ ok: false, err
 const sameControl = (a: Control, b: Control) =>
   a.owner === b.owner && a.key === b.key && a.disabled === b.disabled && a.role === b.role && a.label === b.label && a.gestures?.join() === b.gestures?.join()
 const same = (a: UiDriveObservation, b: UiDriveObservation) =>
-  a.owner === b.owner && a.screen === b.screen && a.routeKey === b.routeKey && a.visible === b.visible && a.focus === b.focus && a.overlay === b.overlay &&
+  a.owner === b.owner && a.screen === b.screen && a.homeIdentity === b.homeIdentity && a.routeKey === b.routeKey && a.visible === b.visible && a.focus === b.focus && a.overlay === b.overlay &&
   a.surface === b.surface && a.menu === b.menu && a.filter === b.filter && a.pointed === b.pointed && a.selection === b.selection &&
   a.selectedEntity?.kind === b.selectedEntity?.kind && a.selectedEntity?.id === b.selectedEntity?.id && a.selectedTab === b.selectedTab && a.focusedControl === b.focusedControl &&
   a.integrationRoute?.id === b.integrationRoute?.id && a.integrationRoute?.screen === b.integrationRoute?.screen &&
@@ -113,20 +119,22 @@ export function createUiDrive(port: WindowPort) {
   let workLanding: WorkLanding | undefined
   let working = false
   const ownsWorkSheet = (next: UiDriveObservation) => Boolean(workLanding?.expectedOverlay && next.workSheet === workLanding.expectedOverlay && next.overlayStack?.length === 1 && next.overlayStack[0] === next.workSheet && !next.surface)
+  let guideNavigation: HomeGuide['surface']|undefined
   let canvasNavigation = false
   let layoutNavigation = false
   let ludicrousNavigation = false
   let collectionNavigation = false
   let agentChildNavigation = false
   const refs = new Map<string, Control>()
-  const revoke = () => { revision++; refs.clear() }
+  const homeRefs = new Map<string, { owner: object; widget: string; id: string; title:string; label:string; destination:string; button:HTMLButtonElement; draft?:string;external?:string }>()
+  const revoke = () => { revision++; refs.clear(); homeRefs.clear() }
   let intent = port.takeover?.()
   const capture = () => {
     const nextIntent = port.takeover?.()
     if (nextIntent !== intent) { revoke(); intent = nextIntent }
     const next = port.observe()
     if (!busy) port.openLayout?.verify(next)
-    if (busy && (!next.visible || (canvasNavigation ? !next.canvasWindowClear || Boolean(next.surface) : (ludicrousNavigation || collectionNavigation || layoutNavigation) ? protectedView(next) || next.surface : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : agentChildNavigation && next.overlay === 'dialog' && next.overlayStack?.length === 1 && next.overlayStack[0] === 'popover' ? false : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
+    if (busy && (!next.visible || (guideNavigation ? guideNavigation==='tour' ? Boolean(next.overlay && next.overlay!=='tour' || next.overlayStack?.some(layer=>layer!=='tour') || (next.overlayStack?.length ?? 0)>1) : Boolean(next.overlay||next.overlayStack?.length||next.surface) : canvasNavigation ? !next.canvasWindowClear || Boolean(next.surface) : (ludicrousNavigation || collectionNavigation || layoutNavigation) ? protectedView(next) || next.surface : working ? (protectedView(next) || next.surface) && !ownsWorkSheet(next) : agentChildNavigation && next.overlay === 'dialog' && next.overlayStack?.length === 1 && next.overlayStack[0] === 'popover' ? false : (next.overlay && next.overlay !== 'spotlight' && next.overlay !== 'closing-spotlight') || next.overlayStack?.some(layer => layer !== 'spotlight' && layer !== 'closing-spotlight')))) interruption++
     if (previous && !same(previous, next)) revoke()
     if (next.selection !== selectionIdentity) {
       selectionIdentity = next.selection
@@ -140,15 +148,16 @@ export function createUiDrive(port: WindowPort) {
   const stopRoute = port.subscribeView(() => {
     const next = currentRoute()
     if (next !== route) { route = next; routeChanges++; revoke(); if (watchSettings || watchReport || port.openLayout?.hasReference()) capture() }
-    else if (!disposed && (busy || refs.size > 0 || port.openLayout?.hasReference())) capture()
+    else if (!disposed && (busy || (refs.size > 0 || homeRefs.size > 0) || port.openLayout?.hasReference())) capture()
   })
   // Passive window changes matter while navigation is pending or refs have been entitled; other reads capture on demand.
-  const stopObservation = port.watchObservation?.(() => { if (!disposed && (busy || refs.size > 0 || port.openLayout?.hasReference())) capture() })
+  const stopObservation = port.watchObservation?.(() => { if (!disposed && (busy || (refs.size > 0 || homeRefs.size > 0) || port.openLayout?.hasReference())) capture() })
   const dispose = () => {
     if (disposed) return
     disposed = true
     settingsController?.abort()
     refs.clear()
+    homeRefs.clear()
     stopRoute()
     stopObservation?.()
   }
@@ -218,6 +227,104 @@ export function createUiDrive(port: WindowPort) {
       if(result==='stale')return stale()
       if(result==='unavailable')return unavailable()
       return {ok:true,view:{screen:action.owner==='main'?'canvas':'agent',revision,visible:true,focus:null,overlay:null,selection:action.owner,canvasToolbar:result}}
+    }
+    if (action.kind==='home-guide') {
+      if (!before.visible || !port.homeGuide || before.surface) return unavailable()
+      const guide=port.homeGuide(action.surface,before)
+      if (!guide) return unavailable()
+      const receipt=(next:UiDriveObservation,value:HomeGuide):UiDriveResult=>({ok:true,view:{screen:next.screen,revision,visible:true,focus:next.focus,overlay:next.overlay,selection:null,homeGuide:value}})
+      if(action.op==='show') return receipt(before,guide.value)
+      const button=guide.controls.get(action.op)
+      if(!button || wireReady && !wireReady()) return unavailable()
+      const routeAt=routeChanges,intentAt=port.takeover?.(),safeAt=interruption,deadline=now()+2500
+      guideNavigation=action.surface
+      busy=true
+      try {
+        revoke()
+        button.click()
+        do {
+          const next=capture()
+          if(disposed||signal?.aborted||wireReady&&!wireReady()||intentAt!==port.takeover?.()||interruption!==safeAt||routeChanges>routeAt+1||!next.visible) return stale()
+          if (action.surface==='tour' && next.overlay && next.overlay!=='tour' || action.surface==='tip' && protectedView(next)) return stale()
+          const fresh=port.homeGuide(action.surface,next)
+          if(fresh){
+            const moved=guide.owner===fresh.owner && fresh.value.at!==guide.value.at
+            if (action.op==='open' && fresh.value.status==='available' || action.op==='next' && moved && fresh.value.at!>guide.value.at! || action.op==='back' && moved && fresh.value.at!<guide.value.at!) return receipt(next,fresh.value)
+            if ((action.op==='skip'||action.op==='done'||action.op==='close') && fresh.value.status!=='available') return receipt(next,{...fresh.value,status:'closed'})
+          }
+          await port.wait()
+        }while(now()<deadline)
+        return unavailable()
+      }finally{busy=false;guideNavigation=undefined}
+    }
+    if (action.kind === 'home-show') {
+      if (!currentWindow(before) || protectedView(before) || before.surface || before.screen !== 'home' || !before.owner) return unavailable()
+      const home = port.readHome?.(before.owner)
+      if (!home) return unavailable()
+      if (port.homeControl) {
+        homeRefs.clear()
+        const owner = before.owner
+        const projected = {...home, sections:home.sections.map(section=>({...section, entries:section.entries.map(entry=>({...entry,actions:entry.actions.map(offered=>{
+          const {destination, label} = offered
+          if (!(destination === 'external:human' && port.files || destination === 'draft:unsent' || destination === 'local-select' || destination === 'local-dismiss' || /^(report|routine|action|agent|project|proof|screen|review|local-prev|local-next):[A-Za-z0-9._:/-]+$/.test(destination))) return {...offered,availability:destination==='human'||destination==='external:human'?'human-only' as const:'unsupported' as const}
+          const button = port.homeControl?.(owner, section.id, entry.id, destination)
+          if (!button || (destination==='external:human' && !before.controls.some(control=>control.owner===button && control.role==='native-link' && control.key===`web:${button.dataset.uiHomeExternal}`))) return {...offered,availability:destination==='external:human'?'human-only' as const:'not-visible' as const}
+          const ref = `${epoch}:home:${revision}:${crypto.randomUUID()}`
+          homeRefs.set(ref,{owner,widget:section.id,id:entry.id,title:entry.title,label,destination,button,draft:button.dataset.uiHomeDraft,external:button.dataset.uiHomeExternal})
+          return {...offered,ref,availability:'offered' as const}
+        })}))}))}
+        return {ok:true,view:{screen:'home',revision,visible:true,focus:before.focus,overlay:null,selection:null,home:projected}}
+      }
+      return {ok:true,view:{screen:'home',revision,visible:true,focus:before.focus,overlay:null,selection:null,home}}
+    }
+    if (action.kind === 'home-choose') {
+      const entitlement = homeRefs.get(action.ref)
+      if (!entitlement || !currentWindow(before) || protectedView(before) || before.surface || before.screen !== 'home' || before.owner !== entitlement.owner) return stale()
+      const {owner,widget,id,title,label,destination,button,draft,external} = entitlement
+      const home = port.readHome?.(owner)
+      const entry = home?.sections.find(s=>s.id===widget)?.entries.find(e=>e.id===id)
+      if (!entry || entry.title !== title || !entry.actions.some(a=>a.destination===destination && a.label===label) || button !== port.homeControl?.(owner,widget,id,destination) || draft!==button.dataset.uiHomeDraft || external!==button.dataset.uiHomeExternal || wireReady && !wireReady()) return stale()
+      if (destination==='external:human') {
+        if (!port.files || !external) return unavailable()
+        busy=true
+        const routeAt=routeChanges,intentAt=port.takeover?.(),deadline=now()+3500
+        const mayAct=()=>!disposed&&!signal?.aborted&&now()<deadline&&routeChanges===routeAt&&intentAt===port.takeover?.()&&(wireReady?.()??true)
+        try {
+          revoke()
+          const landed=port.files.open(before,null,action.ref,{key:`web:${external}`,owner:button,role:'native-link',label:'Open',disabled:false},mayAct)
+          if(!landed)return unavailable()
+          do {
+            const next=capture()
+            if(!mayAct())return stale()
+            const receipt=landed(next)
+            if(receipt==='unavailable')return unavailable()
+            if(receipt!=='pending'&&'link' in receipt&&receipt.link.kind==='web'&&receipt.link.status==='handoff'&&receipt.link.ref===action.ref&&next.screen==='home'&&next.overlay==='dialog'&&next.overlayStack?.length===1&&next.overlayStack[0]==='dialog') return {ok:true,view:{screen:'home',revision,visible:true,focus:next.focus,overlay:'dialog',selection:null,homeChoice:{ref:action.ref,id,destination}}}
+            await port.wait()
+          }while(now()<deadline)
+          return unavailable()
+        } finally {busy=false}
+      }
+      busy=true
+      const routeAt=routeChanges, safeAt=interruption, intentAt=port.takeover?.(), deadline=now()+2500
+      const draftBefore = port.homeDraft?.()
+      const expectedDraft=typeof draftBefore==='string' && draft ? (draftBefore.trim() ? `${draftBefore.trimEnd()}\n\n${draft}` : draft) : undefined
+      if(destination==='draft:unsent' && expectedDraft===undefined){busy=false;return unavailable()}
+      const [kind,...parts]=destination.split(':')
+      const target=parts.join(':')
+      try {
+        revoke()
+        button.click()
+        do {
+          const next=capture()
+          if (disposed || signal?.aborted || wireReady && !wireReady() || intentAt!==port.takeover?.() || interruption!==safeAt || routeChanges>routeAt+1) return stale()
+          if (!currentWindow(next) || protectedView(next) || next.surface) { await port.wait(); continue }
+          const sameHome=next.screen==='home' && next.owner===owner
+          const landed = destination==='draft:unsent' ? sameHome && port.homeDraft?.()===expectedDraft : (kind==='local-prev'||kind==='local-next') ? sameHome && port.readHome?.(owner)?.selectedCard===target : destination==='local-select' ? sameHome && button.getAttribute('aria-pressed')==='true' : destination==='local-dismiss' ? sameHome && !port.readHome?.(owner)?.sections.find(s=>s.id===widget)?.entries.some(e=>e.id===id) : kind==='screen' ? next.screen===target : next.selectedEntity?.kind===kind && next.selectedEntity.id===target
+          if (landed) return {ok:true,view:{screen:next.screen,revision,visible:true,focus:next.focus,overlay:null,selection:null,homeChoice:{ref:action.ref,destination,id}}}
+          await port.wait()
+        } while(now()<deadline)
+        return unavailable()
+      } finally {busy=false}
     }
     if (action.kind === 'shell' && action.op === 'open-target' && action.target === 'canvas') {
       if (!currentWindow(before) || !before.canvasWindowClear || before.surface || !port.openCanvas) return unavailable()

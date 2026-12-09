@@ -1,3 +1,4 @@
+import { targetOfReviewId, reviewIdOf } from '#shared/review/ids.ts'
 import { UI_DRIVE_OBSERVED_CONTROLS, UI_DRIVE_OVERLAYS, type UiDriveView } from '#shared/protocol/ui-drive.ts'
 
 type Drawn = (node: HTMLElement | null | undefined) => node is HTMLElement
@@ -105,8 +106,12 @@ export function observedTab(nav: HTMLElement | null | undefined, owner: HTMLElem
  * an internal identity, including screens where no reviewed exact ID marker exists. */
 export function observedEntity(owner: HTMLElement, screen: string, selection: string | null, drawn: Drawn): Entity | undefined {
   const root = owner.firstElementChild as HTMLElement | null
-  const expected = ({reports:'report', routines:'routine', actions:'action', project:'project', proof:'proof', digest:'digest'} as const)[screen as 'reports' | 'routines' | 'actions' | 'project' | 'proof' | 'digest']
+  const expected = ({reports:'report', routines:'routine', actions:'action', project:'project', proof:'proof', digest:'digest', review:'review'} as const)[screen as 'reports' | 'routines' | 'actions' | 'project' | 'proof' | 'digest' | 'review']
   if (!expected || !drawn(root) || root.getAttribute('data-ui-drive-entity-kind') !== expected) return
   const id = root.getAttribute('data-ui-drive-entity-id')
+  if (expected==='review' && id) {
+    const target=targetOfReviewId(id)
+    return target && reviewIdOf(target)===id && selection===`review:${id}` ? {kind:'review',id} : undefined
+  }
   if (id && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(id) && selection === `${screen}:${id}`) return {kind: expected, id}
 }
