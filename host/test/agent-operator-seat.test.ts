@@ -45,7 +45,8 @@ test('guarded End waits for captured ACP exits, even after eviction, without clo
 })
 
 // Actual local HTTP requests run through the fixed adapter and installed scripted runtime, not a fake mutation.
-test('scripted owner can launch waiting and manage the exact durable agent, with consent injected only in-process', { timeout: 30000 }, async t => {
+// This journey starts dozens of separate CLI processes; allow for startup contention across parallel workers.
+test('scripted owner can launch waiting and manage the exact durable agent, with consent injected only in-process', { timeout: 90000 }, async t => {
   const root = join(temporaryDirectory(t), 'home')
   const oldHome = process.env.HOBKIN_HOME
   afterTest(t, () => { if (oldHome === undefined) delete process.env.HOBKIN_HOME; else process.env.HOBKIN_HOME = oldHome })

@@ -57,17 +57,23 @@ let pending: { id: string; home: string; epoch: number; owner: HostState['owner'
 const deleting = new Set<string>()
 const READ_MS = 3000
 
+type ReadTimer = (callback: () => void, delay: number) => () => void
+const scheduleRead: ReadTimer = (callback, delay) => {
+  const timer = setTimeout(callback, delay)
+  return () => clearTimeout(timer)
+}
+
 /** The mounted reader owns this lifetime, not its retained selection after leaving Reports. */
-export function watchReportRead(id: string): () => void {
+export function watchReportRead(id: string, schedule: ReadTimer = scheduleRead): () => void {
   const { home } = hostStore.getState()
   if (useReports.getState().sample || home === null) return () => {}
-  let timer: ReturnType<typeof setTimeout> | undefined
+  let cancelRead = () => {}
   let recorded = false
   const start = () => {
-    clearTimeout(timer)
+    cancelRead()
     const host = hostStore.getState()
     if (recorded || host.home !== home || host.link !== 'open') return
-    timer = setTimeout(() => {
+    cancelRead = schedule(() => {
       if (hostStore.getState().home !== home || useReports.getState().openId !== id) return
       recorded = true
       void runCommand('report.read', { id, dwellMs: READ_MS }).catch((error: unknown) => {
@@ -83,7 +89,7 @@ export function watchReportRead(id: string): () => void {
   })
   start()
   return () => {
-    clearTimeout(timer)
+    cancelRead()
     unsubscribe()
   }
 }

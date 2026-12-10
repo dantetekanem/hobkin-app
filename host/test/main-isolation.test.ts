@@ -32,13 +32,14 @@ const fixture = { open: async (_root: string, _options: OpenOptions): Promise<Ho
   }): Promise<unknown> => refuse(),
 }
 Object.assign(globalThis, { isolationFixture: fixture })
-guardImports(/pi-coding-agent|resource-loader|model-runtime|pi-session|rpc-process|\/host\/src\/pi\.ts$|\/hobkin\/src\/cli\/(main-session-child|application|paste-image|decisions|settings)\.mjs$/, (url: string) => {
+// Decisions are local records in the temporary home, not SDK or process operations.
+// Keep their real exports available to the application modules that read them.
+guardImports(/pi-coding-agent|resource-loader|model-runtime|pi-session|rpc-process|\/host\/src\/pi\.ts$|\/hobkin\/src\/cli\/(main-session-child|application|paste-image|settings)\.mjs$/, (url: string) => {
   if (url.endsWith('/host/src/pi.ts')) return 'export const loadPiCodingAgent = () => globalThis.isolationFixture.pi(); export const loadPiAi = () => globalThis.isolationFixture.ai(); export const loadPiModelPick = () => { throw Error("Model picker") };'
   if (url.endsWith('/hobkin/src/cli/pi-session.mjs')) return 'export const openPiSession = (...args) => globalThis.isolationFixture.openPiSession(...args); export const openConversation = (...args) => globalThis.isolationFixture.openConversation(...args);'
   if (url.endsWith('/hobkin/src/cli/main-session-child.mjs')) return 'export const runMainSessionChild = (...args) => globalThis.isolationFixture.runChild(...args);'
   if (url.endsWith('/hobkin/src/cli/application.mjs')) return 'export class HobkinApplication { static open(...args) { return globalThis.isolationFixture.open(...args) } }'
   if (url.endsWith('/hobkin/src/cli/paste-image.mjs')) return 'export const IMAGE_ONLY_TEXT = "image", MAX_IMAGES = 4, MAX_PASTE_BYTES = 100;'
-  if (url.endsWith('/hobkin/src/cli/decisions.mjs')) return 'export const openDecisions = () => [];'
   if (url.endsWith('/hobkin/src/cli/settings.mjs')) return 'export const updateSettings = (_root, _request, options) => globalThis.isolationFixture.settings(options);'
   return null
 })

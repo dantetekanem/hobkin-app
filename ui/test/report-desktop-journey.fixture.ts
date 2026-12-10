@@ -83,6 +83,15 @@ test('the public command reads the mounted report rather than the title, request
   let root:Node|undefined, reader:Node|undefined, article:Node|undefined, part:Node|undefined, toggle:Node|undefined
   let mountedPublication:unknown, mountedReport: string|null=null, releasePage=()=>{}, stopDwell=()=>{}, expanded=false, toggles=0
   let takeoverOnToggle=false
+  // CLI process startup can take arbitrarily long under load. Keep only the dwell clock controlled
+  // during navigation, then use the real native timer for the final sustained read.
+  let realDwell=false
+  const pendingDwell=new Set<()=>void>()
+  const scheduleDwell=(callback:()=>void, delay:number)=>{
+    assert.equal(delay,3000)
+    pendingDwell.add(callback)
+    return ()=>{pendingDwell.delete(callback)}
+  }
   let listRoot:Node|undefined, releaseList=()=>{}, limit=40
   const children=new Map<Node,Node[]>()
   function descendants(node:Node):Node[] { return (children.get(node)??[]).flatMap(child=>[child,...descendants(child)]) }
@@ -184,7 +193,7 @@ test('the public command reads the mounted report rather than the title, request
       const summary=append(fold,{});const summaryMatches=summary.matches;summary.matches=selector=>selector===':scope > summary'||summaryMatches(selector);summary.textContent='Error details';Object.assign(summary,{click:()=>{const detail=fold as Node&{open:boolean};detail.open=!detail.open;page.changed()}})
     }
     releasePage=commitReportPage(article as unknown as HTMLElement,report,nativeShort)
-    stopDwell=watchReportRead(report.id)
+    stopDwell=watchReportRead(report.id,realDwell?undefined:scheduleDwell)
     reader.focus();page.changed()
   }
   const ordinaryDocumentQuery=page.document.querySelectorAll.bind(page.document)
@@ -309,10 +318,12 @@ test('the public command reads the mounted report rather than the title, request
   page.overlayStack('dialog');await failure(/unavailable|stale/i,'open','report',first,'--part','full');page.overlayStack()
   const wrong=join(temp,'wrong');mkdirSync(join(wrong,'client'),{recursive:true});copyFileSync(join(home,'client','host.json'),join(wrong,'client','host.json'))
   await failure(/stale/i,'open','report',first,'--part','full','--home',wrong)
-  await open(first,'short','short');takeoverOnToggle=true
+  await open(first,'short','short');assert.equal(pendingDwell.size,1);takeoverOnToggle=true
   await failure(/stale|unavailable/i,'open','report',first,'--part','full')
   assert.equal(page.mounted(),'home')
+  assert.equal(pendingDwell.size,0,'leaving the reader cancels its pending dwell timer')
   assert.deepEqual(reads(),[],'leaving an independently committed reader before dwell must not record it')
+  realDwell=true
   await open(second,'full','full')
   assert.deepEqual(reads(),[])
   // WAIT FOR native host publication, not an injected read command or fake timer.

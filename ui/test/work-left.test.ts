@@ -6,10 +6,11 @@ import { sampleWork } from '../src/features/work/sample.ts'
 
 const leftCards = (work = sampleWork()) => work.finished.find(({ name }) => name === 'left')?.changes ?? []
 
-test("Close without merging on a Left for you card is hobkin's own done, and pins no commit because nothing merges", () => {
+test("Close without merging on a Left for you card is hobkin's own done, and pins the reviewed card identity without merging", () => {
   const [change] = leftCards()
   assert.ok(change, 'the sample has a Left for you card')
-  assert.deepEqual(commandFor({ do: 'change', change, choice: 'done' }), { name: 'work.change', args: { slug: change.slug, item: change.item, action: 'done' } })
+  assert.ok(change.at && change.branch && change.head, 'the sample carries a reviewed revision')
+  assert.deepEqual(commandFor({ do: 'change', change, choice: 'done' }), { name: 'work.change', args: { slug: change.slug, item: change.item, action: 'done', at: change.at, branch: change.branch, head: change.head, pr: change.pr } })
 })
 
 test('a Left for you card offers no merge: only its review, a note back to the agent, and closing it', () => {

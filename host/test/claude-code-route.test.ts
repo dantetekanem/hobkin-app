@@ -1,10 +1,22 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { afterEach, beforeEach, test } from 'node:test'
 import { CLAUDE_CODE_DEFAULTS, changeClaudeCode, type ClaudeCodeSettings } from '#shared/protocol/claude-code.ts'
 import type { ClaudeTiers } from '#shared/tiers/claude-code.ts'
 import type { TierId } from '#shared/tiers/tiers.ts'
 import { scheduleDirections } from '../src/claude-code/directions.ts'
 import { routeHarness, type ClaudeLaunch, type HarnessRoute, type RunFacts } from '../src/claude-code/route.ts'
+
+// These tests exercise launches with no inherited turn token by default. Bun's
+// parallel workers may inherit one from the parent when tests run in a hobkin turn.
+let inheritedTurn: string | undefined
+beforeEach(() => {
+  inheritedTurn = process.env.HOBKIN_TURN
+  delete process.env.HOBKIN_TURN
+})
+afterEach(() => {
+  if (inheritedTurn === undefined) delete process.env.HOBKIN_TURN
+  else process.env.HOBKIN_TURN = inheritedTurn
+})
 
 interface Call {
   harness: 'pi' | 'claude'

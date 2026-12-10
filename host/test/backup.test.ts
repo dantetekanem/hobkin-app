@@ -212,6 +212,7 @@ test('the commands work through the host, and restore needs its confirmation', a
   const host = await hostFor(t, { backupsDir: join(base, 'kept'), backupArchiver: archiver })
   const client = await Client.connect(host)
   t.after(() => client.close())
+  await client.live() // Native recovery controls require an admitted running owner.
   const listed = await client.run<{ configVersion: string; config: unknown }>('backup.list', {})
   assert.deepEqual((listed as { config: unknown }).config, { enabled: false, cadence: 'daily', limit: 10 })
   const configured = await client.command('backup.config', { limit: 3, cadence: 'hourly', version: listed.configVersion })
@@ -238,7 +239,7 @@ function fullHome(t: import('node:test').TestContext) {
     'config.json', 'memory.md', 'decisions.jsonl', 'sessions/one.jsonl', 'notes/a.md', 'reports/r.md', 'routines/daily/check.md',
     'hobkins/a1b2c3d4.jsonl', 'canvas/state.json', 'runtime/hobkin.sqlite', 'runtime/view.json', 'runtime/handoffs/job.md',
     'runtime/handoffs/job.report.md', 'runtime/handoffs/sessions.jsonl', 'client/reviews/r.json', 'client/titles.json',
-    'work/app/items.jsonl', 'work/app/project.md', 'work/app/prs/1.json',
+    'work/app/items.jsonl', 'work/app/project.md', 'work/app/prs/1.json', 'runtime/catch-up-request.json',
     // The memories every agent shares (057), a private one and one forgotten that can still come back, and their changes.
     'memories/lives-in-lisbon.md', 'memories/private/partner-name.md', 'memories/forgotten/old-car-2026-11-01T09-00-00Z.md', 'memories/changes.jsonl',
   ]
@@ -246,7 +247,7 @@ function fullHome(t: import('node:test').TestContext) {
     'work/app/trees/3fa9c1/node_modules/big.js', 'work/app/trees/3fa9c1/src/app.ts', 'work/app/runs/r1/home/file', 'work/app/reviews/c1/file',
     'work/app/releases/v1/out.tgz', 'work/app/release-1-evidence/shot.png', 'runtime/handoffs/job.artifacts/out.bin',
     'runtime/handoffs/job.evidence/log.txt', 'runtime/handoffs/no-f9f3-evidence/log.txt', 'runtime/.qmd/index.sqlite',
-    'client/review-trees/t1/file', 'jobs/1.jsonl',
+    'client/review-trees/t1/file', 'jobs/1.jsonl', 'config-write/lock.sqlite',
   ]
   for (const path of [...records, ...leftOutOfIt]) put(path, `was ${path}`)
   mkdirSync(join(made.source, 'schedules'), { recursive: true })

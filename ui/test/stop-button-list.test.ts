@@ -36,7 +36,7 @@ const { SendButton } = await import('../src/features/chat/TalkControls.tsx')
 const { useTalkControls } = await import('../src/features/work/use-talk-controls.ts')
 after(() => mock.restoreAll())
 
-const turn = (kind: 'main' | 'run', runId: string): StopControlTarget => ({ kind, runId, parentId: null, rootId: runId, label: runId, canStop: true, canForce: true })
+const turn = (kind: 'main' | 'run', runId: string): StopControlTarget => ({ kind, runId, generation: `generation-${runId}`, parentId: null, rootId: runId, label: runId, canStop: true, canForce: true })
 const hobkin: HobkinSummary = {
   id: 'a1b2c3d4', title: 'Fix the tests', cwd: '/tmp', engine: { kind: 'tier', tier: 'mid' }, state: 'working', turns: 2, run: 'hobkin:a1b2c3d4:2',
   last: null, waiting: null, createdAt: '2026-11-25T09:00:00.000Z',

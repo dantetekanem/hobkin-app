@@ -90,7 +90,8 @@ class Node {
       if (part.includes(':disabled') && !this.disabled) return false
       const tag=part.match(/^[a-zA-Z][\w-]*/)?.[0]
       if(tag&&this.tagName!==tag.toUpperCase())return false
-      for(const [,name,value] of part.matchAll(/\[([^\]=]+)(?:="([^"]*)")?\]/g)) {
+      for(const [,name,quoted,unquoted] of part.matchAll(/\[([^\]=]+)(?:=(?:"([^"]*)"|([^\]"\s]+)))?\]/g)) {
+        const value = quoted ?? unquoted
         if(!Object.hasOwn(this.attributes,name!)||value!==undefined&&this.attributes[name!]!==value)return false
       }
       return Boolean(tag||part.includes('[')||part===':disabled')

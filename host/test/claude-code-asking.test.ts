@@ -49,7 +49,11 @@ const ASKED: ToolRequest = {
 const TWO_MINUTES = 120_000
 
 /** A question as the sheet shows it, with how long it stays up in place of when it goes. */
-const shown = ({ id: _id, askedAt, expiresAt, ...question }: PendingQuestion) => ({ ...question, waitMs: expiresAt === null ? null : expiresAt - askedAt })
+const shown = ({ id: _id, revision, askedAt, expiresAt, ...question }: PendingQuestion) => {
+  assert.equal(typeof revision, 'string')
+  assert.match(revision!, /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i)
+  return { ...question, waitMs: expiresAt === null ? null : expiresAt - askedAt }
+}
 
 test('the questions go up together, in a row on one sheet, and every answer goes back at once', async () => {
   const { questions, next, setup } = sheet()

@@ -76,7 +76,7 @@ Across the 333 change reviews kept in the home (286 of hobkin's own changes, 47 
 - A5. `packages/change-review/test/hosted-checks.test.ts` › "marks each of a part's tests that ran only in CI with its job, and proves the part by CI…".
 - A6. `host/test/review-engine-facts.test.ts` › "a test that did not run here but ran in CI shows how it went there, with its job"; `ui/test/review-step-brief.test.ts` › "how sure says how many of the tests ran in CI rather than here".
 
-- Advisory CI status (separate from per-file receipts): `_specs/tla/review/CandidateCiRead.tla` and `_specs/tla/review/CandidateCiRead.cfg` check that a passing snapshot requires current evidence, with up to two checks.
+Advisory CI status (separate from per-file receipts): `_specs/tla/review/CandidateCiRead.tla` and `_specs/tla/review/CandidateCiRead.cfg` check that a passing snapshot requires current evidence, with up to two checks.
 
 Not run: a real install, a real GitHub log, and the window. The host loads all of it after it restarts; the next review of a change shows it.
 

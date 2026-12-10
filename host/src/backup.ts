@@ -31,7 +31,7 @@ import { BACKUP_CADENCES, BACKUP_LIMIT_MAX, BACKUP_NAME, BACKUP_SAFETY_KEPT, DEF
  * from an archive.
  */
 // `worker.lock` is a compute pool worker's hold on its home (085-compute-pool).
-const PROCESS_FILES = ['runtime.lock', 'runtime/lock-holder.json', 'client/host.json', 'worker.lock']
+const PROCESS_FILES = ['runtime.lock', 'runtime/lock-holder.json', 'client/host.json', 'worker.lock', 'config-write'] // config.mjs: SQLite edit lock, no configuration data
 const NOT_RECORDS: readonly RegExp[] = [
   // Each project's working trees, the clone hobkin makes of it when it has no folder on this Mac (their git data is in
   // it), its review checkouts and its release builds.
@@ -109,6 +109,7 @@ const OWN_IN_RUNTIME: Names = [
   'brief.json', // brief.mjs
   'catch-up.json', // catch-up.mjs: when the last catch-up was written and the day the daily one last came
   'catch-up-asked.json', // catch-up.mjs: a catch-up `hobkin reports catch-up` asked for, until the running hobkin takes it
+  'catch-up-request.json', // catch-up-request.mjs: retained one-shot request outcome and report receipt
   'client-notices.jsonl', // client-notices.mjs
   'day.json', // day.mjs: the day the morning brief planned and the evening close
   'deleted-reports.json', // reports.mjs

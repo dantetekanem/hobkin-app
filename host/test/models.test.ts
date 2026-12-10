@@ -104,8 +104,8 @@ test('signs in to any provider with a sign-in and refuses one without', async (t
   assert.deepEqual(pi.logins, ['anthropic'])
 })
 
-test('no command takes a key, and the keychain line goes through Pi on a yes', async (t) => {
-  // Not one command has an argument that could carry a key.
+test('no model command takes a key, and the keychain line goes through Pi on a yes', async (t) => {
+  // Voice Mode has its own owner-only credential store, separate from Pi's model credentials.
   const keyish = /key|token|secret|password|credential/i
   for (const [name, command] of Object.entries(COMMANDS)) {
     const properties = (command.args as { properties?: Record<string, { type?: string }> }).properties ?? {}
@@ -114,7 +114,7 @@ test('no command takes a key, and the keychain line goes through Pi on a yes', a
       const budget = name === 'work.tokens' && property === 'tokens' && properties[property]?.type === 'integer'
       return keyish.test(property) && !budget
     })
-    assert.deepEqual(secretFields, [], name)
+    assert.deepEqual(secretFields, name === 'voice.save' ? ['apiKey'] : [], name)
   }
 
   const pi = await modelsHost(t, { stored: ['openai'] })

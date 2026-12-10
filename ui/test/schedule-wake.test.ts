@@ -21,6 +21,7 @@ test("a schedule's wake is named by its schedule and opens to the whole message,
   const wake = scheduleWakeOf(block([CI]))
 
   assert.ok(wake)
+  assert.equal(wake.kind, 'schedule')
   assert.equal(wake.title, 'Watch CI for #412')
   assert.equal(wake.language, 'json')
   assert.deepEqual(JSON.parse(wake.text), { schedules: [CI] }, 'nothing of it is left out, the escaped </ included')
@@ -41,7 +42,7 @@ test('a wake with no name to read is still one row, named Schedule, and opens to
   assert.equal(scheduleWakeOf(block([]))?.title, 'Schedule')
 
   const broken = '<hobkin-schedule>\n{"schedules": [ cut off\n</hobkin-schedule>'
-  assert.deepEqual(scheduleWakeOf(broken), { title: 'Schedule', text: broken, language: null })
+  assert.deepEqual(scheduleWakeOf(broken), { kind: 'schedule', title: 'Schedule', text: broken, language: null })
 })
 
 test("anything else is no schedule's wake", () => {
