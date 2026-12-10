@@ -14,7 +14,6 @@ import { validTeamsSlotRequest, runTeamsSlotRequest } from 'hobkin/src/cli/teams
 import type { TierSetting } from '#shared/tiers/tiers.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
-import { homedir } from 'node:os'
 import { offlineVerifier } from 'hobkin/src/cli/work/offline-readiness.mjs'
 import { nativeBrowserEnabled, setNativeBrowser } from 'hobkin/src/cli/config.mjs'
 import { verifyOfflineChecks } from 'hobkin/src/cli/work/offline-checks.mjs'
@@ -68,7 +67,7 @@ import { runCommand, Unavailable, type HostHandlers } from './commands.ts'
 import { IntegrationHost, type IntegrationModule } from './integration-host.ts'
 import { ReplyAudio } from './reply-audio.ts'
 import { VoiceBridge, type ObservedHostSnapshot } from './voice/bridge.ts'
-import { createHostCompanionRunner } from './voice/companion.ts'
+import type { ObservedMainMessage } from './voice/companion.ts'
 import { voiceRecentChat, voiceRuns } from './voice/tools.ts'
 import { GeminiKeyStore } from './voice/credentials.ts'
 import { VoiceSettingsFile } from './voice/settings.ts'
@@ -1738,16 +1737,6 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     ...options.simulation,
   }
 
-  const runVoiceCompanion = createHostCompanionRunner({
-    getApp: () => owner.app,
-    dataRoot: () => owner.app?.runtime.directory ?? resolveDataRoot(root),
-    home: homedir(),
-    isLive: () => live,
-    fallbackRunner: async ({ depth, system, prompt, signal }) => {
-      const runner = depth === 'smart' ? quick : fast
-      return (await runner({ pass: depth === 'smart' ? 'review' : 'brief', system, prompt, signal })) ?? ''
-    },
-  })
   const voiceBridgeInstance = (voiceBridge = new VoiceBridge({
     log,
     keys: voiceKeys,
@@ -1903,9 +1892,23 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
             : [],
         }
       },
-      askCompanion: async ({ depth, system, prompt, question, contextText, cwd, projectOrFolder, signal, timeoutMs, allowActions }) =>
-        (await runVoiceCompanion({ depth, question: question ?? prompt, contextText: contextText ?? system,
-          cwd: cwd ?? homedir(), projectOrFolder, signal, timeoutMs, allowActions })).answer,
+      sendMainChat: async ({ text, during }) => {
+        const sent = await handlers['conversation.send']!({ text, ...(during ? { during } : {}) })
+        return { id: sent.id, queued: sent.queued }
+      },
+      readMainRun: async (runId) => {
+        const runtime = owner.app?.runtime
+        if (!runtime) return null
+        const doc = await runtimeDocument(runtime).catch(() => null)
+        const run = doc?.runs?.[runId]
+        if (!run) return null
+        return {
+          status: typeof run.status === 'string' ? run.status : 'unknown',
+          ...(typeof run.result?.text === 'string' ? { text: run.result.text } : {}),
+          ...(typeof run.result?.error === 'string' ? { error: run.result.error } : {}),
+        }
+      },
+      mainMessages: () => (Array.isArray(owner.snapshot?.messages) ? (owner.snapshot.messages as ObservedMainMessage[]) : []),
       listReviews: async () => handlers['review.list']!({}),
       reviewStatus: async (id) => handlers['review.status']!({ id }),
       prepareReview: async (id) => handlers['review.prepare']!({ id }),

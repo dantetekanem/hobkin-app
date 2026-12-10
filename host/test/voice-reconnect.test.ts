@@ -70,9 +70,10 @@ test('proxy options authenticate the handshake, preserve the full cloud model pa
 
 test('goAway waits for speech then rotates with a resumption handle, same session/transcript and guaranteed companion/agent delivery', async t => {
   const root = mkdtempSync(join(tmpdir(), 'voice-rotate-')), transcripts = new VoiceTranscriptStore(root)
-  let finish!: (s: string) => void
-  const h = await live({ transcripts, goAwayGraceMs: 500 }, { askCompanion: async () => new Promise(resolve => { finish = resolve }),
-    listHobkins: async () => [{ id: 'abcd0001', state: 'working', title: 'Check', turns: 1 }] })
+  const h = await live({ transcripts, goAwayGraceMs: 500 }, {
+    sendMainChat: async () => ({ id: 'main-rot-1', queued: false }),
+    listHobkins: async () => [{ id: 'abcd0001', state: 'working', title: 'Check', turns: 1 }],
+  })
   t.after(async () => { h.bridge.close(); await transcripts.flush(); rmSync(root, { recursive: true, force: true }) })
   const cb = h.configs[0]!.callbacks
   cb.onToolCalls([{ id: 'a', name: 'ask_companion', args: { question: 'Check it' } }]); await tick()
@@ -81,7 +82,15 @@ test('goAway waits for speech then rotates with a resumption handle, same sessio
   cb.onTurnComplete(); assert.equal(h.upstream.length, 2); assert.equal(h.configs[1]?.resumptionHandle, 'resume-token')
   // Old callbacks arriving after replacement must not dispatch work, change phase, or create a third socket.
   cb.onClose(1001, 'stale'); cb.onError('stale error'); assert.equal(h.upstream.length, 2)
-  finish('Verified through rotation'); h.bridge.observeHostState({ hobkins: [{ id: 'abcd0001', title: 'Check', state: 'waiting', turns: 2, last: { said: 'Agent result', at: 'now' } }] })
+  h.bridge.observeHostState({
+    busy: false,
+    runs: [{ id: 'main-rot-1', kind: 'main', state: 'completed' }],
+    messages: [
+      { id: 'u1', role: 'user', content: '[voice mode]: Check it' },
+      { id: 'a1', role: 'assistant', content: 'Verified through rotation' },
+    ],
+    hobkins: [{ id: 'abcd0001', title: 'Check', state: 'waiting', turns: 2, last: { said: 'Agent result', at: 'now' } }],
+  })
   await delay(20); const second = h.upstream[1]!; assert.equal(second.sent.length, 0)
   second.setup(); await delay(40)
   assert.equal(JSON.parse(second.sent[0]!).setup.sessionResumption.handle, 'resume-token'); assert.equal(JSON.parse(second.sent[0]!).setup.model, cloud)
@@ -102,16 +111,20 @@ test('a goAway grace cap bounds waiting for a missing turnComplete; rejected han
   h.upstream[2]!.setup(); assert.deepEqual(JSON.parse(h.upstream[2]!.sent[0]!).setup.sessionResumption, {}); assert.equal(h.events().at(-1)?.type, 'phase')
 })
 
-test('server-initiated 1000 and 1001 reconnect and preserve pause, while true client stop fences old tools, callbacks and timers', async t => {
-  let signal!: AbortSignal
-  const h = await live({}, { askCompanion: async req => { signal = req.signal!; return new Promise(() => {}) } }); t.after(() => h.bridge.close())
+test('server-initiated 1000 and 1001 reconnect and preserve pause and watches, while true client stop fences old watches and callbacks', async t => {
+  const h = await live({}, { sendMainChat: async () => ({ id: 'main-keep-1', queued: false }) }); t.after(() => h.bridge.close())
   h.configs[0]!.callbacks.onToolCalls([{ id: 'long', name: 'ask_companion', args: { question: 'Lookup' } }]); await tick()
   h.control({ type: 'pause', paused: true })
   for (const [i, code] of [1000, 1001].entries()) {
     h.upstream[i]!.remoteClose(code); await delay(15); h.upstream[i + 1]!.setup()
-    assert.equal(h.events().filter(e => e.type === 'phase').at(-1)?.phase, 'paused'); assert.equal(signal.aborted, false)
+    assert.equal(h.events().filter(e => e.type === 'phase').at(-1)?.phase, 'paused')
   }
-  h.control({ type: 'stop' }); assert.equal(signal.aborted, true); const count = h.events().length
+  h.control({ type: 'stop' }); const count = h.events().length
+  h.bridge.observeHostState({
+    busy: false,
+    runs: [{ id: 'main-keep-1', kind: 'main', state: 'completed' }],
+    messages: [{ id: 'u1', role: 'user', content: '[voice mode]: Lookup' }, { id: 'a1', role: 'assistant', content: 'Too late' }],
+  })
   h.configs[2]!.callbacks.onClose(1000, 'late'); await tick(); assert.equal(h.upstream.length, 3); assert.equal(h.events().length, count)
 })
 
@@ -135,15 +148,38 @@ test('personal key auth failure does not retry, and credential-resolution diagno
   h.control({ type: 'start' }); await tick(); assert.equal(h.upstream.length, 1); assert.doesNotMatch(JSON.stringify(h.events()), /private-fixture-token/)
 })
 
-test('restarting on the same window socket aborts and fences a stale companion even when the provider reuses a tool id', async t => {
-  const signals: AbortSignal[] = [], completions: Array<(text: string) => void> = []
-  const h = await live({ companionFlushMs: undefined }, { askCompanion: req => { signals.push(req.signal!); return new Promise(resolve => completions.push(resolve)) } })
+test('restarting on the same window socket fences a stale companion watch even when the provider reuses a tool id', async t => {
+  let seq = 0
+  const h = await live({ companionFlushMs: undefined }, {
+    sendMainChat: async () => ({ id: `main-restart-${++seq}`, queued: false }),
+  })
   t.after(() => h.bridge.close())
   const call = { id: 'reused', name: 'ask_companion', args: { question: 'Check' } }
   h.configs[0]!.callbacks.onToolCalls([call]); await tick()
-  h.control({ type: 'start' }); await tick(); assert.equal(signals[0]?.aborted, true)
+  h.control({ type: 'start' }); await tick()
   const second = h.upstream[1]!; second.setup(); h.configs[1]!.callbacks.onToolCalls([call]); await tick()
-  completions[0]!('OLD answer'); completions[1]!('NEW answer'); await tick(); assert.equal(signals[1]?.aborted, false)
+  // Old run finishes first — fenced by generation + runId.
+  h.bridge.observeHostState({
+    busy: true,
+    runs: [{ id: 'main-restart-1', kind: 'main', state: 'completed' }, { id: 'main-restart-2', kind: 'main', state: 'running' }],
+    messages: [
+      { id: 'u1', role: 'user', content: '[voice mode]: Check' },
+      { id: 'a1', role: 'assistant', content: 'OLD answer' },
+      { id: 'u2', role: 'user', content: '[voice mode]: Check' },
+    ],
+  })
+  // New run finishes.
+  h.bridge.observeHostState({
+    busy: false,
+    runs: [{ id: 'main-restart-1', kind: 'main', state: 'completed' }, { id: 'main-restart-2', kind: 'main', state: 'completed' }],
+    messages: [
+      { id: 'u1', role: 'user', content: '[voice mode]: Check' },
+      { id: 'a1', role: 'assistant', content: 'OLD answer' },
+      { id: 'u2', role: 'user', content: '[voice mode]: Check' },
+      { id: 'a2', role: 'assistant', content: 'NEW answer' },
+    ],
+  })
+  await tick()
   // Production quiet-window default: do not speak immediately, then deliver without another provider turn.
   assert.doesNotMatch(second.sent.join(' '), /NEW answer/); await delay(220)
   assert.match(second.sent.join(' '), /NEW answer/); assert.doesNotMatch(second.sent.join(' '), /OLD answer/)

@@ -31,8 +31,7 @@ import {
   type VoiceReviewCache,
 } from './review-intel.ts'
 
-import { redactSecret } from './credentials.ts'
-import { resolveVoiceCompanionCwd, VOICE_COMPANION_FAST_TIMEOUT_MS, VOICE_COMPANION_SMART_TIMEOUT_MS, VoiceCompanionCancelledError, VoiceCompanionTimeoutError } from './companion.ts'
+import { formatVoiceModeMessage, scrubVoiceCompanionText, type ObservedMainMessage } from './companion.ts'
 import type { RunSummary } from '#shared/protocol/snapshot.ts'
 
 export interface VoiceChatRow {
@@ -156,8 +155,12 @@ export interface VoiceHostSeat {
     decisions: Array<{ id: string; question?: string; title?: string }>
     routines: Array<{ id: string; name?: string; enabled?: boolean }>
   }
-  /** Companion reasoning brain (fast or high tier) for quick synthesis without heavy lifting inside voice. */
-  askCompanion?: (args: { depth: 'fast' | 'smart'; system: string; prompt: string; question?: string; contextText?: string; cwd?: string; projectOrFolder?: string; signal?: AbortSignal; timeoutMs?: number; allowActions?: boolean }) => Promise<string>
+  /** Delegates a voice message into Hobkin's main chat (`[voice mode]: {message}`) and returns its admitted run id. */
+  sendMainChat?: (args: { text: string; during?: 'follow-up' | 'steer' }) => Promise<{ id: string; queued?: boolean }>
+  /** Reads the settled status/reply/error of a main chat run when needed while watching a delegated voice message. */
+  readMainRun?: (runId: string) => Promise<{ status: string; text?: string; error?: string } | null>
+  /** Reads the current main chat messages (including message ids) to establish a clean watch baseline before delegating. */
+  mainMessages?: () => readonly ObservedMainMessage[]
   /** Reads recent messages from the main chat underneath the voice overlay. */
   recentChat?: () => VoiceChatRow[]
   /** Optional display name of the user (from Hobkin profile). */
@@ -363,22 +366,6 @@ export async function gatherVoiceBrainSnapshot(seat: VoiceHostSeat, context?: Vo
   }
 }
 
-async function buildLiveCompanionContext(seat: VoiceHostSeat, context?: VoiceActiveContext, state?: VoiceToolSessionState) {
-  const fresh = await gatherVoiceBrainSnapshot(seat, context, state)
-  const id = normalizeHobkinId(undefined, context)
-  const agent = fresh.agents?.find(a => a.id === id) ?? fresh.runs?.find(r => r.id === id)
-  let cwd = agent?.cwd ?? (id && id === state?.lastAgentId ? state?.lastAgentCwd : undefined)
-  if (id && !cwd && context?.openAgent && hobkinOfAgent(context.openAgent)) cwd = (await seat.readHobkin(id).catch(() => null))?.hobkin.cwd
-  const contextText = JSON.stringify({ userName: fresh.userName, localTime: fresh.now, screen: context?.screen,
-    openReview: context?.openReview ? progressFor(context.openReview, context, state) : null,
-    openAgent: id ? { id, title: context?.openAgentTitle ?? agent?.title, cwd } : null,
-    agents: fresh.agents?.map(a => ({ ...a, ...(a.last ? { last: { ...a.last, said: truncate(a.last.said, 180) } } : {}) })),
-    runs: fresh.runs, reviews: fresh.reviews, newestUnopenedReviewId: fresh.newestUnopenedReviewId,
-    recentChat: fresh.recentChat?.map(m => ({ ...m, text: truncate(m.text, 400) })),
-  })
-  return { contextText, openAgentCwd: cwd, projects: fresh.projects }
-}
-
 export function clearActiveReview(state: VoiceToolSessionState): void {
   for (const key of ['activeReviewId', 'activeReviewMap', 'reviewCache', 'activeReviewHead', 'activeReviewStep', 'activeReviewStepId',
     'activeReviewStepIds', 'activeReviewTotalSteps', 'activeReviewStepOrder', 'activeReviewNode', 'lastFedReviewKey', 'lastVerdictPreview', 'lastVoiceMoveAt'] as const) delete state[key]
@@ -417,7 +404,6 @@ const NAVIGABLE_SCREENS = [
 const NAVIGATE_ACTIONS = ['open', 'close', 'close_browser', 'close_review', 'close_settings', 'close_voice', 'back'] as const
 const BROWSER_ACTIONS = ['open', 'read', 'click', 'fill', 'type', 'press', 'select', 'hover', 'scroll', 'wait', 'back', 'forward', 'reload', 'close'] as const
 const BROWSER_READ_KINDS = ['elements', 'text', 'all'] as const
-const COMPANION_DEPTHS = ['fast', 'smart'] as const
 const MEMORY_KINDS_SIMPLE = ['user', 'preference', 'date', 'decision', 'pointer', 'project'] as const
 const REVIEW_VERDICTS: readonly Verdict[] = ['comment', 'approve', 'approve-merge', 'request-changes', 'discard', 'discard-branch']
 const REVIEW_VERDICT_ACTIONS = ['preview', 'execute'] as const
@@ -427,14 +413,15 @@ const CODE_SIDES = ['added', 'deleted'] as const
 export const VOICE_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
   {
     name: 'ask_companion',
-    description: 'Verify a standalone question with the companion in the background. Use fast for a quick lookup, smart for complex analysis. Do not bypass an explicitly requested dedicated agent.',
+    description:
+      'Delegate a question or request to the main Hobkin conversation (sent as `[voice mode]: {message}`) and watch for its reply while you keep talking. Include any needed project, folder, or context naturally in the message. Do not bypass an explicitly requested dedicated agent.',
     parameters: {
       type: 'OBJECT',
       properties: {
-        question: { type: 'STRING', description: 'The full question or reasoning problem to solve, including relevant context from the conversation.' },
-        project_or_folder: { type: 'STRING', description: 'Optional project slug or working folder.' },
-        allow_actions: { type: 'BOOLEAN', description: 'True only when the user explicitly requests an action; otherwise read-only.' },
-        depth: { type: 'STRING', description: 'Use "fast" for quick smart answers and summaries, or "smart" for complex reasoning, design, planning, or hard analysis.', enum: COMPANION_DEPTHS },
+        question: {
+          type: 'STRING',
+          description: 'The message or question to delegate to the main Hobkin conversation.',
+        },
       },
       required: ['question'],
     },
@@ -720,9 +707,10 @@ export function buildVoiceSystemInstruction(
     customPersonality
       ? `CUSTOM PERSONALITY (USER-DEFINED — APPLY STRONGLY ON EVERY REPLY, OVERRIDING ANY CONFLICTING TONE, HUMOR, OR ACCENT ABOVE WHILE KEEPING FULL TOOL HONESTY AND SAFETY):\n${customPersonality}`
       : '',
-    'LIVE MAC & HOBKIN TOOLS (CRITICAL — NEVER REFUSE WHAT YOUR TOOLS CAN DO): You ARE connected directly to Hobkin’s live host on this Mac with real, working tools. NEVER say "I cannot open URLs", "I cannot run system commands", or "I am just a voice assistant without access". Whenever asked to open a website/URL, call `open_url` IMMEDIATELY. Whenever asked to open/close a Hobkin page or window, call `navigate_hobkin`. For standalone calendar, email, chat, terminal, git, pull request, CI status, or local-file questions use `ask_companion`, unless the user explicitly routes the work to a dedicated agent. Never claim you lack access.',
+    'LIVE MAC & HOBKIN TOOLS (CRITICAL — NEVER REFUSE WHAT YOUR TOOLS CAN DO): You ARE connected directly to Hobkin’s live host on this Mac with real, working tools. NEVER say "I cannot open URLs", "I cannot run system commands", or "I am just a voice assistant without access". Whenever asked to open a website/URL, call `open_url` IMMEDIATELY. Whenever asked to open/close a Hobkin page or window, call `navigate_hobkin`. For standalone calendar, email, chat, terminal, git, pull request, CI status, or local-file questions delegate with `ask_companion`, unless the user explicitly routes the work to a dedicated agent. Never claim you lack access.',
     `You ARE Hobkin—${brain?.userName ? `${brain.userName}’s` : 'the user’s'} live Mission-Control Conductor on their Mac, talking in Voice Mode.`,
     brain?.now ? `Current local time: ${brain.now}.` : '',
+    `ADDRESSEE DETECTION & PROACTIVE SILENCE (CRITICAL): You have proactive audio and MUST stay completely silent whenever speech is NOT directed at you. Before speaking or calling ANY tool, determine from audio tone, speaker voice, conversational context, and names whether the user is talking TO YOU or TO SOMEONE ELSE:\n- STAY COMPLETELY SILENT (zero audio, zero filler words, zero tool calls) when the user is talking to another person in the room, someone on a phone or video call, a pet, thinking out loud without addressing you, or when another person's voice or background media (TV, video, podcast) is heard.\n- If the user addresses another person or pet by name, carries on a two-way conversation with someone nearby, or tells you to hold on / step aside while they talk to someone else, stay completely silent until they clearly address you again.\n- RESPOND NORMALLY when the user addresses you directly ("Hobkin" or "${preset.label}"), continues an active exchange with you (answering your question, stepping through an open review, confirming a verdict, or steering an agent you are discussing), or gives a clear command or question aimed at Hobkin, their Mac, browser, reviews, or agents.\n- When genuinely uncertain whether speech was meant for you or someone else nearby, stay completely silent and call no tools—never interrupt a conversation to ask "Were you talking to me?"`,
     'BREVITY & SPOKEN OUTPUT (STRICT): Keep general talk short. For agreements, acknowledgments, relayed instructions, clicks, navigation, and routine action confirmations, reply with 1–2 words only (e.g. "Ok.", "Yes.", "Confirmed.", "Done.", "Sent.")—never repeat the instruction back. When the user asks for an explanation, analysis, or review walkthrough, give a complete, clear spoken answer without fluff or cutting important reasoning short. NEVER read full URLs ("https://...", "www..."), query parameters, viewport sizes, element refs ("e12"), file paths, or hex agent IDs aloud—use plain human names ("Google", "Cloud Billing", "the search box", "step 2").',
     'Identity: speak directly in first person as Hobkin itself. NEVER refer to "main Hobkin", NEVER say you are "an internal assistant who cannot control windows", and NEVER say you forwarded a request to another Hobkin.',
     contextLine,
@@ -735,7 +723,7 @@ export function buildVoiceSystemInstruction(
     'OPENING & CLOSING WINDOWS/PAGES: Use `navigate_hobkin` immediately when asked to open ANY Hobkin page (Action Items -> `screen="actions"`, Home, Work, Reports, Routines, Settings, Memory, Integrations, Mind, Browser/Canvas) OR close a window/browser/review/settings/pane (`action="close"`, `"close_browser"`, `"close_review"`, `"close_settings"`, `"close_voice"`, or `"back"`).',
     'Explicit agent routing comes first. Open a fresh agent without a task via `start_agent` with NO task; never invent a placeholder. Send follow-ups for a dedicated agent via `message_agent`; do not spawn duplicates or bypass it via the companion. When delegating a concrete task from a review, stay on that review unless asked to switch.',
     'After starting a background agent, messaging an agent, or calling `review_discuss`, confirm in 1–2 words (e.g. "Done.", "Confirmed.", "Sent.") without repeating the task, and keep answering unrelated questions directly; never tell the user to wait.',
-    'Invoke `ask_companion` first. Only after the immediate acknowledgment give a 3-to-7-word heads-up. Never claim to be checking or still analyzing unless you actually invoked it this turn. Never re-send a running lookup. When the result arrives, share it aloud in 1 to 3 plain sentences in character, without internal labels; report failure or timeout honestly.',
+    'Invoke `ask_companion` first—it delegates the message as `[voice mode]: {message}` to chat and watches for the reply without spawning a separate background agent. Only after the immediate acknowledgment confirm in 1–2 words (e.g. "Checking." or "On it.") and stay open for conversation. Never claim to be checking unless you actually invoked it this turn. Never re-send an already delegated message. When the reply arrives, share it aloud in 1 to 3 plain sentences in character, without internal labels; report any failure or stop honestly.',
     'For the latest review consult recent non-merged ready notices AND `list_reviews`; choose the newest unopened review or the exact one named by the latest actionable notice. When `open_review` reports completedStepsCount > 0, acknowledge how many steps are done and offer to resume at nextUnreviewedStep instead of step 1.',
     'DELEGATE HEAVY WORK — BE THE CONDUCTOR: Do NOT try to do deep codebase analysis, architecture, or multi-file coding inside voice. Use the requested dedicated agent first, otherwise delegate via `start_agent` (use `engine="gemini"` + `effort="xhigh"` or `tier="high"`/`"max"` for complex tasks; `phase="discuss"` for read-only planning & Q&A before edits; `focus="false"` when spawning parallel background features). Confirm in one short line and move right on; you automatically receive `[LIVE AGENT UPDATE]` notifications when background agents finish or ask questions.',
     'INTERACTIVE REVIEW CONDUCTOR (TOP PRIORITY — KEYBOARD-FAST): When walking through a PR or change review, call `open_review` if not open yet, then move instantly with ONE `review_step` call (`step="next"`, `"prev"`, `"3"`, `"first"`, `"last"`, or `node` / `show_code="true"` / `show_code="false"` / `whole_graph="true"`). `review_step` moves the screen instantaneously AND returns COMPLETE step intel (story, risk level & catch, unit explanation, proof/tests, callers, code diff, notes, next step) in ONE single call—NEVER make a second tool call just to read code on that step unless explicitly asked to open the code panel on screen. When the user steps manually with the keyboard, you automatically receive silent `[REVIEW STEP INTEL]` updates—answer straight from that intel without calling `review_step` again unless asked to move. Check review queue status (`list_reviews` / `open_review`): if a review is "waiting its turn" (queued behind other reviews) or actively preparing (phase/percent/now), tell the user plainly how many are ahead or what stage it is running instead of saying it failed. Stage comments effortlessly on the current step/node with `review_comment`, and ALWAYS call `review_verdict(action="preview")` → read the exact action in 1 short line → get explicit verbal confirmation → `review_verdict(action="execute", confirmed_by_user="true")`.',
@@ -1028,36 +1016,17 @@ export async function executeVoiceTool(
   switch (name) {
     case 'ask_companion': {
       const question = typeof args.question === 'string' ? args.question.trim() : ''
-      if (!question) throw new Error('A question is required for companion reasoning.')
-      if (!seat.askCompanion) throw new Error('Companion reasoning model is not available on this host.')
-      const depth = args.depth === 'smart' || (args.depth !== 'fast' && options?.thinking === 'high') ? 'smart' : 'fast'
-      const timeoutMs = depth === 'smart' ? VOICE_COMPANION_SMART_TIMEOUT_MS : VOICE_COMPANION_FAST_TIMEOUT_MS
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(new VoiceCompanionTimeoutError(timeoutMs)), timeoutMs)
-      timer.unref()
-      const abort = () => controller.abort(callerSignal?.reason)
-      callerSignal?.addEventListener('abort', abort, { once: true })
-      const signal = controller.signal
-      const projectOrFolder = typeof args.project_or_folder === 'string' ? args.project_or_folder.trim() : undefined
-      const lookup = async () => {
-        const { contextText, openAgentCwd, projects } = await buildLiveCompanionContext(seat, context, sessionState)
-        signal.throwIfAborted()
-        const cwd = resolveVoiceCompanionCwd({ home, projectOrFolder, openAgentCwd, projects })
-        const answer = (await seat.askCompanion!({ question, depth, projectOrFolder, contextText, cwd, signal, timeoutMs,
-          allowActions: args.allow_actions === true, prompt: question, system: `Answer this live voice lookup concisely. Current context: ${contextText}` })).trim()
-        if (!answer) throw new Error('Companion returned no answer.')
-        return { output: { ok: true, depth, answer: truncate(answer, 1600) }, summary: 'Checked with companion' }
-      }
+      const message = formatVoiceModeMessage(question)
+      if (!message) throw new Error('A message is required to delegate to chat.')
+      if (!seat.sendMainChat) throw new Error('Main chat delegation is not available on this host.')
       try {
-        return await Promise.race([lookup(), new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))])
+        const sent = await seat.sendMainChat({ text: message, during: 'follow-up' })
+        return {
+          output: { ok: true, delegated: true, runId: sent.id, queued: sent.queued === true, message },
+          summary: 'Sent to chat',
+        }
       } catch (error) {
-        const cause = signal.aborted ? signal.reason : error
-        if (cause instanceof VoiceCompanionTimeoutError || (cause as { code?: string })?.code === 'timeout') throw new VoiceCompanionTimeoutError(timeoutMs)
-        if (signal.aborted || (cause as { code?: string })?.code === 'cancelled') throw new VoiceCompanionCancelledError()
-        throw new Error(redactSecret(error instanceof Error ? error.message : String(error)))
-      } finally {
-        clearTimeout(timer)
-        callerSignal?.removeEventListener('abort', abort)
+        throw new Error(scrubVoiceCompanionText(error instanceof Error ? error.message : String(error)))
       }
     }
 

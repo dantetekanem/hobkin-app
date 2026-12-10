@@ -16,6 +16,15 @@ import {
   type VoicePhase,
 } from '#shared/protocol/voice.ts'
 import { GeminiKeyStore, MissingGeminiKeyError, redactSecret, isAuthOrTokenError, type ResolvedGeminiKey } from './credentials.ts'
+import {
+  captureMainChatBaseline,
+  extractMainChatReply,
+  formatVoiceModeMessage,
+  normalizeSpokenCompanionAnswer,
+  scrubVoiceCompanionText,
+  type MainChatBaseline,
+  type ObservedMainMessage,
+} from './companion.ts'
 import { GeminiLiveClient, type GeminiLiveOptions, type GeminiToolCall } from './gemini-live.ts'
 import { buildStepIntel, formatSilentStepIntel, warmReviewCache, type VoiceReviewCache } from './review-intel.ts'
 import type { VoiceSettingsFile } from './settings.ts'
@@ -54,6 +63,8 @@ function pcm16BufferRms(buf: Buffer): number {
 }
 
 export interface ObservedHostSnapshot {
+  busy?: boolean
+  messages?: ReadonlyArray<ObservedMainMessage>
   hobkins?: ReadonlyArray<{
     id: string
     title?: string
@@ -104,6 +115,20 @@ interface Delivery {
   durationMs?: number
 }
 
+interface WatchedMainDelegation {
+  id: string
+  runId: string
+  queued: boolean
+  delegatedText: string
+  fingerprint: string
+  baseline: MainChatBaseline
+  startedAt: number
+  gen: number
+  initialKey?: string
+  seenRunning: boolean
+  settling: boolean
+}
+
 interface ActiveSession {
   sessionGeneration: number
   liveGeneration: number
@@ -121,6 +146,9 @@ interface ActiveSession {
     opRef?: string; nativeBrowser: boolean; tools: GeminiLiveOptions['tools']; resolved: ResolvedGeminiKey }
   deferredResponses: Map<string, { id: string; name: string; response: Record<string, unknown> }>
   backgroundLookups: Map<string, { name: string; fingerprint: string; controller: AbortController; startedAt: number; gen: number }>
+  watchedMainDelegations: Map<string, WatchedMainDelegation>
+  lastMainMessages: ObservedMainMessage[]
+  latestSnapshot?: ObservedHostSnapshot
 
   socket: WebSocket
   live: GeminiLiveClient | null
@@ -201,6 +229,7 @@ export class VoiceBridge {
       sessionGeneration: 0, liveGeneration: 0, resumptionHandle: null, goAwayPending: false,
       reconnecting: false, reconnectAttempts: 0, connectedAt: 0, failed: false, proxyRefreshedForReconnect: false,
       healthyTimer: null, goAwayGraceTimer: null, reconnectTimer: null, deferredResponses: new Map(), backgroundLookups: new Map(),
+      watchedMainDelegations: new Map(), lastMainMessages: [],
       live: null,
       paused: false,
       speaking: false,
@@ -260,6 +289,14 @@ export class VoiceBridge {
   observeHostState(snapshot: ObservedHostSnapshot | null | undefined): void {
     const session = this.active
     if (!session || session.closed || !session.startOptions || session.failed || !snapshot) return
+
+    session.latestSnapshot = snapshot
+    if (Array.isArray(snapshot.messages)) {
+      session.lastMainMessages = [...snapshot.messages]
+    }
+    if (session.watchedMainDelegations.size > 0) {
+      this.checkWatchedMainDelegations(session, snapshot)
+    }
 
     if (Array.isArray(snapshot.hobkins)) {
       for (const h of snapshot.hobkins) {
@@ -359,7 +396,7 @@ export class VoiceBridge {
       const kind = companion ? 'companion' : 'agent'
       const batch = session.pendingDeliveries.filter(d => d.kind === kind)
       const payload = [companion ? '[COMPANION RESULT]' : '[LIVE AGENT UPDATE]', ...batch.map(d => d.text),
-        companion ? 'Share the verified answer aloud in 1 to 3 concise plain sentences in character. If it failed, timed out or was cancelled, report that honestly. Never read internal framing labels.'
+        companion ? 'Share the chat reply aloud in 1 to 3 concise plain sentences in character. If it failed, timed out or was cancelled, report that honestly. Never read internal framing labels.'
           : 'Briefly share the key result or question in one short sentence; do not read the internal label.'].join('\n')
       session.suppressAudioUntil = 0
       live.sendUserText(payload)
@@ -512,6 +549,12 @@ export class VoiceBridge {
       if (controller && !controller.signal.aborted) {
         controller.abort()
       }
+      if (source === 'provider') {
+        const watched = session.watchedMainDelegations.get(id)
+        if (watched && !watched.settling) {
+          this.settleWatchedMainDelegation(session, watched, 'cancelled', 'Cancelled')
+        }
+      }
     }
   }
 
@@ -564,6 +607,7 @@ export class VoiceBridge {
     for (const lookup of session.backgroundLookups.values()) lookup.controller.abort()
     session.blockingToolControllers.clear()
     session.backgroundLookups.clear()
+    session.watchedMainDelegations.clear()
     session.deferredResponses.clear()
     session.providerCancelledTools.clear()
     session.userAbortedTools.clear()
@@ -597,6 +641,8 @@ export class VoiceBridge {
     session.startedAt = Date.now()
     session.knownHobkins.clear()
     session.announcedKeys.clear()
+    session.lastMainMessages = []
+    session.latestSnapshot = undefined
     this.cancelReviewSync(session)
     session.pendingReviewSync = null
     this.syncContext(session, message.context)
@@ -663,6 +709,7 @@ export class VoiceBridge {
     if (session.closed || gen !== session.sessionGeneration) return
     session.transcript?.setSecret(resolved.apiKey)
     session.brain = brain
+    session.lastMainMessages = [...(this.seat.mainMessages?.() ?? brain.recentChat ?? [])]
     for (const a of brain.agents ?? []) {
       session.knownHobkins.set(a.id, {
         state: a.state,
@@ -899,7 +946,163 @@ export class VoiceBridge {
     }
   }
 
-  private async executeSingleToolCall(session: ActiveSession, call: GeminiToolCall): Promise<void> {
+  private safeCompanionText(session: ActiveSession, text: string, initialKey?: string): string {
+    return scrubVoiceCompanionText(redactSecret(redactSecret(text, initialKey), session.startOptions?.resolved.apiKey))
+  }
+
+  private settleWatchedMainDelegation(
+    session: ActiveSession,
+    watch: WatchedMainDelegation,
+    status: NonNullable<Delivery['status']>,
+    rawText: string,
+  ): void {
+    if (session.closed || watch.gen !== session.sessionGeneration) return
+    if (session.watchedMainDelegations.get(watch.id) !== watch) return
+    watch.settling = true
+    session.watchedMainDelegations.delete(watch.id)
+    session.backgroundLookups.delete(watch.id)
+    session.userAbortedTools.delete(watch.id)
+    session.providerCancelledTools.delete(watch.id)
+    const durationMs = Date.now() - watch.startedAt
+    const cleaned = status === 'done'
+      ? this.safeCompanionText(session, normalizeSpokenCompanionAnswer(rawText), watch.initialKey)
+      : this.safeCompanionText(session, rawText, watch.initialKey)
+    const summary = status === 'done' ? 'Chat replied' : cleaned || (status === 'cancelled' ? 'Cancelled' : 'Chat failed to reply.')
+    const deliveryText = cleaned || summary
+    session.transcript?.recordToolResult({
+      id: watch.id,
+      name: 'ask_companion',
+      status: status === 'done' ? 'done' : status === 'cancelled' ? 'cancelled' : 'error',
+      summary,
+      durationMs,
+      ...(status === 'done'
+        ? { output: { ok: true, delegated: true, runId: watch.runId, answer: deliveryText } }
+        : status !== 'cancelled'
+          ? { error: summary }
+          : {}),
+    })
+    this.sendEvent(session, {
+      type: 'tool',
+      id: watch.id,
+      name: 'ask_companion',
+      status: status === 'done' ? 'done' : 'error',
+      summary,
+      background: true,
+    })
+    session.transcript?.recordCompanionDelivery({ id: watch.id, status, text: deliveryText, durationMs })
+    this.enqueueDelivery(session, {
+      kind: 'companion',
+      id: watch.id,
+      status,
+      durationMs,
+      text: `${status}: ${deliveryText}`,
+      transcriptText: deliveryText,
+    })
+  }
+
+  private checkWatchedMainDelegations(session: ActiveSession, snapshot?: ObservedHostSnapshot): void {
+    const messages = Array.isArray(snapshot?.messages)
+      ? snapshot.messages
+      : (this.seat.mainMessages?.() ?? session.lastMainMessages)
+    for (const watch of [...session.watchedMainDelegations.values()]) {
+      if (watch.settling || session.closed || watch.gen !== session.sessionGeneration) continue
+      const run = snapshot?.runs?.find((r) => r.id === watch.runId)
+      const runState = run?.state ?? run?.status
+      if (runState === 'running' || snapshot?.busy === true) {
+        watch.seenRunning = true
+      }
+      const extracted = extractMainChatReply(messages, watch.delegatedText, watch.baseline)
+      if (extracted.foundUser && extracted.followedByUser && extracted.reply) {
+        this.settleWatchedMainDelegation(session, watch, 'done', extracted.reply)
+        continue
+      }
+      if (runState && runState !== 'running' && runState !== 'waiting') {
+        watch.settling = true
+        void this.resolveTerminalMainDelegation(session, watch, runState, extracted, snapshot?.busy === false)
+        continue
+      }
+      if (!run && watch.seenRunning && snapshot?.busy === false) {
+        if (extracted.foundUser && extracted.reply) {
+          this.settleWatchedMainDelegation(session, watch, 'done', extracted.reply)
+        } else if (this.seat.readMainRun) {
+          watch.settling = true
+          void this.inspectMissingMainRun(session, watch, extracted)
+        }
+        continue
+      }
+      if (!run && !watch.seenRunning && snapshot?.busy === false && extracted.foundUser && extracted.reply) {
+        this.settleWatchedMainDelegation(session, watch, 'done', extracted.reply)
+      }
+    }
+  }
+
+  private async resolveTerminalMainDelegation(
+    session: ActiveSession,
+    watch: WatchedMainDelegation,
+    runState: string,
+    extracted: ReturnType<typeof extractMainChatReply>,
+    idle: boolean,
+  ): Promise<void> {
+    const current = () => !session.closed && watch.gen === session.sessionGeneration && session.watchedMainDelegations.get(watch.id) === watch
+    if (runState === 'interrupted') {
+      const details = await this.seat.readMainRun?.(watch.runId).catch(() => null)
+      if (!current()) return
+      this.settleWatchedMainDelegation(session, watch, 'cancelled', details?.error || 'Main chat turn was stopped.')
+      return
+    }
+    if (runState === 'failed' || runState === 'incomplete') {
+      const details = await this.seat.readMainRun?.(watch.runId).catch(() => null)
+      if (!current()) return
+      this.settleWatchedMainDelegation(session, watch, 'error', details?.error || extracted.reply || 'Main chat failed to reply.')
+      return
+    }
+    if (extracted.reply) {
+      this.settleWatchedMainDelegation(session, watch, 'done', extracted.reply)
+      return
+    }
+    if (!watch.queued && !extracted.followedByUser && this.seat.readMainRun) {
+      const details = await this.seat.readMainRun(watch.runId).catch(() => null)
+      if (!current()) return
+      if (details?.status === 'interrupted') {
+        this.settleWatchedMainDelegation(session, watch, 'cancelled', details.error || 'Main chat turn was stopped.')
+        return
+      }
+      if (details?.status === 'failed' || details?.status === 'incomplete') {
+        this.settleWatchedMainDelegation(session, watch, 'error', details.error || 'Main chat failed to reply.')
+        return
+      }
+      if (details?.text?.trim()) {
+        this.settleWatchedMainDelegation(session, watch, 'done', details.text)
+        return
+      }
+    }
+    if (extracted.foundUser || idle) {
+      this.settleWatchedMainDelegation(session, watch, 'error', 'Main chat finished without a reply.')
+      return
+    }
+    watch.settling = false
+  }
+
+  private async inspectMissingMainRun(
+    session: ActiveSession,
+    watch: WatchedMainDelegation,
+    extracted: ReturnType<typeof extractMainChatReply>,
+  ): Promise<void> {
+    const current = () => !session.closed && watch.gen === session.sessionGeneration && session.watchedMainDelegations.get(watch.id) === watch
+    const details = await this.seat.readMainRun?.(watch.runId).catch(() => null)
+    if (!current()) return
+    if (details?.status === 'running' || details?.status === 'waiting') {
+      watch.settling = false
+      return
+    }
+    if (details?.status) {
+      await this.resolveTerminalMainDelegation(session, watch, details.status, extracted, true)
+      return
+    }
+    this.settleWatchedMainDelegation(session, watch, 'error', 'Main chat finished without a reply.')
+  }
+
+  private async executeCompanionDelegation(session: ActiveSession, call: GeminiToolCall): Promise<void> {
     const { id, name, args } = call
     if (session.closed || session.providerCancelledTools.has(id)) return
     const gen = session.sessionGeneration
@@ -911,17 +1114,128 @@ export class VoiceBridge {
       if (session.live?.isReady) session.live.sendToolResponses([item])
       else session.deferredResponses.set(id, item)
     }
-    const companion = name === 'ask_companion'
-    const background = companion || name === 'review_discuss'
-    const normalize = (value: unknown) => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').toLowerCase() : ''
-    const fingerprint = JSON.stringify([name, normalize(args.question), args.depth ?? (session.thinking === 'high' ? 'smart' : 'fast'),
-      normalize(args.project_or_folder), args.allow_actions === true])
-    if (companion && [...session.backgroundLookups.values()].some(lookup => lookup.fingerprint === fingerprint)) {
-      respond({ output: { status: 'already_running', note: 'That companion lookup is already running; do not re-send it, wait for the result to arrive.' } })
+    const formatted = formatVoiceModeMessage(typeof args.question === 'string' ? args.question : '')
+    const fingerprint = JSON.stringify([name, formatted.toLowerCase().replace(/\s+/g, ' ')])
+    const alreadyActive =
+      Boolean(formatted) &&
+      ([...session.backgroundLookups.values()].some((lookup) => lookup.fingerprint === fingerprint) ||
+        [...session.watchedMainDelegations.values()].some((watch) => watch.fingerprint === fingerprint))
+    if (alreadyActive) {
+      respond({
+        output: {
+          status: 'already_running',
+          note: 'That message is already delegated to chat and being watched; do not re-send it, wait for the reply to arrive.',
+        },
+      })
       session.transcript?.recordToolCall(id, name, args)
       session.transcript?.recordToolResult({ id, name, status: 'done', durationMs: 0, summary: 'Already running' })
       return
     }
+
+    const controller = new AbortController()
+    const startedAt = Date.now()
+    const baseline = captureMainChatBaseline(this.seat.mainMessages?.() ?? session.lastMainMessages, formatted)
+    session.backgroundLookups.set(id, { name, fingerprint, controller, startedAt, gen })
+    // Acknowledge immediately so voice stays responsive while the message is delegated and watched.
+    respond({
+      output: {
+        status: 'started',
+        lookupId: id,
+        delegated: true,
+        ...(formatted ? { message: formatted } : {}),
+        note: 'Message delegated to chat and being watched. Give a brief 1-to-2-word confirmation now and stay open for normal conversation. The reply will arrive automatically when chat finishes.',
+      },
+    })
+    if (!session.blockingTools && !session.paused && !session.speaking) this.setPhase(session, 'listening')
+    this.sendEvent(session, { type: 'tool', id, name, status: 'running', summary: labelForTool(name), background: true })
+    session.transcript?.recordToolCall(id, name, args)
+    const deliverFailure = (status: 'cancelled' | 'error', rawMessage: string) => {
+      const durationMs = Date.now() - startedAt
+      const summary = status === 'cancelled' ? 'Cancelled' : this.safeCompanionText(session, rawMessage, initialKey)
+      session.transcript?.recordToolResult({
+        id,
+        name,
+        status: status === 'cancelled' ? 'cancelled' : 'error',
+        summary,
+        durationMs,
+        ...(status === 'error' ? { error: summary } : {}),
+      })
+      this.sendEvent(session, { type: 'tool', id, name, status: 'error', summary, background: true })
+      session.transcript?.recordCompanionDelivery({ id, status, text: summary, durationMs })
+      this.enqueueDelivery(session, { kind: 'companion', id, status, durationMs, text: `${status}: ${summary}`, transcriptText: summary })
+    }
+
+    try {
+      await Promise.resolve()
+      controller.signal.throwIfAborted()
+      const cancelled = new Promise<never>((_, reject) =>
+        controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true }),
+      )
+      const result = await Promise.race([
+        cancelled,
+        executeVoiceTool(this.seat, name, args, session.context, {
+          thinking: session.thinking,
+          brain: session.brain,
+          sessionState: session.sessionState,
+          signal: controller.signal,
+          emitEvent: (event) => {
+            if (current() && !controller.signal.aborted) this.sendEvent(session, event)
+          },
+        }),
+      ])
+      if (!current()) return
+      controller.signal.throwIfAborted()
+      const runId = typeof result.output.runId === 'string' ? result.output.runId : ''
+      const delegatedText = typeof result.output.message === 'string' ? result.output.message : formatted
+      const watch: WatchedMainDelegation = {
+        id,
+        runId,
+        queued: result.output.queued === true,
+        delegatedText,
+        fingerprint,
+        baseline,
+        startedAt,
+        gen,
+        initialKey,
+        seenRunning: false,
+        settling: false,
+      }
+      session.backgroundLookups.delete(id)
+      session.watchedMainDelegations.set(id, watch)
+      this.checkWatchedMainDelegations(session, session.latestSnapshot)
+    } catch (error) {
+      if (!current()) return
+      session.backgroundLookups.delete(id)
+      const isCancelled = controller.signal.aborted || session.providerCancelledTools.has(id)
+      deliverFailure(isCancelled ? 'cancelled' : 'error', error instanceof Error ? error.message : String(error))
+    } finally {
+      if (current()) {
+        session.userAbortedTools.delete(id)
+        session.providerCancelledTools.delete(id)
+        if (!session.flushTimer) this.scheduleDeliveryFlush(session)
+      }
+    }
+  }
+
+  private async executeSingleToolCall(session: ActiveSession, call: GeminiToolCall): Promise<void> {
+    const { id, name, args } = call
+    if (name === 'ask_companion') {
+      await this.executeCompanionDelegation(session, call)
+      return
+    }
+    if (session.closed || session.providerCancelledTools.has(id)) return
+    const gen = session.sessionGeneration
+    const initialKey = session.startOptions?.resolved.apiKey
+    const current = () => !session.closed && gen === session.sessionGeneration
+    const respond = (response: Record<string, unknown>) => {
+      if (!current() || session.providerCancelledTools.has(id)) return
+      const item = { id, name, response }
+      if (session.live?.isReady) session.live.sendToolResponses([item])
+      else session.deferredResponses.set(id, item)
+    }
+    const background = name === 'review_discuss'
+    const normalize = (value: unknown) => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').toLowerCase() : ''
+    const fingerprint = JSON.stringify([name, normalize(args.question)])
     const controller = new AbortController()
     const startedAt = Date.now()
     if (background) session.backgroundLookups.set(id, { name, fingerprint, controller, startedAt, gen })
@@ -933,18 +1247,10 @@ export class VoiceBridge {
       this.scheduleDeliveryFlush(session)
       if (!session.paused) this.setPhase(session, 'thinking')
     }
-    // Acknowledge before gathering context, running host I/O, or yielding to another call.
-    if (companion) respond({ output: { status: 'started', lookupId: id,
-      note: 'Companion lookup started in the background. Give a brief 3-to-7-word heads-up now and stay open for normal conversation. The verified answer will be delivered as soon as it finishes.' } })
     if (background && !session.blockingTools && !session.paused && !session.speaking) this.setPhase(session, 'listening')
     this.sendEvent(session, { type: 'tool', id, name, status: 'running', summary: labelForTool(name), ...(background ? { background } : {}) })
     session.transcript?.recordToolCall(id, name, args)
     const safe = (message: string) => redactSecret(redactSecret(message, initialKey), session.startOptions?.resolved.apiKey)
-    const deliver = (status: NonNullable<Delivery['status']>, text: string) => {
-      const durationMs = Date.now() - startedAt
-      session.transcript?.recordCompanionDelivery({ id, status, text, durationMs })
-      this.enqueueDelivery(session, { kind: 'companion', id, status, durationMs, text: `${status}: ${text}`, transcriptText: text })
-    }
     try {
       // Also settle locally on explicit cancellation when a host adapter cannot itself be interrupted.
       if (background) await Promise.resolve()
@@ -960,22 +1266,16 @@ export class VoiceBridge {
       session.transcript?.recordToolResult({ id, name, status: 'done', summary, durationMs: Date.now() - startedAt, output: result.output, navigate: result.navigate })
       this.sendEvent(session, { type: 'tool', id, name, status: 'done', summary, ...(background ? { background } : {}) })
       if (result.navigate) this.sendEvent(session, result.navigate)
-      if (companion) deliver('done', safe(String(result.output.answer)))
-      else respond({ output: JSON.parse(redactSecret(JSON.stringify(result.output), session.startOptions?.resolved.apiKey, 'jsonl')) })
+      respond({ output: JSON.parse(redactSecret(JSON.stringify(result.output), session.startOptions?.resolved.apiKey, 'jsonl')) })
     } catch (error) {
       if (!current()) return
       const cancelled = controller.signal.aborted || (error as { code?: string })?.code === 'cancelled'
-      const timeout = !cancelled && (error as { code?: string })?.code === 'timeout'
-      const status = cancelled ? 'cancelled' : timeout ? 'timeout' : 'error'
-      const summary = cancelled ? 'Cancelled' : timeout ? 'Companion lookup timed out.' : safe(error instanceof Error ? error.message : String(error))
+      const summary = cancelled ? 'Cancelled' : safe(error instanceof Error ? error.message : String(error))
       session.transcript?.recordToolResult({ id, name, status: cancelled && session.userAbortedTools.has(id) ? 'aborted' : cancelled ? 'cancelled' : 'error',
         summary, durationMs: Date.now() - startedAt, ...(!cancelled ? { error: summary } : {}) })
       this.sendEvent(session, { type: 'tool', id, name, status: cancelled && !background ? 'done' : 'error', summary, ...(background ? { background } : {}) })
-      if (companion) deliver(status, summary)
-      else {
-        if (background && cancelled) this.enqueueDelivery(session, { kind: 'agent', id, text: 'Review discussion request cancelled.', transcriptText: summary })
-        respond(cancelled ? { cancelled: true, note: 'Interrupted. Follow the latest instruction.' } : { error: summary })
-      }
+      if (background && cancelled) this.enqueueDelivery(session, { kind: 'agent', id, text: 'Review discussion request cancelled.', transcriptText: summary })
+      respond(cancelled ? { cancelled: true, note: 'Interrupted. Follow the latest instruction.' } : { error: summary })
     } finally {
       if (current()) {
         session.backgroundLookups.delete(id)
@@ -1152,7 +1452,7 @@ export class VoiceBridge {
 
 function labelForTool(name: string): string {
   switch (name) {
-    case 'ask_companion': return 'Verifying with companion…'
+    case 'ask_companion': return 'Sent to chat…'
     case 'open_url': return 'Opening page…'
     case 'render_html': return 'Rendering page…'
     case 'browser_control': return 'Using browser…'

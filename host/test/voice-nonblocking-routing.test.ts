@@ -9,10 +9,9 @@ import type { WebSocket } from 'ws'
 import type { VoiceActiveContext, VoiceClientEvent, VoiceHostEvent } from '#shared/protocol/voice.ts'
 import type { ReviewListItem, ReviewMap } from '#shared/review/status.ts'
 import { VoiceBridge, type VoiceBridgeOptions } from '../src/voice/bridge.ts'
-import { VoiceCompanionTimeoutError } from '../src/voice/companion.ts'
 import { GeminiKeyStore } from '../src/voice/credentials.ts'
-import type { GeminiLiveCallbacks, GeminiLiveClient, GeminiToolCall } from '../src/voice/gemini-live.ts'
-import { buildVoiceSystemInstruction, executeVoiceTool, gatherVoiceBrainSnapshot, voiceRecentChat, voiceRuns, type VoiceHostSeat, type VoiceToolSessionState } from '../src/voice/tools.ts'
+import { supportsProactiveAudioSetup, type GeminiLiveCallbacks, type GeminiLiveClient, type GeminiToolCall } from '../src/voice/gemini-live.ts'
+import { buildVoiceSystemInstruction, executeVoiceTool, gatherVoiceBrainSnapshot, voiceRecentChat, voiceRuns, type VoiceHostSeat } from '../src/voice/tools.ts'
 import { VoiceTranscriptStore } from '../src/voice/transcripts.ts'
 
 const home: VoiceActiveContext = { screen: 'home', openAgent: null, openReview: null }
@@ -106,22 +105,27 @@ test('review list chooses across the full queue before truncation, excludes merg
   assert.equal((open?.currentStep as { stepId: string }).stepId, 'work')
 })
 
-test('companion sees fresh context and honors explicit depth, scope, working folder and time budget', async () => {
-  let latest = 'before startup'
-  let received!: Parameters<NonNullable<VoiceHostSeat['askCompanion']>>[0]
-  const cwd = tmpdir()
-  const host = seat({ listHobkins: async () => [{ id: 'abcd0001', title: 'Current agent', state: 'waiting', cwd, last: { status: 'done', at: 'just now', said: latest } }],
-    recentChat: () => [{ role: 'system', text: latest, review: 'r1', at: 'today' }], listReviews: async () => ({ reviews: [row('r1', new Date().toISOString())] }),
-    userName: () => 'Tester', askCompanion: async req => { received = req; return 'Verified' } })
-  const state: VoiceToolSessionState = {}
-  const brain = await gatherVoiceBrainSnapshot(host)
-  latest = 'after startup'
-  await executeVoiceTool(host, 'ask_companion', { question: 'Check', depth: 'fast' }, { screen: 'agent', openAgent: 'hobkin:abcd0001' }, { sessionState: state, brain, thinking: 'high' })
-  assert.equal(received.timeoutMs, 90_000); assert.equal(received.cwd, cwd); assert.equal(received.allowActions, false)
-  assert.match(received.contextText!, /after startup/); assert.doesNotMatch(received.contextText!, /before startup/)
-  assert.match(received.contextText!, /Current agent/); assert.match(received.contextText!, /newestUnopenedReviewId/); assert.match(received.contextText!, /Tester/)
-  await executeVoiceTool(host, 'ask_companion', { question: 'Do it', depth: 'smart', project_or_folder: cwd, allow_actions: true })
-  assert.equal(received.allowActions, true); assert.equal(received.timeoutMs, 120_000); assert.equal(received.cwd, cwd)
+test('companion delegates [voice mode]: {message} directly to main chat with follow-up queueing', async () => {
+  const sent: Array<{ text: string; during?: string }> = []
+  const host = seat({
+    sendMainChat: async (args) => {
+      sent.push(args)
+      return { id: `run-${sent.length}`, queued: sent.length > 1 }
+    },
+  })
+  const first = await executeVoiceTool(host, 'ask_companion', { question: '  Check my calendar  ' })
+  assert.deepEqual(sent[0], { text: '[voice mode]: Check my calendar', during: 'follow-up' })
+  assert.deepEqual(first.output, {
+    ok: true,
+    delegated: true,
+    runId: 'run-1',
+    queued: false,
+    message: '[voice mode]: Check my calendar',
+  })
+
+  const second = await executeVoiceTool(host, 'ask_companion', { question: '[voice mode]: Check my email' })
+  assert.deepEqual(sent[1], { text: '[voice mode]: Check my email', during: 'follow-up' })
+  assert.equal(second.output.queued, true)
 })
 
 test('provider audio interruption preserves pending responses; explicit cancellation drops just its own id; PCM uses 500ms not frame count', async t => {
@@ -138,40 +142,176 @@ test('provider audio interruption preserves pending responses; explicit cancella
   assert.equal(h.responses.at(-1)?.response.cancelled, true)
 })
 
-test('companion acknowledgment precedes any lookup I/O; navigation stays responsive and interruption cannot strand a result', async t => {
-  let finish!: (answer: string) => void, calls = 0, signal!: AbortSignal
-  const h = await live({ askCompanion: req => { calls++; signal = req.signal!; return new Promise(resolve => { finish = resolve }) } })
+test('companion delegates [voice mode] message to main chat, watches the reply across barge-in, and keeps navigation responsive', async t => {
+  const sent: Array<{ text: string; during?: string }> = []
+  const h = await live({
+    mainMessages: () => [{ id: 'old-u', role: 'user', content: '[voice mode]: Check now' }, { id: 'old-a', role: 'assistant', content: 'Stale reply' }],
+    sendMainChat: async (args) => {
+      sent.push(args)
+      return { id: 'main-run-1', queued: false }
+    },
+  })
   t.after(() => h.bridge.close())
-  const lookup = { id: 'comp', name: 'ask_companion', args: { question: ' Check now  ', depth: 'fast' } }
-  h.callbacks.onToolCalls([lookup]); assert.equal(h.responses[0]?.response.output?.status, 'started'); assert.equal(calls, 0)
-  assert.deepEqual(h.events.filter(e => e.type === 'tool').at(-1), { type: 'tool', id: 'comp', name: 'ask_companion', status: 'running', background: true, summary: 'Verifying with companion…' })
+  const lookup = { id: 'comp', name: 'ask_companion', args: { question: ' Check now  ' } }
+  h.callbacks.onToolCalls([lookup])
+  assert.equal(h.responses[0]?.response.output?.status, 'started')
+  assert.equal(h.responses[0]?.response.output?.message, '[voice mode]: Check now')
+  assert.equal(sent.length, 0)
+  assert.deepEqual(h.events.filter(e => e.type === 'tool').at(-1), {
+    type: 'tool',
+    id: 'comp',
+    name: 'ask_companion',
+    status: 'running',
+    background: true,
+    summary: 'Sent to chat…',
+  })
   assert.equal(h.events.filter(e => e.type === 'phase').at(-1)?.phase, 'listening')
-  h.callbacks.onToolCalls([{ ...lookup, id: 'dup', args: { ...lookup.args, question: 'check NOW' } }, { id: 'nav', name: 'navigate_hobkin', args: { screen: 'work' } }]); await tick()
-  assert.equal(calls, 1); assert.equal(h.responses[1]?.response.output?.status, 'already_running'); assert.equal(h.responses.at(-1)?.id, 'nav')
-  h.speech(600); h.callbacks.onInterrupted(); h.control({ type: 'interrupt' }); assert.equal(signal.aborted, false)
-  finish('The check passed.'); await tick(); h.speech(20); h.callbacks.onInputTranscript('just talking'); h.control({ type: 'interrupt' })
-  assert.equal(h.texts.length, 0); await delay(50); assert.equal(h.texts.length, 1); assert.match(h.texts[0]!, /The check passed/)
+  h.callbacks.onToolCalls([
+    { ...lookup, id: 'dup', args: { question: 'check NOW' } },
+    { id: 'nav', name: 'navigate_hobkin', args: { screen: 'work' } },
+  ])
+  await tick()
+  assert.equal(sent.length, 1)
+  assert.deepEqual(sent[0], { text: '[voice mode]: Check now', during: 'follow-up' })
+  assert.equal(h.responses[1]?.response.output?.status, 'already_running')
+  assert.equal(h.responses.at(-1)?.id, 'nav')
+  // Barge-in / interrupt never drops the main chat watch.
+  h.speech(600); h.callbacks.onInterrupted(); h.control({ type: 'interrupt' })
+  h.bridge.observeHostState({
+    busy: true,
+    runs: [{ id: 'main-run-1', kind: 'main', state: 'running' }],
+    messages: [
+      { id: 'old-u', role: 'user', content: '[voice mode]: Check now' },
+      { id: 'old-a', role: 'assistant', content: 'Stale reply' },
+      { id: 'new-u', role: 'user', content: '[voice mode]: Check now' },
+    ],
+  })
+  assert.equal(h.texts.length, 0)
+  h.bridge.observeHostState({
+    busy: false,
+    runs: [{ id: 'main-run-1', kind: 'main', state: 'completed' }],
+    messages: [
+      { id: 'old-u', role: 'user', content: '[voice mode]: Check now' },
+      { id: 'old-a', role: 'assistant', content: 'Stale reply' },
+      { id: 'new-u', role: 'user', content: '[voice mode]: Check now' },
+      { id: 'new-a', role: 'assistant', content: 'The check passed.' },
+    ],
+  })
+  await tick(); h.speech(20); h.callbacks.onInputTranscript('just talking'); h.control({ type: 'interrupt' })
+  assert.equal(h.texts.length, 0); await delay(50)
+  assert.equal(h.texts.length, 1)
+  assert.match(h.texts[0]!, /The check passed/)
+  assert.doesNotMatch(h.texts[0]!, /Stale reply/)
   assert.ok(h.events.some(e => e.type === 'tool' && e.id === 'comp' && e.status === 'done' && e.background))
 })
 
-test('timeout, failure and explicit cancellation clear the background pill and produce an honest, scrubbed spoken delivery and transcript', async t => {
+test('stopped, failed, send-error, and provider-cancelled main chat watches clear the pill and scrub secrets', async t => {
   const root = mkdtempSync(join(tmpdir(), 'voice-delivery-')), transcripts = new VoiceTranscriptStore(root)
-  const h = await live({ askCompanion: async req => {
-    if (req.question === 'timeout') throw new VoiceCompanionTimeoutError(90_000)
-    if (req.question === 'error') throw Error('failure: fixture-personal-key')
-    return new Promise(() => {})
-  } }, { transcripts })
+  let seq = 0
+  const h = await live({
+    sendMainChat: async ({ text }) => {
+      if (text.includes('send-error')) throw Error('failure: fixture-personal-key')
+      return { id: `main-${++seq}`, queued: false }
+    },
+    readMainRun: async (runId) => {
+      if (runId === 'main-2') return { status: 'failed', error: 'provider error: fixture-personal-key' }
+      return null
+    },
+  }, { transcripts })
   t.after(async () => { h.bridge.close(); await transcripts.flush(); rmSync(root, { recursive: true, force: true }) })
-  for (const id of ['timeout', 'error', 'cancelled']) {
-    h.call(id, 'ask_companion', { question: id }); await tick()
-    if (id === 'cancelled') h.callbacks.onToolCallCancelled([id]); await tick()
-    assert.ok(h.events.some(e => e.type === 'tool' && e.id === id && e.status === 'error' && e.background))
+
+  // 1. Stopped main chat turn (interrupted)
+  h.call('stopped', 'ask_companion', { question: 'stopped turn' }); await tick()
+  h.bridge.observeHostState({ busy: false, runs: [{ id: 'main-1', kind: 'main', state: 'interrupted' }], messages: [] })
+  await tick()
+
+  // 2. Failed main chat turn
+  h.call('failed', 'ask_companion', { question: 'failed turn' }); await tick()
+  h.bridge.observeHostState({ busy: false, runs: [{ id: 'main-2', kind: 'main', state: 'failed' }], messages: [] })
+  await tick()
+
+  // 3. Delegation error before main chat starts
+  h.call('send-error', 'ask_companion', { question: 'send-error' }); await tick()
+
+  // 4. Provider cancels watch while waiting
+  h.call('cancelled', 'ask_companion', { question: 'cancelled watch' }); await tick()
+  h.callbacks.onToolCallCancelled(['cancelled']); await tick()
+
+  for (const id of ['stopped', 'failed', 'send-error', 'cancelled']) {
+    assert.ok(h.events.some(e => e.type === 'tool' && e.id === id && e.status === 'error' && e.background), id)
   }
-  await delay(30); h.bridge.close(); await transcripts.flush()
+  await delay(40); h.bridge.close(); await transcripts.flush()
   const delivered = transcripts.read()?.events.filter(e => e.type === 'companion_delivery')
-  assert.deepEqual(delivered?.map(e => e.status), ['timeout', 'error', 'cancelled'])
-  assert.match(h.texts.join(' '), /timed out/); assert.match(h.texts.join(' '), /Cancelled/)
+  assert.deepEqual(delivered?.map(e => e.status), ['cancelled', 'error', 'error', 'cancelled'])
+  assert.match(h.texts.join(' '), /stopped/i)
+  assert.match(h.texts.join(' '), /Cancelled/)
   assert.doesNotMatch(JSON.stringify([h.events, h.texts, delivered]), /fixture-personal-key/)
+})
+
+test('back-to-back queued follow-up voice delegations deliver each reply independently', async t => {
+  const runs: string[] = []
+  const h = await live({
+    sendMainChat: async () => {
+      const id = `r${runs.length + 1}`
+      runs.push(id)
+      return { id, queued: runs.length > 1 }
+    },
+  })
+  t.after(() => h.bridge.close())
+  h.call('first', 'ask_companion', { question: 'Check calendar' }); await tick()
+  h.call('second', 'ask_companion', { question: 'Check email' }); await tick()
+
+  // First reply completes and Pi moves to the queued follow-up while turn is still busy.
+  h.bridge.observeHostState({
+    busy: true,
+    runs: [{ id: 'r1', kind: 'main', state: 'running' }, { id: 'r2', kind: 'main', state: 'running' }],
+    messages: [
+      { id: 'u1', role: 'user', content: '[voice mode]: Check calendar' },
+      { id: 'a1', role: 'assistant', content: 'Two meetings today.' },
+      { id: 'u2', role: 'user', content: '[voice mode]: Check email' },
+    ],
+  })
+  await delay(30)
+  assert.equal(h.texts.length, 1)
+  assert.match(h.texts[0]!, /Two meetings today/)
+
+  // Now the second follow-up finishes.
+  h.bridge.observeHostState({
+    busy: false,
+    runs: [{ id: 'r1', kind: 'main', state: 'completed' }, { id: 'r2', kind: 'main', state: 'completed' }],
+    messages: [
+      { id: 'u1', role: 'user', content: '[voice mode]: Check calendar' },
+      { id: 'a1', role: 'assistant', content: 'Two meetings today.' },
+      { id: 'u2', role: 'user', content: '[voice mode]: Check email' },
+      { id: 'a2', role: 'assistant', content: 'Inbox is clear.' },
+    ],
+  })
+  await delay(30)
+  assert.equal(h.texts.length, 2)
+  assert.match(h.texts[1]!, /Inbox is clear/)
+})
+
+test('proactive audio and addressee instructions keep voice silent during side conversations with someone else', async t => {
+  assert.equal(supportsProactiveAudioSetup('models/gemini-4-live', 'query'), true)
+  assert.equal(supportsProactiveAudioSetup('models/gemini-2.5-flash-native-audio-preview', 'query'), true)
+  assert.equal(supportsProactiveAudioSetup('models/gemini-3.1-flash-live-preview', 'query'), false)
+  assert.equal(supportsProactiveAudioSetup('projects/p/locations/l/publishers/google/models/gemini-4-live', 'bearer'), false)
+
+  const instruction = buildVoiceSystemInstruction(home, { userName: 'Alex' }, 'tars')
+  assert.match(instruction, /talking TO YOU or TO SOMEONE ELSE/i)
+  assert.match(instruction, /STAY COMPLETELY SILENT/i)
+  assert.match(instruction, /Tars/)
+
+  // When Gemini declines to speak on overheard speech (input transcript + silent turnComplete), stay quietly listening.
+  const h = await live({})
+  t.after(() => h.bridge.close())
+  const beforeTools = h.events.filter(e => e.type === 'tool').length
+  h.callbacks.onInputTranscript('Hey, did you grab the groceries?')
+  h.callbacks.onTurnComplete()
+  await tick()
+  assert.equal(h.events.filter(e => e.type === 'tool').length, beforeTools)
+  assert.equal(h.events.filter(e => e.type === 'transcript' && e.role === 'assistant').length, 0)
+  assert.equal(h.events.filter(e => e.type === 'phase').at(-1)?.phase, 'listening')
 })
 
 test('slow review discussion is not a blocking tool; ASR, orb interrupt and noise never strand queued agent updates', async t => {

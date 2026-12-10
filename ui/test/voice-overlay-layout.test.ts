@@ -60,7 +60,7 @@ test('the live sheet renders a short model label, the reconnect detail, and a pi
   expect(html).toContain('>test-live</span>')
   expect(html).not.toContain('projects/fixture')
   expect(html).toContain('Reconnecting…')
-  expect(html).toContain('Verifying with companion...')
+  expect(html).toContain('Waiting for chat…')
   expect(html).toContain('data-voice-shadow')
   expect(html.match(/data-voice-overlay=/g)).toHaveLength(1)
 })

@@ -258,7 +258,7 @@ declare module 'hobkin/src/cli/application.mjs' {
       main: unknown
       observedMainBrowserGuidance?(): 'native' | 'default' | 'unknown'
       /** Read-only persisted run metadata, including native Pi job ownership. */
-      state(): Promise<import('./agent-history.ts').AgentHistoryState & { runs: Record<string, { kind?: string; harness?: string; harnessId?: string; scheduleId?: string; title?: string; status?: string; legacy?: boolean; result?: { sessionId?: string | null } }> }>
+      state(): Promise<import('./agent-history.ts').AgentHistoryState & { runs: Record<string, { kind?: string; harness?: string; harnessId?: string; scheduleId?: string; title?: string; status?: string; legacy?: boolean; result?: { sessionId?: string | null; status?: string; text?: string; error?: string } }> }>
       /** Resolves once no turn and no run is under way. */
       idle(): Promise<void>
       /** Absent in a runtime from before an agent could change its model while it works. Answers with what Pi holds now. */

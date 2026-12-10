@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1 — 2026-12-10
+
+- Replaced Voice Mode's hidden background companion subprocess with direct main-chat message delegation (`[voice mode]: {message}`) and live reply watching so delegated questions appear transparently in chat, survive reconnects and barge-in, and leave main chat intact when Voice Mode closes.
+- Enabled Gemini Live proactive audio (`proactivity: { proactiveAudio: true }` where supported), raised VAD `silenceDurationMs` to 500 ms, and added addressee-detection and proactive-silence rules so Voice Mode stays silent when you are talking to someone else nearby.
+
 ## 0.6.0 — 2026-12-09
 
 - Sized the frosted Voice Mode sheet to 90% of the conversation area above the input field with a soft, lightly softened downward shadow skirt completing the remaining 10% into the composer so chat text fades out cleanly while keeping the input field and agent/sub-agent dock crisp and interactive.

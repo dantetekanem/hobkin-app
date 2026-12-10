@@ -1,10 +1,22 @@
 import { WebSocket, type RawData } from 'ws'
-import { VOICE_INPUT_RATE, voicePresetOf, type VoiceName } from '#shared/protocol/voice.ts'
+import { shortVoiceModelName, VOICE_INPUT_RATE, voicePresetOf, type VoiceName } from '#shared/protocol/voice.ts'
 import { redactSecret } from './credentials.ts'
 import type { GeminiFunctionDeclaration } from './tools.ts'
 
 export const GEMINI_LIVE_WS_BASE =
   'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent'
+
+/**
+ * Google AI `v1beta` accepts `proactivity: { proactiveAudio: true }` on Gemini 4, 3.8, and 2.5 Live models
+ * so the model can stay silent when the user is talking to someone else. Skip it for 3.1 Flash Live (unsupported)
+ * and bearer/proxy endpoints (where Gemini 4/3.8 already keep proactive audio on without custom setup fields).
+ */
+export function supportsProactiveAudioSetup(model: string, authMode?: 'query' | 'bearer'): boolean {
+  if (authMode === 'bearer') return false
+  const short = shortVoiceModelName(model).toLowerCase()
+  if (short.includes('3.1-flash-live')) return false
+  return true
+}
 
 export interface GeminiToolCall {
   id: string
@@ -52,6 +64,7 @@ export interface GeminiLiveOptions {
   keepaliveIntervalMs?: number
   enableContextCompression?: boolean
   enableSessionResumption?: boolean
+  proactiveAudio?: boolean
   createSocket?: (url: string, options?: { headers?: Record<string, string> }) => GeminiLiveSocketLike
   connectTimeoutMs?: number
 }
@@ -134,13 +147,15 @@ export class GeminiLiveClient {
       const modelPath = options.model.startsWith('models/') || options.model.startsWith('projects/') || options.model.includes('/models/')
         ? options.model : `models/${options.model}`
       const preset = voicePresetOf(options.voice)
+      const includeProactivity = options.proactiveAudio !== false && supportsProactiveAudioSetup(modelPath, options.authMode)
       // Note: omit thinkingConfig on gemini-4-live — passing thinkingLevel >= LOW causes Google's
-      // Live server to suppress toolCall delivery. Deeper reasoning runs via Hobkin's companion brain tool.
+      // Live server to suppress toolCall delivery. Deeper work is delegated directly to Hobkin chat/agents.
       this.sendJson({
         setup: {
           model: modelPath,
           ...(options.enableContextCompression !== false ? { contextWindowCompression: { slidingWindow: {} } } : {}),
           ...(options.enableSessionResumption !== false ? { sessionResumption: options.resumptionHandle ? { handle: options.resumptionHandle } : {} } : {}),
+          ...(includeProactivity ? { proactivity: { proactiveAudio: true } } : {}),
           generationConfig: {
             responseModalities: ['AUDIO'],
             speechConfig: {
@@ -156,8 +171,8 @@ export class GeminiLiveClient {
               disabled: false,
               startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
               endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
-              prefixPaddingMs: 100,
-              silenceDurationMs: 280,
+              prefixPaddingMs: 120,
+              silenceDurationMs: 500,
             },
             activityHandling: 'START_OF_ACTIVITY_INTERRUPTS',
           },

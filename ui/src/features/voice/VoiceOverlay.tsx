@@ -349,7 +349,7 @@ export function VoiceOverlay({ topInset = false, mount, fallbackWidth }: VoiceOv
               </p>
               {verifyingCompanion && (
                 <span role="status" className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/45 bg-indigo-400/15 px-2.5 py-0.5 text-[12px] font-medium text-foreground">
-                  <Loader2 className="size-3 animate-spin" aria-hidden="true" /> Verifying with companion...
+                  <Loader2 className="size-3 animate-spin" aria-hidden="true" /> Waiting for chat…
                 </span>
               )}
             </div>

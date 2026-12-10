@@ -352,24 +352,21 @@ test('VoiceBridge injects custom personality into Gemini Live setup instruction'
   bridge.close()
 })
 
-test('ask_companion honors explicit fast or smart depth regardless of companion preference', async () => {
-  const seen: Array<{ depth: string; prompt: string }> = []
+test('ask_companion delegates [voice mode]: {message} directly to main chat', async () => {
+  const seen: Array<{ text: string; during?: string }> = []
   const seat = makeSeat({
-    askCompanion: async ({ depth, prompt }) => {
-      seen.push({ depth, prompt })
-      return `Answered at ${depth}`
+    sendMainChat: async (args) => {
+      seen.push(args)
+      return { id: `main-${seen.length}`, queued: false }
     },
   })
 
-  const autoFast = await executeVoiceTool(seat, 'ask_companion', { question: 'Quick check', depth: 'fast' }, undefined, { thinking: 'medium' })
-  assert.equal(autoFast.output.depth, 'fast')
-  const autoSmart = await executeVoiceTool(seat, 'ask_companion', { question: 'Hard tradeoff', depth: 'smart' }, undefined, { thinking: 'medium' })
-  assert.equal(autoSmart.output.depth, 'smart')
-  const forceHigh = await executeVoiceTool(seat, 'ask_companion', { question: 'Even simple', depth: 'fast' }, undefined, { thinking: 'high' })
-  assert.equal(forceHigh.output.depth, 'fast')
-  const forceLow = await executeVoiceTool(seat, 'ask_companion', { question: 'Complex', depth: 'smart' }, undefined, { thinking: 'low' })
-  assert.equal(forceLow.output.depth, 'smart')
-  assert.equal(seen.length, 4)
+  const res = await executeVoiceTool(seat, 'ask_companion', { question: 'Quick check' })
+  assert.equal(res.output.ok, true)
+  assert.equal(res.output.delegated, true)
+  assert.equal(res.output.runId, 'main-1')
+  assert.equal(res.output.message, '[voice mode]: Quick check')
+  assert.deepEqual(seen, [{ text: '[voice mode]: Quick check', during: 'follow-up' }])
 })
 
 test('start_agent delegates with explicit Gemini/xhigh engine, read-only discuss mode, and optional background focus', async () => {
