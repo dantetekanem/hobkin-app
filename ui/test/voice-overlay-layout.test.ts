@@ -6,11 +6,11 @@ import { useVoice } from '../src/features/voice/store.ts'
 import { VoiceOverlay, voiceShadowSkirt, voiceSheetHeight, voiceSheetScale } from '../src/features/voice/VoiceOverlay.tsx'
 import { sizeOrbBuffer } from '../src/features/voice/VoiceOrb.tsx'
 
-test('the sheet covers 90% before the input and its shadow skirt completes the remaining 10% without crossing the composer', () => {
+test('the sheet covers 95% before the input and its shadow skirt completes the remaining 5% without crossing the composer', () => {
   // Pane top through the end of the message log, above the entire Composer, dock and hints.
-  expect(voiceSheetHeight(800 - 152)).toBe(583)
-  expect(voiceSheetHeight(800 - 152 - 90 - 50)).toBe(457) // a taller draft and two new rows underneath
-  expect(voiceSheetHeight(3.5)).toBeLessThanOrEqual(3.5 * 0.9)
+  expect(voiceSheetHeight(800 - 152)).toBe(615)
+  expect(voiceSheetHeight(800 - 152 - 90 - 50)).toBe(482) // a taller draft and two new rows underneath
+  expect(voiceSheetHeight(3.5)).toBeLessThanOrEqual(3.5 * 0.95)
   expect(voiceSheetHeight(-2)).toBe(0)
 
   const area = 800 - 152
@@ -78,4 +78,15 @@ test('the Settings proxy source label is independent of endpoints, keys and comm
   expect(html).toContain('Using the configured local proxy.')
   expect(html).not.toContain('private-fixture-detail')
   expect(html).not.toContain('No Gemini API key configured yet.')
+})
+
+test('VoiceTile renders the Save session transcripts toggle reflecting store state', () => {
+  const onHtml = drawWithVoice(VoiceTile, { saveTranscripts: true })
+  expect(onHtml).toContain('Save session transcripts')
+  expect(onHtml).toContain('data-voice-settings-field="save-transcripts"')
+  expect(onHtml).toContain('aria-checked="true"')
+
+  const offHtml = drawWithVoice(VoiceTile, { saveTranscripts: false })
+  expect(offHtml).toContain('data-voice-settings-field="save-transcripts"')
+  expect(offHtml).toContain('aria-checked="false"')
 })

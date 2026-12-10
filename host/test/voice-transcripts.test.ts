@@ -11,6 +11,7 @@ import { homeContents } from '../src/backup.ts'
 import { VoiceBridge } from '../src/voice/bridge.ts'
 import { GeminiKeyStore } from '../src/voice/credentials.ts'
 import { GeminiLiveClient, type GeminiLiveSocketLike } from '../src/voice/gemini-live.ts'
+import { VoiceSettingsFile } from '../src/voice/settings.ts'
 import type { VoiceHostSeat } from '../src/voice/tools.ts'
 import { VoiceTranscriptStore } from '../src/voice/transcripts.ts'
 import { Client, hostFor, temporaryDirectory } from './support.ts'
@@ -478,4 +479,42 @@ test('redaction of metadata, fragmented speech, and escaped headers preserves ev
   assert.equal(records[2].id, '[redacted]')
   assert.equal(records[3].reason, '?key=[redacted]')
   assert.equal(records.length, 5)
+})
+
+test('VoiceSettingsFile saveTranscripts toggle defaults on, persists off/on, and gates VoiceBridge transcript creation', async (t) => {
+  const dir = temporaryDirectory(t)
+  const settings = new VoiceSettingsFile(dir)
+  assert.equal(settings.readView('env').saveTranscripts, true)
+  assert.equal(checkArguments('voice.save', { saveTranscripts: false }).ok, true)
+  assert.equal(checkArguments('voice.save', { saveTranscripts: 'no' }).ok, false)
+
+  const offView = settings.save({ saveTranscripts: false }, () => 'env')
+  assert.equal(offView.saveTranscripts, false)
+
+  const store = new VoiceTranscriptStore(dir)
+  const bridge = new VoiceBridge({
+    seat: makeSeat(dir),
+    settings,
+    keys: new GeminiKeyStore({ env: {}, fileExists: () => false }),
+    transcripts: store,
+  })
+
+  const socketOff = new FakeSocket()
+  bridge.handleConnection(socketOff as unknown as WebSocket)
+  socketOff.emit('message', JSON.stringify({ type: 'start' }), false)
+  await new Promise((r) => setTimeout(r, 20))
+  socketOff.emit('message', JSON.stringify({ type: 'stop' }), false)
+  await store.flush()
+  assert.equal(store.list().sessions.length, 0)
+
+  const onView = settings.save({ saveTranscripts: true }, () => 'env')
+  assert.equal(onView.saveTranscripts, true)
+
+  const socketOn = new FakeSocket()
+  bridge.handleConnection(socketOn as unknown as WebSocket)
+  socketOn.emit('message', JSON.stringify({ type: 'start' }), false)
+  await new Promise((r) => setTimeout(r, 20))
+  socketOn.emit('message', JSON.stringify({ type: 'stop' }), false)
+  await store.flush()
+  assert.equal(store.list().sessions.length, 1)
 })

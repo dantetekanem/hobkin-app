@@ -651,11 +651,12 @@ export const COMMANDS = {
     args: nothing,
   },
   'voice.save': {
-    description: 'Save Voice Mode settings (enable switch, voice, companion brain, personality, optional Gemini API key or 1Password reference) into owner-only voice.json.',
+    description: 'Save Voice Mode settings (enable switch, transcript saving, voice, companion brain, personality, optional Gemini API key or 1Password reference) into owner-only voice.json.',
     runs: 'host',
     args: Type.Object(
       {
         enabled: Type.Optional(Type.Boolean()),
+        saveTranscripts: Type.Optional(Type.Boolean()),
         voice: Type.Optional(oneOf(VOICE_NAMES)),
         thinking: Type.Optional(oneOf(VOICE_THINKING_LEVELS)),
         personality: Type.Optional(Type.String({ maxLength: VOICE_PERSONALITY_MAX_CHARS })),

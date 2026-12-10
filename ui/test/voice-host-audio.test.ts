@@ -96,22 +96,48 @@ test('suspended audio resumes only when unpaused and the mic reports unexpected 
   } finally { audio.stop(); intentional.stop(); fixture.restore() }
 })
 
-test('only sustained speech during actual assistant playback triggers a local barge-in', async () => {
+test('only sustained speech during actual assistant playback triggers a local barge-in and echo is gated during playback', async () => {
   const fixture = audioFixture()
   let interrupts = 0
-  const audio = new VoiceAudioEngine({ onPcmChunk() {}, onBargeIn() { interrupts++ } })
+  const sent: ArrayBuffer[] = []
+  const audio = new VoiceAudioEngine({ onPcmChunk(chunk) { sent.push(chunk) }, onBargeIn() { interrupts++ } })
   try {
     await audio.start()
     const ctx = Context.latest
     for (let i = 0; i < 8; ++i) ctx.frame(0.2)
     assert.equal(interrupts, 0)
+    assert.equal(sent.length, 8)
+    sent.length = 0
+
+    // During playback, faint speaker echo (< threshold) is gated and never sent upstream.
     audio.enqueuePcm24k(new Int16Array(24000).buffer)
     ctx.currentTime += 0.07
+    ctx.frame(0.03); ctx.frame(0.04); ctx.frame(0.02)
+    assert.equal(interrupts, 0)
+    assert.equal(sent.length, 0)
+
+    // Brief loud spikes reset on quiet frames; sustained speech triggers barge-in and forwards pre-roll.
     ctx.frame(0.2); ctx.frame(0); ctx.frame(0.2); ctx.frame(0.2); ctx.frame(0.2)
     assert.equal(interrupts, 0)
-    ctx.frame(0.2); assert.equal(interrupts, 1)
-    for (let i = 0; i < 20; ++i) ctx.frame(0.2)
+    assert.equal(sent.length, 0)
+    ctx.frame(0.2)
     assert.equal(interrupts, 1)
+    assert.equal(sent.length, 4)
+
+    // After barge-in flushes playback, subsequent frames flow immediately without re-interrupting.
+    for (let i = 0; i < 5; ++i) ctx.frame(0.2)
+    assert.equal(interrupts, 1)
+    assert.equal(sent.length, 9)
+
+    // During the short post-playback reverb tail, faint echo stays gated, then normal quiet listening resumes.
+    sent.length = 0
+    audio.enqueuePcm24k(new Int16Array(2400).buffer) // 100ms playback
+    ctx.currentTime += 0.20 // past playback end (0.06 + 0.10 = 0.16), inside 180ms echo tail (until 0.34)
+    ctx.frame(0.03)
+    assert.equal(sent.length, 0)
+    ctx.currentTime += 0.20 // past echo tail
+    ctx.frame(0.03)
+    assert.equal(sent.length, 1)
   } finally { audio.stop(); fixture.restore() }
 })
 

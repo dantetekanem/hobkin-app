@@ -70,9 +70,12 @@ export function pcm16Rms(bytes: ArrayBuffer): number {
  * Sustained echo-cancelled speech threshold (~160 ms of 40 ms PCM frames) to cut assistant audio
  * immediately on the client without waiting for a server round-trip.
  */
-const BARGE_IN_RMS_THRESHOLD = 0.055
+const BARGE_IN_RMS_THRESHOLD = 0.065
 const BARGE_IN_SAMPLES = VOICE_INPUT_RATE * 0.16
 const BARGE_IN_COOLDOWN_MS = 350
+/** Acoustic reverb tail after playback stops where low-level speaker echo is still gated. */
+const ECHO_TAIL_SEC = 0.18
+const MAX_BARGE_IN_PREROLL_CHUNKS = 6
 
 function readAnalyserBands(analyser: AnalyserNode | null, scratch: Uint8Array<ArrayBuffer>): { energy: number; bass: number; mid: number; treble: number } {
   if (!analyser) return { energy: 0, bass: 0, mid: 0, treble: 0 }
@@ -115,10 +118,12 @@ export class VoiceAudioEngine {
   private readonly activeSources = new Set<AudioBufferSourceNode>()
   private playbackStartedAt = 0
   private nextPlayTime = 0
+  private echoGateUntil = 0
   private paused = false
   private closed = false
   private speechSamples = 0
   private lastBargeInAt = 0
+  private bargeInPreroll: ArrayBuffer[] = []
   private readonly inputScratch = new Uint8Array(new ArrayBuffer(128))
   private readonly outputScratch = new Uint8Array(new ArrayBuffer(128))
   private readonly onPcmChunk: (chunk: ArrayBuffer) => void
@@ -151,22 +156,47 @@ export class VoiceAudioEngine {
   private handleCapturedPcm(chunk: ArrayBuffer): void {
     if (this.closed || this.paused) return
     const context = this.context
-    if (this.activeSources.size > 0 && context?.state === 'running' && context.currentTime >= this.playbackStartedAt && context.currentTime < this.nextPlayTime) {
+    const running = context?.state === 'running'
+    const nowTime = context?.currentTime ?? 0
+    const playingAudio = this.activeSources.size > 0 && running && nowTime >= this.playbackStartedAt && nowTime < this.nextPlayTime
+    const inEchoTail = !playingAudio && running && this.echoGateUntil > 0 && nowTime >= this.playbackStartedAt && nowTime < this.echoGateUntil
+
+    if (playingAudio) {
       if (pcm16Rms(chunk) >= BARGE_IN_RMS_THRESHOLD) {
         this.speechSamples += chunk.byteLength / 2
+        this.bargeInPreroll.push(chunk)
+        if (this.bargeInPreroll.length > MAX_BARGE_IN_PREROLL_CHUNKS) this.bargeInPreroll.shift()
         const now = Date.now()
         if (this.speechSamples >= BARGE_IN_SAMPLES && now - this.lastBargeInAt >= BARGE_IN_COOLDOWN_MS) {
+          const preroll = this.bargeInPreroll.splice(0)
           this.speechSamples = 0
           this.lastBargeInAt = now
           this.flushOutput()
           this.onBargeIn?.()
+          for (const frame of preroll) this.onPcmChunk(frame)
         }
       } else {
         this.speechSamples = 0
+        this.bargeInPreroll.length = 0
       }
-    } else {
-      this.speechSamples = 0
+      // Suppress residual speaker echo while WebAudio plays out of the speakers so server-side VAD
+      // never hears the assistant's own voice and self-interrupts mid-sentence.
+      return
     }
+
+    if (inEchoTail) {
+      if (pcm16Rms(chunk) < BARGE_IN_RMS_THRESHOLD) {
+        this.speechSamples = 0
+        this.bargeInPreroll.length = 0
+        return
+      }
+      this.echoGateUntil = 0
+    } else if (this.echoGateUntil > 0 && running && nowTime >= this.echoGateUntil) {
+      this.echoGateUntil = 0
+    }
+
+    this.speechSamples = 0
+    this.bargeInPreroll.length = 0
     this.onPcmChunk(chunk)
   }
 
@@ -315,6 +345,7 @@ export class VoiceAudioEngine {
       this.speechSamples = 0
     }
     this.nextPlayTime = startAt + buffer.duration
+    this.echoGateUntil = this.nextPlayTime + ECHO_TAIL_SEC
     this.activeSources.add(source)
     source.onended = () => {
       this.activeSources.delete(source)
@@ -331,6 +362,8 @@ export class VoiceAudioEngine {
 
   flushOutput(): void {
     this.speechSamples = 0
+    this.bargeInPreroll.length = 0
+    this.echoGateUntil = 0
     const context = this.context
     const outputGain = this.outputGain
     if (context && outputGain) {

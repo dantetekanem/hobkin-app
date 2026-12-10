@@ -614,17 +614,19 @@ export class VoiceBridge {
     const tools = voiceToolDeclarations(nativeBrowser)
     session.thinking = thinking
 
-    session.transcript =
-      this.transcripts?.openSession({
-        model,
-        voice,
-        thinking,
-        hasPersonality: Boolean(personality),
-        personalityChars: personality.length,
-        nativeBrowser,
-        toolCount: tools.length,
-        context: message.context,
-      }) ?? null
+    const saveTranscripts = saved?.saveTranscripts !== false
+    session.transcript = saveTranscripts
+      ? (this.transcripts?.openSession({
+          model,
+          voice,
+          thinking,
+          hasPersonality: Boolean(personality),
+          personalityChars: personality.length,
+          nativeBrowser,
+          toolCount: tools.length,
+          context: message.context,
+        }) ?? null)
+      : null
     if (session.transcript) {
       this.log(`Voice transcript: ${session.transcript.file}`)
     }

@@ -23,8 +23,8 @@ import { sampleVoiceAudioLevels, useVoice } from './store.ts'
 const FROST_BLUR = 'blur(30px) saturate(160%)'
 const FROST_TINT = 0.68
 const SHADOW_SKIRT_BLUR = 'blur(3px)'
-const SHADOW_SKIRT_MASK = 'linear-gradient(to bottom, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.5) 55%, rgba(0,0,0,0) 100%)'
-const VOICE_SHEET_RATIO = 0.9
+const SHADOW_SKIRT_MASK = 'linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.9) 38%, rgba(0,0,0,0.54) 72%, rgba(0,0,0,0) 100%)'
+const VOICE_SHEET_RATIO = 0.95
 const VOICE_SHEET_RADIUS_PX = 24
 const EASE_GLIDE = [0.22, 1, 0.36, 1] as const
 
@@ -237,12 +237,12 @@ export function VoiceOverlay({ topInset = false, mount, fallbackWidth }: VoiceOv
             maskImage: SHADOW_SKIRT_MASK,
             WebkitMaskImage: SHADOW_SKIRT_MASK,
           }}
-          className="pointer-events-none absolute inset-x-0 top-[max(0px,calc(90%-24px))] z-[39] h-[min(100%,calc(10%+24px))] bg-gradient-to-b from-background/85 via-background/45 to-transparent"
+          className="pointer-events-none absolute inset-x-0 top-[max(0px,calc(95%-24px))] z-[39] h-[min(100%,calc(5%+24px))] bg-gradient-to-b from-background/93 via-background/66 to-transparent"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1, transition: frostArrive }}
           exit={{ opacity: 0, transition: frostLeave }}
         >
-          <div className="absolute inset-0 bg-gradient-to-b from-black/28 via-black/12 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-b from-black/58 via-black/32 to-transparent" />
         </motion.div>
       ) : null}
       {open ? (
@@ -254,7 +254,7 @@ export function VoiceOverlay({ topInset = false, mount, fallbackWidth }: VoiceOv
           aria-label="Hobkin Voice Mode"
           data-voice-overlay
           data-ui-drive-overlay="voice"
-          className="select-none-chrome absolute inset-x-0 top-0 z-40 flex h-[90%] flex-col overflow-hidden rounded-b-[24px] border-b border-border/70 shadow-[0_18px_40px_-8px_rgba(0,0,0,0.42)]"
+          className="select-none-chrome absolute inset-x-0 top-0 z-40 flex h-[95%] flex-col overflow-hidden rounded-b-[24px] border-b border-border/70 shadow-[0_12px_26px_-4px_rgba(0,0,0,0.56),0_26px_54px_-6px_rgba(0,0,0,0.48)]"
           initial="away"
           animate="here"
           exit="away"

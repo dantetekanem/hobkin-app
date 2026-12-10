@@ -51,6 +51,7 @@ function sourceNote(source: VoiceKeySource | null, keyHint: string | null): stri
 export function VoiceTile() {
   const hasHost = useHasHost()
   const enabled = useVoice((s) => s.enabled)
+  const saveTranscripts = useVoice((s) => s.saveTranscripts)
   const voice = useVoice((s) => s.voice)
   const thinking = useVoice((s) => s.thinking)
   const personality = useVoice((s) => s.personality)
@@ -312,6 +313,29 @@ export function VoiceTile() {
               {voicePresetOf(voice).label}: {voicePresetOf(voice).tagline}.
             </p>
           </div>
+        </div>
+
+        {/* Full-width Session transcripts toggle */}
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface p-4">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="text-[13px] font-medium">Save session transcripts</span>
+            <p className="text-[11.5px] text-muted-foreground">
+              Save redacted, owner-only logs in <code className="text-[11px]">~/.hobkin/voice-sessions/</code> (keeps latest 50, excluded from backups). Takes effect on the next voice session.
+            </p>
+          </div>
+          <label className="flex shrink-0 items-center gap-2 text-[13px] font-medium">
+            <span className="text-muted-foreground">{saveTranscripts ? 'On' : 'Off'}</span>
+            <Switch
+              data-stop=""
+              aria-label="Save Voice mode session transcripts"
+              data-voice-settings-field="save-transcripts"
+              checked={saveTranscripts}
+              disabled={saving}
+              onCheckedChange={(next) =>
+                void commit({ saveTranscripts: next }, next ? 'Session transcript saving enabled.' : 'Session transcript saving disabled.')
+              }
+            />
+          </label>
         </div>
 
         {/* Full-width Personality row below the 2x2 grid */}

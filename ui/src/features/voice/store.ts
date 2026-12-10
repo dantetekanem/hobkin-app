@@ -127,6 +127,7 @@ function activeContextNow(readAllReviewProgress: () => Record<string, VoiceRevie
 export interface VoiceState {
   open: boolean
   enabled: boolean
+  saveTranscripts: boolean
   configLoaded: boolean
   hasStoredKey: boolean
   keyHint: string | null
@@ -242,6 +243,7 @@ const initialPrefs = loadPrefs()
 export const useVoice = create<VoiceState>((set, get) => ({
   open: false,
   enabled: true,
+  saveTranscripts: true,
   configLoaded: false,
   hasStoredKey: false,
   keyHint: null,
@@ -268,6 +270,7 @@ export const useVoice = create<VoiceState>((set, get) => ({
       const personality = sanitizeVoicePersonality(view.personality)
       set({
         enabled: view.enabled,
+        saveTranscripts: view.saveTranscripts ?? true,
         configLoaded: true,
         voice: view.voice,
         thinking: view.thinking,
@@ -290,6 +293,7 @@ export const useVoice = create<VoiceState>((set, get) => ({
     const personality = sanitizeVoicePersonality(view.personality)
     set({
       enabled: view.enabled,
+      saveTranscripts: view.saveTranscripts ?? true,
       configLoaded: true,
       voice: view.voice,
       thinking: view.thinking,

@@ -42,6 +42,8 @@ function readProxy(raw: unknown): StoredVoiceProxyConfig | undefined {
 export interface StoredVoiceConfig {
   /** Undefined until the user explicitly toggles Voice Mode in Settings. */
   enabled?: boolean
+  /** Undefined defaults to true; false disables local session transcript recording. */
+  saveTranscripts?: boolean
   voice: VoiceName
   thinking: VoiceThinkingLevel
   personality?: string
@@ -84,6 +86,7 @@ export class VoiceSettingsFile {
       const proxy = readProxy(parsed.proxy)
       return {
         ...(typeof parsed.enabled === 'boolean' ? { enabled: parsed.enabled } : {}),
+        ...(typeof parsed.saveTranscripts === 'boolean' ? { saveTranscripts: parsed.saveTranscripts } : {}),
         voice: isVoiceName(parsed.voice) ? parsed.voice : VOICE_NAME_DEFAULT,
         thinking: isVoiceThinkingLevel(parsed.thinking) ? parsed.thinking : VOICE_THINKING_DEFAULT,
         ...(personality ? { personality } : {}),
@@ -102,6 +105,7 @@ export class VoiceSettingsFile {
     const enabled = raw.enabled ?? detectedSource !== null
     return {
       enabled,
+      saveTranscripts: raw.saveTranscripts ?? true,
       voice: raw.voice,
       thinking: raw.thinking,
       personality: raw.personality ?? '',
@@ -117,6 +121,7 @@ export class VoiceSettingsFile {
     const next: StoredVoiceConfig = { ...current }
 
     if (typeof change.enabled === 'boolean') next.enabled = change.enabled
+    if (typeof change.saveTranscripts === 'boolean') next.saveTranscripts = change.saveTranscripts
     if (isVoiceName(change.voice)) next.voice = change.voice
     if (isVoiceThinkingLevel(change.thinking)) next.thinking = change.thinking
     if (typeof change.personality === 'string') {

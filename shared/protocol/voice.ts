@@ -216,6 +216,8 @@ export type VoiceKeySource = 'settings' | 'env' | 'zshrc' | '1password' | 'proxy
 
 export interface VoiceConfigView {
   enabled: boolean
+  /** Persist private owner-only local Voice Mode transcripts under `<dataRoot>/voice-sessions/`. Defaults to true. */
+  saveTranscripts: boolean
   voice: VoiceName
   thinking: VoiceThinkingLevel
   /** Optional custom personality, tone, humor, or style instructions appended to Voice Mode. */
@@ -230,6 +232,7 @@ export interface VoiceConfigView {
 
 export interface VoiceConfigChange {
   enabled?: boolean
+  saveTranscripts?: boolean
   voice?: VoiceName
   thinking?: VoiceThinkingLevel
   personality?: string
