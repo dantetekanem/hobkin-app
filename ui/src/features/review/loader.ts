@@ -142,6 +142,7 @@ export function createReviewLoader({ id, exactHead, scope, memory, command, samp
   let notesRevision = 0
   let loading: Promise<void> | null = null
   let checking = false
+  let presented = 0
   /** The finished change review last fetched (`finishedOf`), so each one is fetched once, a run again at the same commit too. */
   let assessed: string | null = null
   const notesKey = (review:Review)=>JSON.stringify([scope,id,review.change?.head??'',review.snapshot,review.change?.item??''])
@@ -348,6 +349,7 @@ export function createReviewLoader({ id, exactHead, scope, memory, command, samp
       } else {
         assessed = null
       }
+      presented = preparation?.presentationRevision ?? 0
       const kept = preparation && heldStill(preparation, review, null)
       // Opened in the code look, it did not wait for its change review. A rebuild asked for in the graph shows over the graph, as before.
       const early = store.getState().look === 'code' || (!refresh && store.getState().early)
@@ -431,12 +433,14 @@ export function createReviewLoader({ id, exactHead, scope, memory, command, samp
       const withdrawn = hadAssessment && !store.getState().assessment
       const ready = status.assessment?.state === 'ready' && !status.landing ? finishedOf(status.assessment.head, status.assessment.summary) : null
       const finished = ready !== assessed ? ready : null
-      if ((status.notesAt ?? 0) <= (before?.notesAt ?? 0) && !finished && !withdrawn) return
-      if (finished) assessed = finished
+      const enriched = status.state === 'ready' && !status.landing && (status.presentationRevision ?? 0) !== presented
+      if (!enriched && (status.notesAt ?? 0) <= (before?.notesAt ?? 0) && !finished && !withdrawn) return
       const opened = await command('review.get', selector())
       if (disposed || store.getState().review !== review) return
       requireExact(opened.status,opened.review)
-      const updated=finished||withdrawn?{...opened.review,memoryScope:scope} as Review:review
+      if (finished) assessed = finished
+      presented = opened.status.presentationRevision ?? 0
+      const updated=enriched||finished||withdrawn?{...opened.review,memoryScope:scope} as Review:review
       if(notesKey(updated)!==notesKey(review)){
         unsubscribe()
         const unsaved=memory.getState().unsyncedNotes[notesKey(updated)]
@@ -454,7 +458,7 @@ export function createReviewLoader({ id, exactHead, scope, memory, command, samp
         })
         watch(updated)
       }
-      if (finished || withdrawn) patch({ review:updated, assessment: opened.assessment ?? null })
+      if (enriched || finished || withdrawn) patch({ review:updated, assessment: opened.assessment ?? null })
     } catch (error) {
       if(pinnedHead&&!disposed)patch({status:'error',error:reason(error),preparation:null})
       // Ordinary native reads retry on the next check.

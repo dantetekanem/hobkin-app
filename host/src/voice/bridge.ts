@@ -1,6 +1,9 @@
 import type { RawData, WebSocket } from 'ws'
 import {
   isVoiceName,
+  resolveVoiceModelPath,
+  VOICE_INPUT_RATE,
+  type VoiceName,
   isVoiceThinkingLevel,
   sanitizeVoicePersonality,
   VOICE_MODEL_DEFAULT,
@@ -12,13 +15,14 @@ import {
   type VoiceHostEvent,
   type VoicePhase,
 } from '#shared/protocol/voice.ts'
-import { GeminiKeyStore, MissingGeminiKeyError, redactSecret } from './credentials.ts'
+import { GeminiKeyStore, MissingGeminiKeyError, redactSecret, isAuthOrTokenError, type ResolvedGeminiKey } from './credentials.ts'
 import { GeminiLiveClient, type GeminiLiveOptions, type GeminiToolCall } from './gemini-live.ts'
-import { buildStepIntel, formatSilentStepIntel, warmReviewCache } from './review-intel.ts'
+import { buildStepIntel, formatSilentStepIntel, warmReviewCache, type VoiceReviewCache } from './review-intel.ts'
 import type { VoiceSettingsFile } from './settings.ts'
 import type { VoiceTranscriptSession, VoiceTranscriptStore } from './transcripts.ts'
 import {
   buildVoiceSystemInstruction,
+  clearActiveReview,
   executeVoiceTool,
   gatherVoiceBrainSnapshot,
   voiceToolDeclarations,
@@ -34,7 +38,7 @@ const USER_SPEECH_QUIET_MS = 2_500
 const INTERRUPT_AUDIO_GUARD_MS = 950
 const SOFT_SPEECH_RMS = 0.025
 const BARGE_IN_TOOL_RMS = 0.055
-const BARGE_IN_TOOL_FRAMES = 5
+const BARGE_IN_TOOL_SPEECH_MS = 500
 const TOOL_BARGE_IN_GRACE_MS = 350
 const REVIEW_CONTEXT_DEBOUNCE_MS = 180
 
@@ -83,10 +87,41 @@ export interface VoiceBridgeOptions {
   /** Minimum delay after a tool starts before live mic voice counts as a new overwriting command (default 350 ms). */
   toolBargeInGraceMs?: number
   /** Debounce delay before silently feeding manual keyboard review step changes to the live model (default 180 ms). */
+  companionFlushMs?: number
+  toolBargeInSpeechMs?: number
+  reconnectBaseDelayMs?: number
+  healthyResetMs?: number
+  goAwayGraceMs?: number
   reviewContextDebounceMs?: number
 }
 
+interface Delivery {
+  kind: 'companion' | 'agent'
+  id: string
+  text: string
+  transcriptText: string
+  status?: 'done' | 'error' | 'timeout' | 'cancelled'
+  durationMs?: number
+}
+
 interface ActiveSession {
+  sessionGeneration: number
+  liveGeneration: number
+  resumptionHandle: string | null
+  goAwayPending: boolean
+  reconnecting: boolean
+  reconnectAttempts: number
+  connectedAt: number
+  failed: boolean
+  proxyRefreshedForReconnect: boolean
+  healthyTimer: ReturnType<typeof setTimeout> | null
+  goAwayGraceTimer: ReturnType<typeof setTimeout> | null
+  reconnectTimer: ReturnType<typeof setTimeout> | null
+  startOptions?: { voice: VoiceName; thinking: ActiveSession['thinking']; personality: string; requestedModel: string; resolvedModel: string;
+    opRef?: string; nativeBrowser: boolean; tools: GeminiLiveOptions['tools']; resolved: ResolvedGeminiKey }
+  deferredResponses: Map<string, { id: string; name: string; response: Record<string, unknown> }>
+  backgroundLookups: Map<string, { name: string; fingerprint: string; controller: AbortController; startedAt: number; gen: number }>
+
   socket: WebSocket
   live: GeminiLiveClient | null
   paused: boolean
@@ -94,10 +129,10 @@ interface ActiveSession {
   userTurnInProgress: boolean
   userSpeakingUntil: number
   toolStartedAt: number
-  speechFramesDuringTool: number
+  speechMsDuringTool: number
   suppressAudioUntil: number
-  runningTools: number
-  activeTools: Map<string, AbortController>
+  blockingTools: number
+  blockingToolControllers: Map<string, AbortController>
   providerCancelledTools: Set<string>
   userAbortedTools: Set<string>
   thinking: 'low' | 'medium' | 'high'
@@ -107,11 +142,12 @@ interface ActiveSession {
   startedAt: number
   knownHobkins: Map<string, { state: string; title: string; turns: number; lastAt: string | null }>
   announcedKeys: Set<string>
-  pendingUpdates: string[]
+  pendingDeliveries: Delivery[]
   flushTimer: ReturnType<typeof setTimeout> | null
   pendingReviewSync: { reviewId: string; reviewState?: VoiceActiveReviewState | null; placeKey: string } | null
   reviewSyncTimer: ReturnType<typeof setTimeout> | null
   reviewSyncGeneration: number
+  reviewLoad?: { id: string; revision?: string | null; promise: Promise<VoiceReviewCache | null> }
   transcript: VoiceTranscriptSession | null
   closed: boolean
 }
@@ -128,6 +164,7 @@ export class VoiceBridge {
   private readonly transcripts?: VoiceTranscriptStore
   private readonly createLiveClient: (options: GeminiLiveOptions) => GeminiLiveClient
   private readonly log: (line: string) => void
+  private readonly options: VoiceBridgeOptions
   private readonly updateFlushMs: number
   private readonly userQuietMs: number
   private readonly toolBargeInGraceMs: number
@@ -135,6 +172,7 @@ export class VoiceBridge {
   private active: ActiveSession | null = null
 
   constructor(options: VoiceBridgeOptions) {
+    this.options = options
     this.seat = options.seat
     this.keys = options.keys ?? new GeminiKeyStore()
     this.settings = options.settings
@@ -160,16 +198,19 @@ export class VoiceBridge {
 
     const session: ActiveSession = {
       socket,
+      sessionGeneration: 0, liveGeneration: 0, resumptionHandle: null, goAwayPending: false,
+      reconnecting: false, reconnectAttempts: 0, connectedAt: 0, failed: false, proxyRefreshedForReconnect: false,
+      healthyTimer: null, goAwayGraceTimer: null, reconnectTimer: null, deferredResponses: new Map(), backgroundLookups: new Map(),
       live: null,
       paused: false,
       speaking: false,
       userTurnInProgress: false,
       userSpeakingUntil: 0,
       toolStartedAt: 0,
-      speechFramesDuringTool: 0,
+      speechMsDuringTool: 0,
       suppressAudioUntil: 0,
-      runningTools: 0,
-      activeTools: new Map(),
+      blockingTools: 0,
+      blockingToolControllers: new Map(),
       providerCancelledTools: new Set(),
       userAbortedTools: new Set(),
       thinking: VOICE_THINKING_DEFAULT,
@@ -177,7 +218,7 @@ export class VoiceBridge {
       startedAt: Date.now(),
       knownHobkins: new Map(),
       announcedKeys: new Set(),
-      pendingUpdates: [],
+      pendingDeliveries: [],
       flushTimer: null,
       pendingReviewSync: null,
       reviewSyncTimer: null,
@@ -218,7 +259,7 @@ export class VoiceBridge {
    */
   observeHostState(snapshot: ObservedHostSnapshot | null | undefined): void {
     const session = this.active
-    if (!session || session.closed || !session.live?.isReady || !snapshot) return
+    if (!session || session.closed || !session.startOptions || session.failed || !snapshot) return
 
     if (Array.isArray(snapshot.hobkins)) {
       for (const h of snapshot.hobkins) {
@@ -263,6 +304,7 @@ export class VoiceBridge {
     lastStatus?: string,
     lastSaid?: string,
   ): Promise<void> {
+    const gen = session.sessionGeneration
     let snippet = lastSaid?.trim() ?? ''
     let status = lastStatus ?? 'completed'
     try {
@@ -275,72 +317,59 @@ export class VoiceBridge {
     } catch {
       // Fall back to snapshot summary when readHobkin is unavailable.
     }
-    if (session.closed) return
+    if (session.closed || session.sessionGeneration !== gen) return
     const trimmed = snippet.length > 380 ? `${snippet.slice(0, 379)}…` : snippet
     const hasQuestion = /\?/.test(trimmed)
     const detail = trimmed
       ? `Agent "${title}" (id: ${id}) finished its turn (${status}${hasQuestion ? ', appears to have a question/decision for the user' : ''}). Latest reply: "${trimmed}"`
       : `Agent "${title}" (id: ${id}) finished its turn (${status}) and is waiting.`
-    this.queueProactiveUpdate(session, detail)
+    const text = redactSecret(detail, session.startOptions?.resolved.apiKey)
+    this.enqueueDelivery(session, { kind: 'agent', id, text, transcriptText: text })
   }
 
-  private queueProactiveUpdate(session: ActiveSession, detail: string): void {
-    if (session.closed) return
-    session.pendingUpdates.push(detail)
-    if (session.pendingUpdates.length > 6) {
-      session.pendingUpdates.splice(0, session.pendingUpdates.length - 6)
+  private enqueueDelivery(session: ActiveSession, delivery: Delivery): void {
+    const newPriority = delivery.kind === 'companion' && !session.pendingDeliveries.some(item => item.kind === 'companion')
+    session.pendingDeliveries.push(delivery)
+    if (delivery.kind === 'agent' && session.pendingDeliveries.filter(item => item.kind === 'agent').length > 12) {
+      session.pendingDeliveries.splice(session.pendingDeliveries.findIndex(item => item.kind === 'agent'), 1)
     }
-    this.scheduleUpdateFlush(session)
+    if (!session.flushTimer || newPriority) this.scheduleDeliveryFlush(session)
   }
 
-  private cancelUpdateFlush(session: ActiveSession): void {
-    if (session.flushTimer) {
-      clearTimeout(session.flushTimer)
-      session.flushTimer = null
-    }
+  private cancelDeliveryFlush(session: ActiveSession): void {
+    if (session.flushTimer) clearTimeout(session.flushTimer)
+    session.flushTimer = null
   }
 
-  private scheduleUpdateFlush(session: ActiveSession): void {
-    if (session.closed || session.pendingUpdates.length === 0) return
-    if (session.paused || session.speaking || session.runningTools > 0 || !session.live?.isReady) return
-
-    const now = Date.now()
-    // User speech always has highest priority: never inject background news while the user is talking
-    // or while their active turn is still being answered. Wait until sustained quiet after their turn ends.
-    const quietAt = session.userTurnInProgress
-      ? Math.max(session.userSpeakingUntil + Math.max(this.userQuietMs, 1_500), now + this.userQuietMs)
-      : session.userSpeakingUntil
-    const delayMs = Math.max(this.updateFlushMs, quietAt - now)
-
-    this.cancelUpdateFlush(session)
+  private scheduleDeliveryFlush(session: ActiveSession): void {
+    this.cancelDeliveryFlush(session)
+    if (session.closed || session.paused || session.failed || !session.pendingDeliveries.length) return
+    const companion = session.pendingDeliveries.some(item => item.kind === 'companion')
+    const quiet = companion ? this.options.companionFlushMs ?? 150 : this.updateFlushMs
     session.flushTimer = setTimeout(() => {
       session.flushTimer = null
-      const checkNow = Date.now()
-      if (session.closed || session.paused || session.speaking || session.runningTools > 0 || !session.live?.isReady) return
-      if (session.pendingUpdates.length === 0) return
-      // Re-check user speech guard right before sending; reschedule if the user spoke recently.
-      if (checkNow < session.userSpeakingUntil) {
-        this.scheduleUpdateFlush(session)
+      if (session.closed || session.paused || session.failed) return
+      const live = session.live
+      if (session.speaking || session.blockingTools || !live?.isReady || Date.now() < session.userSpeakingUntil) {
+        this.scheduleDeliveryFlush(session)
         return
       }
-      if (session.userTurnInProgress) {
-        // Clear a dangling userTurnInProgress only after extended silence (e.g. ambient noise / cough with no reply).
-        if (checkNow < session.userSpeakingUntil + Math.max(this.userQuietMs, 1_500)) {
-          this.scheduleUpdateFlush(session)
-          return
-        }
-        session.userTurnInProgress = false
+      // The provider need not send turnComplete for ambient noise or an interrupted utterance.
+      session.userTurnInProgress = false
+      const kind = companion ? 'companion' : 'agent'
+      const batch = session.pendingDeliveries.filter(d => d.kind === kind)
+      const payload = [companion ? '[COMPANION RESULT]' : '[LIVE AGENT UPDATE]', ...batch.map(d => d.text),
+        companion ? 'Share the verified answer aloud in 1 to 3 concise plain sentences in character. If it failed, timed out or was cancelled, report that honestly. Never read internal framing labels.'
+          : 'Briefly share the key result or question in one short sentence; do not read the internal label.'].join('\n')
+      session.suppressAudioUntil = 0
+      live.sendUserText(payload)
+      // sendUserText can synchronously report a socket failure. Keep the batch for the replacement connection.
+      if (session.live === live && live.isReady) {
+        session.pendingDeliveries = session.pendingDeliveries.filter(d => !batch.includes(d))
+        session.transcript?.recordProactiveUpdate(batch.length, payload, kind)
       }
-      const batch = session.pendingUpdates.splice(0, session.pendingUpdates.length)
-      const payload = [
-        '[LIVE AGENT UPDATE — DO NOT SAY THE BRACKETED TAG ALOUD]',
-        ...batch.map((line) => `- ${line}`),
-        'Briefly notify the user in 1 short sentence: share the key result or question and ask if they want to handle it now or stay on topic.',
-      ].join('\n')
-      this.log(`Voice proactive agent update (${batch.length})`)
-      session.transcript?.recordProactiveUpdate(batch.length, payload)
-      session.live.sendUserText(payload)
-    }, delayMs)
+      this.scheduleDeliveryFlush(session)
+    }, Math.max(1, quiet, session.userSpeakingUntil - Date.now()))
     session.flushTimer.unref?.()
   }
 
@@ -386,20 +415,20 @@ export class VoiceBridge {
     if (rms >= SOFT_SPEECH_RMS) {
       session.userSpeakingUntil = Date.now() + this.userQuietMs
       session.userTurnInProgress = true
-      this.cancelUpdateFlush(session)
+      this.scheduleDeliveryFlush(session)
     }
-    if (session.runningTools > 0 && Date.now() - session.toolStartedAt >= this.toolBargeInGraceMs) {
+    if (session.blockingTools > 0 && Date.now() - session.toolStartedAt >= this.toolBargeInGraceMs) {
       if (rms >= BARGE_IN_TOOL_RMS) {
-        session.speechFramesDuringTool += 1
-        if (session.speechFramesDuringTool >= BARGE_IN_TOOL_FRAMES) {
-          session.speechFramesDuringTool = 0
+        session.speechMsDuringTool += (buffer.byteLength / 2) * 1000 / VOICE_INPUT_RATE
+        if (session.speechMsDuringTool >= (this.options.toolBargeInSpeechMs ?? BARGE_IN_TOOL_SPEECH_MS)) {
+          session.speechMsDuringTool = 0
           this.handleUserInterrupt(session, 'barge_in')
         }
       } else {
-        session.speechFramesDuringTool = 0
+        session.speechMsDuringTool = 0
       }
     } else {
-      session.speechFramesDuringTool = 0
+      session.speechMsDuringTool = 0
     }
 
     session.live.sendAudioPcm16(buffer)
@@ -420,7 +449,7 @@ export class VoiceBridge {
         await this.startLive(session, message)
         return
       case 'context':
-        session.context = message.context
+        this.syncContext(session, message.context)
         session.transcript?.recordContextChange(message.context)
         if (message.context?.openReview) {
           this.handleReviewContextChange(session, message.context.openReview, message.context.reviewState ?? null)
@@ -431,19 +460,20 @@ export class VoiceBridge {
         session.transcript?.recordPause(session.paused)
         if (session.paused) {
           session.speaking = false
-          this.cancelUpdateFlush(session)
+          this.scheduleDeliveryFlush(session)
           session.live?.sendAudioStreamEnd()
           this.setPhase(session, 'paused')
         } else {
-          this.setPhase(session, session.runningTools > 0 ? 'thinking' : 'listening')
-          this.scheduleUpdateFlush(session)
+          if (session.live?.isReady) this.setPhase(session, session.blockingTools > 0 ? 'thinking' : 'listening')
+          else if (session.reconnecting) this.setPhase(session, 'connecting', 'Reconnecting…')
+          this.scheduleDeliveryFlush(session)
         }
         return
       case 'interrupt':
         this.handleUserInterrupt(session, 'client')
         return
       case 'text':
-        if (typeof message.text === 'string' && message.text.trim()) {
+        if (session.live?.isReady && typeof message.text === 'string' && message.text.trim()) {
           session.suppressAudioUntil = 0
           session.transcript?.recordTextInput(message.text)
           session.live?.sendUserText(message.text)
@@ -458,32 +488,97 @@ export class VoiceBridge {
 
   private handleUserInterrupt(session: ActiveSession, source: 'client' | 'barge_in'): void {
     const hadSpeaking = session.speaking
-    const runningTools = session.runningTools
+    const blockingTools = session.blockingTools
     session.speaking = false
     session.suppressAudioUntil = Date.now() + INTERRUPT_AUDIO_GUARD_MS
-    this.cancelUpdateFlush(session)
-    session.transcript?.recordInterrupt(source, hadSpeaking, runningTools)
+    session.userSpeakingUntil = Date.now() + this.userQuietMs
+    session.userTurnInProgress = true
+    this.scheduleDeliveryFlush(session)
+    session.transcript?.recordInterrupt(source, hadSpeaking, blockingTools)
     this.abortInFlightTools(session, 'user')
     this.sendEvent(session, { type: 'interrupted' })
-    if (!session.paused) this.setPhase(session, 'listening')
+    if (!session.paused && session.live?.isReady) this.setPhase(session, 'listening')
   }
 
   private abortInFlightTools(session: ActiveSession, source: 'user' | 'provider', ids?: readonly string[]): void {
-    const targets = ids ? ids : [...session.activeTools.keys()]
+    const targets = ids ? ids : [...session.blockingToolControllers.keys()]
     if (targets.length > 0) {
       session.transcript?.recordToolCancelled(source, targets)
     }
     for (const id of targets) {
       if (source === 'provider') session.providerCancelledTools.add(id)
       else session.userAbortedTools.add(id)
-      const controller = session.activeTools.get(id)
+      const controller = session.blockingToolControllers.get(id) ?? (source === 'provider' ? session.backgroundLookups.get(id)?.controller : undefined)
       if (controller && !controller.signal.aborted) {
         controller.abort()
       }
     }
   }
 
+  private syncContext(session: ActiveSession, context?: VoiceActiveContext): void {
+    const state = session.sessionState
+    if (context?.screen !== session.context?.screen || context?.openAgent !== session.context?.openAgent) {
+      state.lastScreenChangeAt = Math.max(Date.now(), (state.lastAgentUpdatedAt ?? 0) + 1)
+    }
+    const progress = state.reviewProgress ??= new Map()
+    const before = context?.openReview ? progress.get(context.openReview) : undefined
+    for (const [id, entry] of Object.entries(context?.reviewProgress ?? {})) progress.set(id, entry)
+    if (context?.openReview) {
+      const id = context.openReview
+      const ui = context.reviewState
+      const merged = progress.get(id)
+      const saved = ui?.revision && merged?.revision && ui.revision !== merged.revision ? undefined : merged
+      progress.set(id, { ...saved, reviewId: id, opened: ui?.opened ?? true, reviewedStepIds: ui?.reviewedStepIds ?? saved?.reviewedStepIds ?? [],
+        currentStep: ui?.step ?? saved?.currentStep, currentStepId: ui?.stepId ?? saved?.currentStepId, totalSteps: ui?.totalSteps ?? saved?.totalSteps,
+        seenNodeCount: ui?.seenNodeCount ?? saved?.seenNodeCount ?? 0, savedNoteCount: ui?.savedNoteCount ?? saved?.savedNoteCount ?? 0,
+        revision: ui?.revision ?? saved?.revision })
+      const next = progress.get(id)!
+      if (state.activeReviewId === id && ((next.revision && before?.revision !== next.revision) || (before && before.savedNoteCount !== next.savedNoteCount))) {
+        session.reviewLoad = undefined
+        clearActiveReview(state)
+        session.reviewSyncGeneration++
+      }
+    } else {
+      clearActiveReview(state)
+      session.reviewLoad = undefined
+      this.cancelReviewSync(session)
+      session.pendingReviewSync = null
+      session.reviewSyncGeneration++
+    }
+    session.context = context
+  }
+
+  private clearConnectionTimers(session: ActiveSession): void {
+    if (session.goAwayGraceTimer) clearTimeout(session.goAwayGraceTimer)
+    if (session.healthyTimer) clearTimeout(session.healthyTimer)
+    if (session.reconnectTimer) clearTimeout(session.reconnectTimer)
+    session.goAwayGraceTimer = session.healthyTimer = session.reconnectTimer = null
+  }
+
+  private abortSessionWork(session: ActiveSession): void {
+    session.reviewLoad = undefined
+    session.sessionGeneration++
+    session.liveGeneration++
+    this.clearConnectionTimers(session)
+    for (const c of session.blockingToolControllers.values()) c.abort()
+    for (const lookup of session.backgroundLookups.values()) lookup.controller.abort()
+    session.blockingToolControllers.clear()
+    session.backgroundLookups.clear()
+    session.deferredResponses.clear()
+    session.providerCancelledTools.clear()
+    session.userAbortedTools.clear()
+    session.blockingTools = 0
+    session.pendingDeliveries = []
+    this.cancelDeliveryFlush(session)
+  }
+
   private async startLive(session: ActiveSession, message: Extract<VoiceClientEvent, { type: 'start' }>): Promise<void> {
+    this.abortSessionWork(session)
+    const gen = session.sessionGeneration
+    session.startOptions = undefined
+    session.resumptionHandle = null
+    session.reconnectAttempts = session.connectedAt = 0
+    session.goAwayPending = session.reconnecting = session.failed = session.proxyRefreshedForReconnect = false
     if (session.transcript) {
       session.transcript.end('Restarted session')
       session.transcript = null
@@ -495,34 +590,17 @@ export class VoiceBridge {
     session.userTurnInProgress = false
     session.userSpeakingUntil = 0
     session.toolStartedAt = 0
-    session.speechFramesDuringTool = 0
+    session.speechMsDuringTool = 0
     session.suppressAudioUntil = 0
-    this.abortInFlightTools(session, 'provider')
-    session.runningTools = 0
-    session.activeTools.clear()
-    session.providerCancelledTools.clear()
-    session.userAbortedTools.clear()
-    session.sessionState = {
-      ...(message.context?.openReview ? { activeReviewId: message.context.openReview } : {}),
-      ...(message.context?.reviewState
-        ? {
-            activeReviewStep: message.context.reviewState.step,
-            activeReviewStepId: message.context.reviewState.stepId,
-            activeReviewStepIds: message.context.reviewState.stepIds,
-            activeReviewTotalSteps: message.context.reviewState.totalSteps,
-            activeReviewStepOrder: message.context.reviewState.stepOrder,
-            activeReviewNode: message.context.reviewState.nodeId ?? undefined,
-          }
-        : {}),
-    }
+    session.sessionState = { reviewProgress: new Map() }
+    session.reviewSyncGeneration++
     session.startedAt = Date.now()
     session.knownHobkins.clear()
     session.announcedKeys.clear()
-    session.pendingUpdates.length = 0
-    this.cancelUpdateFlush(session)
     this.cancelReviewSync(session)
     session.pendingReviewSync = null
-    session.context = message.context
+    this.syncContext(session, message.context)
+    session.sessionState.activeReviewId = message.context?.openReview ?? undefined
 
     const saved = this.settings?.readRaw()
     const voice = isVoiceName(message.voice) ? message.voice : (saved?.voice ?? VOICE_NAME_DEFAULT)
@@ -561,35 +639,27 @@ export class VoiceBridge {
 
     this.setPhase(session, 'connecting', opRef ? 'Unlocking key from 1Password…' : 'Connecting to Gemini Live…')
 
-    let resolved: { apiKey: string; source: 'settings' | 'env' | 'zshrc' | '1password' }
+    let resolved: ResolvedGeminiKey
     let brain: VoiceBrainSnapshot
-    let prewarmedReview: Awaited<ReturnType<typeof warmReviewCache>> = null
     try {
-      ;[resolved, brain, prewarmedReview] = await Promise.all([
+      ;[resolved, brain] = await Promise.all([
         this.keys.resolve(opRef),
-        gatherVoiceBrainSnapshot(this.seat),
+        gatherVoiceBrainSnapshot(this.seat, message.context, session.sessionState),
         message.context?.openReview
-          ? warmReviewCache(this.seat, message.context.openReview).catch(() => null)
+          ? this.contextReviewCache(session, message.context.openReview)
           : Promise.resolve(null),
       ])
     } catch (error) {
-      if (session.closed) return
-      const msg = error instanceof Error ? error.message : String(error)
+      if (session.closed || gen !== session.sessionGeneration) return
+      const msg = redactSecret(error instanceof Error ? error.message : String(error))
       const code = error instanceof MissingGeminiKeyError ? 'missing_key' : 'provider'
       session.transcript?.recordError({ code, message: msg, phase: 'error' })
       this.setPhase(session, 'error', msg)
       this.sendEvent(session, { type: 'error', message: msg, code })
       return
     }
-    if (session.closed) return
+    if (session.closed || gen !== session.sessionGeneration) return
     session.transcript?.setSecret(resolved.apiKey)
-    if (prewarmedReview) {
-      session.sessionState.reviewCache = prewarmedReview
-      if (prewarmedReview.map) {
-        session.sessionState.activeReviewMap = prewarmedReview.map
-        session.sessionState.activeReviewHead = prewarmedReview.head
-      }
-    }
     session.brain = brain
     for (const a of brain.agents ?? []) {
       session.knownHobkins.set(a.id, {
@@ -600,286 +670,325 @@ export class VoiceBridge {
       })
     }
 
-    const systemInstruction = buildVoiceSystemInstruction(session.context, brain, voice, personality, { nativeBrowser })
-
-    session.live = this.createLiveClient({
-      apiKey: resolved.apiKey,
-      model,
-      voice,
-      systemInstruction,
-      tools,
-      callbacks: {
-        onSetupComplete: () => {
-          if (session.closed) return
-          session.transcript?.recordReady({
-            setupMs: Date.now() - session.startedAt,
-            keySource: resolved.source,
-            toolCount: tools.length,
-          })
-          this.log(`Voice session ready (model=${model}, voice=${voice}, tools=${tools.length})`)
-          this.sendEvent(session, {
-            type: 'ready',
-            model,
-            voice,
-            thinking,
-            keySource: resolved.source,
-            ...(session.transcript ? { sessionId: session.transcript.id } : {}),
-          })
-          this.setPhase(session, session.paused ? 'paused' : 'listening')
-          if (session.context?.openReview) {
-            this.handleReviewContextChange(session, session.context.openReview, session.context.reviewState ?? null, true)
-          }
-        },
-        onAudio: (pcm24k) => {
-          if (session.closed || session.paused) return
-          if (session.suppressAudioUntil > Date.now()) return
-          session.suppressAudioUntil = 0
-          if (!session.speaking) {
-            session.speaking = true
-            this.cancelUpdateFlush(session)
-            this.setPhase(session, 'speaking')
-          }
-          this.sendAudio(session, pcm24k)
-        },
-        onInputTranscript: (text) => {
-          if (session.closed) return
-          // User is actively speaking: hold all background news and cut assistant speech immediately.
-          // Do NOT abort freshly started tools on delayed ASR chunks from the triggering utterance;
-          // sustained new mic speech (handleBinaryAudio) or explicit interrupt aborts running tools.
-          session.userTurnInProgress = true
-          session.userSpeakingUntil = Date.now() + this.userQuietMs
-          this.cancelUpdateFlush(session)
-          if (session.speaking) {
-            session.speaking = false
-            session.suppressAudioUntil = Date.now() + INTERRUPT_AUDIO_GUARD_MS
-            session.transcript?.recordInterrupt('input_transcript', true, session.runningTools)
-            this.sendEvent(session, { type: 'interrupted' })
-            if (!session.paused && session.runningTools === 0) this.setPhase(session, 'listening')
-          }
-          session.transcript?.recordTranscriptChunk('user', text)
-          this.sendEvent(session, { type: 'transcript', role: 'user', text, final: false })
-        },
-        onOutputTranscript: (text) => {
-          if (session.closed) return
-          if (session.suppressAudioUntil > Date.now()) {
-            session.transcript?.recordTranscriptChunk('assistant', text, { suppressed: true })
-            return
-          }
-          session.transcript?.recordTranscriptChunk('assistant', text)
-          this.sendEvent(session, { type: 'transcript', role: 'assistant', text, final: false })
-        },
-        onInterrupted: () => {
-          if (session.closed) return
-          const hadSpeaking = session.speaking
-          const runningTools = session.runningTools
-          session.speaking = false
-          session.userTurnInProgress = true
-          session.userSpeakingUntil = Date.now() + this.userQuietMs
-          session.suppressAudioUntil = 0
-          this.cancelUpdateFlush(session)
-          session.transcript?.recordInterrupt('provider', hadSpeaking, runningTools)
-          this.abortInFlightTools(session, 'provider')
-          this.sendEvent(session, { type: 'interrupted' })
-          if (!session.paused) this.setPhase(session, 'listening')
-        },
-        onTurnComplete: () => {
-          if (session.closed) return
-          session.speaking = false
-          session.userTurnInProgress = false
-          session.suppressAudioUntil = 0
-          session.transcript?.recordTurnComplete()
-          this.sendEvent(session, { type: 'turnComplete' })
-          if (!session.paused && session.runningTools === 0) {
-            this.setPhase(session, 'listening')
-            this.scheduleUpdateFlush(session)
-            this.scheduleReviewSyncFlush(session, 0)
-          }
-        },
-        onToolCallCancelled: (ids) => {
-          this.abortInFlightTools(session, 'provider', ids)
-        },
-        onToolCalls: (calls) => {
-          if (session.closed) return
-          session.suppressAudioUntil = 0
-          void this.runToolCalls(session, calls)
-        },
-        onError: (errMsg) => {
-          if (session.closed) return
-          const safe = redactSecret(errMsg, resolved.apiKey)
-          this.log(`Voice provider error: ${safe}`)
-          session.transcript?.recordError({ code: 'provider', message: safe, phase: 'error' })
-          this.setPhase(session, 'error', safe)
-          this.sendEvent(session, { type: 'error', message: safe, code: 'provider' })
-        },
-        onClose: (code, reason) => {
-          if (session.closed) return
-          session.transcript?.recordProviderClose(code, reason)
-          if (code === 1000 || code === 1001) return
-          const detail = reason ? `Gemini Live closed (${code}): ${reason}` : `Gemini Live closed (${code}).`
-          this.log(detail)
-          // Clear cached key on auth-like rejections so the next try re-reads fresh credentials.
-          if (code === 1008 || /api key|auth|permission|unauthenticated/i.test(reason)) {
-            this.keys.clear()
-          }
-          session.transcript?.recordError({ code: 'provider', message: detail, phase: 'error' })
-          this.setPhase(session, 'error', detail)
-          this.sendEvent(session, { type: 'error', message: detail, code: 'provider' })
-        },
-      },
-    })
+    session.startOptions = { voice, personality, thinking, requestedModel: model, resolvedModel: resolveVoiceModelPath(model, resolved.model), opRef, nativeBrowser, tools, resolved }
+    this.connectUpstream(session)
   }
 
-  private async runToolCalls(session: ActiveSession, calls: readonly GeminiToolCall[]): Promise<void> {
-    session.runningTools += calls.length
-    session.toolStartedAt = Date.now()
-    session.speechFramesDuringTool = 0
-    this.cancelUpdateFlush(session)
-    this.setPhase(session, 'thinking')
-
-    const responses: Array<{ id: string; name: string; response: Record<string, unknown> }> = []
-    for (const call of calls) {
-      if (session.closed || session.providerCancelledTools.has(call.id)) {
-        session.runningTools = Math.max(0, session.runningTools - 1)
-        if (!session.closed) {
-          session.transcript?.recordToolCall(call.id, call.name, call.args)
-          session.transcript?.recordToolResult({
-            id: call.id,
-            name: call.name,
-            status: 'cancelled',
-            durationMs: 0,
-            summary: 'Cancelled by provider before execution',
-          })
-        }
-        continue
+  private connectUpstream(session: ActiveSession): void {
+    const { voice, personality, thinking, resolvedModel: model, nativeBrowser, tools, resolved } = session.startOptions!
+    const gen = ++session.liveGeneration
+    const current = () => !session.closed && gen === session.liveGeneration
+    const resetBudget = () => { session.reconnectAttempts = 0; session.proxyRefreshedForReconnect = false }
+    const startedAt = Date.now()
+    let setup = false
+    const handle = session.resumptionHandle
+    const systemInstruction = buildVoiceSystemInstruction(session.context, session.brain, voice, personality, { nativeBrowser })
+    const fail = (code: number, detail: string) => {
+      if (!current()) return
+      if (setup && Date.now() - session.connectedAt >= (this.options.healthyResetMs ?? 30_000)) resetBudget()
+      const auth = isAuthOrTokenError(code, detail)
+      if (auth) this.keys.clear()
+      const safe = redactSecret(detail, resolved.apiKey)
+      const rejectedHandle = !!handle && !setup && Date.now() - startedAt < 3000
+      // A policy close can reject an expired resumption handle rather than the API credential.
+      if (rejectedHandle && /resum(?:e|ption)|session handle/i.test(detail)) {
+        session.resumptionHandle = null
+        this.reconnect(session, safe, false, true)
+        return
       }
-      if (session.userAbortedTools.has(call.id)) {
-        session.runningTools = Math.max(0, session.runningTools - 1)
-        session.transcript?.recordToolCall(call.id, call.name, call.args)
-        session.transcript?.recordToolResult({
-          id: call.id,
-          name: call.name,
-          status: 'aborted',
-          durationMs: 0,
-          summary: 'Cancelled because user interrupted before execution',
-        })
-        responses.push({
-          id: call.id,
-          name: call.name,
-          response: { cancelled: true, note: 'Cancelled because the user interrupted with a new instruction.' },
-        })
-        continue
+      if (auth && (resolved.source !== 'proxy' || session.proxyRefreshedForReconnect)) {
+        this.providerFailure(session, safe)
+        return
       }
-      const controller = new AbortController()
-      const callStartedAt = Date.now()
-      session.activeTools.set(call.id, controller)
-      session.transcript?.recordToolCall(call.id, call.name, call.args)
-      this.log(`Voice tool call: ${call.name}`)
-      this.sendEvent(session, { type: 'tool', id: call.id, name: call.name, summary: labelForTool(call.name), status: 'running' })
-      try {
-        const result = await executeVoiceTool(this.seat, call.name, call.args, session.context, {
-          thinking: session.thinking,
-          brain: session.brain,
-          sessionState: session.sessionState,
-          signal: controller.signal,
-          emitEvent: (event) => {
-            if (session.closed || session.providerCancelledTools.has(call.id) || session.userAbortedTools.has(call.id)) return
-            this.sendEvent(session, event)
+      if (rejectedHandle) session.resumptionHandle = null
+      this.reconnect(session, safe, auth, rejectedHandle)
+    }
+    try {
+      session.live = this.createLiveClient({
+        apiKey: resolved.apiKey, wsUrl: resolved.wsUrl, authMode: resolved.authMode, headers: resolved.headers, resumptionHandle: handle,
+        model,
+        voice,
+        systemInstruction,
+        tools,
+        callbacks: {
+          onSetupComplete: () => {
+            if (!current()) return
+            setup = true
+            session.connectedAt = Date.now()
+            session.reconnecting = false
+            if (session.healthyTimer) clearTimeout(session.healthyTimer)
+            session.healthyTimer = setTimeout(() => {
+              if (current()) resetBudget()
+            }, this.options.healthyResetMs ?? 30_000)
+            session.healthyTimer.unref?.()
+            session.transcript?.recordReady({
+              setupMs: Date.now() - startedAt,
+              keySource: resolved.source,
+              toolCount: tools.length,
+            })
+            this.log(`Voice session ready (model=${model}, voice=${voice}, tools=${tools.length})`)
+            this.sendEvent(session, {
+              type: 'ready',
+              model,
+              voice,
+              thinking,
+              keySource: resolved.source,
+              ...(session.transcript ? { sessionId: session.transcript.id } : {}),
+            })
+            this.setPhase(session, session.paused ? 'paused' : session.blockingTools ? 'thinking' : 'listening')
+            for (const response of session.deferredResponses.values()) {
+              if (session.providerCancelledTools.has(response.id)) continue
+              if (handle) session.live?.sendToolResponses([response])
+              else this.enqueueDelivery(session, { kind: 'agent', id: response.id, text: `Tool completed before reconnect: ${response.name}. ${JSON.stringify(response.response)}`, transcriptText: response.name })
+            }
+            session.deferredResponses.clear()
+            this.scheduleDeliveryFlush(session)
+            if (session.context?.openReview) {
+              this.handleReviewContextChange(session, session.context.openReview, session.context.reviewState ?? null, true)
+            }
           },
-        })
-        if (session.closed || session.providerCancelledTools.has(call.id)) {
-          if (!session.closed) {
-            session.transcript?.recordToolResult({
-              id: call.id,
-              name: call.name,
-              status: 'cancelled',
-              durationMs: Date.now() - callStartedAt,
-              summary: 'Cancelled by provider',
-            })
-          }
-          continue
-        }
-        if (session.userAbortedTools.has(call.id)) {
-          session.transcript?.recordToolResult({
-            id: call.id,
-            name: call.name,
-            status: 'aborted',
-            durationMs: Date.now() - callStartedAt,
-            summary: 'Interrupted by user',
-          })
-          this.sendEvent(session, { type: 'tool', id: call.id, name: call.name, summary: 'Interrupted', status: 'done' })
-          responses.push({
-            id: call.id,
-            name: call.name,
-            response: { cancelled: true, note: 'Interrupted by user—follow their latest instruction instead.' },
-          })
-          continue
-        }
-        this.log(`Voice tool ok: ${call.name} -> ${result.summary}`)
-        session.transcript?.recordToolResult({
-          id: call.id,
-          name: call.name,
-          status: 'done',
-          durationMs: Date.now() - callStartedAt,
-          summary: result.summary,
-          output: result.output,
-          ...(result.navigate ? { navigate: result.navigate } : {}),
-        })
-        this.sendEvent(session, { type: 'tool', id: call.id, name: call.name, summary: result.summary, status: 'done' })
-        if (result.navigate) this.sendEvent(session, result.navigate)
-        responses.push({ id: call.id, name: call.name, response: { output: result.output } })
-      } catch (error) {
-        if (session.closed || session.providerCancelledTools.has(call.id)) {
-          if (!session.closed) {
-            session.transcript?.recordToolResult({
-              id: call.id,
-              name: call.name,
-              status: 'cancelled',
-              durationMs: Date.now() - callStartedAt,
-              summary: 'Cancelled by provider',
-            })
-          }
-          continue
-        }
-        if (session.userAbortedTools.has(call.id) || controller.signal.aborted) {
-          this.log(`Voice tool aborted by user: ${call.name}`)
-          session.transcript?.recordToolResult({
-            id: call.id,
-            name: call.name,
-            status: 'aborted',
-            durationMs: Date.now() - callStartedAt,
-            summary: 'Interrupted by user',
-          })
-          this.sendEvent(session, { type: 'tool', id: call.id, name: call.name, summary: 'Interrupted', status: 'done' })
-          responses.push({
-            id: call.id,
-            name: call.name,
-            response: { cancelled: true, note: 'Interrupted by user—follow their latest instruction instead.' },
-          })
-          continue
-        }
-        const msg = error instanceof Error ? error.message : String(error)
-        this.log(`Voice tool failed: ${call.name} -> ${msg}`)
-        session.transcript?.recordToolResult({
-          id: call.id,
-          name: call.name,
-          status: 'error',
-          durationMs: Date.now() - callStartedAt,
-          summary: msg,
-          error: msg,
-        })
-        this.sendEvent(session, { type: 'tool', id: call.id, name: call.name, summary: msg, status: 'error' })
-        responses.push({ id: call.id, name: call.name, response: { error: msg } })
-      } finally {
-        session.activeTools.delete(call.id)
-        session.runningTools = Math.max(0, session.runningTools - 1)
-      }
-    }
+          onAudio: (pcm24k) => {
+            if (!current() || session.paused) return
+            if (session.suppressAudioUntil > Date.now()) return
+            session.suppressAudioUntil = 0
+            if (!session.speaking) {
+              session.speaking = true
+              this.scheduleDeliveryFlush(session)
+              this.setPhase(session, 'speaking')
+            }
+            this.sendAudio(session, pcm24k)
+          },
+          onInputTranscript: (text) => {
+            if (!current()) return
+            // User is actively speaking: hold all background news and cut assistant speech immediately.
+            // Do NOT abort freshly started tools on delayed ASR chunks from the triggering utterance;
+            // sustained new mic speech (handleBinaryAudio) or explicit interrupt aborts running tools.
+            session.userTurnInProgress = true
+            session.userSpeakingUntil = Date.now() + this.userQuietMs
+            this.scheduleDeliveryFlush(session)
+            if (session.speaking) {
+              session.speaking = false
+              session.suppressAudioUntil = Date.now() + INTERRUPT_AUDIO_GUARD_MS
+              session.transcript?.recordInterrupt('input_transcript', true, session.blockingTools)
+              this.sendEvent(session, { type: 'interrupted' })
+              if (!session.paused && session.blockingTools === 0) this.setPhase(session, 'listening')
+            }
+            session.transcript?.recordTranscriptChunk('user', text)
+            this.sendEvent(session, { type: 'transcript', role: 'user', text, final: false })
+          },
+          onOutputTranscript: (text) => {
+            if (!current()) return
+            if (session.suppressAudioUntil > Date.now()) {
+              session.transcript?.recordTranscriptChunk('assistant', text, { suppressed: true })
+              return
+            }
+            session.transcript?.recordTranscriptChunk('assistant', text)
+            this.sendEvent(session, { type: 'transcript', role: 'assistant', text, final: false })
+          },
+          onInterrupted: () => {
+            if (!current()) return
+            const hadSpeaking = session.speaking
+            const blockingTools = session.blockingTools
+            session.speaking = false
+            session.userTurnInProgress = true
+            session.userSpeakingUntil = Date.now() + this.userQuietMs
+            session.suppressAudioUntil = 0
+            this.scheduleDeliveryFlush(session)
+            session.transcript?.recordInterrupt('provider', hadSpeaking, blockingTools)
+            this.sendEvent(session, { type: 'interrupted' })
+            if (!session.paused) this.setPhase(session, session.blockingTools ? 'thinking' : 'listening')
+          },
+          onTurnComplete: () => {
+            if (!current()) return
+            session.speaking = false
+            session.userTurnInProgress = false
+            session.suppressAudioUntil = 0
+            session.transcript?.recordTurnComplete()
+            this.sendEvent(session, { type: 'turnComplete' })
+            if (session.goAwayPending && !session.blockingTools) { this.reconnect(session, 'Provider rotation', false, true); return }
+            if (!session.paused && session.blockingTools === 0) {
+              this.setPhase(session, 'listening')
+              this.scheduleDeliveryFlush(session)
+              this.scheduleReviewSyncFlush(session, 0)
+            }
+          },
+          onToolCallCancelled: (ids) => {
+            if (current()) this.abortInFlightTools(session, 'provider', ids)
+          },
+          onToolCalls: (calls) => {
+            if (!current()) return
+            session.suppressAudioUntil = 0
+            for (const call of calls) void this.executeSingleToolCall(session, call)
+          },
+          onSessionResumptionUpdate: ({ handle, resumable }) => {
+            if (current()) session.resumptionHandle = handle?.trim() || (resumable ? session.resumptionHandle : null)
+          },
+          onGoAway: () => {
+            if (!current() || session.goAwayPending) return
+            session.goAwayPending = true
+            const rotate = () => { if (current()) this.reconnect(session, 'Provider rotation', false, true) }
+            if (!session.speaking && !session.blockingTools) rotate()
+            else { session.goAwayGraceTimer = setTimeout(rotate, this.options.goAwayGraceMs ?? 4000); session.goAwayGraceTimer.unref?.() }
+          },
+          onError: message => fail(0, message),
+          onClose: (code, reason) => {
+            if (!current()) return
+            session.transcript?.recordProviderClose(code, redactSecret(reason, resolved.apiKey))
+            fail(code, `Gemini Live closed (${code}): ${reason}`)
+          },
+        },
+      })
+    } catch (error) { fail(0, error instanceof Error ? error.message : String(error)) }
+  }
 
-    if (!session.closed && responses.length > 0) {
-      session.live?.sendToolResponses(responses)
+  private detachUpstream(session: ActiveSession): void {
+    session.liveGeneration++
+    this.clearConnectionTimers(session)
+    session.live?.close(1000, 'Replacing voice connection')
+    session.live = null
+    session.speaking = false
+    session.goAwayPending = false
+  }
+
+  private providerFailure(session: ActiveSession, reason: string): void {
+    this.detachUpstream(session)
+    session.failed = true
+    session.reconnecting = false
+    this.cancelDeliveryFlush(session)
+    const message = `Voice connection stopped: ${redactSecret(reason, session.startOptions?.resolved.apiKey)}. Reconnect to try again.`
+    session.transcript?.recordError({ code: 'provider', message, phase: 'error' })
+    this.log(message)
+    this.setPhase(session, 'error', message)
+    this.sendEvent(session, { type: 'error', code: 'provider', message })
+  }
+
+  private reconnect(session: ActiveSession, reason: string, refresh = false, immediate = false): void {
+    const options = session.startOptions!
+    if (session.reconnectAttempts >= 4) { this.providerFailure(session, reason); return }
+    this.detachUpstream(session)
+    const gen = session.liveGeneration
+    const current = () => !session.closed && session.liveGeneration === gen
+    session.reconnecting = true
+    const attempt = ++session.reconnectAttempts
+    this.setPhase(session, 'connecting', 'Reconnecting…')
+    session.transcript?.recordSessionReconnect({ attempt, reason, resumed: !!session.resumptionHandle })
+    const connect = async () => {
+      if (!current()) return
+      if (refresh) {
+        session.proxyRefreshedForReconnect = true
+        try {
+          const fresh = await this.keys.resolve(options.opRef, { forceRefresh: true })
+          if (!current()) return
+          // Never apply replacement credentials from a different source to a private proxy endpoint.
+          if (fresh.source !== 'proxy') throw new Error('Voice proxy credential is no longer available')
+          options.resolved = fresh
+          session.transcript?.setSecret(fresh.apiKey)
+        } catch (error) {
+          if (current()) this.providerFailure(session, error instanceof Error ? error.message : String(error))
+          return
+        }
+      }
+      this.connectUpstream(session)
     }
-    if (!session.closed && session.runningTools === 0 && !session.speaking) {
-      this.scheduleReviewSyncFlush(session, this.reviewContextDebounceMs)
+    if (immediate || refresh) void connect()
+    else {
+      session.reconnectTimer = setTimeout(() => void connect(), (this.options.reconnectBaseDelayMs ?? 250) * 2 ** (attempt - 1))
+      session.reconnectTimer.unref?.()
+    }
+  }
+
+  private async executeSingleToolCall(session: ActiveSession, call: GeminiToolCall): Promise<void> {
+    const { id, name, args } = call
+    if (session.closed || session.providerCancelledTools.has(id)) return
+    const gen = session.sessionGeneration
+    const initialKey = session.startOptions?.resolved.apiKey
+    const current = () => !session.closed && gen === session.sessionGeneration
+    const respond = (response: Record<string, unknown>) => {
+      if (!current() || session.providerCancelledTools.has(id)) return
+      const item = { id, name, response }
+      if (session.live?.isReady) session.live.sendToolResponses([item])
+      else session.deferredResponses.set(id, item)
+    }
+    const companion = name === 'ask_companion'
+    const background = companion || name === 'review_discuss'
+    const normalize = (value: unknown) => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').toLowerCase() : ''
+    const fingerprint = JSON.stringify([name, normalize(args.question), args.depth ?? (session.thinking === 'high' ? 'smart' : 'fast'),
+      normalize(args.project_or_folder), args.allow_actions === true])
+    if (companion && [...session.backgroundLookups.values()].some(lookup => lookup.fingerprint === fingerprint)) {
+      respond({ output: { status: 'already_running', note: 'That companion lookup is already running; do not re-send it, wait for the result to arrive.' } })
+      session.transcript?.recordToolCall(id, name, args)
+      session.transcript?.recordToolResult({ id, name, status: 'done', durationMs: 0, summary: 'Already running' })
+      return
+    }
+    const controller = new AbortController()
+    const startedAt = Date.now()
+    if (background) session.backgroundLookups.set(id, { name, fingerprint, controller, startedAt, gen })
+    else {
+      session.blockingToolControllers.set(id, controller)
+      session.blockingTools++
+      session.speechMsDuringTool = 0
+      session.toolStartedAt = startedAt
+      this.scheduleDeliveryFlush(session)
+      if (!session.paused) this.setPhase(session, 'thinking')
+    }
+    // Acknowledge before gathering context, running host I/O, or yielding to another call.
+    if (companion) respond({ output: { status: 'started', lookupId: id,
+      note: 'Companion lookup started in the background. Give a brief 3-to-7-word heads-up now and stay open for normal conversation. The verified answer will be delivered as soon as it finishes.' } })
+    if (background && !session.blockingTools && !session.paused && !session.speaking) this.setPhase(session, 'listening')
+    this.sendEvent(session, { type: 'tool', id, name, status: 'running', summary: labelForTool(name), ...(background ? { background } : {}) })
+    session.transcript?.recordToolCall(id, name, args)
+    const safe = (message: string) => redactSecret(redactSecret(message, initialKey), session.startOptions?.resolved.apiKey)
+    const deliver = (status: NonNullable<Delivery['status']>, text: string) => {
+      const durationMs = Date.now() - startedAt
+      session.transcript?.recordCompanionDelivery({ id, status, text, durationMs })
+      this.enqueueDelivery(session, { kind: 'companion', id, status, durationMs, text: `${status}: ${text}`, transcriptText: text })
+    }
+    try {
+      // Also settle locally on explicit cancellation when a host adapter cannot itself be interrupted.
+      if (background) await Promise.resolve()
+      controller.signal.throwIfAborted()
+      const cancelled = new Promise<never>((_, reject) => controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true }))
+      const result = await Promise.race([cancelled, executeVoiceTool(this.seat, name, args, session.context, {
+        thinking: session.thinking, brain: session.brain, sessionState: session.sessionState, signal: controller.signal,
+        emitEvent: event => { if (current() && !controller.signal.aborted) this.sendEvent(session, event) },
+      })])
+      if (!current()) return
+      controller.signal.throwIfAborted()
+      const summary = safe(result.summary)
+      session.transcript?.recordToolResult({ id, name, status: 'done', summary, durationMs: Date.now() - startedAt, output: result.output, navigate: result.navigate })
+      this.sendEvent(session, { type: 'tool', id, name, status: 'done', summary, ...(background ? { background } : {}) })
+      if (result.navigate) this.sendEvent(session, result.navigate)
+      if (companion) deliver('done', safe(String(result.output.answer)))
+      else respond({ output: JSON.parse(redactSecret(JSON.stringify(result.output), session.startOptions?.resolved.apiKey, 'jsonl')) })
+    } catch (error) {
+      if (!current()) return
+      const cancelled = controller.signal.aborted || (error as { code?: string })?.code === 'cancelled'
+      const timeout = !cancelled && (error as { code?: string })?.code === 'timeout'
+      const status = cancelled ? 'cancelled' : timeout ? 'timeout' : 'error'
+      const summary = cancelled ? 'Cancelled' : timeout ? 'Companion lookup timed out.' : safe(error instanceof Error ? error.message : String(error))
+      session.transcript?.recordToolResult({ id, name, status: cancelled && session.userAbortedTools.has(id) ? 'aborted' : cancelled ? 'cancelled' : 'error',
+        summary, durationMs: Date.now() - startedAt, ...(!cancelled ? { error: summary } : {}) })
+      this.sendEvent(session, { type: 'tool', id, name, status: cancelled && !background ? 'done' : 'error', summary, ...(background ? { background } : {}) })
+      if (companion) deliver(status, summary)
+      else {
+        if (background && cancelled) this.enqueueDelivery(session, { kind: 'agent', id, text: 'Review discussion request cancelled.', transcriptText: summary })
+        respond(cancelled ? { cancelled: true, note: 'Interrupted. Follow the latest instruction.' } : { error: summary })
+      }
+    } finally {
+      if (current()) {
+        session.backgroundLookups.delete(id)
+        session.userAbortedTools.delete(id)
+        session.providerCancelledTools.delete(id)
+        if (session.blockingToolControllers.delete(id)) session.blockingTools--
+        if (!session.blockingTools && !session.speaking && session.live?.isReady) {
+          if (session.goAwayPending) this.reconnect(session, 'Provider rotation', false, true)
+          else {
+            if (!session.paused && !background) this.setPhase(session, 'listening')
+            this.scheduleReviewSyncFlush(session, this.reviewContextDebounceMs)
+          }
+        }
+        if (!background || !session.flushTimer) this.scheduleDeliveryFlush(session)
+      }
     }
   }
 
@@ -888,6 +997,27 @@ export class VoiceBridge {
       clearTimeout(session.reviewSyncTimer)
       session.reviewSyncTimer = null
     }
+  }
+
+  /** Share one cold load between eager prewarming and silent step intel; never publish an older revision's reply. */
+  private contextReviewCache(session: ActiveSession, id: string): Promise<VoiceReviewCache | null> {
+    const state = session.sessionState
+    const revision = state.reviewProgress?.get(id)?.revision
+    if (state.reviewCache?.id === id && (!revision || revision === state.reviewCache.revision)) return Promise.resolve(state.reviewCache)
+    if (session.reviewLoad?.id === id && session.reviewLoad.revision === revision) return session.reviewLoad.promise
+    const promise = warmReviewCache(this.seat, id, state.reviewCache).then(cache => {
+      if (!cache || session.closed || state !== session.sessionState || state.activeReviewId !== id || session.reviewLoad?.promise !== promise) return null
+      if (revision && cache.revision && cache.revision !== revision) return null
+      cache.revision ??= revision ?? undefined
+      state.reviewCache = cache
+      state.activeReviewMap = cache.map
+      state.activeReviewHead = cache.head
+      return cache
+    }).catch(() => null).finally(() => {
+      if (session.reviewLoad?.promise === promise) session.reviewLoad = undefined
+    })
+    session.reviewLoad = { id, revision, promise }
+    return promise
   }
 
   /**
@@ -904,18 +1034,8 @@ export class VoiceBridge {
     const switchedReview = session.sessionState.activeReviewId !== reviewId
     const prevStep = switchedReview ? undefined : session.sessionState.activeReviewStep
     if (switchedReview) {
+      clearActiveReview(session.sessionState)
       session.sessionState.activeReviewId = reviewId
-      delete session.sessionState.activeReviewMap
-      delete session.sessionState.reviewCache
-      delete session.sessionState.activeReviewHead
-      delete session.sessionState.activeReviewStep
-      delete session.sessionState.activeReviewStepId
-      delete session.sessionState.activeReviewStepIds
-      delete session.sessionState.activeReviewTotalSteps
-      delete session.sessionState.activeReviewStepOrder
-      delete session.sessionState.activeReviewNode
-      delete session.sessionState.lastFedReviewKey
-      delete session.sessionState.lastVerdictPreview
     }
 
     if (reviewState) {
@@ -929,19 +1049,7 @@ export class VoiceBridge {
       session.sessionState.activeReviewNode = reviewState.nodeId ?? reviewState.focus?.[0] ?? undefined
     }
 
-    // Always pre-warm the review cache in the background the moment a review is on screen.
-    if (session.sessionState.reviewCache?.id !== reviewId && (this.seat.reviewGet || this.seat.reviewMap)) {
-      void warmReviewCache(this.seat, reviewId, session.sessionState.reviewCache)
-        .then((cache) => {
-          if (session.closed || !cache || session.sessionState.activeReviewId !== reviewId) return
-          session.sessionState.reviewCache = cache
-          if (cache.map) {
-            session.sessionState.activeReviewMap = cache.map
-            session.sessionState.activeReviewHead = cache.head
-          }
-        })
-        .catch(() => {})
-    }
+    if (this.seat.reviewGet || this.seat.reviewMap) void this.contextReviewCache(session, reviewId)
 
     const focusKey = reviewState?.nodeId ?? reviewState?.focus?.[0] ?? ''
     const stepKey = reviewState?.wholeGraph ? 'whole' : (reviewState?.stepId ?? reviewState?.step ?? 1)
@@ -967,7 +1075,7 @@ export class VoiceBridge {
 
   private scheduleReviewSyncFlush(session: ActiveSession, delayMs: number): void {
     if (session.closed || !session.pendingReviewSync || !session.live?.isReady) return
-    if (session.speaking || session.runningTools > 0) return
+    if (session.speaking || session.blockingTools > 0) return
 
     this.cancelReviewSync(session)
     const run = () => {
@@ -983,7 +1091,7 @@ export class VoiceBridge {
   }
 
   private async flushPendingReviewSync(session: ActiveSession): Promise<void> {
-    if (session.closed || !session.live?.isReady || session.speaking || session.runningTools > 0) return
+    if (session.closed || !session.live?.isReady || session.speaking || session.blockingTools > 0) return
     const pending = session.pendingReviewSync
     if (!pending) return
     session.pendingReviewSync = null
@@ -991,15 +1099,9 @@ export class VoiceBridge {
     if (session.sessionState.lastFedReviewKey === pending.placeKey) return
     const gen = ++session.reviewSyncGeneration
 
-    const cache = await warmReviewCache(this.seat, pending.reviewId, session.sessionState.reviewCache).catch(() => null)
+    const cache = await this.contextReviewCache(session, pending.reviewId)
     if (session.closed || !cache || gen !== session.reviewSyncGeneration || !session.live?.isReady) return
     if (session.sessionState.activeReviewId !== pending.reviewId) return
-
-    session.sessionState.reviewCache = cache
-    if (cache.map) {
-      session.sessionState.activeReviewMap = cache.map
-      session.sessionState.activeReviewHead = cache.head
-    }
 
     const rs = pending.reviewState
     const intel = await buildStepIntel(cache, this.seat, {
@@ -1015,7 +1117,7 @@ export class VoiceBridge {
     })
 
     if (session.closed || gen !== session.reviewSyncGeneration || !session.live?.isReady) return
-    if (session.speaking || session.runningTools > 0) {
+    if (session.speaking || session.blockingTools > 0) {
       session.pendingReviewSync = pending
       return
     }
@@ -1028,11 +1130,9 @@ export class VoiceBridge {
   private teardown(session: ActiveSession, reason: string): void {
     if (session.closed) return
     session.closed = true
-    this.cancelUpdateFlush(session)
+    this.abortSessionWork(session)
     this.cancelReviewSync(session)
     session.pendingReviewSync = null
-    this.abortInFlightTools(session, 'provider')
-    session.activeTools.clear()
     session.live?.close(1000, reason)
     session.live = null
     session.transcript?.end(reason)
@@ -1050,7 +1150,7 @@ export class VoiceBridge {
 
 function labelForTool(name: string): string {
   switch (name) {
-    case 'ask_companion': return 'Thinking with companion…'
+    case 'ask_companion': return 'Verifying with companion…'
     case 'open_url': return 'Opening page…'
     case 'render_html': return 'Rendering page…'
     case 'browser_control': return 'Using browser…'

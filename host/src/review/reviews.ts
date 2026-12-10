@@ -550,6 +550,7 @@ function placementWords(where: string, comments: number, placed: readonly Placed
 
 export class Reviews {
   private readonly listeners = new Set<() => void>()
+  private readonly removing = new Set<string>()
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener)
@@ -710,7 +711,7 @@ export class Reviews {
 
   /** A preparation of this review is waiting or under way. */
   private preparing(id: string): boolean {
-    return this.running.has(id) || this.queue.some((job) => reviewIdOf(job.target) === id)
+    return this.removing.has(id) || this.running.has(id) || this.queue.some((job) => reviewIdOf(job.target) === id)
   }
 
   /** A preparation of this review is waiting or under way that starts its change review once its graph is drawn. */
@@ -907,8 +908,10 @@ export class Reviews {
     // The ratings of the review that opens: of the commit it was built for, which they name, when the change moved on.
     const needs = !current ? [] : this.needsOf(target, !comparison && stale ? (this.opened.get(id)?.review.change.head ?? at) : at, head, carriedFrom)
     const rating = this.ratingFor(target, head, assessment, turn, needs)
+    const presentationRevision = this.options.assessments?.presentationRevision?.(target)
     return {
       ...known,
+      ...(presentationRevision ? { presentationRevision } : {}),
       head,
       stale,
       ...(comparison ? { comparison } : {}),
@@ -1101,6 +1104,8 @@ export class Reviews {
         rating,
         ...(known?.state === 'ready' && known.summary?.carried ? { carried: { from: known.summary.carried.from, why: known.summary.carried.why } } : {}),
         ...(this.decisionRange(target, head) && kept?.change?.lines != null ? { lines: kept.change.lines } : {}),
+        readyAt: known?.state === 'ready' ? known.summary?.at ?? null : null,
+        preparedAt: kept?.meta?.preparedAt ?? null,
         updatedAt: new Date(at).toISOString(),
       }
       return [{ item, at }]
@@ -1385,6 +1390,7 @@ export class Reviews {
   prepare(id: string, { refresh = false, asked = false, byAgent = false, changeReview = true, head = null, automatic = false, confirmedAgain = false }: { refresh?: boolean; asked?: boolean; byAgent?: boolean; changeReview?: boolean; head?: string | null; automatic?: boolean; confirmedAgain?: boolean } = {}): ReviewStatus {
     const target = this.target(id)
     const now = this.status(id)
+    if (this.removing.has(id)) return now
     // Merged, or closed on its host: there is nothing left to review, and its status says so.
     if (this.closedOn(target) || this.mergeOrdered(target, head ?? now.head)) return now
     // hobkin's agent asks as the background does (spec 058): in the line, or it hears why.
@@ -1568,7 +1574,8 @@ export class Reviews {
     const files = filesOf(draft.input.capture.files, draft.headFiles, review)
     const meta = { preparedAt: new Date(this.now()).toISOString(), storyBy: 'host' as const, graph: GRAPH_RULES, producerVersion: CLIENT_PRODUCER_VERSION, ...(input.owner ? { owner: input.owner } : {}), ...(input.code ? { code: input.code } : {}) }
     if (obsolete()) return skip()
-    store.write(target, review, files, meta)
+    await store.writeAsync(target, review, files, meta)
+    if (obsolete()) return skip()
     this.lookedStart.set(id, { head, start: capture.base, stale: false })
     this.keepFailure(target, null)
     say(`Drew the graph: ${count(review.nodes.length, 'node')} and ${count(review.edges.length, 'wire')}.`)
@@ -1634,6 +1641,7 @@ export class Reviews {
   }
 
   private loaded(id: string): Prepared {
+    if (this.removing.has(id)) throw new Unavailable('This review is being removed.')
     const known = this.opened.get(id)
     if (known) return known
     const target = this.target(id)
@@ -1661,29 +1669,35 @@ export class Reviews {
    * the graph. Until then it has no steps but its opening and closing: the host's own steps only count lines, and are no
    * review. On a host with no change reviews it stays as it was prepared.
    */
-  private shown(target: ReviewTarget, { review, files }: Pick<Prepared, 'review' | 'files'>): Review {
+  private shown(target: ReviewTarget, { review, files }: Pick<Prepared, 'review' | 'files'>, open = false): Review {
     const { assessments } = this.options
     if (!assessments) return review
     if (target.kind === 'change' && this.options.sources.change.start) {
       const status = this.status(reviewIdOf(target))
       if (status.comparison !== 'pending' || status.head !== review.change.head || status.startsAt !== review.change.base) return review
     }
-    return assessments.present(target, review, files) ?? { ...review, story: review.story.filter((step) => step.kind !== 'walk').map(({ travel: _travel, ...step }) => step) }
+    const stillCurrent = () => {
+      const id = reviewIdOf(target)
+      const head = this.headOf(id, this.options.head?.(target) ?? null)
+      const base = this.startFor(id, head)?.start
+      return !this.controller.signal.aborted && !this.removing.has(id) && !this.closedOn(target) && (!head || head === review.change.head) && (!base || base === review.change.base)
+    }
+    return assessments.present(target, review, files, open ? stillCurrent : null) ?? { ...review, story: review.story.filter((step) => step.kind !== 'walk').map(({ travel: _travel, ...step }) => step) }
   }
 
   /**
    * Whether a review is in use: opened or read within `withinMs`, being prepared, or being carried now. Cleaning up
    * leaves such a review whole.
    */
-  inUse(target: ReviewTarget, withinMs: number): boolean {
+  async inUse(target: ReviewTarget, withinMs: number): Promise<boolean> {
     const id = reviewIdOf(target)
-    if (this.preparing(id) || this.carrying.has(id)) return true
+    if (this.preparing(id) || this.carrying.has(id) || this.options.assessments?.busy(target)) return true
     const read = this.readAt.get(id)
     if (read != null && this.now() - read < withinMs) return true
     // Read before this host started: the home keeps it, at most an hour behind the last read.
     let kept: number | null = null
     try {
-      kept = Date.parse(this.options.store.readAt(target) ?? '')
+      kept = Date.parse((await this.options.store.readAt(target)) ?? '')
     } catch (error) {
       this.options.log?.(`Review ${id}: when it was last read could not be read, so it is kept as in use: ${messageOf(error)}`)
       return true
@@ -1693,6 +1707,7 @@ export class Reviews {
 
   /** Notes a read of a review, and keeps it in the home at most once an hour, so a restart knows it too. */
   private noteRead(id: string) {
+    if (this.removing.has(id)) return
     const now = this.now()
     this.readAt.set(id, now)
     const kept = this.readKept.get(id)
@@ -1707,6 +1722,7 @@ export class Reviews {
 
   /** CLI navigation may only read the currently offered saved graph. No head probe, fetch, review start or rebuild. */
   private exactPrepared(id: string, head: string): {prepared: Prepared; status: ReviewStatus} {
+    if (this.removing.has(id)) throw new Unavailable('This review is being removed.')
     const target=this.target(id), status=this.status(id)
     const row=this.list().reviews.find(item=>item.id===id)
     const prepared=this.options.store.latest(target)
@@ -1837,7 +1853,7 @@ export class Reviews {
     const key=draftRevisionKey(review.id,review.change.head,review.snapshot,review.change.item)
     const draft=saved.drafts?.[key]??(saved.draft?.binding&&draftKeyOf(saved.draft.binding)!==key?null:saved.draft)
     return {
-      review: this.shown(target, prepared),
+      review: this.shown(target, prepared, true),
       notes: {entries:saved.entries,draft},
       status: { ...status, stale: status.stale || (status.head != null && status.head !== review.change.head && status.landing?.state !== 'refreshing'), ...(assessment ? { assessment } : {}) },
       ...(assessments ? { assessment: showAssessment ? assessments.read(target, review.change.head, review.change.base) : null } : {}),
@@ -2014,10 +2030,11 @@ export class Reviews {
    * Removes a review from the app: every map built for it, its change reviews and its notes leave the home, and it
    * leaves the list. Refused while it is being prepared or reviewed. Preparing it again builds it from nothing.
    */
-  remove(id: string): { id: string; removed: true } {
+  async remove(id: string): Promise<{ id: string; removed: true }> {
     const target = this.target(id)
-    if (this.preparing(id) || this.options.assessments?.busy(target)) throw new Unavailable('This review is being prepared. Wait for it to finish, then remove it.')
-    this.options.store.remove(target)
+    if (this.preparing(id) || this.carrying.has(id) || this.options.assessments?.busy(target)) throw new Unavailable('This review is being prepared. Wait for it to finish, then remove it.')
+    this.removing.add(id)
+    try { await this.options.store.remove(target) } finally { this.removing.delete(id) }
     this.options.assessments?.forget(target)
     // A pending automatic re-review is removed too, until another push changes its head.
     const observed = this.observationFor(target)

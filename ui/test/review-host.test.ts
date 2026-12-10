@@ -285,3 +285,37 @@ test('sample source is explicit and does not issue host commands; host identitie
   assert.equal(memory.getState().of(sample.getState().review!).draft?.text, 'Sample only')
   sample.dispose(); host.dispose()
 })
+
+test('a revision-only refresh coalesces gets and preserves draft and story navigation', async () => {
+  let revision = 0
+  let gets = 0
+  const calls: string[] = []
+  const memory = createReviewMemory()
+  const command = (async (name: string) => {
+    calls.push(name)
+    const status = { ...ready, presentationRevision: revision }
+    if (name === 'review.get') {
+      gets++
+      return { ...opened(), review: { ...review, notices: [String(revision)] }, status }
+    }
+    return status
+  }) as ReviewCommands
+  const loader = createReviewLoader({ id: review.id, scope: 'test', memory, command })
+  await loader.load()
+  const first = loader.getState().review!
+  memory.getState().setDraft(first, { intent: 'comment', text: 'My draft' })
+  const progress = { step: 'step-two', seen: ['step-one'], revealed: ['node'] }
+  memory.getState().saveProgress(first, progress)
+  await loader.saveNotes()
+  revision++
+  await loader.look() // keeping a status alone has not fetched its presentation
+  await Promise.all([loader.check(), loader.check(), loader.check()])
+  await loader.check()
+  const shown = loader.getState().review!
+  assert.deepEqual(shown.notices, ['1'])
+  assert.deepEqual(memory.getState().of(shown).progress, progress)
+  assert.equal(memory.getState().of(shown).draft?.text, 'My draft')
+  assert.equal(gets, 2)
+  assert.ok(!calls.includes('review.prepare'))
+  loader.dispose()
+})

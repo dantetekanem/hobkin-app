@@ -5,7 +5,7 @@
  * the host's command when one is named, else to the folders of the changed files. Only a tree that is a worktree of the
  * same repository is ever touched; any other folder at that place is left alone.
  */
-import { existsSync, realpathSync, statfsSync } from 'node:fs'
+import { access, realpath, statfs } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { scrubText } from '#shared/integrations/redact.ts'
 import { runProgram } from '../../../packages/change-review/src/git.ts'
@@ -19,8 +19,9 @@ const FULL_COMMIT = /^[0-9a-f]{40}$/
 const UNSAFE = /^-|[*?[\]\\!:]/
 
 /** Free bytes for a new tree where it is made. */
-const freeIn = (folder: string) => {
-  const stats = statfsSync(folder)
+const exists = (path: string) => access(path).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error })
+const freeIn = async (folder: string) => {
+  const stats = await statfs(folder)
   return stats.bavail * stats.bsize
 }
 
@@ -33,7 +34,7 @@ export async function readyHostTree({ tree, repo, base, head, program = runProgr
   base: string
   head: string
   program?: typeof runProgram
-  freeBytes?: (folder: string) => number
+  freeBytes?: (folder: string) => number | Promise<number>
 }): Promise<string> {
   const env = { ...process.env, ...tree.env, GIT_TERMINAL_PROMPT: '0' }
   const words = (command: readonly string[]) =>
@@ -51,16 +52,16 @@ export async function readyHostTree({ tree, repo, base, head, program = runProgr
   }
   const git = (cwd: string, ...args: string[]) => run(cwd, ['git', '-C', cwd, ...args], `git ${args[0]}`).then((out) => out.trim())
 
-  if (!existsSync(tree.path)) {
-    const free = freeBytes(existsSync(tree.makeIn) ? tree.makeIn : dirname(tree.makeIn))
+  if (!(await exists(tree.path))) {
+    const free = await freeBytes(await exists(tree.makeIn) ? tree.makeIn : dirname(tree.makeIn))
     if (free < tree.leastFreeGb * GB) throw new Error(`A new review tree needs ${tree.leastFreeGb} GB free in ${tree.makeIn}, and ${Math.floor(free / GB)} GB are.`)
     await run(tree.makeIn, tree.make, 'make command')
-    if (!existsSync(tree.path)) throw new Error(`The review tree's make command did not make ${tree.path}.`)
+    if (!(await exists(tree.path))) throw new Error(`The review tree's make command did not make ${tree.path}.`)
   }
   // Only a worktree of the same repository, never the repository itself: any other folder there is left alone.
-  const commonOf = async (folder: string) => realpathSync(resolve(folder, await git(folder, 'rev-parse', '--git-common-dir')))
+  const commonOf = async (folder: string) => realpath(resolve(folder, await git(folder, 'rev-parse', '--git-common-dir')))
   const same = await Promise.all([commonOf(tree.path), commonOf(repo)]).then(([a, b]) => a === b, () => false)
-  if (!same || realpathSync(tree.path) === realpathSync(repo)) throw new Error(`${tree.path} is not a worktree of ${repo}, so it is left alone.`)
+  if (!same || (await realpath(tree.path)) === (await realpath(repo))) throw new Error(`${tree.path} is not a worktree of ${repo}, so it is left alone.`)
 
   await git(tree.path, 'checkout', '--quiet', '--detach', '--force', head)
   // Untracked files an earlier review left go. Ignored ones, such as an install, stay.

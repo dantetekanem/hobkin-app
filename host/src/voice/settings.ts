@@ -13,6 +13,32 @@ import {
   type VoiceThinkingLevel,
 } from '#shared/protocol/voice.ts'
 
+/** Host-local only. Never accepted from or returned to the settings RPC. */
+export interface StoredVoiceProxyConfig {
+  wsUrl?: string
+  model?: string
+  tokenEnv?: string
+  tokenCommand?: string[]
+  headers?: Record<string, string>
+}
+
+function readProxy(raw: unknown): StoredVoiceProxyConfig | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const values = raw as Record<string, unknown>
+  const proxy: StoredVoiceProxyConfig = {}
+  for (const key of ['wsUrl', 'model', 'tokenEnv'] as const) {
+    const value = values[key]
+    if (typeof value === 'string' && value.trim()) proxy[key] = value.trim()
+  }
+  if (Array.isArray(values.tokenCommand) && values.tokenCommand.length && values.tokenCommand.every((arg) => typeof arg === 'string' && arg.trim())) {
+    proxy.tokenCommand = values.tokenCommand
+  }
+  if (values.headers && typeof values.headers === 'object' && !Array.isArray(values.headers)) {
+    proxy.headers = Object.fromEntries(Object.entries(values.headers).filter((entry) => typeof entry[1] === 'string'))
+  }
+  return proxy
+}
+
 export interface StoredVoiceConfig {
   /** Undefined until the user explicitly toggles Voice Mode in Settings. */
   enabled?: boolean
@@ -21,6 +47,7 @@ export interface StoredVoiceConfig {
   personality?: string
   apiKey?: string
   opRef?: string
+  proxy?: StoredVoiceProxyConfig
 }
 
 function keyHintOf(apiKey: string | undefined): string | null {
@@ -54,6 +81,7 @@ export class VoiceSettingsFile {
       const apiKey = typeof parsed.apiKey === 'string' && parsed.apiKey.trim() ? parsed.apiKey.trim() : undefined
       const opRef = typeof parsed.opRef === 'string' && parsed.opRef.trim() ? parsed.opRef.trim() : undefined
       const personality = sanitizeVoicePersonality(parsed.personality) || undefined
+      const proxy = readProxy(parsed.proxy)
       return {
         ...(typeof parsed.enabled === 'boolean' ? { enabled: parsed.enabled } : {}),
         voice: isVoiceName(parsed.voice) ? parsed.voice : VOICE_NAME_DEFAULT,
@@ -61,6 +89,7 @@ export class VoiceSettingsFile {
         ...(personality ? { personality } : {}),
         ...(apiKey ? { apiKey } : {}),
         ...(opRef ? { opRef } : {}),
+        ...(proxy ? { proxy } : {}),
       }
     } catch {
       return { voice: VOICE_NAME_DEFAULT, thinking: VOICE_THINKING_DEFAULT }

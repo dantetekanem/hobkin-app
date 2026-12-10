@@ -50,7 +50,7 @@ function workPromptOf({ purpose, workPrompt }) {
   const standsInForPurpose = goalPrompts[purpose] === workPrompt;
   return standsInForPurpose ? workPrompt : null;
 }
-const usesTools = purpose => purpose === undefined || purpose === 'compatibility-check' || purpose === 'durable' || workPurposes.includes(purpose);
+const usesTools = purpose => purpose === undefined || purpose === 'compatibility-check' || purpose === 'durable' || purpose === 'voice-companion' || workPurposes.includes(purpose);
 const prompt = name => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), 'utf8');
 /** What a background check is told, with native browser guidance only when opted in. */
 export const backgroundDirections = ({ nativeBrowser = false } = {}) =>
@@ -120,6 +120,7 @@ function launcherExtensions(request) {
     loadSkillExtension,
     codeToolGuardExtension,
     cacheNoticeExtension,
+    ...(request.hasIntegrations === true ? [integrationExtension] : []),
     ...(request.untilDone === true ? [doneExtension] : []),
     ...(request.schedules === true ? [scheduleExtension] : []),
   ];
@@ -193,14 +194,15 @@ export function buildInvocation(request, root) {
     throw Error('Invalid harness request identity, cwd or bounded prompt.');
   }
   if (!warm) assertPromptBytes(request.prompt, maxPromptBytes, 'harness prompt');
-  if (request.purpose !== undefined && !['migration-repair', 'reflection', 'compatibility-check', 'humanizer', 'short-report', 'catch-up', 'dream', 'dream-step', 'durable', ...workPurposes].includes(request.purpose)) {
+  if (request.purpose !== undefined && !['migration-repair', 'reflection', 'compatibility-check', 'humanizer', 'short-report', 'catch-up', 'dream', 'dream-step', 'durable', 'voice-companion', ...workPurposes].includes(request.purpose)) {
     throw Error('Unsupported harness purpose.');
   }
   if (workPromptOf(request) === null) throw Error('Unsupported work prompt.');
   const durable = request.purpose === 'durable';
   if (warm && !durable) throw Error('Only a durable conversation starts its process ahead of a turn.');
-  if (durable && request.directions !== undefined && (typeof request.directions !== 'string' || !request.directions.trim())) {
-    throw Error('Invalid durable directions.');
+  const companion = request.purpose === 'voice-companion';
+  if ((durable || companion) && request.directions !== undefined && (typeof request.directions !== 'string' || !request.directions.trim())) {
+    throw Error(`Invalid ${request.purpose} directions.`);
   }
   const isWork = workPurposes.includes(request.purpose);
   const noTools = !usesTools(request.purpose);
@@ -214,8 +216,10 @@ export function buildInvocation(request, root) {
       ? applyBrowserPrompt(prompt('session-job'), 'session-job', nativeBrowser)
       : isWork || request.purpose === undefined
         ? applyBrowserPrompt(prompt('background'), 'background', nativeBrowser)
-        : prompt(request.purpose);
+        : companion ? request.directions ?? 'Perform a read-only lookup and give a concise spoken answer.' : prompt(request.purpose);
   if (!isAbsolute(request.sessionFile ?? '')) throw Error('Pi requires an explicit job session file.');
+  // The companion adds the home's skill picks without suppressing normal Pi/launcher skill discovery.
+  const skills = noTools ? [] : skillArguments(root);
   const args = [
     '--mode', 'rpc',
     '--session', request.sessionFile,
@@ -229,9 +233,9 @@ export function buildInvocation(request, root) {
       '--no-context-files', '--no-approve',
       '--system-prompt', system,
     ] : [
-      ...extensionArguments(request.extensions), ...launcherExtensions(request), ...(durable && request.ownedParent === true ? ['--extension', ownedParentExtension] : []), ...launcherTools(request), ...skillArguments(root), '--append-system-prompt', system,
-      // Work keeps the launcher's normal project-trust decision.
-      ...(isWork ? [] : ['--approve']),
+      ...extensionArguments(request.extensions), ...launcherExtensions(request), ...(durable && request.ownedParent === true ? ['--extension', ownedParentExtension] : []), ...launcherTools(request), ...(companion ? skills.filter(arg => arg !== '--no-skills') : skills), '--append-system-prompt', system,
+      // Work and voice lookups keep the launcher's normal project-trust decision.
+      ...(isWork || companion ? [] : ['--approve']),
     ]),
     ...(isWork ? ['--append-system-prompt', prompt(workPromptOf(request))] : []),
     ...(lives && request.humanFacingWriting ? ['--append-system-prompt', request.humanFacingWriting] : []),
@@ -271,7 +275,7 @@ export const namingExtensions = run => async (request, options) => {
 
 /** The kind of run the outward guard records each outward call under (075-chief-of-staff S17). A session job is the run that lives until it is done. */
 function outwardRunKind({ purpose, untilDone }) {
-  if (purpose === 'durable') return 'durable';
+  if (purpose === 'durable' || purpose === 'voice-companion') return 'durable';
   if (workPurposes.includes(purpose)) return 'work';
   if (untilDone === true) return 'session';
   return 'routine';
@@ -547,7 +551,8 @@ async function startAndKeep(request, { invocation, env, key, result, startProces
 export async function runHarness(request, { spawnProcess = spawn, startProcess = startRpcProcess, readCompaction = piCompactionSettings, maxOutputBytes = MAX_LEFT_OUT_BYTES, onEvent = () => {}, onReady = () => {}, onIdle = () => {}, onWoken = () => {}, onControl = () => {}, continueWork, metricsRoot, ownedScope, schedules, memories, integrations, turn, keepIdleMs = KEPT_IDLE_MS, teamsDir = defaultTeamsDir(), teamsCheckMs = TEAMS_CHECK_MS, commandGraceMs = COMMAND_GRACE_MS, now = Date.now } = {}) {
   // Before anything else, so a turn nobody timed still counts its process start.
   const entered = Date.now();
-  const invocation = buildInvocation(request, metricsRoot);
+  const launcherOffer = request.launcher && integrations?.offer;
+  const invocation = buildInvocation(launcherOffer ? { ...request, hasIntegrations: true } : request, metricsRoot);
   if (!Number.isInteger(maxOutputBytes) || maxOutputBytes < 1) throw Error('Invalid harness bounds.');
   const result = {
     id: request.id,
@@ -564,7 +569,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   // What hobkin gives this run's own process, such as a durable hobkin's turn token (`hobkin-tell.mjs`), and what has
   // every agent the run spawns follow the user's directions (`agent-directions-extension.mjs`).
   const providerEnv = request.launcher ? {} : providerExtensionBinding(request.providerExtensions, request.model, usesTools(request.purpose) ? request.extensions : []).env;
-  const env = { ...piEnvironment(request.launcher), ...AGENTS_ENVIRONMENT, ...request.env, ...providerEnv, ...(durable ? { PI_TEAMS_PARENT_CONTROLS: '1' } : {}) };
+  const env = { ...piEnvironment(request.launcher), ...AGENTS_ENVIRONMENT, ...request.env, ...providerEnv, ...(launcherOffer ? integrationEnvironment(launcherOffer) : {}), ...(durable ? { PI_TEAMS_PARENT_CONTROLS: '1' } : {}) };
   // Everything a durable turn's process starts with. The conversation's next turn reuses it only when all of it is the same.
   const key = durable && JSON.stringify([invocation.command, invocation.args, request.cwd, env]);
   if (request.warm === true) {

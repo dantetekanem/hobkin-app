@@ -29,6 +29,8 @@ const THINKING_LABELS: Record<VoiceThinkingLevel, string> = {
 
 function sourceNote(source: VoiceKeySource | null, keyHint: string | null): string {
   switch (source) {
+    case 'proxy':
+      return 'Using the configured local proxy.'
     case 'settings':
       return keyHint ? `Using key saved in Hobkin settings (${keyHint}).` : 'Using key saved in Hobkin settings.'
     case 'zshrc':
@@ -179,7 +181,7 @@ export function VoiceTile() {
                     void handleSaveKey()
                   }
                 }}
-                placeholder={hasStoredKey ? `Saved (${keyHint ?? '••••'}) — paste to replace` : 'Paste Gemini API key…'}
+                placeholder={hasStoredKey ? `Saved (${detectedSource === 'proxy' ? '••••' : keyHint ?? '••••'}) — paste to replace` : 'Paste Gemini API key…'}
                 className="h-9 min-w-0 flex-1 rounded-xl border border-input bg-background px-3 text-[12.5px] text-foreground placeholder:text-muted-foreground/70 outline-none focus-visible:border-ring"
               />
               <Button
@@ -207,7 +209,7 @@ export function VoiceTile() {
               ) : null}
             </div>
             <p className="text-[11.5px] text-muted-foreground">
-              {sourceNote(detectedSource, keyHint)} Stored owner-only in <code className="text-[11px]">~/.hobkin/voice.json</code>; also reads <code className="text-[11px]">GEMINI_API_KEY</code> from <code className="text-[11px]">~/.zshrc</code>.
+              {sourceNote(detectedSource, keyHint)} {detectedSource !== 'proxy' && <>Stored owner-only in <code className="text-[11px]">~/.hobkin/voice.json</code>; also reads <code className="text-[11px]">GEMINI_API_KEY</code> from <code className="text-[11px]">~/.zshrc</code>.</>}
             </p>
           </div>
 

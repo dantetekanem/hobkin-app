@@ -40,6 +40,7 @@ export interface ConnectionOptions {
   schedule?: (run: () => void, ms: number) => void
   onMessage: (message: HostMessage) => void
   onLink: (link: Link) => void
+  onConfirmed?: (address: HostAddress, home: string) => void
 }
 
 /** A command the host refused, with its reason. */
@@ -65,6 +66,13 @@ interface Waiting {
 export class HostConnection {
   private readonly options: ConnectionOptions
   private socket: SocketLike | null = null
+  private confirmed: HostAddress | null = null
+
+  /** Only a hello on the current socket admits this address. Not part of the visible store. */
+  getLiveHostAddress(): HostAddress | null {
+    if (this.socket?.readyState !== undefined && this.socket.readyState !== 1) return null
+    return this.confirmed
+  }
   private revokeUiDrive?: () => void
   private readonly waiting = new Map<string, Waiting>()
   private readonly requestFailures = new Set<() => void>()
@@ -89,6 +97,7 @@ export class HostConnection {
 
   stop(): void {
     this.stopped = true
+    this.confirmed = null
     this.revokeUiDrive?.()
     this.socket?.close()
   }
@@ -107,24 +116,26 @@ export class HostConnection {
     const factory = this.options.createUiDrive
     const socket = create(`${address.url}/?token=${encodeURIComponent(address.token)}&${READS_PARAM}=tails,extend${factory ? '&ui=1' : ''}`)
     this.revokeUiDrive?.()
+    this.confirmed = null
     this.socket = socket
     const current = () => this.socket === socket && this.current(run)
     const windowDrive = factory ? new SocketUiDrive(factory, socket, current) : undefined
     this.revokeUiDrive = () => windowDrive?.dispose()
     socket.onmessage = ({ data }) => {
-      if (current()) this.receive(String(data), windowDrive)
+      if (current()) this.receive(String(data), address, windowDrive)
     }
     socket.onclose = () => {
       windowDrive?.dispose()
       if (this.socket !== socket) return
       this.revokeUiDrive = undefined
       this.socket = null
+      this.confirmed = null
       for (const { reject } of this.waiting.values()) reject(new CommandError('disconnected', 'Disconnected from hobkin.'))
       this.waiting.clear()
       if (this.current(run)) this.retry(run)
     }
     // An error is always followed by a close, which is where the retry starts.
-    socket.onerror = () => {}
+    socket.onerror = () => { if (current()) this.confirmed = null }
   }
 
   private retry(run: number): void {
@@ -138,7 +149,7 @@ export class HostConnection {
     }, wait)
   }
 
-  private receive(text: string, windowDrive?: SocketUiDrive): void {
+  private receive(text: string, address: HostAddress, windowDrive?: SocketUiDrive): void {
     let message: HostMessage
     try {
       message = JSON.parse(text) as HostMessage
@@ -152,6 +163,9 @@ export class HostConnection {
     }
     windowDrive?.observe(message)
     if (message.type === 'hello') {
+      // A fresh object identifies this confirmation even if a replacement has identical credentials.
+      this.confirmed = { ...address }
+      this.options.onConfirmed?.(this.confirmed, message.home)
       this.everOpen = true
       this.attempts = 0
     }

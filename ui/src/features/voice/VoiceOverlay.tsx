@@ -1,12 +1,14 @@
+import { createPortal } from 'react-dom'
 import { AnimatePresence, motion, type Transition } from 'motion/react'
 import { Check, Loader2, Mic, MicOff, Pause, Play, RefreshCw, SlidersHorizontal, Square, VolumeX, X } from 'lucide-react'
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type RefCallback } from 'react'
 import {
   VOICE_NAMES,
   VOICE_PERSONALITY_MAX_CHARS,
   VOICE_PERSONALITY_STARTERS,
   VOICE_PRESETS,
   VOICE_THINKING_LEVELS,
+  shortVoiceModelName,
   voicePresetOf,
   type VoicePhase,
 } from '#shared/protocol/voice.ts'
@@ -58,16 +60,37 @@ function ambientWashClass(phase: VoicePhase): string {
   }
 }
 
+/** A split/beside page offers the flex area *above* its Talk box to the frame's single sheet. */
+export const VoicePaneContext = createContext<{ owner: string | null; ref: RefCallback<HTMLDivElement> } | null>(null)
+export function useVoicePaneRef(owner: string | undefined) {
+  const pane = useContext(VoicePaneContext)
+  return pane && pane.owner === owner ? pane.ref : undefined
+}
+
+export const voiceSheetHeight = (areaAboveInput: number) => Math.floor(Math.max(0, areaAboveInput) * 0.85)
+
+export function voiceSheetScale(width: number, height: number) {
+  return {
+    orbSize: Math.max(0, Math.min(312, width - 32, Math.max(48, Math.floor((height - 120) * 0.55)))),
+    gap: Math.max(2, Math.min(10, Math.round((height - 150) / 45))),
+    transcriptHeight: Math.max(20, Math.min(96, Math.floor(height * 0.13))),
+  }
+}
+
 export interface VoiceOverlayProps {
   /** Extra top padding when mounted under the window's macOS traffic lights. */
   topInset?: boolean
+  /** The active conversation pane, or its exact flex area above Talk in split layouts. */
+  mount?: HTMLDivElement
+  /** While an agent page is loading, use its eventual width at the left edge of the frame. */
+  fallbackWidth?: number
 }
 
 /**
  * Translucent flurry-blurred hover screen that descends smoothly above the active conversation,
  * centering the refractive WebGL2 orb with two-way voice controls, live transcript, and tool chips.
  */
-export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
+export function VoiceOverlay({ topInset = false, mount, fallbackWidth }: VoiceOverlayProps) {
   const still = useStill()
   const open = useVoice((s) => s.open)
   const phase = useVoice((s) => s.phase)
@@ -83,6 +106,7 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
   const opRef = useVoice((s) => s.opRef)
   const transcript = useVoice((s) => s.transcript)
   const tools = useVoice((s) => s.tools)
+  const verifyingCompanion = useVoice((s) => Boolean((s as { verifyingCompanion?: boolean }).verifyingCompanion) || s.tools.some((t) => t.name === 'ask_companion' && t.status === 'running'))
   const settingsOpen = useVoice((s) => s.settingsOpen)
   const togglePause = useVoice((s) => s.togglePause)
   const interrupt = useVoice((s) => s.interrupt)
@@ -101,6 +125,29 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
   const [personalityDraft, setPersonalityDraft] = useState(personality)
   const transcriptRef = useRef<HTMLDivElement | null>(null)
 
+  const sheetRef = useRef<HTMLDivElement>(null)
+  const [size, setSize] = useState({ width: 360, height: 420 })
+  useLayoutEffect(() => {
+    const sheet = sheetRef.current
+    const pane = sheet?.parentElement
+    if (!open || !sheet || !pane) return
+    // In normal chat the log ends exactly where the entire Composer (including its status rows) begins.
+    // Its own resize accounts for changes to the composer, dock, hints and window, without watching messages.
+    const log = pane.matches('[data-chat-side]') ? pane.querySelector('[data-chat-transcript-target="main:main"]') : null
+    const measure = () => {
+      if (log) sheet.style.height = `${voiceSheetHeight(log.getBoundingClientRect().bottom - pane.getBoundingClientRect().top)}px`
+      const width = sheet.clientWidth, height = sheet.clientHeight
+      setSize(prev => prev.width === width && prev.height === height ? prev : { width, height })
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    if (log) observer.observe(log)
+    observer.observe(pane)
+    observer.observe(sheet)
+    return () => observer.disconnect()
+  }, [open, mount])
+  const { orbSize, gap, transcriptHeight } = voiceSheetScale(size.width, size.height)
+
   useEffect(() => {
     setPersonalityDraft(personality)
   }, [personality])
@@ -108,7 +155,7 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
   useEffect(() => {
     const el = transcriptRef.current
     if (el) el.scrollTop = el.scrollHeight
-  }, [transcript])
+  }, [transcript, settingsOpen, mount])
 
   // Local keyboard conveniences while Voice Mode is open:
   // - Escape closes ONLY Voice Mode's own inline settings drawer (never closes Voice Mode or the open agent).
@@ -148,16 +195,18 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
     else togglePause()
   }
 
-  return (
+  const sheet = (
     <AnimatePresence>
       {open ? (
         <motion.div
           key="voice-overlay"
+          ref={sheetRef}
+          style={{ width: mount ? undefined : fallbackWidth }}
           role="dialog"
           aria-label="Hobkin Voice Mode"
           data-voice-overlay
           data-ui-drive-overlay="voice"
-          className="select-none-chrome absolute inset-0 z-40 flex flex-col overflow-hidden"
+          className="select-none-chrome absolute inset-x-0 top-0 z-40 flex h-[85%] flex-col overflow-hidden rounded-b-[24px] border-b border-border/70 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.22)]"
           initial="away"
           animate="here"
           exit="away"
@@ -188,9 +237,10 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
           {/* Layer 3: Hover glass sheet descending gracefully from above. */}
           <motion.div
             className={cn(
-              'relative flex min-h-0 flex-1 flex-col justify-between px-4 pb-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]',
-              topInset ? 'pt-12' : 'pt-4',
+              'relative flex min-h-0 flex-1 flex-col overflow-y-auto px-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]',
+              topInset ? (size.height < 380 ? 'pt-8' : 'pt-12') : 'pt-3',
             )}
+            style={{ gap, paddingBottom: gap }}
             variants={stillVariants(
               {
                 away: { opacity: 0, transform: 'translateY(-84px) scale(0.965)', transition: sheetLeave },
@@ -199,9 +249,10 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
               still,
             )}
           >
+            {topInset && <div data-tauri-drag-region className="absolute inset-x-0 top-0 h-8" />}
             {/* Top floating status strip */}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 rounded-full border border-border/60 bg-surface/65 px-2.5 py-1 text-[11px] font-medium text-muted-foreground backdrop-blur-md">
+            <div className="flex shrink-0 items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2 whitespace-nowrap rounded-full border border-border/60 bg-surface/65 px-2.5 py-1 text-[11px] font-medium text-muted-foreground backdrop-blur-md">
                 <span
                   aria-hidden="true"
                   className={cn(
@@ -214,7 +265,7 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
                     phase === 'error' && 'bg-rose-400',
                   )}
                 />
-                <span className="text-foreground/90">{model}</span>
+                <span className="truncate text-foreground/90">{shortVoiceModelName(model)}</span>
                 <span className="opacity-75">· {voicePresetOf(voice).label}</span>
                 {keySource ? <span className="opacity-65">· {keySource === '1password' ? '1P' : keySource}</span> : null}
               </div>
@@ -244,6 +295,17 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
               </div>
             </div>
 
+            <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center">
+              <p role="status" aria-live="polite" className="text-[13px] font-medium tracking-wide text-foreground/90">
+                {phase === 'idle' && !canStart ? (configLoaded ? 'Voice disabled — enable in Settings' : 'Voice settings not loaded') : phaseLabel(phase, statusDetail)}
+              </p>
+              {verifyingCompanion && (
+                <span role="status" className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/45 bg-indigo-400/15 px-2.5 py-0.5 text-[12px] font-medium text-foreground">
+                  <Loader2 className="size-3 animate-spin" aria-hidden="true" /> Verifying with companion...
+                </span>
+              )}
+            </div>
+
             {/* Optional inline settings drawer */}
             <AnimatePresence>
               {settingsOpen ? (
@@ -253,7 +315,7 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
                   initial={still ? { opacity: 0 } : { opacity: 0, transform: 'translateY(-8px) scale(0.98)' }}
                   animate={{ opacity: 1, transform: 'translateY(0px) scale(1)', transition: { duration: 0.18, ease: [0.23, 1, 0.32, 1] } }}
                   exit={still ? { opacity: 0 } : { opacity: 0, transform: 'translateY(-6px) scale(0.98)', transition: { duration: 0.14 } }}
-                  className="mt-2 max-h-[64%] overflow-y-auto rounded-2xl border border-border/70 bg-surface/90 p-3 text-xs shadow-lg backdrop-blur-xl"
+                  className="min-h-16 flex-1 overflow-y-auto rounded-2xl border border-border/70 bg-surface/90 p-3 text-xs shadow-lg backdrop-blur-xl"
                 >
                   <div className="flex flex-col gap-2.5">
                     <div>
@@ -401,63 +463,59 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
             </AnimatePresence>
 
             {/* Centerpiece: Refractive WebGL2 Orb + live status + tool pills */}
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 py-2">
-              <motion.div
-                className="relative flex items-center justify-center"
-                variants={stillVariants(
-                  {
-                    away: { opacity: 0, transform: 'translateY(-22px) scale(0.92)', transition: sheetLeave },
-                    here: { opacity: 1, transform: 'translateY(0px) scale(1)', transition: orbArrive },
-                  },
-                  still,
-                )}
-              >
-                <VoiceOrb
-                  phase={phase}
-                  sampleLevels={sampleVoiceAudioLevels}
-                  onClick={handleOrbClick}
-                  disabled={phase === 'idle' && !canStart}
-                  size={312}
-                  className="cursor-pointer rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-400/70"
-                />
-              </motion.div>
+            <div className={cn('flex min-h-16 flex-1 flex-col items-center justify-center-safe overflow-y-auto', settingsOpen && phase !== 'error' && 'hidden')} style={{ gap }}>
+              {!settingsOpen && phase !== 'error' && (
+                <motion.div
+                  className="relative grid min-h-9 w-full flex-1 place-items-center [container-type:size]"
+                  variants={stillVariants(
+                    {
+                      away: { opacity: 0, transform: 'translateY(-22px) scale(0.92)', transition: sheetLeave },
+                      here: { opacity: 1, transform: 'translateY(0px) scale(1)', transition: orbArrive },
+                    },
+                    still,
+                  )}
+                >
+                  <VoiceOrb
+                    phase={phase}
+                    sampleLevels={sampleVoiceAudioLevels}
+                    onClick={handleOrbClick}
+                    disabled={phase === 'idle' && !canStart}
+                    size={orbSize}
+                    className="cursor-pointer rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-400/70"
+                  />
+                </motion.div>
+              )}
 
-              <div className="flex flex-col items-center gap-1.5 text-center">
-                <p role="status" aria-live="polite" className="text-[13px] font-medium tracking-wide text-foreground/90">
-                  {phase === 'idle' && !canStart ? (configLoaded ? 'Voice disabled — enable in Settings' : 'Voice settings not loaded') : phaseLabel(phase, statusDetail)}
-                </p>
-
-                {/* Live agent control activity chips */}
-                {tools.length > 0 ? (
-                  <div className="flex max-w-full flex-wrap items-center justify-center gap-1.5 px-2">
-                    {tools.map((tool) => (
-                      <span
-                        key={tool.id}
-                        className={cn(
-                          'inline-flex max-w-[260px] items-center gap-1.5 truncate rounded-full border px-2.5 py-0.5 text-[11px] backdrop-blur-md',
-                          tool.status === 'running' && 'border-indigo-400/40 bg-indigo-500/15 text-indigo-200',
-                          tool.status === 'done' && 'border-emerald-400/35 bg-emerald-500/12 text-emerald-200',
-                          tool.status === 'error' && 'border-rose-400/40 bg-rose-500/15 text-rose-200',
-                        )}
-                      >
-                        {tool.status === 'running' ? (
-                          <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden="true" />
-                        ) : tool.status === 'done' ? (
-                          <Check className="size-3 shrink-0" aria-hidden="true" />
-                        ) : (
-                          <X className="size-3 shrink-0" aria-hidden="true" />
-                        )}
-                        <span className="truncate">{tool.summary}</span>
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
+              {/* Live agent control activity chips */}
+              {phase !== 'error' && tools.length > 0 ? (
+                <div className={cn('flex max-w-full shrink-0 items-center justify-center-safe gap-1.5 px-2', size.height < 380 ? 'overflow-x-auto' : 'flex-wrap')}>
+                  {tools.map((tool) => (
+                    <span
+                      key={tool.id}
+                      className={cn(
+                        'inline-flex max-w-[260px] shrink-0 items-center gap-1.5 truncate rounded-full border px-2.5 py-0.5 text-[11px] backdrop-blur-md',
+                        tool.status === 'running' && 'border-indigo-400/40 bg-indigo-500/15 text-indigo-200',
+                        tool.status === 'done' && 'border-emerald-400/35 bg-emerald-500/12 text-emerald-200',
+                        tool.status === 'error' && 'border-rose-400/40 bg-rose-500/15 text-rose-200',
+                      )}
+                    >
+                      {tool.status === 'running' ? (
+                        <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden="true" />
+                      ) : tool.status === 'done' ? (
+                        <Check className="size-3 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <X className="size-3 shrink-0" aria-hidden="true" />
+                      )}
+                      <span className="truncate">{tool.summary}</span>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
 
               {/* Error & inline credential recovery */}
               {phase === 'error' && error ? (
-                <div className="mt-1 w-full max-w-[340px] rounded-2xl border border-rose-400/35 bg-surface/85 p-3 text-left text-[12px] text-foreground shadow-lg backdrop-blur-xl">
-                  <p className="leading-snug text-rose-200/95">{error}</p>
+                <div className="w-full max-w-[340px] shrink-0 rounded-2xl border border-rose-400/35 bg-surface/85 p-3 text-left text-[12px] text-foreground shadow-lg backdrop-blur-xl">
+                  <p role="alert" className="break-words leading-snug text-bad-fg">{error}</p>
                   {errorCode === 'missing_key' ? (
                     <div className="mt-2.5 flex flex-col gap-2">
                       <input
@@ -469,29 +527,18 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
                       />
                     </div>
                   ) : null}
-                  <div className="mt-2.5 flex items-center justify-end gap-2">
-                    {errorCode === 'missing_key' || errorCode === 'disabled' ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          end()
-                          useView.getState().openScreen('settings')
-                        }}
-                        className="rounded-full border border-border/70 bg-surface-2 px-3 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-surface"
-                      >
-                        Open Settings
-                      </button>
-                    ) : null}
+                  {errorCode === 'missing_key' || errorCode === 'disabled' ? (
                     <button
                       type="button"
-                      data-voice-control="retry"
-                      onClick={(event) => { if (event.nativeEvent.isTrusted) void retry() }}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/45 bg-emerald-400/15 px-3 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-emerald-400/25"
+                      onClick={() => {
+                        end()
+                        useView.getState().openScreen('settings')
+                      }}
+                      className="mt-2.5 rounded-full border border-border/70 bg-surface-2 px-3 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-surface"
                     >
-                      <RefreshCw className="size-3" aria-hidden="true" />
-                      Try again
+                      Open Settings
                     </button>
-                  </div>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -499,7 +546,8 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
               {transcript.length > 0 && phase !== 'error' ? (
                 <div
                   ref={transcriptRef}
-                  className="mt-1 max-h-24 w-full max-w-[360px] overflow-y-auto px-2 text-center text-[12px] leading-relaxed [mask-image:linear-gradient(to_bottom,transparent,black_24%,black)]"
+                  style={{ maxHeight: transcriptHeight }}
+                  className="w-full max-w-[360px] shrink-0 overflow-y-auto px-2 text-center text-[12px] leading-relaxed [mask-image:linear-gradient(to_bottom,transparent,black_24%,black)]"
                 >
                   {transcript.slice(-4).map((line) => (
                     <p
@@ -518,7 +566,8 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
 
             {/* Bottom floating frosted control dock */}
             <motion.div
-              className="flex flex-col items-center gap-2"
+              className="flex shrink-0 flex-col items-center"
+              style={{ gap }}
               variants={stillVariants(
                 {
                   away: { opacity: 0, transform: 'translateY(14px)', transition: sheetLeave },
@@ -530,11 +579,21 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
               <div className="flex items-center gap-2 rounded-full border border-border/65 bg-surface/75 px-2.5 py-1.5 shadow-lg backdrop-blur-xl">
                 {phase === 'idle' ? (
                   <button type="button" data-voice-control="start" disabled={!canStart} onClick={(event) => { if (event.nativeEvent.isTrusted && canStart) void start() }} className="rounded-full bg-surface-2 px-3.5 py-1.5 text-[12px] disabled:opacity-45">Start voice</button>
+                ) : phase === 'error' ? (
+                  <button
+                    type="button"
+                    data-voice-control="retry"
+                    onClick={(event) => { if (event.nativeEvent.isTrusted) void retry() }}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/45 bg-emerald-400/15 px-3 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-emerald-400/25"
+                  >
+                    <RefreshCw className="size-3" aria-hidden="true" />
+                    Try again
+                  </button>
                 ) : <button
                   type="button"
                   data-voice-control={paused ? 'resume' : 'pause'}
                   onClick={(event) => { if (!paused || event.nativeEvent.isTrusted) togglePause() }}
-                  disabled={phase === 'connecting' || phase === 'error'}
+                  disabled={phase === 'connecting'}
                   aria-label={paused ? 'Resume microphone' : 'Pause microphone'}
                   className={cn(
                     'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium transition-[background-color,color,transform] duration-150 ease-out active:scale-[0.97] disabled:opacity-45',
@@ -581,7 +640,7 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
                 </button>
               </div>
 
-              <div className="flex items-center gap-3 text-[11px] text-muted-foreground/75">
+              <div className={cn('flex items-center gap-3 text-[11px] text-muted-foreground/75', size.height < 380 && 'hidden')}>
                 <span className="inline-flex items-center gap-1">
                   {paused ? <MicOff className="size-3" aria-hidden="true" /> : <Mic className="size-3" aria-hidden="true" />}
                   {phase === 'idle' ? 'Microphone off' : <><Kbd>Space</Kbd> {paused ? 'resume' : 'pause'}</>}
@@ -596,4 +655,5 @@ export function VoiceOverlay({ topInset = false }: VoiceOverlayProps) {
       ) : null}
     </AnimatePresence>
   )
+  return mount ? createPortal(sheet, mount) : sheet
 }

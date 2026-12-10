@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import type { WebSocket } from 'ws'
+import type { VoiceClientEvent, VoiceHostEvent } from '#shared/protocol/voice.ts'
+import { VoiceBridge, type VoiceBridgeOptions } from '../src/voice/bridge.ts'
+import { GeminiKeyStore, type ResolvedGeminiKey } from '../src/voice/credentials.ts'
+import { GeminiLiveClient, type GeminiLiveOptions } from '../src/voice/gemini-live.ts'
+import { VoiceTranscriptStore } from '../src/voice/transcripts.ts'
+import type { VoiceHostSeat } from '../src/voice/tools.ts'
+
+const cloud = 'projects/test/locations/test/publishers/google/models/test-live'
+class Keys extends GeminiKeyStore {
+  calls: boolean[] = []
+  clears = 0
+  override async resolve(_opRef?: string, options?: { forceRefresh?: boolean }): Promise<ResolvedGeminiKey> {
+    this.calls.push(!!options?.forceRefresh)
+    return { source: 'proxy', apiKey: options?.forceRefresh ? 'fixture-fresh-token' : 'fixture-old-token', wsUrl: 'wss://voice.invalid/live',
+      authMode: 'bearer', headers: { 'X-Client': 'fixture' }, model: cloud }
+  }
+  override clear() { this.clears++ }
+}
+class Socket extends EventEmitter {
+  readyState = 1
+  sent: string[] = []
+  send(s: string) { this.sent.push(s) }
+  close() { this.readyState = 3; this.emit('close', 1000, Buffer.alloc(0)) }
+  remoteClose(code: number, reason = '') { this.readyState = 3; this.emit('close', code, Buffer.from(reason)) }
+  frame(obj: unknown) { this.emit('message', JSON.stringify(obj)) }
+  setup() { this.emit('open'); this.frame({ setupComplete: {} }) }
+}
+const tick = () => new Promise<void>(resolve => setImmediate(resolve))
+async function live(options: Partial<VoiceBridgeOptions> = {}, overrides: Partial<VoiceHostSeat> = {}) {
+  const keys = new Keys(), ui = new Socket(), upstream: Socket[] = [], configs: GeminiLiveOptions[] = []
+  const handshakes: Array<{ url: string; headers?: Record<string, string> }> = []
+  const bridge = new VoiceBridge({ seat: { home: tmpdir(), dataRoot: () => '/tmp/absent-voice-reconnect-fixture', listHobkins: async () => [], listRuns: () => [],
+    readHobkin: async () => { throw Error('No agent') }, startHobkin: async () => ({ id: 'abcd0011' }), sayHobkin: async () => {},
+    stopRun: async () => {}, endHobkin: async () => {}, sayRun: async () => {}, openScreen: () => {}, ...overrides },
+    keys, reconnectBaseDelayMs: 1, companionFlushMs: 8, updateFlushMs: 8, ...options,
+    createLiveClient: opts => {
+      const socket = new Socket(); upstream.push(socket); configs.push(opts)
+      return new GeminiLiveClient({ ...opts, createSocket: (url, headers) => { handshakes.push({ url, ...headers }); return socket } })
+    },
+  })
+  const control = (msg: VoiceClientEvent) => ui.emit('message', JSON.stringify(msg), false)
+  bridge.handleConnection(ui as unknown as WebSocket); control({ type: 'start', context: { screen: 'home', openAgent: null } }); await tick()
+  const events = () => ui.sent.filter(line => typeof line === 'string').map(line => JSON.parse(line) as VoiceHostEvent)
+  const first = upstream[0]!; first.setup()
+  return { bridge, ui, configs, upstream, first, keys, handshakes, events, control }
+}
+
+test('proxy options authenticate the handshake, preserve the full cloud model path, refresh once and redact both close and error diagnostics', async t => {
+  const logs: string[] = []
+  const h = await live({ log: line => logs.push(line) }); t.after(() => h.bridge.close())
+  assert.deepEqual(h.handshakes[0], { url: 'wss://voice.invalid/live', headers: { 'X-Client': 'fixture', Authorization: 'Bearer fixture-old-token' } })
+  assert.equal(JSON.parse(h.first.sent[0]!).setup.model, cloud)
+  h.first.remoteClose(4401, 'expired token: fixture-old-token'); await tick()
+  assert.equal(h.keys.clears, 1); assert.deepEqual(h.keys.calls, [false, true]); assert.equal(h.configs[1]?.model, cloud)
+  assert.equal(h.handshakes[1]?.headers?.Authorization, 'Bearer fixture-fresh-token')
+  h.upstream[1]!.setup(); const ready = h.events().filter(e => e.type === 'ready'); assert.deepEqual(ready.map(e => e.model), [cloud, cloud])
+  h.upstream[1]!.frame({ error: { message: 'Unauthorized: Bearer fixture-fresh-token' } }); await tick()
+  assert.deepEqual(h.keys.calls, [false, true]); assert.equal(h.keys.clears, 2); assert.equal(h.upstream.length, 2)
+  const error = h.events().filter(e => e.type === 'error').at(-1); assert.equal(error?.code, 'provider'); assert.match(error?.message ?? '', /reconnect/i)
+  assert.doesNotMatch(JSON.stringify([h.events(), logs]), /fixture-(fresh|old)-token/)
+})
+
+test('goAway waits for speech then rotates with a resumption handle, same session/transcript and guaranteed companion/agent delivery', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'voice-rotate-')), transcripts = new VoiceTranscriptStore(root)
+  let finish!: (s: string) => void
+  const h = await live({ transcripts, goAwayGraceMs: 500 }, { askCompanion: async () => new Promise(resolve => { finish = resolve }),
+    listHobkins: async () => [{ id: 'abcd0001', state: 'working', title: 'Check', turns: 1 }] })
+  t.after(async () => { h.bridge.close(); await transcripts.flush(); rmSync(root, { recursive: true, force: true }) })
+  const cb = h.configs[0]!.callbacks
+  cb.onToolCalls([{ id: 'a', name: 'ask_companion', args: { question: 'Check it' } }]); await tick()
+  h.first.frame({ sessionResumptionUpdate: { newHandle: 'resume-token', resumable: true } }); cb.onAudio(Buffer.alloc(8))
+  h.first.frame({ goAway: { timeLeft: '30s' } }); assert.equal(h.upstream.length, 1)
+  cb.onTurnComplete(); assert.equal(h.upstream.length, 2); assert.equal(h.configs[1]?.resumptionHandle, 'resume-token')
+  // Old callbacks arriving after replacement must not dispatch work, change phase, or create a third socket.
+  cb.onClose(1001, 'stale'); cb.onError('stale error'); assert.equal(h.upstream.length, 2)
+  finish('Verified through rotation'); h.bridge.observeHostState({ hobkins: [{ id: 'abcd0001', title: 'Check', state: 'waiting', turns: 2, last: { said: 'Agent result', at: 'now' } }] })
+  await delay(20); const second = h.upstream[1]!; assert.equal(second.sent.length, 0)
+  second.setup(); await delay(40)
+  assert.equal(JSON.parse(second.sent[0]!).setup.sessionResumption.handle, 'resume-token'); assert.equal(JSON.parse(second.sent[0]!).setup.model, cloud)
+  const spoken = second.sent.slice(1).join(' '); assert.match(spoken, /Verified through rotation/); assert.match(spoken, /Agent result/)
+  const ready = h.events().filter(e => e.type === 'ready'); assert.equal(ready.length, 2); assert.ok(ready[0]?.sessionId); assert.equal(ready[1]?.sessionId, ready[0]?.sessionId)
+  h.bridge.close(); await transcripts.flush()
+  const events = transcripts.read(ready[0]?.sessionId)?.events; assert.equal(events?.filter(e => e.type === 'session_start').length, 1)
+  assert.equal(events?.filter(e => e.type === 'session_reconnect')[0]?.resumed, true); assert.equal(events?.filter(e => e.type === 'companion_delivery')[0]?.status, 'done')
+})
+
+test('a goAway grace cap bounds waiting for a missing turnComplete; rejected handle before setup retries fresh', async t => {
+  const h = await live({ goAwayGraceMs: 8 }); t.after(() => h.bridge.close())
+  h.first.frame({ sessionResumptionUpdate: { newHandle: 'expired-handle', resumable: true } })
+  h.configs[0]!.callbacks.onAudio(Buffer.alloc(8)); h.first.frame({ goAway: {} }); await delay(25)
+  assert.equal(h.upstream.length, 2); assert.equal(h.configs[1]?.resumptionHandle, 'expired-handle')
+  h.upstream[1]!.remoteClose(1008, 'Invalid session resumption handle'); await tick()
+  assert.equal(h.upstream.length, 3); assert.equal(h.configs[2]?.resumptionHandle, null)
+  h.upstream[2]!.setup(); assert.deepEqual(JSON.parse(h.upstream[2]!.sent[0]!).setup.sessionResumption, {}); assert.equal(h.events().at(-1)?.type, 'phase')
+})
+
+test('server-initiated 1000 and 1001 reconnect and preserve pause, while true client stop fences old tools, callbacks and timers', async t => {
+  let signal!: AbortSignal
+  const h = await live({}, { askCompanion: async req => { signal = req.signal!; return new Promise(() => {}) } }); t.after(() => h.bridge.close())
+  h.configs[0]!.callbacks.onToolCalls([{ id: 'long', name: 'ask_companion', args: { question: 'Lookup' } }]); await tick()
+  h.control({ type: 'pause', paused: true })
+  for (const [i, code] of [1000, 1001].entries()) {
+    h.upstream[i]!.remoteClose(code); await delay(15); h.upstream[i + 1]!.setup()
+    assert.equal(h.events().filter(e => e.type === 'phase').at(-1)?.phase, 'paused'); assert.equal(signal.aborted, false)
+  }
+  h.control({ type: 'stop' }); assert.equal(signal.aborted, true); const count = h.events().length
+  h.configs[2]!.callbacks.onClose(1000, 'late'); await tick(); assert.equal(h.upstream.length, 3); assert.equal(h.events().length, count)
+})
+
+test('consecutive reconnects exhaust the budget instead of leaving a listening phase; a healthy connection resets that budget', async t => {
+  const h = await live({ healthyResetMs: 40 }); t.after(() => h.bridge.close())
+  const rotate = async () => { const before = h.upstream.length; h.upstream.at(-1)!.remoteClose(1011, 'Upstream unavailable'); await delay(16); assert.equal(h.upstream.length, before + 1); h.upstream.at(-1)!.setup() }
+  for (let i = 0; i < 4; i++) await rotate()
+  await delay(65); for (let i = 0; i < 4; i++) await rotate()
+  assert.equal(h.upstream.length, 9); h.upstream.at(-1)!.remoteClose(1011, 'Upstream unavailable'); await delay(20)
+  assert.equal(h.upstream.length, 9); assert.equal(h.events().filter(e => e.type === 'phase').at(-1)?.phase, 'error')
+  assert.match(h.events().filter(e => e.type === 'error').at(-1)?.message ?? '', /reconnect/i)
+})
+
+test('personal key auth failure does not retry, and credential-resolution diagnostics are scrubbed before entering events', async t => {
+  const keys = new GeminiKeyStore({ env: { GEMINI_API_KEY: 'fixture-personal-token' }, fileExists: () => false })
+  const h = await live({ keys }); t.after(() => h.bridge.close())
+  h.first.frame({ error: { message: 'Unauthorized: fixture-personal-token' } }); await tick()
+  assert.equal(h.upstream.length, 1); assert.equal(h.events().filter(e => e.type === 'phase').at(-1)?.phase, 'error')
+  assert.doesNotMatch(JSON.stringify(h.events()), /fixture-personal-token/)
+  keys.resolve = async () => { throw Error('Failed Authorization: Bearer private-fixture-token') }
+  h.control({ type: 'start' }); await tick(); assert.equal(h.upstream.length, 1); assert.doesNotMatch(JSON.stringify(h.events()), /private-fixture-token/)
+})
+
+test('restarting on the same window socket aborts and fences a stale companion even when the provider reuses a tool id', async t => {
+  const signals: AbortSignal[] = [], completions: Array<(text: string) => void> = []
+  const h = await live({ companionFlushMs: undefined }, { askCompanion: req => { signals.push(req.signal!); return new Promise(resolve => completions.push(resolve)) } })
+  t.after(() => h.bridge.close())
+  const call = { id: 'reused', name: 'ask_companion', args: { question: 'Check' } }
+  h.configs[0]!.callbacks.onToolCalls([call]); await tick()
+  h.control({ type: 'start' }); await tick(); assert.equal(signals[0]?.aborted, true)
+  const second = h.upstream[1]!; second.setup(); h.configs[1]!.callbacks.onToolCalls([call]); await tick()
+  completions[0]!('OLD answer'); completions[1]!('NEW answer'); await tick(); assert.equal(signals[1]?.aborted, false)
+  // Production quiet-window default: do not speak immediately, then deliver without another provider turn.
+  assert.doesNotMatch(second.sent.join(' '), /NEW answer/); await delay(220)
+  assert.match(second.sent.join(' '), /NEW answer/); assert.doesNotMatch(second.sent.join(' '), /OLD answer/)
+  assert.equal(h.events().filter(e => e.type === 'tool' && e.status !== 'running').length, 1)
+})

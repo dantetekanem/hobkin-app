@@ -47,11 +47,11 @@ function programs(answer: (program: string, args: readonly string[]) => Partial<
   return { run, ran }
 }
 
-test('the lockfiles of a checkout are found at its top and in nested packages, never inside an install', (t) => {
+test('the lockfiles of a checkout are found at its top and in nested packages, never inside an install', async (t) => {
   const { tree } = project(t)
   mkdirSync(join(tree, 'node_modules/x'), { recursive: true })
   writeFileSync(join(tree, 'node_modules/x/bun.lock'), 'not a project')
-  assert.deepEqual(lockfilesIn(tree), [
+  assert.deepEqual(await lockfilesIn(tree), [
     { dir: '', file: 'bun.lock' },
     { dir: 'packages/inner', file: 'bun.lock' },
   ])

@@ -37,7 +37,7 @@ export function hostSource({ handed, macWindow, dev }: { handed: boolean; macWin
  * `host_address` command. In a plain browser during development there is no shell, so the UI asks the host itself.
  * The connection asks again before every attempt, so a host restarted on a new port is found.
  */
-export async function discoverHost(): Promise<HostAddress | null> {
+export async function discoverHost({ timeoutMs = 1500 }: { timeoutMs?: number } = {}): Promise<HostAddress | null> {
   const handed = (globalThis as { __HOBKIN_HOST__?: Handed }).__HOBKIN_HOST__
   // Vite sets import.meta.env. Code run without it, such as the tests in Node, is not a development page.
   const dev = import.meta.env?.DEV === true
@@ -48,7 +48,7 @@ export async function discoverHost(): Promise<HostAddress | null> {
   if (!handshake) return null
 
   try {
-    const answer = await fetch(handshake, { signal: AbortSignal.timeout(1500) })
+    const answer = await fetch(handshake, { signal: AbortSignal.timeout(timeoutMs) })
     return answer.ok ? ((await answer.json()) as HostAddress) : null
   } catch {
     return null

@@ -14,7 +14,7 @@
  * turn. This can let a change merge on a review that was not rebuilt, so it is strict.
  */
 import { execFile, spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { access, copyFile, mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { AssessmentSummary } from '#shared/review/assessment.ts'
@@ -298,10 +298,10 @@ export const runTests: TestRun = async (tree, files, signal) => {
 const NOT_COPIED = new Set(['summary.json', 'failed.json', 'restarted.json', USAGE_FILE])
 
 /** Written whole beside it, then put in place. */
-function writeWhole(file: string, text: string) {
+async function writeWhole(file: string, text: string) {
   const next = `${file}.${process.pid}.next`
-  writeFileSync(next, text, { mode: 0o600 })
-  renameSync(next, file)
+  await writeFile(next, text, { mode: 0o600 })
+  await rename(next, file)
 }
 
 /**
@@ -324,22 +324,22 @@ export interface CarriedCopy {
   at: string
 }
 
-export function copyCarried({ root, store, target, built, head, base, why, tests, at }: CarriedCopy): void {
+export async function copyCarried({ root, store, target, built, head, base, why, tests, at }: CarriedCopy): Promise<void> {
   const from = built.review.change.head
   const old = assessmentFolder(root, target, from)
-  const summary = JSON.parse(readFileSync(join(old, 'summary.json'), 'utf8')) as AssessmentSummary
+  const summary = JSON.parse(await readFile(join(old, 'summary.json'), 'utf8')) as AssessmentSummary
   const folder = assessmentFolder(root, target, head)
-  mkdirSync(folder, { recursive: true, mode: 0o700 })
+  await mkdir(folder, { recursive: true, mode: 0o700 })
   // Its model calls were paid for once, where it was built: the copy keeps a usage of its own, its test run.
-  for (const name of readdirSync(old)) {
-    if (NOT_COPIED.has(name) || !existsSync(join(old, name))) continue
-    copyFileSync(join(old, name), join(folder, name))
+  for (const name of await readdir(old)) {
+    if (NOT_COPIED.has(name)) continue
+    await copyFile(join(old, name), join(folder, name))
   }
-  writeWhole(join(folder, USAGE_FILE), JSON.stringify({ calls: [], carried: { from, tests, at } }))
+  await writeWhole(join(folder, USAGE_FILE), JSON.stringify({ calls: [], carried: { from, tests, at } }))
   const review: Review = { ...built.review, change: { ...built.review.change, head, base } }
-  store.write(target, review, built.files, { ...(built.meta ?? { storyBy: 'host' }), preparedAt: at })
+  await store.writeAsync(target, review, built.files, { ...(built.meta ?? { storyBy: 'host' }), preparedAt: at })
   // Last, so a review is never carried without its words.
-  writeWhole(join(folder, 'summary.json'), JSON.stringify({ ...summary, at, range: { base, head }, carried: { from: summary.carried?.from ?? from, why, tests } }))
+  await writeWhole(join(folder, 'summary.json'), JSON.stringify({ ...summary, at, range: { base, head }, carried: { from: summary.carried?.from ?? from, why, tests } }))
 }
 
 /** What a carry did: carried, from which commit and why, or not, and why, so the review is built again in its turn. */
@@ -379,8 +379,8 @@ export async function carryReview({
   const folder = assessmentFolder(root, target, from)
   let graph: unknown
   try {
-    if (!existsSync(join(folder, 'summary.json'))) return { carried: false, why: 'Its change review did not finish.' }
-    graph = JSON.parse(readFileSync(join(folder, 'graph.json'), 'utf8'))
+    if (!(await access(join(folder, 'summary.json')).then(() => true, () => false))) return { carried: false, why: 'Its change review did not finish.' }
+    graph = JSON.parse(await readFile(join(folder, 'graph.json'), 'utf8'))
   } catch {
     return { carried: false, why: 'Its change review cannot be read.' }
   }
@@ -389,7 +389,7 @@ export async function carryReview({
   try {
     const ran = await inTree(target, repo, head, (tree) => tests(tree, check.tests), check.base)
     if (!ran.passed) return { carried: false, why: `Its tests did not pass at ${head.slice(0, 7)}${ran.why ? `: ${ran.why}` : '.'}` }
-    copyCarried({ root, store, target, built, head, base: check.base, why: check.why, tests: check.tests.length, at: new Date(now()).toISOString() })
+    await copyCarried({ root, store, target, built, head, base: check.base, why: check.why, tests: check.tests.length, at: new Date(now()).toISOString() })
   } catch (error) {
     return { carried: false, why: `It could not be carried: ${error instanceof Error ? error.message : String(error)}` }
   }

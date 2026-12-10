@@ -1,7 +1,7 @@
 import { overlayOpen } from './key-page.ts'
 
 export function messageInput(): HTMLTextAreaElement | null {
-  return document.querySelector<HTMLTextAreaElement>('[data-chat-side] textarea')
+  return document.querySelector<HTMLTextAreaElement>('[data-chat-side] textarea[data-chat-draft-target="main:main"]')
 }
 
 let cancelEntry: (() => void) | undefined

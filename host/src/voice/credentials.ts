@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { VoiceKeySource } from '#shared/protocol/voice.ts'
+import type { StoredVoiceProxyConfig } from './settings.ts'
 
 const execFileAsync = promisify(execFileCallback)
 
@@ -15,6 +16,10 @@ const ENV_KEY_NAMES = ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENERATIVE_AI
 export interface ResolvedGeminiKey {
   apiKey: string
   source: VoiceKeySource
+  authMode?: 'query' | 'bearer'
+  wsUrl?: string
+  model?: string
+  headers?: Record<string, string>
 }
 
 export interface CredentialDeps {
@@ -24,6 +29,8 @@ export interface CredentialDeps {
   readTextSync?: (path: string) => string
   fileExists?: (path: string) => boolean
   runOp?: (bin: string, args: readonly string[], timeoutMs: number) => Promise<string>
+  runTokenCommand?: (bin: string, args: readonly string[], timeoutMs: number) => Promise<string>
+  readStoredProxy?: () => StoredVoiceProxyConfig | null
   readStoredKey?: () => string | null
   readStoredOpRef?: () => string | null
 }
@@ -95,9 +102,10 @@ function findOpBinary(env: Readonly<Record<string, string | undefined>>, fileExi
   return null
 }
 
-async function defaultRunOp(bin: string, args: readonly string[], timeoutMs: number): Promise<string> {
+async function runDirect(bin: string, args: readonly string[], timeoutMs: number): Promise<string> {
   const { stdout } = await execFileAsync(bin, [...args], {
     timeout: timeoutMs,
+    shell: false,
     maxBuffer: 1024 * 1024,
     windowsHide: true,
   })
@@ -150,14 +158,20 @@ async function readFromOnePassword(
   return key
 }
 
-/**
- * Resolves the Gemini API key in host memory only. Never logs or returns secrets to callers outside the host.
- * Resolution order:
- * 1. Explicit 1Password reference (`opRef`) if supplied by the user
- * 2. Process environment (`GEMINI_API_KEY` / `GOOGLE_API_KEY` / `GOOGLE_GENERATIVE_AI_API_KEY`)
- * 3. `~/.zshrc` export (picked up immediately even if added while Hobkin was already running)
- * 4. `HOBKIN_GEMINI_OP_REF` 1Password reference if set in the environment
- */
+function parseTokenCommand(raw?: string): string[] | undefined {
+  const value = raw?.trim()
+  if (!value) return undefined
+  if (!value.startsWith('[')) return value.split(/\s+/)
+  try {
+    const args: unknown = JSON.parse(value)
+    if (Array.isArray(args) && args.length && args.every((arg) => typeof arg === 'string' && arg.trim())) return args
+  } catch {
+    // Malformed argv: never interpret it as shell source.
+  }
+  return undefined
+}
+
+/** Prefer personal credentials; use the private proxy only when none are configured. */
 export class GeminiKeyStore {
   private cached: { cacheKey: string; resolved: ResolvedGeminiKey } | null = null
   private readonly deps: Required<CredentialDeps>
@@ -169,7 +183,9 @@ export class GeminiKeyStore {
       readText: deps.readText ?? ((p) => readFile(p, 'utf8')),
       readTextSync: deps.readTextSync ?? ((p) => readFileSync(p, 'utf8')),
       fileExists: deps.fileExists ?? existsSync,
-      runOp: deps.runOp ?? defaultRunOp,
+      runOp: deps.runOp ?? runDirect,
+      runTokenCommand: deps.runTokenCommand ?? runDirect,
+      readStoredProxy: deps.readStoredProxy ?? (() => null),
       readStoredKey: deps.readStoredKey ?? (() => null),
       readStoredOpRef: deps.readStoredOpRef ?? (() => null),
     }
@@ -177,6 +193,32 @@ export class GeminiKeyStore {
 
   clear(): void {
     this.cached = null
+  }
+
+  clearProxyCache(): void {
+    if (this.cached?.resolved.source === 'proxy') this.cached = null
+  }
+
+  private proxyConfig() {
+    const { env } = this.deps
+    const stored = this.deps.readStoredProxy()
+    const wsUrl = stored?.wsUrl || env.HOBKIN_VOICE_PROXY_URL?.trim()
+    if (!wsUrl) return null
+    try {
+      const url = new URL(wsUrl)
+      if (!['ws:', 'wss:'].includes(url.protocol) || !url.hostname || url.username || url.password || url.hash) return null
+    } catch {
+      return null
+    }
+    const tokenEnv = stored?.tokenEnv || env.HOBKIN_VOICE_PROXY_TOKEN_ENV?.trim()
+    const envToken = env[tokenEnv || 'HOBKIN_VOICE_PROXY_TOKEN']?.trim()
+    const tokenCommand = stored?.tokenCommand ?? parseTokenCommand(env.HOBKIN_VOICE_PROXY_TOKEN_CMD)
+    if (!tokenEnv && !envToken && !tokenCommand?.length) return null
+    return {
+      wsUrl, envToken, tokenEnv, tokenCommand,
+      model: stored?.model || env.HOBKIN_VOICE_PROXY_MODEL?.trim(),
+      headers: stored?.headers,
+    }
   }
 
   /** Fast non-interactive check of which key source is configured (never invokes `op` or Touch ID). */
@@ -198,83 +240,64 @@ export class GeminiKeyStore {
       }
     }
     if (this.deps.env.HOBKIN_GEMINI_OP_REF?.trim()) return '1password'
-    return null
+    return this.proxyConfig() ? 'proxy' : null
   }
 
-  async resolve(opRef?: string): Promise<ResolvedGeminiKey> {
-    const normalizedOpRef = opRef?.trim() || this.deps.readStoredOpRef()?.trim() || ''
-    const cacheKey = normalizedOpRef || '__default__'
-    if (this.cached && this.cached.cacheKey === cacheKey) {
-      return this.cached.resolved
-    }
-
-    // 1. Explicit 1Password item/reference requested by user or saved in settings.
-    if (normalizedOpRef) {
+  async resolve(opRef?: string, { forceRefresh = false }: { forceRefresh?: boolean } = {}): Promise<ResolvedGeminiKey> {
+    const resolveOp = async (ref: string): Promise<ResolvedGeminiKey> => {
+      if (!forceRefresh && this.cached?.resolved.source === '1password' && this.cached.cacheKey === ref) return this.cached.resolved
       try {
-        const apiKey = await readFromOnePassword(normalizedOpRef, this.deps.env, this.deps.fileExists, this.deps.runOp)
+        const apiKey = await readFromOnePassword(ref, this.deps.env, this.deps.fileExists, this.deps.runOp)
         const resolved: ResolvedGeminiKey = { apiKey, source: '1password' }
-        this.cached = { cacheKey, resolved }
+        this.cached = { cacheKey: ref, resolved }
         return resolved
       } catch (error) {
         if (error instanceof MissingGeminiKeyError) throw error
-        throw new MissingGeminiKeyError(
-          `Could not read Gemini key from 1Password (${normalizedOpRef}). Check Touch ID approval or item name.`,
-        )
+        throw new MissingGeminiKeyError('Could not read Gemini key from 1Password. Check Touch ID approval or item name.')
       }
     }
 
-    // 2. Key saved directly in Hobkin Voice settings (~/.hobkin/voice.json, 0600).
-    const storedKey = this.deps.readStoredKey()?.trim()
-    if (storedKey) {
-      const resolved: ResolvedGeminiKey = { apiKey: storedKey, source: 'settings' }
-      this.cached = { cacheKey, resolved }
-      return resolved
-    }
-
-    // 3. Process environment variables.
+    const ref = opRef?.trim() || this.deps.readStoredOpRef()?.trim()
+    if (ref) return resolveOp(ref)
+    const stored = this.deps.readStoredKey()?.trim()
+    if (stored) return { apiKey: stored, source: 'settings' }
     for (const name of ENV_KEY_NAMES) {
       const value = this.deps.env[name]?.trim()
-      if (value && !value.startsWith('op://')) {
-        const resolved: ResolvedGeminiKey = { apiKey: value, source: 'env' }
-        this.cached = { cacheKey, resolved }
-        return resolved
-      }
-      if (value?.startsWith('op://')) {
-        const apiKey = await readFromOnePassword(value, this.deps.env, this.deps.fileExists, this.deps.runOp)
-        const resolved: ResolvedGeminiKey = { apiKey, source: '1password' }
-        this.cached = { cacheKey, resolved }
-        return resolved
-      }
+      if (value) return value.startsWith('op://') ? resolveOp(value) : { apiKey: value, source: 'env' }
     }
-
-    // 3. Fresh read of ~/.zshrc so newly added `export GEMINI_API_KEY=...` works without restarting Hobkin.
     const zshrcPath = join(this.deps.home, '.zshrc')
     if (this.deps.fileExists(zshrcPath)) {
+      let parsed: ReturnType<typeof parseShellRcGeminiValue> = {}
       try {
-        const content = await this.deps.readText(zshrcPath)
-        const parsed = parseShellRcGeminiValue(content)
-        if (parsed.key) {
-          const resolved: ResolvedGeminiKey = { apiKey: parsed.key, source: 'zshrc' }
-          this.cached = { cacheKey, resolved }
-          return resolved
-        }
-        if (parsed.opRef) {
-          const apiKey = await readFromOnePassword(parsed.opRef, this.deps.env, this.deps.fileExists, this.deps.runOp)
-          const resolved: ResolvedGeminiKey = { apiKey, source: '1password' }
-          this.cached = { cacheKey, resolved }
-          return resolved
-        }
-      } catch (error) {
-        if (error instanceof MissingGeminiKeyError) throw error
-        // Ignore unreadable rc file and fall through.
+        parsed = parseShellRcGeminiValue(await this.deps.readText(zshrcPath))
+      } catch {
+        // Ignore unreadable rc file; never ignore failure resolving a configured reference.
       }
+      if (parsed.key) return { apiKey: parsed.key, source: 'zshrc' }
+      if (parsed.opRef) return resolveOp(parsed.opRef)
     }
+    const envRef = this.deps.env.HOBKIN_GEMINI_OP_REF?.trim()
+    if (envRef) return resolveOp(envRef)
 
-    // 4. Optional environment 1Password reference.
-    const envOpRef = this.deps.env.HOBKIN_GEMINI_OP_REF?.trim()
-    if (envOpRef) {
-      const apiKey = await readFromOnePassword(envOpRef, this.deps.env, this.deps.fileExists, this.deps.runOp)
-      const resolved: ResolvedGeminiKey = { apiKey, source: '1password' }
+    const proxy = this.proxyConfig()
+    if (proxy) {
+      const cacheKey = JSON.stringify(proxy)
+      if (!forceRefresh && this.cached?.resolved.source === 'proxy' && this.cached.cacheKey === cacheKey) return this.cached.resolved
+      let token = proxy.envToken
+      if ((!token || forceRefresh) && proxy.tokenCommand?.length) {
+        const [bin, ...args] = proxy.tokenCommand
+        try {
+          token = (await this.deps.runTokenCommand(bin!, args, 15_000)).trim()
+        } catch {
+          // A command error can contain its argv, stdout and stderr. Never propagate it.
+          throw new MissingGeminiKeyError('Could not fetch the configured voice proxy token.')
+        }
+      }
+      if (!token || /[\r\n]/.test(token)) throw new MissingGeminiKeyError('No usable voice proxy token was available.')
+      const resolved: ResolvedGeminiKey = {
+        apiKey: token, source: 'proxy', authMode: 'bearer', wsUrl: proxy.wsUrl,
+        ...(proxy.model ? { model: proxy.model } : {}), ...(proxy.headers ? { headers: proxy.headers } : {}),
+      }
       this.cached = { cacheKey, resolved }
       return resolved
     }
@@ -286,12 +309,28 @@ export class GeminiKeyStore {
 }
 
 /** Strips any occurrence of the active key from diagnostic text before it leaves the host. */
-export function redactSecret(text: string, secret?: string | null): string {
+export function redactSecret(text: string, secret?: string | null, format: 'text' | 'jsonl' = 'text'): string {
+  if (format === 'jsonl') {
+    // Match JSON string literals, not separators. A header or ?key= pattern must not swallow
+    // the next field, and a secret containing a quote/newline must match its unescaped value.
+    return text.replace(/"(?:[^"\\]|\\.)*"/g, (literal) => JSON.stringify(redactSecret(JSON.parse(literal) as string, secret)))
+  }
   let clean = text
   if (secret && secret.length >= 8) {
     clean = clean.split(secret).join('[redacted]')
   }
   return clean
     .replace(/(?:AIza|AQ\.)[0-9A-Za-z._-]{20,}/g, '[redacted]')
-    .replace(/[?&]key=[^&\s]+/gi, '?key=[redacted]')
+    .replace(/([?&]key=)[^&\s]+/gi, '$1[redacted]')
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [redacted]')
+    .replace(/Authorization:\s*[^\r\n]+/gi, 'Authorization: [redacted]')
+    .replace(/ya29\.[A-Za-z0-9._-]+|gh[pousr]_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]+|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, '[redacted]')
+}
+
+/** Auth rejection can be delivered as a WS close, HTTP status, or provider error text. */
+export function isAuthOrTokenError(code: number, messageOrReason: string): boolean {
+  if ([401, 403, 1008, 4401, 4403].includes(code)) return true
+  const reason = messageOrReason.replace(/[_-]+/g, ' ')
+  return /\b(?:401|403|1008)\b|unauthori[sz]ed|not authori[sz]ed|forbidden|unauthenticated|authentication|permission|access denied|auth(?:ori[sz]ation)? (?:error|failed|required)/i.test(reason)
+    || /(?:invalid|expired|revoked) (?:access |bearer |auth )?(?:api key|token|credential)|(?:token|credential|api key).*?(?:invalid|expired|revoked)/i.test(reason)
 }

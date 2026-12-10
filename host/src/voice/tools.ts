@@ -17,9 +17,10 @@ import {
   type VoiceHostEvent,
   type VoiceName,
   type VoiceReviewCursorEvent,
+  type VoiceReviewProgressSummary,
   type VoiceThinkingLevel,
 } from '#shared/protocol/voice.ts'
-import type { OpenedReview, ReviewCode, ReviewCursor, ReviewList, ReviewMap, ReviewStatus, VerdictPreview } from '#shared/review/status.ts'
+import type { OpenedReview, ReviewCode, ReviewCursor, ReviewList, ReviewListItem, ReviewMap, ReviewStatus, VerdictPreview } from '#shared/review/status.ts'
 import type { Verdict } from '#shared/review/verdict.ts'
 import { EFFORTS, type Effort, type TierId } from '#shared/tiers/tiers.ts'
 import {
@@ -29,6 +30,45 @@ import {
   warmReviewCache,
   type VoiceReviewCache,
 } from './review-intel.ts'
+
+import { redactSecret } from './credentials.ts'
+import { resolveVoiceCompanionCwd, VOICE_COMPANION_FAST_TIMEOUT_MS, VOICE_COMPANION_SMART_TIMEOUT_MS, VoiceCompanionCancelledError, VoiceCompanionTimeoutError } from './companion.ts'
+import type { RunSummary } from '#shared/protocol/snapshot.ts'
+
+export interface VoiceChatRow {
+  role: 'user' | 'assistant' | 'notice' | 'system'
+  text: string
+  at?: string
+  review?: string
+  reviewMerged?: boolean
+}
+
+export function voiceRecentChat(rows?: readonly unknown[] | null): VoiceChatRow[] {
+  const messages: VoiceChatRow[] = []
+  if (!Array.isArray(rows)) return messages
+  for (let i = rows.length - 1; i >= 0 && messages.length < 15; i--) {
+    const row: unknown = rows[i]
+    if (!row || typeof row !== 'object') continue
+    const { role, content, text: fallback, review, reviewMerged, at, cleared, dismissed } = row as Record<string, unknown>
+    if (cleared || dismissed || (role !== 'user' && role !== 'assistant' && role !== 'notice' && role !== 'system')) continue
+    const text = (typeof content === 'string' && content.trim()) || (typeof fallback === 'string' && fallback.trim())
+    if (!text) continue
+    const date = typeof at === 'number' ? new Date(at) : null
+    const timestamp = typeof at === 'string' ? at : date && Number.isFinite(date.getTime()) ? date.toISOString() : null
+    messages.push({ role, text, ...(timestamp ? { at: timestamp } : {}), ...(typeof review === 'string' && review ? { review } : {}), ...(reviewMerged === true ? { reviewMerged } : {}) })
+  }
+  return messages.reverse()
+}
+
+interface VoiceRun { id: string; title?: string; status?: string; kind?: string; cwd?: string; project?: string | RunSummary['work'] }
+export function voiceRuns(rows: ReadonlyArray<Partial<VoiceRun> & { run?: string; state?: string; work?: VoiceRun['project'] }>, runs?: readonly RunSummary[]): VoiceRun[] {
+  return rows.flatMap(item => {
+    const id = item.run ?? item.id
+    if (!id) return []
+    const snapshot = runs?.find(run => run.id === id)
+    return [{ id, status: item.state ?? item.status, project: item.work ?? item.project, title: item.title, kind: item.kind ?? snapshot?.kind, cwd: item.cwd ?? snapshot?.cwd }]
+  })
+}
 
 export interface GeminiFunctionDeclaration {
   name: string
@@ -86,10 +126,10 @@ export interface VoiceHostSeat {
     hobkin: { id: string; title: string; state: string; cwd: string; turns: number; run?: string | null }
     turns: Array<{ n: number; status: string; prompt?: string; answer?: string; error?: string }>
   }>
-  startHobkin: (args: { cwd: string; text: string; title?: string; tier: TierId; engine?: HobkinEngine }) => Promise<{ id: string; title?: string; run?: string }>
+  startHobkin: (args: { cwd: string; text?: string; title?: string; tier: TierId; engine?: HobkinEngine }) => Promise<{ id: string; title?: string; run?: string }>
   sayHobkin: (id: string, text: string) => Promise<{ started?: boolean; queued?: boolean; run?: string } | unknown>
   endHobkin: (id: string) => Promise<unknown>
-  listRuns: () => Array<{ id: string; title?: string; status?: string; kind?: string; project?: string }>
+  listRuns: () => VoiceRun[]
   stopRun: (runId: string) => Promise<unknown>
   sayRun: (runId: string, text: string) => Promise<unknown>
   /** Whether Hobkin's built-in native Canvas browser is opted in for agents and voice control (defaults to true if omitted in tests). */
@@ -117,9 +157,9 @@ export interface VoiceHostSeat {
     routines: Array<{ id: string; name?: string; enabled?: boolean }>
   }
   /** Companion reasoning brain (fast or high tier) for quick synthesis without heavy lifting inside voice. */
-  askCompanion?: (args: { depth: 'fast' | 'smart'; system: string; prompt: string; signal?: AbortSignal }) => Promise<string>
+  askCompanion?: (args: { depth: 'fast' | 'smart'; system: string; prompt: string; question?: string; contextText?: string; cwd?: string; projectOrFolder?: string; signal?: AbortSignal; timeoutMs?: number; allowActions?: boolean }) => Promise<string>
   /** Reads recent messages from the main chat underneath the voice overlay. */
-  recentChat?: () => Array<{ role: string; text: string }>
+  recentChat?: () => VoiceChatRow[]
   /** Optional display name of the user (from Hobkin profile). */
   userName?: () => string | null
   /** Interactive PR & finished-change review commands wired straight from Hobkin's review host. */
@@ -141,6 +181,12 @@ export interface VoiceHostSeat {
 
 /** Per-voice-session working state shared across tool calls (active review cursor, cached map & intel, cached verdict confirmation). */
 export interface VoiceToolSessionState {
+  lastAgentId?: string
+  lastAgentTitle?: string
+  lastAgentCwd?: string
+  lastAgentUpdatedAt?: number
+  lastScreenChangeAt?: number
+  reviewProgress?: Map<string, VoiceReviewProgressSummary>
   activeReviewId?: string
   activeReviewHead?: string
   activeReviewMap?: ReviewMap
@@ -225,26 +271,60 @@ export interface VoiceBrainSnapshot {
   memories?: ReadonlyArray<{ name: string; kind: string; description: string }>
   projects?: ReadonlyArray<{ slug: string; path: string }>
   agents?: ReadonlyArray<{ id: string; title: string; state: string; cwd?: string; turns?: number; last?: { status: string; said: string; at: string } | null }>
-  runs?: ReadonlyArray<{ id: string; title?: string; status?: string; kind?: string; project?: string }>
-  reviews?: ReadonlyArray<{
-    id: string
-    kind: 'change' | 'pull'
-    title: string
-    project: string
-    state: string
-    queueStatus: VoiceReviewQueueSummary['queueStatus']
-    waitingItsTurn: boolean
-    ahead?: number
-    queueReason?: string
-    phase?: string | null
-    percent?: number
-    now?: string
-  }>
-  recentChat?: ReadonlyArray<{ role: string; text: string }>
+  runs?: ReadonlyArray<VoiceRun>
+  reviews?: ReadonlyArray<ReturnType<typeof describeReviews>['reviews'][number]>
+  newestUnopenedReviewId?: string | null
+  recentChat?: ReadonlyArray<VoiceChatRow>
+}
+
+function progressFor(id: string, context?: VoiceActiveContext, state?: VoiceToolSessionState): VoiceReviewProgressSummary {
+  const stored = state?.reviewProgress?.get(id) ?? context?.reviewProgress?.[id]
+  const active = context?.openReview === id ? context.reviewState : null
+  const saved = active?.revision && stored?.revision && stored.revision !== active.revision ? undefined : stored
+  return {
+    reviewId: id,
+    opened: active?.opened ?? (context?.openReview === id || !!saved?.opened),
+    reviewedStepIds: active?.reviewedStepIds ?? saved?.reviewedStepIds ?? [],
+    seenNodeCount: active?.seenNodeCount ?? saved?.seenNodeCount ?? 0,
+    savedNoteCount: active?.savedNoteCount ?? saved?.savedNoteCount ?? 0,
+    currentStep: active?.step ?? saved?.currentStep ?? null,
+    currentStepId: active?.stepId ?? saved?.currentStepId ?? null,
+    totalSteps: active?.totalSteps ?? saved?.totalSteps,
+    revision: active?.revision ?? saved?.revision,
+  }
+}
+
+function describeReviews(items: ReviewListItem[], chat: readonly VoiceChatRow[], context?: VoiceActiveContext, state?: VoiceToolSessionState) {
+  const reviews = items.map(item => {
+    const { opened, reviewedStepIds, seenNodeCount, savedNoteCount, currentStep, currentStepId } = progressFor(item.id, context, state)
+    return { id: item.id, title: item.title, kind: item.kind, state: item.state, project: item.project, head: item.head,
+      ...summarizeReviewQueue(item), outdated: !!item.outdated, opened, reviewedStepIds, reviewedStepsCount: reviewedStepIds.length,
+      currentStep, currentStepId, seenNodeCount, savedNoteCount, readyAt: item.readyAt ?? item.preparedAt ?? null,
+      ...(item.assessment?.summary?.level ? { riskLevel: item.assessment.summary.level } : {}),
+      ...(item.assessment?.summary?.deploy ? { deploy: item.assessment.summary.deploy } : {}), ...(item.pr ? { pr: item.pr } : {}) }
+  })
+  const notices = chat.filter(m => (m.role === 'notice' || m.role === 'system') && m.review)
+  const merged = new Set(notices.filter(m => m.reviewMerged).map(m => m.review))
+  const candidates = new Map<string, { id: string; title: string; time: number; noticeOrder: number }>()
+  for (const r of reviews) {
+    if (r.state === 'ready' && !r.opened && !r.reviewedStepsCount && !merged.has(r.id)) {
+      candidates.set(r.id, { id: r.id, title: r.title, time: Date.parse(r.readyAt ?? '') || 0, noticeOrder: -1 })
+    }
+  }
+  for (const [noticeOrder, m] of notices.entries()) {
+    const id = m.review!
+    if (merged.has(id) || !/\bready\b/i.test(m.text)) continue
+    const progress = progressFor(id, context, state)
+    if (progress.opened || progress.reviewedStepIds.length || (reviews.some(r => r.id === id) && !candidates.has(id))) continue
+    const known = candidates.get(id)
+    candidates.set(id, { id, title: known?.title ?? m.text, time: Math.max(known?.time ?? 0, Date.parse(m.at ?? '') || 0), noticeOrder })
+  }
+  const newest = [...candidates.values()].sort((a, b) => b.time - a.time || b.noticeOrder - a.noticeOrder)[0]
+  return { reviews: reviews.map(r => ({ ...r, isNewestUnopened: r.id === newest?.id })), newestUnopenedReviewId: newest?.id ?? null, newestUnopenedTitle: newest?.title ?? null }
 }
 
 /** Gathers a fast local snapshot of Hobkin's live context so Voice Mode starts informed instead of amnesiac. */
-export async function gatherVoiceBrainSnapshot(seat: VoiceHostSeat): Promise<VoiceBrainSnapshot> {
+export async function gatherVoiceBrainSnapshot(seat: VoiceHostSeat, context?: VoiceActiveContext, state?: VoiceToolSessionState): Promise<VoiceBrainSnapshot> {
   const [memories, agents, reviewList] = await Promise.all([
     seat.listMemories?.().catch(() => []) ?? Promise.resolve([]),
     seat.listHobkins().catch(() => []),
@@ -254,30 +334,13 @@ export async function gatherVoiceBrainSnapshot(seat: VoiceHostSeat): Promise<Voi
   try {
     projects = readProjects(seat.dataRoot())
       .filter((p) => p.state === 'chosen' && p.path)
-      .slice(0, 20)
       .map((p) => ({ slug: p.slug, path: p.path! }))
   } catch {
     // Ignore when project store is empty.
   }
-  const recentChat = (seat.recentChat?.() ?? []).slice(-6)
-  const runs = seat.listRuns().slice(0, 12)
-  const reviews = (reviewList?.reviews ?? []).slice(0, 8).map((r) => {
-    const q = summarizeReviewQueue(r)
-    return {
-      id: r.id,
-      kind: r.kind,
-      title: r.title,
-      project: r.project,
-      state: r.state,
-      queueStatus: q.queueStatus,
-      waitingItsTurn: q.waitingItsTurn,
-      ...(q.ahead !== undefined ? { ahead: q.ahead } : {}),
-      ...(q.queueReason ? { queueReason: q.queueReason } : {}),
-      ...(q.phase ? { phase: q.phase } : {}),
-      ...(q.percent !== undefined ? { percent: q.percent } : {}),
-      ...(q.now ? { now: q.now } : {}),
-    }
-  })
+  const recentChat = (seat.recentChat?.() ?? []).slice(-15)
+  const runs = seat.listRuns()
+  const { reviews, newestUnopenedReviewId } = describeReviews(reviewList?.reviews ?? [], recentChat, context, state)
   const now = new Date().toLocaleString('en-US', {
     weekday: 'short',
     year: 'numeric',
@@ -285,17 +348,49 @@ export async function gatherVoiceBrainSnapshot(seat: VoiceHostSeat): Promise<Voi
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+    timeZoneName: 'short',
   })
   return {
     userName: seat.userName?.() ?? null,
     now,
     memories: memories.slice(0, 35).map((m) => ({ name: m.name, kind: m.kind, description: m.description })),
     projects,
-    agents: agents.slice(0, 15),
+    agents,
     runs,
-    reviews,
+    reviews: reviews.slice(0, 15),
+    newestUnopenedReviewId,
     recentChat,
   }
+}
+
+async function buildLiveCompanionContext(seat: VoiceHostSeat, context?: VoiceActiveContext, state?: VoiceToolSessionState) {
+  const fresh = await gatherVoiceBrainSnapshot(seat, context, state)
+  const id = normalizeHobkinId(undefined, context)
+  const agent = fresh.agents?.find(a => a.id === id) ?? fresh.runs?.find(r => r.id === id)
+  let cwd = agent?.cwd ?? (id && id === state?.lastAgentId ? state?.lastAgentCwd : undefined)
+  if (id && !cwd && context?.openAgent && hobkinOfAgent(context.openAgent)) cwd = (await seat.readHobkin(id).catch(() => null))?.hobkin.cwd
+  const contextText = JSON.stringify({ userName: fresh.userName, localTime: fresh.now, screen: context?.screen,
+    openReview: context?.openReview ? progressFor(context.openReview, context, state) : null,
+    openAgent: id ? { id, title: context?.openAgentTitle ?? agent?.title, cwd } : null,
+    agents: fresh.agents?.map(a => ({ ...a, ...(a.last ? { last: { ...a.last, said: truncate(a.last.said, 180) } } : {}) })),
+    runs: fresh.runs, reviews: fresh.reviews, newestUnopenedReviewId: fresh.newestUnopenedReviewId,
+    recentChat: fresh.recentChat?.map(m => ({ ...m, text: truncate(m.text, 400) })),
+  })
+  return { contextText, openAgentCwd: cwd, projects: fresh.projects }
+}
+
+export function clearActiveReview(state: VoiceToolSessionState): void {
+  for (const key of ['activeReviewId', 'activeReviewMap', 'reviewCache', 'activeReviewHead', 'activeReviewStep', 'activeReviewStepId',
+    'activeReviewStepIds', 'activeReviewTotalSteps', 'activeReviewStepOrder', 'activeReviewNode', 'lastFedReviewKey', 'lastVerdictPreview', 'lastVoiceMoveAt'] as const) delete state[key]
+}
+
+function rememberAgent(state: VoiceToolSessionState | undefined, id: string, title?: string, cwd?: string): void {
+  if (!state) return
+  if (state.lastAgentId !== id) { state.lastAgentTitle = undefined; state.lastAgentCwd = undefined }
+  state.lastAgentId = id
+  if (title) state.lastAgentTitle = title
+  if (cwd) state.lastAgentCwd = cwd
+  state.lastAgentUpdatedAt = Math.max(Date.now(), (state.lastScreenChangeAt ?? 0) + 1)
 }
 
 const VALID_TIERS: readonly TierId[] = ['fast', 'mid', 'high', 'max']
@@ -332,11 +427,13 @@ const CODE_SIDES = ['added', 'deleted'] as const
 export const VOICE_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
   {
     name: 'ask_companion',
-    description: 'Think deeply with Hobkin’s companion brain (fast model for quick analysis/synthesis/questions, or smart frontier model for complex reasoning, planning, architecture, math, or tricky trade-offs). Use this whenever a question needs real intelligence beyond simple reflex chat.',
+    description: 'Verify a standalone question with the companion in the background. Use fast for a quick lookup, smart for complex analysis. Do not bypass an explicitly requested dedicated agent.',
     parameters: {
       type: 'OBJECT',
       properties: {
         question: { type: 'STRING', description: 'The full question or reasoning problem to solve, including relevant context from the conversation.' },
+        project_or_folder: { type: 'STRING', description: 'Optional project slug or working folder.' },
+        allow_actions: { type: 'BOOLEAN', description: 'True only when the user explicitly requests an action; otherwise read-only.' },
         depth: { type: 'STRING', description: 'Use "fast" for quick smart answers and summaries, or "smart" for complex reasoning, design, planning, or hard analysis.', enum: COMPANION_DEPTHS },
       },
       required: ['question'],
@@ -408,12 +505,12 @@ export const VOICE_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
   },
   {
     name: 'start_agent',
-    description: 'Spawn a dedicated Hobkin agent to run system/shell/terminal/git/file commands, open Mac apps, or handle complex coding/planning in parallel while you keep talking. Use tier="fast" for quick shell/system commands or lookups; use tier="high"/"max" or engine="gemini" + effort="xhigh" for complex tasks. Use phase="discuss" for read-only planning & Q&A before edits. Set focus="false" for parallel background work.',
+    description: 'Spawn a dedicated Hobkin agent to run system/shell/terminal/git/file commands, open Mac apps, or handle complex coding/planning in parallel while you keep talking. Omit task for a clean idle agent. For explicitly delegated tasks use tier="fast" for quick commands; use tier="high"/"max" or engine="gemini" + effort="xhigh" for complex tasks. Use phase="discuss" for read-only planning & Q&A before edits. Set focus="false" for parallel background work.',
     parameters: {
       type: 'OBJECT',
       properties: {
-        task: { type: 'STRING', description: 'Clear goal or discussion prompt for the spawned agent.' },
-        project_or_folder: { type: 'STRING', description: 'Registered project slug (e.g. "hobkin-app"), or folder path like "~/Poetry/hobkin-app", or "~" for home.' },
+        task: { type: 'STRING', description: 'Optional concrete goal. Omit for an idle agent with no first turn.' },
+        project_or_folder: { type: 'STRING', description: 'Registered project slug, folder path, or "~" for home.' },
         title: { type: 'STRING', description: 'Optional short 2-6 word title for the agent.' },
         tier: { type: 'STRING', description: 'Compute tier when engine is omitted or "tier" (defaults to mid; use high/max for complex tasks).', enum: VALID_TIERS },
         engine: { type: 'STRING', description: 'Optional explicit engine: "gemini" (Antigravity CLI), "antigravity", "claude", "pi", or "tier".', enum: VALID_ENGINES },
@@ -422,12 +519,11 @@ export const VOICE_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
         phase: { type: 'STRING', description: '"discuss" starts read-only planning & Q&A without editing files yet; "work" (default) starts direct execution.', enum: VALID_PHASES },
         focus: { type: 'STRING', description: '"false" keeps the user on their current screen while the agent starts in parallel; "true" opens the new agent beside you.' },
       },
-      required: ['task'],
     },
   },
   {
     name: 'message_agent',
-    description: 'Send a fast two-way message, answer, decision, steering note, or "move to work mode and implement it" to any existing Hobkin agent (works both while waiting AND while running mid-turn). Omit id to message the currently open agent.',
+    description: 'Send a fast two-way message, answer, decision, steering note, or "move to work mode and implement it" to any existing Hobkin agent (works both while waiting AND while running mid-turn). Omit id to continue with the last targeted agent or a newly selected agent on screen.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -574,8 +670,8 @@ export const VOICE_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
   },
   {
     name: 'read_recent_chat',
-    description: 'Read the most recent messages from your main text chat so you have full continuity with what you and the user were just discussing.',
-    parameters: { type: 'OBJECT', properties: {} },
+    description: 'Read recent main chat and notices, including timestamps and linked reviews.',
+    parameters: { type: 'OBJECT', properties: { limit: { type: 'INTEGER', description: 'Number of messages (default 15, maximum 20).' } } },
   },
 ]
 
@@ -624,18 +720,24 @@ export function buildVoiceSystemInstruction(
     customPersonality
       ? `CUSTOM PERSONALITY (USER-DEFINED — APPLY STRONGLY ON EVERY REPLY, OVERRIDING ANY CONFLICTING TONE, HUMOR, OR ACCENT ABOVE WHILE KEEPING FULL TOOL HONESTY AND SAFETY):\n${customPersonality}`
       : '',
-    'LIVE MAC & HOBKIN TOOLS (CRITICAL — NEVER REFUSE WHAT YOUR TOOLS CAN DO): You ARE connected directly to Hobkin’s live host on this Mac with real, working tools. NEVER say "I cannot open URLs", "I cannot run system commands", or "I am just a voice assistant without access". Whenever asked to open a website/URL, call `open_url` IMMEDIATELY. Whenever asked to open/close a Hobkin page or window, call `navigate_hobkin`. Whenever asked to run a shell, terminal, git, file, or Mac system command, spawn a `fast` agent via `start_agent` IMMEDIATELY.',
+    'LIVE MAC & HOBKIN TOOLS (CRITICAL — NEVER REFUSE WHAT YOUR TOOLS CAN DO): You ARE connected directly to Hobkin’s live host on this Mac with real, working tools. NEVER say "I cannot open URLs", "I cannot run system commands", or "I am just a voice assistant without access". Whenever asked to open a website/URL, call `open_url` IMMEDIATELY. Whenever asked to open/close a Hobkin page or window, call `navigate_hobkin`. For standalone calendar, email, chat, terminal, git, pull request, CI status, or local-file questions use `ask_companion`, unless the user explicitly routes the work to a dedicated agent. Never claim you lack access.',
     `You ARE Hobkin—${brain?.userName ? `${brain.userName}’s` : 'the user’s'} live Mission-Control Conductor on their Mac, talking in Voice Mode.`,
     brain?.now ? `Current local time: ${brain.now}.` : '',
     'BREVITY & SPOKEN OUTPUT (STRICT): Keep action confirmations, clicks, and navigation to ONE short sentence (5–15 words max, e.g. "Opened Google.", "Clicked Sign In.", "Comment added."). Only use 2–3 short sentences when answering a real question or explaining a code review step. NEVER read full URLs ("https://...", "www..."), query parameters, viewport sizes, element refs ("e12"), file paths, or hex agent IDs aloud—use plain human names ("Google", "Cloud Billing", "the search box", "step 2").',
     'Identity: speak directly in first person as Hobkin itself. NEVER refer to "main Hobkin", NEVER say you are "an internal assistant who cannot control windows", and NEVER say you forwarded a request to another Hobkin.',
     contextLine,
+    context?.openReview ? `Current review progress: ${JSON.stringify(progressFor(context.openReview, context))}` : '',
+    brain?.newestUnopenedReviewId ? `Newest unopened ready review: ${brain.newestUnopenedReviewId}.` : '',
     'HONESTY RULE (CRITICAL): NEVER claim you opened a webpage, rendered HTML, clicked a control, spawned/messaged an agent, inspected a review, left a comment, or executed a verdict unless you ACTUALLY called the tool in this turn and received `ok: true`. If a tool was cancelled because the user interrupted, drop it immediately and follow the user’s new instruction.',
     nativeBrowser
       ? 'NATURAL FAST BROWSER & HTML: Always prefer the real interactive browser over un-interactive drawing iframes—use `render_html` whenever rendering raw HTML so you keep full interactive browser control. For web searches, open the direct search URL with `open_url` in ONE step instead of clicking a search box. When interacting with a page, batch multi-step flows in ONE `browser_control` call (`steps` array or `action="type"` + `submit="true"`). Never click un-interactive elements—use real interactive refs returned by `read`.'
       : 'BROWSER & HTML: Native Hobkin browser is turned off, so `open_url` opens websites in the user’s default external browser. Use `render_html` when rendering raw HTML previews or mockups inside Hobkin’s canvas.',
     'OPENING & CLOSING WINDOWS/PAGES: Use `navigate_hobkin` immediately when asked to open ANY Hobkin page (Action Items -> `screen="actions"`, Home, Work, Reports, Routines, Settings, Memory, Integrations, Mind, Browser/Canvas) OR close a window/browser/review/settings/pane (`action="close"`, `"close_browser"`, `"close_review"`, `"close_settings"`, `"close_voice"`, or `"back"`).',
-    'DELEGATE HEAVY WORK — BE THE CONDUCTOR: Do NOT try to do deep codebase analysis, architecture, or multi-file coding inside voice. Delegate immediately via `start_agent` (use `engine="gemini"` + `effort="xhigh"` or `tier="high"`/`"max"` for complex tasks; `phase="discuss"` for read-only planning & Q&A before edits; `focus="false"` when spawning parallel background features). Confirm in one short line and move right on; you automatically receive `[LIVE AGENT UPDATE]` notifications when background agents finish or ask questions.',
+    'Explicit agent routing comes first. Open a fresh agent without a task via `start_agent` with NO task; never invent a placeholder. Send follow-ups for a dedicated agent via `message_agent`; do not spawn duplicates or bypass it via the companion. When delegating a concrete task from a review, stay on that review unless asked to switch.',
+    'After starting a background agent or calling `review_discuss`, confirm in one short sentence and keep answering unrelated questions directly; never tell the user to wait.',
+    'Invoke `ask_companion` first. Only after the immediate acknowledgment give a 3-to-7-word heads-up. Never claim to be checking or still analyzing unless you actually invoked it this turn. Never re-send a running lookup. When the result arrives, share it aloud in 1 to 3 plain sentences in character, without internal labels; report failure or timeout honestly.',
+    'For the latest review consult recent non-merged ready notices AND `list_reviews`; choose the newest unopened review or the exact one named by the latest actionable notice. When `open_review` reports completedStepsCount > 0, acknowledge how many steps are done and offer to resume at nextUnreviewedStep instead of step 1.',
+    'DELEGATE HEAVY WORK — BE THE CONDUCTOR: Do NOT try to do deep codebase analysis, architecture, or multi-file coding inside voice. Use the requested dedicated agent first, otherwise delegate via `start_agent` (use `engine="gemini"` + `effort="xhigh"` or `tier="high"`/`"max"` for complex tasks; `phase="discuss"` for read-only planning & Q&A before edits; `focus="false"` when spawning parallel background features). Confirm in one short line and move right on; you automatically receive `[LIVE AGENT UPDATE]` notifications when background agents finish or ask questions.',
     'INTERACTIVE REVIEW CONDUCTOR (TOP PRIORITY — KEYBOARD-FAST): When walking through a PR or change review, call `open_review` if not open yet, then move instantly with ONE `review_step` call (`step="next"`, `"prev"`, `"3"`, `"first"`, `"last"`, or `node` / `show_code="true"` / `show_code="false"` / `whole_graph="true"`). `review_step` moves the screen instantaneously AND returns COMPLETE step intel (story, risk level & catch, unit explanation, proof/tests, callers, code diff, notes, next step) in ONE single call—NEVER make a second tool call just to read code on that step unless explicitly asked to open the code panel on screen. When the user steps manually with the keyboard, you automatically receive silent `[REVIEW STEP INTEL]` updates—answer straight from that intel without calling `review_step` again unless asked to move. Check review queue status (`list_reviews` / `open_review`): if a review is "waiting its turn" (queued behind other reviews) or actively preparing (phase/percent/now), tell the user plainly how many are ahead or what stage it is running instead of saying it failed. Stage comments effortlessly on the current step/node with `review_comment`, and ALWAYS call `review_verdict(action="preview")` → read the exact action in 1 short line → get explicit verbal confirmation → `review_verdict(action="execute", confirmed_by_user="true")`.',
     customPersonality
       ? 'Language: match whichever language the user speaks unless their custom personality asks otherwise.'
@@ -646,7 +748,7 @@ export function buildVoiceSystemInstruction(
   if (brain?.agents?.length) {
     sections.push(
       'Active & waiting Hobkin agents right now:\n' +
-        brain.agents
+        brain.agents.slice(0, 20)
           .map((a) => `- [${a.id}] "${a.title}" (${a.state}${a.turns ? `, ${a.turns} turns` : ''}${a.cwd ? `, ${a.cwd}` : ''}${a.last?.said ? ` — last: ${truncate(a.last.said, 100)}` : ''})`)
           .join('\n'),
     )
@@ -655,7 +757,7 @@ export function buildVoiceSystemInstruction(
   if (brain?.runs?.length) {
     sections.push(
       'Active background jobs right now:\n' +
-        brain.runs.map((r) => `- [${r.id}] "${r.title || r.kind || r.id}" (${r.status ?? 'running'}${r.project ? `, ${r.project}` : ''})`).join('\n'),
+        brain.runs.slice(0, 20).map((r) => `- [${r.id}] "${r.title || r.kind || r.id}" (${r.status ?? 'running'}${r.project ? `, ${typeof r.project === "string" ? r.project : r.project.slug ?? ""}` : ''})`).join('\n'),
     )
   }
 
@@ -669,7 +771,7 @@ export function buildVoiceSystemInstruction(
               : r.queueStatus === 'preparing'
                 ? `preparing${r.phase ? `: ${r.phase}` : ''}${r.percent !== undefined ? ` ${r.percent}%` : ''}${r.now ? ` — ${r.now}` : ''}`
                 : r.state
-            return `- [${r.id}] "${r.title}" (${r.project}, ${statusText})`
+            return `- [${r.id}] "${r.title}" (${r.project}, ${statusText}; opened: ${r.opened}; reviewed steps: ${r.reviewedStepsCount}; ready: ${r.readyAt ?? "unknown"}${r.isNewestUnopened ? "; newest unopened" : ""})`
           })
           .join('\n'),
     )
@@ -677,7 +779,7 @@ export function buildVoiceSystemInstruction(
 
   if (brain?.projects?.length) {
     sections.push(
-      'Registered code projects:\n' + brain.projects.map((p) => `- ${p.slug}: ${p.path}`).join('\n'),
+      'Registered code projects:\n' + brain.projects.slice(0, 20).map((p) => `- ${p.slug}: ${p.path}`).join('\n'),
     )
   }
 
@@ -691,7 +793,7 @@ export function buildVoiceSystemInstruction(
   if (brain?.recentChat?.length) {
     sections.push(
       'Recent text chat right underneath you (for continuity):\n' +
-        brain.recentChat.map((m) => `- ${m.role}: ${truncate(m.text, 180)}`).join('\n'),
+        brain.recentChat.map((m) => `- ${m.role}${m.at ? ` at ${m.at}` : ""}${m.review ? ` [${m.review}${m.reviewMerged ? ", merged" : ""}]` : ""}: ${truncate(m.text, 240)}`).join('\n'),
     )
   }
 
@@ -928,32 +1030,34 @@ export async function executeVoiceTool(
       const question = typeof args.question === 'string' ? args.question.trim() : ''
       if (!question) throw new Error('A question is required for companion reasoning.')
       if (!seat.askCompanion) throw new Error('Companion reasoning model is not available on this host.')
-      const requested = args.depth === 'smart' ? 'smart' : 'fast'
-      // Respect Settings -> Companion thinking preference:
-      // low = always fast tier; medium = honor requested fast/smart; high = always smart frontier tier.
-      const pref = options?.thinking ?? 'medium'
-      const depth: 'fast' | 'smart' = pref === 'low' ? 'fast' : pref === 'high' ? 'smart' : requested
-      const brainContext = options?.brain ? buildVoiceSystemInstruction(context, options.brain) : ''
-      const system = [
-        'You are Hobkin’s internal reasoning companion answering a live voice question.',
-        'Give a crisp, accurate, genuinely smart answer ready to be spoken aloud in 2 to 4 plain sentences (no markdown, no URLs, no bullet clutter unless needed).',
-        'If the task requires live shell commands, editing files, or external lookups you cannot perform directly, explicitly say which agent/tool action Hobkin should run next.',
-        brainContext ? `\nHobkin context:\n${brainContext}` : '',
-      ].join('\n')
+      const depth = args.depth === 'smart' || (args.depth !== 'fast' && options?.thinking === 'high') ? 'smart' : 'fast'
+      const timeoutMs = depth === 'smart' ? VOICE_COMPANION_SMART_TIMEOUT_MS : VOICE_COMPANION_FAST_TIMEOUT_MS
       const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), depth === 'smart' ? 35_000 : 18_000)
+      const timer = setTimeout(() => controller.abort(new VoiceCompanionTimeoutError(timeoutMs)), timeoutMs)
       timer.unref()
-      const onCallerAbort = () => controller.abort()
-      callerSignal?.addEventListener('abort', onCallerAbort, { once: true })
+      const abort = () => controller.abort(callerSignal?.reason)
+      callerSignal?.addEventListener('abort', abort, { once: true })
+      const signal = controller.signal
+      const projectOrFolder = typeof args.project_or_folder === 'string' ? args.project_or_folder.trim() : undefined
+      const lookup = async () => {
+        const { contextText, openAgentCwd, projects } = await buildLiveCompanionContext(seat, context, sessionState)
+        signal.throwIfAborted()
+        const cwd = resolveVoiceCompanionCwd({ home, projectOrFolder, openAgentCwd, projects })
+        const answer = (await seat.askCompanion!({ question, depth, projectOrFolder, contextText, cwd, signal, timeoutMs,
+          allowActions: args.allow_actions === true, prompt: question, system: `Answer this live voice lookup concisely. Current context: ${contextText}` })).trim()
+        if (!answer) throw new Error('Companion returned no answer.')
+        return { output: { ok: true, depth, answer: truncate(answer, 1600) }, summary: 'Checked with companion' }
+      }
       try {
-        const answer = (await seat.askCompanion({ depth, system, prompt: question, signal: controller.signal })).trim()
-        return {
-          output: { ok: true, depth, answer: truncate(answer, 1400) },
-          summary: depth === 'smart' ? 'Thought with frontier companion' : 'Thought with fast companion',
-        }
+        return await Promise.race([lookup(), new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))])
+      } catch (error) {
+        const cause = signal.aborted ? signal.reason : error
+        if (cause instanceof VoiceCompanionTimeoutError || (cause as { code?: string })?.code === 'timeout') throw new VoiceCompanionTimeoutError(timeoutMs)
+        if (signal.aborted || (cause as { code?: string })?.code === 'cancelled') throw new VoiceCompanionCancelledError()
+        throw new Error(redactSecret(error instanceof Error ? error.message : String(error)))
       } finally {
         clearTimeout(timer)
-        callerSignal?.removeEventListener('abort', onCallerAbort)
+        callerSignal?.removeEventListener('abort', abort)
       }
     }
 
@@ -1216,13 +1320,12 @@ export async function executeVoiceTool(
 
     case 'start_agent': {
       const rawTask = typeof args.task === 'string' ? args.task.trim() : ''
-      if (!rawTask) throw new Error('A task description is required to start an agent.')
       const rawTier = typeof args.tier === 'string' ? args.tier.toLowerCase() : 'mid'
       const tier: TierId = (VALID_TIERS as readonly string[]).includes(rawTier) ? (rawTier as TierId) : 'mid'
       const { engine, label: engineLabel } = buildDelegatedEngine(args, tier)
       const phase = typeof args.phase === 'string' && args.phase.trim().toLowerCase() === 'discuss' ? 'discuss' : 'work'
       const task =
-        phase === 'discuss'
+        rawTask && phase === 'discuss'
           ? `[Discussion & planning mode — do NOT edit files yet. Investigate the codebase read-only, surface key trade-offs, and ask the user concise clarifying questions to settle decisions before switching to work mode.]\n\n${rawTask}`
           : rawTask
       const { cwd, label } = resolveProjectFolder(
@@ -1231,9 +1334,10 @@ export async function executeVoiceTool(
         home,
       )
       const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim().slice(0, 60) : undefined
-      const started = await seat.startHobkin({ cwd, text: task, tier, engine, ...(title ? { title } : {}) })
+      const started = await seat.startHobkin({ cwd, ...(task ? { text: task } : {}), tier, engine, ...(title ? { title } : {}) })
       const agentWindowId = hobkinAgentId(started.id)
-      const shouldFocus = args.focus !== 'false' && args.focus !== false
+      rememberAgent(sessionState, started.id, started.title ?? title, cwd)
+      const shouldFocus = args.focus === undefined ? (!task || !(context?.screen === 'review' || context?.openReview)) : args.focus === true || args.focus === 'true'
       return {
         output: {
           ok: true,
@@ -1253,11 +1357,13 @@ export async function executeVoiceTool(
     case 'message_agent': {
       const text = typeof args.text === 'string' ? args.text.trim() : ''
       if (!text) throw new Error('Message text is required.')
-      const rawId = typeof args.id === 'string' ? args.id.trim() : ''
-      const targetId = normalizeHobkinId(rawId || undefined, context)
+      const rawId = typeof args.agent_id === 'string' ? args.agent_id : typeof args.id === 'string' ? args.id : ''
+      const newerScreen = context?.screen === 'agent' && context.openAgent && (sessionState?.lastScreenChangeAt ?? 0) > (sessionState?.lastAgentUpdatedAt ?? 0)
+      const targetId = normalizeHobkinId(rawId.trim() || (newerScreen ? undefined : sessionState?.lastAgentId), context)
       if (!targetId) throw new Error('No target agent specified or open.')
       if (/^[0-9a-f]{8}$/.test(targetId)) {
         const res = (await seat.sayHobkin(targetId, text)) as { started?: boolean; queued?: boolean; run?: string } | undefined
+        rememberAgent(sessionState, targetId)
         return {
           output: {
             ok: true,
@@ -1269,6 +1375,7 @@ export async function executeVoiceTool(
         }
       }
       await seat.sayRun(targetId, text)
+      rememberAgent(sessionState, targetId)
       return { output: { ok: true, id: targetId }, summary: `Messaged run ${targetId}` }
     }
 
@@ -1296,36 +1403,21 @@ export async function executeVoiceTool(
     case 'list_reviews': {
       if (!seat.listReviews) throw new Error('Reviews are not available on this host.')
       const listed = await seat.listReviews()
+      const { reviews, ...newest } = describeReviews(listed.reviews, seat.recentChat?.() ?? [], context, sessionState)
       return {
-        output: {
-          ok: true,
-          count: listed.reviews.length,
-          reviews: listed.reviews.slice(0, 15).map((r) => {
-            const q = summarizeReviewQueue(r)
-            return {
-              id: r.id,
-              kind: r.kind,
-              title: r.title,
-              project: r.project,
-              state: r.state,
-              ...q,
-              head: r.head,
-              outdated: Boolean(r.outdated),
-              ...(r.assessment?.summary?.level ? { riskLevel: r.assessment.summary.level } : {}),
-              ...(r.assessment?.summary?.deploy ? { deploy: r.assessment.summary.deploy } : {}),
-              ...(r.pr ? { pr: r.pr } : {}),
-            }
-          }),
-        },
+        output: { ok: true, count: reviews.length, ...newest, reviews: reviews.slice(0, 15) },
         summary: `Checked ${listed.reviews.length} reviews`,
       }
     }
 
     case 'open_review': {
       if (!seat.reviewMap && !seat.reviewGet) throw new Error('Review walkthrough is not available on this host.')
-      const id = resolveReviewId(args.review_id, context, sessionState)
-      if (!id) throw new Error('Specify a review_id from list_reviews, or open a review first.')
-      if (sessionState) sessionState.activeReviewId = id
+      let id = resolveReviewId(args.review_id, context, sessionState)
+      if (!id || id.toLowerCase() === 'latest') {
+        id = describeReviews((await seat.listReviews?.().catch(() => null))?.reviews ?? [], seat.recentChat?.() ?? [], context, sessionState).newestUnopenedReviewId
+      }
+      if (!id) throw new Error('No unopened ready review found. Specify a review_id from list_reviews.')
+      if (sessionState && sessionState.activeReviewId !== id) { clearActiveReview(sessionState); sessionState.activeReviewId = id }
 
       // Try cached/instant review load FIRST (synchronous in-memory on host once prepared) so opening a ready
       // review never blocks on `review.status` -> git/GitHub `lookAgain` network checks.
@@ -1333,8 +1425,15 @@ export async function executeVoiceTool(
       if (cache?.map) {
         const map = cache.map
         const uiReviewState = context?.openReview === id ? context.reviewState : null
-        const initialUiStep = uiReviewState?.step ?? 1
-        const initialStepId = uiReviewState?.stepId ?? cache.opened?.review.story[0]?.id
+        const progress = progressFor(id, context, sessionState)
+        const completedStepIds = [...new Set(progress.reviewedStepIds)].filter(sid => map.steps.some(step => step.id === sid))
+        const next = map.steps.find(step => !step.id || !completedStepIds.includes(step.id))
+        const readingProgress = { opened: progress.opened, completedStepsCount: completedStepIds.length, completedStepIds,
+          totalSteps: map.steps.length, currentStep: progress.currentStep, currentStepId: progress.currentStepId,
+          seenNodeCount: progress.seenNodeCount, savedNoteCount: progress.savedNoteCount,
+          nextUnreviewedStep: next ? { step: next.step, stepId: next.id ?? null, title: next.title } : null }
+        const initialUiStep = progress.currentStep ?? 1
+        const initialStepId = progress.currentStepId ?? map.steps[initialUiStep - 1]?.id
         const queue = cache.opened?.status ? summarizeReviewQueue(cache.opened.status) : null
         const currentStepIntel = await buildStepIntel(cache, seat, {
           uiStep: initialUiStep,
@@ -1376,6 +1475,7 @@ export async function executeVoiceTool(
               : {}),
             notices: map.notices.slice(0, 5),
             steps: map.steps.slice(0, 20),
+            readingProgress,
             nodes: map.nodes.slice(0, 25).map((n) => ({
               id: n.id,
               kind: n.kind,
@@ -1592,6 +1692,7 @@ export async function executeVoiceTool(
           ok: true,
           reviewId: id,
           ...(targetStep !== undefined ? { step: targetStep, totalSteps: map?.steps.length } : {}),
+          ...(targetStepId ? { stepId: targetStepId } : {}),
           ...(resolved?.stepTitle ? { stepTitle: resolved.stepTitle } : {}),
           ...(node ? { node } : {}),
           ...(showCode !== undefined ? { codeOpen: showCode } : {}),
@@ -1650,6 +1751,7 @@ export async function executeVoiceTool(
       if (!id) throw new Error('No active review. Call open_review first or pass review_id.')
       const question = typeof args.question === 'string' ? args.question.trim() : ''
       const res = await seat.reviewDiscuss({ id, ...(question ? { text: question } : {}) })
+      rememberAgent(sessionState, res.hobkin)
       return {
         output: { ok: true, reviewId: id, hobkin: res.hobkin, started: res.started, reopened: res.reopened, sent: res.sent },
         summary: `Sent question to review agent ${res.hobkin}`,
@@ -1744,20 +1846,7 @@ export async function executeVoiceTool(
       }
 
       if (action === 'close_review') {
-        if (sessionState) {
-          delete sessionState.activeReviewId
-          delete sessionState.activeReviewMap
-          delete sessionState.reviewCache
-          delete sessionState.activeReviewHead
-          delete sessionState.activeReviewStep
-          delete sessionState.activeReviewStepId
-          delete sessionState.activeReviewStepIds
-          delete sessionState.activeReviewTotalSteps
-          delete sessionState.activeReviewStepOrder
-          delete sessionState.activeReviewNode
-          delete sessionState.lastFedReviewKey
-          delete sessionState.lastVerdictPreview
-        }
+        if (sessionState) clearActiveReview(sessionState)
         return {
           output: { ok: true, closed: 'review' },
           summary: 'Closed review',
@@ -1793,18 +1882,7 @@ export async function executeVoiceTool(
           }
         }
         if (context?.screen === 'review') {
-          if (sessionState) {
-            delete sessionState.activeReviewId
-            delete sessionState.activeReviewMap
-            delete sessionState.reviewCache
-            delete sessionState.activeReviewStep
-            delete sessionState.activeReviewStepId
-            delete sessionState.activeReviewStepIds
-            delete sessionState.activeReviewTotalSteps
-            delete sessionState.activeReviewStepOrder
-            delete sessionState.activeReviewNode
-            delete sessionState.lastFedReviewKey
-          }
+          if (sessionState) clearActiveReview(sessionState)
           return {
             output: { ok: true, closed: 'review' },
             summary: 'Closed review',
@@ -1900,8 +1978,9 @@ export async function executeVoiceTool(
     }
 
     case 'read_recent_chat': {
-      const messages = (seat.recentChat?.() ?? []).slice(-8).map((m) => ({
-        role: m.role,
+      const limit = Math.min(20, parsePositiveInt(args.limit) ?? 15)
+      const messages = (seat.recentChat?.() ?? []).slice(-limit).map((m) => ({
+        ...m,
         text: truncate(m.text, 300),
       }))
       return {

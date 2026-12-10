@@ -295,7 +295,7 @@ test('a finished change whose review has not started is listed as waiting its tu
   await reviews.settled()
 
   // Removed by the user: the background does not build it again at the same commit, so it does not wait for anything.
-  reviews.remove(second)
+  await reviews.remove(second)
   reviews.watch([{ id: first, head }, { id: second, head }], 1)
   await new Promise((resolve) => setTimeout(resolve, 20))
   assert.ok(!reviews.list().reviews.some((item) => item.id === second), 'nothing is listed for it: following its branch makes no row')
@@ -329,7 +329,7 @@ test('a pull request a finished change opened is listed while that change has no
   await reviews.settled()
   assert.deepEqual(listed().sort(), [removed, 'pr:acme/shop/13'].sort(), 'the stopped change has no row, so its pull request has')
 
-  reviews.remove(removed)
+  await reviews.remove(removed)
   reviews.watch([{ id: removed, head }, { id: stopped, head }])
   await new Promise((resolve) => setTimeout(resolve, 20))
   await reviews.settled()

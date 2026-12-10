@@ -31,7 +31,7 @@ export function reviewMap(reviews: Reviews, id: string): ReviewMap {
     })),
     wires: review.edges.map(({ id: wire, from, to, kind, label, certainty }) => ({ id: wire, from, to, kind, ...(label ? { label } : {}), ...(certainty === 'model' ? { proposed: true as const } : {}) })),
     paths: review.paths ?? [],
-    steps: review.story.map((step, index) => ({ step: index + 1, title: step.title, focus: step.focus, ...(step.path ? { path: step.path } : {}) })),
+    steps: review.story.map((step, index) => ({ id: step.id, step: index + 1, title: step.title, focus: step.focus, ...(step.path ? { path: step.path } : {}) })),
     // A question the review's agent was given is answered in its conversation, and is no part of the review any more.
     notes: foldNotes(notes.entries as NoteEntry[]).filter((note) => note.intent !== 'question' || note.sent == null).map((note) => ({
       id: note.id,

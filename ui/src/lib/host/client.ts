@@ -6,7 +6,7 @@ import type { QuestionReply, StepsReply } from '#shared/protocol/question.ts'
 import type { ShownFacts } from '#shared/protocol/timings.ts'
 import type { HostTiers, TiersChange } from '#shared/tiers/tiers.ts'
 import { inMacWindow } from '../native.ts'
-import { HostConnection } from './connection.ts'
+import { HostConnection, type HostAddress } from './connection.ts'
 import { discoverHost } from './discover.ts'
 import { explainRefusal } from './refusal.ts'
 import { applyHostMessage, applyLink, initialHostState, type HostState } from './state.ts'
@@ -27,10 +27,35 @@ function mainDesktopWindow(): boolean {
   try { return getCurrentWebview().label === 'main' } catch { return false }
 }
 
+function hostSelector() {
+  const named = new URLSearchParams(globalThis.location?.search).get('host') ?? ''
+  const port = /^\d{1,5}$/.test(named) && +named >= 1024 && +named <= 65535 ? String(+named) : ''
+  return { port, key: `hobkin-host-addr:${globalThis.location?.origin ?? ''}:${port}` }
+}
+
+function validHint(value: unknown, port: string): HostAddress | null {
+  if (!value || typeof value !== 'object' || !('url' in value) || typeof value.url !== 'string' ||
+      !('token' in value) || typeof value.token !== 'string' || !value.token) return null
+  const url = new URL(value.url)
+  if (!['ws:', 'wss:'].includes(url.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
+      url.username || url.password || url.search || url.hash || url.pathname !== '/' || (port && url.port !== port)) return null
+  return { url: url.origin, token: value.token }
+}
+
+function cacheConfirmed(address: HostAddress, home: string): void {
+  try {
+    const { port, key } = hostSelector()
+    const hint = validHint(address, port)
+    if (hint) sessionStorage.setItem(key, JSON.stringify({ ...hint, home }))
+    else sessionStorage.removeItem(key)
+  } catch { /* The live socket works without storage. */ }
+}
+
 function keep(): Kept {
   const store = createStore<HostState>(() => initialHostState)
   const connection = new HostConnection({
     discover: discoverHost,
+    onConfirmed: cacheConfirmed,
     // The mounted reader imports app stores which themselves may use this module. Load it only for an admitted request.
     ...(mainDesktopWindow() ? { createUiDrive: async () => (await import('../../app/ui-drive-window.ts')).createMountedUiDrive() } : {}),
     onMessage: (message) => store.setState((state) => applyHostMessage(state, message), true),
@@ -54,6 +79,52 @@ const watched = (kept.watched ??= new Watched())
 
 /** Everything the host has told this window. Components read it through the hooks in `hooks.ts`. */
 export const hostStore = kept.store
+
+const rejectedLive = new WeakSet<HostAddress>()
+
+/** Reuse the authenticated socket's address, without another discovery round trip. */
+export function getLiveHostAddress(): HostAddress | null {
+  const live = hostStore.getState().link === 'open' ? connection.getLiveHostAddress?.() : null
+  return live && !rejectedLive.has(live) ? live : null
+}
+
+/** A confirmed address from before reload is only a hint, and only for this selector in this tab. */
+export function getCachedHostAddress(): HostAddress | null {
+  const live = getLiveHostAddress()
+  if (live) return live
+  try {
+    const { port, key } = hostSelector()
+    return validHint(JSON.parse(sessionStorage.getItem(key) ?? 'null'), port)
+  } catch { return null }
+}
+
+/** Select only this host's review memory, including during reload before the new main hello. */
+export function confirmedHomeForAddress(address: HostAddress): string | null {
+  // A fresh discovery can match a main address rejected for reuse; its authenticated home is still known.
+  const live = hostStore.getState().link === 'open' ? connection.getLiveHostAddress?.() : null
+  if (live) return live.url === address.url && live.token === address.token ? hostStore.getState().home : null
+  try {
+    const { port, key } = hostSelector()
+    const saved = JSON.parse(sessionStorage.getItem(key) ?? 'null')
+    const hint = validHint(saved, port)
+    return hint?.url === address.url && hint.token === address.token && typeof saved.home === 'string' ? saved.home : null
+  } catch { return null }
+}
+
+export function clearCachedHostAddress(failing?: HostAddress | null): void {
+  const live = getLiveHostAddress()
+  if (failing && live === failing) rejectedLive.add(live)
+  try {
+    const { key, port } = hostSelector()
+    if (failing) {
+      const saved = validHint(JSON.parse(sessionStorage.getItem(key) ?? 'null'), port)
+      if (!saved || saved.url !== failing.url || saved.token !== failing.token) return
+      // An equal-valued address may have authenticated again since this voice attempt began.
+      if (live && live !== failing && live.url === saved.url && live.token === saved.token) return
+    }
+    sessionStorage.removeItem(key)
+  } catch { /* Storage unavailable. */ }
+}
 
 /** Hears new agent/provider request failures, including retries and agents the window does not watch. */
 export function subscribeAgentRequestFailures(listener: () => void): () => void {

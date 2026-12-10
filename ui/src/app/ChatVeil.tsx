@@ -9,7 +9,7 @@ import { spring } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { hostStore, runCommand, useHasHost, useHost, useSessions } from '@/lib/host/index.ts'
 import { historySelections } from './history-window.ts'
-import { requestCanvasFocus } from './focus.ts'
+import { focusInput, requestCanvasFocus } from './focus.ts'
 import { keyboardHomeFor } from './key-map.ts'
 import { sampleMessages } from './sample.ts'
 import { stillVariants, useStill } from './still.ts'
@@ -50,7 +50,7 @@ export function ChatVeil() {
     closeVeil()
     // Back on an agent's screen, the keyboard stays on it: the chat's input would close it.
     if (keyboardHomeFor(useView.getState().screen) === 'canvas') requestCanvasFocus()
-    else document.querySelector<HTMLTextAreaElement>('[data-chat-side] textarea')?.focus()
+    else focusInput()
   }
 
   return (

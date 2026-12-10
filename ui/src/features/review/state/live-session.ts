@@ -59,6 +59,11 @@ function deriveReviewState(session: SessionStore): VoiceActiveReviewState {
     totalSteps,
     ...(currentStep ? { stepId: currentStep.id, stepIds: [...currentStep.steps] } : {}),
     stepOrder: state.view.story.map((entry) => entry.id),
+    opened: state.reviewOpened,
+    reviewedStepIds: state.story.reviewedStepIds ?? state.story.seen,
+    seenNodeCount: state.seen.size,
+    savedNoteCount: state.notes.length,
+    revision: state.review.snapshot,
     nodeId,
     focus: [...state.focus],
     codeNode: state.code,
@@ -70,20 +75,11 @@ function deriveReviewState(session: SessionStore): VoiceActiveReviewState {
 
 function keyOf(reviewId: string | null, state: VoiceActiveReviewState | null): string {
   if (!reviewId || !state) return ''
-  return [
-    reviewId,
-    state.step,
-    state.totalSteps,
-    state.stepId ?? '',
-    state.nodeId ?? '',
-    state.codeNode ?? '',
-    state.wholeGraph ? '1' : '0',
-    state.look ?? '',
-    state.mode ?? '',
-  ].join('|')
+  return JSON.stringify([reviewId, state])
 }
 
 function notifyListeners(): void {
+  if (listeners.size === 0) return
   const nextKey = active ? keyOf(active.reviewId, deriveReviewState(active.session)) : ''
   if (nextKey === lastEmittedKey) return
   lastEmittedKey = nextKey
@@ -103,8 +99,10 @@ function notifyListeners(): void {
 export function registerActiveReviewSession(entry: ActiveReviewRegistration): () => void {
   activeUnsubscribe?.()
   active = entry
-  activeUnsubscribe = entry.session.subscribe(() => {
-    notifyListeners()
+  activeUnsubscribe = entry.session.subscribe((state, before) => {
+    if (state.view !== before.view || state.story !== before.story || state.focus !== before.focus || state.pointed !== before.pointed ||
+        state.code !== before.code || state.look !== before.look || state.mode !== before.mode || state.review !== before.review ||
+        state.seen !== before.seen || state.notes !== before.notes || state.reviewOpened !== before.reviewOpened) notifyListeners()
   })
 
   if (
@@ -136,14 +134,21 @@ export function mountedReviewWorkspace(): ActiveReviewRegistration | null {
 }
 
 /** Reads the live step/node state of the mounted Review screen, or null when no matching review is mounted. */
-export function readActiveReviewState(reviewId?: string | null): VoiceActiveReviewState | null {
+export function readActiveReviewState(reviewId?: string | null, scope?: string | null): VoiceActiveReviewState | null {
   if (!active) return null
   if (reviewId && active.reviewId !== reviewId) return null
+  if (scope !== undefined) {
+    const review = active.session.getState().review
+    const mountedScope = (review as typeof review & { memoryScope?: string }).memoryScope
+    // A sample intentionally on screen is safe; a previous host's still-unmounting workspace is not.
+    if (mountedScope !== scope && mountedScope !== 'sample') return null
+  }
   return deriveReviewState(active.session)
 }
 
 /** Subscribes to live Review step/node/code changes (fires only when step, node, code, or view changes). */
 export function subscribeActiveReviewState(listener: () => void): () => void {
+  if (listeners.size === 0) lastEmittedKey = active ? keyOf(active.reviewId, deriveReviewState(active.session)) : ''
   listeners.add(listener)
   return () => {
     listeners.delete(listener)

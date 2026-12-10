@@ -40,8 +40,9 @@ const NOT_RECORDS: readonly RegExp[] = [
   /^work\/[^/]+\/runs\/(?![0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\.report)?\.md$)[^/]+$/,
   // The checkouts Change Review reads a change from, and the clones it makes of repositories with none on this Mac.
   /^client\/review-(?:trees|clones)$/,
-  // Voice Mode session transcripts saved for local bug analysis.
-  /^client\/voice-transcripts$/,
+  // Local Voice Mode credentials and private transcripts (including the former transcript directory).
+  /^voice\.json(?:\.tmp\.\d+)?$/,
+  /^(?:voice-sessions|client\/voice-transcripts)$/,
   // The transcripts of agent runs. A durable hobkin's own conversation is in `hobkins/`, which is a record.
   /^jobs$/,
   // The search index over the notes, built again when it is missing.
@@ -196,7 +197,10 @@ function beingWritten(path: string): boolean {
   return at.name.endsWith('.tmp') && [at.name.slice(0, -4), at.name.replace(/\.[\w-]+\.tmp$/, '')].some((name) => named(at.own, name))
 }
 
-const onPurpose = (path: string) => PROCESS_FILES.includes(path.replace(/^migration\/[a-f0-9-]{36}\/data\//, '')) || NOT_RECORDS.some((rule) => rule.test(path)) || beingWritten(path)
+function onPurpose(path: string): boolean {
+  const local = path.replace(/^(?:migration\/[a-f0-9-]{36}\/data\/)+/i, '')
+  return PROCESS_FILES.includes(local) || NOT_RECORDS.some((rule) => rule.test(local)) || beingWritten(local)
+}
 
 /**
  * Whether a path inside the home, written with `/`, is at the home's root, in `runtime/` or in a project's folder and is

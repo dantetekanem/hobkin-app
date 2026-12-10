@@ -21,6 +21,8 @@ export type PrepareState = 'idle' | 'preparing' | 'ready' | 'failed'
 export type PreparePhase = 'queued' | 'reading' | 'arranging' | 'checking'
 
 export interface ReviewStatus {
+  /** Changes when a background file read adds text to this review. */
+  presentationRevision?: number
   id: string
   state: PrepareState
   /** Null when nothing is under way. */
@@ -210,7 +212,7 @@ export interface ReviewMap {
   nodes: { id: string; kind: NodeKind; title: string; path?: string; summary: string; io?: NodeIO; status?: NodeStatus; warning?: string }[]
   wires: { id: string; from: string; to: string; kind: string; label?: string; proposed?: true }[]
   paths: ReviewPath[]
-  steps: { step: number; title: string; focus: string[]; path?: string }[]
+  steps: { id?: string; step: number; title: string; focus: string[]; path?: string }[]
   notes: { id: string; step: number; about: string; intent: NoteIntent; author: 'user' | 'hobkin'; text: string; sent: boolean }[]
 }
 
@@ -224,6 +226,9 @@ export interface ReviewCode {
 
 /** One review the host knows, for the list of AI reviews: what it is about, how it stands, and when it last changed. */
 export interface ReviewListItem {
+  /** Recorded completion times, independent of later notes and list activity. */
+  readyAt?: string | null
+  preparedAt?: string | null
   comparison?: ReviewStatus['comparison']
   historical?: ReviewStatus['historical']
   id: string

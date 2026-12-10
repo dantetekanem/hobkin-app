@@ -17,7 +17,7 @@ const input = {
 const section = { dataset: { canvasScreen: 'agent' }, focus: () => took.push('screen') }
 const page = {
   activeElement: null as unknown,
-  querySelector: (selector: string) => (selector === '[data-chat-side] textarea' ? input : { dataset: { activeCanvasScreen: 'agent' } }),
+  querySelector: (selector: string) => (selector === '[data-chat-side] textarea[data-chat-draft-target="main:main"]' ? input : { dataset: { activeCanvasScreen: 'agent' } }),
   querySelectorAll: () => [section],
   addEventListener: () => {},
   removeEventListener: () => {},

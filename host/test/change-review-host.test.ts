@@ -538,6 +538,7 @@ test('review.list has every review the host knows, newest first, with when each 
       ['pr:acme/web/12', 'pull', 'Tighten the login form', 'acme/web', 'ready', undefined, '2026-11-12T09:00:00.000Z'],
     ],
   )
+  assert.deepEqual([preparing[1]!.preparedAt, preparing[1]!.readyAt], ['2026-11-12T09:00:00.000Z', null])
   assert.deepEqual(preparing[1]!.assessment, { state: 'idle', head: SAMPLE.change.head }, 'a pull request lists its change review too, here not run yet')
   assert.equal(reviews.status(id).startedAt, '2026-11-12T15:00:00.000Z')
 
@@ -554,6 +555,7 @@ test('review.list has every review the host knows, newest first, with when each 
   await assessments.settled()
   const [done] = reviews.list().reviews
   assert.deepEqual([done!.assessment?.state, done!.assessment?.summary?.level, done!.assessment?.startedAt], ['ready', 'mid', undefined])
+  assert.deepEqual([done!.preparedAt, done!.readyAt], ['2026-11-12T15:00:00.000Z', '2026-11-12T15:00:05.000Z'])
   assert.equal(done!.updatedAt, '2026-11-12T15:00:05.000Z')
 
   // The window and hobkin ask for it by name.

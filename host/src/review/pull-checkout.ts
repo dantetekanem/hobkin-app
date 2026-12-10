@@ -8,7 +8,7 @@
  * (`refs/hobkin/review/pull/<n>/head` and `…/base`). Nothing else moves: no branch, no remote-tracking ref, no
  * FETCH_HEAD, no index and no working tree of the user's. The review worktree is made from those commits afterwards.
  */
-import { mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
+import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import type { ReviewTarget } from '#shared/review/ids.ts'
@@ -81,12 +81,12 @@ export function pullHeadFetch(host: Pick<CodeHost, 'git' | 'headRef'>, target: P
 const shown = (folder: string) => (folder.startsWith(`${homedir()}/`) ? `~${folder.slice(homedir().length)}` : folder)
 
 /** A repository's own folder: its `.git` is a folder. A linked worktree, whose `.git` is a file, is one of its trees. */
-const isClone = (folder: string) => Boolean(statSync(join(folder, '.git'), { throwIfNoEntry: false })?.isDirectory())
+const isClone = (folder: string) => stat(join(folder, '.git')).then(entry => entry.isDirectory(), error => { if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false; throw error })
 
 /** The folders inside a folder, by name, but hidden ones. */
-function foldersIn(parent: string): string[] {
+async function foldersIn(parent: string): Promise<string[]> {
   try {
-    return readdirSync(parent, { withFileTypes: true })
+    return (await readdir(parent, { withFileTypes: true }))
       .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
       .map((entry) => join(parent, entry.name))
       .sort()
@@ -99,6 +99,9 @@ const messageOf = (error: unknown) => {
   const said = (error as { stderr?: string }).stderr?.trim().split('\n').find((line) => line.trim())
   return said || (error instanceof Error ? error.message : String(error))
 }
+
+/** One staging directory per destination, including when two checkouts share a home. */
+const finding = new Map<string, Promise<Clone>>()
 
 export function pullCheckout({
   root,
@@ -140,9 +143,9 @@ export function pullCheckout({
   /** The user's own clone of the repository, or null: hobkin's project folders first, then the folders beside them. */
   async function userClone(key: string): Promise<Clone | null> {
     const known = folders().map((folder) => resolve(folder))
-    const beside = [...new Set(known.map((folder) => dirname(folder)))].flatMap(foldersIn)
+    const beside = (await Promise.all([...new Set(known.map((folder) => dirname(folder)))].map(foldersIn))).flat()
     for (const folder of new Set([...known, ...beside])) {
-      if (!isClone(folder)) continue
+      if (!await isClone(folder)) continue
       const remote = (await remotesOf(folder)).find(({ url }) => githubRepoOf(url)?.toLowerCase() === key)
       if (remote) return { folder, remote: remote.name, own: false }
     }
@@ -152,11 +155,11 @@ export function pullCheckout({
   /** hobkin's own clone: blobless, with no checkout, made whole beside where it goes and then moved in, so a failed clone leaves nothing. */
   async function ownClone(target: PullTarget, key: string, say?: Say): Promise<Clone> {
     const folder = ownCloneOf(root, target)
-    if (isClone(folder)) return { folder, remote: 'origin', own: true }
+    if (await isClone(folder)) return { folder, remote: 'origin', own: true }
     say?.(`There is no clone of ${key} on this Mac, so hobkin makes its own. Its files come from GitHub as they are read.`)
     const making = `${folder}.cloning-${process.pid}`
-    rmSync(making, { recursive: true, force: true })
-    mkdirSync(dirname(folder), { recursive: true, mode: 0o700 })
+    await rm(making, { recursive: true, force: true })
+    await mkdir(dirname(folder), { recursive: true, mode: 0o700 })
     try {
       await ghText(gh, ['repo', 'clone', key, making, '--', '--filter=blob:none', '--no-checkout'], undefined, { timeoutMs: CLONE_TIMEOUT_MS })
       if (credentialHelper) {
@@ -164,9 +167,9 @@ export function pullCheckout({
         await git(making, 'config', '--local', '--replace-all', 'credential.https://github.com.helper', '')
         await git(making, 'config', '--local', '--add', 'credential.https://github.com.helper', credentialHelper)
       }
-      renameSync(making, folder)
+      await rename(making, folder)
     } catch (error) {
-      rmSync(making, { recursive: true, force: true })
+      await rm(making, { recursive: true, force: true })
       throw new Error(`${key} could not be cloned: ${messageOf(error)}`)
     }
     return { folder, remote: 'origin', own: true }
@@ -200,13 +203,13 @@ export function pullCheckout({
     const folder = ownCloneOf(root, target)
     say?.(`There is no clone of ${key} from ${host.name} on this Mac, so hobkin makes its own. Its files come from ${host.name} as they are read.`)
     const making = `${folder}.cloning-${process.pid}`
-    rmSync(making, { recursive: true, force: true })
-    mkdirSync(dirname(folder), { recursive: true, mode: 0o700 })
+    await rm(making, { recursive: true, force: true })
+    await mkdir(dirname(folder), { recursive: true, mode: 0o700 })
     try {
       await git(dirname(folder), 'clone', '--quiet', '--filter=blob:none', '--no-checkout', '--', address, making)
-      renameSync(making, folder)
+      await rename(making, folder)
     } catch (error) {
-      rmSync(making, { recursive: true, force: true })
+      await rm(making, { recursive: true, force: true })
       throw new Error(`${key} could not be cloned from ${host.name}: ${messageOf(error)}`)
     }
     return { folder, remote: address, own: true }
@@ -225,12 +228,21 @@ export function pullCheckout({
   const branches = new Map<string, string>()
 
   /** The repository's folder on this Mac, as found before, else looked for, else cloned. */
-  async function place(target: PullTarget, say?: Say): Promise<Clone> {
+  function place(target: PullTarget, say?: Say): Promise<Clone> {
+    const destination = resolve(ownCloneOf(root, target))
+    const pending = finding.get(destination)
+    if (pending) return pending
+    const started = findPlace(target, say).finally(() => finding.delete(destination))
+    finding.set(destination, started)
+    return started
+  }
+
+  async function findPlace(target: PullTarget, say?: Say): Promise<Clone> {
     const host = hostFor(target)
     if (host) return hostPlace(target, host, say)
     const key = `${target.owner}/${target.repo}`
     const known = found.get(key)
-    if (known && isClone(known.folder)) return known
+    if (known && await isClone(known.folder)) return known
     const clone = (await userClone(key)) ?? (await ownClone(target, key, say))
     if (!clone.own) say?.(`Using the clone of ${key} at ${shown(clone.folder)}. Only hobkin's own refs change in it.`)
     found.set(key, clone)

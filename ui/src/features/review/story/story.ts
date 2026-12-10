@@ -9,8 +9,10 @@ import type { StoredProgress } from '../state/memory.ts'
 export interface StoryState {
   /** Index of the current step. Off the path, this is the step to come back to. */
   step: number
-  /** Ids of the steps seen, in the order they were first seen. */
+  /** Visible step ids for the pager, in visit order. */
   seen: string[]
+  /** Stable constituent ids for persistence; an older kept place may only have `seen`. */
+  reviewedStepIds?: string[]
   /** Ids of the nodes and wires that have drawn in. On later visits they are already there. */
   revealed: string[]
   /** A node focused outside the story, by a click or by the keyboard. */
@@ -33,7 +35,8 @@ export interface Moved {
   fresh: Fresh
 }
 
-type Story = Pick<Review, 'story' | 'nodes' | 'edges'>
+type Step = Review['story'][number] & { steps?: string[] }
+type Story = Pick<Review, 'nodes' | 'edges'> & { story: Step[] }
 
 const NOTHING: Fresh = { nodes: [], wires: [] }
 const clampStep = (review: Story, index: number) => Math.max(0, Math.min(review.story.length - 1, Math.trunc(index) || 0))
@@ -90,29 +93,43 @@ function growsFrom(edge: Pick<ReviewEdge, 'from' | 'to'>, before: ReadonlySet<st
   return focused.has(edge.from) ? 'source' : 'target'
 }
 
+/** Project saved constituent ids back onto the current visible story when a fold or revision changes. */
+export function restoreStoryVisits(story: readonly Step[], saved: readonly string[]) {
+  const visible = new Map<string, string>()
+  for (const step of story) for (const id of step.steps ?? [step.id]) visible.set(id, step.id)
+  const reviewedStepIds = unique(saved.filter((id) => visible.has(id)))
+  return { reviewedStepIds, seen: unique(reviewedStepIds.map((id) => visible.get(id)!)) }
+}
+
+function visit(state: Pick<StoryState, 'seen' | 'reviewedStepIds'>, current?: Step) {
+  const raw = state.reviewedStepIds ?? state.seen
+  if (!current) return { seen: state.seen, reviewedStepIds: raw }
+  return {
+    seen: state.seen.includes(current.id) ? state.seen : [...state.seen, current.id],
+    reviewedStepIds: unique([...raw, ...(current.steps ?? [current.id])]),
+  }
+}
+
 /**
  * Opens the story at its first step, every time (the user, 2026-11-12): a review closed and opened again starts from
  * step 1. What the reviewer saw and what drew in are kept. Only hobkin's cursor or a link names another place
  * (`followCursor`). Saved ids the review no longer has are dropped.
  */
 export function startStory(review: Story, saved?: StoredProgress | null): StoryState {
-  const stepIds = new Set(review.story.map((step) => step.id))
   const known = new Set([...review.nodes.map((node) => node.id), ...review.edges.map((edge) => edge.id)])
   const step = 0
-  const seen = unique((saved?.seen ?? []).filter((id) => stepIds.has(id)))
-  const current = review.story[step]?.id
-  if (current && !seen.includes(current)) seen.push(current)
+  const visits = visit(restoreStoryVisits(review.story, saved?.seen ?? []), review.story[step])
   const restored = unique((saved?.revealed ?? []).filter((id) => known.has(id)))
   // The step being opened on is on screen, so it has drawn in.
-  return { step, seen, revealed: reveal(review, restored, besideOf(review, step)).revealed, detour: null, group: null, whole: false }
+  return { step, ...visits, revealed: reveal(review, restored, besideOf(review, step)).revealed, detour: null, group: null, whole: false }
 }
 
 /** Moves to a step, back onto the path. */
 export function goToStep(review: Story, state: StoryState, index: number): Moved {
   const step = clampStep(review, index)
-  const id = review.story[step]!.id
+  const visits = visit(state, review.story[step])
   const { revealed, fresh } = reveal(review, state.revealed, besideOf(review, step))
-  return { state: { step, seen: state.seen.includes(id) ? state.seen : [...state.seen, id], revealed, detour: null, group: null, whole: false }, fresh }
+  return { state: { step, ...visits, revealed, detour: null, group: null, whole: false }, fresh }
 }
 
 /**
@@ -161,5 +178,11 @@ export function leaveFocus(_review: Story, state: StoryState): StoryState {
 }
 
 export function progressOf(review: Story, state: StoryState): StoredProgress {
-  return { step: review.story[state.step]?.id ?? '', seen: state.seen, revealed: state.revealed }
+  return {
+    step: review.story[state.step]?.id ?? '',
+    seen: state.reviewedStepIds ?? state.seen,
+    revealed: state.revealed,
+    ...(review.story[state.step] ? { currentStep: state.step + 1 } : {}),
+    totalSteps: review.story.length,
+  }
 }

@@ -10,7 +10,8 @@
  * model, and reads back what it wrote.
  */
 import { execFile, execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { cp, mkdir, readdir, readFile, rename, rm } from 'node:fs/promises'
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { reviewFolder, reviewIdOf, type ReviewTarget } from '#shared/review/ids.ts'
@@ -33,7 +34,9 @@ import { readyInstalls } from './tree-installs.ts'
 const run = promisify(execFile)
 const GIT_TIMEOUT_MS = 120_000
 /** A file read at a commit for the review being opened, so the window never waits long on it. */
-const GIT_SHOW_TIMEOUT_MS = 10_000
+const PRESENT_BUDGET_MS = 500
+const SHOW_BYTES = 4 * 1024 * 1024
+type Presentation = { range: string; revision: number; pending: Set<string> }
 
 /** What the engine is asked to do: review the change from `base` to `head`, checked out at `cwd`, writing into `out`. */
 export interface AssessRequest {
@@ -474,15 +477,18 @@ export function assessmentFolder(root: string, target: ReviewTarget, head: strin
 }
 
 /** Preserve the completed range before its head-keyed output folder is reused for another base. */
-function archiveRetargeted(out: string, base: string, head: string): void {
-  const previous = readJson<AssessmentSummary>(join(out, 'summary.json'))?.range
+async function archiveRetargeted(out: string, base: string, head: string): Promise<void> {
+  let previous: AssessmentSummary['range']
+  try { previous = (JSON.parse(await readFile(join(out, 'summary.json'), 'utf8')) as AssessmentSummary).range }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error }
   if (!previous || previous.head !== head || previous.base === base || !/^[a-f0-9]{40}$/.test(head) || typeof previous.base !== 'string' || !/^[a-f0-9]{40}$/.test(previous.base)) return
   const archive = join(dirname(dirname(out)), 'history', `${previous.base}..${head}`, 'assessment')
-  mkdirSync(dirname(archive), { recursive: true, mode: 0o700 })
-  if (!existsSync(archive)) renameSync(out, archive)
-  else {
-    cpSync(out, archive, { recursive: true })
-    rmSync(out, { recursive: true })
+  await mkdir(dirname(archive), { recursive: true, mode: 0o700 })
+  try { await rename(out, archive) }
+  catch (error) {
+    if (!['EEXIST', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+    await cp(out, archive, { recursive: true })
+    await rm(out, { recursive: true })
   }
 }
 
@@ -564,19 +570,20 @@ function finishedWords(summary: AssessmentSummary): string {
  * The newest finished review of a target, at whatever commit: its commit, its answer and when it finished. It is what a
  * new review says it comes after. Undefined when the target was never reviewed to the end.
  */
-function lastSummary(root: string, target: ReviewTarget): AssessmentSummary['before'] {
+async function lastSummary(root: string, target: ReviewTarget): Promise<AssessmentSummary['before']> {
   const folder = dirname(assessmentFolder(root, target, '0'.repeat(40)))
   let newest: { head: string; summary: AssessmentSummary } | undefined
   let heads: string[]
   try {
-    heads = readdirSync(folder)
+    heads = await readdir(folder)
   } catch {
     return undefined
   }
+  const read = async <Value>(file: string) => readFile(file, 'utf8').then(text => JSON.parse(text) as Value).catch(() => null)
   for (const head of heads) {
-    const summary = readJson<AssessmentSummary>(join(folder, head, 'summary.json'))
+    const summary = await read<AssessmentSummary>(join(folder, head, 'summary.json'))
     if (summary?.at && summary.deploy !== null && (!newest || summary.at > newest.summary.at)) {
-      const graph = readJson<TestGraph>(join(folder, head, 'graph.json'))
+      const graph = await read<TestGraph>(join(folder, head, 'graph.json'))
       if (!assessTestEvidence(graph).obsolete) newest = { head, summary }
     }
   }
@@ -714,8 +721,13 @@ export class Assessments {
   private readonly records = new Map<string, RunRecord>()
   /** Each reviewed commit's file buckets, found once from both sides of its files. */
   private readonly buckets = new Map<string, Map<string, NodeBucket>>()
-  /** Files read at a reviewed commit for the tests the change review found, each once, null when git had none. */
-  private readonly heads = new Map<string, string | null>()
+  /** Immutable blobs, keyed by the review and commit for review.file. Misses are never permanent. */
+  private readonly heads = new Map<string, string>()
+  private readonly presentations = new Map<string, Presentation>()
+  private readonly fetching = new Map<string, Promise<string | null>>()
+  private readonly retryAfter = new Map<string, number>()
+  private readonly blobSlots = Array.from({ length: 4 }, () => Promise.resolve())
+  private nextSlot = 0
   /** A finished graph's range and ratings are read together. */
   private readonly ratings = new Map<string, { at: number; summaryAt: number; obsolete: boolean; unrun: boolean; base?: string; head?: string; needs: ReviewNeeds | null; notRated: { tries: number; why: string } | null }>()
   /** The last one waiting for each review tree, so a tree has one user at a time. */
@@ -804,6 +816,8 @@ export class Assessments {
     if (now.state === 'queued' || now.state === 'running') return now
     if (now.state === 'ready' && !again) return now
     const key = this.key(job.target, job.head)
+    const view = this.presentations.get(reviewIdOf(job.target))
+    if (view) this.presentations.set(reviewIdOf(job.target), { range: '', revision: view.revision, pending: new Set() })
     const older = this.queue.findIndex(entry => this.key(entry.target, entry.head) === key)
     if (older >= 0) this.queue.splice(older, 1)
     const active = this.active.get(key)
@@ -968,15 +982,21 @@ export class Assessments {
     } else running(opening)
     // The review of this change before this one, read before this run takes its place, so the two can be told apart.
     const out = assessmentFolder(root, target, head)
-    const previous = lastSummary(root, target)
-    archiveRetargeted(out, base, head)
-    // Supersede the grade before checkout: a preflight failure or restart cannot publish it again.
-    mkdirSync(out, { recursive: true, mode: 0o700 })
-    rmSync(join(out, 'summary.json'), { force: true })
-    rmSync(join(out, FAILED_FILE), { force: true })
+    let previous: AssessmentSummary['before']
     const result = await this.inTree(
       target,
-      () => this.repoFor(target, head, say),
+      async () => {
+        // Reserve the checkout's turn before any asynchronous archive I/O can reorder the queue.
+        signal.throwIfAborted()
+        previous = await lastSummary(root, target)
+        await archiveRetargeted(out, base, head)
+        // Supersede the grade before checkout: a preflight failure or restart cannot publish it again.
+        await mkdir(out, { recursive: true, mode: 0o700 })
+        await rm(join(out, 'summary.json'), { force: true })
+        await rm(join(out, FAILED_FILE), { force: true })
+        signal.throwIfAborted()
+        return this.repoFor(target, head, say)
+      },
       head,
       async (tree) => {
         if (signal.aborted) throw new Error(STOPPED)
@@ -1087,7 +1107,15 @@ export class Assessments {
    * The review as its change review tells it: each node at its unit's level, and one step per unit in the order the
    * story walks, after an opening with the change's claim. Null until a change review is ready for the review's commit.
    */
-  present(target: ReviewTarget, review: Review, files?: readonly ReviewFileContents[]): Review | null {
+  present(target: ReviewTarget, review: Review, files?: readonly ReviewFileContents[], stillCurrent: (() => boolean) | null = () => true): Review | null {
+    const deadline = performance.now() + PRESENT_BUDGET_MS
+    const id = reviewIdOf(target)
+    const range = `${review.change.base}..${review.change.head}`
+    let presentation = this.presentations.get(id)
+    if (presentation?.range !== range) {
+      presentation = { range, revision: presentation?.revision ?? 0, pending: new Set() }
+      this.presentations.set(id, presentation)
+    }
     const assessment = this.read(target, review.change.head, review.change.base)
     if (!assessment?.units) return null
     const folder = assessmentFolder(this.options.root, target, review.change.head)
@@ -1115,7 +1143,10 @@ export class Assessments {
     const tested = { units: assessment.units.units, places, words, runs: [...runs.values()], ...(runs.size === 0 && notRun ? { notRun } : {}), ...(unrun.length ? { unrun } : {}) }
     const nodes = unitWords(levelled, tested)
     // What the change review's own walk found that the host's did not (spec 055), before attention weighs it.
-    const found = withEngineFacts({ ...levelled, nodes }, readEngineFacts(graph), files, (path) => this.headText(target, review.change.head, path))
+    const prepared = new Map(files?.map(file => [file.path, file.head]))
+    let repos: string[] | undefined
+    const placesForRead = () => repos ??= [...new Set([this.options.hostTree?.(target)?.path ?? treeOf(this.options.root, target), target.kind === 'change' ? this.options.repoOf(target.slug) : null])].filter((place): place is string => Boolean(place && existsSync(place)))
+    const found = withEngineFacts({ ...levelled, nodes }, readEngineFacts(graph), files, path => prepared.has(path) ? prepared.get(path)! : this.headText(target, review.change.head, path, deadline, presentation, placesForRead, stillCurrent))
     // Made to agree with its own map before anything is weighed or told: callers the map wires, what tests reach through them.
     const reconciled = reconcileWithMap(found, { coverage: graph?.coverage ?? null, blind: assessment.blind, scouts: readJson(join(folder, 'scouts.json')) })
     // What each node asks of the reviewer, once tests say how they ran (spec 053).
@@ -1128,22 +1159,66 @@ export class Assessments {
    * A file as it is at a reviewed commit, read from git in the review's checkout or the project's folder, once. Null when
    * neither has it, or the path is not one inside the repository.
    */
-  private headText(target: ReviewTarget, head: string, path: string): string | null {
+  private headText(target: ReviewTarget, head: string, path: string, deadline: number, view: Presentation, placesForRead: () => string[], stillCurrent: (() => boolean) | null): string | null {
+    if (!isSafePath(path) || !/^[a-f0-9]{40}$/.test(head) || this.controller.signal.aborted) return null
     const key = `${this.key(target, head)}\u0000${path}`
-    if (this.heads.has(key)) return this.heads.get(key)!
-    const places = [this.options.hostTree?.(target)?.path ?? treeOf(this.options.root, target), target.kind === 'change' ? this.options.repoOf(target.slug) : null]
-    let text: string | null = null
-    for (const place of isSafePath(path) ? places : []) {
-      if (!place || !existsSync(place)) continue
+    const cached = this.heads.get(key)
+    if (cached != null) return cached
+    if (view.pending.has(path) || (this.retryAfter.get(key) ?? 0) > Date.now()) return null
+    const places = placesForRead()
+    const args = ['show', `${head}:${path}`]
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')))
+    Object.assign(env, { GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' })
+    for (const cwd of places) {
+      const timeout = Math.floor(deadline - performance.now())
+      if (timeout <= 0) break
       try {
-        text = execFileSync('git', ['-C', place, 'show', `${head}:${path}`], { encoding: 'utf8', timeout: GIT_SHOW_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } })
-        break
-      } catch {
-        // Not at that commit here.
-      }
+        const text = execFileSync('git', args, { cwd, encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: SHOW_BYTES, stdio: ['ignore', 'pipe', 'ignore'], env: { ...env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' } })
+        this.heads.set(key, text)
+        return text
+      } catch { /* A promisor may have the blob; never wait for it here. */ }
     }
-    this.heads.set(key, text)
-    return text
+    if (places.length && stillCurrent) {
+      const id = reviewIdOf(target)
+      const current = () => !this.controller.signal.aborted && this.presentations.get(id) === view
+      view.pending.add(path)
+      void (async () => {
+        try {
+          for (const cwd of places) {
+            if (!current()) return
+            const text = await this.fetchText(cwd, head, path, env)
+            if (text === null) continue
+            if (current() && stillCurrent()) {
+              this.heads.set(key, text)
+              view.revision++
+              this.options.onChange?.()
+            }
+            return
+          }
+          if (current()) this.retryAfter.set(key, Date.now() + 30_000)
+        } finally { view.pending.delete(path) }
+      })().catch(error => this.options.log?.(`Review file update failed: ${messageOf(error)}`))
+    }
+    return null
+  }
+
+  private fetchText(cwd: string, head: string, path: string, env: NodeJS.ProcessEnv): Promise<string | null> {
+    const key = JSON.stringify([cwd, head, path])
+    const existing = this.fetching.get(key)
+    if (existing) return existing
+    const slot = this.nextSlot++ % this.blobSlots.length
+    const fetch = this.blobSlots[slot]!.then(async () => {
+      if (this.controller.signal.aborted) return null
+      const { stdout } = await run('git', ['show', `${head}:${path}`], { cwd, env: { ...env, ...(process.env.GIT_ALLOW_PROTOCOL !== undefined ? { GIT_ALLOW_PROTOCOL: process.env.GIT_ALLOW_PROTOCOL } : {}) }, encoding: 'utf8', timeout: 20_000, maxBuffer: SHOW_BYTES, signal: this.controller.signal })
+      return stdout
+    }).catch(() => null).finally(() => this.fetching.delete(key))
+    this.blobSlots[slot] = fetch.then(() => {})
+    this.fetching.set(key, fetch)
+    return fetch
+  }
+
+  presentationRevision(target: ReviewTarget): number {
+    return this.presentations.get(reviewIdOf(target))?.revision ?? 0
   }
 
   /**
@@ -1274,6 +1349,7 @@ export class Assessments {
   async settled(): Promise<void> {
     for (;;) {
       if (this.active.size) await Promise.allSettled([...this.active.values()].map(({ run }) => run))
+      else if (this.fetching.size) await Promise.allSettled(this.fetching.values())
       else if (this.queue.length && !this.controller.signal.aborted) await new Promise((resolve) => setImmediate(resolve))
       else return
     }
@@ -1294,7 +1370,8 @@ export class Assessments {
   /** Forgets what this host remembers of a target's change reviews, once its files are gone. */
   forget(target: ReviewTarget): void {
     const mine = `${reviewIdOf(target)}@`
-    for (const map of [this.live, this.records, this.buckets, this.heads, this.ratings]) for (const key of [...map.keys()]) if (key.startsWith(mine)) map.delete(key)
+    this.presentations.delete(reviewIdOf(target))
+    for (const map of [this.live, this.records, this.buckets, this.heads, this.ratings, this.retryAfter]) for (const key of [...map.keys()]) if (key.startsWith(mine)) map.delete(key)
   }
 
   close(): void {

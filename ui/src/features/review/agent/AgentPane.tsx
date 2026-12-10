@@ -5,6 +5,7 @@ import { reviewAgentWidth } from '@/app/drag-edge.ts'
 import { useStill } from '@/app/still.ts'
 import { Hob } from '@/avatar/Hob.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
+import { useVoicePaneRef } from '@/features/voice/VoiceOverlay.tsx'
 import { HobkinBeside } from '@/features/hobkins/HobkinScreen.tsx'
 import { spring } from '@/lib/motion.ts'
 import { useReviewAgent } from './agent-store.ts'
@@ -80,6 +81,7 @@ export function agentPaneKey(press: PaneKey): 'review' | null {
  * and ⌘D give the keyboard back to the review; the agent stays open and goes on working. Its close button ends it, with its history kept.
  */
 export function AgentPane({ review, onBack, onRetry }: { review: string; onBack: () => void; onRetry: () => void }) {
+  const voiceSeat = useVoicePaneRef(`review:${review}`)
   const agent = useReviewAgent((state) => state.agents[review])
   const close = useReviewAgent((state) => state.close)
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -106,9 +108,9 @@ export function AgentPane({ review, onBack, onRetry }: { review: string; onBack:
         <X />
       </button>
       {agent?.hobkin ? (
-        <HobkinBeside id={agent.hobkin} />
+        <HobkinBeside id={agent.hobkin} voiceSeat={voiceSeat} />
       ) : (
-        <div className="grid h-full place-items-center px-6 text-center">
+        <div ref={voiceSeat} className="relative grid h-full place-items-center px-6 text-center">
           <div className="flex max-w-[280px] flex-col items-center gap-3">
             <Hob mood={agent?.error ? 'confused' : 'searching'} size={72} stage="var(--surface)" />
             {agent?.error ? (

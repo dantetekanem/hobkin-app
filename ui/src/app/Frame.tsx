@@ -1,5 +1,5 @@
 import { MotionConfig } from 'motion/react'
-import { Suspense, useEffect, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { hostStore, runCommand, subscribeAgentRequestFailures } from '@/lib/host/client.ts'
 import { useHost } from '@/lib/host/hooks.ts'
@@ -22,7 +22,8 @@ import { useWantedOnce } from './first-use.ts'
 import { KeyHints } from './KeyHints.tsx'
 import { useFrameKeys } from './keys.ts'
 import { watchKeyboard } from './keyboard-watch.ts'
-import { useView } from './view-store.ts'
+import { DIVIDER_WIDTH, useView } from './view-store.ts'
+import { reviewAgentWidth } from './drag-edge.ts'
 import { watchGrids } from './grid-store.ts'
 import { QuestionSheet } from '@/features/questions/QuestionSheet.tsx'
 // The Mac's notifications start with the frame, and only when the shell has them (`037-notifications`).
@@ -33,7 +34,9 @@ import { TiersLightbox } from '@/features/tiers/TiersLightbox.tsx'
 import { NewHobkin } from '@/features/hobkins/NewHobkin.tsx'
 import { NerdStatsPanel } from '@/features/settings/NerdStats.tsx'
 import { useSplit } from '@/features/canvas-panel/use-board.ts'
-import { VoiceOverlay } from '@/features/voice/VoiceOverlay.tsx'
+import { VoiceOverlay, VoicePaneContext } from '@/features/voice/VoiceOverlay.tsx'
+import { useAgentBesideReview } from '@/features/review/agent/agent-store.ts'
+import { useNeedsSignIn } from '@/features/signin/SignInGate.tsx'
 import { useVoice } from '@/features/voice/store.ts'
 import { lazyScreen } from './lazy-screen.ts'
 import { UpdateNotice } from '@/features/update/UpdateNotice.tsx'
@@ -48,10 +51,29 @@ const FirstRunSetup = lazyScreen(() => import('@/features/onboarding/FirstRunSet
 export function Frame() {
   const conversationWidth = useView((view) => view.conversationWidth)
   const split = useSplit()
+  const besideReview = useAgentBesideReview()
+  const review = useView((view) => view.openReview)
+  const needsModel = useNeedsSignIn()
+  const pageOwner = needsModel ? null : split ? `split:${split.owner}` : besideReview ? `review:${review}` : null
+  const pageWidth = conversationWidth + DIVIDER_WIDTH
+  const fallbackWidth = !pageOwner ? conversationWidth : besideReview ? reviewAgentWidth(pageWidth) : pageWidth
+  const [seat, setSeat] = useState<{ owner: string | null; node: HTMLDivElement } | null>(null)
+  // Motion retains exiting pages. Only the active owner can offer a seat, and a late cleanup cannot clear its successor.
+  const attach = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return
+    const next = { owner: pageOwner, node }
+    setSeat(next)
+    return () => setSeat(current => current === next ? null : current)
+  }, [pageOwner])
+  const voicePane = useMemo(() => ({ owner: pageOwner, ref: attach }), [pageOwner, attach])
   const voiceOpen = useVoice((state) => state.open)
   const noPet = useSettings(state => state.pet === 'none')
   const movement = useSettings((state) => state.movement)
   const chatSide = useRef<HTMLDivElement | null>(null)
+  const attachChatSide = useCallback((node: HTMLDivElement | null) => {
+    chatSide.current = node
+    if (!pageOwner) return attach(node)
+  }, [pageOwner, attach])
   useFrameKeys()
   useEffect(watchKeyboard, [])
   // Agents sharing the screen lose one that has left the list once the user has left them (091).
@@ -67,12 +89,12 @@ export function Frame() {
   return (
     <MotionConfig reducedMotion={movement === 'still' ? 'always' : movement === 'lively' ? 'never' : 'user'}>
     {/* No background of its own: the page paints the one faded background, so the window's opacity is exactly the setting. */}
-    <div className="flex h-full text-foreground">
+    <div className="relative flex h-full text-foreground">
       <div
-        ref={chatSide}
+        ref={attachChatSide}
         data-chat-side
         data-no-pet={noPet || undefined}
-        className={`relative flex h-full shrink-0 flex-col${voiceOpen && !split ? ' z-40' : ''}`}
+        className={`relative flex h-full shrink-0 flex-col${voiceOpen && !pageOwner ? ' z-40' : ''}`}
         style={{ width: conversationWidth }}
       >
         <ChatBoundary>
@@ -86,10 +108,13 @@ export function Frame() {
             <ChatVeil />
           </section>
           <ChatDim side={chatSide} />
-          {!split ? <VoiceOverlay topInset /> : null}
         </ChatBoundary>
       </div>
-      <Canvas />
+      <VoicePaneContext.Provider value={voicePane}>
+        <Canvas />
+      </VoicePaneContext.Provider>
+      {/* One logical sheet: move its DOM to the active pane, retaining its draft and controls across navigation. */}
+      <VoiceOverlay topInset mount={seat?.owner === pageOwner ? seat.node : undefined} fallbackWidth={fallbackWidth} />
       <TiersLightbox />
       <NewHobkin />
       <NerdStatsPanel />

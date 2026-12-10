@@ -3,7 +3,9 @@
  * `client/reviews/<folder>/` holds one review file and one files file per commit it was built from, and the
  * reviewer's notes, sent or not. A new commit makes a new review, and the old one stays where it is.
  */
+import { randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { reviewFolder, targetOfReviewFolder, type ReviewTarget } from '#shared/review/ids.ts'
 import type { NoteDraft, NoteEntry } from '#shared/review/notes.ts'
@@ -80,11 +82,13 @@ export interface ReviewStore {
   list(): StoredReview[]
   /** Every target with a folder in the home, with a review in it or only what cleaning up kept, such as its summaries. */
   targets(): ReviewTarget[]
+  /** Synchronous fixture writer. Live preparation and carry use writeAsync. */
   write(target: ReviewTarget, review: Review, files: ReviewFileContents[], meta?: ReviewMeta): void
+  writeAsync(target: ReviewTarget, review: Review, files: ReviewFileContents[], meta?: ReviewMeta): Promise<void>
   notes(target: ReviewTarget): NotesFile
   saveNotes(target: ReviewTarget, notes: NotesFile): void
   /** Takes everything of a target out of the home: every review built for it, its change reviews and its notes. */
-  remove(target: ReviewTarget): void
+  remove(target: ReviewTarget): Promise<void>
   /** The merge the user asked for that has not happened, kept in the home so it outlives a restart. Null when there is none. */
   mergeAsked(target: ReviewTarget): MergeAsked | null
   saveMergeAsked(target: ReviewTarget, asked: MergeAsked | null): void
@@ -100,7 +104,7 @@ export interface ReviewStore {
   buildFailed(target: ReviewTarget): BuildFailed | null
   saveBuildFailed(target: ReviewTarget, failed: BuildFailed | null): void
   /** When the user last opened or read a target's review, as an ISO time, kept so cleaning up knows it after a restart. */
-  readAt(target: ReviewTarget): string | null
+  readAt(target: ReviewTarget): Promise<string | null>
   saveReadAt(target: ReviewTarget, at: string): void
   /** Cleaning up took its reviews: a change review's summary is kept, and no review is left to open. */
   cleanedUp(target: ReviewTarget): boolean
@@ -139,7 +143,12 @@ export function reviewStore(root: string): ReviewStore {
   const folderOf = (target: ReviewTarget) => join(reviews, reviewFolder(target))
   /** What each review file is about, read once for each time it was written, as a list is asked for often. */
   const about = new Map<string, { at: number; change: StoredReview['change'] }>()
+  // During a base change the old graph and its file sides remain a pair: synchronous opens use the
+  // completed archive until all three replacements are committed. Do not expose half the new range.
+  const serving = new Map<string, string>()
+  const sourceFolder = (folder: string, name: string) => serving.get(join(folder, name)) ?? folder
   const readAt = (folder: string, name: string): Prepared | null => {
+    folder = sourceFolder(folder, name)
     const review = readJson<Review>(join(folder, `review-${name}.json`))
     const files = readJson<ReviewFileContents[]>(join(folder, `files-${name}.json`))
     return review && files ? { review, files, meta: readJson<ReviewMeta>(join(folder, `meta-${name}.json`)) } : null
@@ -171,7 +180,7 @@ export function reviewStore(root: string): ReviewStore {
     newest(target) {
       const folder = folderOf(target)
       const newest = newestIn(folder)
-      return newest ? { at: newest.at, meta: readJson<ReviewMeta>(join(folder, `meta-${newest.name}.json`)) } : null
+      return newest ? { at: newest.at, meta: readJson<ReviewMeta>(join(sourceFolder(folder, newest.name), `meta-${newest.name}.json`)) } : null
     },
     has: (target, head) => existsSync(join(folderOf(target), `review-${short(head)}.json`)),
     list() {
@@ -181,13 +190,14 @@ export function reviewStore(root: string): ReviewStore {
         const folder = join(reviews, name)
         const newest = target && statSync(folder, { throwIfNoEntry: false })?.isDirectory() ? newestIn(folder) : null
         if (!target || !newest) return []
-        const file = join(reviews, name, `review-${newest.name}.json`)
+        const source = sourceFolder(folder, newest.name)
+        const file = join(source, `review-${newest.name}.json`)
         let known = about.get(file)
         if (known?.at !== newest.at) {
           known = { at: newest.at, change: aboutChange(readJson<Review>(file)?.change) }
           about.set(file, known)
         }
-        return [{ target, at: newest.at, meta: readJson<ReviewMeta>(join(reviews, name, `meta-${newest.name}.json`)), change: known.change }]
+        return [{ target, at: newest.at, meta: readJson<ReviewMeta>(join(source, `meta-${newest.name}.json`)), change: known.change }]
       })
     },
     targets() {
@@ -214,6 +224,39 @@ export function reviewStore(root: string): ReviewStore {
       writeWhole(join(folder, `files-${short(review.change.head)}.json`), JSON.stringify(files))
       if (meta) writeWhole(join(folder, `meta-${short(review.change.head)}.json`), JSON.stringify(meta))
       writeWhole(join(folder, `review-${short(review.change.head)}.json`), JSON.stringify(review))
+    },
+    async writeAsync(target, review, files, meta) {
+      const folder = folderOf(target)
+      const { head, base } = review.change
+      const name = (prefix: string) => `${prefix}-${short(head)}.json`
+      await mkdir(folder, { recursive: true, mode: 0o700 })
+      const key = join(folder, short(head))
+      const prior = serving.get(key) ?? folder
+      const previous = await readFile(join(prior, name('review')), 'utf8').then(text => (JSON.parse(text) as Review).change, error => {
+        if (error.code !== 'ENOENT') throw error
+        return undefined
+      })
+      if (prior === folder && previous?.head === head && commit.test(head) && commit.test(previous.base) && previous.base !== base) {
+        const archive = historyAt(folder, previous.base, head)
+        await mkdir(archive, { recursive: true, mode: 0o700 })
+        for (const prefix of ['files', 'meta', 'review']) {
+          await copyFile(join(folder, name(prefix)), join(archive, name(prefix))).catch(error => {
+            if (prefix !== 'meta' || error.code !== 'ENOENT') throw error
+          })
+        }
+        serving.set(key, archive)
+      }
+      const put = async (prefix: string, value: unknown) => {
+        const file = join(folder, name(prefix))
+        const next = `${file}.${process.pid}.next`
+        await writeFile(next, JSON.stringify(value), { mode: 0o600 })
+        await rename(next, file)
+      }
+      await put('files', files)
+      if (meta) await put('meta', meta)
+      await put('review', review)
+      // Only after successful publication: a failure leaves the intact archive serving its range.
+      serving.delete(key)
     },
     notes(target) {
       const saved = readJson<Partial<NotesFile>>(join(folderOf(target), 'notes.json'))
@@ -269,9 +312,15 @@ export function reviewStore(root: string): ReviewStore {
       mkdirSync(folder, { recursive: true, mode: 0o700 })
       writeWhole(join(folder, 'build-failed.json'), JSON.stringify(failed))
     },
-    readAt(target) {
-      const at = readJson<{ at?: unknown }>(join(folderOf(target), 'read.json'))?.at
-      return typeof at === 'string' && Number.isFinite(Date.parse(at)) ? at : null
+    async readAt(target) {
+      const text = await readFile(join(folderOf(target), 'read.json'), 'utf8').catch(error => {
+        if (error.code !== 'ENOENT') throw error
+        return null
+      })
+      if (text === null) return null
+      const { at } = JSON.parse(text) as { at?: string }
+      if (typeof at !== 'string' || !Number.isFinite(Date.parse(at))) throw Error('Invalid last-read record')
+      return at
     },
     saveReadAt(target, at) {
       const folder = folderOf(target)
@@ -306,10 +355,17 @@ export function reviewStore(root: string): ReviewStore {
       mkdirSync(folder, { recursive: true, mode: 0o700 })
       writeWhole(join(folder, 'risk-fix.json'), JSON.stringify(record))
     },
-    remove(target) {
+    async remove(target) {
       const folder = folderOf(target)
-      for (const file of about.keys()) if (file.startsWith(`${folder}/`)) about.delete(file)
-      rmSync(folder, { recursive: true, force: true })
+      // Detach the exact directory before yielding to a potentially long recursive delete. A later
+      // write to this review name cannot be caught by the delete, nor can a reader see a partial tree.
+      const dropped = join(reviews, `.removing-${randomUUID()}`)
+      try { await rename(folder, dropped) } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+        throw error
+      }
+      for (const map of [about, serving]) for (const file of map.keys()) if (file.startsWith(`${folder}/`)) map.delete(file)
+      await rm(dropped, { recursive: true, force: true })
     },
   }
 }

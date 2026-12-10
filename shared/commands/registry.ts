@@ -666,7 +666,7 @@ export const COMMANDS = {
     ),
   },
   'voice.transcripts': {
-    description: 'List recent saved Voice Mode session transcripts from client/voice-transcripts for bug analysis.',
+    description: 'List recent saved Voice Mode session transcripts from voice-sessions for bug analysis.',
     runs: 'host',
     args: Type.Object(
       {

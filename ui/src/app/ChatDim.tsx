@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useLayoutEffect, useState, type RefObject } from 'react'
 import { useSplit } from '@/features/canvas-panel/use-board.ts'
 import { useAgentBesideReview } from '@/features/review/agent/agent-store.ts'
+import { useVoice } from '@/features/voice/store.ts'
 import { useNeedsSignIn } from '@/features/signin/SignInGate.tsx'
 import { agentEntry } from '@/features/work/agent-entry.ts'
 import { holdLoops } from './away.ts'
@@ -25,14 +26,17 @@ export function ChatDim({ side }: { side?: RefObject<HTMLElement | null> }) {
   const besideReview = useAgentBesideReview()
   const split = useSplit() !== null || besideReview
   const needsModel = useNeedsSignIn()
-  const back = chatBack({ reviewing, split, needsModel })
+  const voiceOpen = useVoice((state) => state.open)
+  const back = chatBack({ reviewing: reviewing && !voiceOpen, split, needsModel })
   const underPage = back === 'gone'
   const disengageCanvas = useView((view) => view.disengageCanvas)
   const transition = still ? agentEntry(true) : spring.screen
 
-  useCoveredChat(side, still, underPage)
+  useCoveredChat(side, still, underPage, voiceOpen)
   useUnderPage(side, underPage)
 
+  // Do not leave even an exiting scrim over the newly exposed input.
+  if (voiceOpen) return null
   return (
     <AnimatePresence>
       {back === 'dim' ? (
@@ -81,12 +85,12 @@ const GROW_MS = spring.screen.duration * 1000
  * once still run. It all comes once the canvas has grown, and goes in the same draw that starts it shrinking, or as soon
  * as the keyboard goes into the chat. `splitShown`: a durable hobkin's split is drawn.
  */
-function useCoveredChat(side: RefObject<HTMLElement | null> | undefined, still: boolean, splitShown: boolean) {
+function useCoveredChat(side: RefObject<HTMLElement | null> | undefined, still: boolean, splitShown: boolean, voiceOpen: boolean) {
   // The canvas's own growth, with the same inputs Canvas.tsx gives it.
   const growth = useView((view) =>
     canvasGrowth({
       screen: view.screen,
-      canvasEngaged: view.canvasEngaged,
+      canvasEngaged: view.canvasEngaged && !voiceOpen,
       conversationWidth: view.conversationWidth,
       trail: view.trail,
       split: splitShown,

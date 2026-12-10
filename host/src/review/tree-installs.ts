@@ -10,7 +10,7 @@
  * start here", for a package or a gem the checkout did not have.
  */
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { access, lstat, mkdir, readdir, readFile, rm, rmdir, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { runProgram, type ProgramRun, type RunOptions } from '../../../packages/change-review/src/git.ts'
 
@@ -46,37 +46,31 @@ interface Done {
 }
 type Kept = Record<string, Done>
 
-/** The folders of a checkout that hold a lockfile, relative to it, the top first. */
-export function lockfilesIn(root: string, depth = DEPTH): { dir: string; file: string }[] {
+const exists = (path: string) => access(path).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error })
+const entryAt = (path: string) => lstat(path).catch(error => { if (error.code === 'ENOENT') return null; throw error })
+
+/** The folders of a checkout that hold a lockfile, relative to it, the top first. Never descend through a link. */
+export async function lockfilesIn(root: string, depth = DEPTH): Promise<{ dir: string; file: string }[]> {
   const found: { dir: string; file: string }[] = []
-  const look = (dir: string, left: number) => {
-    const here = join(root, dir)
-    const js = JS_LOCKFILES.find(({ file }) => existsSync(join(here, file)))
+  const look = async (dir: string, left: number): Promise<void> => {
+    const entries = await readdir(join(root, dir), { withFileTypes: true }).catch(() => [])
+    const names = new Set(entries.map(entry => entry.name))
+    const js = JS_LOCKFILES.find(({ file }) => names.has(file))
     if (js) found.push({ dir, file: js.file })
-    if (existsSync(join(here, GEMFILE_LOCK))) found.push({ dir, file: GEMFILE_LOCK })
+    if (names.has(GEMFILE_LOCK)) found.push({ dir, file: GEMFILE_LOCK })
     if (left === 0) return
-    let entries: string[] = []
-    try {
-      entries = readdirSync(here)
-    } catch {
-      return
-    }
-    for (const name of entries.sort()) {
-      if (SKIP.has(name) || name.startsWith('.')) continue
-      const path = join(here, name)
-      if (lstatSync(path, { throwIfNoEntry: false })?.isDirectory()) look(dir ? `${dir}/${name}` : name, left - 1)
+    const folders = entries.filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
+    for (const name of folders) {
+      if (!SKIP.has(name) && !name.startsWith('.')) await look(dir ? `${dir}/${name}` : name, left - 1)
     }
   }
-  look('', depth)
+  await look('', depth)
   return found
 }
 
-const hashOf = (path: string) => {
-  try {
-    return createHash('sha256').update(readFileSync(path)).digest('hex')
-  } catch {
-    return null
-  }
+const hashOf = async (path: string) => {
+  try { return createHash('sha256').update(await readFile(path)).digest('hex') }
+  catch { return null }
 }
 
 const lastWords = (text: string) => text.trim().split('\n').filter((line) => line.trim()).slice(-2).join(' ').slice(0, 240)
@@ -95,20 +89,20 @@ export async function readyInstalls({ repo, tree, kept, git, run = runProgram, e
   env?: NodeJS.ProcessEnv
   say?: (line: string) => void
 }): Promise<string[]> {
-  const done = readKept(kept)
+  const done = await readKept(kept)
   const lines: string[] = []
   const tell = (line: string) => {
     lines.push(line)
     say?.(line)
   }
 
-  const lockfiles = lockfilesIn(tree)
+  const lockfiles = await lockfilesIn(tree)
   // A project with no JavaScript lockfile at its top still borrows the folder's install there, as it always has.
   if (!lockfiles.some(({ dir, file }) => dir === '' && file !== GEMFILE_LOCK)) await linkModules({ from: join(repo, 'node_modules'), to: join(tree, 'node_modules'), tree, dir: '', git })
 
   for (const { dir, file } of lockfiles) {
     const key = dir ? `${dir}/${file}` : file
-    const hash = hashOf(join(tree, dir, file))
+    const hash = await hashOf(join(tree, dir, file))
     if (!hash) continue
 
     if (file === GEMFILE_LOCK) {
@@ -121,10 +115,10 @@ export async function readyInstalls({ repo, tree, kept, git, run = runProgram, e
     }
 
     const modules = join(tree, dir, 'node_modules')
-    const lends = hashOf(join(repo, dir, file)) === hash && existsSync(join(repo, dir, 'node_modules'))
+    const lends = await hashOf(join(repo, dir, file)) === hash && await exists(join(repo, dir, 'node_modules'))
     if (lends) {
       // The folder's own install fits the change: the checkout borrows it, and an install of its own from before goes.
-      if (done[key]?.installed) rmSync(modules, { recursive: true, force: true })
+      if (done[key]?.installed) await rm(modules, { recursive: true, force: true })
       delete done[key]
       await linkModules({ from: join(repo, dir, 'node_modules'), to: modules, tree, dir, git })
       continue
@@ -139,7 +133,7 @@ export async function readyInstalls({ repo, tree, kept, git, run = runProgram, e
     tell(done[key].line)
   }
 
-  writeKept(kept, done)
+  await writeKept(kept, done)
   return lines
 }
 
@@ -175,7 +169,7 @@ async function install({ tree, dir, file, hash, command, modules, run, env, git 
   const where = dir ? ` in ${dir}` : ''
   const said = command.join(' ')
   // Links lent before are no install: they go, and the install makes a folder of its own.
-  if (lstatSync(modules, { throwIfNoEntry: false })) rmSync(modules, { recursive: true, force: true })
+  await rm(modules, { recursive: true, force: true })
   // The host runs on Bun: its own Bun installs a Bun project, found or not on the PATH.
   const program = command[0] === 'bun' && process.versions.bun ? process.execPath : command[0]!
   const ran = await run(program, command.slice(1), { cwd: join(tree, dir), env, timeoutMs: INSTALL_TIMEOUT_MS, group: true, maxBytes: 200_000, overflow: 'tail' })
@@ -188,7 +182,7 @@ async function install({ tree, dir, file, hash, command, modules, run, env, git 
     ok = true
     line = `Installed the change's packages in the review's checkout${where} (${said}, ${Math.round(ran.seconds)} s).`
   }
-  if (hashOf(join(tree, dir, file)) !== hash) {
+  if (await hashOf(join(tree, dir, file)) !== hash) {
     // An install never changes the change's lockfile here: the checkout must stay the change.
     await git(tree, 'checkout', '--', dir ? `${dir}/${file}` : file).catch(() => {})
     line += ` It changed ${file}, which was put back.`
@@ -203,36 +197,36 @@ async function install({ tree, dir, file, hash, command, modules, run, env, git 
  * is linked. The links follow the folder at every review: what it gained is linked, and a link to what it lost goes.
  */
 export async function linkModules({ from, to, tree, dir, git }: { from: string; to: string; tree: string; dir: string; git: GitRun }) {
-  const there = lstatSync(to, { throwIfNoEntry: false })
-  if (!existsSync(from) || (there && !there.isDirectory())) return
-  if (!there) mkdirSync(to, { recursive: true })
+  const there = await entryAt(to)
+  if (!await exists(from) || (there && !there.isDirectory())) return
+  if (!there) await mkdir(to, { recursive: true })
   const ignored = await git(tree, 'check-ignore', '-q', dir ? `${dir}/node_modules` : 'node_modules').then(() => true, () => false)
   if (!ignored) {
-    if (!there) rmdirSync(to)
+    if (!there) await rmdir(to)
     return
   }
-  for (const entry of readdirSync(to)) {
+  for (const entry of await readdir(to)) {
     const link = join(to, entry)
     // A link whose install is gone, or one to a cache, which an older checkout linked into the project.
-    if (lstatSync(link).isSymbolicLink() && (!existsSync(link) || CACHES.has(entry))) unlinkSync(link)
+    if ((await lstat(link)).isSymbolicLink() && (!await exists(link) || CACHES.has(entry))) await unlink(link)
   }
-  for (const entry of readdirSync(from)) {
-    if (!CACHES.has(entry) && !lstatSync(join(to, entry), { throwIfNoEntry: false })) symlinkSync(join(from, entry), join(to, entry))
+  for (const entry of await readdir(from)) {
+    if (!CACHES.has(entry) && !await entryAt(join(to, entry))) await symlink(join(from, entry), join(to, entry))
   }
 }
 
-function readKept(file: string): Kept {
+async function readKept(file: string): Promise<Kept> {
   try {
-    const kept = JSON.parse(readFileSync(file, 'utf8')) as unknown
+    const kept = JSON.parse(await readFile(file, 'utf8')) as unknown
     return kept && typeof kept === 'object' && !Array.isArray(kept) ? (kept as Kept) : {}
   } catch {
     return {}
   }
 }
 
-function writeKept(file: string, kept: Kept) {
+async function writeKept(file: string, kept: Kept) {
   try {
-    writeFileSync(file, JSON.stringify(kept), { mode: 0o600 })
+    await writeFile(file, JSON.stringify(kept), { mode: 0o600 })
   } catch {
     // Forgotten, an install runs again next time: nothing worse.
   }

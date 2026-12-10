@@ -168,7 +168,7 @@ test('GeminiLiveClient completes setup, streams binary JSON responses, audio, to
 test('VoiceBridge handles start, pause audio gating, tool execution, navigation, and clean stop', async () => {
   const clientSocket = new FakeSocket()
   const providerSocket = new FakeSocket()
-  const startedArgs: Array<{ cwd: string; text: string; tier: string }> = []
+  const startedArgs: Array<{ cwd: string; text?: string; tier: string }> = []
 
   const bridge = new VoiceBridge({
     seat: makeSeat({
@@ -352,7 +352,7 @@ test('VoiceBridge injects custom personality into Gemini Live setup instruction'
   bridge.close()
 })
 
-test('ask_companion routes fast vs smart depth according to companion preference', async () => {
+test('ask_companion honors explicit fast or smart depth regardless of companion preference', async () => {
   const seen: Array<{ depth: string; prompt: string }> = []
   const seat = makeSeat({
     askCompanion: async ({ depth, prompt }) => {
@@ -366,14 +366,14 @@ test('ask_companion routes fast vs smart depth according to companion preference
   const autoSmart = await executeVoiceTool(seat, 'ask_companion', { question: 'Hard tradeoff', depth: 'smart' }, undefined, { thinking: 'medium' })
   assert.equal(autoSmart.output.depth, 'smart')
   const forceHigh = await executeVoiceTool(seat, 'ask_companion', { question: 'Even simple', depth: 'fast' }, undefined, { thinking: 'high' })
-  assert.equal(forceHigh.output.depth, 'smart')
+  assert.equal(forceHigh.output.depth, 'fast')
   const forceLow = await executeVoiceTool(seat, 'ask_companion', { question: 'Complex', depth: 'smart' }, undefined, { thinking: 'low' })
-  assert.equal(forceLow.output.depth, 'fast')
+  assert.equal(forceLow.output.depth, 'smart')
   assert.equal(seen.length, 4)
 })
 
 test('start_agent delegates with explicit Gemini/xhigh engine, read-only discuss mode, and optional background focus', async () => {
-  const calls: Array<{ cwd: string; text: string; tier: string; engine?: unknown }> = []
+  const calls: Array<{ cwd: string; text?: string; tier: string; engine?: unknown }> = []
   const seat = makeSeat({
     startHobkin: async (args) => {
       calls.push(args)
@@ -393,7 +393,7 @@ test('start_agent delegates with explicit Gemini/xhigh engine, read-only discuss
 
   assert.equal(calls.length, 1)
   assert.deepEqual(calls[0]!.engine, { kind: 'antigravity', effort: 'xhigh' })
-  assert.ok(calls[0]!.text.includes('do NOT edit files yet'))
+  assert.ok(calls[0]!.text?.includes('do NOT edit files yet'))
   assert.equal(res.navigate, undefined)
   assert.equal(res.output.phase, 'discuss')
   assert.equal(res.output.engine, 'antigravity/xhigh')
@@ -1125,6 +1125,20 @@ test('review_step emits instant reviewCursor without waiting on slow reviewShow 
   assert.equal(emitted[0]?.node, 'n1')
   assert.equal(emitted[0]?.showCode, true)
   assert.equal((byName.output.code as { node: string }).node, 'n1')
+
+  // Reopening the same id must refresh notes and steps even with an unchanged Git head.
+  const oldCode = sessionState.reviewCache!.codeByNode
+  openedReview.review.snapshot = 'revised'
+  openedReview.review.story[1]!.title = 'Revised second step'
+  openedReview.notes.entries.length = 0
+  const revised = await executeVoiceTool(seat, 'open_review', { review_id: openedReview.review.id }, undefined, { sessionState })
+  assert.deepEqual(revised.output.notes, [])
+  assert.deepEqual((revised.output.steps as Array<{ id: string; title: string }>).map(({ id, title }) => [id, title])[1], ['s-1', 'Revised second step'])
+  assert.notEqual(sessionState.reviewCache!.codeByNode, oldCode)
+  const revisedCode = sessionState.reviewCache!.codeByNode
+  openedReview.review.change.head = 'new-head'
+  await executeVoiceTool(seat, 'open_review', { review_id: openedReview.review.id }, undefined, { sessionState })
+  assert.notEqual(sessionState.reviewCache!.codeByNode, revisedCode)
 })
 
 test('VoiceBridge silently feeds step intel on manual keyboard moves and pushes reviewCursor live over /voice', async () => {

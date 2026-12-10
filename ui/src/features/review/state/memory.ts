@@ -8,6 +8,7 @@
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import { persist, type PersistStorage, type StateStorage, type StorageValue } from 'zustand/middleware'
 import type { GraphFlow } from '#shared/review/layout.ts'
+import type { VoiceReviewProgressSummary } from '#shared/protocol/voice.ts'
 import type { Review, ReviewEdge, ReviewNode } from '#shared/review/types.ts'
 import type { ReviewNotes } from '#shared/review/status.ts'
 import { arrange, isTestGroup, type Arranged, type ViewStep } from '../graph/arrange.ts'
@@ -28,6 +29,8 @@ export type WireDecision = 'confirmed' | 'removed'
 export interface StoredProgress {
   /** The id of the step they were on. A review opens at its first step all the same (`startStory`). */
   step: string
+  currentStep?: number
+  totalSteps?: number
   /** Ids of the steps they have seen, in the order they first saw them. */
   seen: string[]
   /** Ids of the nodes and wires that have drawn in. */
@@ -42,6 +45,9 @@ export interface StoredProgress {
 export const LAYOUT_VERSION = 2
 
 export interface ReviewMemory {
+  identity?: { reviewId: string; scope: string; revision: string }
+  /** Count by node id (two nodes may carry the same mark). */
+  seenNodeCount?: number
   /** Where the reviewer moved nodes on the graph that reads left to right. */
   positions: Record<string, Point>
   /** Where they moved nodes on the graph that reads top to bottom: the same node stands elsewhere there. */
@@ -90,7 +96,7 @@ export interface MemoryState {
   /** Puts every moved node back where the layout has it, in both flows. */
   resetLayout(review: Review): void
   decideWire(review: Review, edgeId: string, decision: WireDecision | null): void
-  saveProgress(review: Review, progress: StoredProgress): void
+  saveProgress(review: Review, progress: StoredProgress, seenNodeCount?: number): void
   markOpened(review: Review, opened?: boolean): void
   notesOf(review: Review): Note[]
   /** Adds a note. Null when there is nothing in it to keep. */
@@ -121,9 +127,11 @@ const STORAGE_NAME = 'hobkin-client-review'
 
 /** A review prepared again from another head is another review, so its key carries the fingerprint of its bytes. */
 export function memoryKey(review: Pick<Review, 'id' | 'snapshot'>): string {
-  const scope = (review as typeof review & { memoryScope?: string }).memoryScope
+  const scope = scopeOf(review)
   return `${scope ? `${scope}:` : ''}${review.id}@${review.snapshot.slice(0, 12)}`
 }
+
+const scopeOf = (review: Pick<Review, 'id'>) => (review as typeof review & { memoryScope?: string }).memoryScope ?? ''
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value != null && typeof value === 'object' && !Array.isArray(value)
 const isPoint = (value: unknown): value is Point => isRecord(value) && Number.isFinite(value.x) && Number.isFinite(value.y)
@@ -146,9 +154,13 @@ function readMemory(value: unknown): ReviewMemory {
     if (decision === 'confirmed' || decision === 'removed') wires[id] = decision
   }
 
+  const natural = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
+  const identity = value.identity
   const saved = value.progress
   const progress = isRecord(saved) && typeof saved.step === 'string'
-    ? { step: saved.step, seen: strings(saved.seen), revealed: strings(saved.revealed) }
+    ? { step: saved.step, seen: strings(saved.seen), revealed: strings(saved.revealed),
+        ...(natural(saved.currentStep) && saved.currentStep > 0 ? { currentStep: saved.currentStep } : {}),
+        ...(natural(saved.totalSteps) ? { totalSteps: saved.totalSteps } : {}) }
     : null
 
   const binding = isRecord(value.draft) ? readDraftBinding(value.draft.binding) : undefined
@@ -162,6 +174,9 @@ function readMemory(value: unknown): ReviewMemory {
     : null
 
   return {
+    ...(isRecord(identity) && typeof identity.reviewId === 'string' && typeof identity.scope === 'string' && typeof identity.revision === 'string'
+      ? { identity: { reviewId: identity.reviewId, scope: identity.scope, revision: identity.revision } } : {}),
+    ...(natural(value.seenNodeCount) ? { seenNodeCount: value.seenNodeCount } : {}),
     positions: pointsOf(value.positions),
     topToBottomPositions: pointsOf(value.topToBottomPositions),
     layout: LAYOUT_VERSION,
@@ -321,6 +336,7 @@ export function createReviewMemory(storage: StateStorage = memoryStorage(), { ev
   let folded: { log: NoteEntry[]; notes: Note[] } | null = null
   // The seen marks of a review, kept until what they come from changes.
   const ownSeen = new WeakMap<readonly string[], ReadonlySet<string>>()
+  const nodeMarks = new WeakMap<Review, Map<string, string>>()
   const carriedSeen = new WeakMap<Review, { from: Record<string, ReviewMemory>; marks: ReadonlySet<string> }>()
   const store = createStore<MemoryState>()(
     persist(
@@ -329,7 +345,8 @@ export function createReviewMemory(storage: StateStorage = memoryStorage(), { ev
         const update = (review: Review, change: (memory: ReviewMemory) => ReviewMemory) => {
           const key = memoryKey(review)
           const { [key]: before, ...others } = get().reviews
-          set({ reviews: keptReviews({ ...others, [key]: change(before ?? EMPTY) }) })
+          const identity = { reviewId: review.id, scope: scopeOf(review), revision: review.snapshot }
+          set({ reviews: keptReviews({ ...others, [key]: { ...change(before ?? EMPTY), identity } }) })
         }
         // The reviewer's words are written as they change, as they always were: only the place and the marks wait.
         const keepWords = (review: Review, change: (memory: ReviewMemory) => ReviewMemory) => {
@@ -360,7 +377,7 @@ export function createReviewMemory(storage: StateStorage = memoryStorage(), { ev
               return { ...memory, wires: decision ? { ...wires, [edgeId]: decision } : wires }
             })
           },
-          saveProgress: (review, progress) => update(review, (memory) => ({ ...memory, progress })),
+          saveProgress: (review, progress, seenNodeCount) => update(review, (memory) => ({ ...memory, progress, ...(seenNodeCount != null ? { seenNodeCount } : {}) })),
           markOpened: (review, opened = true) => {
             if (get().of(review).opened !== opened) update(review, (memory) => ({ ...memory, opened }))
           },
@@ -428,7 +445,10 @@ export function createReviewMemory(storage: StateStorage = memoryStorage(), { ev
             const unchanged = after.size === before.size && [...after].every((mark) => before.has(mark))
             // Marks lent by another commit become this commit's own, even when they are the same.
             if (unchanged && get().of(review).seen) return
-            update(review, (memory) => ({ ...memory, seen: [...after] }))
+            let nodes = nodeMarks.get(review)
+            if (!nodes) nodeMarks.set(review, nodes = marksOf(review.nodes))
+            const seenNodeCount = [...nodes.values()].filter((mark) => after.has(mark)).length
+            update(review, (memory) => ({ ...memory, seen: [...after], seenNodeCount }))
           },
         }
       },
@@ -466,6 +486,72 @@ export function createReviewMemory(storage: StateStorage = memoryStorage(), { ev
   )
   return Object.assign(store, { flush: writer.flush })
 }
+
+/** Only facts about reading, never note text, drafts, paths, or memories belonging to another host. */
+export function reviewProgressFor(reviews: MemoryState['reviews'], scope: string): Record<string, VoiceReviewProgressSummary> {
+  const result: Record<string, VoiceReviewProgressSummary> = Object.create(null)
+  for (const [key, memory] of Object.entries(reviews)) {
+    let identity = memory.identity
+    if (!identity) {
+      // Older memories only have a scoped id and a snapshot prefix in the key. Don't guess another host's scope.
+      const prefix = scope ? `${scope}:` : ''
+      if (!key.startsWith(prefix)) continue
+      const match = /^(pr:[^:]+|change:[^:]+:[^:]+|[^:@]+)@([^@]+)$/.exec(key.slice(prefix.length))
+      if (!match) continue
+      identity = { reviewId: match[1]!, scope, revision: match[2]! }
+    }
+    if (identity.scope !== scope) continue
+    const { reviewId, revision } = identity
+    const progress = memory.progress
+    result[reviewId] = {
+      reviewId, revision, opened: memory.opened || (!memory.identity && Boolean(progress)),
+      ...(progress?.step ? { currentStepId: progress.step } : {}),
+      ...(progress?.currentStep != null ? { currentStep: progress.currentStep } : {}),
+      ...(progress?.totalSteps != null ? { totalSteps: progress.totalSteps } : {}),
+      reviewedStepIds: [...new Set(progress?.seen ?? [])],
+      seenNodeCount: memory.seenNodeCount ?? new Set(memory.seen ?? []).size,
+      savedNoteCount: visibleNoteCount(memory.notes),
+    }
+  }
+  return result
+}
+
+const noteCounts = new WeakMap<NoteEntry[], number>()
+function visibleNoteCount(log: NoteEntry[]) {
+  const prior = noteCounts.get(log)
+  if (prior !== undefined) return prior
+  const count = foldNotes(log).filter(isVisibleReviewNote).length
+  noteCounts.set(log, count)
+  return count
+}
+
+/** Shares one snapshot across context reads. Ignore changes to panel settings and unsynced drafts. */
+export function reviewProgressReader(memory: StoreApi<MemoryState>, scopeNow: () => string | null) {
+  let cached: { reviews: MemoryState['reviews']; scope: string | null; snapshot: Record<string, VoiceReviewProgressSummary> } | undefined
+  function readAllReviewProgress() {
+    const { reviews } = memory.getState()
+    const scope = scopeNow()
+    if (reviews !== cached?.reviews || scope !== cached.scope) cached = { reviews, scope, snapshot: scope === null ? {} : reviewProgressFor(reviews, scope) }
+    return cached.snapshot
+  }
+  function subscribeReviewProgress(listener: () => void) {
+    return memory.subscribe((state, before) => {
+      if (state.reviews === before.reviews) return
+      for (const key of new Set([...Object.keys(before.reviews), ...Object.keys(state.reviews)])) {
+        const old = before.reviews[key], next = state.reviews[key]
+        if (old !== next && (!old || !next || old.progress !== next.progress || old.opened !== next.opened ||
+            old.seen !== next.seen || old.seenNodeCount !== next.seenNodeCount || old.notes !== next.notes)) {
+          listener()
+          return
+        }
+      }
+    })
+  }
+  return { readAllReviewProgress, subscribeReviewProgress }
+}
+
+/** A delivered question is a receipt rather than a note in the review. */
+export const isVisibleReviewNote = (note: Note) => note.intent !== 'question' || note.sent == null
 
 /** A wire as the graph draws it. */
 export interface ViewEdge extends ReviewEdge {

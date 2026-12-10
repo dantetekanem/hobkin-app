@@ -13,6 +13,8 @@ export interface GeminiToolCall {
 }
 
 export interface GeminiLiveCallbacks {
+  onSessionResumptionUpdate?: (update: { handle?: string; resumable: boolean }) => void
+  onGoAway?: (timeLeft?: string) => void
   onSetupComplete: () => void
   onAudio: (pcm24k: Buffer) => void
   onInputTranscript: (text: string) => void
@@ -26,6 +28,7 @@ export interface GeminiLiveCallbacks {
 }
 
 export interface GeminiLiveSocketLike {
+  ping?: (data?: unknown) => void
   readonly readyState: number
   send(data: string): void
   close(code?: number, reason?: string): void
@@ -42,7 +45,14 @@ export interface GeminiLiveOptions {
   systemInstruction: string
   tools: readonly GeminiFunctionDeclaration[]
   callbacks: GeminiLiveCallbacks
-  createSocket?: (url: string) => GeminiLiveSocketLike
+  wsUrl?: string
+  authMode?: 'query' | 'bearer'
+  headers?: Record<string, string>
+  resumptionHandle?: string | null
+  keepaliveIntervalMs?: number
+  enableContextCompression?: boolean
+  enableSessionResumption?: boolean
+  createSocket?: (url: string, options?: { headers?: Record<string, string> }) => GeminiLiveSocketLike
   connectTimeoutMs?: number
 }
 
@@ -67,6 +77,7 @@ interface GeminiServerPayload {
   toolCallCancellation?: {
     ids?: string[]
   }
+  sessionResumptionUpdate?: { newHandle?: string; resumable?: boolean }
   goAway?: { timeLeft?: string }
   error?: { message?: string }
 }
@@ -85,14 +96,29 @@ export class GeminiLiveClient {
   private readonly callbacks: GeminiLiveCallbacks
   private setupComplete = false
   private closed = false
+  private readonly keepaliveIntervalMs: number
+  private keepaliveTimer: ReturnType<typeof setInterval> | null = null
   private connectTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor(options: GeminiLiveOptions) {
     this.apiKey = options.apiKey
     this.callbacks = options.callbacks
-    const url = `${GEMINI_LIVE_WS_BASE}?key=${encodeURIComponent(options.apiKey)}`
-    const create = options.createSocket ?? ((targetUrl: string) => new WebSocket(targetUrl))
-    this.socket = create(url)
+    this.keepaliveIntervalMs = options.keepaliveIntervalMs ?? 25_000
+    const baseUrl = options.wsUrl ?? GEMINI_LIVE_WS_BASE
+    const bearer = options.authMode === 'bearer'
+    const url = bearer ? baseUrl : `${baseUrl}?key=${encodeURIComponent(options.apiKey)}`
+    const headers = { ...options.headers }
+    if (bearer) {
+      for (const key of Object.keys(headers)) if (key.toLowerCase() === 'authorization') delete headers[key]
+      headers.Authorization = `Bearer ${options.apiKey}`
+    }
+    const create: NonNullable<GeminiLiveOptions['createSocket']> = options.createSocket ?? ((target, opts) => new WebSocket(target, opts))
+    try {
+      this.socket = create(url, Object.keys(headers).length ? { headers } : undefined)
+    } catch {
+      // The WebSocket constructor may quote a private URL or header in its exception.
+      throw new Error('Could not open the configured voice WebSocket.')
+    }
 
     const timeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS
     this.connectTimer = setTimeout(() => {
@@ -105,13 +131,16 @@ export class GeminiLiveClient {
 
     this.socket.on('open', () => {
       if (this.closed) return
-      const modelPath = options.model.startsWith('models/') ? options.model : `models/${options.model}`
+      const modelPath = options.model.startsWith('models/') || options.model.startsWith('projects/') || options.model.includes('/models/')
+        ? options.model : `models/${options.model}`
       const preset = voicePresetOf(options.voice)
       // Note: omit thinkingConfig on gemini-4-live — passing thinkingLevel >= LOW causes Google's
       // Live server to suppress toolCall delivery. Deeper reasoning runs via Hobkin's companion brain tool.
       this.sendJson({
         setup: {
           model: modelPath,
+          ...(options.enableContextCompression !== false ? { contextWindowCompression: { slidingWindow: {} } } : {}),
+          ...(options.enableSessionResumption !== false ? { sessionResumption: options.resumptionHandle ? { handle: options.resumptionHandle } : {} } : {}),
           generationConfig: {
             responseModalities: ['AUDIO'],
             speechConfig: {
@@ -149,14 +178,14 @@ export class GeminiLiveClient {
 
     this.socket.on('error', (error) => {
       if (this.closed) return
-      this.clearTimer()
+      this.clearTimers()
       this.callbacks.onError(redactSecret(error.message || 'Gemini Live connection error.', this.apiKey))
     })
 
     this.socket.on('close', (code, reasonBuf) => {
       if (this.closed) return
       this.closed = true
-      this.clearTimer()
+      this.clearTimers()
       const reason = redactSecret(reasonBuf ? reasonBuf.toString('utf8') : '', this.apiKey)
       this.callbacks.onClose(code, reason)
     })
@@ -221,15 +250,19 @@ export class GeminiLiveClient {
   close(code = 1000, reason = 'Voice mode closed'): void {
     if (this.closed) return
     this.closed = true
-    this.clearTimer()
+    this.clearTimers()
     try {
-      this.socket.close(code, reason)
+      this.socket.close(code, redactSecret(reason, this.apiKey))
     } catch {
       // Socket already closing or closed.
     }
   }
 
-  private clearTimer(): void {
+  private clearTimers(): void {
+    if (this.keepaliveTimer) {
+      clearInterval(this.keepaliveTimer)
+      this.keepaliveTimer = null
+    }
     if (this.connectTimer) {
       clearTimeout(this.connectTimer)
       this.connectTimer = null
@@ -262,14 +295,34 @@ export class GeminiLiveClient {
       return
     }
 
+    if (!payload || typeof payload !== 'object') return
+
+    if (payload.sessionResumptionUpdate) {
+      const { newHandle, resumable } = payload.sessionResumptionUpdate
+      this.callbacks.onSessionResumptionUpdate?.({ ...(newHandle ? { handle: newHandle } : {}), resumable: resumable === true })
+    }
+    if (payload.goAway) this.callbacks.onGoAway?.(payload.goAway.timeLeft)
+    if (this.closed) return
+
     if (payload.error?.message) {
+      this.clearTimers()
       this.callbacks.onError(redactSecret(payload.error.message, this.apiKey))
       return
     }
 
     if (payload.setupComplete !== undefined) {
       this.setupComplete = true
-      this.clearTimer()
+      this.clearTimers()
+      if (this.keepaliveIntervalMs > 0 && this.socket.ping) {
+        this.keepaliveTimer = setInterval(() => {
+          try {
+            if (this.isReady) this.socket.ping?.()
+          } catch {
+            // The socket may already be closing.
+          }
+        }, this.keepaliveIntervalMs)
+        this.keepaliveTimer.unref?.()
+      }
       this.callbacks.onSetupComplete()
       return
     }

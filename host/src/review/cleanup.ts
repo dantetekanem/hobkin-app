@@ -10,9 +10,10 @@
  * every summary always stay. Remove on a row stays the user's own delete. Each run says what it removed, so the host's
  * log keeps the list; a look removes nothing and says what a run would.
  */
-import { execFileSync } from 'node:child_process'
-import { lstatSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { join, sep } from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { lstat, readdir, readFile, realpath, rm } from 'node:fs/promises'
+import { join, relative, sep } from 'node:path'
 import { targetOfReviewFolder, type ReviewTarget } from '#shared/review/ids.ts'
 
 /** How many of a change's reviews stay whole: the one at its commit, and the newest built besides. */
@@ -32,83 +33,88 @@ const HEAVY_IN_CHANGE_REVIEW = new Set(['graph.json', 'units.json', 'story.md', 
 const BROKEN_TREE = /^.+-broken-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/
 
 /** A regular file or folder at a path, never what a link points to; null for anything else. */
-function kindAt(path: string): 'file' | 'folder' | null {
-  const stat = lstatSync(path, { throwIfNoEntry: false })
-  if (!stat || stat.isSymbolicLink()) return null
-  return stat.isDirectory() ? 'folder' : stat.isFile() ? 'file' : null
+async function kindAt(path: string): Promise<'file' | 'folder' | null> {
+  const stat = await lstat(path).catch(error => { if (error.code === 'ENOENT') return null; throw error })
+  return stat?.isDirectory() ? 'folder' : stat?.isFile() ? 'file' : null
 }
 
-/** The entries of a folder that is no link, or none. */
-const entriesOf = (path: string): string[] => (kindAt(path) === 'folder' ? readdirSync(path) : [])
+const entriesOf = async (path: string): Promise<string[]> => (await kindAt(path)) === 'folder' ? readdir(path) : []
 
-/** When a reviewed commit's review was built: its change review's summary says, else its meta, else it is as old as can be. */
-function builtAt(folder: string, head: string): number {
-  const read = (path: string, field: string) => {
-    if (kindAt(path) !== 'file') return Number.NaN
-    try {
-      return Date.parse(String((JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>)[field] ?? ''))
-    } catch {
-      return Number.NaN
-    }
+/** Only read a change-review folder through regular directories. */
+async function assessmentAt(folder: string, head: string) {
+  const parent = join(folder, 'change-review')
+  const path = join(parent, head)
+  return (await kindAt(parent)) === 'folder' && (await kindAt(path)) === 'folder' ? path : null
+}
+
+async function builtAt(folder: string, head: string, assessment: string | null): Promise<number> {
+  const read = async (path: string, field: string) => {
+    if (await kindAt(path) !== 'file') return Number.NaN
+    return Date.parse(String((JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>)[field] ?? ''))
   }
-  const finished = read(join(folder, 'change-review', head, 'summary.json'), 'at')
-  if (Number.isFinite(finished)) return finished
-  const prepared = read(join(folder, `meta-${head}.json`), 'preparedAt')
+  const finished = assessment ? await read(join(assessment, 'summary.json'), 'at') : null
+  if (finished != null && Number.isFinite(finished)) return finished
+  const prepared = await read(join(folder, `meta-${head}.json`), 'preparedAt')
   return Number.isFinite(prepared) ? prepared : 0
 }
 
-/** A change review under way, or cut short: its progress, with no summary yet. */
-const isBeingBuilt = (folder: string, head: string) => kindAt(join(folder, 'change-review', head, 'progress.json')) === 'file' && kindAt(join(folder, 'change-review', head, 'summary.json')) !== 'file'
-
-/** Each reviewed commit of a target's folder. */
-function headsOf(folder: string): string[] {
+async function headsOf(folder: string) {
   const heads = new Set<string>()
-  for (const name of entriesOf(folder)) {
+  for (const name of await entriesOf(folder)) {
     const head = HEAD_FILE.exec(name)?.[2]
-    if (head && kindAt(join(folder, name)) === 'file') heads.add(head)
+    if (head && await kindAt(join(folder, name)) === 'file') heads.add(head)
   }
-  for (const head of entriesOf(join(folder, 'change-review'))) if (/^[0-9a-f]{12}$/.test(head) && kindAt(join(folder, 'change-review', head)) === 'folder') heads.add(head)
-  return [...heads]
+  for (const head of await entriesOf(join(folder, 'change-review'))) if (/^[0-9a-f]{12}$/.test(head) && await assessmentAt(folder, head)) heads.add(head)
+  const done: { head: string; at: number }[] = []
+  for (const head of heads) {
+    const assessment = await assessmentAt(folder, head)
+    if (assessment && await kindAt(join(assessment, 'progress.json')) === 'file' && await kindAt(join(assessment, 'summary.json')) !== 'file') continue
+    done.push({ head, at: await builtAt(folder, head, assessment) })
+  }
+  return done.sort((a, b) => b.at - a.at || b.head.localeCompare(a.head)).map(entry => entry.head)
 }
 
-/** The files of one reviewed commit that go: its review, files and meta, and its change review's known heavy files. */
-function heavyFilesOf(folder: string, head: string): string[] {
-  const own = ['review', 'files', 'meta'].map((kind) => join(folder, `${kind}-${head}.json`)).filter((path) => kindAt(path) === 'file')
-  const review = join(folder, 'change-review', head)
-  const told = entriesOf(review).filter((name) => HEAVY_IN_CHANGE_REVIEW.has(name) && kindAt(join(review, name)) === 'file').map((name) => join(review, name))
-  return [...own, ...told]
+async function heavyFilesOf(folder: string, head: string): Promise<string[]> {
+  const own = ['review', 'files', 'meta'].map(kind => join(folder, `${kind}-${head}.json`))
+  const assessment = await assessmentAt(folder, head)
+  if (assessment) for (const name of await entriesOf(assessment)) if (HEAVY_IN_CHANGE_REVIEW.has(name)) own.push(join(assessment, name))
+  return own
 }
 
-/** When any regular file of a target's folder was last written. Links and folders' own times do not count. */
-function lastWritten(folder: string): number {
+async function lastWritten(folder: string): Promise<number> {
   let newest = 0
-  const walk = (path: string) => {
-    for (const name of entriesOf(path)) {
-      const child = join(path, name)
-      const kind = kindAt(child)
-      if (kind === 'folder') walk(child)
-      else if (kind === 'file') newest = Math.max(newest, lstatSync(child).mtimeMs)
-    }
+  for (const name of await entriesOf(folder)) {
+    const child = join(folder, name)
+    const stat = await lstat(child)
+    if (stat.isDirectory()) newest = Math.max(newest, await lastWritten(child))
+    else if (stat.isFile()) newest = Math.max(newest, stat.mtimeMs)
   }
-  walk(folder)
   return newest
 }
 
-const GIT_ENV = { ...process.env, GIT_OPTIONAL_LOCKS: '0' }
+const git = promisify(execFile)
+const GIT_ENV = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' }
 
-/** The repository a linked worktree belongs to, from its `.git` file, when git still lists it there, and whether it is locked. */
-function registeredIn(tree: string): { repo: string; locked: boolean } | null {
+/** A plain folder with no .git is unregistered. If a git marker is ambiguous, keep the tree. */
+async function registeredIn(tree: string): Promise<{ repo: string; locked: boolean } | null> {
   const dotGit = join(tree, '.git')
-  if (kindAt(dotGit) !== 'file') return null
-  const gitdir = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, 'utf8'))?.[1]?.trim()
+  const stat = await lstat(dotGit).catch(error => { if (error.code === 'ENOENT') return null; throw error })
+  if (!stat) return null
+  if (!stat.isFile()) throw Error('not a plain linked-worktree marker')
+  const gitdir = /^gitdir:\s*(.+)$/m.exec(await readFile(dotGit, 'utf8'))?.[1]?.trim()
   const at = gitdir?.lastIndexOf(`${sep}.git${sep}worktrees${sep}`) ?? -1
-  if (!gitdir || at < 0) return null
+  if (!gitdir || at < 0) throw Error('unrecognized worktree marker')
   const repo = gitdir.slice(0, at)
-  const listed = execFileSync('git', ['-C', repo, 'worktree', 'list', '--porcelain'], { encoding: 'utf8', timeout: 30_000, env: GIT_ENV })
-  const real = realpathSync(tree)
-  // Each tree is a block of lines: its path first, and `locked` among them when it is.
-  const block = listed.split('\n\n').find((lines) => [tree, real].includes(lines.split('\n')[0]?.slice('worktree '.length) ?? ''))
-  return block ? { repo, locked: block.split('\n').some((line) => line === 'locked' || line.startsWith('locked ')) } : null
+  const { stdout } = await git('git', ['-C', repo, 'worktree', 'list', '--porcelain', '-z'], { encoding: 'utf8', timeout: 30_000, env: GIT_ENV })
+  const real = await realpath(tree)
+  const block = stdout.split('\0\0').find(lines => [tree, real].includes(lines.split('\0')[0]?.slice('worktree '.length) ?? ''))
+  if (!block) {
+    // Moving a broken tree aside and pruning it leaves a pointer to a vanished registration.
+    const marker = await lstat(gitdir).catch(error => { if (error.code === 'ENOENT') return null; throw error })
+    if (!marker) return null
+    throw Error('the repository does not list the marked worktree at this path')
+  }
+  return { repo, locked: block.split('\0').some(line => line === 'locked' || line.startsWith('locked ')) }
 }
 
 /** What git says when a command fails, in a line. */
@@ -122,9 +128,10 @@ function gitSaid(error: unknown): string {
  * Why git would not remove a tree without its force: it is locked, or holds changes or files git does not track. Null
  * when it would. Asked of git, and nothing is changed, so a look can say it too.
  */
-function refusalOf(tree: string, locked: boolean): string | null {
+async function refusalOf(tree: string, locked: boolean): Promise<string | null> {
   if (locked) return 'it is locked'
-  const changes = execFileSync('git', ['-C', tree, 'status', '--porcelain'], { encoding: 'utf8', timeout: 30_000, env: GIT_ENV }).trim()
+  const { stdout } = await git('git', ['-C', tree, 'status', '--porcelain', '--untracked-files=all'], { encoding: 'utf8', timeout: 30_000, env: GIT_ENV })
+  const changes = stdout.trim()
   return changes ? `it holds changes or untracked files (${changes.split('\n').length})` : null
 }
 
@@ -132,11 +139,11 @@ export interface CleanUp {
   root: string
   now: number
   /** Whether hobkin closed or merged a change, or no longer has it. */
-  closed: (target: ReviewTarget) => boolean
+  closed: (target: ReviewTarget) => boolean | Promise<boolean>
   /** The commit a change is at now, whose review always stays whole. */
-  headOf?: (target: ReviewTarget) => string | null
+  headOf?: (target: ReviewTarget) => string | null | Promise<string | null>
   /** Whether a review was opened or read in the last day: then it is left whole. */
-  readRecently?: (target: ReviewTarget) => boolean
+  readRecently?: (target: ReviewTarget) => boolean | Promise<boolean>
   /** Remove nothing, and answer what a run would remove. */
   look?: boolean
   /** Where it says what it left, and why: a tree git would not remove. */
@@ -147,61 +154,63 @@ export interface CleanUp {
  * Removes what the home no longer needs, and answers every path it removed. Nothing is removed on a doubt: what cannot
  * be read, is a link, or lies outside the home's reviews and review-trees folders is left as it is.
  */
-export function cleanUp({ root, now, closed, headOf = () => null, readRecently = () => false, look = false, say }: CleanUp): string[] {
+export async function cleanUp({ root, now, closed, headOf = () => null, readRecently = () => false, look = false, say }: CleanUp): Promise<string[]> {
   const removed: string[] = []
   const reviews = join(root, 'client', 'reviews')
   const trees = join(root, 'client', 'review-trees')
   /** Only a path that really is inside one of the two folders, through no link. */
-  const inside = (path: string, under: string) => {
-    if (kindAt(under) !== 'folder') return false
-    const real = realpathSync(path)
-    return real.startsWith(`${realpathSync(under)}${sep}`)
+  const inside = async (path: string, under: string) => {
+    if (await kindAt(join(root, 'client')) !== 'folder' || await kindAt(under) !== 'folder') return false
+    const [real, parent] = await Promise.all([realpath(path), realpath(under)])
+    return real.startsWith(`${parent}${sep}`) && real === join(parent, relative(under, path))
   }
-  const remove = (path: string, under: string) => {
-    if (!kindAt(path) || !inside(path, under)) return
-    if (!look) rmSync(path, { force: true, ...(kindAt(path) === 'folder' ? { recursive: true } : {}) })
+  const remove = async (path: string, under: string, expected: 'file' | 'folder') => {
+    if (await kindAt(path) !== expected || !await inside(path, under)) return
+    if (!look) await rm(path, { force: true, recursive: expected === 'folder' })
     removed.push(path)
   }
-
-  for (const name of entriesOf(reviews)) {
+  if (await kindAt(join(root, 'client')) !== 'folder') return removed
+  for (const name of await entriesOf(reviews)) {
     const target = targetOfReviewFolder(name)
     const folder = join(reviews, name)
-    if (!target || kindAt(folder) !== 'folder') continue
+    if (!target || await kindAt(folder) !== 'folder') continue
     try {
-      if (readRecently(target)) continue
-      const heads = headsOf(folder).filter((head) => !isBeingBuilt(folder, head))
-      const done = target.kind === 'change' && closed(target) && now - lastWritten(folder) >= CLOSED_KEPT_MS
-      const current = headOf(target)?.slice(0, 12)
-      const byBuilt = heads.sort((a, b) => builtAt(folder, b) - builtAt(folder, a) || b.localeCompare(a))
-      const kept = done ? [] : [...(current && heads.includes(current) ? [current] : []), ...byBuilt.filter((head) => head !== current)].slice(0, KEPT_WHOLE)
-      for (const head of heads.filter((entry) => !kept.includes(entry))) for (const path of heavyFilesOf(folder, head)) remove(path, reviews)
-    } catch {
-      // Left as it is: what cannot be read is not removed.
+      if (await readRecently(target)) continue
+      const heads = await headsOf(folder)
+      const done = target.kind === 'change' && await closed(target) && now - await lastWritten(folder) >= CLOSED_KEPT_MS
+      const current = (await headOf(target))?.slice(0, 12)
+      const kept = done ? [] : [...(current && heads.includes(current) ? [current] : []), ...heads.filter(head => head !== current)].slice(0, KEPT_WHOLE)
+      for (const head of heads.filter(entry => !kept.includes(entry))) {
+        const paths = await heavyFilesOf(folder, head)
+        if (await readRecently(target)) break
+        for (const path of paths) await remove(path, reviews, 'file')
+      }
+    } catch (error) {
+      say?.(`Reviews: cleaning up left ${folder}: ${gitSaid(error)}`)
     }
   }
 
-  for (const name of entriesOf(trees)) {
+  for (const name of await entriesOf(trees)) {
     const path = join(trees, name)
     const said = BROKEN_TREE.exec(name)
-    if (!said || kindAt(path) !== 'folder') continue
+    if (!said || await kindAt(path) !== 'folder' || !await inside(path, trees)) continue
     const brokeAt = Date.parse(`${said[1]}T${said[2]}:${said[3]}:${said[4]}.${said[5]}Z`)
     if (!Number.isFinite(brokeAt) || now - brokeAt < BROKEN_KEPT_MS) continue
     try {
       // One git still has goes through git, so its repository forgets it, and never with force: what git would not
       // throw away stays. One git has none of is a folder.
-      const registered = registeredIn(path)
+      const registered = await registeredIn(path)
       if (!registered) {
-        remove(path, trees)
+        await remove(path, trees, 'folder')
         continue
       }
-      if (look) {
-        const refused = refusalOf(path, registered.locked)
-        if (refused) say?.(`Reviews: cleaning up left ${path}: git would not remove it: ${refused}.`)
-        else removed.push(path)
+      const refused = await refusalOf(path, registered.locked)
+      if (refused) {
+        say?.(`Reviews: cleaning up left ${path}: git would not remove it: ${refused}.`)
         continue
       }
       try {
-        execFileSync('git', ['-C', registered.repo, 'worktree', 'remove', path], { timeout: 60_000, stdio: ['ignore', 'ignore', 'pipe'], env: GIT_ENV })
+        if (!look) await git('git', ['-C', registered.repo, 'worktree', 'remove', path], { timeout: 60_000, env: GIT_ENV })
         removed.push(path)
       } catch (error) {
         say?.(`Reviews: cleaning up left ${path}: git would not remove it: ${gitSaid(error)}`)

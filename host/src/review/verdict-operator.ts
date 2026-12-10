@@ -15,7 +15,7 @@ interface Seat { home: string; dataRoot: string; epoch: string }
 interface Options {
   capture: () => Seat | null
   read: (request: VerdictRequest) => Promise<VerdictFacts>
-  remove: (request: VerdictRequest & { verdict: 'remove-review'; op: 'submit' }, guard: () => void, fingerprint: string) => {id:string;removed:true}
+  remove: (request: VerdictRequest & { verdict: 'remove-review'; op: 'submit' }, guard: () => void, fingerprint: string) => {id:string;removed:true} | Promise<{id:string;removed:true}>
   confirm?: (prompt: string, signal: AbortSignal) => Promise<boolean>
 }
 export function validVerdictRequest(value: unknown): value is VerdictRequest {
@@ -50,7 +50,7 @@ export function reviewVerdictOperator(options: Options) {
       const reread=await options.read(request)
       guard()
       if(JSON.stringify(reread)!==JSON.stringify(facts)) throw Error('The review or its notes changed; nothing was dispatched.')
-      const removed=options.remove({...request,verdict:'remove-review',op:'submit'},guard,fingerprint)
+      const removed=await options.remove({...request,verdict:'remove-review',op:'submit'},guard,fingerprint)
       if(removed.id!==request.id || removed.removed!==true) throw Error('Local removal was not confirmed; inspect the review before retrying.')
       return {...receipt,status:'removed' as const}
     } finally {pending.delete(request.id)}

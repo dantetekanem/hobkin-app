@@ -8,6 +8,52 @@ export const VOICE_MODEL_DEFAULT = 'gemini-4-live'
 export const VOICE_INPUT_RATE = 16_000
 export const VOICE_OUTPUT_RATE = 24_000
 
+/** Returns the short human-readable model id from a full cloud resource path or `models/...` name. */
+export function shortVoiceModelName(model: string): string {
+  const trimmed = model.trim()
+  if (!trimmed) return VOICE_MODEL_DEFAULT
+  const modelsIndex = trimmed.lastIndexOf('/models/')
+  if (modelsIndex >= 0) {
+    const tail = trimmed.slice(modelsIndex + '/models/'.length).trim()
+    if (tail) return tail
+  }
+  if (trimmed.startsWith('models/')) {
+    const tail = trimmed.slice('models/'.length).trim()
+    if (tail) return tail
+  }
+  const slash = trimmed.lastIndexOf('/')
+  if (slash >= 0) {
+    const tail = trimmed.slice(slash + 1).trim()
+    if (tail) return tail
+  }
+  return trimmed
+}
+
+/**
+ * Resolves the model path to send to the live voice server.
+ * Full cloud resource paths (e.g. `projects/.../locations/.../publishers/google/models/...`) are preserved verbatim,
+ * and short model names are mapped back onto a configured cloud resource prefix when present.
+ */
+export function resolveVoiceModelPath(requestedModel?: string | null, configuredCloudModel?: string | null): string {
+  const requested = requestedModel?.trim() || ''
+  const configured = configuredCloudModel?.trim() || ''
+  if (configured) {
+    if (!requested || requested === VOICE_MODEL_DEFAULT || requested === configured) {
+      return configured
+    }
+    if (requested.includes('/models/') || requested.startsWith('projects/')) {
+      return requested
+    }
+    const modelsIndex = configured.lastIndexOf('/models/')
+    if (modelsIndex >= 0) {
+      const prefix = configured.slice(0, modelsIndex + '/models/'.length)
+      return `${prefix}${shortVoiceModelName(requested)}`
+    }
+    return requested
+  }
+  return requested || VOICE_MODEL_DEFAULT
+}
+
 export const VOICE_NAMES = ['tars', 'alfred', 'jarvis', 'elder', 'arthur', 'friday', 'evelyn'] as const
 export type VoiceName = (typeof VOICE_NAMES)[number]
 export const VOICE_NAME_DEFAULT: VoiceName = 'tars'
@@ -166,7 +212,7 @@ export const VOICE_THINKING_DEFAULT: VoiceThinkingLevel = 'medium'
 
 export type VoicePhase = 'idle' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'paused' | 'error'
 
-export type VoiceKeySource = 'settings' | 'env' | 'zshrc' | '1password'
+export type VoiceKeySource = 'settings' | 'env' | 'zshrc' | '1password' | 'proxy'
 
 export interface VoiceConfigView {
   enabled: boolean
@@ -192,6 +238,25 @@ export interface VoiceConfigChange {
   opRef?: string
 }
 
+export interface VoiceReviewProgressSummary {
+  reviewId: string
+  opened: boolean
+  /** 1-based visible step index currently saved/active, or null when not positioned. */
+  currentStep?: number | null
+  totalSteps?: number
+  /** Stable step id currently focused/saved. */
+  currentStepId?: string | null
+  /** Stable step ids already reviewed/visited. */
+  reviewedStepIds: string[]
+  /** Number of seen/reviewed nodes in this review. */
+  seenNodeCount: number
+  /** Number of saved notes on this review. */
+  savedNoteCount: number
+  /** Review revision/snapshot identity when known. */
+  revision?: string | null
+  updatedAt?: string
+}
+
 export interface VoiceActiveReviewState {
   /** 1-based step index currently shown on screen (`view.story` index + 1). */
   step: number
@@ -213,6 +278,16 @@ export interface VoiceActiveReviewState {
   wholeGraph?: boolean
   look?: 'graph' | 'code'
   mode?: 'story' | 'roam'
+  /** Whether this review has been opened. */
+  opened?: boolean
+  /** Stable step ids already reviewed/visited in this review. */
+  reviewedStepIds?: string[]
+  /** Number of seen/reviewed nodes in this review. */
+  seenNodeCount?: number
+  /** Number of saved notes in this review. */
+  savedNoteCount?: number
+  /** Review revision/snapshot identity when known. */
+  revision?: string | null
 }
 
 export interface VoiceActiveContext {
@@ -225,6 +300,8 @@ export interface VoiceActiveContext {
   openReview?: string | null
   /** Live step/node state of the currently open Review screen, updated synchronously on every move. */
   reviewState?: VoiceActiveReviewState | null
+  /** Per-review reading progress synced from the window (opened, current step, reviewed steps, seen nodes, notes). */
+  reviewProgress?: Record<string, VoiceReviewProgressSummary>
 }
 
 /** Direct zero-latency cursor move pushed from host to ReviewScreen over `/voice`. */
@@ -265,6 +342,8 @@ export interface VoiceToolActivity {
   name: string
   summary: string
   status: 'running' | 'done' | 'error'
+  /** True for non-blocking background lookups (e.g., companion checks) so UI can pin them cleanly. */
+  background?: boolean
 }
 
 /** Events sent from the host `/voice` WebSocket to the window. */
@@ -272,7 +351,7 @@ export type VoiceHostEvent =
   | { type: 'ready'; model: string; voice: VoiceName; thinking: VoiceThinkingLevel; keySource: VoiceKeySource; sessionId?: string }
   | { type: 'phase'; phase: VoicePhase; detail?: string }
   | { type: 'transcript'; role: 'user' | 'assistant'; text: string; final: boolean }
-  | { type: 'tool'; id: string; name: string; summary: string; status: 'running' | 'done' | 'error' }
+  | { type: 'tool'; id: string; name: string; summary: string; status: 'running' | 'done' | 'error'; background?: boolean }
   | {
       type: 'navigate'
       screen?: string
@@ -335,7 +414,9 @@ export type VoiceTranscriptEvent = VoiceTranscriptBaseEvent &
         suppressed?: boolean
       }
     | { type: 'text_input'; text: string }
-    | { type: 'proactive_update'; count: number; text: string }
+    | { type: 'proactive_update'; count: number; text: string; kind?: 'agent' | 'companion' | 'system' }
+    | { type: 'companion_delivery'; id: string; status: 'done' | 'error' | 'timeout' | 'cancelled'; text: string; durationMs?: number }
+    | { type: 'session_reconnect'; attempt: number; reason: string; resumed: boolean }
     | { type: 'context_note'; reviewId: string; placeKey: string; chars: number; preview: string }
     | { type: 'context_change'; context: VoiceActiveContext }
     | { type: 'tool_call'; id: string; name: string; args: unknown }

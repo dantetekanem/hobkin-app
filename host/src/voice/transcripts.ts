@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { appendFile, chmod, mkdir, readdir, unlink } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import type {
   VoiceActiveContext,
   VoiceHostEvent,
@@ -19,8 +20,7 @@ import type {
 import { isVoiceName, isVoiceThinkingLevel } from '#shared/protocol/voice.ts'
 import { redactSecret } from './credentials.ts'
 
-const TRANSCRIPTS_FOLDER = 'voice-transcripts'
-const DEFAULT_MAX_SESSIONS = 100
+const DEFAULT_MAX_SESSIONS = 50
 const MAX_TOOL_OUTPUT_CHARS = 8_000
 const MAX_ARGS_STRING_CHARS = 2_000
 const MAX_TEXT_CHARS = 8_000
@@ -47,7 +47,7 @@ export interface VoiceTranscriptStartInfo {
 }
 
 export interface VoiceTranscriptStoreOptions {
-  /** Maximum number of session JSONL files retained on disk (default 100). */
+  /** Maximum number of session JSONL files retained on disk (default 50). */
   maxSessions?: number
   /** Clock override for deterministic tests. */
   now?: () => number
@@ -87,7 +87,7 @@ function scrubString(value: string, secret: string | null, maxChars: number): st
   return `${clean.slice(0, maxChars)}… [truncated ${omitted} chars]`
 }
 
-function scrubUnknown(value: unknown, secret: string | null, depth = 0, maxStringChars = MAX_ARGS_STRING_CHARS): unknown {
+function scrubValue(value: unknown, secret: string | null, depth = 0, maxStringChars = MAX_ARGS_STRING_CHARS): unknown {
   if (value === null || value === undefined || typeof value === 'boolean' || typeof value === 'number') {
     return value
   }
@@ -98,7 +98,7 @@ function scrubUnknown(value: unknown, secret: string | null, depth = 0, maxStrin
     return '[max depth]'
   }
   if (Array.isArray(value)) {
-    const items = value.slice(0, MAX_SCRUB_ITEMS).map((item) => scrubUnknown(item, secret, depth + 1, maxStringChars))
+    const items = value.slice(0, MAX_SCRUB_ITEMS).map((item) => scrubValue(item, secret, depth + 1, maxStringChars))
     if (value.length > MAX_SCRUB_ITEMS) {
       items.push(`[+${value.length - MAX_SCRUB_ITEMS} more items]`)
     }
@@ -106,10 +106,12 @@ function scrubUnknown(value: unknown, secret: string | null, depth = 0, maxStrin
   }
   if (typeof value === 'object') {
     const entries = Object.entries(value as Record<string, unknown>)
-    const out: Record<string, unknown> = {}
+    const out: Record<string, unknown> = Object.create(null)
     for (const [key, val] of entries.slice(0, MAX_SCRUB_ITEMS)) {
       if (val !== undefined) {
-        out[key] = scrubUnknown(val, secret, depth + 1, maxStringChars)
+        out[scrubString(key, secret, MAX_ARGS_STRING_CHARS)] = /authorization|token|apikey|secret|password|bearer|cookie|credential/i.test(key.replace(/[_-]/g, ''))
+          ? '[redacted]'
+          : scrubValue(val, secret, depth + 1, maxStringChars)
       }
     }
     if (entries.length > MAX_SCRUB_ITEMS) {
@@ -258,7 +260,9 @@ export class VoiceTranscriptSession {
   private counts: VoiceTranscriptCounts = emptyCounts()
   private lastPhaseKey: string | null = null
   private ended = false
-  private fileInitialized = false
+  private writes = Promise.resolve()
+  private readonly pendingEvents = new Map<number, VoiceTranscriptEvent>()
+  private readonly onEnd?: () => void
   private writeFailed = false
 
   constructor(
@@ -266,12 +270,13 @@ export class VoiceTranscriptSession {
     file: string,
     startedAtMs: number,
     startInfo: VoiceTranscriptStartInfo,
-    options: { now: () => number; log: (line: string) => void },
+    options: { now: () => number; log: (line: string) => void; onEnd?: () => void },
   ) {
     this.id = id
     this.file = file
     this.startedAtMs = startedAtMs
     this.now = options.now
+    this.onEnd = options.onEnd
     this.log = options.log
 
     this.writeEvent({
@@ -284,13 +289,19 @@ export class VoiceTranscriptSession {
       personalityChars: startInfo.personalityChars,
       ...(typeof startInfo.nativeBrowser === 'boolean' ? { nativeBrowser: startInfo.nativeBrowser } : {}),
       ...(typeof startInfo.toolCount === 'number' ? { toolCount: startInfo.toolCount } : {}),
-      ...(startInfo.context ? { context: scrubUnknown(startInfo.context, null) as VoiceActiveContext } : {}),
+      ...(startInfo.context ? { context: scrubValue(startInfo.context, null) as VoiceActiveContext } : {}),
     })
   }
 
   /** Registers the active session secret so every subsequent line scrubs it before writing. */
   setSecret(secret: string | null): void {
+    if (this.secret && this.secret !== secret) this.flushTranscript()
     this.secret = secret
+    if (secret) {
+      for (const [seq, event] of this.pendingEvents) {
+        this.pendingEvents.set(seq, scrubValue(event, secret, -1, MAX_TEXT_CHARS + 64) as VoiceTranscriptEvent)
+      }
+    }
   }
 
   recordReady(info: { setupMs: number; keySource: VoiceKeySource; toolCount: number }): void {
@@ -307,12 +318,10 @@ export class VoiceTranscriptSession {
   recordTranscriptChunk(role: 'user' | 'assistant', text: string, options?: { suppressed?: boolean }): void {
     if (this.ended || !text) return
     const suppressed = options?.suppressed === true
-    const clean = redactSecret(text, this.secret)
-    if (!clean) return
     const at = new Date(this.now()).toISOString()
 
     if (this.pending && this.pending.role === role && this.pending.suppressed === suppressed) {
-      this.pending.text += clean
+      this.pending.text += text
       this.pending.chunks += 1
       this.pending.endedAt = at
       return
@@ -321,7 +330,7 @@ export class VoiceTranscriptSession {
     this.flushTranscript()
     this.pending = {
       role,
-      text: clean,
+      text,
       chunks: 1,
       startedAt: at,
       endedAt: at,
@@ -364,14 +373,27 @@ export class VoiceTranscriptSession {
     })
   }
 
-  recordProactiveUpdate(count: number, text: string): void {
+  recordProactiveUpdate(count: number, text: string, kind?: 'agent' | 'companion' | 'system'): void {
     if (this.ended) return
     this.flushTranscript()
     this.writeEvent({
       type: 'proactive_update',
+      ...(kind ? { kind } : {}),
       count,
       text: scrubString(text, this.secret, MAX_TEXT_CHARS),
     })
+  }
+
+  recordCompanionDelivery(info: { id: string; status: 'done' | 'error' | 'timeout' | 'cancelled'; text: string; durationMs?: number }): void {
+    if (this.ended) return
+    this.flushTranscript()
+    this.writeEvent({ type: 'companion_delivery', ...info, text: scrubString(info.text, this.secret, MAX_TEXT_CHARS) })
+  }
+
+  recordSessionReconnect(info: { attempt: number; reason: string; resumed: boolean }): void {
+    if (this.ended) return
+    this.flushTranscript()
+    this.writeEvent({ type: 'session_reconnect', ...info })
   }
 
   recordContextNote(info: { reviewId: string; placeKey: string; text: string }): void {
@@ -390,7 +412,7 @@ export class VoiceTranscriptSession {
     if (this.ended) return
     this.writeEvent({
       type: 'context_change',
-      context: scrubUnknown(context, this.secret) as VoiceActiveContext,
+      context: scrubValue(context, this.secret) as VoiceActiveContext,
     })
   }
 
@@ -402,7 +424,7 @@ export class VoiceTranscriptSession {
       type: 'tool_call',
       id,
       name,
-      args: scrubUnknown(args, this.secret),
+      args: scrubValue(args, this.secret),
     })
   }
 
@@ -426,7 +448,7 @@ export class VoiceTranscriptSession {
       status: info.status,
       durationMs: Math.max(0, Math.round(info.durationMs)),
       summary: scrubString(info.summary, this.secret, MAX_ARGS_STRING_CHARS),
-      ...(info.output !== undefined ? { output: scrubUnknown(info.output, this.secret, 0, MAX_TOOL_OUTPUT_CHARS) } : {}),
+      ...(info.output !== undefined ? { output: scrubValue(info.output, this.secret, 0, MAX_TOOL_OUTPUT_CHARS) } : {}),
       ...(info.error !== undefined ? { error: scrubString(info.error, this.secret, MAX_ARGS_STRING_CHARS) } : {}),
       ...(info.navigate ? { navigate: info.navigate } : {}),
     })
@@ -545,140 +567,146 @@ export class VoiceTranscriptSession {
       durationMs,
       counts: { ...this.counts },
     })
+    this.onEnd?.()
+  }
+
+  /** Commit any pending utterance immediately, then drain the resulting disk writes. */
+  flush(): Promise<void> {
+    this.flushTranscript()
+    return this.writes
+  }
+
+  /** Reads are explicit inspection requests, never part of audio/event recording. */
+  readEvents(): VoiceTranscriptEvent[] {
+    const events = parseJsonlFile(this.file)
+    const lastSeq = events.at(-1)?.seq ?? 0
+    for (const event of this.pendingEvents.values()) if (event.seq > lastSeq) events.push(structuredClone(event))
+    return events
   }
 
   private writeEvent(payload: TranscriptEventPayload): void {
+    if (this.writeFailed) return
     const nowMs = this.now()
-    const event = {
-      seq: ++this.seq,
-      at: new Date(nowMs).toISOString(),
-      tMs: Math.max(0, Math.round(nowMs - this.startedAtMs)),
-      ...payload,
-    } as VoiceTranscriptEvent
-    try {
-      appendFileSync(this.file, `${JSON.stringify(event)}\n`, { mode: 0o600 })
-      if (!this.fileInitialized) {
-        this.fileInitialized = true
-        try {
-          chmodSync(this.file, 0o600)
-        } catch {
-          // Ignore chmod errors on platforms that do not enforce POSIX modes.
-        }
+    const seq = ++this.seq
+    // In addition to bounded tool payloads, scrub every metadata string, including IDs, model and context.
+    const event = scrubValue({
+      seq, at: new Date(nowMs).toISOString(), tMs: Math.max(0, Math.round(nowMs - this.startedAtMs)), ...payload,
+    }, this.secret, -1, MAX_TEXT_CHARS + 64) as VoiceTranscriptEvent
+    this.pendingEvents.set(seq, event)
+    this.writes = this.writes.then(async () => {
+      if (this.writeFailed) return
+      if (seq === 1) {
+        const directory = dirname(this.file)
+        await mkdir(directory, { recursive: true, mode: 0o700 })
+        await chmod(directory, 0o700)
       }
-    } catch (error) {
-      if (!this.writeFailed) {
-        this.writeFailed = true
-        const msg = error instanceof Error ? error.message : String(error)
-        this.log(`Voice transcript write failed (${this.file}): ${msg}`)
-      }
-    }
+      const line = redactSecret(JSON.stringify(this.pendingEvents.get(seq)!), this.secret, 'jsonl')
+      await appendFile(this.file, `${line}\n`, { mode: 0o600, flag: seq === 1 ? 'ax' : 'a' })
+      if (seq === 1) await chmod(this.file, 0o600)
+    }).catch(() => {
+      this.writeFailed = true
+      this.log('Voice transcript could not be written.')
+    }).finally(() => this.pendingEvents.delete(seq))
   }
 }
 
-/**
- * Owner-only (`0700` dir, `0600` files) host store for Voice Mode session transcripts
- * in `<dataRoot>/client/voice-transcripts/`. Keeps the newest `maxSessions` JSONL files.
- */
+/** New recordings live only in voice-sessions; earlier recordings remain available for inspection. */
 export class VoiceTranscriptStore {
   private readonly rootOf: () => string
   private readonly maxSessions: number
   private readonly now: () => number
   private readonly log: (line: string) => void
+  private readonly active = new Map<string, VoiceTranscriptSession>()
+  private maintenance = Promise.resolve()
 
   constructor(root: string | (() => string), options: VoiceTranscriptStoreOptions = {}) {
     this.rootOf = typeof root === 'function' ? root : () => root
     this.maxSessions = Math.max(1, options.maxSessions ?? DEFAULT_MAX_SESSIONS)
     this.now = options.now ?? (() => Date.now())
-    this.log = options.log ?? (() => {})
+    this.log = (line) => {
+      try { options.log?.(line) } catch { /* Diagnostics must not break voice recording. */ }
+    }
   }
 
   get directory(): string {
-    return join(this.rootOf(), 'client', TRANSCRIPTS_FOLDER)
+    return join(this.rootOf(), 'voice-sessions')
+  }
+
+  private get legacyDirectory(): string {
+    return join(this.rootOf(), 'client', 'voice-transcripts')
   }
 
   openSession(startInfo: VoiceTranscriptStartInfo): VoiceTranscriptSession {
     const dir = this.directory
-    try {
-      mkdirSync(dir, { recursive: true, mode: 0o700 })
-      try {
-        chmodSync(dir, 0o700)
-      } catch {
-        // Ignore chmod errors on platforms that do not enforce POSIX modes.
-      }
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error)
-      this.log(`Voice transcript directory creation failed (${dir}): ${msg}`)
-    }
-
     const startedAtMs = this.now()
-    const suffix = randomBytes(4).toString('hex')
-    const id = `${formatFileTimestamp(startedAtMs)}_${suffix}`
+    const id = `${formatFileTimestamp(startedAtMs)}_${randomBytes(4).toString('hex')}`
     const file = join(dir, `${id}.jsonl`)
     const session = new VoiceTranscriptSession(id, file, startedAtMs, startInfo, {
-      now: this.now,
-      log: this.log,
+      now: this.now, log: this.log,
+      onEnd: () => {
+        const finished = session.flush().then(() => { this.active.delete(file) })
+        this.schedulePrune(dir, finished)
+      },
     })
-
-    this.pruneOldSessions(dir, `${id}.jsonl`)
+    this.active.set(file, session)
+    this.schedulePrune(dir, session.flush())
     return session
   }
 
+  async flush(): Promise<void> {
+    await Promise.all([this.maintenance, ...Array.from(this.active.values(), (session) => session.flush())])
+  }
+
   list(limit = 30): VoiceTranscriptList {
-    const dir = this.directory
-    const files = this.listFilenamesNewestFirst(dir)
     const cap = Math.max(1, Math.min(200, Math.floor(limit)))
-    const sessions: VoiceTranscriptSummary[] = []
-    for (const name of files.slice(0, cap)) {
-      const id = name.replace(/\.jsonl$/i, '')
-      const file = join(dir, name)
-      const events = parseJsonlFile(file)
-      sessions.push(summarizeEvents(id, file, events))
-    }
-    return { directory: dir, sessions }
+    const sessions = this.filesNewestFirst().slice(0, cap).map((file) => this.readFile(file).summary)
+    return { directory: this.directory, sessions }
   }
 
   read(rawId?: string): VoiceTranscriptDetail | null {
-    const dir = this.directory
-    let id: string | null = null
-    if (typeof rawId === 'string' && rawId.trim()) {
-      id = sanitizeSessionId(rawId)
-      if (!id) return null
-    } else {
-      const latest = this.listFilenamesNewestFirst(dir)[0]
-      if (!latest) return null
-      id = latest.replace(/\.jsonl$/i, '')
+    if (!rawId?.trim()) {
+      const file = this.filesNewestFirst()[0]
+      return file ? this.readFile(file) : null
     }
-
-    const file = join(dir, `${id}.jsonl`)
-    if (!existsSync(file)) return null
-    const events = parseJsonlFile(file)
-    return {
-      summary: summarizeEvents(id, file, events),
-      events,
+    const id = sanitizeSessionId(rawId)
+    if (!id) return null
+    for (const dir of [this.directory, this.legacyDirectory]) {
+      const file = join(dir, `${id}.jsonl`)
+      if (this.active.has(file) || existsSync(file)) return this.readFile(file)
     }
+    return null
   }
 
-  private listFilenamesNewestFirst(dir: string): string[] {
-    if (!existsSync(dir)) return []
-    try {
-      return readdirSync(dir)
-        .filter((name) => name.endsWith('.jsonl'))
-        .sort((a, b) => (a < b ? 1 : a > b ? -1 : 0))
-    } catch {
-      return []
-    }
+  private readFile(file: string): VoiceTranscriptDetail {
+    const events = this.active.get(file)?.readEvents() ?? parseJsonlFile(file)
+    return { summary: summarizeEvents(basename(file, '.jsonl'), file, events), events }
   }
 
-  private pruneOldSessions(dir: string, keepFilename: string): void {
-    const files = this.listFilenamesNewestFirst(dir)
-    if (files.length <= this.maxSessions) return
-    for (const name of files.slice(this.maxSessions)) {
-      if (name === keepFilename) continue
+  private filesNewestFirst(): string[] {
+    const current = this.directory
+    const files = new Map<string, string>()
+    for (const dir of [this.legacyDirectory, current]) {
       try {
-        unlinkSync(join(dir, name))
-      } catch {
-        // Ignore concurrent removals.
-      }
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          if (entry.isFile() && entry.name.endsWith('.jsonl')) files.set(entry.name, join(dir, entry.name))
+        }
+      } catch { /* First launch, or unreadable directory. */ }
+    }
+    for (const file of this.active.keys()) if (dirname(file) === current) files.set(basename(file), file)
+    return [...files.keys()].sort().reverse().map((name) => files.get(name)!)
+  }
+
+  private schedulePrune(dir: string, after: Promise<void>): void {
+    this.maintenance = Promise.all([this.maintenance, after]).then(() => this.pruneOldSessions(dir))
+      .catch(() => { this.log('Voice transcript retention could not be applied.') })
+  }
+
+  private async pruneOldSessions(dir: string): Promise<void> {
+    const names = (await readdir(dir, { withFileTypes: true }))
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.jsonl')).map((entry) => entry.name).sort().reverse()
+    for (const name of names.slice(this.maxSessions)) {
+      const file = join(dir, name)
+      if (!this.active.has(file)) await unlink(file)
     }
   }
 }

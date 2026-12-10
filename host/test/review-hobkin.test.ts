@@ -42,7 +42,7 @@ test("hobkin reads a review as a map: every node with what goes in and out, ever
   assert.equal(map.nodes.length, sample.nodes.length)
   assert.deepEqual(Object.keys(map.nodes.find((node) => node.id === code.id)!).sort(), ['id', 'kind', 'path', 'summary', 'title'].concat(code.io ? ['io'] : []).sort())
   assert.equal(map.wires.length, sample.edges.length)
-  assert.deepEqual(map.steps[0], { step: 1, title: sample.story[0]!.title, focus: [] })
+  assert.deepEqual(map.steps[0], { id: sample.story[0]!.id, step: 1, title: sample.story[0]!.title, focus: [] })
   assert.equal(map.steps.length, sample.story.length)
   assert.equal(JSON.stringify(map).includes('hash'), false, 'no hashes or positions, only what explains the change')
 })
@@ -161,20 +161,20 @@ test("a message sent during a review tells hobkin where the user is and how to w
 })
 
 
-test('hobkin removes a review: its stored map and notes go, it leaves the list, and it can be prepared again', (t) => {
+test('hobkin removes a review: its stored map and notes go, it leaves the list, and it can be prepared again', async (t) => {
   const { reviews, store, changes } = seated(t)
   const target = targetOfReviewId(ID)!
   reviews.note(ID, { intent: 'comment', text: 'Say why it waits.', step: 2 })
   assert.equal(reviews.list().reviews.some((item) => item.id === ID), true)
 
-  assert.deepEqual(reviews.remove(ID), { id: ID, removed: true })
+  assert.deepEqual(await reviews.remove(ID), { id: ID, removed: true })
   assert.equal(store.newest(target), null, 'nothing of it is left in the home')
   assert.deepEqual(store.notes(target).entries, [])
   assert.equal(reviews.list().reviews.some((item) => item.id === ID), false)
   assert.equal(reviews.status(ID).state, 'idle')
   assert.ok(changes.length >= 2, 'the window is told, so its list follows')
   assert.throws(() => reviews.get(ID), /./, 'there is nothing to open until it is prepared again')
-  assert.throws(() => reviews.remove('nothing:like:this'), /no review named/)
+  await assert.rejects(reviews.remove('nothing:like:this'), /no review named/)
 })
 
 test('a review that is not running has nothing to stop, and says so', (t) => {

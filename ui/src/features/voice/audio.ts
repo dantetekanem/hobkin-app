@@ -71,7 +71,7 @@ export function pcm16Rms(bytes: ArrayBuffer): number {
  * immediately on the client without waiting for a server round-trip.
  */
 const BARGE_IN_RMS_THRESHOLD = 0.055
-const BARGE_IN_CONSECUTIVE_FRAMES = 4
+const BARGE_IN_SAMPLES = VOICE_INPUT_RATE * 0.16
 const BARGE_IN_COOLDOWN_MS = 350
 
 function readAnalyserBands(analyser: AnalyserNode | null, scratch: Uint8Array<ArrayBuffer>): { energy: number; bass: number; mid: number; treble: number } {
@@ -113,44 +113,59 @@ export class VoiceAudioEngine {
   private fallbackNode: ScriptProcessorNode | null = null
   private silentSink: GainNode | null = null
   private readonly activeSources = new Set<AudioBufferSourceNode>()
+  private playbackStartedAt = 0
   private nextPlayTime = 0
   private paused = false
   private closed = false
-  private bargeInFrames = 0
+  private speechSamples = 0
   private lastBargeInAt = 0
   private readonly inputScratch = new Uint8Array(new ArrayBuffer(128))
   private readonly outputScratch = new Uint8Array(new ArrayBuffer(128))
   private readonly onPcmChunk: (chunk: ArrayBuffer) => void
   private readonly onPlaybackIdle?: () => void
   private readonly onBargeIn?: () => void
+  private readonly onMicEnded?: (reason: string) => void
+
+  private resumeIfSuspended = () => {
+    if (!this.closed && !this.paused && this.context?.state === 'suspended') void this.context.resume().catch(() => {})
+  }
+
+  private micEnded = () => {
+    if (this.closed) return
+    this.stop()
+    this.onMicEnded?.('Microphone disconnected. Reconnect your microphone and try again.')
+  }
 
   constructor(options: {
     onPcmChunk: (chunk: ArrayBuffer) => void
     onPlaybackIdle?: () => void
     onBargeIn?: () => void
+    onMicEnded?: (reason: string) => void
   }) {
     this.onPcmChunk = options.onPcmChunk
     this.onPlaybackIdle = options.onPlaybackIdle
     this.onBargeIn = options.onBargeIn
+    this.onMicEnded = options.onMicEnded
   }
 
   private handleCapturedPcm(chunk: ArrayBuffer): void {
     if (this.closed || this.paused) return
-    if (this.activeSources.size > 0) {
+    const context = this.context
+    if (this.activeSources.size > 0 && context?.state === 'running' && context.currentTime >= this.playbackStartedAt && context.currentTime < this.nextPlayTime) {
       if (pcm16Rms(chunk) >= BARGE_IN_RMS_THRESHOLD) {
-        this.bargeInFrames += 1
+        this.speechSamples += chunk.byteLength / 2
         const now = Date.now()
-        if (this.bargeInFrames >= BARGE_IN_CONSECUTIVE_FRAMES && now - this.lastBargeInAt >= BARGE_IN_COOLDOWN_MS) {
-          this.bargeInFrames = 0
+        if (this.speechSamples >= BARGE_IN_SAMPLES && now - this.lastBargeInAt >= BARGE_IN_COOLDOWN_MS) {
+          this.speechSamples = 0
           this.lastBargeInAt = now
           this.flushOutput()
           this.onBargeIn?.()
         }
       } else {
-        this.bargeInFrames = 0
+        this.speechSamples = 0
       }
     } else {
-      this.bargeInFrames = 0
+      this.speechSamples = 0
     }
     this.onPcmChunk(chunk)
   }
@@ -165,8 +180,10 @@ export class VoiceAudioEngine {
 
     const context = new Ctor()
     this.context = context
+    context.addEventListener('statechange', this.resumeIfSuspended)
     if (context.state === 'suspended') {
       await context.resume().catch(() => {})
+      if (this.closed) return
     }
 
     // Set up output playback chain first so responses can play even while mic initializes.
@@ -209,6 +226,8 @@ export class VoiceAudioEngine {
     }
 
     this.stream = stream
+    for (const track of stream.getAudioTracks()) track.addEventListener('ended', this.micEnded)
+    if (stream.getAudioTracks().some((track) => track.readyState === 'ended')) return this.micEnded()
     const micSource = context.createMediaStreamSource(stream)
     const inputAnalyser = context.createAnalyser()
     inputAnalyser.fftSize = 256
@@ -243,6 +262,7 @@ export class VoiceAudioEngine {
         this.workletNode = worklet
         return
       } catch {
+        if (this.closed) return
         // Fall through to ScriptProcessorNode fallback when AudioWorklet cannot load.
       }
     }
@@ -266,10 +286,8 @@ export class VoiceAudioEngine {
       }
     }
     this.workletNode?.port.postMessage({ paused })
-    if (paused) {
-      this.bargeInFrames = 0
-      this.flushOutput()
-    }
+    if (paused) this.flushOutput()
+    else this.resumeIfSuspended()
   }
 
   enqueuePcm24k(bytes: ArrayBuffer): void {
@@ -292,12 +310,16 @@ export class VoiceAudioEngine {
     // Keep a smooth 60ms cushion when starting a fresh spoken burst so Wi-Fi jitter never causes clicks;
     // contiguous chunks schedule back-to-back sample-accurately on nextPlayTime.
     const startAt = this.nextPlayTime > now ? this.nextPlayTime : now + 0.06
+    if (this.nextPlayTime <= now) {
+      this.playbackStartedAt = startAt
+      this.speechSamples = 0
+    }
     this.nextPlayTime = startAt + buffer.duration
     this.activeSources.add(source)
     source.onended = () => {
       this.activeSources.delete(source)
       if (this.activeSources.size === 0 && !this.closed) {
-        this.bargeInFrames = 0
+        this.speechSamples = 0
         this.onPlaybackIdle?.()
       }
     }
@@ -308,6 +330,7 @@ export class VoiceAudioEngine {
   }
 
   flushOutput(): void {
+    this.speechSamples = 0
     const context = this.context
     const outputGain = this.outputGain
     if (context && outputGain) {
@@ -352,6 +375,7 @@ export class VoiceAudioEngine {
   stop(): void {
     if (this.closed) return
     this.closed = true
+    this.context?.removeEventListener('statechange', this.resumeIfSuspended)
     this.flushOutput()
     try {
       this.workletNode?.disconnect()
@@ -365,6 +389,7 @@ export class VoiceAudioEngine {
       // Nodes already disconnected.
     }
     if (this.stream) {
+      for (const track of this.stream.getAudioTracks()) track.removeEventListener('ended', this.micEnded)
       for (const track of this.stream.getTracks()) track.stop()
       this.stream = null
     }

@@ -4,9 +4,11 @@
  * `modelFacts`): that commit, the spec as committed there, and a run that broke before one that held. A run belongs to
  * a project for work evidence. Changed models can also be checked directly for a change or pull request.
  */
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { lstatSync, readFileSync, realpathSync, existsSync } from 'node:fs'
+import { constants } from 'node:fs'
+import { open, readFile, realpath } from 'node:fs/promises'
+import { promisify } from 'node:util'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { loadProofRuntime, readRun } from '../proofs.ts'
@@ -14,6 +16,7 @@ import { modeledFiles, modelFacts, modelsAt, readRuns, type StoredProofRun } fro
 import type { ModelCheck, ModelChecker } from '../../../packages/change-review/src/types.ts'
 import { gitIn, type AssessRequest, type GitRun } from './assessment.ts'
 
+const runGit = promisify(execFile)
 const priority = (run: StoredProofRun, head: string) => Number(run.outcome === 'broken') * 2 + Number(run.checkedHead === head)
 
 const RESULTS: Partial<Record<StoredProofRun['outcome'], ModelCheck['result']>> = { holds: 'holds', broken: 'violated', error: 'error' }
@@ -43,16 +46,16 @@ export function checkerForReview(target: AssessRequest['target'], data: () => st
   return async ({ spec, cfg, cwd, head, changed, signal }) => {
     signal?.throwIfAborted()
     const home = data()
-    const root = realpathSync(cwd)
-    const committed = (path: string) => {
+    const root = await realpath(cwd)
+    const committed = async (path: string) => {
       if (path.split('/').some((part) => !part || part === '..' || part === '.')) throw Error('Model path is outside the checkout')
-      const git = (...args: string[]) => execFileSync('git', args, { cwd: root, timeout: 5000, maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] })
-      if (!/^100(?:644|755) blob /.test(git('--literal-pathspecs', 'ls-tree', head, '--', path).toString())) throw Error(`${path} is not a committed plain file`)
+      const git = async (...args: string[]) => (await runGit('git', args, { cwd: root, timeout: 5000, encoding: 'buffer', signal, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' } })).stdout
+      if (!/^100(?:644|755) blob /.test((await git('--literal-pathspecs', 'ls-tree', head, '--', path)).toString())) throw Error(`${path} is not a committed plain file`)
       return git('show', `${head}:${path}`)
     }
-    const bytes = committed(spec)
+    const bytes = await committed(spec)
     const specHash = digest(bytes)
-    const cfgHash = digest(committed(cfg))
+    const cfgHash = digest(await committed(cfg))
     const models = modeledFiles(bytes.toString()).filter((path) => changed.includes(path))
     const matches = (run: StoredProofRun) => run.head === head && run.spec === spec && run.cfg === cfg && run.specHash === specHash && run.cfgHash === cfgHash
     const cached = readRuns(home).filter((run) => matches(run) && ['broken', 'holds'].includes(run.outcome)).sort((a, b) => priority(b, head) - priority(a, head))[0]
@@ -60,7 +63,12 @@ export function checkerForReview(target: AssessRequest['target'], data: () => st
 
     for (const [path, hash] of [[spec, specHash], [cfg, cfgHash]] as const) {
       const file = resolve(root, path)
-      if (realpathSync(file) !== file || !lstatSync(file).isFile() || digest(readFileSync(file)) !== hash) throw Error(`${path} is not a matching plain file inside the checkout`)
+      const refused = () => Error(`${path} is not a matching plain file inside the checkout`)
+      if (await realpath(file) !== file) throw refused()
+      const input = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+      try {
+        if (!(await input.stat()).isFile() || digest(await input.readFile({ signal })) !== hash) throw refused()
+      } finally { await input.close() }
     }
     const { check, stop } = await runtime()
     if (!check || !stop) throw Error('The proof runtime cannot start and stop TLC')
@@ -74,13 +82,17 @@ export function checkerForReview(target: AssessRequest['target'], data: () => st
     try {
       for (;;) {
         signal?.throwIfAborted()
-        const run = readRun(folder, id)
-        if (run && existsSync(join(folder, 'result.json'))) {
-          const result = JSON.parse(readFileSync(join(folder, 'result.json'), 'utf8')) as StoredProofRun
+        const text = await readFile(join(folder, 'result.json'), { encoding: 'utf8', signal }).catch(error => {
+          if (error.code === 'ENOENT') return null
+          throw error
+        })
+        if (text != null) {
+          const result = JSON.parse(text) as StoredProofRun
           if (!['holds', 'broken'].includes(result.outcome)) throw Error(result.message ?? `TLC ${result.outcome}`)
           if (!matches(result)) throw Error('TLC did not check the committed model and configuration')
           return checkOf(result, models) ?? undefined
         }
+        const run = readRun(folder, id)
         if (!run && Date.now() - since >= 30000) throw Error('TLC wrote no start record in 30 seconds')
         if (run && run.outcome !== 'checking') {
           ended ??= Date.now()

@@ -14,6 +14,7 @@ import { validTeamsSlotRequest, runTeamsSlotRequest } from 'hobkin/src/cli/teams
 import type { TierSetting } from '#shared/tiers/tiers.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
+import { homedir } from 'node:os'
 import { offlineVerifier } from 'hobkin/src/cli/work/offline-readiness.mjs'
 import { nativeBrowserEnabled, setNativeBrowser } from 'hobkin/src/cli/config.mjs'
 import { verifyOfflineChecks } from 'hobkin/src/cli/work/offline-checks.mjs'
@@ -67,6 +68,8 @@ import { runCommand, Unavailable, type HostHandlers } from './commands.ts'
 import { IntegrationHost, type IntegrationModule } from './integration-host.ts'
 import { ReplyAudio } from './reply-audio.ts'
 import { VoiceBridge, type ObservedHostSnapshot } from './voice/bridge.ts'
+import { createHostCompanionRunner } from './voice/companion.ts'
+import { voiceRecentChat, voiceRuns } from './voice/tools.ts'
 import { GeminiKeyStore } from './voice/credentials.ts'
 import { VoiceSettingsFile } from './voice/settings.ts'
 import { VoiceTranscriptStore } from './voice/transcripts.ts'
@@ -1172,6 +1175,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   const voiceTranscripts = new VoiceTranscriptStore(() => owner.app?.runtime.directory ?? resolveDataRoot(root), { log })
   const voiceKeys = new GeminiKeyStore({
     readStoredKey: () => voiceSettings.readRaw().apiKey ?? null,
+    readStoredProxy: () => voiceSettings.readRaw().proxy ?? null,
     readStoredOpRef: () => voiceSettings.readRaw().opRef ?? null,
   })
   const readPi = options.piSetup ?? (() => bundledPiSetup(live ? { launcher: () => configLauncher(root) } : {}))
@@ -1448,8 +1452,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       voiceKeys.clear()
       return voiceSettings.save(change, () => voiceKeys.detectSource())
     },
-    'voice.transcripts': ({ limit }) => voiceTranscripts.list(limit),
-    'voice.transcript': ({ id }) => voiceTranscripts.read(id),
+    'voice.transcripts': async ({ limit }) => { await voiceTranscripts.flush(); return voiceTranscripts.list(limit) },
+    'voice.transcript': async ({ id }) => { await voiceTranscripts.flush(); return voiceTranscripts.read(id) },
     // Pi on this Mac. Nothing installs unless the caller hands the installers in: only the entry does (main.ts).
     ...piSetupHandlers({
       live,
@@ -1734,6 +1738,16 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     ...options.simulation,
   }
 
+  const runVoiceCompanion = createHostCompanionRunner({
+    getApp: () => owner.app,
+    dataRoot: () => owner.app?.runtime.directory ?? resolveDataRoot(root),
+    home: homedir(),
+    isLive: () => live,
+    fallbackRunner: async ({ depth, system, prompt, signal }) => {
+      const runner = depth === 'smart' ? quick : fast
+      return (await runner({ pass: depth === 'smart' ? 'review' : 'brief', system, prompt, signal })) ?? ''
+    },
+  })
   const voiceBridgeInstance = (voiceBridge = new VoiceBridge({
     log,
     keys: voiceKeys,
@@ -1774,7 +1788,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       startHobkin: async ({ cwd, text, title, tier, engine }) => {
         const started = await handlers['hobkin.start']!({
           cwd,
-          text,
+          ...(text?.trim() ? { text: text.trim() } : {}),
           ...(title ? { title } : {}),
           engine: engine ?? { kind: 'tier', tier },
         })
@@ -1783,8 +1797,9 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       sayHobkin: async (id, text) => handlers['hobkin.say']!({ id, text }),
       endHobkin: async (id) => handlers['hobkin.end']!({ id }),
       listRuns: () => {
-        const listed = handlers['agent.list']!({}) as { agents?: Array<{ id: string; title?: string; status?: string; kind?: string; project?: string }> }
-        return Array.isArray(listed?.agents) ? listed.agents : []
+        // agent.list is synchronous; keep the declared row shape rather than casting to the voice shape.
+        const listed = handlers['agent.list']!({})
+        return 'agents' in listed ? voiceRuns(listed.agents, Array.isArray(owner.snapshot?.runs) ? owner.snapshot.runs : []) : []
       },
       stopRun: async (runId) => handlers['agent.stop']!({ run: runId, how: 'for-now' }),
       sayRun: async (runId, text) => handlers['agent.say']!({ run: runId, text }),
@@ -1888,17 +1903,9 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
             : [],
         }
       },
-      askCompanion: async ({ depth, system, prompt, signal }) => {
-        const runner = depth === 'smart' ? quick : fast
-        const answer = await runner({
-          pass: depth === 'smart' ? 'review' : 'brief',
-          system,
-          prompt,
-          signal: signal ?? AbortSignal.timeout(30_000),
-        })
-        if (!answer || !answer.trim()) throw new Error('Companion model returned no answer.')
-        return answer
-      },
+      askCompanion: async ({ depth, system, prompt, question, contextText, cwd, projectOrFolder, signal, timeoutMs, allowActions }) =>
+        (await runVoiceCompanion({ depth, question: question ?? prompt, contextText: contextText ?? system,
+          cwd: cwd ?? homedir(), projectOrFolder, signal, timeoutMs, allowActions })).answer,
       listReviews: async () => handlers['review.list']!({}),
       reviewStatus: async (id) => handlers['review.status']!({ id }),
       prepareReview: async (id) => handlers['review.prepare']!({ id }),
@@ -1928,17 +1935,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
         handlers['review.preview']!({ id, verdict, summary, ...(head ? { head } : {}) }),
       reviewVerdict: async ({ id, verdict, summary, confirm, head }) =>
         handlers['review.verdict']!({ id, verdict, summary, confirm, ...(head ? { head } : {}) }),
-      recentChat: () => {
-        const raw = owner.snapshot?.messages
-        if (!Array.isArray(raw)) return []
-        return raw
-          .filter((m): m is { role: 'user' | 'assistant'; text: string } => {
-            const entry = m as { role?: unknown; text?: unknown }
-            return (entry.role === 'user' || entry.role === 'assistant') && typeof entry.text === 'string' && entry.text.trim().length > 0
-          })
-          .slice(-10)
-          .map((m) => ({ role: m.role, text: m.text }))
-      },
+      recentChat: () => voiceRecentChat(owner.snapshot?.messages),
       openScreen: (screen) => {
         nudge.open(screen as Parameters<typeof nudge.open>[0])
       },

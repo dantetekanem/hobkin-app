@@ -14,6 +14,7 @@ import {
   type VoiceKeySource,
   type VoiceName,
   type VoicePhase,
+  type VoiceReviewProgressSummary,
   type VoiceThinkingLevel,
   type VoiceToolActivity,
 } from '#shared/protocol/voice.ts'
@@ -21,12 +22,35 @@ import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
 import { useView } from '@/app/view-store.ts'
 import { applyVoiceReviewCursor, readActiveReviewState, subscribeActiveReviewState } from '@/features/review/state/live-session.ts'
 import { discoverHost } from '@/lib/host/discover.ts'
-import { hostStore, runCommand } from '@/lib/host/client.ts'
+import { clearCachedHostAddress, confirmedHomeForAddress, getCachedHostAddress, getLiveHostAddress, hostStore, runCommand } from '@/lib/host/client.ts'
+import type { HostAddress } from '@/lib/host/connection.ts'
 import { QUIET_AUDIO_LEVELS, VoiceAudioEngine, type AudioLevels } from './audio.ts'
 
 const PREFS_KEY = 'hobkin-voice-prefs'
 const MAX_TRANSCRIPT_ITEMS = 24
 const MAX_TOOL_ITEMS = 4
+
+/** A connected window needs no handshake. On a cold start give the main socket a chance to win the retry. */
+export async function resolveVoiceHostAddress({
+  live = getLiveHostAddress,
+  cached = getCachedHostAddress,
+  discover = discoverHost,
+  wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  current = (): boolean => true,
+} = {}): Promise<HostAddress | null> {
+  if (!current()) return null
+  const hint = live() ?? cached()
+  if (hint) return hint
+  const lookup = () => discover({ timeoutMs: 5_000 }).catch(() => null)
+  const first = await lookup()
+  if (!current()) return null
+  const confirmed = live() ?? first
+  if (confirmed) return confirmed
+  await wait(400)
+  if (!current()) return null
+  const retry = live() ?? await lookup()
+  return current() ? retry : null
+}
 
 export interface TranscriptLine {
   id: string
@@ -68,7 +92,7 @@ function savePrefs(prefs: SavedVoicePrefs): void {
   }
 }
 
-function activeContextNow(): VoiceActiveContext {
+function activeContextNow(readAllReviewProgress: () => Record<string, VoiceReviewProgressSummary>, scope: string | null): VoiceActiveContext {
   const view = useView.getState()
   const openAgent = view.screen === 'agent' ? view.openAgent : null
   let openAgentTitle: string | null = null
@@ -82,12 +106,21 @@ function activeContextNow(): VoiceActiveContext {
     }
   }
   const openReview = view.screen === 'review' ? view.openReview : null
+  const reviewState = openReview ? readActiveReviewState(openReview, scope) : null
+  const saved = readAllReviewProgress()
+  // The mounted revision wins if an older revision also has saved notes; include a sample explicitly on screen too.
+  const reviewProgress = openReview && reviewState ? { ...saved, [openReview]: {
+    reviewId: openReview, revision: reviewState.revision, opened: reviewState.opened === true,
+    currentStep: reviewState.step || null, currentStepId: reviewState.stepId, totalSteps: reviewState.totalSteps,
+    reviewedStepIds: reviewState.reviewedStepIds ?? [], seenNodeCount: reviewState.seenNodeCount ?? 0, savedNoteCount: reviewState.savedNoteCount ?? 0,
+  } } : saved
   return {
     screen: view.screen,
     openAgent,
     openAgentTitle,
     openReview,
-    reviewState: openReview ? readActiveReviewState(openReview) : null,
+    reviewState,
+    reviewProgress,
   }
 }
 
@@ -111,6 +144,7 @@ export interface VoiceState {
   opRef: string
   transcript: TranscriptLine[]
   tools: VoiceToolActivity[]
+  verifyingCompanion: boolean
   settingsOpen: boolean
   loadConfig: () => Promise<VoiceConfigView | null>
   saveConfig: (change: VoiceConfigChange) => Promise<VoiceConfigView | null>
@@ -130,9 +164,9 @@ export interface VoiceState {
 // Runtime handles live outside React state so 60fps audio/orb sampling causes zero re-renders.
 let activeSocket: WebSocket | null = null
 let activeAudio: VoiceAudioEngine | null = null
-let unsubscribeViewContext: (() => void) | null = null
-let unsubscribeReviewContext: (() => void) | null = null
+let unsubscribeContext: (() => void) | null = null
 let sessionGeneration = 0
+const activeCompanionIds = new Set<string>()
 let providerReady = false
 let lineCounter = 0
 
@@ -151,15 +185,10 @@ function sendControl(message: VoiceClientEvent): void {
 }
 
 function cleanupTransport(): void {
+  activeCompanionIds.clear()
   providerReady = false
-  if (unsubscribeViewContext) {
-    unsubscribeViewContext()
-    unsubscribeViewContext = null
-  }
-  if (unsubscribeReviewContext) {
-    unsubscribeReviewContext()
-    unsubscribeReviewContext = null
-  }
+  unsubscribeContext?.()
+  unsubscribeContext = null
   if (activeSocket) {
     const sock = activeSocket
     activeSocket = null
@@ -230,6 +259,7 @@ export const useVoice = create<VoiceState>((set, get) => ({
   opRef: initialPrefs.opRef,
   transcript: [],
   tools: [],
+  verifyingCompanion: false,
   settingsOpen: false,
 
   loadConfig: async () => {
@@ -300,9 +330,16 @@ export const useVoice = create<VoiceState>((set, get) => ({
       keySource: null,
       transcript: [],
       tools: [],
+      verifyingCompanion: false,
       settingsOpen: false,
     })
 
+    const fail = (error: string, errorCode: NonNullable<VoiceState['errorCode']> = 'network') => {
+      if (gen !== sessionGeneration) return
+      ++sessionGeneration // Also cancels pending microphone permission, worklet load, and host lookup.
+      cleanupTransport()
+      set({ phase: 'error', error, errorCode, statusDetail: null, verifyingCompanion: false })
+    }
     const audio = new VoiceAudioEngine({
       onPcmChunk: (buffer) => {
         if (gen !== sessionGeneration || !providerReady || get().paused) return
@@ -317,6 +354,7 @@ export const useVoice = create<VoiceState>((set, get) => ({
           set({ phase: 'listening', statusDetail: null })
         }
       },
+      onMicEnded: (reason) => fail(reason),
       onBargeIn: () => {
         if (gen !== sessionGeneration) return
         get().interrupt()
@@ -327,10 +365,7 @@ export const useVoice = create<VoiceState>((set, get) => ({
     try {
       await audio.start()
     } catch (error) {
-      if (gen !== sessionGeneration) return
-      cleanupTransport()
-      const msg = error instanceof Error ? error.message : String(error)
-      set({ phase: 'error', error: msg, errorCode: 'network', statusDetail: null })
+      fail(error instanceof Error ? error.message : String(error))
       return
     }
     if (gen !== sessionGeneration) {
@@ -339,41 +374,57 @@ export const useVoice = create<VoiceState>((set, get) => ({
     }
 
     set({ statusDetail: 'Connecting to Hobkin host…' })
-    const address = await discoverHost().catch(() => null)
+    const address = await resolveVoiceHostAddress({ current: () => gen === sessionGeneration })
     if (gen !== sessionGeneration) return
     if (!address) {
-      cleanupTransport()
-      set({
-        phase: 'error',
-        error: 'Hobkin host is not connected. Wait for the green status dot and try again.',
-        errorCode: 'network',
-        statusDetail: null,
-      })
+      fail('Hobkin host is not connected. Wait for the green status dot and try again.')
       return
     }
 
-    const wsUrl = `${address.url}/voice?token=${encodeURIComponent(address.token)}`
-    const socket = new WebSocket(wsUrl)
+    let socket: WebSocket
+    try {
+      socket = new WebSocket(`${address.url}/voice?token=${encodeURIComponent(address.token)}`)
+    } catch {
+      clearCachedHostAddress(address)
+      fail('Could not open the voice connection. Please try again.')
+      return
+    }
     socket.binaryType = 'arraybuffer'
     activeSocket = socket
 
-    socket.onopen = () => {
+    socket.onopen = async () => {
+      // Keep review hydration/graph code off the normal window startup path.
+      const modules = await Promise.all([import('@/features/review/state/context.tsx'), import('@/features/review/state/memory.ts')]).catch(() => null)
       if (gen !== sessionGeneration || activeSocket !== socket) return
+      if (!modules) return fail('Could not load the voice context. Please try again.')
+      const [{ reviewMemory }, { reviewProgressReader }] = modules
+      const homeNow = () => {
+        const home = confirmedHomeForAddress(address)
+        return home ? `host:${home}` : null
+      }
+      const { readAllReviewProgress, subscribeReviewProgress } = reviewProgressReader(reviewMemory, homeNow)
       const { voice, thinking, personality, model, opRef } = get()
-      const initialContext = activeContextNow()
+      const initialContext = activeContextNow(readAllReviewProgress, homeNow())
       let lastContextKey = JSON.stringify(initialContext)
-      const pushContextIfChanged = () => {
+      let pending = false
+      const push = () => {
+        pending = false
         if (gen !== sessionGeneration || activeSocket !== socket) return
-        const nextContext = activeContextNow()
+        const nextContext = activeContextNow(readAllReviewProgress, homeNow())
         const key = JSON.stringify(nextContext)
         if (key === lastContextKey) return
         lastContextKey = key
         sendControl({ type: 'context', context: nextContext })
       }
-      unsubscribeViewContext?.()
-      unsubscribeViewContext = useView.subscribe(pushContextIfChanged)
-      unsubscribeReviewContext?.()
-      unsubscribeReviewContext = subscribeActiveReviewState(pushContextIfChanged)
+      // One move updates memory, seen marks, then the mounted cursor synchronously. Send only its final state.
+      const pushContextIfChanged = () => {
+        if (!pending) { pending = true; queueMicrotask(push) }
+      }
+      const stops = [
+        useView.subscribe(pushContextIfChanged), subscribeActiveReviewState(pushContextIfChanged), subscribeReviewProgress(pushContextIfChanged),
+        hostStore.subscribe((state, before) => { if (state.epoch !== before.epoch || state.link !== before.link) pushContextIfChanged() }),
+      ]
+      unsubscribeContext = () => stops.forEach((stop) => stop())
       sendControl({
         type: 'start',
         voice,
@@ -416,7 +467,14 @@ export const useVoice = create<VoiceState>((set, get) => ({
           set((state) => ({ transcript: appendTranscript(state.transcript, message.role, message.text) }))
           return
         case 'tool':
-          set((state) => ({ tools: upsertTool(state.tools, { id: message.id, name: message.name, summary: message.summary, status: message.status }) }))
+          if (message.name === 'ask_companion') {
+            if (message.status === 'running') activeCompanionIds.add(message.id)
+            else activeCompanionIds.delete(message.id)
+          }
+          set((state) => ({
+            tools: upsertTool(state.tools, { id: message.id, name: message.name, summary: message.summary, status: message.status, background: message.background }),
+            verifyingCompanion: activeCompanionIds.size > 0,
+          }))
           return
         case 'navigate': {
           const view = useView.getState()
@@ -482,47 +540,18 @@ export const useVoice = create<VoiceState>((set, get) => ({
           }))
           return
         case 'error':
-          providerReady = false
-          activeAudio?.flushOutput()
-          if (message.code === 'missing_key') {
-            // Stop mic capture while user sets up key so no mic stays live during config.
-            activeAudio?.setPaused(true)
-          }
-          set({
-            phase: 'error',
-            error: message.message,
-            errorCode: message.code ?? 'provider',
-            statusDetail: null,
-          })
+          fail(message.message, message.code ?? 'provider')
           return
       }
     }
 
-    socket.onerror = () => {
+    const connectionFailed = (reason: string) => {
       if (gen !== sessionGeneration || activeSocket !== socket) return
-      set({
-        phase: 'error',
-        error: 'Could not reach Hobkin’s voice bridge. If the host was running before voice mode was added, restart Hobkin once.',
-        errorCode: 'network',
-        statusDetail: null,
-      })
+      if (!providerReady) clearCachedHostAddress(address)
+      fail(reason)
     }
-
-    socket.onclose = () => {
-      if (gen !== sessionGeneration || activeSocket !== socket) return
-      providerReady = false
-      const state = get()
-      if (state.open && state.phase !== 'error') {
-        activeAudio?.stop()
-        activeAudio = null
-        set({
-          phase: 'error',
-          error: 'Voice connection closed.',
-          errorCode: 'network',
-          statusDetail: null,
-        })
-      }
-    }
+    socket.onerror = () => connectionFailed('Could not reach Hobkin’s voice bridge. Please try again.')
+    socket.onclose = () => connectionFailed('Voice connection closed.')
   },
 
   retry: async () => {
@@ -544,7 +573,7 @@ export const useVoice = create<VoiceState>((set, get) => ({
 
   interrupt: () => {
     const state = get()
-    if (!state.open) return
+    if (!state.open || state.phase === 'error' || !providerReady) return
     activeAudio?.flushOutput()
     sendControl({ type: 'interrupt' })
     if (!state.paused) {
@@ -558,6 +587,7 @@ export const useVoice = create<VoiceState>((set, get) => ({
     set({
       open: false,
       phase: 'idle',
+      verifyingCompanion: false,
       statusDetail: null,
       paused: false,
       error: null,

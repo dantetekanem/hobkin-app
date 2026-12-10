@@ -1,7 +1,7 @@
 import { agentSlashLenses } from '@/app/chat-window.ts'
 import { nativeEntryMatches } from '@/features/agent-activity/saved-authority.ts'
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
-import { Activity, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Activity, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefCallback } from 'react'
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
 import { projectSuggestion } from '#shared/protocol/hobkin-project.ts'
 import { contextsOf, currentContext } from '#shared/protocol/context.ts'
@@ -88,6 +88,7 @@ import { useNewHobkin } from './store.ts'
 import { useShownGrid } from '@/app/grid-store.ts'
 import { GridPages } from './GridPages.tsx'
 import { usePane } from './pane.ts'
+import { useVoicePaneRef } from '@/features/voice/VoiceOverlay.tsx'
 import { KEPT_PAGES, keptPage, keptPagesOn, useKeptPage, useShownPage } from './page-store.ts'
 import { refuse, useRefused, useSentNotes } from './sent-notes.ts'
 import { timeOfTurn, useDrawnSteps, useHeldJobs, useNewestFirst, useWholeJobs } from './turn-steps.ts'
@@ -162,7 +163,9 @@ function OnePage() {
   const agentId = kept.current
   const id = hobkinOfAgent(agentId)
   const notes = useSentNotes()
-  const hasSplit = useSplit() !== null
+  const splitNow = useSplit()
+  const hasSplit = splitNow !== null
+  const voiceSeat = useVoicePaneRef(present && splitNow ? `split:${splitNow.owner}` : undefined)
   const keptSplit = useRef(false)
   if (present) keptSplit.current = hasSplit
   const split = keptSplit.current
@@ -209,7 +212,7 @@ function OnePage() {
       {/* Where the chat's header was, the window is dragged by the top of the page. */}
       {split ? <div data-tauri-drag-region className="select-none-chrome absolute inset-x-0 top-0 z-10 h-12" /> : null}
       {id ? <TurnStopAsk id={id} /> : agentId ? <StopAsk key={`stop:${agentId}`} runId={agentId} /> : null}
-      <div className="relative min-h-0 flex-1">
+      <div ref={voiceSeat} className="relative min-h-0 flex-1">
         {/* Propagated, so a page leaving with its screen counts as gone. */}
         <AnimatePresence initial={false} propagate>
           {keep
@@ -1105,12 +1108,12 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
  * the right (086-review-rework). Its header, lines, conversation and talk box are the page's own, and it counts as on
  * screen while it shows, so the hobkin is marked seen and kept ready.
  */
-export function HobkinBeside({ id }: { id: string }) {
+export function HobkinBeside({ id, voiceSeat }: { id: string; voiceSeat?: RefCallback<HTMLDivElement> }) {
   const notes = useSentNotes()
   return (
     <div className="relative flex h-full flex-col" style={{ '--page-gutter': pageGutter(true) } as CSSProperties}>
       <TurnStopAsk id={id} />
-      <div className="relative min-h-0 flex-1">
+      <div ref={voiceSeat} className="relative min-h-0 flex-1">
         <Part id={id} split beside prepared={false} sent={notes.sent[id] ?? NO_NOTES} sending={notes.sending[id] ?? null} recall={notes.recall} />
       </div>
       <Talk

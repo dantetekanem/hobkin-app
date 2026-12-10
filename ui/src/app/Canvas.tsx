@@ -24,7 +24,6 @@ import { useSplit, useSplitSizes } from '@/features/canvas-panel/use-board.ts'
 import { useAgentBesideReview } from '@/features/review/agent/agent-store.ts'
 import { useCanvasPlace } from '@/features/canvas-panel/use-place.ts'
 import { HobkinScreen } from '@/features/hobkins/HobkinScreen.tsx'
-import { VoiceOverlay } from '@/features/voice/VoiceOverlay.tsx'
 import { useVoice } from '@/features/voice/store.ts'
 import { NotWiredYet } from './NotWiredYet.tsx'
 import { AgentDragLayer } from './AgentDragLayer.tsx'
@@ -300,7 +299,6 @@ export function Canvas() {
                 </ScreenContent>
               </Suspense>
             </ScreenBoundary>
-            {split && section === 'agent' ? <VoiceOverlay topInset /> : null}
           </motion.section>
         </AnimatePresence>
         {/* An agent dragged onto an agent's page: where letting go lands (091-agents-in-a-grid). */}

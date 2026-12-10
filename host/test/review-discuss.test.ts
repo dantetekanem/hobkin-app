@@ -331,7 +331,7 @@ test('removing a review ends its agent, and its record outlives the review', asy
   const { discuss, reviews, calls } = discussing(t)
   await discuss('1. Why?')
 
-  assert.deepEqual(reviews.remove(ID), { id: ID, removed: true })
+  assert.deepEqual(await reviews.remove(ID), { id: ID, removed: true })
   await settle()
 
   assert.deepEqual(calls, ['start 00000001', 'end 00000001'])

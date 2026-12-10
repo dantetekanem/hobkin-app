@@ -465,11 +465,11 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
     return planEntrance(view.nodes, view.edges, view.flow)
   })
   useEffect(() => {
+    // session.connect records the visit whether or not an entrance plays.
     if (!entrance) return
-    reviewMemory.getState().markOpened(review)
     const done = setTimeout(() => setEntrance(null), (entrance.total + 0.8) * 1000)
     return () => clearTimeout(done)
-  }, [entrance, review])
+  }, [entrance])
 
   // From far away the cards show only their names. Set on the root, so no card draws again for it. Decided by where the
   // camera lands, once as each move starts, or by the reviewer's own hand, so it never flips while the graph moves (the

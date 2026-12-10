@@ -20,7 +20,7 @@ import { DelegatedJobs } from './pool-jobs.tsx'
 import { centeredOn, dockHeight, followedAgent, headsOf, listHeight, moreOf, ROW, rowsInView, rowTop, stepped, type DockShape } from './dock-rows.ts'
 import { AgentModelPill } from './AgentModelChoice.tsx'
 import { useAgentDrag } from './agent-drag.ts'
-import { agentInputOf, requestCanvasFocus } from './focus.ts'
+import { agentInputOf, focusInput, requestCanvasFocus } from './focus.ts'
 import { addPreviewToGrid, useGrids } from './grid-store.ts'
 import { GridGlyph } from './GridGlyph.tsx'
 import { gridOf, inGrid, menuItems, namesOf, partnersIn, type Grid } from './grids.ts'
@@ -145,7 +145,7 @@ export function AgentsDock() {
   }
 
   const backToInput = () => {
-    list.current?.closest('[data-chat-side]')?.querySelector<HTMLTextAreaElement>('textarea')?.focus()
+    focusInput()
   }
 
   // A waiting agent is answered in the question sheet. Any other keeps its canvas, with the keyboard in its input.

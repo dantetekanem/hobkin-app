@@ -14,10 +14,10 @@ import { bindNoteDraft, draftMatches, countNotes, noteTarget, type Note, type No
 import { commitDigits, NO_DIGITS, pressDigit } from '../story/digits.ts'
 import { goBack, goForward, NO_HISTORY, recordFocus, type FocusEntry, type FocusHistory } from '../story/history.ts'
 import type { PendingAsk } from '../panel/ask.ts'
-import { backToStep, focusGroup, focusNode, focusOf, goToStep, leaveFocus, offPath, progressOf, startStory, stepFrom, type Fresh, type Moved, type StoryState } from '../story/story.ts'
+import { backToStep, focusGroup, focusNode, focusOf, goToStep, leaveFocus, offPath, progressOf, restoreStoryVisits, startStory, stepFrom, type Fresh, type Moved, type StoryState } from '../story/story.ts'
 import { modeStart, type ReviewMode } from '../story/mode.ts'
 import { pickTravel, type Travel } from '../story/travel.ts'
-import { applyMemory, type MemoryState, type Point, type ReviewView, type ViewEdge, type WireDecision } from './memory.ts'
+import { applyMemory, isVisibleReviewNote, type MemoryState, type Point, type ReviewView, type ViewEdge, type WireDecision } from './memory.ts'
 import { noteHolding, partsInFile, partsToSee, placeOfPart, stepShowing, type DiffAt, type ReviewLook } from './look.ts'
 import type { KeptEntry, SessionPlace } from './place.ts'
 import type { NotesShown } from './quick-notes.ts'
@@ -35,6 +35,7 @@ export interface Move {
 
 export interface Session {
   review: Review
+  reviewOpened: boolean
   /** The review as the reviewer left it: moved nodes, removed and confirmed wires. */
   view: ReviewView
   nodeOf: ReadonlyMap<string, ReviewNode>
@@ -359,12 +360,11 @@ function keptPlace(graph: Placed, kept: SessionPlace): { story: StoryState; hist
   if (kept.story.detour != null && !drawn.has(kept.story.detour)) return null
   if (kept.story.group && !kept.story.group.every((id) => drawn.has(id))) return null
 
-  const steps = new Set(graph.story.map((each) => each.id))
   const known = new Set([...drawn, ...graph.edges.map((edge) => edge.id)])
   const story = {
     ...kept.story,
     step,
-    seen: kept.story.seen.filter((id) => steps.has(id)),
+    ...restoreStoryVisits(graph.story, kept.story.reviewedStepIds ?? kept.story.seen),
     revealed: kept.story.revealed.filter((id) => known.has(id)),
   }
   const entries = (list: readonly KeptEntry[]) =>
@@ -385,7 +385,7 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
   /** The review on screen: the one opened, then each newer copy of it taken in (`adopt`). */
   let review = opened
   // Keep delivery receipts in memory, but a question that reached the agent is no longer a review item.
-  const visibleNotes = (state: MemoryState) => state.notesOf(review).filter((note) => note.intent !== 'question' || note.sent == null)
+  const visibleNotes = (state: MemoryState) => state.notesOf(review).filter(isVisibleReviewNote)
   /** Which of its groups are open. Kept here too, so the view can be worked out before the store holds it. */
   let fold: FocusState = kept?.fold ?? NO_FOCUS
   /** Which way the graph reads. The view carries it too (`view.flow`). */
@@ -446,7 +446,7 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
       const before = get()
       const next = derive(before.view, moved.state)
       const travel = kind === 'whole' ? null : pickTravel(before.view.edges, before.focus, next.focus, preferred)
-      memory.getState().saveProgress(review, progressOf(review, moved.state))
+      memory.getState().saveProgress(review, progressOf(before.view, moved.state), before.seen.size)
       // A step visited on the path is seen: every node the review's own steps under it focus. In the code view a file is
       // seen when the reviewer says so, so a step gone to from the panel marks nothing there.
       const { detour, group, whole, step } = moved.state
@@ -523,6 +523,7 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
     const notes = visibleNotes(memory.getState())
     return {
       review,
+      reviewOpened: memory.getState().of(review).opened,
       ...first,
       hovered: null,
       hover: hoverLevels(firstView, null),
@@ -1048,9 +1049,8 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
         const view = viewNow()
         const now = { ...review, ...view }
         // What the reviewer saw and what drew in, of what the review still has.
-        const steps = new Set(now.story.map((step) => step.id))
         const known = new Set([...now.nodes.map((node) => node.id), ...now.edges.map((edge) => edge.id)])
-        const kept: StoryState = { ...before.story, seen: before.story.seen.filter((id) => steps.has(id)), revealed: before.story.revealed.filter((id) => known.has(id)) }
+        const kept: StoryState = { ...before.story, ...restoreStoryVisits(now.story, before.story.reviewedStepIds ?? before.story.seen), revealed: before.story.revealed.filter((id) => known.has(id)) }
         const index = was == null ? undefined : view.stepOf[was]
         let story = goToStep(now, kept, index ?? 0).state
         if (index != null && before.story.detour != null) story = focusNode(now, story, before.story.detour, { alone: before.mode === 'roam' }).state
@@ -1070,10 +1070,13 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
         const sameRevision = before.review.id===next.id&&before.review.change.item===next.change.item&&before.review.change.head === next.change.head && before.review.snapshot === next.snapshot
         if (code == null || !sameRevision) beforeCode = null
         const notes=visibleNotes(memory.getState())
+        const seen = seenNow()
+        memory.getState().saveProgress(review, progressOf(view, story), seen.size)
         set({
           review,
           fold,
-          seen: seenNow(),
+          reviewOpened: memory.getState().of(review).opened,
+          seen,
           notes, counts:countNotes(notes), editor:sameRevision?before.editor:null,
           ...shaped,
           move: { key: before.move.key + 1, fresh: { nodes: [], wires: [] }, travel: null, kind: story.whole ? 'whole' : story.detour != null ? 'detour' : 'jump' },
@@ -1098,6 +1101,7 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
   let known = memory.getState().of(review)
   const sync = (state: MemoryState) => {
     const now = state.of(review)
+    if (now.opened !== store.getState().reviewOpened) store.setState({ reviewOpened: now.opened })
     if (now.notes !== known.notes) {
       const notes = visibleNotes(state)
       store.setState({ notes, counts: countNotes(notes) })
@@ -1111,7 +1115,10 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
     store.setState({ view, ...shapeOf(view), levels: focusLevels(view, focus), hover: hoverLevels(view, hovered), revealed: new Set(story.revealed), wire: view.edges.some((edge) => edge.id === wire) ? wire : null })
   }
   const connect = () => {
-    // Whatever changed while not connected is taken in first.
+    // Only a mounted review counts as opened. An animation (including reduced motion) never owns persistence.
+    memory.getState().markOpened(review)
+    const current = store.getState()
+    memory.getState().saveProgress(review, progressOf(current.view, current.story), seenNow().size)
     sync(memory.getState())
     return memory.subscribe(sync)
   }

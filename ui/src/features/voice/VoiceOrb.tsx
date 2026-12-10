@@ -124,6 +124,16 @@ function drawFallbackOrb(ctx: CanvasRenderingContext2D, width: number, height: n
   ctx.restore()
 }
 
+/** Resize the existing drawing buffer only when its pixel dimensions change (including a move across displays). */
+export function sizeOrbBuffer(canvas: Pick<HTMLCanvasElement, 'width' | 'height'>, size: number, dpr: number) {
+  const pixels = Math.max(1, Math.round(size * Math.min(dpr || 1, 2)))
+  if (canvas.width !== pixels || canvas.height !== pixels) {
+    canvas.width = pixels
+    canvas.height = pixels
+  }
+  return pixels
+}
+
 /**
  * Interactive 60fps WebGL2 refractive & diffractive Voice Orb.
  * Uses exponential smoothing over real-time mic & output FFT bands and state weights
@@ -152,11 +162,9 @@ export function VoiceOrb({ phase, sampleLevels, onClick, disabled, className, si
     const canvas = canvasRef.current
     if (!canvas) return
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
-    const pixelSize = Math.round(size * dpr)
-    canvas.width = pixelSize
-    canvas.height = pixelSize
-
+    let side = canvas.clientWidth
+    const resize = new ResizeObserver(([entry]) => { if (entry) side = entry.contentRect.width })
+    resize.observe(canvas)
     const gl = canvas.getContext('webgl2', {
       alpha: true,
       antialias: true,
@@ -188,6 +196,7 @@ export function VoiceOrb({ phase, sampleLevels, onClick, disabled, className, si
 
     const tick = (now: number) => {
       if (disposed) return
+      const pixelSize = sizeOrbBuffer(canvas, side, window.devicePixelRatio)
       const dt = Math.min(0.05, Math.max(0.001, (now - prevAt) / 1000))
       prevAt = now
       const elapsed = (now - startAt) / 1000
@@ -268,6 +277,7 @@ export function VoiceOrb({ phase, sampleLevels, onClick, disabled, className, si
 
     return () => {
       disposed = true
+      resize.disconnect()
       cancelAnimationFrame(rafId)
       document.removeEventListener('visibilitychange', onVisibility)
       if (gl && compiled) {
@@ -275,7 +285,7 @@ export function VoiceOrb({ phase, sampleLevels, onClick, disabled, className, si
         gl.deleteProgram(compiled.program)
       }
     }
-  }, [size])
+  }, [])
 
   const ariaLabel =
     phase === 'idle' ? 'Voice mode ready. Click to start.' : phase === 'speaking'
@@ -291,13 +301,13 @@ export function VoiceOrb({ phase, sampleLevels, onClick, disabled, className, si
       disabled={disabled}
       aria-label={ariaLabel}
       className={className}
-      style={{ width: size, height: size }}
+      // The flex slot supplies both size query axes; keep the orb square even when chips/words take more rows.
+      style={{ width: size, height: size, maxWidth: '100cqmin', maxHeight: '100cqmin' }}
     >
       <canvas
         ref={canvasRef}
         aria-hidden="true"
         className="block size-full select-none"
-        style={{ width: size, height: size }}
       />
     </button>
   )

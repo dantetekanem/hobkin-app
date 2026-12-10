@@ -35,10 +35,10 @@ function home(t: TestContext, heads: number, { ageDays = 0, folder = 'change+sho
   return { root, reviews }
 }
 
-test('older heads keep their summary, their progress and their usage, and lose the rest', (t) => {
+test('older heads keep their summary, their progress and their usage, and lose the rest', async (t) => {
   const { root, reviews } = home(t, 4)
 
-  const removed = cleanUp({ root, now: NOW, closed: () => false })
+  const removed = await cleanUp({ root, now: NOW, closed: () => false })
 
   for (const index of [3, 4]) {
     assert.ok(existsSync(join(reviews, `review-${head(index)}.json`)), `head ${index} is kept whole`)
@@ -51,28 +51,28 @@ test('older heads keep their summary, their progress and their usage, and lose t
   }
   assert.ok(existsSync(join(reviews, 'notes.json')))
   assert.equal(removed.length, 2 * (3 + 4))
-  assert.deepEqual(cleanUp({ root, now: NOW, closed: () => false }), [], 'a second run removes nothing more')
+  assert.deepEqual(await cleanUp({ root, now: NOW, closed: () => false }), [], 'a second run removes nothing more')
 })
 
-test('a look names what cleaning up would remove and removes nothing', (t) => {
+test('a look names what cleaning up would remove and removes nothing', async (t) => {
   const { root, reviews } = home(t, 4)
 
-  const named = cleanUp({ root, now: NOW, closed: () => false, look: true })
+  const named = await cleanUp({ root, now: NOW, closed: () => false, look: true })
 
   assert.equal(named.length, 2 * (3 + 4), 'the same files a real run removes')
   for (const index of [1, 2, 3, 4]) {
     assert.ok(existsSync(join(reviews, `review-${head(index)}.json`)), `head ${index} is still whole`)
     assert.ok(existsSync(join(reviews, 'change-review', head(index), 'graph.json')))
   }
-  assert.equal(cleanUp({ root, now: NOW, closed: () => false }).length, named.length, 'a real run after it removes them')
+  assert.equal((await cleanUp({ root, now: NOW, closed: () => false })).length, named.length, 'a real run after it removes them')
 })
 
-test('a change hobkin closed leaves the list and its heavy files go after thirty days, its notes kept', (t) => {
+test('a change hobkin closed leaves the list and its heavy files go after thirty days, its notes kept', async (t) => {
   const recent = home(t, 1, { ageDays: 10 })
-  assert.deepEqual(cleanUp({ root: recent.root, now: NOW, closed: () => true }), [], 'closed ten days ago: nothing goes yet')
+  assert.deepEqual(await cleanUp({ root: recent.root, now: NOW, closed: () => true }), [], 'closed ten days ago: nothing goes yet')
 
   const { root, reviews } = home(t, 2, { ageDays: 31 })
-  cleanUp({ root, now: NOW, closed: (target) => target.kind === 'change' && target.item === 'a1' })
+  await cleanUp({ root, now: NOW, closed: (target) => target.kind === 'change' && target.item === 'a1' })
 
   for (const index of [1, 2]) {
     assert.ok(!existsSync(join(reviews, `review-${head(index)}.json`)))
@@ -83,7 +83,7 @@ test('a change hobkin closed leaves the list and its heavy files go after thirty
   assert.deepEqual(reviewStore(root).targets(), [{ kind: 'change', slug: 'shop', item: 'a1' }])
 })
 
-test('a broken review tree goes after seven days', (t) => {
+test('a broken review tree goes after seven days', async (t) => {
   const root = temporaryDirectory(t)
   const trees = join(root, 'client', 'review-trees')
   const tree = (name: string, daysOld: number) => {
@@ -96,7 +96,7 @@ test('a broken review tree goes after seven days', (t) => {
   tree('shop-broken-2026-11-20T10-00-00-000Z', 3)
   tree('shop', 40)
 
-  const removed = cleanUp({ root, now: NOW, closed: () => false })
+  const removed = await cleanUp({ root, now: NOW, closed: () => false })
 
   assert.deepEqual(removed, [join(trees, 'shop-broken-2026-11-10T10-00-00-000Z')])
   assert.ok(existsSync(join(trees, 'shop')) && existsSync(join(trees, 'shop-broken-2026-11-20T10-00-00-000Z')))
@@ -116,7 +116,7 @@ test('a change hobkin closed without a merge is no row of the list', (t) => {
   assert.deepEqual(reviews.list().reviews, [])
 })
 
-test('cleaning never follows a link, never leaves the home, and leaves what it does not know', (t) => {
+test('cleaning never follows a link, never leaves the home, and leaves what it does not know', async (t) => {
   const { root, reviews } = home(t, 3)
   const outside = temporaryDirectory(t)
   writeFileSync(join(outside, 'review-111111111111.json'), 'precious')
@@ -127,14 +127,14 @@ test('cleaning never follows a link, never leaves the home, and leaves what it d
   symlinkSync(join(outside, 'graph.json'), join(reviews, 'change-review', head(1), 'graph.json'))
   writeFileSync(join(reviews, 'change-review', head(1), 'notes-of-mine.txt'), 'kept')
 
-  cleanUp({ root, now: NOW, closed: () => false })
+  await cleanUp({ root, now: NOW, closed: () => false })
 
   assert.deepEqual([readFileSync(join(outside, 'review-111111111111.json'), 'utf8'), readFileSync(join(outside, 'graph.json'), 'utf8')], ['precious', 'precious'])
   assert.ok(lstatSync(join(reviews, 'change-review', head(1), 'graph.json')).isSymbolicLink(), 'the link itself is left too')
   assert.ok(existsSync(join(reviews, 'change-review', head(1), 'notes-of-mine.txt')))
 })
 
-test('a broken tree is only one the host renamed, and one git still has goes through git', (t) => {
+test('a broken tree is only one the host renamed, and one git still has goes through git', async (t) => {
   const root = temporaryDirectory(t)
   const trees = join(root, 'client', 'review-trees')
   mkdirSync(trees, { recursive: true })
@@ -151,7 +151,7 @@ test('a broken tree is only one the host renamed, and one git still has goes thr
   for (const name of ['fix-broken-links', 'pr+acme+my-broken-app']) git('worktree', 'add', '--quiet', '--detach', join(trees, name), 'HEAD')
   mkdirSync(join(trees, 'blog-broken-2026-11-01T10-00-00-000Z'))
 
-  const removed = cleanUp({ root, now: NOW, closed: () => false })
+  const removed = await cleanUp({ root, now: NOW, closed: () => false })
 
   assert.deepEqual(removed.sort(), [join(trees, 'blog-broken-2026-11-01T10-00-00-000Z'), broken].sort())
   const listed = git('worktree', 'list', '--porcelain')
@@ -159,14 +159,14 @@ test('a broken tree is only one the host renamed, and one git still has goes thr
   for (const name of ['fix-broken-links', 'pr+acme+my-broken-app']) assert.ok(existsSync(join(trees, name)) && listed.includes(name), name)
 })
 
-test("the review at the change's commit is kept whole whatever the times, then the newest built; one being built or read in the last day is left", (t) => {
+test("the review at the change's commit is kept whole whatever the times, then the newest built; one being built or read in the last day is left", async (t) => {
   const { root, reviews } = home(t, 4)
   // Head 1, the oldest built, is where the change is now; head 2 is under way, with progress and no summary yet.
   rmSync(join(reviews, 'change-review', head(2), 'summary.json'))
   // An older folder holds a newer file: times on disk say nothing of when each was built.
   utimesSync(join(reviews, 'change-review', head(1), 'units.json'), NOW / 1000, NOW / 1000)
 
-  cleanUp({ root, now: NOW, closed: () => false, headOf: () => `${head(1)}${'0'.repeat(28)}` })
+  await cleanUp({ root, now: NOW, closed: () => false, headOf: () => `${head(1)}${'0'.repeat(28)}` })
 
   assert.ok(existsSync(join(reviews, `review-${head(1)}.json`)), 'at the change\'s commit')
   assert.ok(existsSync(join(reviews, `review-${head(2)}.json`)), 'being built')
@@ -174,10 +174,10 @@ test("the review at the change's commit is kept whole whatever the times, then t
   assert.ok(!existsSync(join(reviews, `review-${head(3)}.json`)))
 
   const read = home(t, 4)
-  assert.deepEqual(cleanUp({ root: read.root, now: NOW, closed: () => false, readRecently: () => true }), [], 'read in the last day: left whole')
+  assert.deepEqual(await cleanUp({ root: read.root, now: NOW, closed: () => false, readRecently: () => true }), [], 'read in the last day: left whole')
 })
 
-test('git removes a broken tree only when it would lose nothing: one with changes, or locked, is left and the log says why', (t) => {
+test('git removes a broken tree only when it would lose nothing: one with changes, or locked, is left and the log says why', async (t) => {
   const root = temporaryDirectory(t)
   const trees = join(root, 'client', 'review-trees')
   mkdirSync(trees, { recursive: true })
@@ -199,12 +199,12 @@ test('git removes a broken tree only when it would lose nothing: one with change
   git('worktree', 'lock', locked)
   const said: string[] = []
 
-  const looked = cleanUp({ root, now: NOW, closed: () => false, look: true, say: (line) => said.push(line) })
+  const looked = await cleanUp({ root, now: NOW, closed: () => false, look: true, say: (line) => said.push(line) })
   assert.deepEqual(looked, [clean], 'a look says what git would refuse, too')
   assert.equal(said.length, 3)
   said.length = 0
 
-  const removed = cleanUp({ root, now: NOW, closed: () => false, say: (line) => said.push(line) })
+  const removed = await cleanUp({ root, now: NOW, closed: () => false, say: (line) => said.push(line) })
 
   assert.deepEqual(removed, [clean])
   assert.equal(readFileSync(join(dirty, 'a.txt'), 'utf8'), 'changed\n')
@@ -217,7 +217,7 @@ test('git removes a broken tree only when it would lose nothing: one with change
   }
 })
 
-test('what was read in the last day outlives a restart, and a merged change whose review was cleaned up says so when opened', (t) => {
+test('what was read in the last day outlives a restart, and a merged change whose review was cleaned up says so when opened', async (t) => {
   const { root, reviews: folder } = home(t, 1)
   const make = (finished = false) => {
     const reviews = new Reviews({
@@ -237,12 +237,12 @@ test('what was read in the last day outlives a restart, and a merged change whos
 
   // The host starts again: what was read before is still in use.
   const after = make()
-  assert.equal(after.inUse(target, READ_KEPT_MS), true)
-  assert.deepEqual(cleanUp({ root, now: NOW, closed: () => true, readRecently: (kept) => after.inUse(kept, READ_KEPT_MS) }), [])
+  assert.equal(await after.inUse(target, READ_KEPT_MS), true)
+  assert.deepEqual(await cleanUp({ root, now: NOW, closed: () => true, readRecently: (kept) => after.inUse(kept, READ_KEPT_MS) }), [])
 
   // Merged long ago and cleaned up: only the summary stays, and opening it says so. Forty days after the last write,
   // which the read above made at the real time, so the test does not run out as the calendar moves on.
-  cleanUp({ root, now: Math.max(NOW, Date.now()) + 40 * DAY, closed: () => true })
+  await cleanUp({ root, now: Math.max(NOW, Date.now()) + 40 * DAY, closed: () => true })
   assert.ok(existsSync(join(folder, 'change-review', head(1), 'summary.json')))
   assert.throws(() => make().get('change:shop:a1'), { message: 'Its review was cleaned up after the change was merged or closed; its summary is kept.' })
   assert.throws(() => make(true).get('change:shop:a1'), { message: 'Its review was cleaned up after the change was merged or closed; its summary is kept. Rebuild it to see it again.' })

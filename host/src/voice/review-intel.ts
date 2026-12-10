@@ -13,6 +13,7 @@ export interface ReviewIntelSeat {
 export interface VoiceReviewCache {
   id: string
   head: string
+  revision?: string
   loadedAt: number
   opened?: OpenedReview
   map?: ReviewMap
@@ -21,6 +22,7 @@ export interface VoiceReviewCache {
 }
 
 export interface StepPreview {
+  stepId?: string
   step: number
   title: string
   level?: string
@@ -154,6 +156,7 @@ export function reviewMapFromOpened(id: string, opened: OpenedReview): ReviewMap
     })),
     paths: review.paths ?? [],
     steps: review.story.map((step, index) => ({
+      id: step.id,
       step: index + 1,
       title: step.title,
       focus: step.focus,
@@ -179,10 +182,6 @@ export async function warmReviewCache(
   id: string,
   existing?: VoiceReviewCache,
 ): Promise<VoiceReviewCache | null> {
-  if (existing && existing.id === id && (existing.opened || (!seat.reviewGet && existing.map))) {
-    return existing
-  }
-
   let opened: OpenedReview | undefined
   let map: ReviewMap | undefined
 
@@ -206,10 +205,12 @@ export async function warmReviewCache(
   if (!opened && !map) return null
 
   const head = opened?.review.change.head ?? map?.head ?? ''
-  const reuseCode = existing && existing.id === id && existing.head === head
+  const revision = opened?.review.snapshot
+  const reuseCode = existing && existing.id === id && existing.head === head && existing.revision === revision
   const cache: VoiceReviewCache = {
     id,
     head,
+    revision,
     loadedAt: Date.now(),
     ...(opened ? { opened } : {}),
     ...(map ? { map } : {}),
@@ -416,7 +417,7 @@ export function resolveStepMove(options: {
     }
   }
 
-  const stepId = stepOrder?.[targetUiStep - 1]
+  const stepId = stepOrder?.[targetUiStep - 1] ?? mapSteps?.[targetUiStep - 1]?.id
   let rawStep: number | undefined
   let storyStep: StoryStep | undefined
   let stepFocus: string[] | undefined
@@ -431,7 +432,7 @@ export function resolveStepMove(options: {
       stepTitle = storyStep?.title
     }
   } else if (mapSteps && targetUiStep >= 1 && targetUiStep <= mapSteps.length) {
-    const m = mapSteps[targetUiStep - 1]
+    const m = mapSteps.find((s) => stepId && s.id === stepId) ?? mapSteps[targetUiStep - 1]
     rawStep = m?.step ?? targetUiStep
     stepFocus = m?.focus
     stepTitle = m?.title
@@ -576,7 +577,7 @@ export async function buildStepIntel(
 
   // Resolve exact StoryStep when available.
   let storyStep: StoryStep | undefined
-  let rawStepNum = target.rawStep
+  let rawStepNum = target.rawStep ?? target.uiStep
   if (review) {
     if (target.stepId) {
       const idx = review.story.findIndex((s) => s.id === target.stepId)
@@ -590,7 +591,8 @@ export async function buildStepIntel(
     }
   }
 
-  const mapStep = !storyStep && rawStepNum !== undefined ? map?.steps.find((s) => s.step === rawStepNum) : undefined
+  const mapStep = storyStep ? undefined : map?.steps.find((s) => target.stepId && s.id === target.stepId) ?? map?.steps.find((s) => s.step === rawStepNum)
+  if (mapStep) rawStepNum = mapStep.step
 
   const stepOrder =
     target.stepOrder && target.stepOrder.length > 0
@@ -823,10 +825,10 @@ export async function buildStepIntel(
     if (review) {
       const s = sid ? review.story.find((entry) => entry.id === sid) : review.story[oneBasedUiStep - 1]
       if (!s) return undefined
-      return { step: oneBasedUiStep, title: truncate(s.title, 100), ...(s.level ? { level: s.level } : {}) }
+      return { step: oneBasedUiStep, stepId: s.id, title: truncate(s.title, 100), ...(s.level ? { level: s.level } : {}) }
     }
     const m = map?.steps[oneBasedUiStep - 1]
-    return m ? { step: oneBasedUiStep, title: truncate(m.title, 100) } : undefined
+    return m ? { step: oneBasedUiStep, stepId: m.id, title: truncate(m.title, 100) } : undefined
   }
 
   const prevStep = uiStep && uiStep > 1 ? previewStepAt(uiStep - 1) : undefined
@@ -838,7 +840,7 @@ export async function buildStepIntel(
     outdated,
     ...(uiStep !== undefined ? { step: uiStep } : {}),
     ...(totalSteps !== undefined ? { totalSteps } : {}),
-    ...(storyStep?.id ?? target.stepId ? { stepId: storyStep?.id ?? target.stepId } : {}),
+    ...(storyStep?.id ?? mapStep?.id ?? target.stepId ? { stepId: storyStep?.id ?? mapStep?.id ?? target.stepId } : {}),
     ...(storyStep?.kind ? { stepKind: storyStep.kind } : {}),
     ...(storyStep?.title ?? mapStep?.title ? { stepTitle: storyStep?.title ?? mapStep?.title } : {}),
     ...(storyStep?.text ? { storyText: truncate(storyStep.text, 550) } : {}),

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -54,7 +54,7 @@ function makeSeat(root: string, overrides: Partial<VoiceHostSeat> = {}): VoiceHo
   }
 }
 
-test('VoiceTranscriptStore writes owner-only JSONL, coalesces utterances, redacts secrets, bounds output, and prunes old sessions', () => {
+test('VoiceTranscriptStore writes owner-only JSONL, coalesces utterances, redacts secrets, bounds output, and prunes old sessions', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'hobkin-voice-transcripts-'))
   try {
     let clock = Date.parse('2026-12-09T16:00:00.000Z')
@@ -84,7 +84,7 @@ test('VoiceTranscriptStore writes owner-only JSONL, coalesces utterances, redact
     session.recordTranscriptChunk('user', `with key ${secret}`)
 
     clock += 50
-    session.recordToolCall('t1', 'list_agents', { query: `wss://host?key=${secret}` })
+    session.recordToolCall('t1', 'list_agents', { query: `wss://host?key=${secret}`, nested: { api_key: 'example-field-value', cookie: 'example-cookie-value', authToken: 'example-token-value' } })
     clock += 150
     session.recordToolResult({
       id: 't1',
@@ -110,8 +110,20 @@ test('VoiceTranscriptStore writes owner-only JSONL, coalesces utterances, redact
     clock += 50
     session.recordError({ code: 'provider', message: `Failed with ${secret}`, phase: 'error' })
 
+    session.recordCompanionDelivery({ id: 'delivery-1', status: 'done', text: 'Bearer example-test-token-12345', durationMs: 17 })
+    session.recordSessionReconnect({ attempt: 1, reason: 'reconnecting', resumed: true })
+    session.recordProactiveUpdate(1, 'Delivered', 'companion')
     clock += 100
     session.end('Stopped by user')
+
+    // Immediate inspection does not depend on mkdir/append having run.
+    assert.equal(store.directory, join(dir, 'voice-sessions'))
+    assert.equal(existsSync(session.file), false)
+    const immediate = store.read(session.id)
+    assert.equal(immediate?.events.at(-1)?.type, 'session_end')
+    assert.equal(store.list().sessions[0]?.id, session.id)
+    await store.flush()
+    assert.deepEqual(store.read(session.id), immediate)
 
     // Permissions check on POSIX
     assert.equal(statSync(store.directory).mode & 0o777, 0o700)
@@ -120,7 +132,7 @@ test('VoiceTranscriptStore writes owner-only JSONL, coalesces utterances, redact
     // Raw file must never contain the secret
     const raw = readFileSync(session.file, 'utf8')
     assert.ok(!raw.includes(secret))
-    assert.ok(!raw.includes('AIzaSuperSecret'))
+    for (const value of ['AIzaSuperSecret', 'example-test-token', 'example-field-value', 'example-cookie-value', 'example-token-value']) assert.ok(!raw.includes(value))
 
     const detail = store.read(session.id)
     assert.ok(detail)
@@ -149,6 +161,9 @@ test('VoiceTranscriptStore writes owner-only JSONL, coalesces utterances, redact
       'transcript', // suppressed assistant (flushed on interrupt)
       'interrupt',
       'error',
+      'companion_delivery',
+      'session_reconnect',
+      'proactive_update',
       'session_end',
     ])
 
@@ -195,6 +210,7 @@ test('VoiceTranscriptStore writes owner-only JSONL, coalesces utterances, redact
     s3.recordTranscriptChunk('user', 'Third call')
     // Simulate crash: no s3.end(), plus a truncated trailing line on disk
     s3.flushTranscript()
+    await store.flush()
     appendFileSync(s3.file, '{"seq":99,"broken":')
 
     const files = readdirSync(store.directory).filter((f) => f.endsWith('.jsonl'))
@@ -320,6 +336,7 @@ test('VoiceBridge tracks full session transcripts, tools, interrupts, suppressed
     assert.ok(detail.events.some((e) => e.type === 'text_input' && e.text === 'Check reports'))
     assert.ok(detail.events.some((e) => e.type === 'context_change' && e.context.screen === 'reports'))
     assert.ok(detail.events.some((e) => e.type === 'interrupt' && e.source === 'client'))
+    await store.flush()
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -353,6 +370,7 @@ test('VoiceBridge records startup key failures and restarts into a fresh transcr
     assert.equal(listed.sessions[1]!.counts.errors, 1)
     assert.equal(listed.sessions[1]!.endReason, 'Restarted session')
     assert.ok(listed.sessions[0]!.lastError?.includes('No Gemini API key found'))
+    await store.flush()
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -370,7 +388,7 @@ test('voice.transcripts and voice.transcript validate arguments strictly', () =>
   assert.equal(checkArguments('voice.transcript', { id: 'a/b' }).ok, false)
 })
 
-test('client/voice-transcripts is excluded from backups cleanly and readable through host commands', async (t) => {
+test('transcripts are excluded from backups but remain readable through host commands', async (t) => {
   const root = join(temporaryDirectory(t), 'home')
   const store = new VoiceTranscriptStore(root)
   const session = store.openSession({
@@ -384,9 +402,27 @@ test('client/voice-transcripts is excluded from backups cleanly and readable thr
   session.recordError({ code: 'provider', message: 'Upstream timeout', phase: 'error' })
   session.end('Closed')
 
-  const { records, strays } = homeContents(root)
-  assert.equal(records.includes('client/voice-transcripts/'), false)
-  assert.deepEqual(strays, [])
+  await store.flush()
+  const legacyId = '2020-01-01T00-00-00-000Z_legacy'
+  const nested = join('migration', '00000000-0000-0000-0000-000000000001', 'data')
+  const migrationFixture = temporaryDirectory(t)
+  for (const base of [root, join(migrationFixture, nested), join(migrationFixture, nested, nested)]) {
+    const legacy = join(base, 'client', 'voice-transcripts')
+    mkdirSync(legacy, { recursive: true })
+    writeFileSync(join(legacy, `${legacyId}.jsonl`), readFileSync(session.file))
+    mkdirSync(join(base, 'voice-sessions'), { recursive: true })
+    writeFileSync(join(base, 'voice.json'), '{}', { mode: 0o600 })
+  }
+  for (const [home, bases] of [[root, ['']], [migrationFixture, [nested, join(nested, nested)]]] as const) {
+    const { records, strays, kept } = homeContents(home)
+    assert.equal(records.some((path) => /(?:voice-transcripts|voice-sessions|voice\.json)/.test(path)), false)
+    assert.deepEqual(strays, [])
+    for (const base of bases) {
+      for (const path of ['voice-sessions', 'client/voice-transcripts', 'voice.json']) assert.ok(kept.includes(join(base, path)))
+    }
+  }
+  assert.equal(store.read(legacyId)?.summary.id, legacyId)
+  assert.equal(store.read(legacyId)?.events.at(-1)?.type, 'session_end')
 
   const host = await hostFor(t, { root })
   const client = await Client.connect(host)
@@ -394,12 +430,52 @@ test('client/voice-transcripts is excluded from backups cleanly and readable thr
   await client.live()
 
   const listed = await client.run<VoiceTranscriptList>('voice.transcripts', { limit: 10 })
-  assert.equal(listed.sessions.length, 1)
-  assert.equal(listed.sessions[0]!.id, session.id)
+  assert.deepEqual(listed.sessions.map((s) => s.id), [session.id, legacyId])
   assert.equal(listed.sessions[0]!.lastError, 'Upstream timeout')
 
   const detail = await client.run<VoiceTranscriptDetail | null>('voice.transcript', {})
   assert.ok(detail)
   assert.equal(detail.summary.id, session.id)
   assert.ok(detail.events.some((e) => e.type === 'transcript' && e.text === 'Why did review step fail?'))
+})
+
+
+test('default retention keeps the latest 50 completed sessions after the write queues drain', async (t) => {
+  const root = temporaryDirectory(t)
+  let now = Date.parse('2025-01-01T00:00:00Z')
+  const store = new VoiceTranscriptStore(root, { now: () => now++ })
+  const ids = Array.from({ length: 52 }, () => {
+    const session = store.openSession({ model: 'example', voice: 'tars', thinking: 'low', hasPersonality: false, personalityChars: 0 })
+    session.end('Done')
+    return session.id
+  })
+  await store.flush()
+  assert.deepEqual(readdirSync(store.directory).sort(), ids.slice(-50).map((id) => `${id}.jsonl`))
+})
+
+test('redaction of metadata, fragmented speech, and escaped headers preserves every JSONL event', async (t) => {
+  const store = new VoiceTranscriptStore(temporaryDirectory(t))
+  const fixture = 'ya29.example_secret'
+  const activeKey = 'example-"escaped"-secret'
+  const session = store.openSession({
+    model: fixture, voice: 'tars', thinking: 'low', hasPersonality: false, personalityChars: 0,
+    context: { screen: 'home', openAgent: null, openAgentTitle: `Authorization: Custom ${fixture}\nTitle` },
+  })
+  session.setSecret(activeKey)
+  session.recordTranscriptChunk('user', activeKey.slice(0, 12))
+  session.recordTranscriptChunk('user', activeKey.slice(12))
+  session.recordCompanionDelivery({ id: fixture, status: 'error', text: `aUtHoRiZaTiOn: Custom example-private-header\nFailed` })
+  session.recordSessionReconnect({ attempt: 1, reason: `?key=${fixture}`, resumed: false })
+  session.end('Done')
+  await store.flush()
+  const raw = readFileSync(session.file, 'utf8')
+  for (const marker of [fixture, 'escaped', 'example-private-header']) assert.ok(!raw.includes(marker))
+  const records = raw.trimEnd().split('\n').map((line) => JSON.parse(line))
+  assert.equal(records[0].model, '[redacted]')
+  assert.equal(records[0].context.openAgentTitle, 'Authorization: [redacted]\nTitle')
+  assert.equal(records[1].text, '[redacted]')
+  assert.equal(records[2].text, 'Authorization: [redacted]\nFailed')
+  assert.equal(records[2].id, '[redacted]')
+  assert.equal(records[3].reason, '?key=[redacted]')
+  assert.equal(records.length, 5)
 })

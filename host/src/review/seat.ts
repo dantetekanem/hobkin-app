@@ -4,7 +4,8 @@ import { unavailableCi } from '#shared/review/ci.ts'
  * review that tells each one, and the commands the window runs. Specs: 005-review-model (S6), 009-review-notes,
  * 024-github, 032-change-review.
  */
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { open } from 'node:fs/promises'
+import { constants, existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { paths, readItems, readProject, readProjects } from 'hobkin/src/cli/work/store.mjs'
 import { defaultBranch, knownDefaultBranch } from 'hobkin/src/cli/work/tree.mjs'
@@ -344,7 +345,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     return !item || CLOSED.includes(item.state)
   }
   // The review at each change's commit stays whole, and one in use is left; `reviews` is made below, before any run.
-  if (seat.live) keepCleaning(seat, closed, { headOf: (target) => (target.kind === 'change' ? (find(target.slug, target.item)?.head ?? null) : null), readRecently: (target) => reviews.inUse(target, READ_KEPT_MS) })
+  if (seat.live) keepCleaning(seat, { headOf: (target) => (target.kind === 'change' ? (find(target.slug, target.item)?.head ?? null) : null), readRecently: (target) => reviews.inUse(target, READ_KEPT_MS) })
   const localChange = changeSource({
     find, repoOf, baseOf: knownDefaultBranch,
     ...(seat.live ? { vicinity: (repo: string, base: string, head: string) => scanVicinity({ repo, base, head }) } : {}),
@@ -543,24 +544,53 @@ const CARRIES_REVIEWS = false
 const CLEAN_EVERY_MS = 24 * 60 * 60 * 1000
 
 /** The one cleaning schedule of each home, kept on globalThis so a host that reloads its code keeps one, not two. */
-const cleaning = ((globalThis as { __hobkinReviewCleaning?: Map<string, { first: NodeJS.Timeout; every: NodeJS.Timeout }> }).__hobkinReviewCleaning ??= new Map())
+const cleaning = ((globalThis as { __hobkinReviewCleaning?: Map<string, { first: NodeJS.Timeout; every: NodeJS.Timeout; guard?: { running: boolean } }> }).__hobkinReviewCleaning ??= new Map())
+
+/** The last state written for each item. Read each project's log once per cleanup, off the host's main I/O path. */
+async function itemStatesForCleaning(data: string, slug: string) {
+  const items = new Map<string, string>()
+  const file = await open(paths(data, slug).items, constants.O_RDONLY | constants.O_NOFOLLOW).catch(error => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
+  if (!file) return items
+  try {
+    if (!(await file.stat()).isFile()) throw Error('Expected a plain Work item log')
+    for await (const line of file.readLines()) {
+      if (!line.trim()) continue
+      const entry = JSON.parse(line) as { id?: string; state?: string }
+      if (entry.id && typeof entry.state === 'string') items.set(entry.id, entry.state)
+      else if (entry.id && !items.has(entry.id)) items.set(entry.id, '')
+    }
+  } finally { await file.close() }
+  return items
+}
 
 /**
  * Cleans up the home's reviews a minute after the host starts and once a day after (spec 058, A9), saying in the log
  * what each run removed. A run that fails says why and removes nothing more: reviews go on as they are.
  */
 function keepCleaning(
-  seat: { root: string; log?: (line: string) => void },
-  closed: (target: Extract<ReviewTarget, { kind: 'change' }>) => boolean,
+  seat: { root: string; data: () => string; log?: (line: string) => void },
   { headOf, readRecently }: Pick<CleanUp, 'headOf' | 'readRecently'>,
 ) {
-  const run = () => {
+  const guard = cleaning.get(seat.root)?.guard ?? { running: false }
+  const run = async () => {
+    if (guard.running) return
+    guard.running = true
     try {
+      const data = seat.data()
+      const items = new Map<string, ReturnType<typeof itemStatesForCleaning>>()
       // Only a look for now: it removes nothing until the rules were checked against a real home (spec 058, S4).
-      const named = cleanUp({
+      const named = await cleanUp({
         root: seat.root,
         now: Date.now(),
-        closed: (target) => target.kind === 'change' && closed(target),
+        closed: async target => {
+          if (target.kind !== 'change') return false
+          if (!items.has(target.slug)) items.set(target.slug, itemStatesForCleaning(data, target.slug))
+          const state = (await items.get(target.slug)!).get(target.item)
+          return state === undefined || CLOSED.some(closed => closed === state)
+        },
         ...(headOf ? { headOf } : {}),
         ...(readRecently ? { readRecently } : {}),
         ...(seat.log ? { say: seat.log } : {}),
@@ -569,7 +599,7 @@ function keepCleaning(
       if (named.length) seat.log?.(`Reviews: cleaning up ${CLEAN_LOOKS_ONLY ? 'would remove' : 'removed'} ${named.length} files the home no longer needs: ${named.join(', ')}`)
     } catch (error) {
       seat.log?.(`Reviews: cleaning up failed, so nothing more was removed: ${error instanceof Error ? error.message : String(error)}`)
-    }
+    } finally { guard.running = false }
   }
   const kept = cleaning.get(seat.root)
   if (kept) {
@@ -580,7 +610,7 @@ function keepCleaning(
   const every = setInterval(run, CLEAN_EVERY_MS)
   first.unref()
   every.unref()
-  cleaning.set(seat.root, { first, every })
+  cleaning.set(seat.root, { first, every, guard })
 }
 
 /** The states hobkin files a finished change under (`FINISHED` in hobkin's `src/cli/work/metrics.mjs`). */
