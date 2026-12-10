@@ -19,6 +19,7 @@ import {
   type VoiceToolActivity,
 } from '#shared/protocol/voice.ts'
 import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
+import { remembered } from '@/app/location.ts'
 import { useView } from '@/app/view-store.ts'
 import { applyVoiceReviewCursor, readActiveReviewState, subscribeActiveReviewState } from '@/features/review/state/live-session.ts'
 import { discoverHost } from '@/lib/host/discover.ts'
@@ -106,6 +107,7 @@ function activeContextNow(readAllReviewProgress: () => Record<string, VoiceRevie
     }
   }
   const openReview = view.screen === 'review' ? view.openReview : null
+  const openAction = view.screen === 'actions' ? remembered.getState().action : null
   const reviewState = openReview ? readActiveReviewState(openReview, scope) : null
   const saved = readAllReviewProgress()
   // The mounted revision wins if an older revision also has saved notes; include a sample explicitly on screen too.
@@ -119,6 +121,7 @@ function activeContextNow(readAllReviewProgress: () => Record<string, VoiceRevie
     openAgent,
     openAgentTitle,
     openReview,
+    openAction,
     reviewState,
     reviewProgress,
   }
@@ -425,7 +428,7 @@ export const useVoice = create<VoiceState>((set, get) => ({
         if (!pending) { pending = true; queueMicrotask(push) }
       }
       const stops = [
-        useView.subscribe(pushContextIfChanged), subscribeActiveReviewState(pushContextIfChanged), subscribeReviewProgress(pushContextIfChanged),
+        useView.subscribe(pushContextIfChanged), remembered.subscribe(pushContextIfChanged), subscribeActiveReviewState(pushContextIfChanged), subscribeReviewProgress(pushContextIfChanged),
         hostStore.subscribe((state, before) => { if (state.epoch !== before.epoch || state.link !== before.link) pushContextIfChanged() }),
       ]
       unsubscribeContext = () => stops.forEach((stop) => stop())
@@ -499,6 +502,9 @@ export const useVoice = create<VoiceState>((set, get) => ({
             else if (view.screen === 'review') view.closeReview()
             else if (view.screen === 'agent') view.closeAgentCanvas()
             else view.leave()
+          } else if (message.actionId) {
+            view.openMenuScreen('actions')
+            remembered.setState({ action: message.actionId })
           } else if (message.reviewId) {
             view.openReviewFor(message.reviewId)
           } else if (message.agentId) {

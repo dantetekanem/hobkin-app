@@ -1,5 +1,7 @@
 import { homedir } from 'node:os'
 import { readProjects } from 'hobkin/src/cli/work/store.mjs'
+import type { ActionItemListResult, ActionItemRequest, PendingReminderItem } from 'hobkin/src/cli/action-item-tool.mjs'
+import type { ListedActionItem } from 'hobkin/src/cli/pending-read.mjs'
 import { CLAUDE_MODELS, type ClaudeModel } from '#shared/protocol/claude-code.ts'
 import {
   HOBKIN_ANTIGRAVITY_EFFORTS,
@@ -152,9 +154,22 @@ export interface VoiceHostSeat {
   /** Reads unread reports, pending action items/decisions, and routines. */
   listReportsAndActions?: () => {
     reports: Array<{ id: string; title: string; read?: boolean }>
-    decisions: Array<{ id: string; question?: string; title?: string }>
+    decisions: Array<{
+      id: string
+      question?: string
+      title?: string
+      group?: string
+      from?: string
+      choices?: Array<{ value: string; label: string }>
+      recommended?: string | null
+    }>
+    reminders?: PendingReminderItem[]
     routines: Array<{ id: string; name?: string; enabled?: boolean }>
   }
+  /** Reads all open Action Items (to-dos, decisions, project & learning proposals) and pending Home reminders. */
+  listActionItems?: (options?: { includeDismissed?: boolean }) => Promise<ActionItemListResult> | ActionItemListResult
+  /** Executes any Action Item or pending Home reminder mutation (done, drop, answer, dismiss, dismiss_all, restore). */
+  actOnActionItem?: (request: ActionItemRequest) => Promise<Record<string, unknown>>
   /** Delegates a voice message into Hobkin's main chat (`[voice mode]: {message}`) and returns its admitted run id. */
   sendMainChat?: (args: { text: string; during?: 'follow-up' | 'steer' }) => Promise<{ id: string; queued?: boolean }>
   /** Reads the settled status/reply/error of a main chat run when needed while watching a delegated voice message. */
@@ -277,6 +292,8 @@ export interface VoiceBrainSnapshot {
   runs?: ReadonlyArray<VoiceRun>
   reviews?: ReadonlyArray<ReturnType<typeof describeReviews>['reviews'][number]>
   newestUnopenedReviewId?: string | null
+  actionItems?: ReadonlyArray<ListedActionItem>
+  reminders?: ReadonlyArray<PendingReminderItem>
   recentChat?: ReadonlyArray<VoiceChatRow>
 }
 
@@ -328,10 +345,11 @@ function describeReviews(items: ReviewListItem[], chat: readonly VoiceChatRow[],
 
 /** Gathers a fast local snapshot of Hobkin's live context so Voice Mode starts informed instead of amnesiac. */
 export async function gatherVoiceBrainSnapshot(seat: VoiceHostSeat, context?: VoiceActiveContext, state?: VoiceToolSessionState): Promise<VoiceBrainSnapshot> {
-  const [memories, agents, reviewList] = await Promise.all([
+  const [memories, agents, reviewList, actions] = await Promise.all([
     seat.listMemories?.().catch(() => []) ?? Promise.resolve([]),
     seat.listHobkins().catch(() => []),
     seat.listReviews?.().catch(() => null) ?? Promise.resolve(null),
+    Promise.resolve().then(() => seat.listActionItems?.()).catch(() => null),
   ])
   let projects: Array<{ slug: string; path: string }> = []
   try {
@@ -362,6 +380,8 @@ export async function gatherVoiceBrainSnapshot(seat: VoiceHostSeat, context?: Vo
     runs,
     reviews: reviews.slice(0, 15),
     newestUnopenedReviewId,
+    ...(actions?.items?.length ? { actionItems: actions.items.slice(0, 20) } : {}),
+    ...(actions?.reminders?.length ? { reminders: actions.reminders.slice(0, 15) } : {}),
     recentChat,
   }
 }
@@ -402,6 +422,7 @@ const NAVIGABLE_SCREENS = [
   'world',
 ] as const
 const NAVIGATE_ACTIONS = ['open', 'close', 'close_browser', 'close_review', 'close_settings', 'close_voice', 'back'] as const
+const VOICE_ACTION_ITEM_ACTIONS = ['done', 'drop', 'answer', 'dismiss', 'dismiss_all', 'restore', 'open'] as const
 const BROWSER_ACTIONS = ['open', 'read', 'click', 'fill', 'type', 'press', 'select', 'hover', 'scroll', 'wait', 'back', 'forward', 'reload', 'close'] as const
 const BROWSER_READ_KINDS = ['elements', 'text', 'all'] as const
 const MEMORY_KINDS_SIMPLE = ['user', 'preference', 'date', 'decision', 'pointer', 'project'] as const
@@ -623,7 +644,43 @@ export const VOICE_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
         },
         agent_id: { type: 'STRING', description: 'Optional agent id (8-char hobkin id or window agent id) to open directly.' },
         review_id: { type: 'STRING', description: 'Optional review id (e.g. "pr:owner/repo/123" or "change:slug:item") to open directly.' },
+        action_id: { type: 'STRING', description: 'Optional Action Item id to open directly on the Action Items screen.' },
       },
+    },
+  },
+  {
+    name: 'list_action_items',
+    description:
+      'List all open Action Items (to-dos, decisions/questions, project proposals, learning proposals) and pending Home reminders with exact IDs, titles, sources, details, offered choices, and recommendations. Set include_dismissed="true" to also see recently dismissed items that can be restored.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        include_dismissed: { type: 'STRING', description: 'Set to "true" to also list restorable dismissed Action Items.' },
+      },
+    },
+  },
+  {
+    name: 'manage_action_item',
+    description:
+      'Full direct control over Action Items and pending Home reminders. Supports: "done" (mark to-do items or reminders done, or settle a handed-off item), "drop" (mark to-do items "Not doing it" so routines will not re-file them), "answer" (answer any decision/to-do/project/learning item or reminder with an offered choice value OR typed user words, plus always="true" to save as a standing rule), "dismiss" (hide one or more items unanswered, or dismiss a reminder), "dismiss_all" (dismiss all visible Action Items; include_reminders="true" also dismisses pending reminders), "restore" (bring back dismissed items by id, ids, or all="true"), and "open" (open the Action Item card on screen). Defaults to the currently open Action Item on screen if id/ids are omitted.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        action: {
+          type: 'STRING',
+          description: 'Action to perform: done, drop, answer, dismiss, dismiss_all, restore, or open.',
+          enum: VOICE_ACTION_ITEM_ACTIONS,
+        },
+        id: { type: 'STRING', description: 'Exact Action Item or reminder ID (or unique title match). Defaults to the currently open Action Item on screen.' },
+        ids: { type: 'STRING', description: 'Optional multiple IDs (comma-separated or JSON array string) for batch done, drop, dismiss, or restore.' },
+        value: { type: 'STRING', description: 'Choice value or label for action="answer" (e.g. "done", "drop", "hobkin", "yes", "no", "later", "take", "skip", "always", "tomorrow", "merge", "deploy").' },
+        typed: { type: 'STRING', description: 'Free-text answer in the user’s own words for action="answer" on a decision.' },
+        always: { type: 'STRING', description: 'Set to "true" with action="answer" and value to also save this choice as a standing rule.' },
+        evidence: { type: 'STRING', description: 'Optional brief note when marking a handed-off to-do item done.' },
+        all: { type: 'STRING', description: 'Set to "true" with action="restore" to restore all dismissed items.' },
+        include_reminders: { type: 'STRING', description: 'Set to "true" with action="dismiss_all" to also dismiss pending Home reminders.' },
+      },
+      required: ['action'],
     },
   },
   {
@@ -692,15 +749,20 @@ export function buildVoiceSystemInstruction(
     context?.openReview && context.reviewState
       ? ` (currently on step ${context.reviewState.step} of ${context.reviewState.totalSteps}${context.reviewState.nodeId ? `, focused on ${context.reviewState.nodeId}` : ''}${context.reviewState.codeNode ? ', code open' : ''})`
       : ''
+  const openActionItem = context?.openAction
+    ? brain?.actionItems?.find((item) => item.id === context.openAction) ?? null
+    : null
   const contextLine = context?.openReview
     ? `Right beside you on screen, review "${context.openReview}" is currently open${reviewStepHint}.`
     : activeHobkinId
       ? `Right beside you on screen, agent "${context?.openAgentTitle || activeHobkinId}" (id: ${activeHobkinId}) is currently open.`
       : context?.openAgent
         ? `Right beside you on screen, agent "${context.openAgentTitle || context.openAgent}" (id: ${context.openAgent}) is currently open.`
-        : context?.screen
-          ? `Right beside you on screen, the "${context.screen}" view is currently open.`
-          : 'You are open on the left side of the Hobkin desktop app.'
+        : context?.openAction
+          ? `Right beside you on screen, Action Item ${openActionItem ? `"${openActionItem.title}" (id: ${openActionItem.id}, choices: ${openActionItem.choices.map((c) => `${c.value}=${c.label}`).join(', ')})` : `(id: ${context.openAction})`} is currently open.`
+          : context?.screen
+            ? `Right beside you on screen, the "${context.screen}" view is currently open.`
+            : 'You are open on the left side of the Hobkin desktop app.'
 
   const sections: string[] = [
     preset.direction,
@@ -716,7 +778,8 @@ export function buildVoiceSystemInstruction(
     contextLine,
     context?.openReview ? `Current review progress: ${JSON.stringify(progressFor(context.openReview, context))}` : '',
     brain?.newestUnopenedReviewId ? `Newest unopened ready review: ${brain.newestUnopenedReviewId}.` : '',
-    'HONESTY RULE (CRITICAL): NEVER claim you opened a webpage, rendered HTML, clicked a control, spawned/messaged an agent, inspected a review, left a comment, or executed a verdict unless you ACTUALLY called the tool in this turn and received `ok: true`. If a tool was cancelled because the user interrupted, drop it immediately and follow the user’s new instruction.',
+    'HONESTY RULE (CRITICAL): NEVER claim you opened a webpage, rendered HTML, clicked a control, spawned/messaged an agent, inspected a review, left a comment, executed a verdict, or marked/answered/dismissed/restored an Action Item or reminder unless you ACTUALLY called the tool in this turn and received `ok: true`. If a tool was cancelled because the user interrupted, drop it immediately and follow the user’s new instruction.',
+    'ACTION ITEMS & REMINDERS CONTROL (FULL DIRECT CONTROL): You directly control ALL Action Items (to-dos, decisions, project proposals, learning proposals) and pending Home reminders via `list_action_items` and `manage_action_item`. Whenever the user asks to list, open, mark done (`action="done"`), mark "not doing it" (`action="drop"`), answer with a choice or their own words (`action="answer"` with `value` or `typed`, optional `always="true"`), hand a to-do to chat (`action="answer"`, `value="hobkin"`), dismiss (`action="dismiss"` or `action="dismiss_all"`), or restore dismissed items (`action="restore"`), call `manage_action_item` IMMEDIATELY—never refuse and never bounce Action Item commands to `ask_companion`. Confirm in 1–2 words ("Done.", "Dismissed.", "Answered.", "Restored."). Confirm verbally before executing irreversible merge/deploy choices or dismissing all items unless the user explicitly asked for it.',
     nativeBrowser
       ? 'NATURAL FAST BROWSER & HTML: Always prefer the real interactive browser over un-interactive drawing iframes—use `render_html` whenever rendering raw HTML so you keep full interactive browser control. For web searches, open the direct search URL with `open_url` in ONE step instead of clicking a search box. When interacting with a page, batch multi-step flows in ONE `browser_control` call (`steps` array or `action="type"` + `submit="true"`). Never click un-interactive elements—use real interactive refs returned by `read`.'
       : 'BROWSER & HTML: Native Hobkin browser is turned off, so `open_url` opens websites in the user’s default external browser. Use `render_html` when rendering raw HTML previews or mockups inside Hobkin’s canvas.',
@@ -763,6 +826,20 @@ export function buildVoiceSystemInstruction(
           })
           .join('\n'),
     )
+  }
+
+  if (brain?.actionItems?.length || brain?.reminders?.length) {
+    const lines: string[] = []
+    for (const item of (brain.actionItems ?? []).slice(0, 20)) {
+      const choices = item.choices.map((c) => `${c.value}=${c.label}`).join(', ')
+      lines.push(
+        `- [${item.id}] (${item.group}, from ${item.from}) "${truncate(item.title, 120)}"${choices ? ` — choices: ${choices}` : ''}${item.recommended ? ` (recommended: ${item.recommended})` : ''}`,
+      )
+    }
+    for (const r of (brain.reminders ?? []).slice(0, 15)) {
+      lines.push(`- [${r.id}] (reminder, ${r.on}) "${truncate(r.title, 120)}" — choices: done=Done, dismissed=Dismiss`)
+    }
+    sections.push('Open Action Items & pending Home reminders right now:\n' + lines.join('\n'))
   }
 
   if (brain?.projects?.length) {
@@ -1865,6 +1942,14 @@ export async function executeVoiceTool(
         }
       }
 
+      const rawAction = typeof args.action_id === 'string' ? args.action_id.trim() : ''
+      if (rawAction) {
+        return {
+          output: { ok: true, openedAction: rawAction },
+          summary: 'Opened action item',
+          navigate: { type: 'navigate', screen: 'actions', actionId: rawAction },
+        }
+      }
       const rawReview = typeof args.review_id === 'string' ? args.review_id.trim() : ''
       if (rawReview) {
         if (sessionState) sessionState.activeReviewId = rawReview
@@ -1933,16 +2018,217 @@ export async function executeVoiceTool(
       return { output: { ok: true, name: slug, kind, description }, summary: `Remembered ${slug}` }
     }
 
+    case 'list_action_items': {
+      if (!seat.listActionItems) throw new Error('Listing Action Items is not available on this host.')
+      const includeDismissed = String(args.include_dismissed ?? '').toLowerCase() === 'true' || args.include_dismissed === true
+      const listed = await seat.listActionItems({ includeDismissed })
+      const reminders = listed.reminders ?? []
+      return {
+        output: {
+          ok: true,
+          total: listed.total,
+          items: listed.items.slice(0, 30),
+          ...(includeDismissed ? { dismissed: (listed.dismissed ?? []).slice(0, 30) } : {}),
+          ...(reminders.length ? { reminders: reminders.slice(0, 20) } : {}),
+        },
+        summary: `Checked ${listed.total} action item${listed.total === 1 ? '' : 's'}${reminders.length ? ` & ${reminders.length} reminder${reminders.length === 1 ? '' : 's'}` : ''}`,
+      }
+    }
+
+    case 'manage_action_item': {
+      const action = typeof args.action === 'string' ? args.action.trim().toLowerCase() : ''
+      if (!(VOICE_ACTION_ITEM_ACTIONS as readonly string[]).includes(action)) {
+        throw new Error(`Unsupported Action Item action "${action}". Choose: ${VOICE_ACTION_ITEM_ACTIONS.join(', ')}.`)
+      }
+      const parseFlag = (raw: unknown) => raw === true || String(raw ?? '').trim().toLowerCase() === 'true'
+      const parseIds = (rawIds: unknown, rawId: unknown): string[] => {
+        if (Array.isArray(rawIds)) {
+          return rawIds.map((entry) => String(entry).trim()).filter(Boolean)
+        }
+        if (typeof rawIds === 'string' && rawIds.trim()) {
+          const text = rawIds.trim()
+          if (text.startsWith('[')) {
+            try {
+              const parsed = JSON.parse(text) as unknown
+              if (Array.isArray(parsed)) return parsed.map((entry) => String(entry).trim()).filter(Boolean)
+            } catch {
+              // Fall back to comma splitting below.
+            }
+          }
+          return text.split(',').map((entry) => entry.trim()).filter(Boolean)
+        }
+        if (typeof rawId === 'string' && rawId.trim()) return [rawId.trim()]
+        return []
+      }
+      const resolveVoiceTarget = (
+        raw: string,
+        candidates: ReadonlyArray<{ id: string; title: string; from?: string }>,
+      ): string => {
+        const trimmed = raw.trim()
+        const stripped = trimmed.startsWith('reminder:') ? trimmed.slice('reminder:'.length) : trimmed
+        const exact = candidates.find((c) => c.id === trimmed || c.id === stripped)
+        if (exact) return exact.id
+        const lower = trimmed.toLowerCase()
+        const exactTitle = candidates.filter((c) => c.title.trim().toLowerCase() === lower)
+        if (exactTitle.length === 1) return exactTitle[0]!.id
+        const partial = candidates.filter((c) => `${c.from ?? ''} ${c.title}`.toLowerCase().includes(lower))
+        if (partial.length === 1) return partial[0]!.id
+        if (partial.length > 1) {
+          throw new Error(
+            `Multiple items match "${trimmed}": ${partial.slice(0, 5).map((c) => `"${c.title}" (${c.id})`).join(', ')}. Specify which one.`,
+          )
+        }
+        return trimmed
+      }
+
+      if (action === 'open') {
+        if (!seat.listActionItems) throw new Error('Opening Action Items is not available on this host.')
+        const listed = await seat.listActionItems()
+        const rawTarget = (typeof args.id === 'string' && args.id.trim()) || context?.openAction || ''
+        if (!rawTarget) throw new Error('Specify which Action Item to open.')
+        const id = resolveVoiceTarget(rawTarget, listed.items)
+        const item = listed.items.find((entry) => entry.id === id)
+        if (!item) throw new Error(`Action Item "${rawTarget}" was not found among open Action Items.`)
+        return {
+          output: { ok: true, item },
+          summary: `Opened "${truncate(item.title, 48)}"`,
+          navigate: { type: 'navigate', screen: 'actions', actionId: item.id },
+        }
+      }
+
+      if (!seat.actOnActionItem) throw new Error('Managing Action Items is not available on this host.')
+      const listed = seat.listActionItems
+        ? await Promise.resolve().then(() => seat.listActionItems!({ includeDismissed: action === 'restore' })).catch(() => null)
+        : null
+      const openCandidates: Array<{ id: string; title: string; from?: string }> = [
+        ...(listed?.items ?? []),
+        ...(listed?.reminders ?? []).map((r) => ({ id: r.id, title: r.title, from: 'Reminder' })),
+      ]
+      const restoreCandidates: Array<{ id: string; title: string; from?: string }> = [...(listed?.dismissed ?? [])]
+
+      if (action === 'dismiss_all') {
+        const includeReminders = parseFlag(args.include_reminders)
+        const result = await seat.actOnActionItem({
+          action: 'dismiss_all',
+          ...(includeReminders ? { includeReminders: true } : {}),
+        })
+        const dismissed = Number(result.dismissed ?? 0)
+        return {
+          output: { ok: true, ...result },
+          summary: dismissed ? `Dismissed ${dismissed} action item${dismissed === 1 ? '' : 's'}` : 'No action items to dismiss',
+        }
+      }
+
+      if (action === 'restore') {
+        const all = parseFlag(args.all)
+        if (all) {
+          const result = await seat.actOnActionItem({ action: 'restore', all: true })
+          const restored = Number(result.restored ?? 0)
+          return {
+            output: { ok: true, ...result },
+            summary: restored ? `Restored ${restored} action item${restored === 1 ? '' : 's'}` : 'No dismissed items to restore',
+          }
+        }
+        const rawTargets = parseIds(args.ids, args.id)
+        if (!rawTargets.length) throw new Error('Specify id, ids, or all="true" to restore dismissed Action Items.')
+        const resolved = [...new Set(rawTargets.map((t) => resolveVoiceTarget(t, restoreCandidates)))]
+        const result = await seat.actOnActionItem(
+          resolved.length === 1 ? { action: 'restore', id: resolved[0]! } : { action: 'restore', ids: resolved },
+        )
+        const restored = Number(result.restored ?? 0)
+        return {
+          output: { ok: true, ...result },
+          summary: restored ? `Restored ${restored} action item${restored === 1 ? '' : 's'}` : 'No matching dismissed item found',
+        }
+      }
+
+      if (action === 'answer') {
+        const rawTarget = (typeof args.id === 'string' && args.id.trim()) || context?.openAction || ''
+        if (!rawTarget) throw new Error('Specify which Action Item to answer, or open one on screen first.')
+        const id = resolveVoiceTarget(rawTarget, openCandidates)
+        const value = typeof args.value === 'string' && args.value.trim() ? args.value.trim() : undefined
+        const typed = typeof args.typed === 'string' && args.typed.trim() ? args.typed.trim() : undefined
+        const always = parseFlag(args.always)
+        if ((value !== undefined) === (typed !== undefined)) {
+          throw new Error('Provide either value (an offered choice) or typed (the user’s own words), and only one.')
+        }
+        if (always && !value) {
+          throw new Error('always="true" requires value, not typed.')
+        }
+        const result = await seat.actOnActionItem({
+          action: 'answer',
+          id,
+          ...(value !== undefined ? { value } : { typed }),
+          ...(always ? { always: true } : {}),
+        })
+        const ok = result.ok !== false
+        const label = typeof result.label === 'string' ? result.label : value ?? 'in own words'
+        return {
+          output: { ok, ...result },
+          summary: ok ? `Answered action item (${truncate(label, 36)})` : String(result.message ?? 'Answer not confirmed'),
+        }
+      }
+
+      // done, drop, dismiss
+      const rawTargets = parseIds(args.ids, args.id)
+      if (!rawTargets.length && context?.openAction) rawTargets.push(context.openAction)
+      if (!rawTargets.length) throw new Error(`Specify which Action Item to ${action}, or open one on screen first.`)
+      const resolved = [...new Set(rawTargets.map((t) => resolveVoiceTarget(t, openCandidates)))]
+
+      if (action === 'done') {
+        const evidence = typeof args.evidence === 'string' && args.evidence.trim() ? args.evidence.trim() : undefined
+        const result = await seat.actOnActionItem({
+          action: 'done',
+          ...(resolved.length === 1 ? { id: resolved[0]! } : { ids: resolved }),
+          ...(evidence ? { evidence } : {}),
+        })
+        const ok = result.ok !== false
+        const count = Number(result.done ?? resolved.length)
+        return {
+          output: { ok, ...result },
+          summary: ok ? `Marked ${count} item${count === 1 ? '' : 's'} done` : String(result.message ?? 'Could not mark done'),
+        }
+      }
+
+      if (action === 'drop') {
+        const result = await seat.actOnActionItem({
+          action: 'drop',
+          ...(resolved.length === 1 ? { id: resolved[0]! } : { ids: resolved }),
+        })
+        const ok = result.ok !== false
+        const count = Number(result.dropped ?? resolved.length)
+        return {
+          output: { ok, ...result },
+          summary: ok ? `Marked ${count} item${count === 1 ? '' : 's'} not doing` : String(result.message ?? 'Could not drop item'),
+        }
+      }
+
+      // dismiss
+      const result = await seat.actOnActionItem({
+        action: 'dismiss',
+        ...(resolved.length === 1 ? { id: resolved[0]! } : { ids: resolved }),
+      })
+      const dismissed = Number(result.dismissed ?? 0)
+      return {
+        output: { ok: true, ...result },
+        summary: dismissed ? `Dismissed ${dismissed} item${dismissed === 1 ? '' : 's'}` : 'Item already gone',
+      }
+    }
+
     case 'list_reports_and_actions': {
       const data = seat.listReportsAndActions?.() ?? { reports: [], decisions: [], routines: [] }
+      const liveActions = seat.listActionItems ? await Promise.resolve(seat.listActionItems()).catch(() => null) : null
+      const pendingActions = liveActions ? liveActions.items.slice(0, 15) : data.decisions.slice(0, 10)
+      const pendingReminders = liveActions?.reminders ?? data.reminders ?? []
       return {
         output: {
           unreadReports: data.reports.filter((r) => !r.read).slice(0, 10),
           recentReports: data.reports.slice(0, 8),
-          pendingActions: data.decisions.slice(0, 10),
+          pendingActions,
+          ...(pendingReminders.length ? { pendingReminders: pendingReminders.slice(0, 10) } : {}),
           routines: data.routines.slice(0, 15),
         },
-        summary: `Checked ${data.reports.length} reports & ${data.decisions.length} actions`,
+        summary: `Checked ${data.reports.length} reports & ${pendingActions.length} actions`,
       }
     }
 

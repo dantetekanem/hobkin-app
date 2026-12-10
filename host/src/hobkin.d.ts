@@ -199,6 +199,11 @@ declare module 'hobkin/src/cli/application.mjs' {
     signal?: AbortSignal
     intervalMs?: number
     now?: () => number | Date
+    /** Host-owned reminder occurrence list and explicit resolution bridge for `hobkin_action_items`. */
+    reminders?: {
+      list(): import('hobkin/src/cli/action-item-tool.mjs').PendingReminderItem[]
+      resolve(id: string, status: 'done' | 'dismissed'): Promise<unknown> | unknown
+    }
   }
 
   export interface HarnessRequest {
@@ -298,6 +303,8 @@ declare module 'hobkin/src/cli/application.mjs' {
     /** Turns learning from outcomes on or off, and says which it is now. */
     toggleLearning(): Promise<{ enabled: boolean }>
     recordReportRead(read: { id: string; dwellMs: number }): void
+    /** Full Action Items & reminder controller shared with `hobkin_action_items` and Voice Mode. */
+    handleActionItems?(request: import('hobkin/src/cli/action-item-tool.mjs').ActionItemRequest): Promise<Record<string, unknown>>
     refresh(): Promise<HobkinSnapshot>
     close(options?: { letFinish?: boolean; beforeUnlock?: () => void | Promise<void> }): Promise<void>
   }
@@ -449,9 +456,27 @@ declare module 'hobkin/src/cli/decisions.mjs' {
       recommended?: string
       why?: string
       answerTo?: { kind: string; [key: string]: unknown }
+      key?: string
     },
     now?: number,
   ): { id: string }
+
+  export function fileActionItem(
+    root: string,
+    item: {
+      title: string
+      detail?: string
+      from?: string
+      key?: string
+      why?: string
+      choices?: { value: string; label: string }[]
+      links?: { label: string; url: string }[]
+      answerTo?: { kind: string; [key: string]: unknown }
+    },
+    now?: number,
+  ): { id: string }
+
+  export function latestAnswer(root: string, key: string): (Decision & { answer?: string; answeredAt?: string }) | null
 }
 
 declare module 'hobkin/src/cli/events.mjs' {

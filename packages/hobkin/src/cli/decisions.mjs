@@ -96,7 +96,7 @@ function ruleAsker({ answerTo, from }) {
 }
 
 /** A rule could answer this card when it comes again: it has a kind and an asker, it can be undone, and its kind is not guarded (`outward.mjs`). */
-function ruleCouldAnswer(decision) {
+export function ruleCouldAnswer(decision) {
   if (!decision.kind || !ruleAsker(decision)) return false;
   return decision.reversible !== false && !isGuardedKind(decision.kind);
 }
@@ -539,14 +539,19 @@ function assertEvidence(done) {
 }
 
 /** The main agent closes an item it was handed once the work is done, by the ID it was given. */
-function settleById(root, id, done, now) {
+export function settleActionItemById(root, id, done, now = Date.now()) {
   assertEvidence(done);
   const item = openDecisions(root).find(decision => decision.id === id && isActionItem(decision));
-  if (!item) return { ok: true, message: 'No open action item has that ID, so nothing changed.' };
+  if (!item) return { ok: true, settled: false, message: 'No open action item has that ID, so nothing changed.' };
   settleDecision(root, id, done, now);
   recordEvent(root, 'action_settled', { id, by: 'main' }, now);
-  return { ok: true, id, message: 'Closed in Action Items, with what showed it done.' };
+  return { ok: true, settled: true, id, message: 'Closed in Action Items, with what showed it done.' };
 }
+
+const settleById = (root, id, done, now) => {
+  const { settled: _settled, ...result } = settleActionItemById(root, id, done, now);
+  return result;
+};
 
 const dayOf = ({ answeredAt }) => answeredAt.slice(0, 10);
 

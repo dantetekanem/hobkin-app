@@ -21,10 +21,14 @@ import { createAgentScheduleTool, createAgentSchedulesTool } from '../src/cli/sc
 import { createRecallTool, createRememberTool } from '../src/cli/memory-tools.mjs';
 import { createActionItemTool } from '../src/cli/action-item-tool.mjs';
 import { createLoadSkillTool } from '../src/cli/load-skill-extension.mjs';
-import { initialize } from '../src/cli/config.mjs';
-import { fileDecision, openDecisions } from '../src/cli/decisions.mjs';
+import { initialize, setLearning } from '../src/cli/config.mjs';
+import { fileActionItem, fileDecision, handDecision, latestAnswer, openDecisions } from '../src/cli/decisions.mjs';
+import { Learner } from '../src/cli/learning/learner.mjs';
+import { learningState, readActions, saveState } from '../src/cli/learning/store.mjs';
 import { readActionDecisions } from '../src/cli/pending-read.mjs';
+import { readStandingRules } from '../src/cli/standing-rules.mjs';
 import { recordCardAction } from '../src/cli/work/card-actions.mjs';
+import { proposeProject, readProject } from '../src/cli/work/store.mjs';
 import { isolatePiHome } from './helpers/pi-session.mjs';
 
 const model = {
@@ -318,7 +322,12 @@ test('registered Action Item tool dismisses exact IDs without answering decision
     return toolResults(session)[before];
   }
   const listed = (await invoke({ action: 'list' })).details;
-  assert.deepEqual(listed, { total: 1, items: [{ id: first.id, group: 'question', title: question.question }] });
+  assert.equal(listed.total, 1);
+  assert.equal(listed.items.length, 1);
+  assert.deepEqual(
+    { id: listed.items[0].id, group: listed.items[0].group, title: listed.items[0].title, choices: listed.items[0].choices, takesWords: listed.items[0].takesWords },
+    { id: first.id, group: 'question', title: question.question, choices: question.choices, takesWords: true },
+  );
   const { id } = listed.items[0];
   const later = fileDecision(root, { ...question, question: 'New arrival?' });
 
@@ -328,6 +337,13 @@ test('registered Action Item tool dismisses exact IDs without answering decision
   assert.deepEqual((await invoke({ action: 'dismiss_all' })).details, { dismissed: 1, remaining: 0 });
   assert.deepEqual((await invoke({ action: 'dismiss_all' })).details, { dismissed: 0, remaining: 0 });
   assert.deepEqual(readActionDecisions(root), []);
+
+  // Previously dismissed unanswered items can be inspected and restored cleanly.
+  const withDismissed = (await invoke({ action: 'list', includeDismissed: true })).details;
+  assert.equal(withDismissed.total, 0);
+  assert.deepEqual(withDismissed.dismissed.map(item => item.id).sort(), [first.id, later.id].sort());
+  assert.deepEqual((await invoke({ action: 'restore', id })).details, { restored: 1, remaining: 1 });
+  assert.deepEqual((await invoke({ action: 'dismiss', id })).details, { dismissed: 1, remaining: 0 });
 
   fileDecision(root, { ...question, question: 'After dismissal?' });
   assert.equal((await invoke({ action: 'list' })).details.total, 1);
@@ -339,6 +355,92 @@ test('registered Action Item tool dismisses exact IDs without answering decision
     assert.equal((await invoke(request)).isError, true, JSON.stringify(request));
   }
   assert.equal((await invoke({ action: 'list' })).details.total, 1);
+});
+
+test('registered Action Item tool gives full control: done, drop, answer (choice/typed/always/project/learning), and handed-off settle', async t => {
+  const { session, root } = await fixture(t);
+  async function invoke(arguments_) {
+    const before = toolResults(session).length;
+    scriptedModel(session, [{ name: 'hobkin_action_items', arguments: arguments_ }]);
+    await session.prompt('Manage Action Items.', { preflightResult() {} });
+    return toolResults(session)[before];
+  }
+
+  const todoDone = fileActionItem(root, { title: 'Pay invoice', detail: 'Pay the quarterly invoice.', from: 'Routine bills', key: 'action:bills:pay', answerTo: { kind: 'action', id: 'bills' } });
+  const todoDrop = fileActionItem(root, { title: 'Archive old drafts', from: 'Routine mail', key: 'action:mail:archive', answerTo: { kind: 'action', id: 'mail' } });
+  const todoHanded = fileActionItem(root, { title: 'Renew license', from: 'Routine admin', key: 'action:admin:renew', answerTo: { kind: 'action', id: 'admin' } });
+  handDecision(root, todoHanded.id);
+  const ruled = fileDecision(root, {
+    from: 'Routine inbox-sweep',
+    question: 'Unsubscribe from store newsletters?',
+    choices: [{ value: 'yes', label: 'Unsubscribe' }, { value: 'no', label: 'Keep it' }],
+    answerTo: { kind: 'routine', id: 'inbox-sweep' },
+    kind: 'newsletter-unsubscribe',
+    reversible: true,
+    recommended: 'yes',
+  });
+  const freeText = fileDecision(root, {
+    from: 'Routine inbox-sweep',
+    question: 'Which folder for receipts?',
+    choices: [{ value: 'a', label: 'Finance' }, { value: 'b', label: 'Taxes' }],
+    answerTo: { kind: 'routine', id: 'inbox-sweep' },
+  });
+  proposeProject(root, { name: 'Sidecar', path: root, level: 'casual', summary: 'Try Sidecar' });
+  setLearning(root, true);
+  const learner = new Learner({ root, telemetry: {}, now: () => Date.now() });
+  const lesson = { scope: 'repo-spec-rollout', title: 'Spec rollout', conclusion: 'rethink', code: 'blocked', seen: 5, runs: 6, days: 3, latest: new Date().toISOString() };
+  const [proposal] = learner.proposalsFrom([lesson], { proposals: [], lessons: [lesson], pullRequests: {} }, readActions(root));
+  saveState(root, { proposals: [proposal], lessons: [lesson], pullRequests: {} });
+
+  const listed = (await invoke({ action: 'list' })).details;
+  assert.equal(listed.total, 6);
+  const projectCard = listed.items.find(item => item.group === 'project');
+  const learningCard = listed.items.find(item => item.group === 'learning');
+  assert.ok(projectCard);
+  assert.ok(learningCard);
+
+  // Mark to-do done
+  const doneRes = (await invoke({ action: 'done', id: todoDone.id })).details;
+  assert.equal(doneRes.ok, true);
+  assert.equal(doneRes.done, 1);
+  assert.equal(latestAnswer(root, 'action:bills:pay')?.answer, 'done');
+
+  // Settle already handed-off to-do done with evidence
+  const handedRes = (await invoke({ action: 'done', id: todoHanded.id, evidence: 'Renewed in portal.' })).details;
+  assert.equal(handedRes.ok, true);
+  assert.equal(latestAnswer(root, 'action:admin:renew')?.answer, 'done');
+
+  // Mark to-do "Not doing it" (drop)
+  const dropRes = (await invoke({ action: 'drop', id: todoDrop.id })).details;
+  assert.equal(dropRes.ok, true);
+  assert.equal(latestAnswer(root, 'action:mail:archive')?.answer, 'drop');
+
+  // Calling done on a non-done decision refuses with choices instead of guessing
+  const badDone = await invoke({ action: 'done', id: ruled.id });
+  assert.equal(badDone.isError, true);
+
+  // Answer with choice label match + always: true (creates standing rule)
+  const ruledRes = (await invoke({ action: 'answer', id: ruled.id, value: 'Unsubscribe', always: true })).details;
+  assert.equal(ruledRes.ok, true);
+  assert.equal(ruledRes.choice, 'yes');
+  assert.equal(ruledRes.always, true);
+  assert.equal(readStandingRules(root).length, 1);
+
+  // Answer in user's own words
+  const typedRes = (await invoke({ action: 'answer', id: freeText.id, typed: 'Put under 2026 Receipts' })).details;
+  assert.equal(typedRes.ok, true);
+  assert.equal(typedRes.typed, 'Put under 2026 Receipts');
+
+  // Answer project & learning cards
+  const projRes = (await invoke({ action: 'answer', id: projectCard.id, value: 'skip' })).details;
+  assert.equal(projRes.ok, true);
+  assert.equal(readProject(root, 'sidecar').state, 'skipped');
+
+  const learnRes = (await invoke({ action: 'answer', id: learningCard.id, value: 'no' })).details;
+  assert.equal(learnRes.ok, true);
+  assert.deepEqual(learningState(root).proposals, []);
+
+  assert.equal((await invoke({ action: 'list' })).details.total, 0);
 });
 
 test('outside an RPC host the tools refuse to ask anyone, and a missing answer is an error', async () => {

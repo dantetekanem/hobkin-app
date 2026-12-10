@@ -115,7 +115,7 @@ function recordMainStop(root, run, actions) {
 
 export class HobkinRuntime {
   /** `pulses` (`pulse.mjs`), when given, is where the main turn's pulse is kept for whoever publishes it. */
-  constructor(root, config, { createMain = openPiSession, onMainStartup, askQuestion, triggerSchedule, messageCheck, stopWorkload, ownedAgent, ownedLifecycle, agentSchedules, memoryKeeper, integrations, editReport, metricsNow, pulses = null, stopWaitMs = STOP_WAIT_MS, unreadWaitMs = UNREAD_WAIT_MS, onChange = () => {}, onMainEvent = () => {} } = {}) {
+  constructor(root, config, { createMain = openPiSession, onMainStartup, askQuestion, triggerSchedule, messageCheck, stopWorkload, actionItems, ownedAgent, ownedLifecycle, agentSchedules, memoryKeeper, integrations, editReport, metricsNow, pulses = null, stopWaitMs = STOP_WAIT_MS, unreadWaitMs = UNREAD_WAIT_MS, onChange = () => {}, onMainEvent = () => {} } = {}) {
     // What the main agent's memory tools reach, `{ recall, remember }` (057-shared-memory).
     this.memoryKeeper = memoryKeeper;
     this.directory = root;
@@ -130,6 +130,7 @@ export class HobkinRuntime {
     this.triggerSchedule = triggerSchedule;
     this.messageCheck = messageCheck;
     this.stopWorkload = stopWorkload;
+    this.actionItems = actionItems;
     this.ownedAgent = ownedAgent;
     // What the main agent's schedule tools reach, `{ make, manage }` (056-agent-schedules).
     this.agentSchedules = agentSchedules;
@@ -384,6 +385,7 @@ export class HobkinRuntime {
       triggerSchedule: (scheduleId, callId, signal) => this.triggerSchedule(scheduleId, `${this.main.sessionId}:${callId}`, signal),
       messageCheck: this.messageCheck,
       stopWorkload: this.stopWorkload,
+      actionItems: this.actionItems,
       agentSchedules: this.agentSchedules,
       memoryKeeper: this.memoryKeeper,
       ...(this.integrations ? { integrations: this.integrations } : {}),

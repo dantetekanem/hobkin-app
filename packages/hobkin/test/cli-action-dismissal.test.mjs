@@ -8,10 +8,10 @@ import { HobkinApplication } from '../src/cli/application.mjs';
 import { DISMISSALS_FILE } from '../src/cli/action-dismissal.mjs';
 import { readEvents } from '../src/cli/events.mjs';
 import { fakePi } from './helpers/pi-session.mjs';
-import { fileDecision, handDecision, openDecisions } from '../src/cli/decisions.mjs';
+import { fileActionItem, fileDecision, handDecision, openDecisions } from '../src/cli/decisions.mjs';
 import { Learner } from '../src/cli/learning/learner.mjs';
 import { learningState, readActions, saveState } from '../src/cli/learning/store.mjs';
-import { dismissActionItems, listActionItems, readActionDecisions, readPending, readWaiting } from '../src/cli/pending-read.mjs';
+import { dismissActionItems, listActionItems, readActionDecisions, readPending, readWaiting, restoreActionItems } from '../src/cli/pending-read.mjs';
 import { chooseProject, fileItem, proposeProject, readItems, readProject, updateItem } from '../src/cli/work/store.mjs';
 
 const question = {
@@ -192,6 +192,74 @@ test('an interrupted selection and a failed view write preserve one failure noti
     assert.match(failureNotices(app, id)[0].content, /Not today; fixture only\..*outcome is unknown/);
     assert.equal((await app.answerActionItem('words', id, 'Do not replay', dispatch)).ok, false);
     assert.equal(dispatched, 1, 'reloading cannot replay the underlying action');
+    // A saved selection can never be restored as an unanswered dismissed card.
+    assert.deepEqual(restoreActionItems(root, { all: true }), { restored: 0, remaining: 0 });
+    assert.deepEqual(readActionDecisions(root), []);
+  } finally {
+    await app.close();
+  }
+});
+
+test('HobkinApplication.handleActionItems executes done, drop, answer, dismiss, restore and reminders with immediate snapshot sync', async t => {
+  const root = home(t);
+  const reminderList = [
+    {
+      id: 'call-bank:2026-11-10',
+      routineId: 'call-bank',
+      on: '2026-11-10',
+      dueAt: '2026-11-10T14:00:00.000Z',
+      timezone: 'America/Toronto',
+      deliveredAt: '2026-11-10T14:05:00.000Z',
+      title: 'Call bank about transfer',
+      next: 'Confirm wire landed.',
+      status: 'pending-confirmation',
+      resolvedAt: null,
+    },
+  ];
+  const resolvedReminders = [];
+  const config = initialize(root, { cwd: root });
+  config.main.model = 'fixture/local';
+  config.background.model = 'fixture/check';
+  atomicJson(join(root, 'config.json'), config);
+  const app = await HobkinApplication.open(root, {
+    createMain: fakePi(root).createMain,
+    intervalMs: 3600000,
+    reminders: {
+      list: () => reminderList.filter(entry => entry.status === 'pending-confirmation'),
+      resolve: (id, status) => {
+        const entry = reminderList.find(item => item.id === id);
+        if (entry) entry.status = status;
+        resolvedReminders.push({ id, status });
+      },
+    },
+  });
+  try {
+    const todo = fileActionItem(root, { title: 'Submit form', from: 'Routine paperwork', answerTo: { kind: 'action', id: 'paperwork' } }, NOW);
+    const toDismiss = fileActionItem(root, { title: 'Optional check', from: 'Routine paperwork', answerTo: { kind: 'action', id: 'paperwork' } }, NOW + 1);
+    const listed = await app.handleActionItems({ action: 'list' });
+    assert.equal(listed.total, 2);
+    assert.equal(listed.reminders.length, 1);
+
+    const dismissed = await app.handleActionItems({ action: 'dismiss', id: toDismiss.id });
+    assert.deepEqual(dismissed, { dismissed: 1, remaining: 1 });
+    assert.deepEqual(app.snapshot.decisions.map(d => d.id), [todo.id]);
+
+    const restored = await app.handleActionItems({ action: 'restore', id: toDismiss.id });
+    assert.deepEqual(restored, { restored: 1, remaining: 2 });
+    assert.deepEqual(app.snapshot.decisions.map(d => d.id).sort(), [todo.id, toDismiss.id].sort());
+
+    const done = await app.handleActionItems({ action: 'done', id: todo.id });
+    assert.equal(done.ok, true);
+    assert.deepEqual(app.snapshot.decisions.map(d => d.id), [toDismiss.id]);
+
+    const drop = await app.handleActionItems({ action: 'drop', id: toDismiss.id });
+    assert.equal(drop.ok, true);
+    assert.deepEqual(app.snapshot.decisions, []);
+
+    const remDone = await app.handleActionItems({ action: 'done', id: 'call-bank:2026-11-10' });
+    assert.equal(remDone.ok, true);
+    assert.deepEqual(resolvedReminders, [{ id: 'call-bank:2026-11-10', status: 'done' }]);
+    assert.equal((await app.handleActionItems({ action: 'list' })).reminders, undefined);
   } finally {
     await app.close();
   }

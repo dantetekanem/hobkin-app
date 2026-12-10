@@ -301,6 +301,8 @@ export interface VoiceActiveContext {
   openAgentTitle?: string | null
   /** Open review id (e.g. `pr:owner/repo/123` or `change:slug:item`), when viewing a review. */
   openReview?: string | null
+  /** Open Action Item id when viewing a specific card on the Action Items screen. */
+  openAction?: string | null
   /** Live step/node state of the currently open Review screen, updated synchronously on every move. */
   reviewState?: VoiceActiveReviewState | null
   /** Per-review reading progress synced from the window (opened, current step, reviewed steps, seen nodes, notes). */
@@ -360,6 +362,7 @@ export type VoiceHostEvent =
       screen?: string
       agentId?: string
       reviewId?: string
+      actionId?: string
       action?: 'close-current' | 'close-canvas' | 'close-review' | 'close-settings' | 'close-agent' | 'close-voice' | 'back'
     }
   | VoiceReviewCursorEvent
@@ -440,6 +443,7 @@ export type VoiceTranscriptEvent = VoiceTranscriptBaseEvent &
         screen?: string
         agentId?: string
         reviewId?: string
+        actionId?: string
         action?: 'close-current' | 'close-canvas' | 'close-review' | 'close-settings' | 'close-agent' | 'close-voice' | 'back'
       }
     | {

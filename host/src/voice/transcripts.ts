@@ -471,6 +471,7 @@ export class VoiceTranscriptSession {
       ...(event.screen ? { screen: event.screen } : {}),
       ...(event.agentId ? { agentId: event.agentId } : {}),
       ...(event.reviewId ? { reviewId: event.reviewId } : {}),
+      ...(event.actionId ? { actionId: event.actionId } : {}),
       ...(event.action ? { action: event.action } : {}),
     })
   }

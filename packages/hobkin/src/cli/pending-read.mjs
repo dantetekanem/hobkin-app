@@ -1,6 +1,6 @@
-import { readDismissedActionIds, recordActionDismissals } from './action-dismissal.mjs';
+import { readDismissedActionIds, readRestorableDismissedActionIds, recordActionDismissals, recordActionRestorations } from './action-dismissal.mjs';
 import { learningEnabled } from './config.mjs';
-import { isActionItem, openDecisions, waitingDecisions } from './decisions.mjs';
+import { isActionItem, openDecisions, ruleCouldAnswer, waitingDecisions } from './decisions.mjs';
 import { proposalQuestion } from './learning/lessons.mjs';
 import { learningState } from './learning/store.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
@@ -93,39 +93,122 @@ export function readWaiting(requestedRoot, { now = Date.now() } = {}) {
   return waitingRows(oneRead(() => pendingInputs(root, now)));
 }
 
-export function listActionItems(requestedRoot) {
-  const root = resolveDataRoot(requestedRoot);
-  const hidden = new Set(readDismissedActionIds(root));
-  const { attention, proposals } = cardSources(root, hidden);
-  const items = visibleDecisions(root, hidden).map(decision => ({
+const PROJECT_CHOICES = [
+  { value: 'take', label: 'Add to Work mode' },
+  { value: 'skip', label: 'Skip project' },
+];
+
+const learningChoices = scope => [
+  { value: 'yes', label: 'Yes, plan it' },
+  { value: 'later', label: 'No, but ask me later' },
+  { value: 'no', label: scope?.startsWith('work.') ? 'No, never again for this repo' : 'Let it continue, don’t ask me again' },
+];
+
+function listedDecision(decision) {
+  return {
     id: decision.id,
     group: isActionItem(decision) ? 'to_do' : 'question',
     title: decision.tldr,
-  }));
-  for (const row of attention) {
-    const id = projectOfferId(row);
-    if (id) items.push({ id, group: 'project', title: row.title });
-  }
-  for (const row of proposals) {
-    const id = learningOfferId(row);
-    if (id) items.push({ id, group: 'learning', title: row.question });
-  }
-  return { items, total: items.length };
+    from: decision.from ?? 'hobkin',
+    question: decision.question,
+    choices: (decision.choices ?? []).map(({ value, label }) => ({ value, label })),
+    recommended: decision.recommended ?? null,
+    why: decision.why ?? null,
+    at: decision.at ?? null,
+    answerKind: decision.answerTo?.kind ?? null,
+    takesWords: true,
+    canAlways: ruleCouldAnswer(decision),
+    ...(decision.links?.length ? { links: decision.links } : {}),
+    ...(decision.changed ? { changed: decision.changed } : {}),
+  };
 }
 
-/** The host selects one ID or takes a fresh snapshot; repair scripts can supply a previously reviewed snapshot. */
-export function dismissActionItems(requestedRoot, selector, { now = Date.now() } = {}) {
+function listedProjectOffer(row, id) {
+  return {
+    id,
+    group: 'project',
+    title: row.title,
+    from: 'Work mode',
+    question: row.summary || row.title,
+    choices: PROJECT_CHOICES.map(choice => ({ ...choice })),
+    recommended: null,
+    why: null,
+    at: row.offeredAt ?? null,
+    answerKind: 'project',
+    takesWords: false,
+    canAlways: false,
+  };
+}
+
+function listedLearningOffer(row, id) {
+  return {
+    id,
+    group: 'learning',
+    title: row.question,
+    from: 'Learning',
+    question: row.question,
+    choices: learningChoices(row.scope),
+    recommended: null,
+    why: null,
+    at: row.at ?? null,
+    answerKind: 'learning',
+    takesWords: false,
+    canAlways: false,
+  };
+}
+
+function collectActionItems(root, includeId) {
+  const items = waitingDecisions(root).filter(({ id }) => includeId(id)).map(listedDecision);
+  for (const row of attentionView(root)) {
+    const id = projectOfferId(row);
+    if (id && includeId(id)) items.push(listedProjectOffer(row, id));
+  }
+  for (const row of proposalsIn(root)) {
+    const id = learningOfferId(row);
+    if (id && includeId(id)) items.push(listedLearningOffer(row, id));
+  }
+  return items;
+}
+
+export function listActionItems(requestedRoot, { includeDismissed = false } = {}) {
+  const root = resolveDataRoot(requestedRoot);
+  const hidden = new Set(readDismissedActionIds(root));
+  const items = collectActionItems(root, id => !hidden.has(id));
+  if (!includeDismissed) return { items, total: items.length };
+  const restorable = new Set(readRestorableDismissedActionIds(root));
+  const dismissed = restorable.size ? collectActionItems(root, id => restorable.has(id)) : [];
+  return { items, total: items.length, dismissed };
+}
+
+function parseActionSelector(selector) {
   const { id, ids, all } = selector ?? {};
   const validId = value => typeof value === 'string' && value.trim().length > 0;
   const exactSnapshot = Array.isArray(ids) && ids.every(validId);
   if (Object.keys(selector ?? {}).length !== 1 || !(all === true || validId(id) || exactSnapshot)) {
     throw Error('Select one Action Item ID, an exact snapshot, or explicitly select all.');
   }
+  return { all: all === true, requested: new Set(ids ?? [id]) };
+}
+
+/** The host selects one ID or takes a fresh snapshot; repair scripts can supply a previously reviewed snapshot. */
+export function dismissActionItems(requestedRoot, selector, { now = Date.now() } = {}) {
+  const { all, requested } = parseActionSelector(selector);
   const root = resolveDataRoot(requestedRoot);
-  const requested = new Set(ids ?? [id]);
   const selected = listActionItems(root).items
-    .filter(item => all === true || requested.has(item.id))
+    .filter(item => all || requested.has(item.id))
     .map(item => item.id);
   recordActionDismissals(root, selected, now);
   return { dismissed: selected.length, remaining: listActionItems(root).total };
+}
+
+/** Restores previously dismissed (unanswered) Action Items so they appear in Action Items again. */
+export function restoreActionItems(requestedRoot, selector, { now = Date.now() } = {}) {
+  const { all, requested } = parseActionSelector(selector);
+  const root = resolveDataRoot(requestedRoot);
+  const dismissed = listActionItems(root, { includeDismissed: true }).dismissed ?? [];
+  const selected = dismissed
+    .filter(item => all || requested.has(item.id))
+    .map(item => item.id);
+  recordActionRestorations(root, selected, now);
+  return { restored: selected.length, remaining: listActionItems(root).total };
 }

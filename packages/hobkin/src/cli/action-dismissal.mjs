@@ -19,7 +19,7 @@ function readReceipts(root) {
     return text.split('\n').filter(Boolean).flatMap(line => {
       try {
         const receipt = JSON.parse(line);
-        return Array.isArray(receipt?.ids) || receipt?.selection ? [receipt] : [];
+        return Array.isArray(receipt?.ids) || Array.isArray(receipt?.restoreIds) || receipt?.selection ? [receipt] : [];
       } catch {
         // A torn append cannot invalidate the other receipts.
         return [];
@@ -28,7 +28,30 @@ function readReceipts(root) {
   }, 16);
 }
 
-export const readDismissedActionIds = root => [...new Set(readReceipts(root).flatMap(({ ids = [], selection }) => selection ? [selection.id] : ids))];
+function dismissalState(root) {
+  const hidden = new Set();
+  const selected = new Set();
+  for (const receipt of readReceipts(root)) {
+    if (receipt.selection) {
+      selected.add(receipt.selection.id);
+      hidden.add(receipt.selection.id);
+    } else if (Array.isArray(receipt.ids)) {
+      for (const id of receipt.ids) hidden.add(id);
+    } else if (Array.isArray(receipt.restoreIds)) {
+      for (const id of receipt.restoreIds) {
+        if (!selected.has(id)) hidden.delete(id);
+      }
+    }
+  }
+  return { hidden, selected };
+}
+
+export const readDismissedActionIds = root => [...dismissalState(root).hidden];
+
+export const readRestorableDismissedActionIds = root => {
+  const { hidden, selected } = dismissalState(root);
+  return [...hidden].filter(id => !selected.has(id));
+};
 
 function appendReceipt(root, receipt) {
   const file = pathOf(root);
@@ -39,6 +62,11 @@ function appendReceipt(root, receipt) {
 export function recordActionDismissals(root, ids, now) {
   if (!ids.length) return;
   appendReceipt(root, { at: new Date(now).toISOString(), disposition: 'dismissed at user request', ids });
+}
+
+export function recordActionRestorations(root, ids, now) {
+  if (!ids.length) return;
+  appendReceipt(root, { at: new Date(now).toISOString(), disposition: 'restored at user request', restoreIds: ids });
 }
 
 function selections(root) {

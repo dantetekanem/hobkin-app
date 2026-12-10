@@ -155,7 +155,9 @@ import { decisionHandlers } from './decisions.ts'
 import { actionDismissalHandlers } from './action-dismissals.ts'
 import { reportHandlers } from './reports.ts'
 import { reportOutlineHttp } from './report-outline-http.ts'
-import { ReminderReader, reminderHandlers } from './reminders.ts'
+import { listActionItems } from 'hobkin/src/cli/pending-read.mjs'
+import type { ActionItemListResult } from 'hobkin/src/cli/action-item-tool.mjs'
+import { ReminderReader, reminderHandlers, resolveReminder } from './reminders.ts'
 import { findTools, proofHandlers, ProofsKeeper } from './proofs.ts'
 import { LudicrousKeeper, ludicrousHandlers } from './ludicrous.ts'
 import { ludicrousPlanHttp } from './ludicrous-plan-http.ts'
@@ -519,6 +521,15 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       askQuestion: questions.ask,
       presence: () => ({ seenAt: user.seenAt, away: !user.focused || !connected(), occupied: user.typing || questions.current() !== null }),
       clipboard: attachments.clipboard,
+      reminders: {
+        list: () => reminders().entries.filter((entry) => entry.status === 'pending-confirmation'),
+        resolve: (id, status) => {
+          const home = owner.app?.runtime.directory ?? resolveDataRoot(root)
+          resolveReminder(home, id, status)
+          publish()
+          return { ok: true }
+        },
+      },
     },
     tools: [client],
     // What the integrations give agents (tools, hooks on tool calls, workflows), read as hobkin opens.
@@ -1874,19 +1885,46 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
         })
         return { saved: saved.saved, ...('message' in saved && saved.message ? { message: saved.message } : {}) }
       },
+      listActionItems: async ({ includeDismissed } = {}) => {
+        if (owner.app?.handleActionItems) {
+          return (await owner.app.handleActionItems({
+            action: 'list',
+            ...(includeDismissed ? { includeDismissed: true } : {}),
+          })) as unknown as ActionItemListResult
+        }
+        const listed = listActionItems(owner.app?.runtime.directory ?? resolveDataRoot(root), { includeDismissed })
+        const pendingReminders = reminders().entries.filter((entry) => entry.status === 'pending-confirmation')
+        return pendingReminders.length ? { ...listed, reminders: pendingReminders } : listed
+      },
+      actOnActionItem: async (request) => {
+        const app = hobkin()
+        if (!app.handleActionItems) throw new Unavailable('Action Items control is unavailable on this runtime.')
+        return app.handleActionItems(request)
+      },
       listReportsAndActions: () => {
         const snap = owner.snapshot as {
           reports?: Array<{ id?: string; title?: string; read?: boolean }>
-          decisions?: Array<{ id?: string; question?: string; title?: string }>
+          decisions?: Array<{ id?: string; question?: string; tldr?: string; title?: string; from?: string; choices?: Array<{ value: string; label: string }>; recommended?: string | null }>
           schedules?: Array<{ id?: string; name?: string; enabled?: boolean }>
         } | null
+        const pendingReminders = reminders().entries.filter((entry) => entry.status === 'pending-confirmation')
         return {
           reports: Array.isArray(snap?.reports)
             ? snap.reports.filter((r) => typeof r.id === 'string').map((r) => ({ id: r.id!, title: r.title ?? r.id!, read: Boolean(r.read) }))
             : [],
           decisions: Array.isArray(snap?.decisions)
-            ? snap.decisions.filter((d) => typeof d.id === 'string').map((d) => ({ id: d.id!, question: d.question, title: d.title }))
+            ? snap.decisions
+                .filter((d) => typeof d.id === 'string')
+                .map((d) => ({
+                  id: d.id!,
+                  question: d.question,
+                  title: d.tldr ?? d.title ?? d.question,
+                  ...(d.from ? { from: d.from } : {}),
+                  ...(Array.isArray(d.choices) ? { choices: d.choices } : {}),
+                  ...(d.recommended !== undefined ? { recommended: d.recommended } : {}),
+                }))
             : [],
+          ...(pendingReminders.length ? { reminders: pendingReminders } : {}),
           routines: Array.isArray(snap?.schedules)
             ? snap.schedules.filter((s) => typeof s.id === 'string').map((s) => ({ id: s.id!, name: s.name, enabled: s.enabled }))
             : [],

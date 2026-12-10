@@ -65,7 +65,7 @@ export async function closePiSession(session) {
 
 /** Pi owns the transcript format. Durable stores only its identity and dispatch receipts. */
 export async function openPiSession(
-  { root, config, saved, fresh = false, askQuestion, triggerSchedule, messageCheck, stopWorkload, ownedAgent, agentSchedules, memoryKeeper, integrations, startup },
+  { root, config, saved, fresh = false, askQuestion, triggerSchedule, messageCheck, stopWorkload, actionItems, ownedAgent, agentSchedules, memoryKeeper, integrations, startup },
   dependencies = {},
 ) {
   startup?.signal.throwIfAborted();
@@ -94,6 +94,7 @@ export async function openPiSession(
       triggerSchedule,
       messageCheck,
       stopWorkload,
+      actionItems,
       ownedAgent,
       agentSchedules,
       memoryKeeper,
@@ -107,7 +108,7 @@ export async function openPiSession(
     expected,
     file,
     fresh,
-    customTools: [createQuestionTool(askQuestion, root), createScheduleTool(triggerSchedule), createCheckMessageTool(messageCheck), createMemoryTool(root), createStopWorkloadTool(stopWorkload), createActionItemTool(root), createOwnedAgentSessionTool(ownedAgent),
+    customTools: [createQuestionTool(askQuestion, root), createScheduleTool(triggerSchedule), createCheckMessageTool(messageCheck), createMemoryTool(root), createStopWorkloadTool(stopWorkload), createActionItemTool(root, actionItems), createOwnedAgentSessionTool(ownedAgent),
       ...Object.values(agentScheduleTools(agentSchedules)), ...Object.values(mainMemoryTools(memoryKeeper ?? memoryHandler(root, { kind: 'main' })))],
     modelSettings: { root, config },
   }, { ...dependencies, recoverScriptedHistory: false });

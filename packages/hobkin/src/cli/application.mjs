@@ -81,6 +81,7 @@ import { LandOffers, lastOfferAt, offerDecisions, retireOffers } from './work/la
 import { fileFirstPair } from './work/pairs.mjs';
 import { stalled } from './checks.mjs';
 import { acceptedActionDelivery, DISMISSALS_FILE, actionSelection, actionSelectionNotices, beginActionSelection, finishActionSelection, readDismissedActionIds } from './action-dismissal.mjs';
+import { runActionItemRequest } from './action-item-tool.mjs';
 import { fileDecision, findDecision, findOpenDecision, markShown, QUESTION_WAIT_MS, tickDecisionDefaults } from './decisions.mjs';
 import { isPresent } from './pending.mjs';
 import { Desk } from './desk-queue.mjs';
@@ -423,11 +424,12 @@ export class HobkinApplication {
    * folder of workflows, `[{ id, folder, tools }]`, which run as routines do with only those tools (`workflows.mjs`).
    * Without it no agent is given anything new.
    */
-  static async open(root, { createMain, onMainStartup, canDispatchWindowGrant, askQuestion, showDone, showRow, presence, runHarness, harnessWarms, claudeSessionPins = false, ownedLifecycle, sessionDependencies, shell, now, intervalMs, signal, onChange = null, onAgentRequestFailure, memoryIndex = null, clipboard, fetch, integrations = null, teamsHome = null } = {}) {
+  static async open(root, { createMain, onMainStartup, canDispatchWindowGrant, askQuestion, showDone, showRow, presence, runHarness, harnessWarms, claudeSessionPins = false, ownedLifecycle, sessionDependencies, shell, now, intervalMs, signal, onChange = null, onAgentRequestFailure, memoryIndex = null, clipboard, fetch, integrations = null, teamsHome = null, reminders = null } = {}) {
     signal?.throwIfAborted();
     const app = new HobkinApplication();
     app.onChange = onChange;
     app.integrations = integrations;
+    app.reminderAccess = reminders;
     app.now = () => new Date(now?.() ?? Date.now()).getTime();
     app.config = loadConfig(root);
     // hobkin's own harness starts a durable hobkin's process ahead of its turn when asked. One that is given says whether it does.
@@ -491,6 +493,7 @@ export class HobkinApplication {
         app.teamsAgents?.observe(MAIN_AGENT, event);
       },
       stopWorkload: request => app.stopWorkload(request),
+      actionItems: request => app.handleActionItems(request),
       // The main agent's own schedules, run in its folder (056-agent-schedules).
       agentSchedules: app.scheduleHandler({ kind: 'main' }, app.config.main.cwd),
       // The memories it reads and saves as the main chat (057-shared-memory).
@@ -626,6 +629,15 @@ export class HobkinApplication {
         if (name === DISMISSALS_FILE || name?.startsWith('deleted-reports.json')) app.requestRefresh();
       });
       app.deletionWatcher.unref();
+      // CLI decision answers (`hobkin decisions answer` / `hobkin action done`) can arrive from another process too.
+      try {
+        app.decisionsWatcher = watch(app.runtime.directory, (_event, name) => {
+          if (name === 'decisions.jsonl') app.requestRefresh();
+        });
+        app.decisionsWatcher.unref();
+      } catch {
+        app.decisionsWatcher = null;
+      }
       // `hobkin tell` runs in a durable hobkin's own shell and waits for the answer, so its message is taken as soon as
       // it is written. The tick looks too, for a change the watcher missed.
       app.tellWatcher = watch(tellRequests(app.runtime.directory), () => { void app.hobkins.tick(); });
@@ -2358,6 +2370,16 @@ export class HobkinApplication {
     return result;
   }
 
+  async handleActionItems(request) {
+    return runActionItemRequest(this.runtime.directory, request, {
+      answerDecision: (id, { value, typed }) => this.workAction(typed !== undefined ? 'words' : 'decide', id, typed ?? value, { actionItem: true }),
+      answerGeneratedCard: (id, value) => this.workAction('actionItem', id, value),
+      refresh: () => this.refresh(),
+      listReminders: () => this.reminderAccess?.list?.() ?? [],
+      resolveReminder: (id, status) => this.reminderAccess?.resolve?.(id, status),
+    });
+  }
+
   async answerActionItem(action, id, value, dispatch) {
     const root = this.runtime.directory;
     const earlier = this.actionSelectionReply(id);
@@ -2768,6 +2790,7 @@ export class HobkinApplication {
         this.dreamSteps?.close();
         this.moods?.stop();
         this.deletionWatcher?.close();
+        this.decisionsWatcher?.close();
         this.tellWatcher?.close();
         this.teamsAgents?.close();
         let drained = false;

@@ -560,7 +560,7 @@ export class VoiceBridge {
 
   private syncContext(session: ActiveSession, context?: VoiceActiveContext): void {
     const state = session.sessionState
-    if (context?.screen !== session.context?.screen || context?.openAgent !== session.context?.openAgent) {
+    if (context?.screen !== session.context?.screen || context?.openAgent !== session.context?.openAgent || context?.openAction !== session.context?.openAction) {
       state.lastScreenChangeAt = Math.max(Date.now(), (state.lastAgentUpdatedAt ?? 0) + 1)
     }
     const progress = state.reviewProgress ??= new Map()
@@ -1471,6 +1471,8 @@ function labelForTool(name: string): string {
     case 'navigate_hobkin': return 'Switching view…'
     case 'search_memories': return 'Checking memories…'
     case 'save_memory': return 'Saving memory…'
+    case 'list_action_items': return 'Checking action items…'
+    case 'manage_action_item': return 'Updating action item…'
     case 'list_reports_and_actions': return 'Checking reports & actions…'
     case 'read_recent_chat': return 'Reading chat context…'
     default: return `Running ${name}…`
