@@ -3,15 +3,22 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { VoiceTile } from '../src/features/settings/VoiceTile.tsx'
 import { useVoice } from '../src/features/voice/store.ts'
-import { VoiceOverlay, voiceSheetHeight, voiceSheetScale } from '../src/features/voice/VoiceOverlay.tsx'
+import { VoiceOverlay, voiceShadowSkirt, voiceSheetHeight, voiceSheetScale } from '../src/features/voice/VoiceOverlay.tsx'
 import { sizeOrbBuffer } from '../src/features/voice/VoiceOrb.tsx'
 
-test('the sheet leaves 15% of the space before the input, not 15% of the window', () => {
+test('the sheet covers 90% before the input and its shadow skirt completes the remaining 10% without crossing the composer', () => {
   // Pane top through the end of the message log, above the entire Composer, dock and hints.
-  expect(voiceSheetHeight(800 - 152)).toBe(550)
-  expect(voiceSheetHeight(800 - 152 - 90 - 50)).toBe(431) // a taller draft and two new rows underneath
-  expect(voiceSheetHeight(3.5)).toBeLessThanOrEqual(3.5 * 0.85)
+  expect(voiceSheetHeight(800 - 152)).toBe(583)
+  expect(voiceSheetHeight(800 - 152 - 90 - 50)).toBe(457) // a taller draft and two new rows underneath
+  expect(voiceSheetHeight(3.5)).toBeLessThanOrEqual(3.5 * 0.9)
   expect(voiceSheetHeight(-2)).toBe(0)
+
+  const area = 800 - 152
+  const skirt = voiceShadowSkirt(area)
+  expect(skirt.top).toBe(voiceSheetHeight(area) - 24)
+  expect(skirt.top + skirt.height).toBe(area)
+  expect(voiceShadowSkirt(10)).toEqual({ top: 0, height: 10 })
+  expect(voiceShadowSkirt(-5)).toEqual({ top: 0, height: 0 })
 })
 
 test('orb, transcript and gaps shrink with the sheet; orb also respects the pane width', () => {
@@ -54,6 +61,7 @@ test('the live sheet renders a short model label, the reconnect detail, and a pi
   expect(html).not.toContain('projects/fixture')
   expect(html).toContain('Reconnecting…')
   expect(html).toContain('Verifying with companion...')
+  expect(html).toContain('data-voice-shadow')
   expect(html.match(/data-voice-overlay=/g)).toHaveLength(1)
 })
 

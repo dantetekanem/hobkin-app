@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0 — 2026-12-09
+
+- Sized the frosted Voice Mode sheet to 90% of the conversation area above the input field with a soft, lightly softened downward shadow skirt completing the remaining 10% into the composer so chat text fades out cleanly while keeping the input field and agent/sub-agent dock crisp and interactive.
+
 ## 0.5.13 — 2026-12-09
 
 - **Voice Mode reliability, proxy support, and long-lived sessions**: Added optional local proxy and cloud-endpoint configuration (custom WebSocket URL, full cloud model resource paths shown as short names in the pill, Bearer header auth with env-first and direct non-shell token refresh, personal-key priority preserved, and automatic secret scrubbing). Voice Mode now reuses the window's live host connection with zero discovery round-trip, enables sliding-window context compression, session resumption, 25-second keepalive pings, quiet-turn `goAway` rotation, and automatic reconnection with client audio context recovery and microphone disconnect alerts.

@@ -22,6 +22,10 @@ import { sampleVoiceAudioLevels, useVoice } from './store.ts'
 /** Frosted flurry glass blur and translucent tint, descending gracefully over the left conversation pane. */
 const FROST_BLUR = 'blur(30px) saturate(160%)'
 const FROST_TINT = 0.68
+const SHADOW_SKIRT_BLUR = 'blur(3px)'
+const SHADOW_SKIRT_MASK = 'linear-gradient(to bottom, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.5) 55%, rgba(0,0,0,0) 100%)'
+const VOICE_SHEET_RATIO = 0.9
+const VOICE_SHEET_RADIUS_PX = 24
 const EASE_GLIDE = [0.22, 1, 0.36, 1] as const
 
 const frostArrive: Transition = { duration: 0.72, ease: EASE_GLIDE }
@@ -67,7 +71,14 @@ export function useVoicePaneRef(owner: string | undefined) {
   return pane && pane.owner === owner ? pane.ref : undefined
 }
 
-export const voiceSheetHeight = (areaAboveInput: number) => Math.floor(Math.max(0, areaAboveInput) * 0.85)
+export const voiceSheetHeight = (areaAboveInput: number) => Math.floor(Math.max(0, areaAboveInput) * VOICE_SHEET_RATIO)
+
+export function voiceShadowSkirt(areaAboveInput: number): { top: number; height: number } {
+  const area = Math.max(0, Math.floor(areaAboveInput))
+  const sheet = voiceSheetHeight(area)
+  const top = Math.max(0, sheet - VOICE_SHEET_RADIUS_PX)
+  return { top, height: Math.max(0, area - top) }
+}
 
 export function voiceSheetScale(width: number, height: number) {
   return {
@@ -126,6 +137,7 @@ export function VoiceOverlay({ topInset = false, mount, fallbackWidth }: VoiceOv
   const transcriptRef = useRef<HTMLDivElement | null>(null)
 
   const sheetRef = useRef<HTMLDivElement>(null)
+  const shadowRef = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 360, height: 420 })
   useLayoutEffect(() => {
     const sheet = sheetRef.current
@@ -135,7 +147,22 @@ export function VoiceOverlay({ topInset = false, mount, fallbackWidth }: VoiceOv
     // Its own resize accounts for changes to the composer, dock, hints and window, without watching messages.
     const log = pane.matches('[data-chat-side]') ? pane.querySelector('[data-chat-transcript-target="main:main"]') : null
     const measure = () => {
-      if (log) sheet.style.height = `${voiceSheetHeight(log.getBoundingClientRect().bottom - pane.getBoundingClientRect().top)}px`
+      const shadow = shadowRef.current
+      if (log) {
+        const area = log.getBoundingClientRect().bottom - pane.getBoundingClientRect().top
+        sheet.style.height = `${voiceSheetHeight(area)}px`
+        if (shadow) {
+          const skirt = voiceShadowSkirt(area)
+          shadow.style.top = `${skirt.top}px`
+          shadow.style.height = `${skirt.height}px`
+        }
+      } else {
+        sheet.style.height = ''
+        if (shadow) {
+          shadow.style.top = ''
+          shadow.style.height = ''
+        }
+      }
       const width = sheet.clientWidth, height = sheet.clientHeight
       setSize(prev => prev.width === width && prev.height === height ? prev : { width, height })
     }
@@ -199,6 +226,27 @@ export function VoiceOverlay({ topInset = false, mount, fallbackWidth }: VoiceOv
     <AnimatePresence>
       {open ? (
         <motion.div
+          key="voice-shadow"
+          ref={shadowRef}
+          aria-hidden="true"
+          data-voice-shadow
+          style={{
+            width: mount ? undefined : fallbackWidth,
+            backdropFilter: SHADOW_SKIRT_BLUR,
+            WebkitBackdropFilter: SHADOW_SKIRT_BLUR,
+            maskImage: SHADOW_SKIRT_MASK,
+            WebkitMaskImage: SHADOW_SKIRT_MASK,
+          }}
+          className="pointer-events-none absolute inset-x-0 top-[max(0px,calc(90%-24px))] z-[39] h-[min(100%,calc(10%+24px))] bg-gradient-to-b from-background/85 via-background/45 to-transparent"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1, transition: frostArrive }}
+          exit={{ opacity: 0, transition: frostLeave }}
+        >
+          <div className="absolute inset-0 bg-gradient-to-b from-black/28 via-black/12 to-transparent" />
+        </motion.div>
+      ) : null}
+      {open ? (
+        <motion.div
           key="voice-overlay"
           ref={sheetRef}
           style={{ width: mount ? undefined : fallbackWidth }}
@@ -206,7 +254,7 @@ export function VoiceOverlay({ topInset = false, mount, fallbackWidth }: VoiceOv
           aria-label="Hobkin Voice Mode"
           data-voice-overlay
           data-ui-drive-overlay="voice"
-          className="select-none-chrome absolute inset-x-0 top-0 z-40 flex h-[85%] flex-col overflow-hidden rounded-b-[24px] border-b border-border/70 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.22)]"
+          className="select-none-chrome absolute inset-x-0 top-0 z-40 flex h-[90%] flex-col overflow-hidden rounded-b-[24px] border-b border-border/70 shadow-[0_18px_40px_-8px_rgba(0,0,0,0.42)]"
           initial="away"
           animate="here"
           exit="away"
