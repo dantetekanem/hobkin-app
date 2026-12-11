@@ -26,6 +26,19 @@ const SAMPLE = [
   '```',
 ].join('\n')
 
+test('plain first words and finished prose skip parsing but render exactly like the full plugin path', async () => {
+  const { plainParagraph, GrowingMarkdown, drawReplyWith } = await import('../src/features/chat/markdown.ts')
+  const plain = ['Hi', 'Qué tal?  ', 'It’s done.', 'Two  spaces', '日本語のテスト', 'One (1) step, then two.', '2026 is close!']
+  const syntax = ['1. first', '42) next', '    code', 'First\n---', 'a\tb', 'Hello\0world', 'a &amp; b', 'a **test**', 'use ~/Code', 'Open /tmp/a', 'Go to WWW.example.org', 'a@b.dev', 'https://example.org', '<details>', '~~strike~~']
+  for (const text of plain) assert.equal(plainParagraph(text), text.trimEnd())
+  for (const text of syntax) assert.equal(plainParagraph(text), null, text)
+  for (const text of [...plain, ...syntax]) {
+    const full = (role: 'user' | 'assistant') => renderToStaticMarkup(drawReplyWith(text, { remarkPlugins: [], components: {} }, role))
+    assert.equal(render(text), full('user'), text)
+    assert.equal(renderToStaticMarkup(createElement(GrowingMarkdown, { text })), full('assistant'), text)
+  }
+})
+
 test('renders markdown and neutralizes html', () => {
   const html = render(SAMPLE)
   assert.match(html, /<h1[^>]*>Release plan<\/h1>/)

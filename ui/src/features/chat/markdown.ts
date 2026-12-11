@@ -97,7 +97,7 @@ const inline: Components = {
 
 const blockNames = Object.keys(BLOCKS) as (keyof typeof BLOCKS)[]
 
-const components: Components = {
+const components = {
   ...inline,
   ...Object.fromEntries(blockNames.map((tag) => [tag, styled(tag, BLOCKS[tag])])),
   // Pictures of web pages on lines of their own draw side by side, as a row of cards.
@@ -110,13 +110,24 @@ const components: Components = {
   pre: Fence,
   // A wide table scrolls by itself and never widens the conversation.
   table: ({ node: _node, ...props }) => createElement('div', { className: TABLE_WRAP }, createElement('table', { ...props, className: TABLE })),
-}
+} satisfies Components
 
 const plugins = [remarkGfm, remarkFolds, remarkFilePaths]
 const rehypePlugins = [rehypeCardLines]
 
 /** Markdown text as its elements. They depend on the text alone, so a text drawn once is kept (`markdown-kept.ts`). */
-const drawMarkdown = (text: string): ReactElement => ReactMarkdown({ remarkPlugins: plugins, rehypePlugins, components, urlTransform, children: text })
+function drawMarkdown(text: string): ReactElement {
+  const words = plainParagraph(text)
+  // Match the parser's paragraph component and key, so adding formatting keeps the first paragraph mounted.
+  if (words !== null) return createElement(Fragment, null, createElement(components.p, { key: 'p-0' }, words))
+  return ReactMarkdown({ remarkPlugins: plugins, rehypePlugins, components, urlTransform, children: text })
+}
+
+/** A single line of ordinary prose, excluding ordered lists and GFM's bare www links. Any doubt goes to Markdown. */
+export function plainParagraph(text: string): string | null {
+  if (!/^[\p{L}\p{N}][\p{L}\p{N}\p{M} ,.?!;'’“”"()-]*$/u.test(text) || /^\d+[.)]|www\./i.test(text)) return null
+  return text.trimEnd()
+}
 
 /** Renders Markdown text: a message in the conversation, a file in the viewer, a review's words. A text drawn before is not parsed again. */
 export const Markdown = memo(function Markdown({ text }: { text: string }): ReactElement {
@@ -252,6 +263,7 @@ const joined = (blocks: ReactElement[]): ReactElement => createElement(Fragment,
  */
 const BlockMarkdown = memo(function BlockMarkdown({ text, prefix, whole }: { text: string; prefix: string; whole: boolean }): ReactElement {
   if (whole) return drawnOnce(text, drawMarkdown)
+  if (!prefix) return drawMarkdown(text)
   return ReactMarkdown({ remarkPlugins: pluginsAfter(prefix), rehypePlugins, components, urlTransform, children: prefix + text })
 })
 
