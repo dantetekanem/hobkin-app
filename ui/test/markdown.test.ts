@@ -55,6 +55,21 @@ test('an evolving Markdown block keeps the same formatting as the full GFM pipel
   }
 })
 
+test('complete inline web links need no GFM extension, but bare, escaped and unfinished links still do', async () => {
+  const { needsGfm, drawReplyWith } = await import('../src/features/chat/markdown.ts')
+  const link = '[See the results](https://example.org/run-2)'
+  const simple = [link, `- Check **this** ${link}`, '![Photo](http://example.org/image.png)', `${link} and ${link}`]
+  const ambiguous = [
+    link.slice(0, -1), `\\${link}`, `- [x] ${link}`, `https://example.org ${link}`, `[a \`code\`](https://example.org)`,
+    `[${link}](other)`, `See ${link} and www.example.org`, 'foo@example.org', `~~~\n${link}`, `| ${link} |\n|---|`,
+  ]
+  for (const text of simple) assert.equal(needsGfm(text), false, text)
+  for (const text of ambiguous) assert.equal(needsGfm(text), true, text)
+  for (const text of [...simple, ...ambiguous]) {
+    assert.equal(render(text), renderToStaticMarkup(drawReplyWith(text, { remarkPlugins: [], components: {} }, 'user')), text)
+  }
+})
+
 test('renders markdown and neutralizes html', () => {
   const html = render(SAMPLE)
   assert.match(html, /<h1[^>]*>Release plan<\/h1>/)

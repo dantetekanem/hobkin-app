@@ -118,12 +118,20 @@ const plugins = [remarkGfm, ...corePlugins]
 const mightUseGfm = /[|\[~:@&\\]|www\./i
 const rehypePlugins = [rehypeCardLines]
 
+/** CommonMark already handles explicit links. Ignore only complete, simple ones when looking for GFM syntax.
+ * The original text still goes through Markdown, including the same URL and image handling. */
+const inlineWebLink = /\[[a-z0-9][a-z0-9 .-]*\]\(https?:\/\/[a-z0-9./_-]+\)/gi
+export function needsGfm(text: string): boolean {
+  if (!mightUseGfm.test(text)) return false
+  return !text.includes('](') || mightUseGfm.test(text.replace(inlineWebLink, ''))
+}
+
 /** Markdown text as its elements. They depend on the text alone, so a text drawn once is kept (`markdown-kept.ts`). */
 function drawMarkdown(text: string): ReactElement {
   const words = plainParagraph(text)
   // Match the parser's paragraph component and key, so adding formatting keeps the first paragraph mounted.
   if (words !== null) return createElement(Fragment, null, createElement(components.p, { key: 'p-0' }, words))
-  const remarkPlugins = mightUseGfm.test(text) ? plugins : corePlugins
+  const remarkPlugins = needsGfm(text) ? plugins : corePlugins
   return ReactMarkdown({ remarkPlugins, rehypePlugins, components, urlTransform, children: text })
 }
 
