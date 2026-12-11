@@ -39,6 +39,22 @@ test('plain first words and finished prose skip parsing but render exactly like 
   }
 })
 
+test('an evolving Markdown block keeps the same formatting as the full GFM pipeline', async () => {
+  const { GrowingMarkdown, drawReplyWith } = await import('../src/features/chat/markdown.ts')
+  const samples = [
+    '## Status\n\nCheck **this** and _that_ with `pnpm test`.',
+    'Read /tmp/example.ts then run `bun test`.', 'First\n---', 'Next\n\n- one\n- two',
+    '- [x] Checked', '~~removed~~', 'Name | Count\n--- | ---\nOne | 1', 'See [^1]\n\n[^1]: Footnote.',
+    'Try www.example.org', 'https://example.org', 'user@example.org', 'Go to www&#46;example.org',
+  ]
+  for (const sample of samples) {
+    for (const text of [sample.slice(0, Math.floor(sample.length / 2)), sample]) {
+      const expected = renderToStaticMarkup(drawReplyWith(text, { remarkPlugins: [], components: {} }))
+      assert.equal(renderToStaticMarkup(createElement(GrowingMarkdown, { text })), expected, text)
+    }
+  }
+})
+
 test('renders markdown and neutralizes html', () => {
   const html = render(SAMPLE)
   assert.match(html, /<h1[^>]*>Release plan<\/h1>/)

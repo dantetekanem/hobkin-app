@@ -112,7 +112,10 @@ const components = {
   table: ({ node: _node, ...props }) => createElement('div', { className: TABLE_WRAP }, createElement('table', { ...props, className: TABLE })),
 } satisfies Components
 
-const plugins = [remarkGfm, remarkFolds, remarkFilePaths]
+const corePlugins = [remarkFolds, remarkFilePaths]
+const plugins = [remarkGfm, ...corePlugins]
+// Tables, tasks, footnotes, strikethrough or bare links. Escapes and entities can spell a link too.
+const mightUseGfm = /[|\[~:@&\\]|www\./i
 const rehypePlugins = [rehypeCardLines]
 
 /** Markdown text as its elements. They depend on the text alone, so a text drawn once is kept (`markdown-kept.ts`). */
@@ -120,7 +123,8 @@ function drawMarkdown(text: string): ReactElement {
   const words = plainParagraph(text)
   // Match the parser's paragraph component and key, so adding formatting keeps the first paragraph mounted.
   if (words !== null) return createElement(Fragment, null, createElement(components.p, { key: 'p-0' }, words))
-  return ReactMarkdown({ remarkPlugins: plugins, rehypePlugins, components, urlTransform, children: text })
+  const remarkPlugins = mightUseGfm.test(text) ? plugins : corePlugins
+  return ReactMarkdown({ remarkPlugins, rehypePlugins, components, urlTransform, children: text })
 }
 
 /** A single line of ordinary prose, excluding ordered lists and GFM's bare www links. Any doubt goes to Markdown. */
