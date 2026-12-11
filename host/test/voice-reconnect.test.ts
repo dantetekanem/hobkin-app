@@ -27,8 +27,10 @@ class Keys extends GeminiKeyStore {
 class Socket extends EventEmitter {
   readyState = 1
   sent: string[] = []
+  closedCode?: number
+  closedReason?: string
   send(s: string) { this.sent.push(s) }
-  close() { this.readyState = 3; this.emit('close', 1000, Buffer.alloc(0)) }
+  close(code = 1000, reason = '') { this.readyState = 3; this.closedCode = code; this.closedReason = reason; this.emit('close', code, Buffer.from(reason)) }
   remoteClose(code: number, reason = '') { this.readyState = 3; this.emit('close', code, Buffer.from(reason)) }
   frame(obj: unknown) { this.emit('message', JSON.stringify(obj)) }
   setup() { this.emit('open'); this.frame({ setupComplete: {} }) }
@@ -184,4 +186,86 @@ test('restarting on the same window socket fences a stale companion watch even w
   assert.doesNotMatch(second.sent.join(' '), /NEW answer/); await delay(220)
   assert.match(second.sent.join(' '), /NEW answer/); assert.doesNotMatch(second.sent.join(' '), /OLD answer/)
   assert.equal(h.events().filter(e => e.type === 'tool' && e.status !== 'running').length, 1)
+})
+
+test('unpausing after audioStreamEnd rotates cleanly with resumption handle and buffers speech spoken during reconnect', async t => {
+  const h = await live(); t.after(() => h.bridge.close())
+  h.first.frame({ sessionResumptionUpdate: { newHandle: 'pause-resume-handle', resumable: true } })
+  h.control({ type: 'pause', paused: true })
+  assert.ok(h.first.sent.some((m) => JSON.parse(m).realtimeInput?.audioStreamEnd === true))
+
+  // Unmute triggers a fresh resumed stream so Gemini Live VAD never wedges after audioStreamEnd.
+  h.control({ type: 'pause', paused: false })
+  assert.equal(h.upstream.length, 2)
+  assert.equal(h.configs[1]?.resumptionHandle, 'pause-resume-handle')
+
+  // Audio spoken immediately while the resumed stream is connecting is buffered and flushed on setupComplete.
+  const pcm = Buffer.alloc(1280)
+  for (let i = 0; i < 640; i++) pcm.writeInt16LE(4000, i * 2)
+  h.ui.emit('message', pcm, true)
+  const second = h.upstream[1]!
+  assert.equal(second.sent.length, 0)
+  second.setup()
+  const audioFrames = second.sent.filter((m) => Boolean(JSON.parse(m).realtimeInput?.audio?.data))
+  assert.equal(audioFrames.length, 1, 'buffered speech flushed into the resumed stream')
+  assert.equal(h.events().filter((e) => e.type === 'phase').at(-1)?.phase, 'listening')
+})
+
+test('repeated upstream disconnects while paused park cleanly instead of killing the session, and resume reconnects immediately', async t => {
+  const h = await live(); t.after(() => h.bridge.close())
+  h.first.frame({ sessionResumptionUpdate: { newHandle: 'parked-handle', resumable: true } })
+  h.control({ type: 'pause', paused: true })
+  for (let i = 0; i < 4; i++) {
+    h.upstream.at(-1)!.remoteClose(1001, 'Idle timeout')
+    await delay(15)
+    h.upstream.at(-1)!.setup()
+  }
+  // 5th idle close while paused parks instead of failing into error.
+  h.upstream.at(-1)!.remoteClose(1001, 'Idle timeout')
+  await delay(15)
+  assert.equal(h.events().filter((e) => e.type === 'error').length, 0)
+  assert.equal(h.events().filter((e) => e.type === 'phase').at(-1)?.phase, 'paused')
+
+  // Unpausing resets the budget and reconnects immediately with the saved resumption handle.
+  const beforeUnpause = h.upstream.length
+  h.control({ type: 'pause', paused: false })
+  await tick()
+  assert.equal(h.upstream.length, beforeUnpause + 1)
+  assert.equal(h.configs.at(-1)?.resumptionHandle, 'parked-handle')
+  h.upstream.at(-1)!.setup()
+  assert.equal(h.events().filter((e) => e.type === 'phase').at(-1)?.phase, 'listening')
+})
+
+test('unresponsive upstream after clear speech rotates automatically instead of going silently deaf', async t => {
+  const h = await live({ unansweredSpeechTimeoutMs: 25 }); t.after(() => h.bridge.close())
+  h.first.frame({ sessionResumptionUpdate: { newHandle: 'vad-recovery-handle', resumable: true } })
+  // Send ~500ms of clear speech (13 x 40ms frames = 520ms at 16kHz PCM16).
+  const speech = Buffer.alloc(1280)
+  for (let i = 0; i < 640; i++) speech.writeInt16LE(6000, i * 2)
+  for (let i = 0; i < 13; i++) h.ui.emit('message', speech, true)
+  await delay(50)
+  assert.equal(h.upstream.length, 2, 'watchdog rotated the silent/wedged upstream stream')
+  assert.equal(h.configs[1]?.resumptionHandle, 'vad-recovery-handle')
+})
+
+test('window reload socket drop preserves resumption handle for resume: true, while explicit stop clears it and host close uses 1012', async t => {
+  const h = await live(); t.after(() => h.bridge.close())
+  h.first.frame({ sessionResumptionUpdate: { newHandle: 'reload-handle', resumable: true } })
+  // Simulate window reload closing the /voice socket without sending stop.
+  h.ui.close(1001, 'Reloading')
+  await tick()
+
+  const ui2 = new Socket()
+  h.bridge.handleConnection(ui2 as unknown as WebSocket)
+  ui2.emit('message', JSON.stringify({ type: 'start', resume: true, paused: true, context: { screen: 'home', openAgent: null } }), false)
+  await tick()
+  assert.equal(h.upstream.length, 2)
+  assert.equal(h.configs[1]?.resumptionHandle, 'reload-handle')
+  h.upstream[1]!.setup()
+  const ui2Events = ui2.sent.map((line) => JSON.parse(line) as VoiceHostEvent)
+  assert.equal(ui2Events.filter((e) => e.type === 'phase').at(-1)?.phase, 'paused')
+
+  // Host shutdown closes the window socket with 1012 Service Restart so UI knows to auto-reconnect.
+  h.bridge.close()
+  assert.equal(ui2.closedCode, 1012)
 })

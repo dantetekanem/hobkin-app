@@ -42,6 +42,10 @@ import {
 
 const WS_OPEN = 1
 const MAX_PCM_CHUNK_BYTES = 128 * 1024
+const MAX_RECONNECT_AUDIO_BYTES = 80 * 1024
+const RELOAD_RESUME_WINDOW_MS = 20_000
+const UNANSWERED_SPEECH_MS = 450
+const UNANSWERED_SPEECH_TIMEOUT_MS = 5_500
 const UPDATE_FLUSH_QUIET_MS = 650
 const USER_SPEECH_QUIET_MS = 2_500
 const INTERRUPT_AUDIO_GUARD_MS = 950
@@ -104,6 +108,8 @@ export interface VoiceBridgeOptions {
   healthyResetMs?: number
   goAwayGraceMs?: number
   reviewContextDebounceMs?: number
+  reloadResumeWindowMs?: number
+  unansweredSpeechTimeoutMs?: number
 }
 
 interface Delivery {
@@ -153,6 +159,12 @@ interface ActiveSession {
   socket: WebSocket
   live: GeminiLiveClient | null
   paused: boolean
+  audioStreamEnded: boolean
+  pendingAudioChunks: Buffer[]
+  pendingAudioBytes: number
+  upstreamActivitySeq: number
+  unansweredSpeechMs: number
+  unansweredSpeechTimer: ReturnType<typeof setTimeout> | null
   speaking: boolean
   userTurnInProgress: boolean
   userSpeakingUntil: number
@@ -197,6 +209,9 @@ export class VoiceBridge {
   private readonly userQuietMs: number
   private readonly toolBargeInGraceMs: number
   private readonly reviewContextDebounceMs: number
+  private readonly reloadResumeWindowMs: number
+  private readonly unansweredSpeechTimeoutMs: number
+  private recentReloadHandle: { handle: string; key: string; savedAt: number } | null = null
   private active: ActiveSession | null = null
 
   constructor(options: VoiceBridgeOptions) {
@@ -211,6 +226,8 @@ export class VoiceBridge {
     this.userQuietMs = options.userQuietMs ?? USER_SPEECH_QUIET_MS
     this.toolBargeInGraceMs = options.toolBargeInGraceMs ?? TOOL_BARGE_IN_GRACE_MS
     this.reviewContextDebounceMs = options.reviewContextDebounceMs ?? REVIEW_CONTEXT_DEBOUNCE_MS
+    this.reloadResumeWindowMs = options.reloadResumeWindowMs ?? RELOAD_RESUME_WINDOW_MS
+    this.unansweredSpeechTimeoutMs = options.unansweredSpeechTimeoutMs ?? UNANSWERED_SPEECH_TIMEOUT_MS
   }
 
   /** True while a voice session is open, so the host auto-reloader does not cut off a live call. */
@@ -232,6 +249,12 @@ export class VoiceBridge {
       watchedMainDelegations: new Map(), lastMainMessages: [],
       live: null,
       paused: false,
+      audioStreamEnded: false,
+      pendingAudioChunks: [],
+      pendingAudioBytes: 0,
+      upstreamActivitySeq: 0,
+      unansweredSpeechMs: 0,
+      unansweredSpeechTimer: null,
       speaking: false,
       userTurnInProgress: false,
       userSpeakingUntil: 0,
@@ -276,7 +299,8 @@ export class VoiceBridge {
   }
 
   close(): void {
-    if (this.active) this.teardown(this.active, 'Host closing')
+    this.recentReloadHandle = null
+    if (this.active) this.teardown(this.active, 'Host closing', 1012)
     this.keys.clear()
   }
 
@@ -438,25 +462,89 @@ export class VoiceBridge {
     this.sendEvent(session, { type: 'phase', phase, ...(detail ? { detail } : {}) })
   }
 
+  private reloadKey(options: NonNullable<ActiveSession['startOptions']>): string {
+    return JSON.stringify([
+      options.resolvedModel,
+      options.voice,
+      options.personality,
+      options.resolved.source,
+      options.resolved.wsUrl ?? '',
+    ])
+  }
+
+  private clearPendingAudio(session: ActiveSession): void {
+    session.pendingAudioChunks.length = 0
+    session.pendingAudioBytes = 0
+  }
+
+  private bufferReconnectAudio(session: ActiveSession, chunk: Buffer): void {
+    session.pendingAudioChunks.push(chunk)
+    session.pendingAudioBytes += chunk.byteLength
+    while (session.pendingAudioBytes > MAX_RECONNECT_AUDIO_BYTES && session.pendingAudioChunks.length > 0) {
+      const dropped = session.pendingAudioChunks.shift()!
+      session.pendingAudioBytes -= dropped.byteLength
+    }
+  }
+
+  private resetUpstreamWatchdog(session: ActiveSession): void {
+    if (session.unansweredSpeechTimer) {
+      clearTimeout(session.unansweredSpeechTimer)
+      session.unansweredSpeechTimer = null
+    }
+    session.unansweredSpeechMs = 0
+  }
+
+  private noteUpstreamActivity(session: ActiveSession): void {
+    session.upstreamActivitySeq += 1
+    this.resetUpstreamWatchdog(session)
+  }
+
+  private armUpstreamWatchdog(session: ActiveSession): void {
+    if (this.unansweredSpeechTimeoutMs <= 0 || session.unansweredSpeechTimer) return
+    const gen = session.liveGeneration
+    const armedSeq = session.upstreamActivitySeq
+    session.unansweredSpeechTimer = setTimeout(() => {
+      session.unansweredSpeechTimer = null
+      if (session.closed || session.liveGeneration !== gen || session.paused || session.speaking || session.reconnecting || session.blockingTools > 0 || !session.live?.isReady) {
+        return
+      }
+      if (session.upstreamActivitySeq !== armedSeq) return
+      this.log('Voice upstream stream stopped responding to speech; rotating connection.')
+      this.reconnect(session, 'Upstream voice stream stopped responding', false, true)
+    }, this.unansweredSpeechTimeoutMs)
+    session.unansweredSpeechTimer.unref?.()
+  }
+
   private handleBinaryAudio(session: ActiveSession, raw: RawData): void {
-    if (session.paused || !session.live?.isReady) return
+    if (session.paused) return
     const buffer = Buffer.isBuffer(raw)
       ? raw
       : Array.isArray(raw)
         ? Buffer.concat(raw)
         : Buffer.from(raw as ArrayBuffer)
     if (buffer.byteLength === 0 || buffer.byteLength > MAX_PCM_CHUNK_BYTES) return
+    if (!session.live?.isReady) {
+      if (session.reconnecting) this.bufferReconnectAudio(session, buffer)
+      return
+    }
 
     // Live user speech always takes priority over queued background news and can overwrite slow tools.
     const rms = pcm16BufferRms(buffer)
+    const frameMs = (buffer.byteLength / 2) * 1000 / VOICE_INPUT_RATE
     if (rms >= SOFT_SPEECH_RMS) {
       session.userSpeakingUntil = Date.now() + this.userQuietMs
       session.userTurnInProgress = true
       this.scheduleDeliveryFlush(session)
+      if (!session.speaking && session.blockingTools === 0) {
+        session.unansweredSpeechMs += frameMs
+        if (session.unansweredSpeechMs >= UNANSWERED_SPEECH_MS) {
+          this.armUpstreamWatchdog(session)
+        }
+      }
     }
     if (session.blockingTools > 0 && Date.now() - session.toolStartedAt >= this.toolBargeInGraceMs) {
       if (rms >= BARGE_IN_TOOL_RMS) {
-        session.speechMsDuringTool += (buffer.byteLength / 2) * 1000 / VOICE_INPUT_RATE
+        session.speechMsDuringTool += frameMs
         if (session.speechMsDuringTool >= (this.options.toolBargeInSpeechMs ?? BARGE_IN_TOOL_SPEECH_MS)) {
           session.speechMsDuringTool = 0
           this.handleUserInterrupt(session, 'barge_in')
@@ -497,12 +585,34 @@ export class VoiceBridge {
         session.transcript?.recordPause(session.paused)
         if (session.paused) {
           session.speaking = false
+          session.suppressAudioUntil = Date.now() + INTERRUPT_AUDIO_GUARD_MS
+          this.clearPendingAudio(session)
+          this.resetUpstreamWatchdog(session)
           this.scheduleDeliveryFlush(session)
-          session.live?.sendAudioStreamEnd()
+          if (session.live?.isReady) {
+            session.live.sendAudioStreamEnd()
+            session.audioStreamEnded = true
+          }
           this.setPhase(session, 'paused')
         } else {
-          if (session.live?.isReady) this.setPhase(session, session.blockingTools > 0 ? 'thinking' : 'listening')
-          else if (session.reconnecting) this.setPhase(session, 'connecting', 'Reconnecting…')
+          session.reconnectAttempts = 0
+          session.proxyRefreshedForReconnect = false
+          session.suppressAudioUntil = 0
+          session.userTurnInProgress = false
+          session.userSpeakingUntil = 0
+          session.speechMsDuringTool = 0
+          this.resetUpstreamWatchdog(session)
+          const neededFreshStream = session.audioStreamEnded
+          session.audioStreamEnded = false
+          if (!session.live?.isReady) {
+            if (session.reconnecting) this.setPhase(session, 'connecting', 'Reconnecting…')
+            else if (session.startOptions && !session.failed) this.reconnect(session, 'Resuming voice session', false, true)
+          } else if (neededFreshStream && session.resumptionHandle && !session.blockingTools) {
+            // Re-open with session resumption after audioStreamEnd so Gemini Live VAD never stays wedged.
+            this.reconnect(session, 'Resuming after pause', false, true)
+          } else {
+            this.setPhase(session, session.blockingTools > 0 ? 'thinking' : 'listening')
+          }
           this.scheduleDeliveryFlush(session)
         }
         return
@@ -530,6 +640,8 @@ export class VoiceBridge {
     session.suppressAudioUntil = Date.now() + INTERRUPT_AUDIO_GUARD_MS
     session.userSpeakingUntil = Date.now() + this.userQuietMs
     session.userTurnInProgress = true
+    this.clearPendingAudio(session)
+    this.resetUpstreamWatchdog(session)
     this.scheduleDeliveryFlush(session)
     session.transcript?.recordInterrupt(source, hadSpeaking, blockingTools)
     this.abortInFlightTools(session, 'user')
@@ -596,6 +708,7 @@ export class VoiceBridge {
     if (session.healthyTimer) clearTimeout(session.healthyTimer)
     if (session.reconnectTimer) clearTimeout(session.reconnectTimer)
     session.goAwayGraceTimer = session.healthyTimer = session.reconnectTimer = null
+    this.resetUpstreamWatchdog(session)
   }
 
   private abortSessionWork(session: ActiveSession): void {
@@ -603,6 +716,7 @@ export class VoiceBridge {
     session.sessionGeneration++
     session.liveGeneration++
     this.clearConnectionTimers(session)
+    this.clearPendingAudio(session)
     for (const c of session.blockingToolControllers.values()) c.abort()
     for (const lookup of session.backgroundLookups.values()) lookup.controller.abort()
     session.blockingToolControllers.clear()
@@ -629,7 +743,11 @@ export class VoiceBridge {
     }
     session.live?.close(1000, 'Restarting session')
     session.live = null
-    session.paused = false
+    session.paused = message.paused === true
+    session.audioStreamEnded = false
+    this.clearPendingAudio(session)
+    session.upstreamActivitySeq = 0
+    this.resetUpstreamWatchdog(session)
     session.speaking = false
     session.userTurnInProgress = false
     session.userSpeakingUntil = 0
@@ -720,6 +838,16 @@ export class VoiceBridge {
     }
 
     session.startOptions = { voice, personality, thinking, requestedModel: model, resolvedModel: resolveVoiceModelPath(model, resolved.model), opRef, nativeBrowser, tools, resolved }
+    if (message.resume === true && this.recentReloadHandle) {
+      const savedHandle = this.recentReloadHandle
+      this.recentReloadHandle = null
+      if (
+        savedHandle.key === this.reloadKey(session.startOptions) &&
+        Date.now() - savedHandle.savedAt <= this.reloadResumeWindowMs
+      ) {
+        session.resumptionHandle = savedHandle.handle
+      }
+    }
     this.connectUpstream(session)
   }
 
@@ -765,6 +893,8 @@ export class VoiceBridge {
             setup = true
             session.connectedAt = Date.now()
             session.reconnecting = false
+            session.audioStreamEnded = false
+            this.noteUpstreamActivity(session)
             if (session.healthyTimer) clearTimeout(session.healthyTimer)
             session.healthyTimer = setTimeout(() => {
               if (current()) resetBudget()
@@ -785,6 +915,16 @@ export class VoiceBridge {
               ...(session.transcript ? { sessionId: session.transcript.id } : {}),
             })
             this.setPhase(session, session.paused ? 'paused' : session.blockingTools ? 'thinking' : 'listening')
+            if (!session.paused && session.pendingAudioChunks.length > 0) {
+              const buffered = session.pendingAudioChunks.splice(0)
+              session.pendingAudioBytes = 0
+              for (const chunk of buffered) {
+                if (!current() || session.paused || !session.live?.isReady) break
+                session.live.sendAudioPcm16(chunk)
+              }
+            } else {
+              this.clearPendingAudio(session)
+            }
             for (const response of session.deferredResponses.values()) {
               if (session.providerCancelledTools.has(response.id)) continue
               if (handle) session.live?.sendToolResponses([response])
@@ -797,7 +937,9 @@ export class VoiceBridge {
             }
           },
           onAudio: (pcm24k) => {
-            if (!current() || session.paused) return
+            if (!current()) return
+            this.noteUpstreamActivity(session)
+            if (session.paused) return
             if (session.suppressAudioUntil > Date.now()) return
             session.suppressAudioUntil = 0
             if (!session.speaking) {
@@ -809,6 +951,7 @@ export class VoiceBridge {
           },
           onInputTranscript: (text) => {
             if (!current()) return
+            this.noteUpstreamActivity(session)
             // User is actively speaking: hold all background news and cut assistant speech immediately.
             // Do NOT abort freshly started tools on delayed ASR chunks from the triggering utterance;
             // sustained new mic speech (handleBinaryAudio) or explicit interrupt aborts running tools.
@@ -827,6 +970,7 @@ export class VoiceBridge {
           },
           onOutputTranscript: (text) => {
             if (!current()) return
+            this.noteUpstreamActivity(session)
             if (session.suppressAudioUntil > Date.now()) {
               session.transcript?.recordTranscriptChunk('assistant', text, { suppressed: true })
               return
@@ -836,6 +980,7 @@ export class VoiceBridge {
           },
           onInterrupted: () => {
             if (!current()) return
+            this.noteUpstreamActivity(session)
             const hadSpeaking = session.speaking
             const blockingTools = session.blockingTools
             session.speaking = false
@@ -849,6 +994,7 @@ export class VoiceBridge {
           },
           onTurnComplete: () => {
             if (!current()) return
+            this.noteUpstreamActivity(session)
             session.speaking = false
             session.userTurnInProgress = false
             session.suppressAudioUntil = 0
@@ -862,10 +1008,14 @@ export class VoiceBridge {
             }
           },
           onToolCallCancelled: (ids) => {
-            if (current()) this.abortInFlightTools(session, 'provider', ids)
+            if (current()) {
+              this.noteUpstreamActivity(session)
+              this.abortInFlightTools(session, 'provider', ids)
+            }
           },
           onToolCalls: (calls) => {
             if (!current()) return
+            this.noteUpstreamActivity(session)
             session.suppressAudioUntil = 0
             for (const call of calls) void this.executeSingleToolCall(session, call)
           },
@@ -901,6 +1051,7 @@ export class VoiceBridge {
 
   private providerFailure(session: ActiveSession, reason: string): void {
     this.detachUpstream(session)
+    this.clearPendingAudio(session)
     session.failed = true
     session.reconnecting = false
     this.cancelDeliveryFlush(session)
@@ -913,7 +1064,18 @@ export class VoiceBridge {
 
   private reconnect(session: ActiveSession, reason: string, refresh = false, immediate = false): void {
     const options = session.startOptions!
-    if (session.reconnectAttempts >= 4) { this.providerFailure(session, reason); return }
+    if (session.reconnectAttempts >= 4) {
+      if (session.paused) {
+        // Never kill a deliberately paused session from repeated upstream idle timeouts;
+        // park cleanly in paused state and reconnect on unpause.
+        this.detachUpstream(session)
+        session.reconnecting = false
+        this.setPhase(session, 'paused')
+        return
+      }
+      this.providerFailure(session, reason)
+      return
+    }
     this.detachUpstream(session)
     const gen = session.liveGeneration
     const current = () => !session.closed && session.liveGeneration === gen
@@ -1429,9 +1591,22 @@ export class VoiceBridge {
     session.live.sendContextNote(noteText)
   }
 
-  private teardown(session: ActiveSession, reason: string): void {
+  private teardown(session: ActiveSession, reason: string, closeCode = 1000): void {
     if (session.closed) return
     session.closed = true
+    if (reason === 'Stopped by user') {
+      this.recentReloadHandle = null
+    } else if (
+      (reason === 'Window closed voice socket' || reason === 'Window voice socket error') &&
+      session.resumptionHandle &&
+      session.startOptions
+    ) {
+      this.recentReloadHandle = {
+        handle: session.resumptionHandle,
+        key: this.reloadKey(session.startOptions),
+        savedAt: Date.now(),
+      }
+    }
     this.abortSessionWork(session)
     this.cancelReviewSync(session)
     session.pendingReviewSync = null
@@ -1442,7 +1617,7 @@ export class VoiceBridge {
     if (this.active === session) this.active = null
     if (session.socket.readyState === WS_OPEN) {
       try {
-        session.socket.close(1000, reason)
+        session.socket.close(closeCode, reason)
       } catch {
         // Already closing.
       }

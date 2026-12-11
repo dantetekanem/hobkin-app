@@ -335,7 +335,17 @@ export interface VoiceReviewCursorEvent {
 
 /** Control frames sent from the window to the host `/voice` WebSocket. */
 export type VoiceClientEvent =
-  | { type: 'start'; voice?: VoiceName; thinking?: VoiceThinkingLevel; personality?: string; model?: string; opRef?: string; context?: VoiceActiveContext }
+  | {
+      type: 'start'
+      voice?: VoiceName
+      thinking?: VoiceThinkingLevel
+      personality?: string
+      model?: string
+      opRef?: string
+      context?: VoiceActiveContext
+      resume?: boolean
+      paused?: boolean
+    }
   | { type: 'context'; context: VoiceActiveContext }
   | { type: 'pause'; paused: boolean }
   | { type: 'interrupt' }

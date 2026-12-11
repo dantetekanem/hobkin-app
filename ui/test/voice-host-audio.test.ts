@@ -6,7 +6,7 @@ import { createSession } from '../src/features/review/state/session.ts'
 import { registerActiveReviewSession } from '../src/features/review/state/live-session.ts'
 import { shownPlaces } from '../src/features/review/state/cursor.ts'
 import { VoiceAudioEngine } from '../src/features/voice/audio.ts'
-import { resolveVoiceHostAddress, useVoice } from '../src/features/voice/store.ts'
+import { prepareVoiceForReload, resolveVoiceHostAddress, restoreVoiceAfterReload, useVoice } from '../src/features/voice/store.ts'
 import { clearCachedHostAddress, getCachedHostAddress, getLiveHostAddress, hostStore, startHostConnection } from '../src/lib/host/client.ts'
 import { memoryStorage } from '../src/features/review/state/memory.ts'
 import type { Review } from '#shared/review/types.ts'
@@ -40,21 +40,26 @@ test('voice resolves the confirmed main address or reload hint without discovery
 
 class Track extends EventTarget {
   enabled = true
+  muted = false
+  readyState: 'live' | 'ended' = 'live'
   stopped = 0
-  stop() { this.stopped++; this.dispatchEvent(new Event('ended')) }
+  stop() { this.stopped++; this.readyState = 'ended'; this.dispatchEvent(new Event('ended')) }
+  setMuted(muted: boolean) { this.muted = muted; this.dispatchEvent(new Event(muted ? 'mute' : 'unmute')) }
 }
 
 const node = () => ({ connect() {}, disconnect() {}, gain: { value: 1, cancelScheduledValues() {}, setValueAtTime() {}, linearRampToValueAtTime() {} } })
 class Context extends EventTarget {
   static latest: Context
+  static made: Context[] = []
   state = 'running'
   currentTime = 0
   sampleRate = 16_000
   destination = node()
   resumes = 0
   processor = { ...node(), onaudioprocess: null as ((e: { inputBuffer: { getChannelData(): Float32Array } }) => void) | null }
-  constructor() { super(); Context.latest = this }
+  constructor() { super(); Context.latest = this; Context.made.push(this) }
   suspend() { this.state = 'suspended'; this.dispatchEvent(new Event('statechange')) }
+  interrupt() { this.state = 'interrupted'; this.dispatchEvent(new Event('statechange')) }
   async resume() { this.resumes++; this.state = 'running' }
   async close() { this.state = 'closed' }
   createGain = node
@@ -70,30 +75,105 @@ class Context extends EventTarget {
 }
 function audioFixture() {
   const tracks: Track[] = []
+  Context.made = []
+  const mediaDevices = Object.assign(new EventTarget(), {
+    failNext: false as boolean | Error,
+    getUserMedia: async () => {
+      if (mediaDevices.failNext) {
+        const err = mediaDevices.failNext instanceof Error ? mediaDevices.failNext : Object.assign(new Error('No mic'), { name: 'NotAllowedError' })
+        throw err
+      }
+      const track = new Track(); tracks.push(track)
+      return { getTracks: () => [track], getAudioTracks: () => [track] }
+    },
+  })
   const ctor = override(globalThis, 'AudioContext', Context)
-  const nav = override(globalThis, 'navigator', { mediaDevices: { getUserMedia: async () => {
-    const track = new Track(); tracks.push(track)
-    return { getTracks: () => [track], getAudioTracks: () => [track] }
-  } } })
-  return { tracks, restore: () => { nav(); ctor() } }
+  const nav = override(globalThis, 'navigator', { mediaDevices })
+  return { tracks, mediaDevices, restore: () => { nav(); ctor() } }
 }
 
-test('suspended audio resumes only when unpaused and the mic reports unexpected disconnection once', async () => {
+test('suspended or WebKit-interrupted audio resumes only when unpaused, recovers transient mic drops, and reports permanent disconnection once', async () => {
   const fixture = audioFixture()
   let ends = 0
-  const make = () => new VoiceAudioEngine({ onPcmChunk() {}, onMicEnded: () => { ends++ } })
+  const mutedEvents: boolean[] = []
+  const sent: ArrayBuffer[] = []
+  const make = () => new VoiceAudioEngine({
+    onPcmChunk(chunk) { sent.push(chunk) },
+    onMicEnded: () => { ends++ },
+    onMicMutedChange: (muted) => mutedEvents.push(muted),
+    captureWatchdogMs: 0,
+    micRecoveryRetryMs: 0,
+  })
   const audio = make(), intentional = make()
   try {
     await audio.start()
     const ctx = Context.latest
+    // Both standard suspended and Apple WebKit 'interrupted' states resume when unpaused.
     ctx.suspend(); assert.equal(ctx.resumes, 1)
-    audio.setPaused(true); ctx.suspend(); assert.equal(ctx.resumes, 1)
-    audio.setPaused(false); assert.equal(ctx.resumes, 2)
-    fixture.tracks[0]!.dispatchEvent(new Event('ended'))
-    assert.equal(ends, 1); assert.equal(ctx.state, 'closed'); assert.equal(fixture.tracks[0]!.stopped, 1)
+    ctx.interrupt(); assert.equal(ctx.resumes, 2)
+    // Software pause never toggles track.enabled (avoids WKWebView CoreAudio stall) and stays suspended while paused.
+    audio.setPaused(true)
+    assert.equal(fixture.tracks[0]!.enabled, true)
     ctx.suspend(); assert.equal(ctx.resumes, 2)
+    ctx.interrupt(); assert.equal(ctx.resumes, 2)
+    audio.setPaused(false); assert.equal(ctx.resumes, 3)
+    ctx.frame(0.1)
+    assert.equal(sent.length, 1, 'audio resumes immediately after unpause')
+
+    // Hardware mute -> unmute keeps the session alive, reports mute status, and resumes interrupted audio.
+    fixture.tracks[0]!.setMuted(true)
+    ctx.interrupt()
+    fixture.tracks[0]!.setMuted(false)
+    assert.deepEqual(mutedEvents, [true, false])
+    assert.equal(ctx.resumes, 4)
+
+    // Transient unexpected track end recovers seamlessly when a microphone is available.
+    fixture.tracks[0]!.readyState = 'ended'
+    fixture.tracks[0]!.dispatchEvent(new Event('ended'))
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(ends, 0)
+    assert.equal(fixture.tracks.length, 2, 'reacquired a fresh microphone track')
+    assert.equal(ctx.state, 'running')
+
+    // Permanent disconnection (no microphone available) tears down cleanly and reports once.
+    fixture.mediaDevices.failNext = true
+    fixture.tracks[1]!.readyState = 'ended'
+    fixture.tracks[1]!.dispatchEvent(new Event('ended'))
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(ends, 1); assert.equal(ctx.state, 'closed'); assert.equal(fixture.tracks[1]!.stopped, 1)
+    ctx.suspend(); assert.equal(ctx.resumes, 4)
+
+    fixture.mediaDevices.failNext = false
     await intentional.start(); intentional.stop(); assert.equal(ends, 1)
   } finally { audio.stop(); intentional.stop(); fixture.restore() }
+})
+
+test('capture watchdog rebuilds a silently stalled AudioContext and mic graph after unpause', async () => {
+  const fixture = audioFixture()
+  const sent: ArrayBuffer[] = []
+  const audio = new VoiceAudioEngine({
+    onPcmChunk(chunk) { sent.push(chunk) },
+    captureWatchdogMs: 20,
+    micRecoveryRetryMs: 0,
+  })
+  try {
+    await audio.start()
+    const firstCtx = Context.latest
+    firstCtx.frame(0.1)
+    assert.equal(sent.length, 1)
+    audio.setPaused(true)
+    audio.setPaused(false)
+    // Simulate WKWebView silently delivering zero capture callbacks after unpause.
+    await new Promise<void>((resolve) => setTimeout(resolve, 30))
+    const rebuiltCount = Context.made.length
+    assert.ok(rebuiltCount >= 2, 'watchdog rebuilt the stalled AudioContext')
+    assert.equal(fixture.tracks.length, rebuiltCount, 'watchdog reacquired the microphone')
+    Context.latest.frame(0.1)
+    assert.equal(sent.length, 2, 'rebuilt audio graph delivers PCM frames again')
+    // Once frames flow again, the watchdog disarms and stops rebuilding.
+    await new Promise<void>((resolve) => setTimeout(resolve, 35))
+    assert.equal(Context.made.length, rebuiltCount)
+  } finally { audio.stop(); fixture.restore() }
 })
 
 test('only sustained speech during actual assistant playback triggers a local barge-in and echo is gated during playback', async () => {
@@ -147,7 +227,7 @@ class Socket {
   readyState = 0
   sent: string[] = []
   onopen: (() => void | Promise<void>) | null = null
-  onclose: (() => void) | null = null
+  onclose: ((event?: { code?: number; reason?: string }) => void) | null = null
   onerror: (() => void) | null = null
   onmessage: ((event: {data: string}) => void) | null = null
   private didClose!: () => void
@@ -155,7 +235,7 @@ class Socket {
   url: string
   constructor(url: string) { this.url = url; Socket.made.push(this) }
   send(message: string) { this.sent.push(message) }
-  close() { this.readyState = 3; this.onclose?.(); this.didClose() }
+  close(code?: number, reason?: string) { this.readyState = 3; this.onclose?.(code !== undefined ? { code, reason } : undefined); this.didClose() }
   receive(message: object) { this.onmessage?.({data: JSON.stringify(message)}) }
   async open() { this.readyState = 1; await this.onopen?.() }
 }
@@ -234,10 +314,15 @@ test('voice follows the main hello, invalidates only a failed hint, and tears do
     tool('ask_companion', 'c', 'running'); voice.onerror?.()
     assert.equal(useVoice.getState().verifyingCompanion, false); assert.equal(f.tracks.at(-1)!.stopped, 1)
     assert.deepEqual(getCachedHostAddress(), replacement, 'a ready voice socket failing does not invalidate its host')
-    await useVoice.getState().retry(); f.tracks.at(-1)!.dispatchEvent(new Event('ended'))
+    await useVoice.getState().retry()
+    f.mediaDevices.failNext = true
+    f.tracks.at(-1)!.readyState = 'ended'
+    f.tracks.at(-1)!.dispatchEvent(new Event('ended'))
+    await new Promise<void>((resolve) => setImmediate(resolve))
     assert.equal(useVoice.getState().phase, 'error'); assert.equal(useVoice.getState().errorCode, 'network')
-    assert.equal(useVoice.getState().error, 'Microphone disconnected. Reconnect your microphone and try again.')
+    assert.match(useVoice.getState().error ?? '', /Microphone permission was denied|Microphone disconnected/i)
     assert.equal(latest().readyState, 3)
+    f.mediaDevices.failNext = false
     const restoreCtor = override(globalThis, 'WebSocket', class { static OPEN = 1; constructor() { throw Error('invalid socket') } })
     try {
       await useVoice.getState().retry()
@@ -256,5 +341,82 @@ test('voice follows the main hello, invalidates only a failed hint, and tears do
   } finally {
     useVoice.getState().end(); release?.(); useVoice.setState(prior, true); hostStore.setState(priorHost, true)
     unregister(); stop(); useView.setState(priorView, true); reviewMemory.setState(priorMemory, true); Socket.made = []; restore.reverse().forEach((undo) => undo()); f.restore()
+  }
+})
+
+test('voice survives host restart (1012), pause/resume across reconnects, and window reload handoff without auto-starting after end', async () => {
+  const f = audioFixture(), storage = memoryStorage()
+  const selector = 'http://localhost/?host=5432'
+  let address = first
+  const restore = [
+    override(globalThis, 'location', new URL(selector)),
+    override(globalThis, 'sessionStorage', storage),
+    override(globalThis, 'WebSocket', Socket),
+    override(globalThis, '__HOBKIN_HOST__', () => address),
+  ]
+  const prior = useVoice.getState(), priorHost = hostStore.getState(), priorView = useView.getState()
+  const latest = () => Socket.made.at(-1)!
+  const ready = { type: 'ready', model: 'gemini-4-live', thinking: 'medium', voice: 'tars', keySource: 'zshrc' }
+  try {
+    await useVoice.getState().start()
+    const sock1 = latest(); await sock1.open(); sock1.receive(ready); sock1.receive({ type: 'phase', phase: 'listening' })
+    assert.equal(useVoice.getState().phase, 'listening')
+
+    // Pause -> stale 'speaking' host phase cannot clobber local paused state; unpause works even during reconnect.
+    useVoice.getState().togglePause()
+    assert.equal(useVoice.getState().paused, true)
+    assert.equal(useVoice.getState().phase, 'paused')
+    sock1.receive({ type: 'phase', phase: 'speaking' })
+    assert.equal(useVoice.getState().phase, 'paused')
+    sock1.receive({ type: 'phase', phase: 'connecting', detail: 'Reconnecting…' })
+    assert.equal(useVoice.getState().phase, 'connecting')
+    useVoice.getState().togglePause()
+    assert.equal(useVoice.getState().paused, false)
+    assert.equal(JSON.parse(sock1.sent.at(-1)!).type, 'pause')
+    assert.equal(JSON.parse(sock1.sent.at(-1)!).paused, false)
+    sock1.receive({ type: 'phase', phase: 'paused' }) // stale pre-unpause frame ignored
+    assert.equal(useVoice.getState().phase, 'listening')
+
+    // Host restart close (1012) keeps the microphone alive and auto-reconnects to the new host address with resume: true.
+    const micCountBeforeHostRestart = f.tracks.length
+    address = replacement
+    sock1.close(1012, 'Host closing')
+    assert.equal(useVoice.getState().open, true)
+    assert.equal(useVoice.getState().phase, 'connecting')
+    assert.equal(f.tracks.at(-1)!.stopped, 0, 'microphone stays alive across host restart')
+    await new Promise<void>((resolve) => setTimeout(resolve, 300))
+    const sock2 = latest()
+    assert.notEqual(sock2, sock1)
+    assert.equal(f.tracks.length, micCountBeforeHostRestart, 'did not tear down and recreate the mic on host restart')
+    await sock2.open()
+    assert.equal(JSON.parse(sock2.sent[0]!).resume, true)
+    sock2.receive(ready); sock2.receive({ type: 'phase', phase: 'listening' })
+    assert.equal(useVoice.getState().phase, 'listening')
+
+    // Window reload handoff preserves active/paused state without sending stop, then restores once after reload.
+    useVoice.getState().togglePause()
+    assert.equal(prepareVoiceForReload(), true)
+    assert.ok(!sock2.sent.some((m) => JSON.parse(m).type === 'stop'), 'reload must not send stop to host')
+    // Simulate fresh reloaded window state.
+    useVoice.setState({ open: false, phase: 'idle', paused: false })
+    assert.equal(restoreVoiceAfterReload(), true)
+    await new Promise<void>((resolve) => setTimeout(resolve, 20))
+    const sock3 = latest()
+    await sock3.open()
+    const resumedStart = JSON.parse(sock3.sent[0]!)
+    assert.equal(resumedStart.type, 'start')
+    assert.equal(resumedStart.resume, true)
+    assert.equal(resumedStart.paused, true)
+    assert.equal(useVoice.getState().paused, true)
+    // One-shot: a second restore does nothing.
+    assert.equal(restoreVoiceAfterReload(), false)
+
+    // Explicit end clears any reload handoff so reloading after closing never auto-starts voice.
+    useVoice.getState().end()
+    assert.equal(prepareVoiceForReload(), false)
+    assert.equal(restoreVoiceAfterReload(), false)
+  } finally {
+    useVoice.getState().end(); useVoice.setState(prior, true); hostStore.setState(priorHost, true)
+    useView.setState(priorView, true); Socket.made = []; restore.reverse().forEach((undo) => undo()); f.restore()
   }
 })

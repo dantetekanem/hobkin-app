@@ -12,14 +12,15 @@ class HobkinVoiceCaptureProcessor extends AudioWorkletProcessor {
     this.outIndex = 0
     this.phase = 0
     this.lastSample = 0
+    this.hasLastSample = false
     this.paused = false
     this.port.onmessage = (event) => {
       if (event.data && typeof event.data.paused === 'boolean') {
         this.paused = event.data.paused
-        if (this.paused) {
-          this.outIndex = 0
-          this.phase = 0
-        }
+        this.outIndex = 0
+        this.phase = 0
+        this.lastSample = 0
+        this.hasLastSample = false
       }
     }
   }
@@ -40,13 +41,14 @@ class HobkinVoiceCaptureProcessor extends AudioWorkletProcessor {
       while (pos < channel.length) {
         const idx = Math.floor(pos)
         const frac = pos - idx
-        const a = idx === 0 && pos < 1 ? this.lastSample : channel[idx]
+        const a = idx === 0 && pos < 1 && this.hasLastSample ? this.lastSample : channel[idx]
         const b = idx + 1 < channel.length ? channel[idx + 1] : channel[idx]
         this.pushSample(a + (b - a) * frac)
         pos += ratio
       }
       this.phase = pos - channel.length
       this.lastSample = channel[channel.length - 1]
+      this.hasLastSample = true
     }
     return true
   }

@@ -28,6 +28,9 @@ import type { HostAddress } from '@/lib/host/connection.ts'
 import { QUIET_AUDIO_LEVELS, VoiceAudioEngine, type AudioLevels } from './audio.ts'
 
 const PREFS_KEY = 'hobkin-voice-prefs'
+const RELOAD_HANDOFF_KEY = 'hobkin-voice-reload-handoff'
+const RELOAD_HANDOFF_TTL_MS = 15_000
+const HOST_RECONNECT_DELAYS_MS = [250, 500, 1_000, 2_000, 3_000, 4_000] as const
 const MAX_TRANSCRIPT_ITEMS = 24
 const MAX_TOOL_ITEMS = 4
 
@@ -127,6 +130,11 @@ function activeContextNow(readAllReviewProgress: () => Record<string, VoiceRevie
   }
 }
 
+export interface VoiceStartOptions {
+  paused?: boolean
+  resume?: boolean
+}
+
 export interface VoiceState {
   open: boolean
   enabled: boolean
@@ -138,6 +146,7 @@ export interface VoiceState {
   phase: VoicePhase
   statusDetail: string | null
   paused: boolean
+  micMuted: boolean
   error: string | null
   errorCode: 'missing_key' | 'disabled' | 'provider' | 'network' | null
   keySource: VoiceKeySource | null
@@ -153,7 +162,7 @@ export interface VoiceState {
   loadConfig: () => Promise<VoiceConfigView | null>
   saveConfig: (change: VoiceConfigChange) => Promise<VoiceConfigView | null>
   toggle: () => void
-  start: () => Promise<void>
+  start: (options?: VoiceStartOptions) => Promise<void>
   retry: () => Promise<void>
   togglePause: () => void
   interrupt: () => void
@@ -165,42 +174,108 @@ export interface VoiceState {
   setSettingsOpen: (open: boolean) => void
 }
 
-// Runtime handles live outside React state so 60fps audio/orb sampling causes zero re-renders.
-let activeSocket: WebSocket | null = null
-let activeAudio: VoiceAudioEngine | null = null
-let unsubscribeContext: (() => void) | null = null
-let sessionGeneration = 0
-const activeCompanionIds = new Set<string>()
-let providerReady = false
-let lineCounter = 0
+interface VoiceRuntime {
+  store?: ReturnType<typeof createVoiceStore>
+  activeSocket: WebSocket | null
+  activeAudio: VoiceAudioEngine | null
+  unsubscribeContext: (() => void) | null
+  unsubscribeHostLink: (() => void) | null
+  hostReconnectTimer: ReturnType<typeof setTimeout> | null
+  hostReconnectAttempt: number
+  sessionGeneration: number
+  activeCompanionIds: Set<string>
+  providerReady: boolean
+  lineCounter: number
+  lifecycleBound: boolean
+}
+
+// Persist runtime handles and store on globalThis so Vite HMR never drops or leaks an active voice session.
+const voiceHolder = globalThis as { __hobkinVoice?: VoiceRuntime }
+const runtime: VoiceRuntime = (voiceHolder.__hobkinVoice ??= {
+  activeSocket: null,
+  activeAudio: null,
+  unsubscribeContext: null,
+  unsubscribeHostLink: null,
+  hostReconnectTimer: null,
+  hostReconnectAttempt: 0,
+  sessionGeneration: 0,
+  activeCompanionIds: new Set<string>(),
+  providerReady: false,
+  lineCounter: 0,
+  lifecycleBound: false,
+})
+
+function writeReloadHandoff(paused: boolean): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(RELOAD_HANDOFF_KEY, JSON.stringify({ v: 1, paused, at: Date.now() }))
+    }
+  } catch {
+    // Storage unavailable.
+  }
+}
+
+function clearReloadHandoff(): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(RELOAD_HANDOFF_KEY)
+    }
+  } catch {
+    // Storage unavailable.
+  }
+}
+
+function consumeReloadHandoff(): { paused: boolean } | null {
+  try {
+    if (typeof sessionStorage === 'undefined') return null
+    const raw = sessionStorage.getItem(RELOAD_HANDOFF_KEY)
+    if (!raw) return null
+    sessionStorage.removeItem(RELOAD_HANDOFF_KEY)
+    const parsed = JSON.parse(raw) as { v?: unknown; paused?: unknown; at?: unknown }
+    if (parsed?.v !== 1 || typeof parsed.at !== 'number' || !Number.isFinite(parsed.at)) return null
+    const age = Date.now() - parsed.at
+    if (age > RELOAD_HANDOFF_TTL_MS || age < -5_000) return null
+    return { paused: parsed.paused === true }
+  } catch {
+    return null
+  }
+}
 
 export function sampleVoiceAudioLevels(): AudioLevels {
-  return activeAudio ? activeAudio.sampleLevels() : QUIET_AUDIO_LEVELS
+  return runtime.activeAudio ? runtime.activeAudio.sampleLevels() : QUIET_AUDIO_LEVELS
 }
 
 function sendControl(message: VoiceClientEvent): void {
-  if (activeSocket && activeSocket.readyState === WebSocket.OPEN) {
+  if (runtime.activeSocket && runtime.activeSocket.readyState === WebSocket.OPEN) {
     try {
-      activeSocket.send(JSON.stringify(message))
+      runtime.activeSocket.send(JSON.stringify(message))
     } catch {
       // Socket closed concurrently.
     }
   }
 }
 
-function cleanupTransport(): void {
-  activeCompanionIds.clear()
-  providerReady = false
-  unsubscribeContext?.()
-  unsubscribeContext = null
-  if (activeSocket) {
-    const sock = activeSocket
-    activeSocket = null
+function clearHostReconnect(): void {
+  if (runtime.hostReconnectTimer) {
+    clearTimeout(runtime.hostReconnectTimer)
+    runtime.hostReconnectTimer = null
+  }
+  runtime.unsubscribeHostLink?.()
+  runtime.unsubscribeHostLink = null
+}
+
+function detachSocketOnly(sendStop: boolean): void {
+  runtime.providerReady = false
+  runtime.unsubscribeContext?.()
+  runtime.unsubscribeContext = null
+  if (runtime.activeSocket) {
+    const sock = runtime.activeSocket
+    runtime.activeSocket = null
     sock.onopen = null
     sock.onmessage = null
     sock.onerror = null
     sock.onclose = null
-    if (sock.readyState === WebSocket.OPEN) {
+    if (sendStop && sock.readyState === WebSocket.OPEN) {
       try {
         sock.send(JSON.stringify({ type: 'stop' } satisfies VoiceClientEvent))
       } catch {
@@ -208,14 +283,21 @@ function cleanupTransport(): void {
       }
     }
     try {
-      sock.close(1000, 'Voice closed')
+      sock.close(1000, sendStop ? 'Voice closed' : 'Voice reloading')
     } catch {
       // Already closing.
     }
   }
-  if (activeAudio) {
-    const audio = activeAudio
-    activeAudio = null
+}
+
+function cleanupTransport(sendStop = true): void {
+  runtime.activeCompanionIds.clear()
+  runtime.hostReconnectAttempt = 0
+  clearHostReconnect()
+  detachSocketOnly(sendStop)
+  if (runtime.activeAudio) {
+    const audio = runtime.activeAudio
+    runtime.activeAudio = null
     audio.stop()
   }
 }
@@ -227,7 +309,7 @@ function appendTranscript(lines: TranscriptLine[], role: 'user' | 'assistant', c
     return [...lines.slice(0, -1), { ...last, text: last.text + chunk }]
   }
   const finalized = lines.map((line) => (line.final ? line : { ...line, final: true }))
-  const next: TranscriptLine = { id: `vt-${++lineCounter}`, role, text: chunk, final: false }
+  const next: TranscriptLine = { id: `vt-${++runtime.lineCounter}`, role, text: chunk, final: false }
   return [...finalized, next].slice(-MAX_TRANSCRIPT_ITEMS)
 }
 
@@ -243,7 +325,8 @@ function upsertTool(tools: VoiceToolActivity[], incoming: VoiceToolActivity): Vo
 
 const initialPrefs = loadPrefs()
 
-export const useVoice = create<VoiceState>((set, get) => ({
+function createVoiceStore() {
+  return create<VoiceState>((set, get) => ({
   open: false,
   enabled: true,
   saveTranscripts: true,
@@ -254,6 +337,7 @@ export const useVoice = create<VoiceState>((set, get) => ({
   phase: 'idle',
   statusDetail: null,
   paused: false,
+  micMuted: false,
   error: null,
   errorCode: null,
   keySource: null,
@@ -323,15 +407,19 @@ export const useVoice = create<VoiceState>((set, get) => ({
     void get().start()
   },
 
-  start: async () => {
-    const gen = ++sessionGeneration
+  start: async (options) => {
+    const gen = ++runtime.sessionGeneration
+    const startPaused = options?.paused === true
+    const startResume = options?.resume === true
+    clearReloadHandoff()
     cleanupTransport()
 
     set({
       open: true,
       phase: 'connecting',
-      statusDetail: 'Starting microphone…',
-      paused: false,
+      statusDetail: startResume ? 'Reconnecting voice…' : 'Starting microphone…',
+      paused: startPaused,
+      micMuted: false,
       error: null,
       errorCode: null,
       keySource: null,
@@ -342,32 +430,43 @@ export const useVoice = create<VoiceState>((set, get) => ({
     })
 
     const fail = (error: string, errorCode: NonNullable<VoiceState['errorCode']> = 'network') => {
-      if (gen !== sessionGeneration) return
-      ++sessionGeneration // Also cancels pending microphone permission, worklet load, and host lookup.
+      if (gen !== runtime.sessionGeneration) return
+      ++runtime.sessionGeneration // Also cancels pending microphone permission, worklet load, and host lookup.
+      clearReloadHandoff()
       cleanupTransport()
-      set({ phase: 'error', error, errorCode, statusDetail: null, verifyingCompanion: false })
+      set({ phase: 'error', error, errorCode, statusDetail: null, micMuted: false, verifyingCompanion: false })
     }
     const audio = new VoiceAudioEngine({
       onPcmChunk: (buffer) => {
-        if (gen !== sessionGeneration || !providerReady || get().paused) return
-        if (activeSocket && activeSocket.readyState === WebSocket.OPEN) {
-          activeSocket.send(buffer)
+        if (gen !== runtime.sessionGeneration || !runtime.providerReady || get().paused) return
+        if (runtime.activeSocket && runtime.activeSocket.readyState === WebSocket.OPEN) {
+          runtime.activeSocket.send(buffer)
         }
       },
       onPlaybackIdle: () => {
-        if (gen !== sessionGeneration) return
+        if (gen !== runtime.sessionGeneration) return
         const state = get()
         if (state.phase === 'speaking' && !state.paused) {
-          set({ phase: 'listening', statusDetail: null })
+          set({ phase: 'listening', statusDetail: state.micMuted ? 'Microphone muted by system' : null })
         }
       },
       onMicEnded: (reason) => fail(reason),
+      onMicMutedChange: (micMuted) => {
+        if (gen !== runtime.sessionGeneration) return
+        set((state) => ({
+          micMuted,
+          ...(!state.paused && state.phase === 'listening'
+            ? { statusDetail: micMuted ? 'Microphone muted by system' : null }
+            : {}),
+        }))
+      },
       onBargeIn: () => {
-        if (gen !== sessionGeneration) return
+        if (gen !== runtime.sessionGeneration) return
         get().interrupt()
       },
     })
-    activeAudio = audio
+    runtime.activeAudio = audio
+    if (startPaused) audio.setPaused(true)
 
     try {
       await audio.start()
@@ -375,193 +474,267 @@ export const useVoice = create<VoiceState>((set, get) => ({
       fail(error instanceof Error ? error.message : String(error))
       return
     }
-    if (gen !== sessionGeneration) {
+    if (gen !== runtime.sessionGeneration) {
       audio.stop()
       return
     }
 
-    set({ statusDetail: 'Connecting to Hobkin host…' })
-    const address = await resolveVoiceHostAddress({ current: () => gen === sessionGeneration })
-    if (gen !== sessionGeneration) return
-    if (!address) {
-      fail('Hobkin host is not connected. Wait for the green status dot and try again.')
-      return
-    }
-
-    let socket: WebSocket
-    try {
-      socket = new WebSocket(`${address.url}/voice?token=${encodeURIComponent(address.token)}`)
-    } catch {
-      clearCachedHostAddress(address)
-      fail('Could not open the voice connection. Please try again.')
-      return
-    }
-    socket.binaryType = 'arraybuffer'
-    activeSocket = socket
-
-    socket.onopen = async () => {
-      // Keep review hydration/graph code off the normal window startup path.
-      const modules = await Promise.all([import('@/features/review/state/context.tsx'), import('@/features/review/state/memory.ts')]).catch(() => null)
-      if (gen !== sessionGeneration || activeSocket !== socket) return
-      if (!modules) return fail('Could not load the voice context. Please try again.')
-      const [{ reviewMemory }, { reviewProgressReader }] = modules
-      const homeNow = () => {
-        const home = confirmedHomeForAddress(address)
-        return home ? `host:${home}` : null
+    const scheduleHostReconnect = (reason: string) => {
+      if (gen !== runtime.sessionGeneration) return
+      const attempt = runtime.hostReconnectAttempt++
+      if (attempt >= HOST_RECONNECT_DELAYS_MS.length) {
+        fail(reason)
+        return
       }
-      const { readAllReviewProgress, subscribeReviewProgress } = reviewProgressReader(reviewMemory, homeNow)
-      const { voice, thinking, personality, model, opRef } = get()
-      const initialContext = activeContextNow(readAllReviewProgress, homeNow())
-      let lastContextKey = JSON.stringify(initialContext)
-      let pending = false
-      const push = () => {
-        pending = false
-        if (gen !== sessionGeneration || activeSocket !== socket) return
-        const nextContext = activeContextNow(readAllReviewProgress, homeNow())
-        const key = JSON.stringify(nextContext)
-        if (key === lastContextKey) return
-        lastContextKey = key
-        sendControl({ type: 'context', context: nextContext })
+      clearHostReconnect()
+      const delayMs = HOST_RECONNECT_DELAYS_MS[attempt]!
+      let triggered = false
+      const runReconnect = () => {
+        if (triggered || gen !== runtime.sessionGeneration) return
+        triggered = true
+        clearHostReconnect()
+        void openVoiceSocket(true, true)
       }
-      // One move updates memory, seen marks, then the mounted cursor synchronously. Send only its final state.
-      const pushContextIfChanged = () => {
-        if (!pending) { pending = true; queueMicrotask(push) }
-      }
-      const stops = [
-        useView.subscribe(pushContextIfChanged), remembered.subscribe(pushContextIfChanged), subscribeActiveReviewState(pushContextIfChanged), subscribeReviewProgress(pushContextIfChanged),
-        hostStore.subscribe((state, before) => { if (state.epoch !== before.epoch || state.link !== before.link) pushContextIfChanged() }),
-      ]
-      unsubscribeContext = () => stops.forEach((stop) => stop())
-      sendControl({
-        type: 'start',
-        voice,
-        thinking,
-        personality: sanitizeVoicePersonality(personality),
-        model,
-        ...(opRef.trim() ? { opRef: opRef.trim() } : {}),
-        context: initialContext,
+      runtime.unsubscribeHostLink = hostStore.subscribe((state, before) => {
+        if (state.link === 'open' && (before.link !== 'open' || state.epoch !== before.epoch)) {
+          runReconnect()
+        }
       })
+      runtime.hostReconnectTimer = setTimeout(runReconnect, delayMs)
+      runtime.hostReconnectTimer.unref?.()
     }
 
-    socket.onmessage = (event) => {
-      if (gen !== sessionGeneration || activeSocket !== socket) return
-      if (event.data instanceof ArrayBuffer) {
-        activeAudio?.enqueuePcm24k(event.data)
+    const openVoiceSocket = async (resumeFlag: boolean, recoveringHost: boolean): Promise<void> => {
+      if (gen !== runtime.sessionGeneration) return
+      set({
+        phase: 'connecting',
+        statusDetail: recoveringHost ? 'Reconnecting to Hobkin host…' : 'Connecting to Hobkin host…',
+      })
+      const address = await resolveVoiceHostAddress({ current: () => gen === runtime.sessionGeneration })
+      if (gen !== runtime.sessionGeneration) return
+      if (!address) {
+        if (recoveringHost) {
+          scheduleHostReconnect('Voice connection closed.')
+          return
+        }
+        fail('Hobkin host is not connected. Wait for the green status dot and try again.')
         return
       }
-      let message: VoiceHostEvent
+
+      let socket: WebSocket
       try {
-        message = JSON.parse(String(event.data)) as VoiceHostEvent
+        socket = new WebSocket(`${address.url}/voice?token=${encodeURIComponent(address.token)}`)
       } catch {
+        clearCachedHostAddress(address)
+        if (recoveringHost) {
+          scheduleHostReconnect('Could not open the voice connection. Please try again.')
+          return
+        }
+        fail('Could not open the voice connection. Please try again.')
         return
       }
-      switch (message.type) {
-        case 'ready':
-          providerReady = true
-          set({
-            model: message.model,
-            voice: message.voice,
-            thinking: message.thinking ?? get().thinking,
-            keySource: message.keySource,
-            error: null,
-            errorCode: null,
-          })
-          return
-        case 'phase':
-          set({ phase: message.phase, statusDetail: message.detail ?? null })
-          return
-        case 'transcript':
-          set((state) => ({ transcript: appendTranscript(state.transcript, message.role, message.text) }))
-          return
-        case 'tool':
-          if (message.name === 'ask_companion') {
-            if (message.status === 'running') activeCompanionIds.add(message.id)
-            else activeCompanionIds.delete(message.id)
-          }
-          set((state) => ({
-            tools: upsertTool(state.tools, { id: message.id, name: message.name, summary: message.summary, status: message.status, background: message.background }),
-            verifyingCompanion: activeCompanionIds.size > 0,
-          }))
-          return
-        case 'navigate': {
-          const view = useView.getState()
-          if (message.action === 'close-voice') {
-            get().end()
-          } else if (message.action === 'close-canvas') {
-            view.closeCanvasPlace()
-          } else if (message.action === 'close-review') {
-            view.closeReview()
-          } else if (message.action === 'close-settings') {
-            view.closeSettings()
-          } else if (message.action === 'close-agent') {
-            view.closeAgentCanvas()
-          } else if (message.action === 'back') {
-            view.back()
-          } else if (message.action === 'close-current') {
-            if (view.screen === 'canvas') view.closeCanvasPlace()
-            else if (view.screen === 'review') view.closeReview()
-            else if (view.screen === 'agent') view.closeAgentCanvas()
-            else view.leave()
-          } else if (message.actionId) {
-            view.openMenuScreen('actions')
-            remembered.setState({ action: message.actionId })
-          } else if (message.reviewId) {
-            view.openReviewFor(message.reviewId)
-          } else if (message.agentId) {
-            view.openAgentCanvas(message.agentId)
-          } else if (message.screen === 'canvas') {
-            view.openCanvasPlace()
-          } else if (message.screen === 'settings') {
-            if (view.screen !== 'settings') view.toggleSettings()
-          } else if (message.screen === 'integrations') {
-            if (view.screen !== 'integrations') view.toggleIntegrations()
-          } else if (message.screen === 'skills' || message.screen === 'extensions' || message.screen === 'memory') {
-            if (view.screen !== message.screen) view.togglePage(message.screen)
-          } else if (
-            message.screen === 'home' ||
-            message.screen === 'reports' ||
-            message.screen === 'routines' ||
-            message.screen === 'actions' ||
-            message.screen === 'work'
-          ) {
-            view.openMenuScreen(message.screen)
-          } else if (message.screen) {
-            view.openScreen(message.screen)
-          }
+      socket.binaryType = 'arraybuffer'
+      runtime.activeSocket = socket
+
+      socket.onopen = async () => {
+        // Keep review hydration/graph code off the normal window startup path.
+        const modules = await Promise.all([import('@/features/review/state/context.tsx'), import('@/features/review/state/memory.ts')]).catch(() => null)
+        if (gen !== runtime.sessionGeneration || runtime.activeSocket !== socket) return
+        if (!modules) return fail('Could not load the voice context. Please try again.')
+        const [{ reviewMemory }, { reviewProgressReader }] = modules
+        const homeNow = () => {
+          const home = confirmedHomeForAddress(address)
+          return home ? `host:${home}` : null
+        }
+        const { readAllReviewProgress, subscribeReviewProgress } = reviewProgressReader(reviewMemory, homeNow)
+        const { voice, thinking, personality, model, opRef, paused } = get()
+        const initialContext = activeContextNow(readAllReviewProgress, homeNow())
+        let lastContextKey = JSON.stringify(initialContext)
+        let pending = false
+        const push = () => {
+          pending = false
+          if (gen !== runtime.sessionGeneration || runtime.activeSocket !== socket) return
+          const nextContext = activeContextNow(readAllReviewProgress, homeNow())
+          const key = JSON.stringify(nextContext)
+          if (key === lastContextKey) return
+          lastContextKey = key
+          sendControl({ type: 'context', context: nextContext })
+        }
+        // One move updates memory, seen marks, then the mounted cursor synchronously. Send only its final state.
+        const pushContextIfChanged = () => {
+          if (!pending) { pending = true; queueMicrotask(push) }
+        }
+        const stops = [
+          useView.subscribe(pushContextIfChanged), remembered.subscribe(pushContextIfChanged), subscribeActiveReviewState(pushContextIfChanged), subscribeReviewProgress(pushContextIfChanged),
+          hostStore.subscribe((state, before) => { if (state.epoch !== before.epoch || state.link !== before.link) pushContextIfChanged() }),
+        ]
+        runtime.unsubscribeContext?.()
+        runtime.unsubscribeContext = () => stops.forEach((stop) => stop())
+        sendControl({
+          type: 'start',
+          voice,
+          thinking,
+          personality: sanitizeVoicePersonality(personality),
+          model,
+          ...(opRef.trim() ? { opRef: opRef.trim() } : {}),
+          ...(resumeFlag ? { resume: true } : {}),
+          ...(paused ? { paused: true } : {}),
+          context: initialContext,
+        })
+      }
+
+      socket.onmessage = (event) => {
+        if (gen !== runtime.sessionGeneration || runtime.activeSocket !== socket) return
+        if (event.data instanceof ArrayBuffer) {
+          runtime.activeAudio?.enqueuePcm24k(event.data)
           return
         }
-        case 'reviewCursor': {
-          const view = useView.getState()
-          if (view.screen !== 'review' || view.openReview !== message.reviewId) {
-            view.openReviewFor(message.reviewId)
-          }
-          applyVoiceReviewCursor(message)
+        let message: VoiceHostEvent
+        try {
+          message = JSON.parse(String(event.data)) as VoiceHostEvent
+        } catch {
           return
         }
-        case 'interrupted':
-          activeAudio?.flushOutput()
-          set((state) => ({
-            transcript: state.transcript.map((line) => (line.final ? line : { ...line, final: true })),
-          }))
+        switch (message.type) {
+          case 'ready':
+            runtime.providerReady = true
+            runtime.hostReconnectAttempt = 0
+            clearHostReconnect()
+            set({
+              model: message.model,
+              voice: message.voice,
+              thinking: message.thinking ?? get().thinking,
+              keySource: message.keySource,
+              error: null,
+              errorCode: null,
+            })
+            return
+          case 'phase': {
+            const current = get()
+            // Keep local pause intent authoritative against delayed in-flight host phase frames.
+            if (current.paused && message.phase !== 'paused' && message.phase !== 'connecting' && message.phase !== 'error') {
+              return
+            }
+            if (!current.paused && message.phase === 'paused') {
+              return
+            }
+            const detail = message.detail ?? (message.phase === 'listening' && current.micMuted ? 'Microphone muted by system' : null)
+            set({ phase: message.phase, statusDetail: detail })
+            return
+          }
+          case 'transcript':
+            set((state) => ({ transcript: appendTranscript(state.transcript, message.role, message.text) }))
+            return
+          case 'tool':
+            if (message.name === 'ask_companion') {
+              if (message.status === 'running') runtime.activeCompanionIds.add(message.id)
+              else runtime.activeCompanionIds.delete(message.id)
+            }
+            set((state) => ({
+              tools: upsertTool(state.tools, { id: message.id, name: message.name, summary: message.summary, status: message.status, background: message.background }),
+              verifyingCompanion: runtime.activeCompanionIds.size > 0,
+            }))
+            return
+          case 'navigate': {
+            const view = useView.getState()
+            if (message.action === 'close-voice') {
+              get().end()
+            } else if (message.action === 'close-canvas') {
+              view.closeCanvasPlace()
+            } else if (message.action === 'close-review') {
+              view.closeReview()
+            } else if (message.action === 'close-settings') {
+              view.closeSettings()
+            } else if (message.action === 'close-agent') {
+              view.closeAgentCanvas()
+            } else if (message.action === 'back') {
+              view.back()
+            } else if (message.action === 'close-current') {
+              if (view.screen === 'canvas') view.closeCanvasPlace()
+              else if (view.screen === 'review') view.closeReview()
+              else if (view.screen === 'agent') view.closeAgentCanvas()
+              else view.leave()
+            } else if (message.actionId) {
+              view.openMenuScreen('actions')
+              remembered.setState({ action: message.actionId })
+            } else if (message.reviewId) {
+              view.openReviewFor(message.reviewId)
+            } else if (message.agentId) {
+              view.openAgentCanvas(message.agentId)
+            } else if (message.screen === 'canvas') {
+              view.openCanvasPlace()
+            } else if (message.screen === 'settings') {
+              if (view.screen !== 'settings') view.toggleSettings()
+            } else if (message.screen === 'integrations') {
+              if (view.screen !== 'integrations') view.toggleIntegrations()
+            } else if (message.screen === 'skills' || message.screen === 'extensions' || message.screen === 'memory') {
+              if (view.screen !== message.screen) view.togglePage(message.screen)
+            } else if (
+              message.screen === 'home' ||
+              message.screen === 'reports' ||
+              message.screen === 'routines' ||
+              message.screen === 'actions' ||
+              message.screen === 'work'
+            ) {
+              view.openMenuScreen(message.screen)
+            } else if (message.screen) {
+              view.openScreen(message.screen)
+            }
+            return
+          }
+          case 'reviewCursor': {
+            const view = useView.getState()
+            if (view.screen !== 'review' || view.openReview !== message.reviewId) {
+              view.openReviewFor(message.reviewId)
+            }
+            applyVoiceReviewCursor(message)
+            return
+          }
+          case 'interrupted':
+            runtime.activeAudio?.flushOutput()
+            set((state) => ({
+              transcript: state.transcript.map((line) => (line.final ? line : { ...line, final: true })),
+            }))
+            return
+          case 'turnComplete':
+            set((state) => ({
+              transcript: state.transcript.map((line) => (line.final ? line : { ...line, final: true })),
+            }))
+            return
+          case 'error':
+            fail(message.message, message.code ?? 'provider')
+            return
+        }
+      }
+
+      const connectionFailed = (reason: string) => {
+        if (gen !== runtime.sessionGeneration || runtime.activeSocket !== socket) return
+        if (!runtime.providerReady) clearCachedHostAddress(address)
+        if (recoveringHost) {
+          detachSocketOnly(false)
+          scheduleHostReconnect(reason)
           return
-        case 'turnComplete':
-          set((state) => ({
-            transcript: state.transcript.map((line) => (line.final ? line : { ...line, final: true })),
-          }))
+        }
+        fail(reason)
+      }
+      socket.onerror = () => connectionFailed('Could not reach Hobkin’s voice bridge. Please try again.')
+      socket.onclose = (event) => {
+        if (gen !== runtime.sessionGeneration || runtime.activeSocket !== socket) return
+        const code = typeof event?.code === 'number' ? event.code : 0
+        const recoverable = runtime.providerReady && (code === 1012 || code === 1001 || code === 1006)
+        if (recoverable) {
+          clearCachedHostAddress(address)
+          detachSocketOnly(false)
+          runtime.activeCompanionIds.clear()
+          set({ phase: 'connecting', statusDetail: 'Reconnecting to Hobkin host…', verifyingCompanion: false })
+          scheduleHostReconnect('Voice connection closed.')
           return
-        case 'error':
-          fail(message.message, message.code ?? 'provider')
-          return
+        }
+        connectionFailed('Voice connection closed.')
       }
     }
 
-    const connectionFailed = (reason: string) => {
-      if (gen !== sessionGeneration || activeSocket !== socket) return
-      if (!providerReady) clearCachedHostAddress(address)
-      fail(reason)
-    }
-    socket.onerror = () => connectionFailed('Could not reach Hobkin’s voice bridge. Please try again.')
-    socket.onclose = () => connectionFailed('Voice connection closed.')
+    await openVoiceSocket(startResume, startResume)
   },
 
   retry: async () => {
@@ -570,36 +743,43 @@ export const useVoice = create<VoiceState>((set, get) => ({
 
   togglePause: () => {
     const state = get()
-    if (!state.open || state.phase === 'idle' || state.phase === 'error' || state.phase === 'connecting') return
+    if (!state.open || state.phase === 'idle' || state.phase === 'error') return
+    if (!state.paused && state.phase === 'connecting') return
     const nextPaused = !state.paused
-    activeAudio?.setPaused(nextPaused)
+    runtime.activeAudio?.setPaused(nextPaused)
     sendControl({ type: 'pause', paused: nextPaused })
     set({
       paused: nextPaused,
-      phase: nextPaused ? 'paused' : 'listening',
-      statusDetail: nextPaused ? 'Microphone paused' : null,
+      phase: nextPaused ? 'paused' : (runtime.providerReady ? 'listening' : 'connecting'),
+      statusDetail: nextPaused
+        ? 'Microphone paused'
+        : runtime.providerReady
+          ? (state.micMuted ? 'Microphone muted by system' : null)
+          : 'Reconnecting…',
     })
   },
 
   interrupt: () => {
     const state = get()
-    if (!state.open || state.phase === 'error' || !providerReady) return
-    activeAudio?.flushOutput()
+    if (!state.open || state.phase === 'error' || !runtime.providerReady) return
+    runtime.activeAudio?.flushOutput()
     sendControl({ type: 'interrupt' })
     if (!state.paused) {
-      set({ phase: 'listening', statusDetail: null })
+      set({ phase: 'listening', statusDetail: state.micMuted ? 'Microphone muted by system' : null })
     }
   },
 
   end: () => {
-    sessionGeneration += 1
-    cleanupTransport()
+    runtime.sessionGeneration += 1
+    clearReloadHandoff()
+    cleanupTransport(true)
     set({
       open: false,
       phase: 'idle',
       verifyingCompanion: false,
       statusDetail: null,
       paused: false,
+      micMuted: false,
       error: null,
       errorCode: null,
       settingsOpen: false,
@@ -633,3 +813,49 @@ export const useVoice = create<VoiceState>((set, get) => ({
 
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
 }))
+}
+
+export const useVoice = (runtime.store ??= createVoiceStore())
+
+/** Preserves an active Voice Mode session across a window reload (Cmd+R or Vite full reload) without sending stop. */
+export function prepareVoiceForReload(): boolean {
+  const state = useVoice.getState()
+  if (!state.open || state.phase === 'idle' || state.phase === 'error') {
+    clearReloadHandoff()
+    return false
+  }
+  writeReloadHandoff(state.paused)
+  runtime.sessionGeneration += 1
+  cleanupTransport(false)
+  return true
+}
+
+/** Reopens an active Voice Mode session immediately after a window reload; no-op on fresh launch or CLI preview. */
+export function restoreVoiceAfterReload(): boolean {
+  const handoff = consumeReloadHandoff()
+  if (!handoff) return false
+  const state = useVoice.getState()
+  if (state.open || (state.configLoaded && !state.enabled)) return false
+  void state.start({ paused: handoff.paused, resume: true })
+  return true
+}
+
+if (!runtime.lifecycleBound && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  runtime.lifecycleBound = true
+  const onUnload = () => {
+    prepareVoiceForReload()
+  }
+  const onWake = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+    const state = useVoice.getState()
+    if (state.open && !state.paused && state.phase !== 'idle' && state.phase !== 'error') {
+      runtime.activeAudio?.ensureActive()
+    }
+  }
+  window.addEventListener('pagehide', onUnload)
+  window.addEventListener('beforeunload', onUnload)
+  window.addEventListener('focus', onWake)
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onWake)
+  }
+}

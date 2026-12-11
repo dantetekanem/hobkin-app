@@ -37,7 +37,7 @@ import { useSplit } from '@/features/canvas-panel/use-board.ts'
 import { VoiceOverlay, VoicePaneContext } from '@/features/voice/VoiceOverlay.tsx'
 import { useAgentBesideReview } from '@/features/review/agent/agent-store.ts'
 import { useNeedsSignIn } from '@/features/signin/SignInGate.tsx'
-import { useVoice } from '@/features/voice/store.ts'
+import { restoreVoiceAfterReload, useVoice } from '@/features/voice/store.ts'
 import { lazyScreen } from './lazy-screen.ts'
 import { UpdateNotice } from '@/features/update/UpdateNotice.tsx'
 
@@ -85,6 +85,7 @@ export function Frame() {
     }] })),
   }), [])
   useEffect(watchPresentationAttributes, [])
+  useEffect(() => { restoreVoiceAfterReload() }, [])
 
   return (
     <MotionConfig reducedMotion={movement === 'still' ? 'always' : movement === 'lively' ? 'never' : 'user'}>

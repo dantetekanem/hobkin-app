@@ -186,7 +186,7 @@ test('query auth enables proactive audio on supported models and skips it when u
   disabled.client.close()
 })
 
-test('keepalive starts after setup, pings every 25 seconds, and stops on local close, remote close, or error', (t) => {
+test('keepalive starts after setup, pings every 25 seconds, detects dead sockets without pong, and stops on local close, remote close, or error', (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] })
   try {
     for (const stop of ['local', 'remote', 'error']) {
@@ -205,6 +205,21 @@ test('keepalive starts after setup, pings every 25 seconds, and stops on local c
       assert.equal(socket.pings, 1)
       client.close()
     }
+    // A healthy socket answering pong keeps pinging; a dead socket missing pong fails on the next interval.
+    const errors: string[] = []
+    const { client, socket } = create({ callbacks: { ...callbacks, onError: (msg) => errors.push(msg) } })
+    socket.receive({ setupComplete: {} })
+    t.mock.timers.tick(25_000)
+    assert.equal(socket.pings, 1)
+    socket.emit('pong')
+    t.mock.timers.tick(25_000)
+    assert.equal(socket.pings, 2)
+    assert.equal(errors.length, 0)
+    // No pong before the next tick -> detected as timed out.
+    t.mock.timers.tick(25_000)
+    assert.equal(errors.length, 1)
+    assert.match(errors[0]!, /keepalive/i)
+    client.close()
   } finally { t.mock.timers.reset() }
 })
 

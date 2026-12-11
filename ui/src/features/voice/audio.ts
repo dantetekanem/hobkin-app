@@ -70,15 +70,26 @@ export function pcm16Rms(bytes: ArrayBuffer): number {
  * Sustained echo-cancelled speech threshold (~160 ms of 40 ms PCM frames) to cut assistant audio
  * immediately on the client without waiting for a server round-trip.
  */
-const BARGE_IN_RMS_THRESHOLD = 0.065
+const BARGE_IN_RMS_THRESHOLD = 0.11
+const BARGE_IN_OUTPUT_RATIO = 0.35
 const BARGE_IN_SAMPLES = VOICE_INPUT_RATE * 0.16
 const BARGE_IN_COOLDOWN_MS = 350
 /** Acoustic reverb tail after playback stops where low-level speaker echo is still gated. */
 const ECHO_TAIL_SEC = 0.18
 const MAX_BARGE_IN_PREROLL_CHUNKS = 6
+const DEFAULT_CAPTURE_WATCHDOG_MS = 1_500
+const DEFAULT_MIC_RECOVERY_RETRY_MS = 350
+const WATCHDOG_WINDOW_MS = 60_000
+const MAX_WATCHDOG_RECOVERIES = 4
+const CONTEXT_RESUME_TIMEOUT_MS = 350
+
+function isContextInactive(context: AudioContext | null): boolean {
+  const state = context?.state as string | undefined
+  return state === 'suspended' || state === 'interrupted'
+}
 
 function readAnalyserBands(analyser: AnalyserNode | null, scratch: Uint8Array<ArrayBuffer>): { energy: number; bass: number; mid: number; treble: number } {
-  if (!analyser) return { energy: 0, bass: 0, mid: 0, treble: 0 }
+  if (!analyser || typeof analyser.getByteFrequencyData !== 'function') return { energy: 0, bass: 0, mid: 0, treble: 0 }
   analyser.getByteFrequencyData(scratch)
   const n = scratch.length
   if (n === 0) return { energy: 0, bass: 0, mid: 0, treble: 0 }
@@ -100,10 +111,25 @@ function readAnalyserBands(analyser: AnalyserNode | null, scratch: Uint8Array<Ar
   return { energy, bass, mid, treble }
 }
 
+function formatMicError(error: unknown, fallback: string): { message: string; retryable: boolean } {
+  const name = error instanceof Error ? error.name : ''
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+    return {
+      message: 'Microphone permission was denied. Enable Microphone access for hobkin in macOS System Settings → Privacy & Security.',
+      retryable: false,
+    }
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return { message: 'No microphone input device was found.', retryable: true }
+  }
+  return { message: error instanceof Error && error.message ? error.message : fallback, retryable: true }
+}
+
 /**
  * Full-duplex Web Audio engine for Hobkin Voice Mode.
  * Captures echo-cancelled microphone audio as 16 kHz PCM16, plays streaming 24 kHz PCM16 responses
- * gaplessly with instant barge-in flushing, and exposes real-time 3-band FFT telemetry for the orb.
+ * gaplessly with instant barge-in flushing, recovers across macOS/WKWebView mute, audio interruption,
+ * device changes, and capture stalls, and exposes real-time 3-band FFT telemetry for the orb.
  */
 export class VoiceAudioEngine {
   private context: AudioContext | null = null
@@ -120,25 +146,87 @@ export class VoiceAudioEngine {
   private nextPlayTime = 0
   private echoGateUntil = 0
   private paused = false
+  private hardwareMuted = false
   private closed = false
   private speechSamples = 0
   private lastBargeInAt = 0
+  private captureSeq = 0
   private bargeInPreroll: ArrayBuffer[] = []
+  private captureWatchdogTimer: ReturnType<typeof setTimeout> | null = null
+  private watchdogRecoveries: number[] = []
+  private recoveryPromise: Promise<boolean> | null = null
+  private unlockBound = false
+  private deviceChangeBound = false
+  private readonly captureWatchdogMs: number
+  private readonly micRecoveryRetryMs: number
   private readonly inputScratch = new Uint8Array(new ArrayBuffer(128))
   private readonly outputScratch = new Uint8Array(new ArrayBuffer(128))
   private readonly onPcmChunk: (chunk: ArrayBuffer) => void
   private readonly onPlaybackIdle?: () => void
   private readonly onBargeIn?: () => void
   private readonly onMicEnded?: (reason: string) => void
+  private readonly onMicMutedChange?: (muted: boolean) => void
 
-  private resumeIfSuspended = () => {
-    if (!this.closed && !this.paused && this.context?.state === 'suspended') void this.context.resume().catch(() => {})
+  private onContextStateChange = () => {
+    if (this.closed || this.paused) return
+    const state = this.context?.state as string | undefined
+    if (state === 'running') {
+      this.removeUnlockListeners()
+      this.armCaptureWatchdog()
+      return
+    }
+    if (state === 'suspended' || state === 'interrupted') {
+      this.resumeIfSuspended()
+    }
+  }
+
+  private onUnlockGesture = () => {
+    if (this.closed || this.paused) {
+      this.removeUnlockListeners()
+      return
+    }
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+    this.resumeIfSuspended()
+  }
+
+  private onDeviceChange = () => {
+    if (this.closed || this.paused) return
+    if (!this.stream || this.hasEndedTracks() || !this.context || this.context.state === 'closed') {
+      void this.recoverMic('Microphone disconnected. Reconnect your microphone and try again.')
+      return
+    }
+    this.resumeIfSuspended()
+    this.armCaptureWatchdog()
+  }
+
+  private micMuted = () => {
+    if (this.closed) return
+    const tracks = this.stream?.getAudioTracks() ?? []
+    const muted = tracks.length > 0 && tracks.every((track) => (track as MediaStreamTrack & { muted?: boolean }).muted === true)
+    if (!muted) return
+    this.hardwareMuted = true
+    this.speechSamples = 0
+    this.bargeInPreroll.length = 0
+    this.clearCaptureWatchdog()
+    this.onMicMutedChange?.(true)
+  }
+
+  private micUnmuted = () => {
+    if (this.closed) return
+    this.hardwareMuted = false
+    this.onMicMutedChange?.(false)
+    if (this.paused) return
+    if (!this.stream || this.hasEndedTracks() || !this.context || this.context.state === 'closed') {
+      void this.recoverMic('Microphone disconnected. Reconnect your microphone and try again.')
+      return
+    }
+    this.resumeIfSuspended()
+    this.armCaptureWatchdog()
   }
 
   private micEnded = () => {
     if (this.closed) return
-    this.stop()
-    this.onMicEnded?.('Microphone disconnected. Reconnect your microphone and try again.')
+    void this.recoverMic('Microphone disconnected. Reconnect your microphone and try again.')
   }
 
   constructor(options: {
@@ -146,15 +234,382 @@ export class VoiceAudioEngine {
     onPlaybackIdle?: () => void
     onBargeIn?: () => void
     onMicEnded?: (reason: string) => void
+    onMicMutedChange?: (muted: boolean) => void
+    captureWatchdogMs?: number
+    micRecoveryRetryMs?: number
   }) {
     this.onPcmChunk = options.onPcmChunk
     this.onPlaybackIdle = options.onPlaybackIdle
     this.onBargeIn = options.onBargeIn
     this.onMicEnded = options.onMicEnded
+    this.onMicMutedChange = options.onMicMutedChange
+    this.captureWatchdogMs = options.captureWatchdogMs ?? DEFAULT_CAPTURE_WATCHDOG_MS
+    this.micRecoveryRetryMs = options.micRecoveryRetryMs ?? DEFAULT_MIC_RECOVERY_RETRY_MS
+  }
+
+  private hasEndedTracks(stream: MediaStream | null = this.stream): boolean {
+    if (!stream) return true
+    const tracks = stream.getAudioTracks()
+    return tracks.length === 0 || tracks.some((track) => track.readyState === 'ended')
+  }
+
+  private resumeIfSuspended(): void {
+    if (this.closed || this.paused) return
+    const context = this.context
+    if (!context || !isContextInactive(context)) return
+    this.ensureUnlockListeners()
+    void context.resume().then(() => {
+      if (!this.closed && this.context === context && context.state === 'running') {
+        this.removeUnlockListeners()
+      }
+    }).catch(() => {})
+  }
+
+  private async resumeContext(timeoutMs = CONTEXT_RESUME_TIMEOUT_MS): Promise<void> {
+    const context = this.context
+    if (this.closed || this.paused || !context || !isContextInactive(context)) return
+    let timer: ReturnType<typeof setTimeout> | null = null
+    try {
+      const attempt = Promise.resolve(context.resume()).catch(() => {})
+      if (timeoutMs > 0) {
+        await Promise.race([
+          attempt,
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, timeoutMs)
+            timer.unref?.()
+          }),
+        ])
+      } else {
+        await attempt
+      }
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+    if (!this.closed && !this.paused && this.context === context) {
+      if (isContextInactive(context)) this.ensureUnlockListeners()
+      else this.removeUnlockListeners()
+    }
+  }
+
+  private ensureUnlockListeners(): void {
+    if (this.unlockBound || this.closed) return
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
+    this.unlockBound = true
+    window.addEventListener('pointerdown', this.onUnlockGesture, { capture: true, passive: true })
+    window.addEventListener('keydown', this.onUnlockGesture, { capture: true, passive: true })
+    window.addEventListener('focus', this.onUnlockGesture, { passive: true })
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', this.onUnlockGesture)
+    }
+  }
+
+  private removeUnlockListeners(): void {
+    if (!this.unlockBound) return
+    this.unlockBound = false
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('pointerdown', this.onUnlockGesture, true)
+      window.removeEventListener('keydown', this.onUnlockGesture, true)
+      window.removeEventListener('focus', this.onUnlockGesture)
+    }
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', this.onUnlockGesture)
+    }
+  }
+
+  private bindDeviceChange(): void {
+    if (this.deviceChangeBound || this.closed) return
+    if (typeof navigator === 'undefined' || typeof navigator.mediaDevices?.addEventListener !== 'function') return
+    this.deviceChangeBound = true
+    navigator.mediaDevices.addEventListener('devicechange', this.onDeviceChange)
+  }
+
+  private unbindDeviceChange(): void {
+    if (!this.deviceChangeBound) return
+    this.deviceChangeBound = false
+    if (typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.removeEventListener === 'function') {
+      navigator.mediaDevices.removeEventListener('devicechange', this.onDeviceChange)
+    }
+  }
+
+  private clearCaptureWatchdog(): void {
+    if (this.captureWatchdogTimer) {
+      clearTimeout(this.captureWatchdogTimer)
+      this.captureWatchdogTimer = null
+    }
+  }
+
+  private armCaptureWatchdog(): void {
+    this.clearCaptureWatchdog()
+    if (this.closed || this.paused || this.hardwareMuted || this.captureWatchdogMs <= 0) return
+    const armedSeq = this.captureSeq
+    this.captureWatchdogTimer = setTimeout(() => {
+      this.captureWatchdogTimer = null
+      if (this.closed || this.paused || this.hardwareMuted) return
+      if (this.captureSeq !== armedSeq) return
+      const now = Date.now()
+      this.watchdogRecoveries = this.watchdogRecoveries.filter((at) => now - at < WATCHDOG_WINDOW_MS)
+      if (this.watchdogRecoveries.length >= MAX_WATCHDOG_RECOVERIES) return
+      this.watchdogRecoveries.push(now)
+      void this.recoverMic('Microphone stopped delivering audio. Reconnect your microphone and try again.', { rebuildContext: true })
+    }, this.captureWatchdogMs)
+    this.captureWatchdogTimer.unref?.()
+  }
+
+  private bindStreamTracks(stream: MediaStream): void {
+    for (const track of stream.getAudioTracks()) {
+      track.addEventListener('ended', this.micEnded)
+      track.addEventListener('mute', this.micMuted)
+      track.addEventListener('unmute', this.micUnmuted)
+    }
+    const tracks = stream.getAudioTracks()
+    this.hardwareMuted = tracks.length > 0 && tracks.every((track) => (track as MediaStreamTrack & { muted?: boolean }).muted === true)
+  }
+
+  private detachAndStopStream(stream: MediaStream | null): void {
+    if (!stream) return
+    for (const track of stream.getAudioTracks()) {
+      track.removeEventListener('ended', this.micEnded)
+      track.removeEventListener('mute', this.micMuted)
+      track.removeEventListener('unmute', this.micUnmuted)
+    }
+    for (const track of stream.getTracks()) {
+      try {
+        track.stop()
+      } catch {
+        // Track already stopped.
+      }
+    }
+  }
+
+  private async requestMicStream(): Promise<MediaStream> {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      throw new Error('Microphone access is unavailable in this window. Rebuild the Mac app to include microphone permission.')
+    }
+    return navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: 1,
+      },
+      video: false,
+    })
+  }
+
+  private async attachCaptureGraph(context: AudioContext, stream: MediaStream): Promise<void> {
+    const micSource = context.createMediaStreamSource(stream)
+    const inputAnalyser = context.createAnalyser()
+    inputAnalyser.fftSize = 256
+    inputAnalyser.smoothingTimeConstant = 0.7
+    micSource.connect(inputAnalyser)
+    this.micSource = micSource
+    this.inputAnalyser = inputAnalyser
+
+    const silentSink = this.silentSink ?? (() => {
+      const sink = context.createGain()
+      sink.gain.value = 0
+      sink.connect(context.destination)
+      this.silentSink = sink
+      return sink
+    })()
+
+    if (typeof context.audioWorklet?.addModule === 'function') {
+      try {
+        await context.audioWorklet.addModule('/voice-worklet.js')
+        if (this.closed || this.context !== context) return
+        const worklet = new AudioWorkletNode(context, 'hobkin-voice-capture', {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          channelCount: 1,
+          processorOptions: { targetRate: VOICE_INPUT_RATE },
+        })
+        worklet.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
+          if (event.data instanceof ArrayBuffer) {
+            this.handleCapturedPcm(event.data)
+          }
+        }
+        if (this.paused) worklet.port.postMessage({ paused: true })
+        micSource.connect(worklet)
+        worklet.connect(silentSink)
+        this.workletNode = worklet
+        return
+      } catch {
+        if (this.closed || this.context !== context) return
+        // Fall through to ScriptProcessorNode fallback when AudioWorklet cannot load.
+      }
+    }
+
+    const processor = context.createScriptProcessor(2048, 1, 1)
+    processor.onaudioprocess = (event) => {
+      if (this.closed || this.paused) return
+      const mono = event.inputBuffer.getChannelData(0)
+      this.handleCapturedPcm(downsampleToPcm16(mono, context.sampleRate, VOICE_INPUT_RATE))
+    }
+    micSource.connect(processor)
+    processor.connect(silentSink)
+    this.fallbackNode = processor
+  }
+
+  private setupOutputChain(context: AudioContext): void {
+    const outputGain = context.createGain()
+    outputGain.gain.value = 1
+    const outputAnalyser = context.createAnalyser()
+    outputAnalyser.fftSize = 256
+    outputAnalyser.smoothingTimeConstant = 0.72
+    outputGain.connect(outputAnalyser)
+    outputAnalyser.connect(context.destination)
+    this.outputGain = outputGain
+    this.outputAnalyser = outputAnalyser
+  }
+
+  private teardownAudioGraph(): void {
+    this.flushOutput()
+    try {
+      this.workletNode?.disconnect()
+      this.fallbackNode?.disconnect()
+      this.micSource?.disconnect()
+      this.inputAnalyser?.disconnect()
+      this.outputGain?.disconnect()
+      this.outputAnalyser?.disconnect()
+      this.silentSink?.disconnect()
+    } catch {
+      // Nodes already disconnected.
+    }
+    this.workletNode = null
+    this.fallbackNode = null
+    this.micSource = null
+    this.inputAnalyser = null
+    this.outputAnalyser = null
+    this.outputGain = null
+    this.silentSink = null
+    if (this.context) {
+      this.context.removeEventListener('statechange', this.onContextStateChange)
+      if (this.context.state !== 'closed') {
+        void this.context.close().catch(() => {})
+      }
+      this.context = null
+    }
+  }
+
+  private async recoverMic(failReason: string, options?: { rebuildContext?: boolean }): Promise<boolean> {
+    if (this.closed) return false
+    if (this.recoveryPromise) return this.recoveryPromise
+    const run = (async () => {
+      this.clearCaptureWatchdog()
+      let nextStream: MediaStream | null = null
+      let lastError: unknown = null
+      const attempts = this.micRecoveryRetryMs > 0 ? 2 : 1
+      for (let i = 0; i < attempts; i++) {
+        if (this.closed) return false
+        try {
+          const candidate = await this.requestMicStream()
+          if (this.closed) {
+            this.detachAndStopStream(candidate)
+            return false
+          }
+          if (this.hasEndedTracks(candidate)) {
+            this.detachAndStopStream(candidate)
+            lastError = new Error(failReason)
+          } else {
+            nextStream = candidate
+            break
+          }
+        } catch (error) {
+          lastError = error
+          const parsed = formatMicError(error, failReason)
+          if (!parsed.retryable) break
+        }
+        if (i + 1 < attempts && this.micRecoveryRetryMs > 0) {
+          await new Promise<void>((resolve) => {
+            const t = setTimeout(resolve, this.micRecoveryRetryMs)
+            t.unref?.()
+          })
+        }
+      }
+
+      if (this.closed) {
+        this.detachAndStopStream(nextStream)
+        return false
+      }
+
+      if (!nextStream) {
+        const reason = lastError instanceof Error && (lastError.name === 'NotAllowedError' || lastError.name === 'PermissionDeniedError')
+          ? formatMicError(lastError, failReason).message
+          : failReason
+        this.stop()
+        this.onMicEnded?.(reason)
+        return false
+      }
+
+      const oldStream = this.stream
+      this.stream = null
+      this.detachAndStopStream(oldStream)
+
+      const needsNewContext = Boolean(options?.rebuildContext) || !this.context || this.context.state === 'closed'
+      if (needsNewContext) {
+        this.teardownAudioGraph()
+        const Ctor = globalAudio.AudioContext ?? globalAudio.webkitAudioContext
+        if (typeof Ctor !== 'function') {
+          this.detachAndStopStream(nextStream)
+          this.stop()
+          this.onMicEnded?.(failReason)
+          return false
+        }
+        const context = new Ctor()
+        this.context = context
+        context.addEventListener('statechange', this.onContextStateChange)
+        this.setupOutputChain(context)
+        this.stream = nextStream
+        this.bindStreamTracks(nextStream)
+        await this.attachCaptureGraph(context, nextStream)
+      } else {
+        const context = this.context!
+        try {
+          this.micSource?.disconnect()
+        } catch {
+          // Already disconnected.
+        }
+        this.stream = nextStream
+        this.bindStreamTracks(nextStream)
+        const micSource = context.createMediaStreamSource(nextStream)
+        this.micSource = micSource
+        if (this.inputAnalyser) micSource.connect(this.inputAnalyser)
+        if (this.workletNode) {
+          micSource.connect(this.workletNode)
+          this.workletNode.port.postMessage({ paused: this.paused })
+        } else if (this.fallbackNode) {
+          micSource.connect(this.fallbackNode)
+        } else {
+          await this.attachCaptureGraph(context, nextStream)
+        }
+      }
+
+      if (this.closed) {
+        this.detachAndStopStream(this.stream)
+        this.stream = null
+        return false
+      }
+
+      this.onMicMutedChange?.(this.hardwareMuted)
+      if (!this.paused) {
+        await this.resumeContext(CONTEXT_RESUME_TIMEOUT_MS)
+        this.armCaptureWatchdog()
+      }
+      return true
+    })()
+
+    this.recoveryPromise = run
+    try {
+      return await run
+    } finally {
+      if (this.recoveryPromise === run) this.recoveryPromise = null
+    }
   }
 
   private handleCapturedPcm(chunk: ArrayBuffer): void {
     if (this.closed || this.paused) return
+    this.captureSeq += 1
+    this.clearCaptureWatchdog()
     const context = this.context
     const running = context?.state === 'running'
     const nowTime = context?.currentTime ?? 0
@@ -162,7 +617,9 @@ export class VoiceAudioEngine {
     const inEchoTail = !playingAudio && running && this.echoGateUntil > 0 && nowTime >= this.playbackStartedAt && nowTime < this.echoGateUntil
 
     if (playingAudio) {
-      if (pcm16Rms(chunk) >= BARGE_IN_RMS_THRESHOLD) {
+      const outputEnergy = readAnalyserBands(this.outputAnalyser, this.outputScratch).energy
+      const threshold = Math.max(BARGE_IN_RMS_THRESHOLD, outputEnergy * BARGE_IN_OUTPUT_RATIO)
+      if (pcm16Rms(chunk) >= threshold) {
         this.speechSamples += chunk.byteLength / 2
         this.bargeInPreroll.push(chunk)
         if (this.bargeInPreroll.length > MAX_BARGE_IN_PREROLL_CHUNKS) this.bargeInPreroll.shift()
@@ -210,121 +667,85 @@ export class VoiceAudioEngine {
 
     const context = new Ctor()
     this.context = context
-    context.addEventListener('statechange', this.resumeIfSuspended)
-    if (context.state === 'suspended') {
-      await context.resume().catch(() => {})
-      if (this.closed) return
-    }
-
-    // Set up output playback chain first so responses can play even while mic initializes.
-    const outputGain = context.createGain()
-    outputGain.gain.value = 1
-    const outputAnalyser = context.createAnalyser()
-    outputAnalyser.fftSize = 256
-    outputAnalyser.smoothingTimeConstant = 0.72
-    outputGain.connect(outputAnalyser)
-    outputAnalyser.connect(context.destination)
-    this.outputGain = outputGain
-    this.outputAnalyser = outputAnalyser
+    context.addEventListener('statechange', this.onContextStateChange)
+    this.setupOutputChain(context)
 
     let stream: MediaStream
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-          channelCount: 1,
-        },
-        video: false,
-      })
+      stream = await this.requestMicStream()
     } catch (error) {
       this.stop()
-      const name = error instanceof Error ? error.name : ''
-      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-        throw new Error('Microphone permission was denied. Enable Microphone access for hobkin in macOS System Settings → Privacy & Security.')
-      }
-      if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-        throw new Error('No microphone input device was found.')
-      }
-      throw new Error(error instanceof Error ? error.message : 'Could not open microphone.')
+      throw new Error(formatMicError(error, 'Could not open microphone.').message)
     }
 
     if (this.closed) {
-      for (const track of stream.getTracks()) track.stop()
+      this.detachAndStopStream(stream)
       return
     }
 
     this.stream = stream
-    for (const track of stream.getAudioTracks()) track.addEventListener('ended', this.micEnded)
-    if (stream.getAudioTracks().some((track) => track.readyState === 'ended')) return this.micEnded()
-    const micSource = context.createMediaStreamSource(stream)
-    const inputAnalyser = context.createAnalyser()
-    inputAnalyser.fftSize = 256
-    inputAnalyser.smoothingTimeConstant = 0.7
-    micSource.connect(inputAnalyser)
-    this.micSource = micSource
-    this.inputAnalyser = inputAnalyser
-
-    // Zero-gain sink keeps WebKit processing nodes running without feeding mic back to speakers.
-    const silentSink = context.createGain()
-    silentSink.gain.value = 0
-    silentSink.connect(context.destination)
-    this.silentSink = silentSink
-
-    if (typeof context.audioWorklet?.addModule === 'function') {
-      try {
-        await context.audioWorklet.addModule('/voice-worklet.js')
-        if (this.closed) return
-        const worklet = new AudioWorkletNode(context, 'hobkin-voice-capture', {
-          numberOfInputs: 1,
-          numberOfOutputs: 1,
-          channelCount: 1,
-          processorOptions: { targetRate: VOICE_INPUT_RATE },
-        })
-        worklet.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
-          if (event.data instanceof ArrayBuffer) {
-            this.handleCapturedPcm(event.data)
-          }
-        }
-        micSource.connect(worklet)
-        worklet.connect(silentSink)
-        this.workletNode = worklet
-        return
-      } catch {
-        if (this.closed) return
-        // Fall through to ScriptProcessorNode fallback when AudioWorklet cannot load.
-      }
+    this.bindStreamTracks(stream)
+    this.bindDeviceChange()
+    if (this.hasEndedTracks(stream)) {
+      const recovered = await this.recoverMic('Microphone disconnected. Reconnect your microphone and try again.')
+      if (!recovered) return
+      return
     }
 
-    const processor = context.createScriptProcessor(2048, 1, 1)
-    processor.onaudioprocess = (event) => {
-      if (this.closed || this.paused) return
-      const mono = event.inputBuffer.getChannelData(0)
-      this.handleCapturedPcm(downsampleToPcm16(mono, context.sampleRate, VOICE_INPUT_RATE))
+    await this.attachCaptureGraph(context, stream)
+    if (this.closed) return
+
+    // Resume AFTER getUserMedia succeeds: in macOS WKWebView, active mic capture unlocks
+    // AudioContext even when Voice Mode was opened via a native shortcut IPC channel or reload.
+    await this.resumeContext(CONTEXT_RESUME_TIMEOUT_MS)
+    if (this.closed) return
+    if (this.hardwareMuted) this.onMicMutedChange?.(true)
+    if (!this.paused) this.armCaptureWatchdog()
+  }
+
+  /** Re-checks AudioContext and mic capture health when returning to the window or resuming. */
+  ensureActive(): void {
+    if (this.closed || this.paused) return
+    if (!this.stream || this.hasEndedTracks() || !this.context || this.context.state === 'closed') {
+      void this.recoverMic('Microphone disconnected. Reconnect your microphone and try again.')
+      return
     }
-    micSource.connect(processor)
-    processor.connect(silentSink)
-    this.fallbackNode = processor
+    this.resumeIfSuspended()
+    this.armCaptureWatchdog()
   }
 
   setPaused(paused: boolean): void {
     this.paused = paused
+    this.speechSamples = 0
+    this.bargeInPreroll.length = 0
+    this.echoGateUntil = 0
+    this.workletNode?.port.postMessage({ paused })
+    if (paused) {
+      this.clearCaptureWatchdog()
+      this.removeUnlockListeners()
+      this.flushOutput()
+      return
+    }
+    // Never disable track.enabled on software pause (toggling it stalls CoreAudio in WKWebView);
+    // re-enable defensively in case something else disabled a live track.
     if (this.stream) {
       for (const track of this.stream.getAudioTracks()) {
-        track.enabled = !paused
+        if (track.readyState !== 'ended' && !track.enabled) track.enabled = true
       }
     }
-    this.workletNode?.port.postMessage({ paused })
-    if (paused) this.flushOutput()
-    else this.resumeIfSuspended()
+    if (!this.stream || this.hasEndedTracks() || !this.context || this.context.state === 'closed') {
+      void this.recoverMic('Microphone disconnected. Reconnect your microphone and try again.')
+      return
+    }
+    this.resumeIfSuspended()
+    this.armCaptureWatchdog()
   }
 
   enqueuePcm24k(bytes: ArrayBuffer): void {
     const context = this.context
     const outputGain = this.outputGain
     if (!context || !outputGain || this.closed || this.paused || bytes.byteLength < 2) return
-    if (context.state === 'suspended') void context.resume().catch(() => {})
+    if (isContextInactive(context)) this.resumeIfSuspended()
 
     const samples = pcm16BytesToFloat32(bytes)
     if (samples.length === 0) return
@@ -357,6 +778,7 @@ export class VoiceAudioEngine {
     // Ensure output gain is back at unity if a previous flush ramped it down.
     outputGain.gain.cancelScheduledValues(now)
     outputGain.gain.setValueAtTime(1, now)
+    if (context.state !== 'running') outputGain.gain.value = 1
     source.start(startAt)
   }
 
@@ -364,6 +786,7 @@ export class VoiceAudioEngine {
     this.speechSamples = 0
     this.bargeInPreroll.length = 0
     this.echoGateUntil = 0
+    this.playbackStartedAt = 0
     const context = this.context
     const outputGain = this.outputGain
     if (context && outputGain) {
@@ -387,7 +810,7 @@ export class VoiceAudioEngine {
 
   sampleLevels(): AudioLevels {
     if (this.closed) return QUIET_AUDIO_LEVELS
-    const input = this.paused
+    const input = this.paused || this.hardwareMuted
       ? { energy: 0, bass: 0, mid: 0, treble: 0 }
       : readAnalyserBands(this.inputAnalyser, this.inputScratch)
     const output = this.activeSources.size > 0
@@ -408,34 +831,12 @@ export class VoiceAudioEngine {
   stop(): void {
     if (this.closed) return
     this.closed = true
-    this.context?.removeEventListener('statechange', this.resumeIfSuspended)
-    this.flushOutput()
-    try {
-      this.workletNode?.disconnect()
-      this.fallbackNode?.disconnect()
-      this.micSource?.disconnect()
-      this.inputAnalyser?.disconnect()
-      this.outputGain?.disconnect()
-      this.outputAnalyser?.disconnect()
-      this.silentSink?.disconnect()
-    } catch {
-      // Nodes already disconnected.
-    }
-    if (this.stream) {
-      for (const track of this.stream.getAudioTracks()) track.removeEventListener('ended', this.micEnded)
-      for (const track of this.stream.getTracks()) track.stop()
-      this.stream = null
-    }
-    if (this.context && this.context.state !== 'closed') {
-      void this.context.close().catch(() => {})
-    }
-    this.context = null
-    this.workletNode = null
-    this.fallbackNode = null
-    this.micSource = null
-    this.inputAnalyser = null
-    this.outputAnalyser = null
-    this.outputGain = null
-    this.silentSink = null
+    this.clearCaptureWatchdog()
+    this.removeUnlockListeners()
+    this.unbindDeviceChange()
+    this.teardownAudioGraph()
+    this.detachAndStopStream(this.stream)
+    this.stream = null
+    this.hardwareMuted = false
   }
 }

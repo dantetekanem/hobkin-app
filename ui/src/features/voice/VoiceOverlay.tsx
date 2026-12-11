@@ -36,7 +36,7 @@ const orbArrive: Transition = { type: 'spring', duration: 0.96, bounce: 0.1, del
 const dockArrive: Transition = { duration: 0.62, ease: EASE_GLIDE, delay: 0.18 }
 
 function phaseLabel(phase: VoicePhase, detail: string | null): string {
-  if (detail && (phase === 'connecting' || phase === 'paused')) return detail
+  if (detail && (phase === 'connecting' || phase === 'paused' || phase === 'listening')) return detail
   switch (phase) {
     case 'idle': return 'Ready to start — microphone off'
     case 'connecting': return 'Connecting…'
@@ -107,6 +107,7 @@ export function VoiceOverlay({ topInset = false, mount, fallbackWidth }: VoiceOv
   const phase = useVoice((s) => s.phase)
   const statusDetail = useVoice((s) => s.statusDetail)
   const paused = useVoice((s) => s.paused)
+  const micMuted = useVoice((s) => s.micMuted)
   const error = useVoice((s) => s.error)
   const errorCode = useVoice((s) => s.errorCode)
   const keySource = useVoice((s) => s.keySource)
@@ -641,7 +642,7 @@ export function VoiceOverlay({ topInset = false, mount, fallbackWidth }: VoiceOv
                   type="button"
                   data-voice-control={paused ? 'resume' : 'pause'}
                   onClick={(event) => { if (!paused || event.nativeEvent.isTrusted) togglePause() }}
-                  disabled={phase === 'connecting'}
+                  disabled={!paused && phase === 'connecting'}
                   aria-label={paused ? 'Resume microphone' : 'Pause microphone'}
                   className={cn(
                     'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium transition-[background-color,color,transform] duration-150 ease-out active:scale-[0.97] disabled:opacity-45',
@@ -690,7 +691,7 @@ export function VoiceOverlay({ topInset = false, mount, fallbackWidth }: VoiceOv
 
               <div className={cn('flex items-center gap-3 text-[11px] text-muted-foreground/75', size.height < 380 && 'hidden')}>
                 <span className="inline-flex items-center gap-1">
-                  {paused ? <MicOff className="size-3" aria-hidden="true" /> : <Mic className="size-3" aria-hidden="true" />}
+                  {paused || micMuted ? <MicOff className="size-3" aria-hidden="true" /> : <Mic className="size-3" aria-hidden="true" />}
                   {phase === 'idle' ? 'Microphone off' : <><Kbd>Space</Kbd> {paused ? 'resume' : 'pause'}</>}
                 </span>
                 <span className="inline-flex items-center gap-1">

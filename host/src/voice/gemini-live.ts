@@ -46,6 +46,7 @@ export interface GeminiLiveSocketLike {
   close(code?: number, reason?: string): void
   on(event: 'open', listener: () => void): unknown
   on(event: 'message', listener: (data: RawData) => void): unknown
+  on(event: 'pong', listener: () => void): unknown
   on(event: 'error', listener: (error: Error) => void): unknown
   on(event: 'close', listener: (code: number, reason: Buffer) => void): unknown
 }
@@ -112,6 +113,7 @@ export class GeminiLiveClient {
   private readonly keepaliveIntervalMs: number
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null
   private connectTimer: ReturnType<typeof setTimeout> | null = null
+  private awaitingPong = false
 
   constructor(options: GeminiLiveOptions) {
     this.apiKey = options.apiKey
@@ -188,7 +190,12 @@ export class GeminiLiveClient {
 
     this.socket.on('message', (data) => {
       if (this.closed) return
+      this.awaitingPong = false
       this.handleMessage(data)
+    })
+
+    this.socket.on('pong', () => {
+      this.awaitingPong = false
     })
 
     this.socket.on('error', (error) => {
@@ -327,11 +334,20 @@ export class GeminiLiveClient {
 
     if (payload.setupComplete !== undefined) {
       this.setupComplete = true
+      this.awaitingPong = false
       this.clearTimers()
       if (this.keepaliveIntervalMs > 0 && this.socket.ping) {
         this.keepaliveTimer = setInterval(() => {
+          if (!this.isReady) return
+          if (this.awaitingPong) {
+            this.clearTimers()
+            this.callbacks.onError('Gemini Live connection timed out waiting for keepalive.')
+            this.close(4001, 'Keepalive timeout')
+            return
+          }
           try {
-            if (this.isReady) this.socket.ping?.()
+            this.awaitingPong = true
+            this.socket.ping?.()
           } catch {
             // The socket may already be closing.
           }
