@@ -8,6 +8,17 @@ export function Art({ children }: { children: ReactNode }) {
   return <svg viewBox={VIEW_BOX}>{children}</svg>
 }
 
+// The art uses the same immutable pivots at every size, often across dozens of faces.
+const origins = new WeakMap<ArtPoint, CSSProperties>()
+function pivot(at: ArtPoint): CSSProperties {
+  let origin = origins.get(at)
+  if (!origin) {
+    origin = { transformOrigin: originAt(at) }
+    origins.set(at, origin)
+  }
+  return origin
+}
+
 interface LayerProps {
   /** Classes in hob.css that pose or loop this box. */
   className: string
@@ -23,10 +34,10 @@ interface LayerProps {
  * and WebKit moves an HTML box on the compositor.
  */
 export function Layer({ className, at, style, ref, children }: LayerProps) {
-  const origin = at ? { transformOrigin: originAt(at) } : undefined
+  const placed = !at ? style : style ? { ...pivot(at), ...style } : pivot(at)
 
   return (
-    <span ref={ref} className={`hob-layer ${className}`} style={{ ...origin, ...style }}>
+    <span ref={ref} className={`hob-layer ${className}`} style={placed}>
       {children}
     </span>
   )

@@ -4,7 +4,7 @@ import { faceMotion } from './face-motion.ts'
 import { Art, Layer } from './Layer.tsx'
 import { useMoodPlay } from './mood-play.ts'
 import { MOOD_LAYERS, type Mood, type Piece } from './moods.tsx'
-import { ART_BOX, BODY_PATH, FEET, drawingOf, isPet, type ArtPoint, type PetChoice } from './pets.ts'
+import { ART_BOX, BODY_PATH, FEET, drawingOf, isPet, type ArtPoint, type Pet, type PetChoice } from './pets.ts'
 import { PetLayers } from './PetPart.tsx'
 import { petKey, type PetDesign } from './custom-pet.ts'
 import { usePetChoice, usePetDesign } from './use-pet.ts'
@@ -95,14 +95,7 @@ export const Hob = memo(function Hob({ mood = 'idle', pet, design: preview, size
       style={{ ...style, '--hob-size': `${size}px` } as CSSProperties}
     >
       <Layer className={`hob-body hob-m-${mood}`}>
-        {/* The pet's part goes behind the body, so it can turn about its base without a gap. */}
-        <PetLayers pet={isPet(shown) ? shown : 'ears'} design={design} />
-        <Art>
-          {FEET.map((foot) => (
-            <ellipse key={foot.cx} className="hob-fm" {...foot} />
-          ))}
-          <path className="hob-fm" d={design?.body ?? BODY_PATH} />
-        </Art>
+        <PetBody pet={isPet(shown) ? shown : 'ears'} design={design} />
         <Layer ref={followRef} className="hob-follow">
           {/* Keyed by mood so each mood's own animation starts at its beginning. */}
           <Layer key={mood} className={['hob-look hob-part', art.look].filter(Boolean).join(' ')} at={eyesAt}>
@@ -118,6 +111,22 @@ export const Hob = memo(function Hob({ mood = 'idle', pet, design: preview, size
         </Layer>
       ) : null}
     </span>
+  )
+})
+
+/** The same pet keeps its body when the mood changes. Color and motion come from the enclosing layers. */
+const PetBody = memo(function PetBody({ pet, design }: { pet: Pet; design?: PetDesign }) {
+  return (
+    <>
+      {/* The pet's part goes behind the body, so it can turn about its base without a gap. */}
+      <PetLayers pet={pet} design={design} />
+      <Art>
+        {FEET.map((foot) => (
+          <ellipse key={foot.cx} className="hob-fm" {...foot} />
+        ))}
+        <path className="hob-fm" d={design?.body ?? BODY_PATH} />
+      </Art>
+    </>
   )
 })
 
