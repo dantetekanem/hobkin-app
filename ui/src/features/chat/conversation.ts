@@ -283,22 +283,38 @@ const NO_RUNS: readonly PlacedRun[] = []
 
 /** A conversation builder for one column. Immutable inputs let streaming deltas reuse its latest stored history. */
 export function createConversationBuilder(): (input: ConversationInput) => DayGroup[] {
-  let history: { messages: readonly ChatMessage[]; local: readonly ChatMessage[]; runs: readonly PlacedRun[]; known: readonly string[] | undefined; now: number; timeZone: string; calendar: ReturnType<typeof calendarOf>; days: DayGroup[] } | undefined
+  let history: {
+    messages: readonly ChatMessage[]
+    visible: readonly ChatMessage[]
+    local: readonly ChatMessage[]
+    runs: readonly PlacedRun[]
+    known: readonly string[] | undefined
+    now: number
+    timeZone: string
+    calendar: ReturnType<typeof calendarOf>
+    days: DayGroup[]
+  } | undefined
   return ({ messages, local = NO_LOCAL, live = null, outbox = [], runs = NO_RUNS, now, timeZone }) => {
     // Ask for the current zone on every delta, without building a formatter just for its name on newer engines.
     const { Temporal } = globalThis as { Temporal?: { Now?: { timeZoneId?: () => string } } }
     const zone = timeZone ?? Temporal?.Now?.timeZoneId?.() ?? new Intl.DateTimeFormat().resolvedOptions().timeZone
     const known = live?.known
     if (!history || history.messages !== messages || history.local !== local || history.runs !== runs || history.known !== known || history.now !== now || history.timeZone !== zone) {
-      const days: DayGroup[] = []
-      const calendar = calendarOf(now, zone)
-      const place = dayPlacer(days, calendar)
-      const stored = withLocal(storedBesideLive(messages, live), local).map(entryOf)
-      for (const row of withRuns(stored, runs, (each) => each.at)) {
+      const visible = storedBesideLive(messages, live)
+      // Starting or closing a reply often changes only `known`. A saved message can also extend the
+      // same visible history, unless local notes or scheduled runs need interleaving with the new rows.
+      const reuse = history && history.now === now && history.timeZone === zone && history.local === local && history.runs === runs
+        && (history.visible.length === visible.length || (!local.length && !runs.length && history.visible.length < visible.length))
+        && history.visible.every((message, index) => message === visible[index]) ? history : undefined
+      const days: DayGroup[] = reuse ? [...reuse.days] : []
+      const calendar = reuse?.calendar ?? calendarOf(now, zone)
+      const place = dayPlacer(days, calendar, days.at(-1))
+      const stored = (reuse ? visible.slice(reuse.visible.length) : withLocal(visible, local)).map(entryOf)
+      for (const row of withRuns(stored, reuse ? NO_RUNS : runs, (each) => each.at)) {
         const entry = row.kind === 'schedule' ? { ...row, text: runName(row.schedule) } : row
         place(entry, entry.at)
       }
-      history = { messages, local, runs, known, now, timeZone: zone, calendar, days }
+      history = { messages, visible, local, runs, known, now, timeZone: zone, calendar, days }
     }
 
     const days = [...history.days]

@@ -365,6 +365,38 @@ test('a chat follows the current system zone between deltas and still works with
   }
 })
 
+test('opening a turn and appending its stored row keep earlier days without exposing an early copy', () => {
+  const build = createConversationBuilder()
+  const messages: ChatMessage[] = [
+    { id: 'a', role: 'assistant', content: 'Old', at: NOW - 86400000 },
+    { id: 'u', role: 'user', content: 'Question', at: NOW },
+  ]
+  const input = { messages, now: NOW, timeZone: 'UTC' }
+  const before = build(input)
+  const live = { known: ['a', 'u'], opened: 1, replies: [{ serial: 0, blocks: ['Answer'], done: false }] }
+  assert.equal(build({ ...input, live })[0], before[0])
+  const saved = { ...input, messages: [...messages, { id: 'new', role: 'assistant' as const, content: 'Answer', at: NOW }] }
+  const early = build({ ...saved, live })
+  assert.deepEqual(keys(early[1]!.entries), ['u', 'live:0'])
+  const settled = build(saved)
+  assert.equal(settled[0], before[0])
+  assert.deepEqual(keys(settled[1]!.entries), ['u', 'new'])
+  assert.deepEqual(keys(before[1]!.entries), ['u'])
+  const edited = { ...saved, messages: [{ ...messages[0]!, content: 'Changed' }, ...saved.messages.slice(1)] }
+  assert.deepEqual(build(edited), buildConversation(edited))
+  assert.deepEqual(build(input), before)
+})
+
+test('an appended repeated notice folds without altering the previous tail', () => {
+  const build = createConversationBuilder()
+  const note: ChatMessage = { id: 'n', role: 'notice', tone: 'quiet', content: 'Working', at: NOW }
+  const input = { messages: [note], now: NOW, timeZone: 'UTC' }
+  const first = build(input)
+  const next = { ...input, messages: [note, { ...note, id: 'n2', at: NOW + 1 }] }
+  assert.deepEqual(build(next), buildConversation(next))
+  assert.deepEqual(first, buildConversation(input))
+})
+
 test('streaming deltas reuse the historical projection without changing previous outputs', () => {
   const build = createConversationBuilder()
   const messages: ChatMessage[] = [
