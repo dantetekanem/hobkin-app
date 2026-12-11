@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { useBlinks } from './blink.ts'
 import { faceMotion } from './face-motion.ts'
 import { Art, Layer } from './Layer.tsx'
@@ -40,7 +40,7 @@ const EYES_AT: ArtPoint = [100, 138]
  * each with one SVG, so every play moves a box on the compositor. It plays its mood's motion when the mood changes, for
  * about two seconds, and then rests (mood-play.ts). A small face holds its parts and moves as a whole (face-motion.ts).
  */
-export function Hob({ mood = 'idle', pet, design: preview, size = 44, stage, tint, eye, still = false, followWithin, className, title }: HobProps) {
+export const Hob = memo(function Hob({ mood = 'idle', pet, design: preview, size = 44, stage, tint, eye, still = false, followWithin, className, title }: HobProps) {
   const art = MOOD_LAYERS[mood]
   const chosen = usePetChoice()
   const followRef = useEyeFollow(followWithin)
@@ -119,7 +119,7 @@ export function Hob({ mood = 'idle', pet, design: preview, size = 44, stage, tin
       ) : null}
     </span>
   )
-}
+})
 
 /** A mood's pieces in the order they were drawn: a piece that moves in a box of its own, a still one as plain art. */
 function Pieces({ pieces }: { pieces: readonly Piece[] }) {
