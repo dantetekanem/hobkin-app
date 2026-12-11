@@ -1,4 +1,4 @@
-import { createElement, Fragment, memo, type ComponentProps, type ElementType, type ReactElement } from 'react'
+import { createElement, Fragment, memo, type ComponentProps, type ReactElement } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { reviewOfLink } from '#shared/review/ids.ts'
@@ -44,7 +44,7 @@ const TABLE = 'w-full border-collapse text-[14px] tabular-nums'
 
 /** A plain element with the app's classes; preserve classes supplied by Markdown and keep its node prop out of the DOM. */
 const styled =
-  <Name extends Tag>(tag: ElementType, className: string) =>
+  <Name extends Tag>(tag: Name, className: string) =>
   ({ node: _node, className: given, ...props }: ComponentProps<Name> & { node?: unknown }) =>
     createElement(tag, { ...props, className: given ? `${given} ${className}` : className })
 
@@ -53,7 +53,7 @@ const urlTransform = keepSlackLinks(defaultUrlTransform)
 
 const LINK = 'underline decoration-border-strong underline-offset-2 transition-colors duration-[160ms] ease-[ease] hover:decoration-foreground'
 
-const inline: Components = {
+const inline = {
   strong: styled('strong', 'font-semibold'),
   em: styled('em', 'italic'),
   // Inline code. Inside a block the `pre` takes the look over.
@@ -93,13 +93,19 @@ const inline: Components = {
     if (typeof src === 'string' && cardName(src)) return createElement(LinkCard, { href: src, words: alt })
     return createElement('a', { href: typeof src === 'string' ? src : undefined, target: '_blank', 'data-ui-native-address': '', rel: 'noopener noreferrer', className: 'underline decoration-border-strong underline-offset-2' }, alt || 'image')
   },
-}
-
-const blockNames = Object.keys(BLOCKS) as (keyof typeof BLOCKS)[]
+} satisfies Components
 
 const components = {
   ...inline,
-  ...Object.fromEntries(blockNames.map((tag) => [tag, styled(tag, BLOCKS[tag])])),
+  h1: styled('h1', BLOCKS.h1),
+  h2: styled('h2', BLOCKS.h2),
+  h3: styled('h3', BLOCKS.h3),
+  h4: styled('h4', BLOCKS.h4),
+  ul: styled('ul', BLOCKS.ul),
+  ol: styled('ol', BLOCKS.ol),
+  li: styled('li', BLOCKS.li),
+  blockquote: styled('blockquote', BLOCKS.blockquote),
+  hr: styled('hr', BLOCKS.hr),
   // Pictures of web pages on lines of their own draw side by side, as a row of cards.
   p: ({ node, className: given, ...props }) =>
     onlyWebPictures(node)
@@ -131,6 +137,8 @@ function drawMarkdown(text: string): ReactElement {
   const words = plainParagraph(text)
   // Match the parser's paragraph component and key, so adding formatting keeps the first paragraph mounted.
   if (words !== null) return createElement(Fragment, null, createElement(components.p, { key: 'p-0' }, words))
+  const prose = drawProse(text)
+  if (prose) return prose
   const remarkPlugins = needsGfm(text) ? plugins : corePlugins
   return ReactMarkdown({ remarkPlugins, rehypePlugins, components, urlTransform, children: text })
 }
@@ -139,6 +147,65 @@ function drawMarkdown(text: string): ReactElement {
 export function plainParagraph(text: string): string | null {
   if (!/^[\p{L}\p{N}][\p{L}\p{N}\p{M} ,.?!;'’“”"()-]*$/u.test(text) || /^\d+[.)]|www\./i.test(text)) return null
   return text.trimEnd()
+}
+
+/** Only isolated bold words, code names and explicit web links. The rest must be ordinary text, not markup. */
+const isolated = /((?<!\S)(?:\*\*[\p{L}\p{N}]+(?:[ -][\p{L}\p{N}]+)*\*\*|`[\w.-]+`|\[[A-Za-z0-9][A-Za-z0-9 .-]*\]\(https?:\/\/[A-Za-z0-9][A-Za-z0-9./_-]*\))(?=[ ,.?!;)]|$))/u
+
+function proseLine(words: string) {
+  if (!/^[\p{L}\p{N}*`\[]/u.test(words) || /^\d+[.)]/.test(words)) return null
+  const children = []
+  let bold = 0
+  let code = 0
+  let links = 0
+  for (const [i, part] of words.split(isolated).entries()) {
+    if (i % 2 === 0) {
+      if (!/^[\p{L}\p{N}\p{M} ,.?!;'’“”"()-]*$/u.test(part)) return null
+      if (part) children.push(part)
+    } else if (part.startsWith('[')) {
+      const end = part.indexOf(']')
+      const href = urlTransform(part.slice(end + 2, -1))
+      if (!href) return null
+      children.push(createElement(inline.a, { key: `a-${links++}`, href }, part.slice(1, end)))
+    } else if (part.startsWith('`')) children.push(createElement(inline.code, { key: `code-${code++}` }, part.slice(1, -1)))
+    else children.push(createElement(inline.strong, { key: `strong-${bold++}` }, part.slice(2, -2)))
+  }
+  return children
+}
+
+const headings = ['p', 'h1', 'h2', 'h3', 'h4'] as const
+
+/** Flat, blank-separated blocks only. Preserve the parser's per-tag keys, including during a live reply.
+ * Any ambiguity (including a loose list, indentation, a soft break or an unfinished mark) parses the whole document. */
+export function drawProse(text: string): ReactElement | null {
+  if (/www\.|[^\S \n]|[<>|&~\\]/i.test(text)) return null
+  const blocks = []
+  const counts = { p: 0, h1: 0, h2: 0, h3: 0, h4: 0, ul: 0 }
+  let lastBullet: string | undefined
+  for (const block of text.trimEnd().split('\n\n')) {
+    if (blocks.length) blocks.push('\n')
+    const bullet = /^[-*+] /.exec(block)?.[0]
+    if (bullet) {
+      if (lastBullet === bullet) return null
+      const items: (string | ReactElement)[] = ['\n']
+      for (const [i, line] of block.split('\n').entries()) {
+        if (!line.startsWith(bullet)) return null
+        const words = proseLine(line.slice(2).trimEnd())
+        if (!words) return null
+        items.push(createElement(components.li, { key: `li-${i}` }, words), '\n')
+      }
+      blocks.push(createElement(components.ul, { key: `ul-${counts.ul++}` }, items))
+    } else {
+      if (block.includes('\n') || block.startsWith('    ') || (lastBullet && block.startsWith(' '))) return null
+      const heading = /^#{1,4} /.exec(block)?.[0]
+      const tag = headings[heading ? heading.length - 1 : 0]!
+      const words = proseLine(heading ? block.slice(heading.length).trimEnd() : block.trim())
+      if (!words) return null
+      blocks.push(createElement(components[tag], { key: `${tag}-${counts[tag]++}` }, words))
+    }
+    lastBullet = bullet
+  }
+  return createElement(Fragment, null, blocks)
 }
 
 /** Renders Markdown text: a message in the conversation, a file in the viewer, a review's words. A text drawn before is not parsed again. */

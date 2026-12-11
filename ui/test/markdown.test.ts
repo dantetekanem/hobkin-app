@@ -39,6 +39,49 @@ test('plain first words and finished prose skip parsing but render exactly like 
   }
 })
 
+test('simple paragraphs with emphasis or code match full Markdown, including while their marks are arriving', async () => {
+  const { drawProse, drawReplyWith } = await import('../src/features/chat/markdown.ts')
+  const prose = ['Go **now**.', 'All **clear**.\n', 'Done.  \n\n', 'Done.\n\n Next `step`  \n\n ', 'Try `build.ts` and `app_test`.', '**Completed** in two steps.\n\n Next **check** is tomorrow.', 'Olá **mundo**!\n\n日本語のテスト']
+  const syntax = [
+    '1. **item**', '    Code **only**', 'One\n---', 'Before\n\n- **nested _style_**', '**unfinished', '***both***', 'a **b ** c',
+    '**a****b**', 'a `~/file`', 'a `inline **code**`', 'a ```code```', 'a &amp; b', 'Go to www.example.org',
+    '**text**\n\n<script>', 'See [notes](relative)', '**name**@example.com', '`line\nbreak`',
+  ]
+  for (const text of prose) assert.ok(drawProse(text), text)
+  for (const text of syntax) assert.equal(drawProse(text), null, text)
+  for (const sample of [...prose, ...syntax]) {
+    for (let i = 1; i <= sample.length; i++) {
+      const text = sample.slice(0, i)
+      const full = drawReplyWith(text, { remarkPlugins: [], components: {} }, 'user')
+      assert.equal(render(text), renderToStaticMarkup(full), text)
+    }
+  }
+})
+
+test('flat headings and lists preserve addresses and formatting as each line grows', async () => {
+  const { drawProse, drawReplyWith } = await import('../src/features/chat/markdown.ts')
+  const simple = [
+    '# Shipping\n\n- Checked **tests**\n- Read `log.txt`\n\nDone.',
+    'See [release notes](https://docs.example.org/v3).\n\n## Next\n\n+ One\n+ Two',
+    '### Olá\n\n* Café\n* 日本語\n\n#### Done\n\n### Again',
+    '- [Support](http://example.net/help) or [FAQ](https://example.net/faq).',
+  ]
+  const other = [
+    '- First\n\n- Loose', '- First\n\n  Continued', '- Item\n  - Child', '- [x] Done', '- # Title', '- ---', '- a\n+ b', '- a\n  more',
+    '## Closing ##', '# Level\nBody', '##### Five', '````', '[a](javascript:x)', '[a](file:///a)', '[a](//example.org)',
+    '![remote](https://example.net)', '[**text**](https://example.net)', '[broken](https://example.net', '[x](https://a/?p=1)',
+  ]
+  for (const text of simple) assert.ok(drawProse(text), text)
+  for (const text of other) assert.equal(drawProse(text), null, text)
+  for (const sample of [...simple, ...other]) {
+    for (let end = 1; end <= sample.length; end++) {
+      const text = sample.slice(0, end)
+      const full = drawReplyWith(text, { remarkPlugins: [], components: {} }, 'user')
+      assert.equal(render(text), renderToStaticMarkup(full), text)
+    }
+  }
+})
+
 test('an evolving Markdown block keeps the same formatting as the full GFM pipeline', async () => {
   const { GrowingMarkdown, drawReplyWith } = await import('../src/features/chat/markdown.ts')
   const samples = [
