@@ -436,3 +436,79 @@ test('createHostVoiceBrainFactory wires all Hobkin seat tools, Pi builtin tools,
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('superseded brain turn that resolves after abort emits terminal tool event (no dangling pill) and preserves uncompleted verbatim speech for the superseding turn', async (t) => {
+  const ui = new MockSocket()
+  const upstream: MockSocket[] = []
+  const liveConfigs: GeminiLiveOptions[] = []
+  const asked: VoiceBrainTurnInput[] = []
+  let resolveFirst!: (answer: string) => void
+
+  const fakeBrain: VoiceBrainSession = {
+    model: 'openai-codex/gpt-6-luna',
+    effort: 'medium',
+    async ask(input) {
+      asked.push(input)
+      if (asked.length === 1) {
+        // Simulate resolving cleanly right AFTER think-2 already aborted think-1's controller.
+        const answer = await new Promise<string>((resolve) => { resolveFirst = resolve })
+        return { answer, model: 'openai-codex/gpt-6-luna', effort: 'medium', durationMs: 10, toolCalls: 0 }
+      }
+      return { answer: 'Handled both paragraphs cleanly.', model: 'openai-codex/gpt-6-luna', effort: 'medium', durationMs: 5, toolCalls: 0 }
+    },
+    dispose() {},
+  }
+
+  const bridge = new VoiceBridge({
+    seat: baseSeat(),
+    keys: new MockKeys(),
+    brainFlushMs: 10,
+    updateFlushMs: 10,
+    createBrain: async () => fakeBrain,
+    createLiveClient: (opts) => {
+      const sock = new MockSocket()
+      upstream.push(sock)
+      liveConfigs.push(opts)
+      return new GeminiLiveClient({ ...opts, createSocket: () => sock })
+    },
+  })
+  t.after(() => bridge.close())
+
+  bridge.handleConnection(ui as unknown as WebSocket)
+  ui.emit('message', JSON.stringify({ type: 'start', context: { screen: 'home', openAgent: null } }), false)
+  await tick()
+  upstream[0]!.setup()
+
+  const cb = liveConfigs[0]!.callbacks
+  cb.onInputTranscript('First paragraph with crucial error details.')
+  cb.onToolCalls([{ id: 'think-1', name: 'think', args: { request: 'First part' } }])
+  await tick()
+
+  // Before think-1 settles, user adds a second part and think-2 supersedes think-1.
+  cb.onInputTranscript('Second paragraph adding the target tier.')
+  cb.onToolCalls([{ id: 'think-2', name: 'think', args: { request: 'Second part' } }])
+  // Even if think-1's promise resolves normally after abort, it must close its UI pill and never deliver a stale reply.
+  resolveFirst('Stale reply from think-1')
+  await delay(50)
+
+  // Both think-1 and think-2 received terminal UI tool events (no dangling activeBrainIds).
+  const events = ui.sent.map((line) => JSON.parse(line) as VoiceHostEvent)
+  const think1Done = events.find((e) => e.type === 'tool' && e.id === 'think-1' && e.status === 'done')
+  const think2Done = events.find((e) => e.type === 'tool' && e.id === 'think-2' && e.status === 'done')
+  assert.ok(think1Done, 'superseded think-1 emitted terminal done event to clear UI pill')
+  assert.ok(think2Done, 'superseding think-2 emitted terminal done event')
+
+  // think-2 received BOTH paragraphs because think-1 never completed cleanly.
+  const combinedText = asked[1]!.verbatimTurns.map((u) => u.text).join(' ')
+  assert.match(combinedText, /First paragraph with crucial error details/)
+  assert.match(combinedText, /Second paragraph adding the target tier/)
+
+  // Only think-2's answer was delivered as [BRAIN REPLY]; stale think-1 answer was suppressed.
+  const deliveries = upstream[0]!.sent
+    .map((s) => JSON.parse(s) as { clientContent?: { turns?: Array<{ parts?: Array<{ text?: string }> }> } })
+    .filter((m) => Boolean(m.clientContent))
+    .map((m) => m.clientContent!.turns![0]!.parts![0]!.text ?? '')
+    .join('\n')
+  assert.match(deliveries, /Handled both paragraphs cleanly/)
+  assert.doesNotMatch(deliveries, /Stale reply from think-1/)
+})

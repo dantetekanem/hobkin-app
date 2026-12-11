@@ -167,10 +167,11 @@ interface ActiveSession {
   activeBrainController: AbortController | null
   activeBrainId: string | null
   brainPending: number
-  voiceTurns: VoiceBrainUtterance[]
+  voiceTurns: Array<VoiceBrainUtterance & { seq: number }>
+  voiceTurnSeq: number
   pendingUserSpeech: string
   pendingAssistantSpeech: string
-  brainConsumedTurns: number
+  brainConsumedSeq: number
   recentAgentUpdates: string[]
   deferredResponses: Map<string, { id: string; name: string; response: Record<string, unknown> }>
   backgroundLookups: Map<string, { name: string; fingerprint: string; controller: AbortController; startedAt: number; gen: number }>
@@ -273,7 +274,7 @@ export class VoiceBridge {
       reconnecting: false, reconnectAttempts: 0, connectedAt: 0, failed: false, proxyRefreshedForReconnect: false,
       healthyTimer: null, goAwayGraceTimer: null, reconnectTimer: null,
       brainSession: null, activeBrainController: null, activeBrainId: null, brainPending: 0,
-      voiceTurns: [], pendingUserSpeech: '', pendingAssistantSpeech: '', brainConsumedTurns: 0, recentAgentUpdates: [],
+      voiceTurns: [], voiceTurnSeq: 0, pendingUserSpeech: '', pendingAssistantSpeech: '', brainConsumedSeq: 0, recentAgentUpdates: [],
       deferredResponses: new Map(), backgroundLookups: new Map(),
       watchedMainDelegations: new Map(), lastMainMessages: [],
       live: null,
@@ -426,13 +427,13 @@ export class VoiceBridge {
       const text = raw.trim()
       if (!text) return
       const last = session.voiceTurns.at(-1)
-      if (last && last.role === r && session.voiceTurns.length > session.brainConsumedTurns) {
+      if (last && last.role === r && last.seq > session.brainConsumedSeq) {
         last.text = `${last.text} ${text}`
       } else {
-        session.voiceTurns.push({ role: r, text })
+        const seq = ++session.voiceTurnSeq
+        session.voiceTurns.push({ seq, role: r, text })
         if (session.voiceTurns.length > MAX_VOICE_TURNS) {
           session.voiceTurns.shift()
-          session.brainConsumedTurns = Math.max(0, session.brainConsumedTurns - 1)
         }
       }
     }
@@ -843,9 +844,10 @@ export class VoiceBridge {
     session.brainSession?.dispose()
     session.brainSession = null
     session.voiceTurns = []
+    session.voiceTurnSeq = 0
     session.pendingUserSpeech = ''
     session.pendingAssistantSpeech = ''
-    session.brainConsumedTurns = 0
+    session.brainConsumedSeq = 0
     session.recentAgentUpdates = []
     session.blockingToolControllers.clear()
     session.backgroundLookups.clear()
@@ -1574,12 +1576,15 @@ export class VoiceBridge {
     }
 
     // Flush the user's exact verbatim speech before clearing any stale silence window from the triggering turn.
+    // Advance brainConsumedSeq ONLY when this turn settles cleanly so superseded/aborted turns never drop speech.
     this.flushPendingSpeech(session)
     const request = typeof args.request === 'string' ? args.request.trim() : ''
-    const verbatimTurns = session.voiceTurns.slice(session.brainConsumedTurns).map((t) => ({ ...t }))
-    session.brainConsumedTurns = session.voiceTurns.length
+    const verbatimTurns = session.voiceTurns
+      .filter((t) => t.seq > session.brainConsumedSeq)
+      .map(({ role, text }) => ({ role, text }))
+    const watermarkSeq = session.voiceTurnSeq
     const agentUpdates = session.recentAgentUpdates.splice(0)
-    const recentHistory = session.voiceTurns.slice(-12).map((t) => ({ ...t }))
+    const recentHistory = session.voiceTurns.slice(-12).map(({ role, text }) => ({ role, text }))
 
     // Acknowledge IMMEDIATELY so Gemini Live says a crisp 1–2 word quick reply ("One sec.", "Ok.", "Confirming.") right away.
     respond({
@@ -1631,8 +1636,16 @@ export class VoiceBridge {
           this.sendEvent(session, event)
         },
       })
-      if (!current() || controller.signal.aborted) return
+      if (!current()) return
+      if (controller.signal.aborted || session.activeBrainController !== controller || session.providerCancelledTools.has(id)) {
+        const superseded = session.activeBrainController !== controller
+        const label = superseded ? 'Updated' : 'Cancelled'
+        session.transcript?.recordToolResult({ id, name, status: 'cancelled', durationMs: Date.now() - startedAt, summary: label })
+        this.sendEvent(session, { type: 'tool', id, name, status: 'done', summary: label, background: true })
+        return
+      }
 
+      session.brainConsumedSeq = Math.max(session.brainConsumedSeq, watermarkSeq)
       const answer = this.safeCompanionText(session, result.answer, initialKey)
       const durationMs = Date.now() - startedAt
       session.transcript?.recordToolResult({
@@ -1753,10 +1766,10 @@ export class VoiceBridge {
       this.sendEvent(session, { type: 'tool', id, name, status: 'done', summary, ...(background ? { background } : {}) })
       if (result.navigate) this.sendEvent(session, result.navigate)
       if (name === 'review_step' && session.brainSession) {
-        session.voiceTurns.push({ role: 'assistant', text: `[Moved review on screen: ${summary}]` })
+        const seq = ++session.voiceTurnSeq
+        session.voiceTurns.push({ seq, role: 'assistant', text: `[Moved review on screen: ${summary}]` })
         if (session.voiceTurns.length > MAX_VOICE_TURNS) {
           session.voiceTurns.shift()
-          session.brainConsumedTurns = Math.max(0, session.brainConsumedTurns - 1)
         }
       }
       respond({ output: JSON.parse(redactSecret(JSON.stringify(result.output), session.startOptions?.resolved.apiKey, 'jsonl')) })
