@@ -3,7 +3,7 @@ import { useBlinks } from './blink.ts'
 import { faceMotion } from './face-motion.ts'
 import { Art, Layer } from './Layer.tsx'
 import { useMoodPlay } from './mood-play.ts'
-import { MOOD_LAYERS, type Mood, type Piece } from './moods.tsx'
+import { MOODS, MOOD_LAYERS, type Mood, type Piece } from './moods.tsx'
 import { ART_BOX, BODY_PATH, FEET, drawingOf, isPet, type ArtPoint, type Pet, type PetChoice } from './pets.ts'
 import { PetLayers } from './PetPart.tsx'
 import { petKey, type PetDesign } from './custom-pet.ts'
@@ -41,7 +41,7 @@ const EYES_AT: ArtPoint = [100, 138]
  * about two seconds, and then rests (mood-play.ts). A small face holds its parts and moves as a whole (face-motion.ts).
  */
 export const Hob = memo(function Hob({ mood = 'idle', pet, design: preview, size = 44, stage, tint, eye, still = false, followWithin, className, title }: HobProps) {
-  const art = MOOD_LAYERS[mood]
+  const art = drawings.get(mood)!
   const chosen = usePetChoice()
   const followRef = useEyeFollow(followWithin)
   const faceRef = useRef<HTMLSpanElement | null>(null)
@@ -52,7 +52,6 @@ export const Hob = memo(function Hob({ mood = 'idle', pet, design: preview, size
   const style = { '--hob-stage': stage, '--hob-mark': tint ?? design?.color, '--hob-eye': eye ?? design?.eyes } as CSSProperties
   const drawing = drawingOf({ choice: chosen, pet: preview ? shown : pet, tint })
   const motion = faceMotion({ size, mood, still })
-  const eyesAt = art.eyesAt ?? EYES_AT
   // Only a face that moves its parts (40 px or more, not still) blinks, and only in a mood that blinks.
   const mayBlink = drawing === 'pet' && motion.parts && Boolean(art.blink)
   useBlinks(faceRef, mayBlink)
@@ -97,19 +96,10 @@ export const Hob = memo(function Hob({ mood = 'idle', pet, design: preview, size
       <Layer className={`hob-body hob-m-${mood}`}>
         <PetBody pet={isPet(shown) ? shown : 'ears'} design={design} />
         <Layer ref={followRef} className="hob-follow">
-          {/* Keyed by mood so each mood's own animation starts at its beginning. */}
-          <Layer key={mood} className={['hob-look hob-part', art.look].filter(Boolean).join(' ')} at={eyesAt}>
-            <Layer className={['hob-blink', art.blink].filter(Boolean).join(' ')} at={eyesAt} style={{ opacity: art.eyesOpacity }}>
-              <Pieces pieces={art.eyes} />
-            </Layer>
-          </Layer>
+          {art.eyes}
         </Layer>
       </Layer>
-      {art.extras ? (
-        <Layer key={mood} className="hob-part">
-          <Pieces pieces={art.extras} />
-        </Layer>
-      ) : null}
+      {art.extras}
     </span>
   )
 })
@@ -130,8 +120,23 @@ const PetBody = memo(function PetBody({ pet, design }: { pet: Pet; design?: PetD
   )
 })
 
+/** Share the immutable artwork, not the DOM or refs. Each mood keeps its key so its animation starts afresh. */
+const drawings = new Map(MOODS.map(mood => {
+  const art = MOOD_LAYERS[mood]
+  const eyesAt = art.eyesAt ?? EYES_AT
+  const eyes = (
+    <Layer key={mood} className={['hob-look hob-part', art.look].filter(Boolean).join(' ')} at={eyesAt}>
+      <Layer className={['hob-blink', art.blink].filter(Boolean).join(' ')} at={eyesAt} style={{ opacity: art.eyesOpacity }}>
+        {drawPieces(art.eyes)}
+      </Layer>
+    </Layer>
+  )
+  const extras = art.extras ? <Layer key={mood} className="hob-part">{drawPieces(art.extras)}</Layer> : null
+  return [mood, { eyes, extras, blink: art.blink }] as const
+}))
+
 /** A mood's pieces in the order they were drawn: a piece that moves in a box of its own, a still one as plain art. */
-function Pieces({ pieces }: { pieces: readonly Piece[] }) {
+function drawPieces(pieces: readonly Piece[]) {
   return pieces.map((piece, index) =>
     piece.loop ? (
       <Layer key={index} className={piece.loop} at={piece.at}>

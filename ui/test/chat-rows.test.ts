@@ -63,6 +63,28 @@ test('a live delta leaves history unread; stored copies and moved rows still mat
   assert.equal(arrivalsOf(changed, 2, before).size, 0)
 })
 
+test('a token reuses the stored rows as a group, but edits, moves, arrivals and new glosses redraw them', async () => {
+  const { splitRows, sameRows } = await import('../src/features/chat/chat-rows.ts')
+  const row = (key: string, text = key): Entry => ({ kind: 'message', role: 'assistant', key, text, at: NOW })
+  const history = [row('a'), row('b')]
+  const sent = row('outbox:1')
+  const live = row('live:1')
+  assert.deepEqual(splitRows(history), [history, []])
+  assert.deepEqual(splitRows([sent]), [[], [sent]])
+  assert.deepEqual(splitRows([...history, live, sent]), [history, [live, sent]])
+  const [entries, tail] = splitRows([...history, row('live:1', 'More words'), sent])
+  assert.deepEqual(tail.map(entry => entry.text), ['More words', sent.text])
+  const before = { entries: history, arrivals: new Map<string, number>(), dressable: new Set(['a', 'b']) }
+  const after = { entries, arrivals: new Map<string, number>(), dressable: new Set(['b', 'a']) }
+  assert.ok(sameRows(before, after))
+  assert.ok(!sameRows(before, { ...after, entries: entries.toReversed() }))
+  assert.ok(!sameRows(before, { ...after, entries: [row('a', 'Edited'), history[1]!] }))
+  assert.ok(!sameRows(before, { ...after, entries: history.slice(0, 1) }))
+  assert.ok(!sameRows(before, { ...after, dressable: new Set(['a', 'live:1']) }))
+  assert.ok(!sameRows(before, { ...after, arrivals: new Map([['b', 0]]) }))
+  assert.ok(!sameRows({ ...before, arrivals: new Map([['b', 0]]) }, after))
+})
+
 test('a token draws the writing row only', async () => {
   const draws = new Map<string, number>()
   // The chat's rows as MessageList draws them: one memo row per entry, with what chat-rows.ts gives it.

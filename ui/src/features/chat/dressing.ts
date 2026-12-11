@@ -104,6 +104,11 @@ function unwant(key: string): void {
  */
 export function useGlosses(text: string | null, surface: ReplySurface, ask: boolean, role: ReplyRole = 'assistant'): readonly Gloss[] | null {
   const version = useHost((state) => state.replies?.version ?? null)
+  return useGlossesAtVersion(version, text, surface, ask, role)
+}
+
+/** A list can read the version once for all its rows, including those that only display a previous answer. */
+export function useGlossesAtVersion(version: string | null, text: string | null, surface: ReplySurface, ask: boolean, role: ReplyRole): readonly Gloss[] | null {
   const asked = Boolean(version && text && text.length <= LONGEST_DRESSED && /\S/.test(text))
   const glosses = useDressings((state) => (asked && state.version === version ? (state.answers.get(keyOf(surface, role, text!)) ?? null) : null))
   useEffect(() => {

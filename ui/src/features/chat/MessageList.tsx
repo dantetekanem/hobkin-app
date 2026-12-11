@@ -1,6 +1,6 @@
 import { ArrowDown, ChevronRight, Reply } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { memo, useEffect, useLayoutEffect, useRef } from 'react'
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef } from 'react'
 import { shellFields } from '#shared/protocol/snapshot.ts'
 import { holdStill, useStill } from '@/app/still.ts'
 import { useView } from '@/app/view-store.ts'
@@ -9,10 +9,11 @@ import { CacheMissRow } from '@/features/agent-activity/CacheMissRow.tsx'
 import { MemoryLine } from '@/features/memory/MemoryLine.tsx'
 import { ScheduleRuns } from '@/features/schedules/ScheduleRuns.tsx'
 import { useHost } from '@/lib/host/index.ts'
+import { sameFields } from '@/lib/host/frame.ts'
 import { isLive as hobkinLive } from '@/lib/host/state.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
-import { arrivalsOf, copyOf, drawnOf, isLive, type Drawn } from './chat-rows.ts'
+import { arrivalsOf, copyOf, drawnOf, isLive, sameRows, splitRows, type Drawn, type RowGroup } from './chat-rows.ts'
 import { useChat } from './chat-store.ts'
 import { newestToDress, type DayGroup, type Entry, type MessageEntry, type NoticeEntry } from './conversation.ts'
 import { CopyButton } from './CopyBlock.ts'
@@ -20,7 +21,7 @@ import type { Digest } from './digest.ts'
 import { heldBy, type Holder } from './doing.ts'
 import { useSettings, type MessageReveal } from '@/features/settings/store.ts'
 import { bufferedBlocksOf, BufferedMarkdown, GrowingMarkdown, MessageText } from './markdown.ts'
-import { useGlosses } from './dressing.ts'
+import { useGlossesAtVersion } from './dressing.ts'
 import { GlossedText, useNearView } from './ReplyText.ts'
 import { shownTurn, stopLineId } from './stop-turn.ts'
 import { ContinueButton } from './TalkControls.tsx'
@@ -31,6 +32,9 @@ import { useFirstWordShown } from './use-first-word.ts'
 import { StoredImages } from './StoredImages.tsx'
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+
+// All rows see the same integration version. Only the list needs to listen for it on every host update.
+const ReplyVersion = createContext<string | null>(null)
 
 export interface MessageListProps {
   days: DayGroup[]
@@ -56,6 +60,7 @@ export function MessageList({ days, epoch, scroll, empty, label }: MessageListPr
   const arriving = arrivals.size
   // Only the newest words ask an integration for glosses (093-reply-glosses).
   const dressable = newestToDress(days)
+  const version = useHost(state => state.replies?.version ?? null)
 
   // Follow new rows or a replaced conversation before paint; a growing row is followed by the scroll itself.
   const { stick } = scroll
@@ -95,9 +100,9 @@ export function MessageList({ days, epoch, scroll, empty, label }: MessageListPr
                   {day.label}
                 </h2>
                 <ol className="flex flex-col [&>li+li]:mt-4 [&>li[data-notice]+li[data-notice]]:mt-1">
-                  {day.entries.map((entry) => (
-                    <Row key={entry.key} entry={entry} order={arrivals.get(entry.key) ?? null} ask={dressable.has(entry.key)} />
-                  ))}
+                  <ReplyVersion value={version}>
+                    <DayRows entries={day.entries} arrivals={arrivals} dressable={dressable} />
+                  </ReplyVersion>
                 </ol>
               </li>
             ))}
@@ -126,6 +131,21 @@ export function MessageList({ days, epoch, scroll, empty, label }: MessageListPr
     </div>
   )
 }
+
+/** Keep React from reconciling every stored row on each new word. Neither group adds a DOM wrapper. */
+function DayRows({ entries, arrivals, dressable }: RowGroup) {
+  const [history, tail] = splitRows(entries)
+  return (
+    <>
+      <Rows entries={history} arrivals={arrivals} dressable={dressable} />
+      <Rows entries={tail} arrivals={arrivals} dressable={dressable} />
+    </>
+  )
+}
+
+const Rows = memo(function Rows({ entries, arrivals, dressable }: RowGroup) {
+  return entries.map(entry => <Row key={entry.key} entry={entry} order={arrivals.get(entry.key) ?? null} ask={dressable.has(entry.key)} />)
+}, sameRows)
 
 /**
  * One entry. `order` is its place among the entries arriving now, or null when it was already there. `ask` is true for
@@ -208,25 +228,31 @@ const HELD: Record<Holder, string> = {
   turn: 'hobkin is finishing its turn. Your message goes as soon as that ends.',
 }
 
-function Message({ entry, mine, mode, ask }: { entry: MessageEntry; mine: boolean; mode: MessageReveal; ask: boolean }) {
+/** Only messages still in the queue listen for what holds them. */
+function QueueStatus({ at, badge = false }: { at: number | null; badge?: boolean }) {
+  const held = useHost(state => at === null ? null : heldBy(state.snapshot, at))
+  if (badge) return <span className="eyebrow rounded-full bg-surface-2 px-1.5 py-px text-foreground">{held ? 'Waiting' : 'Sending'}</span>
+  return held ? <p role="status" className="max-w-[92%] text-[12px] text-muted-foreground">{HELD[held]}</p> : null
+}
+
+/** A delta can extend the unfinished word without changing any visible field. Only Row needs to pace it. */
+const Message = memo(function Message({ entry, mine, mode, ask }: { entry: MessageEntry; mine: boolean; mode: MessageReveal; ask: boolean }) {
   const queued = entry.state === 'queued'
-  // A message hobkin has not taken yet says what it waits behind, if anything. A message already taken never looks.
-  const sentAt = queued ? entry.at : null
-  const held = useHost((state) => (sentAt === null ? null : heldBy(state.snapshot, sentAt)))
+  const version = useContext(ReplyVersion)
   const copy = copyOf(entry)
   // A finished reply shows with the glosses an integration gives it, and the user's own message with its fixes. Only the
   // newest ask, once near the view; older ones keep what they were told (093-reply-glosses).
   const words = useRef<HTMLDivElement | null>(null)
   const near = useNearView(words, ask)
   const role = entry.role === 'user' ? 'user' : 'assistant'
-  const glosses = useGlosses(entry.role === 'user' || (entry.role === 'assistant' && entry.state !== 'writing') ? entry.text : null, 'main', near && ask, role)
+  const glosses = useGlossesAtVersion(version, entry.role === 'user' || (entry.role === 'assistant' && entry.state !== 'writing') ? entry.text : null, 'main', near && ask, role)
   return (
     <>
       {/* The side a message is on says whose it is, so only an extension's note wears its name. The row keeps the
           height of its one line before the time is known, so a reply does not move when it is stored. */}
       <div className="flex min-h-[1.5em] items-center gap-2 text-[11px]">
         <span className={entry.role === 'note' ? 'eyebrow' : 'sr-only'}>{AUTHOR[entry.role]}</span>
-        {queued ? <span className="eyebrow rounded-full bg-surface-2 px-1.5 py-px text-foreground">{held ? 'Waiting' : 'Sending'}</span> : null}
+        {queued ? <QueueStatus at={entry.at} badge /> : null}
         {entry.at === null ? null : (
           <time dateTime={new Date(entry.at).toISOString()} className="text-[11px] text-muted-foreground tabular-nums">
             {clock.format(entry.at)}
@@ -263,11 +289,11 @@ function Message({ entry, mine, mode, ask }: { entry: MessageEntry; mine: boolea
             : isLive(entry) ? <GrowingMarkdown text={entry.text} whole={entry.state !== 'writing'} /> : <MessageText text={entry.text} role={entry.role} />}
         </div>
       ) : null}
-      {held ? <p role="status" className="max-w-[92%] text-[12px] text-muted-foreground">{HELD[held]}</p> : null}
+      {queued ? <QueueStatus at={entry.at} /> : null}
       {entry.images ? entry.key.startsWith('outbox:') ? <div className="text-[12px] text-muted-foreground">{entry.images === 1 ? '1 image' : `${entry.images} images`}</div> : <StoredImages messageId={entry.key} count={entry.images} /> : null}
     </>
   )
-}
+}, (a, b) => a.mine === b.mine && a.mode === b.mode && a.ask === b.ask && sameFields(a.entry, b.entry))
 
 /**
  * What shows of a reply being written: its finished lines, and the line still being written up to its last whole

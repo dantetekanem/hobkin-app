@@ -43,6 +43,26 @@ export function copyOf(entry: Entry): string | null {
 /** A reply still held live: being written, or finished and waiting for hobkin to store it. Its blocks do the moving. */
 export const isLive = (entry: Entry) => entry.key.startsWith('live:')
 
+/** The builder appends live replies and sent messages after history. Keep them together even before the first word. */
+export function splitRows(entries: readonly Entry[]): [readonly Entry[], readonly Entry[]] {
+  const end = entries.findLastIndex(entry => !isLive(entry) && !entry.key.startsWith('outbox:')) + 1
+  return end === entries.length ? [entries, []] : [entries.slice(0, end), entries.slice(end)]
+}
+
+export interface RowGroup {
+  entries: readonly Entry[]
+  arrivals: ReadonlyMap<string, number>
+  dressable: ReadonlySet<string>
+}
+
+/** A token changes none of the stored rows' props. On arrival or a change of gloss targets, check each row as usual. */
+export function sameRows(before: RowGroup, after: RowGroup): boolean {
+  if (before.arrivals.size || after.arrivals.size || before.dressable.size !== after.dressable.size) return false
+  for (const key of before.dressable) if (!after.dressable.has(key)) return false
+  const { entries } = before
+  return entries === after.entries || (entries.length === after.entries.length && entries.every((entry, i) => entry === after.entries[i]))
+}
+
 /** What the last paint showed. Only what is new since then arrives with movement. */
 export interface Drawn {
   epoch: number
