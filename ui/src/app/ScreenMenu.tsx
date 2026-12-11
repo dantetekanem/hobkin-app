@@ -30,7 +30,7 @@ import { GridGlyph } from './GridGlyph.tsx'
 import { menuItems, namesOf, type Grid } from './grids.ts'
 import { menuLayout, type SecondRow } from './menu-rows.ts'
 import { useRunningAgents, type RunningAgent } from './running-agents.ts'
-import { inMenu, screens, type ScreenId } from './screens.ts'
+import { inMenu, screens, type ScreenDefinition, type ScreenId } from './screens.ts'
 import { holdStill, useStill } from './still.ts'
 import { Trail } from './Trail.tsx'
 import { useView } from './view-store.ts'
@@ -158,62 +158,13 @@ export function ScreenMenu({ shift = 0, transition }: { shift?: number; transiti
     >
       <Surface>
         <nav aria-label="Screens" className={ROW}>
-          {menuTabs.map(({ tab, active, badge, status }, at) => {
-            const Icon = status?.icon ? MENU_ICON[status.icon] : tab.icon
-            const shortcut = `⌘${at + 1}`
-            return (
-              <Fragment key={tab.id}>
-                <NativeStatusTooltip label={`${tab.label} status`} version={JSON.stringify(status)} enabled={!!status && (Boolean(status.title) || hasCard(status))}>
-                  {({ trigger, popup }) => <>
-                  <TooltipTrigger {...trigger}
-                    render={
-                      <button
-                        ref={(node: HTMLButtonElement | null) => {
-                          if (node) tabNodes.current.set(tab.id, node)
-                          else tabNodes.current.delete(tab.id)
-                        }}
-                        type="button"
-                        aria-current={active ? 'page' : undefined}
-                        data-ui-drive-tab={!tab.integration ? tab.id : undefined}
-                        data-ui-drive-integration-tab={tab.integration ? tab.id : undefined}
-                        data-ui-drive-integration={tab.integration}
-                        aria-label={tab.label}
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => {
-                          // A page opened from the menu starts a new trail.
-                          openMenuScreen(tab.id)
-                          useView.getState().engageCanvas()
-                          requestCanvasFocus()
-                        }}
-                        className={cn(ITEM, active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground')}
-                      />
-                    }
-                  >
-                    {active ? <Marker /> : null}
-                    <Icon className={cn('relative size-3.5', status?.tone ? TONE_TEXT[status.tone] : tab.id === 'work' && workOn && 'text-sun-fg')} aria-hidden="true" />
-                    {tab.id === 'home' ? null : <span className={cn('relative', !active && '@max-[680px]:hidden')}>{tab.label}</span>}
-                    {status ? <StatusChip status={status} /> : null}
-                    {badge ? (
-                      <span className="relative grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
-                        {badge}
-                      </span>
-                    ) : null}
-                  </TooltipTrigger>
-                  {/* The first row leads Command with a number's walk (`walkScreens`), so the tab at this place opens with this number.
-                      A tab that shows its name gets the shortcut alone; Home is only an icon, so it gets its name too. */}
-                  {status && (status.title || hasCard(status)) ? (
-                    <StatusCard label={tab.label} shortcut={shortcut} status={status} popup={popup} />
-                  ) : (
-                    <TooltipContent side="bottom">
-                      {tab.id === 'home' ? `${tab.label} ` : ''}{shortcut}
-                    </TooltipContent>
-                  )}
-                  </>}
-                </NativeStatusTooltip>
-                {live && tab.integration ? <CommittedMenuIndicator id={tab.integration} screen={tab.id} nodes={tabNodes} indicator={status} source={menuSource} /> : null}
-              </Fragment>
-            )
-          })}
+          {menuTabs.map(({ tab, active, badge, status }, at) => (
+            <Fragment key={tab.id}>
+              <MenuTab tab={tab} active={active} badge={badge} status={status} shortcut={`⌘${at + 1}`}
+                workOn={tab.id === 'work' && workOn} tabNodes={tabNodes} openMenuScreen={openMenuScreen} />
+              {live && tab.integration ? <CommittedMenuIndicator id={tab.integration} screen={tab.id} nodes={tabNodes} indicator={status} source={menuSource} /> : null}
+            </Fragment>
+          ))}
         </nav>
         <AnimatePresence mode="popLayout" initial={false}>
           {second ? (
@@ -228,6 +179,71 @@ export function ScreenMenu({ shift = 0, transition }: { shift?: number; transiti
     </motion.div>
   )
 }
+
+/** Keep untouched tabs and their tooltips out of page changes. Indicator receipts still follow every host source. */
+const MenuTab = memo(function MenuTab({ tab, active, badge, status, shortcut, workOn, tabNodes, openMenuScreen }: {
+  tab: ScreenDefinition
+  active: boolean
+  badge: number | undefined
+  status: MenuIndicator | null
+  shortcut: string
+  workOn: boolean
+  tabNodes: RefObject<Map<string, HTMLButtonElement>>
+  openMenuScreen: (screen: ScreenId) => void
+}) {
+  const Icon = status?.icon ? MENU_ICON[status.icon] : tab.icon
+  return (
+    <NativeStatusTooltip label={`${tab.label} status`} version={JSON.stringify(status)} enabled={!!status && (Boolean(status.title) || hasCard(status))}>
+      {({ trigger, popup }) => (
+        <>
+          <TooltipTrigger {...trigger}
+            render={
+              <button
+                ref={(node: HTMLButtonElement | null) => {
+                  if (node) tabNodes.current.set(tab.id, node)
+                  else tabNodes.current.delete(tab.id)
+                }}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                data-ui-drive-tab={!tab.integration ? tab.id : undefined}
+                data-ui-drive-integration-tab={tab.integration ? tab.id : undefined}
+                data-ui-drive-integration={tab.integration}
+                aria-label={tab.label}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  // A page opened from the menu starts a new trail.
+                  openMenuScreen(tab.id)
+                  useView.getState().engageCanvas()
+                  requestCanvasFocus()
+                }}
+                className={cn(ITEM, active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground')}
+              />
+            }
+          >
+            {active ? <Marker /> : null}
+            <Icon className={cn('relative size-3.5', status?.tone ? TONE_TEXT[status.tone] : workOn && 'text-sun-fg')} aria-hidden="true" />
+            {tab.id === 'home' ? null : <span className={cn('relative', !active && '@max-[680px]:hidden')}>{tab.label}</span>}
+            {status ? <StatusChip status={status} /> : null}
+            {badge ? (
+              <span className="relative grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
+                {badge}
+              </span>
+            ) : null}
+          </TooltipTrigger>
+          {/* The first row leads Command with a number's walk (`walkScreens`), so the tab at this place opens with this number.
+              A tab that shows its name gets the shortcut alone; Home is only an icon, so it gets its name too. */}
+          {status && (status.title || hasCard(status)) ? (
+            <StatusCard label={tab.label} shortcut={shortcut} status={status} popup={popup} />
+          ) : (
+            <TooltipContent side="bottom">
+              {tab.id === 'home' ? `${tab.label} ` : ''}{shortcut}
+            </TooltipContent>
+          )}
+        </>
+      )}
+    </NativeStatusTooltip>
+  )
+})
 
 /** An integration's live progress beside its tab's name: a thin bar and a short badge, tinted by its health. */
 function StatusChip({ status }: { status: MenuIndicator }) {
