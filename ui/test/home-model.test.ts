@@ -516,6 +516,19 @@ test('stack ranks dated decisions oldest first, keeps untimed source order, and 
   assert.doesNotMatch(model.stack.find(card => card.kind === 'review')?.reason ?? '', /ago|minute|hour/)
 })
 
+test('the stack reads choices only for the first asking agent, while Running shows them all', () => {
+  const working = agent('working')
+  const first = agent('first', 'Which build?')
+  let reads = 0
+  const second = { ...agent('second', 'Try again?'), get choices() { reads++; return [{ value: 'y', label: 'Yes' }] } }
+  const model = homeModel(input({ agents: [working, first, second] }))
+  assert.deepEqual(model.stack.map(card => card.id), ['agent:first'])
+  assert.deepEqual(model.running.rows.map(row => row.title), ['working', 'first', 'second'])
+  assert.equal(reads, 0)
+  assert.deepEqual(homeModel(input({ agents: [working, second] })).stack[0]?.choices, ['Yes'])
+  assert.equal(homeModel(input({ agents: [working, agent('last')] })).stack[0]?.id, 'agent:working')
+})
+
 test('the stack keeps a card of each integration, so a second code host is not hidden behind the first', () => {
   const model = homeModel(input({ contributions: [forge({ waiting: [2, 1] }), forge({ waiting: [7], failing: [8] }), forge({ failing: [9] })] }))
   assert.deepEqual(model.stack.filter(card => card.kind === 'integration').map(card => card.id), ['forge:2', 'forge:7', 'forge:9'])

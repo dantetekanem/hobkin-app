@@ -657,22 +657,26 @@ function stackParts(input: HomeInput, needs: Need[], { problems, fresh }: Report
   return { needs: needCards, middle: candidates, last }
 }
 
-function stackOf({ needs, middle, last }: StackParts, agents: HomeInput['agents']): StackCard[] {
-  const asking = agents.filter(agent => agent.asks).map(agent => candidate(1, null, {
+// Only one agent card survives the stack's one-per-kind rule. Questions outrank
+// work, and ties keep the order of the running list.
+function agentCard(agents: HomeInput['agents']): Candidate | null {
+  const agent = agents.find(item => item.asks) ?? agents[0]
+  if (!agent) return null
+  if (agent.asks) return candidate(1, null, {
     id: `agent:${agent.id}`,
     kind: 'agent',
     label: `Agent asks · ${agent.project}`,
     reason: 'Waiting for you',
     tone: 'accent',
-    title: agent.asks!,
+    title: agent.asks,
     detail: agent.title,
     choices: labelsOf(agent.choices),
     pick: pickOf(agent.choices, agent.recommended),
     why: agent.why ?? null,
     primary: open({ to: 'agent', id: agent.id }, 'Reply to agent'),
-  }))
+  })
   // A run that waits for its time (spec 053) says so, and what its row says of when.
-  const working = agents.filter(agent => !agent.asks).map(agent => candidate(4, null, {
+  return candidate(4, null, {
     id: `agent:${agent.id}`,
     kind: 'agent',
     label: `${agent.waits ? 'Agent waits' : agent.idle ? 'Agent idle' : 'Agent at work'} · ${agent.project}`,
@@ -681,7 +685,13 @@ function stackOf({ needs, middle, last }: StackParts, agents: HomeInput['agents'
     title: agent.title,
     detail: agent.doing,
     primary: open({ to: 'agent', id: agent.id }, 'Watch'),
-  }))
+  })
+}
+
+function stackOf({ needs, middle, last }: StackParts, agents: HomeInput['agents']): StackCard[] {
+  const agent = agentCard(agents)
+  const asking = agent?.tier === 1 ? [agent] : []
+  const working = agent?.tier === 4 ? [agent] : []
   const candidates = [...needs, ...asking, ...middle, ...working, ...last]
   candidates.sort((a, b) => {
     if (a.tier !== b.tier) return a.tier - b.tier
