@@ -48,6 +48,21 @@ const outbox: OutboxEntry[] = [{ id: 1, text: 'And one more thing', at: NOW - 10
 send({ type: 'hello', protocol: 1, home: '/fake/home', model: 'live', models: null, viewState: null, owner: { state: 'live', limits: { images: 4, imageBytes: 1 } }, signIn: { status: 'signed-in' } })
 send({ type: 'state', rev: rev++, reset: true, set: { busy: true }, messages: [{ op: 'reset', messages: stored }] })
 
+test('a live delta leaves history unread; stored copies and moved rows still match by words or key', () => {
+  let reads = 0
+  const old: Entry = { kind: 'message', role: 'assistant', key: 'old', at: NOW, get text() { reads++; return 'Old answer' } }
+  const row = (key: string, text: string): Entry => ({ kind: 'message', role: 'assistant', key, text, at: NOW })
+  const day = (...entries: Entry[]) => ({ key: 'today', label: 'Today', entries })
+  const first = drawnOf([day(old, row('live:0', 'First'))], 1)
+  const next = [day(old, row('live:0', 'First reply'))]
+  assert.equal(arrivalsOf(next, 1, first).size, 0)
+  const before = drawnOf(next, 1)
+  assert.equal(reads, 0)
+  const changed = [day(row('a', 'New A'), row('saved', 'First reply'), row('old', 'Edited'), row('b', 'New B'))]
+  assert.deepEqual([...arrivalsOf(changed, 1, before)], [['a', 0], ['b', 1]])
+  assert.equal(arrivalsOf(changed, 2, before).size, 0)
+})
+
 test('a token draws the writing row only', async () => {
   const draws = new Map<string, number>()
   // The chat's rows as MessageList draws them: one memo row per entry, with what chat-rows.ts gives it.

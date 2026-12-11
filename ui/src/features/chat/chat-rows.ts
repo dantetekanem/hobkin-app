@@ -46,13 +46,23 @@ export const isLive = (entry: Entry) => entry.key.startsWith('live:')
 /** What the last paint showed. Only what is new since then arrives with movement. */
 export interface Drawn {
   epoch: number
-  keys: Set<string>
-  words: Set<string>
+  days: readonly DayGroup[]
 }
 
 export function drawnOf(days: readonly DayGroup[], epoch: number): Drawn {
-  const entries = days.flatMap((day) => day.entries)
-  return { epoch, keys: new Set(entries.map(({ key }) => key)), words: new Set(entries.map(wordsOf)) }
+  return { epoch, days }
+}
+
+function indexRows(days: readonly DayGroup[]) {
+  const keys = new Set<string>()
+  const words = new Set<string>()
+  for (const day of days) {
+    for (const entry of day.entries) {
+      keys.add(entry.key)
+      words.add(wordsOf(entry))
+    }
+  }
+  return { keys, words }
 }
 
 /**
@@ -62,9 +72,17 @@ export function drawnOf(days: readonly DayGroup[], epoch: number): Drawn {
 export function arrivalsOf(days: readonly DayGroup[], epoch: number, before: Drawn | null): Map<string, number> {
   const arriving = new Map<string, number>()
   if (before === null || before.epoch !== epoch) return arriving
-  for (const day of days) {
-    for (const entry of day.entries) {
-      if (!isLive(entry) && !before.keys.has(entry.key) && !before.words.has(wordsOf(entry))) arriving.set(entry.key, arriving.size)
+  // The builder shares immutable days and entries. While only the live tail changes, no lookup is needed.
+  let previous: ReturnType<typeof indexRows> | undefined
+  for (let d = 0; d < days.length; d++) {
+    const day = days[d]!
+    const last = before.days[d]
+    if (day === last) continue
+    for (let i = 0; i < day.entries.length; i++) {
+      const entry = day.entries[i]!
+      if (entry === last?.entries[i] || isLive(entry)) continue
+      previous ??= indexRows(before.days)
+      if (!previous.keys.has(entry.key) && !previous.words.has(wordsOf(entry))) arriving.set(entry.key, arriving.size)
     }
   }
   return arriving
