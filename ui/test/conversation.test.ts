@@ -171,6 +171,23 @@ test('applies deltas to the open message and replaces it with the stored one', (
   assert.deepEqual(keys(buildConversation({ messages: state.messages, live: state.live, now: NOW, timeZone: 'UTC' })[0]!.entries), ['u1', 'a1'])
 })
 
+test('background updates do not read stored replies while the first reply is still being written', () => {
+  let reads = 0
+  const earlier: ChatMessage = { id: 'a0', get role() { reads++; return 'assistant' as const }, content: 'Earlier' }
+  const writing = turn({ ...initialHostState, messages: [earlier], snapshot: { busy: true } },
+    { kind: 'message-start', role: 'assistant' }, { kind: 'text-delta', index: 0, delta: 'New reply' })
+  reads = 0
+  const next = applyHostMessage(writing, { type: 'state', rev: 2, set: { doing: 'writing' } })
+  assert.equal(next.live, writing.live)
+  assert.equal(reads, 0)
+  const early = applyHostMessage(next, { type: 'state', rev: 3, messages: [{ op: 'append', messages: [{ id: 'a1', role: 'assistant', content: 'New reply' }] }] })
+  assert.deepEqual(shown(early), ['assistant: Earlier', 'assistant (writing): New reply'])
+  const ended = turn(early, { kind: 'message-end', role: 'assistant', stop: 'stop' })
+  const caughtUp = applyHostMessage(ended, { type: 'state', rev: 4, set: { doing: null } })
+  assert.equal(caughtUp.live, null)
+  assert.deepEqual(shown(caughtUp), ['assistant: Earlier', 'assistant: New reply'])
+})
+
 test('a turn of several replies shows each once, whichever arrives first', () => {
   let state = applyHostMessage(initialHostState, hello)
   state = applyHostMessage(state, { type: 'state', rev: 1, reset: true, set: { busy: true }, messages: [{ op: 'reset', messages: [user] }] })

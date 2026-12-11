@@ -77,7 +77,11 @@ export function applyTurnEvent(live: LiveTurn | null, event: TurnEvent, storedId
 export function settleLive(live: LiveTurn | null, messages: readonly ChatMessage[], busy: boolean | undefined): LiveTurn | null {
   if (!live || busy === false) return null
 
-  const stored = messages.filter((message) => message.role === 'assistant' && !live.known.includes(message.id))
+  // Activity from other jobs also comes through here. Only a finished first reply can leave the queue.
+  if (!live.replies[0]?.done) return live
+
+  const known = new Set(live.known)
+  const stored = messages.filter((message) => message.role === 'assistant' && !known.has(message.id))
   let taken = 0
   while (taken < stored.length && live.replies[taken]?.done) taken += 1
   if (!taken) return live
