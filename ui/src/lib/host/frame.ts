@@ -113,35 +113,56 @@ function dayNumber(at: number, timeZone?: string): number {
   return Date.UTC(year!, month! - 1, day!) / 86_400_000
 }
 
+interface ClockOptions { timeZone?: string; locale?: string }
+
+/** One list shares its formatters. Resolve local preferences afresh on the next build, and only for rows at rest. */
+function runClock({ timeZone, locale }: ClockOptions = {}) {
+  let clock: Intl.DateTimeFormat | undefined
+  let weekday: Intl.DateTimeFormat | undefined
+  return {
+    timeZone,
+    time: (at: number) => (clock ??= new Intl.DateTimeFormat(locale, { timeStyle: 'short', timeZone })).format(at),
+    weekday: (at: number) => (weekday ??= new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone })).format(at),
+  }
+}
+
+type RunClock = ReturnType<typeof runClock>
+
 /**
  * What a waiting run's row says of its time: "waiting until 7:10 PM", "… tomorrow", or the weekday further on, in the
  * user's clock and time zone unless given. Once its time has come it is about to carry on, as hobkin starts it at the
  * next tick with a free place.
  */
-export function waitingWords(until: string, now: number, { timeZone, locale }: { timeZone?: string; locale?: string } = {}): string {
+export function waitingWords(until: string, now: number, options?: ClockOptions): string {
+  return waitingLabel(until, now, runClock(options))
+}
+
+function waitingLabel(until: string, now: number, clock = runClock()): string {
   const at = Date.parse(until)
   if (!Number.isFinite(at)) return 'waiting'
   if (at <= now) return 'about to carry on'
 
-  const time = new Intl.DateTimeFormat(locale, { timeStyle: 'short', timeZone }).format(at)
-  const days = dayNumber(at, timeZone) - dayNumber(now, timeZone)
+  const time = clock.time(at)
+  const days = dayNumber(at, clock.timeZone) - dayNumber(now, clock.timeZone)
   if (days === 0) return `waiting until ${time}`
   if (days === 1) return `waiting until ${time} tomorrow`
-  const weekday = new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone }).format(at)
-  return `waiting until ${weekday} ${time}`
+  return `waiting until ${clock.weekday(at)} ${time}`
 }
 
 /** What an idle living job's row says of its time: "idle since 10:51 PM", "… yesterday", or the weekday further back, in the user's clock and time zone unless given. */
-export function idleWords(since: string, now: number, { timeZone, locale }: { timeZone?: string; locale?: string } = {}): string {
+export function idleWords(since: string, now: number, options?: ClockOptions): string {
+  return idleLabel(since, now, runClock(options))
+}
+
+function idleLabel(since: string, now: number, clock = runClock()): string {
   const at = Date.parse(since)
   if (!Number.isFinite(at)) return 'idle'
 
-  const time = new Intl.DateTimeFormat(locale, { timeStyle: 'short', timeZone }).format(at)
-  const days = dayNumber(now, timeZone) - dayNumber(at, timeZone)
+  const time = clock.time(at)
+  const days = dayNumber(now, clock.timeZone) - dayNumber(at, clock.timeZone)
   if (days <= 0) return `idle since ${time}`
   if (days === 1) return `idle since ${time} yesterday`
-  const weekday = new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone }).format(at)
-  return `idle since ${weekday} ${time}`
+  return `idle since ${clock.weekday(at)} ${time}`
 }
 
 /** A running run that hobkin marks idle: a living job between its turns. */
@@ -180,21 +201,22 @@ export function madeOnce<List>(made: MadeLists<List>, snapshot: WireSnapshot, ma
 }
 
 /** What a run is doing and how its face looks: from its activity while it works, at rest while it is idle, waits or once it ended. */
-function stateOf(run: RunSummary & { id: string }, activity: Record<string, ActivityEntry[]>): Pick<SampleAgent, 'doing' | 'mood'> {
-  if (isIdle(run)) return { doing: idleWords(run.idleSince ?? '', Date.now()), mood: 'idle' }
+function stateOf(run: RunSummary & { id: string }, activity: Record<string, ActivityEntry[]>, clock?: RunClock): Pick<SampleAgent, 'doing' | 'mood'> {
+  if (isIdle(run)) return { doing: idleLabel(run.idleSince ?? '', Date.now(), clock), mood: 'idle' }
   if (run.state === 'running') return doingOf(activity[run.id])
-  if (run.state === 'waiting') return { doing: waitingWords(run.waitUntil ?? '', Date.now()), mood: 'idle' }
+  if (run.state === 'waiting') return { doing: waitingLabel(run.waitUntil ?? '', Date.now(), clock), mood: 'idle' }
   return { doing: run.state, mood: 'idle' }
 }
 
 function buildAgents(snapshot: WireSnapshot, includeEnded: boolean): HostedAgent[] {
   const activity = (snapshot.jobActivity ?? {}) as Record<string, ActivityEntry[]>
+  const clock = runClock()
   return (snapshot.runs ?? [])
     .filter((run): run is RunSummary & { id: string } => isAgentRun(run, includeEnded))
-    .map((run) => agentFromRun(run, activity))
+    .map((run) => agentFromRun(run, activity, clock))
 }
 
-export function agentFromRun(run: RunSummary & { id: string }, activity: Record<string, ActivityEntry[]>): HostedAgent {
+export function agentFromRun(run: RunSummary & { id: string }, activity: Record<string, ActivityEntry[]>, clock?: RunClock): HostedAgent {
   const kind = kindOf(run)
   const waits = run.state === 'waiting'
   // A waiting run's words are its note of what it will do, not the last thing it said before it stopped.
@@ -203,7 +225,7 @@ export function agentFromRun(run: RunSummary & { id: string }, activity: Record<
     id: run.id,
     title: run.title,
     project: run.work?.slug ?? (kind === 'routine' ? 'routine' : folderName(run.cwd)),
-    ...stateOf(run, activity),
+    ...stateOf(run, activity, clock),
     ...(update ? { update } : {}),
     tier: TIER_BY_EFFORT[run.effort ?? ''] ?? 'mid',
     hue: hueOf(run.id),

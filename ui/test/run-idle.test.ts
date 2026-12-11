@@ -37,6 +37,28 @@ test('an idle living job stays an agent of the list, at rest, saying since when 
   assert.equal(working?.idle, undefined)
 })
 
+test('idle and waiting rows share formatters within a list without freezing the dates they show', () => {
+  const runs = Array.from({ length: 24 }, (_, i) => {
+    const at = new Date(Date.now() + (i % 2 ? 1 : -1) * (3 + i) * 86400000).toISOString()
+    return run(String(i), i % 2 ? { state: 'waiting', waitUntil: at } : { idle: true, idleSince: at })
+  })
+  const expected = runs.map(item => agentsFrom({ runs: [item] })[0]!.doing)
+  const original = Intl.DateTimeFormat
+  let made = 0
+  try {
+    Intl.DateTimeFormat = new Proxy(original, {
+      construct(target, args) {
+        made++
+        return Reflect.construct(target, args)
+      },
+    })
+    assert.deepEqual(agentsFrom({ runs }).map(agent => agent.doing), expected)
+    assert.ok(made <= 2, `made ${made} formatters for one list`)
+  } finally {
+    Intl.DateTimeFormat = original
+  }
+})
+
 test('a run is idle only while hobkin says so of a running run, and a turn starting takes it back to work', () => {
   const [working] = agentsFrom({ runs: [run('j1')] })
   const [ended] = agentsFrom({ runs: [run('j1', { state: 'completed', idle: true, idleSince: SINCE })] }, { includeEnded: true })

@@ -99,11 +99,12 @@ const DAYS = 7
 
 /** How each of the last seven days' runs ended, oldest day first. */
 export function outcomeWeek(list: readonly Report[], now: number): OutcomeDay[] {
+  const weekday = new Intl.DateTimeFormat('en', { weekday: 'short' })
   const days: OutcomeDay[] = []
   for (let back = DAYS - 1; back >= 0; back -= 1) {
     const day = new Date(now)
     day.setDate(day.getDate() - back)
-    const label = back === 0 ? 'Today' : new Intl.DateTimeFormat('en', { weekday: 'short' }).format(day)
+    const label = back === 0 ? 'Today' : weekday.format(day)
     days.push({ key: dayKey(day.getTime()), label, today: back === 0, completed: 0, failed: 0, stopped: 0, openId: null })
   }
   const byKey = new Map(days.map((day) => [day.key, day]))
