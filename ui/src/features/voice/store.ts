@@ -158,6 +158,7 @@ export interface VoiceState {
   transcript: TranscriptLine[]
   tools: VoiceToolActivity[]
   verifyingCompanion: boolean
+  thinkingBrain: boolean
   settingsOpen: boolean
   loadConfig: () => Promise<VoiceConfigView | null>
   saveConfig: (change: VoiceConfigChange) => Promise<VoiceConfigView | null>
@@ -184,6 +185,7 @@ interface VoiceRuntime {
   hostReconnectAttempt: number
   sessionGeneration: number
   activeCompanionIds: Set<string>
+  activeBrainIds: Set<string>
   providerReady: boolean
   lineCounter: number
   lifecycleBound: boolean
@@ -200,6 +202,7 @@ const runtime: VoiceRuntime = (voiceHolder.__hobkinVoice ??= {
   hostReconnectAttempt: 0,
   sessionGeneration: 0,
   activeCompanionIds: new Set<string>(),
+  activeBrainIds: new Set<string>(),
   providerReady: false,
   lineCounter: 0,
   lifecycleBound: false,
@@ -292,6 +295,7 @@ function detachSocketOnly(sendStop: boolean): void {
 
 function cleanupTransport(sendStop = true): void {
   runtime.activeCompanionIds.clear()
+  runtime.activeBrainIds?.clear()
   runtime.hostReconnectAttempt = 0
   clearHostReconnect()
   detachSocketOnly(sendStop)
@@ -349,6 +353,7 @@ function createVoiceStore() {
   transcript: [],
   tools: [],
   verifyingCompanion: false,
+  thinkingBrain: false,
   settingsOpen: false,
 
   loadConfig: async () => {
@@ -426,6 +431,7 @@ function createVoiceStore() {
       transcript: [],
       tools: [],
       verifyingCompanion: false,
+      thinkingBrain: false,
       settingsOpen: false,
     })
 
@@ -434,7 +440,7 @@ function createVoiceStore() {
       ++runtime.sessionGeneration // Also cancels pending microphone permission, worklet load, and host lookup.
       clearReloadHandoff()
       cleanupTransport()
-      set({ phase: 'error', error, errorCode, statusDetail: null, micMuted: false, verifyingCompanion: false })
+      set({ phase: 'error', error, errorCode, statusDetail: null, micMuted: false, verifyingCompanion: false, thinkingBrain: false })
     }
     const audio = new VoiceAudioEngine({
       onPcmChunk: (buffer) => {
@@ -629,10 +635,15 @@ function createVoiceStore() {
             if (message.name === 'ask_companion') {
               if (message.status === 'running') runtime.activeCompanionIds.add(message.id)
               else runtime.activeCompanionIds.delete(message.id)
+            } else if (message.name === 'think') {
+              const ids = (runtime.activeBrainIds ??= new Set<string>())
+              if (message.status === 'running') ids.add(message.id)
+              else ids.delete(message.id)
             }
             set((state) => ({
               tools: upsertTool(state.tools, { id: message.id, name: message.name, summary: message.summary, status: message.status, background: message.background }),
               verifyingCompanion: runtime.activeCompanionIds.size > 0,
+              thinkingBrain: (runtime.activeBrainIds?.size ?? 0) > 0,
             }))
             return
           case 'navigate': {
@@ -726,7 +737,8 @@ function createVoiceStore() {
           clearCachedHostAddress(address)
           detachSocketOnly(false)
           runtime.activeCompanionIds.clear()
-          set({ phase: 'connecting', statusDetail: 'Reconnecting to Hobkin host…', verifyingCompanion: false })
+          runtime.activeBrainIds?.clear()
+          set({ phase: 'connecting', statusDetail: 'Reconnecting to Hobkin host…', verifyingCompanion: false, thinkingBrain: false })
           scheduleHostReconnect('Voice connection closed.')
           return
         }
@@ -777,6 +789,7 @@ function createVoiceStore() {
       open: false,
       phase: 'idle',
       verifyingCompanion: false,
+      thinkingBrain: false,
       statusDetail: null,
       paused: false,
       micMuted: false,

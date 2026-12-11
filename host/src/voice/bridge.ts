@@ -3,6 +3,7 @@ import {
   isVoiceName,
   resolveVoiceModelPath,
   VOICE_INPUT_RATE,
+  VOICE_OUTPUT_RATE,
   type VoiceName,
   isVoiceThinkingLevel,
   sanitizeVoicePersonality,
@@ -30,23 +31,31 @@ import { buildStepIntel, formatSilentStepIntel, warmReviewCache, type VoiceRevie
 import type { VoiceSettingsFile } from './settings.ts'
 import type { VoiceTranscriptSession, VoiceTranscriptStore } from './transcripts.ts'
 import {
+  buildVoiceBrainFrontInstruction,
   buildVoiceSystemInstruction,
   clearActiveReview,
   executeVoiceTool,
   gatherVoiceBrainSnapshot,
+  VOICE_BRAIN_FRONT_DECLARATIONS,
   voiceToolDeclarations,
   type VoiceBrainSnapshot,
   type VoiceHostSeat,
   type VoiceToolSessionState,
 } from './tools.ts'
+import type { VoiceBrainFactory, VoiceBrainSession, VoiceBrainUtterance } from './brain.ts'
 
 const WS_OPEN = 1
 const MAX_PCM_CHUNK_BYTES = 128 * 1024
 const MAX_RECONNECT_AUDIO_BYTES = 80 * 1024
 const RELOAD_RESUME_WINDOW_MS = 20_000
 const UNANSWERED_SPEECH_MS = 450
-const UNANSWERED_SPEECH_TIMEOUT_MS = 5_500
+const UNANSWERED_SPEECH_TIMEOUT_MS = 15_000
+const MAX_SOFT_WATCHDOG_ROTATIONS = 2
+const PLAYBACK_TAIL_GUARD_MS = 350
 const UPDATE_FLUSH_QUIET_MS = 650
+const BRAIN_FLUSH_QUIET_MS = 80
+const MAX_VOICE_TURNS = 40
+const MAX_AGENT_UPDATES_FOR_BRAIN = 10
 const USER_SPEECH_QUIET_MS = 2_500
 const INTERRUPT_AUDIO_GUARD_MS = 950
 const SOFT_SPEECH_RMS = 0.025
@@ -94,15 +103,19 @@ export interface VoiceBridgeOptions {
   settings?: VoiceSettingsFile
   transcripts?: VoiceTranscriptStore
   createLiveClient?: (options: GeminiLiveOptions) => GeminiLiveClient
+  createBrain?: VoiceBrainFactory
   log?: (line: string) => void
   /** Quiet delay before flushing proactive background agent updates into live voice (default 650 ms). */
   updateFlushMs?: number
+  /** Quiet delay before flushing Luna brain replies into live voice (default 80 ms). */
+  brainFlushMs?: number
   /** Minimum silence after the user stops speaking before background updates may speak (default 2500 ms). */
   userQuietMs?: number
   /** Minimum delay after a tool starts before live mic voice counts as a new overwriting command (default 350 ms). */
   toolBargeInGraceMs?: number
   /** Debounce delay before silently feeding manual keyboard review step changes to the live model (default 180 ms). */
   companionFlushMs?: number
+  playbackTailGuardMs?: number
   toolBargeInSpeechMs?: number
   reconnectBaseDelayMs?: number
   healthyResetMs?: number
@@ -113,7 +126,7 @@ export interface VoiceBridgeOptions {
 }
 
 interface Delivery {
-  kind: 'companion' | 'agent'
+  kind: 'brain' | 'companion' | 'agent'
   id: string
   text: string
   transcriptText: string
@@ -149,7 +162,16 @@ interface ActiveSession {
   goAwayGraceTimer: ReturnType<typeof setTimeout> | null
   reconnectTimer: ReturnType<typeof setTimeout> | null
   startOptions?: { voice: VoiceName; thinking: ActiveSession['thinking']; personality: string; requestedModel: string; resolvedModel: string;
-    opRef?: string; nativeBrowser: boolean; tools: GeminiLiveOptions['tools']; resolved: ResolvedGeminiKey }
+    opRef?: string; nativeBrowser: boolean; brainMode: boolean; tools: GeminiLiveOptions['tools']; resolved: ResolvedGeminiKey }
+  brainSession: VoiceBrainSession | null
+  activeBrainController: AbortController | null
+  activeBrainId: string | null
+  brainPending: number
+  voiceTurns: VoiceBrainUtterance[]
+  pendingUserSpeech: string
+  pendingAssistantSpeech: string
+  brainConsumedTurns: number
+  recentAgentUpdates: string[]
   deferredResponses: Map<string, { id: string; name: string; response: Record<string, unknown> }>
   backgroundLookups: Map<string, { name: string; fingerprint: string; controller: AbortController; startedAt: number; gen: number }>
   watchedMainDelegations: Map<string, WatchedMainDelegation>
@@ -165,7 +187,9 @@ interface ActiveSession {
   upstreamActivitySeq: number
   unansweredSpeechMs: number
   unansweredSpeechTimer: ReturnType<typeof setTimeout> | null
+  watchdogRotations: number
   speaking: boolean
+  playbackEndsAt: number
   userTurnInProgress: boolean
   userSpeakingUntil: number
   toolStartedAt: number
@@ -206,6 +230,7 @@ export class VoiceBridge {
   private readonly log: (line: string) => void
   private readonly options: VoiceBridgeOptions
   private readonly updateFlushMs: number
+  private readonly playbackTailGuardMs: number
   private readonly userQuietMs: number
   private readonly toolBargeInGraceMs: number
   private readonly reviewContextDebounceMs: number
@@ -223,6 +248,7 @@ export class VoiceBridge {
     this.createLiveClient = options.createLiveClient ?? ((liveOptions) => new GeminiLiveClient(liveOptions))
     this.log = options.log ?? (() => {})
     this.updateFlushMs = options.updateFlushMs ?? UPDATE_FLUSH_QUIET_MS
+    this.playbackTailGuardMs = options.playbackTailGuardMs ?? Math.min(PLAYBACK_TAIL_GUARD_MS, this.updateFlushMs)
     this.userQuietMs = options.userQuietMs ?? USER_SPEECH_QUIET_MS
     this.toolBargeInGraceMs = options.toolBargeInGraceMs ?? TOOL_BARGE_IN_GRACE_MS
     this.reviewContextDebounceMs = options.reviewContextDebounceMs ?? REVIEW_CONTEXT_DEBOUNCE_MS
@@ -245,7 +271,10 @@ export class VoiceBridge {
       socket,
       sessionGeneration: 0, liveGeneration: 0, resumptionHandle: null, goAwayPending: false,
       reconnecting: false, reconnectAttempts: 0, connectedAt: 0, failed: false, proxyRefreshedForReconnect: false,
-      healthyTimer: null, goAwayGraceTimer: null, reconnectTimer: null, deferredResponses: new Map(), backgroundLookups: new Map(),
+      healthyTimer: null, goAwayGraceTimer: null, reconnectTimer: null,
+      brainSession: null, activeBrainController: null, activeBrainId: null, brainPending: 0,
+      voiceTurns: [], pendingUserSpeech: '', pendingAssistantSpeech: '', brainConsumedTurns: 0, recentAgentUpdates: [],
+      deferredResponses: new Map(), backgroundLookups: new Map(),
       watchedMainDelegations: new Map(), lastMainMessages: [],
       live: null,
       paused: false,
@@ -255,7 +284,9 @@ export class VoiceBridge {
       upstreamActivitySeq: 0,
       unansweredSpeechMs: 0,
       unansweredSpeechTimer: null,
+      watchdogRotations: 0,
       speaking: false,
+      playbackEndsAt: 0,
       userTurnInProgress: false,
       userSpeakingUntil: 0,
       toolStartedAt: 0,
@@ -385,11 +416,44 @@ export class VoiceBridge {
       ? `Agent "${title}" (id: ${id}) finished its turn (${status}${hasQuestion ? ', appears to have a question/decision for the user' : ''}). Latest reply: "${trimmed}"`
       : `Agent "${title}" (id: ${id}) finished its turn (${status}) and is waiting.`
     const text = redactSecret(detail, session.startOptions?.resolved.apiKey)
+    session.recentAgentUpdates.push(text)
+    if (session.recentAgentUpdates.length > MAX_AGENT_UPDATES_FOR_BRAIN) session.recentAgentUpdates.shift()
     this.enqueueDelivery(session, { kind: 'agent', id, text, transcriptText: text })
   }
 
+  private flushPendingSpeech(session: ActiveSession, role?: 'user' | 'assistant'): void {
+    const push = (r: 'user' | 'assistant', raw: string) => {
+      const text = raw.trim()
+      if (!text) return
+      const last = session.voiceTurns.at(-1)
+      if (last && last.role === r && session.voiceTurns.length > session.brainConsumedTurns) {
+        last.text = `${last.text} ${text}`
+      } else {
+        session.voiceTurns.push({ role: r, text })
+        if (session.voiceTurns.length > MAX_VOICE_TURNS) {
+          session.voiceTurns.shift()
+          session.brainConsumedTurns = Math.max(0, session.brainConsumedTurns - 1)
+        }
+      }
+    }
+    if (!role || role === 'user') {
+      if (session.pendingUserSpeech) {
+        push('user', session.pendingUserSpeech)
+        session.pendingUserSpeech = ''
+      }
+    }
+    if (!role || role === 'assistant') {
+      if (session.pendingAssistantSpeech) {
+        push('assistant', session.pendingAssistantSpeech)
+        session.pendingAssistantSpeech = ''
+      }
+    }
+  }
+
   private enqueueDelivery(session: ActiveSession, delivery: Delivery): void {
-    const newPriority = delivery.kind === 'companion' && !session.pendingDeliveries.some(item => item.kind === 'companion')
+    const newPriority =
+      (delivery.kind === 'brain' && !session.pendingDeliveries.some(item => item.kind === 'brain')) ||
+      (delivery.kind === 'companion' && !session.pendingDeliveries.some(item => item.kind === 'companion' || item.kind === 'brain'))
     session.pendingDeliveries.push(delivery)
     if (delivery.kind === 'agent' && session.pendingDeliveries.filter(item => item.kind === 'agent').length > 12) {
       session.pendingDeliveries.splice(session.pendingDeliveries.findIndex(item => item.kind === 'agent'), 1)
@@ -405,32 +469,50 @@ export class VoiceBridge {
   private scheduleDeliveryFlush(session: ActiveSession): void {
     this.cancelDeliveryFlush(session)
     if (session.closed || session.paused || session.failed || !session.pendingDeliveries.length) return
-    const companion = session.pendingDeliveries.some(item => item.kind === 'companion')
-    const quiet = companion ? this.options.companionFlushMs ?? 150 : this.updateFlushMs
+    const hasBrain = session.pendingDeliveries.some(item => item.kind === 'brain')
+    const companion = !hasBrain && session.pendingDeliveries.some(item => item.kind === 'companion')
+    const quiet = hasBrain
+      ? (this.options.brainFlushMs ?? BRAIN_FLUSH_QUIET_MS)
+      : companion
+        ? (this.options.companionFlushMs ?? 150)
+        : this.updateFlushMs
+    const playbackWait = session.playbackEndsAt > 0 ? session.playbackEndsAt + this.playbackTailGuardMs - Date.now() : 0
     session.flushTimer = setTimeout(() => {
       session.flushTimer = null
       if (session.closed || session.paused || session.failed) return
       const live = session.live
-      if (session.speaking || session.blockingTools || !live?.isReady || Date.now() < session.userSpeakingUntil) {
+      const stillPlaying = session.playbackEndsAt > 0 && Date.now() < session.playbackEndsAt + this.playbackTailGuardMs
+      if (session.speaking || stillPlaying || session.blockingTools || !live?.isReady || Date.now() < session.userSpeakingUntil) {
         this.scheduleDeliveryFlush(session)
         return
       }
       // The provider need not send turnComplete for ambient noise or an interrupted utterance.
       session.userTurnInProgress = false
-      const kind = companion ? 'companion' : 'agent'
+      const kind: Delivery['kind'] = hasBrain ? 'brain' : companion ? 'companion' : 'agent'
       const batch = session.pendingDeliveries.filter(d => d.kind === kind)
-      const payload = [companion ? '[COMPANION RESULT]' : '[LIVE AGENT UPDATE]', ...batch.map(d => d.text),
-        companion ? 'Share the chat reply aloud in 1 to 3 concise plain sentences in character. If it failed, timed out or was cancelled, report that honestly. Never read internal framing labels.'
-          : 'Briefly share the key result or question in one short sentence; do not read the internal label.'].join('\n')
+      const payload =
+        kind === 'brain'
+          ? [
+              '[BRAIN REPLY]',
+              ...batch.map(d => d.text),
+              'Speak this reply aloud naturally in character right now. Keep every important fact, number, and conclusion faithful—do not drop details and never read the internal label.',
+            ].join('\n')
+          : [
+              companion ? '[COMPANION RESULT]' : '[LIVE AGENT UPDATE]',
+              ...batch.map(d => d.text),
+              companion
+                ? 'Share the chat reply aloud in 1 to 3 concise plain sentences in character. If it failed, timed out or was cancelled, report that honestly. Never read internal framing labels.'
+                : 'Briefly share the key result or question in one short sentence; do not read the internal label.',
+            ].join('\n')
       session.suppressAudioUntil = 0
       live.sendUserText(payload)
       // sendUserText can synchronously report a socket failure. Keep the batch for the replacement connection.
       if (session.live === live && live.isReady) {
         session.pendingDeliveries = session.pendingDeliveries.filter(d => !batch.includes(d))
-        session.transcript?.recordProactiveUpdate(batch.length, payload, kind)
+        session.transcript?.recordProactiveUpdate(batch.length, payload, kind === 'brain' ? 'companion' : kind)
       }
       this.scheduleDeliveryFlush(session)
-    }, Math.max(1, quiet, session.userSpeakingUntil - Date.now()))
+    }, Math.max(1, quiet, session.userSpeakingUntil - Date.now(), playbackWait))
     session.flushTimer.unref?.()
   }
 
@@ -494,23 +576,44 @@ export class VoiceBridge {
     session.unansweredSpeechMs = 0
   }
 
-  private noteUpstreamActivity(session: ActiveSession): void {
+  private noteUpstreamActivity(session: ActiveSession, realActivity = true): void {
     session.upstreamActivitySeq += 1
+    if (realActivity) session.watchdogRotations = 0
     this.resetUpstreamWatchdog(session)
   }
 
-  private armUpstreamWatchdog(session: ActiveSession): void {
-    if (this.unansweredSpeechTimeoutMs <= 0 || session.unansweredSpeechTimer) return
+  private armUpstreamWatchdog(session: ActiveSession, resetExisting = false): void {
+    if (this.unansweredSpeechTimeoutMs <= 0) return
+    if (session.unansweredSpeechTimer) {
+      if (!resetExisting) return
+      clearTimeout(session.unansweredSpeechTimer)
+      session.unansweredSpeechTimer = null
+    }
     const gen = session.liveGeneration
     const armedSeq = session.upstreamActivitySeq
     session.unansweredSpeechTimer = setTimeout(() => {
       session.unansweredSpeechTimer = null
-      if (session.closed || session.liveGeneration !== gen || session.paused || session.speaking || session.reconnecting || session.blockingTools > 0 || !session.live?.isReady) {
+      const stillPlaying = session.playbackEndsAt > 0 && Date.now() < session.playbackEndsAt + this.playbackTailGuardMs
+      if (
+        session.closed ||
+        session.liveGeneration !== gen ||
+        session.paused ||
+        session.speaking ||
+        stillPlaying ||
+        session.reconnecting ||
+        session.blockingTools > 0 ||
+        session.brainPending > 0 ||
+        !session.live?.isReady
+      ) {
         return
       }
       if (session.upstreamActivitySeq !== armedSeq) return
-      this.log('Voice upstream stream stopped responding to speech; rotating connection.')
-      this.reconnect(session, 'Upstream voice stream stopped responding', false, true)
+      session.unansweredSpeechMs = 0
+      // Cap soft watchdog rotations so intentional proactive silence never burns the reconnect budget into an error.
+      if (session.watchdogRotations >= MAX_SOFT_WATCHDOG_ROTATIONS) return
+      session.watchdogRotations += 1
+      this.log('Voice upstream stream stopped responding after speech ended; rotating connection.')
+      this.reconnect(session, 'Upstream voice stream stopped responding', false, true, true)
     }, this.unansweredSpeechTimeoutMs)
     session.unansweredSpeechTimer.unref?.()
   }
@@ -531,14 +634,16 @@ export class VoiceBridge {
     // Live user speech always takes priority over queued background news and can overwrite slow tools.
     const rms = pcm16BufferRms(buffer)
     const frameMs = (buffer.byteLength / 2) * 1000 / VOICE_INPUT_RATE
+    const stillPlaying = session.playbackEndsAt > 0 && Date.now() < session.playbackEndsAt + this.playbackTailGuardMs
     if (rms >= SOFT_SPEECH_RMS) {
       session.userSpeakingUntil = Date.now() + this.userQuietMs
       session.userTurnInProgress = true
       this.scheduleDeliveryFlush(session)
-      if (!session.speaking && session.blockingTools === 0) {
+      if (!session.speaking && !stillPlaying && session.blockingTools === 0 && session.brainPending === 0) {
         session.unansweredSpeechMs += frameMs
         if (session.unansweredSpeechMs >= UNANSWERED_SPEECH_MS) {
-          this.armUpstreamWatchdog(session)
+          // Reset the silence countdown on every spoken frame so long monologues NEVER trigger mid-sentence reconnects.
+          this.armUpstreamWatchdog(session, true)
         }
       }
     }
@@ -585,6 +690,7 @@ export class VoiceBridge {
         session.transcript?.recordPause(session.paused)
         if (session.paused) {
           session.speaking = false
+          session.playbackEndsAt = 0
           session.suppressAudioUntil = Date.now() + INTERRUPT_AUDIO_GUARD_MS
           this.clearPendingAudio(session)
           this.resetUpstreamWatchdog(session)
@@ -622,6 +728,10 @@ export class VoiceBridge {
       case 'text':
         if (session.live?.isReady && typeof message.text === 'string' && message.text.trim()) {
           session.suppressAudioUntil = 0
+          session.pendingUserSpeech = session.pendingUserSpeech
+            ? `${session.pendingUserSpeech} ${message.text.trim()}`
+            : message.text.trim()
+          this.flushPendingSpeech(session, 'user')
           session.transcript?.recordTextInput(message.text)
           session.live?.sendUserText(message.text)
           this.setPhase(session, 'thinking')
@@ -637,6 +747,7 @@ export class VoiceBridge {
     const hadSpeaking = session.speaking
     const blockingTools = session.blockingTools
     session.speaking = false
+    session.playbackEndsAt = 0
     session.suppressAudioUntil = Date.now() + INTERRUPT_AUDIO_GUARD_MS
     session.userSpeakingUntil = Date.now() + this.userQuietMs
     session.userTurnInProgress = true
@@ -645,6 +756,9 @@ export class VoiceBridge {
     this.scheduleDeliveryFlush(session)
     session.transcript?.recordInterrupt(source, hadSpeaking, blockingTools)
     this.abortInFlightTools(session, 'user')
+    if (source === 'client' && !hadSpeaking && session.activeBrainController && !session.activeBrainController.signal.aborted) {
+      session.activeBrainController.abort(new Error('Cancelled by user'))
+    }
     this.sendEvent(session, { type: 'interrupted' })
     if (!session.paused && session.live?.isReady) this.setPhase(session, 'listening')
   }
@@ -662,6 +776,9 @@ export class VoiceBridge {
         controller.abort()
       }
       if (source === 'provider') {
+        if (session.activeBrainId === id && session.activeBrainController && !session.activeBrainController.signal.aborted) {
+          session.activeBrainController.abort(new Error('Cancelled by provider'))
+        }
         const watched = session.watchedMainDelegations.get(id)
         if (watched && !watched.settling) {
           this.settleWatchedMainDelegation(session, watched, 'cancelled', 'Cancelled')
@@ -719,6 +836,17 @@ export class VoiceBridge {
     this.clearPendingAudio(session)
     for (const c of session.blockingToolControllers.values()) c.abort()
     for (const lookup of session.backgroundLookups.values()) lookup.controller.abort()
+    session.activeBrainController?.abort(new Error('Voice session reset'))
+    session.activeBrainController = null
+    session.activeBrainId = null
+    session.brainPending = 0
+    session.brainSession?.dispose()
+    session.brainSession = null
+    session.voiceTurns = []
+    session.pendingUserSpeech = ''
+    session.pendingAssistantSpeech = ''
+    session.brainConsumedTurns = 0
+    session.recentAgentUpdates = []
     session.blockingToolControllers.clear()
     session.backgroundLookups.clear()
     session.watchedMainDelegations.clear()
@@ -747,8 +875,10 @@ export class VoiceBridge {
     session.audioStreamEnded = false
     this.clearPendingAudio(session)
     session.upstreamActivitySeq = 0
+    session.watchdogRotations = 0
     this.resetUpstreamWatchdog(session)
     session.speaking = false
+    session.playbackEndsAt = 0
     session.userTurnInProgress = false
     session.userSpeakingUntil = 0
     session.toolStartedAt = 0
@@ -837,7 +967,45 @@ export class VoiceBridge {
       })
     }
 
-    session.startOptions = { voice, personality, thinking, requestedModel: model, resolvedModel: resolveVoiceModelPath(model, resolved.model), opRef, nativeBrowser, tools, resolved }
+    let brainSession: VoiceBrainSession | null = null
+    if (this.options.createBrain) {
+      try {
+        brainSession = await this.options.createBrain({
+          thinking,
+          brain,
+          context: session.context,
+          sessionState: session.sessionState,
+          seat: this.seat,
+          emitEvent: (event) => {
+            if (!session.closed && gen === session.sessionGeneration) this.sendEvent(session, event)
+          },
+          nativeBrowser,
+        })
+      } catch (error) {
+        this.log(`Voice brain initialization failed; falling back to direct voice tools: ${error instanceof Error ? error.message : String(error)}`)
+        brainSession = null
+      }
+      if (session.closed || gen !== session.sessionGeneration) {
+        brainSession?.dispose()
+        return
+      }
+    }
+
+    const brainMode = brainSession !== null
+    session.brainSession = brainSession
+    const activeTools = brainMode ? VOICE_BRAIN_FRONT_DECLARATIONS : tools
+    session.startOptions = {
+      voice,
+      personality,
+      thinking,
+      requestedModel: model,
+      resolvedModel: resolveVoiceModelPath(model, resolved.model),
+      opRef,
+      nativeBrowser,
+      brainMode,
+      tools: activeTools,
+      resolved,
+    }
     if (message.resume === true && this.recentReloadHandle) {
       const savedHandle = this.recentReloadHandle
       this.recentReloadHandle = null
@@ -852,14 +1020,16 @@ export class VoiceBridge {
   }
 
   private connectUpstream(session: ActiveSession): void {
-    const { voice, personality, thinking, resolvedModel: model, nativeBrowser, tools, resolved } = session.startOptions!
+    const { voice, personality, thinking, resolvedModel: model, nativeBrowser, brainMode, tools, resolved } = session.startOptions!
     const gen = ++session.liveGeneration
     const current = () => !session.closed && gen === session.liveGeneration
     const resetBudget = () => { session.reconnectAttempts = 0; session.proxyRefreshedForReconnect = false }
     const startedAt = Date.now()
     let setup = false
     const handle = session.resumptionHandle
-    const systemInstruction = buildVoiceSystemInstruction(session.context, session.brain, voice, personality, { nativeBrowser })
+    const systemInstruction = brainMode
+      ? buildVoiceBrainFrontInstruction(session.context, session.brain, voice, personality)
+      : buildVoiceSystemInstruction(session.context, session.brain, voice, personality, { nativeBrowser })
     const fail = (code: number, detail: string) => {
       if (!current()) return
       if (setup && Date.now() - session.connectedAt >= (this.options.healthyResetMs ?? 30_000)) resetBudget()
@@ -894,7 +1064,7 @@ export class VoiceBridge {
             session.connectedAt = Date.now()
             session.reconnecting = false
             session.audioStreamEnded = false
-            this.noteUpstreamActivity(session)
+            this.noteUpstreamActivity(session, false)
             if (session.healthyTimer) clearTimeout(session.healthyTimer)
             session.healthyTimer = setTimeout(() => {
               if (current()) resetBudget()
@@ -942,6 +1112,8 @@ export class VoiceBridge {
             if (session.paused) return
             if (session.suppressAudioUntil > Date.now()) return
             session.suppressAudioUntil = 0
+            const chunkMs = (pcm24k.byteLength / 2) * 1000 / VOICE_OUTPUT_RATE
+            session.playbackEndsAt = Math.max(Date.now(), session.playbackEndsAt) + chunkMs
             if (!session.speaking) {
               session.speaking = true
               this.scheduleDeliveryFlush(session)
@@ -960,11 +1132,14 @@ export class VoiceBridge {
             this.scheduleDeliveryFlush(session)
             if (session.speaking) {
               session.speaking = false
+              session.playbackEndsAt = 0
               session.suppressAudioUntil = Date.now() + INTERRUPT_AUDIO_GUARD_MS
               session.transcript?.recordInterrupt('input_transcript', true, session.blockingTools)
               this.sendEvent(session, { type: 'interrupted' })
               if (!session.paused && session.blockingTools === 0) this.setPhase(session, 'listening')
             }
+            this.flushPendingSpeech(session, 'assistant')
+            session.pendingUserSpeech += text
             session.transcript?.recordTranscriptChunk('user', text)
             this.sendEvent(session, { type: 'transcript', role: 'user', text, final: false })
           },
@@ -975,6 +1150,8 @@ export class VoiceBridge {
               session.transcript?.recordTranscriptChunk('assistant', text, { suppressed: true })
               return
             }
+            this.flushPendingSpeech(session, 'user')
+            session.pendingAssistantSpeech += text
             session.transcript?.recordTranscriptChunk('assistant', text)
             this.sendEvent(session, { type: 'transcript', role: 'assistant', text, final: false })
           },
@@ -984,6 +1161,7 @@ export class VoiceBridge {
             const hadSpeaking = session.speaking
             const blockingTools = session.blockingTools
             session.speaking = false
+            session.playbackEndsAt = 0
             session.userTurnInProgress = true
             session.userSpeakingUntil = Date.now() + this.userQuietMs
             session.suppressAudioUntil = 0
@@ -995,6 +1173,7 @@ export class VoiceBridge {
           onTurnComplete: () => {
             if (!current()) return
             this.noteUpstreamActivity(session)
+            this.flushPendingSpeech(session)
             session.speaking = false
             session.userTurnInProgress = false
             session.suppressAudioUntil = 0
@@ -1046,6 +1225,7 @@ export class VoiceBridge {
     session.live?.close(1000, 'Replacing voice connection')
     session.live = null
     session.speaking = false
+    session.playbackEndsAt = 0
     session.goAwayPending = false
   }
 
@@ -1062,9 +1242,9 @@ export class VoiceBridge {
     this.sendEvent(session, { type: 'error', code: 'provider', message })
   }
 
-  private reconnect(session: ActiveSession, reason: string, refresh = false, immediate = false): void {
+  private reconnect(session: ActiveSession, reason: string, refresh = false, immediate = false, soft = false): void {
     const options = session.startOptions!
-    if (session.reconnectAttempts >= 4) {
+    if (!soft && session.reconnectAttempts >= 4) {
       if (session.paused) {
         // Never kill a deliberately paused session from repeated upstream idle timeouts;
         // park cleanly in paused state and reconnect on unpause.
@@ -1080,7 +1260,7 @@ export class VoiceBridge {
     const gen = session.liveGeneration
     const current = () => !session.closed && session.liveGeneration === gen
     session.reconnecting = true
-    const attempt = ++session.reconnectAttempts
+    const attempt = soft ? session.reconnectAttempts + 1 : ++session.reconnectAttempts
     this.setPhase(session, 'connecting', 'Reconnecting…')
     session.transcript?.recordSessionReconnect({ attempt, reason, resumed: !!session.resumptionHandle })
     const connect = async () => {
@@ -1379,8 +1559,152 @@ export class VoiceBridge {
     }
   }
 
+  private async executeBrainThink(session: ActiveSession, call: GeminiToolCall): Promise<void> {
+    const { id, name, args } = call
+    const brain = session.brainSession
+    if (!brain || session.closed || session.providerCancelledTools.has(id)) return
+    const gen = session.sessionGeneration
+    const initialKey = session.startOptions?.resolved.apiKey
+    const current = () => !session.closed && gen === session.sessionGeneration
+    const respond = (response: Record<string, unknown>) => {
+      if (!current() || session.providerCancelledTools.has(id)) return
+      const item = { id, name, response }
+      if (session.live?.isReady) session.live.sendToolResponses([item])
+      else session.deferredResponses.set(id, item)
+    }
+
+    // Flush the user's exact verbatim speech before clearing any stale silence window from the triggering turn.
+    this.flushPendingSpeech(session)
+    const request = typeof args.request === 'string' ? args.request.trim() : ''
+    const verbatimTurns = session.voiceTurns.slice(session.brainConsumedTurns).map((t) => ({ ...t }))
+    session.brainConsumedTurns = session.voiceTurns.length
+    const agentUpdates = session.recentAgentUpdates.splice(0)
+    const recentHistory = session.voiceTurns.slice(-12).map((t) => ({ ...t }))
+
+    // Acknowledge IMMEDIATELY so Gemini Live says a crisp 1–2 word quick reply ("One sec.", "Ok.", "Confirming.") right away.
+    respond({
+      output: {
+        status: 'thinking',
+        note: 'Luna is handling this behind the curtains. Give a brief 1–2 word quick reply ("One sec.", "Ok.", "Confirming.", "On it.") and wait for [BRAIN REPLY].',
+      },
+    })
+
+    // Clear stale speech quiet delay from the triggering utterance so the reply plays immediately once Luna + quick-ack finish.
+    session.userSpeakingUntil = 0
+    this.resetUpstreamWatchdog(session)
+    if (!session.blockingTools && !session.paused && !session.speaking) this.setPhase(session, 'listening')
+
+    // Supersede any older in-flight brain call cleanly so corrections/follow-ups take over immediately.
+    const prior = session.activeBrainController
+    if (prior && !prior.signal.aborted) {
+      prior.abort(new Error('Superseded by newer voice request'))
+    }
+    const controller = new AbortController()
+    session.activeBrainController = controller
+    session.activeBrainId = id
+    session.brainPending += 1
+
+    const startedAt = Date.now()
+    this.sendEvent(session, { type: 'tool', id, name, status: 'running', summary: 'Luna is thinking…', background: true })
+    session.transcript?.recordToolCall(id, name, { ...args, verbatimCount: verbatimTurns.length })
+
+    try {
+      const result = await brain.ask({
+        request,
+        verbatimTurns,
+        recentHistory,
+        context: session.context,
+        agentUpdates,
+        signal: controller.signal,
+        onToolActivity: (ev) => {
+          if (!current() || controller.signal.aborted) return
+          this.sendEvent(session, {
+            type: 'tool',
+            id: `brain:${id}:${ev.id}`,
+            name: ev.name,
+            status: ev.status,
+            summary: ev.summary,
+          })
+        },
+        onEmitEvent: (event) => {
+          if (!current() || controller.signal.aborted) return
+          this.sendEvent(session, event)
+        },
+      })
+      if (!current() || controller.signal.aborted) return
+
+      const answer = this.safeCompanionText(session, result.answer, initialKey)
+      const durationMs = Date.now() - startedAt
+      session.transcript?.recordToolResult({
+        id,
+        name,
+        status: 'done',
+        durationMs,
+        summary: 'Luna replied',
+        output: { ok: true, model: result.model, effort: result.effort, toolCalls: result.toolCalls, answer },
+      })
+      this.sendEvent(session, { type: 'tool', id, name, status: 'done', summary: 'Luna replied', background: true })
+      session.transcript?.recordCompanionDelivery({ id, status: 'done', text: answer, durationMs })
+      this.enqueueDelivery(session, {
+        kind: 'brain',
+        id,
+        status: 'done',
+        durationMs,
+        text: answer,
+        transcriptText: answer,
+      })
+    } catch (error) {
+      if (!current()) return
+      const durationMs = Date.now() - startedAt
+      const superseded = session.activeBrainController !== controller
+      const cancelled = controller.signal.aborted || session.providerCancelledTools.has(id)
+      if (superseded || cancelled) {
+        const label = superseded ? 'Updated' : 'Cancelled'
+        session.transcript?.recordToolResult({ id, name, status: 'cancelled', durationMs, summary: label })
+        this.sendEvent(session, { type: 'tool', id, name, status: 'done', summary: label, background: true })
+        return
+      }
+      const errMsg = this.safeCompanionText(session, error instanceof Error ? error.message : String(error), initialKey)
+      session.transcript?.recordToolResult({ id, name, status: 'error', durationMs, summary: errMsg, error: errMsg })
+      this.sendEvent(session, { type: 'tool', id, name, status: 'error', summary: errMsg, background: true })
+      session.transcript?.recordCompanionDelivery({ id, status: 'error', text: errMsg, durationMs })
+      this.enqueueDelivery(session, {
+        kind: 'brain',
+        id,
+        status: 'error',
+        durationMs,
+        text: `Error: ${errMsg}`,
+        transcriptText: errMsg,
+      })
+    } finally {
+      if (current()) {
+        session.brainPending = Math.max(0, session.brainPending - 1)
+        if (session.activeBrainController === controller) {
+          session.activeBrainController = null
+          session.activeBrainId = null
+        }
+        session.providerCancelledTools.delete(id)
+        if (!session.flushTimer) this.scheduleDeliveryFlush(session)
+      }
+    }
+  }
+
   private async executeSingleToolCall(session: ActiveSession, call: GeminiToolCall): Promise<void> {
     const { id, name, args } = call
+    if (name === 'think' && session.brainSession) {
+      await this.executeBrainThink(session, call)
+      return
+    }
+    if (name === 'end_voice') {
+      if (!session.closed && !session.providerCancelledTools.has(id)) {
+        session.transcript?.recordToolCall(id, name, args)
+        session.transcript?.recordToolResult({ id, name, status: 'done', durationMs: 0, summary: 'Closing Voice Mode' })
+        this.sendEvent(session, { type: 'tool', id, name, status: 'done', summary: 'Closing Voice Mode' })
+        this.sendEvent(session, { type: 'navigate', action: 'close-voice' })
+        if (session.live?.isReady) session.live.sendToolResponses([{ id, name, response: { output: { ok: true, closed: 'voice' } } }])
+      }
+      return
+    }
     if (name === 'ask_companion') {
       await this.executeCompanionDelegation(session, call)
       return
@@ -1428,6 +1752,13 @@ export class VoiceBridge {
       session.transcript?.recordToolResult({ id, name, status: 'done', summary, durationMs: Date.now() - startedAt, output: result.output, navigate: result.navigate })
       this.sendEvent(session, { type: 'tool', id, name, status: 'done', summary, ...(background ? { background } : {}) })
       if (result.navigate) this.sendEvent(session, result.navigate)
+      if (name === 'review_step' && session.brainSession) {
+        session.voiceTurns.push({ role: 'assistant', text: `[Moved review on screen: ${summary}]` })
+        if (session.voiceTurns.length > MAX_VOICE_TURNS) {
+          session.voiceTurns.shift()
+          session.brainConsumedTurns = Math.max(0, session.brainConsumedTurns - 1)
+        }
+      }
       respond({ output: JSON.parse(redactSecret(JSON.stringify(result.output), session.startOptions?.resolved.apiKey, 'jsonl')) })
     } catch (error) {
       if (!current()) return
@@ -1627,6 +1958,8 @@ export class VoiceBridge {
 
 function labelForTool(name: string): string {
   switch (name) {
+    case 'think': return 'Luna is thinking…'
+    case 'end_voice': return 'Closing Voice Mode…'
     case 'ask_companion': return 'Sent to chat…'
     case 'open_url': return 'Opening page…'
     case 'render_html': return 'Rendering page…'

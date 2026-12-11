@@ -420,3 +420,45 @@ test('voice survives host restart (1012), pause/resume across reconnects, and wi
     useView.setState(priorView, true); Socket.made = []; restore.reverse().forEach((undo) => undo()); f.restore()
   }
 })
+
+test('mid-session stall watchdog recovers after frames stop flowing and dynamic output-RMS gating blocks speaker echo without blocking loud barge-in', async () => {
+  const fixture = audioFixture()
+  let interrupts = 0
+  const sent: ArrayBuffer[] = []
+  const audio = new VoiceAudioEngine({
+    onPcmChunk(chunk) { sent.push(chunk) },
+    onBargeIn() { interrupts++ },
+    captureWatchdogMs: 0,
+    stallWatchdogMs: 25,
+    micRecoveryRetryMs: 0,
+  })
+  try {
+    await audio.start()
+    const ctx1 = Context.latest
+    // Deliver one normal frame, which arms the mid-session stall watchdog.
+    ctx1.frame(0.1)
+    assert.equal(sent.length, 1)
+
+    // Simulate CoreAudio/WKWebView silently stopping capture callbacks mid-call.
+    await new Promise<void>((resolve) => setTimeout(resolve, 65))
+    assert.ok(Context.made.length >= 2, 'mid-session stall watchdog rebuilt the stalled AudioContext')
+    const ctx2 = Context.latest
+
+    // Queue loud 24kHz PCM playback (~0.5 amplitude -> dynamic threshold 0.5 * 0.72 = 0.36).
+    const loudOut = new Int16Array(24000).fill(16384)
+    sent.length = 0
+    audio.enqueuePcm24k(loudOut.buffer)
+    // Even during the initial 60ms cushion and active playback, speaker echo at 0.22 stays gated.
+    for (let i = 0; i < 6; i++) ctx2.frame(0.22)
+    assert.equal(interrupts, 0, 'loud speaker playback raises dynamic threshold to block self-echo')
+    assert.equal(sent.length, 0)
+
+    // Clear louder human speech (0.45 > 0.36) for 4 frames still barges in cleanly.
+    for (let i = 0; i < 4; i++) ctx2.frame(0.45)
+    assert.equal(interrupts, 1, 'clear human speech louder than speaker output still barges in')
+    assert.equal(sent.length, 4)
+  } finally {
+    audio.stop()
+    fixture.restore()
+  }
+})

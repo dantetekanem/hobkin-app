@@ -269,3 +269,40 @@ test('window reload socket drop preserves resumption handle for resume: true, wh
   h.bridge.close()
   assert.equal(ui2.closedCode, 1012)
 })
+
+test('continuous long speech never triggers mid-sentence watchdog reconnect, and soft watchdog rotations never crash the session into error', async t => {
+  const h = await live({ unansweredSpeechTimeoutMs: 40 }); t.after(() => h.bridge.close())
+  h.first.frame({ sessionResumptionUpdate: { newHandle: 'long-speech-handle', resumable: true } })
+  const speech = Buffer.alloc(1280)
+  for (let i = 0; i < 640; i++) speech.writeInt16LE(6000, i * 2)
+
+  // Keep speaking continuously for >100ms (> 2.5x timeout): watchdog must defer while speech is active.
+  for (let i = 0; i < 16; i++) {
+    h.ui.emit('message', speech, true)
+    await delay(10)
+  }
+  assert.equal(h.upstream.length, 1, 'no mid-sentence disconnect during continuous speech')
+
+  // After speech stops, silence past timeout rotates cleanly once.
+  await delay(70)
+  assert.equal(h.upstream.length, 2, 'rotates only after speech ends with no response')
+  h.upstream[1]!.setup()
+
+  // Repeated soft watchdog rotations (e.g. proactive silence) cap without throwing a fatal error.
+  for (let round = 0; round < 4; round++) {
+    for (let i = 0; i < 13; i++) h.ui.emit('message', speech, true)
+    await delay(70)
+    const latest = h.upstream.at(-1)!
+    if (latest.sent.length === 0) latest.setup()
+  }
+  assert.equal(h.events().filter((e) => e.type === 'error').length, 0, 'soft watchdog rotations never crash voice mode')
+  assert.ok(h.upstream.length <= 4, 'soft watchdog rotations stay bounded')
+})
+
+test('reconnecting from the same local window replaces a stale local socket cleanly without closing the replacement', async t => {
+  const h = await live(); t.after(() => h.bridge.close())
+  const sameWindow = new Socket()
+  h.bridge.handleConnection(sameWindow as unknown as WebSocket)
+  assert.equal(sameWindow.closedCode, undefined)
+  assert.equal(h.ui.readyState, 3, 'stale previous socket from the same window was cleanly closed')
+})

@@ -171,10 +171,10 @@ export class GeminiLiveClient {
           realtimeInputConfig: {
             automaticActivityDetection: {
               disabled: false,
-              startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
-              endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
-              prefixPaddingMs: 120,
-              silenceDurationMs: 500,
+              startOfSpeechSensitivity: 'START_SENSITIVITY_LOW',
+              endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
+              prefixPaddingMs: 180,
+              silenceDurationMs: 900,
             },
             activityHandling: 'START_OF_ACTIVITY_INTERRUPTS',
           },

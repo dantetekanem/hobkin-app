@@ -67,6 +67,7 @@ import { runCommand, Unavailable, type HostHandlers } from './commands.ts'
 import { IntegrationHost, type IntegrationModule } from './integration-host.ts'
 import { ReplyAudio } from './reply-audio.ts'
 import { VoiceBridge, type ObservedHostSnapshot } from './voice/bridge.ts'
+import { createHostVoiceBrainFactory } from './voice/brain.ts'
 import type { ObservedMainMessage } from './voice/companion.ts'
 import { voiceRecentChat, voiceRuns } from './voice/tools.ts'
 import { GeminiKeyStore } from './voice/credentials.ts'
@@ -1753,6 +1754,13 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     keys: voiceKeys,
     settings: voiceSettings,
     transcripts: voiceTranscripts,
+    createBrain: createHostVoiceBrainFactory({
+      dataRoot: () => owner.app?.runtime.directory ?? resolveDataRoot(root),
+      modelRuntime: modelPlace.runtime,
+      integrations: () => integrationHost?.runtimeOption() ?? null,
+      isLive: () => live,
+      log,
+    }),
     seat: {
       dataRoot: () => owner.app?.runtime.directory ?? resolveDataRoot(root),
       userName: () => (typeof owner.snapshot?.userName === 'string' ? owner.snapshot.userName : null),

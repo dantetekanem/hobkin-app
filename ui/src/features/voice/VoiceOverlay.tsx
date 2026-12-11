@@ -119,6 +119,7 @@ export function VoiceOverlay({ topInset = false, mount, fallbackWidth }: VoiceOv
   const transcript = useVoice((s) => s.transcript)
   const tools = useVoice((s) => s.tools)
   const verifyingCompanion = useVoice((s) => Boolean((s as { verifyingCompanion?: boolean }).verifyingCompanion) || s.tools.some((t) => t.name === 'ask_companion' && t.status === 'running'))
+  const thinkingBrain = useVoice((s) => Boolean((s as { thinkingBrain?: boolean }).thinkingBrain) || s.tools.some((t) => t.name === 'think' && t.status === 'running'))
   const settingsOpen = useVoice((s) => s.settingsOpen)
   const togglePause = useVoice((s) => s.togglePause)
   const interrupt = useVoice((s) => s.interrupt)
@@ -348,6 +349,11 @@ export function VoiceOverlay({ topInset = false, mount, fallbackWidth }: VoiceOv
               <p role="status" aria-live="polite" className="text-[13px] font-medium tracking-wide text-foreground/90">
                 {phase === 'idle' && !canStart ? (configLoaded ? 'Voice disabled — enable in Settings' : 'Voice settings not loaded') : phaseLabel(phase, statusDetail)}
               </p>
+              {thinkingBrain && (
+                <span role="status" className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/45 bg-indigo-400/15 px-2.5 py-0.5 text-[12px] font-medium text-foreground">
+                  <Loader2 className="size-3 animate-spin" aria-hidden="true" /> Thinking…
+                </span>
+              )}
               {verifyingCompanion && (
                 <span role="status" className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/45 bg-indigo-400/15 px-2.5 py-0.5 text-[12px] font-medium text-foreground">
                   <Loader2 className="size-3 animate-spin" aria-hidden="true" /> Waiting for chat…

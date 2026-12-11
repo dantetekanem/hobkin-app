@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.2 — 2026-12-11
+
+- Added a persistent fast-tier Voice Brain (`host/src/voice/brain.ts`) behind Voice Mode running an in-process Pi `AgentSession` (on your fast tier, wired to Voice Settings thinking levels) with your standing directions, all Hobkin host tools (agents, Action Items, reminders, reviews, browser, memories, navigation, main chat), local Pi tools (`read`, `ls`, `grep`, `find`, `bash`), and active Hobkin integrations. Gemini Live now acts strictly as the fast voice interface (`think`, instant `review_step`, `end_voice`), acknowledging immediately ("One sec.", "Ok.", "Confirming.") while the host forwards the exact verbatim spoken transcript to the brain and speaks its reply in character.
+- Fixed Voice Mode audio drops, mid-sentence disconnects, and self-interruptions: the upstream watchdog now defers continuously while you are speaking and waits 15 s after speech ends with bounded soft rotations; added a continuous 5 s mid-session capture stall watchdog, per-burst `GainNode` isolation, actual 24 kHz PCM output-RMS echo gating, host playback-end tracking, anti-aliased boundary resampling in `voice-worklet.js`, and calmer Gemini Live VAD (`START_SENSITIVITY_LOW`, `END_SENSITIVITY_LOW`, 900 ms silence).
+
 ## 0.6.1 — 2026-12-10
 
 - Replaced Voice Mode's hidden background companion subprocess with direct main-chat message delegation (`[voice mode]: {message}`) and live reply watching so delegated questions appear transparently in chat, survive reconnects and barge-in, and leave main chat intact when Voice Mode closes.

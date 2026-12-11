@@ -734,6 +734,84 @@ export function voiceToolDeclarations(nativeBrowser = true): readonly GeminiFunc
     )
 }
 
+const REVIEW_STEP_DECLARATION = VOICE_TOOL_DECLARATIONS.find((tool) => tool.name === 'review_step')!
+
+/**
+ * Lean Gemini Live tool surface when a real intelligence brain (Luna) runs behind the curtains.
+ * Keeps Gemini Live focused strictly on fast ears/mouth + instant reflexes while delegating all real reasoning and actions to `think`.
+ */
+export const VOICE_BRAIN_FRONT_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
+  {
+    name: 'think',
+    description:
+      'Consult Hobkin’s real intelligence brain behind the curtains (with full access to agents, Hobkin system, memory, Action Items, reminders, reviews, browser, integrations, shell, and files). ALWAYS call this immediately for EVERY real request, question, instruction, follow-up, complaint, agent command, review question/comment/verdict, Action Item, reminder, schedule, navigation, browser action, or anything requiring intelligence or tools. Immediately after calling `think`, give a brief 1–2 word quick reply ("One sec.", "Ok.", "Confirming.", "On it.") and wait for `[BRAIN REPLY]`.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        request: {
+          type: 'STRING',
+          description: 'What the user asked for (keep all details; the host also attaches the full verbatim voice transcript automatically).',
+        },
+      },
+      required: ['request'],
+    },
+  },
+  {
+    ...REVIEW_STEP_DECLARATION,
+    description:
+      'ONLY for simple instant step moves inside an ALREADY-OPEN review ("next", "previous", "step 3", "show code", "close code", "whole graph"). For any review question, analysis, comment, verdict, or opening a review, call `think` instead.',
+  },
+  {
+    name: 'end_voice',
+    description: 'Close Voice Mode immediately when the user explicitly asks to stop, close, or end Voice Mode.',
+    parameters: { type: 'OBJECT', properties: {} },
+  },
+]
+
+/**
+ * Compact, unmistakable voice-interface prompt for Gemini Live when the Luna brain runs behind the curtains.
+ * Prevents Gemini Live from trying to improvise answers, drop context, or act without real intelligence.
+ */
+export function buildVoiceBrainFrontInstruction(
+  context?: VoiceActiveContext,
+  brain?: VoiceBrainSnapshot,
+  voice?: VoiceName,
+  personality?: string,
+): string {
+  const preset = voicePresetOf(voice)
+  const customPersonality = sanitizeVoicePersonality(personality)
+  const activeHobkinId = context?.openAgent ? hobkinOfAgent(context.openAgent) : null
+  const reviewStepHint =
+    context?.openReview && context.reviewState
+      ? ` (step ${context.reviewState.step} of ${context.reviewState.totalSteps})`
+      : ''
+  const contextLine = context?.openReview
+    ? `On screen right now: review "${context.openReview}"${reviewStepHint}.`
+    : activeHobkinId
+      ? `On screen right now: agent "${context?.openAgentTitle || activeHobkinId}".`
+      : context?.openAction
+        ? `On screen right now: an Action Item.`
+        : context?.screen
+          ? `On screen right now: the "${context.screen}" screen.`
+          : 'You are open in the Hobkin desktop app.'
+
+  return [
+    preset.direction,
+    customPersonality
+      ? `CUSTOM PERSONALITY (APPLY ON EVERY SPOKEN REPLY WHILE KEEPING FULL HONESTY AND DELEGATING EVERYTHING SUBSTANTIVE TO \`think\`):\n${customPersonality}`
+      : '',
+    `ROLE & ARCHITECTURE (CRITICAL): You are ONLY the live voice interface (ears and mouth) of Hobkin—${brain?.userName ? `${brain.userName}’s` : 'the user’s'} assistant on their Mac. Your real intelligence, memory, agents, tools, system access, and logic run behind the curtains through the \`think\` tool.`,
+    'GOLDEN RULE (STRICT — NEVER VIOLATE): Whenever the user asks ANY question, gives ANY command, states a problem, follows up on an agent, asks to spawn/message/check/stop an agent, schedules or manages a to-do/Action Item/reminder, asks about reviews/code/email/calendar/files/Mac/Hobkin, asks to open a page/screen, or makes any substantive comment:\n1. Call `think` IMMEDIATELY—do NOT try to answer, improvise, apologize in character, refuse, or act on your own.\n2. Right after calling `think`, say ONE quick 1–2 word acknowledgment in character ("One sec.", "Ok.", "Confirming.", "On it.", "Checking.") and STOP talking.\n3. Wait silently for `[BRAIN REPLY]` to arrive, then speak that answer aloud naturally in character—keeping ALL facts, numbers, and reasoning intact, never dropping details, and never reading internal labels (`[BRAIN REPLY]`, `[LIVE AGENT UPDATE]`).',
+    'ONLY EXCEPTIONS (no `think` needed):\n- Pure audio checks or greetings ("Hear me?", "Hello?", "Thanks") -> answer in 2–5 words.\n- Simple step navigation inside an already-open review ("next", "previous", "show code") -> call `review_step`.\n- Explicit request to close/end Voice Mode -> call `end_voice`.',
+    'NEVER claim you checked, sent, spawned, opened, updated, or remembered anything unless `[BRAIN REPLY]` just confirmed it. NEVER say "I cannot access your system/agents/files/URLs". NEVER refer to "the brain" or "another agent" unless `[BRAIN REPLY]` mentions a Hobkin agent—speak directly in first person as Hobkin.',
+    `ADDRESSEE DETECTION & PROACTIVE SILENCE (CRITICAL): Stay completely silent (zero audio, zero tool calls) whenever speech is NOT directed at you—talking to another person in the room, on a call, to a pet, thinking out loud without addressing you, or background TV/video/podcast. If genuinely uncertain whether speech was aimed at you, stay silent.`,
+    'SPOKEN OUTPUT: Never read raw URLs, hex IDs, file paths, or markdown syntax aloud. Match whichever language the user speaks.',
+    contextLine,
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
 export function buildVoiceSystemInstruction(
   context?: VoiceActiveContext,
   brain?: VoiceBrainSnapshot,

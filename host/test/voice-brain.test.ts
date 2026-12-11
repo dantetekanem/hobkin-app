@@ -1,0 +1,438 @@
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import type { WebSocket } from 'ws'
+import type { VoiceClientEvent, VoiceHostEvent } from '#shared/protocol/voice.ts'
+import type { RuntimeIntegrations } from '../src/integration-host.ts'
+import type { PiModel, PiModelRuntime } from '../src/pi.ts'
+import {
+  buildVoiceBrainSystemPrompt,
+  buildVoiceBrainTurnPrompt,
+  createHostVoiceBrainFactory,
+  createPersistentVoiceBrainSession,
+  geminiDeclToPiSchema,
+  resolveVoiceBrainModel,
+  type PiBrainAgentSession,
+  type VoiceBrainSession,
+  type VoiceBrainTurnInput,
+} from '../src/voice/brain.ts'
+import { VoiceBridge } from '../src/voice/bridge.ts'
+import { GeminiKeyStore, type ResolvedGeminiKey } from '../src/voice/credentials.ts'
+import { GeminiLiveClient, type GeminiLiveOptions } from '../src/voice/gemini-live.ts'
+import { VOICE_BRAIN_FRONT_DECLARATIONS, VOICE_TOOL_DECLARATIONS, type VoiceHostSeat } from '../src/voice/tools.ts'
+
+class MockKeys extends GeminiKeyStore {
+  override async resolve(): Promise<ResolvedGeminiKey> {
+    return { source: 'env', apiKey: 'fixture-voice-key-1234567890' }
+  }
+}
+
+class MockSocket extends EventEmitter {
+  readyState = 1
+  sent: string[] = []
+  send(data: string) { this.sent.push(data) }
+  close(code = 1000, reason = '') { this.readyState = 3; this.emit('close', code, Buffer.from(reason)) }
+  frame(obj: unknown) { this.emit('message', JSON.stringify(obj)) }
+  setup() { this.emit('open'); this.frame({ setupComplete: {} }) }
+}
+
+const tick = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+function baseSeat(overrides: Partial<VoiceHostSeat> = {}): VoiceHostSeat {
+  return {
+    home: tmpdir(),
+    dataRoot: () => '/tmp/absent-voice-brain-fixture',
+    listHobkins: async () => [{ id: '6020a530', title: 'Fix Voice Mode', state: 'waiting', cwd: '/Users/test/app', turns: 1 }],
+    listRuns: () => [],
+    readHobkin: async (id) => ({
+      hobkin: { id, title: 'Fix Voice Mode', state: 'waiting', cwd: '/Users/test/app', turns: 1 },
+      turns: [{ n: 1, status: 'completed', prompt: 'Start', answer: 'Ready.' }],
+    }),
+    startHobkin: async ({ title }) => ({ id: 'abcd1234', title: title ?? 'New agent' }),
+    sayHobkin: async () => ({ started: true, queued: false }),
+    stopRun: async () => {},
+    endHobkin: async () => {},
+    sayRun: async () => {},
+    openScreen: () => {},
+    ...overrides,
+  }
+}
+
+test('resolveVoiceBrainModel prefers fast tier, maps thinking effort to supported levels, and skips launcher configs', () => {
+  const root = mkdtempSync(join(tmpdir(), 'voice-brain-cfg-'))
+  try {
+    writeFileSync(
+      join(root, 'config.json'),
+      JSON.stringify({
+        main: { model: 'openai-codex/gpt-6.2-astra', effort: 'medium' },
+        background: { harness: 'pi', model: 'openai-codex/gpt-6.2-sol', effort: 'medium' },
+        tiers: { fast: { model: 'openai-codex/gpt-6-luna', effort: 'xhigh' } },
+      }),
+    )
+
+    assert.deepEqual(resolveVoiceBrainModel(root, 'low', ['low', 'medium', 'high', 'xhigh']), {
+      tier: 'fast',
+      model: 'openai-codex/gpt-6-luna',
+      effort: 'low',
+    })
+    assert.deepEqual(resolveVoiceBrainModel(root, 'medium', ['low', 'medium', 'high', 'xhigh']), {
+      tier: 'fast',
+      model: 'openai-codex/gpt-6-luna',
+      effort: 'medium',
+    })
+    assert.deepEqual(resolveVoiceBrainModel(root, 'high', ['low', 'medium', 'high', 'xhigh']), {
+      tier: 'fast',
+      model: 'openai-codex/gpt-6-luna',
+      effort: 'xhigh',
+    })
+    // Clamp gracefully when a model does not support xhigh.
+    assert.deepEqual(resolveVoiceBrainModel(root, 'high', ['low', 'medium']), {
+      tier: 'fast',
+      model: 'openai-codex/gpt-6-luna',
+      effort: 'medium',
+    })
+
+    // Falls back to background -> main when fast tier is absent.
+    writeFileSync(join(root, 'config.json'), JSON.stringify({ main: { model: 'openai-codex/gpt-6.2-astra', effort: 'medium' } }))
+    assert.equal(resolveVoiceBrainModel(root, 'medium')?.model, 'openai-codex/gpt-6.2-astra')
+
+    // Returns null when an external launcher manages Pi.
+    writeFileSync(
+      join(root, 'config.json'),
+      JSON.stringify({ launcher: { command: ['pi'] }, tiers: { fast: { model: 'openai-codex/gpt-6-luna', effort: 'high' } } }),
+    )
+    assert.equal(resolveVoiceBrainModel(root, 'medium'), null)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('buildVoiceBrainSystemPrompt loads Hobkin & Pi AGENTS.md directions and buildVoiceBrainTurnPrompt preserves verbatim speech', () => {
+  const root = mkdtempSync(join(tmpdir(), 'voice-brain-prompt-'))
+  const agentDir = join(root, 'pi-agent')
+  mkdirSync(agentDir, { recursive: true })
+  try {
+    writeFileSync(join(root, 'AGENTS.md'), 'Standing rule: always verify before shipping.')
+    writeFileSync(join(agentDir, 'AGENTS.md'), 'Global rule: keep responses concise and evidence-backed.')
+
+    const sys = buildVoiceBrainSystemPrompt({
+      dataRoot: root,
+      agentDir,
+      nativeBrowser: true,
+      integrationToolNames: ['gmail_search', 'calendar_list'],
+      context: { screen: 'agent', openAgent: 'hobkin:6020a530', openAgentTitle: 'Fix Voice Mode' },
+    })
+    assert.match(sys, /Standing rule: always verify before shipping/)
+    assert.match(sys, /Global rule: keep responses concise and evidence-backed/)
+    assert.match(sys, /gmail_search, calendar_list/)
+    assert.match(sys, /Fix Voice Mode/)
+    assert.match(sys, /NEVER compress a rich multi-sentence user request/)
+
+    const turn = buildVoiceBrainTurnPrompt({
+      request: 'Send issue to agent',
+      verbatimTurns: [
+        { role: 'user', text: 'First paragraph explaining the watchdog disconnects after six seconds.' },
+        { role: 'user', text: 'Second paragraph explaining voice mode needs full context and intelligence.' },
+      ],
+      context: { screen: 'agent', openAgent: 'hobkin:6020a530', openAgentTitle: 'Fix Voice Mode' },
+      agentUpdates: ['Agent "Fix Voice Mode" finished its turn.'],
+      signal: new AbortController().signal,
+    })
+    assert.match(turn, /First paragraph explaining the watchdog disconnects after six seconds/)
+    assert.match(turn, /Second paragraph explaining voice mode needs full context and intelligence/)
+    assert.match(turn, /RECENT AGENT UPDATES/)
+    assert.match(turn, /Send issue to agent/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('createPersistentVoiceBrainSession serializes turns, supersedes stale in-flight turns, scrubs secrets, and surfaces errors', async () => {
+  const prompts: string[] = []
+  let aborts = 0
+  let disposed = 0
+  let releaseFirst!: () => void
+
+  const fakeSession: PiBrainAgentSession = {
+    messages: [],
+    async prompt(text: string) {
+      prompts.push(text)
+      if (prompts.length === 1) {
+        await new Promise<void>((resolve) => {
+          releaseFirst = resolve
+        })
+        fakeSession.messages.push({ role: 'assistant', content: [{ type: 'text', text: 'Stale reply' }] })
+        return
+      }
+      if (prompts.length === 2) {
+        fakeSession.messages.push({
+          role: 'assistant',
+          content: [{ type: 'text', text: 'Done — sent the full context. Token: sk-secretvalue1234567890' }],
+        })
+        return
+      }
+      fakeSession.messages.push({ role: 'assistant', stopReason: 'error', errorMessage: 'Rate limited' })
+    },
+    async abort() {
+      aborts += 1
+      releaseFirst?.()
+    },
+    dispose() {
+      disposed += 1
+    },
+  }
+
+  const brain = createPersistentVoiceBrainSession({
+    session: fakeSession,
+    model: 'openai-codex/gpt-6-luna',
+    effort: 'medium',
+  })
+
+  // Start first slow turn, then supersede immediately with a second turn.
+  const first = brain.ask({
+    request: 'First request',
+    verbatimTurns: [{ role: 'user', text: 'First request' }],
+    signal: new AbortController().signal,
+  })
+  await tick()
+  const second = brain.ask({
+    request: 'Updated request',
+    verbatimTurns: [{ role: 'user', text: 'Actually do the updated request with details' }],
+    signal: new AbortController().signal,
+  })
+
+  await assert.rejects(first, /Superseded|cancelled/i)
+  const result = await second
+  assert.equal(aborts, 1)
+  assert.match(result.answer, /Done — sent the full context/)
+  assert.doesNotMatch(result.answer, /sk-secretvalue1234567890/)
+
+  // Error stopReason throws instead of returning prior turn's text.
+  await assert.rejects(
+    brain.ask({ request: 'Third', verbatimTurns: [], signal: new AbortController().signal }),
+    /Rate limited/,
+  )
+
+  brain.dispose()
+  assert.equal(disposed, 1)
+})
+
+test('VoiceBridge in Brain Mode forwards full verbatim multi-paragraph speech to Luna, gives instant quick-ack, streams tool/navigate events, and speaks [BRAIN REPLY]', async (t) => {
+  const ui = new MockSocket()
+  const upstream: MockSocket[] = []
+  const liveConfigs: GeminiLiveOptions[] = []
+  const asked: VoiceBrainTurnInput[] = []
+  let disposed = 0
+
+  const fakeBrain: VoiceBrainSession = {
+    model: 'openai-codex/gpt-6-luna',
+    effort: 'medium',
+    async ask(input) {
+      asked.push(input)
+      input.onToolActivity?.({ id: 't1', name: 'message_agent', status: 'running', summary: 'Messaging agent…' })
+      input.onEmitEvent?.({ type: 'navigate', agentId: 'hobkin:6020a530' })
+      input.onToolActivity?.({ id: 't1', name: 'message_agent', status: 'done', summary: 'Messaged agent 6020a530' })
+      return {
+        answer: 'Sent the full audio and intelligence breakdown to your Max agent.',
+        model: 'openai-codex/gpt-6-luna',
+        effort: 'medium',
+        durationMs: 12,
+        toolCalls: 1,
+      }
+    },
+    dispose() {
+      disposed += 1
+    },
+  }
+
+  const bridge = new VoiceBridge({
+    seat: baseSeat(),
+    keys: new MockKeys(),
+    brainFlushMs: 10,
+    updateFlushMs: 10,
+    createBrain: async () => fakeBrain,
+    createLiveClient: (opts) => {
+      const sock = new MockSocket()
+      upstream.push(sock)
+      liveConfigs.push(opts)
+      return new GeminiLiveClient({ ...opts, createSocket: () => sock })
+    },
+  })
+  t.after(() => bridge.close())
+
+  bridge.handleConnection(ui as unknown as WebSocket)
+  const control = (msg: VoiceClientEvent) => ui.emit('message', JSON.stringify(msg), false)
+  control({ type: 'start', context: { screen: 'agent', openAgent: 'hobkin:6020a530', openAgentTitle: 'Fix Voice Mode' } })
+  await tick()
+
+  const provider = upstream[0]!
+  provider.setup()
+
+  // Gemini Live receives ONLY the lean 3-tool brain-front surface, never all 22 complex tools.
+  const setup = JSON.parse(provider.sent[0]!).setup
+  const toolNames = setup.tools[0].functionDeclarations.map((d: { name: string }) => d.name)
+  assert.deepEqual(
+    toolNames,
+    VOICE_BRAIN_FRONT_DECLARATIONS.map((d) => d.name),
+  )
+  assert.match(setup.systemInstruction.parts[0].text, /ONLY the live voice interface/)
+
+  // User speaks two detailed paragraphs across multiple ASR chunks; Gemini passes a tiny 5-word summary to `think`.
+  const cb = liveConfigs[0]!.callbacks
+  cb.onInputTranscript('The audio keeps disconnecting after six seconds while I am talking. ')
+  cb.onInputTranscript('Also stop letting Gemini Live make decisions—route everything through Luna with full context.')
+  cb.onToolCalls([{ id: 'think-1', name: 'think', args: { request: 'Send that to the agent' } }])
+  await delay(40)
+
+  // Immediate tool response acknowledged `think` so Gemini Live can say "One sec." / "Ok." right away.
+  const toolResp = provider.sent.map((s) => JSON.parse(s)).find((m) => m.toolResponse)
+  assert.ok(toolResp, 'think acknowledged immediately')
+  assert.equal(toolResp.toolResponse.functionResponses[0].response.output.status, 'thinking')
+
+  // Luna received EVERY verbatim word Leo spoke, not just Gemini's 5-word summary!
+  assert.equal(asked.length, 1)
+  assert.equal(asked[0]!.request, 'Send that to the agent')
+  assert.equal(asked[0]!.verbatimTurns.length, 1)
+  assert.match(asked[0]!.verbatimTurns[0]!.text, /disconnecting after six seconds/)
+  assert.match(asked[0]!.verbatimTurns[0]!.text, /route everything through Luna with full context/)
+
+  // UI received live tool chips AND navigate event from Luna.
+  const uiEvents = ui.sent.map((line) => JSON.parse(line) as VoiceHostEvent)
+  assert.ok(uiEvents.some((e) => e.type === 'tool' && e.name === 'message_agent' && e.status === 'done'))
+  assert.ok(uiEvents.some((e) => e.type === 'navigate' && e.agentId === 'hobkin:6020a530'))
+
+  // Provider received [BRAIN REPLY] clientContent turn to speak aloud.
+  const brainDelivery = provider.sent
+    .map((s) => JSON.parse(s) as { clientContent?: { turns?: Array<{ parts?: Array<{ text?: string }> }> } })
+    .find((m) => Boolean(m.clientContent))
+  const brainText = brainDelivery?.clientContent?.turns?.[0]?.parts?.[0]?.text ?? ''
+  assert.match(brainText, /\[BRAIN REPLY\]/)
+  assert.match(brainText, /Sent the full audio and intelligence breakdown to your Max agent/)
+
+  // `end_voice` closes Voice Mode immediately without calling Luna.
+  cb.onToolCalls([{ id: 'end-1', name: 'end_voice', args: {} }])
+  await tick()
+  assert.equal(asked.length, 1, 'end_voice did not wake Luna')
+  const latestEvents = ui.sent.map((line) => JSON.parse(line) as VoiceHostEvent)
+  assert.ok(latestEvents.some((e) => e.type === 'navigate' && e.action === 'close-voice'))
+
+  bridge.close()
+  assert.equal(disposed, 1, 'disposed VoiceBrainSession on teardown')
+})
+
+test('createHostVoiceBrainFactory wires all Hobkin seat tools, Pi builtin tools, and active integration tools with valid JSON schemas', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'voice-brain-factory-'))
+  try {
+    writeFileSync(
+      join(root, 'config.json'),
+      JSON.stringify({ tiers: { fast: { model: 'openai-codex/gpt-6-luna', effort: 'xhigh' } } }),
+    )
+    const messaged: Array<{ id: string; text: string }> = []
+    const integrationCalls: Array<{ name: string; args: unknown }> = []
+    const emitted: VoiceHostEvent[] = []
+    let capturedTools: Array<{ name: string; parameters: Record<string, unknown>; execute: (id: string, params: Record<string, unknown>) => Promise<{ content: Array<{ text: string }> }> }> = []
+
+    const fakeIntegrations: RuntimeIntegrations = {
+      tools: () => [
+        { name: 'browser_run', description: 'skip duplicate', parameters: { type: 'object', properties: {} } },
+        { name: 'gmail_search', description: 'Search Gmail', parameters: { type: 'object', properties: { q: { type: 'string' } } } },
+      ],
+      callTool: async (name, args) => {
+        integrationCalls.push({ name, args })
+        return { text: 'Found 2 emails' }
+      },
+      hookedTools: () => [],
+      beforeTool: async () => null,
+      afterTool: async () => null,
+      workflowFolders: () => [],
+    }
+
+    const factory = createHostVoiceBrainFactory({
+      dataRoot: () => root,
+      home: root,
+      modelRuntime: async () => ({} as PiModelRuntime),
+      integrations: () => fakeIntegrations,
+      isLive: () => true,
+      piAi: async () => ({ getSupportedThinkingLevels: () => ['low', 'medium', 'high', 'xhigh'] }),
+      pi: async () => ({
+        resolveCliModel: () => ({ model: { id: 'gpt-6-luna', provider: 'openai-codex', name: 'GPT-6 Luna' } as PiModel }),
+        SettingsManager: { inMemory: () => ({}) },
+        SessionManager: { inMemory: () => ({}) },
+        DefaultResourceLoader: class { async reload() {} },
+        getAgentDir: () => root,
+        createReadToolDefinition: () => ({ name: 'read', parameters: { type: 'object', properties: {} }, execute: async () => ({ content: [{ type: 'text', text: '' }] }) }),
+        createLsToolDefinition: () => ({ name: 'ls', parameters: { type: 'object', properties: {} }, execute: async () => ({ content: [{ type: 'text', text: '' }] }) }),
+        createGrepToolDefinition: () => ({ name: 'grep', parameters: { type: 'object', properties: {} }, execute: async () => ({ content: [{ type: 'text', text: '' }] }) }),
+        createFindToolDefinition: () => ({ name: 'find', parameters: { type: 'object', properties: {} }, execute: async () => ({ content: [{ type: 'text', text: '' }] }) }),
+        createBashToolDefinition: () => ({ name: 'bash', parameters: { type: 'object', properties: {} }, execute: async () => ({ content: [{ type: 'text', text: '' }] }) }),
+        createAgentSession: async (opts) => {
+          capturedTools = opts.customTools as typeof capturedTools
+          const session: PiBrainAgentSession = {
+            messages: [],
+            async prompt() {
+              const msgTool = capturedTools.find((t) => t.name === 'message_agent')!
+              await msgTool.execute('call-1', { id: '6020a530', text: 'Full detailed context here.' })
+              const gmailTool = capturedTools.find((t) => t.name === 'gmail_search')!
+              await gmailTool.execute('call-2', { q: 'from:example' })
+              const navTool = capturedTools.find((t) => t.name === 'navigate_hobkin')!
+              await navTool.execute('call-3', { screen: 'actions' })
+              session.messages.push({ role: 'assistant', content: [{ type: 'text', text: 'All done.' }] })
+            },
+            async abort() {},
+            dispose() {},
+          }
+          return { session }
+        },
+      }),
+    })
+
+    const brain = await factory({
+      thinking: 'high',
+      seat: baseSeat({
+        sayHobkin: async (id, text) => {
+          messaged.push({ id, text })
+          return { started: true, queued: false }
+        },
+      }),
+      sessionState: {},
+      emitEvent: (ev) => emitted.push(ev),
+      nativeBrowser: true,
+    })
+
+    assert.ok(brain, 'brain session created')
+    assert.equal(brain!.model, 'openai-codex/gpt-6-luna')
+    assert.equal(brain!.effort, 'xhigh')
+
+    const names = capturedTools.map((t) => t.name)
+    assert.ok(names.includes('bash') && names.includes('read') && names.includes('grep'))
+    assert.ok(names.includes('start_agent') && names.includes('message_agent') && names.includes('manage_action_item'))
+    assert.ok(names.includes('ask_main_chat'))
+    assert.ok(names.includes('gmail_search'))
+    assert.ok(!names.includes('browser_run'), 'does not duplicate browser_run')
+
+    // Every converted declaration has lowercase JSON Schema types.
+    for (const decl of VOICE_TOOL_DECLARATIONS) {
+      const schema = geminiDeclToPiSchema(decl)
+      assert.equal(schema.type, 'object')
+    }
+
+    const res = await brain!.ask({
+      request: 'Do all three',
+      verbatimTurns: [{ role: 'user', text: 'Message the agent, check Gmail, and open Action Items.' }],
+      signal: new AbortController().signal,
+    })
+    assert.equal(res.answer, 'All done.')
+    assert.equal(res.toolCalls, 3)
+    assert.deepEqual(messaged, [{ id: '6020a530', text: 'Full detailed context here.' }])
+    assert.deepEqual(integrationCalls, [{ name: 'gmail_search', args: { q: 'from:example' } }])
+    assert.ok(emitted.some((e) => e.type === 'navigate' && e.screen === 'actions'))
+
+    brain!.dispose()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

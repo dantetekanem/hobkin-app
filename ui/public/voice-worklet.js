@@ -36,14 +36,37 @@ class HobkinVoiceCaptureProcessor extends AudioWorkletProcessor {
       for (let i = 0; i < channel.length; i++) {
         this.pushSample(channel[i])
       }
+    } else if (ratio >= 2) {
+      // Box-average anti-aliasing across each decimation window to prevent 8-24kHz foldback noise.
+      let pos = this.phase
+      while (pos < channel.length) {
+        const start = Math.floor(pos)
+        const end = Math.min(channel.length, Math.max(start + 1, Math.floor(pos + ratio)))
+        let sum = 0
+        let count = 0
+        for (let i = start; i < end; i++) {
+          sum += channel[i]
+          count++
+        }
+        this.pushSample(count > 0 ? sum / count : channel[Math.min(start, channel.length - 1)])
+        pos += ratio
+      }
+      this.phase = pos - channel.length
+      this.lastSample = channel[channel.length - 1]
+      this.hasLastSample = true
     } else {
       let pos = this.phase
       while (pos < channel.length) {
-        const idx = Math.floor(pos)
-        const frac = pos - idx
-        const a = idx === 0 && pos < 1 && this.hasLastSample ? this.lastSample : channel[idx]
-        const b = idx + 1 < channel.length ? channel[idx + 1] : channel[idx]
-        this.pushSample(a + (b - a) * frac)
+        if (pos < 0 && this.hasLastSample) {
+          const frac = pos + 1
+          this.pushSample(this.lastSample + (channel[0] - this.lastSample) * frac)
+        } else {
+          const idx = Math.max(0, Math.floor(pos))
+          const frac = pos - idx
+          const a = channel[idx]
+          const b = idx + 1 < channel.length ? channel[idx + 1] : a
+          this.pushSample(a + (b - a) * frac)
+        }
         pos += ratio
       }
       this.phase = pos - channel.length

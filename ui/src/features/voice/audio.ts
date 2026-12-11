@@ -70,18 +70,21 @@ export function pcm16Rms(bytes: ArrayBuffer): number {
  * Sustained echo-cancelled speech threshold (~160 ms of 40 ms PCM frames) to cut assistant audio
  * immediately on the client without waiting for a server round-trip.
  */
-const BARGE_IN_RMS_THRESHOLD = 0.11
-const BARGE_IN_OUTPUT_RATIO = 0.35
+const BARGE_IN_RMS_THRESHOLD = 0.14
+const BARGE_IN_OUTPUT_RATIO = 0.45
+const BARGE_IN_OUTPUT_RMS_RATIO = 0.72
 const BARGE_IN_SAMPLES = VOICE_INPUT_RATE * 0.16
 const BARGE_IN_COOLDOWN_MS = 350
-/** Acoustic reverb tail after playback stops where low-level speaker echo is still gated. */
-const ECHO_TAIL_SEC = 0.18
+/** Acoustic reverb + OS output buffer tail after playback stops where residual speaker echo is gated. */
+const ECHO_TAIL_SEC = 0.26
 const MAX_BARGE_IN_PREROLL_CHUNKS = 6
 const DEFAULT_CAPTURE_WATCHDOG_MS = 1_500
+const DEFAULT_STALL_WATCHDOG_MS = 5_000
 const DEFAULT_MIC_RECOVERY_RETRY_MS = 350
 const WATCHDOG_WINDOW_MS = 60_000
 const MAX_WATCHDOG_RECOVERIES = 4
 const CONTEXT_RESUME_TIMEOUT_MS = 350
+const MAX_FROZEN_QUEUE_AHEAD_SEC = 15
 
 function isContextInactive(context: AudioContext | null): boolean {
   const state = context?.state as string | undefined
@@ -138,26 +141,30 @@ export class VoiceAudioEngine {
   private inputAnalyser: AnalyserNode | null = null
   private outputAnalyser: AnalyserNode | null = null
   private outputGain: GainNode | null = null
+  private burstGain: GainNode | null = null
   private workletNode: AudioWorkletNode | null = null
   private fallbackNode: ScriptProcessorNode | null = null
   private silentSink: GainNode | null = null
   private readonly activeSources = new Set<AudioBufferSourceNode>()
-  private playbackStartedAt = 0
   private nextPlayTime = 0
   private echoGateUntil = 0
+  private outputRmsWindow: Array<{ endAt: number; rms: number }> = []
   private paused = false
   private hardwareMuted = false
   private closed = false
   private speechSamples = 0
   private lastBargeInAt = 0
   private captureSeq = 0
+  private stallCheckedSeq = 0
   private bargeInPreroll: ArrayBuffer[] = []
   private captureWatchdogTimer: ReturnType<typeof setTimeout> | null = null
+  private stallWatchdogTimer: ReturnType<typeof setInterval> | null = null
   private watchdogRecoveries: number[] = []
   private recoveryPromise: Promise<boolean> | null = null
   private unlockBound = false
   private deviceChangeBound = false
   private readonly captureWatchdogMs: number
+  private readonly stallWatchdogMs: number
   private readonly micRecoveryRetryMs: number
   private readonly inputScratch = new Uint8Array(new ArrayBuffer(128))
   private readonly outputScratch = new Uint8Array(new ArrayBuffer(128))
@@ -208,6 +215,7 @@ export class VoiceAudioEngine {
     this.speechSamples = 0
     this.bargeInPreroll.length = 0
     this.clearCaptureWatchdog()
+    this.clearStallWatchdog()
     this.onMicMutedChange?.(true)
   }
 
@@ -236,6 +244,7 @@ export class VoiceAudioEngine {
     onMicEnded?: (reason: string) => void
     onMicMutedChange?: (muted: boolean) => void
     captureWatchdogMs?: number
+    stallWatchdogMs?: number
     micRecoveryRetryMs?: number
   }) {
     this.onPcmChunk = options.onPcmChunk
@@ -244,6 +253,8 @@ export class VoiceAudioEngine {
     this.onMicEnded = options.onMicEnded
     this.onMicMutedChange = options.onMicMutedChange
     this.captureWatchdogMs = options.captureWatchdogMs ?? DEFAULT_CAPTURE_WATCHDOG_MS
+    this.stallWatchdogMs =
+      options.stallWatchdogMs ?? (this.captureWatchdogMs >= 500 ? DEFAULT_STALL_WATCHDOG_MS : 0)
     this.micRecoveryRetryMs = options.micRecoveryRetryMs ?? DEFAULT_MIC_RECOVERY_RETRY_MS
   }
 
@@ -338,6 +349,39 @@ export class VoiceAudioEngine {
     }
   }
 
+  private clearStallWatchdog(): void {
+    if (this.stallWatchdogTimer) {
+      clearInterval(this.stallWatchdogTimer)
+      this.stallWatchdogTimer = null
+    }
+  }
+
+  private triggerWatchdogRecovery(): void {
+    const now = Date.now()
+    this.watchdogRecoveries = this.watchdogRecoveries.filter((at) => now - at < WATCHDOG_WINDOW_MS)
+    if (this.watchdogRecoveries.length >= MAX_WATCHDOG_RECOVERIES) return
+    this.watchdogRecoveries.push(now)
+    void this.recoverMic('Microphone stopped delivering audio. Reconnect your microphone and try again.', { rebuildContext: true })
+  }
+
+  private ensureStallWatchdog(): void {
+    if (this.stallWatchdogTimer || this.closed || this.paused || this.hardwareMuted || this.stallWatchdogMs <= 0) return
+    this.stallCheckedSeq = this.captureSeq
+    this.stallWatchdogTimer = setInterval(() => {
+      if (this.closed || this.paused || this.hardwareMuted) {
+        this.clearStallWatchdog()
+        return
+      }
+      if (this.captureSeq === this.stallCheckedSeq) {
+        this.clearStallWatchdog()
+        this.triggerWatchdogRecovery()
+        return
+      }
+      this.stallCheckedSeq = this.captureSeq
+    }, this.stallWatchdogMs)
+    this.stallWatchdogTimer.unref?.()
+  }
+
   private armCaptureWatchdog(): void {
     this.clearCaptureWatchdog()
     if (this.closed || this.paused || this.hardwareMuted || this.captureWatchdogMs <= 0) return
@@ -346,11 +390,7 @@ export class VoiceAudioEngine {
       this.captureWatchdogTimer = null
       if (this.closed || this.paused || this.hardwareMuted) return
       if (this.captureSeq !== armedSeq) return
-      const now = Date.now()
-      this.watchdogRecoveries = this.watchdogRecoveries.filter((at) => now - at < WATCHDOG_WINDOW_MS)
-      if (this.watchdogRecoveries.length >= MAX_WATCHDOG_RECOVERIES) return
-      this.watchdogRecoveries.push(now)
-      void this.recoverMic('Microphone stopped delivering audio. Reconnect your microphone and try again.', { rebuildContext: true })
+      this.triggerWatchdogRecovery()
     }, this.captureWatchdogMs)
     this.captureWatchdogTimer.unref?.()
   }
@@ -453,11 +493,15 @@ export class VoiceAudioEngine {
   private setupOutputChain(context: AudioContext): void {
     const outputGain = context.createGain()
     outputGain.gain.value = 1
+    const burstGain = context.createGain()
+    burstGain.gain.value = 1
     const outputAnalyser = context.createAnalyser()
     outputAnalyser.fftSize = 256
     outputAnalyser.smoothingTimeConstant = 0.72
+    burstGain.connect(outputGain)
     outputGain.connect(outputAnalyser)
     outputAnalyser.connect(context.destination)
+    this.burstGain = burstGain
     this.outputGain = outputGain
     this.outputAnalyser = outputAnalyser
   }
@@ -469,6 +513,7 @@ export class VoiceAudioEngine {
       this.fallbackNode?.disconnect()
       this.micSource?.disconnect()
       this.inputAnalyser?.disconnect()
+      this.burstGain?.disconnect()
       this.outputGain?.disconnect()
       this.outputAnalyser?.disconnect()
       this.silentSink?.disconnect()
@@ -481,6 +526,7 @@ export class VoiceAudioEngine {
     this.inputAnalyser = null
     this.outputAnalyser = null
     this.outputGain = null
+    this.burstGain = null
     this.silentSink = null
     if (this.context) {
       this.context.removeEventListener('statechange', this.onContextStateChange)
@@ -606,19 +652,37 @@ export class VoiceAudioEngine {
     }
   }
 
+  private activeOutputRms(nowTime: number): number {
+    while (this.outputRmsWindow.length > 0 && this.outputRmsWindow[0]!.endAt < nowTime) {
+      this.outputRmsWindow.shift()
+    }
+    let peak = 0
+    for (const entry of this.outputRmsWindow) {
+      if (entry.rms > peak) peak = entry.rms
+    }
+    return peak
+  }
+
   private handleCapturedPcm(chunk: ArrayBuffer): void {
     if (this.closed || this.paused) return
     this.captureSeq += 1
     this.clearCaptureWatchdog()
+    this.ensureStallWatchdog()
     const context = this.context
     const running = context?.state === 'running'
     const nowTime = context?.currentTime ?? 0
-    const playingAudio = this.activeSources.size > 0 && running && nowTime >= this.playbackStartedAt && nowTime < this.nextPlayTime
-    const inEchoTail = !playingAudio && running && this.echoGateUntil > 0 && nowTime >= this.playbackStartedAt && nowTime < this.echoGateUntil
+    // Gate the entire scheduled playback burst (including the 60ms start cushion) so speaker output never leaks into server VAD.
+    const playingAudio = this.activeSources.size > 0 && running && nowTime < this.nextPlayTime
+    const inEchoTail = !playingAudio && running && this.echoGateUntil > 0 && nowTime < this.echoGateUntil
 
     if (playingAudio) {
       const outputEnergy = readAnalyserBands(this.outputAnalyser, this.outputScratch).energy
-      const threshold = Math.max(BARGE_IN_RMS_THRESHOLD, outputEnergy * BARGE_IN_OUTPUT_RATIO)
+      const outputRms = this.activeOutputRms(nowTime)
+      const threshold = Math.max(
+        BARGE_IN_RMS_THRESHOLD,
+        outputEnergy * BARGE_IN_OUTPUT_RATIO,
+        outputRms * BARGE_IN_OUTPUT_RMS_RATIO,
+      )
       if (pcm16Rms(chunk) >= threshold) {
         this.speechSamples += chunk.byteLength / 2
         this.bargeInPreroll.push(chunk)
@@ -642,7 +706,9 @@ export class VoiceAudioEngine {
     }
 
     if (inEchoTail) {
-      if (pcm16Rms(chunk) < BARGE_IN_RMS_THRESHOLD) {
+      const outputRms = this.activeOutputRms(nowTime)
+      const tailThreshold = Math.max(BARGE_IN_RMS_THRESHOLD, outputRms * 0.5)
+      if (pcm16Rms(chunk) < tailThreshold) {
         this.speechSamples = 0
         this.bargeInPreroll.length = 0
         return
@@ -722,6 +788,7 @@ export class VoiceAudioEngine {
     this.workletNode?.port.postMessage({ paused })
     if (paused) {
       this.clearCaptureWatchdog()
+      this.clearStallWatchdog()
       this.removeUnlockListeners()
       this.flushOutput()
       return
@@ -750,23 +817,43 @@ export class VoiceAudioEngine {
     const samples = pcm16BytesToFloat32(bytes)
     if (samples.length === 0) return
 
+    let sumSq = 0
+    for (let i = 0; i < samples.length; i++) {
+      const s = samples[i]!
+      sumSq += s * s
+    }
+    const chunkRms = Math.sqrt(sumSq / samples.length)
+
+    let targetGain = this.burstGain
+    if (!targetGain) {
+      targetGain = context.createGain()
+      targetGain.gain.value = 1
+      targetGain.connect(outputGain)
+      this.burstGain = targetGain
+    }
+
     const buffer = context.createBuffer(1, samples.length, VOICE_OUTPUT_RATE)
     buffer.getChannelData(0).set(samples)
 
     const source = context.createBufferSource()
     source.buffer = buffer
-    source.connect(outputGain)
+    source.connect(targetGain)
 
     const now = context.currentTime
-    // Keep a smooth 60ms cushion when starting a fresh spoken burst so Wi-Fi jitter never causes clicks;
-    // contiguous chunks schedule back-to-back sample-accurately on nextPlayTime.
-    const startAt = this.nextPlayTime > now ? this.nextPlayTime : now + 0.06
-    if (this.nextPlayTime <= now) {
-      this.playbackStartedAt = startAt
+    // Prevent runaway queue backlog if the AudioContext is temporarily frozen while suspended/interrupted.
+    if (this.nextPlayTime - now > MAX_FROZEN_QUEUE_AHEAD_SEC) return
+
+    // Keep a smooth 60ms cushion when starting a fresh burst; for tiny mid-sentence network jitter
+    // (<50ms underrun), recover cleanly with a 15ms cushion so speech does not stutter.
+    const minorJitter = this.nextPlayTime > 0 && now >= this.nextPlayTime && now - this.nextPlayTime < 0.05
+    const startAt = this.nextPlayTime > now ? this.nextPlayTime : now + (minorJitter ? 0.015 : 0.06)
+    if (this.nextPlayTime <= now && !minorJitter) {
       this.speechSamples = 0
     }
     this.nextPlayTime = startAt + buffer.duration
     this.echoGateUntil = this.nextPlayTime + ECHO_TAIL_SEC
+    this.outputRmsWindow.push({ endAt: this.nextPlayTime + ECHO_TAIL_SEC, rms: chunkRms })
+    if (this.outputRmsWindow.length > 64) this.outputRmsWindow.shift()
     this.activeSources.add(source)
     source.onended = () => {
       this.activeSources.delete(source)
@@ -775,10 +862,6 @@ export class VoiceAudioEngine {
         this.onPlaybackIdle?.()
       }
     }
-    // Ensure output gain is back at unity if a previous flush ramped it down.
-    outputGain.gain.cancelScheduledValues(now)
-    outputGain.gain.setValueAtTime(1, now)
-    if (context.state !== 'running') outputGain.gain.value = 1
     source.start(startAt)
   }
 
@@ -786,14 +869,28 @@ export class VoiceAudioEngine {
     this.speechSamples = 0
     this.bargeInPreroll.length = 0
     this.echoGateUntil = 0
-    this.playbackStartedAt = 0
+    this.outputRmsWindow.length = 0
     const context = this.context
     const outputGain = this.outputGain
-    if (context && outputGain) {
+    const fadingBurst = this.burstGain
+    // Isolate the fade-out on the outgoing burst gain so any new audio burst starts cleanly at unity with zero click/race.
+    if (context && fadingBurst) {
       const now = context.currentTime
-      outputGain.gain.cancelScheduledValues(now)
-      outputGain.gain.setValueAtTime(outputGain.gain.value, now)
-      outputGain.gain.linearRampToValueAtTime(0, now + 0.015)
+      fadingBurst.gain.cancelScheduledValues(now)
+      fadingBurst.gain.setValueAtTime(fadingBurst.gain.value, now)
+      fadingBurst.gain.linearRampToValueAtTime(0, now + 0.015)
+      if (outputGain && context.state !== 'closed') {
+        const freshBurst = context.createGain()
+        freshBurst.gain.value = 1
+        freshBurst.connect(outputGain)
+        this.burstGain = freshBurst
+      } else {
+        this.burstGain = null
+      }
+      const detachTimer = setTimeout(() => {
+        try { fadingBurst.disconnect() } catch { /* Already disconnected. */ }
+      }, 30)
+      detachTimer.unref?.()
     }
     const sources = [...this.activeSources]
     this.activeSources.clear()
@@ -832,6 +929,7 @@ export class VoiceAudioEngine {
     if (this.closed) return
     this.closed = true
     this.clearCaptureWatchdog()
+    this.clearStallWatchdog()
     this.removeUnlockListeners()
     this.unbindDeviceChange()
     this.teardownAudioGraph()
