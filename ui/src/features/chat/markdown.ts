@@ -1,4 +1,5 @@
-import { createElement, Fragment, memo, type ComponentProps, type ReactElement } from 'react'
+import { createElement, Fragment, memo, type ReactElement } from 'react'
+import type { Element, Root } from 'hast'
 import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { reviewOfLink } from '#shared/review/ids.ts'
@@ -24,9 +25,17 @@ import { blockScan, fenceTail, finishedAssistantText, type Definition } from './
 
 type Tag = keyof Components & keyof React.JSX.IntrinsicElements
 
-/** The blocks of a message. */
-const BLOCKS = {
-  p: 'mb-3 whitespace-pre-wrap last:mb-0',
+const PARAGRAPH = 'mb-3 whitespace-pre-wrap last:mb-0'
+
+/** Tags with no behavior of their own. Give them classes while building the tree, not on each React mount. */
+const CLASSES = {
+  strong: 'font-semibold',
+  em: 'italic',
+  code: 'rounded-md bg-surface-2 px-1 py-0.5 font-mono text-[0.87em]',
+  th: 'border-b border-border-strong px-2.5 py-1.5 text-left font-semibold',
+  td: 'border-b border-border px-2.5 py-1.5 align-top',
+  details: 'mb-3 rounded-lg border border-border px-3 py-2 last:mb-0 [&[open]>summary]:mb-2',
+  summary: 'cursor-pointer rounded-sm text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline',
   h1: 'mt-5 mb-2 text-[20px] leading-snug font-semibold first:mt-0',
   h2: 'mt-5 mb-2 text-[17px] leading-snug font-semibold first:mt-0',
   h3: 'mt-4 mb-1.5 text-[15px] leading-snug font-semibold first:mt-0',
@@ -42,11 +51,23 @@ const TABLE_WRAP = 'mb-3 overflow-x-auto last:mb-0'
 // A reply's words set their numbers as text (`MessageList.tsx`). A table's still line up.
 const TABLE = 'w-full border-collapse text-[14px] tabular-nums'
 
-/** A plain element with the app's classes; preserve classes supplied by Markdown and keep its node prop out of the DOM. */
-const styled =
-  <Name extends Tag>(tag: Name, className: string) =>
-  ({ node: _node, className: given, ...props }: ComponentProps<Name> & { node?: unknown }) =>
-    createElement(tag, { ...props, className: given ? `${given} ${className}` : className })
+/** Keep the parser's own classes (tasks and code languages) first. Custom renderers handle their own tags. */
+function styleTags(overrides?: Record<string, unknown>) {
+  function walk(parent: Root | Element) {
+    for (const node of parent.children) {
+      if (node.type !== 'element') continue
+      const tag = node.tagName
+      if (Object.hasOwn(CLASSES, tag) && !(overrides && Object.hasOwn(overrides, tag))) {
+        const { className, ...props } = node.properties
+        const added = CLASSES[tag as keyof typeof CLASSES].split(' ')
+        const given = Array.isArray(className) ? className : className ? [className] : []
+        node.properties = { ...props, className: given.length ? [...given, ...added] : added }
+      }
+      walk(node)
+    }
+  }
+  return walk
+}
 
 /** react-markdown's address rule, with a `slack://` link kept. */
 const urlTransform = keepSlackLinks(defaultUrlTransform)
@@ -54,12 +75,6 @@ const urlTransform = keepSlackLinks(defaultUrlTransform)
 const LINK = 'underline decoration-border-strong underline-offset-2 transition-colors duration-[160ms] ease-[ease] hover:decoration-foreground'
 
 const inline = {
-  strong: styled('strong', 'font-semibold'),
-  em: styled('em', 'italic'),
-  // Inline code. Inside a block the `pre` takes the look over.
-  code: styled('code', 'rounded-md bg-surface-2 px-1 py-0.5 font-mono text-[0.87em]'),
-  th: styled('th', 'border-b border-border-strong px-2.5 py-1.5 text-left font-semibold'),
-  td: styled('td', 'border-b border-border px-2.5 py-1.5 align-top'),
   a: ({ node: _node, ...props }) => {
     const review = reviewOfLink(props.href)
     if (review) {
@@ -97,22 +112,11 @@ const inline = {
 
 const components = {
   ...inline,
-  h1: styled('h1', BLOCKS.h1),
-  h2: styled('h2', BLOCKS.h2),
-  h3: styled('h3', BLOCKS.h3),
-  h4: styled('h4', BLOCKS.h4),
-  ul: styled('ul', BLOCKS.ul),
-  ol: styled('ol', BLOCKS.ol),
-  li: styled('li', BLOCKS.li),
-  blockquote: styled('blockquote', BLOCKS.blockquote),
-  hr: styled('hr', BLOCKS.hr),
   // Pictures of web pages on lines of their own draw side by side, as a row of cards.
   p: ({ node, className: given, ...props }) =>
     onlyWebPictures(node)
       ? createElement('div', { className: CARD_ROW }, props.children)
-      : createElement('p', { ...props, className: given ? `${given} ${BLOCKS.p}` : BLOCKS.p }),
-  details: styled('details', 'mb-3 rounded-lg border border-border px-3 py-2 last:mb-0 [&[open]>summary]:mb-2'),
-  summary: styled('summary', 'cursor-pointer rounded-sm text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:outline'),
+      : createElement('p', { ...props, className: given ? `${given} ${PARAGRAPH}` : PARAGRAPH }),
   pre: Fence,
   // A wide table scrolls by itself and never widens the conversation.
   table: ({ node: _node, ...props }) => createElement('div', { className: TABLE_WRAP }, createElement('table', { ...props, className: TABLE })),
@@ -122,7 +126,7 @@ const corePlugins = [remarkFolds, remarkFilePaths]
 const plugins = [remarkGfm, ...corePlugins]
 // Tables, tasks, footnotes, strikethrough or bare links. Escapes and entities can spell a link too.
 const mightUseGfm = /[|\[~:@&\\]|www\./i
-const rehypePlugins = [rehypeCardLines]
+const rehypePlugins = [rehypeCardLines, () => styleTags()]
 
 /** CommonMark already handles explicit links. Ignore only complete, simple ones when looking for GFM syntax.
  * The original text still goes through Markdown, including the same URL and image handling. */
@@ -143,67 +147,141 @@ function drawMarkdown(text: string): ReactElement {
   return ReactMarkdown({ remarkPlugins, rehypePlugins, components, urlTransform, children: text })
 }
 
+// A colon is plain punctuation here: URLs and email addresses need a slash, @ or www., all excluded.
+const plainLine = /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ,.?!:;'’“”"()-]*$/u
+
 /** A single line of ordinary prose, excluding ordered lists and GFM's bare www links. Any doubt goes to Markdown. */
 export function plainParagraph(text: string): string | null {
-  if (!/^[\p{L}\p{N}][\p{L}\p{N}\p{M} ,.?!;'’“”"()-]*$/u.test(text) || /^\d+[.)]|www\./i.test(text)) return null
+  if (!plainLine.test(text) || /^\d+[.)]|www\./i.test(text)) return null
   return text.trimEnd()
 }
 
 /** Only isolated bold words, code names and explicit web links. The rest must be ordinary text, not markup. */
-const isolated = /((?<!\S)(?:\*\*[\p{L}\p{N}]+(?:[ -][\p{L}\p{N}]+)*\*\*|`[\w.-]+`|\[[A-Za-z0-9][A-Za-z0-9 .-]*\]\(https?:\/\/[A-Za-z0-9][A-Za-z0-9./_-]*\))(?=[ ,.?!;)]|$))/u
+const isolated = /((?<!\S)(?:\*\*[\p{L}\p{N}]+(?:[ -][\p{L}\p{N}]+)*\*\*|`[\w.-]+`|\[[A-Za-z0-9][A-Za-z0-9 .-]*\]\(https?:\/\/[A-Za-z0-9][A-Za-z0-9./_-]*\))(?=[ ,.?!:;)]|$))/u
 
 function proseLine(words: string) {
   if (!/^[\p{L}\p{N}*`\[]/u.test(words) || /^\d+[.)]/.test(words)) return null
+  // No inline markup: pass a single text child, just as the Markdown renderer does.
+  if (plainLine.test(words)) return words
   const children = []
   let bold = 0
   let code = 0
   let links = 0
   for (const [i, part] of words.split(isolated).entries()) {
     if (i % 2 === 0) {
-      if (!/^[\p{L}\p{N}\p{M} ,.?!;'’“”"()-]*$/u.test(part)) return null
+      if (!/^[\p{L}\p{N}\p{M} ,.?!:;'’“”"()-]*$/u.test(part)) return null
       if (part) children.push(part)
     } else if (part.startsWith('[')) {
       const end = part.indexOf(']')
       const href = urlTransform(part.slice(end + 2, -1))
       if (!href) return null
       children.push(createElement(inline.a, { key: `a-${links++}`, href }, part.slice(1, end)))
-    } else if (part.startsWith('`')) children.push(createElement(inline.code, { key: `code-${code++}` }, part.slice(1, -1)))
-    else children.push(createElement(inline.strong, { key: `strong-${bold++}` }, part.slice(2, -2)))
+    } else if (part.startsWith('`')) children.push(createElement('code', { className: CLASSES.code, key: `code-${code++}` }, part.slice(1, -1)))
+    else children.push(createElement('strong', { className: CLASSES.strong, key: `strong-${bold++}` }, part.slice(2, -2)))
   }
   return children
 }
 
 const headings = ['p', 'h1', 'h2', 'h3', 'h4'] as const
+const marker = /^(?:([-*+])|([1-9]\d{0,8})([.)])) /
+// A complete code sample only. Metadata, app cards, nested fences and empty blocks need the parser.
+const sample = /^```(?!hobkin-)([\w-]*)\n([^`\0]+\n)```$/
+
+/** A tight list ends when its marker changes. The first number alone supplies an ordered list's start. */
+function tightLists(block: string, previous: string | undefined, counts: { ul: number; ol: number }, blocks: (string | ReactElement)[]): string | null {
+  let last: string | undefined
+  let items: (string | ReactElement)[] = []
+  let first = 1
+  let index = 0
+  const flush = () => {
+    const tag = last === '.' || last === ')' ? 'ol' : 'ul'
+    const key = `${tag}-${counts[tag]++}`
+    blocks.push(createElement(tag, { ...(first === 1 ? {} : { start: first }), className: CLASSES[tag], key }, items))
+  }
+  for (const line of block.split('\n')) {
+    const match = marker.exec(line)
+    if (!match) return null
+    const mark = match[1] ?? match[3]!
+    if (last !== mark) {
+      if (!last && previous === mark) return null // blank line inside one list
+      if (last) {
+        flush()
+        blocks.push('\n')
+      }
+      last = mark
+      first = Number(match[2] ?? 1)
+      index = 0
+      items = ['\n']
+    }
+    const words = proseLine(line.slice(match[0].length).trimEnd())
+    if (!words) return null
+    items.push(createElement('li', { className: CLASSES.li, key: `li-${index++}` }, words), '\n')
+  }
+  flush()
+  return last ?? null
+}
+
+/** A complete grid with outer pipes, no alignment, and one non-empty prose cell per column. */
+function simpleTable(block: string, key: string): ReactElement | null {
+  const lines = block.split('\n')
+  if (lines.length < 3 || !/^\|(?: *-{3,} *\|)+$/.test(lines[1]!)) return null
+  const width = lines[1]!.split('|').length - 2
+  const rows = []
+  for (const [index, line] of lines.entries()) {
+    if (index === 1) continue
+    if (!line.startsWith('|') || !line.endsWith('|')) return null
+    const fields = line.slice(1, -1).split('|')
+    if (fields.length !== width) return null
+    const tag = index === 0 ? 'th' : 'td'
+    const cells = []
+    for (const [column, field] of fields.entries()) {
+      const words = proseLine(field.trim())
+      if (!words) return null
+      cells.push(createElement(tag, { className: CLASSES[tag], key: `${tag}-${column}` }, words))
+    }
+    rows.push(createElement('tr', { key: `tr-${index ? index - 2 : 0}` }, cells))
+  }
+  return createElement(components.table, { key },
+    createElement('thead', { key: 'thead-0' }, rows[0]),
+    createElement('tbody', { key: 'tbody-0' }, rows.slice(1)),
+  )
+}
 
 /** Flat, blank-separated blocks only. Preserve the parser's per-tag keys, including during a live reply.
  * Any ambiguity (including a loose list, indentation, a soft break or an unfinished mark) parses the whole document. */
 export function drawProse(text: string): ReactElement | null {
-  if (/www\.|[^\S \n]|[<>|&~\\]/i.test(text)) return null
-  const blocks = []
-  const counts = { p: 0, h1: 0, h2: 0, h3: 0, h4: 0, ul: 0 }
+  if (/www\.|[^\S \n]/i.test(text)) return null
+  const blocks: (string | ReactElement)[] = []
+  const counts = { p: 0, h1: 0, h2: 0, h3: 0, h4: 0, ul: 0, ol: 0, pre: 0, table: 0 }
   let lastBullet: string | undefined
   for (const block of text.trimEnd().split('\n\n')) {
     if (blocks.length) blocks.push('\n')
-    const bullet = /^[-*+] /.exec(block)?.[0]
-    if (bullet) {
-      if (lastBullet === bullet) return null
-      const items: (string | ReactElement)[] = ['\n']
-      for (const [i, line] of block.split('\n').entries()) {
-        if (!line.startsWith(bullet)) return null
-        const words = proseLine(line.slice(2).trimEnd())
-        if (!words) return null
-        items.push(createElement(components.li, { key: `li-${i}` }, words), '\n')
-      }
-      blocks.push(createElement(components.ul, { key: `ul-${counts.ul++}` }, items))
+    if (marker.test(block)) {
+      const last = tightLists(block, lastBullet, counts, blocks)
+      if (!last) return null
+      lastBullet = last
+      continue
+    }
+    if (block.startsWith('|')) {
+      const table = simpleTable(block, `table-${counts.table++}`)
+      if (!table) return null
+      blocks.push(table)
+    } else if (block.startsWith('```')) {
+      const match = sample.exec(block)
+      if (!match) return null
+      const className = match[1] ? `language-${match[1]} ${CLASSES.code}` : CLASSES.code
+      const code = createElement('code', { className, key: 'code-0' }, match[2])
+      blocks.push(createElement(Fence, { key: `pre-${counts.pre++}` }, code))
     } else {
       if (block.includes('\n') || block.startsWith('    ') || (lastBullet && block.startsWith(' '))) return null
       const heading = /^#{1,4} /.exec(block)?.[0]
       const tag = headings[heading ? heading.length - 1 : 0]!
       const words = proseLine(heading ? block.slice(heading.length).trimEnd() : block.trim())
       if (!words) return null
-      blocks.push(createElement(components[tag], { key: `${tag}-${counts[tag]++}` }, words))
+      const key = `${tag}-${counts[tag]++}`
+      blocks.push(tag === 'p' ? createElement(components.p, { key }, words) : createElement(tag, { className: CLASSES[tag], key }, words))
     }
-    lastBullet = bullet
+    lastBullet = undefined
   }
   return createElement(Fragment, null, blocks)
 }
@@ -214,9 +292,12 @@ export const Markdown = memo(function Markdown({ text }: { text: string }): Reac
 })
 
 /** A message's words. hobkin's replies and the user's own messages are both Markdown. */
-export function MessageText({ text, role }: { text: string; role: 'user' | 'assistant' | 'note' }): ReactElement {
-  return createElement(AgentReply.Provider, { value: role === 'assistant' }, createElement(Markdown, { text: role === 'assistant' ? finishedAssistantText(text) : text }))
-}
+export const MessageText = memo(function MessageText({ text, role }: { text: string; role: 'user' | 'assistant' | 'note' }): ReactElement {
+  const reply = role === 'assistant'
+  const words = reply ? finishedAssistantText(text) : text
+  // Share the text's tree with Markdown, but always supply the role of this particular message.
+  return createElement(AgentReply.Provider, { value: reply }, drawnOnce(words, drawMarkdown))
+})
 
 /**
  * A finished reply, or the user's own message, as `MessageText` draws it, with more remark plugins after the app's own
@@ -228,7 +309,7 @@ export function drawReplyWith(text: string, more: { remarkPlugins: NonNullable<O
   return createElement(
     AgentReply.Provider,
     { value: reply },
-    ReactMarkdown({ remarkPlugins: [...plugins, ...more.remarkPlugins], rehypePlugins, components: { ...components, ...more.components } as Components, urlTransform, children: reply ? finishedAssistantText(text) : text }),
+    ReactMarkdown({ remarkPlugins: [...plugins, ...more.remarkPlugins], rehypePlugins: [rehypeCardLines, () => styleTags(more.components)], components: { ...components, ...more.components } as Components, urlTransform, children: reply ? finishedAssistantText(text) : text }),
   )
 }
 
@@ -281,6 +362,9 @@ const AFTER_DEFINITIONS = '\n\n***\n\n'
  * others, and one that arrives parses the blocks again once, where they are.
  */
 export function blocksOf(text: string, minimum = BLOCK_CHARS): Block[] {
+  // A second block needs at least one character after the minimum. With no split,
+  // all definitions are already in the block that needs them.
+  if (text.length <= minimum) return [{ key: 0, text, offset: 0, prefix: '' }]
   const { starts: candidates, definitions } = blockScan(text)
   const folds = foldRanges(text)
   const found = folds.length ? candidates.filter(at => !folds.some(({ from, to }) => from.start < at && at < to.end)) : candidates

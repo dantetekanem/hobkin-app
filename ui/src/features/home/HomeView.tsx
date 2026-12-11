@@ -74,7 +74,7 @@ function Piece({ arrived, size, children }: { arrived: boolean; size: BoardWidge
  * Home, drawn from its model and its board: the widgets in the board's order, each at its size, hobkin's own sections
  * among them. hobkin changes the board on the user's word, so the end of Home says how to ask for a widget.
  */
-export function HomeView({ model, board }: { model: HomeModel; board: WidgetsState }) {
+export const HomeView = memo(function HomeView({ model, board }: { model: HomeModel; board: WidgetsState }) {
   // An available model always supplies seven days, including when there are no runs.
   const unavailable = model.week.days.length === 0
   const root = useRef<HTMLDivElement>(null)
@@ -106,4 +106,4 @@ export function HomeView({ model, board }: { model: HomeModel; board: WidgetsSta
       </motion.div>
     </div>
   )
-}
+})

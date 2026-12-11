@@ -253,6 +253,7 @@ export interface HomeModel {
   needs: { rows: NeedRow[]; more: number }
   running: {
     rows: HomeRow[]
+    more: number
     /** Why work mode is not starting anything, in plain words. */
     held: string | null
     /** "2 of 4 slots · 3 queued". Null without work mode. */

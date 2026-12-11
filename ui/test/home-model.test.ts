@@ -516,6 +516,20 @@ test('stack ranks dated decisions oldest first, keeps untimed source order, and 
   assert.doesNotMatch(model.stack.find(card => card.kind === 'review')?.reason ?? '', /ago|minute|hour/)
 })
 
+test('Home keeps four visible agents but counts everyone and can show a question from further down', () => {
+  const visible = ['one', 'two', 'three', 'four'].map(id => agent(id))
+  const agents = [...visible, agent('five', 'Ready?'), agent('six')]
+  const model = homeModel(input({ agents }))
+  assert.deepEqual(model.running.rows.map(row => row.title), ['one', 'two', 'three', 'four'])
+  assert.equal(model.running.more, 2)
+  assert.ok(model.header.chips.some(chip => chip.label === '6 working'))
+  assert.equal(model.stack[0]?.id, 'agent:five')
+  const next = homeModel(input({ agents: agents.slice(2) }))
+  assert.equal(next.running.more, 0)
+  assert.equal(next.running.rows[2]?.detail, 'Ready?')
+  assert.deepEqual(next.running.rows[3]?.action.target, { to: 'agent', id: 'six' })
+})
+
 test('the stack reads choices only for the first asking agent, while Running shows them all', () => {
   const working = agent('working')
   const first = agent('first', 'Which build?')

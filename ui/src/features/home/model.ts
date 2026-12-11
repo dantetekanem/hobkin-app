@@ -752,7 +752,8 @@ function upcomingOf(input: HomeInput, start: number, end: number): HomeModel['up
 }
 
 function runningOf(agents: HomeInput['agents'], work: HomeInput['work']): HomeModel['running'] {
-  const rows = agents.map(agent => ({
+  // Both stage layouts show four agents. The others still count and can lead the card stack.
+  const rows = agents.slice(0, 4).map(agent => ({
     ...row({
       id: `agent:${agent.id}`,
       title: agent.title,
@@ -779,6 +780,7 @@ function runningOf(agents: HomeInput['agents'], work: HomeInput['work']): HomeMo
   const working = agents.filter(agent => agent.kind === 'work').length
   return {
     rows,
+    more: agents.length - rows.length,
     held: work?.held ?? null,
     slots: work ? `${working} of ${work.agents} slots · ${work.queued} queued` : null,
     queue,
@@ -865,7 +867,7 @@ export function homeParts(input: HomeInput): HomeParts {
     header: { title: 'Home is not available yet', line: null, chips: [], mood: 'idle' },
     stack: [],
     needs: { rows: [], more: 0 },
-    running: { rows: [], held: null, slots: null, queue: [] },
+    running: { rows: [], more: 0, held: null, slots: null, queue: [] },
     upcoming: { rows: [], day: { start, end, now: input.now, marks: [] }, summary: '' },
     problems: { rows: [], more: 0 },
     projects: { rows: [] },

@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode, Ref } from 'react'
 import { ART_BOX, originAt, type ArtPoint } from './pets.ts'
 
-const VIEW_BOX = `${ART_BOX.min} ${ART_BOX.min} ${ART_BOX.size} ${ART_BOX.size}`
+export const VIEW_BOX = `${ART_BOX.min} ${ART_BOX.min} ${ART_BOX.size} ${ART_BOX.size}`
 
 /** A drawing that fills one of a face's boxes, in the art's units. */
 export function Art({ children }: { children: ReactNode }) {
@@ -10,7 +10,7 @@ export function Art({ children }: { children: ReactNode }) {
 
 // The art uses the same immutable pivots at every size, often across dozens of faces.
 const origins = new WeakMap<ArtPoint, CSSProperties>()
-function pivot(at: ArtPoint): CSSProperties {
+export function pivot(at: ArtPoint): CSSProperties {
   let origin = origins.get(at)
   if (!origin) {
     origin = { transformOrigin: originAt(at) }

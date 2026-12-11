@@ -52,7 +52,6 @@ export interface MessageListProps {
  * scrolled up. New content appears in place.
  */
 export function MessageList({ days, epoch, scroll, empty, label }: MessageListProps) {
-  const still = useStill()
   // What the last paint showed, so new rows and replaced conversations can be followed.
   const drawn = useRef<Drawn | null>(null)
   const moves = drawn.current !== null && drawn.current.epoch === epoch
@@ -110,27 +109,35 @@ export function MessageList({ days, epoch, scroll, empty, label }: MessageListPr
         </div>
       </div>
 
-      <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center">
-        <AnimatePresence>
-          {scroll.pinned ? null : (
-            <motion.button
-              type="button"
-              onClick={scroll.jumpToLatest}
-              initial={holdStill({ opacity: 0, transform: 'translateY(10px) scale(0.96)' }, still)}
-              animate={holdStill({ opacity: 1, transform: 'translateY(0px) scale(1)', transition: spring.alive }, still)}
-              exit={holdStill({ opacity: 0, transform: 'translateY(10px) scale(0.96)', transition: tween.exit }, still)}
-              className="pointer-events-auto flex h-8 items-center gap-1.5 rounded-full border border-border bg-card pr-1.5 pl-3 text-[12px] font-medium shadow-panel outline-offset-2 transition-colors duration-[160ms] ease-[ease] hover:bg-surface-2"
-            >
-              <ArrowDown className="size-3.5" aria-hidden="true" />
-              Newest
-              <Kbd>⌘↓</Kbd>
-            </motion.button>
-          )}
-        </AnimatePresence>
-      </div>
+      <Newest pinned={scroll.pinned} jumpToLatest={scroll.jumpToLatest} />
     </div>
   )
 }
+
+/** Words arriving in the list don't change the scroll control or its entrance and exit. */
+const Newest = memo(function Newest({ pinned, jumpToLatest }: Pick<PinnedScroll, 'pinned' | 'jumpToLatest'>) {
+  const still = useStill()
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center">
+      <AnimatePresence>
+        {pinned ? null : (
+          <motion.button
+            type="button"
+            onClick={jumpToLatest}
+            initial={holdStill({ opacity: 0, transform: 'translateY(10px) scale(0.96)' }, still)}
+            animate={holdStill({ opacity: 1, transform: 'translateY(0px) scale(1)', transition: spring.alive }, still)}
+            exit={holdStill({ opacity: 0, transform: 'translateY(10px) scale(0.96)', transition: tween.exit }, still)}
+            className="pointer-events-auto flex h-8 items-center gap-1.5 rounded-full border border-border bg-card pr-1.5 pl-3 text-[12px] font-medium shadow-panel outline-offset-2 transition-colors duration-[160ms] ease-[ease] hover:bg-surface-2"
+          >
+            <ArrowDown className="size-3.5" aria-hidden="true" />
+            Newest
+            <Kbd>⌘↓</Kbd>
+          </motion.button>
+        )}
+      </AnimatePresence>
+    </div>
+  )
+})
 
 /** Keep React from reconciling every stored row on each new word. Neither group adds a DOM wrapper. */
 function DayRows({ entries, arrivals, dressable }: RowGroup) {

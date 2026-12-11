@@ -33,6 +33,7 @@ const closes = (line: string, fence: string) => {
 
 /** The unfinished fence starts here; a closed fence at the tail can be drawn as one block. */
 export function fenceTail(text: string, done = false): { open: number | null; closed: boolean; special: boolean } {
+  if (!text.includes('```') && !text.includes('~~~')) return { open: null, closed: false, special: false }
   let fence: string | null = null
   let open: number | null = null
   let closed = false
@@ -62,6 +63,7 @@ export function fenceTail(text: string, done = false): { open: number | null; cl
 
 /** On a stopped reply, do not turn a never-closed special fence into an action. */
 export function finishedAssistantText(text: string): string {
+  if (!text.includes('hobkin-')) return text
   const tail = fenceTail(text, true)
   return tail.special && tail.open !== null ? text.slice(0, tail.open) : text
 }
@@ -90,6 +92,7 @@ function codeEnd(words: string, from: number, size: number): number | null {
  * flanking rules, so `2 * 3` and `snake_case` open nothing, and a single tilde, as in `~5 minutes`, is plain text.
  */
 function openAt(words: string): number | null {
+  if (!/[`*_~\[]/.test(words)) return null
   const open: { mark: string; at: number }[] = []
   for (let at = 0; at < words.length; ) {
     const char = words[at]!
@@ -212,6 +215,7 @@ const HTML_BLOCKS: readonly (readonly [opens: RegExp, ends: RegExp])[] = [
 
 /** What ends the raw HTML a line opens and does not close itself, or null. */
 function htmlOpened(line: string): RegExp | null {
+  if (!line.includes('<')) return null
   for (const [opens, ends] of HTML_BLOCKS) {
     const opened = opens.exec(line)
     if (opened) return ends.test(line.slice(opened[0].length)) ? null : ends

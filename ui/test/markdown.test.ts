@@ -28,7 +28,7 @@ const SAMPLE = [
 
 test('plain first words and finished prose skip parsing but render exactly like the full plugin path', async () => {
   const { plainParagraph, GrowingMarkdown, drawReplyWith } = await import('../src/features/chat/markdown.ts')
-  const plain = ['Hi', 'Qué tal?  ', 'It’s done.', 'Two  spaces', '日本語のテスト', 'One (1) step, then two.', '2026 is close!']
+  const plain = ['Hi', 'Qué tal?  ', 'Status: ready', 'Meet at 17:45.', 'It’s done.', 'Two  spaces', '日本語のテスト', 'One (1) step, then two.', '2026 is close!']
   const syntax = ['1. first', '42) next', '    code', 'First\n---', 'a\tb', 'Hello\0world', 'a &amp; b', 'a **test**', 'use ~/Code', 'Open /tmp/a', 'Go to WWW.example.org', 'a@b.dev', 'https://example.org', '<details>', '~~strike~~']
   for (const text of plain) assert.equal(plainParagraph(text), text.trimEnd())
   for (const text of syntax) assert.equal(plainParagraph(text), null, text)
@@ -43,7 +43,7 @@ test('simple paragraphs with emphasis or code match full Markdown, including whi
   const { drawProse, drawReplyWith } = await import('../src/features/chat/markdown.ts')
   const prose = ['Go **now**.', 'All **clear**.\n', 'Done.  \n\n', 'Done.\n\n Next `step`  \n\n ', 'Try `build.ts` and `app_test`.', '**Completed** in two steps.\n\n Next **check** is tomorrow.', 'Olá **mundo**!\n\n日本語のテスト']
   const syntax = [
-    '1. **item**', '    Code **only**', 'One\n---', 'Before\n\n- **nested _style_**', '**unfinished', '***both***', 'a **b ** c',
+    '1. **item**\n   continued', '    Code **only**', 'One\n---', 'Before\n\n- **nested _style_**', '**unfinished', '***both***', 'a **b ** c',
     '**a****b**', 'a `~/file`', 'a `inline **code**`', 'a ```code```', 'a &amp; b', 'Go to www.example.org',
     '**text**\n\n<script>', 'See [notes](relative)', '**name**@example.com', '`line\nbreak`',
   ]
@@ -61,13 +61,19 @@ test('simple paragraphs with emphasis or code match full Markdown, including whi
 test('flat headings and lists preserve addresses and formatting as each line grows', async () => {
   const { drawProse, drawReplyWith } = await import('../src/features/chat/markdown.ts')
   const simple = [
+    '## Status: ready\n\n- Tests: **passed**\n- **Time**: 08:30\n\nNext: `deploy`.',
     '# Shipping\n\n- Checked **tests**\n- Read `log.txt`\n\nDone.',
     'See [release notes](https://docs.example.org/v3).\n\n## Next\n\n+ One\n+ Two',
     '### Olá\n\n* Café\n* 日本語\n\n#### Done\n\n### Again',
     '- [Support](http://example.net/help) or [FAQ](https://example.net/faq).',
+    '1. **item**', '3. First\n4. Second\n- Details\n2. More', '- a\n+ b',
+    'Next steps\n\n```ts\nconst result = x => x + 1\n```\n\n1. Run `build`\n2. Check',
+    '```copy\nFirst line.\nSecond line.\n```', '```html\n<img src="https://example.org/test">\n```',
   ]
   const other = [
-    '- First\n\n- Loose', '- First\n\n  Continued', '- Item\n  - Child', '- [x] Done', '- # Title', '- ---', '- a\n+ b', '- a\n  more',
+    '- First\n\n- Loose', '- First\n\n  Continued', '- Item\n  - Child', '- [x] Done', '- # Title', '- ---', '1. Loose\n\n2. Next', '- a\n  more',
+    '```ts\nunclosed', '```a title\ntext\n```', '```hobkin-pet\n{}\n```', '```sh\nx\n```\ntrailing',
+    'Link: https://example.com', 'Email: hello@example.com', 'Read: /tmp/notes', 'See: WWW.example.org', 'Note: [a]: b',
     '## Closing ##', '# Level\nBody', '##### Five', '````', '[a](javascript:x)', '[a](file:///a)', '[a](//example.org)',
     '![remote](https://example.net)', '[**text**](https://example.net)', '[broken](https://example.net', '[x](https://a/?p=1)',
   ]
@@ -79,6 +85,60 @@ test('flat headings and lists preserve addresses and formatting as each line gro
       const full = drawReplyWith(text, { remarkPlugins: [], components: {} }, 'user')
       assert.equal(render(text), renderToStaticMarkup(full), text)
     }
+  }
+})
+
+test('complete rectangular tables keep the full renderer’s cells, links and surrounding paragraphs', async () => {
+  const { drawProse, drawReplyWith } = await import('../src/features/chat/markdown.ts')
+  const table = '| Task | Status |\n| --- | --- |\n| `build` | **Done** |\n| [Details](https://example.org) | Waiting |'
+  const two = `## Results\n\n${table}\n\nMore work.\n\n${table}`
+  assert.ok(drawProse(two))
+  const other = [table.replace('---', ':---'), table.replace('Status', 'Part \\| Name'), table.replace(' | Waiting', ''),
+    table.replace('Waiting', '<script>'), table.replace('https://example.org', 'javascript:x'), `${table}\ncontinued`]
+  for (const text of other) assert.equal(drawProse(text), null, text)
+  for (const text of [...other, ...Array.from(two, (_, i) => two.slice(0, i + 1))]) {
+    const full = drawReplyWith(text, { remarkPlugins: [], components: {} }, 'user')
+    assert.equal(render(text), renderToStaticMarkup(full), text)
+  }
+})
+
+test('a heading and list keep their element types and keys when the next word requires full Markdown', async () => {
+  const { drawProse, drawReplyWith } = await import('../src/features/chat/markdown.ts')
+  const { isValidElement } = await import('react')
+  const text = '## Checks\n\n- Run **tests**\n- Read `build.ts`'
+  const first = drawProse(text)
+  const next = drawReplyWith(`${text} *now*`, { remarkPlugins: [], components: {} })
+  function tags(node: unknown): Map<string, unknown> {
+    const found = new Map<string, unknown>()
+    function visit(child: unknown) {
+      if (Array.isArray(child)) child.forEach(visit)
+      else if (isValidElement<{ children?: unknown }>(child)) {
+        if (child.key) found.set(child.key, child.type)
+        visit(child.props.children)
+      }
+    }
+    visit(node)
+    return found
+  }
+  const before = tags(first)
+  const after = tags(next)
+  for (const key of ['h2-0', 'ul-0', 'li-0', 'li-1', 'strong-0', 'code-0']) {
+    assert.ok(before.has(key), key)
+    assert.equal(before.get(key), after.get(key), key)
+  }
+  const task = render('- [x] **Ready**')
+  assert.match(task, /class="contains-task-list mb-3 list-disc/)
+  assert.match(task, /class="task-list-item my-0.5 pl-0.5/)
+})
+
+test('a cached message still follows the current role for code folding and unfinished cards', async () => {
+  const { MessageText } = await import('../src/features/chat/markdown.ts')
+  const ordinary = '```ts\nconst x = 1\n```'
+  const partial = 'Intro\n\n```hobkin-pet\n{partial'
+  for (const role of ['user', 'assistant', 'note', 'assistant', 'user'] as const) {
+    const show = (text: string) => renderToStaticMarkup(createElement(MessageText, { text, role }))
+    assert.equal(show(ordinary).includes('data-chat-code-fold'), role === 'assistant')
+    assert.equal(show(partial).includes('{partial'), role !== 'assistant')
   }
 })
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { memo, useEffect, useRef, useState, type RefObject } from 'react'
 import { AnimatePresence, motion, type Variants } from 'motion/react'
 import { ArrowUpRight, ChevronLeft, ChevronRight } from 'lucide-react'
 import { Hob } from '@/avatar/Hob.tsx'
@@ -32,7 +32,7 @@ const today = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'sho
 const STARS = [[8, 14], [16, 40], [24, 22], [33, 52], [41, 12], [52, 34], [60, 18], [68, 46], [76, 10], [84, 30], [91, 54], [96, 20]] as const
 
 /** The sky behind everything: the sun crossing it by the hour (the moon in the dark theme), stars at night, three hills. */
-function Sky({ now }: { now: number }) {
+const Sky = memo(function Sky({ now }: { now: number }) {
   const time = new Date(now)
   const arc = Math.max(0, Math.min(1, (time.getHours() + time.getMinutes() / 60 - 6) / 16))
   const left = `calc(100% - ${Math.round(250 - arc * 170)}px)`
@@ -53,7 +53,7 @@ function Sky({ now }: { now: number }) {
       </svg>
     </div>
   )
-}
+})
 
 type Way = 1 | -1
 
@@ -181,9 +181,15 @@ function CardActions({ card, unavailable, saving, onResolve, onLater }: {
  * Its text sits in a box of fixed height, so paging never moves a button: the actions keep their widths on the left,
  * the pager its place on the right. "Later" puts a card away; a choice holds for a while, then the top card leads again.
  */
-function StageCard({ model, unavailable, onDismiss, className }: { model: HomeModel; unavailable: boolean; onDismiss: (id: string) => void; className?: string }) {
+const StageCard = memo(function StageCard({ cards, title, now, unavailable, onDismiss, className }: {
+  cards: HomeModel['stack']
+  title: string
+  now: number
+  unavailable: boolean
+  onDismiss: (id: string) => void
+  className?: string
+}) {
   const still = useStill()
-  const cards = model.stack
   const [selected, setSelected] = useState<StackSelection | null>(null)
   const [direction, setDirection] = useState<Way>(1)
   const [saving, setSaving] = useState<string | null>(null)
@@ -193,7 +199,6 @@ function StageCard({ model, unavailable, onDismiss, className }: { model: HomeMo
   const index = Math.max(0, cards.findIndex(card => card.id === id))
   const card: StackCard | undefined = cards[index]
   const selectedExists = selected !== null && ids.includes(selected.id)
-  const now = model.upcoming.day.now
 
   useEffect(() => {
     if (!selected) return
@@ -234,7 +239,7 @@ function StageCard({ model, unavailable, onDismiss, className }: { model: HomeMo
         <p className="eyebrow truncate text-xs">{greeting(now)} · {today.format(now)}</p>
         <p className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">{clockTime(now)}</p>
       </div>
-      <h1 className="truncate font-heading text-[28px] leading-[1.15] font-semibold">{model.header.title}</h1>
+      <h1 className="truncate font-heading text-[28px] leading-[1.15] font-semibold">{title}</h1>
       <div aria-label="Choose a card" className="flex h-4 items-center gap-1">
         {cards.map((item, at) => (
           <button
@@ -295,10 +300,10 @@ function StageCard({ model, unavailable, onDismiss, className }: { model: HomeMo
       ) : null}
     </div>
   )
-}
+})
 
 /** One agent at work, standing on the hills: what it is doing over its head. It holds still under the pointer. */
-function Walker({ row, index, still }: { row: HomeRow; index: number; still: boolean }) {
+const Walker = memo(function Walker({ row, index, still }: { row: HomeRow; index: number; still: boolean }) {
   return (
     <li className={index % 2 ? 'home-walk-b' : 'home-walk-a'}>
       <button
@@ -315,14 +320,13 @@ function Walker({ row, index, still }: { row: HomeRow; index: number; still: boo
       </button>
     </li>
   )
-}
+})
 
 const WORK: HomeTarget = { to: 'screen', screen: 'work' }
 
 /** The right side of the stage: the agents at work, or a quiet line saying why nobody is. */
 function Lane({ running, unavailable, still, className }: { running: HomeModel['running']; unavailable: boolean; still: boolean; className?: string }) {
-  const shown = running.rows.slice(0, 4)
-  const more = running.rows.length - shown.length
+  const { rows: shown, more } = running
   let quiet = 'Nobody is at work right now.'
   if (unavailable) quiet = 'Waiting for hobkin.'
   else if (running.held) quiet = `Work held: ${running.held}`
@@ -366,15 +370,16 @@ export function Stage({ model, unavailable, onDismiss }: { model: HomeModel; una
   const still = useStill()
   const stage = useRef<HTMLElement | null>(null)
   const pet = usePetChoice() !== 'none'
+  const card = { cards: model.stack, title: model.header.title, now: model.upcoming.day.now, unavailable, onDismiss }
   if (!pet) {
-    const { rows, held, slots } = model.running
+    const { rows, more, held, slots } = model.running
     return (
       <section aria-label="hobkin right now" className="@container">
         <div className="grid gap-3 @min-[760px]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-          <StageCard model={model} unavailable={unavailable} onDismiss={onDismiss} />
+          <StageCard {...card} />
           <Section title="Agents at work" aside={<span className="text-xs text-muted-foreground">{slots}</span>}>
-            {rows.length ? <ul>{rows.slice(0, 4).map(row => <Row key={row.id} row={row} lead={<ToneDot tone={row.tone} />} />)}</ul> : <p className="text-sm text-muted-foreground">{unavailable ? 'Waiting for hobkin.' : held ? `Work held: ${held}` : 'No agents are working.'}</p>}
-            <More count={rows.length - 4} target={WORK} />
+            {rows.length ? <ul>{rows.map(row => <Row key={row.id} row={row} lead={<ToneDot tone={row.tone} />} />)}</ul> : <p className="text-sm text-muted-foreground">{unavailable ? 'Waiting for hobkin.' : held ? `Work held: ${held}` : 'No agents are working.'}</p>}
+            <More count={more} target={WORK} />
           </Section>
         </div>
       </section>
@@ -390,7 +395,7 @@ export function Stage({ model, unavailable, onDismiss }: { model: HomeModel; una
         )}
       >
         <HobColumn mood={model.header.mood} still={still} within={stage} />
-        <StageCard model={model} unavailable={unavailable} onDismiss={onDismiss} className="self-center @max-[760px]:col-span-full @max-[760px]:row-start-1" />
+        <StageCard {...card} className="self-center @max-[760px]:col-span-full @max-[760px]:row-start-1" />
         <Lane running={model.running} unavailable={unavailable} still={still} className="self-stretch @max-[760px]:row-start-2" />
       </div>
     </section>

@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { useBlinks } from './blink.ts'
 import { faceMotion } from './face-motion.ts'
-import { Art, Layer } from './Layer.tsx'
+import { Art, pivot, VIEW_BOX } from './Layer.tsx'
 import { useMoodPlay } from './mood-play.ts'
 import { MOODS, MOOD_LAYERS, type Mood, type Piece } from './moods.tsx'
 import { ART_BOX, BODY_PATH, FEET, drawingOf, isPet, type ArtPoint, type Pet, type PetChoice } from './pets.ts'
@@ -93,12 +93,12 @@ export const Hob = memo(function Hob({ mood = 'idle', pet, design: preview, size
       aria-label={title ?? `hobkin, ${mood}`}
       style={{ ...style, '--hob-size': `${size}px` } as CSSProperties}
     >
-      <Layer className={`hob-body hob-m-${mood}`}>
+      <span className={`hob-layer hob-body hob-m-${mood}`}>
         <PetBody pet={isPet(shown) ? shown : 'ears'} design={design} />
-        <Layer ref={followRef} className="hob-follow">
+        <span ref={followRef} className="hob-layer hob-follow">
           {art.eyes}
-        </Layer>
-      </Layer>
+        </span>
+      </span>
       {art.extras}
     </span>
   )
@@ -123,15 +123,15 @@ const PetBody = memo(function PetBody({ pet, design }: { pet: Pet; design?: PetD
 /** Share the immutable artwork, not the DOM or refs. Each mood keeps its key so its animation starts afresh. */
 const drawings = new Map(MOODS.map(mood => {
   const art = MOOD_LAYERS[mood]
-  const eyesAt = art.eyesAt ?? EYES_AT
+  const origin = pivot(art.eyesAt ?? EYES_AT)
   const eyes = (
-    <Layer key={mood} className={['hob-look hob-part', art.look].filter(Boolean).join(' ')} at={eyesAt}>
-      <Layer className={['hob-blink', art.blink].filter(Boolean).join(' ')} at={eyesAt} style={{ opacity: art.eyesOpacity }}>
+    <span key={mood} className={['hob-layer hob-look hob-part', art.look].filter(Boolean).join(' ')} style={origin}>
+      <span className={['hob-layer hob-blink', art.blink].filter(Boolean).join(' ')} style={{ ...origin, opacity: art.eyesOpacity }}>
         {drawPieces(art.eyes)}
-      </Layer>
-    </Layer>
+      </span>
+    </span>
   )
-  const extras = art.extras ? <Layer key={mood} className="hob-part">{drawPieces(art.extras)}</Layer> : null
+  const extras = art.extras ? <span key={mood} className="hob-layer hob-part">{drawPieces(art.extras)}</span> : null
   return [mood, { eyes, extras, blink: art.blink }] as const
 }))
 
@@ -139,11 +139,11 @@ const drawings = new Map(MOODS.map(mood => {
 function drawPieces(pieces: readonly Piece[]) {
   return pieces.map((piece, index) =>
     piece.loop ? (
-      <Layer key={index} className={piece.loop} at={piece.at}>
-        <Art>{piece.art}</Art>
-      </Layer>
+      <span key={index} className={`hob-layer ${piece.loop}`} style={piece.at && pivot(piece.at)}>
+        <svg viewBox={VIEW_BOX}>{piece.art}</svg>
+      </span>
     ) : (
-      <Art key={index}>{piece.art}</Art>
+      <svg key={index} viewBox={VIEW_BOX}>{piece.art}</svg>
     ),
   )
 }
