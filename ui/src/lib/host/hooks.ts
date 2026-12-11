@@ -50,10 +50,15 @@ export function useListHostKept<Selected>(selector: (state: HostState) => Select
 }
 
 function useKept<Selected>(store: StoreApi<HostState>, selector: (state: HostState) => Selected, keep: (held: Selected, next: Selected) => Selected): Selected {
-  const held = useRef<{ value: Selected } | null>(null)
+  // React can ask for the same immutable selection several times per commit. Compare it just once,
+  // even when the result is an older list with some unchanged rows retained.
+  const held = useRef<{ selected: Selected; keep: typeof keep; value: Selected } | null>(null)
   return useStore(store, (state) => {
-    const value = held.current ? keep(held.current.value, selector(state)) : selector(state)
-    held.current = { value }
+    const selected = selector(state)
+    const previous = held.current
+    if (previous && keep === previous.keep && Object.is(selected, previous.selected)) return previous.value
+    const value = previous ? keep(previous.value, selected) : selected
+    held.current = { selected, keep, value }
     return value
   })
 }

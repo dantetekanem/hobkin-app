@@ -18,7 +18,7 @@ const { HostConnection } = await import('../src/lib/host/connection.ts')
 mock.method(HostConnection.prototype, 'start', () => { throw new Error('Connection must stay stopped') })
 mock.method(HostConnection.prototype, 'command', async () => { throw new Error('Nothing here sends commands') })
 const { hostStore } = await import('../src/lib/host/client.ts')
-const { useAgents, useRunningCount } = await import('../src/lib/host/hooks.ts')
+const { useAgents, useRunningCount, useListHostKept } = await import('../src/lib/host/hooks.ts')
 const { useAgent, useAgentWords, useRunningAgents } = await import('../src/app/running-agents.ts')
 const { useHomeModel } = await import('../src/features/home/use-home.ts')
 const { useMainChildren, useRunChildren } = await import('../src/features/work/children.ts')
@@ -118,6 +118,35 @@ test('a helper that moves draws the helpers of its own run again, not those of e
   await mounted.change(() => send(children(helper('worker-helper', 'reported'))))
   assert.deepEqual(draws, { worker: 3, other: 1, main: 1 })
   await mounted.unmount()
+})
+
+test('a list reader reconciles each immutable input once, including one that kept the older rows', async () => {
+  let comparisons = 0
+  const keep = (held: string, next: string) => {
+    comparisons++
+    return held.trim() === next.trim() ? held : next
+  }
+  let selected = 'first'
+  let shown = ''
+  const Probe = () => {
+    shown = useListHostKept(() => selected, keep)
+    return null
+  }
+  const mounted = await mountCounting(() => createElement(Probe))
+  try {
+    const update = () => hostStore.setState(state => ({ snapshot: { ...state.snapshot } }))
+    selected = 'first '
+    await mounted.change(update)
+    await mounted.change(update)
+    assert.equal(shown, 'first')
+    selected = 'second'
+    await mounted.change(update)
+    await mounted.change(update)
+    assert.equal(shown, 'second')
+    assert.equal(comparisons, 2)
+  } finally {
+    await mounted.unmount()
+  }
 })
 
 test('100 rows and five list readers build the agents list once for a message', async () => {

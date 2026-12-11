@@ -357,7 +357,7 @@ export const keepEqual = <Value>(held: Value | undefined, next: Value, same: (a:
 
 /** The values of a list, each the one held while it says the same, and the list itself the one held while all do. */
 export function keepEachEqual<Value>(held: readonly Value[] | undefined, next: readonly Value[], same: (a: Value, b: Value) => boolean): readonly Value[] {
-  if (!held) return next
+  if (!held || held === next) return next
   const merged = next.map((value, index) => (held[index] !== undefined && same(held[index]!, value) ? held[index]! : value))
   return merged.length === held.length && merged.every((value, index) => value === held[index]) ? held : merged
 }

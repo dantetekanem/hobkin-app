@@ -35,6 +35,7 @@ test('a list keeps each item that says the same, so a row draws again only for i
   const a = agent('a'), b = agent('b', { id: 'run-2' })
   const held = [a, b]
   const next = [agent('a'), agent('changed', { id: 'run-2' })]
+  assert.equal(keepEachEqual(held, held, () => assert.fail('same immutable list needs no comparison')), held)
   const kept = keepEachEqual(held, next, sameFields)
   assert.notEqual(kept, held)
   assert.equal(kept[0], a, 'the unchanged agent stays the same object')
