@@ -285,8 +285,9 @@ const NO_RUNS: readonly PlacedRun[] = []
 export function createConversationBuilder(): (input: ConversationInput) => DayGroup[] {
   let history: { messages: readonly ChatMessage[]; local: readonly ChatMessage[]; runs: readonly PlacedRun[]; known: readonly string[] | undefined; now: number; timeZone: string; calendar: ReturnType<typeof calendarOf>; days: DayGroup[] } | undefined
   return ({ messages, local = NO_LOCAL, live = null, outbox = [], runs = NO_RUNS, now, timeZone }) => {
-    // Resolve the system timezone on each build, so changing it cannot reuse yesterday's grouping.
-    const zone = timeZone ?? new Intl.DateTimeFormat().resolvedOptions().timeZone
+    // Ask for the current zone on every delta, without building a formatter just for its name on newer engines.
+    const { Temporal } = globalThis as { Temporal?: { Now?: { timeZoneId?: () => string } } }
+    const zone = timeZone ?? Temporal?.Now?.timeZoneId?.() ?? new Intl.DateTimeFormat().resolvedOptions().timeZone
     const known = live?.known
     if (!history || history.messages !== messages || history.local !== local || history.runs !== runs || history.known !== known || history.now !== now || history.timeZone !== zone) {
       const days: DayGroup[] = []

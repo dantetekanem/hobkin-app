@@ -346,6 +346,25 @@ test("each run of the main chat's schedules stands among the messages where it e
 })
 
 
+test('a chat follows the current system zone between deltas and still works without Temporal', () => {
+  const build = createConversationBuilder()
+  const input = { now: NOW, messages: [{ id: 'a', role: 'assistant' as const, content: 'Hello', at: '2026-11-09T02:00:00Z' }] }
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'Temporal')
+  let zone = 'Asia/Tokyo'
+  try {
+    Object.defineProperty(globalThis, 'Temporal', { configurable: true, value: { Now: { timeZoneId: () => zone } } })
+    assert.equal(build(input)[0]?.label, 'Yesterday')
+    zone = 'UTC'
+    assert.equal(build(input)[0]?.label, 'Today')
+    assert.equal(build({ ...input, timeZone: 'America/Toronto' })[0]?.label, 'Yesterday')
+    Reflect.deleteProperty(globalThis, 'Temporal')
+    assert.deepEqual(build(input), buildConversation({ ...input, timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone }))
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'Temporal', original)
+    else Reflect.deleteProperty(globalThis, 'Temporal')
+  }
+})
+
 test('streaming deltas reuse the historical projection without changing previous outputs', () => {
   const build = createConversationBuilder()
   const messages: ChatMessage[] = [
