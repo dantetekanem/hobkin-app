@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { workDirections as hobkinWorkDirections } from 'hobkin/src/cli/harnesses.mjs'
+import { CLAUDE_CODE_DEFAULTS, changeClaudeCode } from '#shared/protocol/claude-code.ts'
 import { claudeDirections, readPiAgentsDirections, sharedPiDirections } from '../src/claude-code/directions.ts'
+import { routeHarness, type ClaudeLaunch } from '../src/claude-code/route.ts'
 import { temporaryDirectory } from './support.ts'
 
 const workDirections = (purpose: string) => `Work directions for ${purpose}.`
@@ -57,4 +60,31 @@ test("a run on Claude Code is told the shared Pi directions after hobkin's own, 
   assert.ok(directions(undefined).endsWith('\n\nBackground directions.\n\n## Shared Pi Directions\n\n- Prove claims.'))
   assert.ok(directions('work-look').endsWith('\n\nWork directions for work-look.\n\n## Shared Pi Directions\n\n- Prove claims.'))
   assert.ok(!claudeDirections(workDirections, 'Background directions.')('work-do').includes('Shared Pi Directions'), 'a caller that passes none shares none')
+})
+
+test('a do run on Claude Code reads the directions put together for its item', async () => {
+  const launches: ClaudeLaunch[] = []
+  const run = routeHarness({
+    pi: async () => ({ status: 'completed' }),
+    claude: async (_request, _options, launch) => {
+      launches.push(launch)
+      return { status: 'completed' }
+    },
+    settings: () => changeClaudeCode(CLAUDE_CODE_DEFAULTS, { enabled: true }),
+    findClaude: () => '/usr/local/bin/claude',
+    runFor: async () => ({ scheduleId: 'work.project.do', title: 'Fix the total' }),
+    directions: claudeDirections(hobkinWorkDirections, 'Background directions.'),
+  })
+  const build = { id: 'w1', harness: 'pi', purpose: 'work-do', cwd: '/tmp/project', prompt: 'Do the item.', sessionFile: '/tmp/w1.jsonl' }
+  const parts = ['order', 'item', 'issue']
+
+  await run({ ...build, buildParts: parts }, {})
+  await run(build, {})
+
+  // The same parts a Pi run of this item reads, after what is different about running on Claude Code.
+  const pulse = hobkinWorkDirections('work-do', { buildParts: parts })
+  assert.ok(launches[0]!.directions.endsWith(`\n\n${pulse}`))
+  // A build in the classic arm reads today's two prompts, as it does on Pi.
+  assert.ok(launches[1]!.directions.endsWith(`\n\n${hobkinWorkDirections('work-do')}`))
+  assert.notEqual(pulse, hobkinWorkDirections('work-do'))
 })

@@ -54,6 +54,15 @@ export interface ClaudeLaunch {
   env?: NodeJS.ProcessEnv
 }
 
+/** The parts a build's directions are put together from, which only a do run in the `pulse` arm names (097-build-pulse). */
+export interface BuildDirections {
+  buildParts?: string[]
+}
+
+/** A request's build parts as its directions take them, or nothing for a run that names none. */
+const buildOf = (request: Record<string, unknown>): BuildDirections | undefined =>
+  Array.isArray(request.buildParts) && request.buildParts.every((part) => typeof part === 'string') ? { buildParts: request.buildParts as string[] } : undefined
+
 export interface HarnessRoute {
   /** hobkin's own Pi harness, as hobkin would have built it. */
   pi: Harness
@@ -68,8 +77,8 @@ export interface HarnessRoute {
   findClaude: () => string | null
   /** hobkin's record of the running run with this harness id. Looking for it gives up once the run is stopped. */
   runFor: (harnessId: string, signal?: AbortSignal) => Promise<RunFacts | undefined>
-  /** What a run with this purpose is told. */
-  directions: (purpose: string | undefined) => string
+  /** What a run with this purpose is told, put together from its parts when it is a build that names them (097-build-pulse). */
+  directions: (purpose: string | undefined, build?: BuildDirections) => string
   /** Pi's AGENTS.md for a durable hobkin that would otherwise lack it, read for each turn (`sharedPiDirections`). */
   sharedPi?: () => string
   /** Antigravity CLI routing hooks (`092-antigravity-cli`). Optional so existing Claude-only callers stay unchanged. */
@@ -77,7 +86,7 @@ export interface HarnessRoute {
     run: (request: Record<string, unknown>, options: unknown, launch: AntigravityLaunch) => Promise<unknown>
     settings: () => AntigravitySettings & { tiers?: AntigravityTiers }
     findAgy: () => string | null
-    directions: (purpose: string | undefined) => string
+    directions: (purpose: string | undefined, build?: BuildDirections) => string
     sharedPi?: () => string
     skills?: () => string
     nativeBrowser?: () => boolean
@@ -352,6 +361,8 @@ export function routeHarness(route: HarnessRoute): Harness {
 
     // Respect `workPrompt` for Goal Work runs (`work-goal-look`/`work-goal-do`) when building directions.
     const directionsPurpose = typeof request.workPrompt === 'string' ? request.workPrompt : purpose
+    // A build in the `pulse` arm reads the same parts on every engine (097-build-pulse).
+    const build = buildOf(request)
 
     if (target === 'antigravity' && agyConfig && agySettings) {
       const chosen = tierOnAgy ? { ...agySettings, model: tierOnAgy.model, effort: tierOnAgy.effort } : agySettings
@@ -359,7 +370,7 @@ export function routeHarness(route: HarnessRoute): Harness {
       if (!agy) return antigravityNotInstalled(request, chosen)
       const commands = chosen.permissions === 'all'
       const scheduling = kind === 'sessions' ? await schedulingFor(route, String(request.id), commands) : null
-      const directions = agyConfig.directions(directionsPurpose)
+      const directions = agyConfig.directions(directionsPurpose, build)
       const writing = kind === 'sessions' && typeof request.humanFacingWriting === 'string' ? request.humanFacingWriting : ''
       return agyConfig.run(request, options, {
         ...(run?.id ? { runId: run.id } : {}),
@@ -383,7 +394,7 @@ export function routeHarness(route: HarnessRoute): Harness {
     // Of these, only a run started with `hobkin session` keeps schedules; Work runs and routines do not (056).
     const commands = chosen.permissions === 'all'
     const scheduling = kind === 'sessions' ? await schedulingFor(route, String(request.id), commands) : null
-    const directions = route.directions(directionsPurpose)
+    const directions = route.directions(directionsPurpose, build)
     const writing = kind === 'sessions' && typeof request.humanFacingWriting === 'string' ? request.humanFacingWriting : ''
     return route.claude(request, options, {
       ...(run?.id ? { runId: run.id } : {}),

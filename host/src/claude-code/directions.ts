@@ -114,13 +114,13 @@ export function withSharedPi(own: string, shared: string): string {
  */
 export const claudeDirections =
   (
-    workDirections: (purpose: string) => string,
+    workDirections: (purpose: string, build?: { buildParts?: string[] }) => string,
     background: string | (() => string),
     shared: () => string = () => '',
     nativeBrowser: () => boolean = () => false,
   ) =>
-  (purpose: string | undefined): string => {
-    const body = purpose ? workDirections(purpose) : typeof background === 'function' ? background() : background
+  (purpose: string | undefined, build?: { buildParts?: string[] }): string => {
+    const body = purpose ? workDirections(purpose, build) : typeof background === 'function' ? background() : background
     return withSharedPi(`${claudeNote(nativeBrowser())}\n\n${body}`, shared())
   }
 
