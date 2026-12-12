@@ -94,7 +94,7 @@ The user, 2026-12-11: "the review part also need understanding, there is a dupli
 - B9. With `once`, Change Review does not run at head a test file CI ran and passed at that commit, says where it passed, and still runs its probes. With `hosted` it runs no test and says so. With `again` it runs as today.
 - B10. With `once`, the review's carry runs no test at a new commit whose CI passed.
 - B11. `hobkin pool check` returns a named check's exit code, bounded output, duration, commit and tree from a worker's isolated runner, and writes it to the ledger as `pool`. A worker without the runner, or a name it does not allow, refuses.
-- B12. The model of the ledger holds with every action fired, and TLAPS proves that a clean reader's pass is of a tree where the check passes, that nothing lands on a pass for another tree, and that a reader runs only what it read as unknown.
+- B12. The model of the ledger holds with every action fired, and TLAPS proves that a clean reader's pass is of a tree where the check passes, that nothing lands on a pass for another tree, that a reader runs a check only when it did not read a pass for that tree, and that it runs a tree a second time only when a clean checkout said it failed there.
 
 ## Proof
 

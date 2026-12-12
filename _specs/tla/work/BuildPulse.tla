@@ -1,7 +1,7 @@
 ---- MODULE BuildPulse ----
 \* words: The pulse of one build run. It sees what each tool call did, the speaking arm adds a line when something is missing at the moment it matters, and every call passes whatever the pulse does.
 EXTENDS Naturals, TLAPS
-\* models: packages/hobkin/src/cli/work/build-pulse.mjs, packages/hobkin/src/cli/build-pulse-extension.mjs
+\* models: packages/hobkin/src/cli/work/build-pulse.mjs, packages/hobkin/src/cli/build-pulse-extension.mjs, packages/hobkin/src/cli/work/build-pulse-run.mjs
 CONSTANTS Keys, ColdAt, MaxCalls
 ASSUME ColdIsAStretch == ColdAt \in Nat /\ ColdAt > 0
 VARIABLES speaks, have, asked, said, followed, spoke, since, coldLines, checks, red, green, calls, passed, card
@@ -21,14 +21,14 @@ Init == /\ speaks \in BOOLEAN
         /\ said = [k \in Keys |-> 0]
         /\ spoke = FALSE /\ red = FALSE /\ green = FALSE
         /\ since = 0 /\ coldLines = 0 /\ checks = 0 /\ calls = 0 /\ passed = 0
-\* code: packages/hobkin/src/cli/work/build-pulse.mjs:1
+\* code: packages/hobkin/src/cli/work/build-pulse.mjs:60
 \* words: The run does what a signal names: it reads the skill, writes the spec, checks the model or looks at the app. If the signal was said first, it was followed.
 See(k) == /\ k \notin have
           /\ have' = have \cup {k}
           /\ followed' = IF k \in asked THEN followed \cup {k} ELSE followed
           /\ Pass
           /\ UNCHANGED <<speaks, asked, said, spoke, since, coldLines, checks, red, green, card>>
-\* code: packages/hobkin/src/cli/work/build-pulse.mjs:1
+\* code: packages/hobkin/src/cli/work/build-pulse.mjs:68
 \* words: The moment a signal is about comes, and the speaking arm says its line: it was not seen and was not said before.
 Ask(k) == /\ speaks /\ k \notin have /\ k \notin asked
           /\ asked' = asked \cup {k}
@@ -36,18 +36,18 @@ Ask(k) == /\ speaks /\ k \notin have /\ k \notin asked
           /\ spoke' = TRUE
           /\ Pass
           /\ UNCHANGED <<speaks, have, followed, since, coldLines, checks, red, green, card>>
-\* code: packages/hobkin/src/cli/work/build-pulse.mjs:1
+\* code: packages/hobkin/src/cli/work/build-pulse.mjs:69
 \* words: The moment comes and nothing is said: the arm is silent, the thing was seen, or the line was said once already.
 Hold(k) == /\ ~speaks \/ k \in have \/ k \in asked
            /\ Pass
            /\ UNCHANGED <<speaks, have, asked, said, followed, spoke, since, coldLines, checks, red, green, card>>
-\* code: packages/hobkin/src/cli/work/build-pulse.mjs:1
+\* code: packages/hobkin/src/cli/work/build-pulse.mjs:113
 \* words: The run edits code, and the stretch since the last check is not at its limit.
 Edit == /\ since + 1 # ColdAt
         /\ since' = since + 1
         /\ Pass
         /\ UNCHANGED <<speaks, have, asked, said, followed, spoke, coldLines, checks, red, green, card>>
-\* code: packages/hobkin/src/cli/work/build-pulse.mjs:1
+\* code: packages/hobkin/src/cli/work/build-pulse.mjs:114
 \* words: The edit that takes the stretch to its limit: the speaking arm says the loop went cold, once for this stretch.
 GoCold == /\ since + 1 = ColdAt
           /\ since' = since + 1
@@ -55,27 +55,27 @@ GoCold == /\ since + 1 = ColdAt
           /\ spoke' = (spoke \/ speaks)
           /\ Pass
           /\ UNCHANGED <<speaks, have, asked, said, followed, checks, red, green, card>>
-\* code: packages/hobkin/src/cli/work/build-pulse.mjs:1
+\* code: packages/hobkin/src/cli/work/build-pulse.mjs:145
 \* words: A check fails. The first time, the speaking arm says red was seen. A new stretch starts.
 CheckFails == /\ red' = TRUE
               /\ spoke' = (spoke \/ (speaks /\ ~red))
               /\ since' = 0 /\ checks' = checks + 1
               /\ Pass
               /\ UNCHANGED <<speaks, have, asked, said, followed, coldLines, green, card>>
-\* code: packages/hobkin/src/cli/work/build-pulse.mjs:1
+\* code: packages/hobkin/src/cli/work/build-pulse.mjs:148
 \* words: A check passes. Green counts only after red, and the speaking arm says so the first time. A new stretch starts.
 CheckPasses == /\ green' = (green \/ red)
                /\ spoke' = (spoke \/ (speaks /\ red /\ ~green))
                /\ since' = 0 /\ checks' = checks + 1
                /\ Pass
                /\ UNCHANGED <<speaks, have, asked, said, followed, coldLines, red, card>>
-\* code: packages/hobkin/src/cli/work/build-pulse.mjs:1
+\* code: packages/hobkin/src/cli/work/build-pulse.mjs:171
 \* words: The run records its outcome, and the card is made from what was seen. The speaking arm shows it.
 Record == /\ card' = have
           /\ spoke' = (spoke \/ speaks)
           /\ Pass
           /\ UNCHANGED <<speaks, have, asked, said, followed, since, coldLines, checks, red, green>>
-\* code: packages/hobkin/src/cli/build-pulse-extension.mjs:1
+\* code: packages/hobkin/src/cli/build-pulse-extension.mjs:25
 \* words: The pulse has nothing to say about a call, or fails while reading it: the result passes as it came and what the pulse knows is as it was.
 Stumble == /\ Pass
            /\ UNCHANGED <<speaks, have, asked, said, followed, spoke, since, coldLines, checks, red, green, card>>

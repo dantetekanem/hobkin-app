@@ -56,17 +56,21 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 
   | Section | Comes with |
   | --- | --- |
-  | `build` | an ordinary item |
+  | `order` | an ordinary item: the usual order of a build, and design in one paragraph |
+  | `item` | every item that builds or reviews: what each needs, from "still true" to the pull request |
   | `review` | `reviewAsked` |
   | `pr-fix` | `kind: pr-fix` |
   | `yolo-ready` | `key: yolo:ready` |
   | `model-asked` | `modelAsked` |
   | `note` | `workNote` |
-  | `resume` | a branch that already has work, or `attempts` above 0 |
+  | `resume` | `attempts` above 0, or a checkpoint |
   | `issue` | an item that came from an issue |
   | `acceptance` | a brief with an acceptance checklist |
+  | `model` and `proofs` | a `machine:` item; `proofs` alone for a `safety:` item (`099-safety-work`) |
 
-- What a run may need but most do not is a guide it opens: `model` (how to model a state machine, and how proof work lands), `stack` (a change over 200 lines) and `flags`. The request carries the command that prints one.
+- A review builds nothing new, so it reads `item` and `review` and no order of work. A `pr-fix`, a readiness item and a model sent back each read their own section in place of `order` and `item`.
+
+- What a run may need but most do not is a guide it opens: `model` (how to model a state machine), `proofs` (how proof work lands by itself), `stack` (a change over 200 lines), `flags`, and `ask` (the fields of a question for the user and of something for them to do). The request carries the command that prints each as `work.guides`.
 - Every contract a command checks stays word for word in the section or guide of the kind that sends it: the `launch` and `quality` shapes, `acceptance`, `blockedOn`, the readiness record, the stack registration.
 - The dead text goes: the `review` scores an agent's outcome never keeps, and the two skill names that do not exist.
 - The page says, in hobkin's own directions for the first time: name the language and version from the project's files and read its skill before the first edit; write the item's spec before the code; model before code when a state machine is touched; red, then green, then again; look at it running; the change is one part of a system others are changing too.
@@ -87,6 +91,11 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
   | whole | the first edit of a file another unfinished item's branch changes | |
   | size | a commit that takes the change past 200 non-test lines | |
   | seen | a commit that changes what a person sees | the app was started or looked at first |
+  | machine | the first edit of a file a state machine lives in, by the last state machines look, that no model names | |
+  | checks | the first push of the branch, on a project whose pull requests are on | |
+
+- Only an ordinary build is spoken to. A review, a `pr-fix` and a readiness item have their own order of work, so they are watched and measured but told nothing.
+- `spec` is said only for a change of behaviour: an item of kind feature, improvement, fix or security, and never for proof work.
 
 - It also confirms, once each: the first failing check ("red seen"), the first passing check after it ("green seen"), and a model check that counts.
 - When the run records `branch` or `pr`, the result carries the card, and blanks are named. That is the last thing the pulse says.
@@ -102,7 +111,8 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 
 - `hobkin work build [classic | pulse | split] [--project slug]` chooses, for all of Work or one project. `classic` is today's directions and no line. `pulse` is this spec. `split` puts each item in one arm by its id, the same arm on every run of it.
 - The pulse watches in both arms and speaks in one, so the same facts are measured for both.
-- `hobkin work pulse [--days n]` prints the comparison: for each arm the runs, how many ended finished, how often each fact was seen (the skill before the first edit, the spec before the code, red before green, a governed model checked, the look before the outcome), and for each signal how often what it named was then done.
+- `hobkin work pulse [--project slug] [--days n]` prints the comparison: for each arm the runs, how many ended finished, how often each fact was seen (the skill before the first edit, the spec before the code, red before green, a governed model checked, the look before the outcome), and for each signal how often what it named was then done.
+- A run the pulse never watched, such as one on another engine, is counted apart and not as a run that did not finish.
 - The default is `classic`, so merging this changes nothing until the user switches.
 
 ### Engines
