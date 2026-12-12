@@ -291,6 +291,8 @@ test('checks are run again until the user says once, for all of Work or one proj
 test('a run asks what is known of its own last commit, in its own tree, and not of the project folder', async t => {
   const h = director(t);
   const checkout = studied(h, 'api');
+  // The pulse arm's request carries the command.
+  await runWorkCommand(h.root, ['build', 'pulse'], null);
   // The user's folder holds a change of their own, so the run works in a tree of its own.
   writeFileSync(join(checkout, 'notes.txt'), 'The user\'s own words.\n');
   fileItem(h.root, 'api', { key: 'thing', kind: 'improvement', title: 'Add the thing', brief: 'Add it.' }, h.clock);

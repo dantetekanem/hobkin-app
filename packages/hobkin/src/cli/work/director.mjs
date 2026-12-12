@@ -16,6 +16,7 @@ import { reportTriage, startupFailureLine } from '../reports.mjs';
 import { tierBinding } from '../tiers.mjs';
 import { afterMerges } from './after-merge.mjs';
 import { budgetFor, fitsDay, fitsHour, hourShareOf, withStart } from './budget.mjs';
+import { armOf } from './build-settings.mjs';
 import { buildGuides, startBuild } from './build-start.mjs';
 import { discoveryMessage, hobkinCommand } from './chat.mjs';
 import { queuedIssue } from './closed-issues.mjs';
@@ -962,13 +963,15 @@ export class WorkDirector {
           landing: landing(project),
           openPull: this.command(`run-pr ${slug} ${item.id} "$(git rev-parse HEAD)"`),
           ...described,
-          // What is already known of a commit's checks, so a suite that ran for the same content is not run again (098-check-evidence).
-          commands: { ...described.commands, evidence: this.command(`evidence ${slug} "$(git rev-parse HEAD)"`) },
-          // The guides a build's directions send it to when the work gets there (097-build-pulse).
-          guides: buildGuides(this.root),
+          // In the pulse arm only, so a classic build's request is what it was (097-build-pulse): what is already known of a commit's
+          // checks, so a suite that ran for the same content is not run again (098-check-evidence), and the guides its directions name.
+          ...(armOf(this.root, slug, item.id) === 'pulse'
+            ? { commands: { ...described.commands, evidence: this.command(`evidence ${slug} "$(git rev-parse HEAD)"`) }, guides: buildGuides(this.root) }
+            : {}),
         };
       },
-      // Every build is watched by its pulse, and in the `pulse` arm it reads its directions in parts (097-build-pulse).
+      // Under `pulse` or `split` a build is watched by its pulse, and in the `pulse` arm it reads its directions in parts.
+      // Under `classic` nothing is watched (097-build-pulse).
       build: (place, { harnessId, startedAt }) => startBuild(this.root, project, { ...item, branch }, { run: harnessId, startedAt, cwd: place.cwd }),
       settle: (run, entry) => this.settleItem(slug, item.id, run, entry),
     });

@@ -239,3 +239,17 @@ test("a build starts with its pulse, and in the pulse arm with its parts, its ev
   assert.match(h.work(run).commands.evidence, /work evidence api "\$\(git rev-parse HEAD\)" --home /);
   assert.deepEqual(Object.keys(h.work(run).guides).sort(), [...BUILD_GUIDES].sort());
 });
+
+test("with classic, a do run's request is as it was: no pulse, no evidence command and no guides", async t => {
+  const h = director(t, { drain: true });
+  studied(h, 'api');
+  fileItem(h.root, 'api', { key: 'total', kind: 'fix', title: 'Fix the total', brief: 'It adds the tax twice.' }, h.clock);
+
+  await h.startedRun();
+  await waitFor(() => h.calls.some(call => call.purpose === 'work-do'), 'a do run');
+  const run = h.calls.find(call => call.purpose === 'work-do');
+
+  assert.deepEqual([run.buildPulse, run.buildParts], [undefined, undefined]);
+  assert.equal(h.work(run).commands?.evidence, undefined);
+  assert.equal(h.work(run).guides, undefined);
+});
