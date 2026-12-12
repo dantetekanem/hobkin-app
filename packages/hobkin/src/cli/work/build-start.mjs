@@ -5,7 +5,7 @@ import { hobkinSkills } from '../skills-extension.mjs';
 import { BUILD_GUIDES, buildPartsFor } from './build-directions.mjs';
 import { fileKind } from './build-facts.mjs';
 import { pulseFile, writePulseRecord } from './build-pulse-run.mjs';
-import { armOf } from './build-settings.mjs';
+import { armOf, buildSetting } from './build-settings.mjs';
 import { hobkinCommand } from './chat.mjs';
 import { acceptanceCriteria } from './controls.mjs';
 import { readMachines } from './machines.mjs';
@@ -40,6 +40,9 @@ async function changedOn(cwd, base) {
  */
 export async function startBuild(root, project, item, { run, startedAt, cwd }) {
   const { slug } = project;
+  // With classic, as Work starts, a build is what it was before: no pulse is loaded and no record is kept. Only the pulse arm and the split,
+  // whose classic half is the comparison's other side, are watched.
+  if (buildSetting(root, slug) === 'classic') return {};
   const arm = armOf(root, slug, item.id);
   const parts = buildPartsFor(item, { checklist: acceptanceCriteria(item.brief ?? '').length > 0 });
   // A review, a rebase and a readiness check have another order of work, so nothing is said to them. They are still watched.

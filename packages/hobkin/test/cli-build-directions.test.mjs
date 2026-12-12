@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -8,7 +8,11 @@ import { browserSection } from '../src/cli/browser-prompt.mjs';
 import { GUIDES, runGuideCommand } from '../src/cli/guide.mjs';
 import { buildInvocation, workDirections } from '../src/cli/harnesses.mjs';
 import { BUILD_GUIDES, BUILD_PARTS, buildDirectionsOf, buildPartsFor, partText } from '../src/cli/work/build-directions.mjs';
-import { agentStates } from '../src/cli/work/store.mjs';
+import { initialize } from '../src/cli/config.mjs';
+import { pulseFile } from '../src/cli/work/build-pulse-run.mjs';
+import { startBuild } from '../src/cli/work/build-start.mjs';
+import { agentStates, chooseProject, readProject } from '../src/cli/work/store.mjs';
+import { repository } from './helpers/work-fixture.mjs';
 import { READY_KEY, RECORDED } from '../src/cli/work/yolo-parts.mjs';
 
 const prompt = name => readFileSync(new URL(`../src/prompts/${name}.md`, import.meta.url), 'utf8');
@@ -52,6 +56,21 @@ function readable(item, facts) {
 test("classic is today's two prompts, byte for byte", t => {
   assert.deepEqual(appended(buildInvocation(request(t))), [prompt('background'), prompt('work-do')]);
   assert.equal(workDirections('work-do'), `${prompt('background')}\n${prompt('work-do')}`);
+});
+
+test('with classic, as Work starts, a build loads no pulse and keeps no record', async t => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-classic-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const root = join(base, 'home');
+  initialize(root, { cwd: base });
+  const checkout = repository(base, 'api');
+  chooseProject(root, checkout, 'important');
+  const run = '11111111-1111-4111-8111-111111111111';
+
+  const built = await startBuild(root, readProject(root, 'api'), { id: 'item-1', kind: 'fix', title: 'Fix it', brief: 'It is wrong.', branch: 'hobkin/fix-it' }, { run, startedAt: new Date().toISOString(), cwd: checkout });
+
+  assert.deepEqual(built, {}, 'the request is what it was before');
+  assert.equal(existsSync(pulseFile(root, 'api', run)), false);
 });
 
 test("an ordinary item's directions are under half of today's and hold no other kind's text", () => {

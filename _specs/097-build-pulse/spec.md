@@ -110,7 +110,7 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 ### Two arms
 
 - `hobkin work build [classic | pulse | split] [--project slug]` chooses, for all of Work or one project. `classic` is today's directions and no line. `pulse` is this spec. `split` puts each item in one arm by its id, the same arm on every run of it.
-- The pulse watches in both arms and speaks in one, so the same facts are measured for both.
+- Under `split` the pulse watches in both arms and speaks in one, so the same facts are measured for both. Under `classic` nothing is watched: no extension is loaded and no card is kept, so the default costs a run nothing.
 - `hobkin work pulse [--project slug] [--days n]` prints the comparison: for each arm the runs, how many ended finished, how often each fact was seen (the skill before the first edit, the spec before the code, red before green, a governed model checked, the look before the outcome), and for each signal how often what it named was then done.
 - A run the pulse never watched, such as one on another engine, is counted apart and not as a run that did not finish.
 - The default is `classic`, so merging this changes nothing until the user switches.
@@ -135,7 +135,7 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 
 ## Acceptance
 
-- A1. With `classic`, a do run's appended directions are byte for byte today's `background.md` and `work-do.md`, and no tool result is changed.
+- A1. With `classic`, a do run's appended directions are byte for byte today's `background.md` and `work-do.md`, no tool result is changed, and no pulse is loaded or card kept.
 - A2. With `pulse`, an ordinary item's directions are under half of today's bytes and hold no text for a kind of item it is not.
 - A3. Each kind of item gets its own section and no other kind's: `pr-fix`, `yolo:ready`, `modelAsked`, `reviewAsked`, a `workNote`, an issue, an acceptance checklist, an item with earlier attempts.
 - A4. Every field `hobkin work item`, `work yolo` and `work guide` check is named in the directions of the kind of item that sends it, or in a guide those directions name.
@@ -155,7 +155,7 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 
 ## Proof
 
-- A1. `packages/hobkin/test/cli-build-directions.test.mjs` › "classic is today's two prompts, byte for byte"
+- A1. `packages/hobkin/test/cli-build-directions.test.mjs` › "classic is today's two prompts, byte for byte" and › "with classic, as Work starts, a build loads no pulse and keeps no record"
 - A2. `packages/hobkin/test/cli-build-directions.test.mjs` › "an ordinary item's directions are under half of today's and hold no other kind's text"
 - A3. `packages/hobkin/test/cli-build-directions.test.mjs` › "each kind of item gets its own section and no other's"
 - A4. `packages/hobkin/test/cli-build-directions.test.mjs` › "every field a command checks is named where its kind of item can read it"
