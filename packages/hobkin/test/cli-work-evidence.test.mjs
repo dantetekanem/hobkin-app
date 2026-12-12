@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,7 +8,8 @@ import { initialize } from '../src/cli/config.mjs';
 import { runWorkCommand } from '../src/cli/work/commands.mjs';
 import { checksMode, setChecks } from '../src/cli/work/build-settings.mjs';
 import { evidenceAt, evidencePath, known, outcomeOfCheckRun, recordEvidence, treeOf, workingTree } from '../src/cli/work/evidence.mjs';
-import { chooseProject } from '../src/cli/work/store.mjs';
+import { chooseProject, fileItem } from '../src/cli/work/store.mjs';
+import { director, studied } from './helpers/work-director.mjs';
 import { commit, git, repository } from './helpers/work-fixture.mjs';
 
 const NOW = Date.parse('2026-12-11T12:00:00Z');
@@ -284,4 +286,32 @@ test('checks are run again until the user says once, for all of Work or one proj
   assert.equal(checksMode(root, 'api'), 'once');
   await assert.rejects(runWorkCommand(root, ['checks', 'sometimes'], null), /again, once, hosted/);
   await assert.rejects(runWorkCommand(root, ['checks', 'once', '--project', 'nope'], null), /nope/);
+});
+
+test('a run asks what is known of its own last commit, in its own tree, and not of the project folder', async t => {
+  const h = director(t);
+  const checkout = studied(h, 'api');
+  // The user's folder holds a change of their own, so the run works in a tree of its own.
+  writeFileSync(join(checkout, 'notes.txt'), 'The user\'s own words.\n');
+  fileItem(h.root, 'api', { key: 'thing', kind: 'improvement', title: 'Add the thing', brief: 'Add it.' }, h.clock);
+  const seen = {};
+  h.agent = async request => {
+    if (request.purpose !== 'work-do' || seen.answer) return;
+    writeFileSync(join(request.cwd, 'thing.txt'), 'The thing.\n');
+    git(request.cwd, 'add', 'thing.txt');
+    git(request.cwd, 'commit', '-qm', 'Add the thing');
+    seen.cwd = request.cwd;
+    seen.own = git(request.cwd, 'rev-parse', 'HEAD');
+    recordEvidence(h.root, 'api', { check: 'suite:test', tree: treeOf(request.cwd, seen.own), outcome: 'passed', source: 'ci', head: seen.own });
+    // The agent runs the command its request gives it, as written, in its own folder. No code host is reached from here.
+    const command = JSON.parse(request.prompt).work.commands.evidence;
+    seen.answer = JSON.parse(execFileSync('bash', ['-c', command], { cwd: request.cwd, encoding: 'utf8', env: { ...process.env, PATH: '/usr/bin:/bin' } }));
+  };
+
+  await h.tick();
+
+  assert.ok(seen.answer, 'the run asked');
+  assert.notEqual(realpathSync(seen.cwd), realpathSync(checkout), 'the run had a tree of its own');
+  assert.equal(seen.answer.commit, seen.own);
+  assert.deepEqual(seen.answer.checks.map(({ check, outcome }) => [check, outcome]), [['suite:test', 'passed']]);
 });

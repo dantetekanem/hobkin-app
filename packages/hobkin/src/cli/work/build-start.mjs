@@ -71,7 +71,7 @@ export async function startBuild(root, project, item, { run, startedAt, cwd }) {
       .slice(-MOST_OTHERS)
       .map(({ id, title, branch }) => ({ id, title, branch })),
     machines: readMachines(root, slug)?.machines ?? [],
-    commands: { evidence: hobkinCommand(root, `work evidence ${slug}`), howto: hobkinCommand(root, 'guide') },
+    commands: { evidence: hobkinCommand(root, `work evidence ${slug} "$(git rev-parse HEAD)"`), howto: hobkinCommand(root, 'guide') },
   });
   return { buildPulse: file, ...(arm === 'pulse' ? { buildParts: parts } : {}) };
 }

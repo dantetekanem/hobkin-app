@@ -963,7 +963,7 @@ export class WorkDirector {
           openPull: this.command(`run-pr ${slug} ${item.id} "$(git rev-parse HEAD)"`),
           ...described,
           // What is already known of a commit's checks, so a suite that ran for the same content is not run again (098-check-evidence).
-          commands: { ...described.commands, evidence: this.command(`evidence ${slug}`) },
+          commands: { ...described.commands, evidence: this.command(`evidence ${slug} "$(git rev-parse HEAD)"`) },
           // The guides a build's directions send it to when the work gets there (097-build-pulse).
           guides: buildGuides(this.root),
         };

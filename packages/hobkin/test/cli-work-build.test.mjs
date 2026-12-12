@@ -101,7 +101,7 @@ test('the record says what the pulse needs to know of the project and its other 
   assert.ok(bare.skills.includes('tla-plus'), 'the skills a run can read are listed by name');
   assert.equal(bare.home, root);
   assert.equal(bare.defaultBranch, 'main');
-  assert.match(bare.commands.evidence, /work evidence api --home /);
+  assert.match(bare.commands.evidence, /work evidence api "\$\(git rev-parse HEAD\)" --home /);
   assert.match(bare.commands.howto, / guide --home /);
 
   // The project keeps specs, opens pull requests, and a look found a machine.
@@ -200,6 +200,6 @@ test("a build starts with its pulse, and in the pulse arm with its parts, its ev
   assert.equal(run.buildPulse, pulseFile(h.root, 'api', run.id));
   const record = readPulseRecord(run.buildPulse);
   assert.deepEqual([record.arm, record.speaks, record.item.title, record.branch], ['pulse', true, 'Fix the total', h.work(run).item.branch]);
-  assert.match(h.work(run).commands.evidence, /work evidence api --home /);
+  assert.match(h.work(run).commands.evidence, /work evidence api "\$\(git rev-parse HEAD\)" --home /);
   assert.deepEqual(Object.keys(h.work(run).guides).sort(), [...BUILD_GUIDES].sort());
 });
