@@ -24,18 +24,18 @@ Init == /\ hostPass = {} /\ hostFail = {} /\ lanePass = {} /\ laneFail = {} /\ o
         /\ skipped = {} /\ everFailed = {} /\ ran = {} /\ reran = {}
         /\ cur \in Trees /\ answerTree = cur /\ landedTree = cur
         /\ answer = "unknown" /\ answerClean = FALSE /\ landed = FALSE
-\* code: packages/hobkin/src/cli/work/evidence.mjs:242
-\* words: The code host's checks, or a paired machine, pass on a tree's own content: a run of a pull request merged with a base counts only where the commit holds that base. A clean checkout passes only where the check really passes.
+\* code: packages/hobkin/src/cli/work/evidence.mjs:239
+\* words: The code host's checks, or a paired machine, pass on a tree's own content: a job counts when its log shows its checkout ending on the commit, or on a merge of it into a base it holds. A clean checkout passes only where the check really passes.
 HostPassed(t) == /\ ~landed /\ t \in Good
                  /\ hostPass' = hostPass \cup {t} /\ hostFail' = hostFail \ {t}
                  /\ UNCHANGED <<lanePass, laneFail, ownPass, ownFail, skipped, everFailed, cur, answer, answerTree, answerClean, ran, reran, landed, landedTree>>
-\* code: packages/hobkin/src/cli/work/evidence.mjs:242
+\* code: packages/hobkin/src/cli/work/evidence.mjs:239
 \* words: The code host's checks, or a paired machine, fail on a tree: for a real fault or a flaky run. The newest result of a source replaces its older one.
 HostFailed(t) == /\ ~landed /\ t \in Trees
                  /\ hostFail' = hostFail \cup {t} /\ hostPass' = hostPass \ {t} /\ everFailed' = everFailed \cup {t}
                  /\ UNCHANGED <<lanePass, laneFail, ownPass, ownFail, skipped, cur, answer, answerTree, answerClean, ran, reran, landed, landedTree>>
-\* code: packages/hobkin/src/cli/work/evidence.mjs:232
-\* words: A host check is skipped, cancelled, has not ended, or ran on other content, such as a pull request merged with a base the commit does not hold, good or not: nothing is written.
+\* code: packages/hobkin/src/cli/work/evidence.mjs:228
+\* words: A host check is skipped, cancelled, has not ended, or ran on content hobkin cannot show is the commit's, such as a pull request merged with a base GitHub does not name, good or not: nothing is written. So is a pass that cannot be shown whole, where a run of its name could not be placed or the host listed more runs than were read.
 HostSkipped(t) == /\ ~landed /\ t \in Trees
                   /\ skipped' = skipped \cup {t}
                   /\ UNCHANGED <<hostPass, hostFail, lanePass, laneFail, ownPass, ownFail, everFailed, cur, answer, answerTree, answerClean, ran, reran, landed, landedTree>>

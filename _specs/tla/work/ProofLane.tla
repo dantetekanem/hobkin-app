@@ -50,11 +50,11 @@ Land == /\ made /\ passed /\ ~done
 \* words: Other work lands on the default branch while the lane works.
 TipMoves == /\ tip < MaxMoves /\ tip' = tip + 1
             /\ UNCHANGED <<head, change, made, madeTip, madeHead, madeChange, passed, done, doneTip, doneHead, doneChange, kept, mode, safety>>
-\* code: packages/hobkin/src/cli/work/director.mjs:949
+\* code: packages/hobkin/src/cli/work/director.mjs:950
 \* words: A run commits to the branch while the lane works, and what the branch holds may change with it, code included.
 HeadMoves == /\ head < MaxMoves /\ ~done /\ head' = head + 1 /\ change' \in Changes
              /\ UNCHANGED <<tip, made, madeTip, madeHead, madeChange, passed, done, doneTip, doneHead, doneChange, kept, mode, safety>>
-\* code: packages/hobkin/src/cli/work/evidence.mjs:242
+\* code: packages/hobkin/src/cli/work/evidence.mjs:239
 \* words: Another clean checkout, such as the code host's checks, passes the tests of the commit as it stands now, and that pass is kept. A clean checkout passes only where the tests really pass.
 OtherPass == /\ ~done /\ <<tip, head>> \in TestsPass
              /\ kept' = kept \cup {<<tip, head>>}

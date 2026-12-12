@@ -70,7 +70,7 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 
 - A review builds nothing new, so it reads `item` and `review` and no order of work. A `pr-fix`, a readiness item and a model sent back each read their own section in place of `order` and `item`.
 
-- What a run may need but most do not is a guide it opens: `model` (how to model a state machine), `proofs` (how proof work lands by itself), `stack` (a change over 200 lines), `flags`, and `ask` (the fields of a question for the user and of something for them to do). The request carries the command that prints each as `work.guides`.
+- What a run may need but most do not is a guide it opens: `model` (how to model a state machine), `proofs` (how proof work lands by itself), `stack` (a change over 200 lines), `flags`, and `ask` (the fields of a question for the user and of something for them to do). In the `pulse` arm, the request carries the command that prints each as `work.guides`.
 - Every contract a command checks stays word for word in the section or guide of the kind that sends it: the `launch` and `quality` shapes, `acceptance`, `blockedOn`, the readiness record, the stack registration.
 - The dead text goes: the `review` scores an agent's outcome never keeps, and the two skill names that do not exist.
 - The page says, in hobkin's own directions for the first time: name the language and version from the project's files and read its skill before the first edit; write the item's spec before the code; model before code when a state machine is touched; red, then green, then again; look at it running; the change is one part of a system others are changing too.
@@ -109,7 +109,7 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 
 ### Two arms
 
-- `hobkin work build [classic | pulse | split] [--project slug]` chooses, for all of Work or one project. `classic` is today's directions and no line. `pulse` is this spec. `split` puts each item in one arm by its id, the same arm on every run of it.
+- `hobkin work build [classic | pulse | split] [--project slug]` chooses, for all of Work or one project. `classic` is today's directions and request, and no line: no guides and no evidence command. `pulse` is this spec. `split` puts each item in one arm by its id, the same arm on every run of it.
 - Under `split` the pulse watches in both arms and speaks in one, so the same facts are measured for both. Under `classic` nothing is watched: no extension is loaded and no card is kept, so the default costs a run nothing.
 - `hobkin work pulse [--project slug] [--days n]` prints the comparison: for each arm the runs, how many ended finished, how often each fact was seen (the skill before the first edit, the spec before the code, red before green, a governed model checked, the look before the outcome), and for each signal how often what it named was then done.
 - A run the pulse never watched, such as one on another engine, is counted apart and not as a run that did not finish.
@@ -137,7 +137,7 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 
 ## Acceptance
 
-- A1. With `classic`, a do run's appended directions are byte for byte today's `background.md` and `work-do.md`, no tool result is changed, and no pulse is loaded or card kept.
+- A1. With `classic`, a do run's appended directions are byte for byte today's `background.md` and `work-do.md`, its request carries no guides and no evidence command, no tool result is changed, and no pulse is loaded or card kept.
 - A2. With `pulse`, an ordinary item's directions are under half of today's bytes and hold no text for a kind of item it is not.
 - A3. Each kind of item gets its own section and no other kind's: `pr-fix`, `yolo:ready`, `modelAsked`, `reviewAsked`, a `workNote`, an issue, an acceptance checklist, an item with earlier attempts.
 - A4. Every field `hobkin work item`, `work yolo` and `work guide` check is named in the directions of the kind of item that sends it, or in a guide those directions name.
@@ -157,7 +157,7 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 
 ## Proof
 
-- A1. `packages/hobkin/test/cli-build-directions.test.mjs` › "classic is today's two prompts, byte for byte" and › "with classic, as Work starts, a build loads no pulse and keeps no record"
+- A1. `packages/hobkin/test/cli-build-directions.test.mjs` › "classic is today's two prompts, byte for byte" and › "with classic, as Work starts, a build loads no pulse and keeps no record"; `packages/hobkin/test/cli-work-build.test.mjs` › "with classic, a do run's request is as it was: no pulse, no evidence command and no guides"
 - A2. `packages/hobkin/test/cli-build-directions.test.mjs` › "an ordinary item's directions are under half of today's and hold no other kind's text"
 - A3. `packages/hobkin/test/cli-build-directions.test.mjs` › "each kind of item gets its own section and no other's"
 - A4. `packages/hobkin/test/cli-build-directions.test.mjs` › "every field a command checks is named where its kind of item can read it"
