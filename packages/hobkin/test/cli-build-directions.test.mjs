@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+import { browserSection } from '../src/cli/browser-prompt.mjs';
+import { GUIDES, runGuideCommand } from '../src/cli/guide.mjs';
+import { buildInvocation, workDirections } from '../src/cli/harnesses.mjs';
+import { BUILD_GUIDES, BUILD_PARTS, buildDirectionsOf, buildPartsFor, partText } from '../src/cli/work/build-directions.mjs';
+import { agentStates } from '../src/cli/work/store.mjs';
+import { READY_KEY, RECORDED } from '../src/cli/work/yolo-parts.mjs';
+
+const prompt = name => readFileSync(new URL(`../src/prompts/${name}.md`, import.meta.url), 'utf8');
+const id = '11111111-1111-4111-8111-111111111111';
+
+function request(t, extra = {}) {
+  const cwd = mkdtempSync(join(tmpdir(), 'hobkin-build-directions-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  return { id, harness: 'pi', cwd, model: null, effort: 'medium', prompt: 'The request.', sessionFile: join(cwd, 'job.jsonl'), purpose: 'work-do', ...extra };
+}
+
+const appended = ({ args }) => args.flatMap((arg, index) => (arg === '--append-system-prompt' ? [args[index + 1]] : []));
+const ordinary = { id: 'a1', kind: 'fix', title: 'A fix', brief: 'What is wrong.' };
+
+/** Each kind of item, with the parts its run reads after the ground and the core. */
+const KINDS = [
+  [ordinary, {}, ['order', 'item']],
+  [{ ...ordinary, kind: 'pr-fix' }, {}, ['pr-fix']],
+  [{ ...ordinary, kind: 'pr-fix', attempts: 1 }, {}, ['pr-fix', 'resume']],
+  [{ ...ordinary, key: READY_KEY }, {}, ['yolo-ready']],
+  [{ ...ordinary, reviewAsked: true, issue: { repo: 'owner/name', number: 3 } }, { checklist: true }, ['item', 'review', 'issue', 'acceptance']],
+  [{ ...ordinary, modelAsked: { machines: [{ name: 'Checkout', files: ['checkout.mjs'] }] } }, {}, ['model-asked', 'model']],
+  [{ ...ordinary, reviewAsked: true, attempts: 1 }, {}, ['item', 'review']],
+  [{ ...ordinary, workNote: 'Rename it.' }, {}, ['order', 'item', 'note']],
+  [{ ...ordinary, attempts: 2 }, {}, ['order', 'item', 'resume']],
+  [{ ...ordinary, workCheckpoint: { head: 'abc' } }, {}, ['order', 'item', 'resume']],
+  [{ ...ordinary, issue: { repo: 'owner/name', number: 3 } }, {}, ['order', 'item', 'issue']],
+  [ordinary, { checklist: true }, ['order', 'item', 'acceptance']],
+  [{ ...ordinary, key: 'machine:Checkout' }, {}, ['order', 'item', 'model', 'proofs']],
+  [{ ...ordinary, key: 'safety:tests' }, {}, ['order', 'item', 'proofs']],
+  [{ ...ordinary, workNote: 'Rename it.', attempts: 3, issue: { repo: 'owner/name', number: 3 } }, { checklist: true }, ['order', 'item', 'note', 'resume', 'issue', 'acceptance']],
+];
+
+/** What a run of this item can read: its directions, and each guide they name. */
+function readable(item, facts) {
+  const text = buildDirectionsOf(buildPartsFor(item, facts));
+  const guides = [...new Set([...text.matchAll(/work\.guides\.([a-z-]+)/g)].map(([, topic]) => topic))];
+  return [text, ...guides.map(topic => runGuideCommand([topic]))].join('\n');
+}
+
+test("classic is today's two prompts, byte for byte", t => {
+  assert.deepEqual(appended(buildInvocation(request(t))), [prompt('background'), prompt('work-do')]);
+  assert.equal(workDirections('work-do'), `${prompt('background')}\n${prompt('work-do')}`);
+});
+
+test("an ordinary item's directions are under half of today's and hold no other kind's text", () => {
+  const parts = buildPartsFor(ordinary);
+  assert.deepEqual(parts, ['order', 'item']);
+
+  const text = buildDirectionsOf(parts);
+  const today = Buffer.byteLength(workDirections('work-do'));
+  assert.ok(Buffer.byteLength(text) * 2 < today, `${Buffer.byteLength(text)} bytes against today's ${today}`);
+  for (const other of BUILD_PARTS.filter(part => !parts.includes(part))) assert.ok(!text.includes(partText(other)), other);
+});
+
+test("each kind of item gets its own section and no other's", () => {
+  for (const [item, facts, parts] of KINDS) {
+    assert.deepEqual(buildPartsFor(item, facts), parts, JSON.stringify(item));
+
+    const text = buildDirectionsOf(parts);
+    let from = 0;
+    for (const name of ['core', ...parts]) {
+      const at = text.indexOf(partText(name), from);
+      assert.ok(at >= from, `${name} is missing or out of order for ${parts}`);
+      from = at + partText(name).length;
+    }
+    for (const other of BUILD_PARTS.filter(part => !parts.includes(part))) assert.ok(!text.includes(partText(other)), `${other} in ${parts}`);
+  }
+  // Every part is some item's, so none is written and never read.
+  assert.deepEqual([...new Set(KINDS.flatMap(([, , parts]) => parts))].sort(), [...BUILD_PARTS].sort());
+});
+
+test('every field a command checks is named where its kind of item can read it', () => {
+  const needs = [
+    [ordinary, {}, [...agentStates, 'summary', 'proof', 'left', 'reason', 'pr', 'blockedOn', 'condition', 'path', 'baseHead', 'finding', 'key', 'message',
+      'acceptance', 'head', 'checks', 'criterion', 'status', 'evidence', 'stack', 'title', 'branch', 'item', 'worked', 'reached', 'note', 'kind', 'brief']],
+    [{ ...ordinary, reviewAsked: true }, {}, ['quality', 'rating', 'reason', 'head', 'notices', 'launch', 'undo', 'how', 'risk', 'lookAt', 'flag', 'name', 'expires',
+      'code', 'one-way', 'forward-fix', 'two-phase', 'permanent', 'branch', 'pr']],
+    [{ ...ordinary, key: READY_KEY }, {}, [...RECORDED, 'ready', 'how', 'notApplicable', 'branch', 'proof', 'user', 'title', 'step', 'deploys', 'done', 'summary']],
+    [{ ...ordinary, kind: 'pr-fix' }, {}, ['work.item.ships', 'proof', 'done', 'summary', 'dropped', 'reason']],
+    [{ ...ordinary, modelAsked: { machines: [] } }, {}, ['work.item.modelAsked.machines', 'branch', 'summary', 'proof', 'left']],
+    [ordinary, { checklist: true }, ['acceptance', 'head', 'checks', 'criterion', 'status', 'evidence', 'passed', 'failed', 'pending']],
+  ];
+  for (const [item, facts, fields] of needs) {
+    const text = readable(item, facts);
+    for (const field of fields) assert.match(text, new RegExp(`(^|[^A-Za-z-])${field.replaceAll('.', '\\.')}([^A-Za-z-]|$)`), `${field} for ${buildPartsFor(item, facts)}`);
+  }
+});
+
+test('every guide a build names is one hobkin prints and the request carries', () => {
+  const texts = ['ground', 'core', ...BUILD_PARTS].map(partText);
+  const named = new Set(texts.flatMap(text => [...text.matchAll(/work\.guides\.([a-z-]+)/g)].map(([, topic]) => topic)));
+
+  assert.deepEqual([...named].sort(), [...BUILD_GUIDES].sort());
+  for (const topic of BUILD_GUIDES) {
+    assert.ok(Object.hasOwn(GUIDES, topic), topic);
+    assert.ok(runGuideCommand([topic]).trim().length > 0, topic);
+  }
+});
+
+test("the pulse arm's directions read evidence before the suite", () => {
+  for (const [item, facts] of KINDS.filter(([, , parts]) => parts.includes('item'))) {
+    assert.match(buildDirectionsOf(buildPartsFor(item, facts)), /read what is already known: `work\.commands\.evidence`/);
+  }
+});
+
+test("a build's parts take the place of both prompts, for a do run on a code project only", t => {
+  const parts = ['order', 'item', 'issue'];
+  assert.deepEqual(appended(buildInvocation(request(t, { buildParts: parts }))), [buildDirectionsOf(parts)]);
+  assert.equal(workDirections('work-do', { buildParts: parts }), buildDirectionsOf(parts));
+
+  assert.throws(() => buildInvocation(request(t, { buildParts: ['order', 'nope'] })), /build part/i);
+  assert.throws(() => buildInvocation(request(t, { buildParts: 'order' })), /build part/i);
+  assert.throws(() => buildInvocation(request(t, { buildParts: [] })), /build part/i);
+  assert.throws(() => buildInvocation(request(t, { purpose: 'work-look', buildParts: parts })), /Only a build/);
+  assert.throws(() => buildInvocation(request(t, { workPrompt: 'work-goal-do', buildParts: parts })), /Only a build/);
+});
+
+test('the directions carry the browser section the setting chooses', () => {
+  const usual = buildDirectionsOf(['order', 'item']);
+  const native = buildDirectionsOf(['order', 'item'], { nativeBrowser: true });
+
+  assert.ok(usual.includes(browserSection('background', 'default')));
+  assert.ok(native.includes(browserSection('background', 'native')));
+  assert.ok(!native.includes(browserSection('background', 'default')));
+  assert.ok(!usual.includes('{browser}'));
+});
