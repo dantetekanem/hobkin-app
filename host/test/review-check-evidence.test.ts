@@ -81,8 +81,8 @@ function reviewed(head: string) {
     truncated: false,
     checks: [{ name: 'test', status: 'completed', conclusion: 'success', headSha: head }, { name: 'windows', status: 'completed', conclusion: 'failure', headSha: head }],
     ci: [
-      { name: 'test', url: JOB, conclusion: 'success', files: [{ path: 'test/a.test.js', outcome: 'passed' }, { path: 'test/c.test.js', outcome: 'passed' }], wholeSuites: [], merge: false },
-      { name: 'windows', url: OTHER_JOB, conclusion: 'failure', files: [{ path: 'test/b.test.js', outcome: 'failed' }], wholeSuites: [], merge: false },
+      { name: 'test', url: JOB, conclusion: 'success', files: [{ path: 'test/a.test.js', outcome: 'passed' }, { path: 'test/c.test.js', outcome: 'passed' }], wholeSuites: [], merge: false, checkedOut: head },
+      { name: 'windows', url: OTHER_JOB, conclusion: 'failure', files: [{ path: 'test/b.test.js', outcome: 'failed' }], wholeSuites: [], merge: false, checkedOut: head },
     ],
   }
   // The same commit where every CI check passed: only the job that ran a and c.
@@ -121,7 +121,7 @@ test("a job that tested the pull request's merge with its base is kept as the co
   execFileSync('git', ['-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-am', 'Change'])
   const head = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
   const { graph, green } = reviewed(head)
-  const merged = (mergeBase: string): HostedChecks => ({ ...green, ci: green.ci!.map((job) => ({ ...job, merge: true, mergeBase })) })
+  const merged = (mergeBase: string): HostedChecks => ({ ...green, ci: green.ci!.map((job) => ({ ...job, merge: true, mergeHead: head, mergeBase, checkedOut: 'd'.repeat(40) })) })
   const ci = () => evidenceAt(root, slug, treeOf(repo, head)!).filter((record) => record.source === 'ci').map((record) => record.check)
 
   await keepEvidence({ root, project: slug, cwd: repo, head, graph, hostedChecks: merged('f'.repeat(40)) })

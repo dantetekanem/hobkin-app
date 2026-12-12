@@ -113,7 +113,7 @@ const checkedAt = (head: string, conclusion: string | null = 'success', { passed
   headSha: head,
   truncated: false,
   checks: [{ name: 'test', status: conclusion === null ? 'in_progress' : 'completed', conclusion, headSha: head }],
-  ci: [{ name: 'test', url: JOB, conclusion, files: passed.map((path) => ({ path, outcome: 'passed' as const })), wholeSuites: [], ...(mergeBase ? { merge: true, mergeBase } : { merge: false }) }],
+  ci: [{ name: 'test', url: JOB, conclusion, files: passed.map((path) => ({ path, outcome: 'passed' as const })), wholeSuites: [], ...(mergeBase ? { merge: true, mergeHead: head, mergeBase, checkedOut: 'd'.repeat(40) } : { merge: false, checkedOut: head }) }],
 })
 const carriedSummary = (project: ReturnType<typeof reviewed>, head: string) => (JSON.parse(readFileSync(join(assessmentFolder(project.root, TARGET, head), 'summary.json'), 'utf8')) as AssessmentSummary).carried
 

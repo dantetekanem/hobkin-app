@@ -51,8 +51,9 @@ export function checksPending(checks: HostedChecks): boolean {
 /**
  * What CI's jobs say of each of `files` at exactly `head`, as results that stand for a run of the file on that commit's
  * content (spec 098). Only a file a job's log names counts: a whole suite that passed names none, and a runner's whole
- * suite can leave folders out, such as Rails' system tests, or run in one package of several. A job that tested a pull
- * request's merge with its base tested other content, unless `head` already holds that base (`held`, the bases it holds).
+ * suite can leave folders out, such as Rails' system tests, or run in one package of several. Only a job whose log shows
+ * its checkout ending on `head` ran on it; one that tested a pull request's merge of `head` with its base ran on other
+ * content, unless `head` already holds that base (`held`, the bases it holds). A log cut before its checkout says none.
  * A pass stands only when every CI check at the commit completed and none ended badly, since a job whose log was not read
  * could have failed the same file, and when no job's word is that the file failed. A failure is kept from a job that
  * failed or ran out of time. Nothing from results that are not complete results of that commit. Pure.
@@ -61,7 +62,8 @@ export function receiptsAtHead(checks: HostedChecks, head: string, files: readon
   if (!completeAt(checks, head)) return []
   const named = { wholeSuites: false }
   const jobs = checks.ci ?? []
-  const ofHead = jobs.filter((job) => job.merge === false || (job.merge === true && job.mergeBase !== undefined && held.has(job.mergeBase)))
+  // A job ran on the commit's own content when its checkout ended on it, or on a pull request's merge of it with a base it holds.
+  const ofHead = jobs.filter((job) => job.checkedOut === head || (job.merge === true && job.mergeHead === head && job.mergeBase !== undefined && held.has(job.mergeBase)))
   // Any job's word that a file failed stands against a pass of it, whatever became of that job, whatever it checked out, and before it ends.
   const anyJob = jobs.map((job) => ({ ...job, conclusion: job.conclusion ?? 'in_progress' }))
   const failedSomewhere = new Set(receiptsOf(anyJob, files, named).flatMap((receipt) => (receipt.outcome === 'failed' ? [receipt.path] : [])))

@@ -55,7 +55,7 @@ describe('checksPending', () => {
 
 describe('receiptsAtHead', () => {
   const URL = 'https://github.com/o/r/actions/runs/1/job/7'
-  const job = (name: string, conclusion: string | null, files: CiJob['files'], wholeSuites: CiJob['wholeSuites'] = [], tested: Pick<CiJob, 'merge' | 'mergeBase'> = { merge: false }): CiJob => ({ name, url: `${URL}/${name}`, conclusion, files, wholeSuites, ...tested })
+  const job = (name: string, conclusion: string | null, files: CiJob['files'], wholeSuites: CiJob['wholeSuites'] = [], tested: Pick<CiJob, 'merge' | 'mergeHead' | 'mergeBase' | 'checkedOut'> = { merge: false, checkedOut: HEAD }): CiJob => ({ name, url: `${URL}/${name}`, conclusion, files, wholeSuites, ...tested })
   const ran = (path: string, outcome: 'passed' | 'failed' = 'passed') => ({ path, outcome })
   const TESTS = ['test/total.test.js', 'test/tax.test.js', 'test/models/cart_test.rb']
   const green = hosted([check('test')], { ci: [job('test', 'success', [ran('test/total.test.js')])] })
@@ -80,12 +80,17 @@ describe('receiptsAtHead', () => {
 
   it("takes a job that tested a pull request's merge with its base as a run of the commit only where the commit holds that base", () => {
     const BASE = 'c'.repeat(40)
-    const merged = (tested: Pick<CiJob, 'merge' | 'mergeBase'>) => hosted([check('test')], { ci: [job('test', 'success', [{ path: 'test/total.test.js', outcome: 'passed' }], [], tested)] })
-    assert.deepEqual(passedAtHead(merged({ merge: true, mergeBase: BASE }), HEAD, TESTS), [], 'a merge with a base the commit does not hold is other content')
-    assert.deepEqual(passedAtHead(merged({ merge: true, mergeBase: BASE }), HEAD, TESTS, new Set([BASE])).map((receipt) => receipt.path), ['test/total.test.js'], 'a merge with a base the commit holds is the commit itself')
-    assert.deepEqual(passedAtHead(merged({ merge: true }), HEAD, TESTS, new Set([BASE])), [], 'a merge whose base the log does not name')
+    const merged = (tested: Pick<CiJob, 'merge' | 'mergeHead' | 'mergeBase' | 'checkedOut'>) => hosted([check('test')], { ci: [job('test', 'success', [{ path: 'test/total.test.js', outcome: 'passed' }], [], tested)] })
+    const MERGED = 'd'.repeat(40)
+    const ofHead = { merge: true, mergeHead: HEAD, mergeBase: BASE, checkedOut: MERGED }
+    assert.deepEqual(passedAtHead(merged(ofHead), HEAD, TESTS), [], 'a merge with a base the commit does not hold is other content')
+    assert.deepEqual(passedAtHead(merged(ofHead), HEAD, TESTS, new Set([BASE])).map((receipt) => receipt.path), ['test/total.test.js'], 'a merge with a base the commit holds is the commit itself')
+    assert.deepEqual(passedAtHead(merged({ ...ofHead, mergeHead: OTHER }), HEAD, TESTS, new Set([BASE])), [], 'a merge of another head')
+    assert.deepEqual(passedAtHead(merged({ merge: true, checkedOut: MERGED }), HEAD, TESTS, new Set([BASE])), [], 'a merge whose base the log does not name')
+    assert.deepEqual(passedAtHead(merged({ merge: false }), HEAD, TESTS), [], 'a job whose checkout the log does not show, such as one cut short')
+    assert.deepEqual(passedAtHead(merged({ merge: false, checkedOut: OTHER }), HEAD, TESTS), [], 'a job that checked out another commit')
     assert.deepEqual(passedAtHead(merged({}), HEAD, TESTS), [], 'a job read before what it checked out was asked')
-    const failed = hosted([check('test', 'failure')], { ci: [job('test', 'failure', [{ path: 'test/total.test.js', outcome: 'failed' }], [], { merge: true, mergeBase: BASE })] })
+    const failed = hosted([check('test', 'failure')], { ci: [job('test', 'failure', [{ path: 'test/total.test.js', outcome: 'failed' }], [], { merge: true, mergeHead: HEAD, mergeBase: BASE, checkedOut: MERGED })] })
     assert.deepEqual(receiptsAtHead(failed, HEAD, TESTS), [], "a merge's failure is not the commit's either")
   })
 
