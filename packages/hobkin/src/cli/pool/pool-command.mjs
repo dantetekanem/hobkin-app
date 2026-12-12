@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { runPoolCheck } from './check.mjs';
 import { refreshMachines, requestCancel, tickPool } from './coordinator.mjs';
 import { readJob, readJobs } from './jobs.mjs';
 import { listMachines, pairByAddress, pairMachine, removeMachine, revokeMachine, setLine, setSlots } from './machines.mjs';
@@ -30,6 +31,10 @@ const USAGE = `hobkin pool  manage paired workers on this Mac, as JSON
   job <id>                               one job: where it is, why it waits, its result and its patch file
   cancel <id>                            ask a job to stop; it stays pending until its machine confirms
   tick                                   run one turn of the pool now, as the running hobkin does every second
+  check <machine> --project <slug> --check <name> --revision <commit>
+                                         run one of the machine's own named checks on one whole commit, in its isolated
+                                         runner, and keep its pass or fail as pool evidence for the commit's tree; exit 0
+                                         only when it passed. Its worker sets its checks with hobkin worker check
 
 Choose a paired machine per job with session --machine <name|any>; pairing does not send a job or guarantee live availability.
 Open the native tile with hobkin open settings --section compute. The native Remove action shows Confirm removal and Cancel.
@@ -57,7 +62,9 @@ const summary = ({ id, title, state, machine, pin, reason, createdAt, endedAt, c
   ...(revision ? { revision } : {}), ...(cancel ? { cancel: cancel.state } : {}), ...(contact?.lost ? { contactLost: contact.since } : {}),
 });
 
-export async function runPoolCommand(root, args, { output = process.stdout, link, now = Date.now } = {}) {
+const CHECK_USAGE = 'Usage: hobkin pool check <machine> --project <slug> --check <name> --revision <commit>';
+
+export async function runPoolCommand(root, args, { output = process.stdout, link, now = Date.now, pollMs, patienceMs, signal } = {}) {
   const [command = 'list', ...words] = args;
   const print = value => output.write(`${JSON.stringify(value, null, 2)}\n`);
   const linkOption = link ? { link } : {};
@@ -125,6 +132,14 @@ export async function runPoolCommand(root, args, { output = process.stdout, link
     case 'cancel':
       print(requestCancel(root, one(words, 'a job\'s id'), { now: now() }));
       return 0;
+    case 'check': {
+      const { flags, rest } = flagsOf(words, ['--project', '--check', '--revision']);
+      if (rest.length !== 1 || flags.project === undefined || flags.check === undefined || flags.revision === undefined) throw Error(CHECK_USAGE);
+      const answer = await runPoolCheck(root, { machine: rest[0], project: flags.project, check: flags.check, revision: flags.revision },
+        { ...linkOption, now, ...(pollMs === undefined ? {} : { pollMs }), ...(patienceMs === undefined ? {} : { patienceMs }), ...(signal ? { signal } : {}) });
+      print(answer);
+      return answer.outcome === 'passed' ? 0 : 1;
+    }
     case 'tick': {
       if (words.length) throw Error('hobkin pool tick takes nothing more.');
       const turn = await tickPool({ root, ...linkOption, now: now(), pollMs: 0 });

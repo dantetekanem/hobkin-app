@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOBKIN_VERSION } from '../version.mjs';
 import { TEST_CHAT, WORKSPACE_CHAT, isChatKind, authenticatedRequest, fingerprint, pairingGeneration, signReply, validProfile } from './profile-wire.mjs';
-import { PROFILE_OPS, MOST_PATCH_BYTES, refusal, sameDigest, tokenHash } from './protocol.mjs';
-import { INTERRUPTED, JOB_FILES, capabilitiesOf, readyTestImage, isEnded, jobFolder, modelAllowed, readConfig, readHead, readPairing, stamp, toolsOf, withJobStore, withWorkerLock, writePairing, writePrivate } from './worker-home.mjs';
+import { PROFILE_OPS, MOST_PATCH_BYTES, SHA256, refusal, sameDigest, tokenHash, validTestImage } from './protocol.mjs';
+import { INTERRUPTED, JOB_FILES, capabilitiesOf, checkDigest, checkNames, checkOf, readyTestImage, isEnded, jobFolder, modelAllowed, readConfig, readHead, readPairing, stamp, toolsOf, withJobStore, withWorkerLock, writePairing, writePrivate } from './worker-home.mjs';
 
 /**
  * A worker's answer to each op of the pool protocol (085-compute-pool), one function per op. `hello` and `pair` answer
@@ -25,13 +25,17 @@ const CANCEL_WAIT_MS = 3000;
 const CANCEL_POLL_MS = 50;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-/** What a coordinator reads of a job: never its brief, report or patch. A job in the line says how many wait ahead of it. */
-export const publicJob = ({ id, title, state, acceptedAt, startedAt, endedAt, executions, revision, tools, error, cancel, fingerprint, sessionId, ahead }) =>
+/**
+ * What a coordinator reads of a job: never its brief, report or patch. A job in the line says how many wait ahead of it.
+ * A named check says which check it is, and never the command it runs.
+ */
+export const publicJob = ({ id, title, state, acceptedAt, startedAt, endedAt, executions, revision, tools, error, cancel, fingerprint, sessionId, ahead, check }) =>
   ({ id, title, state, acceptedAt, startedAt, endedAt, executions, revision, tools, error, cancel, ...(fingerprint ? { fingerprint, sessionId: sessionId ?? null } : {}),
-    ...(state === WAITING ? { ahead: ahead ?? 0 } : {}) });
+    ...(state === WAITING ? { ahead: ahead ?? 0 } : {}), ...(check ? { check: { project: check.project, name: check.name } } : {}) });
 
 const receiptOf = job => ({ jobId: job.id, state: job.state, acceptedAt: job.acceptedAt, ...(job.fingerprint ? { fingerprint: job.fingerprint } : {}),
-  ...(job.state === WAITING ? { ahead: job.ahead ?? 0 } : {}) });
+  ...(job.state === WAITING ? { ahead: job.ahead ?? 0 } : {}),
+  ...(job.check ? { check: { project: job.check.project, name: job.check.name, timeoutMs: job.check.timeoutMs, outputBytes: job.check.outputBytes } } : {}) });
 const byAcceptance = (a, b) => a.acceptedAt.localeCompare(b.acceptedAt) || a.id.localeCompare(b.id);
 
 /** Whether anything is left of a runner's process group: the runner, its agent or what the agent started. */
@@ -184,13 +188,16 @@ function unpair({ home }, { coordinator }) {
   });
 }
 
-/** The job's folder, private, with its brief and the source that came with it. One an earlier failed accept left goes first. */
+/**
+ * The job's folder, private, with its brief and the source that came with it. One an earlier failed accept left goes
+ * first. A named check has no brief: the worker's own settings say what it runs.
+ */
 function makeFolder(home, job, source) {
   const folder = jobFolder(home, job.id);
   mkdirSync(join(home, 'jobs'), { recursive: true, mode: 0o700 });
   if (!job.profile) rmSync(folder, { recursive: true, force: true });
   mkdirSync(folder, { mode: 0o700 });
-  writePrivate(join(folder, JOB_FILES.brief), job.brief);
+  if (job.brief !== undefined) writePrivate(join(folder, JOB_FILES.brief), job.brief);
   if (source) writePrivate(join(folder, JOB_FILES.source), source);
 }
 
@@ -231,7 +238,7 @@ async function accept(context, { coordinator, job, fingerprint: hash, workerId, 
     const jobs = await settledJobs(store, context);
     const known = jobs[job.id];
     if (known) {
-      return mine(jobs, coordinator, job.id) && (hash ?? null) === (known.fingerprint ?? null)
+      return mine(jobs, coordinator, job.id) && !known.check && (hash ?? null) === (known.fingerprint ?? null)
         && (job.profile?.kind !== TEST_CHAT || known.testImage === readyImage)
         && (![WORKSPACE_CHAT, TEST_CHAT].includes(job.profile?.kind) || known.sourceDigest === (bundle?.sha256 ?? null))
         ? { ok: true, duplicate: true, receipt: receiptOf(placed(jobs, coordinator, job.id)) }
@@ -317,6 +324,8 @@ function patchOf(file, { base, files }, protectedJob) {
 /** What an ended job left, read from the files its runner wrote before it recorded the end, so the same every time. */
 function resultOf(home, job) {
   const folder = jobFolder(home, job.id);
+  // A named check left its answer, or nothing when it never ran to one: never a report or a patch.
+  if (job.check) return { outcome: job.state, error: job.error, check: job.result?.check ? JSON.parse(readFileSync(join(folder, JOB_FILES.check), 'utf8')) : null };
   return {
     outcome: job.state,
     text: job.result ? readFileSync(join(folder, JOB_FILES.report), 'utf8') : '',
@@ -392,7 +401,85 @@ async function cancel(context, { coordinator, jobId, stillPaired }) {
   return { ok: true, job: publicJob(job) };
 }
 
-const BY_TOKEN = { unpair, accept, status, result, cancel, list, withdraw };
+/**
+ * Why this worker's isolated runner runs no check now, or null when it is ready (098-check-evidence). Only the runner the
+ * worker verified when it was enabled counts: with none set, or one that no longer answers as it did then, a check is
+ * refused and nothing runs on the machine in its place.
+ */
+async function runnerProblem(config, checkImage) {
+  if (!validTestImage(config?.testImage) || !SHA256.test(config.testImageProof ?? '')) {
+    return 'This worker has no isolated runner, so it runs no check. Its user enables one with hobkin worker init --test-image. Nothing ran.';
+  }
+  let ready = false;
+  try {
+    const probe = checkImage ?? (await import('./project-runner.mjs')).testImageReady;
+    ready = await probe(config.testImage, config.testImageProof);
+  } catch {
+    ready = false;
+  }
+  return ready === true ? null
+    : 'This worker\'s isolated runner is not ready: it no longer answers as it did when it was enabled, so it runs no check. Nothing ran.';
+}
+
+/**
+ * Takes one of the worker's own named checks (098-check-evidence): its project, its name, one commit and that commit's
+ * bundle. The command, its folder and its limits are the worker's, read from its settings now and kept with the job, so
+ * the runner can tell when they changed before it began. The same request again, as after a lost answer, gets its receipt
+ * and starts nothing; anything else under the same id is refused. A check needs the isolated runner and a free slot, and
+ * never waits in the line.
+ */
+async function takeCheck(context, { coordinator, job, source: bundle, slots }, source) {
+  const { home, env, now, launchRunner = startRunner } = context;
+  // Asking the engine takes a while, so it happens before the lock, and what it answered for is checked again under it.
+  const asked = readConfig(home);
+  const unready = await runnerProblem(asked, context.checkImage);
+  return withJobStore(home, async store => {
+    const jobs = await settledJobs(store, context);
+    const known = jobs[job.id];
+    if (known) {
+      const same = mine(jobs, coordinator, job.id) && known.check?.project === job.project && known.check.name === job.check
+        && known.revision === job.revision && known.check.sourceDigest === bundle.sha256;
+      return same ? { ok: true, duplicate: true, receipt: receiptOf(placed(jobs, coordinator, job.id)) }
+        : refusal('bad-request', 'This job id already belongs to another coordinator, check or input.');
+    }
+    if (unready) return refusal('no-runner', unready);
+    const config = readConfig(home);
+    if (config.testImage !== asked.testImage || config.testImageProof !== asked.testImageProof) {
+      return refusal('no-runner', 'This worker\'s isolated runner changed while it was being asked for. Nothing ran.');
+    }
+    const check = checkOf(config, job.project, job.check);
+    if (!check) {
+      const names = checkNames(config, job.project);
+      const runs = names.length ? `It runs these for ${job.project}: ${names.join(', ')}.` : `It runs none for ${job.project}.`;
+      return refusal('unknown-check', `This worker keeps no check named ${job.check} for ${job.project}. ${runs} Nothing ran.`);
+    }
+    const busy = Object.values(jobs).filter(other => HOLDING.includes(other.state)).length;
+    const room = Math.min(config.slots, slots);
+    const waiting = lineOf(jobs).length;
+    if (busy >= room || waiting) {
+      return refusal('no-slot', `Every slot on this worker is busy (${busy} of ${room})${waiting ? ` and ${waiting} job${waiting === 1 ? '' : 's'} wait in its line` : ''}, so the check was not taken. Nothing ran.`);
+    }
+    makeFolder(home, { id: job.id }, source);
+    const record = {
+      id: job.id, title: `Check ${job.check} of ${job.project}`, coordinator: coordinator.id, state: 'accepted', acceptedAt: stamp(now), startedAt: null, endedAt: null,
+      executions: 0, revision: job.revision, tools: [], model: null, effort: null, error: null, cancel: null, runner: null, result: null,
+      check: { project: job.project, name: job.check, timeoutMs: check.timeoutMs, outputBytes: check.outputBytes, digest: checkDigest(check),
+        testImage: config.testImage, testImageProof: config.testImageProof, sourceDigest: bundle.sha256 },
+    };
+    try {
+      // The runner waits for this lock, so it reads the record with its pid in it.
+      record.runner = { pid: launchRunner(home, job.id, env) };
+      await store.change(doc => { doc.jobs[job.id] = record; });
+    } catch (error) {
+      if (record.runner) stopGroup(record.runner.pid);
+      rmSync(jobFolder(home, job.id), { recursive: true, force: true });
+      throw error;
+    }
+    return { ok: true, duplicate: false, receipt: receiptOf(record) };
+  });
+}
+
+const BY_TOKEN = { unpair, accept, status, result, cancel, list, withdraw, check: takeCheck };
 
 async function answerProfile(context, header, source) {
   const { home, config } = context;

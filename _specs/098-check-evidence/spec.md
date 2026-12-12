@@ -108,7 +108,7 @@ The user, 2026-12-11: "the review part also need understanding, there is a dupli
 - A8. `packages/hobkin/test/cli-work-proof-lane.test.mjs` › "a candidate tree already answered is not checked again"
 - A9. `packages/change-review/test/proof.test.ts` › "a test file CI passed at head is not run again, and its probes still run"
 - A10. `host/test/review-carry.test.ts` › "a new commit whose CI passed carries with no test run"
-- A11. `packages/hobkin/test/pool-check.test.mjs` › "a named check returns its exit code, output and tree, and is kept as pool evidence"
+- A11. `packages/hobkin/test/pool-check.test.mjs` › "a named check returns its exit code, output and tree, and is kept as pool evidence", › "a worker with no isolated runner refuses, and nothing runs on the machine in its place" and › "a name the worker does not keep refuses"; check: `hobkin proof check _specs/tla/pool/PoolCheck.tla --head <head>` ends `holds` with `counts: true` and `proof.proved: true`.
 - A12. check: `hobkin proof check _specs/tla/work/CheckEvidence.tla --head <head>` ends `holds` with `counts: true` and `proof.proved: true`.
 
 ## Steps
@@ -119,7 +119,7 @@ The user, 2026-12-11: "the review part also need understanding, there is a dupli
 - [x] S4 (A7). The pulse writes the runs it sees.
 - [ ] S5 (A8). The proof lane reads and writes.
 - [x] S6 (A9, A10). Change Review's run at head and the carry.
-- [ ] S7 (A11). `hobkin pool check`, by `085`'s rules.
+- [x] S7 (A11). `hobkin pool check`, by `085`'s rules.
 - [ ] S8 (A11). A real check on the paired machine, after its isolated runner is installed.
 
 ## Open questions

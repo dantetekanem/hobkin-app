@@ -6,7 +6,8 @@ import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { createRegistry, defineDoc, Harness } from '@earendil-works/pi-durable';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
 import { CAPABILITIES, TEST_CHAT } from './profile-wire.mjs';
-import { MACHINE_NAME, REFUSALS, SHA256, TOOL, UUID, validTestImage, WORKER_ENDED, newId, newPairingCode, tokenHash } from './protocol.mjs';
+import { CHECK_NAME, CHECK_OUTPUT_BYTES, CHECK_PROJECT, CHECK_WALL_MS, MACHINE_NAME, MOST_CHECK_OUTPUT_BYTES, MOST_CHECK_WALL_MS, REFUSALS, SHA256, TOOL, UUID,
+  newId, newPairingCode, safeRelative, sha256, tokenHash, validTestImage, WORKER_ENDED } from './protocol.mjs';
 
 /**
  * A worker's home (085-compute-pool), `~/.hobkin-worker` by default: who the machine is and what it runs
@@ -76,6 +77,8 @@ export const JOB_FILES = Object.freeze({
   stderr: 'agent.err',
   report: 'report.txt',
   patch: 'result.patch',
+  // A named check's answer (098-check-evidence): its exit code, the end of its output and the tree it ran on.
+  check: 'check.json',
 });
 
 export const isEnded = job => WORKER_ENDED.includes(job?.state);
@@ -157,6 +160,62 @@ export function readTail(file, most) {
   }
 }
 
+/**
+ * The named checks a worker runs (098-check-evidence), kept in its own settings by its own user and never sent to it: by
+ * project, then by name, each a command as words, never a shell line, the folder it starts in, and its time and output
+ * limits up to the ceiling. A setting at its default is left out, so the file says only what was chosen.
+ */
+const CHECK_FIELDS = ['command', 'cwd', 'timeoutMs', 'outputBytes'];
+const MOST_CHECKS = 64;
+const isPlain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+/** A command as the isolated runner takes one: up to 128 words and 16 KiB, its program first and never an option. */
+export const commandOk = command => Array.isArray(command) && command.length > 0 && command.length <= 128
+  && command.every(word => typeof word === 'string' && word.length <= 4096 && !word.includes('\0'))
+  && Boolean(command[0]) && !command[0].startsWith('-') && Buffer.byteLength(command.join('\0')) <= 16_384;
+const checkOk = check => isPlain(check) && Object.keys(check).every(key => CHECK_FIELDS.includes(key)) && commandOk(check.command)
+  && (check.cwd === undefined || safeRelative(check.cwd))
+  && (check.timeoutMs === undefined || (Number.isSafeInteger(check.timeoutMs) && check.timeoutMs >= 1000 && check.timeoutMs <= MOST_CHECK_WALL_MS))
+  && (check.outputBytes === undefined || (Number.isSafeInteger(check.outputBytes) && check.outputBytes >= 1024 && check.outputBytes <= MOST_CHECK_OUTPUT_BYTES));
+
+function checksProblem(checks) {
+  if (!isPlain(checks) || Object.keys(checks).length > MOST_CHECKS) return 'checks';
+  for (const [project, named] of Object.entries(checks)) {
+    if (!CHECK_PROJECT.test(project) || !isPlain(named) || Object.keys(named).length > MOST_CHECKS) return `checks.${project}`;
+    for (const [name, check] of Object.entries(named)) if (!CHECK_NAME.test(name) || !checkOk(check)) return `checks.${project}.${name}`;
+  }
+  return null;
+}
+
+/** A check with every setting filled in, as it runs. */
+const fullCheck = ({ command, cwd = '.', timeoutMs = CHECK_WALL_MS, outputBytes = CHECK_OUTPUT_BYTES }) => ({ command: [...command], cwd, timeoutMs, outputBytes });
+
+/** The names a worker keeps checks under for one project, as its own settings hold them: never anything a plain object inherits. */
+const namedOf = (checks, project) => (isPlain(checks) && Object.hasOwn(checks, project) ? checks[project] : {});
+export const checkNames = (config, project) => Object.keys(namedOf(config?.checks, project)).sort();
+
+/** One of the worker's checks as it runs, or null when the worker keeps none by that name for that project. */
+export function checkOf(config, project, name) {
+  const named = namedOf(config?.checks, project);
+  return Object.hasOwn(named, name) ? fullCheck(named[name]) : null;
+}
+
+/** What a check is, as one digest: a check whose command, folder or limits changed after a job took it is another check. */
+export const checkDigest = check => sha256(JSON.stringify(Object.values(fullCheck(check))));
+
+/** Every check the worker keeps, each in full, by project and then by name. */
+export function checksView(config) {
+  const sorted = object => Object.keys(object ?? {}).sort();
+  return Object.fromEntries(sorted(config?.checks).map(project => [project,
+    Object.fromEntries(sorted(config.checks[project]).map(name => [name, fullCheck(config.checks[project][name])]))]));
+}
+
+/** A check as the settings keep it: only what differs from the defaults. */
+function storedCheck(check) {
+  const { command, cwd, timeoutMs, outputBytes } = fullCheck(check);
+  return { command, ...(cwd !== '.' ? { cwd } : {}), ...(timeoutMs !== CHECK_WALL_MS ? { timeoutMs } : {}),
+    ...(outputBytes !== CHECK_OUTPUT_BYTES ? { outputBytes } : {}) };
+}
+
 function configProblem(config) {
   if (!UUID.test(config?.workerId ?? '')) return 'workerId';
   if (!MACHINE_NAME.test(config.name ?? '')) return 'name';
@@ -168,6 +227,7 @@ function configProblem(config) {
   const { command, model } = config.agent ?? {};
   if (!Array.isArray(command) || !command.length || !command.every(word => typeof word === 'string' && word)) return 'agent.command';
   if (model !== undefined && (typeof model !== 'string' || !model || model.length > 200)) return 'agent.model';
+  if (config.checks !== undefined) return checksProblem(config.checks);
   return null;
 }
 
@@ -194,6 +254,8 @@ function configOf(before, change, verifiedProof) {
     slots: change.slots ?? before?.slots ?? 1,
     tools: change.tools ?? before?.tools ?? 'detect',
     agent: { command: Array.isArray(command) ? [...command] : command, ...(model ? { model } : {}) },
+    // Changing anything else keeps the checks the worker's user set.
+    ...(before?.checks !== undefined ? { checks: before.checks } : {}),
   };
 }
 
@@ -240,6 +302,35 @@ export async function initWorker(home, change = {}, { now = Date.now, random, ve
     writeJson(join(home, CONFIG), config);
     writePairing(home, pairing);
     return { config, pairingCode, paired: Boolean(pairing.coordinator) };
+  });
+}
+
+/**
+ * `hobkin worker check <project> <name>`: sets one of the worker's named checks, or takes it off with `check` null, under
+ * the home's lock, and returns the settings it wrote. A project left with no check goes, and so does an empty list. Nothing
+ * is written when the result would not hold up, or when there is no such check to take off.
+ */
+export async function setCheck(home, project, name, check) {
+  if (!CHECK_PROJECT.test(project ?? '')) throw Error('A check belongs to a project by hobkin\'s short name for it: lowercase letters, digits and dashes, such as api.');
+  if (!CHECK_NAME.test(name ?? '')) throw Error('A check\'s name is letters, digits, dots, dashes and underscores, up to 64 characters, such as test.');
+  if (check !== null && !checkOk(check)) throw Error('A check needs its command as words, a folder inside the project, at most 30 minutes and at most 256 KiB of output.');
+  return withWorkerLock(home, () => {
+    const before = readConfig(home);
+    if (!before) throw Error(REFUSALS['not-initialized']);
+    const checks = structuredClone(before.checks ?? {});
+    const named = { ...namedOf(checks, project) };
+    if (check === null) {
+      if (!Object.hasOwn(named, name)) throw Error(`This worker keeps no check named ${name} for ${project}.`);
+      delete named[name];
+    } else named[name] = storedCheck(check);
+    if (Object.keys(named).length) checks[project] = named;
+    else delete checks[project];
+    const { checks: _old, ...rest } = before;
+    const config = { ...rest, ...(Object.keys(checks).length ? { checks } : {}) };
+    const problem = configProblem(config);
+    if (problem) throw Error(`Invalid ${problem}.`);
+    writeJson(join(home, CONFIG), config);
+    return config;
   });
 }
 

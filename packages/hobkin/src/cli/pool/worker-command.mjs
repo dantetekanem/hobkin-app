@@ -1,5 +1,5 @@
-import { JOB_ID, MACHINE_NAME, REFUSALS, TOOL, encodeReply, readRequest, refusal } from './protocol.mjs';
-import { capabilitiesOf, readyTestImage, initWorker, readConfig, readPairing, toolsOf, workerHomeOf } from './worker-home.mjs';
+import { CHECK_NAME, CHECK_PROJECT, JOB_ID, MACHINE_NAME, REFUSALS, TOOL, encodeReply, readRequest, refusal, safeRelative } from './protocol.mjs';
+import { capabilitiesOf, checksView, commandOk, readyTestImage, initWorker, readConfig, readPairing, setCheck, toolsOf, workerHomeOf } from './worker-home.mjs';
 import { answerOp } from './worker-ops.mjs';
 import { runJob } from './worker-runner.mjs';
 
@@ -19,12 +19,18 @@ const USAGE = `Usage: hobkin worker <command> [--home folder]
        enabling isolated tests for new testing chats. A failed self-test leaves the configuration alone; off disables tests.
        --profiles off disables those roles. A fixed model must match exactly.
   show  print the worker and whether a coordinator holds it, never a secret
+  check [<project> <name> --command '["bun","test"]' [--cwd folder] [--seconds n] [--output-kib n] | <project> <name> --off]
+       list the named checks this worker runs for the Mac's hobkin pool check, or set or take off one of them. Only a
+       name ever comes over the wire: the command is this machine's own, run in the isolated runner --test-image enabled,
+       from the folder inside the project, for up to --seconds (120 unless set, at most 1800, 30 minutes) and keeping the
+       last --output-kib of what it prints (64 unless set, at most 256 KiB). A worker with no isolated runner runs none.
   op    answer one request from the coordinator, read on stdin, as the Mac sends it over SSH
 The home is ~/.hobkin-worker unless --home or HOBKIN_WORKER_HOME names another. Run it as an unprivileged user, never as root.
 `;
 
-const VALUE_FLAGS = { init: ['--home', '--name', '--slots', '--tools', '--agent', '--model', '--profiles', '--test-image'], show: ['--home'], op: ['--home'], run: ['--home'] };
-const SWITCHES = { init: ['--new-code', '--reset'] };
+const VALUE_FLAGS = { init: ['--home', '--name', '--slots', '--tools', '--agent', '--model', '--profiles', '--test-image'], show: ['--home'], op: ['--home'], run: ['--home'],
+  check: ['--home', '--command', '--cwd', '--seconds', '--output-kib'] };
+const SWITCHES = { init: ['--new-code', '--reset'], check: ['--off'] };
 
 /** A command's flags and the words that are not flags. A flag that takes a value takes the next word, which may be ''. */
 function parseFlags(action, words) {
@@ -109,7 +115,66 @@ async function show({ flags }, { output, env }) {
   print(output, {
     workerId: config.workerId, name: config.name, home, slots: config.slots, tools: toolsOf(config, env), detectsTools: config.tools === 'detect',
     agent: config.agent, profiles: config.profiles ?? 'default', testImage: config.testImage ?? null, capabilities: capabilitiesOf(config, await readyTestImage(config)), paired: Boolean(pairing.coordinator), open: !pairing.coordinator && Boolean(pairing.code && !pairing.code.usedAt),
+    checks: checksView(config),
   });
+  return 0;
+}
+
+const CHECK_USAGE = 'Usage: hobkin worker check [<project> <name> --command \'["bun","test"]\' [--cwd folder] [--seconds n] [--output-kib n] | <project> <name> --off] [--home folder]';
+
+/** The check `check`'s flags describe, each checked before anything is touched. */
+function checkFrom(flags) {
+  let command;
+  try {
+    command = JSON.parse(flags.command);
+  } catch {
+    command = null;
+  }
+  if (!commandOk(command)) {
+    throw Error('--command takes the check\'s command as a JSON array of words, its program first, such as ["bun","test"]. It never runs through a shell.');
+  }
+  const check = { command };
+  if (flags.cwd !== undefined) {
+    if (!safeRelative(flags.cwd)) throw Error('--cwd takes a folder inside the project, such as packages/app, with no .. and no leading /.');
+    check.cwd = flags.cwd;
+  }
+  if (flags.seconds !== undefined) {
+    if (!/^[1-9][0-9]{0,3}$/.test(flags.seconds) || Number(flags.seconds) > 1800) throw Error('--seconds takes a whole number from 1 to 1800: a check runs for at most 30 minutes.');
+    check.timeoutMs = Number(flags.seconds) * 1000;
+  }
+  if (flags['output-kib'] !== undefined) {
+    if (!/^[1-9][0-9]{0,2}$/.test(flags['output-kib']) || Number(flags['output-kib']) > 256) throw Error('--output-kib takes a whole number from 1 to 256: a check keeps at most 256 KiB of its output.');
+    check.outputBytes = Number(flags['output-kib']) * 1024;
+  }
+  return check;
+}
+
+/**
+ * `hobkin worker check` (098-check-evidence): the checks this worker runs when the Mac asks for one by name. With no
+ * words it lists them; with a project and a name it sets that check from `--command` and its limits, or takes it off with
+ * `--off`. Either way it prints whether the isolated runner is set and every check in full.
+ */
+async function check({ flags, rest }, { output, env }) {
+  const home = workerHomeOf(flags.home, env);
+  const changing = rest.length > 0 || ['command', 'cwd', 'seconds', 'output-kib', 'off'].some(flag => flags[flag] !== undefined);
+  let config;
+  if (!changing) {
+    config = readConfig(home);
+    if (!config) throw Error(REFUSALS['not-initialized']);
+  } else {
+    const [project, name] = rest;
+    if (rest.length !== 2) throw Error(CHECK_USAGE);
+    if (!CHECK_PROJECT.test(project)) throw Error(`${project} is no project name: hobkin's short name for it is lowercase letters, digits and dashes, such as api.`);
+    if (!CHECK_NAME.test(name)) throw Error(`${name} is no check name: letters, digits, dots, dashes and underscores, up to 64 characters, such as test.`);
+    if (flags.off) {
+      if (['command', 'cwd', 'seconds', 'output-kib'].some(flag => flags[flag] !== undefined)) throw Error('--off takes the check off and takes no other option.');
+      config = await setCheck(home, project, name, null);
+    } else {
+      if (flags.command === undefined) throw Error(`Give the check's command with --command, such as --command '["bun","test"]', or take it off with --off. ${CHECK_USAGE}`);
+      config = await setCheck(home, project, name, checkFrom(flags));
+    }
+  }
+  print(output, { runner: config.testImage ? 'on' : 'off', checks: checksView(config) });
   return 0;
 }
 
@@ -168,7 +233,7 @@ export async function runWorkerCommand(args, { input = process.stdin, output = p
     output.write(USAGE);
     return 0;
   }
-  const commands = { init, show, run };
+  const commands = { init, show, run, check };
   if (!Object.hasOwn(commands, action)) {
     errors.write(`hobkin worker has no command ${action}.\n${USAGE}`);
     return 1;
