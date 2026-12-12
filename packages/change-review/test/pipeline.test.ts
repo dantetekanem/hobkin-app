@@ -1217,7 +1217,7 @@ const jobRanTotal = (at: string, conclusion: string | null): HostedChecks => ({
   headSha: at,
   truncated: false,
   checks: [{ name: 'test', status: conclusion === null ? 'in_progress' : 'completed', conclusion, headSha: at }],
-  ci: [{ name: 'test', url: CI_JOB_PAGE, conclusion, files: [{ path: 'test/total.test.js', outcome: 'passed' }], wholeSuites: [] }],
+  ci: [{ name: 'test', url: CI_JOB_PAGE, conclusion, files: [{ path: 'test/total.test.js', outcome: 'passed' }], wholeSuites: [], merge: false }],
 })
 
 test('a review that checks once does not run at head the test file CI passed at this commit, says where it passed, and rates the change as when it runs every test', async (t) => {

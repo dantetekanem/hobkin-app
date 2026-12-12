@@ -38,6 +38,12 @@ export interface CiJob {
   conclusion: string | null
   files: { path: string; outcome: 'passed' | 'failed' }[]
   wholeSuites: CiRunner[]
+  /**
+   * Whether the job checked out a pull request's merge with its base rather than the commit itself, as GitHub's checkout
+   * writes it, and that base where the log names it (spec 098). Absent for a log read before this was asked.
+   */
+  merge?: boolean
+  mergeBase?: string
 }
 
 /** The most file paths kept from one job's log. */
@@ -130,15 +136,24 @@ function namedOutcomes(lines: readonly string[], files: readonly string[] | null
   return outcomes
 }
 
-/** A job's log read once: the test files it names with how each went, and the runners it ran whole. */
+/** The ref GitHub's checkout fetches for a pull request's merge with its base, and the merge commit's subject it prints. */
+const MERGE_REF = /\brefs\/remotes\/pull\/\d+\/merge\b/
+const MERGE_SUBJECT = /\bHEAD is now at [0-9a-f]+ Merge [0-9a-f]{40} into ([0-9a-f]{40})\b/
+
+/** A job's log read once: the test files it names with how each went, the runners it ran whole, and whether it tested a merge. */
 export function readCiJob(job: CiJobLog): CiJob {
   const lines = linesOf(job.log)
   const files = [...namedOutcomes(lines, null)].slice(0, MOST_FILES).map(([path, outcome]) => ({ path, outcome }))
-  return { name: job.name, url: job.url, conclusion: job.conclusion, files, wholeSuites: [...wholeSuites(commandsOf(lines))] }
+  const subject = lines.map((line) => MERGE_SUBJECT.exec(line)).find((found) => found !== null)
+  const merge = subject !== undefined || lines.some((line) => MERGE_REF.test(line))
+  return { name: job.name, url: job.url, conclusion: job.conclusion, files, wholeSuites: [...wholeSuites(commandsOf(lines))], merge, ...(subject ? { mergeBase: subject[1]! } : {}) }
 }
 
-/** Each test file of the review the read jobs ran, in the order the review lists them, with the job that ran it. */
-export function receiptsOf(jobs: readonly CiJob[], files: readonly string[]): CiReceipt[] {
+/**
+ * Each test file of the review the read jobs ran, in the order the review lists them, with the job that ran it. With
+ * `wholeSuites` off, only the files a log names: a whole suite's pass names none.
+ */
+export function receiptsOf(jobs: readonly CiJob[], files: readonly string[], { wholeSuites = true }: { wholeSuites?: boolean } = {}): CiReceipt[] {
   const receipts = new Map<string, CiReceipt>()
   for (const job of jobs) {
     if (job.conclusion == null) continue
@@ -147,7 +162,7 @@ export function receiptsOf(jobs: readonly CiJob[], files: readonly string[]): Ci
       const file = fileNamed(named.path, files)
       if (file && outcomes.get(file) !== 'failed') outcomes.set(file, named.outcome)
     }
-    if (job.conclusion === 'success') {
+    if (wholeSuites && job.conclusion === 'success') {
       for (const runner of job.wholeSuites) {
         for (const file of files) if (RUNS[runner](file) && !outcomes.has(file)) outcomes.set(file, 'passed')
       }

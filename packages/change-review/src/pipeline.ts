@@ -18,6 +18,7 @@ import { type EntriesOutcome, type EntriesSearch, type EntryAbove, searchEntries
 import { type EntryTestSearch, type EntryTestsOutcome, searchEntryTests } from './entrytests.ts'
 import { deriveFacts, goneAtHead, guardsPutOn, type CallerSite } from './facts.ts'
 import { gitRepo } from './git.ts'
+import { heldBases } from './held-bases.ts'
 import { applyCiPassed, passedAtHead } from './hosted-checks.ts'
 import { type ContextEntry, placesIn, readReviewAnswer, reviewRequest } from './model.ts'
 import { applyModelChecks, checkMissingModels } from './model-checks.ts'
@@ -824,12 +825,14 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     }
   }
   const referenceTests = new Set(nodes.flatMap((node) => node.reference_sites?.filter((site) => site.context.length && isTestPath(site.path)).map((site) => site.path) ?? []))
-  // What CI already ran and passed at exactly this commit, of the test files the proof would run at head (spec 098).
-  // It is read only where the project's checks are not all run again: otherwise the proof is asked as it always was.
+  // What CI already ran and passed on this commit's own content, of the test files the proof would run at head (spec 098).
+  // It is read only where the project's checks are not all run again: otherwise the proof is asked as it always was. A
+  // job that tested a pull request's merge counts only where this commit holds the base it merged.
+  const held = checksMode === 'again' ? new Set<string>() : await heldBases(cwd, head, hostedChecks)
   const leftToCi = (): Pick<ProofRequest, 'checks' | 'ciPassed'> => {
     if (checksMode === 'again') return {}
     const asked = [...new Set([...Object.values(candidates).flatMap((found) => found.map((candidate) => candidate.path)), ...changedTests, ...referenceTests])]
-    return { checks: checksMode, ciPassed: passedAtHead(hostedChecks, head, asked) }
+    return { checks: checksMode, ciPassed: passedAtHead(hostedChecks, head, asked, held) }
   }
   const proved = new Set<string>()
   const proof = await (options.proof ?? runProof)({

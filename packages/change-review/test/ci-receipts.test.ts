@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { ciReceipts, type CiJobLog } from '../src/ci-receipts.ts'
+import { ciReceipts, readCiJob, type CiJobLog } from '../src/ci-receipts.ts'
 
 /** A GitHub Actions log: every line stamped with its time, as GitHub writes them. */
 const stamped = (lines: string[]) => lines.map((line) => `2026-12-03T17:22:01.1234567Z ${line}`).join('\n')
@@ -72,5 +72,21 @@ describe('ciReceipts', () => {
     const failed = job('node-20', 'failure', ['test/a.test.js:', '(fail) a'])
     const running = job('node-18', null as unknown as string, ['test/b.test.js:', '(pass) b'])
     assert.deepEqual(ciReceipts([passed, failed, running], ['test/a.test.js', 'test/b.test.js']).map(({ path, outcome, job: name }) => [path, outcome, name]), [['test/a.test.js', 'failed', 'node-20']])
+  })
+
+  it("says whether a job checked out a pull request's merge with its base, and which base, as GitHub's checkout writes it", () => {
+    const HEAD = 'a'.repeat(40)
+    const BASE = 'c'.repeat(40)
+    const merge = readCiJob(job('test', 'success', [
+      '##[group]Checking out the ref',
+      '[command]/usr/bin/git checkout --progress --force refs/remotes/pull/12/merge',
+      `HEAD is now at 1f2e3d4 Merge ${HEAD} into ${BASE}`,
+      '##[endgroup]',
+    ]))
+    assert.deepEqual([merge.merge, merge.mergeBase], [true, BASE])
+    const nameless = readCiJob(job('test', 'success', ['[command]/usr/bin/git checkout --progress --force refs/remotes/pull/12/merge']))
+    assert.deepEqual([nameless.merge, nameless.mergeBase], [true, undefined])
+    const own = readCiJob(job('test', 'success', ['[command]/usr/bin/git checkout --progress --force -B main refs/remotes/origin/main', `HEAD is now at 1f2e3d4 Add the total`]))
+    assert.deepEqual([own.merge, own.mergeBase], [false, undefined])
   })
 })

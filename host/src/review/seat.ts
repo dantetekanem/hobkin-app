@@ -307,7 +307,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
           for (const problem of result.problems) seat.log?.(`Change review at ${request.head.slice(0, 7)}: ${problem}`)
           // What it learned of the project's test files at this commit is kept by content, whatever the choice, so no
           // other reader runs it again. Without a project hobkin can name, nothing is kept.
-          if (data && project) keepEvidence({ root: data, project, cwd: request.cwd, head: request.head, graph: result.graph, ...(hostedChecks ? { hostedChecks } : {}), ...(seat.log ? { log: seat.log } : {}) })
+          if (data && project) await keepEvidence({ root: data, project, cwd: request.cwd, head: request.head, graph: result.graph, ...(hostedChecks ? { hostedChecks } : {}), ...(seat.log ? { log: seat.log } : {}) })
           return { units: result.units, storyBy: result.storyBy, answer: result.answer }
         },
         // Told once for each run that finishes, with the review to open.
@@ -339,8 +339,8 @@ export function hostReviews(seat: ReviewSeat): Reviews {
   /**
    * A finished change's newest review carried to the commit its branch moved to, when it still holds there: in the
    * review's checkout, with the change's tests run once and no model asked (spec 058). Only a live host carries.
-   * Where the project's checks are not all run again, CI that passed at the new commit, read through the change's pull
-   * request, stands for that test run (spec 098).
+   * Where the project's checks are not all run again, each of the change's test files CI's jobs passed at the new
+   * commit, read through the change's pull request, is not run again (spec 098).
    */
   const carry = assessments
     ? async (target: Extract<ReviewTarget, { kind: 'change' }>, head: string) => {
@@ -358,8 +358,8 @@ export function hostReviews(seat: ReviewSeat): Reviews {
           head,
           scan: (base, at) => scanVicinity({ repo, base, head: at }),
           checks: data ? reviewChecks(data, target.slug) : 'again',
-          // Its check runs alone say whether CI passed there: no job's log is read for that.
-          ...(linked?.kind === 'pull' ? { hostedAt: (at: string) => pullChecks({ target: linked, head: at, gh: seat.gh, apiOf: hosts.apiOf, logs: false }) } : {}),
+          // Which test files CI passed there is what its jobs' logs name, so they are read; only asked when checks are not all run again.
+          ...(linked?.kind === 'pull' ? { hostedAt: (at: string) => pullChecks({ target: linked, head: at, gh: seat.gh, apiOf: hosts.apiOf }) } : {}),
         })
       }
     : undefined

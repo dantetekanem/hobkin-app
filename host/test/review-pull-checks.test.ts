@@ -177,7 +177,7 @@ test("reads which test files each completed GitHub Actions job ran from its log,
     { '101': '2026-12-03T17:22:01.1Z test/javascript/dialog.test.js:\n2026-12-03T17:22:01.2Z (pass) dialog > opens', '104': null },
   )
   const evidence = await pullChecks({ target: actionsTarget, head, gh })
-  assert.deepEqual(evidence.ci, [{ name: 'javascript-tests', url: 'https://github.com/owner/repo/actions/runs/1/job/101', conclusion: 'success', files: [{ path: 'test/javascript/dialog.test.js', outcome: 'passed' }], wholeSuites: [] }])
+  assert.deepEqual(evidence.ci, [{ name: 'javascript-tests', url: 'https://github.com/owner/repo/actions/runs/1/job/101', conclusion: 'success', files: [{ path: 'test/javascript/dialog.test.js', outcome: 'passed' }], wholeSuites: [], merge: false }])
   assert.deepEqual(calls, [`repos/owner/ci-logs/commits/${head}/check-runs?per_page=100`, 'repos/owner/ci-logs/actions/jobs/101/logs', 'repos/owner/ci-logs/actions/jobs/104/logs'])
   // A finished job's log does not change: read again, it is not fetched again.
   await pullChecks({ target: actionsTarget, head, gh })

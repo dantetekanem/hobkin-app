@@ -13,9 +13,10 @@
  * model is asked. Anything that cannot be read, or does not match, carries nothing: the review is built again in its
  * turn. This can let a change merge on a review that was not rebuilt, so it is strict.
  *
- * Where the project's checks are not all run again (spec 098), CI that passed at exactly the new commit is that run of
- * the change's tests, and none is made here. CI that did not pass there, is still running, or could not be read says
- * nothing: the tests run here as before, or, where the project's checks are hosted, the review is built again.
+ * Where the project's checks are not all run again (spec 098), each of the change's test files a CI job's log names as
+ * passed at exactly the new commit is that run of it, and it is not run here. CI that did not pass there, is still
+ * running, could not be read or does not name a file says nothing of it: the files it did not pass run here as before,
+ * or, where the project's checks are hosted, the review is built again.
  */
 import { execFile, spawn } from 'node:child_process'
 import { access, copyFile, mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
@@ -26,7 +27,8 @@ import { count } from '#shared/review/prose.ts'
 import type { ReviewTarget } from '#shared/review/ids.ts'
 import type { Review } from '#shared/review/types.ts'
 import type { Vicinity, VicinityLink } from '#shared/review/vicinity.ts'
-import { ciPassedAtHead } from '../../../packages/change-review/src/hosted-checks.ts'
+import { heldBases } from '../../../packages/change-review/src/held-bases.ts'
+import { passedAtHead } from '../../../packages/change-review/src/hosted-checks.ts'
 import { detectRunbooks } from '../../../packages/change-review/src/proof.ts'
 import type { ChecksMode, HostedChecks } from '../../../packages/change-review/src/types.ts'
 import { assessmentFolder, gitIn, type GitRun } from './assessment.ts'
@@ -331,7 +333,7 @@ export interface CarriedCopy {
   head: string
   base: string
   why: string
-  /** How many test files ran at the new commit, here: none when CI's pass there stood for the run. */
+  /** How many test files ran at the new commit, here: those CI's jobs did not pass there, or all of them. */
   tests: number
   /** When it was carried, as an ISO time. */
   at: string
@@ -361,7 +363,7 @@ export type Carried = { carried: true; from: string; why: string } | { carried: 
 /**
  * Carries a change's newest review to the commit the change is at now, when it holds there: its check, then the
  * change's tests once at the new commit in the review's checkout, then the copy. No model is asked. With `checks` at
- * `once` or `hosted`, CI that passed at exactly the new commit stands for that test run (spec 098).
+ * `once` or `hosted`, each test file CI's jobs passed at exactly the new commit is not run again (spec 098).
  */
 export async function carryReview({
   root,
@@ -408,17 +410,23 @@ export async function carryReview({
   if (!check.carries) return { carried: false, why: check.why }
   let why = check.why
   try {
-    // CI that passed at exactly the new commit ran the change's tests there: they are not run again here (spec 098).
-    // Anything less than that pass, at another commit or not read at all, says nothing.
+    // Each of the change's test files a CI job's log names as passed at exactly the new commit ran there, and is not
+    // run again here (spec 098). Anything less, at another commit, not named or not read at all, says nothing of it.
+    const at = head.slice(0, 7)
     const hosted = checks === 'again' || !hostedAt ? null : await hostedAt(head).catch(() => null)
-    const passedInCi = hosted != null && ciPassedAtHead(hosted, head)
-    if (passedInCi) why = `${check.why} CI passed at ${head.slice(0, 7)}, so its tests were not run again here.`
-    else if (checks === 'hosted') return { carried: false, why: `CI has not passed at ${head.slice(0, 7)}, and with hosted checks its tests are not run here.` }
-    else {
-      const ran = await inTree(target, repo, head, (tree) => tests(tree, check.tests), check.base)
-      if (!ran.passed) return { carried: false, why: `Its tests did not pass at ${head.slice(0, 7)}${ran.why ? `: ${ran.why}` : '.'}` }
+    const inCi = new Set(hosted ? passedAtHead(hosted, head, check.tests, await heldBases(repo, head, hosted)).map((receipt) => receipt.path) : [])
+    const left = check.tests.filter((path) => !inCi.has(path))
+    if (checks === 'hosted' && left.length) {
+      const which = left.length === check.tests.length ? 'its tests' : `${left.length} of its ${count(check.tests.length, 'test file')}`
+      return { carried: false, why: `CI has not passed ${which} at ${at}, and with hosted checks its tests are not run here.` }
     }
-    await copyCarried({ root, store, target, built, head, base: check.base, why, tests: passedInCi ? 0 : check.tests.length, at: new Date(now()).toISOString() })
+    if (left.length) {
+      const ran = await inTree(target, repo, head, (tree) => tests(tree, left), check.base)
+      if (!ran.passed) return { carried: false, why: `Its tests did not pass at ${at}${ran.why ? `: ${ran.why}` : '.'}` }
+    }
+    if (inCi.size && left.length) why = `${check.why} CI passed ${inCi.size} of its ${count(check.tests.length, 'test file')} at ${at}, so only the other ${left.length === 1 ? 'one' : left.length} ran here.`
+    else if (inCi.size) why = `${check.why} CI passed its ${count(inCi.size, 'test file')} at ${at}, so they were not run again here.`
+    await copyCarried({ root, store, target, built, head, base: check.base, why, tests: left.length, at: new Date(now()).toISOString() })
   } catch (error) {
     return { carried: false, why: `It could not be carried: ${error instanceof Error ? error.message : String(error)}` }
   }

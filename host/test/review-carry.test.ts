@@ -38,6 +38,7 @@ function reviewed(t: TestContext, { callers = [] }: { callers?: { path: string; 
   write('prompts/receipt.md', 'Total\n')
   write('test/support/items.js', 'export const items = []\n')
   write('test/total.test.js', "import { items } from './support/items.js'\nimport { total } from '../src/total.js'\ntest('total', () => {})\n")
+  write('test/rate.test.js', "import { rate } from '../src/rate.js'\ntest('rate', () => {})\n")
   git('add', '.')
   git('commit', '--quiet', '-m', 'Start')
   const start = git('rev-parse', 'HEAD')
@@ -102,12 +103,17 @@ function carrier(
   return { carry, ran }
 }
 
-/** What the code host says of a commit: one CI check there, ended as given, or still running. */
-const checkedAt = (head: string, conclusion: string | null = 'success'): HostedChecks => ({
+const JOB = 'https://github.com/acme/shop/actions/runs/7/job/9'
+/**
+ * What the code host says of a commit: one CI check there, ended as given, or still running, whose job's log names
+ * each of `passed` as a test file it ran and passed, on the commit itself or, with `mergeBase`, merged with that base.
+ */
+const checkedAt = (head: string, conclusion: string | null = 'success', { passed = ['test/total.test.js'], mergeBase }: { passed?: string[]; mergeBase?: string } = {}): HostedChecks => ({
   status: 'available',
   headSha: head,
   truncated: false,
   checks: [{ name: 'test', status: conclusion === null ? 'in_progress' : 'completed', conclusion, headSha: head }],
+  ci: [{ name: 'test', url: JOB, conclusion, files: passed.map((path) => ({ path, outcome: 'passed' as const })), wholeSuites: [], ...(mergeBase ? { merge: true, mergeBase } : { merge: false }) }],
 })
 const carriedSummary = (project: ReturnType<typeof reviewed>, head: string) => (JSON.parse(readFileSync(join(assessmentFolder(project.root, TARGET, head), 'summary.json'), 'utf8')) as AssessmentSummary).carried
 
@@ -128,7 +134,7 @@ test('a change rebased with the same commits onto a main that changed nothing it
   assert.deepEqual(JSON.parse(readFileSync(join(assessmentFolder(project.root, TARGET, head), 'units.json'), 'utf8')), { units: [] }, 'its units come along')
 })
 
-test('a new commit whose CI passed carries with no test run', async (t) => {
+test("a new commit where CI's jobs passed each of the change's tests carries with no test run", async (t) => {
   for (const checks of ['once', 'hosted'] as const) {
     const project = reviewed(t)
     const head = project.rebaseOnto({ 'src/other.js': 'export const other = 2\n' })
@@ -171,6 +177,54 @@ test('CI that did not pass at exactly the new commit carries nothing: checking o
   assert.equal(left.carried, false)
   assert.deepEqual(ran, [], 'hosted checks run no test here')
   assert.equal(project.store.has(TARGET, head), false, 'so the review is built again in its turn')
+})
+
+test("CI stands only for the test files its jobs' logs name as passed at the new commit: checking once, the rest run here; with hosted checks, any left builds the review again", async (t) => {
+  const twoTests = { nodes: [], runs: ['test/total.test.js', 'test/rate.test.js'].map((path) => ({ kind: 'baseline', tests: [path], failed: [], outcome: 'passed', exit_code: 0 })) }
+  const named = (passed: string[]) => async (at: string) => checkedAt(at, 'success', { passed })
+
+  const cases: [string, ReturnType<typeof named>, string[][]][] = [
+    ['a green CI that ran no test, such as a lint alone', named([]), [['test/rate.test.js', 'test/total.test.js']]],
+    ['a green CI that ran one of the two', named(['test/total.test.js']), [['test/rate.test.js']]],
+  ]
+  for (const [name, hosted, runHere] of cases) {
+    const project = reviewed(t)
+    writeFileSync(join(project.folder, 'graph.json'), JSON.stringify(twoTests))
+    const head = project.rebaseOnto({ 'src/other.js': 'export const other = 2\n' })
+    const { carry, ran } = carrier(project, { checks: 'once', hosted })
+
+    const carried = await carry(head)
+    assert.equal(carried.carried, true, `${name}: ${carried.why}`)
+    assert.deepEqual(ran, runHere, `${name}: what CI did not name ran at the new commit`)
+    assert.equal(carriedSummary(project, head)?.tests, runHere[0]!.length, `${name}: the summary counts what ran here`)
+
+    const hostedProject = reviewed(t)
+    writeFileSync(join(hostedProject.folder, 'graph.json'), JSON.stringify(twoTests))
+    const hostedHead = hostedProject.rebaseOnto({ 'src/other.js': 'export const other = 2\n' })
+    const hostedCarry = carrier(hostedProject, { checks: 'hosted', hosted })
+    assert.equal((await hostedCarry.carry(hostedHead)).carried, false, `${name}: hosted`)
+    assert.deepEqual(hostedCarry.ran, [], `${name}: hosted checks run no test here`)
+  }
+
+  const project = reviewed(t)
+  writeFileSync(join(project.folder, 'graph.json'), JSON.stringify(twoTests))
+  const head = project.rebaseOnto({ 'src/other.js': 'export const other = 2\n' })
+  const { carry, ran } = carrier(project, { checks: 'once', hosted: named(['test/rate.test.js', 'test/total.test.js']) })
+  const carried = await carry(head)
+  assert.deepEqual([carried.carried, ran, carriedSummary(project, head)?.tests], [true, [], 0], 'both named: nothing runs here')
+  assert.match(carried.why, /CI passed its 2 test files at [0-9a-f]{7}, so they were not run again here\.$/)
+})
+
+test("a job that tested the pull request merged with its base stands for the new commit only when that commit holds the base", async (t) => {
+  for (const [name, holds] of [['a base the new commit holds', true], ['a base it does not hold', false]] as const) {
+    const project = reviewed(t)
+    const head = project.rebaseOnto({ 'src/other.js': 'export const other = 2\n' })
+    const mergeBase = holds ? readHeadOf(project.repo, 'main') : 'f'.repeat(40)
+    const { carry, ran } = carrier(project, { checks: 'once', hosted: async (at) => checkedAt(at, 'success', { mergeBase }) })
+
+    assert.equal((await carry(head)).carried, true, name)
+    assert.deepEqual(ran, holds ? [] : [['test/total.test.js']], name)
+  }
 })
 
 test('with every check run again, CI at the new commit is not read: the tests run there as before', async (t) => {

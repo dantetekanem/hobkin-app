@@ -187,6 +187,89 @@ test('work evidence prints what is known at a commit and keeps the host\'s resul
   await assert.rejects(runWorkCommand(root, ['evidence', 'api', 'no-such-commit'], null, { gh }), /commit/);
 });
 
+test('check runs of one name are one check: a failure in any is its result, and one unfinished leaves a pass unknown', async t => {
+  for (const order of ['as listed', 'reversed']) {
+    const { root, checkout } = workspace(t);
+    const head = git(checkout, 'rev-parse', 'HEAD');
+    const run = (name, status, conclusion) => ({ name, status, conclusion, head_sha: head, html_url: `https://example.com/runs/${name}/${conclusion}` });
+    const runs = [
+      run('test', 'completed', 'failure'),
+      run('test', 'completed', 'success'),
+      run('build', 'completed', 'success'),
+      run('build', 'in_progress', null),
+      run('lint', 'completed', 'success'),
+      run('lint', 'completed', 'success'),
+    ];
+    const listed = order === 'reversed' ? [...runs].reverse() : runs;
+    const view = await runWorkCommand(root, ['evidence', 'api', head], null, { gh: async () => JSON.stringify({ total_count: 6, check_runs: listed }) });
+
+    assert.deepEqual(view.checks.map(({ check, outcome }) => [check, outcome]), [['ci:lint', 'passed'], ['ci:test', 'failed']], order);
+    assert.equal(view.checks.find(({ check }) => check === 'ci:test').url, 'https://example.com/runs/test/failure', order);
+    assert.deepEqual(view.unknown, ['build (in_progress)'], order);
+  }
+});
+
+test("a pull request's workflow tested it merged with its base: its result is the commit's only where the commit holds that base", async t => {
+  const { root, checkout } = workspace(t);
+  const base = git(checkout, 'rev-parse', 'HEAD');
+  commit(checkout, 'more.mjs', 'export const more = 1;\n', 'More');
+  const head = git(checkout, 'rev-parse', 'HEAD');
+  const tree = treeOf(checkout, head);
+  const actions = (name, suite, conclusion = 'success') => ({ name, status: 'completed', conclusion, head_sha: head, html_url: `https://example.com/runs/${name}`, app: { slug: 'github-actions' }, check_suite: { id: suite } });
+  const flow = (suite, event, bases = []) => ({ id: suite * 10, check_suite_id: suite, event, head_sha: head, pull_requests: bases.map((sha, index) => ({ number: index + 1, base: { ref: 'main', sha } })) });
+  const asked = [];
+  const gh = async args => {
+    const path = args.join(' ');
+    asked.push(path);
+    if (path.includes('/check-runs')) return JSON.stringify({ total_count: 7, check_runs: [
+      actions('held', 11),
+      actions('not-held', 12),
+      actions('pushed', 13, 'failure'),
+      actions('target', 14),
+      actions('fork', 15),
+      actions('lost', 16),
+      { name: 'external', status: 'completed', conclusion: 'success', head_sha: head, html_url: 'https://example.com/runs/external', app: { slug: 'circleci-checks' } },
+    ] });
+    if (path.includes('/actions/runs')) return JSON.stringify({ total_count: 5, workflow_runs: [
+      flow(11, 'pull_request', [base]),
+      flow(12, 'pull_request', ['f'.repeat(40)]),
+      flow(13, 'push'),
+      flow(14, 'pull_request_target', [base]),
+      flow(15, 'pull_request'),
+    ] });
+    throw Error(`not asked for: ${path}`);
+  };
+
+  const view = await runWorkCommand(root, ['evidence', 'api', head], null, { gh });
+
+  assert.deepEqual(view.checks.map(({ check, outcome }) => [check, outcome]), [['ci:external', 'passed'], ['ci:held', 'passed'], ['ci:pushed', 'failed']]);
+  assert.deepEqual(view.unknown, [
+    'not-held (success: merged with a base this commit does not hold)',
+    'target (success: pull_request_target runs on its base)',
+    'fork (success: merged with a base hobkin cannot see)',
+    'lost (success: its workflow run could not be read)',
+  ]);
+  assert.equal(known(root, 'api', { tree, check: 'ci:not-held', clean: true }).outcome, 'unknown', 'nothing of it is kept under this tree');
+  assert.ok(asked.some(path => path.includes(`actions/runs?head_sha=${head}`)), 'the workflow runs are read at the commit');
+});
+
+test("a workflow on push and on pull_request names one check twice: the push's run answers for the commit, whatever the merge said", async t => {
+  const { root, checkout } = workspace(t);
+  const head = git(checkout, 'rev-parse', 'HEAD');
+  const actions = (suite, conclusion) => ({ name: 'test', status: 'completed', conclusion, head_sha: head, html_url: `https://example.com/runs/${suite}`, app: { slug: 'github-actions' }, check_suite: { id: suite } });
+  const gh = async args => args.join(' ').includes('/check-runs')
+    ? JSON.stringify({ total_count: 2, check_runs: [actions(21, 'success'), actions(22, 'failure')] })
+    : JSON.stringify({ total_count: 2, workflow_runs: [
+      { id: 210, check_suite_id: 21, event: 'push', head_sha: head, pull_requests: [] },
+      { id: 220, check_suite_id: 22, event: 'pull_request', head_sha: head, pull_requests: [{ number: 1, base: { ref: 'main', sha: 'f'.repeat(40) } }] },
+    ] });
+
+  const view = await runWorkCommand(root, ['evidence', 'api', head], null, { gh });
+
+  assert.deepEqual(view.checks.map(({ check, outcome, url }) => [check, outcome, url]), [['ci:test', 'passed', 'https://example.com/runs/21']]);
+  assert.deepEqual(view.unknown, ['test (failure: merged with a base this commit does not hold)'], 'the merge that failed is still named');
+});
+
 test('checks are run again until the user says once, for all of Work or one project', async t => {
   const { root } = workspace(t);
   assert.equal(checksMode(root, 'api'), 'again');

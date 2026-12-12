@@ -81,40 +81,62 @@ function reviewed(head: string) {
     truncated: false,
     checks: [{ name: 'test', status: 'completed', conclusion: 'success', headSha: head }, { name: 'windows', status: 'completed', conclusion: 'failure', headSha: head }],
     ci: [
-      { name: 'test', url: JOB, conclusion: 'success', files: [{ path: 'test/a.test.js', outcome: 'passed' }, { path: 'test/c.test.js', outcome: 'passed' }], wholeSuites: [] },
-      { name: 'windows', url: OTHER_JOB, conclusion: 'failure', files: [{ path: 'test/b.test.js', outcome: 'failed' }], wholeSuites: [] },
+      { name: 'test', url: JOB, conclusion: 'success', files: [{ path: 'test/a.test.js', outcome: 'passed' }, { path: 'test/c.test.js', outcome: 'passed' }], wholeSuites: [], merge: false },
+      { name: 'windows', url: OTHER_JOB, conclusion: 'failure', files: [{ path: 'test/b.test.js', outcome: 'failed' }], wholeSuites: [], merge: false },
     ],
   }
-  return { graph, hostedChecks }
+  // The same commit where every CI check passed: only the job that ran a and c.
+  const green: HostedChecks = { ...hostedChecks, checks: [hostedChecks.checks[0]!], ci: [hostedChecks.ci![0]!] }
+  return { graph, hostedChecks, green }
 }
 
-test('what a review learned is kept under the tree of its commit: each file it ran at head as review, each file a job of CI ran as ci', (t) => {
+test('what a review learned is kept under the tree of its commit: each file it ran at head as review, each file a job of CI ran as ci', async (t) => {
   const { root, repo, slug, head } = home(t)
-  const { graph, hostedChecks } = reviewed(head)
-
-  const kept = keepEvidence({ root, project: slug, cwd: repo, head, graph, hostedChecks })
-
+  const { graph, hostedChecks, green } = reviewed(head)
   const tree = treeOf(repo, head)!
   const told = (path: string) => evidenceAt(root, slug, tree).filter((record) => record.check === `test:${path}`).map((record) => [record.source, record.outcome, record.head, record.url ?? null])
-  assert.deepEqual(told('test/a.test.js'), [['ci', 'passed', head, JOB], ['review', 'passed', head, null]])
+
+  // With a CI check that failed, no pass of CI's stands, and its failure is kept.
+  assert.equal(await keepEvidence({ root, project: slug, cwd: repo, head, graph, hostedChecks }), 3)
+  assert.deepEqual(told('test/a.test.js'), [['review', 'passed', head, null]])
   assert.deepEqual(told('test/b.test.js'), [['ci', 'failed', head, OTHER_JOB], ['review', 'failed', head, null]])
-  assert.deepEqual(told('test/c.test.js'), [['ci', 'passed', head, JOB]], "a file left to CI has CI's word, and none of the review's")
+  assert.deepEqual(told('test/c.test.js'), [], 'a pass a failed check holds back')
   assert.deepEqual([told('test/skips.test.js'), told('test/unstarted.test.js')], [[], []], 'a run that skipped a test, or could not start, is no result')
-  assert.equal(kept, 5)
+
+  // With every CI check passed, each file a job's log names as passed is CI's.
+  assert.equal(await keepEvidence({ root, project: slug, cwd: repo, head, graph, hostedChecks: green }), 2)
+  assert.deepEqual(told('test/a.test.js'), [['ci', 'passed', head, JOB], ['review', 'passed', head, null]])
+  assert.deepEqual(told('test/c.test.js'), [['ci', 'passed', head, JOB]], "a file left to CI has CI's word, and none of the review's")
   // A reader that takes only clean sources finds it, for this content and no other.
   assert.equal(known(root, slug, { tree, check: 'test:test/a.test.js', clean: true }).outcome, 'passed')
   assert.equal(known(root, slug, { tree, check: 'test:test/b.test.js', clean: true }).outcome, 'failed')
 
-  assert.equal(keepEvidence({ root, project: slug, cwd: repo, head, graph, hostedChecks }), 0, 'the same review kept twice adds nothing')
-  assert.equal(keepEvidence({ root, project: slug, cwd: repo, head: 'f'.repeat(40), graph, hostedChecks }), 0, 'a commit the checkout does not have has no tree to keep under')
+  assert.equal(await keepEvidence({ root, project: slug, cwd: repo, head, graph, hostedChecks: green }), 0, 'the same review kept twice adds nothing')
+  assert.equal(await keepEvidence({ root, project: slug, cwd: repo, head: 'f'.repeat(40), graph, hostedChecks }), 0, 'a commit the checkout does not have has no tree to keep under')
 })
 
-test("CI's word is kept only from a job that ended at exactly the reviewed commit: a cancelled job, one still running, and results of another commit write nothing", (t) => {
+test("a job that tested the pull request's merge with its base is kept as the commit's only where the commit holds that base", async (t) => {
+  const { root, repo, slug, head: base } = home(t)
+  writeFileSync(join(repo, 'app.js'), 'export const one = 2\n')
+  execFileSync('git', ['-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-am', 'Change'])
+  const head = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  const { graph, green } = reviewed(head)
+  const merged = (mergeBase: string): HostedChecks => ({ ...green, ci: green.ci!.map((job) => ({ ...job, merge: true, mergeBase })) })
+  const ci = () => evidenceAt(root, slug, treeOf(repo, head)!).filter((record) => record.source === 'ci').map((record) => record.check)
+
+  await keepEvidence({ root, project: slug, cwd: repo, head, graph, hostedChecks: merged('f'.repeat(40)) })
+  assert.deepEqual(ci(), [], 'a merge with a base the commit does not hold tested other content')
+  await keepEvidence({ root, project: slug, cwd: repo, head, graph, hostedChecks: merged(base) })
+  assert.deepEqual(ci(), ['test:test/a.test.js', 'test:test/c.test.js'], 'a merge with a base the commit holds is the commit itself')
+})
+
+test("CI's word is kept only from a job that ended at exactly the reviewed commit: a cancelled job, one still running, and results of another commit write nothing", async (t) => {
   const { root, repo, slug, head } = home(t)
   const { graph, hostedChecks } = reviewed(head)
   const ci = (checks: HostedChecks) => learnedChecks(graph, checks, head).filter((learned) => learned.source === 'ci').map((learned) => learned.check)
 
-  assert.deepEqual(ci(hostedChecks), ['test:test/a.test.js', 'test:test/b.test.js', 'test:test/c.test.js'])
+  assert.deepEqual(ci(hostedChecks), ['test:test/b.test.js'], 'with a check that failed, only its failure')
+  assert.deepEqual(ci(reviewed(head).green), ['test:test/a.test.js', 'test:test/c.test.js'])
   for (const conclusion of ['cancelled', 'skipped', 'neutral', null]) {
     assert.deepEqual(ci({ ...hostedChecks, ci: hostedChecks.ci!.map((job) => ({ ...job, conclusion })) }), [], String(conclusion))
   }
@@ -122,6 +144,6 @@ test("CI's word is kept only from a job that ended at exactly the reviewed commi
   assert.deepEqual(ci({ ...hostedChecks, truncated: true }), [], 'a list that was cut short')
   assert.deepEqual(learnedChecks(graph, undefined, head).map((learned) => learned.source), ['review', 'review'], 'with no checks read, only what the review ran')
   // Nothing of it reaches the ledger either.
-  keepEvidence({ root, project: slug, cwd: repo, head, graph, hostedChecks: { ...hostedChecks, headSha: 'b'.repeat(40) } })
+  await keepEvidence({ root, project: slug, cwd: repo, head, graph, hostedChecks: { ...hostedChecks, headSha: 'b'.repeat(40) } })
   assert.deepEqual(evidenceAt(root, slug, treeOf(repo, head)!).map((record) => record.source), ['review', 'review'])
 })

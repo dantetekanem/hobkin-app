@@ -8,6 +8,7 @@ import { checksMode } from 'hobkin/src/cli/work/build-settings.mjs'
 import { evidenceAt, recordEvidence, treeOf } from 'hobkin/src/cli/work/evidence.mjs'
 import { projectOfRepo } from 'hobkin/src/cli/work/issues.mjs'
 import type { ReviewTarget } from '#shared/review/ids.ts'
+import { heldBases } from '../../../packages/change-review/src/held-bases.ts'
 import { receiptsAtHead } from '../../../packages/change-review/src/hosted-checks.ts'
 import type { ChecksMode, Graph, HostedChecks } from '../../../packages/change-review/src/types.ts'
 
@@ -56,10 +57,16 @@ const checkOf = (path: string) => `test:${path}`
  * What a review learned of its test files at the commit, from its graph and the code host's jobs there. Each file it
  * ran alone at head with nothing changed is the review's: failed when a run of it failed, passed when one passed whole.
  * A run that skipped a test, could not start or was cut short is no result, and neither is a probe's run. Each file a
- * job ran is CI's, by `receiptsAtHead`: only from complete results of exactly this commit, and never from a job that
- * was cancelled, skipped or is still running. Pure.
+ * job's log names is CI's, by `receiptsAtHead`: only from complete results of this commit, a pass only when every CI
+ * check there passed, and never from a job that was cancelled, skipped or is still running. A job that tested the pull
+ * request merged with its base counts only when that base is in `held`, the bases this commit already holds. Pure.
  */
-export function learnedChecks(graph: Pick<Graph, 'runs' | 'nodes' | 'not_run' | 'passed_in_ci'>, hostedChecks: HostedChecks | undefined, head: string): LearnedCheck[] {
+export function learnedChecks(
+  graph: Pick<Graph, 'runs' | 'nodes' | 'not_run' | 'passed_in_ci'>,
+  hostedChecks: HostedChecks | undefined,
+  head: string,
+  held: ReadonlySet<string> = new Set(),
+): LearnedCheck[] {
   const own = new Map<string, LearnedCheck>()
   for (const run of graph.runs ?? []) {
     if (run.kind !== 'baseline' || run.node || run.tests.length !== 1) continue
@@ -78,16 +85,16 @@ export function learnedChecks(graph: Pick<Graph, 'runs' | 'nodes' | 'not_run' | 
       ...(graph.not_run ?? []).map((unrun) => unrun.path),
     ]),
   ]
-  const ci = hostedChecks ? receiptsAtHead(hostedChecks, head, listed).map(({ path, outcome, job, url }): LearnedCheck => ({ check: checkOf(path), outcome, source: 'ci', by: job, url })) : []
+  const ci = hostedChecks ? receiptsAtHead(hostedChecks, head, listed, held).map(({ path, outcome, job, url }): LearnedCheck => ({ check: checkOf(path), outcome, source: 'ci', by: job, url })) : []
   return [...own.values(), ...ci]
 }
 
 /**
  * Keeps what a review learned in its project's ledger, under the tree of the reviewed commit, and says how many
  * results it wrote. One the ledger already holds the same, from the same source at this commit, is not written twice.
- * Never throws: a ledger that cannot be written leaves the review as it is, and `log` hears why.
+ * Never rejects: a ledger that cannot be written leaves the review as it is, and `log` hears why.
  */
-export function keepEvidence({
+export async function keepEvidence({
   root,
   project,
   cwd,
@@ -108,15 +115,16 @@ export function keepEvidence({
   hostedChecks?: HostedChecks
   log?: (line: string) => void
   now?: number
-}): number {
+}): Promise<number> {
   try {
     const tree = treeOf(cwd, head)
     if (!tree) return 0
-    const held = new Map(evidenceAt(root, project, tree).map((record) => [`${record.check}\u0000${record.source}`, record]))
+    const bases = hostedChecks ? await heldBases(cwd, head, hostedChecks) : new Set<string>()
+    const before = new Map(evidenceAt(root, project, tree).map((record) => [`${record.check}\u0000${record.source}`, record]))
     let kept = 0
-    for (const learned of learnedChecks(graph, hostedChecks, head)) {
-      const before = held.get(`${learned.check}\u0000${learned.source}`)
-      if (before?.outcome === learned.outcome && before.head === head) continue
+    for (const learned of learnedChecks(graph, hostedChecks, head, bases)) {
+      const was = before.get(`${learned.check}\u0000${learned.source}`)
+      if (was?.outcome === learned.outcome && was.head === head) continue
       try {
         if (recordEvidence(root, project, { ...learned, tree, head }, now)) kept += 1
       } catch {

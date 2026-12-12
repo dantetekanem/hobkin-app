@@ -49,25 +49,32 @@ export function checksPending(checks: HostedChecks): boolean {
 }
 
 /**
- * What CI's jobs say of each of `files` at exactly `head`, as results that can stand for a run of the file there (spec
- * 098): passed by a job that ended in success, when no finished job failed it; failed by a job that ended in failure or
- * ran out of time. Nothing from results that are not complete results of that commit, and nothing from a job that was
- * cancelled, skipped, neutral or is still running: what such a job printed before it ended is no result. Pure.
+ * What CI's jobs say of each of `files` at exactly `head`, as results that stand for a run of the file on that commit's
+ * content (spec 098). Only a file a job's log names counts: a whole suite that passed names none, and a runner's whole
+ * suite can leave folders out, such as Rails' system tests, or run in one package of several. A job that tested a pull
+ * request's merge with its base tested other content, unless `head` already holds that base (`held`, the bases it holds).
+ * A pass stands only when every CI check at the commit completed and none ended badly, since a job whose log was not read
+ * could have failed the same file, and when no job's word is that the file failed. A failure is kept from a job that
+ * failed or ran out of time. Nothing from results that are not complete results of that commit. Pure.
  */
-export function receiptsAtHead(checks: HostedChecks, head: string, files: readonly string[]): CiReceipt[] {
+export function receiptsAtHead(checks: HostedChecks, head: string, files: readonly string[], held: ReadonlySet<string> = new Set()): CiReceipt[] {
   if (!completeAt(checks, head)) return []
+  const named = { wholeSuites: false }
   const jobs = checks.ci ?? []
-  // Any job's word that a file failed stands against a pass of it, whatever became of that job, and before it ends.
+  const ofHead = jobs.filter((job) => job.merge === false || (job.merge === true && job.mergeBase !== undefined && held.has(job.mergeBase)))
+  // Any job's word that a file failed stands against a pass of it, whatever became of that job, whatever it checked out, and before it ends.
   const anyJob = jobs.map((job) => ({ ...job, conclusion: job.conclusion ?? 'in_progress' }))
-  const failedSomewhere = new Set(receiptsOf(anyJob, files).flatMap((receipt) => (receipt.outcome === 'failed' ? [receipt.path] : [])))
-  const passed = receiptsOf(jobs.filter((job) => job.conclusion === 'success'), files).filter((receipt) => receipt.outcome === 'passed' && !failedSomewhere.has(receipt.path))
-  const failed = receiptsOf(jobs.filter((job) => job.conclusion !== null && JOB_FAILED.has(job.conclusion)), files).filter((receipt) => receipt.outcome === 'failed')
+  const failedSomewhere = new Set(receiptsOf(anyJob, files, named).flatMap((receipt) => (receipt.outcome === 'failed' ? [receipt.path] : [])))
+  const allWell = ciChecks(checks).every((check) => check.status === 'completed' && !(check.conclusion !== null && ENDED_BADLY.has(check.conclusion)))
+  const passed = allWell ? receiptsOf(ofHead.filter((job) => job.conclusion === 'success'), files, named).filter((receipt) => receipt.outcome === 'passed' && !failedSomewhere.has(receipt.path)) : []
+  const failed = receiptsOf(ofHead.filter((job) => job.conclusion !== null && JOB_FAILED.has(job.conclusion)), files, named).filter((receipt) => receipt.outcome === 'failed')
   const said = new Map([...passed, ...failed].map((receipt) => [receipt.path, receipt]))
   return files.flatMap((file) => said.get(file) ?? [])
 }
 
-/** The test files of `files` CI ran and passed at exactly `head`, each with the job that ran it (`receiptsAtHead`). */
-export const passedAtHead = (checks: HostedChecks, head: string, files: readonly string[]): CiReceipt[] => receiptsAtHead(checks, head, files).filter((receipt) => receipt.outcome === 'passed')
+/** The test files of `files` CI ran and passed on `head`'s own content, each with the job that ran it (`receiptsAtHead`). */
+export const passedAtHead = (checks: HostedChecks, head: string, files: readonly string[], held: ReadonlySet<string> = new Set()): CiReceipt[] =>
+  receiptsAtHead(checks, head, files, held).filter((receipt) => receipt.outcome === 'passed')
 
 /** A test file the change keeps: CI's pass speaks for a change only when one comes with it. */
 const keptTest = (file: { path: string; status: string }) => isTestPath(file.path) && !['deleted', 'removed', 'unchanged'].includes(file.status)
