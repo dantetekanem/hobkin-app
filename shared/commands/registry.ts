@@ -14,7 +14,7 @@ import type { AutoresearchView } from '../protocol/autoresearch.ts'
 import { KEPT_ASKED_MAX, KEPT_ID_PATTERN, KEPT_NAME_MAX, THEME_SNAPSHOT_PATTERN, type KeptThemes } from '../protocol/theme-history.ts'
 import { AGENT_CANVAS_OWNER } from 'hobkin/src/cli/canvas-owner.mjs'
 import { DRAWING_MAX_BYTES, type CanvasContent, type CanvasSaved, type CanvasState } from '../protocol/canvas.ts'
-import { HOBKIN_ANTIGRAVITY_EFFORTS, HOBKIN_CLAUDE_EFFORTS, HOBKIN_MESSAGE_MAX, HOBKIN_MODES, HOBKIN_TELL_MAX, HOBKIN_TITLE_MAX, type HobkinConversation, type HobkinReach, type HobkinSummary, type KeptNote } from '../protocol/hobkins.ts'
+import { HOBKIN_ANTIGRAVITY_EFFORTS, HOBKIN_CLAUDE_EFFORTS, HOBKIN_MESSAGE_MAX, HOBKIN_MODES, HOBKIN_TELL_MAX, HOBKIN_TITLE_MAX, type HobkinAntigravityEffort, type HobkinConversation, type HobkinReach, type HobkinSummary, type KeptNote } from '../protocol/hobkins.ts'
 import { CLAUDE_AGENT_KINDS, CLAUDE_EFFORTS, CLAUDE_MODELS, CLAUDE_PERMISSIONS, type ClaudeCodeState } from '../protocol/claude-code.ts'
 import { ANTIGRAVITY_AGENT_KINDS, ANTIGRAVITY_EFFORTS, ANTIGRAVITY_LEVELS, ANTIGRAVITY_MODEL_PATTERN, ANTIGRAVITY_PERMISSIONS, type AntigravityState } from '../protocol/antigravity.ts'
 import { CLAUDE_LEVELS } from '../tiers/claude-code.ts'
@@ -1040,6 +1040,16 @@ export const COMMANDS = {
       checkoutPin: Type.Optional(Type.String({ pattern: '^[a-f0-9]{64}$' })),
     }, { additionalProperties: false }),
     rule: ({ task }) => (task as string).trimStart().startsWith('/') || /[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(task as string) ? 'The approved task must be bounded, ordinary text.' : null,
+  },
+  'hobkin.handoffAntigravity': {
+    description: 'Hand a waiting local Pi durable hobkin off to Antigravity CLI after Pi hits Google AI Ultra’s third-party app allowance, continuing the failed turn on Antigravity.',
+    runs: 'host',
+    args: Type.Object({
+      id: hobkinId,
+      fromRun: words(200),
+      model: Type.Optional(antigravityModel),
+      effort: Type.Optional(oneOf(HOBKIN_ANTIGRAVITY_EFFORTS)),
+    }, { additionalProperties: false }),
   },
   'hobkin.subagent': {
     description: "Message a running subagent, interrupt its tool or stop it in this custom agent window.",
@@ -2330,6 +2340,7 @@ export interface CommandResults {
   'hobkin.start': { id: string; run: string | null; warning?: string }
   'hobkin.prepareExperiment': { cwd: string; revision: string; pin: string; worktree?: string }
   'hobkin.startExperiment': { id: string; run: string | null; cwd: string }
+  'hobkin.handoffAntigravity': { id: string; run: string; engine: { kind: 'antigravity'; model?: string; effort?: HobkinAntigravityEffort } }
   /** `started`: the words began a new turn. `queued`: they were handed to the turn in flight. `run` is that turn's run. */
   /** `unsent`: what a turn the message interrupted never read, for the message box. */
   'hobkin.subagent': { message: string }

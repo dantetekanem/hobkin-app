@@ -83,6 +83,13 @@ export interface HobkinSummary {
  */
 export type HobkinSender = { kind: 'user' } | { kind: 'main' } | { kind: 'dream' } | { kind: 'hobkin'; id: string; title: string }
 
+/** When a waiting Pi durable turn hit Google AI Ultra's third-party app allowance, Hobkin proposes handing off to Antigravity CLI. */
+export interface HobkinAntigravityHandoff {
+  reason: 'google-ai-ultra-allowance'
+  model: string
+  effort: HobkinAntigravityEffort
+}
+
 /** One turn: what was asked, by whom, and what the hobkin answered. */
 export interface HobkinTurn {
   /** 1 for the first turn. */
@@ -102,6 +109,8 @@ export interface HobkinTurn {
   endedAt: string | null
   /** What the user added to it while it worked, oldest first. None when they added nothing, and from a runtime from before. */
   notes?: KeptNote[]
+  /** Present only on the latest waiting failed Pi turn eligible to hand off to Antigravity CLI. */
+  antigravityHandoff?: HobkinAntigravityHandoff
 }
 
 /**

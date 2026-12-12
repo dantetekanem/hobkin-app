@@ -10,7 +10,7 @@ import { extensionArguments, extensionPaths, LEFT_OUT_WITH_MEMORIES } from './pi
 import { providerExtensionBinding } from './provider-extensions.mjs';
 import { clean, startRpcProcess } from './rpc-process.mjs';
 import { createTurnMetrics } from './turn-metrics.mjs';
-import { isRoutineAttempt, quotaWait, routineAttempt } from './routine-failure.mjs';
+import { googleAiUltraAllowance, isRoutineAttempt, quotaWait, routineAttempt } from './routine-failure.mjs';
 import { BRIDGE, serveBridge } from './bridge.mjs';
 import { ownedParentExtension } from './owned-agent-parent-extension.mjs';
 import { createOwnedAgentSessionTool } from './owned-agent-tool.mjs';
@@ -990,7 +990,19 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       // Only retain the known quota sentence, never the provider payload or paid fallback advice.
       modelFailed = true;
       const quota = assistant?.stopReason === 'error' ? quotaWait(assistant.errorMessage) : undefined;
+      const ultraAllowance = assistant?.stopReason === 'error'
+        && (!assistant.provider || assistant.provider === 'google-ai-ultra')
+        ? googleAiUltraAllowance(assistant.errorMessage)
+        : undefined;
       const reason = `Pi did not finish a response (${assistant?.stopReason ?? 'missing'})`;
+      if (ultraAllowance) {
+        if (!child.failure) result.handoff = { target: 'antigravity', reason: 'google-ai-ultra-allowance' };
+        throw Error(
+          ultraAllowance.wait
+            ? `${reason}: Google AI Ultra monthly allowance in third-party apps reached; provider reported a wait of ${ultraAllowance.wait}.`
+            : `${reason}: Google AI Ultra monthly allowance in third-party apps reached.`,
+        );
+      }
       throw Error(quota ? `${reason}: Quota reached; provider reported a wait of ${quota}.` : `${reason}.`);
     }
     if (extensionErrors.size) {
@@ -1032,6 +1044,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   } catch (error) {
     result.status = (child.failure ?? error).interrupted ? 'interrupted' : 'failed';
     result.error = clean((child.failure ?? error).message).slice(0, 2000);
+    if (child.failure || result.status !== 'failed') delete result.handoff;
     if (attempt) {
       result.routineFailure = attempt.failure({ modelFailed: modelFailed && !child.failure, cancelled: request.signal?.aborted, interrupted: result.status === 'interrupted' });
       if (result.status === 'failed' && crashedInCodeTool(result.error)) result.routineFailure.cause = 'code_tool_crash';

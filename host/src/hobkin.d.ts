@@ -61,6 +61,7 @@ declare module 'hobkin/src/cli/application.mjs' {
       turn: null | { run: string; took: true; model: string | null; effort: string | null } | { run: string; took: false; reason: string }
     }>
     continueInProject?(id: string, args: { fromRun: string; cwd: string; revision: string; task: string; expectedWorker?: PoolTarget; testing?: boolean; subagentMachine?: PoolTarget; experiment?: { project: string; worktree?: string; pin: string }; assertCurrent?: () => void }): Promise<{ id: string; run: string | null }>
+    handoffToAntigravity?(id: string, args: { fromRun: string; model?: string; effort?: string }): Promise<{ id: string; run: string; engine: { kind: 'antigravity'; model?: string; effort?: string } }>
     read(id: string): Promise<HobkinConversation>
     image?(id: string, run: string, row: string, ordinal: number): Promise<unknown>
     /**

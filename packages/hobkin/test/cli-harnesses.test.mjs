@@ -1011,6 +1011,61 @@ test('settled Pi failures retain only a recognized safe quota wait', async t => 
   }
 });
 
+test('Google AI Ultra third-party allowance 429 records safe error and Antigravity handoff metadata', async t => {
+  const direct = "429 You've reached your monthly Google AI Ultra allowance in third-party apps. Switch to a Gemini API key (https://aistudio.google.com/apikey) or wait for it to reset. Learn more: https://ai.dev/connect";
+  const directWithWait = "429 You've reached your monthly Google AI Ultra allowance in third-party apps. Switch to a Gemini API key (https://aistudio.google.com/apikey) or wait for it to reset. Resets in 3d 2h. Learn more: https://ai.dev/connect";
+  const directUnsafeWait = "429 You've reached your monthly Google AI Ultra allowance in third-party apps. Resets in secret-token. Learn more: https://ai.dev/connect";
+  const synthesized = '429 Rate limit exceeded Monthly Google AI Ultra allowance reached (resets in 2h 15m). Use a Gemini API key until then. Learn more: https://ai.dev/connect';
+
+  for (const [message, expectedError, expectedHandoff] of [
+    [
+      { role: 'assistant', provider: 'google-ai-ultra', stopReason: 'error', errorMessage: direct, content: [] },
+      'Pi did not finish a response (error): Google AI Ultra monthly allowance in third-party apps reached.',
+      { target: 'antigravity', reason: 'google-ai-ultra-allowance' },
+    ],
+    [
+      { role: 'assistant', provider: 'google-ai-ultra', stopReason: 'error', errorMessage: directWithWait, content: [] },
+      'Pi did not finish a response (error): Google AI Ultra monthly allowance in third-party apps reached; provider reported a wait of 3d 2h.',
+      { target: 'antigravity', reason: 'google-ai-ultra-allowance' },
+    ],
+    [
+      { role: 'assistant', provider: 'google-ai-ultra', stopReason: 'error', errorMessage: directUnsafeWait, content: [] },
+      'Pi did not finish a response (error): Google AI Ultra monthly allowance in third-party apps reached.',
+      { target: 'antigravity', reason: 'google-ai-ultra-allowance' },
+    ],
+    [
+      { role: 'assistant', provider: 'google-ai-ultra', stopReason: 'error', errorMessage: synthesized, content: [] },
+      'Pi did not finish a response (error): Google AI Ultra monthly allowance in third-party apps reached; provider reported a wait of 2h 15m.',
+      { target: 'antigravity', reason: 'google-ai-ultra-allowance' },
+    ],
+    [
+      { role: 'assistant', provider: 'openai-codex', stopReason: 'error', errorMessage: direct, content: [] },
+      'Pi did not finish a response (error).',
+      undefined,
+    ],
+    [
+      { role: 'assistant', provider: 'google-ai-ultra', stopReason: 'error', errorMessage: `{"secret":"tok","message":${JSON.stringify(direct)}}`, content: [] },
+      'Pi did not finish a response (error).',
+      undefined,
+    ],
+  ]) {
+    const result = await runHarness(request(t), { spawnProcess: fake(rpc(`
+      send({ type: 'message_end', message: ${JSON.stringify(message)} });
+      send({ type: 'agent_settled' });
+    `)) });
+    assert.equal(result.status, 'failed');
+    assert.equal(result.error, expectedError);
+    assert.deepEqual(result.handoff, expectedHandoff);
+    assert.doesNotMatch(result.error, /aistudio|apikey|secret-token|tok/i);
+  }
+
+  const routine = await runHarness({ ...request(t), quietCheck: true }, { spawnProcess: fake(rpc(`
+    send({ type: 'message_end', message: ${JSON.stringify({ role: 'assistant', provider: 'google-ai-ultra', stopReason: 'error', errorMessage: direct, content: [] })} });
+    send({ type: 'agent_settled' });
+  `)) });
+  assert.deepEqual(routine.routineFailure, { stage: 'model_request', cause: 'usage_limit' });
+});
+
 test('routine failures retain only proven stage, terminal cause and tool receipts, without relaunching', async t => {
   const end = (stopReason, errorMessage, content = []) => ({ type: 'message_end', message: { role: 'assistant', stopReason, errorMessage, content } });
   const call = { type: 'toolCall', name: 'write', id: 'one' };

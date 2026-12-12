@@ -1778,3 +1778,128 @@ test('an existing review agent receives current host action guidance on its next
   assert.match(next.request.prompt, /User's message:\nLet’s merge it\./);
   answer(next, 'Ready.');
 });
+
+test('a Pi Google AI Ultra allowance failure proposes and executes an in-place Antigravity handoff', async t => {
+  const h = fixture(t);
+  const turns = fakeTurns();
+  const app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+
+  const ultraFail = {
+    status: 'failed',
+    text: '',
+    cost: null,
+    error: 'Pi did not finish a response (error): Google AI Ultra monthly allowance in third-party apps reached.',
+    handoff: { target: 'antigravity', reason: 'google-ai-ultra-allowance' },
+  };
+
+  // Turn 1 fails on Google AI Ultra third-party allowance -> offers handoff with mapped Antigravity model/effort.
+  const { id, run: firstRun } = await app.hobkins.start({
+    text: 'Update the footer link.',
+    cwd: h.folder,
+    engine: { kind: 'pi', model: 'google-ai-ultra/gemini-4-neon', effort: 'xhigh' },
+  });
+  const turn1 = await turns.nth(0);
+  assert.equal(turn1.request.harness, 'pi');
+  turn1.end.resolve(ultraFail);
+  await waitingNow(app, id);
+
+  const before = await app.hobkins.read(id);
+  assert.deepEqual(before.turns[0].antigravityHandoff, {
+    reason: 'google-ai-ultra-allowance',
+    model: 'gemini-4-neon',
+    effort: 'xhigh',
+  });
+
+  // Accepting the handoff switches the durable hobkin to Antigravity and continues Turn 1's request directly.
+  const handed = await app.hobkins.handoffToAntigravity(id, { fromRun: firstRun });
+  assert.equal(handed.id, id);
+  assert.deepEqual(handed.engine, { kind: 'antigravity', model: 'gemini-4-neon', effort: 'xhigh' });
+
+  // Double-handoff on the same run is refused while working and after completion.
+  await assert.rejects(() => app.hobkins.handoffToAntigravity(id, { fromRun: firstRun }), /no longer waiting for handoff/);
+
+  const turn2 = await turns.nth(1);
+  assert.equal(turn2.request.harness, 'antigravity');
+  assert.deepEqual(turn2.request.antigravity, { model: 'gemini-4-neon', effort: 'xhigh' });
+  assert.equal(turn2.request.prompt, 'Update the footer link.');
+  assert.equal(turn2.request.resume, undefined);
+  answer(turn2, 'Footer updated.', { sessionId: 'agy-session-1' });
+  await waitingNow(app, id);
+
+  const after = await app.hobkins.read(id);
+  assert.deepEqual(after.hobkin.engine, { kind: 'antigravity', model: 'gemini-4-neon', effort: 'xhigh' });
+  assert.equal(after.turns.length, 2);
+  assert.equal(after.turns[0].antigravityHandoff, undefined);
+  assert.equal(after.turns[1].asked, 'Continue on Antigravity');
+  assert.equal(after.turns[1].reply, 'Footer updated.');
+  assert.equal(after.turns[1].antigravityHandoff, undefined);
+  await assert.rejects(() => app.hobkins.handoffToAntigravity(id, { fromRun: firstRun }), /no longer waiting for handoff/);
+});
+
+test('multi-turn Antigravity handoff carries prior Pi conversation context and ignores non-eligible failures', async t => {
+  const h = fixture(t);
+  const turns = fakeTurns();
+  const app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+
+  const ultraFail = {
+    status: 'failed',
+    text: '',
+    cost: null,
+    error: 'Pi did not finish a response (error): Google AI Ultra monthly allowance in third-party apps reached.',
+    handoff: { target: 'antigravity', reason: 'google-ai-ultra-allowance' },
+  };
+
+  // Turn 1 succeeds on Pi, Turn 2 fails on an ordinary error (no offer), Turn 3 fails on Ultra allowance (offer).
+  const { id } = await app.hobkins.start({
+    text: 'Inspect the config file.',
+    cwd: h.folder,
+    engine: { kind: 'pi', model: 'google-ai-ultra/gemini-4-neon', effort: 'minimal' },
+  });
+  answer(await turns.nth(0), 'Checked config.json and found port 4100.');
+  await waitingNow(app, id);
+
+  await app.hobkins.say(id, { text: 'Change port to 4200.' });
+  (await turns.nth(1)).end.resolve({ status: 'failed', text: '', cost: null, error: 'Pi did not finish a response (error).' });
+  await waitingNow(app, id);
+  const ordinary = await app.hobkins.read(id);
+  assert.equal(ordinary.turns.at(-1).antigravityHandoff, undefined);
+  await assert.rejects(() => app.hobkins.handoffToAntigravity(id, { fromRun: ordinary.turns.at(-1).run }), /no longer waiting for handoff/);
+
+  const { run: thirdRun } = await app.hobkins.say(id, { text: 'Try changing port to 4200 again.' });
+  (await turns.nth(2)).end.resolve(ultraFail);
+  await waitingNow(app, id);
+
+  const ready = await app.hobkins.read(id);
+  assert.deepEqual(ready.turns.at(-1).antigravityHandoff, {
+    reason: 'google-ai-ultra-allowance',
+    model: 'gemini-4-neon',
+    effort: 'low',
+  });
+
+  await app.hobkins.handoffToAntigravity(id, { fromRun: thirdRun, model: 'gemini-4-neon', effort: 'high' });
+  const handedTurn = await turns.nth(3);
+  assert.equal(handedTurn.request.harness, 'antigravity');
+  assert.deepEqual(handedTurn.request.antigravity, { model: 'gemini-4-neon', effort: 'high' });
+  assert.match(handedTurn.request.prompt, /Earlier conversation summary:/);
+  assert.match(handedTurn.request.prompt, /Inspect the config file\./);
+  assert.match(handedTurn.request.prompt, /Checked config\.json and found port 4100\./);
+  assert.match(handedTurn.request.prompt, /Continue and complete Turn 3/);
+  assert.match(handedTurn.request.prompt, /Try changing port to 4200 again\./);
+  answer(handedTurn, 'Port updated to 4200.', { sessionId: 'agy-session-2' });
+  await waitingNow(app, id);
+
+  // Autoresearch hobkins never propose or accept Antigravity handoff.
+  const auto = await app.hobkins.start({
+    text: 'Benchmark startup',
+    cwd: h.folder,
+    engine: { kind: 'pi', model: 'google-ai-ultra/gemini-4-neon', effort: 'high' },
+    mode: 'autoresearch',
+  });
+  (await turns.nth(4)).end.resolve(ultraFail);
+  await waitingNow(app, auto.id);
+  const autoRead = await app.hobkins.read(auto.id);
+  assert.equal(autoRead.turns[0].antigravityHandoff, undefined);
+  await assert.rejects(() => app.hobkins.handoffToAntigravity(auto.id, { fromRun: auto.run }), /no longer waiting for handoff/);
+});

@@ -64,6 +64,10 @@ const CLAUDE_EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh', 'max'];
 const ANTIGRAVITY_MODEL_PATTERN = /^(?:default|[a-z0-9][a-z0-9._-]{0,127})$/;
 const ANTIGRAVITY_EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh', 'max'];
 const STOPPED = 'It was stopped before it finished.';
+const HANDOFF_ANTIGRAVITY_REASON = 'google-ai-ultra-allowance';
+const HANDOFF_ASKED = 'Continue on Antigravity';
+const HANDOFF_CONTEXT_MAX = 14000;
+const HANDOFF_TURN_FIELD_MAX = 3000;
 
 /**
  * One thing the user says allows at most this many messages between hobkins in all. Each turn holds a count: a fresh
@@ -86,6 +90,111 @@ const prompt = name => readFileSync(new URL(`../prompts/${name}.md`, import.meta
 const controls = /[\x00-\x1f\x7f]+/g;
 const oneLine = text => text.replace(controls, ' ').replace(/\s+/g, ' ').trim();
 const clip = text => String(text ?? '').trim().slice(0, SAID_MAX);
+
+function clipEnd(text, max) {
+  const value = String(text ?? '').trim();
+  return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
+}
+
+function antigravityEffortFromPi(effort) {
+  if (effort === 'minimal') return 'low';
+  if (effort === 'off') return 'default';
+  return ANTIGRAVITY_EFFORTS.includes(effort) ? effort : 'default';
+}
+
+function antigravityModelFromPi(model) {
+  if (typeof model !== 'string') return 'default';
+  const slug = model.startsWith('google-ai-ultra/') ? model.slice('google-ai-ultra/'.length) : '';
+  return slug && ANTIGRAVITY_MODEL_PATTERN.test(slug) ? slug : 'default';
+}
+
+/**
+ * Whether `run` is the latest waiting failed Pi turn that hit Google AI Ultra's third-party app allowance
+ * and can hand this local durable conversation off to Antigravity CLI.
+ */
+function antigravityHandoffOffer(record, run) {
+  if (!record || !run) return null;
+  if (record.state !== 'waiting' || record.run) return null;
+  if (record.engine?.kind !== 'pi' && record.engine?.kind !== 'tier') return null;
+  if (record.mode === 'autoresearch' || record.compute || record.workspaceGrant) return null;
+  if (run.hobkin?.id !== record.id || run.hobkin?.turn !== record.turns) return null;
+  if (run.harness !== 'pi' || turnStatus(run.status) !== 'failed') return null;
+  if (run.result?.handoff?.target !== 'antigravity' || run.result?.handoff?.reason !== HANDOFF_ANTIGRAVITY_REASON) return null;
+  return {
+    reason: HANDOFF_ANTIGRAVITY_REASON,
+    model: antigravityModelFromPi(run.model),
+    effort: antigravityEffortFromPi(run.effort),
+  };
+}
+
+function senderLabel(from) {
+  if (!from || from.kind === 'user') return 'User';
+  if (from.kind === 'main') return 'Main hobkin';
+  if (from.kind === 'dream') return 'Dreaming';
+  if (from.kind === 'schedule') return 'Schedule';
+  return from.title ? `Hobkin (${from.title})` : 'Another hobkin';
+}
+
+function handoffSourcePrompt(source) {
+  const base = source.hobkin.from && source.hobkin.from.kind !== 'user' && source.hobkin.from.kind !== 'schedule' && source.hobkin.from.kind !== 'dream'
+    ? messageBlock(source.hobkin.from, source.hobkin.asked)
+    : source.hobkin.asked;
+  const notes = (source.notes ?? [])
+    .map(entry => String(entry?.text ?? '').trim())
+    .filter(Boolean);
+  if (!notes.length) return base;
+  return `${base}\n\nAdditional notes sent during that turn:\n${notes.map(entry => `- ${entry}`).join('\n')}`;
+}
+
+function buildAntigravityHandoffPrompt(record, priorRuns, source) {
+  const currentRequest = handoffSourcePrompt(source);
+  const partialReply = String(source.result?.text ?? '').trim();
+  if (!priorRuns.length && !partialReply) {
+    if (!currentRequest.trimStart().startsWith('/')) return currentRequest;
+    return [
+      'This conversation was handed off from Pi to Antigravity because Pi reached Google AI Ultra’s monthly third-party app allowance.',
+      'Continue from the request below:',
+      '',
+      currentRequest,
+    ].join('\n');
+  }
+  const blocks = [];
+  let used = 0;
+  for (let index = priorRuns.length - 1; index >= 0; index--) {
+    const prior = priorRuns[index];
+    const lines = [`Turn ${prior.hobkin.turn} (${senderLabel(prior.hobkin.from)}):`, clipEnd(prior.hobkin.asked, HANDOFF_TURN_FIELD_MAX)];
+    if (prior.notes?.length) {
+      const added = prior.notes.map(entry => String(entry?.text ?? '').trim()).filter(Boolean);
+      if (added.length) lines.push(`Notes: ${clipEnd(added.join(' | '), 1000)}`);
+    }
+    const status = turnStatus(prior.status);
+    const reply = String(prior.result?.text ?? '').trim();
+    if (reply) lines.push(`Assistant: ${clipEnd(reply, HANDOFF_TURN_FIELD_MAX)}`);
+    else if (status === 'failed') lines.push(`Assistant: (turn failed: ${clipEnd(prior.result?.error ?? prior.error ?? 'unknown error', 400)})`);
+    else if (status === 'interrupted') lines.push('Assistant: (turn was interrupted)');
+    const block = lines.join('\n');
+    if (blocks.length > 0 && used + block.length > HANDOFF_CONTEXT_MAX) break;
+    blocks.push(block);
+    used += block.length;
+  }
+  blocks.reverse();
+  const parts = [
+    'This conversation was handed off from Pi to Antigravity because Pi reached Google AI Ultra’s monthly third-party app allowance.',
+    'You are continuing the same durable hobkin conversation in this workspace.',
+  ];
+  if (record.sessionFile) {
+    parts.push(`The earlier Pi session log is at ${record.sessionFile} if you need full tool outputs from prior turns.`);
+  }
+  if (blocks.length) {
+    parts.push('', 'Earlier conversation summary:', '', blocks.join('\n\n'));
+  }
+  if (partialReply) {
+    parts.push('', 'Partial output before Pi hit the allowance limit:', clipEnd(partialReply, HANDOFF_TURN_FIELD_MAX));
+  }
+  parts.push('', `Continue and complete Turn ${source.hobkin.turn} (${senderLabel(source.hobkin.from)}):`, '', currentRequest);
+  const prompt = parts.join('\n');
+  return prompt.length <= MESSAGE_MAX ? prompt : `${prompt.slice(0, MESSAGE_MAX - 1)}…`;
+}
 
 export { turnRunId };
 
@@ -600,6 +709,58 @@ export class Hobkins {
     return { id, run: accepted.run };
   }
 
+  /**
+   * Hands a waiting local Pi durable hobkin off to Antigravity CLI after a Pi Google AI Ultra third-party allowance
+   * failure, keeping the same conversation, workspace, and session file while continuing on Antigravity.
+   */
+  async handoffToAntigravity(id, { fromRun, model, effort } = {}) {
+    if (typeof fromRun !== 'string' || !fromRun.trim()) throw Error('Name the failed turn to hand off.');
+    const accepted = await this.change((_, state) => {
+      this.starting();
+      const record = live(state, id);
+      if (this.closing.has(id)) throw Error('This conversation is closing.');
+      const latest = turnRunId(id, record.turns);
+      const source = state.runs[fromRun];
+      const offer = latest === fromRun ? antigravityHandoffOffer(record, source) : null;
+      if (!offer) throw Error('That failed Pi turn is no longer waiting for handoff. Nothing was started.');
+      const turns = record.turns + 1;
+      const run = turnRunId(id, turns);
+      if (state.runs[run]) throw Error('A turn already occupies that slot. Nothing was started.');
+      const chosenModel = model ?? offer.model;
+      const chosenEffort = effort ?? offer.effort;
+      const engine = engineOf({
+        kind: 'antigravity',
+        ...(chosenModel === undefined ? {} : { model: chosenModel }),
+        ...(chosenEffort === undefined ? {} : { effort: chosenEffort }),
+      });
+      const priorRuns = Object.values(state.runs)
+        .filter(each => each.hobkin?.id === id && each.hobkin.turn < source.hobkin.turn)
+        .sort((a, b) => a.hobkin.turn - b.hobkin.turn);
+      const promptText = buildAntigravityHandoffPrompt(record, priorRuns, source);
+      const oldSession = record.sessionFile;
+      Object.assign(record, {
+        engine,
+        engineSession: null,
+        turns,
+        run,
+        state: 'working',
+        waiting: null,
+        count: randomUUID(),
+        lifecycleRevision: randomUUID(),
+      });
+      delete record.context;
+      return { record, run, engine, oldSession, source, promptText };
+    });
+    const carried = durableImages(this.root, [accepted.source]).get(`${fromRun}:asked`);
+    const images = carried?.length ? { images: carried } : {};
+    this.tokens.delete(this.hobkinTokens.get(accepted.oldSession));
+    this.hobkinTokens.delete(accepted.oldSession);
+    this.memoryPrompts.delete(id);
+    await closeKept(accepted.oldSession);
+    this.startTurn(accepted.record, HANDOFF_ASKED, null, undefined, images, undefined, undefined, accepted.promptText);
+    return { id, run: accepted.run, engine: accepted.engine };
+  }
+
   /** Calls from a kept process belong to its engine session, not just its durable chat id. */
   tokenOf(sessionFile) {
     const token = this.hobkinTokens.get(sessionFile) ?? turnToken();
@@ -857,7 +1018,7 @@ export class Hobkins {
    * runs, so `hobkin tell` from it is sent as this hobkin and spends the turn's count (`record.count`), and the home to
    * reach hobkin through. `images` are what the user attached to the words, as `{ images }`, or nothing.
    */
-  startTurn(record, asked, from = null, began = { since: Date.now(), origin: 'run', marks: {} }, images = {}, beforeFirstModel, noteId) {
+  startTurn(record, asked, from = null, began = { since: Date.now(), origin: 'run', marks: {} }, images = {}, beforeFirstModel, noteId, promptOverride) {
     const n = record.turns;
     const runId = turnRunId(record.id, n);
     const moving = record.handoff?.run === runId;
@@ -917,13 +1078,13 @@ export class Hobkins {
       // What changed in hobkin's memories since its index was written goes ahead of the words, once (057-shared-memory).
       // The user's slash command goes in as typed, so Pi runs it, and the news waits for the next turn.
       // A schedule's or dream's wake is its own block already. Home goals are conversation, never Pi commands.
-      let words = from && from.kind !== 'schedule' && from.kind !== 'dream' ? messageBlock(from, asked) : asked;
+      let words = promptOverride ?? (from && from.kind !== 'schedule' && from.kind !== 'dream' ? messageBlock(from, asked) : asked);
       if (record.mode === 'autoresearch' && inHome) words = goalInHome(words);
       else if (record.mode === 'autoresearch' && moving) words = `/autoresearch ${asked}`;
-      const news = moving || (!from && words.startsWith('/')) ? null : this.keptMemories(record).news();
+      const news = moving || promptOverride !== undefined || (!from && words.startsWith('/')) ? null : this.keptMemories(record).news();
       news?.told();
       // This is a host-owned capability update, not text supplied by the user or the review. Old saved conversations still need it.
-      if (!from && n > 1 && !words.startsWith('/')) words = reviewActionGuidance(this.root, record.id) + words;
+      if (!from && promptOverride === undefined && n > 1 && !words.startsWith('/')) words = reviewActionGuidance(this.root, record.id) + words;
       if (beforeFirstModel) {
         if (signal.aborted || this.records[record.id]?.run !== runId) throw Error('The approved first turn ended before dispatch.');
         beforeFirstModel(current, binding);
@@ -1429,7 +1590,12 @@ export class Hobkins {
     const turns = runs.map(run => {
       const turn = turnOf(run);
       const count = pictures.get(`${run.id}:asked`)?.length;
-      return count ? { ...turn, images: count } : turn;
+      const offer = antigravityHandoffOffer(record, run);
+      return {
+        ...turn,
+        ...(count ? { images: count } : {}),
+        ...(offer ? { antigravityHandoff: offer } : {}),
+      };
     });
     return { hobkin: summaryOf(record, state.runs), turns };
   }

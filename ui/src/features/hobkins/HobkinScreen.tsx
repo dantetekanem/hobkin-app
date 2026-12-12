@@ -81,6 +81,7 @@ import { useTalkControls } from '@/features/work/use-talk-controls.ts'
 import { PageHeader, pageGutter, PartFrame, splitSpring } from './PageHeader.tsx'
 import { replyRequestText } from './task-files.ts'
 import { renderTaskFilesReply, ReplyActions, TaskFiles, taskFilesForTurn } from './TaskFiles.tsx'
+import { AntigravityHandoffOffer } from './AntigravityHandoffOffer.tsx'
 import { AutoresearchDashboard } from '@/features/autoresearch/AutoresearchDashboard.tsx'
 import { useAutoresearchPanel } from '@/features/autoresearch/store.ts'
 import { isDashboardCommand } from '@/features/autoresearch/widget.ts'
@@ -635,7 +636,7 @@ const rowKey = (row: ShownRow) => row.key
  */
 function rowHeight(row: ShownRow, width: number, fullWidth = false): number {
   if (row.kind === 'said') return bubbleHeight(row.text, width, fullWidth)
-  if (row.kind === 'answer') return (row.turn.reply ? textHeight(row.turn.reply, rowTextWidth(width) * 0.92) : 0) + (whyOf(row.turn) ? 20 : 0)
+  if (row.kind === 'answer') return (row.turn.reply ? textHeight(row.turn.reply, rowTextWidth(width) * 0.92) : 0) + (whyOf(row.turn) ? 20 : 0) + (row.turn.antigravityHandoff ? 84 : 0)
   if (row.kind === 'step') return stepHeight(row.step, width)
   return 36
 }
@@ -812,6 +813,7 @@ function Answer({ id, turn, finished, at, ask = false }: { id: string; turn: Sho
         {summary?.files.length ? <TaskFiles summary={summary} /> : null}
         {current && turn.status === 'completed' && reply && <ReplyActions reply={reply} action={summary?.files.length ? summary.action : undefined} request={request} />}
         {why ? <p className={cn('text-[13px] leading-snug', wentWrong ? 'text-bad-fg' : 'text-muted-foreground', turn.reply && 'mt-1.5')}>{why}</p> : null}
+        {current && turn.antigravityHandoff ? <AntigravityHandoffOffer key={turn.run} id={id} fromRun={turn.run} handoff={turn.antigravityHandoff} /> : null}
       </Stamped>
     </li>
   )

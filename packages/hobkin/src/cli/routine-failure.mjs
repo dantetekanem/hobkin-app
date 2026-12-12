@@ -4,10 +4,30 @@ export const isRoutineAttempt = request => request.quietCheck === true || reques
 export const quotaWait = message => typeof message === 'string'
   ? /^Quota reached\. Please wait ((?:\d{1,3}h)?(?:\d{1,3}m)?\d{1,3}s)\.(?:\s|$)/.exec(message)?.[1] : undefined;
 
+const SAFE_RESET = /^\d{1,3}[dhms](?:\s?\d{1,3}[dhms]){0,3}$/;
+const ULTRA_ALLOWANCE_DIRECT = /^(?:429\s+)?You've reached (?:your monthly|today's) Google AI Ultra (?:allowance|limit) in third-party apps\.(?:\s|$)/i;
+const ULTRA_ALLOWANCE_HINT = /^429\s+[^\n{}]*\bMonthly Google AI Ultra allowance reached(?:\s*\(resets in ([^)\n]+)\))?\. Use a Gemini API key until then\. Learn more: https:\/\/ai\.dev\/connect$/i;
+
+/**
+ * Recognizes Pi's Google AI Ultra third-party app allowance exhaustion (HTTP 429) without retaining
+ * arbitrary provider payloads or paid API-key fallback advice.
+ */
+export const googleAiUltraAllowance = message => {
+  if (typeof message !== 'string') return undefined;
+  const direct = ULTRA_ALLOWANCE_DIRECT.test(message);
+  const hint = direct ? null : ULTRA_ALLOWANCE_HINT.exec(message);
+  if (!direct && !hint) return undefined;
+  const rawWait = hint?.[1]?.trim() ?? /\bResets in ([^.\n]+)\./i.exec(message)?.[1]?.trim();
+  const wait = rawWait && SAFE_RESET.test(rawWait) ? rawWait : undefined;
+  return wait ? { wait } : {};
+};
+
 function providerCause(message) {
   if (typeof message !== 'string') return { cause: 'unknown' };
   const wait = quotaWait(message);
   if (wait) return { cause: 'usage_limit', wait };
+  const ultra = googleAiUltraAllowance(message);
+  if (ultra) return ultra.wait ? { cause: 'usage_limit', wait: ultra.wait } : { cause: 'usage_limit' };
   if (/^(?:Codex error: )?The usage limit has been reached\.?$/i.test(message)) return { cause: 'usage_limit' };
   if (/^(?:fetch failed: )?(?:getaddrinfo (?:ENOTFOUND|EAI_AGAIN) \S+|Connect Timeout Error[^\n]*\(UND_ERR_CONNECT_TIMEOUT\)|connect ETIMEDOUT \S+)$/.test(message)) return { cause: 'connectivity' };
   return { cause: 'unknown' };
@@ -21,7 +41,7 @@ const stages = new Map(Object.entries({
 export function routineFailureLine({ stage, cause, wait, tools, responseInterrupted, responseUnfinished }) {
   const where = stages.get(stage);
   const why = cause === 'connectivity' ? 'Could not connect to the model provider.'
-    : cause === 'usage_limit' ? `The provider reported a usage limit. ${typeof wait === 'string' && /^(?:\d{1,3}h)?(?:\d{1,3}m)?\d{1,3}s$/.test(wait) ? `Reported wait: ${wait}.` : 'Reset time unknown.'}`
+    : cause === 'usage_limit' ? `The provider reported a usage limit. ${typeof wait === 'string' && SAFE_RESET.test(wait) ? `Reported wait: ${wait}.` : 'Reset time unknown.'}`
       : cause === 'cancelled' ? 'The run was cancelled.' : cause === 'code_tool_crash' ? 'Pi crashed in its code tool.' : 'Cause unknown.';
   const toolLine = tools ? `Tool results${tools.partial ? ' (partial record)' : ''}: ${tools.succeeded} succeeded, ${tools.failed} failed, ${tools.unconfirmed} unconfirmed.`
     : ['model_request', 'model_response'].includes(stage) ? 'No tool start recorded.' : '';

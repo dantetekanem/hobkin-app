@@ -8,8 +8,9 @@ import { readProjects } from 'hobkin/src/cli/work/store.mjs'
 import type { DurableHobkins, HobkinCreation } from 'hobkin/src/cli/application.mjs'
 import type { CommandArgs, CommandName, CommandResults } from '#shared/commands/registry.ts'
 import type { AntigravityModelOption } from '#shared/protocol/antigravity.ts'
+import type { HobkinAntigravityEffort } from '#shared/protocol/hobkins.ts'
 import type { ModelsState } from '#shared/protocol/models.ts'
-import { antigravityChange, antigravityEngineWords, type AntigravityTiers } from '#shared/tiers/antigravity.ts'
+import { antigravityChange, antigravityEngineWords, normalizeAntigravityModel, type AntigravityTiers } from '#shared/tiers/antigravity.ts'
 import { claudeChange, claudeEngineWords, type ClaudeTiers } from '#shared/tiers/claude-code.ts'
 import { imageContents, type AgentImages } from './attachments.ts'
 import { Unavailable, type HostHandlers } from './commands.ts'
@@ -146,6 +147,50 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
       const started = await all.continueInProject!(id, { fromRun, cwd, revision, task, experiment: { project, ...(worktree ? { worktree } : {}), pin: actualPin }, assertCurrent })
       return { ...started, cwd }
     }),
+    'hobkin.handoffAntigravity': async ({ id, fromRun, model, effort }) => {
+      const hobkins = durable()
+      if (!hobkins.handoffToAntigravity) throw new Unavailable('Restart the app to load Antigravity handoffs.')
+      const missing = antigravityMissing ? await antigravityMissing() : null
+      if (missing) throw new Unavailable(missing)
+      const liveAgyModels = (await antigravityModels?.().catch(() => [])) ?? []
+      let chosenModel = model
+      let chosenEffort = effort
+      if (chosenModel === undefined || chosenEffort === undefined) {
+        const { turns } = await ask((all) => all.read(id))
+        const offer = turns.at(-1)?.run === fromRun ? turns.at(-1)?.antigravityHandoff : undefined
+        if (offer) {
+          chosenModel ??= offer.model
+          chosenEffort ??= offer.effort
+        }
+      }
+      if (chosenModel && chosenModel !== 'default' && liveAgyModels.length > 0) {
+        const normalized = normalizeAntigravityModel(chosenModel, liveAgyModels)
+        const match = liveAgyModels.find((item) => item.id === normalized)
+        if (match) {
+          chosenModel = match.id
+          if (chosenEffort && chosenEffort !== 'default' && (match.efforts.length === 0 || !match.efforts.includes(chosenEffort))) {
+            chosenEffort = 'default'
+          }
+        } else {
+          chosenModel = 'default'
+          chosenEffort = 'default'
+        }
+      }
+      const handed = await ask((all) => all.handoffToAntigravity!(id, {
+        fromRun,
+        ...(chosenModel === undefined ? {} : { model: chosenModel }),
+        ...(chosenEffort === undefined ? {} : { effort: chosenEffort }),
+      }))
+      return {
+        id: handed.id,
+        run: handed.run,
+        engine: {
+          kind: 'antigravity' as const,
+          ...(handed.engine.model === undefined ? {} : { model: handed.engine.model }),
+          ...(handed.engine.effort === undefined ? {} : { effort: handed.engine.effort as HobkinAntigravityEffort }),
+        },
+      }
+    },
     'hobkin.prepareAutoresearch': async ({ project }) => {
       if (!project) {
         if (!durable().continueInProject) throw new Unavailable('Restart Hobkin to open Autoresearch as a discussion.')
