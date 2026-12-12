@@ -16,6 +16,7 @@ import { reportTriage, startupFailureLine } from '../reports.mjs';
 import { tierBinding } from '../tiers.mjs';
 import { afterMerges } from './after-merge.mjs';
 import { budgetFor, fitsDay, fitsHour, hourShareOf, withStart } from './budget.mjs';
+import { buildGuides, startBuild } from './build-start.mjs';
 import { discoveryMessage, hobkinCommand } from './chat.mjs';
 import { queuedIssue } from './closed-issues.mjs';
 import { admitWorkResult } from './checkpoint.mjs';
@@ -945,14 +946,23 @@ export class WorkDirector {
       ...this.bindingFor(level, 'do'),
       instructions: `Finish this item on ${project.name}: ${item.title}`,
       prepare: entry => this.place(entry, { project, tree, branch, resume, writes: item.kind === 'pr-fix' }),
-      work: place => ({
-        lane: 'do',
-        place,
-        item: { ...item, branch, prFile: description },
-        landing: landing(project),
-        openPull: this.command(`run-pr ${slug} ${item.id} "$(git rev-parse HEAD)"`),
-        ...this.describeFor(project, item),
-      }),
+      work: place => {
+        const described = this.describeFor(project, item);
+        return {
+          lane: 'do',
+          place,
+          item: { ...item, branch, prFile: description },
+          landing: landing(project),
+          openPull: this.command(`run-pr ${slug} ${item.id} "$(git rev-parse HEAD)"`),
+          ...described,
+          // What is already known of a commit's checks, so a suite that ran for the same content is not run again (098-check-evidence).
+          commands: { ...described.commands, evidence: this.command(`evidence ${slug}`) },
+          // The guides a build's directions send it to when the work gets there (097-build-pulse).
+          guides: buildGuides(this.root),
+        };
+      },
+      // Every build is watched by its pulse, and in the `pulse` arm it reads its directions in parts (097-build-pulse).
+      build: (place, { harnessId, startedAt }) => startBuild(this.root, project, { ...item, branch }, { run: harnessId, startedAt, cwd: place.cwd }),
       settle: (run, entry) => this.settleItem(slug, item.id, run, entry),
     });
   }
@@ -1150,7 +1160,7 @@ export class WorkDirector {
    * `tier` is the tier the run's model came from, which its record and its harness request carry (`bindingFor`). Finding
    * projects runs on the chat's own model and carries none.
    */
-  start({ key, planKey, grade, lane, slug, item, branch, ships, title, purpose, workPrompt, cwd, level, kind = lane, estimate = {}, model, effort, tier, instructions, prepare, work, settle, handed = null }) {
+  start({ key, planKey, grade, lane, slug, item, branch, ships, title, purpose, workPrompt, cwd, level, kind = lane, estimate = {}, model, effort, tier, instructions, prepare, work, build, settle, handed = null }) {
     const harnessId = handed?.harnessId ?? randomUUID();
     // Its first run already ended in the record as left running, and an id is only ever used once.
     const id = `work:${slug ?? 'discover'}:${lane}:${handed ? randomUUID() : harnessId}`;
@@ -1191,6 +1201,8 @@ export class WorkDirector {
       const check = { ...openCheck(this.root, scheduleId), ...(memories ? { memories: runIndex(this.root, 'hobkin_recall') } : {}) };
       const prompt = await buildContext(schedule, previous, readMemory(this.root), check, work(place.folder ? 'folder' : 'tree'));
       mkdirSync(join(this.root, 'jobs'), { recursive: true, mode: 0o700 });
+      // A build's pulse record and, in its arm, its directions' parts. A build that cannot be watched still runs, as it always has.
+      const built = build ? await Promise.resolve(build(place, { harnessId, startedAt })).catch(() => ({})) : {};
       failurePhase = 'run';
       return this.runHarness({
         id: harnessId,
@@ -1204,6 +1216,7 @@ export class WorkDirector {
         prompt,
         sessionFile,
         ...(memories ? { memories: 'run' } : {}),
+        ...built,
         signal,
       }, {
         ...(lane === 'do' && { continueWork: async text => {

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveDataRoot } from '../migration/admission.mjs';
 import { adoptBranch } from './adopt.mjs';
-import { buildCommand, checksCommand, evidenceCommand } from './build-commands.mjs';
+import { buildCommand, checksCommand, evidenceCommand, pulseCommand } from './build-commands.mjs';
 import {
   addItem, addProject, answerAllow, askAgent, callTrouble, cancelRuns, declineItem, dropWork, markDone, markMax, mergeExplicit, newProject, openRunPull, pauseWork, publishItem, putBackRow, reply, requestReview, resumeWork, retryNow, setGrade, setLevel, setPriority, setPrMode, skipRow,
   skipWork, startMode, stopMode, syncWork, takeProject, triggerRow, trueOutcome, trustPattern,
@@ -91,6 +91,7 @@ Used by agents inside a run, with JSON on stdin:
   yolo <project> [item], deployed <project> <commit>  readiness; live check
   machines, guide <project> [study]    a look's state machines; a run guide
   evidence <project> [commit]          what is known of a commit's checks
+  pulse [--project P] [--days N]       the two ways of building, compared by what hobkin saw
 ${NAMED_WORK_HELP}
   project inspect PATH | project new PATH --kind code|goal [--wants-file -] [--yolo] [--confirm VERSION]
   discover FOLDER --list | setup FOLDER --pick PATH [--pick PATH ...] [--confirm VERSION]
@@ -535,6 +536,7 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
     case 'build': return buildCommand(root, args);
     case 'checks': return checksCommand(root, args);
     case 'evidence': return evidenceCommand(root, args, gh ? { gh } : {});
+    case 'pulse': return pulseCommand(root, args);
     case 'deployed': {
       const report = input && !input.isTTY ? await readText(input) : '';
       if (!report.trim()) throw Error('Pipe the live check and what the monitoring showed after the deploy, as JSON.');
