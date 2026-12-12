@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveDataRoot } from '../migration/admission.mjs';
 import { adoptBranch } from './adopt.mjs';
+import { buildCommand, checksCommand, evidenceCommand } from './build-commands.mjs';
 import {
   addItem, addProject, answerAllow, askAgent, callTrouble, cancelRuns, declineItem, dropWork, markDone, markMax, mergeExplicit, newProject, openRunPull, pauseWork, publishItem, putBackRow, reply, requestReview, resumeWork, retryNow, setGrade, setLevel, setPriority, setPrMode, skipRow,
   skipWork, startMode, stopMode, syncWork, takeProject, triggerRow, trueOutcome, trustPattern,
@@ -81,12 +82,15 @@ Change, printing ok and message. Project: name, slug or path. Item: id start.
   prs <project> <off|draft|published>  local PR, draft PR or published PR
   auto, reviews, ship [on|off]         auto-pick; reviews (unused); ship first
   agents <1-100>, tokens <number>      agents at once; the daily token limit
+  build [classic|pulse|split], checks [again|once|hosted] [--project P]
+    which directions a do run reads; whether a known check runs again
   allow [number|no], reset             a yes for today; forget all, while off
 Used by agents inside a run, with JSON on stdin:
   item, signals, watch <project>       an item or finished branch; a look's find
   propose, progress, tree <project>    a project; a look's place; a test tree
   yolo <project> [item], deployed <project> <commit>  readiness; live check
   machines, guide <project> [study]    a look's state machines; a run guide
+  evidence <project> [commit]          what is known of a commit's checks
 ${NAMED_WORK_HELP}
   project inspect PATH | project new PATH --kind code|goal [--wants-file -] [--yolo] [--confirm VERSION]
   discover FOLDER --list | setup FOLDER --pick PATH [--pick PATH ...] [--confirm VERSION]
@@ -528,6 +532,9 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
     case 'watch': return watchCommand(root, args[0], input);
     case 'yolo': return yoloCommand(root, args, input, requestedRoot);
     case 'proofs': return proofsCommand(root, args, { gh, proofTools });
+    case 'build': return buildCommand(root, args);
+    case 'checks': return checksCommand(root, args);
+    case 'evidence': return evidenceCommand(root, args, gh ? { gh } : {});
     case 'deployed': {
       const report = input && !input.isTTY ? await readText(input) : '';
       if (!report.trim()) throw Error('Pipe the live check and what the monitoring showed after the deploy, as JSON.');

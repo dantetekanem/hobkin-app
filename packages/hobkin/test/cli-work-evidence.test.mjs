@@ -1,0 +1,204 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { initialize } from '../src/cli/config.mjs';
+import { runWorkCommand } from '../src/cli/work/commands.mjs';
+import { checksMode, setChecks } from '../src/cli/work/build-settings.mjs';
+import { evidenceAt, evidencePath, known, outcomeOfCheckRun, recordEvidence, treeOf, workingTree } from '../src/cli/work/evidence.mjs';
+import { chooseProject } from '../src/cli/work/store.mjs';
+import { commit, git, repository } from './helpers/work-fixture.mjs';
+
+const NOW = Date.parse('2026-12-11T12:00:00Z');
+const MINUTE = 60000;
+
+function workspace(t) {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-evidence-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const root = join(base, 'home');
+  initialize(root, { cwd: base });
+  const checkout = repository(base, 'api');
+  chooseProject(root, checkout, 'important', NOW);
+  return { base, root, checkout };
+}
+
+const passed = (tree, more = {}) => ({ check: 'test:app.test.mjs', tree, outcome: 'passed', source: 'ci', ...more });
+
+test('a result is read back for its tree and for no other', t => {
+  const { root, checkout } = workspace(t);
+  const first = git(checkout, 'rev-parse', 'HEAD');
+  const tree = treeOf(checkout, first);
+  recordEvidence(root, 'api', passed(tree, { head: first }), NOW);
+
+  // The same content under another commit: only the message differs.
+  git(checkout, 'commit', '-q', '--amend', '-m', 'first, said another way');
+  const amended = git(checkout, 'rev-parse', 'HEAD');
+  assert.notEqual(amended, first);
+  assert.equal(treeOf(checkout, amended), tree);
+  assert.equal(known(root, 'api', { tree: treeOf(checkout, amended), check: 'test:app.test.mjs' }).outcome, 'passed');
+
+  // Other content is another tree, and nothing is known there.
+  commit(checkout, 'app.txt', 'two\n');
+  const changed = treeOf(checkout, 'HEAD');
+  assert.notEqual(changed, tree);
+  assert.equal(known(root, 'api', { tree: changed, check: 'test:app.test.mjs' }).outcome, 'unknown');
+  // Going back to the earlier content finds what was known for it.
+  commit(checkout, 'app.txt', 'one\n', 'back to one');
+  assert.equal(known(root, 'api', { tree: treeOf(checkout, 'HEAD'), check: 'test:app.test.mjs' }).outcome, 'passed');
+  // Another check on the same tree is its own question.
+  assert.equal(known(root, 'api', { tree, check: 'typecheck:.' }).outcome, 'unknown');
+});
+
+test('a skipped, cancelled, neutral or unfinished check is unknown', t => {
+  const { root, checkout } = workspace(t);
+  const tree = treeOf(checkout, 'HEAD');
+  assert.equal(outcomeOfCheckRun({ status: 'completed', conclusion: 'success' }), 'passed');
+  assert.equal(outcomeOfCheckRun({ status: 'completed', conclusion: 'failure' }), 'failed');
+  assert.equal(outcomeOfCheckRun({ status: 'completed', conclusion: 'timed_out' }), 'failed');
+  for (const conclusion of ['skipped', 'neutral', 'cancelled', 'stale', 'action_required', 'startup_failure', null]) {
+    assert.equal(outcomeOfCheckRun({ status: 'completed', conclusion }), null, String(conclusion));
+  }
+  for (const status of ['queued', 'in_progress', 'waiting', 'pending']) assert.equal(outcomeOfCheckRun({ status, conclusion: null }), null, status);
+  assert.equal(outcomeOfCheckRun({ status: 'in_progress', conclusion: 'success' }), null);
+
+  // Whatever is not a pass or a failure writes nothing, so it reads as unknown.
+  for (const outcome of ['skipped', 'cancelled', 'neutral', 'pending', undefined, null]) {
+    assert.equal(recordEvidence(root, 'api', { check: 'ci:test', tree, outcome, source: 'ci' }, NOW), null);
+  }
+  assert.equal(known(root, 'api', { tree, check: 'ci:test' }).outcome, 'unknown');
+  assert.deepEqual(evidenceAt(root, 'api', tree), []);
+});
+
+test('failed wins across sources, and the newest wins within one', t => {
+  const { root, checkout } = workspace(t);
+  const tree = treeOf(checkout, 'HEAD');
+  recordEvidence(root, 'api', passed(tree, { source: 'ci' }), NOW);
+  recordEvidence(root, 'api', passed(tree, { source: 'pool', outcome: 'failed' }), NOW + MINUTE);
+  const split = known(root, 'api', { tree, check: 'test:app.test.mjs' });
+  assert.equal(split.outcome, 'failed');
+  assert.deepEqual(split.results.map(({ source, outcome }) => [source, outcome]).sort(), [['ci', 'passed'], ['pool', 'failed']]);
+
+  // The paired machine runs it again and it passes: its newer result replaces its older one.
+  recordEvidence(root, 'api', passed(tree, { source: 'pool' }), NOW + 2 * MINUTE);
+  assert.equal(known(root, 'api', { tree, check: 'test:app.test.mjs' }).outcome, 'passed');
+  // A newer failure of a source that passed before takes its pass away.
+  recordEvidence(root, 'api', passed(tree, { source: 'ci', outcome: 'failed' }), NOW + 3 * MINUTE);
+  assert.equal(known(root, 'api', { tree, check: 'test:app.test.mjs' }).outcome, 'failed');
+});
+
+test('a clean reader does not take the agent\'s own run', t => {
+  const { root, checkout } = workspace(t);
+  const tree = treeOf(checkout, 'HEAD');
+  recordEvidence(root, 'api', passed(tree, { source: 'run', command: 'bun test app.test.mjs' }), NOW);
+  assert.equal(known(root, 'api', { tree, check: 'test:app.test.mjs' }).outcome, 'passed');
+  assert.equal(known(root, 'api', { tree, check: 'test:app.test.mjs', clean: true }).outcome, 'unknown');
+  // Its own failure does not stop a clean reader's pass either: a clean checkout answers for itself.
+  recordEvidence(root, 'api', passed(tree, { source: 'lane' }), NOW + MINUTE);
+  recordEvidence(root, 'api', passed(tree, { source: 'run', outcome: 'failed' }), NOW + 2 * MINUTE);
+  assert.equal(known(root, 'api', { tree, check: 'test:app.test.mjs', clean: true }).outcome, 'passed');
+  assert.equal(known(root, 'api', { tree, check: 'test:app.test.mjs' }).outcome, 'failed');
+});
+
+test('any of the checks a reader names answers it, and a whole suite speaks for one file', t => {
+  const { root, checkout } = workspace(t);
+  const tree = treeOf(checkout, 'HEAD');
+  recordEvidence(root, 'api', { check: 'suite:test', tree, outcome: 'passed', source: 'pool' }, NOW);
+  assert.equal(known(root, 'api', { tree, check: 'test:app.test.mjs', clean: true }).outcome, 'unknown');
+  assert.equal(known(root, 'api', { tree, check: ['test:app.test.mjs', 'suite:test'], clean: true }).outcome, 'passed');
+  recordEvidence(root, 'api', { check: 'test:app.test.mjs', tree, outcome: 'failed', source: 'lane' }, NOW + MINUTE);
+  assert.equal(known(root, 'api', { tree, check: ['test:app.test.mjs', 'suite:test'], clean: true }).outcome, 'failed');
+});
+
+test('a result needs a tree, a check, a source it knows, and keeps only what it is given', t => {
+  const { root, checkout } = workspace(t);
+  const tree = treeOf(checkout, 'HEAD');
+  assert.throws(() => recordEvidence(root, 'api', { check: 'test:a', tree: 'main', outcome: 'passed', source: 'ci' }, NOW), /tree/);
+  assert.throws(() => recordEvidence(root, 'api', { check: '', tree, outcome: 'passed', source: 'ci' }, NOW), /check/);
+  assert.throws(() => recordEvidence(root, 'api', { check: 'test:a', tree, outcome: 'passed', source: 'agent' }, NOW), /source/);
+  const kept = recordEvidence(root, 'api', { check: 'test:a', tree, outcome: 'passed', source: 'run', command: `bun test ${'x'.repeat(900)}`, durationMs: 1200, by: 'run-1', head: git(checkout, 'rev-parse', 'HEAD'), output: 'never kept' }, NOW);
+  assert.equal(kept.at, '2026-12-11T12:00:00.000Z');
+  assert.equal(kept.command.length, 300);
+  assert.equal('output' in kept, false);
+  assert.deepEqual(JSON.parse(readFileSync(evidencePath(root, 'api'), 'utf8').trim()), kept);
+});
+
+test('the tree of the files as they are is the commit\'s tree once they are committed', t => {
+  const { checkout } = workspace(t);
+  const head = treeOf(checkout, 'HEAD');
+  assert.equal(workingTree(checkout), head);
+  writeFileSync(join(checkout, 'app.txt'), 'changed and not committed\n');
+  writeFileSync(join(checkout, 'new.txt'), 'not added\n');
+  const dirty = workingTree(checkout);
+  assert.match(dirty, /^[0-9a-f]{40}$/);
+  assert.notEqual(dirty, head);
+  // Reading it stages nothing and leaves the files alone.
+  assert.equal(git(checkout, 'status', '--porcelain'), 'M app.txt\n?? new.txt'.trim());
+  git(checkout, 'add', '.');
+  git(checkout, 'commit', '-qm', 'now committed');
+  assert.equal(treeOf(checkout, 'HEAD'), dirty);
+  assert.equal(treeOf(checkout, 'no-such-branch'), null);
+  assert.equal(workingTree(join(checkout, 'missing')), null);
+});
+
+test('work evidence prints what is known at a commit and keeps the host\'s results', async t => {
+  const { root, checkout } = workspace(t);
+  const head = git(checkout, 'rev-parse', 'HEAD');
+  const tree = treeOf(checkout, head);
+  recordEvidence(root, 'api', { check: 'test:app.test.mjs', tree, outcome: 'passed', source: 'run', command: 'bun test app.test.mjs' }, NOW);
+  const run = (name, status, conclusion, more = {}) => ({ name, status, conclusion, head_sha: head, html_url: `https://example.com/runs/${name}`, ...more });
+  const asked = [];
+  const gh = async (args, cwd) => {
+    asked.push({ args, cwd });
+    return JSON.stringify({ total_count: 5, check_runs: [
+      run('test', 'completed', 'success'),
+      run('typecheck', 'completed', 'failure'),
+      run('lint', 'completed', 'skipped'),
+      run('deploy-preview', 'in_progress', null),
+      run('other-commit', 'completed', 'success', { head_sha: 'f'.repeat(40) }),
+    ] });
+  };
+
+  const view = await runWorkCommand(root, ['evidence', 'api', head], null, { gh });
+  assert.equal(view.ok, true);
+  assert.equal(view.commit, head);
+  assert.equal(view.tree, tree);
+  assert.deepEqual(view.checks.map(({ check, outcome, source }) => [check, outcome, source]), [
+    ['ci:test', 'passed', 'ci'],
+    ['ci:typecheck', 'failed', 'ci'],
+    ['test:app.test.mjs', 'passed', 'run'],
+  ]);
+  assert.equal(view.checks[0].url, 'https://example.com/runs/test');
+  // What says nothing is named as that, and is never a result.
+  assert.deepEqual(view.unknown, ['lint (skipped)', 'deploy-preview (in_progress)']);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].cwd, checkout);
+  assert.ok(asked[0].args.join(' ').includes(`commits/${head}/check-runs`));
+  // The host's finished results are kept under the tree, so the next reader needs no call.
+  assert.equal(known(root, 'api', { tree, check: 'ci:test', clean: true }).outcome, 'passed');
+  assert.equal(known(root, 'api', { tree, check: 'ci:typecheck', clean: true }).outcome, 'failed');
+  assert.equal(known(root, 'api', { tree, check: 'ci:lint', clean: true }).outcome, 'unknown');
+
+  // A host that cannot be read costs nothing that was known.
+  const offline = await runWorkCommand(root, ['evidence', 'api', head], null, { gh: async () => { throw Error('no network'); } });
+  assert.equal(offline.ok, true);
+  assert.equal(offline.checks.length, 3);
+  assert.match(offline.host, /could not be read/);
+  await assert.rejects(runWorkCommand(root, ['evidence', 'api', 'no-such-commit'], null, { gh }), /commit/);
+});
+
+test('checks are run again until the user says once, for all of Work or one project', async t => {
+  const { root } = workspace(t);
+  assert.equal(checksMode(root, 'api'), 'again');
+  assert.match((await runWorkCommand(root, ['checks'], null)).message, /again/);
+  await runWorkCommand(root, ['checks', 'once'], null);
+  assert.equal(checksMode(root, 'api'), 'once');
+  await runWorkCommand(root, ['checks', 'hosted', '--project', 'api'], null);
+  assert.equal(checksMode(root, 'api'), 'hosted');
+  assert.equal(checksMode(root, 'another'), 'once');
+  // A project goes back to what all of Work does.
+  setChecks(root, null, { slug: 'api' });
+  assert.equal(checksMode(root, 'api'), 'once');
+  await assert.rejects(runWorkCommand(root, ['checks', 'sometimes'], null), /again, once, hosted/);
+  await assert.rejects(runWorkCommand(root, ['checks', 'once', '--project', 'nope'], null), /nope/);
+});

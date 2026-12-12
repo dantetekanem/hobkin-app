@@ -625,6 +625,9 @@ export function holdForLudicrous(root, slug, run, { pausedBefore: paused } = {})
   return readProject(root, slug);
 }
 
+/** A choice of the user's about one project that only its own reader checks, kept as an event like any other on it. */
+export const setProjectChoice = (root, slug, choice) => appendEvent(projectsPath(root), { slug, ...choice });
+
 export function setProjectLevel(root, slug, level) {
   assertLevel(level);
   appendEvent(projectsPath(root), { slug, level });
