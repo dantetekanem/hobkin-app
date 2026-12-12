@@ -1727,9 +1727,20 @@ test("what the user adds to a working hobkin's turn stays with that turn, with i
     assert.deepEqual(words, { noteId, text: 'Delegate it through team-leader.', queue: 'steer' });
     assert.ok(at >= sent && at <= Date.now(), 'when hobkin took it');
 
-    // Its turn read it in: the receipt is kept with it.
+    app.publishActivity();
+    assert.equal(app.snapshot.steeringReceipts[run], undefined, 'a queued note is not yet read');
+
+    // Its turn reads the exact note and starts answering. Publish only streaming activity, without a full refresh.
     turn.options.onEvent({ type: 'message_end', message: { role: 'user', content: [{ type: 'text', text: turn.heard[0] }] } });
-    const receivedAt = (await app.refresh()).steeringReceipts[run][0].at;
+    turn.options.onEvent({ type: 'message_start', message: { role: 'assistant' } });
+    turn.options.onEvent({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'About that steer…' } });
+    app.publishActivity();
+    assert.equal(app.snapshot.jobActivity[run].at(-1).text, 'About that steer…');
+    const receipts = app.snapshot.steeringReceipts;
+    assert.equal(receipts[run]?.[0]?.noteId, noteId, 'the streaming update includes the receipt that clears the Steer row');
+    const receivedAt = receipts[run][0].at;
+    app.publishActivity();
+    assert.equal(app.snapshot.steeringReceipts, receipts, 'unchanged receipts are reused across streaming updates');
     await until(async () => (await app.hobkins.read(id)).turns[0].notes[0].receivedAt === receivedAt);
 
     // hobkin restarts while the turn works: the turn is cut off, and what the user added to it is still there, read.

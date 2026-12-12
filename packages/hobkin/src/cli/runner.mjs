@@ -232,6 +232,7 @@ const LONGEST_SAID = 4000;
 export class HobkinRunner {
   pendingNotes = new Map();
   receivedNotes = new Map();
+  #shownSteeringReceipts = null;
   // Only window notes Pi actually admitted, consumed at the next idle handoff for that session job.
   latestJobNotes = new Map();
 
@@ -970,14 +971,16 @@ export class HobkinRunner {
       this.receivedNotes.set(key, { runId, noteId: note.noteId, at });
       if (note.userNote) this.latestJobNotes.set(runId, note.userNote);
       if (this.receivedNotes.size > 256) this.receivedNotes.delete(this.receivedNotes.keys().next().value);
+      this.#shownSteeringReceipts = null;
       this.keepReceipt(runId, note.noteId, at);
     }
   }
 
   steeringReceipts() {
+    if (this.#shownSteeringReceipts) return this.#shownSteeringReceipts;
     const runs = Object.create(null);
     for (const { runId, noteId, at } of this.receivedNotes.values()) (runs[runId] ??= []).push({ noteId, at });
-    return { ...runs };
+    return this.#shownSteeringReceipts = { ...runs };
   }
 
   async stop() {

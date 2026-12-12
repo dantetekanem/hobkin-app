@@ -758,13 +758,14 @@ export class HobkinApplication {
     this.refreshTimer.unref();
   }
 
-  // Streaming does not change receipts, reports or the Work plan. Publish its in-memory feed only.
+  // The stream carries turn admission receipts as well as activity. Neither needs a full state rebuild.
   publishActivity() {
     if (this.closing) return;
     this.activityAt = Date.now();
     this.snapshot = {
       ...this.snapshot,
       jobActivity: Object.fromEntries([...this.jobActivity].map(([id, feed]) => [id, feed.snapshot()])),
+      steeringReceipts: this.runner?.steeringReceipts?.(),
       pulses: this.publishedPulses(),
       contexts: this.contexts.published(),
       ...this.runtime.helpers(),
