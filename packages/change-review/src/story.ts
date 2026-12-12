@@ -23,6 +23,8 @@ const ORDER: Level[] = ['high', 'mid', 'safe']
 const RANK: Record<Level, number> = { safe: 0, mid: 1, high: 2 }
 const SECTIONS: Record<Level, string> = { high: 'Needs you', mid: 'Worth a look', safe: 'Safe' }
 const NO_PROOF = ['none', 'unknown', 'mocked']
+/** The most test files left to CI the story names with their jobs; the rest are counted. */
+const MOST_LEFT_TOLD = 8
 
 /** A unit as the story numbers it: high first, then mid, then safe, each in the order curate gave. */
 interface Numbered {
@@ -277,8 +279,13 @@ function conclusion(input: StoryInput, items: Numbered[], title: (unit: Unit) =>
   const direct = items.filter((item) => item.unit.facts.proof.value === 'isolated').map((item) => item.number)
   const shown = items.filter((item) => ['lifecycle', 'lifecycle-observed'].includes(item.unit.facts.proof.value)).map((item) => item.number)
   const ci = items.filter((item) => item.unit.facts.proof.value === 'ci-passed').map((item) => item.number)
+  // The test files left to CI (spec 098): where each passed, by its job and that job's page.
+  const left = graph.passed_in_ci ?? []
+  const leftWords = [...left.slice(0, MOST_LEFT_TOLD).map(({ path, job, url }) => `\`${path}\` (${job}, ${url})`), ...(left.length > MOST_LEFT_TOLD ? [`${left.length - MOST_LEFT_TOLD} more`] : [])].join('; ')
+  const noRun = graph.checks === 'hosted' ? "No test ran in the review's own checkout: its checks are set to hosted." : 'No test run was recorded for this review.'
   const proof = [
-    runs.size ? `Test commands: ${[...runs].join('; ')}.` : 'No test run was recorded for this review.',
+    runs.size ? `Test commands: ${[...runs].join('; ')}.` : noRun,
+    left.length ? `Not run at this commit here, because CI ran and passed ${left.length === 1 ? 'it' : 'each'} there: ${leftWords}.` : '',
     shown.length ? `A life cycle test executes ${unitsText(shown)}.` : '',
     weak.length ? `No test shows ${unitsText(weak)}.` : '',
     direct.length ? `Only tests that call it directly show ${unitsText(direct)}: no test goes through a request to ${direct.length === 1 ? 'it' : 'them'}.` : '',

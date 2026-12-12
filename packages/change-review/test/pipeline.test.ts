@@ -7,9 +7,10 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { EntriesSearch } from '../src/entries.ts'
 import type { ProofRequest, ProofResult, Runbook } from '../src/proof.ts'
-import { reviewChange } from '../src/pipeline.ts'
+import { reviewChange, type ReviewChangeOptions } from '../src/pipeline.ts'
 import type { ScanOutcome } from '../src/scan.ts'
 import { applyRiskEvents } from '../src/risk.ts'
+import { assessTestEvidence } from '../src/test-evidence.ts'
 import type { Graph, HostedChecks, Level, ModelCheck, ModelRunner, Progress, ReviewNode, Scan, ScanAnchor, Units } from '../src/types.ts'
 
 /** A git repository whose base commit holds `before` and whose head commit holds `after` on top of it. */
@@ -1207,6 +1208,84 @@ test('tests that passed in CI at this commit stand in for a proof no local test 
   assert.match(result.story, /Tests passed in CI at this commit for unit \d; hobkin did not run them\./)
   const pending = await review(`${out}-pending`, { ...passed, checks: [{ ...passed.checks[0]!, status: 'in_progress', conclusion: null }] })
   assert.equal(pending.graph.nodes.find((node) => node.id === 'n1')!.facts.proof.value, 'unknown', 'CI still running is no pass')
+})
+
+const CI_JOB_PAGE = 'https://github.com/acme/shop/actions/runs/7/job/9'
+/** Hosted checks whose one job, `test`, ran test/total.test.js and printed that it passed, ended as given. */
+const jobRanTotal = (at: string, conclusion: string | null): HostedChecks => ({
+  status: 'available',
+  headSha: at,
+  truncated: false,
+  checks: [{ name: 'test', status: conclusion === null ? 'in_progress' : 'completed', conclusion, headSha: at }],
+  ci: [{ name: 'test', url: CI_JOB_PAGE, conclusion, files: [{ path: 'test/total.test.js', outcome: 'passed' }], wholeSuites: [] }],
+})
+
+test('a review that checks once does not run at head the test file CI passed at this commit, says where it passed, and rates the change as when it runs every test', async (t) => {
+  const { repo, base, head, out } = project(t)
+  const review = (folder: string, more: Partial<ReviewChangeOptions>) => reviewChange({ cwd: repo, base, head, out: folder, clock: steadyClock(), scan: scanning(scanOf()), hostedChecks: jobRanTotal(head, 'success'), ...more })
+  const told = (graph: Graph) => (graph.runs ?? []).map((run) => [run.kind, run.node ?? '', run.tests.join(' ')])
+  const totalOf = (graph: Graph) => graph.nodes.find((node) => node.id === 'n1')!
+
+  const once = await review(out, { checks: 'once' })
+  assert.deepEqual(told(once.graph).filter(([kind, node]) => kind === 'baseline' && !node), [], 'the file CI passed is not run at head')
+  assert.ok(told(once.graph).some(([kind, node, tests]) => kind === 'revert' && node === 'n1' && tests === 'test/total.test.js'), 'total is still put back under its test')
+  // Where it passed is kept and said: on the graph, on the part's test, and in the story.
+  assert.deepEqual([once.graph.checks, once.graph.passed_in_ci], ['once', [{ path: 'test/total.test.js', job: 'test', url: CI_JOB_PAGE }]])
+  assert.deepEqual(totalOf(once.graph).tests?.find((test) => test.path === 'test/total.test.js' && !test.symbol)?.ci, { outcome: 'passed', job: 'test', url: CI_JOB_PAGE })
+  assert.ok(once.story.includes(CI_JOB_PAGE), 'the story names the job that passed it')
+  assert.deepEqual(JSON.parse(readFileSync(join(out, 'graph.json'), 'utf8')).passed_in_ci, once.graph.passed_in_ci, 'graph.json keeps it')
+  assert.equal(assessTestEvidence(once.graph).why, null, 'a file left to CI is not a test that did not run')
+
+  // Every check run again: the same CI changes nothing, and the same part is proven and rated the same.
+  const again = await review(`${out}-again`, {})
+  assert.deepEqual(told(again.graph).filter(([kind, node]) => kind === 'baseline' && !node), [['baseline', '', 'test/total.test.js']])
+  assert.deepEqual([again.graph.checks, again.graph.passed_in_ci], [undefined, undefined])
+  assert.deepEqual([totalOf(once.graph).facts.proof, totalOf(once.graph).level], [totalOf(again.graph).facts.proof, totalOf(again.graph).level])
+  assert.deepEqual(levelsOf(once.units), levelsOf(again.units))
+})
+
+test('a review that checks once asks the proof to leave to CI only what a job that ended in success passed at exactly this commit', async (t) => {
+  const { repo, base, head, out } = project(t)
+  const asked: ProofRequest[] = []
+  const proof = async (request: ProofRequest): Promise<ProofResult> => (asked.push(request), { nodes: {}, runs: [], findings: [], clean: true })
+  const review = (folder: string, more: Partial<ReviewChangeOptions>) => reviewChange({ cwd: repo, base, head, out: `${out}-${folder}`, clock: steadyClock(), scan: scanning(scanOf()), proof, ...more })
+
+  await review('passed', { checks: 'once', hostedChecks: jobRanTotal(head, 'success') })
+  await review('cancelled', { checks: 'once', hostedChecks: jobRanTotal(head, 'cancelled') })
+  await review('running', { checks: 'once', hostedChecks: jobRanTotal(head, null) })
+  await review('elsewhere', { checks: 'once', hostedChecks: jobRanTotal(base, 'success') })
+  await review('unread', { checks: 'once' })
+  await review('again', { hostedChecks: jobRanTotal(head, 'success') })
+
+  assert.deepEqual(asked.map((request) => [request.checks, request.ciPassed?.map((receipt) => receipt.path)]), [
+    ['once', ['test/total.test.js']],
+    ['once', []],
+    ['once', []],
+    ['once', []],
+    ['once', []],
+    [undefined, undefined],
+  ])
+})
+
+test('a review whose checks are hosted runs no test: CI answers for the part whose test it passed, and what it did not answer stays unknown and is said', async (t) => {
+  const { repo, base, head, out } = project(t)
+  const review = (folder: string, hostedChecks: HostedChecks) => reviewChange({ cwd: repo, base, head, out: folder, clock: steadyClock(), scan: scanning(scanOf()), checks: 'hosted', hostedChecks })
+  const totalOf = (graph: Graph) => graph.nodes.find((node) => node.id === 'n1')!
+
+  const answered = await review(out, jobRanTotal(head, 'success'))
+  assert.deepEqual([answered.graph.runs, answered.graph.not_run, answered.graph.checks], [[], undefined, 'hosted'])
+  assert.equal(totalOf(answered.graph).facts.proof.value, 'ci-passed', 'never more than what CI can say')
+  assert.deepEqual(answered.graph.passed_in_ci, [{ path: 'test/total.test.js', job: 'test', url: CI_JOB_PAGE }])
+  assert.equal(assessTestEvidence(answered.graph).why, null)
+
+  // CI still running answered nothing: the part stays unknown, its test is said not to have run, and the review says why.
+  const waiting = await review(`${out}-waiting`, jobRanTotal(head, null))
+  assert.deepEqual([waiting.graph.runs, waiting.graph.passed_in_ci], [[], undefined])
+  assert.equal(totalOf(waiting.graph).facts.proof.value, 'unknown')
+  assert.deepEqual(waiting.graph.not_run?.map((entry) => entry.path), ['test/total.test.js'])
+  const said = assessTestEvidence(waiting.graph).why
+  assert.ok(said && said === totalOf(waiting.graph).facts.proof.evidence, 'the review gives no verdict, and says why no test ran')
+  assert.ok(waiting.problems.some((problem) => problem.startsWith('Tests did not run: ')))
 })
 
 test('the Reviewer receives actual caller arguments and only exact-head hosted checks', async (t) => {

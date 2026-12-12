@@ -789,6 +789,13 @@ export interface Graph {
   runs?: TestRun[]
   /** The test files the change adds or edits that no run ran, each with why. */
   not_run?: { path: string; why: string }[]
+  /** How much of the project's checks this review ran itself, when not all of them (spec 098). Absent: `again`. */
+  checks?: Exclude<ChecksMode, 'again'>
+  /**
+   * The test files the proof did not run at head because CI ran and passed each at this exact commit, with the job
+   * that ran it and that job's page (spec 098). Absent in a review that runs every check again.
+   */
+  passed_in_ci?: CiPass[]
   /** The zones the nodes name, in the order the nodes first name them (spec 055). */
   zones?: Zone[]
   /** The tests the change removes (spec 055). */
@@ -809,6 +816,21 @@ export interface RiskGrounding {
   kind: 'code-path' | 'regression-test' | 'coverage-gap' | 'hypothesis' | 'model-only'
   trigger?: string
   trace?: { role: 'consumer' | 'change'; path: string; line: number; side: 'base' | 'head'; quote: string }[]
+}
+
+/**
+ * How much of a project's checks a review runs itself (spec 098). `again`: every test, as if CI said nothing. `once`: a
+ * test file CI ran and passed at the reviewed commit is not run at head again, and each changed definition is still put
+ * back or made to throw under it. `hosted`: no test runs in the review's own checkout, and what CI did not answer stays
+ * unknown.
+ */
+export type ChecksMode = 'again' | 'once' | 'hosted'
+
+/** A test file CI ran and passed at the reviewed commit: the job that ran it, and that job's page. */
+export interface CiPass {
+  path: string
+  job: string
+  url: string
 }
 
 /** Exact-head hosted results, not branch coverage or required-check completeness. */

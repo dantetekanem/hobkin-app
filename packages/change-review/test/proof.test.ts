@@ -5,6 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import type { CiReceipt } from '../src/ci-receipts.ts'
 import { gitRepo } from '../src/git.ts'
 import { candidateTests, checkParses, couldNotStart, detectRunbook, detectRunbooks, doublesIn, failuresIn, probeNode, proofOf, revertNode, runProof, type ProofNode, type RunbookOverride, type TestCandidate } from '../src/proof.ts'
 import type { FileDiff, Scan, TestRun } from '../src/types.ts'
@@ -561,6 +562,148 @@ test('a test that fails on revert proves the definition, one that still passes d
   assert.equal(git('status', '--porcelain'), '', 'the checkout is clean')
   assert.equal(result.clean, true)
   assert.deepEqual(runningIn(dir), [], 'nothing the tests started is still running')
+})
+
+// ───────────────────────── What CI already ran (spec 098) ─────────────────────────
+
+const CI_JOB = { job: 'test', url: 'https://github.com/acme/shop/actions/runs/7/job/9' }
+/** A test file CI ran and passed at the reviewed commit, as `passedAtHead` reads it from the job's log. */
+const passedInCi = (path: string): CiReceipt => ({ path, outcome: 'passed', ...CI_JOB })
+const told = (runs: readonly TestRun[]) => runs.map((run) => [run.kind, run.node ?? '', run.tests.join(' '), run.failed.join(' ')])
+/** What the proof says of total, checkout and the added discount in the shop, whoever ran their tests at head. */
+const SHOP_ANSWERS = {
+  n1: { value: 'lifecycle-observed', evidence: 'test/flow/rounding.test.ts fails when total is put back to base: a life-cycle test this diff added or changed.', observedBy: ['test/flow/rounding.test.ts'], doubles: [], stillPass: ['test/shop.test.ts'], reachedBy: [] },
+  n3: { value: 'none', evidence: 'test/flow/checkout.test.ts still passes when checkout is put back to base: nothing in it checks the change.', observedBy: [], doubles: [], stillPass: ['test/flow/checkout.test.ts'], reachedBy: [] },
+}
+/** The mutation runs of total, discount and checkout, with the run alone at head of each file that failed under one. */
+const SHOP_PROBES = [
+  ['revert', 'n1', 'test/flow/rounding.test.ts test/shop.test.ts', 'test/flow/rounding.test.ts'],
+  ['revert', 'n1', 'test/flow/rounding.test.ts', 'test/flow/rounding.test.ts'],
+  ['revert', 'n1', 'test/shop.test.ts', ''],
+  ['baseline', 'n1', 'test/flow/rounding.test.ts', ''],
+  ['probe', 'n2', 'test/flow/checkout.test.ts test/shop.test.ts', 'test/flow/checkout.test.ts test/shop.test.ts'],
+  ['probe', 'n2', 'test/flow/checkout.test.ts', 'test/flow/checkout.test.ts'],
+  ['probe', 'n2', 'test/shop.test.ts', 'test/shop.test.ts'],
+  ['baseline', 'n2', 'test/flow/checkout.test.ts', ''],
+  ['baseline', 'n2', 'test/shop.test.ts', ''],
+  ['revert', 'n3', 'test/flow/checkout.test.ts', ''],
+]
+
+test('a test file CI passed at head is not run again, and its probes still run', { timeout: 60000 }, async (t) => {
+  const { dir, git, base, head } = shopRepo(t)
+  // CI ran and passed the rounding and the checkout tests at this commit. It did not run test/shop.test.ts, and it did
+  // not pass test/broken.test.ts: those two are still run here.
+  const result = await runProof({
+    cwd: dir,
+    head,
+    nodes: NODES.slice(0, 3),
+    candidates: CANDIDATES,
+    runbook: detectRunbook(dir),
+    diffs: await gitRepo(dir).diffs(base, head),
+    doublePatterns: DOUBLES,
+    timeoutMs: 20_000,
+    checks: 'once',
+    ciPassed: [passedInCi(ROUNDING.path), passedInCi(CHECKOUT.path)],
+  })
+
+  assert.deepEqual(told(result.runs), [
+    ['baseline', '', 'test/shop.test.ts test/broken.test.ts', 'test/broken.test.ts'],
+    ['baseline', '', 'test/shop.test.ts', ''],
+    ['baseline', '', 'test/broken.test.ts', 'test/broken.test.ts'],
+    // Every definition is still put back or made to throw under its tests, the ones CI passed among them. A file that
+    // fails then is still run once alone at head, as part of the probe: this Mac failing it is no proof of the change.
+    ...SHOP_PROBES,
+  ])
+  assert.deepEqual(result.runs.filter((run) => run.kind === 'baseline' && !run.node).flatMap((run) => run.tests).filter((path) => [ROUNDING.path, CHECKOUT.path].includes(path)), [], 'neither file CI passed is run at head')
+  // Where each passed is said: the job and its page.
+  assert.deepEqual(result.passedInCi, [{ path: ROUNDING.path, ...CI_JOB }, { path: CHECKOUT.path, ...CI_JOB }])
+  // What the probes prove is what they prove when every file runs here.
+  assert.deepEqual([result.nodes.n1, result.nodes.n3], [SHOP_ANSWERS.n1, SHOP_ANSWERS.n3])
+  assert.deepEqual([result.nodes.n2?.value, result.nodes.n2?.observedBy], ['lifecycle', ['test/flow/checkout.test.ts', 'test/shop.test.ts']])
+  assert.deepEqual(result.findings, [{ rule: 'failing-test', text: 'test/broken.test.ts fails here with the change in place.', by: 'proof' }])
+  assert.equal(result.refused, undefined)
+  assert.equal(readFileSync(join(dir, 'src/shop.ts'), 'utf8'), SHOP_HEAD, 'the source is back byte for byte')
+  assert.equal(git('status', '--porcelain'), '', 'the checkout is clean')
+  assert.equal(result.clean, true)
+})
+
+test('with every check run again, a pass in CI spares no run: each test file runs at head as before', { timeout: 60000 }, async (t) => {
+  const { dir, base, head } = shopRepo(t)
+  const result = await runProof({
+    cwd: dir,
+    head,
+    nodes: NODES.slice(0, 3),
+    candidates: CANDIDATES,
+    runbook: detectRunbook(dir),
+    diffs: await gitRepo(dir).diffs(base, head),
+    doublePatterns: DOUBLES,
+    timeoutMs: 20_000,
+    checks: 'again',
+    ciPassed: [passedInCi(ROUNDING.path), passedInCi(CHECKOUT.path), passedInCi(SHOP.path), passedInCi(BROKEN.path)],
+  })
+
+  assert.deepEqual(told(result.runs), [
+    ['baseline', '', 'test/flow/rounding.test.ts test/shop.test.ts test/flow/checkout.test.ts test/broken.test.ts', 'test/broken.test.ts'],
+    ['baseline', '', 'test/flow/rounding.test.ts', ''],
+    ['baseline', '', 'test/shop.test.ts', ''],
+    ['baseline', '', 'test/flow/checkout.test.ts', ''],
+    ['baseline', '', 'test/broken.test.ts', 'test/broken.test.ts'],
+    ...SHOP_PROBES,
+  ])
+  assert.deepEqual([result.nodes.n1, result.nodes.n3], [SHOP_ANSWERS.n1, SHOP_ANSWERS.n3])
+  assert.equal('passedInCi' in result, false, 'nothing is left to CI')
+})
+
+test('a changed test file no definition picked is left to CI too when it passed there, and is run as before when it did not', async (t) => {
+  const { dir, base, head } = shopRepo(t)
+  const diffs = await gitRepo(dir).diffs(base, head)
+  // A change of tests alone. CI passed the rounding test and a Ruby test no command here takes; it did not run the shop test.
+  const RUBY = 'test/models/cart_test.rb'
+  const prove = (checks?: 'once') =>
+    runProof({ cwd: dir, head, nodes: [], candidates: {}, runbook: detectRunbook(dir), diffs, doublePatterns: DOUBLES, changedTests: [ROUNDING.path, SHOP.path, RUBY], timeoutMs: 20_000, ...(checks ? { checks } : {}), ciPassed: [passedInCi(ROUNDING.path), passedInCi(RUBY)] })
+
+  const once = await prove('once')
+  assert.deepEqual(told(once.runs), [['baseline', '', 'test/shop.test.ts', '']])
+  assert.deepEqual(once.passedInCi, [{ path: ROUNDING.path, ...CI_JOB }, { path: RUBY, ...CI_JOB }])
+  assert.equal(once.notRun, undefined, 'a file CI passed at this commit is not said to be missing')
+
+  // With no word on checks, every reader runs its own: CI's passes are not read.
+  const again = await prove()
+  assert.deepEqual(told(again.runs), [['baseline', '', 'test/flow/rounding.test.ts test/shop.test.ts', ''], ['baseline', '', 'test/flow/rounding.test.ts', ''], ['baseline', '', 'test/shop.test.ts', '']])
+  assert.deepEqual(again.notRun?.map((entry) => entry.path), [RUBY])
+  assert.equal(again.passedInCi, undefined)
+})
+
+test('with checks left to the code host, no test runs in the checkout: what CI did not answer stays unknown, and says why', async (t) => {
+  const { dir, git, base, head } = shopRepo(t)
+  const heard: TestRun[] = []
+  const untested: ProofNode = { id: 'n6', symbol: 'untested', kind: 'function', path: 'src/shop.ts', lines: [14, 16], change: 'modified' }
+  const result = await runProof({
+    cwd: dir,
+    head,
+    nodes: [...NODES, untested],
+    candidates: CANDIDATES,
+    // Nothing runs, so no test command is asked for.
+    runbook: null,
+    diffs: await gitRepo(dir).diffs(base, head),
+    doublePatterns: DOUBLES,
+    changedTests: [ROUNDING.path, SHOP.path],
+    checks: 'hosted',
+    ciPassed: [passedInCi(ROUNDING.path)],
+    onRun: (run) => heard.push(run),
+  })
+
+  assert.deepEqual([result.runs, heard, result.findings], [[], [], []])
+  assert.ok(result.refused, 'it says why no test ran')
+  for (const id of ['n1', 'n2', 'n3', 'n4']) {
+    assert.deepEqual(result.nodes[id], { value: 'unknown', evidence: `tests were not run: ${result.refused}`, observedBy: [], doubles: [], stillPass: [], reachedBy: [] }, id)
+  }
+  // What needs no run is still said: a removed definition has nothing to prove, and one no test file names has no test.
+  assert.deepEqual([result.nodes.n5?.value, result.nodes.n6?.value], ['not-applicable', 'none'])
+  assert.deepEqual(result.passedInCi, [{ path: ROUNDING.path, ...CI_JOB }])
+  assert.deepEqual(result.notRun, [{ path: SHOP.path, why: result.refused }], 'a changed test CI did not answer for is said not to have run')
+  assert.equal(readFileSync(join(dir, 'src/shop.ts'), 'utf8'), SHOP_HEAD, 'nothing was touched')
+  assert.equal(git('status', '--porcelain'), '')
 })
 
 test('the proof refuses a checkout that is not exactly the change, and runs nothing', async (t) => {

@@ -13,8 +13,9 @@ import { proofNode } from './node-runtime.ts'
 import { homedir, tmpdir } from 'node:os'
 import { basename, delimiter, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
 import { minitestCases, reportArgs, reportCases, writesFile, type CaseReport, type Receipt } from './case-reports.ts'
+import type { CiReceipt } from './ci-receipts.ts'
 import { gitRepo, runProgram, type GitRepo, type ProgramRun } from './git.ts'
-import type { FileDiff, Finding, Hunk, Proof, ReviewNode, Scan, TestRun } from './types.ts'
+import type { ChecksMode, CiPass, FileDiff, Finding, Hunk, Proof, ReviewNode, Scan, TestRun } from './types.ts'
 
 // ───────────────────────── Runbook ─────────────────────────
 
@@ -1259,6 +1260,17 @@ export interface ProofRequest {
   /** Hears each run as it is recorded. */
   onRun?: (run: TestRun) => void
   parses?: ParseCheck
+  /**
+   * How much of the project's checks the proof runs itself (spec 098). `again`, as when not given: every test, as if
+   * CI said nothing. `once`: a test file of `ciPassed` is not run at head, and every definition is still put back or
+   * made to throw under it. `hosted`: no test runs here at all, and no test command is asked for.
+   */
+  checks?: ChecksMode
+  /**
+   * The test files CI ran and passed at exactly `head`, each with its job, as `passedAtHead` reads them. A pass there
+   * stands for the file's run at head with nothing changed, and for no more. Not read while every check runs again.
+   */
+  ciPassed?: readonly CiReceipt[]
 }
 
 export interface ProofResult {
@@ -1269,11 +1281,16 @@ export interface ProofResult {
   findings: Finding[]
   /** Why no test ran at all. */
   refused?: string
-  /** The test files of `changedTests` that no run ran, each with why. */
+  /** The test files of `changedTests` that no run ran and CI did not answer for, each with why. */
   notRun?: { path: string; why: string }[]
+  /** The test files left to CI: not run at head here because it ran and passed each at this commit, with the job that did. */
+  passedInCi?: CiPass[]
   /** No tracked or untracked file is left changed in the checkout. */
   clean: boolean
 }
+
+/** Why no test runs in a review of a project whose checks are hosted (spec 098). */
+const HOSTED = 'checks are set to hosted, so the review runs no test in its own checkout.'
 
 const unknown = (evidence: string): NodeProof => ({ value: 'unknown', evidence, observedBy: [], doubles: [], stillPass: [], reachedBy: [] })
 const settled = (value: Proof, evidence: string): NodeProof => ({ value, evidence, observedBy: [], doubles: [], stillPass: [], reachedBy: [] })
@@ -1295,13 +1312,17 @@ async function refusalOf(repo: GitRepo, cwd: string, head: string): Promise<{ re
 
 type Plan = { answer: NodeProof } | { tests: TestCandidate[] }
 
-/** What a node needs before any test runs: an answer already, or the tests to run for it. */
-function planOf(node: ProofNode, candidates: readonly TestCandidate[], books: readonly Runbook[]): Plan {
+/**
+ * What a node needs before any test runs: an answer already, or the tests to run for it. With no test command asked
+ * for (`books` null), as where no test runs here, every test file found for it is one of its tests.
+ */
+function planOf(node: ProofNode, candidates: readonly TestCandidate[], books: readonly Runbook[] | null): Plan {
   if (node.change === 'removed') return { answer: settled('not-applicable', 'removed: there is nothing left to run.') }
   if (node.change === 'none') return { answer: settled('not-applicable', 'unchanged: there is nothing to prove.') }
   if (node.kind === 'test') return { answer: settled('not-applicable', 'a test itself, not code a test runs.') }
   const tests = candidates.filter((candidate) => candidate.path !== node.path)
   if (tests.length === 0) return { answer: settled('none', `no test file names ${node.symbol} or is named after ${node.path}.`) }
+  if (!books) return { tests }
   const runnable = tests.filter((candidate) => takes(books, candidate.path))
   if (runnable.length === 0) return { answer: unknown(`its tests were not run: ${notTakenBy(books)} ${listed(tests.map((test) => test.path))}.`) }
   return { tests: runnable }
@@ -1328,6 +1349,11 @@ function restore(file: string, original: Buffer) {
  * tests that still passed run once more with the definition made to throw (`reach`): one that fails runs through it.
  * The file comes back byte for byte after every run, also on a timeout or abort, and the checkout is checked to be the
  * change again before the next node. Nothing is recorded for a run that did not happen.
+ *
+ * Where the project's checks are not all run again (spec 098), a test file CI ran and passed at this commit is not run
+ * at head here: its pass there is its result with nothing changed. The definitions are still changed under it, and a
+ * file that fails then is still run once alone at head, so a file this checkout fails by itself proves nothing. Where
+ * the checks are hosted, no test runs here at all: each definition with tests to run stays `unknown`, and says so.
  */
 export async function runProof(request: ProofRequest): Promise<ProofResult> {
   const scratch: string[] = []
@@ -1347,12 +1373,38 @@ async function proveInCheckout(request: ProofRequest, scratch: string[]): Promis
   const answers: Record<string, NodeProof> = {}
   const cleanNow = () => repo.clean().catch(() => false)
   const ownTests = [...new Set(request.changedTests ?? [])].filter(isTestFile)
+  const checks = request.checks ?? 'again'
+  // What CI passed at this commit is read only where the project's checks are not all run again (spec 098).
+  const byCi = new Map<string, CiReceipt>(checks === 'again' ? [] : (request.ciPassed ?? []).flatMap((receipt) => (receipt.outcome === 'passed' ? [[receipt.path, receipt] as const] : [])))
+  /** Of these files, each one CI answered for, once, with its job: none of them is run at head here. */
+  const leftToCi = (files: readonly string[]): Pick<ProofResult, 'passedInCi'> => {
+    const passed = [...new Set(files)].flatMap((file) => {
+      const receipt = byCi.get(file)
+      return receipt ? [{ path: file, job: receipt.job, url: receipt.url }] : []
+    })
+    return passed.length ? { passedInCi: passed } : {}
+  }
   const refuse = async (refused: string): Promise<ProofResult> => {
     for (const node of nodes) answers[node.id] = unknown(`tests were not run: ${refused}`)
-    const notRun = ownTests.map((path) => ({ path, why: refused }))
-    return { nodes: answers, runs, findings, refused, ...(notRun.length ? { notRun } : {}), clean: await cleanNow() }
+    const notRun = ownTests.filter((path) => !byCi.has(path)).map((path) => ({ path, why: refused }))
+    return { nodes: answers, runs, findings, refused, ...(notRun.length ? { notRun } : {}), ...leftToCi(ownTests), clean: await cleanNow() }
   }
 
+  if (checks === 'hosted') {
+    // No test runs here. Each definition is told what can be said without one, and CI's results are read after this.
+    const wanted: string[] = []
+    for (const node of nodes) {
+      const plan = planOf(node, candidates[node.id] ?? [], null)
+      if ('answer' in plan) answers[node.id] = plan.answer
+      else {
+        answers[node.id] = unknown(`tests were not run: ${HOSTED}`)
+        wanted.push(...plan.tests.map((test) => test.path))
+      }
+    }
+    const notRun = ownTests.filter((path) => !byCi.has(path)).map((path) => ({ path, why: HOSTED }))
+    const asked = [...wanted, ...ownTests, ...(request.referenceTests ?? []).filter(isTestFile)]
+    return { nodes: answers, runs, findings, refused: HOSTED, ...(notRun.length ? { notRun } : {}), ...leftToCi(asked), clean: await cleanNow() }
+  }
   if (books.length === 0) return refuse("no way to run this repository's tests was found.")
   const checked = await refusalOf(repo, cwd, request.head)
   if ('refused' in checked) return refuse(checked.refused)
@@ -1371,8 +1423,11 @@ async function proveInCheckout(request: ProofRequest, scratch: string[]): Promis
     const file = resolve(cwd, path)
     return !isAbsolute(path) && !path.startsWith('-') && isTestFile(path) && takes(books, path) && existsSync(file) && lstatSync(file).isFile() && realpathSync(file).startsWith(realpathSync(cwd) + sep)
   })
-  const baselineFiles = [...new Set([...picked, ...ownTests.filter((path) => takes(books, path)), ...referenced])]
-  const ruby = commands.filter(({ book }) => book.accepts.some(ending => ending.endsWith('.rb')) && baselineFiles.some(file => accepts(book, file)))
+  const atHeadFiles = [...new Set([...picked, ...ownTests.filter((path) => takes(books, path)), ...referenced])]
+  // A file CI ran and passed at this commit is not run at head again (spec 098). The probes still run under it, so
+  // what its command needs is still prepared.
+  const baselineFiles = byCi.size ? atHeadFiles.filter((file) => !byCi.has(file)) : atHeadFiles
+  const ruby = commands.filter(({ book }) => book.accepts.some(ending => ending.endsWith('.rb')) && atHeadFiles.some(file => accepts(book, file)))
   if (request.prepareLockedRuby && ruby.length && existsSync(join(cwd, 'Gemfile.lock')) && lstatSync(join(cwd, '.git')).isFile()) {
     const dir = mkdtempSync(join(tmpdir(), 'change-review-bundle-'))
     scratch.push(dir)
@@ -1385,6 +1440,8 @@ async function proveInCheckout(request: ProofRequest, scratch: string[]): Promis
   const baseline = await runFiles(runner, baselineFiles, 'baseline')
   let stopped: string | null = 'stopped' in baseline ? baseline.stopped : null
   const atHead = 'outcomes' in baseline ? baseline.outcomes : new Map<string, Outcome>()
+  // CI's pass is the file's result with nothing changed: the definitions it covers are changed under it below.
+  for (const file of atHeadFiles) if (byCi.has(file)) atHead.set(file, 'passed')
   const unstarted = ('outcomes' in baseline ? baseline.unstarted : undefined) ?? new Map<string, string>()
   // When no command could start, no test ran at all: the proof stops there and says why.
   if (!stopped && baselineFiles.length && baselineFiles.every((file) => unstarted.has(file))) stopped = unstarted.get(baselineFiles[0]!)!
@@ -1458,10 +1515,12 @@ async function proveInCheckout(request: ProofRequest, scratch: string[]): Promis
   }
   const ran = new Set(runs.flatMap((run) => run.tests))
   const notRun = ownTests.flatMap((path) => {
+    // CI answered for it at this commit: it is not a test of the change that ran nowhere.
+    if (byCi.has(path)) return []
     if (!takes(books, path)) return [{ path, why: `${notTakenBy(books)} it.` }]
     return ran.has(path) ? [] : [{ path, why: stopped ?? 'it was not run.' }]
   })
-  return { nodes: answers, runs, findings, ...(notRun.length ? { notRun } : {}), clean: await cleanNow() }
+  return { nodes: answers, runs, findings, ...(notRun.length ? { notRun } : {}), ...leftToCi([...atHeadFiles, ...ownTests]), clean: await cleanNow() }
 }
 
 interface Mutating {

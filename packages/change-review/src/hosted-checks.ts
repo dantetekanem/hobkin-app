@@ -4,7 +4,7 @@
  * ran, not what they reach. So a changed definition no local test could answer for, whose proof is `unknown`, becomes
  * `ci-passed`: still worth a look, never safe, and with no missing test said of it.
  */
-import { receiptsOf } from './ci-receipts.ts'
+import { type CiReceipt, receiptsOf } from './ci-receipts.ts'
 import { floor } from './floor.ts'
 import { isTestPath } from './triage.ts'
 import type { Fact, Finding, Floor, HostedChecks, Level, Proof, ReviewNode, Unit } from './types.ts'
@@ -17,11 +17,15 @@ const APPROVAL = /^(?:reviews|restricted-merges|codeowners)(?:$|[\s/:(])/i
 const REQUIRED = /^(?:Required CI|required_checks)/
 /** How a CI check that did not pass ends. */
 const ENDED_BADLY: ReadonlySet<string> = new Set(['failure', 'timed_out', 'action_required', 'cancelled'])
+/** How a job ends when a test it names as failed is a result: one cancelled or skipped says nothing (spec 098). */
+const JOB_FAILED: ReadonlySet<string> = new Set(['failure', 'timed_out'])
 const RANK: Record<Level, number> = { safe: 0, mid: 1, high: 2 }
 
 const ciChecks = (checks: HostedChecks) => checks.checks.filter((check) => !APPROVAL.test(check.name.trim()))
 const isRequired = (check: Check) => REQUIRED.test(check.name.trim())
 const succeeded = (check: Check) => check.status === 'completed' && check.conclusion === 'success'
+/** Complete results of exactly this commit: none cut off, and none of another commit among them. */
+const completeAt = (checks: HostedChecks, head: string) => checks.status === 'available' && !checks.truncated && checks.headSha === head && checks.checks.every((check) => check.headSha === head)
 
 /**
  * Whether CI passed at `head`: complete results of that exact commit, no CI check that ended badly, and every required
@@ -29,7 +33,7 @@ const succeeded = (check: Check) => check.status === 'completed' && check.conclu
  * that wait on reviews or code owners are no CI, whatever they say.
  */
 export function ciPassedAtHead(checks: HostedChecks, head: string): boolean {
-  if (checks.status !== 'available' || checks.truncated || checks.headSha !== head || checks.checks.some((check) => check.headSha !== head)) return false
+  if (!completeAt(checks, head)) return false
   const ci = ciChecks(checks)
   if (ci.some((check) => check.conclusion !== null && ENDED_BADLY.has(check.conclusion))) return false
   const required = ci.filter(isRequired)
@@ -43,6 +47,27 @@ export function checksPending(checks: HostedChecks): boolean {
   const ci = ciChecks(checks)
   return ci.length === 0 || ci.some((check) => check.status !== 'completed')
 }
+
+/**
+ * What CI's jobs say of each of `files` at exactly `head`, as results that can stand for a run of the file there (spec
+ * 098): passed by a job that ended in success, when no finished job failed it; failed by a job that ended in failure or
+ * ran out of time. Nothing from results that are not complete results of that commit, and nothing from a job that was
+ * cancelled, skipped, neutral or is still running: what such a job printed before it ended is no result. Pure.
+ */
+export function receiptsAtHead(checks: HostedChecks, head: string, files: readonly string[]): CiReceipt[] {
+  if (!completeAt(checks, head)) return []
+  const jobs = checks.ci ?? []
+  // Any job's word that a file failed stands against a pass of it, whatever became of that job, and before it ends.
+  const anyJob = jobs.map((job) => ({ ...job, conclusion: job.conclusion ?? 'in_progress' }))
+  const failedSomewhere = new Set(receiptsOf(anyJob, files).flatMap((receipt) => (receipt.outcome === 'failed' ? [receipt.path] : [])))
+  const passed = receiptsOf(jobs.filter((job) => job.conclusion === 'success'), files).filter((receipt) => receipt.outcome === 'passed' && !failedSomewhere.has(receipt.path))
+  const failed = receiptsOf(jobs.filter((job) => job.conclusion !== null && JOB_FAILED.has(job.conclusion)), files).filter((receipt) => receipt.outcome === 'failed')
+  const said = new Map([...passed, ...failed].map((receipt) => [receipt.path, receipt]))
+  return files.flatMap((file) => said.get(file) ?? [])
+}
+
+/** The test files of `files` CI ran and passed at exactly `head`, each with the job that ran it (`receiptsAtHead`). */
+export const passedAtHead = (checks: HostedChecks, head: string, files: readonly string[]): CiReceipt[] => receiptsAtHead(checks, head, files).filter((receipt) => receipt.outcome === 'passed')
 
 /** A test file the change keeps: CI's pass speaks for a change only when one comes with it. */
 const keptTest = (file: { path: string; status: string }) => isTestPath(file.path) && !['deleted', 'removed', 'unchanged'].includes(file.status)

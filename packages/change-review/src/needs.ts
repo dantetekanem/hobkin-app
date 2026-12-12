@@ -9,7 +9,7 @@ import { isTestPath } from './triage.ts'
 import { changesOnlyModels, isModelFile, modelsOf, modelCheckWords } from './tla.ts'
 import { readRatings } from './model.ts'
 import { NEED_CRITERIA, NEED_KINDS } from './types.ts'
-import type { Answered, ChangedFile, ModelCheck, NeedCriterion, NeedKind, NeedScore, NotRated, ReviewNeeds, ReviewNode, ScorePathItem, TestRun } from './types.ts'
+import type { Answered, ChangedFile, CiPass, ModelCheck, NeedCriterion, NeedKind, NeedScore, NotRated, ReviewNeeds, ReviewNode, ScorePathItem, TestRun } from './types.ts'
 
 /** A part of the review behind a measured gap: where a rule item is placed, and the places a Reviewer's item on it may name. */
 export interface GapPlace {
@@ -88,7 +88,7 @@ function named(names: readonly string[]): string {
 const several = (names: readonly string[]) => names.map(oneLine).filter(Boolean).length > 1
 
 /** What the caps read, from the review's parts as rated, the change's files, the model checks and the monitoring given. */
-export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = false, runs = [], proofCoverage, specs: atHead = [] }: { specs?: readonly string[]; proofCoverage?: ReviewNeeds['proofCoverage']; nodes: readonly ReviewNode[]; runs?: readonly TestRun[]; files: readonly ChangedFile[]; checks: readonly ModelCheck[]; monitoring: boolean; onlyUnread?: boolean }): NeedsFacts {
+export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = false, runs = [], passedInCi = [], proofCoverage, specs: atHead = [] }: { specs?: readonly string[]; proofCoverage?: ReviewNeeds['proofCoverage']; nodes: readonly ReviewNode[]; runs?: readonly TestRun[]; /** The test files left to CI, which ran and passed each at this commit (spec 098). */ passedInCi?: readonly CiPass[]; files: readonly ChangedFile[]; checks: readonly ModelCheck[]; monitoring: boolean; onlyUnread?: boolean }): NeedsFacts {
   const paths = files.map((file) => file.path)
   const parts = nodes.filter((node) => !node.hidden && node.kind !== 'test' && node.change !== 'none')
   const definitions = parts.filter((node) => (node.kind === 'function' || node.findings.some((finding) => finding.rule === 'not-mapped')) && node.change !== 'removed' && node.facts.effect.value !== 'text')
@@ -110,11 +110,14 @@ export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = fals
     const baselines = runs.filter((run) => run.kind === 'baseline' && !run.node && run.tests.includes(path))
     const own = baselines.find((run) => run.tests.length === 1)
     const run = own ?? baselines.find(run => run.not_run)
+    // A file left to CI was not run at head here: its pass there, at this commit, is its result, and no uncertainty.
+    const inCi = baselines.length ? undefined : passedInCi.find((passed) => passed.path === path)
     const result = check ? `${modelCheckWords(check.spec, check)} Run ${check.run}`
       : run?.not_run ? `not run at head: ${run.not_run}`
       : own?.outcome ? `${own.outcome} at head`
+      : inCi ? `passed in CI at this commit (${inCi.job}); not run at head here`
       : baselines.length ? 'no individual file result' : 'not run at head'
-    evidence[path] = { criteria: onlyTests || onlyModels ? ['coverage', 'proof', 'safety', 'rollback'] : isTestPath(path) ? ['coverage', 'proof'] : [], uncertain: !check && (Boolean(own?.not_run) || (own?.outcome !== 'passed' && own?.outcome !== 'failed')), text: `${path}: ${result}; ${onlyModels ? 'model evidence, not an implementation test' : 'test changes, not branch coverage'}. Reverting restores the previous check.` }
+    evidence[path] = { criteria: onlyTests || onlyModels ? ['coverage', 'proof', 'safety', 'rollback'] : isTestPath(path) ? ['coverage', 'proof'] : [], uncertain: !check && !inCi && (Boolean(own?.not_run) || (own?.outcome !== 'passed' && own?.outcome !== 'failed')), text: `${path}: ${result}; ${onlyModels ? 'model evidence, not an implementation test' : 'test changes, not branch coverage'}. Reverting restores the previous check.` }
   }
   if (proofCoverage) evidence.conformance = { criteria: ['coverage', 'proof'], text: `Native Review matched ${proofCoverage.spec} to ${proofCoverage.models.join(', ')} and observed passing real trace and negative-control cases in ${proofCoverage.tests.join(', ')}.` }
   if (monitoring) evidence.monitoring = { criteria: ['visibility'], text: 'Use the supplied project monitoring, not CI results.' }
