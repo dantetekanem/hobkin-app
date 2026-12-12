@@ -23,7 +23,7 @@ Read public pages and the user's own projects freely. Opening anything private t
 
 ## Asking the user
 
-Ask only what you cannot settle yourself and what changes what you do. A yes the request already gives is settled, so never ask it. A question goes to the request's `decide` command, with a stable key and the harmless choice first. A step only the user can take, and that outlasts this run, goes to its `action` command. `work.guides.ask` prints the fields of both. Nothing waits for an answer, so finish the run with what you have.
+Ask only what you cannot settle yourself and what changes what you do. A yes the request already gives is settled, so never ask it. A question goes to `work.commands.decide`, with a stable key and the harmless choice first: `work.guides.ask` prints its fields. A permission, access or step that only the user can give goes in your record's `left`, saying exactly what they must do. Nothing waits for an answer, so finish the run with what you have.
 
 ## Report
 

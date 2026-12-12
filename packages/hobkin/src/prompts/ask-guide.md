@@ -2,7 +2,7 @@
 
 ## A question for the user
 
-Only ask what you cannot settle yourself and what changes the next run. A yes your brief or routine already gives is settled, so never ask it. Pipe `{ "key": "...", "question": "...", "tldr": "...", "choices": [{ "value": "wait", "label": "..." }, { "value": "pay", "label": "..." }, { "value": "dispute", "label": "..." }], "recommended": "wait", "why": "..." }` to the `decide` command in your request. It queues in the user's Action Items tab with 2 to 6 choices. Offer the real options, each a different thing to do, not only yes and no, and never a choice that only says "later": the user can leave any question, or answer in their own words. Nothing waits for it, so finish this run with what you have. The answer appears in `checkMemory` on a later run, word for word when they wrote their own.
+Only ask what you cannot settle yourself and what changes the next run. A yes your brief or routine already gives is settled, so never ask it. Pipe `{ "key": "...", "question": "...", "tldr": "...", "choices": [{ "value": "wait", "label": "..." }, { "value": "pay", "label": "..." }, { "value": "dispute", "label": "..." }], "recommended": "wait", "why": "..." }` to the `decide` command in your request, `work.commands.decide` in a Work build. It queues in the user's Action Items tab with 2 to 6 choices. Offer the real options, each a different thing to do, not only yes and no, and never a choice that only says "later": the user can leave any question, or answer in their own words. Nothing waits for it, so finish this run with what you have. The answer appears in `checkMemory` on a later run, word for word when they wrote their own.
 
 - `key` stays the same each time you ask this question, whatever words you use. Without one, hobkin makes it from the question's text.
 - `recommended` is the value of the choice you would take. The tab marks it and keeps your order, so put the harmless choice first, because Enter takes the first.
@@ -16,6 +16,8 @@ Only ask what you cannot settle yourself and what changes the next run. A yes yo
 The same question twice is the worst thing you can ask. If the user answered this key in the last 30 days, or set a standing rule for this `kind`, the command files nothing and returns that answer with its date, and a rule's words with it. Carry on with it, and say in your report which rule you followed. If something has really changed, ask again with `"changed": "what is new"`.
 
 ## Something for the user to do
+
+This is for a run whose request has an `action` command, such as a routine. A Work build has none: it says what the user must do in its record's `left`.
 
 When the work turns up something the user has to do or add, and it outlasts this report, such as a gap to close or a document to read before a meeting, pipe `{ "key": "...", "title": "...", "detail": "...", "why": "...", "links": [{ "label": "...", "url": "https://..." }] }` to the `action` command in your request, one item for each thing to do. It waits in the user's Action Items until they mark it done, do it with hobkin or turn it down, and nothing waits for it.
 
