@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import buildPulse, { BUILD_PULSE_ENV, buildPulseExtension } from '../src/cli/build-pulse-extension.mjs';
 import { SIZE_AT } from '../src/cli/work/build-pulse.mjs';
 import { openPulse, pulseFile, pulseRecords, readPulseRecord, renderLines, signalTemplates, writePulseRecord } from '../src/cli/work/build-pulse-run.mjs';
-import { evidenceAt, evidencePath, known, treeOf, workingTree } from '../src/cli/work/evidence.mjs';
+import { evidenceAt, evidencePath, known, treeOf } from '../src/cli/work/evidence.mjs';
 import { git, repository } from './helpers/work-fixture.mjs';
 
 const RUN = '5d0c9a3e-6f1b-4c2a-9d7e-2b8f4a1c6e90';
@@ -94,6 +95,24 @@ const RED = { exit: 1, output: ' 0 pass\n 1 fail' };
 const GREEN = { output: ' 1 pass\n 0 fail' };
 const ledgerLines = home => readFileSync(evidencePath(home, 'api'), 'utf8').trim().split('\n').length;
 
+/** git as the pulse finds it on the path, with each call it makes written down: its words, one call to a line. */
+function watchedGit(t) {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-git-')));
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  const log = join(folder, 'calls');
+  writeFileSync(join(folder, 'git'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${folder}:${path}`;
+  t.after(() => {
+    process.env.PATH = path;
+    rmSync(folder, { recursive: true, force: true });
+  });
+  return {
+    calls: () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : []),
+    forget: () => rmSync(log, { force: true }),
+  };
+}
+
 test('a tool call is never blocked and a broken pulse leaves the result alone', t => {
   const { base, checkout, file } = workspace(t);
   const change = edit(CODE);
@@ -161,10 +180,12 @@ test('the card file holds the arm and only what was observed', t => {
 
   // What it was seen to do fills the slot for it, and no other.
   put(checkout, '_specs/012-change/spec.md', '# Change the app\n');
+  commitAll(checkout, 'the spec');
   call(read('_specs/012-change/spec.md'));
   call(bash(`API_TOKEN=sk-live-0123456789abcdefghij bun test ${TEST}`, { exit: 1, output: ' 0 pass\n 1 fail\nPRINTED-BY-THE-TEST' }));
   put(checkout, CODE, 'export const one = 2;\n');
   call(edit(CODE));
+  commitAll(checkout, 'two');
   call(bash(`bun test ${TEST} --token abcdef0123456789`, GREEN));
   call(bash('curl -s -H "Authorization: Bearer abcdefghijklmnop" http://localhost:3000/health', { output: 'ok' }));
   call(record(home, 'branch'));
@@ -201,10 +222,8 @@ test('a check the run made is written with its tree', t => {
   const { call } = started(file, checkout);
   const check = `test:${TEST}`;
 
-  // The files as they are, not yet committed, are what the test ran on.
-  put(checkout, CODE, 'export const one = 2;\n');
-  const tree = workingTree(checkout);
-  assert.notEqual(tree, treeOf(checkout, 'HEAD'));
+  // Nothing changed since the commit, so the commit's tree is what the test ran on.
+  const tree = treeOf(checkout, 'HEAD');
   call(bash(`bun test ${TEST}`, RED));
   const failed = known(home, 'api', { tree, check });
   assert.equal(failed.outcome, 'failed');
@@ -212,15 +231,13 @@ test('a check the run made is written with its tree', t => {
   // A reader that lands or grades does not take it: it ran in the agent's own tree.
   assert.equal(known(home, 'api', { tree, check, clean: true }).outcome, 'unknown');
 
-  // Changed and run again from another folder: the new content has its own answer, and the old content keeps its failure.
+  // Changed, committed and run again from another folder: the new content has its own answer, and the old content keeps its failure.
   put(checkout, CODE, 'export const one = 1;\nexport const two = 2;\n');
-  const fixed = workingTree(checkout);
+  commitAll(checkout, 'two');
+  const fixed = treeOf(checkout, 'HEAD');
   call(bash('cd test && bun test app.test.mjs', GREEN));
   assert.equal(known(home, 'api', { tree: fixed, check }).outcome, 'passed');
   assert.equal(known(home, 'api', { tree, check }).outcome, 'failed');
-  // Committed as it is, the commit's tree is the one the result was kept for.
-  commitAll(checkout, 'two');
-  assert.equal(treeOf(checkout, 'HEAD'), fixed);
 
   // A whole run, a type check and a lint are named for what they are, and a folder's own suite for its folder.
   call(bash('bun test', { output: ' 9 pass\n 0 fail' }));
@@ -249,10 +266,72 @@ test('a check the run made is written with its tree', t => {
 
   // Several files in one run: a failure cannot be placed on one of them, and a pass speaks for each.
   put(checkout, 'test/other.test.mjs', "import '../src/app.mjs';\n");
+  commitAll(checkout, 'other');
   call(bash(`bun test ${TEST} test/other.test.mjs`, RED));
   assert.equal(ledgerLines(home), written);
   call(bash(`bun test ${TEST} test/other.test.mjs`, { output: ' 2 pass\n 0 fail' }));
-  assert.deepEqual(evidenceAt(home, 'api', workingTree(checkout)).map(result => `${result.check} ${result.outcome}`), [`${check} passed`, 'test:test/other.test.mjs passed']);
+  assert.deepEqual(evidenceAt(home, 'api', treeOf(checkout, 'HEAD')).map(result => `${result.check} ${result.outcome}`), [`${check} passed`, 'test:test/other.test.mjs passed']);
+});
+
+test('a check is kept only for a checkout with nothing changed since its commit, and nothing is written into the repository', t => {
+  const { home, checkout, file } = workspace(t);
+  const { call } = started(file, checkout);
+  const check = `test:${TEST}`;
+
+  // A file changed and not committed: the content the test ran on has no tree, so nothing is kept, and none is made to find out.
+  put(checkout, CODE, 'export const one = 2;\n');
+  const changed = git(checkout, 'hash-object', CODE);
+  call(bash(`bun test ${TEST}`, RED));
+  assert.ok(readPulseRecord(file).state.facts.red, 'what the run was seen to do is still seen');
+  assert.equal(existsSync(evidencePath(home, 'api')), false);
+  assert.throws(() => git(checkout, 'cat-file', '-e', changed), 'no object was written for the changed file');
+
+  // A new file nobody added yet is a change too.
+  commitAll(checkout, 'two');
+  put(checkout, 'test/new.test.mjs', "import '../src/app.mjs';\n");
+  call(bash('bun test test/new.test.mjs', GREEN));
+  call(bash(`bun test ${TEST}`, GREEN));
+  assert.equal(existsSync(evidencePath(home, 'api')), false);
+
+  // With nothing changed since the commit, the result is kept for the commit's tree.
+  rmSync(join(checkout, 'test/new.test.mjs'));
+  call(bash(`bun test ${TEST}`, GREEN));
+  assert.deepEqual(known(home, 'api', { tree: treeOf(checkout, 'HEAD'), check }).results.map(result => [result.source, result.outcome, result.head]), [['run', 'passed', git(checkout, 'rev-parse', 'HEAD')]]);
+});
+
+test('a tool call costs a few git reads at most, however many other items are in flight', t => {
+  const inflight = Array.from({ length: 30 }, (_, at) => ({ id: `o${at}`, title: `Other ${at}`, branch: `hobkin/o${at}` }));
+  const { home, checkout, file } = workspace(t, { inflight });
+  for (const { branch } of inflight) git(checkout, 'branch', branch, 'main');
+  const seen = watchedGit(t);
+  const { call } = started(file, checkout);
+
+  const costs = [];
+  for (const event of [edit(CODE), bash(`bun test ${TEST}`, RED), edit(CODE), bash('git commit -qm "S1: change"'), bash(`bun test ${TEST}`, GREEN), bash('git push -u origin hobkin/a1-change'), record(home, 'branch')]) {
+    seen.forget();
+    call(event);
+    const calls = seen.calls();
+    costs.push(calls.length);
+    for (const line of calls) {
+      // Only reads, and none that refreshes the index behind the run's back.
+      assert.match(line, /^--no-optional-locks /, line);
+      assert.doesNotMatch(line, / (?:add|write-tree|hash-object|update-index|commit-tree|update-ref|gc|repack)(?: |$)/, line);
+    }
+  }
+  assert.ok(Math.max(...costs) <= 5, `git calls for each tool call: ${costs.join(', ')}`);
+  // The check still counted, on the commit it ran on.
+  assert.equal(known(home, 'api', { tree: treeOf(checkout, 'HEAD'), check: `test:${TEST}` }).outcome, 'passed');
+});
+
+test('a long command is read in about the time of a short one', t => {
+  const { checkout, file } = workspace(t);
+  const { call } = started(file, checkout);
+  for (const word of ['a'.repeat(40000), '-'.repeat(40000), `--token=${'token'.repeat(8000)}`, `${'x '.repeat(500000)}`]) {
+    const from = performance.now();
+    call(bash(`bun test ${TEST} ${word}`, GREEN));
+    const took = performance.now() - from;
+    assert.ok(took < 300, `${word.slice(0, 12)}…: ${Math.round(took)} ms`);
+  }
 });
 
 test('the silent arm is told nothing, and is measured and kept the same', t => {
@@ -260,7 +339,7 @@ test('the silent arm is told nothing, and is measured and kept the same', t => {
     const { home, checkout, file } = workspace(t, more);
     const { call } = started(file, checkout);
     const results = [edit(CODE), bash(`bun test ${TEST}`, RED), edit(CODE), bash(`bun test ${TEST}`, GREEN), bash('git push -u origin hobkin/a1-change'), record(home, 'branch')].map(call);
-    return { results, kept: readPulseRecord(file), known: known(home, 'api', { tree: workingTree(checkout), check: `test:${TEST}` }).outcome };
+    return { results, kept: readPulseRecord(file), known: known(home, 'api', { tree: treeOf(checkout, 'HEAD'), check: `test:${TEST}` }).outcome };
   };
   const speaking = run({});
   const silent = run({ arm: 'classic', speaks: false });
@@ -358,15 +437,75 @@ test('a failed line of several commands is not taken for a failing test', t => {
   call(bash(`bun test ${TEST} && git push`, { exit: 1, output: ' 1 pass\n 0 fail\nfatal: no upstream branch' }));
   assert.equal(readPulseRecord(file).state.facts.red, undefined);
   assert.equal(readPulseRecord(file).state.facts.pushed, undefined);
-  // The test failed, so the commit after it never ran.
+  // The test or the commit after it failed: the line's exit code cannot say which, so neither is taken for a failure.
   call(bash(`bun test ${TEST} && git commit -m "S1: change"`, RED));
-  assert.ok(readPulseRecord(file).state.facts.red);
+  assert.equal(readPulseRecord(file).state.facts.red, undefined);
   // Two checks in a line that failed: which one cannot be told, so neither is red or green.
   const other = workspace(t);
   const two = started(other.file, other.checkout);
   two.call(bash(`bun run typecheck && bun test ${TEST}`, { exit: 1, output: 'error TS2304: Cannot find name\n 1 fail' }));
   assert.equal(readPulseRecord(other.file).state.facts.red, undefined);
   assert.equal(readPulseRecord(other.file).state.checks, 2);
+});
+
+test('a check is told by the exit code only as the last command of a line joined by && alone', t => {
+  const { home, checkout, file } = workspace(t);
+  const { call } = started(file, checkout);
+  const tree = treeOf(checkout, 'HEAD');
+  const kept = () => evidenceAt(home, 'api', tree).map(result => `${result.check} ${result.outcome}`).sort();
+  const facts = () => readPulseRecord(file)?.state?.facts ?? {};
+
+  // A failing test the line hides: it ended 0 for what came after the test, beside it or around it, or past what is read.
+  for (const hidden of [
+    `bun test ${TEST} || true`,
+    `bun test ${TEST}; echo "exit=$?"`,
+    `bun test ${TEST} 2>&1 | tail -5 && echo done`,
+    `bun test ${TEST} &`,
+    `bun test ${TEST}\necho done`,
+    `echo start\nbun test ${TEST}`,
+    '(cd test && bun test app.test.mjs)',
+    'cd test; bun test app.test.mjs',
+    `bun test ${TEST} ${' '.repeat(70 * 1024)}|| true`,
+  ]) call(bash(hidden, { output: ' 0 pass\n 1 fail' }));
+  assert.deepEqual(kept(), []);
+  assert.deepEqual([facts().passed, facts().green, facts().red], [undefined, undefined, undefined]);
+  // Nor is a failure placed on a test when another command before it may be what failed.
+  call(bash(`bun install && bun test ${TEST}`, { exit: 1, output: 'error: lockfile had changes' }));
+  assert.equal(facts().red, undefined);
+
+  // Last, joined by && alone, after a cd and with its output sent to a file: the exit code is the test's own.
+  call(bash('cd test && bun test app.test.mjs > /dev/null 2>&1', { exit: 1 }));
+  assert.ok(facts().red);
+  assert.deepEqual(kept(), [`test:${TEST} failed`]);
+  call(bash(`bun run typecheck && bun test ${TEST}`, GREEN));
+  assert.ok(facts().green);
+  assert.deepEqual(kept(), [`test:${TEST} passed`]);
+
+  // Only the test script itself is the whole suite. A script named for some of the tests, or of the lint, is not.
+  call(bash('npm run test:unit', GREEN));
+  call(bash('bun run lint:fix'));
+  assert.deepEqual(kept(), [`test:${TEST} passed`]);
+  for (const suite of ['npm test', 'bun run test', 'pnpm test', 'yarn test']) call(bash(suite, GREEN));
+  assert.deepEqual(kept(), ['suite:test passed', `test:${TEST} passed`]);
+});
+
+test('a check piped into tail or tee alone tells the pulse what it printed, and is never kept', t => {
+  const { home, checkout, file } = workspace(t);
+  const { call } = started(file, checkout);
+  const tree = treeOf(checkout, 'HEAD');
+  const kept = () => evidenceAt(home, 'api', tree).map(result => `${result.check} ${result.outcome}`).sort();
+  const facts = () => readPulseRecord(file)?.state?.facts ?? {};
+
+  // A reader that can cut the summary off, or leave a line out, says nothing the pulse takes.
+  for (const cut of [`bun test ${TEST} 2>&1 | head -5`, `bun test ${TEST} | grep pass`, `bun test ${TEST} | tail -5 | grep pass`]) call(bash(cut, { output: ' 1 pass\n 0 fail' }));
+  assert.deepEqual([facts().passed, facts().green, facts().red], [undefined, undefined, undefined]);
+
+  // The exit code is the reader's, and the end of what the test printed is there to read.
+  call(bash(`bun test ${TEST} 2>&1 | tail -5`, { output: '(fail) app > adds\n 0 pass\n 1 fail\nRan 1 test across 1 file.' }));
+  assert.ok(facts().red, 'the red it printed is seen');
+  call(bash(`cd test && bun test app.test.mjs | tee ../test.log`, { output: ' 1 pass\n 0 fail\nRan 1 test across 1 file.' }));
+  assert.ok(facts().green, 'and so is the green');
+  assert.deepEqual(kept(), [], 'only an exit code that is the check\'s own is kept');
 });
 
 test('a governed file names its model, and the model is proved when its check counts', t => {

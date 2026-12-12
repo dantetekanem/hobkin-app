@@ -6,6 +6,7 @@ import { pulseRecords } from './build-pulse-run.mjs';
 import { BUILD_ARMS, CHECK_MODES, buildSetting, checksMode, setBuild, setChecks } from './build-settings.mjs';
 import { reply } from './controls.mjs';
 import { evidenceView } from './evidence.mjs';
+import { readRecords } from './metrics.mjs';
 import { findProject } from './names.mjs';
 import { paths, tokenEvents } from './store.mjs';
 import { ghWithin } from './unmerged.mjs';
@@ -71,10 +72,29 @@ const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const middle = numbers => [...numbers].sort((a, b) => a - b)[Math.floor((numbers.length - 1) / 2)];
 
 /**
- * One arm's runs as counts: how many, how many finished, each fact, each line said, and what a run spent. A run the pulse
- * never watched, such as one on another engine, says nothing of how it was built, so it is only counted as such.
+ * Each run hobkin settled as the one that made its item's work, as `<project> <item> <run>`: when a run ends with its item
+ * finished, the director names the run on the item (`producingRunId`). The item's log keeps each time it did, so a run
+ * stays finished when its item is started again later.
  */
-function countsOf(records, spent) {
+function settledRuns(root, slugs) {
+  const settled = new Set();
+  for (const slug of slugs.filter(name => /^[A-Za-z0-9][\w.-]*$/.test(name))) {
+    for (const event of readRecords(paths(root, slug).items, `the items of ${slug}`, [])) {
+      if (typeof event?.id === 'string' && typeof event.producingRunId === 'string' && event.producingRunId) settled.add(`${slug} ${event.id} ${event.producingRunId}`);
+    }
+  }
+  return settled;
+}
+
+// A build run is named on its item by the director's id for it, which ends with the run's own.
+const settledAs = record => `${record.slug} ${record.item?.id} work:${record.slug}:do:${record.run}`;
+
+/**
+ * One arm's runs as counts: how many, how many finished, each fact, each line said, and what a run spent. A run the pulse
+ * never watched, such as one on another engine, says nothing of how it was built, so it is only counted as such. A run
+ * finished when hobkin settled it as the run that made its item's work, whatever the run recorded of itself.
+ */
+function countsOf(records, spent, settled) {
   const runs = records.filter(record => record.measures && typeof record.measures === 'object');
   const facts = {};
   for (const fact of Object.keys(FACT_SAYS)) {
@@ -95,7 +115,7 @@ function countsOf(records, spent) {
   return {
     runs: runs.length,
     ...(records.length > runs.length ? { unwatched: records.length - runs.length } : {}),
-    finished: runs.filter(record => record.measures?.finished === true).length,
+    finished: runs.filter(record => settled.has(settledAs(record))).length,
     facts,
     coldStretches: runs.reduce((sum, record) => sum + (Number(record.measures?.coldStretches) || 0), 0),
     signals,
@@ -135,10 +155,11 @@ export function pulseCommand(root, args, { now = Date.now() } = {}) {
   const records = pulseRecords(root, { ...(project ? { slug: project.slug } : {}), ...(days === null ? {} : { since: now - Number(days) * DAY_MS }) })
     .filter(record => !Array.isArray(record.parts) || record.parts.includes('order'));
   const spent = new Map(tokenEvents(root).filter(event => event.lane === 'do' && !event.estimated).map(event => [`${event.slug} ${event.item} ${event.startedAt}`, event.tokens]));
+  const settled = settledRuns(root, [...new Set(records.map(record => record.slug))]);
   const arms = Object.fromEntries(['classic', 'pulse']
     .map(name => [name, records.filter(record => record.arm === name)])
     .filter(([, runs]) => runs.length)
-    .map(([name, runs]) => [name, countsOf(runs, spent)]));
+    .map(([name, runs]) => [name, countsOf(runs, spent, settled)]));
 
   const where = project ? ` on ${project.slug}` : '';
   const lines = Object.entries(arms).flatMap(([name, arm]) => armLines(name, arm));

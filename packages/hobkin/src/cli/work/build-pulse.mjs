@@ -168,8 +168,9 @@ export function observe(state, event, context) {
         const size = Number.isSafeInteger(event.changed) ? event.changed : next.lines.code;
         if (size > (context.sizeAt ?? SIZE_AT)) ask('size', 'size', { lines: size });
         if (next.visible.length) ask('seen', 'seen', { path: next.visible[0] }, 'look');
-      } else if (fact.kind === 'record' && passed) {
-        next.outcome = { state: fact.state, at };
+      } else if (fact.kind === 'record' && passed && fact.state) {
+        // A run that finished stays finished: what it records after, a follow-up or the item opened again, is not its outcome.
+        if (FINISHED.includes(fact.state) || !FINISHED.includes(next.outcome?.state)) next.outcome = { state: fact.state, at };
         if (FINISHED.includes(fact.state)) {
           if (next.visible.length && next.first.lookBeforeOutcome === undefined) next.first.lookBeforeOutcome = Boolean(next.facts.look);
           next.card = cardOf(next);

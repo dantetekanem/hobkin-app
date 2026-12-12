@@ -113,6 +113,8 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 - Under `split` the pulse watches in both arms and speaks in one, so the same facts are measured for both. Under `classic` nothing is watched: no extension is loaded and no card is kept, so the default costs a run nothing.
 - `hobkin work pulse [--project slug] [--days n]` prints the comparison: for each arm the runs, how many ended finished, how often each fact was seen (the skill before the first edit, the spec before the code, red before green, a governed model checked, the look before the outcome), and for each signal how often what it named was then done.
 - A run the pulse never watched, such as one on another engine, is counted apart and not as a run that did not finish.
+- A run finished when hobkin settled it as the run that made its item's work, and it stays finished whatever it records after, or if its item is opened again later.
+- The pulse costs a tool call a few read-only git calls at most, within a fixed time, and a result it cannot read in that time stays unknown.
 - The default is `classic`, so merging this changes nothing until the user switches.
 
 ### Engines
@@ -149,9 +151,9 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 - A12. The pulse never blocks or changes a tool call, and an error inside it leaves the tool's result as it was.
 - A13. The card file holds the arm and only what hobkin observed. Nothing in the agent's own report fills a slot.
 - A14. With `split`, an item is in the same arm on every run, and the pulse records in both arms and speaks in one.
-- A15. `hobkin work pulse` prints for each arm the runs, the finished ones, how often each fact was seen, and how often each signal was followed.
+- A15. `hobkin work pulse` prints for each arm the runs, the finished ones, how often each fact was seen, and how often each signal was followed. A run that made its item's work counts as finished, whatever it records after.
 - A16. On Claude Code a do run reads the same directions as on Pi for the same item and arm.
-- A17. The model of the pulse holds with every action fired, and TLAPS proves that each signal is said at most once, never about a fact already seen, never in the silent arm, and that every tool call passes.
+- A17. The model of the pulse holds with every action fired, and TLAPS proves that each signal is said at most once, never about a fact already seen, never in the silent arm, that every tool call passes, and that a run that finished stays finished.
 
 ## Proof
 
@@ -169,7 +171,7 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 - A12. `packages/hobkin/test/cli-build-pulse-extension.test.mjs` › "a tool call is never blocked and a broken pulse leaves the result alone"
 - A13. `packages/hobkin/test/cli-build-pulse-extension.test.mjs` › "the card file holds the arm and only what was observed"
 - A14. `packages/hobkin/test/cli-work-build.test.mjs` › "split keeps an item in one arm, and the silent arm still records"
-- A15. `packages/hobkin/test/cli-work-build.test.mjs` › "work pulse compares the arms"
+- A15. `packages/hobkin/test/cli-work-build.test.mjs` › "work pulse compares the arms", › "a run that finished its item stays finished, whatever it records after"
 - A16. `host/test/claude-code-directions.test.ts` › "a do run on Claude Code reads the directions put together for its item"
 - A17. check: `hobkin proof check _specs/tla/work/BuildPulse.tla --head <head>` ends `holds` with `counts: true` and `proof.proved: true`.
 

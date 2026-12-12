@@ -7,7 +7,7 @@ import { BUILD_PULSE_ENV, buildPulseExtension } from '../src/cli/build-pulse-ext
 import { initialize } from '../src/cli/config.mjs';
 import { namingExtensions } from '../src/cli/harnesses.mjs';
 import { BUILD_GUIDES } from '../src/cli/work/build-directions.mjs';
-import { pulseFile, readPulseRecord, writePulseRecord } from '../src/cli/work/build-pulse-run.mjs';
+import { openPulse, pulseFile, readPulseRecord, writePulseRecord } from '../src/cli/work/build-pulse-run.mjs';
 import { armOf } from '../src/cli/work/build-settings.mjs';
 import { buildGuides, startBuild } from '../src/cli/work/build-start.mjs';
 import { runWorkCommand } from '../src/cli/work/commands.mjs';
@@ -150,14 +150,21 @@ test("a build's record reaches the pulse of its own run, and a run with none loa
 
 test('work pulse compares the arms', async t => {
   const { root } = workspace(t);
+  const items = Object.fromEntries(RUNS.map((run, at) => [run, fileItem(root, 'api', { key: `item-${at}`, kind: 'fix', title: `Fix ${at}`, brief: 'What is wrong.' }, NOW).id]));
   const record = (run, arm, measures, signals = [], more = {}) => writePulseRecord(pulseFile(root, 'api', run), {
-    version: 1, arm, speaks: arm === 'pulse', home: root, slug: 'api', run, item: { id: `item-${run[0]}`, kind: 'fix', title: 'A fix' }, parts: ['order', 'item'],
+    version: 1, arm, speaks: arm === 'pulse', home: root, slug: 'api', run, item: { id: items[run], kind: 'fix', title: 'A fix' }, parts: ['order', 'item'],
     startedAt: new Date(NOW).toISOString(), measures, signals, ...more,
   });
-  record(RUNS[0], 'classic', { finished: true, skillBeforeEdit: false, redBeforeCode: false, redThenGreen: true, specBeforeCode: null, coldStretches: 2 });
-  record(RUNS[1], 'classic', { finished: false, skillBeforeEdit: false, redBeforeCode: true, redThenGreen: false, specBeforeCode: null, coldStretches: 0 });
-  record(RUNS[2], 'pulse', { finished: true, skillBeforeEdit: true, redBeforeCode: true, redThenGreen: true, specBeforeCode: true, coldStretches: 0 },
+  // A run finished when hobkin settled it as the run that made its item's work, whatever its own record says.
+  const settled = run => updateItem(root, 'api', items[run], { state: 'branch', producingRunId: `work:api:do:${run}` }, NOW);
+  record(RUNS[0], 'classic', { finished: false, skillBeforeEdit: false, redBeforeCode: false, redThenGreen: true, specBeforeCode: null, coldStretches: 2 });
+  settled(RUNS[0]);
+  record(RUNS[1], 'classic', { finished: true, skillBeforeEdit: false, redBeforeCode: true, redThenGreen: false, specBeforeCode: null, coldStretches: 0 });
+  record(RUNS[2], 'pulse', { finished: false, skillBeforeEdit: true, redBeforeCode: true, redThenGreen: true, specBeforeCode: true, coldStretches: 0 },
     [{ key: 'know:typescript', signal: 'know', followed: true }, { key: 'red', signal: 'red', followed: false }, { key: 'whole:a1', signal: 'whole' }]);
+  settled(RUNS[2]);
+  // Its item started again later, for another run: the run that finished it stays finished.
+  updateItem(root, 'api', items[RUNS[2]], { state: 'doing', producingRunId: null }, NOW);
   // A run the pulse never watched, such as one on another engine, is counted apart.
   writePulseRecord(pulseFile(root, 'api', '55555555-5555-4555-8555-555555555555'), { version: 1, arm: 'classic', speaks: false, home: root, slug: 'api', run: '55555555-5555-4555-8555-555555555555', item: { id: 'item-5', kind: 'fix', title: 'A fix' }, parts: ['order', 'item'], startedAt: new Date(NOW).toISOString() });
   // A review is watched too, and it is not a build to compare.
@@ -184,6 +191,35 @@ test('work pulse compares the arms', async t => {
   assert.equal((await runWorkCommand(root, ['pulse', '--project', 'api'], null)).arms.pulse.runs, 1);
   await assert.rejects(runWorkCommand(root, ['pulse', '--project', 'nope'], null), /nope/);
   await assert.rejects(runWorkCommand(root, ['pulse', '--days', 'soon'], null), /days/);
+});
+
+test('a run that finished its item stays finished, whatever it records after', async t => {
+  const h = director(t, { drain: true });
+  studied(h, 'api');
+  await runWorkCommand(h.root, ['build', 'pulse'], null);
+  fileItem(h.root, 'api', { key: 'total', kind: 'fix', title: 'Fix the total', brief: 'It adds the tax twice.' }, h.clock);
+  // The agent, through the commands its request gives it. Each call to hobkin is watched by the pulse, as Pi hands it over.
+  h.agent = async request => {
+    if (request.purpose !== 'work-do') return;
+    const pulse = openPulse(request.buildPulse);
+    const { item, commands } = h.work(request);
+    const ran = command => pulse.result({ type: 'tool_result', toolCallId: 'call', toolName: 'bash', input: { command }, content: [], structuredContent: { output: '', truncated: false, exit_code: 0, wall_time_seconds: 0.2 }, isError: false }, request.cwd);
+    // The outcome, which the command keeps on the item.
+    ran(`${commands.item} <<'JSON'\n{"id":"${item.id}","state":"branch","proof":"It adds the tax once."}\nJSON`);
+    updateItem(h.root, 'api', item.id, { state: 'branch', proof: 'It adds the tax once.' }, h.clock);
+    // Then a follow-up filed, and the outcome said again from a file the pulse cannot read.
+    ran(`${commands.item} <<'JSON'\n{"key":"rounding","kind":"fix","title":"Round the total","brief":"It rounds down."}\nJSON`);
+    fileItem(h.root, 'api', { key: 'rounding', kind: 'fix', title: 'Round the total', brief: 'It rounds down.' }, h.clock);
+    ran(`${commands.item} < outcome.json`);
+  };
+
+  await h.startedRun();
+  await waitFor(() => h.calls.some(call => call.purpose === 'work-do'), 'a do run');
+  await h.settled();
+  const run = h.calls.find(call => call.purpose === 'work-do');
+  assert.equal(readPulseRecord(run.buildPulse).measures.finished, true);
+  const { arms } = await runWorkCommand(h.root, ['pulse'], null);
+  assert.deepEqual([arms.pulse.runs, arms.pulse.finished], [1, 1]);
 });
 
 test("a build starts with its pulse, and in the pulse arm with its parts, its evidence and its guides", async t => {

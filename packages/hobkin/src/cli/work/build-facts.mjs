@@ -191,28 +191,60 @@ export function modelsIndex(specs) {
   return index;
 }
 
-/** A command's text with the bodies of its here-documents taken out. */
-const withoutHeredocs = command => command.replace(/<<-?\s*(['"]?)([A-Za-z_]\w*)\1[^\n]*\n[\s\S]*?\n[ \t]*\2(?=\s|$)/g, ' ');
+/** The most of a command line that is read. What comes after it is not known, so a longer line tells no exit code. */
+const MOST_LINE = 64 * 1024;
+/** The most commands of one line that are read for what they ran. */
+const MOST_FACTS = 64;
+// A here-document's operator and its word: `<<JSON`, `<<-EOF`, `<< 'JSON'`, `<<"END"`.
+const HEREDOC = /<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([^\s;&|<>()'"`]+))/y;
+
+/** The here-document whose operator starts at `at`: its word, and where the operator ends. Null when there is none. */
+function heredocAt(text, at) {
+  HEREDOC.lastIndex = at;
+  const found = HEREDOC.exec(text);
+  return found ? { word: found[2] ?? found[3] ?? found[4], end: HEREDOC.lastIndex } : null;
+}
+
+/** Where a line goes on after the bodies of its here-documents, each ended by a line that holds its word alone. */
+function pastBodies(text, from, words) {
+  let at = from;
+  for (const word of words) {
+    for (let found = false; !found && at < text.length;) {
+      const end = text.indexOf('\n', at);
+      const stop = end < 0 ? text.length : end;
+      found = text.slice(at, stop).trim() === word;
+      at = stop + 1;
+    }
+  }
+  return Math.min(at, text.length);
+}
 
 /**
- * A command line as its commands, each a list of words and whether its output is piped on. Quotes group a word and are
- * taken off; `&&`, `||`, `;`, `|` and a new line end a command. Good enough to tell what ran; it expands nothing.
+ * A command line as its commands, each a list of words and how it is joined to the next one (`then`): `&&`, `||`, `;`,
+ * `|`, `&` or a new line, and null after the last. Quotes group a word and are taken off, a redirection stays a word of
+ * its command, and the body of a here-document is passed over, since it is the command's input and no command.
+ * `grouped` says something in the line runs in a subshell or in backquotes. Good enough to tell what ran; it expands
+ * nothing, and it reads each character once.
  */
 function commandsOf(text) {
   const commands = [];
   let words = [];
   let word = null;
+  let grouped = false;
+  let bodies = [];
   const endWord = () => {
     if (word !== null) words.push(word);
     word = null;
   };
-  const endCommand = (piped = false) => {
+  const endCommand = then => {
     endWord();
-    if (words.length) commands.push({ words, piped });
+    if (words.length) commands.push({ words, then });
     words = [];
   };
   for (let at = 0; at < text.length; at += 1) {
     const char = text[at];
+    const next = text[at + 1];
+    const heredoc = char === '<' && next === '<' ? heredocAt(text, at) : null;
     if (char === '\'' || char === '"') {
       const close = text.indexOf(char, at + 1);
       const end = close < 0 ? text.length : close;
@@ -221,20 +253,48 @@ function commandsOf(text) {
     } else if (char === '\\' && at + 1 < text.length) {
       at += 1;
       if (text[at] !== '\n') word = (word ?? '') + text[at];
-    } else if (char === '\n' || char === ';') endCommand();
-    else if ((char === '&' || char === '|') && text[at + 1] === char) {
-      endCommand();
+    } else if (text.startsWith('<<<', at)) {
+      // A here-string is a redirection like any other, and its text is the word after it.
+      word = (word ?? '') + '<<<';
+      at += 2;
+    } else if (heredoc) {
+      endWord();
+      bodies.push(heredoc.word);
+      at = heredoc.end - 1;
+    } else if (char === '\n') {
+      endCommand('\n');
+      at = pastBodies(text, at + 1, bodies) - 1;
+      bodies = [];
+    } else if (char === ';') endCommand(';');
+    else if ((char === '&' || char === '|') && next === char) {
+      endCommand(`${char}${char}`);
       at += 1;
-    } else if (char === '|') endCommand(true);
+    } else if ((char === '&' && next === '>') || ((char === '&' || char === '|') && (word?.endsWith('>') || word?.endsWith('<')))) {
+      // Part of a redirection: `&>`, `2>&1`, `>&2`, `>|`.
+      word = (word ?? '') + char;
+    } else if (char === '|') {
+      endCommand('|');
+      // `|&` pipes the errors on as well.
+      if (next === '&') at += 1;
+    } else if (char === '&') endCommand('&');
     else if (/\s/.test(char)) endWord();
-    else word = (word ?? '') + char;
+    else if (char === '#' && word === null) {
+      // A comment runs to the end of its line.
+      const end = text.indexOf('\n', at);
+      at = (end < 0 ? text.length : end) - 1;
+    } else {
+      if (char === '(' || char === ')' || char === '`') grouped = true;
+      word = (word ?? '') + char;
+    }
   }
-  endCommand();
-  return commands;
+  endCommand(null);
+  return { commands, grouped };
 }
 
 const ASSIGNMENT = /^[A-Za-z_]\w*=/;
-const REDIRECT = /^\d*[<>]/;
+const REDIRECT = /^(?:\d*|&)[<>]/;
+// A redirection with nothing after its operator takes the next word as its file: `> out.txt`, `2> errors.log`, `< outcome.json`.
+const BARE_REDIRECT = /^(?:\d*|&)[<>]+[&|]?$/;
 const RUNNERS = new Set(['bun', 'npm', 'pnpm', 'yarn']);
 const SHELLS = new Set(['bash', 'sh', 'zsh']);
 const HOSTS = /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(?:\/|$)/;
@@ -242,19 +302,29 @@ const HOSTS = /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?:
 const VALUE_FLAGS = new Set(['--timeout', '--parallel', '--reporter', '--seed', '--jobs', '-j', '--concurrency', '--max-workers', '--config', '-c', '--bail', '--rerun-each', '--retry']);
 const FILTER_FLAGS = new Set(['-t', '--test-name-pattern', '-k', '--grep', '-g', '-n', '--name', '--filter', '-p', '--package', '-e', '--exclude', '--only', '--tag', '--example']);
 
-/** A command's words with what only wraps it taken off the front: variables, `env`, `time`, `npx`, `bundle exec`, `timeout 60`. */
+const WRAPPERS = new Set(['env', 'time', 'nice', 'sudo', 'command', 'exec', 'npx', 'bunx', 'pnpx', 'xvfb-run']);
+
+/**
+ * A command's words with what only wraps it taken off the front: variables, `env`, `time`, `npx`, `bundle exec`,
+ * `timeout 60`. A redirection and its file are no words of the command.
+ */
 function unwrapped(words) {
-  let rest = words.filter(word => !REDIRECT.test(word));
-  for (let again = true; again && rest.length;) {
-    again = true;
-    const [head, next] = rest;
-    if (ASSIGNMENT.test(head) || ['env', 'time', 'nice', 'sudo', 'command', 'exec', 'npx', 'bunx', 'pnpx', 'xvfb-run'].includes(head)) rest = rest.slice(1);
-    else if (head === 'timeout' && /^\d/.test(next ?? '')) rest = rest.slice(2);
-    else if ((head === 'bundle' && next === 'exec') || (head === 'uv' && next === 'run') || (head === 'poetry' && next === 'run')) rest = rest.slice(2);
-    else if (head === 'mise' && ['exec', 'x'].includes(next)) rest = rest.slice(rest.indexOf('--') >= 0 ? rest.indexOf('--') + 1 : 2);
+  const rest = [];
+  for (let at = 0; at < words.length; at += 1) {
+    if (BARE_REDIRECT.test(words[at])) at += 1;
+    else if (!REDIRECT.test(words[at])) rest.push(words[at]);
+  }
+  let from = 0;
+  for (let again = true; again && from < rest.length;) {
+    const head = rest[from];
+    const next = rest[from + 1];
+    if (ASSIGNMENT.test(head) || WRAPPERS.has(head)) from += 1;
+    else if (head === 'timeout' && /^\d/.test(next ?? '')) from += 2;
+    else if ((head === 'bundle' && next === 'exec') || (head === 'uv' && next === 'run') || (head === 'poetry' && next === 'run')) from += 2;
+    else if (head === 'mise' && ['exec', 'x'].includes(next)) from = rest.indexOf('--', from) >= 0 ? rest.indexOf('--', from) + 1 : from + 2;
     else again = false;
   }
-  return rest;
+  return rest.slice(from);
 }
 
 const AT_A_LINE = /:\d+(?::\d+)?$/;
@@ -313,7 +383,7 @@ function hobkinFact(words, whole) {
 }
 
 /** What one command of a line ran, or null for anything the pulse does not read. */
-function factOf(words, whole) {
+function factOf(words, whole, nested = 0) {
   const own = hobkinFact(words, whole);
   if (own) return own;
   const [head, ...args] = unwrapped(words);
@@ -326,9 +396,15 @@ function factOf(words, whole) {
     if (tool === 'npm' && first === 't') return testFact(args.slice(1));
     const script = first === 'run' || first === 'run-script' ? second : first;
     const kind = SCRIPT_KINDS.find(([, name]) => name.test(script ?? ''))?.[0];
-    if (kind === 'test') return testFact(args.slice(first === 'run' || first === 'run-script' ? 2 : 1).filter(word => word !== '--'));
-    if (kind) return kind === 'look' ? { kind } : { kind, whole: true };
-    if (tool === 'bun' && first === 'x') return factOf(args.slice(1), whole);
+    // Only the script named for the check itself runs it whole. One named for a part of it, `test:unit` or
+    // `lint:fix`, runs what its own words pick, which says nothing of the whole nor of a file.
+    const part = (script ?? '').includes(':');
+    if (kind === 'test') {
+      const fact = testFact(args.slice(first === 'run' || first === 'run-script' ? 2 : 1).filter(word => word !== '--'));
+      return part ? { ...fact, whole: false, filtered: true } : fact;
+    }
+    if (kind) return kind === 'look' ? { kind } : { kind, whole: !part };
+    if (tool === 'bun' && first === 'x' && nested < 2) return factOf(args.slice(1), whole, nested + 1);
     return null;
   }
   if (['vitest', 'jest', 'mocha', 'ava', 'pytest', 'rspec', 'phpunit', 'minitest'].includes(tool)) return testFact(tool === 'vitest' && first === 'run' ? args.slice(1) : args);
@@ -371,32 +447,97 @@ function factOf(words, whole) {
   if (tool === 'gh' && first === 'pr' && second === 'create') return { kind: 'push' };
   if (['curl', 'open', 'lightpanda', 'wget', 'http'].includes(tool) && args.some(word => HOSTS.test(word))) return { kind: 'look' };
   if (tool === 'screencapture' || tool === 'playwright' || (tool === 'xcrun' && first === 'simctl' && args.includes('screenshot'))) return { kind: 'look' };
-  if (SHELLS.has(tool) && /^-\w*c$/.test(first ?? '') && second) return commandFacts(second)[0] ?? null;
   return null;
+}
+
+/** The script a command hands to a shell to run, `bash -c '…'`, or null. */
+function scriptOf(words) {
+  const [head, first, second] = unwrapped(words);
+  return head && SHELLS.has(head.replace(/^.*\//, '')) && /^-\w*c$/.test(first ?? '') && second ? second : null;
+}
+
+const CHECK_KINDS = ['test', 'typecheck', 'lint'];
+// How a line may end and still give the exit code of its last command: as it is, or with a `;` or a new line.
+const ENDS_PLAINLY = new Set([null, ';', '\n']);
+// Readers that pass on all a check printed, or its end, where a runner writes its summary.
+const READERS = new Set(['tail', 'tee']);
+// A script handed to a shell is read this many shells deep.
+const MOST_SHELLS = 2;
+
+/**
+ * A line read for what it ran: its commands, whether something in it runs grouped (`grouped`) or it was too long to be
+ * read whole (`cut`), and each fact with the command it came from (`at`) and whether a shell it started ran it
+ * (`inShell`).
+ */
+function readLine(command, depth = 0) {
+  const full = String(command ?? '');
+  const cut = full.length > MOST_LINE;
+  const text = cut ? full.slice(0, MOST_LINE) : full;
+  const { commands, grouped } = commandsOf(text);
+  const read = [];
+  let dir = null;
+  for (let at = 0; at < commands.length && read.length < MOST_FACTS; at += 1) {
+    const { words, then } = commands[at];
+    if (words[0] === 'cd' && words[1]) {
+      dir = words[1].startsWith('/') || dir === null ? words[1] : `${dir}/${words[1]}`;
+      continue;
+    }
+    const script = depth < MOST_SHELLS ? scriptOf(words) : null;
+    const found = script === null ? [{ fact: factOf(words, text), inShell: false }] : readLine(script, depth + 1).read.map(({ fact }) => ({ fact, inShell: true }));
+    for (const { fact, inShell } of found) {
+      if (!fact) continue;
+      const isCheck = CHECK_KINDS.includes(fact.kind);
+      read.push({ at, inShell, fact: { ...fact, ...(isCheck && dir ? { dir } : {}), ...(isCheck && then === '|' ? { piped: true } : {}) } });
+    }
+  }
+  return { commands, grouped, cut, read: read.slice(0, MOST_FACTS) };
 }
 
 /**
  * What a shell command line ran, in order: each `{ kind }` with what that kind carries. A test names its `files`, says
  * whether it ran the `whole` suite or only some of what it names (`filtered`). A test, a type check and a lint each
- * name the folder they ran in when the line changed to one (`dir`), and say when their output is piped on (`piped`):
- * the line's exit code is then the last command's and not the check's. Words inside quotes, another word or a message
- * are not commands.
+ * name the folder they ran in when the line changed to one (`dir`), and say when their output is piped on (`piped`).
+ * Words inside quotes, another word, a message or the body of a here-document are not commands.
  */
 export function commandFacts(command) {
-  const whole = String(command ?? '');
-  const facts = [];
-  let dir = null;
-  for (const { words, piped } of commandsOf(withoutHeredocs(whole))) {
-    if (words[0] === 'cd' && words[1]) {
-      dir = words[1].startsWith('/') || dir === null ? words[1] : `${dir}/${words[1]}`;
-      continue;
+  return readLine(command).read.map(({ fact }) => fact);
+}
+
+/**
+ * What a line ran, as `commandFacts` reads it, each fact with how it ended by the line's exit code (`outcome`):
+ * `passed`, `failed`, or null when the exit code does not say. The exit code is a check's own only when the check is
+ * the last command of the line and joined to what comes before it by `&&` alone, with no subshell, pipe, background
+ * or shell of its own: then 0 is a pass, and anything else a failure when only a `cd` came before it. Any other
+ * command passed when the line ended 0 and nothing after it could have hidden a failure of its own. 126 and 127 say
+ * nothing ran, and a line too long to be read whole tells nothing. `alone` says the exit code is the command's own.
+ * `toReader` marks a check piped into `tail` or `tee` and nothing else at the end of the line: the exit code is then
+ * the reader's, and only what the check printed can say how it went.
+ */
+export function lineFacts(command, exitCode) {
+  const { commands, grouped, cut, read } = readLine(command);
+  const last = commands.length - 1;
+  const told = Number.isInteger(exitCode) && exitCode !== 126 && exitCode !== 127 && !cut && last >= 0 && ENDS_PLAINLY.has(commands[last].then);
+  // Where the joins change: the first command joined to the next by anything but `&&`, the last such before the end,
+  // the first joined by `||`, and the first that is no `cd`.
+  const breaks = commands.slice(0, Math.max(last, 0)).map(({ then }, at) => (then === '&&' ? -1 : at)).filter(at => at >= 0);
+  const firstBreak = breaks.length ? breaks[0] : last;
+  const lastBreak = breaks.length ? breaks[breaks.length - 1] : -1;
+  const firstOr = commands.findIndex(({ then }) => then === '||');
+  const firstNotCd = commands.findIndex(({ words }) => words[0] !== 'cd');
+  const ran = Number.isInteger(exitCode) && exitCode !== 126 && exitCode !== 127 && !cut && !grouped && last >= 1;
+  const intoReader = ran && READERS.has(commands[last].words[0]) && ENDS_PLAINLY.has(commands[last].then) && commands[last - 1].then === '|';
+  return read.map(({ at, inShell, fact }) => {
+    const joined = at === last && firstBreak >= at && !grouped;
+    const alone = told && !inShell && joined && firstNotCd >= at;
+    const toReader = intoReader && !inShell && at === last - 1 && breaks.length === 1 && firstNotCd >= at && CHECK_KINDS.includes(fact.kind);
+    let outcome = null;
+    if (told && !inShell) {
+      if (exitCode !== 0) outcome = alone ? 'failed' : null;
+      else if (CHECK_KINDS.includes(fact.kind)) outcome = joined ? 'passed' : null;
+      else outcome = lastBreak < at && (firstOr < 0 || firstOr >= at) ? 'passed' : null;
     }
-    const fact = factOf(words, whole);
-    if (!fact) continue;
-    const isCheck = ['test', 'typecheck', 'lint'].includes(fact.kind);
-    facts.push({ ...fact, ...(isCheck && dir ? { dir } : {}), ...(isCheck && piped ? { piped: true } : {}) });
-  }
-  return facts;
+    return { ...fact, outcome, alone, ...(toReader ? { toReader } : {}) };
+  });
 }
 
 const FAILED = /\b[1-9]\d* (?:fail(?:ed|ures?|ing)?|errors?)\b|\bFAIL(?:ED|URES?)?\b|\bnot ok\b|\(fail\)|\berror(?: TS\d+)?:/;

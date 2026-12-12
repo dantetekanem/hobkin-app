@@ -45,7 +45,7 @@ The user, 2026-12-11: "the review part also need understanding, there is a dupli
 ### Who writes
 
 - `hobkin work evidence <project> <commit>` reads the code host's check runs at that commit, writes each finished one under the commit's tree, and prints all that is known there.
-- The pulse (`097-build-pulse`) writes each test, type check and lint run it sees, with the tree of the files as they were and the source `run`.
+- The pulse (`097-build-pulse`) writes each test, type check and lint run whose exit code is its own, with the source `run`, under the commit it ran on when nothing beside that commit was changed. A line where another command could have made the exit code, such as `|| true` or a pipe, writes nothing, and nothing is written into the repository to name a tree.
 - The proof lane writes each type check and test file it ran on a candidate, as `lane`.
 - The review writes each test file it ran at head, as `review`.
 - `hobkin pool check` writes what a paired machine returned, as `pool`.
@@ -96,7 +96,7 @@ The user, 2026-12-11: "the review part also need understanding, there is a dupli
 - A4. A reader that takes only clean sources gets unknown where only the agent's own run passed.
 - A5. `hobkin work evidence <project> <commit>` prints each check known at that commit with its outcome, source and time, from the ledger and from the code host's check runs there, and writes the host's finished ones under the commit's tree. Runs of one name are one check, where a failure wins, and a run of a pull request merged with a base the commit does not hold is listed as unknown, never written.
 - A6. A do run's request carries `work.commands.evidence`, and its directions in the `pulse` arm say to read it before the suite and to let a pull request's checks be the suite's run.
-- A7. The pulse writes each test, type check and lint run it sees with the tree of the files as they were.
+- A7. The pulse writes each test, type check and lint run whose exit code is its own, under the commit it ran on when nothing beside it was changed, and nothing for a line that could hide a failure.
 - A8. With `once`, the proof lane's second pass over a candidate tree it already answered runs no type check and no test file, also after a restart. With `again` it runs them as today. Only a file's own result spares its run, never a whole suite's.
 - A9. With `once`, Change Review does not run at head a test file CI ran and passed at that commit, says where it passed, and still runs its probes. With `hosted` it runs no test and says so. With `again` it runs as today. CI counts for a file only as "What CI's word is worth" says, and the review keeps CI's word in the ledger by the same rules.
 - A10. With `once`, the review's carry runs no test file CI's jobs passed at the new commit, and runs the rest. With `hosted`, a file CI did not pass builds the review again.
@@ -111,7 +111,7 @@ The user, 2026-12-11: "the review part also need understanding, there is a dupli
 - A4. `packages/hobkin/test/cli-work-evidence.test.mjs` › "a clean reader does not take the agent's own run"
 - A5. `packages/hobkin/test/cli-work-evidence.test.mjs` › "work evidence prints what is known at a commit and keeps the host's results", › "check runs of one name are one check: a failure in any is its result, and one unfinished leaves a pass unknown", › "a pull request's workflow tested it merged with its base: its result is the commit's only where the commit holds that base", › "a workflow on push and on pull_request names one check twice: the push's run answers for the commit, whatever the merge said"
 - A6. `packages/hobkin/test/cli-build-directions.test.mjs` › "the pulse arm's directions read evidence before the suite"
-- A7. `packages/hobkin/test/cli-build-pulse-extension.test.mjs` › "a check the run made is written with its tree"
+- A7. `packages/hobkin/test/cli-build-pulse-extension.test.mjs` › "a check the run made is written with its tree", › "a check is told by the exit code only as the last command of a line joined by && alone", › "a check is kept only for a checkout with nothing changed since its commit, and nothing is written into the repository", › "a check piped into tail or tee alone tells the pulse what it printed, and is never kept"
 - A8. `packages/hobkin/test/cli-work-proof-lane.test.mjs` › "a candidate tree already answered is not checked again", › "a whole suite that passed for the candidate, such as a paired machine's, does not spare a changed test file its own run"
 - A9. `packages/change-review/test/proof.test.ts` › "a test file CI passed at head is not run again, and its probes still run"; `packages/change-review/test/hosted-checks.test.ts` › "takes only a file a log names: a whole suite that passed names none, and can leave folders or packages out", › "lets a pass stand only when every CI check at the commit completed and none ended badly, since a job whose log was not read could have failed it", › "takes a job that tested a pull request's merge with its base as a run of the commit only where the commit holds that base"; `packages/change-review/test/held-bases.test.ts` › "a commit holds the base of a pull request's merge only where that base is in its own history"; `host/test/review-check-evidence.test.ts` › "a job that tested the pull request's merge with its base is kept as the commit's only where the commit holds that base"
 - A10. `host/test/review-carry.test.ts` › "a new commit where CI's jobs passed each of the change's tests carries with no test run", › "CI stands only for the test files its jobs' logs name as passed at the new commit: checking once, the rest run here; with hosted checks, any left builds the review again", › "a job that tested the pull request merged with its base stands for the new commit only when that commit holds the base"
@@ -120,7 +120,7 @@ The user, 2026-12-11: "the review part also need understanding, there is a dupli
 
 ## Steps
 
-- [ ] S1 (A12). The model of the ledger, `_specs/tla/work/CheckEvidence.tla`, with its inductive proof.
+- [x] S1 (A12). The model of the ledger, `_specs/tla/work/CheckEvidence.tla`, with its inductive proof.
 - [x] S2 (A1, A2, A3, A4). The ledger and its reading rules, tests first.
 - [x] S3 (A5, A6). `work evidence`, the code host's check runs, the request's command and the switch.
 - [x] S4 (A7). The pulse writes the runs it sees.

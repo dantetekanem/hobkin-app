@@ -15,9 +15,9 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { atomicJson } from '../config.mjs';
 import { SECRET_SHAPES } from '../feedback/draft.mjs';
-import { checkOutcome, commandFacts, fileKind, languageLabel, modelsIndex, skillRead, versionsFor } from './build-facts.mjs';
+import { checkOutcome, fileKind, languageLabel, lineFacts, modelsIndex, skillRead, versionsFor } from './build-facts.mjs';
 import { cardOf, measuresOf, observe, startPulse } from './build-pulse.mjs';
-import { commitOf, recordEvidence, workingTree } from './evidence.mjs';
+import { recordEvidence } from './evidence.mjs';
 import { paths } from './store.mjs';
 
 const SAID_BY = '[hobkin pulse] ';
@@ -26,12 +26,23 @@ const CARD_SLOTS = ['seen', 'tested', 'proved', 'felt', 'understood'];
 const CHECKS = ['test', 'typecheck', 'lint'];
 // Tools that only read, which the pulse has nothing to learn from.
 const ONLY_READS = new Set(['grep', 'find', 'ls']);
-const GIT_TIMEOUT_MS = 10000;
+// What one tool result may spend on git: a few reads, each short, and all of them within the budget together.
+const GIT_WAIT_MS = 500;
+const GIT_BUDGET_MS = 800;
+const MOST_GIT_CALLS = 6;
+const MOST_GIT_BYTES = 2 * 1024 * 1024;
 const MOST_TEXT_BYTES = 512 * 1024;
 const MOST_MODELS = 400;
+const MOST_MODEL_BYTES = 4 * 1024 * 1024;
 const MOST_OTHERS = 30;
+const MOST_OTHER_COMMITS = 500;
 const MOST_OTHER_FILES = 300;
 const MOST_VALUE = 300;
+// The most of a command kept in the card and the ledger, which keep less still, and the end of its output read.
+const MOST_SHOWN = 2048;
+const MOST_OUTPUT = 64 * 1024;
+const BRANCH = /^[\w][\w./-]*$/;
+const OBJECT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** Where a run's pulse record is kept. A run is named by its id, which is one plain word. */
 export function pulseFile(root, slug, run) {
@@ -161,29 +172,54 @@ export function renderLines(lines, record, sections = signalTemplates()) {
 }
 
 // A net, not a proof: the value of anything named like a secret, however it is given, then the shapes hobkin already knows.
-const NAMED_SECRET = '[\\w.-]*(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|auth(?:orization)?(?![a-z])|bearer|credential|private[_-]?key)[\\w.-]*';
-const SECRET_VALUE = '(?:"[^"]*"|\'[^\']*\'|[^\\s\'"]+)';
+// Each word is read once: a word named like a secret, then `=` or `:`, or a flag's space, then its value.
+const SECRET_NAME = /token|secret|passw(?:or)?d|pwd|api[_-]?key|auth(?:orization)?(?![a-z])|bearer|credential|private[_-]?key/i;
+const NAME_RUN = /[\w.-]+/g;
+const ASSIGNED = /["']?\s*[=:]\s*/y;
+const AFTER_FLAG = /\s+(?!-)/y;
+const SECRET_VALUE = /(?:(?:bearer|basic)\s+)?(?:"[^"]*"?|'[^']*'?|[^\s'"]+)/iy;
 const SECRET_NETS = [
-  [new RegExp(`(${NAMED_SECRET}["']?\\s*[=:]\\s*)(?:(?:bearer|basic)\\s+)?${SECRET_VALUE}`, 'gi'), '$1[removed]'],
-  [new RegExp(`(-{1,2}${NAMED_SECRET}\\s+)(?!-)${SECRET_VALUE}`, 'gi'), '$1[removed]'],
   [/\b((?:bearer|basic)\s+)[A-Za-z0-9+/_=.-]{8,}/gi, '$1[removed]'],
   [/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]*@/gi, '$1[removed]@'],
 ];
 
-/** A command as it is kept in the card and the ledger, with what looks like a secret taken out. */
+/** The text with the value of each word named like a secret taken out. */
+function withoutNamedSecrets(text) {
+  let kept = '';
+  let from = 0;
+  NAME_RUN.lastIndex = 0;
+  for (let found = NAME_RUN.exec(text); found; found = NAME_RUN.exec(text)) {
+    const [name] = found;
+    if (!SECRET_NAME.test(name)) continue;
+    const after = found.index + name.length;
+    ASSIGNED.lastIndex = after;
+    AFTER_FLAG.lastIndex = after;
+    const valueAt = ASSIGNED.test(text) ? ASSIGNED.lastIndex : name.startsWith('-') && AFTER_FLAG.test(text) ? AFTER_FLAG.lastIndex : -1;
+    if (valueAt < 0) continue;
+    SECRET_VALUE.lastIndex = valueAt;
+    if (!SECRET_VALUE.test(text)) continue;
+    kept += `${text.slice(from, valueAt)}[removed]`;
+    from = SECRET_VALUE.lastIndex;
+    NAME_RUN.lastIndex = from;
+  }
+  return kept + text.slice(from);
+}
+
+/**
+ * A command as it is kept in the card and the ledger, with what looks like a secret taken out. Only its start is kept,
+ * and a word cut in two there is left out, so no part of a secret stays for want of the rest of it.
+ */
 function withoutSecrets(command) {
   let text = String(command);
+  if (text.length > MOST_SHOWN) {
+    let end = MOST_SHOWN;
+    while (end > 0 && !/\s/.test(text[end])) end -= 1;
+    text = `${text.slice(0, end)} …`;
+  }
+  text = withoutNamedSecrets(text);
   for (const [net, kept] of SECRET_NETS) text = text.replace(net, kept);
   for (const shape of SECRET_SHAPES) text = text.replace(shape, '[removed]');
   return text;
-}
-
-function gitText(cwd, args) {
-  try {
-    return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: GIT_TIMEOUT_MS }).trim();
-  } catch {
-    return null;
-  }
 }
 
 function textOf(file) {
@@ -255,25 +291,13 @@ function countsIn(output) {
 const modelNamed = spec => (spec.includes('_specs/tla/') ? spec.slice(spec.lastIndexOf('_specs/tla/')) : spec);
 
 /**
- * How one command of a line ended. Alone in its line, its exit code is the line's, unless its output was piped on. With
- * other commands the exit code is the last one's to run, so a check is read from what was printed, and when the line
- * held more than one check a failure cannot be placed on either. A command that is no check passed when the whole line
- * did, and is not told otherwise.
- */
-function outcomeOf(fact, facts, exitCode, output) {
-  const isCheck = CHECKS.includes(fact.kind);
-  if (facts.length === 1) return isCheck ? checkOutcome({ exitCode, piped: fact.piped === true, output }) : exitCode === 0 ? 'passed' : 'failed';
-  if (!isCheck) return exitCode === 0 ? 'passed' : null;
-  const printed = checkOutcome({ exitCode: 0, piped: true, output });
-  if (facts.filter(each => CHECKS.includes(each.kind)).length > 1) return exitCode === 0 && printed === 'passed' ? 'passed' : null;
-  return printed;
-}
-
-/**
  * Opens a run's pulse on its record. `result(event, cwd)` takes one of Pi's `tool_result` events and the folder the run
  * works in, and gives the words to add to that result, or null. It never throws. Until the record can be read it does
  * nothing, and it goes on from the state the record holds, so a process started again for the same run says nothing
  * twice. `now` gives the time in milliseconds.
+ *
+ * It only reads the repository: git is asked with no optional locks, a few times at most for each result and within a
+ * short time, and what it could not answer in that time is left unknown.
  */
 export function openPulse(file, { now = Date.now } = {}) {
   let record = null;
@@ -281,9 +305,23 @@ export function openPulse(file, { now = Date.now } = {}) {
   let kept = '';
   const tops = new Map();
   const labels = new Map();
+  const defaults = new Map();
   let models = null;
   let machines = {};
   let others = null;
+  let budget = { calls: 0, until: 0 };
+
+  /** What git printed, or null when it failed, took too long or this result's budget is spent. */
+  const git = (cwd, args) => {
+    const left = Math.ceil(budget.until - performance.now());
+    if (budget.calls >= MOST_GIT_CALLS || left <= 0) return null;
+    budget.calls += 1;
+    try {
+      return execFileSync('git', ['--no-optional-locks', '-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: Math.min(GIT_WAIT_MS, left), maxBuffer: MOST_GIT_BYTES }).trim();
+    } catch {
+      return null;
+    }
+  };
 
   const load = () => {
     if (record) return true;
@@ -302,22 +340,28 @@ export function openPulse(file, { now = Date.now } = {}) {
   const topOf = cwd => {
     if (typeof cwd !== 'string' || !cwd) return null;
     if (tops.has(cwd)) return tops.get(cwd);
-    const top = gitText(cwd, ['rev-parse', '--show-toplevel']);
+    const top = git(cwd, ['rev-parse', '--show-toplevel']);
     if (!top) return null;
     tops.set(cwd, realOf(top));
     return tops.get(cwd);
   };
 
-  /** The default branch as a full name git cannot take for anything else, or null. */
+  /** The default branch as a full name git cannot take for anything else, or null. Once found, it is kept for the run. */
   const defaultRef = top => {
     const name = typeof record.defaultBranch === 'string' ? record.defaultBranch : '';
-    if (!/^[\w][\w./-]*$/.test(name)) return null;
-    return [`refs/heads/${name}`, `refs/remotes/origin/${name}`].find(ref => gitText(top, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])) ?? null;
+    if (!BRANCH.test(name)) return null;
+    if (!defaults.has(top)) {
+      const found = [`refs/heads/${name}`, `refs/remotes/origin/${name}`].find(ref => git(top, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]));
+      if (!found) return null;
+      defaults.set(top, found);
+    }
+    return defaults.get(top);
   };
 
   /** Each code file to the models that name it, read from the repository's own models, and each machine's file no model names. */
   const readModels = top => {
     const specs = [];
+    let bytes = 0;
     const walk = folder => {
       let entries = [];
       try {
@@ -326,13 +370,15 @@ export function openPulse(file, { now = Date.now } = {}) {
         return;
       }
       for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-        if (specs.length >= MOST_MODELS) return;
+        if (specs.length >= MOST_MODELS || bytes >= MOST_MODEL_BYTES) return;
         const path = join(folder, entry.name);
         if (entry.isDirectory()) {
           if (!entry.name.startsWith('.') && entry.name !== 'states') walk(path);
         } else if (entry.isFile() && entry.name.endsWith('.tla') && !entry.name.includes('_TTrace_')) {
           const text = textOf(path);
-          if (text !== null) specs.push({ path: relative(top, path).split(sep).join('/'), text });
+          if (text === null) continue;
+          bytes += text.length;
+          specs.push({ path: relative(top, path).split(sep).join('/'), text });
         }
       }
     };
@@ -345,18 +391,33 @@ export function openPulse(file, { now = Date.now } = {}) {
     }
   };
 
-  /** Each file another unfinished item's branch changes, to that item, read once from the branches themselves. */
+  /**
+   * Each file another unfinished item's branch changes, to that item, read once for the run from the branches
+   * themselves: one git read for all of them, of the files each of their commits since the default branch touched.
+   * A commit two branches share is told for one of them.
+   */
   const readOthers = top => {
     others = {};
     const base = defaultRef(top);
     if (!base) return;
+    const items = new Map();
     for (const other of (Array.isArray(record.inflight) ? record.inflight : []).slice(0, MOST_OTHERS)) {
       const branch = typeof other?.branch === 'string' ? other.branch : '';
-      if (!/^[\w][\w./-]*$/.test(branch) || branch === record.branch || other.id === record.item?.id || typeof other.id !== 'string' || !other.id) continue;
-      const ref = `refs/heads/${branch}`;
-      const from = gitText(top, ['merge-base', base, ref]);
-      const changed = from ? gitText(top, ['diff', '--name-only', '--no-renames', from, ref, '--']) : null;
-      for (const path of (changed ?? '').split('\n').filter(Boolean).slice(0, MOST_OTHER_FILES)) others[path] ??= { id: other.id, title: typeof other.title === 'string' ? other.title : '' };
+      if (!BRANCH.test(branch) || branch === record.branch || other.id === record.item?.id || typeof other.id !== 'string' || !other.id) continue;
+      if (!items.has(`refs/heads/${branch}`)) items.set(`refs/heads/${branch}`, { id: other.id, title: typeof other.title === 'string' ? other.title : '', files: 0 });
+    }
+    if (!items.size) return;
+    const log = git(top, ['-c', 'core.quotePath=false', 'log', '--ignore-missing', '--no-renames', '--name-only', '--source', '--format=%x00%S', `--max-count=${MOST_OTHER_COMMITS}`, `^${base}`, ...items.keys(), '--']);
+    // Each commit is a NUL, the branch that reached it, and the files it touched, one to a line.
+    for (const commit of (log ?? '').split('\0')) {
+      const [ref, ...files] = commit.split('\n');
+      const item = items.get(ref.trim());
+      if (!item) continue;
+      for (const path of files) {
+        if (!path || item.files >= MOST_OTHER_FILES) continue;
+        item.files += 1;
+        others[path] ??= { id: item.id, title: item.title };
+      }
     }
   };
 
@@ -388,8 +449,7 @@ export function openPulse(file, { now = Date.now } = {}) {
   /** The lines the branch changes in its code, against where it left the default branch. */
   const changedIn = top => {
     const base = defaultRef(top);
-    const from = base ? gitText(top, ['merge-base', base, 'HEAD']) : null;
-    const rows = from ? gitText(top, ['diff', '--numstat', '--no-renames', from, 'HEAD', '--']) : null;
+    const rows = base ? git(top, ['diff', '--numstat', '--no-renames', `${base}...HEAD`, '--']) : null;
     if (rows === null) return undefined;
     let lines = 0;
     for (const row of rows.split('\n')) {
@@ -408,30 +468,36 @@ export function openPulse(file, { now = Date.now } = {}) {
 
     if (tool === 'bash') {
       const command = typeof input.command === 'string' ? input.command : '';
-      const facts = command ? commandFacts(command) : [];
-      const top = facts.length ? topOf(cwd) : null;
-      if (!top) return null;
       const structured = event.structuredContent && typeof event.structuredContent === 'object' ? event.structuredContent : {};
       const exitCode = Number.isInteger(structured.exit_code) ? structured.exit_code : null;
-      const output = typeof structured.output === 'string' ? structured.output : '';
+      // Each command's outcome is the line's exit code only where nothing else in the line could have made it.
+      const facts = command ? lineFacts(command, exitCode) : [];
+      const top = facts.length ? topOf(cwd) : null;
+      if (!top) return null;
+      // A model check prints its one line of JSON last.
+      const output = typeof structured.output === 'string' ? structured.output.slice(-MOST_OUTPUT) : '';
       // A command that was not found, could not start or never ended is not a check that ran.
       const ran = exitCode !== null && exitCode !== 126 && exitCode !== 127;
       const shown = withoutSecrets(command);
-      const steps = facts.map(fact => {
+      const steps = facts.map(({ outcome, alone, toReader, ...fact }) => {
         const told = fact.kind === 'model' ? { ...fact, spec: modelNamed(fact.spec) } : fact;
         if (!ran) return { type: 'command', command: shown, facts: [told], outcome: null, ran: false };
-        const outcome = outcomeOf(fact, facts, exitCode, output);
+        // Piped into tail or tee alone, the exit code is the reader's: the pulse goes by what the check printed, and keeps none of it.
+        const printed = outcome === null && toReader ? checkOutcome({ exitCode: 0, piped: true, output }) : null;
         return {
           type: 'command',
           command: shown,
           facts: [told],
-          outcome,
+          outcome: outcome ?? printed,
+          ...(printed ? { kept: false } : {}),
           ...(fact.kind === 'model' ? { counts: outcome === 'passed' && countsIn(output) } : {}),
           ...(fact.kind === 'commit' && outcome === 'passed' ? { changed: changedIn(top) } : {}),
         };
       });
+      // The line's time is the check's own only when its exit code is.
       const seconds = structured.wall_time_seconds;
-      return { top, steps, checked: { shown, durationMs: facts.length === 1 && Number.isFinite(seconds) && seconds >= 0 ? Math.round(seconds * 1000) : undefined } };
+      const timed = facts.length === 1 && facts[0].alone && Number.isFinite(seconds) && seconds >= 0;
+      return { top, steps, checked: { shown, durationMs: timed ? Math.round(seconds * 1000) : undefined } };
     }
 
     // A read, an edit or a skill that failed did nothing.
@@ -477,14 +543,24 @@ export function openPulse(file, { now = Date.now } = {}) {
     return real === top ? '' : inRepository(top, cwd, real);
   };
 
-  /** Each check the run made, kept for the content it ran on: the files as they are, committed or not. */
+  /**
+   * The commit a check ran on and its tree, when the checkout holds nothing that commit does not: no file changed,
+   * staged or new. Otherwise null, since the tree it ran on would have to be written to be named.
+   */
+  const committedTree = top => {
+    if (git(top, ['status', '--porcelain', '--untracked-files=normal']) !== '') return null;
+    const [head, tree] = (git(top, ['rev-parse', 'HEAD', 'HEAD^{tree}']) ?? '').split('\n');
+    return OBJECT.test(head ?? '') && OBJECT.test(tree ?? '') ? { head, tree } : null;
+  };
+
+  /** Each check the run made, kept for the commit it ran on. A check run on changes not committed is not kept. */
   const keepChecks = ({ top, steps, checked }, cwd) => {
-    const results = steps.filter(step => step.ran !== false && CHECKS.includes(step.facts[0].kind) && (step.outcome === 'passed' || step.outcome === 'failed'));
+    const results = steps.filter(step => step.ran !== false && step.kept !== false && CHECKS.includes(step.facts[0].kind) && (step.outcome === 'passed' || step.outcome === 'failed'));
     const named = results.flatMap(step => checksNamed(step.facts[0], step.outcome, top, cwd).map(check => ({ check, outcome: step.outcome })));
     if (!named.length) return;
-    const tree = workingTree(top);
-    if (!tree) return;
-    const head = commitOf(top, 'HEAD');
+    const ranOn = committedTree(top);
+    if (!ranOn) return;
+    const { head, tree } = ranOn;
     for (const { check, outcome } of named) {
       try {
         recordEvidence(record.home, record.slug, { check, tree, outcome, source: 'run', head, by: record.run, command: checked.shown, durationMs: checked.durationMs }, now());
@@ -499,6 +575,7 @@ export function openPulse(file, { now = Date.now } = {}) {
   return {
     result(event, cwd) {
       try {
+        budget = { calls: 0, until: performance.now() + GIT_BUDGET_MS };
         if (!load()) return null;
         const seen = stepsOf(event, cwd);
         if (!seen) return null;
