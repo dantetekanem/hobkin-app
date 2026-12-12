@@ -1,3 +1,11 @@
+import { DeviceRequestError, OutboundRelay, bindRemoteVoice } from './remote/relay.ts'
+import type { RestrictedActionSeat } from './remote/runtime.ts'
+import { settleDecision } from 'hobkin/src/cli/decisions.mjs'
+import { isObject as remoteRecord } from '#shared/remote/canonical.ts'
+import { RemoteIdentity, type RemoteProtectedStore } from './remote/identity.ts'
+import { RemoteOwnerControl, remoteVoiceOwnerHttp } from './remote/access.ts'
+import { visibleMetadata } from './remote/principal.ts'
+import { requireLivePrincipal, type RemoteVoicePrincipal } from './remote/leases.ts'
 import {workYoloSettingsHttp} from './work-yolo-settings-http.ts'
 import {workYoloReadinessHttp} from './work-yolo-readiness-http.ts'
 import { workProjectSetupHttp } from './work-project-setup-http.ts'
@@ -6,7 +14,7 @@ import { workProjectGoalsHttp } from './work-project-goals-http.ts'
 import { routineTimingHttp, type RoutineTimingSeat } from './routine-timing-http.ts'
 import { voicePreferencesHttp } from './voice/preferences-http.ts'
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
-import { lstatSync, readFileSync, statSync } from 'node:fs'
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, statSync, writeSync } from 'node:fs'
 import { modelControlsHttp } from './model-controls-http.ts'
 import { providerDefaultsHttp } from './provider-defaults-http.ts'
 import { catalogView } from 'hobkin/src/cli/model-controls.mjs'
@@ -156,7 +164,7 @@ import { decisionHandlers } from './decisions.ts'
 import { actionDismissalHandlers } from './action-dismissals.ts'
 import { reportHandlers } from './reports.ts'
 import { reportOutlineHttp } from './report-outline-http.ts'
-import { listActionItems } from 'hobkin/src/cli/pending-read.mjs'
+import { listActionItems, readActionDecisions } from 'hobkin/src/cli/pending-read.mjs'
 import type { ActionItemListResult } from 'hobkin/src/cli/action-item-tool.mjs'
 import { ReminderReader, reminderHandlers, resolveReminder } from './reminders.ts'
 import { findTools, proofHandlers, ProofsKeeper } from './proofs.ts'
@@ -204,11 +212,21 @@ import { reviewVerdictHttp } from './review/verdict-operator.ts'
 import { reviewPreparationHttp } from './review/prepare-operator.ts'
 import { pullsOf } from './review/rules.ts'
 
+declare module 'hobkin/src/cli/decisions.mjs' {
+  /** Marks a single decision done in its journal. Never invokes its delivery/execution handler. */
+  export function settleDecision(root:string,id:string,evidence:string,now?:number):void
+}
+
 export interface HostOptions {
   /** The hobkin home to serve. */
   root: string
   /** Use the real model. Otherwise the model and the job runner are scripted. */
   live?: boolean
+  /** Dedicated outbound remote transport; never a window socket. */
+  remoteRelay?: OutboundRelay
+  remoteProtectedStore?: RemoteProtectedStore
+  /** Optional provenance-enforcing executor. Never substitute the main owner tool or chat seat. */
+  remoteRestrictedActions?: RestrictedActionSeat
   /** The root is the home the terminal app uses. */
   real?: boolean
   /** Serve the development UI in a plain browser. */
@@ -391,9 +409,11 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   // The integrations the host runs, loaded below once what they read is there. Until then there are none.
   let integrationHost: IntegrationHost | null = null
   let voiceBridge: VoiceBridge | null = null
+  let syncRemoteOwner: (()=>void) | undefined
   const publish = () => {
     // A part may notify from its factory. The first full state collects that change once startup is complete.
     if (!server) return
+    syncRemoteOwner?.()
     const now = facts()
     windows.publish(now)
     // The runs' tool calls are in their feeds, which move with the snapshot.
@@ -1749,8 +1769,205 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     ...options.simulation,
   }
 
+  const remoteUnavailable = async (): Promise<never> => {
+    throw Error('Unavailable to remote voice')
+  }
+  const nativeTarget = (id: string, durable?: unknown[]) => {
+    const binding = preferenceBinding()
+    if (!binding || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) return null
+    const visible: unknown = owner.snapshot?.decisions, visibleRows: unknown[] = Array.isArray(visible) ? visible : []
+    const rows = (durable ?? readActionDecisions(dataRootPath)).filter(remoteRecord).filter((r) => r.id === id),
+      current = visibleRows.filter(remoteRecord).filter((r) => r.id === id)
+    if (rows.length !== 1 || current.length !== 1) return null
+    const r = rows[0]!, to = r.answerTo
+    if (
+      !visibleMetadata(r) || !visibleMetadata(current[0]!) || !remoteRecord(to) || to.kind !== 'action' || Object.keys(to).length !== 1 || r.learn || r.rule || r.always ||
+      r.yolo || r.risk || r.routine || r.handedAt || r.answeredAt || r.workContext || r.deadline || !Array.isArray(r.choices)
+    ) return null
+    if (r.choices.filter((c) => remoteRecord(c) && c.value === 'done').length !== 1) return null
+    const fingerprint = (r: Record<string, unknown>) =>
+      JSON.stringify([
+        r.id,
+        r.answerTo,
+        r.question,
+        r.tldr,
+        r.choices,
+        r.at,
+        r.key,
+        r.learn,
+        r.rule,
+        r.always,
+        r.yolo, r.risk, r.routine,
+        r.handedAt,
+        r.answeredAt,
+        r.workContext,
+        r.deadline,
+      ])
+    if (fingerprint(r) !== fingerprint(current[0]!)) return null
+    const ref = createHash('sha256').update(JSON.stringify([binding.epoch, r])).digest('hex')
+    return {
+      id,
+      revision: parseInt(ref.slice(0, 12), 16),
+      ref,
+      effect: 'record_action_done',
+      destination: 'local_action_journal',
+      choices: ['done'],
+    }
+  }
+  const nativeActions: RestrictedActionSeat = {
+    resolve: (id, kind) =>
+      kind === 'answer_action_item' ? nativeTarget(id) : options.remoteRestrictedActions?.resolve(id, kind) ?? null,
+    propose: (name, args, p) => {
+      requireLivePrincipal(p)
+      if (name !== 'answer_action_item') return options.remoteRestrictedActions?.propose(name, args, p) ?? null
+      const id = args.target_id
+      if (typeof id !== 'string' || args.answer !== 'done' || Object.keys(args).length !== 2) return null
+      const target = nativeTarget(id)
+      return target &&
+        {
+          kind: name,
+          targetId: id,
+          revision: target.revision,
+          parameters: { answer: 'done' },
+          summary:
+            `Record local Action Item ${id} as done (revision ${target.revision}); no task will run. Reference ${target.ref}.`,
+        }
+    },
+    commit: async (intent, p, guard) => {
+      guard()
+      requireLivePrincipal(p)
+      if (intent.kind !== 'answer_action_item') {
+        if (!options.remoteRestrictedActions) throw Error('Restricted executor unavailable')
+        return options.remoteRestrictedActions.commit(intent, p, guard)
+      }
+      const target = nativeTarget(intent.targetId)
+      if (
+        !target || !p.grants.includes('approvals') || intent.revision !== target.revision ||
+        intent.parameters.answer !== 'done' || !intent.summary.endsWith(`Reference ${target.ref}.`)
+      ) throw Error('Stale action item')
+      // No await between checking the durable row and the one permitted journal append.
+      guard()
+      requireLivePrincipal(p)
+      settleDecision(dataRootPath, target.id, 'Confirmed as already handled by signed device approval.')
+      void owner.app?.refresh().catch(() => {})
+    },
+  }
+  const remoteSeat = {
+    // No paths, prompts, local tool set, memories, or transcripts are shared with a remote model.
+    dataRoot: () => {
+      throw Error('Not exposed to remote voice')
+    },
+    listHobkins: async () =>
+      (owner.snapshot?.hobkins ?? []).filter((h) => visibleMetadata(h) && /^[a-f0-9]{8}$/.test(h.id)).map((h) => ({
+        id: h.id,
+        title: `Agent ${h.id.slice(0, 8)}`,
+        state: h.state,
+      })),
+    listRuns: () => [],
+    readHobkin: remoteUnavailable,
+    startHobkin: remoteUnavailable,
+    sayHobkin: remoteUnavailable,
+    endHobkin: remoteUnavailable,
+    sayRun: remoteUnavailable,
+    stopRun: remoteUnavailable,
+    openScreen: () => {
+      throw Error('Unavailable to remote voice')
+    },
+    listActionItems: async () => {
+      const durable = readActionDecisions(dataRootPath)
+      const items = listActionItems(dataRootPath).items.slice(0, 128).filter((row) => nativeTarget(row.id, durable))
+        .map((row) => ({
+          ...row,
+          title: 'Local Action Item',
+          from: 'Mac',
+          question: 'Record this item as already handled?',
+          choices: [{ value: 'done', label: 'Already handled' }],
+          recommended: null,
+          why: null,
+          links: undefined,
+          changed: undefined,
+          takesWords: false,
+          canAlways: false,
+        }))
+      return { items, total: items.length }
+    },
+    listReportsAndActions: () => ({
+      reports: (owner.snapshot?.reports ?? []).flatMap((r) =>
+        typeof r === 'object' && r !== null && visibleMetadata(r) && 'id' in r && typeof r.id === 'string' &&
+          /^(?:[a-f0-9]{8}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(r.id)
+          ? [{ id: r.id, title: 'Report', read: 'read' in r && r.read === true }]
+          : []
+      ),
+      decisions: [],
+      routines: [],
+    }),
+    searchRemoteMemory: async (query: string, principal: RemoteVoicePrincipal) => {
+      requireLivePrincipal(principal)
+      if (!principal.grants.includes('chat') || !query.trim() || query.length > 256 || !preferenceBinding()) return []
+      const dir = join(root, 'client')
+      if (realpathSync(dir) !== join(realpathSync(root), 'client')) throw Error('Invalid notes directory')
+      let fd: number
+      try {
+        fd = openSync(join(dir, 'remote-notes.jsonl'), constants.O_RDONLY | constants.O_NOFOLLOW)
+      } catch {
+        return []
+      }
+      try {
+        const stat = fstatSync(fd)
+        if (
+          !stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0 || stat.uid !== process.getuid?.() ||
+          stat.size > 1024 * 1024 + 8192
+        ) throw Error('Invalid note store')
+        const hits: { text: string }[] = [], words = query.toLowerCase()
+        for (const line of readFileSync(fd, 'utf8').split('\n').reverse()) {
+          let note: unknown
+          try {
+            note = JSON.parse(line)
+          } catch {
+            continue
+          }
+          if (
+            remoteRecord(note) && note.deviceId === principal.deviceId && typeof note.text === 'string' &&
+            note.text.toLowerCase().includes(words)
+          ) hits.push({ text: note.text.slice(0, 256) })
+          if (hits.length === 8) break
+        }
+        requireLivePrincipal(principal)
+        return hits
+      } finally {
+        closeSync(fd)
+      }
+    },
+    saveRemoteNote: async (text: string, principal: RemoteVoicePrincipal) => {
+      requireLivePrincipal(principal)
+      if (
+        !principal.grants.includes('chat') || !text.trim() || Buffer.byteLength(text) > 4096 || !preferenceBinding()
+      ) throw Error('Remote note not admitted')
+      // Isolated data, never inserted into main chat, a model prompt, or the standing memory/rules database.
+      const dir = join(root, 'client')
+      if (realpathSync(dir) !== join(realpathSync(root), 'client')) throw Error('Invalid notes directory')
+      const fd = openSync(
+        join(dir, 'remote-notes.jsonl'),
+        constants.O_APPEND | constants.O_NOFOLLOW | constants.O_WRONLY | constants.O_CREAT,
+        0o600,
+      )
+      try {
+        const stat = fstatSync(fd)
+        if (
+          !stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o077) !== 0 || stat.uid !== process.getuid?.() ||
+          stat.size > 1024 * 1024
+        ) throw Error('Invalid note store')
+        requireLivePrincipal(principal)
+        writeSync(fd, JSON.stringify({ deviceId: principal.deviceId, text, at: new Date().toISOString() }) + '\n')
+        return { saved: true }
+      } finally {
+        closeSync(fd)
+      }
+    },
+  }
+
   const voiceBridgeInstance = (voiceBridge = new VoiceBridge({
-    log,
+    remoteSeat, log,
     keys: voiceKeys,
     settings: voiceSettings,
     transcripts: voiceTranscripts,
@@ -1991,6 +2208,106 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     },
   }))
 
+  let remoteOwner: RemoteOwnerControl | null = null,
+    registeredRelay: OutboundRelay | null = null,
+    remoteEpoch: string | null = null
+  let invalidateRemote: ((id?: string) => void) | undefined, storeFailed = false, shutdown = false
+  let identityLoad: Promise<RemoteIdentity> | null = null
+  let retry: ReturnType<typeof setTimeout> | undefined, attempts = 0, ticketDenied = false
+  const remoteSessionHistory = new Set<string>() // Never reuse an admitted session across relay reconnections.
+  const stopRelay = () => {
+    clearTimeout(retry)
+    registeredRelay?.close()
+    registeredRelay = null
+    invalidateRemote = undefined
+  }
+  const launchRelay = () => {
+    stopRelay()
+    const control = remoteOwner, registration = control?.identity.registration
+    if (shutdown || ticketDenied || !control || !registration || (!dev && registration.apiBaseUrl.startsWith('http:')) || !control.access.state().enabled) return
+    const scheduleRetry = () => {
+      if (attempts >= 5 || registeredRelay !== relay || !control.access.state().enabled) return
+      retry = setTimeout(() => {
+        if (remoteOwner === control && registeredRelay === relay && control.access.state().enabled) launchRelay()
+      }, Math.min(30_000, 500 * 2 ** attempts++) + Math.floor(Math.random() * 500))
+      retry.unref()
+    }
+    const relay = registeredRelay = new OutboundRelay({
+      origin: registration.apiBaseUrl,
+      deviceId: registration.hostDeviceId,
+      sign: control.identity.sign,
+      onReady: () => { attempts = 0 },
+      disconnected: (code) => {
+        if ([1001, 1006, 1011, 1012, 1013].includes(code)) scheduleRetry()
+      },
+    })
+    invalidateRemote = bindRemoteVoice(
+      relay,
+      control,
+      voiceBridgeInstance,
+      () => preferenceBinding()?.epoch ?? null,
+      nativeActions,
+      log,
+      remoteSessionHistory,
+      !!options.remoteRestrictedActions,
+    )
+    void relay.start().catch((error) => {
+      if (registeredRelay !== relay) return
+      log('Remote voice relay unavailable')
+      if (error instanceof DeviceRequestError) {
+        if (error.status === 401 || error.status === 403) ticketDenied = true // even SIGCONT must not retry
+        else if (error.status === null || error.status >= 500) scheduleRetry()
+      }
+    })
+  }
+  syncRemoteOwner = () => {
+    if (
+      shutdown || storeFailed ||
+      !(options.remoteProtectedStore || (desktop && live && real && process.platform === 'darwin'))
+    ) return
+    const epoch = preferenceBinding()?.epoch ?? null
+    if (epoch === remoteEpoch) return
+    remoteEpoch = epoch
+    stopRelay()
+    attempts = 0
+    remoteOwner = null
+    if (!epoch) return
+    identityLoad ??= RemoteIdentity.open({ home: root, protectedStore: options.remoteProtectedStore })
+    void identityLoad.then((identity) => {
+      if (shutdown || remoteEpoch !== epoch || preferenceBinding()?.epoch !== epoch) return
+      const control = new RemoteOwnerControl({
+        identity,
+        allowLoopbackApi:dev,
+        leases: voiceBridgeInstance.leases,
+        isCurrentHome: () => !shutdown && remoteOwner === control && preferenceBinding()?.epoch === epoch,
+        onTakeover: (caller, leaseId) => voiceBridgeInstance.reserveLocal(caller, leaseId),
+        invalidateSession: (id) => invalidateRemote?.(id),
+        onRegistered: () => { ticketDenied = false; launchRelay() },
+        onKill: stopRelay,
+        relayState: () => registeredRelay?.ready ? 'online' : registeredRelay?.connecting ? 'connecting' : 'offline',
+      })
+      remoteOwner = control
+      launchRelay()
+    }).catch(() => {
+      storeFailed = true
+      log('Remote device storage unavailable')
+    })
+  }
+  const resumeRemote = () => {
+    invalidateRemote?.()
+    if (remoteOwner && !remoteOwner.identity.isDisabled()) launchRelay()
+  }
+  process.on('SIGCONT', resumeRemote)
+  const serveRemoteOwner = remoteVoiceOwnerHttp({
+    token,
+    home: root,
+    origins: options.origins ?? [APP_ORIGIN, ...(dev ? [DEV_UI_ORIGIN] : [])],
+    control: () => {
+      syncRemoteOwner?.()
+      return remoteOwner
+    },
+  })
+
   const hello = (): HelloMessage => ({
     type: 'hello',
     protocol: PROTOCOL_VERSION,
@@ -2155,6 +2472,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       serveUiDrive(request, response) ||
       serveWorkflows(request,response) ||
       serveRoutineTiming(request,response) ||
+      serveRemoteOwner(request,response) ||
       serveVoicePreferences(request, response) ||
       serveReminderOperator(request, response) ||
       serveUiPreferences(request, response) ||
@@ -2198,7 +2516,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     onConnection: (socket, request) => {
       const { pathname } = new URL(request.url ?? '/', 'http://127.0.0.1')
       if (pathname === '/voice') {
-        voiceBridgeInstance.handleConnection(socket)
+        const windowId = new URL(request.url ?? '/', 'http://127.0.0.1').searchParams.get('window')
+        voiceBridgeInstance.handleConnection(socket, windowId && /^[a-f0-9-]{36}$/.test(windowId) ? windowId : crypto.randomUUID())
         return
       }
       owner.reconnectStartup()
@@ -2293,6 +2612,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   }, 20_000)
   reload.unref()
 
+  if (options.remoteRelay) void options.remoteRelay.start().catch(() => log('Remote voice relay unavailable'))
   let closing: Promise<void> | null = null
   return {
     root,
@@ -2301,6 +2621,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     url: socketUrl(server.port),
     close: () => {
       closing ??= (async () => {
+        shutdown=true;process.off('SIGCONT',resumeRemote);syncRemoteOwner=undefined;stopRelay();remoteOwner=null
+        options.remoteRelay?.close()
         uiDrive.close()
         questions.close()
         signIn.cancel()

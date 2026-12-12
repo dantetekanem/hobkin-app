@@ -9,7 +9,7 @@ import { runHarness as defaultRunHarness } from './harnesses.mjs';
 import { isTurnRunId } from './hobkin-ids.mjs';
 import { buildContext } from './context.mjs';
 import { answerRoutineAlert, routineAlertDispositions } from './routine-alert-feedback.mjs';
-import { deletedReportIds, isQuietRun, reportText, reportTriage, runOutcomeText } from './reports.mjs';
+import { completedQuietReceipt, deletedReportIds, isQuietRun, reportText, reportTriage, runOutcomeText } from './reports.mjs';
 import { readMemory } from './memory.mjs';
 import { keepsMemories, runIndex } from './memories.mjs';
 import { formatMemoryTreeSummary } from './memory-tree.mjs';
@@ -761,7 +761,7 @@ export class HobkinRunner {
         status: latestFinished.status,
         quiet: isQuietRun(latestFinished),
         summary: String(
-          latestFinished.result?.quiet?.summary
+          completedQuietReceipt(latestFinished)?.summary
           || reportTriage(latestFinished)?.message
           || reportText(runOutcomeText(latestFinished) || '').split('\n', 1)[0]
           || (isQuietRun(latestFinished) ? 'Nothing new.' : ''),

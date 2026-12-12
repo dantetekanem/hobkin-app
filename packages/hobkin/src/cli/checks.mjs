@@ -3,7 +3,7 @@ import { appendFileSync, closeSync, lstatSync, mkdirSync, openSync, readFileSync
 import { join } from 'node:path';
 import { readDirections } from './directions.mjs';
 import { injectedLessons } from './learning/store.mjs';
-import { reportText, reportTriage, runOutcomeText, writePrivate } from './reports.mjs';
+import { completedQuietReceipt, reportText, reportTriage, runOutcomeText, writePrivate } from './reports.mjs';
 import { readRoutineMemoryBundle } from './routine-memory.mjs';
 
 const MAX_MEMORY_BYTES = 8192;
@@ -19,8 +19,9 @@ const memoryPath = (root, id) => join(checkDirectory(root, id), 'memory.md');
 const logPath = (root, id) => join(checkDirectory(root, id), 'log.md');
 
 function runSummary(run) {
-  if (typeof run.result?.quiet?.summary === 'string' && run.result.quiet.summary.trim()) {
-    return run.result.quiet.summary.replace(/\s+/g, ' ').trim().slice(0, MAX_SUMMARY_LENGTH);
+  const summary = completedQuietReceipt(run)?.summary;
+  if (typeof summary === 'string' && summary.trim()) {
+    return summary.replace(/\s+/g, ' ').trim().slice(0, MAX_SUMMARY_LENGTH);
   }
   const [firstLine] = reportText(runOutcomeText(run) || 'No result text.').split('\n', 1);
   return firstLine.trim().slice(0, MAX_SUMMARY_LENGTH);

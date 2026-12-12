@@ -584,7 +584,7 @@ function ConversationRows({ id, split, prepared, turns, cwd, sending, problem, l
       <div
         ref={scroll.scroller}
         onScroll={scroll.onScroll}
-        className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-[var(--page-gutter,10%)]"
+        className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-none px-[var(--page-gutter,10%)]"
       >
         <ol ref={scroll.content} data-agent-exchange onKeyDown={walkSteps} aria-label="The conversation" className="mt-auto flex flex-col gap-3 pt-2 pb-3">
           {newest.earlier ? <EarlierSteps row={{ kind: 'held', count: newest.earlier }} onMore={newest.more} /> : null}
@@ -719,7 +719,7 @@ function WindowedConversation({ id, split, prepared, turns, cwd, sending, proble
         ref={scroll.scroller}
         onScroll={scroll.onScroll}
         // WebKit anchors no scroll here today; one that will must not move the view a second time (windowed-list.tsx).
-        className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-[var(--page-gutter,10%)] [overflow-anchor:none]"
+        className="scroll-quiet relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-none px-[var(--page-gutter,10%)] [overflow-anchor:none]"
       >
         <ol ref={scroll.content} data-agent-exchange onKeyDown={walkSteps} aria-label="The conversation" className="mt-auto flex flex-col gap-3 pt-2 pb-3">
           <ShowStamps>

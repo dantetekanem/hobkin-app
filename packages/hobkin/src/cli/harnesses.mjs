@@ -10,6 +10,7 @@ import { extensionArguments, extensionPaths, LEFT_OUT_WITH_MEMORIES } from './pi
 import { providerExtensionBinding } from './provider-extensions.mjs';
 import { clean, startRpcProcess } from './rpc-process.mjs';
 import { createTurnMetrics } from './turn-metrics.mjs';
+import { isRoutineAttempt, quotaWait, routineAttempt } from './routine-failure.mjs';
 import { BRIDGE, serveBridge } from './bridge.mjs';
 import { ownedParentExtension } from './owned-agent-parent-extension.mjs';
 import { createOwnedAgentSessionTool } from './owned-agent-tool.mjs';
@@ -18,7 +19,7 @@ import { recordEvent } from './events.mjs';
 import { promptFactsIn } from './work/usage.mjs';
 import { agentsOut, defaultTeamsDir } from './teams-agents.mjs';
 import { AGENTS_ENVIRONMENT } from './agent-directions-extension.mjs';
-import { codeToolGuardExtension } from './code-tool-crash.mjs';
+import { codeToolGuardExtension, crashedInCodeTool } from './code-tool-crash.mjs';
 import { askedWait, MOST_WAITS, PI_WAIT_TOOLS, piWaitNote, stoppedMidStep, WAITING } from './run-waits.mjs';
 import { waitExtension } from './wait-extension.mjs';
 import { doneExtension } from './done-extension.mjs';
@@ -578,10 +579,12 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   const reused = durable ? await takeKept(request.sessionFile, key, difference => {
     if (metricsRoot) recordEvent(metricsRoot, 'kept_process_replaced', { id: request.id, ...difference });
   }) : undefined;
+  const attempt = isRoutineAttempt(request) ? routineAttempt() : null;
+  let modelFailed = false;
   if (request.signal?.aborted) {
     reused?.child.terminate();
     await reused?.child.closed;
-    return { ...result, status: 'interrupted', error: 'Cancelled before dispatch.' };
+    return { ...result, status: 'interrupted', error: 'Cancelled before dispatch.', ...(attempt && { routineFailure: { stage: 'before_dispatch', cause: 'cancelled' } }) };
   }
 
   const settled = Promise.withResolvers();
@@ -767,6 +770,8 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     else void finishOwned();
   };
   const accept = record => {
+    attempt?.observe(record);
+    if (attempt && (record.type === 'auto_retry_start' || (record.type === 'message_start' && record.message?.role === 'assistant'))) assistant = undefined;
     if (metrics) {
       // RPC strips cumulative message snapshots from deltas. Retain only the current request's scalar identity.
       if (record.type === 'message_start' && record.message?.role === 'assistant') {
@@ -893,7 +898,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   } catch (error) {
     child?.terminate();
     if (child) await child.closed;
-    return { ...result, error: clean(error.message) };
+    return { ...result, error: clean(error.message), ...(attempt && { routineFailure: attempt.failure() }) };
   }
 
   const cancel = () => child.fail(Object.assign(Error('Harness cancelled.'), { interrupted: true }));
@@ -922,6 +927,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     meter.start();
     // Images the user attached go with the words, as Pi's image content (`imagesProblem` in `paste-image.mjs`).
     const response = await child.request('prompt', { message: request.prompt, ...(request.images?.length ? { images: request.images } : {}) });
+    attempt?.prompted();
     // A durable turn may begin with an extension's command, typed as in Pi's own editor, such as `/autoresearch <goal>`
     // (080-autoresearch). The command has run. When it starts the agent, the turn follows that agent as any turn; when it
     // starts nothing, the turn is the command's, and ends with what it told the user. Any other run asked for an answer.
@@ -962,11 +968,10 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     // A job its agent said is done reports what it said then, a turn its command answered what the command said, and
     // one whose extension stopped its run what the extension said.
     const said = clean(assistant?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n'));
-    const quietEnd = quietReceipt !== undefined && !extensionErrors.size;
-    if (quietEnd) {
-      result.text = 'Nothing new.';
-      result.quiet = quietReceipt;
-    } else if (done !== undefined) result.text = done;
+    const quietEnd = quietReceipt !== undefined && !extensionErrors.size
+      && (assistant?.stopReason === 'stop' || (assistant?.stopReason === 'toolUse' && calledLast.has('hobkin_quiet')));
+    if (quietEnd) result.text = said;
+    else if (done !== undefined) result.text = done;
     else if (commandOnly) result.text = commandReply(notices, request.prompt);
     else if (stoppedItself) result.text = ownStopReply(notices, widget, said);
     else result.text = said;
@@ -983,9 +988,8 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     if (!chosenEnd && assistant?.stopReason === 'toolUse') throw Error(stoppedMidStep([...calledLast]));
     if (!chosenEnd && (assistant?.stopReason !== 'stop' || !result.text.trim())) {
       // Only retain the known quota sentence, never the provider payload or paid fallback advice.
-      const quota = assistant?.stopReason === 'error' && typeof assistant.errorMessage === 'string'
-        ? assistant.errorMessage.match(/^Quota reached\. Please wait ((?:\d{1,3}h)?(?:\d{1,3}m)?\d{1,3}s)\.(?:\s|$)/)?.[1]
-        : undefined;
+      modelFailed = true;
+      const quota = assistant?.stopReason === 'error' ? quotaWait(assistant.errorMessage) : undefined;
       const reason = `Pi did not finish a response (${assistant?.stopReason ?? 'missing'})`;
       throw Error(quota ? `${reason}: Quota reached; provider reported a wait of ${quota}.` : `${reason}.`);
     }
@@ -993,6 +997,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       const noted = [...extensionErrors].map(error => `- ${error}`).join('\n');
       result.text += `\n\n---\n\n**Extension errors during this run:**\n${noted}`;
     }
+    attempt?.finalizing();
     let stats;
     let statsUnavailable = false;
     try {
@@ -1019,9 +1024,18 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       child.terminate();
       await child.closed;
     }
+    // A quiet cursor is only committed once the whole attempt has finished successfully.
+    if (result.status === 'no_change') {
+      result.text = 'Nothing new.';
+      result.quiet = quietReceipt;
+    }
   } catch (error) {
     result.status = (child.failure ?? error).interrupted ? 'interrupted' : 'failed';
     result.error = clean((child.failure ?? error).message).slice(0, 2000);
+    if (attempt) {
+      result.routineFailure = attempt.failure({ modelFailed: modelFailed && !child.failure, cancelled: request.signal?.aborted, interrupted: result.status === 'interrupted' });
+      if (result.status === 'failed' && crashedInCodeTool(result.error)) result.routineFailure.cause = 'code_tool_crash';
+    }
   } finally {
     if (metrics) {
       result.performance = metrics.finish(metricIdentity);

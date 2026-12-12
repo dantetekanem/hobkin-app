@@ -180,6 +180,8 @@ test('any other failure, a run the user stopped and a process started ahead of i
   for (const [request, first] of [
     [job(t), { status: 'failed', error: 'Harness exited before completion (1). Error: boom\n    at tool (file:///tool.js:1:1)' }],
     [job(t), { status: 'interrupted', error: crashed }],
+    [{ ...job(t), quietCheck: true }, { status: 'failed', error: crashed, routineFailure: { stage: 'after_tools', cause: 'unknown' } }],
+    [{ ...job(t), purpose: 'work-look' }, { status: 'failed', error: crashed }],
     [{ ...job(t), signal: stopped.signal }, { status: 'failed', error: crashed }],
     [{ ...job(t), warm: true }, { status: 'failed', error: crashed }],
   ]) {

@@ -73,6 +73,15 @@ test('history without named decisions is explicitly uncredited', t => {
   assert.match(formatModelsReport(modelsReport(root, { now })), /Nothing in this window names the run that produced it, so nothing is credited yet/);
 });
 
+test('finished receipts count a diagnosed provider limit but not a tool rate limit', t => {
+  const { root } = fixture(t);
+  for (const cause of ['usage_limit', 'unknown']) {
+    recordRunFinished(root, { id: cause, kind: 'background', status: 'failed', startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(),
+      result: { routineFailure: { cause }, error: cause === 'unknown' ? 'Mail tool returned 429.' : 'Pi did not finish a response (error).' } });
+  }
+  assert.deepEqual(readEvents(root).map(row => row.limited), [true, undefined]);
+});
+
 test('finished receipts retain actual bindings and omit model-less ones', t => {
   const { root } = fixture(t);
   const run = { id: 'receipt', kind: 'background', harness: 'pi', model: 'pi/model', effort: 'high', status: 'completed', startedAt: new Date().toISOString(), finishedAt: new Date().toISOString() };

@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { inspect } from 'node:util';
+import { isRoutineAttempt } from './routine-failure.mjs';
 
 /**
  * Pi's code tool (`execute`, codemode) aborts the controller of every call still out when a script finishes
@@ -89,6 +90,8 @@ export const restartingAfterCodeToolCrash = run => async (request, options = {})
   });
   try {
     const first = await attempt(request);
+    // Even this known crash can follow a completed write. A routine must not replay unverified effects.
+    if (isRoutineAttempt(request)) return first;
     if (first?.status !== 'failed' || !crashedInCodeTool(first.error) || request.signal?.aborted) return first;
     const { images: _images, ...rest } = request;
     const again = await attempt(existsSync(request.sessionFile)

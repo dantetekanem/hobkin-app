@@ -41,7 +41,14 @@ export function useFollow({ start }: { start?: () => FollowStart | undefined } =
     const list = content.current
     if (!element || !list) return
     if (element.dataset) element.dataset.agentTranscript = ''
-    const mark = (value: boolean) => { if (element.dataset) element.dataset.agentFollowing = String(value); setPinned(value) }
+    // A scroll reports its position every frame. Only a change of follow mode needs a DOM write or a React update.
+    let marked: boolean | undefined
+    const mark = (value: boolean) => {
+      if (marked === value) return
+      marked = value
+      if (element.dataset) element.dataset.agentFollowing = String(value)
+      setPinned(value)
+    }
     const from = startFrom.current?.()
     mark(from?.following ?? true)
     const follow = followEnd(element, list, { page: window, Observer: ResizeObserver, onPinned: mark, ...(from ? { start: from } : {}) })

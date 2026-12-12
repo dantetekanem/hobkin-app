@@ -29,6 +29,21 @@ import { QUIET_AUDIO_LEVELS, VoiceAudioEngine, type AudioLevels } from './audio.
 
 const PREFS_KEY = 'hobkin-voice-prefs'
 const RELOAD_HANDOFF_KEY = 'hobkin-voice-reload-handoff'
+const WINDOW_KEY = 'hobkin-voice-window-v1'
+let thisWindow: string | undefined
+export function voiceWindowCredential(): string {
+  if (thisWindow) return thisWindow
+  // A newly opened tab can inherit a copy of the opener's sessionStorage. Resume only on a
+  // reload of this window; a fresh navigation must not inherit another window's authority.
+  try {
+    const saved = sessionStorage.getItem(WINDOW_KEY)
+    const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+    if (saved && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(saved) && navigation?.type === 'reload') return thisWindow = saved
+  } catch { /* Storage unavailable: this window still gets a fresh private caller credential. */ }
+  thisWindow = crypto.randomUUID()
+  try { sessionStorage.setItem(WINDOW_KEY, thisWindow) } catch { /* No cross-reload resumption without storage. */ }
+  return thisWindow
+}
 const RELOAD_HANDOFF_TTL_MS = 15_000
 const HOST_RECONNECT_DELAYS_MS = [250, 500, 1_000, 2_000, 3_000, 4_000] as const
 const MAX_TRANSCRIPT_ITEMS = 24
@@ -187,6 +202,8 @@ interface VoiceRuntime {
   activeCompanionIds: Set<string>
   activeBrainIds: Set<string>
   providerReady: boolean
+  interruptSeq: number
+  awaitingInterruptSeq: number | null
   lineCounter: number
   lifecycleBound: boolean
 }
@@ -204,6 +221,8 @@ const runtime: VoiceRuntime = (voiceHolder.__hobkinVoice ??= {
   activeCompanionIds: new Set<string>(),
   activeBrainIds: new Set<string>(),
   providerReady: false,
+  interruptSeq: 0,
+  awaitingInterruptSeq: null,
   lineCounter: 0,
   lifecycleBound: false,
 })
@@ -269,6 +288,7 @@ function clearHostReconnect(): void {
 
 function detachSocketOnly(sendStop: boolean): void {
   runtime.providerReady = false
+  runtime.awaitingInterruptSeq = null
   runtime.unsubscribeContext?.()
   runtime.unsubscribeContext = null
   if (runtime.activeSocket) {
@@ -529,7 +549,7 @@ function createVoiceStore() {
 
       let socket: WebSocket
       try {
-        socket = new WebSocket(`${address.url}/voice?token=${encodeURIComponent(address.token)}`)
+        socket = new WebSocket(`${address.url}/voice?token=${encodeURIComponent(address.token)}&window=${voiceWindowCredential()}`)
       } catch {
         clearCachedHostAddress(address)
         if (recoveringHost) {
@@ -592,6 +612,8 @@ function createVoiceStore() {
       socket.onmessage = (event) => {
         if (gen !== runtime.sessionGeneration || runtime.activeSocket !== socket) return
         if (event.data instanceof ArrayBuffer) {
+          // Drop stale pre-interrupt PCM chunks already in flight on the local WS so playback/echo gating never re-engages.
+          if (runtime.awaitingInterruptSeq !== null) return
           runtime.activeAudio?.enqueuePcm24k(event.data)
           return
         }
@@ -604,6 +626,7 @@ function createVoiceStore() {
         switch (message.type) {
           case 'ready':
             runtime.providerReady = true
+            runtime.awaitingInterruptSeq = null
             runtime.hostReconnectAttempt = 0
             clearHostReconnect()
             set({
@@ -622,6 +645,10 @@ function createVoiceStore() {
               return
             }
             if (!current.paused && message.phase === 'paused') {
+              return
+            }
+            // Ignore stale in-flight 'speaking' frames arriving before the host acknowledges our latest interrupt.
+            if (runtime.awaitingInterruptSeq !== null && message.phase === 'speaking') {
               return
             }
             const detail = message.detail ?? (message.phase === 'listening' && current.micMuted ? 'Microphone muted by system' : null)
@@ -702,6 +729,13 @@ function createVoiceStore() {
             return
           }
           case 'interrupted':
+            if (
+              typeof message.seq === 'number' &&
+              runtime.awaitingInterruptSeq !== null &&
+              message.seq >= runtime.awaitingInterruptSeq
+            ) {
+              runtime.awaitingInterruptSeq = null
+            }
             runtime.activeAudio?.flushOutput()
             set((state) => ({
               transcript: state.transcript.map((line) => (line.final ? line : { ...line, final: true })),
@@ -774,8 +808,10 @@ function createVoiceStore() {
   interrupt: () => {
     const state = get()
     if (!state.open || state.phase === 'error' || !runtime.providerReady) return
+    const seq = (runtime.interruptSeq = (runtime.interruptSeq ?? 0) + 1)
+    runtime.awaitingInterruptSeq = seq
     runtime.activeAudio?.flushOutput()
-    sendControl({ type: 'interrupt' })
+    sendControl({ type: 'interrupt', seq })
     if (!state.paused) {
       set({ phase: 'listening', statusDetail: state.micMuted ? 'Microphone muted by system' : null })
     }

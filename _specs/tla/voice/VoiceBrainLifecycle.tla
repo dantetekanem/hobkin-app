@@ -1,6 +1,6 @@
 ---- MODULE VoiceBrainLifecycle ----
 \* models: host/src/voice/brain.ts, host/src/voice/bridge.ts, ui/src/features/voice/store.ts
-\* words: Voice Mode serializes persistent Luna brain turns, supersedes older in-flight turns without stale delivery or dangling UI pills, and preserves unsettled verbatim speech across superseding turns.
+\* words: Voice Mode serializes persistent voice brain turns, supersedes older in-flight turns without stale delivery or dangling UI pills, and preserves unsettled verbatim speech across superseding turns.
 EXTENDS Naturals, TLAPS
 CONSTANTS Requests, None, MaxGeneration
 ASSUME ConstantsOK == None \notin Requests /\ MaxGeneration \in Nat
@@ -33,7 +33,7 @@ Init ==
   /\ gen = 0
   /\ closed = FALSE
 
-\* code: host/src/voice/bridge.ts:1821
+\* code: host/src/voice/bridge.ts:1879
 \* words: Admit a new brain turn, abort any superseded in-flight controller, light the UI Thinking pill, and attach unsettled verbatim speech.
 SubmitThink(r) ==
   /\ ~closed /\ phase[r] = "unused"
@@ -67,7 +67,7 @@ FinishPrompt(r) ==
   /\ phase' = [phase EXCEPT ![r] = "settling"]
   /\ UNCHANGED <<owner, active, aborted, pill, delivered, verbatim, gen, closed>>
 
-\* code: host/src/voice/bridge.ts:1866
+\* code: host/src/voice/bridge.ts:1924
 \* words: Only the current unaborted active turn can advance the verbatim watermark, clear its UI pill, and enqueue [BRAIN REPLY].
 SettleReply(r) ==
   /\ phase[r] = "settling" /\ ~closed /\ owner[r] = gen /\ ~aborted[r] /\ active = r
@@ -78,7 +78,7 @@ SettleReply(r) ==
   /\ verbatim' = [q \in Requests |-> IF q = r \/ verbatim[q] = "unsettled" THEN "consumed" ELSE verbatim[q]]
   /\ UNCHANGED <<owner, aborted, gen, closed>>
 
-\* code: host/src/voice/bridge.ts:1895
+\* code: host/src/voice/bridge.ts:1953
 \* words: An unaborted active turn failure clears its UI pill and reports the error without advancing the verbatim watermark.
 SettleError(r) ==
   /\ phase[r] = "settling" /\ ~closed /\ owner[r] = gen /\ ~aborted[r] /\ active = r
@@ -88,7 +88,7 @@ SettleError(r) ==
   /\ delivered' = [delivered EXCEPT ![r] = "error"]
   /\ UNCHANGED <<owner, aborted, verbatim, gen, closed>>
 
-\* code: host/src/voice/bridge.ts:1857
+\* code: host/src/voice/bridge.ts:1915
 \* words: A superseded turn always clears its UI pill (whether its promise resolved or rejected) and never enqueues a stale reply or error.
 SettleSuperseded(r) ==
   /\ phase[r] = "settling" /\ ~closed /\ owner[r] = gen /\ active # r
@@ -96,7 +96,7 @@ SettleSuperseded(r) ==
   /\ pill' = [pill EXCEPT ![r] = FALSE]
   /\ UNCHANGED <<owner, active, aborted, delivered, verbatim, gen, closed>>
 
-\* code: host/src/voice/bridge.ts:1857
+\* code: host/src/voice/bridge.ts:1915
 \* words: A cancelled active turn clears its UI pill and active slot without enqueuing a reply or error.
 SettleCancelled(r) ==
   /\ phase[r] = "settling" /\ ~closed /\ owner[r] = gen /\ aborted[r] /\ active = r
@@ -105,14 +105,14 @@ SettleCancelled(r) ==
   /\ pill' = [pill EXCEPT ![r] = FALSE]
   /\ UNCHANGED <<owner, aborted, delivered, verbatim, gen, closed>>
 
-\* code: host/src/voice/bridge.ts:977
+\* code: host/src/voice/bridge.ts:992
 \* words: Explicit client cancel (when idle) or provider tool cancellation aborts the active brain controller.
 CancelActive(r) ==
   /\ ~closed /\ active = r /\ phase[r] \in InFlight /\ ~aborted[r]
   /\ aborted' = [aborted EXCEPT ![r] = TRUE]
   /\ UNCHANGED <<phase, owner, active, pill, delivered, verbatim, gen, closed>>
 
-\* code: host/src/voice/bridge.ts:1049
+\* code: host/src/voice/bridge.ts:1064
 \* words: Restarting the voice session increments generation, disposes the brain, aborts in-flight turns, and clears UI pills.
 Restart ==
   /\ ~closed
@@ -123,7 +123,7 @@ Restart ==
   /\ pill' = [r \in Requests |-> IF phase[r] \in InFlight THEN FALSE ELSE pill[r]]
   /\ UNCHANGED <<owner, delivered, verbatim, closed>>
 
-\* code: host/src/voice/bridge.ts:1990
+\* code: host/src/voice/bridge.ts:2214
 \* words: Closing the voice session fences all in-flight brain work, disposes the brain, and clears UI pills.
 CloseSession ==
   /\ ~closed

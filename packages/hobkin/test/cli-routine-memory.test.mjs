@@ -17,8 +17,8 @@ import {
   writeDreamCompile,
   writeWarmMemory,
 } from '../src/cli/routine-memory.mjs';
-import { isQuietRun, saysNothingNew } from '../src/cli/reports.mjs';
-import { openCheck, readCheckDetail, scheduleDefinition } from '../src/cli/checks.mjs';
+import { isQuietRun, runOutcomeText, runReport, saysNothingNew } from '../src/cli/reports.mjs';
+import { logRun, openCheck, readCheckDetail, scheduleDefinition } from '../src/cli/checks.mjs';
 import { formatSchedule, parseSchedule } from '../src/cli/schedules.mjs';
 
 const tempHome = t => {
@@ -90,6 +90,34 @@ test('saysNothingNew and isQuietRun eliminate empty, no_change, and paraphrased 
   assert.equal(saysNothingNew({ outcome: 'completed', body: 'Useful: Two invoices are due Friday.' }), false);
 
   assert.equal(isQuietRun({ status: 'completed', result: { quiet: { summary: 'Checked inbox.' }, text: 'Anything' } }), true);
+});
+
+test('failed checks report the same evidence to the reader and next run without moving verified coverage', t => {
+  const root = tempHome(t), id = 'email-watch';
+  const previous = { receivedThrough: '09:00', sentThrough: '09:00' };
+  updateCursor(root, id, { state: previous, lastQuietAt: '09:00' });
+  for (const status of ['failed', 'interrupted', 'incomplete']) {
+    const result = { status, error: 'Execution ended.', text: 'Received search completed; sent search did not finish.',
+      routineFailure: { stage: 'after_tools', cause: 'unknown', tools: { succeeded: 1, failed: 0, unconfirmed: 1 } },
+      quiet: { summary: 'All checked.', cursor: { receivedThrough: '11:00', sentThrough: '11:00' } } };
+    const run = { id: `${id}-${status}`, scheduleId: id, startedAt: '2026-12-09T10:00:00Z', finishedAt: '2026-12-09T11:00:00Z', status, result };
+    assert.equal(isQuietRun(run), false);
+    const report = runReport(result, run), [headline] = report.split('\n');
+    assert.match(headline, /tool/i);
+    assert.match(headline, /cause unknown/i);
+    assert.match(report, /1 (?:unconfirmed|without a confirmed result)/i);
+    assert.ok(report.includes(result.text));
+    assert.equal(runOutcomeText(run).split('\n')[0], headline);
+    logRun(root, run);
+    const episode = recordRunEpisode(root, run, { quiet: true });
+    assert.equal(episode.quiet, false);
+    assert.equal(episode.summary, headline);
+    assert.ok(openCheck(root, id).log.at(-1).endsWith(headline));
+    const cursor = readCursor(root, id);
+    assert.deepEqual(cursor.state, previous);
+    assert.equal(cursor.lastQuietAt, '09:00');
+    assert.equal(cursor.lastStatus, status);
+  }
 });
 
 test('cadence-adaptive memory policy separates Slack hourly hot window from Email last-3 runs and enforces secret safety', t => {

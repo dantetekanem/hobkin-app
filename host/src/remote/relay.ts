@@ -1,0 +1,516 @@
+import { randomBytes } from 'node:crypto'
+import { WebSocket } from 'ws'
+import { canonicalDeviceRequest, isObject, parseWireObject } from '#shared/remote/canonical.ts'
+
+import type { RemoteOwnerControl } from './access.ts'
+import type { VoiceBridge } from '../voice/bridge.ts'
+import type { E2eeHandshake } from '#shared/remote/e2ee.ts'
+import type { RemoteLease } from './leases.ts'
+import type { ResolvedGeminiKey } from '../voice/credentials.ts'
+import { selectVoiceMode } from './audio.ts'
+import type { Intent, RestrictedActionSeat } from './runtime.ts'
+import { requireLivePrincipal } from './leases.ts'
+
+interface DeviceApiOptions {
+  origin: string
+  deviceId: string
+  sign: (data: Uint8Array) => Uint8Array
+  fetch?: (request: Request) => Promise<Response>
+  now?: () => number
+  nonce?: () => string
+}
+export class DeviceRequestError extends Error {
+  readonly status: number | null
+  constructor(status: number | null) {
+    super('Device request unavailable')
+    this.status = status // null when the network request failed without an HTTP response
+  }
+}
+export async function signedDeviceRequest(
+  o: DeviceApiOptions,
+  method: string,
+  target: string,
+  data?: Record<string, unknown>,
+  signal?: AbortSignal,
+) {
+  const base = new URL(o.origin)
+  if (
+    !(base.protocol === 'https:' ||
+      (base.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(base.hostname))) ||
+    base.username || base.password || base.origin !== o.origin || !/^\/api\/v1\/[a-z0-9/-]+$/.test(target)
+  ) throw Error('Invalid relay origin or path')
+  const timestamp = String(Math.floor((o.now ?? Date.now)() / 1000)),
+    nonce = o.nonce?.() ?? randomBytes(16).toString('hex'),
+    body = data && JSON.stringify(data)
+  const bytes = canonicalDeviceRequest({
+    deviceId: o.deviceId,
+    method,
+    target,
+    timestamp,
+    nonce,
+    idempotencyKey: '',
+    body: Buffer.from(body ?? ''),
+  })
+  const response = await (o.fetch ?? fetch)(
+    new Request(base.origin + target, {
+      method,
+      body,
+      signal,
+      redirect: 'error',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Hobkin-Device-Id': o.deviceId,
+        'X-Hobkin-Timestamp': timestamp,
+        'X-Hobkin-Nonce': nonce,
+        'X-Hobkin-Signature': Buffer.from(o.sign(bytes)).toString('hex'),
+      },
+    }),
+  ).catch(() => { throw new DeviceRequestError(null) })
+  if (!response.ok) throw new DeviceRequestError(response.status)
+  return response
+}
+
+interface RelayOptions extends DeviceApiOptions {
+  onReady?: () => void
+  disconnected?: (code: number) => void
+  dial?: (url: string, headers: Record<string, string>) => WebSocket
+}
+export interface RelayPeerHandler {
+  hello: (message: Record<string, unknown>) => void
+  binary: (frame: Buffer) => void
+  lost: () => void
+  absent?: (deviceId: string) => void
+}
+/** Exclusively outbound. This socket has no server, loopback command or broadcast interface. */
+export class OutboundRelay {
+  #options: RelayOptions
+  #socket: WebSocket | null = null
+  #controller: AbortController | null = null
+  #ready = false
+  #watchdog?: ReturnType<typeof setInterval>
+  #peer: RelayPeerHandler | null = null
+  constructor(options: RelayOptions) {
+    this.#options = options
+  }
+  bind(peer: RelayPeerHandler) {
+    if (this.#peer) throw Error('Relay already bound')
+    this.#peer = peer
+  }
+  async start() {
+    if (this.#controller) throw Error('Relay already started')
+    const o = this.#options, controller = new AbortController()
+    this.#controller = controller
+    try {
+      const res = await signedDeviceRequest(
+        o,
+        'POST',
+        '/api/v1/relay/tickets',
+        { role: 'host' },
+        AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+      )
+      const t: unknown = await res.json().catch((err) => {
+        if (err instanceof SyntaxError) throw err
+        throw new DeviceRequestError(null) // connection lost while reading the ticket
+      })
+      if (
+        controller.signal.aborted || !isObject(t) || t.role !== 'host' || t.target_host_device_id !== null ||
+        typeof t.ticket !== 'string' || !/^[a-f0-9]{64}$/.test(t.ticket) || typeof t.expires_at !== 'string' ||
+        !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|\+00:00)?$/.test(t.expires_at)
+      ) throw Error('Invalid relay ticket')
+      // chrono::NaiveDateTime has no suffix but the relay clock is UTC, never local time.
+      const expires = Date.parse(/(?:Z|\+00:00)$/.test(t.expires_at) ? t.expires_at : t.expires_at + 'Z')
+      const now = (o.now ?? Date.now)()
+      if (!(expires > now && expires <= now + 31_000)) throw Error('Invalid relay ticket')
+      const dial = o.dial ??
+        ((url, headers) =>
+          new WebSocket(url, { headers, maxPayload: 65536, handshakeTimeout: 10000, perMessageDeflate: false }))
+      const ws = dial(o.origin.replace(/^http/, 'ws') + '/api/v1/relay/connect', { 'X-Hobkin-Relay-Ticket': t.ticket })
+      this.#socket = ws
+      const timer = setTimeout(() => {
+        if (this.#socket === ws && !this.#ready) this.#disconnect(1006)
+      }, 10_000)
+      timer.unref()
+      ws.on('message', (data, binary) => {
+        if (this.#socket !== ws) return
+        try {
+          const bytes = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data)
+          if (binary) {
+            if (!this.#ready || bytes.length < 64 || bytes.length > 16384) throw Error('Invalid frame')
+            this.#peer?.binary(bytes)
+            return
+          }
+          if (bytes.length > 65536) throw Error('Oversized relay message')
+          const m = parseWireObject(bytes)
+          if (!this.#ready) {
+            if (m.type !== 'ready' || m.role !== 'host' || m.device_id !== o.deviceId) {
+              throw Error('Registration refused')
+            }
+            clearTimeout(timer)
+            this.#ready = true
+            let awaitingPong = false
+            ws.on('pong', () => { awaitingPong = false })
+            this.#watchdog = setInterval(() => {
+              if (this.#socket !== ws) return
+              if (awaitingPong) return this.#disconnect(1006)
+              awaitingPong = true
+              try { ws.ping() } catch { this.#disconnect(1006) }
+            }, 30_000)
+            this.#watchdog.unref()
+            o.onReady?.()
+            return
+          }
+          if (m.type === 'e2ee') this.#peer?.hello(m)
+          else if (m.type === 'presence' && m.online === false && typeof m.device_id === 'string') {
+            this.#peer?.absent?.(m.device_id)
+          } else if (m.type === 'error' && m.code !== 'peer_backpressure') this.#peer?.lost()
+          // Never dispatch mailbox, collab events, or generic host messages.
+        } catch {
+          this.close()
+        }
+      })
+      ws.on('error', () => {
+        /* ws follows an error with close; fence the session immediately. */ if (this.#socket === ws) {
+          this.#ready = false
+          this.#peer?.lost()
+        }
+      })
+      ws.on('close', (code) => {
+        clearTimeout(timer)
+        if (this.#socket === ws) this.#disconnect(code)
+      })
+    } catch (err) {
+      if (this.#controller === controller) this.close()
+      if (err instanceof DeviceRequestError) throw err
+      throw Error('Relay unavailable')
+    }
+  }
+  get connecting() {
+    return this.#controller !== null && !this.#ready
+  }
+  get ready() {
+    return this.#ready
+  }
+  sendHello(
+    m: { type: string; to_device_id: string; stream_id: string; signature_hex: string; ciphertext_b64: string },
+  ) {
+    if (m.type !== 'e2ee') throw Error('Not an E2EE carrier')
+    this.#send(
+      JSON.stringify({
+        type: 'e2ee',
+        to_device_id: m.to_device_id,
+        stream_id: m.stream_id,
+        signature_hex: m.signature_hex,
+        ciphertext_b64: m.ciphertext_b64,
+        seq: null,
+      }),
+    )
+  }
+  sendBinary(frame: Uint8Array) {
+    if (frame.length < 64 || frame.length > 16384 || frame[0] !== 1 || ![1, 2].includes(frame[1]!)) {
+      throw Error('Invalid relay frame')
+    }
+    // Drop congested media (its seq is already spent). Reliable controls are never silently dropped.
+    if (frame[1] === 1 && this.#ready && (this.#socket?.bufferedAmount ?? 0) > 64 * 1024) return
+    this.#send(frame)
+  }
+  #send(data: string | Uint8Array) {
+    const ws = this.#socket
+    if (!this.#ready || !ws || ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 64 * 1024) {
+      this.close()
+      throw Error('Relay unavailable')
+    }
+    ws.send(data, { binary: typeof data !== 'string' }, (err) => {
+      if (err && this.#socket === ws) this.close()
+    })
+  }
+  #disconnect(code: number) {
+    this.close()
+    this.#options.disconnected?.(code)
+  }
+  close() {
+    clearInterval(this.#watchdog)
+    this.#watchdog = undefined
+    const ws = this.#socket, controller = this.#controller
+    this.#ready = false
+    this.#socket = null
+    this.#controller = null
+    controller?.abort()
+    if (controller) this.#peer?.lost()
+    ws?.terminate()
+  }
+}
+
+/** Exactly one peer epoch may reach voice, never the local window command dispatcher. */
+export function bindRemoteVoice(
+  relay: OutboundRelay,
+  owner: RemoteOwnerControl,
+  bridge: VoiceBridge,
+  homeEpoch: () => string | null,
+  restricted?: RestrictedActionSeat,
+  audit?: (line: string) => void,
+  sessions = new Set<string>(),
+  hasRestrictedExecutor = false,
+) {
+  type Media = Awaited<ReturnType<VoiceBridge['openRemote']>>
+  type Active = {
+    deviceId: string
+    handshake: E2eeHandshake
+    lease: RemoteLease
+    provider: ResolvedGeminiKey
+    media: Media | null
+  }
+  let active: Active | null = null, opening: string | null = null, generation = 0, preferRelay = false
+  let pulse: ReturnType<typeof setInterval> | undefined, lastWall = Date.now(), lastMonotonic = performance.now()
+  const timely = () => {
+    const wall = Date.now() - lastWall, mono = performance.now() - lastMonotonic
+    return wall >= 0 && wall < 4000 && mono >= 0 && mono < 4000 && Math.abs(wall - mono) < 1000
+  }
+  const lose = () => {
+    clearInterval(pulse)
+    pulse = undefined
+    generation++
+    opening = null
+    const old = active
+    active = null
+    if (old) {
+      if (bridge.leases.isCurrent(old.lease)) bridge.leases.release(old.lease)
+      old.handshake.close()
+    }
+  }
+  const accept = async (m: Record<string, unknown>) => {
+    const id = m.from_device_id, epoch = homeEpoch()
+    if (
+      !epoch || typeof id !== 'string' || opening || active && active.deviceId !== id || !active && bridge.leases.active
+    ) return
+    const pin = owner.identity.pinFor(id)
+    if (!pin) return
+    const old = active, handshake = old?.handshake ?? owner.identity.createHostHandshake(pin)
+    const info = handshake.inspectInit(m)
+    if (!old && (sessions.has(info.sessionId) || sessions.size >= 4096)) throw Error('Stale session')
+    if (!pulse) {
+      lastWall = Date.now()
+      lastMonotonic = performance.now()
+      pulse = setInterval(() => {
+        if (!timely()) {
+          lose()
+          return
+        }
+        lastWall = Date.now()
+        lastMonotonic = performance.now()
+      }, 1000)
+      pulse.unref()
+    }
+    const seq = generation
+    opening = id
+    const check = () => {
+      if (
+        !timely() || seq !== generation || homeEpoch() !== epoch || !owner.identity.pinFor(id) ||
+        !owner.access.state().enabled || !relay.ready
+      ) throw Error('Peer unavailable')
+    }
+    let h = handshake
+    try {
+      const provider = old?.provider ?? await bridge.resolveRemoteProvider()
+      check()
+      const kind = provider.source === 'proxy' || provider.wsUrl || provider.headers || provider.authMode === 'bearer'
+        ? 'private_proxy'
+        : 'direct_google'
+      // The alternate handshake below is permissible only before any ACK/grant has left the host.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        check()
+        const mode = selectVoiceMode(info.modePrefs, { kind, constrainedMint: !preferRelay, preferRelay })
+        const ack = h.acceptInit(m, mode, pin.grants), cipher = h.cipher
+        if (old && active === old) {
+          active = null
+          if (bridge.leases.isCurrent(old.lease)) bridge.leases.release(old.lease)
+        }
+        let lease: RemoteLease
+        try {
+          lease = owner.access.admit({
+            deviceId: id,
+            sessionId: info.sessionId,
+            epoch: info.epoch,
+            grants: h.negotiated.grants,
+          }, mode)
+        } catch (error) {
+          h.close() // No active row owns the newly derived epoch yet.
+          throw error
+        }
+        const row: Active = { deviceId: id, handshake: h, lease, provider, media: null }
+        active = row
+        bridge.leases.addFence(
+          lease,
+          () =>
+            timely() && seq === generation && homeEpoch() === epoch && !!owner.identity.pinFor(id) &&
+            owner.access.state().enabled,
+        )
+        let first: Uint8Array | null = null, live = false
+        lease.principal.signal.addEventListener('abort', () => {
+          if (active === row) {
+            try {
+              if (live && relay.ready && !cipher.closed) {
+                relay.sendBinary(
+                  cipher.sealControl({
+                    type: 'session_close',
+                    lease_id: lease.id,
+                    reason: lease.principal.signal.reason,
+                  }),
+                )
+              }
+            } catch { /* Peer already lost. */ }
+            lose()
+          }
+        }, { once: true })
+        const send = (frame: Uint8Array) => {
+          check()
+          if (!bridge.leases.isCurrent(lease)) throw Error('Inactive session')
+          if (live) {
+            relay.sendBinary(frame)
+            return
+          }
+          if (first || frame[1] !== 2) throw Error('Early peer output')
+          first = Buffer.from(frame)
+        }
+        try {
+          const registration = owner.identity.registration
+          if (!registration) throw Error('Unregistered')
+          const { RemoteApprovals } = await import('./approvals.ts')
+          check()
+          const guard = () => {
+            check()
+            requireLivePrincipal(lease.principal)
+            if (!bridge.leases.isCurrent(lease)) throw Error('Inactive lease')
+          }
+          const commit = async (intent: Intent, p: RemoteLease['principal'], stillApproved: () => void) => {
+            const recheck = () => {
+              stillApproved()
+              guard()
+              if (p !== lease.principal || !restricted) throw Error('Restricted executor unavailable')
+            }
+            recheck()
+            if (!restricted) throw Error('Restricted executor unavailable')
+            await restricted.commit(intent, p, recheck)
+          }
+          const approvals = new RemoteApprovals({
+            leases: bridge.leases,
+            hostDeviceId: registration.hostDeviceId,
+            now: Date.now,
+            pinFor: (id: string) => owner.identity.pinFor(id),
+            resolveTarget: async (id: string, kind: string) => restricted?.resolve(id, kind) ?? null,
+            prepareCommit: async () => {
+              guard()
+            },
+            commit,
+            ...(hasRestrictedExecutor ? { commitRestricted: commit } : {}),
+          })
+          const requestApproval = async (name: string, args: Record<string, unknown>, signal?: AbortSignal) => {
+            signal?.throwIfAborted()
+            guard()
+            if (!restricted || !lease.principal.grants.includes('approvals')) {
+              throw Error('Restricted executor unavailable')
+            }
+            const intent = restricted.propose(name, args, lease.principal)
+            if (!intent) throw Error('Restricted executor unavailable')
+            const challenge = await approvals.issue(lease.principal, intent)
+            signal?.throwIfAborted()
+            guard()
+            send(cipher.sealControl({ ...challenge, type: 'approval_request' }))
+            audit?.('Remote voice: approval requested')
+            return { challenge_id: challenge.challenge_id }
+          }
+          row.media = await bridge.openRemote({
+            leases: bridge.leases,
+            lease,
+            cipher,
+            sendBinary: send,
+            requestApproval,
+            hasRestrictedExecutor,
+            handleControl: async (msg) => {
+              check()
+              if (!bridge.leases.isCurrent(lease)) throw Error('Inactive session')
+              // A chat message is never an instruction to the unrestricted Mac conversation.
+              if (msg.type === 'chat_send') {
+                try {
+                  await requestApproval('send_main_chat', { prompt: msg.text })
+                  return
+                } catch {
+                  guard()
+                  send(
+                    cipher.sealControl({
+                      type: 'chat_event',
+                      message_id: msg.message_id,
+                      status: 'denied',
+                      error_code: 'restricted_executor_unavailable',
+                    }),
+                  )
+                  return
+                }
+              }
+              if (msg.type === 'approval_response') {
+                const result = await approvals.respond(lease.principal, msg)
+                guard()
+                audit?.('Remote voice: approval ' + result.status)
+                send(
+                  cipher.sealControl({
+                    type: 'approval_result',
+                    challenge_id: msg.challenge_id,
+                    status: result.status,
+                  }),
+                )
+                return
+              }
+              throw Error('Unsupported remote control')
+            },
+          }, provider)
+          check()
+          if (!first || active !== row) throw Error('Voice grant unavailable')
+          relay.sendHello(ack)
+          relay.sendBinary(first)
+          first = null
+          live = true
+          sessions.add(info.sessionId)
+          return
+        } catch (error) {
+          // Private providers never see the Google minting route. If Google cannot constrain
+          // a token, discard this unannounced epoch and negotiate a fresh signed relay ACK.
+          const { ConstrainedMintUnavailable } = await import('./ephemeral.ts')
+          check()
+          if (
+            attempt !== 0 || mode !== 'gemini_ephemeral' || !(error instanceof ConstrainedMintUnavailable) ||
+            !info.modePrefs.includes('relay_audio') || old || active !== row
+          ) throw error
+          active = null
+          bridge.leases.release(lease)
+          h.close()
+          h = owner.identity.createHostHandshake(pin)
+          preferRelay = true
+        }
+      }
+    } finally {
+      if (seq === generation) opening = null
+    }
+  }
+  relay.bind({
+    hello: (m) => {
+      const seq = generation
+      void accept(m).catch(() => {
+        if (seq === generation) lose()
+      })
+    },
+    binary: (b) => {
+      const row = active
+      if (!row?.media || opening || !bridge.leases.isCurrent(row.lease)) return
+      if (Buffer.from(row.deviceId.replaceAll('-', ''), 'hex').compare(b.subarray(2, 18)) !== 0) return
+      void row.media.receiveBinary(b).catch(() => {
+        if (active === row) lose()
+      })
+    },
+    lost: lose,
+    absent: (id) => {
+      if (id === opening || id === active?.deviceId) lose()
+    },
+  })
+  return (id?: string) => {
+    if (id === undefined || id === opening || id === active?.deviceId) lose()
+  }
+}

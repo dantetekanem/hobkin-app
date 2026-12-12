@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.3 — 2026-12-11
+
+- Reduced redraws as replies stream in and changed how Hobkin positions the right pane to address a one-frame jump during fast scrolling on Mac.
+- Added Mac controls to pair a phone for encrypted remote voice sessions, see who is connected and revoke access.
+- Improved Voice Mode interruptions so audio from a cancelled reply stops playing. Voice Brain now uses the configured model tier for the selected thinking level.
+- Routine failure reports now distinguish provider limits and connection problems from interrupted replies and show which tools finished. Updated Pi to 1.9.1.
+
 ## 0.6.2 — 2026-12-11
 
 - Added a persistent fast-tier Voice Brain (`host/src/voice/brain.ts`) behind Voice Mode running an in-process Pi `AgentSession` (on your fast tier, wired to Voice Settings thinking levels) with your standing directions, all Hobkin host tools (agents, Action Items, reminders, reviews, browser, memories, navigation, main chat), local Pi tools (`read`, `ls`, `grep`, `find`, `bash`), and active Hobkin integrations. Gemini Live now acts strictly as the fast voice interface (`think`, instant `review_step`, `end_voice`), acknowledging immediately ("One sec.", "Ok.", "Confirming.") while the host forwards the exact verbatim spoken transcript to the brain and speaks its reply in character.

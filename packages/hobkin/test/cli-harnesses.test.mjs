@@ -10,6 +10,7 @@ import { extensionPaths, LEFT_OUT_OF_THE_MAIN_CHAT } from '../src/cli/pi-extensi
 import { readEvents } from '../src/cli/events.mjs';
 import { startRpcProcess } from '../src/cli/rpc-process.mjs';
 import { codeToolGuardExtension } from '../src/cli/code-tool-crash.mjs';
+import { quietExtension } from '../src/cli/quiet-extension.mjs';
 
 const id = 'f094b0ba-036c-4abc-9198-745fd1226765';
 function request(t, harness = 'pi') {
@@ -1010,8 +1011,52 @@ test('settled Pi failures retain only a recognized safe quota wait', async t => 
   }
 });
 
+test('routine failures retain only proven stage, terminal cause and tool receipts, without relaunching', async t => {
+  const end = (stopReason, errorMessage, content = []) => ({ type: 'message_end', message: { role: 'assistant', stopReason, errorMessage, content } });
+  const call = { type: 'toolCall', name: 'write', id: 'one' };
+  const start = id => ({ type: 'tool_execution_start', toolCallId: id, toolName: 'write', args: { private: 'private-argument' } });
+  const returned = { type: 'tool_execution_end', toolName: 'write', toolCallId: 'one', isError: false };
+  const delta = { type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'partial' } };
+  for (const [events, expected] of [
+    [[end('error', 'fetch failed: getaddrinfo ENOTFOUND private-host')], { stage: 'model_request', cause: 'connectivity' }],
+    [[end('error', 'fetch failed: Connect Timeout Error (attempted address: private-host:443, timeout: 10000ms) (UND_ERR_CONNECT_TIMEOUT)')], { stage: 'model_request', cause: 'connectivity' }],
+    [[end('error', 'Codex error: The usage limit has been reached')], { stage: 'model_request', cause: 'usage_limit' }],
+    [[end('error', 'Quota reached. Please wait 37m13s. Private provider advice.')], { stage: 'model_request', cause: 'usage_limit', wait: '37m13s' }],
+    [[end('error', 'Unexpected 429 from a service')], { stage: 'model_request', cause: 'unknown' }],
+    [[], { stage: 'prompt_accepted', cause: 'unknown' }],
+    [[delta], { stage: 'model_response', cause: 'unknown', responseUnfinished: true }],
+    [[{ ...returned, isError: true }, end('error')], { stage: 'after_tools', cause: 'unknown', tools: { succeeded: 0, failed: 1, unconfirmed: 0 } }],
+    [[delta, end('aborted')], { stage: 'model_response', cause: 'unknown', responseInterrupted: true }],
+    [[end('toolUse', undefined, [call])], { stage: 'model_response', cause: 'unknown' }],
+    [[start('one'), returned, start('two'), end('error', 'Codex error: The usage limit has been reached')], { stage: 'after_tools', cause: 'usage_limit', tools: { succeeded: 1, failed: 0, unconfirmed: 1 } }],
+    [[end('error', 'Codex error: The usage limit has been reached'), { type: 'auto_retry_start' }, end('error', 'unknown')], { stage: 'model_request', cause: 'unknown' }],
+  ]) {
+    const calls = [];
+    const result = await runHarness({ ...request(t), quietCheck: true }, { spawnProcess: fake(rpc(`for (const event of ${JSON.stringify(events)}) send(event); send({type:'agent_settled'});`), calls) });
+    assert.deepEqual(result.routineFailure, expected);
+    assert.equal(calls.length, 1);
+    assert.doesNotMatch(JSON.stringify(result.routineFailure), /private|provider advice/i);
+  }
+});
+
+test('a quiet checkpoint is returned only if the routine finishes cleanly', async t => {
+  const quiet = { op: 'quiet', summary: 'Both searches completed.', cursor: { checkedThrough: '09:00' } };
+  const ask = `send({ type:'extension_ui_request', method:'input', title:'hobkin/bridge', id:'quiet', placeholder:${JSON.stringify(JSON.stringify(quiet))} });`;
+  for (const [stopReason, stats, status, stage] of [
+    ['stop', undefined, 'no_change'], ['stop', "reply({sessionId:'wrong'})", 'failed', 'finalizing'], ['error', undefined, 'failed', 'model_request'],
+    [null, undefined, 'failed', 'prompt_accepted'], ['toolUse', undefined, 'failed', 'model_request'],
+  ]) {
+    const receipt = `if (!JSON.parse(cmd.value).ok) process.exit(2);
+      ${stopReason ? `send({type:'message_end',message:{role:'assistant',stopReason:'${stopReason}',content:[]}});` : ''}send({type:'agent_settled'});`;
+    const result = await runHarness({ ...request(t), quietCheck: true, extensions: [quietExtension] }, { spawnProcess: fake(rpc(ask, undefined, undefined, stats, receipt)) });
+    assert.equal(result.status, status);
+    if (status === 'no_change') assert.deepEqual(result.quiet.cursor, quiet.cursor);
+    else { assert.equal(result.quiet, undefined); assert.equal(result.routineFailure.stage, stage); }
+  }
+});
+
 test('a successful Pi retry does not retain the earlier quota diagnostic', async t => {
-  const result = await runHarness(request(t), { spawnProcess: fake(rpc(`
+  const result = await runHarness({ ...request(t), quietCheck: true }, { spawnProcess: fake(rpc(`
     send({ type: 'message_end', message: { role: 'assistant', stopReason: 'error', errorMessage: 'Quota reached. Please wait 36m56s.', content: [] } });
     send({ type: 'agent_end', messages: [] });
     send({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Recovered' }] } });
@@ -1020,6 +1065,7 @@ test('a successful Pi retry does not retain the earlier quota diagnostic', async
   assert.equal(result.status, 'completed');
   assert.equal(result.text, 'Recovered');
   assert.equal(result.error, undefined);
+  assert.equal(result.routineFailure, undefined);
 });
 
 test('cancellation terminates the owned child and leaves unknown cost, without retry', async t => {

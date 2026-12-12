@@ -18,6 +18,7 @@ import { Switch } from '@/components/ui/switch.tsx'
 import { runCommand, useHasHost } from '@/lib/host/index.ts'
 import { useVoice } from '@/features/voice/store.ts'
 import { cn } from '@/lib/utils.ts'
+import { RemoteVoiceSection } from './RemoteVoiceSection.tsx'
 
 const AI_STUDIO_KEY_URL = 'https://aistudio.google.com/apikey'
 
@@ -314,6 +315,8 @@ export function VoiceTile() {
             </p>
           </div>
         </div>
+
+        <RemoteVoiceSection />
 
         {/* Full-width Session transcripts toggle */}
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface p-4">

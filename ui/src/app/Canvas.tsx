@@ -244,10 +244,10 @@ export function Canvas() {
         : screen
   const section = enteringAgent ? 'agent' : key
 
-  return (
+  const pane = (
     <motion.main
       data-active-canvas-screen={key}
-      className="@container relative z-30 min-w-0 flex-1"
+      className="@container pointer-events-auto relative min-w-0 flex-1"
       // The canvas takes room from the chat by sliding its left edge over it. The chat itself does not move.
       initial={false}
       animate={{ marginLeft: DIVIDER_WIDTH - grow }}
@@ -305,5 +305,13 @@ export function Canvas() {
         <AgentDragLayer />
       </div>
     </motion.main>
+  )
+
+  // WebKit briefly painted the entire pane (menu included) at the window origin during fast scrolling.
+  // Keep the composited layer at that origin and lay the pane out inside it. The padding must not catch chat clicks.
+  return (
+    <div className="pointer-events-none absolute inset-0 z-30 flex transform-gpu" style={{ paddingLeft: conversationWidth }}>
+      {pane}
+    </div>
   )
 }

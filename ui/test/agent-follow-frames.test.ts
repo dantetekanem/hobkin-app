@@ -61,12 +61,14 @@ const list = {
 
 let addStep = () => {}
 let jump = () => {}
+let onScroll = () => {}
 /** An agent's exchange as the screens draw it: a list of steps that grows, followed by the hook. */
 function Exchange() {
   const [, setSteps] = useState(0)
   addStep = () => setSteps((count) => count + 1)
   const scroll = useFollow()
   jump = scroll.jumpToLatest
+  onScroll = scroll.onScroll
   scroll.scroller.current = scroller as never
   scroll.content.current = list as never
   return null
@@ -90,6 +92,31 @@ test('ten updates inside one frame scroll the view to the end once, at once, and
   await exchange.unmount()
 })
 
+test('a fast scroll back to the end publishes each follow change once, even through elastic overscroll', async () => {
+  const writes: string[] = []
+  const original = scroller.dataset
+  scroller.dataset = new Proxy(original, {
+    set(target, key, value) {
+      if (key === 'agentFollowing') writes.push(value)
+      return Reflect.set(target, key, value)
+    },
+  })
+  const exchange = await mountCounting(() => createElement(Exchange))
+  try {
+    await exchange.change(() => holdMountedReading(scroller as never))
+    const end = page.list - page.box
+    // Approach the end, pass it and spring back, as in the recorded Mac scroll.
+    for (const gap of [340, 150, 70, -4, -30, -40, -61, -30, 0]) {
+      scroller.scrollTop = end - gap
+      await exchange.change(onScroll)
+      assert.equal(scroller.scrollTop, end - gap)
+    }
+    assert.deepEqual(writes, ['true', 'false', 'true'])
+  } finally {
+    await exchange.unmount()
+    scroller.dataset = original
+  }
+})
 
 test('mounted native reading hold and newest action stay at the exact position until following resumes', async () => {
   const exchange = await mountCounting(() => createElement(Exchange))

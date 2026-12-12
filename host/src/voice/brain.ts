@@ -20,7 +20,7 @@ const DEFAULT_BRAIN_TURN_TIMEOUT_MS = 90_000
 const MAX_TOOL_OUTPUT_CHARS = 18_000
 
 export interface VoiceBrainModelChoice {
-  tier: 'fast' | 'background' | 'main'
+  tier: 'fast' | 'mid' | 'high' | 'background' | 'main'
   model: string
   effort: string
 }
@@ -157,7 +157,9 @@ function readBoundedFile(path: string, maxChars = MAX_AGENTS_MD_CHARS): string {
 
 /**
  * Resolves the Voice Brain model from Hobkin's configured tiers.
- * Prefers `tiers.fast` (fast high-intelligence model behind the curtains), falling back to `background` (when Pi) and `main`.
+ * Uses Hobkin's strong main/high intelligence by default (`medium` -> `main`, `high` -> `tiers.high`,
+ * `low` -> `tiers.mid` / `background` / `tiers.fast`) and never downgrades a fast-tier fallback's
+ * configured `xhigh`/`high` effort on medium or high thinking.
  */
 export function resolveVoiceBrainModel(
   dataRoot: string,
@@ -167,15 +169,30 @@ export function resolveVoiceBrainModel(
   const config = readConfigFile(dataRoot)
   if (!config || config.launcher) return null
 
-  let base: VoiceBrainModelChoice | null = null
-  const fast = config.tiers?.fast
-  if (fast?.model) {
-    base = { tier: 'fast', model: fast.model, effort: fast.effort ?? 'medium' }
-  } else if (config.background?.model && (config.background.harness ?? 'pi') === 'pi') {
-    base = { tier: 'background', model: config.background.model, effort: config.background.effort ?? 'medium' }
-  } else if (config.main?.model) {
-    base = { tier: 'main', model: config.main.model, effort: config.main.effort ?? 'medium' }
-  }
+  const candidates: Array<VoiceBrainModelChoice | null> = (() => {
+    const main = config.main?.model
+      ? ({ tier: 'main', model: config.main.model, effort: config.main.effort ?? 'medium' } as const)
+      : null
+    const high = config.tiers?.high?.model
+      ? ({ tier: 'high', model: config.tiers.high.model, effort: config.tiers.high.effort ?? 'high' } as const)
+      : null
+    const mid = config.tiers?.mid?.model
+      ? ({ tier: 'mid', model: config.tiers.mid.model, effort: config.tiers.mid.effort ?? 'medium' } as const)
+      : null
+    const background =
+      config.background?.model && (config.background.harness ?? 'pi') === 'pi'
+        ? ({ tier: 'background', model: config.background.model, effort: config.background.effort ?? 'medium' } as const)
+        : null
+    const fast = config.tiers?.fast?.model
+      ? ({ tier: 'fast', model: config.tiers.fast.model, effort: config.tiers.fast.effort ?? 'medium' } as const)
+      : null
+
+    if (thinking === 'high') return [high, main, mid, background, fast]
+    if (thinking === 'low') return [mid, background, fast, main, high]
+    return [main, high, mid, background, fast]
+  })()
+
+  const base = candidates.find((candidate): candidate is VoiceBrainModelChoice => candidate !== null) ?? null
   if (!base) return null
 
   const desired =
@@ -185,16 +202,22 @@ export function resolveVoiceBrainModel(
         ? base.effort === 'xhigh' || base.effort === 'max'
           ? base.effort
           : 'high'
-        : 'medium'
+        : base.tier === 'fast'
+          ? base.effort
+          : base.tier === 'high'
+            ? 'medium'
+            : base.effort === 'medium' || base.effort === 'high' || base.effort === 'xhigh' || base.effort === 'max'
+              ? base.effort
+              : 'medium'
 
   let effort = desired
   if (supportedLevels && supportedLevels.length > 0 && !supportedLevels.includes(effort)) {
     const preference =
       thinking === 'low'
         ? ['low', 'minimal', 'medium', 'off']
-        : thinking === 'high'
+        : thinking === 'high' || desired === 'xhigh' || desired === 'max'
           ? ['xhigh', 'high', 'max', 'medium', 'low']
-          : ['medium', 'low', 'high', 'minimal']
+          : ['medium', 'high', 'low', 'minimal']
     effort = preference.find((candidate) => supportedLevels.includes(candidate)) ?? supportedLevels[0]!
   }
   return { ...base, effort }
@@ -310,10 +333,16 @@ export function buildVoiceBrainSystemPrompt(options: {
     [
       'VOICE OUTPUT DISCIPLINE (STRICT):',
       '- Lead with the bottom line in plain, natural spoken English (or whichever language the user spoke).',
+      '- NEVER start with robotic labels like "Brief:" or "Summary:", NEVER recite feature brochures, and NEVER dump raw unprioritized lists.',
       '- For completed routine commands (spawning/messaging an agent, opening a screen/URL, marking/dismissing an Action Item, stepping a review), keep the reply crisp: 1–2 words or one short plain sentence ("Done.", "Sent.", "Dismissed.", "Started a Max agent on hobkin-app.").',
-      '- For questions, explanations, status briefings, debugging, or analysis, give a clear, complete, sharp spoken answer (2–5 plain sentences, answer first, key reasons, any catch/risk).',
+      '- For questions, status briefs, explanations, debugging, or analysis, give a sharp, conversational Presidential Brief (typically 2–4 short plain sentences, ~30–65 words: headline first, the 1–3 things that actually matter or need a call, and any catch/risk). Only go longer when the user asks for full detail.',
       '- NEVER output markdown tables, code fences, bullet lists, raw URLs ("https://..."), hex agent IDs, or internal labels—write plain prose ready to be spoken aloud.',
       '- Match the user’s language automatically (English, Portuguese, French, etc.).',
+    ].join('\n'),
+    [
+      'LIVE SCREEN CONTEXT & BRIEFS (CRITICAL):',
+      '- Always read `[LIVE SCREEN CONTEXT]` first. When an agent (`openAgent`), review (`openReview`), or Action Item (`openAction`) is open on screen and the user asks for a brief, status, summary, or what is left ("give me a brief", "what’s the status", "what does it need"), ALWAYS inspect the actual open item with your tools (`read_agent` for the open agent, or the open review / Action Item) instead of guessing from a truncated 140-character startup snippet!',
+      '- When the user asks for a brief ("give me a brief", "catch me up", "what’s going on"): if an agent/review is open on screen, summarize its actual current state and any decision waiting on the user first, and only mention genuinely urgent items from live `list_reports_and_actions` / `list_action_items` / `list_agents` / `list_reviews`—never mash random low-priority reminders into a wall of text.',
     ].join('\n'),
     [
       'CONTEXT PRESERVATION & AGENT ORCHESTRATION (CRITICAL):',

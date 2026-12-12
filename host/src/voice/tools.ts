@@ -1,4 +1,7 @@
 import { homedir } from 'node:os'
+import type { RemoteVoicePrincipal } from '../remote/leases.ts'
+import { gatherRemoteBrain, remoteInstruction, remoteToolDeclarations } from '../remote/principal.ts'
+import { executeRemoteTool } from '../remote/authority.ts'
 import { readProjects } from 'hobkin/src/cli/work/store.mjs'
 import type { ActionItemListResult, ActionItemRequest, PendingReminderItem } from 'hobkin/src/cli/action-item-tool.mjs'
 import type { ListedActionItem } from 'hobkin/src/cli/pending-read.mjs'
@@ -149,6 +152,10 @@ export interface VoiceHostSeat {
   openExternalUrl?: (url: string) => void
   /** Reads Hobkin's remembered facts about the user. */
   listMemories?: () => Promise<Array<{ name: string; kind: string; description: string; text?: string }>>
+  /** These isolated adapters must fence the principal at access and return only data visible to this peer. */
+  readRemoteChat?: (principal: RemoteVoicePrincipal) => Promise<readonly { role: 'user' | 'assistant'; text: string }[]>
+  searchRemoteMemory?: (query: string, principal: RemoteVoicePrincipal) => Promise<readonly { text: string }[]>
+  saveRemoteNote?: (text: string, principal: RemoteVoicePrincipal) => Promise<{ saved: boolean }>
   /** Saves a lasting personal fact/preference into Hobkin's shared memory. */
   saveMemory?: (args: { name: string; kind: string; description: string; text: string }) => Promise<{ saved: boolean; message?: string }>
   /** Reads unread reports, pending action items/decisions, and routines. */
@@ -344,7 +351,8 @@ function describeReviews(items: ReviewListItem[], chat: readonly VoiceChatRow[],
 }
 
 /** Gathers a fast local snapshot of Hobkin's live context so Voice Mode starts informed instead of amnesiac. */
-export async function gatherVoiceBrainSnapshot(seat: VoiceHostSeat, context?: VoiceActiveContext, state?: VoiceToolSessionState): Promise<VoiceBrainSnapshot> {
+export async function gatherVoiceBrainSnapshot(seat: VoiceHostSeat, context?: VoiceActiveContext, state?: VoiceToolSessionState, principal?: RemoteVoicePrincipal): Promise<VoiceBrainSnapshot> {
+  if (principal !== undefined) return gatherRemoteBrain(seat, principal)
   const [memories, agents, reviewList, actions] = await Promise.all([
     seat.listMemories?.().catch(() => []) ?? Promise.resolve([]),
     seat.listHobkins().catch(() => []),
@@ -719,7 +727,8 @@ export const VOICE_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
   },
 ]
 
-export function voiceToolDeclarations(nativeBrowser = true): readonly GeminiFunctionDeclaration[] {
+export function voiceToolDeclarations(nativeBrowser = true, principal?: RemoteVoicePrincipal): readonly GeminiFunctionDeclaration[] {
+  if (principal !== undefined) return remoteToolDeclarations(principal)
   if (nativeBrowser) return VOICE_TOOL_DECLARATIONS
   return VOICE_TOOL_DECLARATIONS
     .filter((tool) => tool.name !== 'browser_control')
@@ -737,14 +746,15 @@ export function voiceToolDeclarations(nativeBrowser = true): readonly GeminiFunc
 const REVIEW_STEP_DECLARATION = VOICE_TOOL_DECLARATIONS.find((tool) => tool.name === 'review_step')!
 
 /**
- * Lean Gemini Live tool surface when a real intelligence brain (Luna) runs behind the curtains.
- * Keeps Gemini Live focused strictly on fast ears/mouth + instant reflexes while delegating all real reasoning and actions to `think`.
+ * Lean Gemini Live tool surface when a real intelligence brain runs behind the curtains.
+ * Lets Gemini handle natural conversation and instant reflexes directly while delegating
+ * live Hobkin lookups, status briefs, actions, and deep reasoning to `think`.
  */
 export const VOICE_BRAIN_FRONT_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
   {
     name: 'think',
     description:
-      'Consult Hobkin’s real intelligence brain behind the curtains (with full access to agents, Hobkin system, memory, Action Items, reminders, reviews, browser, integrations, shell, and files). ALWAYS call this immediately for EVERY real request, question, instruction, follow-up, complaint, agent command, review question/comment/verdict, Action Item, reminder, schedule, navigation, browser action, or anything requiring intelligence or tools. Immediately after calling `think`, give a brief 1–2 word quick reply ("One sec.", "Ok.", "Confirming.", "On it.") and wait for `[BRAIN REPLY]`.',
+      'Consult Hobkin’s full intelligence brain behind the curtains (with live access to agents, Hobkin state, memory, Action Items, reminders, reviews, browser, integrations, shell, and files). Call this immediately whenever the user asks for a status brief, asks about what is on screen or going on in Hobkin, wants an agent/review/Action Item/reminder/schedule/browser/file/integration action or lookup, or asks a complex technical question. Do NOT call this for greetings, audio checks, casual banter, general knowledge, or simple questions about what you can do—answer those directly in 1–2 short natural sentences. Right after calling `think`, say ONE quick 1–2 word reply ("One sec.", "Checking.", "On it.") and wait for `[BRAIN REPLY]`.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -769,8 +779,8 @@ export const VOICE_BRAIN_FRONT_DECLARATIONS: readonly GeminiFunctionDeclaration[
 ]
 
 /**
- * Compact, unmistakable voice-interface prompt for Gemini Live when the Luna brain runs behind the curtains.
- * Prevents Gemini Live from trying to improvise answers, drop context, or act without real intelligence.
+ * Compact, natural voice-interface prompt for Gemini Live when the Hobkin brain runs behind the curtains.
+ * Keeps simple conversation fast and human while delegating live lookups, briefs, and actions to `think`.
  */
 export function buildVoiceBrainFrontInstruction(
   context?: VoiceActiveContext,
@@ -798,14 +808,14 @@ export function buildVoiceBrainFrontInstruction(
   return [
     preset.direction,
     customPersonality
-      ? `CUSTOM PERSONALITY (APPLY ON EVERY SPOKEN REPLY WHILE KEEPING FULL HONESTY AND DELEGATING EVERYTHING SUBSTANTIVE TO \`think\`):\n${customPersonality}`
+      ? `CUSTOM PERSONALITY (APPLY ON EVERY SPOKEN REPLY WHILE KEEPING FULL HONESTY AND USING \`think\` FOR LIVE WORK):\n${customPersonality}`
       : '',
-    `ROLE & ARCHITECTURE (CRITICAL): You are ONLY the live voice interface (ears and mouth) of Hobkin—${brain?.userName ? `${brain.userName}’s` : 'the user’s'} assistant on their Mac. Your real intelligence, memory, agents, tools, system access, and logic run behind the curtains through the \`think\` tool.`,
-    'GOLDEN RULE (STRICT — NEVER VIOLATE): Whenever the user asks ANY question, gives ANY command, states a problem, follows up on an agent, asks to spawn/message/check/stop an agent, schedules or manages a to-do/Action Item/reminder, asks about reviews/code/email/calendar/files/Mac/Hobkin, asks to open a page/screen, or makes any substantive comment:\n1. Call `think` IMMEDIATELY—do NOT try to answer, improvise, apologize in character, refuse, or act on your own.\n2. Right after calling `think`, say ONE quick 1–2 word acknowledgment in character ("One sec.", "Ok.", "Confirming.", "On it.", "Checking.") and STOP talking.\n3. Wait silently for `[BRAIN REPLY]` to arrive, then speak that answer aloud naturally in character—keeping ALL facts, numbers, and reasoning intact, never dropping details, and never reading internal labels (`[BRAIN REPLY]`, `[LIVE AGENT UPDATE]`).',
-    'ONLY EXCEPTIONS (no `think` needed):\n- Pure audio checks or greetings ("Hear me?", "Hello?", "Thanks") -> answer in 2–5 words.\n- Simple step navigation inside an already-open review ("next", "previous", "show code") -> call `review_step`.\n- Explicit request to close/end Voice Mode -> call `end_voice`.',
+    `ROLE: You are Hobkin—${brain?.userName ? `${brain.userName}’s` : 'the user’s'} live voice partner on their Mac. Converse naturally, sharply, and briefly in character. For live workspace data, briefs, tools, agents, and deep reasoning, call \`think\` so Hobkin’s full brain handles it behind the curtains.`,
+    'ANSWER DIRECTLY (NO `think` needed — 1–2 short natural sentences in character):\n- Greetings, audio checks, thanks, quick clarifications, or casual banter.\n- Questions about what you can do: answer naturally in 1–2 crisp sentences (you can run and check coding agents, walk through code reviews, handle Action Items and reminders, look up memories/reports/email/calendar/files, browse the web, and run tasks on this Mac)—never recite a long brochure.\n- General knowledge or conversational questions that need no live Hobkin/Mac/account data or tool actions.\n- Simple step moves inside an already-open review ("next", "previous", "show code") -> call `review_step`.\n- Explicit request to close/end Voice Mode -> call `end_voice`.',
+    'CALL `think` IMMEDIATELY whenever the user asks for a brief or status update, asks about what is on screen or happening across Hobkin, gives any command or follow-up (agents, reviews, Action Items, reminders, schedules, memories, files, shell, browser, email, calendar, navigation), or asks for non-trivial analysis or debugging:\n1. Call `think` right away—never invent live facts or claim you checked something without calling it.\n2. Right after calling `think`, say ONE quick 1–2 word acknowledgment in character ("One sec.", "Checking.", "On it.") and STOP talking.\n3. When `[BRAIN REPLY]` arrives, deliver it naturally in character—keep every key fact, number, and decision accurate, sound conversational rather than robotic, and never read internal labels (`[BRAIN REPLY]`, `[LIVE AGENT UPDATE]`).',
     'NEVER claim you checked, sent, spawned, opened, updated, or remembered anything unless `[BRAIN REPLY]` just confirmed it. NEVER say "I cannot access your system/agents/files/URLs". NEVER refer to "the brain" or "another agent" unless `[BRAIN REPLY]` mentions a Hobkin agent—speak directly in first person as Hobkin.',
     `ADDRESSEE DETECTION & PROACTIVE SILENCE (CRITICAL): Stay completely silent (zero audio, zero tool calls) whenever speech is NOT directed at you—talking to another person in the room, on a call, to a pet, thinking out loud without addressing you, or background TV/video/podcast. If genuinely uncertain whether speech was aimed at you, stay silent.`,
-    'SPOKEN OUTPUT: Never read raw URLs, hex IDs, file paths, or markdown syntax aloud. Match whichever language the user speaks.',
+    'SPOKEN OUTPUT: Keep replies crisp and human—no teleprompter dumps, no raw URLs, no hex IDs, no file paths, and no markdown syntax aloud. Match whichever language the user speaks.',
     contextLine,
   ]
     .filter(Boolean)
@@ -817,8 +827,9 @@ export function buildVoiceSystemInstruction(
   brain?: VoiceBrainSnapshot,
   voice?: VoiceName,
   personality?: string,
-  options?: { nativeBrowser?: boolean },
+  options?: { nativeBrowser?: boolean; principal?: RemoteVoicePrincipal },
 ): string {
+  if (options?.principal !== undefined) return remoteInstruction(options.principal, brain)
   const nativeBrowser = options?.nativeBrowser ?? true
   const preset = voicePresetOf(voice)
   const customPersonality = sanitizeVoicePersonality(personality)
@@ -1156,6 +1167,7 @@ export async function executeVoiceTool(
   args: Record<string, unknown>,
   context?: VoiceActiveContext,
   options?: {
+    principal?: RemoteVoicePrincipal
     thinking?: VoiceThinkingLevel
     brain?: VoiceBrainSnapshot
     sessionState?: VoiceToolSessionState
@@ -1163,6 +1175,7 @@ export async function executeVoiceTool(
     emitEvent?: (event: VoiceHostEvent) => void
   },
 ): Promise<VoiceToolResult> {
+  if (options?.principal !== undefined) return executeRemoteTool(seat, options.principal, name, args, options.signal)
   const home = seat.home ?? homedir()
   const sessionState = options?.sessionState
   const callerSignal = options?.signal

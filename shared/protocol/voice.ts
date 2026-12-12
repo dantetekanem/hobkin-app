@@ -348,7 +348,7 @@ export type VoiceClientEvent =
     }
   | { type: 'context'; context: VoiceActiveContext }
   | { type: 'pause'; paused: boolean }
-  | { type: 'interrupt' }
+  | { type: 'interrupt'; seq?: number }
   | { type: 'text'; text: string }
   | { type: 'stop' }
 
@@ -376,7 +376,7 @@ export type VoiceHostEvent =
       action?: 'close-current' | 'close-canvas' | 'close-review' | 'close-settings' | 'close-agent' | 'close-voice' | 'back'
     }
   | VoiceReviewCursorEvent
-  | { type: 'interrupted' }
+  | { type: 'interrupted'; seq?: number }
   | { type: 'turnComplete' }
   | { type: 'error'; message: string; code?: 'missing_key' | 'disabled' | 'provider' | 'network' }
 

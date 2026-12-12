@@ -2,6 +2,7 @@ import fs, { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, renameSync, r
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { crashedInCodeTool } from './code-tool-crash.mjs';
+import { routineFailureLine } from './routine-failure.mjs';
 
 export const reportText = value => String(value ?? '')
   .replace(/<!--\s*hobkin-(?:publication|question):[\s\S]*?(?:-->|$)/gi, '')
@@ -17,7 +18,13 @@ export function splitReportCoverage(text, message) {
   return { text: text.slice(0, trailer.index), coveredReports: trailer[1].split(' ') };
 }
 
-export const runOutcomeText = run => run.result?.text || run.result?.error || run.error || '';
+const diagnosed = result => result?.routineFailure && ['failed', 'interrupted', 'incomplete'].includes(result.status);
+const routineFailureText = result => [routineFailureLine(result.routineFailure), result.text?.trim(),
+  result.routineFailure.tools && 'Check the recorded tool results before repeating any action. Full coverage was not confirmed.',
+].filter(Boolean).join('\n\n');
+
+export const runOutcomeText = run => diagnosed(run.result) ? routineFailureText(run.result) : run.result?.text || run.result?.error || run.error || '';
+export const completedQuietReceipt = run => ['completed', 'no_change'].includes(run.status) ? run.result?.quiet : undefined;
 
 const RESTARTED = 'Pi crashed in its code tool, and hobkin restarted it.';
 
@@ -82,6 +89,7 @@ export function lookStartupIncidents(runs) {
  * finished, so its own first line still leads.
  */
 export function runReport(result, run) {
+  if (diagnosed(result)) return [routineFailureText(result), result.error && errorDetails(result.error)].filter(Boolean).join('\n\n');
   if (result.status === 'failed') {
     const line = failureLine(result.error);
     let opening = `The run failed: ${line}.`;
@@ -182,7 +190,7 @@ export const saysNothingNew = ({ outcome, body }) => {
 
 /** A run that found nothing new or produced an empty report. Its receipt, log line and counts stay, but no report is kept or shown. */
 export const isQuietRun = run => run.status === 'no_change'
-  || Boolean(run.result?.quiet)
+  || Boolean(completedQuietReceipt(run))
   || (run.status === 'incomplete' && run.result?.workCheckpoint?.quiet === true)
   || saysNothingNew({ outcome: run.status, body: run.result?.text });
 

@@ -306,3 +306,61 @@ test('reconnecting from the same local window replaces a stale local socket clea
   assert.equal(sameWindow.closedCode, undefined)
   assert.equal(h.ui.readyState, 3, 'stale previous socket from the same window was cleanly closed')
 })
+
+test('client interrupt cancels active Gemini turn, suppresses trailing stale audio past 950ms without blinding the speech watchdog, and lets the next reply play immediately', async t => {
+  const h = await live({ unansweredSpeechTimeoutMs: 45 }); t.after(() => h.bridge.close())
+  h.first.frame({ sessionResumptionUpdate: { newHandle: 'interrupt-handle', resumable: true } })
+  const cb = h.configs[0]!.callbacks
+
+  // Assistant starts speaking a long turn.
+  cb.onAudio(Buffer.alloc(1600, 1))
+  cb.onOutputTranscript('Long rambling brief that keeps going ')
+  assert.equal(h.events().filter((e) => e.type === 'phase').at(-1)?.phase, 'speaking')
+
+  // Client barges in with a sequenced interrupt.
+  const upstreamBefore = h.first.sent.length
+  const uiAudioBefore = h.ui.sent.filter((item) => Buffer.isBuffer(item)).length
+  h.control({ type: 'interrupt', seq: 7 })
+
+  // Host immediately sends turn cancellation to Gemini Live and echoes the exact interrupt sequence ack.
+  const cancelFrame = h.first.sent
+    .slice(upstreamBefore)
+    .map((raw) => JSON.parse(raw) as { clientContent?: { turnComplete?: boolean } })
+    .find((frame) => frame.clientContent?.turnComplete === false)
+  assert.ok(cancelFrame, 'host sent clientContent turnComplete=false to cancel Gemini active turn')
+  const ack = h.events().filter((e) => e.type === 'interrupted').at(-1)
+  assert.equal(ack?.seq, 7)
+
+  // Even past the old 950ms guard window (simulate 1050ms wait), stale chunks from the same interrupted turn stay completely suppressed.
+  await delay(1050)
+  const phasesBeforeStale = h.events().filter((e) => e.type === 'phase' && e.phase === 'speaking').length
+  cb.onAudio(Buffer.alloc(1600, 2))
+  cb.onOutputTranscript('decide whether to refactor the renewal check.')
+  assert.equal(h.ui.sent.filter((item) => Buffer.isBuffer(item)).length, uiAudioBefore, 'no stale audio forwarded past 950ms')
+  assert.equal(h.events().filter((e) => e.type === 'phase' && e.phase === 'speaking').length, phasesBeforeStale, 'no stale speaking phase flip')
+  assert.ok(!h.events().some((e) => e.type === 'transcript' && e.role === 'assistant' && e.text.includes('refactor')))
+
+  // User speaks while stale chunks keep trickling in: suppressed chunks must NOT blind the dead-mic speech watchdog.
+  const speech = Buffer.alloc(1280)
+  for (let i = 0; i < 640; i++) speech.writeInt16LE(6000, i * 2)
+  for (let i = 0; i < 13; i++) h.ui.emit('message', speech, true)
+  cb.onAudio(Buffer.alloc(1600, 3))
+  await delay(80)
+  assert.equal(h.upstream.length, 2, 'watchdog still rotated even though stale suppressed audio arrived after user speech')
+  h.upstream[1]!.setup()
+
+  // On the fresh stream, interrupting a turn that already finished on the server (local drain only) must not clip a fast new reply.
+  const cb2 = h.configs[1]!.callbacks
+  cb2.onAudio(Buffer.alloc(24000, 1))
+  cb2.onTurnComplete()
+  const sentBeforeIdleInterrupt = h.upstream[1]!.sent.length
+  h.control({ type: 'interrupt', seq: 8 })
+  assert.equal(h.upstream[1]!.sent.length, sentBeforeIdleInterrupt, 'no spurious turn cancel when server turn already completed')
+  const ack2 = h.events().filter((e) => e.type === 'interrupted').at(-1)
+  assert.equal(ack2?.seq, 8)
+
+  const uiAudioBeforeNew = h.ui.sent.filter((item) => Buffer.isBuffer(item)).length
+  cb2.onInputTranscript('Wait')
+  cb2.onAudio(Buffer.alloc(1600, 4))
+  assert.equal(h.ui.sent.filter((item) => Buffer.isBuffer(item)).length, uiAudioBeforeNew + 1, 'fast reply after local-drain interrupt plays immediately')
+})

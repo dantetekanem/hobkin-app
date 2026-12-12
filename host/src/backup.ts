@@ -40,6 +40,10 @@ const NOT_RECORDS: readonly RegExp[] = [
   /^work\/[^/]+\/runs\/(?![0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\.report)?\.md$)[^/]+$/,
   // The checkouts Change Review reads a change from, and the clones it makes of repositories with none on this Mac.
   /^client\/review-(?:trees|clones)$/,
+  // Remote authority belongs only to this Mac. Include earlier stores, staging files and DB sidecars;
+  // onPurpose applies these same rules inside (even nested) migration snapshots and on restore.
+  /^(?:(?:client|runtime)\/)?remote[-.](?:identity|trust|revocations|auth|credentials|voice)(?:$|[./-])/i,
+  /^runtime\/remote(?:\.local-dev)?\.json(?:$|\.)/i,
   // Local Voice Mode credentials and private transcripts (including the former transcript directory).
   /^voice\.json(?:\.tmp\.\d+)?$/,
   /^(?:voice-sessions|client\/voice-transcripts)$/,
@@ -130,7 +134,7 @@ const OWN_IN_RUNTIME: Names = [
   'pasted', // paste-image.mjs
   'pi-directions.json', // retired with hobkin's copy of Pi's AGENTS.md rules; kept so an older backup still restores
   'presentation.json', // view.mjs
-  'remote.json', // remote/credentials.mjs
+  'remote.json', // remote/credentials.mjs: a known name (and its temp names); NOT_RECORDS excludes the credential.
   'report-attention.json', // telemetry.mjs
   'review-requests', // review-command.mjs: what a review's own agent asks of its review (host/src/review/agent-requests.ts)
   'session-requests', // session.mjs, session-jobs.mjs
@@ -146,7 +150,7 @@ const OWN_IN_RUNTIME: Names = [
   'workflows.json', // workflows.mjs: which workflows are on
   'workflows-seen.json', // workflows.mjs: when each workflow was first seen in its folder
   /^work-reset-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z$/, // work/commands.mjs: what a reset of work mode set aside
-  // No code writes it: credentials beside `remote.json`, for a hobkin-api on this Mac it seems. Taken until someone decides.
+  // Historic local API credentials. Known for temporary-name detection; explicitly excluded by NOT_RECORDS.
   'remote.local-dev.json',
 ]
 const OWN_IN_PROJECT: Names = [

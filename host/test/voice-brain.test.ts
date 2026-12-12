@@ -62,7 +62,7 @@ function baseSeat(overrides: Partial<VoiceHostSeat> = {}): VoiceHostSeat {
   }
 }
 
-test('resolveVoiceBrainModel prefers fast tier, maps thinking effort to supported levels, and skips launcher configs', () => {
+test('resolveVoiceBrainModel picks main/high/mid tiers by thinking level, preserves fast-tier xhigh on fallback, and skips launcher configs', () => {
   const root = mkdtempSync(join(tmpdir(), 'voice-brain-cfg-'))
   try {
     writeFileSync(
@@ -70,10 +70,41 @@ test('resolveVoiceBrainModel prefers fast tier, maps thinking effort to supporte
       JSON.stringify({
         main: { model: 'openai-codex/gpt-6.2-astra', effort: 'medium' },
         background: { harness: 'pi', model: 'openai-codex/gpt-6.2-sol', effort: 'medium' },
-        tiers: { fast: { model: 'openai-codex/gpt-6-luna', effort: 'xhigh' } },
+        tiers: {
+          fast: { model: 'openai-codex/gpt-6-luna', effort: 'xhigh' },
+          mid: { model: 'openai-codex/gpt-6.2-sol', effort: 'medium' },
+          high: { model: 'openai-codex/gpt-6.2-astra', effort: 'xhigh' },
+        },
       }),
     )
 
+    assert.deepEqual(resolveVoiceBrainModel(root, 'low', ['low', 'medium', 'high', 'xhigh']), {
+      tier: 'mid',
+      model: 'openai-codex/gpt-6.2-sol',
+      effort: 'low',
+    })
+    assert.deepEqual(resolveVoiceBrainModel(root, 'medium', ['low', 'medium', 'high', 'xhigh']), {
+      tier: 'main',
+      model: 'openai-codex/gpt-6.2-astra',
+      effort: 'medium',
+    })
+    assert.deepEqual(resolveVoiceBrainModel(root, 'high', ['low', 'medium', 'high', 'xhigh']), {
+      tier: 'high',
+      model: 'openai-codex/gpt-6.2-astra',
+      effort: 'xhigh',
+    })
+    // Clamp gracefully when a model does not support xhigh.
+    assert.deepEqual(resolveVoiceBrainModel(root, 'high', ['low', 'medium']), {
+      tier: 'high',
+      model: 'openai-codex/gpt-6.2-astra',
+      effort: 'medium',
+    })
+
+    // When only fast tier is configured, never downgrade its configured xhigh effort on medium/high thinking.
+    writeFileSync(
+      join(root, 'config.json'),
+      JSON.stringify({ tiers: { fast: { model: 'openai-codex/gpt-6-luna', effort: 'xhigh' } } }),
+    )
     assert.deepEqual(resolveVoiceBrainModel(root, 'low', ['low', 'medium', 'high', 'xhigh']), {
       tier: 'fast',
       model: 'openai-codex/gpt-6-luna',
@@ -82,28 +113,31 @@ test('resolveVoiceBrainModel prefers fast tier, maps thinking effort to supporte
     assert.deepEqual(resolveVoiceBrainModel(root, 'medium', ['low', 'medium', 'high', 'xhigh']), {
       tier: 'fast',
       model: 'openai-codex/gpt-6-luna',
-      effort: 'medium',
+      effort: 'xhigh',
     })
     assert.deepEqual(resolveVoiceBrainModel(root, 'high', ['low', 'medium', 'high', 'xhigh']), {
       tier: 'fast',
       model: 'openai-codex/gpt-6-luna',
       effort: 'xhigh',
     })
-    // Clamp gracefully when a model does not support xhigh.
-    assert.deepEqual(resolveVoiceBrainModel(root, 'high', ['low', 'medium']), {
-      tier: 'fast',
-      model: 'openai-codex/gpt-6-luna',
+
+    // Falls back cleanly to main when only main is configured, promoting high thinking to high effort.
+    writeFileSync(join(root, 'config.json'), JSON.stringify({ main: { model: 'openai-codex/gpt-6.2-astra', effort: 'medium' } }))
+    assert.deepEqual(resolveVoiceBrainModel(root, 'medium', ['low', 'medium', 'high', 'xhigh']), {
+      tier: 'main',
+      model: 'openai-codex/gpt-6.2-astra',
       effort: 'medium',
     })
-
-    // Falls back to background -> main when fast tier is absent.
-    writeFileSync(join(root, 'config.json'), JSON.stringify({ main: { model: 'openai-codex/gpt-6.2-astra', effort: 'medium' } }))
-    assert.equal(resolveVoiceBrainModel(root, 'medium')?.model, 'openai-codex/gpt-6.2-astra')
+    assert.deepEqual(resolveVoiceBrainModel(root, 'high', ['low', 'medium', 'high', 'xhigh']), {
+      tier: 'main',
+      model: 'openai-codex/gpt-6.2-astra',
+      effort: 'high',
+    })
 
     // Returns null when an external launcher manages Pi.
     writeFileSync(
       join(root, 'config.json'),
-      JSON.stringify({ launcher: { command: ['pi'] }, tiers: { fast: { model: 'openai-codex/gpt-6-luna', effort: 'high' } } }),
+      JSON.stringify({ launcher: { command: ['pi'] }, tiers: { high: { model: 'openai-codex/gpt-6.2-astra', effort: 'xhigh' } } }),
     )
     assert.equal(resolveVoiceBrainModel(root, 'medium'), null)
   } finally {
@@ -131,6 +165,8 @@ test('buildVoiceBrainSystemPrompt loads Hobkin & Pi AGENTS.md directions and bui
     assert.match(sys, /gmail_search, calendar_list/)
     assert.match(sys, /Fix Voice Mode/)
     assert.match(sys, /NEVER compress a rich multi-sentence user request/)
+    assert.match(sys, /read_agent/)
+    assert.match(sys, /Brief:/i)
 
     const turn = buildVoiceBrainTurnPrompt({
       request: 'Send issue to agent',
@@ -272,14 +308,17 @@ test('VoiceBridge in Brain Mode forwards full verbatim multi-paragraph speech to
   const provider = upstream[0]!
   provider.setup()
 
-  // Gemini Live receives ONLY the lean 3-tool brain-front surface, never all 22 complex tools.
+  // Gemini Live receives ONLY the lean 3-tool brain-front surface, allows direct conversational/capability answers, and routes live work to `think`.
   const setup = JSON.parse(provider.sent[0]!).setup
   const toolNames = setup.tools[0].functionDeclarations.map((d: { name: string }) => d.name)
   assert.deepEqual(
     toolNames,
     VOICE_BRAIN_FRONT_DECLARATIONS.map((d) => d.name),
   )
-  assert.match(setup.systemInstruction.parts[0].text, /ONLY the live voice interface/)
+  const frontInstruction = setup.systemInstruction.parts[0].text as string
+  assert.match(frontInstruction, /ANSWER DIRECTLY/i)
+  assert.match(frontInstruction, /what you can do/i)
+  assert.doesNotMatch(frontInstruction, /ONLY the live voice interface/)
 
   // User speaks two detailed paragraphs across multiple ASR chunks; Gemini passes a tiny 5-word summary to `think`.
   const cb = liveConfigs[0]!.callbacks
@@ -300,18 +339,20 @@ test('VoiceBridge in Brain Mode forwards full verbatim multi-paragraph speech to
   assert.match(asked[0]!.verbatimTurns[0]!.text, /disconnecting after six seconds/)
   assert.match(asked[0]!.verbatimTurns[0]!.text, /route everything through Luna with full context/)
 
-  // UI received live tool chips AND navigate event from Luna.
+  // UI received live tool chips AND navigate event from the brain, using model-agnostic labels.
   const uiEvents = ui.sent.map((line) => JSON.parse(line) as VoiceHostEvent)
   assert.ok(uiEvents.some((e) => e.type === 'tool' && e.name === 'message_agent' && e.status === 'done'))
   assert.ok(uiEvents.some((e) => e.type === 'navigate' && e.agentId === 'hobkin:6020a530'))
+  assert.ok(!uiEvents.some((e) => e.type === 'tool' && e.name === 'think' && /Luna/i.test(e.summary)))
 
-  // Provider received [BRAIN REPLY] clientContent turn to speak aloud.
+  // Provider received [BRAIN REPLY] clientContent turn instructing natural conversational delivery.
   const brainDelivery = provider.sent
     .map((s) => JSON.parse(s) as { clientContent?: { turns?: Array<{ parts?: Array<{ text?: string }> }> } })
     .find((m) => Boolean(m.clientContent))
   const brainText = brainDelivery?.clientContent?.turns?.[0]?.parts?.[0]?.text ?? ''
   assert.match(brainText, /\[BRAIN REPLY\]/)
   assert.match(brainText, /Sent the full audio and intelligence breakdown to your Max agent/)
+  assert.doesNotMatch(brainText, /do not drop details/)
 
   // `end_voice` closes Voice Mode immediately without calling Luna.
   cb.onToolCalls([{ id: 'end-1', name: 'end_voice', args: {} }])

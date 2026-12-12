@@ -34,6 +34,7 @@ import { TiersLightbox } from '@/features/tiers/TiersLightbox.tsx'
 import { NewHobkin } from '@/features/hobkins/NewHobkin.tsx'
 import { NerdStatsPanel } from '@/features/settings/NerdStats.tsx'
 import { useSplit } from '@/features/canvas-panel/use-board.ts'
+import { RemoteVoiceBanner } from '@/features/voice/RemoteVoiceBanner.tsx'
 import { VoiceOverlay, VoicePaneContext } from '@/features/voice/VoiceOverlay.tsx'
 import { useAgentBesideReview } from '@/features/review/agent/agent-store.ts'
 import { useNeedsSignIn } from '@/features/signin/SignInGate.tsx'
@@ -116,6 +117,7 @@ export function Frame() {
       </VoicePaneContext.Provider>
       {/* One logical sheet: move its DOM to the active pane, retaining its draft and controls across navigation. */}
       <VoiceOverlay topInset mount={seat?.owner === pageOwner ? seat.node : undefined} fallbackWidth={fallbackWidth} />
+      <RemoteVoiceBanner />
       <TiersLightbox />
       <NewHobkin />
       <NerdStatsPanel />

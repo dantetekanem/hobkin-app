@@ -171,10 +171,10 @@ export class GeminiLiveClient {
           realtimeInputConfig: {
             automaticActivityDetection: {
               disabled: false,
-              startOfSpeechSensitivity: 'START_SENSITIVITY_LOW',
+              startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
               endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
               prefixPaddingMs: 180,
-              silenceDurationMs: 900,
+              silenceDurationMs: 800,
             },
             activityHandling: 'START_OF_ACTIVITY_INTERRUPTS',
           },
@@ -235,6 +235,16 @@ export class GeminiLiveClient {
     this.sendJson({
       realtimeInput: {
         audioStreamEnd: true,
+      },
+    })
+  }
+
+  /** Signals Gemini Live to cancel any in-flight model generation without prompting a new turn. */
+  sendTurnCancel(): void {
+    if (!this.isReady) return
+    this.sendJson({
+      clientContent: {
+        turnComplete: false,
       },
     })
   }

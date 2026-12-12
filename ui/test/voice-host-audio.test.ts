@@ -229,14 +229,15 @@ class Socket {
   onopen: (() => void | Promise<void>) | null = null
   onclose: ((event?: { code?: number; reason?: string }) => void) | null = null
   onerror: (() => void) | null = null
-  onmessage: ((event: {data: string}) => void) | null = null
+  onmessage: ((event: {data: string | ArrayBuffer}) => void) | null = null
   private didClose!: () => void
   closed = new Promise<void>((resolve) => { this.didClose = resolve })
   url: string
   constructor(url: string) { this.url = url; Socket.made.push(this) }
-  send(message: string) { this.sent.push(message) }
+  send(message: string | ArrayBuffer) { this.sent.push(typeof message === 'string' ? message : `[binary:${message.byteLength}]`) }
   close(code?: number, reason?: string) { this.readyState = 3; this.onclose?.(code !== undefined ? { code, reason } : undefined); this.didClose() }
   receive(message: object) { this.onmessage?.({data: JSON.stringify(message)}) }
+  receiveBinary(bytes: ArrayBuffer) { this.onmessage?.({data: bytes}) }
   async open() { this.readyState = 1; await this.onopen?.() }
 }
 
@@ -460,5 +461,62 @@ test('mid-session stall watchdog recovers after frames stop flowing and dynamic 
   } finally {
     audio.stop()
     fixture.restore()
+  }
+})
+
+test('client interrupt gates in-flight pre-interrupt PCM audio and stale speaking phases until the host acks that exact sequence', async () => {
+  const f = audioFixture(), storage = memoryStorage()
+  const selector = 'http://localhost/?host=5432'
+  const restore = [
+    override(globalThis, 'location', new URL(selector)),
+    override(globalThis, 'sessionStorage', storage),
+    override(globalThis, 'WebSocket', Socket),
+    override(globalThis, '__HOBKIN_HOST__', () => first),
+  ]
+  const prior = useVoice.getState(), priorHost = hostStore.getState(), priorView = useView.getState()
+  const latest = () => Socket.made.at(-1)!
+  const ready = { type: 'ready', model: 'gemini-4-live', thinking: 'medium', voice: 'tars', keySource: 'zshrc' }
+  try {
+    await useVoice.getState().start()
+    const sock = latest(); await sock.open(); sock.receive(ready); sock.receive({ type: 'phase', phase: 'speaking' })
+    const ctx = Context.latest
+
+    // Queue initial assistant audio so playback is active.
+    sock.receiveBinary(new Int16Array(2400).fill(8000).buffer)
+    ctx.currentTime += 0.07
+
+    // Client interrupts -> stamps monotonic seq and flushes playback.
+    useVoice.getState().interrupt()
+    const sentInterrupt = JSON.parse(sock.sent.at(-1)!) as { type: string; seq?: number }
+    assert.equal(sentInterrupt.type, 'interrupt')
+    assert.equal(typeof sentInterrupt.seq, 'number')
+    assert.equal(useVoice.getState().phase, 'listening')
+
+    // Stale in-flight audio & speaking phase arriving BEFORE the sequenced ack must NOT re-engage playback/echo gate or flip phase!
+    sock.receive({ type: 'phase', phase: 'speaking' })
+    assert.equal(useVoice.getState().phase, 'listening', 'stale speaking phase ignored while awaiting interrupt ack')
+    sock.receiveBinary(new Int16Array(24000).fill(16000).buffer)
+
+    // Unsolicited provider interrupt (no seq) must NOT prematurely clear the gate either.
+    sock.receive({ type: 'interrupted' })
+    sock.receiveBinary(new Int16Array(24000).fill(16000).buffer)
+
+    // Because stale audio was never enqueued, normal quiet user speech flows straight to host without being echo-gated!
+    const sentBeforeMic = sock.sent.length
+    ctx.frame(0.05)
+    assert.equal(sock.sent.length, sentBeforeMic + 1, 'mic capture remained unbroken after interrupt')
+
+    // Host echoes the exact interrupt sequence ack -> gate clears and new-turn audio plays cleanly.
+    sock.receive({ type: 'interrupted', seq: sentInterrupt.seq })
+    sock.receive({ type: 'phase', phase: 'speaking' })
+    assert.equal(useVoice.getState().phase, 'speaking')
+    sock.receiveBinary(new Int16Array(24000).fill(16000).buffer)
+    ctx.currentTime += 0.07
+    const sentDuringNewPlayback = sock.sent.length
+    ctx.frame(0.03)
+    assert.equal(sock.sent.length, sentDuringNewPlayback, 'new-turn audio plays normally after interrupt ack')
+  } finally {
+    useVoice.getState().end(); useVoice.setState(prior, true); hostStore.setState(priorHost, true)
+    useView.setState(priorView, true); Socket.made = []; restore.reverse().forEach((undo) => undo()); f.restore()
   }
 })

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { atomicJson } from './config.mjs';
 import { answeredByUser } from './decisions.mjs';
 import { secretKind } from './memories.mjs';
-import { reportText, reportTriage, runOutcomeText, writePrivate } from './reports.mjs';
+import { completedQuietReceipt, reportText, reportTriage, runOutcomeText, writePrivate } from './reports.mjs';
 
 /**
  * Four-tier stratified routine memory state machine under `<home>/checks/<id>/`:
@@ -326,7 +326,9 @@ export function recordRunEpisode(root, run, { quiet = false, now = Date.now() } 
   }
   try {
     const triage = reportTriage(run);
-    const quietMeta = run.result?.quiet;
+    const quietMeta = completedQuietReceipt(run);
+    // A failed attempt updates its history, never the last good coverage or quiet receipt.
+    quiet = quiet && ['completed', 'no_change'].includes(run.status);
     const rawSummary = quietMeta?.summary
       || triage?.message
       || reportText(runOutcomeText(run) || (quiet ? 'Checked cleanly; nothing new.' : 'Finished.')).split('\n', 1)[0];

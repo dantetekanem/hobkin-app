@@ -62,8 +62,10 @@ const runFacts = ({ id, kind, work, scheduleId, harnessId }) => ({ id, kind, ...
 // A limit is the provider saying stop, which says nothing about hobkin, and a routine's failure has only its error to show it. `undefined` leaves the fact out.
 function hitLimit({ status, result, error }) {
   if (status !== 'failed') return undefined;
+  if (result?.usageLimit) return true;
+  if (result?.routineFailure) return result.routineFailure.cause === 'usage_limit' || undefined;
   const [said] = String(result?.error ?? error ?? '').split('\n', 1);
-  return result?.usageLimit || usageLimitIn(said, 0) ? true : undefined;
+  return usageLimitIn(said, 0) ? true : undefined;
 }
 
 /** A main run is a turn with the user, and a run is everything else. Steering joins a turn already under way, so it is neither. */
