@@ -186,10 +186,10 @@ test('ConfirmRoutines runs runCommand immediately on Yes, records receipt, and s
     execCommand: async command => {
       calls.push(command);
       if (command === 'fincol --check') {
-        return { ok: true, exit: 0, stdout: 'Ready for 2026-12-06', stderr: '' };
+        return { ok: true, exit: 0, stdout: 'Ready for 2026-12-06\nPRIVATE', stderr: '' };
       }
       now += 15_000;
-      return { ok: true, exit: 0, stdout: 'Collected Scotiabank and Wealthsimple', stderr: '' };
+      return { ok: true, exit: 0, stdout: 'Collected Scotiabank and Wealthsimple\nhttps://auth.invalid/?state=PRIVATE', stderr: 'PRIVATE' };
     },
   });
   t.after(() => confirm.close());
@@ -218,5 +218,7 @@ test('ConfirmRoutines runs runCommand immediately on Yes, records receipt, and s
   assert.equal(started[0].opts.input.commandExecuted, true);
   assert.equal(started[0].opts.input.exit, 0);
   assert.match(openCheck(root, 'morning-collector').memory.text, /Confirmed by the user: "Run fincol now\?" -> Yes/);
-  assert.match(openCheck(root, 'morning-collector').memory.text, /Collected Scotiabank and Wealthsimple/);
+  assert.equal(started[0].opts.input.collection.status, 'missing');
+  assert.doesNotMatch(JSON.stringify([card, started, openCheck(root, 'morning-collector').memory]), /PRIVATE|auth\.invalid/);
+  assert.match(openCheck(root, 'morning-collector').memory.text, /Collection evidence: missing\. Ledger unverified/);
 });
