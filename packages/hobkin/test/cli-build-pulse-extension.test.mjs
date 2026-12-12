@@ -458,6 +458,8 @@ test('a check is told by the exit code only as the last command of a line joined
   // A failing test the line hides: it ended 0 for what came after the test, beside it or around it, or past what is read.
   for (const hidden of [
     `bun test ${TEST} || true`,
+    `bun test ${TEST} -t "say \\"hi" || true`,
+    `bun test ${TEST} -t "$(echo "adds")" || true`,
     `bun test ${TEST}; echo "exit=$?"`,
     `bun test ${TEST} 2>&1 | tail -5 && echo done`,
     `bun test ${TEST} &`,

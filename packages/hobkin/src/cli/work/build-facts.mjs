@@ -246,9 +246,21 @@ function commandsOf(text) {
     const next = text[at + 1];
     const heredoc = char === '<' && next === '<' ? heredocAt(text, at) : null;
     if (char === '\'' || char === '"') {
-      const close = text.indexOf(char, at + 1);
-      const end = close < 0 ? text.length : close;
-      word = (word ?? '') + text.slice(at + 1, end);
+      // In double quotes, and in a `$'…'` string, a backslash keeps the next character, a quote included. What runs inside
+      // quotes, such as `$(…)`, is part of a word and never a command read here.
+      const escapes = char === '"' || word?.endsWith('$');
+      let end = at + 1;
+      let quoted = '';
+      while (end < text.length && text[end] !== char) {
+        if (escapes && text[end] === '\\' && end + 1 < text.length) {
+          quoted += text[end + 1];
+          end += 2;
+        } else {
+          quoted += text[end];
+          end += 1;
+        }
+      }
+      word = (word ?? '') + quoted;
       at = end;
     } else if (char === '\\' && at + 1 < text.length) {
       at += 1;
