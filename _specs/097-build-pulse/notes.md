@@ -207,7 +207,7 @@ The links were read on 2026-12-11. A few dates are inferred where the page gave 
 | Step 7: commit | `item.md` |
 | Step 8: no review unless asked; the review itself; `quality`, `notices`, `launch`, the undo table | `item.md` and `review.md`, word for word |
 | Step 8: the `review` scores | dropped: `hobkin work item` discards them, and hobkin's own review scores |
-| Step 8: `security-expert`, `test-expert`, `database-engineer` | replaced by each skill the request lists that fits the diff |
+| Step 8: `security-expert`, `test-expert`, `database-engineer` | replaced by each skill in the run's list of skills that fits the diff |
 | Step 9: the pull request description; `Fixes` | `item.md`; `issue.md` |
 | Step 10: keep working; `work.openPull`; drafts | `item.md` |
 | Step 11: record the outcome; states; `left`; acceptance; `blockedOn`; `finding`; plain sentences; one ticket for each need | `core.md`, Recording the outcome; checklists in `build/acceptance.md` |

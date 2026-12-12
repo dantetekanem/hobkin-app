@@ -2,7 +2,7 @@
 
 This is the usual order, not a rule. Leave out a step that does not apply to this change, and say so in the description.
 
-1. **Know.** Before the first edit, know the language and the version you are changing, from the project's own files. When the request's skills hold one for it, read it with `load_skill`. Read the project's `AGENTS.md`, and the code around the change before you change it.
+1. **Know.** Before the first edit, know the language and the version you are changing, from the project's own files. When your list of skills holds one for it, read it with `load_skill`. Read the project's `AGENTS.md`, and the code around the change before you change it.
 2. **Spec.** A change in behaviour starts as a few lines a person can check. Where the project keeps specs under `_specs/`, write or update the spec on your branch first: the outcome, what is out of scope, and each acceptance as something that can be run. Its `README.md` says how they are written there.
 3. **Model.** When the change touches a state machine, one the code names or one hidden in flags, strings or columns, its TLA+ model comes before its code and is kept true to it. `work.guides.model` prints how.
 4. **Red.** Write the test or check that fails now and will pass when the item is done. Run it and see it fail for the reason you expect.

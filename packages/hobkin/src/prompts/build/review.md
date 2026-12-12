@@ -3,7 +3,7 @@
 `work.item.reviewAsked` is true: the work is already on your branch, and this run is its review. Build nothing new.
 
 - Review your branch with the review tooling you have, `agentic_code_review` first, because its merge grade is what the user decides from. That review is part of the work, so the direction against spawning agents does not apply to it.
-- Then read, with `load_skill`, each skill the request lists that fits the diff, such as the one for its language, and go through the branch with it.
+- Then read, with `load_skill`, each skill in your list of skills that fits the diff, such as the one for its language, and go through the branch with it.
 - Fix what all of this finds that is real, each with a test that fails first, and commit that. Then run the review tooling once more, so the grade belongs to your last commit.
 - If you have no review tooling, say so in `proof`: that is a gap, never a clean result.
 
