@@ -54,6 +54,7 @@ interface Rules {
   appearanceFromQuery(search: string): { theme: 'light' | 'dark' | null; still: boolean }
   colorRule(colors: unknown): string
   readMessage(data: unknown): unknown
+  selectionReport(text: unknown, rect: unknown, view: unknown): { text: string; box: { top: number; bottom: number; left: number; right: number } } | null
 }
 
 /**
@@ -85,6 +86,7 @@ test('under test the runtime hands over its rules and starts nothing', () => {
     'appearanceFromQuery',
     'colorRule',
     'readMessage',
+    'selectionReport',
   ] as const
 
   for (const name of names) {
@@ -308,6 +310,8 @@ test('the drawing takes only the window messages, and only as the contract has t
   assert.equal(readMessage({ hobkin: 'canvas', type: 'key', key: 'Escape' }), null, 'the drawing’s own kind')
   assert.equal(readMessage({ hobkin: 'canvas', type: 'ready', version: 1 }), null, 'the drawing’s own kind')
   assert.deepEqual(plain(readMessage({ hobkin: 'canvas', type: 'show' })), { type: 'show' })
+  assert.deepEqual(plain(readMessage({ hobkin: 'canvas', type: 'unselect' })), { type: 'unselect' })
+  assert.equal(readMessage({ hobkin: 'canvas', type: 'selection', text: 'words' }), null, 'the drawing’s own kind')
   assert.deepEqual(plain(readMessage({ hobkin: 'canvas', type: 'revision', url })), { type: 'revision', url })
   assert.equal(readMessage({ hobkin: 'canvas', type: 'revision', url: 'javascript:alert(1)' }), null)
   assert.equal(readMessage({ hobkin: 'canvas', type: 'revision' }), null)
@@ -323,6 +327,24 @@ test('the drawing takes only the window messages, and only as the contract has t
     still: null,
     colors: null,
   })
+})
+
+test('the window is told of words selected in the drawing, where they sit, and never of space or words out of view', () => {
+  const { selectionReport } = rules()
+  const view = { width: 800, height: 600 }
+  const rect = { top: 120, bottom: 140, left: 200, right: 360 }
+  assert.deepEqual(plain(selectionReport('The login step', rect, view)), { text: 'The login step', box: rect })
+  assert.equal(selectionReport('   \n\t ', rect, view), null, 'only space')
+  assert.equal(selectionReport('', rect, view), null)
+  assert.equal(selectionReport(42, rect, view), null)
+  assert.equal(selectionReport('words', { top: 10, bottom: 10, left: 30, right: 30 }, view), null, 'no size')
+  assert.equal(selectionReport('words', { top: Number.NaN, bottom: 10, left: 0, right: 30 }, view), null)
+  assert.equal(selectionReport('words', { top: -40, bottom: 0, left: 0, right: 30 }, view), null, 'above the view')
+  assert.equal(selectionReport('words', { top: 600, bottom: 620, left: 0, right: 30 }, view), null, 'below the view')
+  assert.equal(selectionReport('words', { top: 10, bottom: 20, left: 800, right: 830 }, view), null, 'right of the view')
+  assert.ok(selectionReport('words', { top: -10, bottom: 12, left: 0, right: 30 }, view), 'partly in view')
+  const long = selectionReport('a'.repeat(25_000), rect, view)
+  assert.equal(long?.text.length, 20_000)
 })
 
 test('the served files hold nothing that would end the element they are served in', () => {

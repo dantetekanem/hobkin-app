@@ -28,6 +28,8 @@ import { useWindowedList, WindowedRows } from '@/features/agent-activity/windowe
 import { windowedSteps } from '@/features/agent-activity/windowed-place.ts'
 import { olderPlace, useOlderNearView } from '@/features/agent-activity/older-near.ts'
 import { AttachmentTray, SentImages } from '@/features/chat/AttachmentTray.tsx'
+import { QuoteChips } from '@/features/selection/QuoteChips.tsx'
+import { restoreQuotes, takeQuotes, withQuotes } from '@/features/selection/quotes.ts'
 import { changeLine } from '@/features/chat/change-line.ts'
 import { releaseImages } from '@/features/chat/image-uploads.ts'
 import { sendChange } from '@/features/chat/send-change.ts'
@@ -559,12 +561,16 @@ function TalkBox({ agentId, split, name, hue, mood, answering, idle, finished }:
     setDraft('')
     const attached = useAgentImages.getState().take(agentId)
     const handles = attached.flatMap(({ handle }) => (handle ? [handle] : []))
+    // Words the user commented on in this agent's canvas go first, as quotes, once (097-canvas-selection-comments).
+    const quotes = words === undefined ? takeQuotes(agentId) : []
+    const quoted = withQuotes(quotes, text)
     const waits = controls.working && queue !== 'interrupt' ? (queue ?? 'steer') : undefined
-    const result = await sendNote(agentId, text, (noteId) => sayToAgent(agentId, text, { live, noteId, images: handles, ...(queue ? { queue } : {}) }), attached, waits)
+    const result = await sendNote(agentId, quoted, (noteId) => sayToAgent(agentId, quoted, { live, noteId, images: handles, ...(queue ? { queue } : {}) }), attached, waits)
     if (result.sent && result.unsent) controls.giveBack(result.unsent)
     if (!result.sent) {
-      // hobkin lets go of images that did not reach the agent. The note still shows them.
+      // hobkin lets go of images that did not reach the agent. The note still shows them. The quotes wait again.
       releaseImages(attached)
+      restoreQuotes(agentId, quotes)
       setProblem(result.why)
       return
     }
@@ -592,6 +598,7 @@ function TalkBox({ agentId, split, name, hue, mood, answering, idle, finished }:
         }}
       >
         <AgentSlashOver slash={slash} agentId={agentId} box={box} input={input} />
+        <QuoteChips target={agentId} />
         <AttachmentTray attachments={images.attachments} onRemove={images.remove} />
         <div className="flex items-end gap-2">
           <span className="grid size-9 shrink-0 place-items-center">

@@ -100,6 +100,15 @@ export function focusBoard(owner: string): boolean {
  */
 export const agentInputOf = (agent: string): string => `[data-agent-input="${CSS.escape(agent)}"]:not([inert] *)`
 
+/**
+ * Puts the keyboard in the box a quote waits above (094-selection-comments): the main conversation's message input for
+ * `main`, else the talk box of that agent's page.
+ */
+export function focusQuoteBox(target: string): void {
+  if (target === 'main') focusInput()
+  else document.querySelector<HTMLElement>(agentInputOf(target))?.focus({ preventScroll: true })
+}
+
 /** Puts the keyboard in the talk box of the durable hobkin's page on screen. False when there is none. */
 export function focusTalk(): boolean {
   const box = activeCanvasScreen()?.querySelector<HTMLElement>('[data-agent-input]')

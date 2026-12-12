@@ -3,12 +3,15 @@
  * after the doctype and the kit's stylesheet. It runs inside the drawing's sandboxed frame, which has no origin of
  * its own, and speaks with the window only in messages of the form { hobkin: 'canvas', type, ... }:
  *
- *   from the window   appearance (theme, still, colors), show (play the first entrance), revision (its url)
- *   to the window     ready (version 1), load (a revision to load fresh), key (a key the app answers)
+ *   from the window   appearance (theme, still, colors), show (play the first entrance), revision (its url),
+ *                     unselect (let go of the words selected here, which the window took for a comment)
+ *   to the window     ready (version 1), load (a revision to load fresh), key (a key the app answers),
+ *                     selection (the words selected here and where they sit, or none)
  *
  * It applies the app's light or dark colors before the drawing paints, passes on the few keys the app answers,
- * changes the open drawing in place when a revision arrives, animates what is new, moved or gone, and draws the
- * kit's arrows.
+ * changes the open drawing in place when a revision arrives, animates what is new, moved or gone, draws the kit's
+ * arrows, and tells the window of the words the user selects, so its menu can comment on them
+ * (_specs/097-canvas-selection-comments).
  *
  * The file is served inside a script element as it is, so it never holds the characters that would end one, nor
  * the opening of an HTML comment. When a global __hbCanvasTest object is present, the runtime puts its pure rules
@@ -68,6 +71,30 @@
   /** Command+S and Control+Tab would also do something in the page itself, so once passed on they are taken from it. */
   function preventsDefault(press) {
     return passesKey(press) && (press.key === 'Tab' || String(press.key).toLowerCase() === 's')
+  }
+
+  // ---- Words selected in the drawing ----
+
+  /** The most of a selection the window is sent. A quote keeps 3,000 characters of it. */
+  const LONGEST_SELECTION = 20000
+  /** Where a selection is not offered: words being typed, and anything that asks not to be, as in the window. */
+  const NOT_OFFERED = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], [data-no-selection-menu]'
+
+  /**
+   * What the window is told of a selection: its words, cut to LONGEST_SELECTION, and the box they sit in, in the
+   * drawing's viewport. Null when the window's menu would have nothing to act on: no words or only space, a box with no
+   * size, or one wholly out of view.
+   */
+  function selectionReport(text, rect, view) {
+    if (typeof text !== 'string' || !text.trim() || !rect || !view) return null
+    const { top, bottom, left, right } = rect
+    if (![top, bottom, left, right].every(Number.isFinite)) return null
+    if (!(right - left) && !(bottom - top)) return null
+    if (bottom <= 0 || top >= view.height || right <= 0 || left >= view.width) return null
+    return {
+      text: text.length > LONGEST_SELECTION ? text.slice(0, LONGEST_SELECTION) : text,
+      box: { top, bottom, left, right },
+    }
   }
 
   // ---- A revision: in place or fresh ----
@@ -270,6 +297,7 @@
   function readMessage(data) {
     if (!data || typeof data !== 'object' || data.hobkin !== 'canvas') return null
     if (data.type === 'show') return { type: 'show' }
+    if (data.type === 'unselect') return { type: 'unselect' }
     if (data.type === 'revision') {
       const fetchable = typeof data.url === 'string' && /^https?:\/\//i.test(data.url)
       return fetchable ? { type: 'revision', url: data.url } : null
@@ -422,6 +450,8 @@
       } else if (message.type === 'show') {
         state.showAsked = true
         if (state.ready) begin(true)
+      } else if (message.type === 'unselect') {
+        unselect()
       } else {
         revise(message.url)
       }
@@ -430,6 +460,12 @@
     function onKey(event) {
       // A drawing opened on its own, in a browser tab, has no window to tell, and its keys stay the browser's.
       if (!framed || event.defaultPrevented || event.isComposing) return
+      // With words selected and the window's menu over them, the first Escape lets the words go and the menu with them,
+      // as the menu does in the window; the next one closes the canvas.
+      if (event.key === 'Escape' && offered && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+        unselect()
+        return
+      }
       const press = {
         key: event.key,
         code: event.code,
@@ -441,6 +477,92 @@
       if (!passesKey(press)) return
       post(Object.assign({ type: 'key' }, press))
       if (preventsDefault(press)) event.preventDefault()
+    }
+
+    // ---- Words selected in the drawing (_specs/097-canvas-selection-comments) ----
+
+    // The window cannot read a selection in a frame with no origin of its own, so the drawing tells it: when the
+    // pointer or the selecting keys let go, as the selection moves, and when it ends. The window shows its menu over
+    // the words, and Comment takes them for the message box of the hobkin whose canvas this is.
+
+    /** Whether the window was told of words it may still show its menu for. */
+    let offered = false
+    let selectionTimer = 0
+    let selectionFrame = 0
+
+    /** The selection as the window is told of it, or null when its menu has nothing to act on. */
+    function selectionNow() {
+      const selection = typeof getSelection === 'function' ? getSelection() : null
+      if (!selection || selection.isCollapsed || !selection.rangeCount) return null
+      const active = document.activeElement
+      if (active && typeof active.matches === 'function' && active.matches(NOT_OFFERED)) return null
+      const range = selection.getRangeAt(0)
+      const within = range.commonAncestorContainer
+      const element = within instanceof Element ? within : within && within.parentElement
+      if (!element || element.closest(NOT_OFFERED)) return null
+      return selectionReport(selection.toString(), range.getBoundingClientRect(), { width: innerWidth, height: innerHeight })
+    }
+
+    /** Tells the window of the selection as it is now. A move only follows words already offered. */
+    function tellSelection(moved) {
+      const now = selectionNow()
+      if (!now) {
+        withdraw()
+      } else if (offered || !moved) {
+        offered = true
+        post({ type: 'selection', text: now.text, box: now.box, moved })
+      }
+    }
+
+    /** The menu goes: the words are not selected any more, or a press starts another selection. */
+    function withdraw() {
+      clearTimeout(selectionTimer)
+      if (!offered) return
+      offered = false
+      post({ type: 'selection', text: null })
+    }
+
+    /**
+     * Lets go of the selection. The window is told too, so words offered after the ones it took for a comment, before
+     * its word to let go arrived, never keep a menu over words no longer selected.
+     */
+    function unselect() {
+      withdraw()
+      const selection = typeof getSelection === 'function' ? getSelection() : null
+      if (selection) selection.removeAllRanges()
+    }
+
+    // Read once the pointer or the keys that select let go, after the browser has settled the selection.
+    function selectionMade() {
+      clearTimeout(selectionTimer)
+      selectionTimer = setTimeout(() => tellSelection(false), 10)
+    }
+
+    function selectionMoved() {
+      if (!offered) return
+      cancelAnimationFrame(selectionFrame)
+      selectionFrame = requestAnimationFrame(() => tellSelection(true))
+    }
+
+    function watchSelection() {
+      // Opened on its own, the drawing has no window and no menu to tell.
+      if (!framed) return
+      addEventListener('pointerdown', withdraw, true)
+      addEventListener('pointerup', selectionMade, true)
+      addEventListener(
+        'keyup',
+        (event) => {
+          const all = (event.metaKey || event.ctrlKey) && String(event.key).toLowerCase() === 'a'
+          if (event.shiftKey || event.key === 'Shift' || all) selectionMade()
+        },
+        true,
+      )
+      document.addEventListener('selectionchange', () => {
+        const selection = getSelection()
+        if (!selection || selection.isCollapsed) withdraw()
+      })
+      addEventListener('scroll', selectionMoved, true)
+      addEventListener('resize', selectionMoved)
     }
 
     function ready() {
@@ -1207,6 +1329,7 @@
 
     addEventListener('message', onMessage)
     addEventListener('keydown', onKey)
+    watchSelection()
     defineArrow()
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready, { once: true })
     else ready()
@@ -1226,6 +1349,7 @@
       appearanceFromQuery,
       colorRule,
       readMessage,
+      selectionReport,
     })
     return
   }

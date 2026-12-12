@@ -3,9 +3,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { Check, Copy, TextQuote } from 'lucide-react'
-import { focusInput, agentInputOf } from '@/app/focus.ts'
+import { focusQuoteBox } from '@/app/focus.ts'
 import { holdStill, useStill } from '@/app/still.ts'
 import { spring, tween } from '@/lib/motion.ts'
+import { afterFramed, isFramed, onFramedSlices } from './framed.ts'
 import { addQuote } from './quotes.ts'
 import { selectedSlice, type Slice } from './slice.ts'
 
@@ -13,6 +14,9 @@ import { selectedSlice, type Slice } from './slice.ts'
  * A small menu over text the user selects anywhere in the window (_specs/094-selection-comments). Comment sends the
  * slice with the next message, as a quote, from the box it belongs to; Copy copies it. It is a toolbar, not a menu:
  * it never takes the keyboard, so the selection and the window's keys stay as they were.
+ *
+ * Words selected in a drawing on a canvas come from the drawing (`framed.ts`, _specs/097-canvas-selection-comments):
+ * the window's own selection never shows them nor ends them, and the drawing says when they move or end.
  */
 
 /** Space between the selection and the menu, and the margin it keeps from the window's edges. */
@@ -46,7 +50,8 @@ export function SelectionMenu() {
       clearTimeout(timer)
       timer = setTimeout(() => {
         setCopied(false)
-        setSlice(selectedSlice(menu.current))
+        const mine = selectedSlice(menu.current)
+        setSlice((now) => mine ?? (isFramed(now) ? now : null))
       }, 10)
     }
     const onPointerDown = (event: PointerEvent) => {
@@ -65,17 +70,21 @@ export function SelectionMenu() {
     // A selection that ends goes with its menu.
     const onSelection = () => {
       const selection = document.getSelection()
-      if (!selection || selection.isCollapsed) setSlice(null)
+      if (!selection || selection.isCollapsed) setSlice((now) => (isFramed(now) ? now : null))
     }
     // The menu follows its words as the page scrolls, and goes when they leave the window.
     const onScroll = () => {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => setSlice((now) => {
-        if (!now) return now
+        if (!now || isFramed(now)) return now
         const next = selectedSlice(menu.current)
         return next && next.box.bottom > 0 && next.box.top < window.innerHeight ? next : null
       }))
     }
+    const stopFramed = onFramedSlices((change) => {
+      if (change.kind === 'offer') setCopied(false)
+      setSlice((now) => afterFramed(now, change))
+    })
     const onBlur = () => setSlice(null)
     document.addEventListener('pointerup', onPointerUp)
     document.addEventListener('pointerdown', onPointerDown, true)
@@ -88,6 +97,7 @@ export function SelectionMenu() {
     return () => {
       clearTimeout(timer)
       cancelAnimationFrame(frame)
+      stopFramed()
       document.removeEventListener('pointerup', onPointerUp)
       document.removeEventListener('pointerdown', onPointerDown, true)
       document.removeEventListener('keyup', onKeyUp)
@@ -107,12 +117,10 @@ export function SelectionMenu() {
 
   const comment = (focus = true): boolean => {
     if (!slice || !addQuote(slice.target, slice.text, slice.from)) return false
-    document.getSelection()?.removeAllRanges()
+    if (isFramed(slice)) slice.release()
+    else document.getSelection()?.removeAllRanges()
     setSlice(null)
-    if (focus) {
-      if (slice.target === 'main') focusInput()
-      else document.querySelector<HTMLElement>(agentInputOf(slice.target))?.focus({ preventScroll: true })
-    }
+    if (focus) focusQuoteBox(slice.target)
     return true
   }
   useLayoutEffect(() => {

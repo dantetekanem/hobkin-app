@@ -3,11 +3,14 @@ import { useCanvasToolbar } from './toolbar.tsx'
 import { useIsPresent } from 'motion/react'
 import { ArrowLeft, ArrowRight, ExternalLink, KeyRound, LoaderCircle, RotateCw, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { focusQuoteBox } from '@/app/focus.ts'
 import { useStill } from '@/app/still.ts'
+import { addQuote } from '@/features/selection/quotes.ts'
 import { sameFields } from '@/lib/host/frame.ts'
 import { shell, type BrowserShell, type BrowserShown, type OnePasswordCandidate } from '@/lib/native.ts'
 import { useRunningParts } from '@/integration/use-running-parts.ts'
 import './canvas-control.css'
+import { canvasSource, quoteTargetOf } from './comments.ts'
 import { PanelButton } from './PanelButton.tsx'
 import { addressFrom, areaOf, barOf, covered, createNativeView, nativeShown, supportsOnePassword, type NativeView } from './browser.ts'
 import { useCanvasControl } from './control.ts'
@@ -164,6 +167,20 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
       if (key === 'Escape' && wanted.current.present) escape.current()
     })
     return () => void stop.then((unlisten) => unlisten(), () => {})
+  }, [browser])
+
+  // Comment on words selected in the page, from the menu the shell draws over them there (097-canvas-selection-comments):
+  // they wait above the message box of the hobkin whose canvas this is, which takes the keyboard. The shell has already
+  // moved the keyboard out of the page. A shell from before it never tells.
+  const whose = useRef(owner)
+  whose.current = owner
+  useEffect(() => {
+    const stop = browser.onComment?.(({ text, url: address }) => {
+      if (!wanted.current.present) return
+      const target = quoteTargetOf(whose.current)
+      if (addQuote(target, text, canvasSource('page', null, address))) focusQuoteBox(target)
+    })
+    return () => void stop?.then((unlisten) => unlisten(), () => {})
   }, [browser])
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {

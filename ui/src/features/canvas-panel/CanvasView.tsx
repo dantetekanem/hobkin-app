@@ -69,6 +69,7 @@ export function CanvasView({ owner, arrived, className, style, ref }: {
         <LiveDrawing
           // Another drawing loads anew; a new revision of this one changes it in place.
           key={drawingOf(canvas.url)}
+          owner={owner}
           url={canvas.url}
           title={canvas.title}
           revision={canvas.revision}

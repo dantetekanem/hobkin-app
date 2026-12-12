@@ -17,14 +17,52 @@ export interface Colors {
   accent: string
 }
 
-/** What the window tells a drawing. */
+/** What the window tells a drawing. `unselect`: let go of the words the window took for a comment. */
 export type ToDrawing =
   | { hobkin: 'canvas'; type: 'appearance'; theme: 'light' | 'dark'; still: boolean; colors: Colors }
   | { hobkin: 'canvas'; type: 'show' }
   | { hobkin: 'canvas'; type: 'revision'; url: string }
+  | { hobkin: 'canvas'; type: 'unselect' }
 
-/** What a drawing tells the window: it is ready, it needs a revision loaded fresh, or a key it did not use. */
-export type FromDrawing = { type: 'ready'; version: 1 } | { type: 'load'; url: string } | ({ type: 'key' } & FrameKey)
+/** Where words sit on screen: in a frame's viewport as the drawing says, or in the window once placed. */
+export interface SelectionBox {
+  top: number
+  bottom: number
+  left: number
+  right: number
+}
+
+/**
+ * Words the user selected in a drawing (_specs/097-canvas-selection-comments): newly selected, or `moved` with the
+ * drawing's scroll or size, which only follows words already offered.
+ */
+export interface FrameSelection {
+  text: string
+  box: SelectionBox
+  moved: boolean
+}
+
+/** The most of a selection a drawing may send: its runtime cuts it there. */
+export const LONGEST_FRAME_SELECTION = 20_000
+
+/**
+ * What a drawing tells the window: it is ready, it needs a revision loaded fresh, a key it did not use, or the words
+ * selected in it, null once they are not.
+ */
+export type FromDrawing =
+  | { type: 'ready'; version: 1 }
+  | { type: 'load'; url: string }
+  | ({ type: 'key' } & FrameKey)
+  | { type: 'selection'; selected: FrameSelection | null }
+
+/** A box of four finite edges, none past its opposite, or null. */
+function readBox(value: unknown): SelectionBox | null {
+  if (typeof value !== 'object' || value === null) return null
+  const { top, bottom, left, right } = value as Record<string, unknown>
+  if (typeof top !== 'number' || typeof bottom !== 'number' || typeof left !== 'number' || typeof right !== 'number') return null
+  if (![top, bottom, left, right].every(Number.isFinite) || bottom < top || right < left) return null
+  return { top, bottom, left, right }
+}
 
 /** A message a drawing sent, or null for anything that is not of the contract. */
 export function readFrameMessage(data: unknown): FromDrawing | null {
@@ -38,6 +76,13 @@ export function readFrameMessage(data: unknown): FromDrawing | null {
     if (typeof key !== 'string' || typeof code !== 'string') return null
     if (typeof meta !== 'boolean' || typeof ctrl !== 'boolean' || typeof alt !== 'boolean' || typeof shift !== 'boolean') return null
     return { type: 'key', key, code, meta, ctrl, alt, shift }
+  }
+  if (message.type === 'selection') {
+    if (message.text === null) return { type: 'selection', selected: null }
+    const { text } = message
+    const box = readBox(message.box)
+    if (typeof text !== 'string' || !text.trim() || text.length > LONGEST_FRAME_SELECTION || !box) return null
+    return { type: 'selection', selected: { text, box, moved: message.moved === true } }
   }
   return null
 }

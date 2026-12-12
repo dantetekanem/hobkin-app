@@ -45,6 +45,15 @@ export interface BrowserKey {
   key: string
 }
 
+/**
+ * Comment pressed on the menu the shell draws over words selected in the page (_specs/097-canvas-selection-comments):
+ * the words, and the address the page was on.
+ */
+export interface BrowserComment {
+  text: string
+  url: string
+}
+
 /** Non-secret metadata for a 1Password login matching the Canvas page's domain. */
 export interface OnePasswordCandidate {
   id: string
@@ -68,6 +77,8 @@ export interface BrowserShell {
   onShown(listener: (shown: BrowserShown) => void): Promise<() => void>
   /** Escape pressed in the page (_specs/040-canvas-board A14). A shell from before it never sends one. */
   onKey(listener: (key: BrowserKey) => void): Promise<() => void>
+  /** Comment on words selected in the page (097-canvas-selection-comments). A shell from before it never sends one. */
+  onComment?(listener: (comment: BrowserComment) => void): Promise<() => void>
   /** Lists matching 1Password logins for the visible canvas URL (Touch ID via op CLI; non-secret metadata only). */
   listOnePassword?(scope: string): Promise<OnePasswordCandidate[]>
   /** Fills a matching 1Password login straight into the visible canvas page without exposing secrets. */
@@ -138,6 +149,9 @@ const browser: BrowserShell = {
   onShown: (listener) => listen<BrowserShown>('canvas-browser:state', ({ payload }) => listener(payload)),
   onKey: (listener) => listen<BrowserKey>('canvas-browser:key', ({ payload }) => {
     if (typeof payload?.key === 'string') listener(payload)
+  }),
+  onComment: (listener) => listen<BrowserComment>('canvas-browser:comment', ({ payload }) => {
+    if (typeof payload?.text === 'string' && typeof payload.url === 'string') listener({ text: payload.text, url: payload.url })
   }),
 }
 

@@ -1,7 +1,8 @@
 //! The canvas's browser (_specs/036-canvas-browser): one native webview, a child of the main window, laid exactly over
 //! the canvas panel's page area, so a site that refuses to be framed still loads. The window drives it with the
-//! commands below and hears back what it shows (`canvas-browser:state`) and an Escape pressed in its page
-//! (`canvas-browser:key`, see `escape`).
+//! commands below and hears back what it shows (`canvas-browser:state`), an Escape pressed in its page
+//! (`canvas-browser:key`, see `escape`), and the words the user comments on with the menu over a selection in its page
+//! (`canvas-browser:comment`, see `selection`).
 //!
 //! A page in it is a stranger. No capability names its label, so it reaches none of Tauri's or the plugins' commands,
 //! and every command here answers the main window's own webview only. It keeps its own cookies and storage, apart from
@@ -338,8 +339,10 @@ pub async fn browser_open<R: Runtime>(app: AppHandle<R>, webview: Webview<R>, ur
             NewWindowResponse::Deny
         })
         .on_page_load(move |_, payload| {
-            if matches!(payload.event(), PageLoadEvent::Finished) {
-                on_load.state::<Browser>().mark_page_finished();
+            match payload.event() {
+                // A new page has no menu over a selection, so Escape there is the window's again.
+                PageLoadEvent::Started => selection::menu_gone(),
+                PageLoadEvent::Finished => on_load.state::<Browser>().mark_page_finished(),
             }
             report(on_load.clone());
         })
@@ -362,6 +365,7 @@ pub async fn browser_open<R: Runtime>(app: AppHandle<R>, webview: Webview<R>, ur
     };
     escape::keep(&child);
     focus_guard::keep(&child);
+    selection::keep(&child, &app);
     *app.state::<Browser>().current() = Some(label);
     app.state::<Browser>().visible.store(true, Ordering::Release);
     Ok(())
@@ -466,6 +470,7 @@ pub mod navigation;
 pub mod onepassword;
 #[cfg(target_os = "macos")]
 mod native_input;
+pub mod selection;
 
 /// Closes the browser, if it is open. Also when the window's own page loads again, since a reloaded window no longer
 /// drives the browser it had.
@@ -475,6 +480,7 @@ pub fn close<R: Runtime>(app: &AppHandle<R>) {
     if let Some(open) = label.and_then(|label| app.get_webview(&label)) {
         escape::let_go(&open);
         focus_guard::let_go(&open);
+        selection::let_go(&open);
         let _ = open.close();
     }
 }
@@ -520,9 +526,10 @@ pub mod escape {
     }
 
     /// Whether a key that came down is one the window hears of: Escape, once a press. A held key's repeats are the same
-    /// press.
-    pub(super) fn tells_window(code: u16, repeat: bool) -> bool {
-        code == ESCAPE && !repeat
+    /// press. While the menu over a selection in the page shows, Escape is the menu's: the page hides it, and the window
+    /// hears the next one (`selection`).
+    pub(super) fn tells_window(code: u16, repeat: bool, menu_shown: bool) -> bool {
+        code == ESCAPE && !repeat && !menu_shown
     }
 
     /// Watches each key that comes down in the app, from setup on. AppKit keeps the monitor, and the block in it, until
@@ -566,7 +573,7 @@ pub mod escape {
         }
         let code: u16 = msg_send![event, keyCode];
         let repeat: bool = msg_send![event, isARepeat];
-        if !tells_window(code, repeat) {
+        if !tells_window(code, repeat, super::selection::menu_shown()) {
             return false;
         }
         let Some((view, opened_in)) = kept() else { return false };
@@ -672,11 +679,11 @@ mod tests {
     #[test]
     fn the_window_hears_of_escape_once_a_press_and_of_no_other_key() {
         use super::escape::tells_window;
-        assert!(tells_window(53, false));
-        assert!(!tells_window(53, true), "a held Escape's repeats");
+        assert!(tells_window(53, false, false));
+        assert!(!tells_window(53, true, false), "a held Escape's repeats");
         // Return, Tab, Space and A.
         for other in [36, 48, 49, 0] {
-            assert!(!tells_window(other, false), "{other}");
+            assert!(!tells_window(other, false, false), "{other}");
         }
     }
 }

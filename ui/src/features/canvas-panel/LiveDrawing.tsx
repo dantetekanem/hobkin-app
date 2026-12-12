@@ -1,8 +1,10 @@
 import { motion } from 'motion/react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useStill } from '@/app/still.ts'
+import { tellFramed } from '@/features/selection/framed.ts'
 import { DidNotShow } from './CanvasNotes.tsx'
-import { frameOf, loadFresh, markLoaded, markReady, onScreen, readFrameMessage, revise, settle, startFrames, type Colors, type Frames, type ToDrawing } from './live-frame.ts'
+import { canvasSource, placeInWindow, quoteTargetOf } from './comments.ts'
+import { frameOf, loadFresh, markLoaded, markReady, onScreen, readFrameMessage, revise, settle, startFrames, type Colors, type FrameSelection, type Frames, type ToDrawing } from './live-frame.ts'
 import { drawingOf, frameSrc, labelFor, LOAD_PATIENCE_MS, passedKey, sandboxFor } from './rules.ts'
 
 const themeNow = (): 'light' | 'dark' => (document.documentElement.classList.contains('dark') ? 'dark' : 'light')
@@ -49,8 +51,14 @@ const FADE_S = 0.2
  * or when it asks, and on Reload, the revision loads fresh behind it and fades in over it. Its background is the app's
  * surface, so no frame ever shows blank or white. A key it did not use comes back only from the set it passes on, and
  * is pressed on the frame, where the frame's keys read it as a key pressed in the canvas.
+ *
+ * Words the user selects in the drawing on screen are offered to the window's selection menu, placed where they sit in
+ * the window; Comment takes them for the message box of the hobkin whose canvas it is, and the drawing lets them go
+ * (_specs/097-canvas-selection-comments).
  */
-export function LiveDrawing({ url, title, revision, reloads, arrived, onOpenInBrowser }: {
+export function LiveDrawing({ owner, url, title, revision, reloads, arrived, onOpenInBrowser }: {
+  /** Whose canvas it is: `main`, or a durable hobkin's id. A comment on words selected here goes to its message box. */
+  owner: string
   url: string
   title: string | null
   revision: number | undefined
@@ -68,8 +76,11 @@ export function LiveDrawing({ url, title, revision, reloads, arrived, onOpenInBr
   const elements = useRef(new Map<number, HTMLIFrameElement>())
   // The documents already told to play their first entrance.
   const entered = useRef(new Set<number>())
-  const latest = useRef({ url, appearance, srcOf })
-  latest.current = { url, appearance, srcOf }
+  const latest = useRef({ url, appearance, srcOf, owner, title })
+  latest.current = { url, appearance, srcOf, owner, title }
+  // The names the selection menu knows each frame's words by: a frame's late word never moves or hides another's.
+  const drawing = useId()
+  const sourceOf = (id: number) => `${drawing}:${id}`
   const [late, setLate] = useState(false)
 
   const update = (next: Frames) => {
@@ -94,6 +105,23 @@ export function LiveDrawing({ url, title, revision, reloads, arrived, onOpenInBr
 
   // What the drawing says. Only its own frames are heard, by their windows: the drawing has no origin to check.
   useEffect(() => {
+    // Words selected in a drawing. Only the one on screen offers them, placed where its frame is in the window.
+    const select = (id: number, selected: FrameSelection | null) => {
+      const frame = elements.current.get(id)
+      if (!frame || onScreen(current.current).id !== id) return
+      const source = sourceOf(id)
+      const place = selected ? placeInWindow(frame.getBoundingClientRect(), selected.box) : null
+      if (!selected || !place) {
+        tellFramed({ kind: 'withdraw', source })
+      } else if (selected.moved) {
+        tellFramed({ kind: 'move', source, box: place })
+      } else {
+        const { owner: whose, title: name, url: address } = latest.current
+        const release = () => post(id, { hobkin: 'canvas', type: 'unselect' })
+        const slice = { text: selected.text, target: quoteTargetOf(whose), from: canvasSource('drawing', name, address), box: place, source, release }
+        tellFramed({ kind: 'offer', slice })
+      }
+    }
     const onMessage = (event: MessageEvent) => {
       const windows = [...elements.current].map(([frameId, element]) => [frameId, element.contentWindow] as const)
       const id = frameOf(event.source, windows)
@@ -107,6 +135,8 @@ export function LiveDrawing({ url, title, revision, reloads, arrived, onOpenInBr
         // Only this drawing loads, and always at its newest revision.
         const { url: newest, srcOf: src } = latest.current
         if (drawingOf(message.url) === drawingOf(newest)) update(loadFresh(current.current, newest, src(newest)))
+      } else if (message.type === 'selection') {
+        select(id, message.selected)
       } else {
         const frame = elements.current.get(id)
         if (!frame) return
@@ -136,6 +166,9 @@ export function LiveDrawing({ url, title, revision, reloads, arrived, onOpenInBr
   // A fresh frame that has loaded fades in over the ones under it, and then they go. The keyboard goes with it.
   const front = onScreen(frames)
   const bottom = frames.list[0]!
+  // Words selected in a frame that a fresh one replaced, or in a drawing that leaves, are not on screen any more.
+  const leaving = sourceOf(front.id)
+  useEffect(() => () => tellFramed({ kind: 'withdraw', source: leaving }), [leaving])
   useEffect(() => {
     if (front === bottom) return
     const wait = still ? 0 : FADE_S * 1000 + 60
