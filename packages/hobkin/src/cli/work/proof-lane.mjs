@@ -464,8 +464,8 @@ export async function runTestFile({ root, slug, repo, tree, path, head, bun = nu
   const at = root && slug ? treeOf(repo, head) : null;
   const ledger = { root, slug, at, mode: at ? checksMode(root, slug) : 'again' };
   const name = `test:${path}`;
-  // A whole suite of the package that passed speaks for each of its files.
-  if (!answered(ledger, [name, suiteOf('test', folder)])) {
+  // Only the file's own result answers: a whole suite that passed names no file, and can leave a folder out (098).
+  if (!answered(ledger, [name])) {
     const ran = await runWith({ runner, repo, tree, folder, path, bun });
     keep(root, slug, { check: name, tree: at, outcome: ran.outcome, head, command: ran.command, durationMs: ran.durationMs });
     if (ran.why) return ran.why;

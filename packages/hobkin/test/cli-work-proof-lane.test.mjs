@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { dirname, join } from 'node:path';
 import { setChecks, setSafety } from '../src/cli/work/build-settings.mjs';
 import { runWorkCommand } from '../src/cli/work/commands.mjs';
-import { evidenceAt, treeOf } from '../src/cli/work/evidence.mjs';
+import { evidenceAt, recordEvidence, treeOf } from '../src/cli/work/evidence.mjs';
 import { isProofWork, proofPass, proofWaits, runTestFile } from '../src/cli/work/proof-lane.mjs';
 import { pauseWork, setPrMode } from '../src/cli/work/controls.mjs';
 import { fileItem, readItems, updateItem, writeMode, writeOwnerView } from '../src/cli/work/store.mjs';
@@ -436,6 +436,25 @@ test('a candidate tree already answered is not checked again', async t => {
 
   const again = await twice('again');
   assert.deepEqual(again.runs, ['test', 'typecheck', 'test', 'typecheck'], 'with again every pass runs its own');
+});
+
+test('a whole suite that passed for the candidate, such as a paired machine\'s, does not spare a changed test file its own run', async t => {
+  t.after(() => delete process.env.LANE_RUNS);
+  const h = workspace(t);
+  process.env.LANE_RUNS = join(h.base, 'runs.txt');
+  setChecks(h.root, 'once');
+  commit(h.checkouts.api, 'package.json', '{ "type": "module", "scripts": { "test": "node --test" } }\n');
+  const pins = 'import { appendFileSync } from "node:fs";\nimport { test } from "node:test";\nappendFileSync(process.env.LANE_RUNS, "test\\n");\ntest("pins", () => {});\n';
+  proofWork(h, 'Model the schedule', { files: { ...proofFiles(), [TEST]: pins } });
+  await survey(h);
+  // The whole suite passed for this very content: it names no file, and a suite can leave a folder out.
+  const test = async asked => {
+    recordEvidence(h.root, 'api', { check: 'suite:test', tree: treeOf(asked.repo, asked.head), outcome: 'passed', source: 'pool', head: asked.head });
+    return runTestFile(asked);
+  };
+
+  assert.equal((await pass(h, { check: tools().check, test })).merged.length, 1);
+  assert.deepEqual(readFileSync(process.env.LANE_RUNS, 'utf8').trim().split('\n'), ['test'], 'the file ran itself');
 });
 
 test('a TypeScript test also has to pass its package\'s own typecheck, which Node\'s runner never asks', async t => {

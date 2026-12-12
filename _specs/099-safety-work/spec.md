@@ -46,7 +46,7 @@ Nothing is filed until the user says `hobkin work safety on`, for all of Work or
 
 ### The lane reads and keeps what is known of a commit (098 A8)
 
-- Before it runs a changed test file, the lane asks the project's ledger about the tree of the commit that would land: `known(root, slug, { tree, check: ['test:<file>', 'suite:test:<package folder>'], clean: true })`, with `suite:test` for a package at the project's top. A whole suite that passed speaks for each of its files.
+- Before it runs a changed test file, the lane asks the project's ledger about the tree of the commit that would land: `known(root, slug, { tree, check: 'test:<file>', clean: true })`. Only the file's own result answers. A whole suite that passed names no file, and can leave a folder out (098, "What CI's word is worth").
 - Before a TypeScript test's type check, it asks the same for `suite:typecheck:<package folder>`, or `suite:typecheck` at the top.
 - These are the names the build pulse records (`checksNamed` in `work/build-pulse-run.mjs`), so every reader asks and keeps the same thing.
 - It skips a run only when the answer is `passed` and the user's checks setting (`hobkin work checks`) is `once` or `hosted`. With `again`, the default, it runs everything, as before.
