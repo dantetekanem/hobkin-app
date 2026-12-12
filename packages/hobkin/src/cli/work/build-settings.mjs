@@ -1,17 +1,19 @@
 /**
- * The two choices about how Work builds and checks (097-build-pulse, 098-check-evidence), each for all of Work with a
- * project's own in its place. Which directions a do run reads: `classic` is the two prompts every run read before,
- * `pulse` is the short page with signals, and `split` puts each item in one of the two by its id. And whether a check
- * that already ran for the same content runs again: `again` is every reader running its own, `once` reads what is known
- * first, and `hosted` is `once` with no test run in the review's own checkout.
+ * The choices about how Work builds and checks (097-build-pulse, 098-check-evidence, 099-safety-work), each for all of
+ * Work with a project's own in its place. Which directions a do run reads: `classic` is the two prompts every run read
+ * before, `pulse` is the short page with signals, and `split` puts each item in one of the two by its id. Whether a
+ * check that already ran for the same content runs again: `again` is every reader running its own, `once` reads what is
+ * known first, and `hosted` is `once` with no test run in the review's own checkout. And whether a project that is not
+ * ready builds its own safety net: `on` files it work that pins what it does with tests and models.
  *
- * Both start at what Work did before, so nothing changes until the user says.
+ * Each starts at what Work did before, so nothing changes until the user says.
  */
 import { createHash } from 'node:crypto';
 import { readMode, readProject, setProjectChoice, writeMode } from './store.mjs';
 
 export const BUILD_ARMS = Object.freeze(['classic', 'pulse', 'split']);
 export const CHECK_MODES = Object.freeze(['again', 'once', 'hosted']);
+export const SAFETY_MODES = Object.freeze(['off', 'on']);
 
 function chosen(root, slug, key, allowed) {
   const own = slug ? readProject(root, slug)?.[key] : null;
@@ -50,3 +52,9 @@ export function armOf(root, slug, itemId) {
 export const checksMode = (root, slug) => chosen(root, slug, 'checks', CHECK_MODES);
 
 export const setChecks = (root, value, { slug = null } = {}) => choose(root, 'checks', CHECK_MODES, value, slug);
+
+/** Whether a project that is not ready gets safety work: the project's own choice, else Work's, else `off`. */
+export const safetyOn = (root, slug) => chosen(root, slug, 'safety', SAFETY_MODES) === 'on';
+
+/** `value` null puts a project back on what all of Work does. */
+export const setSafety = (root, value, { slug = null } = {}) => choose(root, 'safety', SAFETY_MODES, value, slug);

@@ -117,7 +117,7 @@ The user, 2026-12-11: "the review part also need understanding, there is a dupli
 - [x] S2 (A1, A2, A3, A4). The ledger and its reading rules, tests first.
 - [x] S3 (A5, A6). `work evidence`, the code host's check runs, the request's command and the switch.
 - [x] S4 (A7). The pulse writes the runs it sees.
-- [ ] S5 (A8). The proof lane reads and writes.
+- [x] S5 (A8). The proof lane reads and writes.
 - [x] S6 (A9, A10). Change Review's run at head and the carry.
 - [x] S7 (A11). `hobkin pool check`, by `085`'s rules.
 - [ ] S8 (A11). A real check on the paired machine, after its isolated runner is installed.

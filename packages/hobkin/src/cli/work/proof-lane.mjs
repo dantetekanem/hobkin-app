@@ -1,14 +1,16 @@
 import { execFile, spawn as spawnProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync } from 'node:fs';
-import { dirname, join, sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { postClientNotice } from '../client-notices.mjs';
 import { atomicJson } from '../config.mjs';
 import { newRunId, readRun } from '../proof/record.mjs';
 import { hasProof, readCfg } from '../proof/spec.mjs';
+import { checksMode, safetyOn } from './build-settings.mjs';
 import { assertLandsFirst, mergeItem, whyWorkModeWaits } from './controls.mjs';
+import { known, recordEvidence, treeOf } from './evidence.mjs';
 import { nameOf } from './names.mjs';
 import { lineOf, specName, whyNotVerified } from './proofs.mjs';
 import { chosenProjects, isGoal, ownerView, paths, readItems, readJson, readKeptJson, readMode } from './store.mjs';
@@ -22,12 +24,16 @@ import { defaultPullGh, mergeOwnPull, signedInUser } from './yolo-pulls.mjs';
  * authorization for TLA on the whole system", "this goes over yolo", "TLA work (models and proof) tasks, that work and pass, to be automerged".
  *
  * Proof work is a change that holds only TLA+ models and their cfgs under `_specs/tla/`, spec notes under `_specs/`, and test files, with at
- * least one model or cfg. None of it runs in the product, so what can go wrong is a model that does not hold or a test that fails, and those
+ * least one model, cfg or test: since 099-safety-work a change of tests alone is proof work too, so a project that is not ready can pin what
+ * it does today and land it. None of it runs in the product, so what can go wrong is a model that does not hold or a test that fails, and those
  * are what hobkin checks itself: it builds the commit that would land (the branch merged into the default branch as it stands now), checks
  * each changed model there with `hobkin proof check` (SANY, TLC with every action fired, and strict TLAPS when the spec has a proof), runs each
- * changed test file there, and only then moves the default branch to that commit. A change that touches anything else is not proof work and
- * goes the usual way. A change lands in the form it has: a local branch here, as the user's own merge of one does whatever the project's pull
- * request setting, and a change waiting on its pull request on its host, checked at its head, once the host says it may.
+ * changed test file there with its package's own runner, Node's or Bun's, and only then moves the default branch to that commit. Where the
+ * user said checks run once (098-check-evidence), a test file or a type check a clean checkout already passed for that very content is read
+ * from the project's ledger and not run again, and what the lane runs is kept there for the next reader. A change that touches anything
+ * else is not proof work and goes the usual way. A change lands in the form it has: a local branch here, as the user's own merge of one does
+ * whatever the project's pull request setting, and a change waiting on its pull request on its host, checked at its head, once the host says
+ * it may.
  *
  * The lane only adds. It lands new models, notes and tests, and edits to a model, and anything that takes something away waits for the user:
  * a deleted file, words taken out of a spec or a test, a rule taken out of a model's cfg, and a file that is a link or an executable.
@@ -83,11 +89,17 @@ export function proofParts(changed = []) {
   return { models, tests, other };
 }
 
-/** Whether a change is proof work: models, their cfgs, spec notes and tests alone, with at least one model or cfg. */
-export function isProofWork(changed = []) {
-  const { models, other } = proofParts(changed);
-  return models.length > 0 && other.length === 0;
+/**
+ * Whether a change is proof work: models, their cfgs, spec notes and tests alone, with at least one model or cfg. With `tests`, where
+ * the user turned safety work on, one test is enough too (099-safety-work).
+ */
+export function isProofWork(changed = [], { tests = false } = {}) {
+  const { models, tests: changedTests, other } = proofParts(changed);
+  return (models.length > 0 || (tests && changedTests.length > 0)) && other.length === 0;
 }
+
+/** Whether a change is proof work on a project: tests alone count only where its safety work is on. */
+export const isProofWorkOn = (root, slug, changed = []) => isProofWork(changed, { tests: safetyOn(root, slug) });
 
 // Work status asks for each waiting change's word, so the file is parsed once per version.
 const readWaits = root => readKeptJson(waitsPath(root), null)?.changes ?? {};
@@ -98,7 +110,7 @@ export const proofWaits = (root, slug, branch) => readWaits(root)[waitKey(slug, 
 
 /** For YOLO mode's own pass and report: the lane's word on a change that is proof work, or null for any other change. */
 export function proofWaitOf(root, slug, item, unit = {}) {
-  if (!isProofWork(unit.paths ?? [])) return null;
+  if (!isProofWorkOn(root, slug, unit.paths ?? [])) return null;
   return proofWaits(root, slug, item.branch) ?? NEXT_PASS;
 }
 
@@ -126,7 +138,7 @@ function candidatesOn(root, project, units) {
     // An item that waits on its pull request is read as that pull request, and any other as its local branch.
     const asPull = item.state === 'pr';
     const unit = units.find(open => open.branch === item.branch && (open.kind === 'pr') === asPull);
-    if (!unit || !isProofWork(unit.paths ?? [])) return [];
+    if (!unit || !isProofWorkOn(root, project.slug, unit.paths ?? [])) return [];
 
     seen.add(item.branch);
     return [{ project, item, unit }];
@@ -138,7 +150,7 @@ function surveyHold(root, { project, item, unit }, running) {
   if (running.some(job => job.slug === project.slug && job.item === item.id)) return 'an agent is still working on it';
   if (unit.readFailed) return 'the last survey could not read its branch in full, and the next one reads it again';
   if (unit.conflict === true) return 'it conflicts with the default branch';
-  if (unit.kind === 'pr' && unit.headHere === false) return 'its pull request\'s head is not in this repository, so its models cannot be checked';
+  if (unit.kind === 'pr' && unit.headHere === false) return 'its pull request\'s head is not in this repository, so hobkin cannot check it there';
 
   try {
     assertLandsFirst(root, project, item);
@@ -208,8 +220,8 @@ async function ruleDropped(repo, from, to, path) {
  * something away. The lane adds models, notes and tests and edits models. What a spec or a test already says, and what a model already
  * checks, is only ever taken out on the user's yes.
  */
-async function whyNotTheLanes(repo, from, to, changed) {
-  if (!isProofWork(pathsOf(changed))) return NOT_PROOF_WORK;
+async function whyNotTheLanes(repo, from, to, changed, { tests = false } = {}) {
+  if (!isProofWork(pathsOf(changed), { tests })) return NOT_PROOF_WORK;
 
   const gone = changed.find(({ deleted }) => deleted);
   if (gone) return `it deletes ${gone.path}, and a deletion waits for your yes`;
@@ -278,6 +290,13 @@ function packageOf(tree, path) {
 }
 
 const runsOnNode = manifest => Object.values(manifest?.scripts ?? {}).some(script => /\bnode\b[^|&;\n]*\s--test\b/.test(String(script)));
+// The script of a package that runs Bun's own test runner, its `test` script first, which hobkin uses where no script runs Node's.
+function bunScript(manifest) {
+  const scripts = Object.entries(manifest?.scripts ?? {}).filter(([, script]) => /\bbun\s+test\b/.test(String(script)));
+  return String((scripts.find(([name]) => name === 'test') ?? scripts[0])?.[1] ?? '') || null;
+}
+// The time that script gives each test, since Bun's own default of five seconds would fail a test the project lets run longer.
+const bunTimeout = script => /\s--timeout[=\s]+(\d+)\b/.exec(script)?.[1] ?? null;
 
 // What hobkin gives its own runs says nothing to a project's tests, and a home named there must never be theirs to write. A test runner that
 // believes it runs inside another one runs nothing and ends well, so that mark never reaches it either.
@@ -318,16 +337,40 @@ function linkInstalls(repo, tree, folder) {
   }
 }
 
-/** The tests a failed run names, as Node's TAP reporter prints them, in a few words. */
+/** The tests a failed run names, as Node's TAP reporter prints them (`not ok 1 - name`) or Bun's runner does (`(fail) name [2.00ms]`). */
 function failuresIn(output) {
   const named = String(output).split('\n')
-    .map(line => /^\s*not ok \d+ - (.+)$/.exec(line)?.[1])
+    .map(line => /^\s*not ok \d+ - (.+)$/.exec(line)?.[1] ?? /^\(fail\) (.+?)(?: \[[\d.]+m?s\])?$/.exec(line.trim())?.[1])
     .filter(Boolean);
   return [...new Set(named)].slice(0, MOST_FAILURES_SAID).join(', ');
 }
 
 /** How many tests a run counted under a word of its closing summary, such as `# pass 3`, or 0 when it gave no such line. */
 const counted = (output, word) => Number(new RegExp(`^# ${word} (\\d+)$`, 'm').exec(String(output))?.[1] ?? 0);
+/** The same count as Bun's runner closes with it, such as ` 3 pass`: its last such line, since its summary comes after anything a test says. */
+const countedByBun = (output, word) => Number([...String(output).matchAll(new RegExp(`^\\s*(\\d+) ${word}$`, 'gm'))].at(-1)?.[1] ?? 0);
+
+/**
+ * A result the lane ran, kept in the project's ledger under the name every reader asks it by, for the content it ran on (098-check-evidence).
+ * The ledger is a saving and never a gate, so a result it cannot keep only means the next reader runs it again.
+ */
+function keep(root, slug, result) {
+  if (!root || !slug || !result.tree || !result.outcome) return;
+  try {
+    recordEvidence(root, slug, { ...result, source: 'lane', by: 'proof-lane' });
+  } catch {
+    // Nothing is lost but the saving.
+  }
+}
+
+/** Whether a clean checkout already passed one of these checks for this content, and the user said a check that passed is not run again. */
+function answered({ root, slug, at, mode }, names) {
+  if (!at || mode === 'again') return false;
+  return known(root, slug, { tree: at, check: names, clean: true }).outcome === 'passed';
+}
+
+/** A whole package's check as every reader names it: `suite:<kind>` at the project's top, `suite:<kind>:<folder>` in a package. */
+const suiteOf = (kind, folder) => `suite:${kind}${folder ? `:${folder}` : ''}`;
 
 // What each package's own `typecheck` script said at a commit, so several tests of one package cost one check.
 const typechecks = new Map();
@@ -337,17 +380,21 @@ const typechecks = new Map();
  * package has no such script. Node runs a TypeScript test with its types stripped, so a test can pass there and still be one the project's
  * own check refuses. The script is the default branch's own, since a change that edits a manifest is not proof work.
  */
-async function typecheckError({ tree, folder, manifest, head }) {
+async function typecheckError({ ledger, repo, tree, folder, manifest, head }) {
   const script = manifest?.scripts?.typecheck;
   if (typeof script !== 'string' || !script.trim()) return null;
+  const name = suiteOf('typecheck', folder);
+  if (answered(ledger, [name])) return null;
 
   const key = `${tree}\0${head}\0${folder}`;
   if (typechecks.has(key)) return typechecks.get(key);
   if (typechecks.size >= MOST_TYPECHECKS_KEPT) typechecks.clear();
 
+  for (const at of withFoldersAbove(folder)) linkInstalls(repo, tree, at);
   const cwd = join(tree, folder);
   // As a package manager runs a script: with the installs' own commands on the path.
   const commands = [join(cwd, 'node_modules', '.bin'), join(tree, 'node_modules', '.bin'), process.env.PATH].join(':');
+  const started = Date.now();
   let found = null;
   try {
     await run('/bin/sh', ['-c', script], { cwd, timeout: TYPECHECK_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, env: { ...testEnv(), PATH: commands } });
@@ -355,38 +402,77 @@ async function typecheckError({ tree, folder, manifest, head }) {
     const said = String(error.stdout || error.stderr || error.message).split('\n').map(line => line.trim()).filter(Boolean);
     found = (said.find(line => /\berror\b/i.test(line)) ?? said[0] ?? 'it did not end well').slice(0, LONGEST_ERROR);
   }
+  const outcome = found ? 'failed' : 'passed';
+  keep(ledger.root, ledger.slug, { check: name, tree: ledger.at, outcome, head, command: script, durationMs: Date.now() - started });
   typechecks.set(key, found);
   return found;
 }
 
 /**
- * Runs one changed test file itself, in the lane's tree at the commit that would land, and answers why it holds the change, or null when it
- * passed. hobkin runs only what it knows how to: a test file of a package whose own scripts run Node's test runner, with the installs the
- * project's folder already has and the Node it pins. A TypeScript test also has to pass its package's own `typecheck` script, when it has
- * one. Anything else is said, and waits for the usual yes.
+ * Runs one test file with the runner its package's scripts use: Node's, with the Node the project pins, or Bun's, with the Bun the project
+ * pins or the one on the path, and the time per test its script gives. It answers how the file ended, with why it holds the change: `passed`
+ * only when the runner's own summary counted a test that passed and none that failed, since a run that ran nothing ends well too, `failed`
+ * when a test failed, and no outcome when it ran nothing or could not run at all, which is no result to keep.
  */
-export async function runTestFile({ repo, tree, path, head }) {
+async function runWith({ runner, repo, tree, folder, path, bun }) {
+  for (const at of withFoldersAbove(folder)) linkInstalls(repo, tree, at);
+  const file = folder ? path.slice(folder.length + 1) : path;
+  const pinned = join(repo, 'node_modules', '.bin', runner.name);
+  const command = runner.name === 'bun' ? bun ?? (existsSync(pinned) ? pinned : 'bun') : existsSync(pinned) ? pinned : 'node';
+  const timeout = runner.name === 'bun' ? bunTimeout(runner.script) : null;
+  const args = runner.name === 'bun'
+    ? ['test', ...(timeout ? ['--timeout', timeout] : []), `./${file}`]
+    : ['--test', '--test-reporter=tap', file];
+  const shown = [runner.name, ...args].join(' ');
+  const started = Date.now();
+  try {
+    const options = { cwd: join(tree, folder), timeout: TEST_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, env: testEnv() };
+    const { stdout, stderr } = await run(command, args, options);
+    // Bun closes with its summary, on stderr as it stands, and Node's TAP reporter on stdout.
+    const said = `${stdout}\n${stderr}`;
+    const passed = runner.name === 'bun'
+      ? countedByBun(said, 'pass') > 0 && countedByBun(said, 'fail') === 0 && countedByBun(said, 'error') === 0
+      : counted(stdout, 'pass') > 0 && counted(stdout, 'fail') === 0 && counted(stdout, 'cancelled') === 0;
+    const durationMs = Date.now() - started;
+    return passed ? { outcome: 'passed', command: shown, durationMs } : { why: `its test ${path} ran no test that passed at this commit` };
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      const missing = runner.name === 'bun' ? 'Bun' : 'Node';
+      return { why: `hobkin cannot run its test ${path} itself, since ${missing} is not installed where hobkin runs` };
+    }
+    const failed = failuresIn(`${error.stdout ?? ''}\n${error.stderr ?? ''}`.trim() || error.message);
+    const why = `its test ${path} fails at this commit${failed ? `: ${failed}` : ''}`;
+    return { outcome: 'failed', command: shown, durationMs: Date.now() - started, why };
+  }
+}
+
+/**
+ * Runs one changed test file itself, in the lane's tree at the commit that would land, and answers why it holds the change, or null when it
+ * passed. hobkin runs only what it knows how to: a test file of a package whose own scripts run Node's test runner or Bun's, with the
+ * installs the project's folder already has. A TypeScript test also has to pass its package's own `typecheck` script, when it has one.
+ * Anything else is said, and waits for the usual yes. Where the user said a check that passed is not run again, a test file or a type check
+ * that a clean checkout already passed for this very content is read from the ledger, and what runs here is kept there (098-check-evidence).
+ * `bun` names the Bun to run, for a test of a machine without one.
+ */
+export async function runTestFile({ root, slug, repo, tree, path, head, bun = null }) {
   const folder = packageOf(tree, path);
   const manifest = folder === null ? null : readJson(join(tree, folder, 'package.json'), null);
-  if (!runsOnNode(manifest)) return `hobkin cannot run its test ${path} itself, since its package does not run Node's test runner`;
+  const script = bunScript(manifest);
+  const runner = runsOnNode(manifest) ? { name: 'node' } : script ? { name: 'bun', script } : null;
+  if (!runner) return `hobkin cannot run its test ${path} itself, since its package runs neither Node's test runner nor Bun's`;
 
-  for (const at of withFoldersAbove(folder)) linkInstalls(repo, tree, at);
-
-  const pinned = join(repo, 'node_modules', '.bin', 'node');
-  const node = existsSync(pinned) ? pinned : 'node';
-  const file = folder ? path.slice(folder.length + 1) : path;
-  try {
-    const { stdout } = await run(node, ['--test', '--test-reporter=tap', file], { cwd: join(tree, folder), timeout: TEST_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, env: testEnv() });
-    // Ending well proves nothing by itself: a run that ran no test ends well too. Its own count of what passed does.
-    const passed = counted(stdout, 'pass') > 0 && counted(stdout, 'fail') === 0 && counted(stdout, 'cancelled') === 0;
-    if (!passed) return `its test ${path} ran no test that passed at this commit`;
-  } catch (error) {
-    const failed = failuresIn(error.stdout || error.stderr || error.message);
-    return `its test ${path} fails at this commit${failed ? `: ${failed}` : ''}`;
+  const at = root && slug ? treeOf(repo, head) : null;
+  const ledger = { root, slug, at, mode: at ? checksMode(root, slug) : 'again' };
+  const name = `test:${path}`;
+  // A whole suite of the package that passed speaks for each of its files.
+  if (!answered(ledger, [name, suiteOf('test', folder)])) {
+    const ran = await runWith({ runner, repo, tree, folder, path, bun });
+    keep(root, slug, { check: name, tree: at, outcome: ran.outcome, head, command: ran.command, durationMs: ran.durationMs });
+    if (ran.why) return ran.why;
   }
 
   if (!TYPED_TEST.test(path)) return null;
-  const refused = await typecheckError({ tree, folder, manifest, head });
+  const refused = await typecheckError({ ledger, repo, tree, folder, manifest, head });
   return refused ? `its package's typecheck fails at this commit: ${refused}` : null;
 }
 
@@ -436,12 +522,16 @@ async function verify({ root, project, item, repo, candidate, changed, check, te
   return { runs, tests };
 }
 
-function mergeMessage({ item, unit }, models) {
+/** What a proof change is named for: its models, or its tests when it has none. */
+const namedFor = ({ models, tests }) => (models.length ? models.map(modelName) : tests.map(path => basename(path)));
+
+function mergeMessage({ item, unit }, parts) {
   return [
-    `Merge verified proof: ${models.map(modelName).join(', ')}`,
+    `Merge verified proof: ${namedFor(parts).join(', ')}`,
     '',
     `From ${unit.branch}, for "${item.title}" (${item.id}).`,
-    'hobkin checked this commit itself before it landed: each model with SANY and TLC, its proof with strict TLAPS, and each changed test.',
+    'hobkin checked this commit itself before it landed: each model with SANY and TLC, its proof with strict TLAPS, and each changed test,'
+      + ' run on this content here or by a clean checkout.',
   ].join('\n');
 }
 
@@ -455,7 +545,7 @@ async function landBranchWork(root, { project, item, unit }, { check, test, now 
   if (head !== unit.sha) return { why: 'its branch moved since the last survey, and the next one reads it again' };
   if (await isMerged(repo, head, tip)) return { why: 'the default branch already holds it, and the next survey closes it' };
 
-  const message = mergeMessage({ item, unit }, proofParts(unit.paths).models);
+  const message = mergeMessage({ item, unit }, proofParts(unit.paths));
   const candidate = await mergeCandidate({ repo, tip, head, message }).catch(error => {
     if (error.message === 'conflict') return null;
     throw error;
@@ -463,7 +553,7 @@ async function landBranchWork(root, { project, item, unit }, { check, test, now 
   if (!candidate) return { why: 'it conflicts with the default branch' };
 
   const changed = await changeAt(repo, tip, candidate);
-  const notOurs = await whyNotTheLanes(repo, tip, candidate, changed);
+  const notOurs = await whyNotTheLanes(repo, tip, candidate, changed, { tests: safetyOn(root, project.slug) });
   if (notOurs) return { why: notOurs };
 
   const checked = await verify({ root, project, item, repo, candidate, changed, check, test });
@@ -477,21 +567,26 @@ async function landBranchWork(root, { project, item, unit }, { check, test, now 
   }
 }
 
-/** A change waiting on its own pull request: its models are checked at its head, and its host, read again, merges it once every check passed. */
-async function landPullWork(root, { project, item, unit }, { check, gh, user, now }) {
+/**
+ * A change waiting on its own pull request: its models are checked at its head, or its tests run there when it has no model, and its host,
+ * read again, merges it once every check passed.
+ */
+async function landPullWork(root, { project, item, unit }, { check, test, gh, user, now }) {
   const repo = project.path ?? paths(root, project.slug).clone;
   const base = await defaultBranch(repo);
   const start = await gitOrNothing(repo, 'merge-base', unit.sha, base);
   if (!start) return { why: 'its pull request\'s start on the default branch could not be read' };
 
   const changed = await changeAt(repo, start, unit.sha);
-  const notOurs = await whyNotTheLanes(repo, start, unit.sha, changed);
+  const notOurs = await whyNotTheLanes(repo, start, unit.sha, changed, { tests: safetyOn(root, project.slug) });
   if (notOurs) return { why: notOurs };
 
-  // Its tests are its host's checks, which the merge below waits for, so only its models are checked here.
+  // Its tests are its host's checks, which the merge below waits for, so a change with a model has only its models checked here. A change of
+  // tests alone has no model, so hobkin runs its tests itself at its head: the host's word is never the only one.
   const itsTests = pathsOf(changed).filter(path => TEST.test(path));
-  const itsModels = changed.filter(({ path }) => !TEST.test(path));
-  const checked = await verify({ root, project, item, repo, candidate: unit.sha, changed: itsModels, check, test: async () => null });
+  const withAModel = proofParts(pathsOf(changed)).models.length > 0;
+  const own = withAModel ? { changed: changed.filter(({ path }) => !TEST.test(path)), test: async () => null } : { changed, test };
+  const checked = await verify({ root, project, item, repo, candidate: unit.sha, ...own, check });
   if (checked.why) return checked;
 
   // A draft is its run's word that more was to come. Its models passed hobkin's own check, so it is made ready, as the user's own merge
@@ -543,7 +638,9 @@ function recordLanded(root, entry) {
 
 /** One line in Chat for what landed on a project in a pass, however many changes that was. */
 function tell(root, project, landed, now) {
-  const named = landed.slice(0, MOST_NAMED).map(({ runs }) => runs.map(({ spec }) => modelName(spec)).join(', ')).join(', ');
+  const named = landed.slice(0, MOST_NAMED)
+    .map(({ runs = [], tests = [] }) => namedFor({ models: runs.map(({ spec }) => spec), tests }).join(', '))
+    .join(', ');
   const more = landed.length > MOST_NAMED ? ` and ${landed.length - MOST_NAMED} more` : '';
   const count = landed.length === 1 ? '1 verified proof change' : `${landed.length} verified proof changes`;
   const line = `Landed ${count} on ${nameOf(project)} by itself, each checked by hobkin on the commit that landed: ${named}${more}. Nothing was pushed.`;

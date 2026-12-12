@@ -29,8 +29,9 @@ import { nameOf } from './names.mjs';
 import { watchPile } from './pairs.mjs';
 import { countsAgainst, ideasWanted, planWork, skipsTheHour } from './plan.mjs';
 import { checkChangeModels, recheckModels } from './proof-checks.mjs';
-import { isProofWork, proofPass } from './proof-lane.mjs';
+import { isProofWorkOn, proofPass } from './proof-lane.mjs';
 import { reviewDue, reviewMessage, reviewView } from './review.mjs';
+import { fileSafetyWork } from './safety.mjs';
 import { readSignals } from './signals.mjs';
 import {
   answerCancel, chosenProjects, currentRequest, declinedToday, DISCOVERY_EVERY_MS, followUsage, foldersLeft, hasWorkToShow, isGoal, issueMode, itemTree, landing, levels, nextDiscoveryAt, paths, pendingCancels,
@@ -513,6 +514,12 @@ export class WorkDirector {
       .then(() => regular ? openReadinessPulls(this.root, { now: this.now(), ...(this.gh ? { gh: this.gh } : {}) }) : [])
       .then(opened => {
         if (opened.length) this.onChange();
+      })
+      .catch(() => {})
+      // Safety work where the user turned it on, on each code project that is not ready, YOLO mode on or off (`safety.mjs`).
+      .then(() => (regular ? fileSafetyWork(this.root, { now: this.now() }) : []))
+      .then(filed => {
+        if (filed.length) this.onChange();
       })
       .catch(() => {})
       // hobkin's own check of each model of a finished change that no run speaks for at its head, YOLO mode on or off. Only one check runs at
@@ -1076,7 +1083,7 @@ export class WorkDirector {
     const tip = await landingTip(repo, await defaultBranch(repo));
     if (!tip) return;
     const changed = await gitOrNothing(repo, '-c', 'core.quotePath=false', 'diff', '--no-renames', '--name-only', `${tip}...refs/heads/${branch}`);
-    if (!isProofWork(changed.split('\n').filter(Boolean))) return;
+    if (!isProofWorkOn(this.root, slug, changed.split('\n').filter(Boolean))) return;
     this.proofsDue.add(slug);
     this.proofItems.add(`${slug}:${item}`);
   }

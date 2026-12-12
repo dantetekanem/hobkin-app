@@ -31,6 +31,7 @@ import { finishesWork, holdingOf, MAX_RUNS_A_DAY, MAX_RUNS_AT_ONCE, planWork, ro
 import { assertState, attentionView, closingItems, itemCounts, itemsView, landingList, projectsView, prView, queueView, readyItems, runningView, searchView, statusView, watchingView } from './reads.mjs';
 import { reviewView } from './review.mjs';
 import { readRunGuide, recordGuideRun } from './run-guide.mjs';
+import { safetyCommand } from './safety.mjs';
 import { readSignals, recordSignals, signalGaps } from './signals.mjs';
 import {
   agentStates, chooseAutoPick, currentRequest, fileItem, folderSearched, isGoal, issueMode, landing, MAX_AGENTS, nextDiscoveryAt, nextLookAt, noteDiscovery, ownerView, paths, priorityOf, proposeProject,
@@ -84,6 +85,7 @@ Change, printing ok and message. Project: name, slug or path. Item: id start.
   auto, reviews, ship [on|off]         auto-pick; reviews (unused); ship first
   agents <1-100>, tokens <number>      agents at once; the daily token limit
   build classic|pulse|split, checks again|once|hosted [--project P]
+  safety off|on [--project P]  tests and models for a project not yet ready
   allow [number|no], reset             a yes for today; forget all, while off
 Used by agents inside a run, with JSON on stdin:
   item, signals, watch <project>       an item or finished branch; a look's find
@@ -534,6 +536,7 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
     case 'proofs': return proofsCommand(root, args, { gh, proofTools });
     case 'build': return buildCommand(root, args);
     case 'checks': return checksCommand(root, args);
+    case 'safety': return safetyCommand(root, args);
     case 'evidence': return evidenceCommand(root, args, gh ? { gh } : {});
     case 'pulse': return pulseCommand(root, args);
     case 'deployed': {
