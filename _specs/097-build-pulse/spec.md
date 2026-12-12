@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["011-work", "015-specs-in-projects", "050-tla-proofs", "068-run-guide", "070-load-skill"],
-  "updated": "2026-12-11"
+  "updated": "2026-12-12"
 }
 ---
 # Build pulse: short directions, and signals at the moment they matter
@@ -129,7 +129,8 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 
 - Blocking a tool call for any reason.
 - Changing what Change Review scores or how a change lands.
-- Session jobs, durable hobkins, looks and Ludicrous mode. They keep their directions.
+- Session jobs, durable hobkins, looks and Ludicrous mode. They keep their directions. A pulse for session jobs comes later: they build most of what the user asks for in Chat.
+- A pulse on Claude Code. A do run there reads the same directions as on Pi, but nothing watches its tool calls yet. A `PostToolUse` hook could, later.
 - A plan the agent must file before editing.
 
 ## Acceptance
@@ -174,15 +175,13 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 
 ## Steps
 
-- [ ] S1 (A17). The model of the pulse, `_specs/tla/work/BuildPulse.tla`, with its inductive proof.
-- [ ] S2 (A5, A6, A7, A8, A9, A10, A11). The pulse module and what it reads a tool call as, tests first.
-- [ ] S3 (A12, A13). The Pi extension and the card file.
-- [ ] S4 (A1, A2, A3, A4). The directions in parts, the guides, and the classic arm unchanged.
-- [ ] S5 (A14, A15). The arms: `work build`, the split, the record, and `work pulse`.
-- [ ] S6 (A16). The same directions on Claude Code and Antigravity.
-- [ ] S7 (A1 to A15). One real do run in each arm on a sample project, compared.
-- [ ] S8. The pulse on Claude Code through a PostToolUse hook.
-- [ ] S9. The pulse for session jobs, which build most of what the user asks for in Chat.
+- [x] S1 (A17). The model of the pulse, `_specs/tla/work/BuildPulse.tla`, with its inductive proof.
+- [x] S2 (A5, A6, A7, A8, A9, A10, A11). The pulse module and what it reads a tool call as, tests first.
+- [x] S3 (A12, A13). The Pi extension and the card file.
+- [x] S4 (A1, A2, A3, A4). The directions in parts, the guides, and the classic arm unchanged.
+- [x] S5 (A14, A15). The arms: `work build`, the split, the record, and `work pulse`.
+- [x] S6 (A16). The same directions on Claude Code and Antigravity.
+- [ ] S7 (A14, A15). One real do run in each arm on a sample project, compared.
 
 ## Open questions
 

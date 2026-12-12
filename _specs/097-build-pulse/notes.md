@@ -53,7 +53,7 @@ Each score is out of 10. "Before" is today's directions. "After" is the pulse ar
 | Understood | 4 | 6 | The card names the spec, and the description is part of every item. |
 | The whole agency | 3 | 6 | "You are one of many" is on the page, and a file another unfinished branch changes names that item at the first edit. |
 | Review not re-running CI | 3 | 7 with `once` | Spec 098: a check that passed for the same content is not run again. It is off by default. |
-| The user's external machines | 2 | 5 | A named check on a paired machine (098 B11). A real one waits on Podman on the worker. |
+| The user's external machines | 2 | 5 | A named check on a paired machine (098 A11). A real one waits on Podman on the worker. |
 
 ## What the field says, in eight positions
 
@@ -232,6 +232,6 @@ The links were read on 2026-12-11. A few dates are inferred where the page gave 
 - **Seen and felt.** Their detection is pattern-based: a command that looks at the app, a recorded run of the run guide.
 - **Red and green.** They are not tied to the same test. A red in one file and a green in another fill Tested.
 - **Old records.** Pulse records stay in `work/<project>/pulse/`, and nothing prunes them yet.
-- **Other engines.** Runs on Claude Code and Antigravity read the same directions but have no pulse yet (S8), so the comparison counts them as not watched.
-- **Chat.** Session jobs, which build most of what the user asks for in Chat, are not covered (S9).
+- **Other engines.** Runs on Claude Code and Antigravity read the same directions but have no pulse yet (see Out of scope), so the comparison counts them as not watched.
+- **Chat.** Session jobs, which build most of what the user asks for in Chat, are not covered yet (see Out of scope).
 - **The scores.** "After" scores are judgments. The A/B on real items decides whether the pulse arm finishes more, faster or cheaper.

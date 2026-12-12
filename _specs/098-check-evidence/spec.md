@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["011-work", "032-change-review", "050-tla-proofs", "085-compute-pool", "087-review-test-coverage", "097-build-pulse"],
-  "updated": "2026-12-11"
+  "updated": "2026-12-12"
 }
 ---
 # Check evidence: a check that ran for a commit is not run again
@@ -83,44 +83,44 @@ The user, 2026-12-11: "the review part also need understanding, there is a dupli
 
 ## Acceptance
 
-- B1. A result written for a tree is read back for any commit with that tree, and for no other.
-- B2. A check that was skipped, cancelled, neutral or has not ended reads as unknown.
-- B3. When one source a reader takes says failed and another says passed for the same tree and check, the answer is failed. The newest result of a source replaces its older one.
-- B4. A reader that takes only clean sources gets unknown where only the agent's own run passed.
-- B5. `hobkin work evidence <project> <commit>` prints each check known at that commit with its outcome, source and time, from the ledger and from the code host's check runs there, and writes the host's finished ones under the commit's tree.
-- B6. A do run's request carries `work.commands.evidence`, and its directions in the `pulse` arm say to read it before the suite and to let a pull request's checks be the suite's run.
-- B7. The pulse writes each test, type check and lint run it sees with the tree of the files as they were.
-- B8. With `once`, the proof lane's second pass over a candidate tree it already answered runs no type check and no test file, also after a restart. With `again` it runs them as today.
-- B9. With `once`, Change Review does not run at head a test file CI ran and passed at that commit, says where it passed, and still runs its probes. With `hosted` it runs no test and says so. With `again` it runs as today.
-- B10. With `once`, the review's carry runs no test at a new commit whose CI passed.
-- B11. `hobkin pool check` returns a named check's exit code, bounded output, duration, commit and tree from a worker's isolated runner, and writes it to the ledger as `pool`. A worker without the runner, or a name it does not allow, refuses.
-- B12. The model of the ledger holds with every action fired, and TLAPS proves that a clean reader's pass is of a tree where the check passes, that nothing lands on a pass for another tree, that a reader runs a check only when it did not read a pass for that tree, and that it runs a tree a second time only when a clean checkout said it failed there.
+- A1. A result written for a tree is read back for any commit with that tree, and for no other.
+- A2. A check that was skipped, cancelled, neutral or has not ended reads as unknown.
+- A3. When one source a reader takes says failed and another says passed for the same tree and check, the answer is failed. The newest result of a source replaces its older one.
+- A4. A reader that takes only clean sources gets unknown where only the agent's own run passed.
+- A5. `hobkin work evidence <project> <commit>` prints each check known at that commit with its outcome, source and time, from the ledger and from the code host's check runs there, and writes the host's finished ones under the commit's tree.
+- A6. A do run's request carries `work.commands.evidence`, and its directions in the `pulse` arm say to read it before the suite and to let a pull request's checks be the suite's run.
+- A7. The pulse writes each test, type check and lint run it sees with the tree of the files as they were.
+- A8. With `once`, the proof lane's second pass over a candidate tree it already answered runs no type check and no test file, also after a restart. With `again` it runs them as today.
+- A9. With `once`, Change Review does not run at head a test file CI ran and passed at that commit, says where it passed, and still runs its probes. With `hosted` it runs no test and says so. With `again` it runs as today.
+- A10. With `once`, the review's carry runs no test at a new commit whose CI passed.
+- A11. `hobkin pool check` returns a named check's exit code, bounded output, duration, commit and tree from a worker's isolated runner, and writes it to the ledger as `pool`. A worker without the runner, or a name it does not allow, refuses.
+- A12. The model of the ledger holds with every action fired, and TLAPS proves that a clean reader's pass is of a tree where the check passes, that nothing lands on a pass for another tree, that a reader runs a check only when it did not read a pass for that tree, and that it runs a tree a second time only when a clean checkout said it failed there.
 
 ## Proof
 
-- B1. `packages/hobkin/test/cli-work-evidence.test.mjs` › "a result is read back for its tree and for no other"
-- B2. `packages/hobkin/test/cli-work-evidence.test.mjs` › "a skipped, cancelled, neutral or unfinished check is unknown"
-- B3. `packages/hobkin/test/cli-work-evidence.test.mjs` › "failed wins across sources, and the newest wins within one"
-- B4. `packages/hobkin/test/cli-work-evidence.test.mjs` › "a clean reader does not take the agent's own run"
-- B5. `packages/hobkin/test/cli-work-evidence.test.mjs` › "work evidence prints what is known at a commit and keeps the host's results"
-- B6. `packages/hobkin/test/cli-build-directions.test.mjs` › "the pulse arm's directions read evidence before the suite"
-- B7. `packages/hobkin/test/cli-build-pulse-extension.test.mjs` › "a check the run made is written with its tree"
-- B8. `packages/hobkin/test/cli-work-proof-lane.test.mjs` › "a candidate tree already answered is not checked again"
-- B9. `packages/change-review/test/proof.test.ts` › "a test file CI passed at head is not run again, and its probes still run"
-- B10. `host/test/review-carry.test.ts` › "a new commit whose CI passed carries with no test run"
-- B11. `packages/hobkin/test/pool-check.test.mjs` › "a named check returns its exit code, output and tree, and is kept as pool evidence"
-- B12. check: `hobkin proof check _specs/tla/work/CheckEvidence.tla --head <head>` ends `holds` with `counts: true` and `proof.proved: true`.
+- A1. `packages/hobkin/test/cli-work-evidence.test.mjs` › "a result is read back for its tree and for no other"
+- A2. `packages/hobkin/test/cli-work-evidence.test.mjs` › "a skipped, cancelled, neutral or unfinished check is unknown"
+- A3. `packages/hobkin/test/cli-work-evidence.test.mjs` › "failed wins across sources, and the newest wins within one"
+- A4. `packages/hobkin/test/cli-work-evidence.test.mjs` › "a clean reader does not take the agent's own run"
+- A5. `packages/hobkin/test/cli-work-evidence.test.mjs` › "work evidence prints what is known at a commit and keeps the host's results"
+- A6. `packages/hobkin/test/cli-build-directions.test.mjs` › "the pulse arm's directions read evidence before the suite"
+- A7. `packages/hobkin/test/cli-build-pulse-extension.test.mjs` › "a check the run made is written with its tree"
+- A8. `packages/hobkin/test/cli-work-proof-lane.test.mjs` › "a candidate tree already answered is not checked again"
+- A9. `packages/change-review/test/proof.test.ts` › "a test file CI passed at head is not run again, and its probes still run"
+- A10. `host/test/review-carry.test.ts` › "a new commit whose CI passed carries with no test run"
+- A11. `packages/hobkin/test/pool-check.test.mjs` › "a named check returns its exit code, output and tree, and is kept as pool evidence"
+- A12. check: `hobkin proof check _specs/tla/work/CheckEvidence.tla --head <head>` ends `holds` with `counts: true` and `proof.proved: true`.
 
 ## Steps
 
-- [ ] S1 (B12). The model of the ledger, `_specs/tla/work/CheckEvidence.tla`, with its inductive proof.
-- [ ] S2 (B1, B2, B3, B4). The ledger and its reading rules, tests first.
-- [ ] S3 (B5, B6). `work evidence`, the code host's check runs, the request's command and the switch.
-- [ ] S4 (B7). The pulse writes the runs it sees.
-- [ ] S5 (B8). The proof lane reads and writes.
-- [ ] S6 (B9, B10). Change Review's run at head and the carry.
-- [ ] S7 (B11). `hobkin pool check`, by `085`'s rules.
-- [ ] S8 (B11). A real check on the paired machine, after its isolated runner is installed.
+- [ ] S1 (A12). The model of the ledger, `_specs/tla/work/CheckEvidence.tla`, with its inductive proof.
+- [x] S2 (A1, A2, A3, A4). The ledger and its reading rules, tests first.
+- [x] S3 (A5, A6). `work evidence`, the code host's check runs, the request's command and the switch.
+- [x] S4 (A7). The pulse writes the runs it sees.
+- [ ] S5 (A8). The proof lane reads and writes.
+- [x] S6 (A9, A10). Change Review's run at head and the carry.
+- [ ] S7 (A11). `hobkin pool check`, by `085`'s rules.
+- [ ] S8 (A11). A real check on the paired machine, after its isolated runner is installed.
 
 ## Open questions
 
