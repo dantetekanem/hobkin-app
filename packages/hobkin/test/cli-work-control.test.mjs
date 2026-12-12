@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { main } from '../src/cli/main.mjs';
+import { buildSetting, checksMode, safetyOn } from '../src/cli/work/build-settings.mjs';
 import {
   chooseProject, dropProject, fileItem, paths, prFile, proposeProject, readItems, readMode, readProject, readProjects, pendingCancels, recordTokens, updateItem, writeMode, writeOwnerView, writeState,
 } from '../src/cli/work/store.mjs';
@@ -1426,6 +1427,26 @@ test('an unknown name fails and changes nothing', async t => {
   }
   assert.deepEqual(readProjects(root).map(({ state }) => state), ['chosen']);
   assert.equal(existsSync(paths(root, 'nowhere').directory), false);
+});
+
+test('how Work builds, checks and pins a project is set for one project from the command line, and the comparison takes its days', async t => {
+  const root = home(t);
+  chooseProject(root, '/repos/api', 'critical');
+
+  for (const [command, value] of [['build', 'split'], ['checks', 'once'], ['safety', 'on']]) {
+    const set = await hobkin(root, command, value, '--project', 'api');
+    assert.equal(set.code, 0, `${command} ${value} --project api: ${set.text}`);
+    assert.equal(set.json.ok, true);
+  }
+  assert.equal(buildSetting(root, 'api'), 'split');
+  assert.equal(buildSetting(root, null), 'classic', 'all of Work stays as it was');
+  assert.equal(checksMode(root, 'api'), 'once');
+  assert.equal(safetyOn(root, 'api'), true);
+  assert.equal(safetyOn(root, null), false);
+
+  const compared = await hobkin(root, 'pulse', '--project', 'api', '--days', '7');
+  assert.equal(compared.code, 0, compared.text);
+  assert.equal(compared.json.ok, true);
 });
 
 // Help.
