@@ -211,48 +211,66 @@ test('check runs of one name are one check: a failure in any is its result, and 
   }
 });
 
-test("a pull request's workflow tested it merged with its base: its result is the commit's only where the commit holds that base", async t => {
+test("a pull request's workflow run tested a merge with a base GitHub does not name, so its result is never the commit's", async t => {
   const { root, checkout } = workspace(t);
   const base = git(checkout, 'rev-parse', 'HEAD');
   commit(checkout, 'more.mjs', 'export const more = 1;\n', 'More');
   const head = git(checkout, 'rev-parse', 'HEAD');
   const tree = treeOf(checkout, head);
   const actions = (name, suite, conclusion = 'success') => ({ name, status: 'completed', conclusion, head_sha: head, html_url: `https://example.com/runs/${name}`, app: { slug: 'github-actions' }, check_suite: { id: suite } });
+  // The base a run lists is the pull request's own, which can be older than the one GitHub merged it with.
   const flow = (suite, event, bases = []) => ({ id: suite * 10, check_suite_id: suite, event, head_sha: head, pull_requests: bases.map((sha, index) => ({ number: index + 1, base: { ref: 'main', sha } })) });
   const asked = [];
   const gh = async args => {
     const path = args.join(' ');
     asked.push(path);
-    if (path.includes('/check-runs')) return JSON.stringify({ total_count: 7, check_runs: [
-      actions('held', 11),
-      actions('not-held', 12),
+    if (path.includes('/check-runs')) return JSON.stringify({ total_count: 6, check_runs: [
+      actions('merged', 11),
+      actions('reviewed', 12),
       actions('pushed', 13, 'failure'),
       actions('target', 14),
-      actions('fork', 15),
       actions('lost', 16),
       { name: 'external', status: 'completed', conclusion: 'success', head_sha: head, html_url: 'https://example.com/runs/external', app: { slug: 'circleci-checks' } },
     ] });
-    if (path.includes('/actions/runs')) return JSON.stringify({ total_count: 5, workflow_runs: [
+    if (path.includes('/actions/runs')) return JSON.stringify({ total_count: 4, workflow_runs: [
       flow(11, 'pull_request', [base]),
-      flow(12, 'pull_request', ['f'.repeat(40)]),
+      flow(12, 'pull_request_review', [base]),
       flow(13, 'push'),
       flow(14, 'pull_request_target', [base]),
-      flow(15, 'pull_request'),
     ] });
     throw Error(`not asked for: ${path}`);
   };
 
   const view = await runWorkCommand(root, ['evidence', 'api', head], null, { gh });
 
-  assert.deepEqual(view.checks.map(({ check, outcome }) => [check, outcome]), [['ci:external', 'passed'], ['ci:held', 'passed'], ['ci:pushed', 'failed']]);
+  assert.deepEqual(view.checks.map(({ check, outcome }) => [check, outcome]), [['ci:external', 'passed'], ['ci:pushed', 'failed']]);
   assert.deepEqual(view.unknown, [
-    'not-held (success: merged with a base this commit does not hold)',
+    'merged (success: a pull request merged with its base, which GitHub does not name)',
+    'reviewed (success: a pull request merged with its base, which GitHub does not name)',
     'target (success: pull_request_target runs on its base)',
-    'fork (success: merged with a base hobkin cannot see)',
     'lost (success: its workflow run could not be read)',
   ]);
-  assert.equal(known(root, 'api', { tree, check: 'ci:not-held', clean: true }).outcome, 'unknown', 'nothing of it is kept under this tree');
+  assert.equal(known(root, 'api', { tree, check: 'ci:merged', clean: true }).outcome, 'unknown', 'nothing of it is kept under this tree');
   assert.ok(asked.some(path => path.includes(`actions/runs?head_sha=${head}`)), 'the workflow runs are read at the commit');
+});
+
+test('a run hobkin cannot place keeps a pass of its name from being kept, and so does a list of runs longer than was read', async t => {
+  const { root, checkout } = workspace(t);
+  const head = git(checkout, 'rev-parse', 'HEAD');
+  const run = (name, conclusion, more = {}) => ({ name, status: 'completed', conclusion, head_sha: head, html_url: `https://example.com/runs/${name}/${conclusion}`, ...more });
+  // Two runs named test: another app's pass, and an Actions failure whose workflow run is not among those read.
+  const placed = async args => args.join(' ').includes('/check-runs')
+    ? JSON.stringify({ total_count: 2, check_runs: [run('test', 'success'), run('test', 'failure', { app: { slug: 'github-actions' }, check_suite: { id: 99 } })] })
+    : JSON.stringify({ total_count: 0, workflow_runs: [] });
+  const view = await runWorkCommand(root, ['evidence', 'api', head], null, { gh: placed });
+  assert.deepEqual(view.checks, []);
+  assert.deepEqual(view.unknown, ['test (failure: its workflow run could not be read)']);
+
+  // The host lists more runs than one read holds: a failure among those read is kept, and a pass is not.
+  const longer = async () => JSON.stringify({ total_count: 150, check_runs: [run('lint', 'success'), run('build', 'failure')] });
+  const partial = await runWorkCommand(root, ['evidence', 'api', head], null, { gh: longer });
+  assert.deepEqual(partial.checks.map(({ check, outcome }) => [check, outcome]), [['ci:build', 'failed']]);
+  assert.match(partial.host, /more check runs than were read/);
 });
 
 test("a workflow on push and on pull_request names one check twice: the push's run answers for the commit, whatever the merge said", async t => {
@@ -269,7 +287,7 @@ test("a workflow on push and on pull_request names one check twice: the push's r
   const view = await runWorkCommand(root, ['evidence', 'api', head], null, { gh });
 
   assert.deepEqual(view.checks.map(({ check, outcome, url }) => [check, outcome, url]), [['ci:test', 'passed', 'https://example.com/runs/21']]);
-  assert.deepEqual(view.unknown, ['test (failure: merged with a base this commit does not hold)'], 'the merge that failed is still named');
+  assert.deepEqual(view.unknown, ['test (failure: a pull request merged with its base, which GitHub does not name)'], 'the merge that failed is still named');
 });
 
 test('checks are run again until the user says once, for all of Work or one project', async t => {

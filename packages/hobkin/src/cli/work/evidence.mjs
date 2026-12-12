@@ -159,12 +159,18 @@ export function workingTree(cwd) {
 
 const MOST_RUNS = 100;
 const HOST_TIMEOUT_NOTE = 'The code host\'s checks could not be read, so this is what hobkin already knew.';
+const MORE_RUNS_NOTE = 'The code host lists more check runs than were read, so only failures were kept from them.';
 
-/** The host's check runs at one commit, as gh gives them. Null when they cannot be read or the answer is not what GitHub sends. */
+/**
+ * The host's check runs at one commit, as gh gives them, and whether they are all of them. Null when they cannot be
+ * read or the answer is not what GitHub sends.
+ */
 async function checkRunsAt(repo, commit, gh) {
   try {
     const data = JSON.parse(await gh(['api', '--method', 'GET', `repos/{owner}/{repo}/commits/${commit}/check-runs?per_page=${MOST_RUNS}`], repo));
-    return Array.isArray(data?.check_runs) ? data.check_runs.filter(run => run && typeof run.name === 'string' && run.name && run.head_sha === commit) : null;
+    if (!Array.isArray(data?.check_runs)) return null;
+    const all = Number.isSafeInteger(data.total_count) && data.total_count <= data.check_runs.length;
+    return { runs: data.check_runs.filter(run => run && typeof run.name === 'string' && run.name && run.head_sha === commit), all };
   } catch {
     return null;
   }
@@ -181,66 +187,58 @@ async function workflowRunsAt(repo, commit, gh) {
   }
 }
 
-/** Whether `commit` holds `base`: then its pull request merged with that base is the commit's own content. */
-function holds(repo, base, commit) {
-  try {
-    gitText(repo, ['merge-base', '--is-ancestor', base, commit]);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 const isActions = run => run.app?.slug === 'github-actions';
 
 /**
- * Why a check run tested other content than the commit it is filed under, or null when it tested the commit. A GitHub
- * Actions workflow a pull request started checks out the pull request merged with its base (spec 098), so its result
- * is the commit's only when the commit holds each base it names; one started by `pull_request_target` runs on the base.
- * Any other check run is its app's word for the commit it names.
+ * Where a check run ran, by what started it: `own` on the commit it is filed under, `elsewhere` on other content, or
+ * `unplaced` when that cannot be read. A GitHub Actions workflow a pull request started checks out the pull request
+ * merged with its base as that base was then, which the API does not name: the base a run lists is the pull request's
+ * own, which can be older (spec 098). So such a run is never the commit's, and one started by `pull_request_target`
+ * runs on the base. Any other check run is its app's word for the commit it names.
  */
-function testedElsewhere(repo, commit, run, flows) {
-  if (!isActions(run)) return null;
+function placeOf(run, flows) {
+  if (!isActions(run)) return { place: 'own' };
   const flow = flows?.get(run.check_suite?.id);
-  if (!flow) return 'its workflow run could not be read';
-  if (flow.event === 'pull_request_target') return 'pull_request_target runs on its base';
-  if (!flow.event.startsWith('pull_request')) return null;
-  const bases = (Array.isArray(flow.pull_requests) ? flow.pull_requests : []).map(pull => pull?.base?.sha);
-  if (!bases.length || !bases.every(sha => typeof sha === 'string' && /^[0-9a-f]{40}$/.test(sha))) return 'merged with a base hobkin cannot see';
-  return bases.every(sha => holds(repo, sha, commit)) ? null : 'merged with a base this commit does not hold';
+  if (!flow) return { place: 'unplaced', why: 'its workflow run could not be read' };
+  if (flow.event === 'pull_request_target') return { place: 'elsewhere', why: 'pull_request_target runs on its base' };
+  if (flow.event.startsWith('pull_request')) return { place: 'elsewhere', why: 'a pull request merged with its base, which GitHub does not name' };
+  return { place: 'own' };
 }
 
 /**
  * What is known at one commit: the ledger's results for its tree, after the code host's finished check runs there were
  * read and kept under that tree. Check runs of one name are one check: failed when one of them failed on the commit's
- * content, passed when every one of them that tested that content passed. A run that says nothing of the commit, such as
- * one unfinished or one of the pull request merged with a base it does not hold, is listed under `unknown` with why, and
- * a check with such a run of the commit's own is not kept as passed.
+ * content; passed when every one of them that ran on that content passed, none could not be placed, and the host's list
+ * was read whole. A run that says nothing of the commit, such as one unfinished or one of a pull request's merge, is
+ * listed under `unknown` with why.
  */
 export async function evidenceView(root, { slug, repo, revision, gh, now = Date.now() }) {
   const commit = commitOf(repo, revision);
   if (!commit) throw Error(`No such commit in ${slug}: ${revision}.`);
   const tree = treeOf(repo, commit);
-  const runs = gh ? await checkRunsAt(repo, commit, gh) : null;
-  const flows = runs?.some(isActions) ? await workflowRunsAt(repo, commit, gh) : null;
+  const read = gh ? await checkRunsAt(repo, commit, gh) : null;
+  const runs = read?.runs ?? [];
+  const flows = runs.some(isActions) ? await workflowRunsAt(repo, commit, gh) : null;
   const unknown = [];
   const byName = new Map();
-  for (const run of runs ?? []) {
-    const elsewhere = testedElsewhere(repo, commit, run, flows);
-    const outcome = elsewhere ? null : outcomeOfCheckRun(run);
+  for (const run of runs) {
+    const { place, why } = placeOf(run, flows);
+    const outcome = place === 'own' ? outcomeOfCheckRun(run) : null;
     const said = run.status === 'completed' ? run.conclusion ?? 'no conclusion' : run.status;
-    if (!outcome) unknown.push(`${run.name} (${elsewhere ? `${said}: ${elsewhere}` : said})`);
+    if (!outcome) unknown.push(`${run.name} (${why ? `${said}: ${why}` : said})`);
     const check = `ci:${run.name}`.slice(0, MOST_CHECK);
-    byName.set(check, [...(byName.get(check) ?? []), { run, outcome, own: !elsewhere }]);
+    byName.set(check, [...(byName.get(check) ?? []), { run, outcome, place }]);
   }
   for (const [check, said] of byName) {
-    const own = said.filter(entry => entry.own);
-    const answer = own.find(entry => entry.outcome === 'failed') ?? (own.length && own.every(entry => entry.outcome === 'passed') ? own[0] : null);
+    const own = said.filter(entry => entry.place === 'own');
+    const passes = read.all && own.length > 0 && own.every(entry => entry.outcome === 'passed') && !said.some(entry => entry.place === 'unplaced');
+    const answer = own.find(entry => entry.outcome === 'failed') ?? (passes ? own[0] : null);
     if (!answer) continue;
     const kept = known(root, slug, { tree, check, clean: true }).results.find(result => result.source === 'ci');
     // The same result read twice is kept once.
     if (kept?.outcome !== answer.outcome || kept.head !== commit) recordEvidence(root, slug, { check, tree, outcome: answer.outcome, source: 'ci', head: commit, url: answer.run.html_url }, now);
   }
   const checks = evidenceAt(root, slug, tree).map(({ check, outcome, source, at, url, command }) => defined({ check, outcome, source, at, url, command }));
-  return { ok: true, commit, tree, checks, unknown, ...(gh && !runs ? { host: HOST_TIMEOUT_NOTE } : {}) };
+  const host = gh && !read ? HOST_TIMEOUT_NOTE : read && !read.all ? MORE_RUNS_NOTE : null;
+  return { ok: true, commit, tree, checks, unknown, ...(host ? { host } : {}) };
 }
