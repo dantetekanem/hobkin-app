@@ -377,9 +377,10 @@ function factOf(words, whole) {
 
 /**
  * What a shell command line ran, in order: each `{ kind }` with what that kind carries. A test names its `files`, says
- * whether it ran the `whole` suite or only some of what it names (`filtered`), and the folder it ran in when the line
- * changed to one (`dir`). A check whose output is piped on says so (`piped`): the line's exit code is then the last
- * command's and not the check's. Words inside quotes, another word or a message are not commands.
+ * whether it ran the `whole` suite or only some of what it names (`filtered`). A test, a type check and a lint each
+ * name the folder they ran in when the line changed to one (`dir`), and say when their output is piped on (`piped`):
+ * the line's exit code is then the last command's and not the check's. Words inside quotes, another word or a message
+ * are not commands.
  */
 export function commandFacts(command) {
   const whole = String(command ?? '');
@@ -393,7 +394,7 @@ export function commandFacts(command) {
     const fact = factOf(words, whole);
     if (!fact) continue;
     const isCheck = ['test', 'typecheck', 'lint'].includes(fact.kind);
-    facts.push({ ...fact, ...(fact.kind === 'test' && dir ? { dir } : {}), ...(isCheck && piped ? { piped: true } : {}) });
+    facts.push({ ...fact, ...(isCheck && dir ? { dir } : {}), ...(isCheck && piped ? { piped: true } : {}) });
   }
   return facts;
 }

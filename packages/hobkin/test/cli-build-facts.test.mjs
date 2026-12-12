@@ -158,6 +158,9 @@ test('each model names the files it governs', () => {
 test('a check that was piped on is read from what it printed, not from the pipe\'s exit code', () => {
   assert.deepEqual(commandFacts('bun test test/a.test.mjs 2>&1 | tail -5'), [{ kind: 'test', whole: false, files: ['test/a.test.mjs'], piped: true }]);
   assert.deepEqual(commandFacts('cd packages/hobkin && bun test test/a.test.mjs'), [{ kind: 'test', whole: false, files: ['test/a.test.mjs'], dir: 'packages/hobkin' }]);
+  // A type check or a lint run from a folder is that folder's, as a test is.
+  assert.deepEqual(commandFacts('cd packages/hobkin && bun run typecheck'), [{ kind: 'typecheck', whole: true, dir: 'packages/hobkin' }]);
+  assert.deepEqual(commandFacts('cd host; bun run lint'), [{ kind: 'lint', whole: true, dir: 'host' }]);
   assert.deepEqual(commandFacts('bun run typecheck | tail -3'), [{ kind: 'typecheck', whole: true, piped: true }]);
 
   assert.equal(checkOutcome({ exitCode: 0 }), 'passed');
