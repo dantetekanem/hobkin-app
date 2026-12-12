@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { noteForCheck } from './checks.mjs';
+import { fincolCapture, isFincol } from './fincol-receipt.mjs';
 import { fileDecision, latestAnswer, openDecisions } from './decisions.mjs';
 import { isPresent, PRESENT_MS } from './pending.mjs';
 import { loadSchedules } from './schedules.mjs';
@@ -20,7 +21,7 @@ export function sanitizeCommandOutput(text, { maxLines = 12, maxChars = 1200 } =
     .replace(ANSI_ESCAPE, '')
     .replace(CONTROLS, '')
     .split(/\r?\n/)
-    .map(line => line.trim())
+    .map(line => /(?:https?|op):\/\/|\b(?:authorization|bearer|cookie|set-cookie)\b|(?:pass(?:word|wd)?|secret|token|api[_-]?key|session|credential|signature|otp|code)["']?\s*[:=]/i.test(line) ? '[redacted]' : line.trim())
     .filter(Boolean)
     .slice(0, maxLines);
   const joined = lines.join('\n');
@@ -76,7 +77,7 @@ export function createUserActivityCheck() {
 }
 
 /** Runs one shell command in `cwd` with a bounded timeout and combined sanitized output capture. */
-export function runShellCommand(command, { cwd, timeoutMs, signal } = {}) {
+export function runShellCommand(command, { cwd, timeoutMs, signal, onStdout } = {}) {
   return new Promise(resolve => {
     let stdout = '';
     let stderr = '';
@@ -93,9 +94,12 @@ export function runShellCommand(command, { cwd, timeoutMs, signal } = {}) {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: process.env,
     });
-    const append = (current, chunk) => (current.length < 16384 ? current + chunk.toString('utf8') : current);
-    child.stdout?.on('data', chunk => { stdout = append(stdout, chunk); });
-    child.stderr?.on('data', chunk => { stderr = append(stderr, chunk); });
+    const append = (current, chunk) => current.length < 16384 ? current + chunk.toString('utf8').slice(0, 16384 - current.length) : current;
+    child.stdout?.on('data', chunk => {
+      if (onStdout) onStdout(chunk);
+      else stdout = append(stdout, chunk);
+    });
+    child.stderr?.on('data', chunk => { if (!onStdout) stderr = append(stderr, chunk); });
     const onAbort = () => {
       try { child.kill('SIGTERM'); } catch {}
       finish({ ok: false, exit: 1, stdout, stderr, aborted: true });
@@ -137,8 +141,8 @@ function decisionFor(schedule, occurrence, readySummary) {
   };
 }
 
-function executionNote(schedule, commandResult, startedAt, finishedAt) {
-  const summary = sanitizeCommandOutput(`${commandResult.stdout ?? ''}\n${commandResult.stderr ?? ''}`, { maxLines: 20, maxChars: 2000 });
+function executionNote(schedule, commandResult) {
+  const { startedAt, finishedAt, output: summary, collection } = commandResult;
   const status = commandResult.timedOut
     ? 'timed out (exit 124)'
     : `exited ${commandResult.exit}`;
@@ -146,6 +150,7 @@ function executionNote(schedule, commandResult, startedAt, finishedAt) {
     `Confirmed by the user: "${schedule.confirm.question}" -> Yes.`,
     `The configured command already ran (${startedAt} to ${finishedAt}) and ${status}. Do not invoke the collection command again for this run; proceed directly to verification and reporting.`,
     ...(summary ? ['Sanitized command output:', summary] : ['Sanitized command output: (none)']),
+    ...(collection ? [JSON.stringify(collection)] : []),
   ].join('\n');
 }
 
@@ -212,7 +217,8 @@ export class ConfirmRoutines {
         this.notReadyAt.delete(occurrence.id);
         // Re-check before filing so a concurrent answer or filing is never duplicated.
         if (openDecisions(this.root).some(card => card.key === key) || latestAnswer(this.root, key)) return;
-        const summary = sanitizeCommandOutput(result.stdout, { maxLines: 2, maxChars: 240 });
+        const summary = isFincol(schedule) ? 'Ready. Complete Touch ID and any bank prompts after confirming.'
+          : sanitizeCommandOutput(result.stdout, { maxLines: 2, maxChars: 240 });
         fileDecision(this.root, decisionFor(schedule, occurrence, summary), this.now());
         this.onChange();
       } catch {
@@ -257,26 +263,32 @@ export class ConfirmRoutines {
   async launchApproved(schedule, occurrence) {
     let commandReceipt = null;
     if (schedule.confirm?.runCommand) {
+      const capture = isFincol(schedule) ? fincolCapture() : null;
       const startedAt = new Date(this.now()).toISOString();
       const result = await this.execCommand(schedule.confirm.runCommand, {
+        ...(capture ? { onStdout: capture.push } : {}),
         cwd: schedule.cwd,
         timeoutMs: RUN_TIMEOUT_MS,
         signal: this.abortController.signal,
       });
       const finishedAt = new Date(this.now()).toISOString();
       if (this.abortController.signal.aborted) return;
-      const sanitized = sanitizeCommandOutput(`${result.stdout ?? ''}\n${result.stderr ?? ''}`, { maxLines: 20, maxChars: 2000 });
       commandReceipt = {
-        confirmedByUser: true,
-        commandExecuted: true,
-        exit: result.exit,
-        ok: result.ok,
-        timedOut: Boolean(result.timedOut),
-        startedAt,
-        finishedAt,
-        output: sanitized,
+        confirmedByUser: true, commandExecuted: true, exit: result.exit,
+        timedOut: Boolean(result.timedOut), startedAt, finishedAt,
       };
-      noteForCheck(this.root, schedule.id, executionNote(schedule, result, startedAt, finishedAt));
+      if (capture) {
+        // Non-streaming executors can also return a complete stdout string.
+        if (result.stdout) capture.push(result.stdout);
+        const collection = capture.finish(commandReceipt);
+        commandReceipt.collection = collection;
+        commandReceipt.output = `Collection evidence: ${collection.status}. Ledger unverified. Verify every upload and exact user-scoped membership separately. ` +
+          'Skipped providers need prior same-day server proof. A response is not proof of ownership or persistence. For retained responseMembers, check the private numeric sets in tmp/fincol-receipts/<requestId>.json in Finances against the server. Never print member IDs.';
+      } else {
+        commandReceipt.ok = result.ok;
+        commandReceipt.output = sanitizeCommandOutput(`${result.stdout ?? ''}\n${result.stderr ?? ''}`, { maxLines: 20, maxChars: 2000 });
+      }
+      noteForCheck(this.root, schedule.id, executionNote(schedule, commandReceipt));
     }
     if (this.abortController.signal.aborted) return;
     try {

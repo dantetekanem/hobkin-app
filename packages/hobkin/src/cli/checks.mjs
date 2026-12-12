@@ -41,7 +41,7 @@ function keepNewestLogLines(file) {
   writePrivate(file, text.slice(keepFrom));
 }
 
-function readCheckMemory(path) {
+function readCheckMemory(path, newest = false) {
   const stat = lstatSync(path, { throwIfNoEntry: false });
   if (!stat) return { path, text: '', truncated: false };
   if (!stat.isFile()) throw Error('Check memory must be a regular file.');
@@ -49,7 +49,9 @@ function readCheckMemory(path) {
   const file = openSync(path, 'r');
   try {
     const buffer = Buffer.alloc(MAX_MEMORY_BYTES);
-    const bytes = readSync(file, buffer, 0, MAX_MEMORY_BYTES, 0);
+    // Command receipts are appended immediately before the verifier starts.
+    const offset = newest ? Math.max(0, stat.size - MAX_MEMORY_BYTES) : 0;
+    const bytes = readSync(file, buffer, 0, MAX_MEMORY_BYTES, offset);
     return {
       path,
       text: buffer.subarray(0, bytes).toString('utf8'),
@@ -86,7 +88,7 @@ export function openCheck(root, id, schedule = null, now = Date.now()) {
   const bundle = readRoutineMemoryBundle(root, schedule ?? id, now);
   return {
     directions: readDirections(root),
-    memory: readCheckMemory(memoryPath(root, id)),
+    memory: readCheckMemory(memoryPath(root, id), Boolean(schedule?.confirm?.runCommand)),
     log: readCheckLog(logPath(root, id)),
     learning: injectedLessons(root, id),
     routineExperience: bundle.dream?.text ?? null,
