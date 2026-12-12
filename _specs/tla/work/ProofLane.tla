@@ -22,19 +22,19 @@ Init == /\ tip = 0 /\ head = 0 /\ change \in Changes
         /\ made = FALSE /\ madeTip = 0 /\ madeHead = 0 /\ madeChange = {} /\ passed = FALSE
         /\ done = FALSE /\ doneTip = 0 /\ doneHead = 0 /\ doneChange = {}
         /\ kept = {} /\ mode \in {"again", "once"} /\ safety \in BOOLEAN
-\* code: packages/hobkin/src/cli/work/proof-lane.mjs:543
+\* code: packages/hobkin/src/cli/work/proof-lane.mjs:549
 \* words: The lane builds the commit that would land from the default branch and the branch as they stand, with what the branch holds, and no check of it has passed yet.
 Build == /\ ~done
          /\ made' = TRUE /\ madeTip' = tip /\ madeHead' = head /\ madeChange' = change /\ passed' = FALSE
          /\ UNCHANGED <<tip, head, change, done, doneTip, doneHead, doneChange, kept, mode, safety>>
-\* code: packages/hobkin/src/cli/work/proof-lane.mjs:498
+\* code: packages/hobkin/src/cli/work/proof-lane.mjs:504
 \* words: hobkin checks proof work at the built commit itself, its models and then its tests, and the check passes exactly when the models hold and the tests pass there. A pass of the tests it ran is kept for that commit.
 Check == /\ made /\ ~done /\ ProofWork(madeChange, safety)
          /\ (mode = "again" \/ <<madeTip, madeHead>> \notin kept)
          /\ passed' = (<<madeTip, madeHead>> \in Good)
          /\ kept' = IF <<madeTip, madeHead>> \in Good THEN kept \cup {<<madeTip, madeHead>>} ELSE kept
          /\ UNCHANGED <<tip, head, change, made, madeTip, madeHead, madeChange, done, doneTip, doneHead, doneChange, mode, safety>>
-\* code: packages/hobkin/src/cli/work/proof-lane.mjs:462
+\* code: packages/hobkin/src/cli/work/proof-lane.mjs:468
 \* words: Where the user said a check that passed runs once, or is the host's, the tests of a commit a clean checkout already passed are read and not run again, and only its models are checked.
 Read == /\ made /\ ~done /\ ProofWork(madeChange, safety)
         /\ mode = "once" /\ <<madeTip, madeHead>> \in kept
@@ -50,11 +50,11 @@ Land == /\ made /\ passed /\ ~done
 \* words: Other work lands on the default branch while the lane works.
 TipMoves == /\ tip < MaxMoves /\ tip' = tip + 1
             /\ UNCHANGED <<head, change, made, madeTip, madeHead, madeChange, passed, done, doneTip, doneHead, doneChange, kept, mode, safety>>
-\* code: packages/hobkin/src/cli/work/director.mjs:948
+\* code: packages/hobkin/src/cli/work/director.mjs:949
 \* words: A run commits to the branch while the lane works, and what the branch holds may change with it, code included.
 HeadMoves == /\ head < MaxMoves /\ ~done /\ head' = head + 1 /\ change' \in Changes
              /\ UNCHANGED <<tip, made, madeTip, madeHead, madeChange, passed, done, doneTip, doneHead, doneChange, kept, mode, safety>>
-\* code: packages/hobkin/src/cli/work/evidence.mjs:192
+\* code: packages/hobkin/src/cli/work/evidence.mjs:242
 \* words: Another clean checkout, such as the code host's checks, passes the tests of the commit as it stands now, and that pass is kept. A clean checkout passes only where the tests really pass.
 OtherPass == /\ ~done /\ <<tip, head>> \in TestsPass
              /\ kept' = kept \cup {<<tip, head>>}
@@ -64,7 +64,7 @@ OtherPass == /\ ~done /\ <<tip, head>> \in TestsPass
 Switch == /\ ~done
           /\ mode' = IF mode = "again" THEN "once" ELSE "again"
           /\ UNCHANGED <<tip, head, change, made, madeTip, madeHead, madeChange, passed, done, doneTip, doneHead, doneChange, kept, safety>>
-\* code: packages/hobkin/src/cli/work/proof-lane.mjs:540
+\* code: packages/hobkin/src/cli/work/proof-lane.mjs:135
 \* words: Once it landed, the lane has nothing more to do with this change.
 Rest == done /\ UNCHANGED vars
 \* words: The lane builds, checks or reads, and lands, while the default branch, the branch, what is kept and the user's setting may change under it.
