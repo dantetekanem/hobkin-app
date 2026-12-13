@@ -37,6 +37,7 @@ import { monitoringLines } from './ratings.ts'
 import { capOf, triesOf } from './rules.ts'
 import { GradesBridge } from './grades.ts'
 import { carryReview } from './carry.ts'
+import { keepEvidence, projectOfReview, reviewChecks } from './check-evidence.ts'
 import { recordUsage } from './usage.ts'
 import { cleanUp, READ_KEPT_MS, type CleanUp } from './cleanup.ts'
 import { chatTeller, mergedReviewTeller, readyReviewIds } from './notify.ts'
@@ -170,6 +171,14 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     // hobkin is not open yet: they are learned the first time the file is read.
   }
   const find = (slug: string, item: string) => finishedIn(seat.work()).find((change) => change.slug === slug && change.item === item) ?? null
+  /** hobkin's data folder, or null while hobkin is not open in this host. */
+  const dataNow = () => {
+    try {
+      return seat.data()
+    } catch {
+      return null
+    }
+  }
   // hobkin's own rule: the folder the project was chosen from, or hobkin's own copy of it.
   const repoOf = (slug: string) => {
     const data = seat.data()
@@ -289,8 +298,16 @@ export function hostReviews(seat: ReviewSeat): Reviews {
           const linked = request.target.kind === 'change' ? targetOfReviewId(find(request.target.slug, request.target.item)?.pr ?? '') : null
           const ciTarget = request.target.kind === 'pull' ? request.target : linked?.kind === 'pull' ? linked : null
           const hostedChecks = ciTarget ? await pullChecks({ target: ciTarget, head: request.head, gh: seat.gh, apiOf: hosts.apiOf }) : undefined
-          const result = await reviewChange({ ...request, model, modelChecks, checkModel: checkerForReview(request.target, seat.data), verifyCoverage: request.target.kind === 'change', ...(hostedChecks ? { hostedChecks } : {}), ...(monitoring ? { monitoring } : {}), ...(tries ? { ratingTries: tries } : {}) })
+          // How much of the project's checks the review runs itself (spec 098): the project's own choice, else Work's.
+          // A review of no project hobkin knows checks as all of Work does.
+          const data = dataNow()
+          const project = data ? await projectOfReview(data, request.target).catch(() => null) : null
+          const checks = data ? reviewChecks(data, project) : 'again'
+          const result = await reviewChange({ ...request, model, modelChecks, checkModel: checkerForReview(request.target, seat.data), verifyCoverage: request.target.kind === 'change', ...(hostedChecks ? { hostedChecks } : {}), ...(checks === 'again' ? {} : { checks }), ...(monitoring ? { monitoring } : {}), ...(tries ? { ratingTries: tries } : {}) })
           for (const problem of result.problems) seat.log?.(`Change review at ${request.head.slice(0, 7)}: ${problem}`)
+          // What it learned of the project's test files at this commit is kept by content, whatever the choice, so no
+          // other reader runs it again. Without a project hobkin can name, nothing is kept.
+          if (data && project) await keepEvidence({ root: data, project, cwd: request.cwd, head: request.head, graph: result.graph, ...(hostedChecks ? { hostedChecks } : {}), ...(seat.log ? { log: seat.log } : {}) })
           return { units: result.units, storyBy: result.storyBy, answer: result.answer }
         },
         // Told once for each run that finishes, with the review to open.
@@ -322,11 +339,15 @@ export function hostReviews(seat: ReviewSeat): Reviews {
   /**
    * A finished change's newest review carried to the commit its branch moved to, when it still holds there: in the
    * review's checkout, with the change's tests run once and no model asked (spec 058). Only a live host carries.
+   * Where the project's checks are not all run again, each of the change's test files CI's jobs passed at the new
+   * commit, read through the change's pull request, is not run again (spec 098).
    */
   const carry = assessments
     ? async (target: Extract<ReviewTarget, { kind: 'change' }>, head: string) => {
         const repo = repoOf(target.slug)
         if (!repo) return { carried: false as const, why: `hobkin knows no folder for the project ${target.slug}.` }
+        const data = dataNow()
+        const linked = targetOfReviewId(find(target.slug, target.item)?.pr ?? '')
         return carryReview({
           root: seat.root,
           store,
@@ -336,6 +357,9 @@ export function hostReviews(seat: ReviewSeat): Reviews {
           into: await intoOf(repo),
           head,
           scan: (base, at) => scanVicinity({ repo, base, head: at }),
+          checks: data ? reviewChecks(data, target.slug) : 'again',
+          // Which test files CI passed there is what its jobs' logs name, so they are read; only asked when checks are not all run again.
+          ...(linked?.kind === 'pull' ? { hostedAt: (at: string) => pullChecks({ target: linked, head: at, gh: seat.gh, apiOf: hosts.apiOf }) } : {}),
         })
       }
     : undefined

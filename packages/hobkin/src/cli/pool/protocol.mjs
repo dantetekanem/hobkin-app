@@ -2,14 +2,17 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 
 /**
  * The compute pool's wire contract (085-compute-pool), shared by the coordinator on the Mac and `hobkin worker` on
- * the other machine. A request is one JSON line, then, for an `accept` that carries source, exactly `source.bytes` raw
- * bytes. A reply is one line that starts with `REPLY_MARK`, so whatever a login script prints on the way is ignored.
+ * the other machine. A request is one JSON line, then, for an `accept` or a `check` that carries source, exactly
+ * `source.bytes` raw bytes. A reply is one line that starts with `REPLY_MARK`, so whatever a login script prints on the
+ * way is ignored.
  */
 export const PROTOCOL = 1;
 export const REPLY_MARK = 'HOBKIN-WORKER-REPLY ';
 
 export const PROFILE_OPS = Object.freeze(['profile-probe', 'accept-profile', 'status-profile', 'result-profile', 'cancel-profile']);
-export const OPS = Object.freeze(['hello', 'pair', 'unpair', 'accept', 'status', 'result', 'cancel', 'list', 'withdraw', ...PROFILE_OPS]);
+// `check` asks for one of the worker's own named checks at one commit (098-check-evidence). A worker from before it
+// refuses the op as unknown, so an older worker never starts anything for one.
+export const OPS = Object.freeze(['hello', 'pair', 'unpair', 'accept', 'status', 'result', 'cancel', 'list', 'withdraw', 'check', ...PROFILE_OPS]);
 /** The ops a worker answers without its coordinator's token: who it is, and the pairing that hands the token over. */
 export const OPEN_OPS = Object.freeze(['hello', 'pair']);
 
@@ -23,6 +26,15 @@ export const MOST_RESULT_CHARS = 1024 * 1024;
 export const MOST_PATCH_BYTES = 32 * 1024 * 1024;
 // The most jobs a worker holds waiting beyond its slots (086-work-while-asleep).
 export const MOST_LINE = 64;
+// What a named check has unless its worker gives it more (098-check-evidence): the 120 seconds and 64 KiB a project
+// command has always had. A whole suite needs longer, so a worker may give one of its checks up to the ceiling and never
+// past it. Thirty minutes is longer than hobkin gives its own slowest check, and it bounds how long one check holds a
+// slot on a small machine, or runs on there after its Mac stopped listening. 256 KiB is the failing end of a suite's
+// output and still one small reply.
+export const CHECK_WALL_MS = 120_000;
+export const MOST_CHECK_WALL_MS = 30 * 60_000;
+export const CHECK_OUTPUT_BYTES = 64 * 1024;
+export const MOST_CHECK_OUTPUT_BYTES = 256 * 1024;
 
 export const JOB_ID = /^job-[0-9a-f]{12}$/;
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -32,6 +44,10 @@ export const SHA256 = /^[0-9a-f]{64}$/;
 export const REVISION = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export const TOOL = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 export const MACHINE_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
+// A named check is asked for by its project, as hobkin's own short name for it, and by the name its worker keeps it under.
+// Neither is ever a path, an option or a command.
+export const CHECK_PROJECT = /^[a-z0-9][a-z0-9-]{0,59}$/;
+export const CHECK_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 // Typed by a person from one screen to another, so no 0, O, 1 or I.
 export const PAIRING_CODE = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -59,6 +75,8 @@ export const REFUSALS = Object.freeze({
   'unknown-job': 'This worker has no job with that id.',
   'not-ended': 'The job has not ended yet.',
   busy: 'The worker is busy with another request. Try again shortly.',
+  'no-runner': 'This worker has no isolated runner ready, so it runs no check. Nothing ran.',
+  'unknown-check': 'This worker keeps no check by that name for that project. Nothing ran.',
   failed: 'The worker could not do that.',
 });
 
@@ -145,6 +163,27 @@ function profileHeaderProblem(header) {
     && typeof job.id === 'string' && validProfile(job.profile, job.id) && SHA256.test(job.projectId) && !(job.profile.kind === PACKET && !job.revision) ? null : 'protected job';
 }
 
+const sourceOk = source => isObject(source) && Number.isSafeInteger(source.bytes) && source.bytes > 0 && source.bytes <= MOST_SOURCE_BYTES
+  && SHA256.test(source.sha256 ?? '');
+
+/**
+ * What a named check carries to a worker (098-check-evidence): which project, which of the worker's own checks, one
+ * whole commit, its bundle, and the slots its coordinator allows the machine. It names the check and never says how to
+ * run it, so any other field, such as a command, is refused.
+ */
+function checkProblem(header) {
+  if (!keysOnly(header, ['v', 'op', 'coordinator', 'slots', 'job', 'source'])) return 'check fields';
+  const { job } = header;
+  if (!keysOnly(job, ['id', 'project', 'check', 'revision'])) return 'job fields';
+  if (typeof job.id !== 'string' || !JOB_ID.test(job.id)) return 'job.id';
+  if (typeof job.project !== 'string' || !CHECK_PROJECT.test(job.project)) return 'job.project';
+  if (typeof job.check !== 'string' || !CHECK_NAME.test(job.check)) return 'job.check';
+  if (typeof job.revision !== 'string' || !REVISION.test(job.revision)) return 'job.revision';
+  if (!count(header.slots, Number.MAX_SAFE_INTEGER)) return 'slots';
+  if (!keysOnly(header.source, ['bytes', 'sha256']) || !sourceOk(header.source)) return 'source';
+  return null;
+}
+
 /** What a job carries to a worker, checked the same way on both sides. */
 function jobProblem(job) {
   if (!isObject(job) || !JOB_ID.test(job.id ?? '')) return 'job.id';
@@ -166,7 +205,7 @@ export function checkRequest(header) {
   if (!isObject(header)) return refusal('bad-request');
   if (header.v !== PROTOCOL) return refusal('version');
   if (!OPS.includes(header.op)) return refusal('bad-request', `Unknown op: ${String(header.op).slice(0, 40)}.`);
-  if (header.source !== undefined && !['accept', 'accept-profile'].includes(header.op)) return refusal('bad-request', 'Only an accept carries source.');
+  if (header.source !== undefined && !['accept', 'accept-profile', 'check'].includes(header.op)) return refusal('bad-request', 'Only an accept or a check carries source.');
   if (header.line !== undefined && (header.op !== 'accept' || !lineOk(header.line))) return refusal('bad-request', 'Only an accept asks for a place in line, with its slots and its limit.');
   const open = OPEN_OPS.includes(header.op);
   if (header.op === 'hello') {
@@ -180,14 +219,16 @@ export function checkRequest(header) {
   } else if (!coordinatorOk(header.coordinator, true)) return refusal('bad-request', 'coordinator');
   if (header.op === 'pair' && (typeof header.code !== 'string' || !PAIRING_CODE.test(header.code))) return refusal('bad-code');
   if (open) return null;
+  if (header.op === 'check') {
+    const problem = checkProblem(header);
+    return problem ? refusal('bad-request', `Invalid ${problem}.`) : null;
+  }
   if (header.op === 'accept' || header.op === 'accept-profile') {
     if (header.op === 'accept' && header.job?.profile !== undefined) return refusal('bad-request', 'A protected profile needs its own operation.');
     const problem = jobProblem(header.job);
     if (problem) return refusal('bad-request', `Invalid ${problem}.`);
     if (header.source !== undefined) {
-      const { source } = header;
-      if (!isObject(source) || !Number.isSafeInteger(source.bytes) || source.bytes <= 0 || source.bytes > MOST_SOURCE_BYTES
-        || !SHA256.test(source.sha256 ?? '')) return refusal('bad-request', 'source');
+      if (!sourceOk(header.source)) return refusal('bad-request', 'source');
       if (!header.job.revision) return refusal('bad-request', 'Source needs a revision.');
     }
     return null;

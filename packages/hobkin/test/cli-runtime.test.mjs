@@ -492,14 +492,15 @@ test('background dispatch commits final receipts once and a second call cannot r
   const effect = async () => {
     calls++;
     assert.equal((await runtime.state()).runs['job:2'].status, 'running');
-    return { status: 'completed', text: 'No changes', cost: null };
+    // A report that finds nothing new is kept as no report, so this one says something.
+    return { status: 'completed', text: 'Useful: Two invoices are due Friday.', cost: null };
   };
   try {
     await runtime.dispatch({ id: 'job:2', kind: 'background' }, effect);
     await runtime.dispatch({ id: 'job:2', kind: 'background' }, effect);
     assert.equal(calls, 1);
     assert.equal((await runtime.state()).runs['job:2'].status, 'completed');
-    assert.equal(readReport(root, 'job:2'), 'No changes');
+    assert.equal(readReport(root, 'job:2'), 'Useful: Two invoices are due Friday.');
     await assert.rejects(runtime.finish('job:2', { status: 'failed', text: 'changed' }), /conflicting/);
     await runtime.dispatch({ id: 'job:failure', kind: 'background' }, async () => ({
       status: 'failed', text: '# Partial evidence\n\nCollected before failure.', error: 'Tool failed',

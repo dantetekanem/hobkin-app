@@ -20,6 +20,9 @@
 !/src/prompts/persona/
 /src/prompts/persona/*
 !/src/prompts/persona/*.md
+!/src/prompts/build/
+/src/prompts/build/*
+!/src/prompts/build/*.md
 /test/*
 !/test/*.mjs
 !/test/helpers/

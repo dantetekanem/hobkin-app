@@ -15,6 +15,11 @@ export const GUIDES = Object.freeze({
   'work-mode': 'work mode: the queue, the <hobkin-work> block, the commands and the limits',
   deploy: 'landing and deploying finished work, Deploy now? and YOLO mode',
   taste: "keeping and using the user's taste profile",
+  ask: 'asking the user: the fields of a question and of something for them to do',
+  model: 'modelling a state machine in TLA+ and checking the model',
+  proofs: 'proof work: models and tests that land by themselves',
+  stack: 'building a big change as a stack of small branches',
+  flags: 'when a change gets a flag',
 });
 
 export const GUIDE_USAGE = `Usage: hobkin guide [list | ${Object.keys(GUIDES).join(' | ')}]`;

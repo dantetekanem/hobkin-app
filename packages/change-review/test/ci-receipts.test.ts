@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { ciReceipts, type CiJobLog } from '../src/ci-receipts.ts'
+import { ciReceipts, readCiJob, receiptsOf, type CiJobLog } from '../src/ci-receipts.ts'
 
 /** A GitHub Actions log: every line stamped with its time, as GitHub writes them. */
 const stamped = (lines: string[]) => lines.map((line) => `2026-12-03T17:22:01.1234567Z ${line}`).join('\n')
@@ -72,5 +72,32 @@ describe('ciReceipts', () => {
     const failed = job('node-20', 'failure', ['test/a.test.js:', '(fail) a'])
     const running = job('node-18', null as unknown as string, ['test/b.test.js:', '(pass) b'])
     assert.deepEqual(ciReceipts([passed, failed, running], ['test/a.test.js', 'test/b.test.js']).map(({ path, outcome, job: name }) => [path, outcome, name]), [['test/a.test.js', 'failed', 'node-20']])
+  })
+
+  it("says which commit a job checked out, and whether it was a pull request's merge with its base, as GitHub's checkout writes them", () => {
+    const HEAD = 'a'.repeat(40)
+    const BASE = 'c'.repeat(40)
+    const MERGED = 'd'.repeat(40)
+    const merge = readCiJob(job('test', 'success', [
+      '##[group]Checking out the ref',
+      '[command]/usr/bin/git checkout --progress --force refs/remotes/pull/12/merge',
+      `HEAD is now at 1f2e3d4 Merge ${HEAD} into ${BASE}`,
+      '[command]/usr/bin/git log -1 --format=%H',
+      MERGED,
+      '##[endgroup]',
+    ]))
+    assert.deepEqual([merge.checkedOut, merge.merge, merge.mergeHead, merge.mergeBase], [MERGED, true, HEAD, BASE])
+    const nameless = readCiJob(job('test', 'success', ['[command]/usr/bin/git checkout --progress --force refs/remotes/pull/12/merge']))
+    assert.deepEqual([nameless.checkedOut, nameless.merge, nameless.mergeBase], [undefined, true, undefined])
+    const own = readCiJob(job('test', 'success', ['[command]/usr/bin/git checkout --progress --force -B main refs/remotes/origin/main', "Switched to a new branch 'main'", '[command]/usr/bin/git log -1 --format=%H', HEAD]))
+    assert.deepEqual([own.checkedOut, own.merge, own.mergeBase], [HEAD, false, undefined])
+    // A log whose start was cut off, or a job with no checkout, says nothing of what it tested.
+    const cut = readCiJob(job('test', 'success', ['test/total.test.js:', '(pass) total > adds']))
+    assert.deepEqual([cut.checkedOut, cut.merge], [undefined, false])
+  })
+
+  it('names a file only by its whole path from the top: a path in a package is not a file at the top with the same tail', () => {
+    const ran = readCiJob(job('test', 'success', ['packages/api/test/util.test.ts:', '(pass) util > trims', '/home/runner/work/shop/shop/test/total.test.js:', '(pass) total > adds']))
+    assert.deepEqual(receiptsOf([ran], ['test/util.test.ts', 'packages/api/test/util.test.ts', 'test/total.test.js'], { wholeSuites: false }).map((receipt) => receipt.path), ['packages/api/test/util.test.ts', 'test/total.test.js'])
   })
 })

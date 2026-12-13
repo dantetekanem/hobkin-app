@@ -36,7 +36,9 @@ import { skillArguments } from './skills-extension.mjs';
 import { outwardGuardExtension, RUN_KIND_ENV } from './outward-guard-extension.mjs';
 import { integrationEnvironment, isIntegrationCall, serveIntegration } from './integrations.mjs';
 import { CONTEXT_EVENT, piCompactionSettings, piContextMeter } from './context-meter.mjs';
+import { BUILD_PULSE_ENV, buildPulseExtension } from './build-pulse-extension.mjs';
 import { nativeBrowserEnabled } from './config.mjs';
+import { buildDirectionsOf } from './work/build-directions.mjs';
 import { applyBrowserPrompt } from './browser-prompt.mjs';
 
 const workPurposes = ['work-discover', 'work-look', 'work-do'];
@@ -56,9 +58,18 @@ const prompt = name => readFileSync(new URL(`../prompts/${name}.md`, import.meta
 /** What a background check is told, with native browser guidance only when opted in. */
 export const backgroundDirections = ({ nativeBrowser = false } = {}) =>
   applyBrowserPrompt(prompt('background'), 'background', nativeBrowser);
+/**
+ * A build's own directions when its request names their parts, which only a do run on a code project may (097-build-pulse).
+ * Null for every other run, which reads the two prompts it always has.
+ */
+function buildDirections({ purpose, workPrompt, buildParts }, nativeBrowser) {
+  if (buildParts === undefined) return null;
+  if (workPromptOf({ purpose, workPrompt }) !== 'work-do') throw Error('Only a build takes build parts.');
+  return buildDirectionsOf(buildParts, { nativeBrowser });
+}
 /** What a work run is told, for a harness that cannot take it as a system prompt. */
-export const workDirections = (purpose, { nativeBrowser = false } = {}) =>
-  `${backgroundDirections({ nativeBrowser })}\n${prompt(purpose)}`;
+export const workDirections = (purpose, { nativeBrowser = false, buildParts } = {}) =>
+  buildDirections({ purpose, buildParts }, nativeBrowser) ?? `${backgroundDirections({ nativeBrowser })}\n${prompt(purpose)}`;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const validCost = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 // Pi's `agent_end` repeats a whole run, so a long run's biggest record comes when its work is done. Hobkin reads none of it.
@@ -210,13 +221,15 @@ export function buildInvocation(request, root) {
   const lives = livesUntilDone(request);
   if (lives && request.purpose !== undefined) throw Error('Only a job of its own lives until it is done.');
   const nativeBrowser = Boolean(root && nativeBrowserEnabled(root));
+  // A build in the `pulse` arm reads its own parts in place of both prompts (097-build-pulse).
+  const build = buildDirections(request, nativeBrowser);
   // A living job reads its own short prompt (072-jobs-live-until-done), never the routines' one.
   const system = durable
     ? request.directions ?? applyBrowserPrompt(prompt('durable'), 'durable', nativeBrowser)
     : lives
       ? applyBrowserPrompt(prompt('session-job'), 'session-job', nativeBrowser)
       : isWork || request.purpose === undefined
-        ? applyBrowserPrompt(prompt('background'), 'background', nativeBrowser)
+        ? build ?? applyBrowserPrompt(prompt('background'), 'background', nativeBrowser)
         : companion ? request.directions ?? 'Perform a read-only lookup and give a concise spoken answer.' : prompt(request.purpose);
   if (!isAbsolute(request.sessionFile ?? '')) throw Error('Pi requires an explicit job session file.');
   // The companion adds the home's skill picks without suppressing normal Pi/launcher skill discovery.
@@ -238,7 +251,7 @@ export function buildInvocation(request, root) {
       // Work and voice lookups keep the launcher's normal project-trust decision.
       ...(isWork || companion ? [] : ['--approve']),
     ]),
-    ...(isWork ? ['--append-system-prompt', prompt(workPromptOf(request))] : []),
+    ...(isWork && !build ? ['--append-system-prompt', prompt(workPromptOf(request))] : []),
     ...(lives && request.humanFacingWriting ? ['--append-system-prompt', request.humanFacingWriting] : []),
   ];
   if (!request.launcher) args.push(...providerExtensionBinding(request.providerExtensions, request.model, noTools ? [] : request.extensions).args);
@@ -256,7 +269,8 @@ export function buildInvocation(request, root) {
  * `hobkin_schedules` (`schedule-extension.mjs`) in place of the Pi scheduler, whose timers would live only in this
  * process (056-agent-schedules). One that reads hobkin's memories (`memories` on its request: `run`
  * or `keeper`) gets their tools (057-shared-memory). One that integrations offer tools to (`options.integrations.offer`)
- * gets them, with its offer in its environment (`integration-extension.mjs`, 065-integration-drops).
+ * gets them, with its offer in its environment (`integration-extension.mjs`, 065-integration-drops). A build (`buildPulse` on its
+ * request) gets the pulse, which watches its tool calls and blocks none (`build-pulse-extension.mjs`, 097-build-pulse).
  */
 export const namingExtensions = run => async (request, options) => {
   if (!usesTools(request.purpose)) return run(request, options);
@@ -265,12 +279,15 @@ export const namingExtensions = run => async (request, options) => {
   const memories = Object.hasOwn(MEMORY_EXTENSIONS, request.memories ?? '') ? MEMORY_EXTENSIONS[request.memories] : null;
   const offer = options?.integrations?.offer;
   const leaveOut = [...(schedules ? ['pi-scheduler'] : []), ...(memories ? LEFT_OUT_WITH_MEMORIES : [])];
+  // A build's run is watched by the pulse, which reads its record's path from the environment (097-build-pulse).
+  const pulse = typeof request.buildPulse === 'string' && request.buildPulse ? request.buildPulse : null;
   const extensions = [loadSkillExtension, ...await extensionPaths(request.cwd, { leaveOut }), codeToolGuardExtension, outwardGuardExtension, cacheNoticeExtension,
+    ...(pulse ? [buildPulseExtension] : []),
     ...(request.untilDone === true ? [doneExtension] : []), ...(request.quietCheck === true ? [quietExtension] : []), ...(schedules ? [scheduleExtension] : []), ...(memories ? [memories] : []),
     ...(offer ? [integrationExtension] : [])];
   // Naming them comes before the process starts, so the turn's stages show how long it took.
   const turn = { since: asked, origin: 'run', ...options?.turn, marks: { ...options?.turn?.marks, resolved: Date.now() } };
-  const env = { ...request.env, [RUN_KIND_ENV]: outwardRunKind(request), ...(offer ? integrationEnvironment(offer) : {}) };
+  const env = { ...request.env, [RUN_KIND_ENV]: outwardRunKind(request), ...(pulse ? { [BUILD_PULSE_ENV]: pulse } : {}), ...(offer ? integrationEnvironment(offer) : {}) };
   return run({ ...request, extensions, env }, { ...options, turn });
 };
 

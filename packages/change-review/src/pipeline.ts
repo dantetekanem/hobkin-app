@@ -18,7 +18,8 @@ import { type EntriesOutcome, type EntriesSearch, type EntryAbove, searchEntries
 import { type EntryTestSearch, type EntryTestsOutcome, searchEntryTests } from './entrytests.ts'
 import { deriveFacts, goneAtHead, guardsPutOn, type CallerSite } from './facts.ts'
 import { gitRepo } from './git.ts'
-import { applyCiPassed } from './hosted-checks.ts'
+import { heldBases } from './held-bases.ts'
+import { applyCiPassed, passedAtHead } from './hosted-checks.ts'
 import { type ContextEntry, placesIn, readReviewAnswer, reviewRequest } from './model.ts'
 import { applyModelChecks, checkMissingModels } from './model-checks.ts'
 import { verifyProofCoverage } from './proof-coverage.ts'
@@ -40,6 +41,7 @@ import type {
   BlindAction,
   BlindCheck,
   ChangeDescription,
+  ChecksMode,
   Dangling,
   FileDiff,
   Graph,
@@ -97,6 +99,13 @@ export interface ReviewChangeOptions {
   checkModel?: ModelChecker
   /** Read-only hosted checks; only results matching this review's exact head are usable. */
   hostedChecks?: HostedChecks
+  /**
+   * How much of the project's checks this review runs itself (spec 098). `again`, as when not given: every test, as if
+   * CI said nothing. `once`: a test file a job of `hostedChecks` ran and passed at exactly this commit is not run at
+   * head again; each changed definition is still put back or made to throw under it. `hosted`: no test runs in this
+   * checkout, and what CI did not answer stays unknown.
+   */
+  checks?: ChecksMode
   /**
    * What the project's monitoring covers and its way back, as lines hobkin's readiness record holds (spec 058), handed
    * to the Reviewer for the user's visibility question. Absent: monitoring is unknown, and no visibility score is asked for.
@@ -474,6 +483,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     : checks.headSha !== head || checks.checks.some((check) => check.headSha !== head)
       ? { ...checks, status: 'unknown', checks: [], reason: 'Hosted checks do not all match the reviewed head.' }
       : checks
+  const checksMode: ChecksMode = options.checks ?? 'again'
   const config = options.config ?? DEFAULT_CONFIG
   const signal = options.signal ?? new AbortController().signal
   const stopped = () => Object.assign(new Error('The review was stopped before it finished.', { cause: signal.reason }), { name: 'AbortError' })
@@ -621,7 +631,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     ]
   })
   /** The test runs, once proof has run, and the tests the change removes. */
-  let tested: Pick<Graph, 'runs' | 'not_run' | 'removed_tests'> = {}
+  let tested: Pick<Graph, 'runs' | 'not_run' | 'passed_in_ci' | 'removed_tests'> = {}
   /** The Reviewer's names for zones, by id. */
   const zoneNames = new Map<string, string>()
   /** The user's questions answered, once the Reviewer answered and the levels are final. */
@@ -638,6 +648,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     edges,
     coverage: { truncated: scan.coverage.truncated, notes: scan.coverage.notes },
     test_evidence_version: 1,
+    ...(checksMode === 'again' ? {} : { checks: checksMode }),
     ...tested,
     zones: zonesOf(list, zoneNames),
     ...(needs ? { needs } : {}),
@@ -814,6 +825,15 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     }
   }
   const referenceTests = new Set(nodes.flatMap((node) => node.reference_sites?.filter((site) => site.context.length && isTestPath(site.path)).map((site) => site.path) ?? []))
+  // What CI already ran and passed on this commit's own content, of the test files the proof would run at head (spec 098).
+  // It is read only where the project's checks are not all run again: otherwise the proof is asked as it always was. A
+  // job that tested a pull request's merge counts only where this commit holds the base it merged.
+  const held = checksMode === 'again' ? new Set<string>() : await heldBases(cwd, head, hostedChecks)
+  const leftToCi = (): Pick<ProofRequest, 'checks' | 'ciPassed'> => {
+    if (checksMode === 'again') return {}
+    const asked = [...new Set([...Object.values(candidates).flatMap((found) => found.map((candidate) => candidate.path)), ...changedTests, ...referenceTests])]
+    return { checks: checksMode, ciPassed: passedAtHead(hostedChecks, head, asked, held) }
+  }
   const proved = new Set<string>()
   const proof = await (options.proof ?? runProof)({
     cwd,
@@ -826,6 +846,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     changedTests,
     referenceTests: [...referenceTests].slice(0, 8),
     prepareLockedRuby: options.prepareLockedRuby,
+    ...leftToCi(),
     signal,
     onRun: (run) => {
       if (run.node) proved.add(run.node)
@@ -836,7 +857,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   })
   halt('map-proof')
   const removedTests = removedTestsOf(diffs, [...new Set(nodes.filter((node) => node.kind !== 'test').map((node) => node.symbol))])
-  tested = { runs: proof.runs, ...(proof.notRun?.length ? { not_run: proof.notRun } : {}), ...(removedTests.length ? { removed_tests: removedTests } : {}) }
+  tested = { runs: proof.runs, ...(proof.notRun?.length ? { not_run: proof.notRun } : {}), ...(proof.passedInCi?.length ? { passed_in_ci: proof.passedInCi } : {}), ...(removedTests.length ? { removed_tests: removedTests } : {}) }
   const statusOf = new Map(meta.files.map((file) => [file.path, file.status]))
   const testAnchors = scan.anchors.filter((anchor) => anchor.kind === 'test' || testFiles.has(anchor.path)).map(({ id, status }) => ({ id, ...(status ? { status } : {}) }))
   if (proof.refused) problems.push(`Tests did not run: ${proof.refused}`)
@@ -936,7 +957,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     if ('value' in verified) proofCoverage = verified.value
     proofOnly = Boolean(proofCoverage)
   }
-  const measuredNeeds = () => needsFacts({ nodes: applied.nodes, runs: proof.runs, files: meta.files, checks: modelChecks, monitoring: Boolean(options.monitoring?.length), specs: pairs.map(({ spec }) => spec), onlyUnread, ...(proofOnly && proofCoverage ? { proofCoverage } : {}) })
+  const measuredNeeds = () => needsFacts({ nodes: applied.nodes, runs: proof.runs, files: meta.files, checks: modelChecks, monitoring: Boolean(options.monitoring?.length), specs: pairs.map(({ spec }) => spec), onlyUnread, ...(proof.passedInCi?.length ? { passedInCi: proof.passedInCi } : {}), ...(proofOnly && proofCoverage ? { proofCoverage } : {}) })
   if (!model) tracker.skip('risk-model', 'no model to ask: levels stay at their floors and the story is written from the facts')
   else {
     const code = Object.fromEntries(nodes.map((node) => [node.id, changedExcerpt(diffs, node)]))

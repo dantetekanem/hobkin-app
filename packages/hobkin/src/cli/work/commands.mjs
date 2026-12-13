@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveDataRoot } from '../migration/admission.mjs';
 import { adoptBranch } from './adopt.mjs';
+import { buildCommand, checksCommand, evidenceCommand, pulseCommand } from './build-commands.mjs';
 import {
   addItem, addProject, answerAllow, askAgent, callTrouble, cancelRuns, declineItem, dropWork, markDone, markMax, mergeExplicit, newProject, openRunPull, pauseWork, publishItem, putBackRow, reply, requestReview, resumeWork, retryNow, setGrade, setLevel, setPriority, setPrMode, skipRow,
   skipWork, startMode, stopMode, syncWork, takeProject, triggerRow, trueOutcome, trustPattern,
@@ -30,6 +31,7 @@ import { finishesWork, holdingOf, MAX_RUNS_A_DAY, MAX_RUNS_AT_ONCE, planWork, ro
 import { assertState, attentionView, closingItems, itemCounts, itemsView, landingList, projectsView, prView, queueView, readyItems, runningView, searchView, statusView, watchingView } from './reads.mjs';
 import { reviewView } from './review.mjs';
 import { readRunGuide, recordGuideRun } from './run-guide.mjs';
+import { safetyCommand } from './safety.mjs';
 import { readSignals, recordSignals, signalGaps } from './signals.mjs';
 import {
   agentStates, chooseAutoPick, currentRequest, fileItem, folderSearched, isGoal, issueMode, landing, MAX_AGENTS, nextDiscoveryAt, nextLookAt, noteDiscovery, ownerView, paths, priorityOf, proposeProject,
@@ -43,25 +45,18 @@ import { writeYoloReports, yoloStatus } from './yolo-report.mjs';
 import { openReadinessPulls, partSaid, partWords, RECORDED } from './yolo-parts.mjs';
 import { mainModels, readinessOf, recordReadiness, yoloOnProject } from './yolo.mjs';
 
+// One screen of every command, as the main agent and people read it; `help all` gives each one's flags, keys and confirmations.
 const HELP = `Usage: hobkin work [command] [--home folder]. Reads print JSON.
   status (default), running, queue      mode, agents, plan and holds
   projects [--state state], items [project] [--state state]
   ready [explicit], pr <project> <item>  what can land, and why not; a local PR
   guide PROJECT [study], guide request PROJECT, try PROJECT ITEM
-    Piped guide request study records a legacy study on project 'request'; no pipe requests project 'study'.
-  change show PROJECT ITEM [--actions|--grades]  saved finished change, quality evidence
-  change refresh-merge PROJECT ITEM FULL_HEAD [--preview]  exact protected handoff (does not merge)
-  change merge|merge-pr|review-again|rebase|done|decline|close-without-merge P I SHA [--preview]
-  change reply|ask-changes P I SHA --note TEXT [--preview]  native handoff; awaiting-user is not execution
-    Preview records the offered version and expiry. Confirmation approves the exact native handoff only; reply/ask may fill an empty unsent draft. It never sends words or runs the action.
-  metrics --days 7|30|90 [--project P --chart C --from D --to D]
+  change show|refresh-merge|merge|reply|... PROJECT ITEM  a finished change
+  metrics --days 7|30|90, pulse [--project P] [--days N]  figures; build arms
   review [project item], search <text>  recent/requested review; find work
   attention, offers, watching, signals <project>  user steps, offers and signals
   yolo [project], proofs [land]        YOLO mode; proof work, or land it now
-  yolo propose on|off [--project SLUG]  preview/confirm a switch through the user
-  yolo settings show|propose|inherit [--project SLUG]  inspect or propose settings
-  yolo readiness show|run SLUG           view or request readiness (not deployment)
-  open yolo --project SLUG --readiness  (top-level open command) navigate without running
+  yolo propose|settings|readiness ...  switch, rules, readiness, by the user
 Change, printing ok and message. Project: name, slug or path. Item: id start.
   start [folder] [--auto], stop, pause, resume [project]  agents finish if held
   trigger <project> [look|study|item]  run it next, inside limits (was run)
@@ -81,12 +76,67 @@ Change, printing ok and message. Project: name, slug or path. Item: id start.
   prs <project> <off|draft|published>  local PR, draft PR or published PR
   auto, reviews, ship [on|off]         auto-pick; reviews (unused); ship first
   agents <1-100>, tokens <number>      agents at once; the daily token limit
+  build classic|pulse|split, checks again|once|hosted [--project P]
+  safety off|on [--project P]  tests and models for a project not yet ready
+  allow [number|no], reset             a yes for today; forget all, while off
+Used by agents inside a run, with JSON on stdin:
+  item, signals, watch, propose, progress, tree, machines, guide <project>
+  yolo <project> [item], deployed <project> <commit>  readiness; live check
+  evidence <project> [commit]          what is known of a commit's checks
+Live Work, projects and goals, by exact key:
+  discovery, issues, queue-row, start-now, workload, project, discover, goal
+    hobkin work help all: each command's flags, keys and confirmations.
+`;
+
+// Every command with its flags, the exact keys of live Work, and what each change confirms.
+const FULL_HELP = `Usage: hobkin work [command] [--home folder]. Reads print JSON.
+  status (default), running, queue      mode, agents, plan and holds
+  projects [--state state], items [project] [--state state]
+  ready [explicit], pr <project> <item>  what can land, and why not; a local PR
+  guide PROJECT [study], guide request PROJECT, try PROJECT ITEM
+    Piped guide request study records a legacy study on project 'request'; no pipe requests project 'study'.
+  change show PROJECT ITEM [--actions|--grades]  saved finished change, quality evidence
+  change refresh-merge PROJECT ITEM FULL_HEAD [--preview]  exact protected handoff (does not merge)
+  change merge|merge-pr|review-again|rebase|done|decline|close-without-merge P I SHA [--preview]
+  change reply|ask-changes P I SHA --note TEXT [--preview]  native handoff; awaiting-user is not execution
+    Preview records the offered version and expiry. Confirmation approves the exact native handoff only; reply/ask may fill an empty unsent draft. It never sends words or runs the action.
+  metrics --days 7|30|90 [--project P --chart C --from D --to D]
+  pulse [--project P] [--days N]       classic and pulse builds, compared
+  review [project item], search <text>  recent/requested review; find work
+  attention, offers, watching, signals <project>  user steps, offers and signals
+  yolo [project], proofs [land]        YOLO mode; proof work, or land it now
+  yolo propose on|off [--project SLUG]  preview/confirm a switch through the user
+  yolo settings show|propose|inherit [--project SLUG]  inspect or propose settings
+  yolo readiness show|run SLUG           view or request readiness (not deployment)
+    hobkin open yolo --project SLUG --readiness  navigate without running
+Change, printing ok and message. Project: name, slug or path. Item: id start.
+  start [folder] [--auto], stop, pause, resume [project]  agents finish if held
+  trigger <project> [look|study|item]  run it next, inside limits (was run)
+  cancel <project|run id|item> [--decline]  stop it; --decline: not approved
+  sync [project]                       find what merged or closed; file rebases
+  add project <path|name> [level] [--goal]  take it (was choose); --goal: no git
+  add item <project> <title> [--brief text]  add work by hand
+  skip, back <project> [look|study|item]  skip a proposal or row; put it back
+  retry, ask <project> <item> [note]    tries reset; ask runs your note first
+  done, decline, merge <project> <item> [commit]  close, say no, or merge
+  publish <project> <item> [commit] [draft], run-pr <project> <item> <commit>
+  deploy <project>, trust <pattern> <on|off>  deploy; switch pattern offers
+  trouble <project> <item> [severe] [why]  a merge went wrong: files the fix
+  drop <project> [item]                stop work on it; branches and PRs stay
+  grade, max <project> <item> [P0..P3|auto]  its grade; max: ahead of critical
+  level, priority <project> <value>    low..max: its worth; P0..P3: how often
+  prs <project> <off|draft|published>  local PR, draft PR or published PR
+  auto, reviews, ship [on|off]         auto-pick; reviews (unused); ship first
+  agents <1-100>, tokens <number>      agents at once; the daily token limit
+  build classic|pulse|split, checks again|once|hosted [--project P]
+  safety off|on [--project P]  tests and models for a project not yet ready
   allow [number|no], reset             a yes for today; forget all, while off
 Used by agents inside a run, with JSON on stdin:
   item, signals, watch <project>       an item or finished branch; a look's find
   propose, progress, tree <project>    a project; a look's place; a test tree
   yolo <project> [item], deployed <project> <commit>  readiness; live check
   machines, guide <project> [study]    a look's state machines; a run guide
+  evidence <project> [commit]          what is known of a commit's checks
 ${NAMED_WORK_HELP}
   project inspect PATH | project new PATH --kind code|goal [--wants-file -] [--yolo] [--confirm VERSION]
   discover FOLDER --list | setup FOLDER --pick PATH [--pick PATH ...] [--confirm VERSION]
@@ -385,6 +435,8 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
   if(setup) return runWorkProjectSetup(requestedRoot,setup,{input});
   const detail=parseWorkProjectDetail(words);
   if(detail) return runWorkProjectDetail(requestedRoot,detail);
+  // `project` alone, or with a word it does not take, says how it is used instead of printing every command.
+  if (action === 'project') throw Error('Usage: hobkin work project inspect PATH | project new PATH --kind code|goal | project show PROJECT.');
   const goal=parseWorkProjectGoals(words);
   if(goal) return runWorkProjectGoals(requestedRoot,goal);
   if (isNamedWork([action, ...args])) return runNamedWork(requestedRoot, [action, ...args]);
@@ -407,7 +459,7 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
   if (action === 'metrics') return runMetricsAccess(requestedRoot, args, hostContext);
   switch (action) {
     case undefined: return workStatus(root);
-    case 'help': return HELP;
+    case 'help': return args[0] === 'all' ? FULL_HELP : HELP;
     case 'status': return statusView(root);
     case 'projects': return projectsView(root, state);
     case 'running': return runningView(root);
@@ -528,6 +580,11 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
     case 'watch': return watchCommand(root, args[0], input);
     case 'yolo': return yoloCommand(root, args, input, requestedRoot);
     case 'proofs': return proofsCommand(root, args, { gh, proofTools });
+    case 'build': return buildCommand(root, args);
+    case 'checks': return checksCommand(root, args);
+    case 'safety': return safetyCommand(root, args);
+    case 'evidence': return evidenceCommand(root, args, gh ? { gh } : {});
+    case 'pulse': return pulseCommand(root, args);
     case 'deployed': {
       const report = input && !input.isTTY ? await readText(input) : '';
       if (!report.trim()) throw Error('Pipe the live check and what the monitoring showed after the deploy, as JSON.');

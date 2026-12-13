@@ -96,3 +96,32 @@ declare module 'hobkin/src/cli/work/yolo-parts.mjs' {
   /** Each readiness part in the words hobkin shows it by: "Error tracking", "Rollback". */
   export const partWords: Record<string, string>
 }
+
+declare module 'hobkin/src/cli/work/build-settings.mjs' {
+  /**
+   * Whether a check that already ran for the same content runs again (spec 098): the project's own choice, else Work's,
+   * else `again`. A null slug reads Work's.
+   */
+  export function checksMode(root: string, slug: string | null): 'again' | 'once' | 'hosted'
+  /** Sets it, for all of Work or for one project. A null value puts a project back on what all of Work does. Throws for another word or an unknown project. */
+  export function setChecks(root: string, value: 'again' | 'once' | 'hosted' | null, where?: { slug?: string | null }): void
+}
+
+declare module 'hobkin/src/cli/work/evidence.mjs' {
+  /**
+   * Keeps one result of a check in a project's ledger, under the git tree it ran on, and gives it back; null for an
+   * outcome that is neither `passed` nor `failed`. Throws for a result with no real tree, check name or known source.
+   */
+  export function recordEvidence(
+    root: string,
+    slug: string,
+    result: { check: string; tree: string; outcome: string; source: 'ci' | 'pool' | 'lane' | 'review' | 'run'; head?: string; by?: string; command?: string; durationMs?: number; url?: string },
+    now?: number,
+  ): { at: string; check: string; tree: string; outcome: 'passed' | 'failed'; source: string; head?: string; url?: string } | null
+  /** Everything known for a tree: the newest result of each source for each check, by check and then source. */
+  export function evidenceAt(root: string, slug: string, tree: string): { at: string; check: string; tree: string; outcome: 'passed' | 'failed'; source: string; head?: string; by?: string; command?: string; url?: string; durationMs?: number }[]
+  /** What a reader knows of a check on a tree: failed wins over passed, and with neither it is unknown. A `clean` reader takes only what ran in a clean checkout. */
+  export function known(root: string, slug: string, asked: { tree: string | null; check: string | readonly string[]; clean?: boolean }): { outcome: 'passed' | 'failed' | 'unknown'; results: { check: string; outcome: 'passed' | 'failed'; source: string }[] }
+  /** The tree of a commit in a checkout, or null when it has no such commit. */
+  export function treeOf(cwd: string, revision?: string): string | null
+}

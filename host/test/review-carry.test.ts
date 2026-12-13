@@ -6,6 +6,7 @@ import { test, type TestContext } from 'node:test'
 import type { AssessmentSummary } from '#shared/review/assessment.ts'
 import type { Review } from '#shared/review/types.ts'
 import type { Vicinity } from '#shared/review/vicinity.ts'
+import type { ChecksMode, HostedChecks } from '../../packages/change-review/src/types.ts'
 import { assessmentFolder, Assessments } from '../src/review/assessment.ts'
 import { carryReview, runTests, type TestRun } from '../src/review/carry.ts'
 import { reviewedAt, Reviews } from '../src/review/reviews.ts'
@@ -37,6 +38,7 @@ function reviewed(t: TestContext, { callers = [] }: { callers?: { path: string; 
   write('prompts/receipt.md', 'Total\n')
   write('test/support/items.js', 'export const items = []\n')
   write('test/total.test.js', "import { items } from './support/items.js'\nimport { total } from '../src/total.js'\ntest('total', () => {})\n")
+  write('test/rate.test.js', "import { rate } from '../src/rate.js'\ntest('rate', () => {})\n")
   git('add', '.')
   git('commit', '--quiet', '-m', 'Start')
   const start = git('rev-parse', 'HEAD')
@@ -83,16 +85,37 @@ function reviewed(t: TestContext, { callers = [] }: { callers?: { path: string; 
   return { repo, root, store, built, folder, rebaseOnto, commitOnBranch }
 }
 
-/** The carry, with a stand-in scan and test run that count what they are asked, and the repository as its checkout. */
-function carrier({ repo, root, store }: ReturnType<typeof reviewed>, { scan = { links: [] }, passes = true }: { scan?: Vicinity; passes?: boolean } = {}) {
+/**
+ * The carry, with a stand-in scan and test run that count what they are asked, and the repository as its checkout.
+ * `checks` is how much of the project's checks hobkin runs itself, and `hosted` what its code host says of a commit.
+ */
+function carrier(
+  { repo, root, store }: ReturnType<typeof reviewed>,
+  { scan = { links: [] }, passes = true, checks, hosted }: { scan?: Vicinity; passes?: boolean; checks?: ChecksMode; hosted?: (head: string) => Promise<HostedChecks | null> } = {},
+) {
   const ran: string[][] = []
   const tests: TestRun = async (_tree, files) => {
     ran.push([...files])
     return passes ? { passed: true } : { passed: false, why: 'test/total.test.js failed.' }
   }
-  const carry = (head: string) => carryReview({ root, store, inTree: (_target, _repo, _head, use) => use(repo), target: TARGET, repo, into: 'main', head, scan: async () => scan, tests })
+  const carry = (head: string) =>
+    carryReview({ root, store, inTree: (_target, _repo, _head, use) => use(repo), target: TARGET, repo, into: 'main', head, scan: async () => scan, tests, ...(checks ? { checks } : {}), ...(hosted ? { hostedAt: hosted } : {}) })
   return { carry, ran }
 }
+
+const JOB = 'https://github.com/acme/shop/actions/runs/7/job/9'
+/**
+ * What the code host says of a commit: one CI check there, ended as given, or still running, whose job's log names
+ * each of `passed` as a test file it ran and passed, on the commit itself or, with `mergeBase`, merged with that base.
+ */
+const checkedAt = (head: string, conclusion: string | null = 'success', { passed = ['test/total.test.js'], mergeBase }: { passed?: string[]; mergeBase?: string } = {}): HostedChecks => ({
+  status: 'available',
+  headSha: head,
+  truncated: false,
+  checks: [{ name: 'test', status: conclusion === null ? 'in_progress' : 'completed', conclusion, headSha: head }],
+  ci: [{ name: 'test', url: JOB, conclusion, files: passed.map((path) => ({ path, outcome: 'passed' as const })), wholeSuites: [], ...(mergeBase ? { merge: true, mergeHead: head, mergeBase, checkedOut: 'd'.repeat(40) } : { merge: false, checkedOut: head }) }],
+})
+const carriedSummary = (project: ReturnType<typeof reviewed>, head: string) => (JSON.parse(readFileSync(join(assessmentFolder(project.root, TARGET, head), 'summary.json'), 'utf8')) as AssessmentSummary).carried
 
 test('a change rebased with the same commits onto a main that changed nothing it read is carried: no model call, one test run at the new commit', async (t) => {
   const project = reviewed(t)
@@ -109,6 +132,127 @@ test('a change rebased with the same commits onto a main that changed nothing it
   assert.deepEqual(summary.carried, { from: project.built, why: carried.why, tests: 1 })
   assert.deepEqual(summary.range, { base: start, head }, 'the newly validated range, not the range that was graded')
   assert.deepEqual(JSON.parse(readFileSync(join(assessmentFolder(project.root, TARGET, head), 'units.json'), 'utf8')), { units: [] }, 'its units come along')
+})
+
+test("a new commit where CI's jobs passed each of the change's tests carries with no test run", async (t) => {
+  for (const checks of ['once', 'hosted'] as const) {
+    const project = reviewed(t)
+    const head = project.rebaseOnto({ 'src/other.js': 'export const other = 2\n' })
+    const read: string[] = []
+    const { carry, ran } = carrier(project, { checks, hosted: async (at) => (read.push(at), checkedAt(at)) })
+
+    const carried = await carry(head)
+
+    assert.equal(carried.carried, true, checks)
+    assert.deepEqual(ran, [], `${checks}: no test ran here`)
+    assert.deepEqual(read, [head], `${checks}: CI was read at the new commit, and nowhere else`)
+    assert.ok(project.store.has(TARGET, head), checks)
+    assert.deepEqual([carriedSummary(project, head)?.from, carriedSummary(project, head)?.tests], [project.built, 0], `${checks}: the summary counts no test run at the new commit`)
+  }
+})
+
+test('CI that did not pass at exactly the new commit carries nothing: checking once, the tests run there as before; with hosted checks, the review is built again', async (t) => {
+  const notPassed: [string, (head: string, built: string) => HostedChecks | null][] = [
+    ['still running', (head) => checkedAt(head, null)],
+    ['skipped', (head) => checkedAt(head, 'skipped')],
+    ['cancelled', (head) => checkedAt(head, 'cancelled')],
+    ['passed at the commit the review was built for', (_head, built) => checkedAt(built)],
+    ['a list that was cut short', (head) => ({ ...checkedAt(head), truncated: true })],
+    ['could not be read', () => null],
+  ]
+  for (const [name, said] of notPassed) {
+    const project = reviewed(t)
+    const head = project.rebaseOnto({ 'src/other.js': 'export const other = 2\n' })
+    const { carry, ran } = carrier(project, { checks: 'once', hosted: async (at) => said(at, project.built) })
+
+    assert.equal((await carry(head)).carried, true, name)
+    assert.deepEqual(ran, [['test/total.test.js']], `${name}: its tests ran at the new commit`)
+    assert.equal(carriedSummary(project, head)?.tests, 1, name)
+  }
+
+  const project = reviewed(t)
+  const head = project.rebaseOnto({ 'src/other.js': 'export const other = 2\n' })
+  const { carry, ran } = carrier(project, { checks: 'hosted', hosted: async (at) => checkedAt(at, null) })
+  const left = await carry(head)
+  assert.equal(left.carried, false)
+  assert.deepEqual(ran, [], 'hosted checks run no test here')
+  assert.equal(project.store.has(TARGET, head), false, 'so the review is built again in its turn')
+})
+
+test("CI stands only for the test files its jobs' logs name as passed at the new commit: checking once, the rest run here; with hosted checks, any left builds the review again", async (t) => {
+  const twoTests = { nodes: [], runs: ['test/total.test.js', 'test/rate.test.js'].map((path) => ({ kind: 'baseline', tests: [path], failed: [], outcome: 'passed', exit_code: 0 })) }
+  const named = (passed: string[]) => async (at: string) => checkedAt(at, 'success', { passed })
+
+  const cases: [string, ReturnType<typeof named>, string[][]][] = [
+    ['a green CI that ran no test, such as a lint alone', named([]), [['test/rate.test.js', 'test/total.test.js']]],
+    ['a green CI that ran one of the two', named(['test/total.test.js']), [['test/rate.test.js']]],
+  ]
+  for (const [name, hosted, runHere] of cases) {
+    const project = reviewed(t)
+    writeFileSync(join(project.folder, 'graph.json'), JSON.stringify(twoTests))
+    const head = project.rebaseOnto({ 'src/other.js': 'export const other = 2\n' })
+    const { carry, ran } = carrier(project, { checks: 'once', hosted })
+
+    const carried = await carry(head)
+    assert.equal(carried.carried, true, `${name}: ${carried.why}`)
+    assert.deepEqual(ran, runHere, `${name}: what CI did not name ran at the new commit`)
+    assert.equal(carriedSummary(project, head)?.tests, runHere[0]!.length, `${name}: the summary counts what ran here`)
+
+    const hostedProject = reviewed(t)
+    writeFileSync(join(hostedProject.folder, 'graph.json'), JSON.stringify(twoTests))
+    const hostedHead = hostedProject.rebaseOnto({ 'src/other.js': 'export const other = 2\n' })
+    const hostedCarry = carrier(hostedProject, { checks: 'hosted', hosted })
+    assert.equal((await hostedCarry.carry(hostedHead)).carried, false, `${name}: hosted`)
+    assert.deepEqual(hostedCarry.ran, [], `${name}: hosted checks run no test here`)
+  }
+
+  const project = reviewed(t)
+  writeFileSync(join(project.folder, 'graph.json'), JSON.stringify(twoTests))
+  const head = project.rebaseOnto({ 'src/other.js': 'export const other = 2\n' })
+  const { carry, ran } = carrier(project, { checks: 'once', hosted: named(['test/rate.test.js', 'test/total.test.js']) })
+  const carried = await carry(head)
+  assert.deepEqual([carried.carried, ran, carriedSummary(project, head)?.tests], [true, [], 0], 'both named: nothing runs here')
+  assert.match(carried.why, /CI passed its 2 test files at [0-9a-f]{7}, so they were not run again here\.$/)
+})
+
+test("a job that tested the pull request merged with its base stands for the new commit only when that commit holds the base", async (t) => {
+  for (const [name, holds] of [['a base the new commit holds', true], ['a base it does not hold', false]] as const) {
+    const project = reviewed(t)
+    const head = project.rebaseOnto({ 'src/other.js': 'export const other = 2\n' })
+    const mergeBase = holds ? readHeadOf(project.repo, 'main') : 'f'.repeat(40)
+    const { carry, ran } = carrier(project, { checks: 'once', hosted: async (at) => checkedAt(at, 'success', { mergeBase }) })
+
+    assert.equal((await carry(head)).carried, true, name)
+    assert.deepEqual(ran, holds ? [] : [['test/total.test.js']], name)
+  }
+})
+
+test('with every check run again, CI at the new commit is not read: the tests run there as before', async (t) => {
+  const project = reviewed(t)
+  const head = project.rebaseOnto({ 'src/other.js': 'export const other = 2\n' })
+  const read: string[] = []
+  const { carry, ran } = carrier(project, { checks: 'again', hosted: async (at) => (read.push(at), checkedAt(at)) })
+
+  const carried = await carry(head)
+
+  assert.equal(carried.carried, true)
+  assert.deepEqual([ran, read], [[['test/total.test.js']], []])
+  assert.equal(carriedSummary(project, head)?.tests, 1)
+})
+
+test("a review that left its tests to CI holds the change to those files at a new commit, as it does the ones it ran", async (t) => {
+  const leftToCi = { nodes: [], runs: [], checks: 'once', passed_in_ci: [{ path: 'test/total.test.js', job: 'test', url: 'https://github.com/acme/shop/actions/runs/7/job/9' }] }
+  const project = reviewed(t)
+  writeFileSync(join(project.folder, 'graph.json'), JSON.stringify(leftToCi))
+  const head = project.rebaseOnto({ 'src/other.js': 'export const other = 2\n' })
+  const { carry, ran } = carrier(project)
+  assert.equal((await carry(head)).carried, true)
+  assert.deepEqual(ran, [['test/total.test.js']], 'run at the new commit, where nothing says CI passed')
+
+  const changed = reviewed(t)
+  writeFileSync(join(changed.folder, 'graph.json'), JSON.stringify(leftToCi))
+  const moved = changed.rebaseOnto({ 'test/total.test.js': "test('total', () => { expect(1).toBe(1) })\n" })
+  assert.deepEqual(await carrier(changed, { checks: 'once', hosted: async (at) => checkedAt(at) }).carry(moved), { carried: false, why: 'The test test/total.test.js changed since.' })
 })
 
 test('main changed a file the review read, or a caller of a changed definition: it is built again', async (t) => {

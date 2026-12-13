@@ -3,8 +3,10 @@ import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { setChecks, setSafety } from '../src/cli/work/build-settings.mjs';
 import { runWorkCommand } from '../src/cli/work/commands.mjs';
-import { isProofWork, proofPass, proofWaits } from '../src/cli/work/proof-lane.mjs';
+import { evidenceAt, recordEvidence, treeOf } from '../src/cli/work/evidence.mjs';
+import { isProofWork, proofPass, proofWaits, runTestFile } from '../src/cli/work/proof-lane.mjs';
 import { pauseWork, setPrMode } from '../src/cli/work/controls.mjs';
 import { fileItem, readItems, updateItem, writeMode, writeOwnerView } from '../src/cli/work/store.mjs';
 import { landBranch, mergeCandidate } from '../src/cli/work/tree.mjs';
@@ -101,15 +103,66 @@ const itemOf = (h, { id }) => readItems(h.root, 'api').find(item => item.id === 
 const onMain = (h, path) => existsSync(join(h.checkouts.api, path));
 const pass = (h, options) => proofPass(h.root, { now: NOW, ...options });
 
-test('proof work is models, their configs, spec notes and tests, with at least one model', () => {
+test('proof work is models, their configs, spec notes and tests, with at least one model, or one test where safety work is on', () => {
   assert.equal(isProofWork([MODEL, CONFIG, NOTE]), true);
   assert.equal(isProofWork([CONFIG]), true, 'a config alone changes what its model checks');
   assert.equal(isProofWork([MODEL, CONFIG, NOTE, TEST]), true);
+  assert.equal(isProofWork([TEST]), false, 'tests alone wait for the user, until the user turns safety work on');
+  assert.equal(isProofWork([TEST], { tests: true }), true, 'with safety work on, a test alone pins what the code does, and runs nowhere in the product');
+  assert.equal(isProofWork([TEST, NOTE], { tests: true }), true);
+  assert.equal(isProofWork([NOTE], { tests: true }), false, 'a note alone proves nothing');
+  assert.equal(isProofWork([TEST, 'host/src/routines.ts'], { tests: true }), false, 'code with its test is a change like any other');
   assert.equal(isProofWork([NOTE]), false, 'a note alone proves nothing');
-  assert.equal(isProofWork([TEST]), false);
   assert.equal(isProofWork([MODEL, 'host/src/routines.ts']), false, 'code with its model is a change like any other');
+  assert.equal(isProofWork([TEST, 'host/src/routines.ts']), false, 'code with its test is a change like any other');
   assert.equal(isProofWork([MODEL, 'host/test/helpers/fixture.mjs']), false, 'a helper other tests load is not one test');
+  assert.equal(isProofWork(['host/test/helpers/fixture.mjs']), false);
   assert.equal(isProofWork([]), false);
+});
+
+test('a branch of tests with no model is proof work where safety work is on, and waits for the user where it is off', async t => {
+  const manifest = '{ "type": "module", "scripts": { "test": "node --test" } }\n';
+  const pins = 'import assert from "node:assert/strict";\nimport { test } from "node:test";\ntest("the app says one", () => assert.equal(1, 1));\ntest("and never two", () => assert.notEqual(1, 2));\n';
+
+  const h = workspace(t);
+  commit(h.checkouts.api, 'package.json', manifest);
+  const work = proofWork(h, 'Pin the app', { files: { [TEST]: pins } });
+  // The default branch moves on meanwhile, so what lands is the branch's merge, named for what it holds.
+  commit(h.checkouts.api, 'notes.txt', 'Meanwhile.\n');
+  await survey(h);
+  const lane = tools();
+
+  // Safety work off, as it starts: the lane takes no branch of tests alone, which goes the usual way.
+  const off = await pass(h, { check: lane.check });
+  assert.deepEqual(off, { merged: [], waiting: [] });
+  assert.equal(itemOf(h, work).state, 'branch');
+  assert.equal(onMain(h, TEST), false);
+
+  setSafety(h.root, 'on', { slug: 'api' });
+  const { merged, waiting } = await pass(h, { check: lane.check });
+
+  assert.deepEqual(waiting, []);
+  assert.equal(merged.length, 1);
+  assert.deepEqual(merged[0].tests, [TEST]);
+  assert.deepEqual(merged[0].runs, []);
+  assert.equal(lane.checked.length, 0, 'with no model there is no model to check');
+  assert.ok(onMain(h, TEST));
+  assert.equal(git(h.checkouts.api, 'log', '-1', '--format=%s', 'main'), 'Merge verified proof: routine-conformance.test.mjs');
+  const item = itemOf(h, work);
+  assert.equal(item.state, 'merged');
+  assert.equal(item.landed.route, 'proof', 'the route that asks for no deploy');
+
+  // The lane still only adds: tests alone that take a test out wait for the user.
+  const rewrites = workspace(t);
+  setSafety(rewrites.root, 'on');
+  commit(rewrites.checkouts.api, 'package.json', manifest);
+  mkdirSync(dirname(join(rewrites.checkouts.api, TEST)), { recursive: true });
+  commit(rewrites.checkouts.api, TEST, pins);
+  proofWork(rewrites, 'Pin the app', { files: { [TEST]: 'import { test } from "node:test";\ntest("the app says one", () => {});\n' } });
+  await survey(rewrites);
+  const held = await pass(rewrites, { check: tools().check });
+  assert.deepEqual(held.merged, []);
+  assert.equal(held.waiting[0].why, `it rewrites ${TEST}, and words taken out of a spec or a test wait for your yes`);
 });
 
 test('verified proof work lands by itself at the commit hobkin checked, with YOLO mode off and its project not ready', async t => {
@@ -298,6 +351,110 @@ test('hobkin runs a changed test itself with Node\'s own runner at the commit th
   const waits = await pass(unknown, real());
   assert.deepEqual(waits.merged, []);
   assert.match(waits.waiting[0].why, /hobkin cannot run its test host\/test\/routine-conformance\.test\.mjs itself/);
+});
+
+test('a changed Bun test runs with its package\'s own runner', async t => {
+  const manifest = '{ "type": "module", "scripts": { "test": "bun test --timeout 20000" } }\n';
+  const bunTest = body => `import { expect, test } from "bun:test";\n${body}\n`;
+  const withBunTest = async (text, { packaged = manifest, test } = {}) => {
+    const h = workspace(t);
+    setSafety(h.root, 'on');
+    if (packaged) commit(h.checkouts.api, 'package.json', packaged);
+    proofWork(h, 'Pin the app', { files: { [TEST]: text } });
+    await survey(h);
+    return { h, ...(await pass(h, { check: tools().check, ...(test ? { test } : {}) })) };
+  };
+
+  // Bun gives a test five seconds unless told otherwise, and this one needs more, which its package's script gives it.
+  const passes = await withBunTest(bunTest('test("waits", async () => {\n  await Bun.sleep(5200);\n  expect(1).toBe(1);\n});'));
+  assert.deepEqual(passes.waiting.map(({ why }) => why), []);
+  assert.equal(passes.merged.length, 1);
+  assert.ok(onMain(passes.h, TEST));
+
+  const fails = await withBunTest(bunTest('test("fires once", () => expect(1).toBe(2));'));
+  assert.deepEqual(fails.merged, []);
+  assert.equal(fails.waiting[0].why, `its test ${TEST} fails at this commit: fires once`);
+
+  const empty = await withBunTest(bunTest('test.skip("fires once", () => {});'));
+  assert.deepEqual(empty.merged, []);
+  assert.equal(empty.waiting[0].why, `its test ${TEST} ran no test that passed at this commit`);
+
+  // Bun is used only where the package runs it, and a machine with no Bun says so, never that the test failed.
+  const other = await withBunTest(bunTest('test("fires once", () => expect(1).toBe(1));'), { packaged: '{ "scripts": { "test": "vitest run" } }\n' });
+  assert.deepEqual(other.merged, []);
+  assert.equal(other.waiting[0].why, `hobkin cannot run its test ${TEST} itself, since its package runs neither Node's test runner nor Bun's`);
+
+  const noBun = await withBunTest(bunTest('test("fires once", () => expect(1).toBe(1));'), { test: asked => runTestFile({ ...asked, bun: join(asked.tree, 'no-bun-here') }) });
+  assert.deepEqual(noBun.merged, []);
+  assert.equal(noBun.waiting[0].why, `hobkin cannot run its test ${TEST} itself, since Bun is not installed where hobkin runs`);
+});
+
+test('a candidate tree already answered is not checked again', async t => {
+  const typed = TEST.replace(/\.mjs$/, '.ts');
+  // The type check and the test each write a word as they run, so the runs can be counted.
+  const tracked = {
+    'package.json': '{ "type": "module", "scripts": { "test": "node --test", "typecheck": "node typecheck.mjs" } }\n',
+    'typecheck.mjs': 'import { appendFileSync } from "node:fs";\nappendFileSync(process.env.LANE_RUNS, "typecheck\\n");\n',
+  };
+  const pins = 'import { appendFileSync } from "node:fs";\nimport { test } from "node:test";\nappendFileSync(process.env.LANE_RUNS, "test\\n");\ntest("pins", () => {});\n';
+  t.after(() => delete process.env.LANE_RUNS);
+
+  const twice = async mode => {
+    const h = workspace(t);
+    process.env.LANE_RUNS = join(h.base, 'runs.txt');
+    setChecks(h.root, mode);
+    setSafety(h.root, 'on');
+    branchWith(h.checkouts.api, 'base', tracked);
+    git(h.checkouts.api, 'merge', '-q', '--ff-only', 'base');
+    proofWork(h, 'Pin the app', { files: { [typed]: pins } });
+    await survey(h);
+    // The default branch moves while the first pass checks, by a commit that changes nothing: the next commit that would land is
+    // another commit, made again after a restart, with the very same content.
+    let moved = false;
+    const test = async asked => {
+      const why = await runTestFile(asked);
+      if (!moved) git(h.checkouts.api, 'commit', '-q', '--allow-empty', '-m', 'Nothing changes');
+      moved = true;
+      return why;
+    };
+
+    const first = await pass(h, { check: tools().check, test });
+    assert.deepEqual(first.merged, []);
+    assert.match(first.waiting[0].why, /moved while "Pin the app" was checked/);
+    const second = await pass(h, { check: tools().check, test });
+    assert.equal(second.merged.length, 1);
+    return { h, runs: readFileSync(process.env.LANE_RUNS, 'utf8').trim().split('\n') };
+  };
+
+  const once = await twice('once');
+  assert.deepEqual(once.runs, ['test', 'typecheck'], 'the second pass read what the first one found for the same content');
+  const landed = treeOf(once.h.checkouts.api, 'main');
+  assert.deepEqual(evidenceAt(once.h.root, 'api', landed).map(({ check, source, outcome }) => [check, source, outcome]).sort(), [
+    ['suite:typecheck', 'lane', 'passed'],
+    [`test:${typed}`, 'lane', 'passed'],
+  ]);
+
+  const again = await twice('again');
+  assert.deepEqual(again.runs, ['test', 'typecheck', 'test', 'typecheck'], 'with again every pass runs its own');
+});
+
+test('a whole suite that passed for the candidate, such as a paired machine\'s, does not spare a changed test file its own run', async t => {
+  t.after(() => delete process.env.LANE_RUNS);
+  const h = workspace(t);
+  process.env.LANE_RUNS = join(h.base, 'runs.txt');
+  setChecks(h.root, 'once');
+  commit(h.checkouts.api, 'package.json', '{ "type": "module", "scripts": { "test": "node --test" } }\n');
+  const pins = 'import { appendFileSync } from "node:fs";\nimport { test } from "node:test";\nappendFileSync(process.env.LANE_RUNS, "test\\n");\ntest("pins", () => {});\n';
+  proofWork(h, 'Model the schedule', { files: { ...proofFiles(), [TEST]: pins } });
+  await survey(h);
+  // The whole suite passed for this very content: it names no file, and a suite can leave a folder out.
+  const test = async asked => {
+    recordEvidence(h.root, 'api', { check: 'suite:test', tree: treeOf(asked.repo, asked.head), outcome: 'passed', source: 'pool', head: asked.head });
+    return runTestFile(asked);
+  };
+
+  assert.equal((await pass(h, { check: tools().check, test })).merged.length, 1);
+  assert.deepEqual(readFileSync(process.env.LANE_RUNS, 'utf8').trim().split('\n'), ['test'], 'the file ran itself');
 });
 
 test('a TypeScript test also has to pass its package\'s own typecheck, which Node\'s runner never asks', async t => {
@@ -626,6 +783,38 @@ test('proof work waiting on its own pull request is checked at its head and merg
   const item = itemOf(h, work);
   assert.equal(item.state, 'merged');
   assert.equal(item.landed.route, 'proof');
+});
+
+test('a pull request of tests alone is run by hobkin at its head before its host is asked to merge it', async t => {
+  const h = workspace(t);
+  setSafety(h.root, 'on');
+  const branch = 'hobkin/pin-the-app';
+  const head = branchWith(h.checkouts.api, branch, { [TEST]: 'import { test } from "node:test";\ntest("pins", () => {});\n' });
+  const host = codeHost({ number: 8, branch, head, baseRefOid: git(h.checkouts.api, 'rev-parse', 'main') });
+  const { id } = fileItem(h.root, 'api', { key: 'pins', kind: 'chore', title: 'Pin the app', brief: 'Pin what it does.' }, NOW);
+  updateItem(h.root, 'api', id, { state: 'pr', pr: host.url, branch, proof: 'The tests pass.' }, NOW);
+  await surveyUnmerged(h.root, { now: NOW, gh: host.gh, reviews: join(h.base, 'no-reviews') });
+  const lane = tools();
+
+  const { merged } = await pass(h, { ...lane, gh: host.gh });
+
+  assert.deepEqual(lane.tested.map(({ path, head: at }) => [path, at]), [[TEST, head]], 'its host\'s checks are never the only word');
+  assert.equal(lane.checked.length, 0);
+  assert.equal(merged.length, 1);
+  assert.deepEqual(merged[0].tests, [TEST]);
+  assert.deepEqual(host.merges(), [['pr', 'merge', host.url, '--merge', '--match-head-commit', head]]);
+
+  const failing = workspace(t);
+  setSafety(failing.root, 'on');
+  const failingHead = branchWith(failing.checkouts.api, branch, { [TEST]: 'import { test } from "node:test";\ntest("pins", () => {});\n' });
+  const refused = codeHost({ number: 9, branch, head: failingHead, baseRefOid: git(failing.checkouts.api, 'rev-parse', 'main') });
+  const other = fileItem(failing.root, 'api', { key: 'pins', kind: 'chore', title: 'Pin the app', brief: 'Pin what it does.' }, NOW);
+  updateItem(failing.root, 'api', other.id, { state: 'pr', pr: refused.url, branch, proof: 'The tests pass.' }, NOW);
+  await surveyUnmerged(failing.root, { now: NOW, gh: refused.gh, reviews: join(failing.base, 'no-reviews') });
+  const held = await pass(failing, { ...tools({}, { [TEST]: `its test ${TEST} fails at this commit: pins` }), gh: refused.gh });
+  assert.deepEqual(held.merged, []);
+  assert.equal(held.waiting[0].why, `its test ${TEST} fails at this commit: pins`);
+  assert.deepEqual(refused.merges(), []);
 });
 
 test('a draft pull request of proof work is made ready once its models pass, and one whose model fails stays a draft', async t => {

@@ -3,7 +3,7 @@ import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, 
 import { join } from 'node:path';
 import { PACKET, TEST_CHAT, isChatKind, validProfile, pairingGeneration } from './profile-wire.mjs';
 import { MOST_RESULT_CHARS, sha256 } from './protocol.mjs';
-import { INTERRUPTED, JOB_FILES, capabilitiesOf, readyTestImage, isEnded, jobFolder, modelAllowed, readConfig, readHead, readPairing, readTail, stamp, withJobStore, writePrivate } from './worker-home.mjs';
+import { INTERRUPTED, JOB_FILES, capabilitiesOf, checkDigest, checkOf, readyTestImage, isEnded, jobFolder, modelAllowed, readConfig, readHead, readPairing, readTail, stamp, withJobStore, writePrivate } from './worker-home.mjs';
 import { advanceLine } from './worker-ops.mjs';
 
 /**
@@ -227,6 +227,60 @@ async function work(home, job, env, stop) {
   }
 }
 
+/** The isolated runner's named check, loaded only by a runner that runs one. */
+const projectCheck = async (request, limits) => (await import('./project-runner.mjs')).runProjectCheck(request, limits);
+const secondsOf = ms => `${Math.round(ms / 1000)} second${Math.round(ms / 1000) === 1 ? '' : 's'}`;
+
+/**
+ * A named check's work (098-check-evidence): the worker's own command for that name, run once in its isolated runner on
+ * the commit the job brought, and its answer written beside the job. The settings are read again first, and a check whose
+ * command, folder, limits or runner changed after the job was taken does not run. Whatever ends it, its checkout and its
+ * bundle go before the end is recorded.
+ */
+async function checkWork(home, job, env, stop, runCheck) {
+  const { project, name } = job.check;
+  const folder = jobFolder(home, job.id);
+  const workspace = join(folder, JOB_FILES.workspace);
+  const nothing = words => ({ error: `${words} Nothing ran.` });
+  try {
+    const config = readConfig(home);
+    const check = checkOf(config, project, name);
+    if (!check) return nothing(`This worker no longer keeps the check ${name} for ${project}, so it did not run it.`);
+    if (checkDigest(check) !== job.check.digest) return nothing(`This worker changed the check ${name} for ${project} after it took this job, so it did not run it.`);
+    if (config.testImage !== job.check.testImage || config.testImageProof !== job.check.testImageProof) {
+      return nothing('This worker\'s isolated runner changed after it took this job, so the check did not run.');
+    }
+    mkdirSync(workspace, { mode: 0o700 });
+    try {
+      await checkOut(folder, workspace, job.revision, env);
+    } catch (error) {
+      if (stop.requested) return { stopped: true };
+      return nothing(`The check's code could not be checked out at ${job.revision}: ${error.message}`);
+    }
+    if (stop.requested) return { stopped: true };
+    const commit = (await git(workspace, ['rev-parse', '--verify', 'HEAD^{commit}'], env)).trim();
+    if (commit !== job.revision) return nothing(`The check's code was checked out at ${commit}, not at ${job.revision}.`);
+    const tree = (await git(workspace, ['rev-parse', '--verify', 'HEAD^{tree}'], env)).trim();
+    let ran;
+    try {
+      ran = await runCheck({ workspace: realpathSync(workspace), image: config.testImage, proof: config.testImageProof, argv: check.command, cwd: check.cwd, signal: stop.signal },
+        { timeoutMs: check.timeoutMs, outputBytes: check.outputBytes });
+    } catch (error) {
+      if (stop.requested) return { stopped: true };
+      return error.nothingRan ? nothing(error.message.trim()) : { error: `The check did not finish in the isolated runner: ${error.message}` };
+    } finally {
+      stop.ended();
+    }
+    const { exitCode, timedOut, cut, output, durationMs } = ran;
+    writePrivate(join(folder, JOB_FILES.check), JSON.stringify({ project, name, commit, tree, exitCode, timedOut, cut, output, durationMs }));
+    if (timedOut) return { checked: true, error: `The check ran out of its ${secondsOf(check.timeoutMs)} and was stopped, so it has no exit code and no result.` };
+    return { checked: true };
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+    rmSync(join(folder, JOB_FILES.source), { force: true });
+  }
+}
+
 // Walk one component at a time; recursive mkdir would follow an existing link in the private tree.
 function threadFolder(home, job, continuing) {
   let folder = realpathSync(home);
@@ -304,7 +358,7 @@ function begin(job, now) {
     return null;
   }
   Object.assign(job, { state: 'running', startedAt: at, executions: 1 });
-  return { id: job.id, revision: job.revision, model: job.model, effort: job.effort,
+  return { id: job.id, revision: job.revision, model: job.model, effort: job.effort, ...(job.check ? { check: { ...job.check } } : {}),
     ...(job.profile ? { profile: { ...job.profile }, coordinator: job.coordinator, pairingId: job.pairingId, expectedWorkerId: job.expectedWorkerId,
       testImage: job.testImage ?? null, previousWorkspace: job.previousWorkspace ?? null, previousSessionId: job.previousSessionId ?? null, previousSessionDigest: job.previousSessionDigest ?? null } : {}) };
 }
@@ -325,20 +379,23 @@ function finish(job, end, now) {
   } else if (end.stopped) {
     Object.assign(job, { state: 'interrupted', error: INTERRUPTED });
   } else {
-    Object.assign(job, { state: end.error ? 'failed' : 'finished', error: end.error ?? null, result: end.reported ? { patch: end.patch ?? null } : null });
+    // A named check that ran to its answer keeps it, also one that ran out of its time.
+    const result = end.checked ? { check: true } : end.reported ? { patch: end.patch ?? null } : null;
+    Object.assign(job, { state: end.error ? 'failed' : 'finished', error: end.error ?? null, result });
     if (job.cancel && !job.cancel.outcome) job.cancel.outcome = 'already-ended';
   }
 }
 
 /** Runs one accepted job to its end, once. */
-async function runOnce(home, jobId, { env, now, graceMs, modelRuntime }) {
+async function runOnce(home, jobId, { env, now, graceMs, modelRuntime, runCheck }) {
   const stop = listenForStop(graceMs);
   try {
     const job = await withJobStore(home, store => store.change(doc => begin(doc.jobs[jobId], now)));
     if (!job) return;
     let end;
     try {
-      end = job.profile ? await profileWork(home, job, env, stop, modelRuntime) : await work(home, job, env, stop);
+      end = job.profile ? await profileWork(home, job, env, stop, modelRuntime)
+        : job.check ? await checkWork(home, job, env, stop, runCheck) : await work(home, job, env, stop);
     } catch (error) {
       const detail = job.profile && typeof error.code === 'string' ? `The private session or checkout was unavailable (${error.code}).` : error.message;
       end = { stopped: stop.requested, error: `The worker failed while running the job: ${detail}` };
@@ -352,11 +409,12 @@ async function runOnce(home, jobId, { env, now, graceMs, modelRuntime }) {
 /**
  * `hobkin worker run <job>`: runs one accepted job to its end, once. Its slot is free then, so before it exits it starts
  * the next job waiting in the worker's line (086-work-while-asleep), which is how the line moves with no word from the
- * Mac. A line it could not move stays as it is, and the next request moves it.
+ * Mac. A line it could not move stays as it is, and the next request moves it. A named check runs with `runCheck`: the
+ * isolated runner's own, unless a test gives a stand-in.
  */
-export async function runJob(home, jobId, { env = process.env, now = Date.now, graceMs = STOP_GRACE_MS, modelRuntime } = {}) {
+export async function runJob(home, jobId, { env = process.env, now = Date.now, graceMs = STOP_GRACE_MS, modelRuntime, runCheck = projectCheck } = {}) {
   try {
-    await runOnce(home, jobId, { env, now, graceMs, modelRuntime });
+    await runOnce(home, jobId, { env, now, graceMs, modelRuntime, runCheck });
   } finally {
     await advanceLine(home, { env, now }).catch(() => {});
   }

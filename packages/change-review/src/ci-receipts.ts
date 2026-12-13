@@ -38,6 +38,18 @@ export interface CiJob {
   conclusion: string | null
   files: { path: string; outcome: 'passed' | 'failed' }[]
   wholeSuites: CiRunner[]
+  /**
+   * The commit the job's checkout ended on, as GitHub's checkout prints it after `git log -1 --format=%H`. Absent when
+   * the log does not show it, such as one whose start was cut off or a job with no checkout (spec 098).
+   */
+  checkedOut?: string
+  /**
+   * Whether the job checked out a pull request's merge with its base rather than a commit of its own, and the head and
+   * the base that merge joined, where the log names them. Absent for a log read before this was asked.
+   */
+  merge?: boolean
+  mergeHead?: string
+  mergeBase?: string
 }
 
 /** The most file paths kept from one job's log. */
@@ -85,14 +97,20 @@ function wholeSuites(commands: readonly string[]): Set<Runner> {
   return whole
 }
 
+/** A path in GitHub's runner workspace, `…/work/<repository>/<repository>/<path>`, or `_work` on a runner of one's own. */
+const IN_WORKSPACE = /^(?:[A-Za-z]:)?.*?[\\/]_?work[\\/]([^\\/]+)[\\/]\1[\\/](.+)$/
+
 /**
- * The review's test file a path in a log names: the same path, or one that ends with it, as a runner's own folder makes
- * it. With no files given, the path as the log writes it.
+ * The review's test file a path in a log names: the same path from the repository's top, written as it is or within the
+ * runner's workspace. A path that only ends the same, such as one in a package, is another file. With no files given,
+ * the path as the log writes it, from the top where it can be told.
  */
 function fileNamed(written: string, files: readonly string[] | null): string | undefined {
-  const path = written.replace(/^\.\//, '').replace(/[:,]$/, '')
+  const raw = written.replace(/[:,]$/, '')
+  const inWorkspace = IN_WORKSPACE.exec(raw)
+  const path = (inWorkspace ? inWorkspace[2]!.replace(/\\/g, '/') : raw).replace(/^\.\//, '')
   if (files === null) return path
-  return files.find((file) => path === file || path.endsWith(`/${file}`))
+  return files.find((file) => path === file)
 }
 
 /** What a log says of each file it names: failed wins over passed. */
@@ -130,15 +148,43 @@ function namedOutcomes(lines: readonly string[], files: readonly string[] | null
   return outcomes
 }
 
-/** A job's log read once: the test files it names with how each went, and the runners it ran whole. */
+/** The ref GitHub's checkout fetches for a pull request's merge with its base, and the merge commit's subject it prints. */
+const MERGE_REF = /\brefs\/remotes\/pull\/\d+\/merge\b/
+const MERGE_SUBJECT = /\bHEAD is now at [0-9a-f]+ Merge ([0-9a-f]{40}) into ([0-9a-f]{40})\b/
+/** The command GitHub's checkout runs last, whose output is the commit it checked out. */
+const CHECKED_OUT = /^\[command\]\S*git(?:\.exe)?"? log -1 --format=%H$/
+
+/** The commit the job's first checkout ended on, as the line after its `git log -1 --format=%H` says, or undefined. */
+function checkedOutIn(lines: readonly string[]): string | undefined {
+  const at = lines.findIndex((line) => CHECKED_OUT.test(line.trim()))
+  const sha = at < 0 ? undefined : lines.slice(at + 1).map((line) => line.trim()).find((line) => line !== '')
+  return sha && /^[0-9a-f]{40}$/.test(sha) ? sha : undefined
+}
+
+/** A job's log read once: the test files it names with how each went, the runners it ran whole, and what it checked out. */
 export function readCiJob(job: CiJobLog): CiJob {
   const lines = linesOf(job.log)
   const files = [...namedOutcomes(lines, null)].slice(0, MOST_FILES).map(([path, outcome]) => ({ path, outcome }))
-  return { name: job.name, url: job.url, conclusion: job.conclusion, files, wholeSuites: [...wholeSuites(commandsOf(lines))] }
+  const subject = lines.map((line) => MERGE_SUBJECT.exec(line)).find((found) => found !== null)
+  const merge = subject !== undefined || lines.some((line) => MERGE_REF.test(line))
+  const checkedOut = checkedOutIn(lines)
+  return {
+    name: job.name,
+    url: job.url,
+    conclusion: job.conclusion,
+    files,
+    wholeSuites: [...wholeSuites(commandsOf(lines))],
+    ...(checkedOut ? { checkedOut } : {}),
+    merge,
+    ...(subject ? { mergeHead: subject[1]!, mergeBase: subject[2]! } : {}),
+  }
 }
 
-/** Each test file of the review the read jobs ran, in the order the review lists them, with the job that ran it. */
-export function receiptsOf(jobs: readonly CiJob[], files: readonly string[]): CiReceipt[] {
+/**
+ * Each test file of the review the read jobs ran, in the order the review lists them, with the job that ran it. With
+ * `wholeSuites` off, only the files a log names: a whole suite's pass names none.
+ */
+export function receiptsOf(jobs: readonly CiJob[], files: readonly string[], { wholeSuites = true }: { wholeSuites?: boolean } = {}): CiReceipt[] {
   const receipts = new Map<string, CiReceipt>()
   for (const job of jobs) {
     if (job.conclusion == null) continue
@@ -147,7 +193,7 @@ export function receiptsOf(jobs: readonly CiJob[], files: readonly string[]): Ci
       const file = fileNamed(named.path, files)
       if (file && outcomes.get(file) !== 'failed') outcomes.set(file, named.outcome)
     }
-    if (job.conclusion === 'success') {
+    if (wholeSuites && job.conclusion === 'success') {
       for (const runner of job.wholeSuites) {
         for (const file of files) if (RUNS[runner](file) && !outcomes.has(file)) outcomes.set(file, 'passed')
       }

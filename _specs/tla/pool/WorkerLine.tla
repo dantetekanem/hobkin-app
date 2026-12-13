@@ -16,13 +16,13 @@ Init == /\ state = [j \in Jobs |-> "none"]
         /\ turn = [j \in Jobs |-> 0]
         /\ issued = 0
         /\ paired = TRUE
-\* code: packages/hobkin/src/cli/pool/worker-ops.mjs:277
-\* words: A new job gets a runner at once when a slot is free and nobody waits.
+\* code: packages/hobkin/src/cli/pool/worker-ops.mjs:284
+\* words: A new job gets a runner at once when a slot is free and nobody waits. A named check (098-check-evidence) is taken only so, never into the line.
 AcceptNow(j) == /\ paired /\ state[j] = "none"
                 /\ Cardinality(Holding) < Slots /\ Waiting = {}
                 /\ state' = [state EXCEPT ![j] = "accepted"]
                 /\ UNCHANGED <<runs, turn, issued, paired>>
-\* code: packages/hobkin/src/cli/pool/worker-ops.mjs:264
+\* code: packages/hobkin/src/cli/pool/worker-ops.mjs:271
 \* words: A new job takes the next turn in the line when the slots are busy or others wait, while the line has room.
 AcceptToLine(j) == /\ paired /\ state[j] = "none"
                    /\ (Cardinality(Holding) >= Slots \/ Waiting # {})
@@ -31,44 +31,44 @@ AcceptToLine(j) == /\ paired /\ state[j] = "none"
                    /\ turn' = [turn EXCEPT ![j] = issued + 1]
                    /\ issued' = issued + 1
                    /\ UNCHANGED <<runs, paired>>
-\* code: packages/hobkin/src/cli/pool/worker-ops.mjs:86
+\* code: packages/hobkin/src/cli/pool/worker-ops.mjs:97
 \* words: The first waiting job gets its runner when a slot is free, while its coordinator still holds the worker.
 Promote(j) == /\ paired /\ First(j)
               /\ Cardinality(Holding) < Slots
               /\ state' = [state EXCEPT ![j] = "accepted"]
               /\ UNCHANGED <<runs, turn, issued, paired>>
-\* code: packages/hobkin/src/cli/pool/worker-ops.mjs:83
+\* code: packages/hobkin/src/cli/pool/worker-ops.mjs:87
 \* words: A waiting job whose coordinator no longer holds the worker ends without running.
 Drop(j) == /\ ~paired /\ state[j] = "waiting"
            /\ state' = [state EXCEPT ![j] = "ended"]
            /\ UNCHANGED <<runs, turn, issued, paired>>
-\* code: packages/hobkin/src/cli/pool/worker-runner.mjs:297
+\* code: packages/hobkin/src/cli/pool/worker-runner.mjs:351
 \* words: A runner begins its accepted job, which counts one run.
 Begin(j) == /\ state[j] = "accepted"
             /\ state' = [state EXCEPT ![j] = "running"]
             /\ runs' = [runs EXCEPT ![j] = runs[j] + 1]
             /\ UNCHANGED <<turn, issued, paired>>
-\* code: packages/hobkin/src/cli/pool/worker-runner.mjs:316
+\* code: packages/hobkin/src/cli/pool/worker-runner.mjs:370
 \* words: A running job ends, by its own end or by a stop its runner obeyed.
 Finish(j) == /\ state[j] = "running"
              /\ state' = [state EXCEPT ![j] = "ended"]
              /\ UNCHANGED <<runs, turn, issued, paired>>
-\* code: packages/hobkin/src/cli/pool/worker-ops.mjs:56
+\* code: packages/hobkin/src/cli/pool/worker-ops.mjs:60
 \* words: A job whose runner died, started or not, ends and is never run again.
 Crash(j) == /\ state[j] \in {"accepted", "running"}
             /\ state' = [state EXCEPT ![j] = "ended"]
             /\ UNCHANGED <<runs, turn, issued, paired>>
-\* code: packages/hobkin/src/cli/pool/worker-ops.mjs:351
+\* code: packages/hobkin/src/cli/pool/worker-ops.mjs:377
 \* words: A cancel ends a job that waits, or one whose runner has not begun, before it runs.
 Cancel(j) == /\ state[j] \in {"waiting", "accepted"}
              /\ state' = [state EXCEPT ![j] = "ended"]
              /\ UNCHANGED <<runs, turn, issued, paired>>
-\* code: packages/hobkin/src/cli/pool/worker-ops.mjs:337
+\* code: packages/hobkin/src/cli/pool/worker-ops.mjs:363
 \* words: A withdraw ends only a job still waiting in the line, and leaves any other as it is.
 Withdraw(j) == /\ state[j] = "waiting"
                /\ state' = [state EXCEPT ![j] = "ended"]
                /\ UNCHANGED <<runs, turn, issued, paired>>
-\* code: packages/hobkin/src/cli/pool/worker-home.mjs:238
+\* code: packages/hobkin/src/cli/pool/worker-home.mjs:300
 \* words: The worker is reset, so the coordinator that sent its jobs no longer holds it.
 Reset == /\ paired /\ paired' = FALSE
          /\ UNCHANGED <<state, runs, turn, issued>>

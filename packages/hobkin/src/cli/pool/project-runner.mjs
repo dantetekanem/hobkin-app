@@ -4,7 +4,7 @@ import { accessSync, closeSync, constants, lstatSync, mkdirSync, mkdtempSync, op
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { safeRelative, validTestImage } from './protocol.mjs';
+import { CHECK_OUTPUT_BYTES, CHECK_WALL_MS, MOST_CHECK_OUTPUT_BYTES, MOST_CHECK_WALL_MS, safeRelative, validTestImage } from './protocol.mjs';
 
 export { validTestImage };
 const PYTHON = '/usr/bin/python3', SNAPSHOT = fileURLToPath(new URL('./project-snapshot.py', import.meta.url));
@@ -28,15 +28,25 @@ function localEngine() {
     DBUS_SESSION_BUS_ADDRESS: `unix:path=${runtime}/bus`, CONTAINERS_CONF: '/dev/null' } };
 }
 
-// Only fixed worker programs enter here. No ambient environment, shell, inherited cwd, tty, or unlimited output.
-function invoke({ file, prefix, env, watchdog }, args, { stdin = 'ignore', stdout = 'pipe', signal, timeoutMs = 8_000, limit = OUTPUT_LIMIT } = {}) {
+/** The last `limit` bytes of `bytes` as text, starting on a whole character, so the text is never longer than the bound. */
+function endOf(bytes, limit) {
+  let start = Math.max(0, bytes.length - limit);
+  // A UTF-8 continuation byte is 10xxxxxx: the character it belongs to began before the cut.
+  while (start < bytes.length && start > 0 && (bytes[start] & 0xc0) === 0x80) start += 1;
+  return bytes.subarray(start).toString('utf8');
+}
+
+// Only fixed worker programs enter here. No ambient environment, shell, inherited cwd, tty, or unlimited output. With `tail`, as a named
+// check runs, stdout and stderr are kept together in the order they came and only their last `limit` bytes are kept: more output than
+// that does not stop the command, so it still ends with its own exit code.
+function invoke({ file, prefix, env, watchdog }, args, { stdin = 'ignore', stdout = 'pipe', signal, timeoutMs = 8_000, limit = OUTPUT_LIMIT, tail = false } = {}) {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     // Coreutils also bounds local Podman clients waiting on a lock after the worker process dies.
     const command = watchdog ? ['/usr/bin/timeout', '--signal=KILL', `${Math.ceil(timeoutMs / 1000) + 2}s`, file] : [file];
     const child = spawn(command[0], [...command.slice(1), ...prefix, ...args], { env, cwd: '/', stdio: [stdin, stdout, 'pipe'], detached: true });
     const out = [], err = [];
-    let size = 0, timedOut = false, truncated = false;
+    let size = 0, seen = 0, timedOut = false, truncated = false;
     const kill = () => {
       if (child.pid && child.exitCode === null && child.signalCode === null) {
         try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already stopped */ }
@@ -48,13 +58,19 @@ function invoke({ file, prefix, env, watchdog }, args, { stdin = 'ignore', stdou
       if (keep.length) { chunks.push(keep); size += keep.length; }
       if (keep.length < chunk.length) { truncated = true; kill(); }
     };
-    child.stdout?.on('data', collect(out)); child.stderr.on('data', collect(err));
+    // The end of both streams, oldest chunks dropped first.
+    const keepEnd = chunk => {
+      out.push(chunk); size += chunk.length; seen += chunk.length;
+      while (size - out[0].length >= limit) size -= out.shift().length;
+    };
+    child.stdout?.on('data', tail ? keepEnd : collect(out)); child.stderr.on('data', tail ? keepEnd : collect(err));
     const timer = setTimeout(() => { timedOut = true; kill(); }, timeoutMs);
     signal?.addEventListener('abort', kill, { once: true });
     child.once('error', () => reject(Error('A required local project runner program could not start.')));
     child.once('close', code => {
       clearTimeout(timer); signal?.removeEventListener('abort', kill);
       if (signal?.aborted) return reject(Error('Project test aborted.'));
+      if (tail) return resolve({ output: endOf(Buffer.concat(out), limit), cut: seen > limit, exitCode: timedOut ? null : code, timedOut });
       resolve({ stdout: Buffer.concat(out).toString(), stderr: Buffer.concat(err).toString(),
         exitCode: timedOut || truncated ? null : code, timedOut, truncated });
     });
@@ -113,8 +129,8 @@ cd "./$1" || refuse cwd
 shift
 exec "$@" </dev/null`;
 
-function runArgs(image, name, hooks, cwd, argv) {
-  return [`--hooks-dir=${hooks}`, 'run', '--rm', `--name=${name}`, '--timeout=125', '--stop-timeout=0', '--restart=no', '--interactive',
+function runArgs(image, name, hooks, cwd, argv, engineSeconds = 125) {
+  return [`--hooks-dir=${hooks}`, 'run', '--rm', `--name=${name}`, `--timeout=${engineSeconds}`, '--stop-timeout=0', '--restart=no', '--interactive',
     '--pull=never', '--read-only', '--read-only-tmpfs=false', '--image-volume=ignore', '--userns=private', '--user=65532:65532',
     '--network=none', '--pid=private', '--ipc=private', '--uts=private', '--cgroupns=private', '--cgroups=enabled',
     '--cap-drop=all', '--security-opt=no-new-privileges', `--security-opt=seccomp=${SECCOMP}`,
@@ -126,28 +142,53 @@ function runArgs(image, name, hooks, cwd, argv) {
     image.slice(7), '-i', 'PATH=/usr/local/bin:/usr/bin:/bin', 'HOME=/tmp', 'TMPDIR=/tmp', 'LANG=C', '/bin/sh', '-c', BOOTSTRAP, 'project-test', cwd, ...argv];
 }
 
-async function execute({ workspace, image, argv, cwd = '.', signal }, { engine = localEngine, timeoutMs = WALL_MS } = {}) {
-  if (!validTestImage(image)) throw Error('Select a full immutable local toolchain image ID.');
-  if (!safeRelative(cwd)) throw Error('Choose a working directory within the worker workspace.');
+// An error that came before the project's command could start in the container: whoever reads it may say nothing ran.
+const beforeRun = (error, words = null) => Object.assign(words ? Error(words) : error, { nothingRan: true });
+
+/**
+ * One isolated run. With `check`, as a named check runs (098-check-evidence), the run has its own time limit, the end of its output is kept
+ * however long it is, the engine's own lifetime follows the limit, and an engine or image that is not the one the worker verified (`proof`)
+ * runs nothing. Every error before the container started says so (`nothingRan`).
+ */
+async function execute({ workspace, image, argv, cwd = '.', signal, proof: verified = null }, { engine = localEngine, timeoutMs = WALL_MS, outputBytes = OUTPUT_LIMIT, check = false } = {}) {
+  if (!validTestImage(image)) throw beforeRun(Error('Select a full immutable local toolchain image ID.'));
+  if (!safeRelative(cwd)) throw beforeRun(Error('Choose a working directory within the worker workspace.'));
   if (!Array.isArray(argv) || !argv.length || argv.length > 128 || !argv.every(x => typeof x === 'string' && x.length <= 4096 && !x.includes('\0'))
-    || !argv[0] || argv[0].startsWith('-') || Buffer.byteLength(argv.join('\0')) > 16_384) throw Error('Pass a bounded executable and argument list (up to 128 arguments, 16 KiB total).');
+    || !argv[0] || argv[0].startsWith('-') || Buffer.byteLength(argv.join('\0')) > 16_384) throw beforeRun(Error('Pass a bounded executable and argument list (up to 128 arguments, 16 KiB total).'));
   signal?.throwIfAborted();
-  const podman = engine(), proof = await inspectEngine(podman, image, signal);
+  let podman, proof;
+  try {
+    podman = engine();
+    proof = await inspectEngine(podman, image, signal);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw beforeRun(error, check ? `This machine's isolated runner is not ready: ${error.message}` : null);
+  }
+  if (verified !== null && proof !== verified) throw beforeRun(Error("This machine's isolated runner is not the one this worker verified when it was enabled."));
   const scratch = mkdtempSync('/tmp/hobkin-project-test-'), archive = join(scratch, 'archive');
   let writeFd, readFd;
   try {
     writeFd = openSync(archive, 'wx', 0o600); readFd = openSync(archive, 'r'); unlinkSync(archive);
     const staged = await invoke({ file: PYTHON, prefix: ['-I', '-S', '-B'], env: { PATH: HOST_PATH } }, [SNAPSHOT, workspace, cwd],
       { stdout: writeFd, signal, timeoutMs: 30_000, limit: 4096 });
-    if (staged.exitCode !== 0) throw Error(staged.stderr.trim() || 'Workspace snapshot exceeded its size or time limit.');
+    if (staged.exitCode !== 0) {
+      const why = staged.stderr.trim() || 'Workspace snapshot exceeded its size or time limit.';
+      throw beforeRun(Error(check ? `The check's files could not be handed to the isolated runner: ${why}` : why));
+    }
     const name = `hobkin-test-${randomUUID()}`;
     try {
-      const result = await invoke(podman, runArgs(image, name, scratch, cwd, argv), { stdin: readFd, signal, timeoutMs: Math.min(WALL_MS, timeoutMs) });
+      const started = Date.now();
+      const result = check
+        ? await invoke(podman, runArgs(image, name, scratch, cwd, argv, Math.ceil(timeoutMs / 1000) + 5), { stdin: readFd, signal, timeoutMs, limit: outputBytes, tail: true })
+        : await invoke(podman, runArgs(image, name, scratch, cwd, argv), { stdin: readFd, signal, timeoutMs: Math.min(WALL_MS, timeoutMs) });
+      const durationMs = Date.now() - started;
       if (result.exitCode === 125) {
-        const check = result.stderr.match(/Project sandbox refused: (pid|toolchain|privileges|memory|swap|pids|cpu|network|mounts|archive|cwd)\./)?.[1];
-        throw Error(check ? `The project sandbox failed its ${check} check.` : 'Podman or the local image refused the isolated command (125).');
+        const sandbox = (result.stderr ?? result.output).match(/Project sandbox refused: (pid|toolchain|privileges|memory|swap|pids|cpu|network|mounts|archive|cwd)\./)?.[1];
+        // The sandbox refuses before it unpacks the project, so its own refusal ran nothing. Any other 125 may be the engine's or the command's.
+        if (sandbox) throw beforeRun(Error(`The project sandbox failed its ${sandbox} check.`));
+        throw Error('Podman or the local image refused the isolated command (125).');
       }
-      return { result, proof };
+      return { result: check ? { ...result, durationMs } : result, proof };
     } finally {
       // The CLI's process group is not the container. Remove by our unique name even on cancellation/output overflow.
       // --timeout and --rm are also enforced by the engine if the worker itself disappears mid-call.
@@ -167,6 +208,23 @@ export async function runProjectCommand(request, dependencies) {
   if (testing) throw Error('A project test is already running in this worker job.');
   testing = true;
   try { return (await execute(request, dependencies)).result; } finally { testing = false; }
+}
+
+/**
+ * One of a worker's named checks (098-check-evidence), in the same isolated runner as a project command: `{ exitCode, timedOut, cut,
+ * output, durationMs }`. Its limits are the worker's own for that check, never past 30 minutes and 256 KiB. More output than it keeps does
+ * not stop it, so a check that ran to its end always has its exit code, and `output` is the end of what it wrote. `proof`, when given, is
+ * the runner the worker verified, and any other runs nothing.
+ */
+export async function runProjectCheck(request, { timeoutMs = CHECK_WALL_MS, outputBytes = CHECK_OUTPUT_BYTES } = {}, { engine = localEngine } = {}) {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > MOST_CHECK_WALL_MS) throw beforeRun(Error('A check runs for at least 1 second and at most 30 minutes.'));
+  if (!Number.isSafeInteger(outputBytes) || outputBytes < 1024 || outputBytes > MOST_CHECK_OUTPUT_BYTES) throw beforeRun(Error('A check keeps from 1 KiB to 256 KiB of its output.'));
+  if (testing) throw beforeRun(Error('A project test is already running in this worker job.'));
+  testing = true;
+  try {
+    const { exitCode, timedOut, cut, output, durationMs } = (await execute(request, { engine, timeoutMs, outputBytes, check: true })).result;
+    return { exitCode, timedOut, cut, output, durationMs };
+  } finally { testing = false; }
 }
 
 /** Enable-time only: exercise the same bootstrap, cwd, argv, snapshot and cleanup as a real test without any user's project. */

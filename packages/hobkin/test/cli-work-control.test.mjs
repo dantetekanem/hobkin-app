@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { main } from '../src/cli/main.mjs';
+import { buildSetting, checksMode, safetyOn } from '../src/cli/work/build-settings.mjs';
 import {
   chooseProject, dropProject, fileItem, paths, prFile, proposeProject, readItems, readMode, readProject, readProjects, pendingCancels, recordTokens, updateItem, writeMode, writeOwnerView, writeState,
 } from '../src/cli/work/store.mjs';
@@ -310,8 +311,8 @@ test('status lists the local PRs waiting for review on chosen projects, oldest f
   const { json } = await hobkin(root);
 
   assert.deepEqual(json.ready, [
-    { slug: 'api', project: 'api', item: first.id, title: 'First', grade: 'P1', kind: 'fix', branch: 'hobkin/first', head: null, summary: 'The first.', about: 'The first.', proof: null, left: 'Deploy it.', at: '2026-01-01T00:00:00.000Z', behind: null, conflict: null, size: null, safety: null, quality: null, notices: null, launch: null, onlyDocs: false, landedOn: null, gap: 'land', holds: 0, described: false, proved: false, like: null, attentionKind: 'work', review: null, stack: null, waitsForTheYes: false, homeActionable: false },
-    { slug: 'site', project: 'site', item: second.id, title: 'Second', grade: 'P2', kind: 'fix', branch: 'hobkin/second', head: null, summary: null, about: null, proof: null, left: null, at: '2026-01-02T00:00:00.000Z', behind: null, conflict: null, size: null, safety: null, quality: null, notices: null, launch: null, onlyDocs: false, landedOn: null, gap: 'land', holds: 0, described: false, proved: false, like: null, attentionKind: 'work', review: null, stack: null, waitsForTheYes: false, homeActionable: false },
+    { slug: 'api', project: 'api', item: first.id, title: 'First', grade: 'P1', kind: 'fix', branch: 'hobkin/first', head: null, summary: 'The first.', about: 'The first.', proof: null, left: 'Deploy it.', at: '2026-01-01T00:00:00.000Z', behind: null, conflict: null, size: null, safety: null, quality: null, notices: null, launch: null, onlyDocs: false, landedOn: null, gap: 'land', holds: 0, described: false, proved: false, like: null, attentionKind: 'work', review: null, historicalReview: null, stack: null, waitsForTheYes: false, homeActionable: false },
+    { slug: 'site', project: 'site', item: second.id, title: 'Second', grade: 'P2', kind: 'fix', branch: 'hobkin/second', head: null, summary: null, about: null, proof: null, left: null, at: '2026-01-02T00:00:00.000Z', behind: null, conflict: null, size: null, safety: null, quality: null, notices: null, launch: null, onlyDocs: false, landedOn: null, gap: 'land', holds: 0, described: false, proved: false, like: null, attentionKind: 'work', review: null, historicalReview: null, stack: null, waitsForTheYes: false, homeActionable: false },
   ]);
 });
 
@@ -1428,6 +1429,26 @@ test('an unknown name fails and changes nothing', async t => {
   assert.equal(existsSync(paths(root, 'nowhere').directory), false);
 });
 
+test('how Work builds, checks and pins a project is set for one project from the command line, and the comparison takes its days', async t => {
+  const root = home(t);
+  chooseProject(root, '/repos/api', 'critical');
+
+  for (const [command, value] of [['build', 'split'], ['checks', 'once'], ['safety', 'on']]) {
+    const set = await hobkin(root, command, value, '--project', 'api');
+    assert.equal(set.code, 0, `${command} ${value} --project api: ${set.text}`);
+    assert.equal(set.json.ok, true);
+  }
+  assert.equal(buildSetting(root, 'api'), 'split');
+  assert.equal(buildSetting(root, null), 'classic', 'all of Work stays as it was');
+  assert.equal(checksMode(root, 'api'), 'once');
+  assert.equal(safetyOn(root, 'api'), true);
+  assert.equal(safetyOn(root, null), false);
+
+  const compared = await hobkin(root, 'pulse', '--project', 'api', '--days', '7');
+  assert.equal(compared.code, 0, compared.text);
+  assert.equal(compared.json.ok, true);
+});
+
 // Help.
 
 test('help shows every command on one screen, and a wrong command prints the same help and fails', async t => {
@@ -1448,14 +1469,18 @@ test('help shows every command on one screen, and a wrong command prints the sam
   assert.deepEqual(readdirSync(root), []);
 });
 
-test('every command the help names is one hobkin work knows', async t => {
+test('every command the help names is one hobkin work knows, in the short help and in help all', async t => {
   const root = home(t);
   const { text: help } = await hobkin(root, 'help');
-  const named = [...help.matchAll(/^ {2}([a-z]+(?: (?:project|item)(?= <))?)/gm)].map(match => match[1].split(' '));
+  const { text: all } = await hobkin(root, 'help', 'all');
+  assert.notEqual(all, help);
+  for (const text of [help, all]) {
+    const named = [...text.matchAll(/^ {2}([a-z]+(?: (?:project|item)(?= <))?)/gm)].map(match => match[1].split(' '));
 
-  assert.ok(named.length >= 30);
-  for (const command of named) {
-    const { text } = await hobkin(root, ...command, ...(command[0] === 'item' ? ['nowhere'] : []));
-    assert.notEqual(text, help, `${command.join(' ')} is in the help but is not a command`);
+    assert.ok(named.length >= 30);
+    for (const command of named) {
+      const { text: said } = await hobkin(root, ...command, ...(command[0] === 'item' ? ['nowhere'] : []));
+      assert.notEqual(said, help, `${command.join(' ')} is in the help but is not a command`);
+    }
   }
 });

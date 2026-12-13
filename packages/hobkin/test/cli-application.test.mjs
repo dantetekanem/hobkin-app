@@ -625,14 +625,12 @@ test('visible scheduled reports add stable local notices without changing contex
     notices = view.messages.filter(message => message.role === 'notice');
     notice = notices.find(message => /Morning check/i.test(message.content));
     assert.deepEqual(notices.map(message => message.content).sort(), [
-      'Report available for Morning check', 'Report available for manual-no-change',
-      'Report available for scheduled-failure', 'Report available for scheduled-incomplete',
+      'Report available for Morning check', 'Report available for scheduled-failure', 'Report available for scheduled-incomplete',
     ].sort());
     assert.equal(notice.at, '2026-01-02T09:01:00.000Z');
     assert.deepEqual(app.runtime.messages(), contextMessagesBefore);
     assert.equal(view.reports.find(report => report.id === 'new-schedule').at, notice.at);
     assert.equal(view.reports.some(report => report.id === 'calendar-no-change'), false);
-    assert.equal(view.reports.find(report => report.id === 'manual-no-change').outcome, 'no_change');
     assert.equal(view.reports.find(report => report.id === 'scheduled-failure').outcome, 'failed');
     assert.equal(view.reports.find(report => report.id === 'scheduled-incomplete').outcome, 'incomplete');
     assert.ok(view.reports.some(report => report.id === 'background-maintenance'));
@@ -952,7 +950,7 @@ test('message projection orders timestamps and bounds notices without dropping r
   }
 });
 
-test('job activity is transient and quiet completion hands off exact saved Markdown', async t => {
+test('job activity is transient and completion hands off exact saved Markdown', async t => {
   const h = fixture(t);
   const app = await h.openApp({ intervalMs: 60000 });
   t.after(() => app.close());
@@ -972,8 +970,8 @@ test('job activity is transient and quiet completion hands off exact saved Markd
   await app.runtime.change(state => {
     for (let index = 0; index < 105; index++) state.runs[`newer-${index}`] = backgroundRun(`newer-${index}`, { startedAt: '2099-01-01T00:00:00Z' });
   });
-  const body = '# Exact\n\nQuiet report.\n';
-  await app.runtime.finish('live', { status: 'no_change', text: body });
+  const body = '# Exact\n\nUseful report.\n';
+  await app.runtime.finish('live', { status: 'completed', text: body });
   saveReport(h.root, 'live', body);
   await app.refresh();
   let notified;
@@ -981,9 +979,8 @@ test('job activity is transient and quiet completion hands off exact saved Markd
   const completed = await app.refresh();
   assert.equal(notified.completedJobReports.live.body, body);
   assert.equal(completed.completedJobReports.live.body, body);
-  assert.equal(completed.completedJobReports.live.outcome, 'no_change');
+  assert.equal(completed.completedJobReports.live.outcome, 'completed');
   assert.equal(completed.completedJobReports.live.scheduleId, 'check');
-  assert.equal(completed.reports.some(report => report.id === 'live'), false);
   assert.deepEqual(completed.jobActivity, {});
   assert.equal(app.jobActivity.size, 0);
   await app.runtime.admit({ id: 'unsaved', kind: 'background', scheduleId: 'check' });
@@ -2931,32 +2928,6 @@ test('focus check projects only its latest request from a real routine receipt, 
   await app.runner.trigger('check', 'back-on-task');
   await app.runtime.idle();
   assert.deepEqual((await app.refresh()).routineAlerts, []);
-});
-
-test("a check whose Pi crashed in its code tool is restarted once on its own session and ends as the restart does", async t => {
-  const h = fixture(t);
-  const crashed = 'Harness exited before completion (1). or]: This operation was aborted\n      at new DOMException (node:internal/per_context/domexception:76:18)\n      at AbortController.abort (node:internal/abort_controller:504:18)\n      at Execution.finish (file:///pi/dist/bundle/chunks/execute-L2EEDV3L.js:2:8423)';
-  // The check's own attempts; its report's edit is another run.
-  const calls = [];
-  const app = await h.openApp({ intervalMs: 60000, runHarness: async request => {
-    if (request.purpose !== undefined) return { status: 'completed', text: 'Useful: checked.' };
-    calls.push(request);
-    return calls.length === 1 ? { status: 'failed', error: crashed } : { status: 'completed', text: 'Useful: checked.' };
-  } });
-  t.after(() => app.close());
-  const schedule = { id: 'check', title: 'Check', at: '09:00', timezone: 'UTC', cwd: h.root,
-    context: [], enabled: true, harness: 'pi', model: 'fixture/check', effort: 'medium' };
-  writeFileSync(join(h.root, 'routines/daily/check.md'), `---\n${JSON.stringify(schedule)}\n---\nCheck local state.\n`);
-
-  const { id } = await app.runner.trigger('check', 'crashed-routine');
-  await app.runtime.idle();
-
-  assert.equal(calls.length, 2);
-  assert.equal(calls[1].sessionFile, calls[0].sessionFile);
-  const run = (await app.runtime.state()).runs[id];
-  assert.equal(run.status, 'completed');
-  assert.equal(run.result.restarted.error, crashed);
-  assert.match(readReport(h.root, id), /^Useful: checked\.\n\n---\n\nPi crashed in its code tool, and hobkin restarted it\.\n\n<details><summary>Error details<\/summary>\n\n```text\nHarness exited before completion \(1\)/);
 });
 
 test('a session job hears its own tier in its request, so it knows whether it may fix what it found', async t => {

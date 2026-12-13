@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { applyCiPassed, checksPending, ciPassedAtHead } from '../src/hosted-checks.ts'
+import type { CiJob } from '../src/ci-receipts.ts'
+import { applyCiPassed, checksPending, ciPassedAtHead, passedAtHead, receiptsAtHead } from '../src/hosted-checks.ts'
 import { applyRiskEvents } from '../src/risk.ts'
 import type { HostedChecks, ReviewNode, Unit } from '../src/types.ts'
 
@@ -49,6 +50,82 @@ describe('checksPending', () => {
     assert.equal(checksPending(hosted([check('Required CI'), check('lint', null, 'queued')])), true)
     assert.equal(checksPending(hosted([check('Required CI'), check('lint', 'failure'), check('reviews', null)])), false)
     assert.equal(checksPending(hosted([check('Required CI', null)], { status: 'unknown' })), false)
+  })
+})
+
+describe('receiptsAtHead', () => {
+  const URL = 'https://github.com/o/r/actions/runs/1/job/7'
+  const job = (name: string, conclusion: string | null, files: CiJob['files'], wholeSuites: CiJob['wholeSuites'] = [], tested: Pick<CiJob, 'merge' | 'mergeHead' | 'mergeBase' | 'checkedOut'> = { merge: false, checkedOut: HEAD }): CiJob => ({ name, url: `${URL}/${name}`, conclusion, files, wholeSuites, ...tested })
+  const ran = (path: string, outcome: 'passed' | 'failed' = 'passed') => ({ path, outcome })
+  const TESTS = ['test/total.test.js', 'test/tax.test.js', 'test/models/cart_test.rb']
+  const green = hosted([check('test')], { ci: [job('test', 'success', [ran('test/total.test.js')])] })
+
+  it('takes a file as passed only from a job that ended in success at exactly the commit, and says which job', () => {
+    assert.deepEqual(passedAtHead(green, HEAD, TESTS), [{ path: 'test/total.test.js', outcome: 'passed', job: 'test', url: `${URL}/test` }])
+  })
+
+  it('takes only a file a log names: a whole suite that passed names none, and can leave folders or packages out', () => {
+    // `rails test` leaves out test/system, and `bun test` in one package says nothing of another's.
+    const suite = hosted([check('rails'), check('bun')], { ci: [job('rails', 'success', [], ['minitest']), job('bun', 'success', [], ['script'])] })
+    assert.deepEqual(receiptsAtHead(suite, HEAD, [...TESTS, 'test/system/checkout_test.rb']), [])
+  })
+
+  it('lets a pass stand only when every CI check at the commit completed and none ended badly, since a job whose log was not read could have failed it', () => {
+    const ran = job('test', 'success', [{ path: 'test/total.test.js', outcome: 'passed' }])
+    for (const [other, why] of [[check('lint', 'failure'), 'another check failed'], [check('e2e', 'cancelled'), 'another check was cancelled'], [check('e2e', null), 'another check is still running']] as const) {
+      assert.deepEqual(receiptsAtHead(hosted([check('test'), other], { ci: [ran] }), HEAD, TESTS), [], why)
+    }
+    assert.equal(passedAtHead(hosted([check('test'), check('lint'), check('reviews', null)], { ci: [ran] }), HEAD, TESTS).length, 1, 'a check that waits on people is no CI')
+  })
+
+  it("takes a job that tested a pull request's merge with its base as a run of the commit only where the commit holds that base", () => {
+    const BASE = 'c'.repeat(40)
+    const merged = (tested: Pick<CiJob, 'merge' | 'mergeHead' | 'mergeBase' | 'checkedOut'>) => hosted([check('test')], { ci: [job('test', 'success', [{ path: 'test/total.test.js', outcome: 'passed' }], [], tested)] })
+    const MERGED = 'd'.repeat(40)
+    const ofHead = { merge: true, mergeHead: HEAD, mergeBase: BASE, checkedOut: MERGED }
+    assert.deepEqual(passedAtHead(merged(ofHead), HEAD, TESTS), [], 'a merge with a base the commit does not hold is other content')
+    assert.deepEqual(passedAtHead(merged(ofHead), HEAD, TESTS, new Set([BASE])).map((receipt) => receipt.path), ['test/total.test.js'], 'a merge with a base the commit holds is the commit itself')
+    assert.deepEqual(passedAtHead(merged({ ...ofHead, mergeHead: OTHER }), HEAD, TESTS, new Set([BASE])), [], 'a merge of another head')
+    assert.deepEqual(passedAtHead(merged({ merge: true, checkedOut: MERGED }), HEAD, TESTS, new Set([BASE])), [], 'a merge whose base the log does not name')
+    assert.deepEqual(passedAtHead(merged({ merge: false }), HEAD, TESTS), [], 'a job whose checkout the log does not show, such as one cut short')
+    assert.deepEqual(passedAtHead(merged({ merge: false, checkedOut: OTHER }), HEAD, TESTS), [], 'a job that checked out another commit')
+    assert.deepEqual(passedAtHead(merged({}), HEAD, TESTS), [], 'a job read before what it checked out was asked')
+    const failed = hosted([check('test', 'failure')], { ci: [job('test', 'failure', [{ path: 'test/total.test.js', outcome: 'failed' }], [], { merge: true, mergeHead: HEAD, mergeBase: BASE, checkedOut: MERGED })] })
+    assert.deepEqual(receiptsAtHead(failed, HEAD, TESTS), [], "a merge's failure is not the commit's either")
+  })
+
+  it('reads nothing from a job that was cancelled, skipped, neutral or is still running, whatever it printed first', () => {
+    for (const conclusion of ['cancelled', 'skipped', 'neutral', 'stale', 'action_required', 'startup_failure', null]) {
+      const checks = hosted([check('test', conclusion)], { ci: [job('test', conclusion, [ran('test/total.test.js'), ran('test/tax.test.js', 'failed')], ['minitest'])] })
+      assert.deepEqual(receiptsAtHead(checks, HEAD, TESTS), [], String(conclusion))
+    }
+  })
+
+  it('reads nothing from results that are not complete results of the commit reviewed', () => {
+    assert.deepEqual(receiptsAtHead(green, OTHER, TESTS), [], 'results of another commit')
+    assert.deepEqual(receiptsAtHead({ ...green, headSha: OTHER }, HEAD, TESTS), [])
+    assert.deepEqual(receiptsAtHead({ ...green, checks: [{ ...check('test'), headSha: OTHER }] }, HEAD, TESTS), [], 'a check of another commit among them')
+    assert.deepEqual(receiptsAtHead({ ...green, truncated: true }, HEAD, TESTS), [], 'a list that was cut short')
+    assert.deepEqual(receiptsAtHead({ ...green, status: 'unknown' }, HEAD, TESTS), [])
+    assert.deepEqual(receiptsAtHead(hosted([check('test')]), HEAD, TESTS), [], 'checks that passed with no job log read name no file')
+  })
+
+  it('never passes a file that any finished job failed, and keeps a failure only from a job that failed or ran out of time', () => {
+    const failing = (conclusion: string | null) => hosted([check('test'), check('again', conclusion)], {
+      ci: [job('test', 'success', [ran('test/total.test.js'), ran('test/tax.test.js')]), job('again', conclusion, [ran('test/total.test.js', 'failed')])],
+    })
+    // With a check that failed, no pass stands, and the failure is kept.
+    for (const conclusion of ['failure', 'timed_out']) {
+      assert.deepEqual(receiptsAtHead(failing(conclusion), HEAD, TESTS).map((receipt) => [receipt.path, receipt.outcome, receipt.job]), [['test/total.test.js', 'failed', 'again']], conclusion)
+      assert.deepEqual(passedAtHead(failing(conclusion), HEAD, TESTS), [], conclusion)
+    }
+    // A failure a job printed before it was cancelled, or before it has ended, is no result of its own, and still holds every pass back.
+    for (const conclusion of ['cancelled', null]) {
+      assert.deepEqual(receiptsAtHead(failing(conclusion), HEAD, TESTS), [], String(conclusion))
+    }
+    // A job that ended well but printed a failure for a file, such as a retry, never passes that file.
+    const retried = hosted([check('test')], { ci: [job('test', 'success', [ran('test/total.test.js', 'failed'), ran('test/tax.test.js')])] })
+    assert.deepEqual(passedAtHead(retried, HEAD, TESTS).map((receipt) => receipt.path), ['test/tax.test.js'])
   })
 })
 

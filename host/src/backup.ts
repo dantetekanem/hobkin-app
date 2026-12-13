@@ -61,6 +61,9 @@ const NOT_RECORDS: readonly RegExp[] = [
   // requests): `<name>-evidence`, `<name>.evidence`, `<name>-artifacts`, `<name>.artifacts`. A folder of the user's
   // named like that elsewhere, such as `memory/tax-evidence`, is a record.
   /^(?:runtime\/handoffs|work\/[^/]+|work\/[^/]+\/prs)\/[^/]+[-.](?:evidence|artifacts)$/,
+  // A project's check results by the content they ran on (098-check-evidence): read again from the code host, or run
+  // again, when missing. Each names a git tree, so one carried over would still be true, but none is needed.
+  /^work\/[^/]+\/evidence\.jsonl$/,
 ]
 
 /**
@@ -167,6 +170,7 @@ const OWN_IN_PROJECT: Names = [
   'run-guide.jsonl', // when the run guide was written and run
   'yolo.json', // work/yolo.mjs
   'machines.json', // work/machines.mjs
+  'pulse', // work/build-pulse-run.mjs: what each build's pulse saw, the only record the two ways of building are compared by
   'runs', // work/director.mjs, until hobkin's cd6f3cc of 2026-11-10: the briefs and reports of runs
 ]
 

@@ -16,6 +16,8 @@ import { reportTriage, startupFailureLine } from '../reports.mjs';
 import { tierBinding } from '../tiers.mjs';
 import { afterMerges } from './after-merge.mjs';
 import { budgetFor, fitsDay, fitsHour, hourShareOf, withStart } from './budget.mjs';
+import { armOf } from './build-settings.mjs';
+import { buildGuides, startBuild } from './build-start.mjs';
 import { discoveryMessage, hobkinCommand } from './chat.mjs';
 import { queuedIssue } from './closed-issues.mjs';
 import { admitWorkResult } from './checkpoint.mjs';
@@ -28,8 +30,9 @@ import { nameOf } from './names.mjs';
 import { watchPile } from './pairs.mjs';
 import { countsAgainst, ideasWanted, planWork, skipsTheHour } from './plan.mjs';
 import { checkChangeModels, recheckModels } from './proof-checks.mjs';
-import { isProofWork, proofPass } from './proof-lane.mjs';
+import { isProofWorkOn, proofPass } from './proof-lane.mjs';
 import { reviewDue, reviewMessage, reviewView } from './review.mjs';
+import { fileSafetyWork } from './safety.mjs';
 import { readSignals } from './signals.mjs';
 import {
   answerCancel, chosenProjects, currentRequest, declinedToday, DISCOVERY_EVERY_MS, followUsage, foldersLeft, hasWorkToShow, isGoal, issueMode, itemTree, landing, levels, nextDiscoveryAt, paths, pendingCancels,
@@ -514,6 +517,12 @@ export class WorkDirector {
         if (opened.length) this.onChange();
       })
       .catch(() => {})
+      // Safety work where the user turned it on, on each code project that is not ready, YOLO mode on or off (`safety.mjs`).
+      .then(() => (regular ? fileSafetyWork(this.root, { now: this.now() }) : []))
+      .then(filed => {
+        if (filed.length) this.onChange();
+      })
+      .catch(() => {})
       // hobkin's own check of each model of a finished change that no run speaks for at its head, YOLO mode on or off. Only one check runs at
       // a time, so a waiting change's model goes ahead of the weekly ones (`proof-checks.mjs`).
       .then(() => checkChangeModels(this.root, { now: this.now(), survey: readUnmerged(this.root).projects }))
@@ -945,14 +954,25 @@ export class WorkDirector {
       ...this.bindingFor(level, 'do'),
       instructions: `Finish this item on ${project.name}: ${item.title}`,
       prepare: entry => this.place(entry, { project, tree, branch, resume, writes: item.kind === 'pr-fix' }),
-      work: place => ({
-        lane: 'do',
-        place,
-        item: { ...item, branch, prFile: description },
-        landing: landing(project),
-        openPull: this.command(`run-pr ${slug} ${item.id} "$(git rev-parse HEAD)"`),
-        ...this.describeFor(project, item),
-      }),
+      work: place => {
+        const described = this.describeFor(project, item);
+        return {
+          lane: 'do',
+          place,
+          item: { ...item, branch, prFile: description },
+          landing: landing(project),
+          openPull: this.command(`run-pr ${slug} ${item.id} "$(git rev-parse HEAD)"`),
+          ...described,
+          // In the pulse arm only, so a classic build's request is what it was (097-build-pulse): what is already known of a commit's
+          // checks, so a suite that ran for the same content is not run again (098-check-evidence), and the guides its directions name.
+          ...(armOf(this.root, slug, item.id) === 'pulse'
+            ? { commands: { ...described.commands, evidence: this.command(`evidence ${slug} "$(git rev-parse HEAD)"`) }, guides: buildGuides(this.root) }
+            : {}),
+        };
+      },
+      // Under `pulse` or `split` a build is watched by its pulse, and in the `pulse` arm it reads its directions in parts.
+      // Under `classic` nothing is watched (097-build-pulse).
+      build: (place, { harnessId, startedAt }) => startBuild(this.root, project, { ...item, branch }, { run: harnessId, startedAt, cwd: place.cwd }),
       settle: (run, entry) => this.settleItem(slug, item.id, run, entry),
     });
   }
@@ -1066,7 +1086,7 @@ export class WorkDirector {
     const tip = await landingTip(repo, await defaultBranch(repo));
     if (!tip) return;
     const changed = await gitOrNothing(repo, '-c', 'core.quotePath=false', 'diff', '--no-renames', '--name-only', `${tip}...refs/heads/${branch}`);
-    if (!isProofWork(changed.split('\n').filter(Boolean))) return;
+    if (!isProofWorkOn(this.root, slug, changed.split('\n').filter(Boolean))) return;
     this.proofsDue.add(slug);
     this.proofItems.add(`${slug}:${item}`);
   }
@@ -1150,7 +1170,7 @@ export class WorkDirector {
    * `tier` is the tier the run's model came from, which its record and its harness request carry (`bindingFor`). Finding
    * projects runs on the chat's own model and carries none.
    */
-  start({ key, planKey, grade, lane, slug, item, branch, ships, title, purpose, workPrompt, cwd, level, kind = lane, estimate = {}, model, effort, tier, instructions, prepare, work, settle, handed = null }) {
+  start({ key, planKey, grade, lane, slug, item, branch, ships, title, purpose, workPrompt, cwd, level, kind = lane, estimate = {}, model, effort, tier, instructions, prepare, work, build, settle, handed = null }) {
     const harnessId = handed?.harnessId ?? randomUUID();
     // Its first run already ended in the record as left running, and an id is only ever used once.
     const id = `work:${slug ?? 'discover'}:${lane}:${handed ? randomUUID() : harnessId}`;
@@ -1191,6 +1211,8 @@ export class WorkDirector {
       const check = { ...openCheck(this.root, scheduleId), ...(memories ? { memories: runIndex(this.root, 'hobkin_recall') } : {}) };
       const prompt = await buildContext(schedule, previous, readMemory(this.root), check, work(place.folder ? 'folder' : 'tree'));
       mkdirSync(join(this.root, 'jobs'), { recursive: true, mode: 0o700 });
+      // A build's pulse record and, in its arm, its directions' parts. A build that cannot be watched still runs, as it always has.
+      const built = build ? await Promise.resolve(build(place, { harnessId, startedAt })).catch(() => ({})) : {};
       failurePhase = 'run';
       return this.runHarness({
         id: harnessId,
@@ -1204,6 +1226,7 @@ export class WorkDirector {
         prompt,
         sessionFile,
         ...(memories ? { memories: 'run' } : {}),
+        ...built,
         signal,
       }, {
         ...(lane === 'do' && { continueWork: async text => {

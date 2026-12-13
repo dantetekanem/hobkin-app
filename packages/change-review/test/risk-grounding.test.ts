@@ -111,6 +111,17 @@ test('test-only ratings use the actual file run even without a mapped definition
   assert.match(evidence([batch]).text, /no individual file result/)
 })
 
+test('a changed test file left to CI is rated on its pass there, with its job: only one that ran nowhere is uncertainty', () => {
+  const path = 'test/turn.test.js'
+  const file = { path, status: 'modified' as const, binary: false, added: 1, deleted: 1 }
+  const evidence = (passedInCi: { path: string; job: string; url: string }[]) => needsFacts({ nodes: [], files: [file], checks: [], monitoring: false, runs: [], passedInCi }).evidence![path]!
+  assert.equal(evidence([]).uncertain, true, 'not run here, and CI said nothing of it')
+  const left = evidence([{ path, job: 'javascript-tests', url: 'https://github.com/acme/shop/actions/runs/7/job/9' }])
+  assert.equal(left.uncertain, false)
+  assert.match(left.text, /passed in CI at this commit \(javascript-tests\)/)
+  assert.equal(evidence([{ path: 'test/other.test.js', job: 'javascript-tests', url: 'https://github.com/acme/shop/actions/runs/7/job/9' }]).uncertain, true, "another file's pass is not this one's")
+})
+
 test('test-only and unchecked model changes have rateable evidence, and uncertainty can justify low safety', () => {
   for (const path of ['test/move.test.js', '_specs/tla/Move.tla']) {
     const facts = needsFacts({ nodes: [], files: [{ path, status: 'modified', binary: false, added: 1, deleted: 1 }], checks: [], monitoring: false })

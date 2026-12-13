@@ -97,13 +97,13 @@ export function withAntigravityDirections(own: string, shared = '', skills = '',
  */
 export const antigravityDirections =
   (
-    workDirections: (purpose: string) => string,
+    workDirections: (purpose: string, build?: { buildParts?: string[] }) => string,
     background: string | (() => string),
     shared: () => string = () => '',
     skills: () => string = () => '',
     nativeBrowser: () => boolean = () => false,
   ) =>
-  (purpose: string | undefined): string => {
-    const body = purpose ? workDirections(purpose) : typeof background === 'function' ? background() : background
+  (purpose: string | undefined, build?: { buildParts?: string[] }): string => {
+    const body = purpose ? workDirections(purpose, build) : typeof background === 'function' ? background() : background
     return withAntigravityDirections(body, shared(), skills(), nativeBrowser())
   }
