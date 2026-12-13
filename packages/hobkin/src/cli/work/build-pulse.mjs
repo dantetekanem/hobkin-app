@@ -10,7 +10,7 @@
  * file or the clock, and the state is plain data that is kept beside the run. `_specs/tla/work/BuildPulse.tla` is the
  * model of these rules.
  */
-import { fileKind, isVisible, languageOf, skillFor } from './build-facts.mjs';
+import { fileKind, isVisible, languageOf, skillFor, skillsFor } from './build-facts.mjs';
 
 /** Edits of code since the last check before the loop line is said. */
 export const COLD_AT = 12;
@@ -60,14 +60,15 @@ export function observe(state, event, context) {
   const see = (fact, detail = {}) => {
     if (next.facts[fact]) return false;
     next.facts[fact] = { at, ...detail };
-    // A line that named this is followed now.
-    for (const [key, line] of Object.entries(next.said)) if (line.wants === fact && !next.followed[key]) next.followed[key] = at;
+    // A line that named this, or something that does as well, is followed now.
+    for (const [key, line] of Object.entries(next.said)) if ((line.wants === fact || line.also?.includes(fact)) && !next.followed[key]) next.followed[key] = at;
     return true;
   };
   // A line for something missing: once, only from the speaking arm, and never when the thing it wants was already seen.
-  const ask = (signal, key, values, wants = null) => {
+  // `also` is what does as well as `wants`, such as another skill that covers the same language.
+  const ask = (signal, key, values, wants = null, also = []) => {
     if (!speaks || next.said[key] || (wants && next.facts[wants])) return;
-    next.said[key] = { at, signal, ...(wants ? { wants } : {}) };
+    next.said[key] = { at, signal, ...(wants ? { wants } : {}), ...(also.length ? { also } : {}) };
     lines.push({ signal, values });
   };
   // A line for something seen, once.
@@ -101,9 +102,12 @@ export function observe(state, event, context) {
     if (kind === 'model') see(`model:${modelOf(path)}`);
 
     if (language && language !== 'tla') {
-      const skill = skillFor(language, context.skills);
+      // Any skill that covers the language counts as knowing it: one the run read is the one named, so it is never asked for again.
+      const read = Object.keys(next.facts).filter(fact => fact.startsWith('skill:')).map(fact => fact.slice('skill:'.length));
+      const skill = skillFor(language, context.skills, read);
+      const also = skillsFor(language, context.skills).filter(name => name !== skill).map(name => `skill:${name}`);
       if (skill && !next.languages[language]) next.languages[language] = { at, skill, had: Boolean(next.facts[`skill:${skill}`]) };
-      if (skill) ask('know', `know:${language}`, { language: context.label?.(path, language) ?? language, skill, path }, `skill:${skill}`);
+      if (skill) ask('know', `know:${language}`, { language: context.label?.(path, language) ?? language, skill, path }, `skill:${skill}`, also);
     }
 
     if (kind === 'code' || kind === 'test') {

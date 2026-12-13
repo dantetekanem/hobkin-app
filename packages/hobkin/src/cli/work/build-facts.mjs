@@ -145,7 +145,8 @@ const SKILL_WORDS = {
   tsx: [/react/, /typescript/, /javascript/],
   jsx: [/react/, /javascript/, /typescript/],
   typescript: [/typescript/],
-  javascript: [/javascript/, /typescript/],
+  // A Node skill covers JavaScript too, after the language's own words, so a Bun project still gets its own skill named.
+  javascript: [/javascript/, /typescript/, /(?:^|-)node(?:-|$)/],
   ruby: [/rails/, /ruby/],
   rust: [/rust/],
   go: [/(?:^|-)go(?:lang)?(?:-|$)/],
@@ -159,14 +160,18 @@ const SKILL_WORDS = {
   elixir: [/elixir/],
 };
 
-/** The skill that covers a language, among the names the run can load, or null. */
-export function skillFor(language, skills) {
+/** Every skill that covers a language, among the names the run can load, the closest first. */
+export function skillsFor(language, skills) {
   const names = [...(skills ?? [])].sort();
-  for (const word of SKILL_WORDS[language] ?? []) {
-    const found = names.find(name => word.test(name));
-    if (found) return found;
-  }
-  return null;
+  const found = [];
+  for (const word of SKILL_WORDS[language] ?? []) for (const name of names) if (word.test(name) && !found.includes(name)) found.push(name);
+  return found;
+}
+
+/** The skill that covers a language: one the run already read, else the closest it can load, or null. */
+export function skillFor(language, skills, read = []) {
+  const covering = skillsFor(language, skills);
+  return covering.find(name => read.includes(name)) ?? covering[0] ?? null;
 }
 
 const SKILL_FILE = /(?:^|\/)([^/]+)\/SKILL\.md$/;

@@ -60,6 +60,18 @@ test('know is said once, at the first edit, and never after the skill was read',
   assert.deepEqual(Object.keys(ready.state.followed), []);
 });
 
+test('any skill that covers the language counts as knowing it, before the first edit or after the line', () => {
+  const skills = [...SKILLS, 'node-vanilla-web'];
+  // A Node project's run that read its Node skill first is told nothing about JavaScript.
+  const ready = run([skill('node-vanilla-web'), edit('src/server.js')], context({ specs: false, skills }));
+  assert.equal(ready.signals[1].includes('know'), false);
+  assert.equal(ready.state.languages.javascript.had, true);
+  // The line names the closest skill, and reading another one that covers the language follows it.
+  const after = run([edit('src/server.js'), skill('node-vanilla-web')], context({ specs: false, skills }));
+  assert.equal(after.said[0].find(line => line.signal === 'know').values.skill, 'typescript-bun-engineer');
+  assert.deepEqual(Object.keys(after.state.followed), ['know:javascript']);
+});
+
 test('spec is said when code comes before the item\'s spec', () => {
   assert.deepEqual(run([skill('typescript-bun-engineer'), edit(TEST)]).signals[1], ['spec']);
   // A spec read or written first, or already on the branch, is the spec.

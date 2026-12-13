@@ -79,6 +79,16 @@ test('a skill is named only from the skills the run can load', () => {
   assert.equal(skillFor('go', ['django-engineer', 'go-engineer']), 'go-engineer');
   assert.equal(skillFor('go', ['django-engineer']), null);
   assert.equal(skillFor('typescript', []), null);
+  // A Node skill covers JavaScript after the language's own words, so a Bun project still gets its own skill named.
+  assert.equal(skillFor('javascript', ['node-vanilla-web']), 'node-vanilla-web');
+  assert.equal(skillFor('javascript', [...SKILLS, 'node-vanilla-web']), 'typescript-bun-engineer');
+  assert.equal(skillFor('typescript', ['node-vanilla-web']), null);
+});
+
+test('a skill the run already read for the language is the one named', () => {
+  assert.equal(skillFor('javascript', [...SKILLS, 'node-vanilla-web'], ['eli5', 'node-vanilla-web']), 'node-vanilla-web');
+  assert.equal(skillFor('tsx', SKILLS, ['typescript-bun-engineer']), 'typescript-bun-engineer');
+  assert.equal(skillFor('tsx', SKILLS, ['rust-engineer']), 'react-engineer');
 });
 
 test('reading a skill by its tool or its file is the same fact', () => {
