@@ -129,7 +129,7 @@ The user, 2026-12-11: "the review part also need understanding, there is a dupli
 - [x] S5 (A8). The proof lane reads and writes.
 - [x] S6 (A9, A10). Change Review's run at head and the carry.
 - [x] S7 (A11). `hobkin pool check`, by `085`'s rules.
-- [ ] S8 (A11). A real check on the paired machine, after its isolated runner is installed.
+- [x] S8 (A11). A real check on the paired machine, after its isolated runner is installed. On 2026-12-13 `hobkin-pool-102` (Debian 13, rootless Podman 5.4.2, `node:22-slim` pinned by image ID) ran `node --test` on `experiments-todo` at `d17e5e1`: 37 passed, exit 0, in 1.3 seconds, kept as `pool` evidence for tree `2f9d16f4` beside the proof lane's result for the same tree. The runner first needed the Podman 5.4 changes in `project-runner.mjs`: it had never run on a real engine.
 
 ## Open questions
 

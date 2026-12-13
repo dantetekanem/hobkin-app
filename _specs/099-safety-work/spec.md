@@ -128,7 +128,7 @@ Nothing is filed until the user says `hobkin work safety on`, for all of Work or
 - [x] S2 (A1, A2, A3, A4, A5, A6). The lane: tests alone are proof work, Bun's runner, a pull request of tests alone run here, and the ledger read and kept.
 - [x] S3 (A7, A8, A9, A10). The switch, the filer and the brief.
 - [x] S4 (A12). Wiring: `surveyWork` in `work/director.mjs` calls `fileSafetyWork`, and `work/commands.mjs` lists and runs `hobkin work safety`.
-- [ ] S5 (A2, A8). One real run on a project with safety work on, to see a tests-alone branch land.
+- [x] S5 (A2, A8). One real run on a project with safety work on, to see a tests-alone branch land. On 2026-12-13, turning safety work on for `experiments-todo` filed one area at once. Its run added seven tests in `test/todoStoreRead.test.js`, broke the code eight ways to see them fail, and ended at `branch`. The proof lane landed `d17e5e1` on `main` with nothing deployed and kept its check as `lane` evidence.
 
 ## Open questions
 
