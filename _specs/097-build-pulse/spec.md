@@ -183,7 +183,7 @@ The user, 2026-12-11: "i want simple directions (where agents are very free) but
 - [x] S4 (A1, A2, A3, A4). The directions in parts, the guides, and the classic arm unchanged.
 - [x] S5 (A14, A15). The arms: `work build`, the split, the record, and `work pulse`.
 - [x] S6 (A16). The same directions on Claude Code and Antigravity.
-- [ ] S7 (A14, A15). One real do run in each arm on a sample project, compared.
+- [ ] S7 (A14, A15). One real do run in each arm on a sample project, compared. First pair, on 2026-12-13, on `experiments-todo` under `split`: each run read the Node skill before its first edit. The classic run saw a test fail before changing code. The pulse run did not, though told to, but it looked at the change running, and it was told that `505cf1`'s branch changes the same files and planned around it. Both stopped before committing, for the user's permission, so neither has finished yet. The first runs also showed the pulse naming the TypeScript skill after the Node one was read, fixed in `build-facts.mjs`.
 
 ## Open questions
 
