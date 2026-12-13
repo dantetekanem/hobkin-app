@@ -96,7 +96,7 @@ These read saved state. They start nothing and call no model:
 | `hobkin work review` | The weekly review: whether work mode is running and progressing, which projects look stale, and the `scoreboard`. |
 | `hobkin work watching` | What landed and is still being watched: its stage, how long and what is known so far. |
 | `hobkin work signals <project>` | What a project can show once a change ships, as a signal from 0 to 4. |
-| `hobkin work help` | Every work mode command. A project is its name, slug or path. |
+| `hobkin work help` | Every work mode command; `help all` adds each one's flags and exact keys. A project is its name, slug or path. |
 
 These change things. Use them only when the user asked, except the three in Hand hobkin what matters:
 

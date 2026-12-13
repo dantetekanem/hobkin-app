@@ -1469,14 +1469,18 @@ test('help shows every command on one screen, and a wrong command prints the sam
   assert.deepEqual(readdirSync(root), []);
 });
 
-test('every command the help names is one hobkin work knows', async t => {
+test('every command the help names is one hobkin work knows, in the short help and in help all', async t => {
   const root = home(t);
   const { text: help } = await hobkin(root, 'help');
-  const named = [...help.matchAll(/^ {2}([a-z]+(?: (?:project|item)(?= <))?)/gm)].map(match => match[1].split(' '));
+  const { text: all } = await hobkin(root, 'help', 'all');
+  assert.notEqual(all, help);
+  for (const text of [help, all]) {
+    const named = [...text.matchAll(/^ {2}([a-z]+(?: (?:project|item)(?= <))?)/gm)].map(match => match[1].split(' '));
 
-  assert.ok(named.length >= 30);
-  for (const command of named) {
-    const { text } = await hobkin(root, ...command, ...(command[0] === 'item' ? ['nowhere'] : []));
-    assert.notEqual(text, help, `${command.join(' ')} is in the help but is not a command`);
+    assert.ok(named.length >= 30);
+    for (const command of named) {
+      const { text: said } = await hobkin(root, ...command, ...(command[0] === 'item' ? ['nowhere'] : []));
+      assert.notEqual(said, help, `${command.join(' ')} is in the help but is not a command`);
+    }
   }
 });

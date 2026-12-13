@@ -45,7 +45,51 @@ import { writeYoloReports, yoloStatus } from './yolo-report.mjs';
 import { openReadinessPulls, partSaid, partWords, RECORDED } from './yolo-parts.mjs';
 import { mainModels, readinessOf, recordReadiness, yoloOnProject } from './yolo.mjs';
 
+// One screen of every command, as the main agent and people read it; `help all` gives each one's flags, keys and confirmations.
 const HELP = `Usage: hobkin work [command] [--home folder]. Reads print JSON.
+  status (default), running, queue      mode, agents, plan and holds
+  projects [--state state], items [project] [--state state]
+  ready [explicit], pr <project> <item>  what can land, and why not; a local PR
+  guide PROJECT [study], guide request PROJECT, try PROJECT ITEM
+  change show|refresh-merge|merge|reply|... PROJECT ITEM  a finished change
+  metrics --days 7|30|90, pulse [--project P] [--days N]  figures; build arms
+  review [project item], search <text>  recent/requested review; find work
+  attention, offers, watching, signals <project>  user steps, offers and signals
+  yolo [project], proofs [land]        YOLO mode; proof work, or land it now
+  yolo propose|settings|readiness ...  switch, rules, readiness, by the user
+Change, printing ok and message. Project: name, slug or path. Item: id start.
+  start [folder] [--auto], stop, pause, resume [project]  agents finish if held
+  trigger <project> [look|study|item]  run it next, inside limits (was run)
+  cancel <project|run id|item> [--decline]  stop it; --decline: not approved
+  sync [project]                       find what merged or closed; file rebases
+  add project <path|name> [level] [--goal]  take it (was choose); --goal: no git
+  add item <project> <title> [--brief text]  add work by hand
+  skip, back <project> [look|study|item]  skip a proposal or row; put it back
+  retry, ask <project> <item> [note]    tries reset; ask runs your note first
+  done, decline, merge <project> <item> [commit]  close, say no, or merge
+  publish <project> <item> [commit] [draft], run-pr <project> <item> <commit>
+  deploy <project>, trust <pattern> <on|off>  deploy; switch pattern offers
+  trouble <project> <item> [severe] [why]  a merge went wrong: files the fix
+  drop <project> [item]                stop work on it; branches and PRs stay
+  grade, max <project> <item> [P0..P3|auto]  its grade; max: ahead of critical
+  level, priority <project> <value>    low..max: its worth; P0..P3: how often
+  prs <project> <off|draft|published>  local PR, draft PR or published PR
+  auto, reviews, ship [on|off]         auto-pick; reviews (unused); ship first
+  agents <1-100>, tokens <number>      agents at once; the daily token limit
+  build classic|pulse|split, checks again|once|hosted [--project P]
+  safety off|on [--project P]  tests and models for a project not yet ready
+  allow [number|no], reset             a yes for today; forget all, while off
+Used by agents inside a run, with JSON on stdin:
+  item, signals, watch, propose, progress, tree, machines, guide <project>
+  yolo <project> [item], deployed <project> <commit>  readiness; live check
+  evidence <project> [commit]          what is known of a commit's checks
+Live Work, projects and goals, by exact key:
+  discovery, issues, queue-row, start-now, workload, project, discover, goal
+    hobkin work help all: each command's flags, keys and confirmations.
+`;
+
+// Every command with its flags, the exact keys of live Work, and what each change confirms.
+const FULL_HELP = `Usage: hobkin work [command] [--home folder]. Reads print JSON.
   status (default), running, queue      mode, agents, plan and holds
   projects [--state state], items [project] [--state state]
   ready [explicit], pr <project> <item>  what can land, and why not; a local PR
@@ -64,7 +108,7 @@ const HELP = `Usage: hobkin work [command] [--home folder]. Reads print JSON.
   yolo propose on|off [--project SLUG]  preview/confirm a switch through the user
   yolo settings show|propose|inherit [--project SLUG]  inspect or propose settings
   yolo readiness show|run SLUG           view or request readiness (not deployment)
-  open yolo --project SLUG --readiness  (top-level open command) navigate without running
+    hobkin open yolo --project SLUG --readiness  navigate without running
 Change, printing ok and message. Project: name, slug or path. Item: id start.
   start [folder] [--auto], stop, pause, resume [project]  agents finish if held
   trigger <project> [look|study|item]  run it next, inside limits (was run)
@@ -391,6 +435,8 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
   if(setup) return runWorkProjectSetup(requestedRoot,setup,{input});
   const detail=parseWorkProjectDetail(words);
   if(detail) return runWorkProjectDetail(requestedRoot,detail);
+  // `project` alone, or with a word it does not take, says how it is used instead of printing every command.
+  if (action === 'project') throw Error('Usage: hobkin work project inspect PATH | project new PATH --kind code|goal | project show PROJECT.');
   const goal=parseWorkProjectGoals(words);
   if(goal) return runWorkProjectGoals(requestedRoot,goal);
   if (isNamedWork([action, ...args])) return runNamedWork(requestedRoot, [action, ...args]);
@@ -413,7 +459,7 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
   if (action === 'metrics') return runMetricsAccess(requestedRoot, args, hostContext);
   switch (action) {
     case undefined: return workStatus(root);
-    case 'help': return HELP;
+    case 'help': return args[0] === 'all' ? FULL_HELP : HELP;
     case 'status': return statusView(root);
     case 'projects': return projectsView(root, state);
     case 'running': return runningView(root);
