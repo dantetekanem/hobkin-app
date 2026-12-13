@@ -179,6 +179,8 @@ test('no hobkin work command writes a rule', () => {
   const sources = readdirSync(new URL('../src', import.meta.url), { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile() && /\.mjs$/.test(entry.name))
     .map(entry => join(entry.parentPath, entry.name));
-  const users = sources.filter(file => /setYoloRules|setYolo\b/.test(readFileSync(file, 'utf8'))).map(file => file.split('/src/')[1]);
-  assert.deepEqual(users.toSorted(), ['cli/work/yolo-rules.mjs', 'cli/work/yolo.mjs']);
+  const named = pattern => sources.filter(file => pattern.test(readFileSync(file, 'utf8'))).map(file => file.split('/src/')[1]).toSorted();
+  // The third is the setter the window's confirmation enters, and only the host calls it after the user's click (spec 063 A4).
+  assert.deepEqual(named(/setYoloRules|setYolo\b/), ['cli/work/yolo-rules.mjs', 'cli/work/yolo-settings.mjs', 'cli/work/yolo.mjs']);
+  assert.deepEqual(named(/applyYoloSettings/), ['cli/work/yolo-settings.mjs'], 'no hobkin command enters the guarded setter');
 });

@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { groupsLeft, killGroup } from '../src/cli/ludicrous/agents.mjs';
+import { groupsLeft, killGroup, MARK } from '../src/cli/ludicrous/agents.mjs';
 import { changeRun, readRun, runDirectory } from '../src/cli/ludicrous/run.mjs';
 import { git } from './helpers/work-fixture.mjs';
 import { ludicrousHome, PLAN, roleOf, write } from './helpers/ludicrous.mjs';
@@ -92,9 +92,10 @@ test('a restart kills the old process groups and builds again from the trails', 
   const sessions = join(directory, 'sessions');
   mkdirSync(sessions, { recursive: true });
   // What a hobkin that stopped left running: a worker in its own process group. Pi names its own process `pi`, so nothing in the process
-  // list says which run or session it is.
+  // list says which run or session it is. Its environment carries the run's mark, as the conductor starts every agent.
   const startedAt = new Date().toISOString();
-  const left = spawn(process.execPath, ['-e', 'process.title = "pi"; setTimeout(() => {}, 60000)', join(sessions, '0001-worker-api.jsonl')], { detached: true, stdio: 'ignore' });
+  const env = { ...process.env, [MARK]: run.id, LUDICROUS_RUN: directory };
+  const left = spawn(process.execPath, ['-e', 'process.title = "pi"; setTimeout(() => {}, 60000)', join(sessions, '0001-worker-api.jsonl')], { detached: true, stdio: 'ignore', env });
   t.after(() => killGroup(left.pid));
   const gone = new Promise(resolve => left.once('exit', resolve));
   // A recorded pid that came back to another program, started long after the run recorded it, is left alone.
