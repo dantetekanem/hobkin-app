@@ -118,7 +118,25 @@ export class Questions {
     return this.open?.question ?? null
   }
 
-  ask: Ask = (request, signal) => {
+  ask: Ask = (request, signal) => this.present(request, signal)
+
+  /** A private, transient question. Never file it, replace another question, or replay it to a new window. */
+  askWorkStart(question: string, detail: string, show: QuestionsOptions['onChange'], signal: AbortSignal) {
+    if (this.open) return Promise.resolve(undefined)
+    return this.present({
+      from: 'Work', question, tldr: detail, other: false, waitMs: 60_000,
+      choices: [{ label: 'Cancel', value: 'cancel' }, { label: 'Start', value: 'start' }],
+    }, signal, show)
+  }
+
+  /** Called only for a frame on the parent app's private pipe, never a client command. */
+  approveWorkStart(id: string, revision: string): void {
+    const open = this.open
+    if (open?.question.workStart && open.question.id === id && open.question.revision === revision) open.finish('start')
+  }
+
+  private present(request: AskRequest, signal?: AbortSignal, showStart?: QuestionsOptions['onChange']): Promise<QuestionAnswer> {
+    const show = showStart ?? this.options.onChange
     // Someone is waiting on this one, and what it replaces can wait under Action items.
     if (this.open?.whenQuiet && !request.whenQuiet) this.open.finish(null)
     if (this.open || !this.options.canShow()) return Promise.resolve(undefined)
@@ -131,6 +149,7 @@ export class Questions {
       const open: Open = {
         question: {
           id: request.requestId ?? randomUUID(),
+          ...(showStart ? { workStart: true as const } : {}),
           from: request.from ?? 'hobkin',
           question: request.question,
           ...(request.tldr ? { tldr: request.tldr } : {}),
@@ -150,14 +169,14 @@ export class Questions {
           signal?.removeEventListener('abort', leave)
           this.open = null
           resolve(answer)
-          this.options.onChange(null)
+          show(null)
         },
       }
       const leave = () => open.finish(null)
       const timer = waitMs === null ? undefined : setTimeout(leave, waitMs)
       signal?.addEventListener('abort', leave, { once: true })
       this.open = open
-      this.options.onChange(open.question)
+      show(open.question)
     })
   }
 
@@ -172,6 +191,7 @@ export class Questions {
    */
   answer(id: string, reply: Partial<{ value: string; typed: string; answers: readonly GivenReply[] }>, revision?: string): void {
     const open = this.opened(id, revision)
+    if (open.question.workStart) throw new Unavailable('Confirm Start in the Hobkin window.')
     const { steps } = open.question
     if (steps) {
       if (reply.value !== undefined || reply.typed !== undefined) throw Error(EACH)

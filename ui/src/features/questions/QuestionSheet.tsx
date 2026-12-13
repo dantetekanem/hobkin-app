@@ -188,12 +188,13 @@ function Sheet({ question, at, of, left }: { question: Question; at: number; of:
   const stillCurrent = () => !question.revision || hostStore.getState().question?.revision === question.revision
   const later = () => {
     if (!stillCurrent()) return
-    if (question.revision && trustedGesture.current) markNativeQuestionTerminal(question.revision, 'deferred')
+    if (!question.workStart && question.revision && trustedGesture.current) markNativeQuestionTerminal(question.revision, 'deferred')
     defer(question.id)
   }
 
   const send = (answers: readonly StepReply[]) => {
     const given = finalAnswer(question, answers)
+    if (question.workStart && (!trustedGesture.current || currentHostQuestion()?.revision !== question.revision)) return
     if (given && stillCurrent()) {
       if (question.revision && trustedGesture.current) markNativeQuestionTerminal(question.revision, 'answered')
       answer(question.id, given)
@@ -324,7 +325,7 @@ function Sheet({ question, at, of, left }: { question: Question; at: number; of:
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     trustedGesture.current = event.nativeEvent.isTrusted
     touch()
-    if (event.nativeEvent.isComposing) return
+    if (event.nativeEvent.isComposing || (question.workStart && (!event.nativeEvent.isTrusted || event.repeat))) return
     if ((event.metaKey || event.ctrlKey || event.altKey) && event.key !== 'Escape') return
     // A button pressed from the keyboard takes its own Enter and Space.
     if ((event.key === 'Enter' || event.key === ' ') && (event.target as HTMLElement).closest('button')) return
@@ -451,7 +452,7 @@ function Sheet({ question, at, of, left }: { question: Question; at: number; of:
           <footer className="flex items-center gap-2 px-8 pt-4 pb-6">
             <Hints step={step} steps={steps.length} />
             <Button ref={laterControl} variant="ghost" size="lg" tabIndex={-1} onClick={later} className="gap-2 px-3">
-              Later
+              {question.workStart ? 'Dismiss' : 'Later'}
               <Kbd className="bg-secondary">esc</Kbd>
             </Button>
             <Button ref={primaryControl} size="lg" tabIndex={-1} disabled={!ready} onClick={() => (onReview ? sendAll() : done())} className="gap-2 pr-2 pl-4">
@@ -726,7 +727,7 @@ function ChoiceRow({
       aria-selected={active}
       aria-checked={multiple ? picked : undefined}
       onClick={onPress}
-      onPointerMove={onHover}
+      onPointerMove={event => { if (!question.workStart || event.nativeEvent.isTrusted) onHover() }}
       {...riseOf(place, still)}
       className={cn('relative flex cursor-default items-start gap-3 border border-border px-3.5 py-3', ROW)}
     >

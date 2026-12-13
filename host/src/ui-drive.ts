@@ -264,6 +264,16 @@ export class UiDrive {
     catch { return null }
   }
 
+  /** Only a single current desktop window may show a private Work question. */
+  questionWindow(): WebSocket | null {
+    if (this.closed || this.seats.size !== 1) return null
+    const [socket, seat] = this.seats.entries().next().value!
+    const epoch = this.captureEpoch()
+    if (!epoch || socket.readyState !== socket.OPEN) return null
+    seat.epoch ??= epoch
+    return seat.epoch === epoch ? socket : null
+  }
+
   /** Called only after the host's usual origin + token admission. Voice and browser paths never opt in. */
   open(socket: WebSocket, address: string | undefined, setupAllowed = false): void {
     const url = new URL(address ?? '/', 'http://127.0.0.1')

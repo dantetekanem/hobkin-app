@@ -31,6 +31,7 @@ export interface QuestionLinks {
   sheet: Watched<Sheet>
   answer(id: string, reply: QuestionReply | StepsReply, revision?: string): Promise<void>
   defer(id: string, revision?: string): Promise<void>
+  approveStart?(id: string, revision: string): Promise<void>
 }
 
 /** A step as the sheet asks it, headed as a plain question is. */
@@ -51,6 +52,7 @@ export function fromHost(pending: PendingQuestion): Question {
   return {
     id,
     ...(pending.revision ? { revision: pending.revision } : {}),
+    ...(pending.workStart ? { workStart: true } : {}),
     from,
     question: heading,
     choices: pickFirst(choices, recommended),
@@ -67,7 +69,7 @@ export function fromHost(pending: PendingQuestion): Question {
 }
 
 /** Connects them. Returns how to disconnect. */
-export function connectQuestions({ host, sheet, answer, defer }: QuestionLinks): () => void {
+export function connectQuestions({ host, sheet, answer, defer, approveStart }: QuestionLinks): () => void {
   // The questions raised for hobkin, and those already given back an answer or a "later".
   const raised = new Set<string>()
   const settled = new Set<string>()
@@ -96,6 +98,14 @@ export function connectQuestions({ host, sheet, answer, defer }: QuestionLinks):
       // A guarded refusal must never be transformed into Later, especially when the asking was replaced.
       const pending = host.getState().question
       const human = takeNativeQuestionTerminal(revision, 'answered')
+      if (pending?.workStart) {
+        if (!revision || pending.id !== id || pending.revision !== revision) continue
+        const cancel = () => defer(id, revision).catch(() => {})
+        if (human && 'value' in given && given.value === 'start' && approveStart) {
+          void approveStart(id, revision).catch(cancel)
+        } else void cancel()
+        continue
+      }
       void answer(id, given, revision).then(() => {
         if (!human || !revision || pending?.revision !== revision || (host.getState().question && host.getState().question?.revision !== revision)) return
         const steps = stepsOf(fromHost(pending))

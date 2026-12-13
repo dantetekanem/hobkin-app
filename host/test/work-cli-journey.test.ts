@@ -43,7 +43,15 @@ test('public Work commands travel through real named handlers without starting w
     },
   }
   const capture = () => live ? { home, epoch: 'fixture-owner', root: home, director } : null
-  const control = new WorkControl({ capture, confirm: async () => { confirmations++; return true } })
+  const control = new WorkControl({
+    capture,
+    confirm: async () => assert.fail('Start must not open a native dialog'),
+    confirmStart: async target => {
+      assert.deepEqual(target, { title: 'Fixture work only', project: 'project' })
+      confirmations++
+      return true
+    },
+  })
   const app = { director }
   const token = 'fixture-only-work-journey-token'
   const read = workInspectHttp(token, () => live ? { home, epoch: 'fixture-owner', dataRoot: home, app } : null)
@@ -211,7 +219,11 @@ test('real Director.startExactNow with inert start sink proves immediate vs defe
   }
   let approved = true, confirmations = 0, live = true
   const capture = () => live ? { home, epoch: 'start-owner', root: home, director } : null
-  const control = new WorkControl({ capture, confirm: async () => { confirmations++; return approved } })
+  const control = new WorkControl({
+    capture,
+    confirm: async prompt => { assert.match(prompt, /allowance/); confirmations++; return approved },
+    confirmStart: async () => { confirmations++; return approved },
+  })
   const token = 'fixture-start-now-token'
   const app = { director }
   const read = workInspectHttp(token, () => live ? { home, epoch: 'start-owner', dataRoot: home, app } : null)

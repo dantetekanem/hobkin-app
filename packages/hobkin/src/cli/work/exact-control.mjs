@@ -46,7 +46,8 @@ export function inspectExactControl(root, director, request) {
     const { project, items, state } = paths(root, row.slug);
     files.push(project, items, state);
   }
-  return { identity: { mode, modeVersion, versions: files.map(fileVersion), queue, running, project, state: row.slug ? readState(root, row.slug) : null, row: { key: row.key, kind: row.kind, focus: row.focus, item: row.item } } };
+  const identity = { mode, modeVersion, versions: files.map(fileVersion), queue, running, project, state: row.slug ? readState(root, row.slug) : null, row: { key: row.key, kind: row.kind, focus: row.focus, item: row.item } };
+  return request.action === 'start-now' ? { identity, start: { title: row.title, project: row.project } } : { identity };
 }
 
 /** All writes belong to the same runtime store. Run next and reorder must not call Director.tick. */

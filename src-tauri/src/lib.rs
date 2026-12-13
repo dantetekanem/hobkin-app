@@ -100,6 +100,32 @@ const DEV_PORT: u16 = 5188;
 /// routines, checks, agents and memory, as in the terminal app.
 struct Host(Mutex<Option<Child>>);
 
+fn start_frame(focused: bool, id: &str, revision: &str) -> Result<String, String> {
+    let uuid = |s: &str| {
+        s.len() == 36 && s.bytes().enumerate().all(|(i, byte)| match i {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
+    };
+    if !focused || !uuid(id) || !uuid(revision) {
+        return Err("Work confirmation is not current.".into());
+    }
+    Ok(format!("start:{id}:{revision}\n"))
+}
+
+/// Only the app's own focused webview can return a Start gesture to its child host.
+/// The CLI shares the host's socket token, but not this pipe.
+#[tauri::command]
+fn approve_work_start(webview: tauri::Webview, id: String, revision: String) -> Result<(), String> {
+    browser::from_main(&webview)?;
+    let focused = webview.window().is_focused().map_err(|error| error.to_string())?;
+    let frame = start_frame(focused, &id, &revision)?;
+    let host = webview.state::<Host>();
+    let mut child = host.0.try_lock().map_err(|_| "Work host unavailable.")?;
+    let pipe = child.as_mut().and_then(|child| child.stdin.as_mut()).ok_or("No Work host.")?;
+    pipe.write_all(frame.as_bytes()).map_err(|error| error.to_string())
+}
+
 /// The repository the app is built from. The host's code is there.
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().map(PathBuf::from).unwrap_or_default()
@@ -210,6 +236,7 @@ fn start_host(app: &AppHandle) -> Option<Child> {
         return None;
     };
     let mut command = Command::new(&bun);
+    command.stdin(Stdio::piped()).env("HOBKIN_WORK_START_PIPE", "1");
     command.current_dir(&code).args(host_arguments(!cfg!(debug_assertions), std::process::id(), home().as_deref()));
     if !cfg!(debug_assertions) {
         let host_path = login_path::for_host(bun.parent());
@@ -398,6 +425,7 @@ pub fn run() {
             agent_end_key,
             voice_toggle_key,
             hobkin_window,
+            approve_work_start,
             browser::shell_features,
             backdrop::window_backdrop,
             browser::browser_open,
@@ -489,6 +517,16 @@ mod tests {
 
     fn words(arguments: Vec<OsString>) -> Vec<String> {
         arguments.into_iter().map(|argument| argument.to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn work_start_requires_focus_and_one_exact_frame() {
+        let id = "1beaa132-1833-48ce-a655-0b66fd65cf82";
+        let revision = "a0744bb7-504e-4a0d-94fe-c8804e5260d9";
+        assert!(start_frame(false, id, revision).is_err());
+        assert!(start_frame(true, id, "").is_err());
+        assert!(start_frame(true, &id.replace('-', "\n"), revision).is_err());
+        assert_eq!(start_frame(true, id, revision).unwrap(), format!("start:{id}:{revision}\n"));
     }
 
     #[test]

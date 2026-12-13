@@ -22,6 +22,7 @@ export function pickFirst(choices: Choice[], recommended: string | undefined): C
 
 /** A question, with what its card says of itself when hobkin filed it with `hobkin decide`. */
 export interface Question extends CardFacts {
+  workStart?: true
   id: string
   revision?: string
   /** Who asks: hobkin, or the routine or agent it asks for. */
@@ -108,6 +109,8 @@ export function answer(queue: QuestionQueue, id: string, given: Answer): Questio
 export function defer(queue: QuestionQueue, id: string): QuestionQueue {
   const question = queue.waiting.find((item) => item.id === id)
   if (!question) return queue
+  // Start expires with the sheet. Dismissal and idle timeout must not create a second, actionable copy.
+  if (question.workStart) return answer(queue, id, { value: 'cancel' })
   return { ...leave(queue, id), deferred: [...queue.deferred, question] }
 }
 

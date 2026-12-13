@@ -30,6 +30,8 @@ export function driveQuestionWindow(action: QuestionWindowAction, signal: AbortS
   if (!sheet) return
   const pending = sheet.current()
   if (!pending?.revision || pending.revision !== sheet.revision || ('id' in action && action.id !== pending.id) || ('revision' in action && action.revision !== pending.revision)) return
+  // An agent must not preselect Start or move focus to its submit control.
+  if (pending.workStart && action.op !== 'current') return
   const result = sheet.apply(action)
   if (!result || signal.aborted || mounted?.revision !== pending.revision || mounted.current()?.revision !== pending.revision) return
   // Staging and opening can replace the React binding. Observe the new binding after its commit.

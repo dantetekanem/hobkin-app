@@ -17,7 +17,8 @@ const fixture = () => {
   const control = new WorkControl({
     capture: () => seat,
     confirm: async () => { confirmations++; onConfirm(); return approved },
-    inspect: () => ({ identity, proposed: 10 }),
+    confirmStart: async () => { confirmations++; onConfirm(); return approved },
+    inspect: () => ({ identity, proposed: 10, start: { title: 'Fix login', project: 'API' } }),
     apply: (_root, director, request, guard) => {
       guard(); effects++
       return request.action === 'start-now' ? director.startExactNow(request.row, guard) : { status: 'updated' }
@@ -75,11 +76,29 @@ test('refused start and changed owner cannot apply; changed selector cannot reus
   assert.deepEqual(f.counts(), { confirmations: 1, effects: 0 })
 })
 
+test('Start never falls back to native approval when the sheet or its title is missing', async () => {
+  const director: WorkControlSeat['director'] = { outlook: () => ({}), startExactNow: () => assert.fail('unexpected start') }
+  let prompts = 0
+  for (const title of ['Fix login', '', now.row]) {
+    const control = new WorkControl({
+      capture: () => ({ home: 'fixture', epoch: 'owner', root: '/fixture', director }),
+      inspect: () => ({ identity: 1, start: { title, project: 'API' } }),
+      confirm: async () => { prompts++; return true },
+      confirmStart: title === 'Fix login' ? undefined : async () => { prompts++; return true },
+    })
+    const preview = await control.run(now, 'fixture', 'owner', signal())
+    assert.ok(preview.ok)
+    const answer = await control.run({ ...now, preview: false, generation: preview.generation }, 'fixture', 'owner', signal())
+    assert.equal(answer.ok, false)
+  }
+  assert.equal(prompts, 0)
+})
+
 test('HTTP is a local authenticated exact endpoint and rejects forged approval', async () => {
   let effects = 0
   const director: WorkControlSeat['director'] = { outlook: () => ({}), startExactNow: () => ({ status: 'started', startedId: 'work:fixture:1' }) }
   const capture = () => ({ home: 'disposable home', epoch: 'owner', root: '/fixture', director })
-  const control = new WorkControl({ capture, confirm: async () => false, inspect: () => ({ identity: 'one' }), apply: () => { effects++; return { status: 'queued' } } })
+  const control = new WorkControl({ capture, confirm: async () => true, confirmStart: async () => false, inspect: () => ({ identity: 'one', start: { title: 'Fix login', project: 'API' } }), apply: () => { effects++; return { status: 'queued' } } })
   const handle = workControlHttp('fixture-token', capture, control)
   const server = createServer((req, res) => { if (!handle(req, res)) res.writeHead(404).end() })
   await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve) })

@@ -190,6 +190,7 @@ import { FinishedActionControl } from './finished-action-control.ts'
 import { workMetricsHttp } from './work-metrics-http.ts'
 import { WorkControl, type WorkControlSeat } from './work-control.ts'
 import { workControlHttp } from './work-control-http.ts'
+import { workStartSheet } from './work-start-sheet.ts'
 import { reportSettingsHttp } from './report-settings-http.ts'
 import { confirmNativeChange } from './native-confirmation.ts'
 import { dreamConfigHttp } from './dream-config-http.ts'
@@ -899,8 +900,11 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     if (typeof director?.outlook !== 'function' || typeof director.startExactNow !== 'function') return null
     return { home: seat.home, epoch: seat.epoch, root: seat.dataRoot, director }
   }
+  const startSheet = desktop && real && live && process.platform === 'darwin' && process.env.HOBKIN_WORK_START_PIPE === '1'
+    ? workStartSheet(questions, () => uiDrive.questionWindow(), process.stdin) : undefined
   const serveWorkControl = workControlHttp(token, workControlSeat, new WorkControl({
     capture: workControlSeat,
+    confirmStart: startSheet?.confirm,
     confirm: desktop && real && live && process.platform === 'darwin' ? confirmNativeChange
       : async () => { throw new Unavailable('Open the Mac app to confirm this Work change.') },
   }))
@@ -2527,8 +2531,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       send(socket, windows.open(socket, readsOf(request.url)))
       startEvidence()
       for (const turn of turns.catchUp()) send(socket, turn)
-      if (questions.current()) send(socket, { type: 'ask', question: questions.current() })
+      const question = questions.current()
+      if (question && !question.workStart) send(socket, { type: 'ask', question })
       uiDrive.open(socket, request.url, request.headers.origin === APP_ORIGIN)
+      startSheet?.windowChanged()
       socket.on('message', (data) => void receive(socket, data))
       // With nobody connected, nobody is there. hobkin then keeps its questions for later.
       socket.on('close', () => {
@@ -2624,6 +2630,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
         shutdown=true;process.off('SIGCONT',resumeRemote);syncRemoteOwner=undefined;stopRelay();remoteOwner=null
         options.remoteRelay?.close()
         uiDrive.close()
+        startSheet?.close()
         questions.close()
         signIn.cancel()
         options.programSignIns?.close()
