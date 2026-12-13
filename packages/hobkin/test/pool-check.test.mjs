@@ -50,14 +50,17 @@ const alive = pid => {
 /** Waits for what a test left running in its worker home, and kills what does not end, before the folder goes. */
 async function settle(home) {
   if (!existsSync(join(home, 'worker.sqlite'))) return;
+  // A test that runs a job itself names its own process as the runner. That is no leftover, and its group is the test
+  // runner's own: killing it ends every test in the file.
+  const leftover = job => Boolean(job.runner?.pid) && job.runner.pid !== process.pid && alive(job.runner.pid);
   try {
     let jobs = [];
     for (const deadline = Date.now() + 10000; Date.now() < deadline; await sleep(50)) {
       jobs = Object.values(await readJobs(home));
-      if (jobs.every(job => ENDED.includes(job.state) && !(job.runner?.pid && alive(job.runner.pid)))) return;
+      if (jobs.every(job => ENDED.includes(job.state) && !leftover(job))) return;
     }
     for (const job of jobs) {
-      if (job.runner?.pid && alive(job.runner.pid)) process.kill(-job.runner.pid, 'SIGKILL');
+      if (leftover(job)) process.kill(-job.runner.pid, 'SIGKILL');
     }
   } catch {
     // The folder goes anyway.
