@@ -30,9 +30,12 @@ test('settings reads distinguish local mirror, recorded Work limits and the auth
   writeMode(home, { enabled: false, agents: 4, dailyTokens: 50_000_000, folder: 'private fixture path' })
   answerAllowance(home, 75_000_000)
   writeFileSync(join(home, 'ui-settings.json'), JSON.stringify({ agents: 8, dailyTokens: 90_000_000 }), { mode: 0o600 })
+  // Bun's test runner keeps time in UTC and a child process keeps the machine's zone, so in the evening the two would
+  // disagree on the day the raise above was answered. The CLI runs in the test's own zone.
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
   const cli = (...args: string[]) => new Promise<string>((resolve, reject) => {
     execFile(process.execPath, [entry, 'settings', ...args, '--home', home], {
-      cwd: directory, timeout: 15000, env: { PATH: process.env.PATH, HOME: directory, HOBKIN_HOME: home },
+      cwd: directory, timeout: 15000, env: { PATH: process.env.PATH, HOME: directory, HOBKIN_HOME: home, TZ: zone },
     }, (error, stdout, stderr) => error ? reject(new Error(stderr)) : resolve(stdout))
   })
   const run = async (key: string) => JSON.parse(await cli('get', key, '--json')) as {
