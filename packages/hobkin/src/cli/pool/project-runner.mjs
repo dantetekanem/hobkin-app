@@ -101,6 +101,7 @@ export async function testImageReady(image, proof, { engine = localEngine } = {}
 
 // This fixed bootstrap runs BEFORE unpacking the project. Check what the kernel actually enforced, not merely CLI flags.
 // No project-controlled string is shell source: the executable, cwd and arguments stay separate positional parameters.
+// Besides /etc/hostname, the one file Podman always mounts from the container's own data is its empty, read-only /run/.containerenv.
 const BOOTSTRAP = `set -eu
 refuse() { echo "Project sandbox refused: $1." >&2; exit 125; }
 [ "$$" = 1 ] || refuse pid
@@ -115,6 +116,7 @@ awk 'NR>2 && $1!="lo:" {exit 1}' /proc/net/dev || refuse network
 awk '{for(i=7;i<=NF && $i!="-";i++); fs=$(i+1); at=$5; root=$4;
   if(at=="/" && $6 ~ /(^|,)ro(,|$)/) next;
   if(at=="/etc/hostname" && root ~ /\\/userdata\\/hostname$/) next;
+  if(at=="/run/.containerenv" && fs=="tmpfs" && root ~ /\\/userdata\\/\\.containerenv$/ && $6 ~ /(^|,)ro(,|$)/) next;
   if((at=="/work" || at=="/tmp" || at=="/run" || at=="/dev" || at=="/dev/shm") && fs=="tmpfs" && root=="/") next;
   if(at ~ /^\\/dev\\/(null|zero|full|random|urandom|tty)$/ && (fs=="tmpfs" || fs=="devtmpfs") && root==substr(at,5)) next;
   if((at=="/dev/pts" && fs=="devpts") || (at=="/dev/mqueue" && fs=="mqueue") || (at=="/sys/fs/cgroup" && fs=="cgroup2")) next;
@@ -129,16 +131,18 @@ cd "./$1" || refuse cwd
 shift
 exec "$@" </dev/null`;
 
+// Each flag here is one rootless Podman 5.4 accepts. A rootless container already has a user namespace of its own, inside the
+// worker user's subordinate range; a container with no network gets no DNS; a tmpfs takes its owner from `U`, not `uid=`.
 function runArgs(image, name, hooks, cwd, argv, engineSeconds = 125) {
   return [`--hooks-dir=${hooks}`, 'run', '--rm', `--name=${name}`, `--timeout=${engineSeconds}`, '--stop-timeout=0', '--restart=no', '--interactive',
-    '--pull=never', '--read-only', '--read-only-tmpfs=false', '--image-volume=ignore', '--userns=private', '--user=65532:65532',
+    '--pull=never', '--read-only', '--read-only-tmpfs=false', '--image-volume=ignore', '--user=65532:65532',
     '--network=none', '--pid=private', '--ipc=private', '--uts=private', '--cgroupns=private', '--cgroups=enabled',
     '--cap-drop=all', '--security-opt=no-new-privileges', `--security-opt=seccomp=${SECCOMP}`,
     '--cpus=1', '--memory=1g', '--memory-swap=1g', '--pids-limit=128', '--ulimit=nofile=256:256', '--ulimit=fsize=67108864:67108864', '--ulimit=core=0:0',
-    '--shm-size=16m', '--tmpfs=/work:rw,exec,nosuid,nodev,size=256m,nr_inodes=32768,uid=65532,gid=65532,mode=0700',
-    '--tmpfs=/tmp:rw,nosuid,nodev,size=32m,nr_inodes=8192,mode=1777', '--tmpfs=/run:rw,nosuid,nodev,noexec,size=1m,mode=0755',
+    '--shm-size=16m', '--tmpfs=/work:rw,exec,nosuid,nodev,size=256m,mode=0700,U',
+    '--tmpfs=/tmp:rw,nosuid,nodev,size=32m,mode=1777', '--tmpfs=/run:rw,nosuid,nodev,noexec,size=1m,mode=0755',
     '--no-healthcheck', '--http-proxy=false', '--unsetenv-all', '--systemd=false', '--sdnotify=ignore', '--log-driver=none',
-    '--dns=none', '--no-hosts', '--hostname=project-test', '--passwd=false', '--workdir=/', '--entrypoint=/usr/bin/env',
+    '--no-hosts', '--hostname=project-test', '--passwd=false', '--workdir=/', '--entrypoint=/usr/bin/env',
     image.slice(7), '-i', 'PATH=/usr/local/bin:/usr/bin:/bin', 'HOME=/tmp', 'TMPDIR=/tmp', 'LANG=C', '/bin/sh', '-c', BOOTSTRAP, 'project-test', cwd, ...argv];
 }
 
