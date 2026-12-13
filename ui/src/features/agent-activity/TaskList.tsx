@@ -214,16 +214,17 @@ const Panel = memo(function Panel({ id, tasks, progress, still }: { id: string; 
   const room = useRoom(outer)
   const tint = useId()
   const rows: ReactElement[] = []
+  const idWidth = tasks.reduce((widest, task) => Math.max(widest, task.id.length), 1)
   let working = 0
   tasks.forEach((task, index) => {
     if (task.group && task.group !== tasks[index - 1]?.group) {
       rows.push(
-        <motion.li key={`group:${task.id}`} layout={still ? false : 'position'} transition={{ layout: spring.sheet }} exit={{ opacity: 0, transition: tween.exit }} className="truncate px-2 pt-2 pb-0.5 text-[11px] font-medium text-muted-foreground">
+        <motion.li key={`group:${task.id}`} layout={still ? false : 'position'} transition={{ layout: spring.sheet }} exit={{ opacity: 0, transition: tween.exit }} className="truncate px-3 pt-2 pb-0.5 text-[11px] font-medium text-muted-foreground">
           {task.group}
         </motion.li>,
       )
     }
-    rows.push(rowOf(task, index, task.state === 'now' ? `${tint}:now:${working++}` : undefined, still))
+    rows.push(rowOf(task, index, task.state === 'now' ? `${tint}:now:${working++}` : undefined, idWidth, still))
   })
   return (
     // Spans the row the line sits in, 80% of the agent's screen, and stands under the line at its left end. The user,
@@ -267,7 +268,7 @@ const Panel = memo(function Panel({ id, tasks, progress, still }: { id: string; 
  * 2026-11-27: "the body is too long, just a trim version in a dark color is better, a 2px bigger title too"). Each rises
  * in after the one before as the list opens.
  */
-function rowOf(task: AgentTask, index: number, tint: string | undefined, still: boolean): ReactElement {
+function rowOf(task: AgentTask, index: number, tint: string | undefined, idWidth: number, still: boolean): ReactElement {
   const delay = Math.min(index, 8) * 0.03
   return (
     <motion.li
@@ -277,24 +278,24 @@ function rowOf(task: AgentTask, index: number, tint: string | undefined, still: 
       initial={holdStill({ opacity: 0, transform: 'translateY(8px)' }, still)}
       animate={holdStill({ opacity: 1, transform: 'translateY(0px)', transition: { transform: { ...spring.rise, delay }, opacity: { ...tween.enter, delay } } }, still)}
       exit={{ opacity: 0, transition: tween.exit }}
-      className="relative flex min-w-0 items-start gap-2.5 rounded-xl px-2 py-1.5 text-[13px] leading-snug"
+      className="relative flex min-w-0 items-center gap-3 rounded-xl px-3 py-2 text-[13px] leading-snug"
     >
       {tint ? (
         <motion.span layoutId={tint} transition={still ? { duration: 0 } : spring.follow} className="absolute inset-0 rounded-xl bg-[color-mix(in_oklab,var(--tasks-tint)_14%,transparent)]" aria-hidden="true" />
       ) : null}
       <Mark state={task.state} still={still} />
-      <span className="relative mt-px w-5 shrink-0 text-right font-mono text-[11px] text-muted-foreground tabular-nums">{task.id}</span>
+      <span style={{ minWidth: `${idWidth}ch` }} className="relative shrink-0 text-right font-mono text-[11px] text-muted-foreground tabular-nums">
+        {task.id}
+      </span>
       <span className="relative flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex min-w-0 items-baseline gap-2">
-          <span className={cn('min-w-0 flex-1 text-[15px] break-words', task.state === 'done' && 'text-muted-foreground', task.state === 'now' && 'font-medium')}>{titleOf(task)}</span>
-          <span className={cn('shrink-0 text-[11px] text-muted-foreground', task.state === 'now' && 'font-medium text-foreground')}>{STATE_WORDS[task.state]}</span>
-        </span>
+        <span className={cn('min-w-0 text-[15px] break-words', task.state === 'done' && 'text-muted-foreground', task.state === 'now' && 'font-medium')}>{titleOf(task)}</span>
         {task.description ? (
           <span title={task.description} className="truncate text-[12px] text-muted-foreground/70">
             {task.description}
           </span>
         ) : null}
       </span>
+      <span className={cn('relative shrink-0 text-[11px] text-muted-foreground', task.state === 'now' && 'font-medium text-foreground')}>{STATE_WORDS[task.state]}</span>
     </motion.li>
   )
 }
@@ -308,7 +309,7 @@ const MARK: Record<TaskState, string> = {
 /** How a task stands, in a mark: an empty ring waiting, a ring with a breathing dot now, filled with a check once done. */
 function Mark({ state, still }: { state: TaskState; still: boolean }) {
   return (
-    <span className="relative mt-px grid size-4 shrink-0 place-items-center" aria-hidden="true">
+    <span className="relative grid size-4 shrink-0 place-items-center" aria-hidden="true">
       <AnimatePresence initial={false}>
         <motion.span
           key={state}
