@@ -124,7 +124,7 @@ The model is pi-coder 0.9.10's `/diff` (`src/ui/review-app.ts`, read on 2026-11-
 - A11. `ui/test/review-ask.test.ts`, `ui/test/review-panel.test.ts`, `shared/test/review-verdict.test.ts`, `host/test/review-notes.test.ts`.
 - A12. `ui/test/review-foot.test.ts`, `ui/test/review-verdict-actions.test.ts`, `ui/test/review-panel.test.ts` › X; still renders of the code view's line for a change and for someone else's pull request at 1411 and 1040 pixels (`scratchpad/still-b/page-*.png`).
 - A13. `shared/test/review-grammar.test.ts`, `host/test/review-verdict.test.ts`, `ui/test/review-verdict-actions.test.ts`. The suggestion block is not seen in a still.
-- A14. `host/test/review-graph-only.test.ts`, `ui/test/review-look-load.test.ts`; a still of the graph's wait view at 1411 pixels (`scratchpad/lane-look/page2-1411-dark.html.png`).
+- A14. `host/test/review-graph-only.test.ts`, `ui/test/review-look-load.test.ts`; a still of the graph's wait view at 1411 pixels (`scratchpad/lane-look/page2-1411-dark.html.png`). [`ReviewPrepQueue.tla`](../tla/host/ReviewPrepQueue.tla) and [`ReviewPrepQueue.cfg`](../tla/host/ReviewPrepQueue.cfg) check the host queue with two targets: one preparation runs at a time, a repeat ask joins, and a refresh can queue one follow-up without duplicating the waiting entry. This does not check that an ask upgrades the graph to a full review or that the window shows progress.
 
 All: check in the app's window, by the user: open a review in each look, switch with I, write a comment and a question on lines, mark a file seen, reload.
 
