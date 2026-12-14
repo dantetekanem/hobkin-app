@@ -131,6 +131,8 @@ A25 partial formal coverage: [RestoreWaitDisplay.tla](../tla/settings/RestoreWai
 
 - A28. `host/test/directions.test.ts` › "the directions read whole from AGENTS.md in hobkin's home, with a version made of their bytes"; › "a home with no AGENTS.md yet shows hobkin's default, says so, and writes nothing"; › "a save replaces the file in one rename, keeps its mode, and reads back as the version it answers"; › "a save to a home with no AGENTS.md creates it, private"; › "a save never overwrites a copy written since it was read, and saves once read again"; › "a save refuses when the file appeared, or went, since it was read"; › "a save over the cap in UTF-8 bytes is refused with its size, and the cap itself saves"; › "a file over the cap does not open, since hobkin refuses it whole too"; › "a link, a folder or anything but a regular file is neither read nor saved over"; › "the window reads and saves the directions through the host"; `ui/test/settings-directions.test.ts` › "the byte count matches what the host saves, for every width of character". check: open the editor in the window, save with Command+S, change the file from a terminal and save again to see the refusal and Reload. Not yet seen.
 
+The [Theme Cleanup Receipt model](../tla/host/ThemeCleanupReceipt.tla) and its [TLC configuration](../tla/host/ThemeCleanupReceipt.cfg) separately check the receipt for a theme operation after the host accepts it. A successful child and confirmed save still report an unknown result if cleanup cannot be confirmed. The model does not check admission, timers, or whether a saved theme survives a restart.
+
 ## Steps
 
 - [x] S1 (A1). The Settings screen on the canvas, its key, its header button, and the return to the previous screen.
