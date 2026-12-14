@@ -76,6 +76,7 @@ Reworked on 2026-11-12 at the user's request ("UX is bad, UI is not rich, clicks
 ## Formal verification checkpoint
 
 - [HomeStackSelection.tla](../tla/home/HomeStackSelection.tla) and [TLC configuration](../tla/home/HomeStackSelection.cfg) model A7, A10 and the empty-selection part of A11. Refresh, Pick and Expire correspond to `Stage.tsx` and `stack-selection.ts`; DisplaySafety constrains the visible identity to the current list. The model abstracts the clock as an expiry event and bounds the list to two distinct IDs. Ranking, exact timing and rendering require separate evidence.
+- [MergedPullEvidence.tla](../tla/host/MergedPullEvidence.tla) and [TLC configuration](../tla/host/MergedPullEvidence.cfg) cover A16's host evidence cache: a survey that returns after disconnect cannot restore an open head from the old connection. The model covers one repository and pull, not merge decisions, Home rendering, or real polling timing.
 - Shared boundaries remain to be proved: [Reports and Actions](../012-reports-actions/spec.md) for action ownership and [GitHub](../024-github/spec.md) for review targets. Reminder terminal persistence, other widget criteria and visual layout are not covered by this checkpoint.
 
 ## Later (needs data the app does not get yet)
