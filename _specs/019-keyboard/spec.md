@@ -94,6 +94,8 @@ The whole app can be used without touching the mouse. The message input is home.
 
 Formal checkpoint: [`InputOwnership.tla`](../tla/keyboard/InputOwnership.tla) and [`InputOwnership.cfg`](../tla/keyboard/InputOwnership.cfg) model the routing subset of A4 and A12 (unmodified arrows on an unobstructed menu message input). `ArrowSafety` and `InitialSafety` exclude agent entry except on empty Down; `EscapeSafety` covers only Escape at home. The model assumes no veil, overlay or board; caret movement, actual focus and visual markers require separate evidence.
 
+Formal checkpoint for A20: [`NativeAgentKeyDelivery.tla`](../tla/host/NativeAgentKeyDelivery.tla) and [`NativeAgentKeyDelivery.cfg`](../tla/host/NativeAgentKeyDelivery.cfg) check that one non-repeating Control+X or Control+W in the main window calls the End handler at most once and only for the agent visible when called. The model covers native delivery, stale receivers, and DOM fallback, not focus, IPC ordering, key repeat, or the confirmation and stop themselves.
+
 Full conformance is not established: A2 and A15 conflict with current Control+Tab navigation and reverse Tab in an agent composer; A5's Command+J now toggles Mind; A6's Command+P is absent from the frame map; A18's reload is refused by window dialogs. See `ui/src/app/key-map.ts` and `ui/test/keys.test.ts`. The Control+Tab canvas boundary in [040-canvas-board](../040-canvas-board/spec.md) also conflicts with A2. These discrepancies need reconciliation before a joint proof; the remaining criteria and shared boundaries are not covered by this model.
 
 - A1. check: reload the app and type. The text lands in the message input.
