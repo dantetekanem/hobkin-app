@@ -250,6 +250,8 @@ Every agent hobkin starts works from hobkin's own development system, not the us
 
 ## Proof
 
+Main-chat `owned_agent` checkpoint (separate from Work delegation in A22): [`OwnedHelperCapacity.tla`](../tla/teams/OwnedHelperCapacity.tla) and [`OwnedHelperCapacity.cfg`](../tla/teams/OwnedHelperCapacity.cfg) check `Capacity` and `NoReopen` for two direct helpers with one running and one waiting slot. An unconfirmed stop keeps the running slot occupied; confirmed teardown can release it but a terminal helper cannot reopen. This model does not cover nested helpers, process teardown itself, default limits, or pi-extended-teams.
+
 Partial formal coverage for A20: [_specs/tla/review/DevReviewAnswer.tla](../tla/review/DevReviewAnswer.tla) and [configuration](../tla/review/DevReviewAnswer.cfg). `Legacy` and `Explicit` model receipt of a ready summary; `AnswerLaw` checks its deploy answer. The bounded comparison in `ui/test/work-review-badge.test.ts` checks all nine summary shapes and detects an incompatible legacy answer. It assumes the card has already selected its current summary (the adjacent [032 review spec](../032-change-review/spec.md) and `FinishedChangeReview` model cover commit selection separately). No joint proof yet. Visual rendering, level wording and stale state remain unproved. A18 differs in the checkout: `patterns.mjs` still checks safe A rather than the specified Change Review shape. A9–A11 and A21 have no `texts.mjs` implementation at this revision. Other criteria remain open.
 
 - A1. `hobkin/test/cli-texts-runs.test.mjs` › "each kind's run has hobkin's AGENTS.md and lists its skills, and a Work do run has the coding text in full"
