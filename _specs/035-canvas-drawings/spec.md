@@ -80,7 +80,7 @@ Formal store model: [CanvasDrawings.tla](../tla/canvas/CanvasDrawings.tla) and [
 - A2. `hobkin/test/cli-canvas.test.mjs` › "a page opens, only http and https, and each hobkin has its own canvas"
 - A3. `hobkin/test/cli-canvas.test.mjs` › "read gives the drawing's path and save never replaces a file"
 - A4. `hobkin/test/cli-canvas.test.mjs` › "the canvases are read back as they were written"
-- A5. `host/test/canvases.test.ts` › "the window is told each canvas, and a change on disk reaches it"
+- A5. `host/test/canvases.test.ts` › "the window is told each canvas, and a change on disk reaches it". The bounded [CanvasFolderWatch model](../tla/host/CanvasFolderWatch.tla) and [TLC configuration](../tla/host/CanvasFolderWatch.cfg) check attachment and stop safety across two homes. They do not prove filesystem event delivery or refresh timing.
 - A6. `host/test/canvases.test.ts` › "a drawing is served only at its keyed address, sandboxed and uncached"
 - A7. `host/test/canvases.test.ts` › "hobkin draws, reads, saves and closes through the client tool"
 - ~~A8. `ui/test/canvas-panel.test.ts` › "a drawing runs scripts without an origin and reloads on a new revision"~~ Retired with A8.
