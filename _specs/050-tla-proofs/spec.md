@@ -203,6 +203,7 @@ Remaining: A1–A10 and A12–A24, including the joint run-record/review/landing
 - A9. `ui/test/proof-graph.test.ts` for the views and the step bar; check: a still render compared with screen 2.
 - A10. `ui/test/proof-math.test.ts` for the tokens and the tree; check: a still render compared with screen 3.
 - A11. `hobkin/test/cli-proof-tlaps.test.mjs`, with recorded `tlapm --toolbox` output.
+- A8 (host refresh). [`ProofFolderWatch.tla`](../tla/host/ProofFolderWatch.tla) and [`ProofFolderWatch.cfg`](../tla/host/ProofFolderWatch.cfg) check polling fallback when a watch is missing or follows another home, or a proof is still checking. Successful attachment queues one follow-up scan; closure cancels live handles and bars new scan requests. `host/test/proofs.test.ts` exercises the host refresh, including home switches and a checking run ending without a file write. The model does not establish native event delivery, timer latency, or the window layout.
 - A12. `host/test/proofs.test.ts` for the fields; check: a still render of each surface compared with screen 4.
 - A13. `hobkin/test/cli-work-yolo.test.mjs` and `hobkin/test/cli-work-classified.test.mjs`.
 - A14. `hobkin/test/cli-work-look.test.mjs`; check: a look at the live home with the user's go-ahead.
