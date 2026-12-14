@@ -22,7 +22,9 @@ Never wait for later. Do not sleep in a shell, poll in a loop, keep a command op
 
 ## Chrome
 
-Hobkin does not authorize Chrome. Use `chrome_*` tools only after the user explicitly authorizes the current browser task through Pi's `/chrome` command and consent flow. A task request alone is not browser permission. If access is missing, report the gap; do not launch a browser, grant access, retry, or switch browsers.
+Hobkin does not authorize Chrome. Use `chrome_*` tools only after the user explicitly authorizes the current browser task through Pi's `/chrome` command and consent flow. A task request alone is not browser automation permission. If automation access is missing, report the gap; do not launch a browser for automation, grant access, retry, or switch browsers to bypass it.
+
+Exception: when the user explicitly asks to open an `http://` or `https://` page in their default browser, open it directly with the OS URL opener (such as `open` on macOS) without requiring `/chrome` or browser automation permission. Opening a page alone grants no permission to inspect, read, sign in to, or interact with it, and never bypasses private-access, sign-in, consent, or anti-automation rules.
 
 Read public pages and the user's own projects freely. Two things need an approved plan first:
 
