@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { MAX_AGENTS } from 'hobkin/src/cli/work/store.mjs'
 import { applyExactControl, inspectExactControl } from 'hobkin/src/cli/work/exact-control.mjs'
+import type { SheetConfirmation } from './confirm-sheet.ts'
 
 export type WorkControlError = 'invalid' | 'forbidden' | 'unauthorized' | 'unavailable' | 'stale' | 'cancelled' | 'busy' | 'unconfirmed'
 interface RequestBase { v: 1; preview: boolean; generation?: string }
@@ -62,10 +63,46 @@ interface Options {
   capture(): WorkControlSeat | null
   confirm(prompt: string, signal: AbortSignal): Promise<boolean>
   confirmStart?(target: WorkStartTarget, signal: AbortSignal): Promise<boolean>
+  confirmSheet?(request: SheetConfirmation, signal: AbortSignal): Promise<boolean>
   /** Injected only for isolated tests. */
   inspect?: typeof inspectExactControl
   apply?: typeof applyExactControl
   timeoutMs?: number
+}
+
+function workSheetConfirmation(request: WorkControlRequest, observed: { project?: ProjectTarget; proposed?: number }): SheetConfirmation | null {
+  if (request.action === 'issues') {
+    const project = observed.project?.name?.trim() || request.project
+    const before = observed.project?.issues ?? 'unknown'
+    const effect = request.value === 'off'
+      ? 'Automatic GitHub issue pickup will be turned off. No Work tick starts now.'
+      : `Future Work ticks may read GitHub and queue ${request.value === 'all' ? 'matching' : 'labeled'} issues. No Work tick starts now.`
+    return {
+      from: 'Work',
+      question: `Change GitHub issue pickup for ${project}?`,
+      detail: `Changes pickup from ${before} to ${request.value}.\n${effect}`,
+      approveLabel: 'Save',
+    }
+  }
+  if (request.action === 'proposal') {
+    const project = observed.project?.name?.trim() || request.project
+    const verb = request.value === 'take' ? 'Add' : 'Skip'
+    return {
+      from: 'Work',
+      question: request.value === 'take' ? `Add ${project} to Work?` : `Skip ${project} in Work?`,
+      detail: 'Changes future Work eligibility only. Project files and existing work stay as they are.',
+      approveLabel: verb,
+    }
+  }
+  if (request.action === 'allow' && request.accept) {
+    return {
+      from: 'Work',
+      question: 'Approve extra Work tokens for today?',
+      detail: `Adds ${observed.proposed} fresh tokens to today’s Work allowance.`,
+      approveLabel: 'Approve',
+    }
+  }
+  return null
 }
 interface Ticket { home: string; epoch: string; root: string; director: WorkControlSeat['director']; fingerprint: string; intent: string; expires: number }
 const digest = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex')
@@ -139,10 +176,16 @@ export class WorkControl {
         catch { return workControlFailure(signal.aborted ? 'cancelled' : 'unavailable') }
         if (accepted !== true || signal.aborted) return workControlFailure('cancelled')
       } else if (request.action === 'proposal' || request.action === 'issues' || (request.action === 'allow' && request.accept)) {
-        const prompt = request.action === 'proposal' || request.action === 'issues' ? request.action==='issues' ? `Change issue pickup for ${observed.project?.name} (${request.project}) at ${observed.project?.path ?? observed.project?.remote ?? 'unknown location'} from ${observed.project?.issues} to ${request.value}? ${request.value==='off'?'Future automatic issue pickup is disabled.':'Future Work ticks may read GitHub and queue matching issues.'} No Work tick is requested now.` : `${request.value} ${observed.project?.name} (${request.project}) at ${observed.project?.path ?? observed.project?.remote ?? 'unknown location'}? This changes future Work eligibility, not project files or existing work.` : `Approve today's exact Work allowance request ${request.requestAt} for ${observed.proposed} fresh tokens?`
         let accepted: boolean
-        try { accepted = await this.options.confirm(prompt, signal) } catch { return workControlFailure(signal.aborted ? 'cancelled' : 'unavailable') }
-        if (!accepted || signal.aborted) return workControlFailure('cancelled')
+        if (this.options.confirmSheet) {
+          const sheetSpec = workSheetConfirmation(request, observed)
+          if (!sheetSpec) return workControlFailure('stale')
+          try { accepted = await this.options.confirmSheet(sheetSpec, signal) } catch { return workControlFailure(signal.aborted ? 'cancelled' : 'unavailable') }
+        } else {
+          const prompt = request.action === 'proposal' || request.action === 'issues' ? request.action==='issues' ? `Change issue pickup for ${observed.project?.name} (${request.project}) at ${observed.project?.path ?? observed.project?.remote ?? 'unknown location'} from ${observed.project?.issues} to ${request.value}? ${request.value==='off'?'Future automatic issue pickup is disabled.':'Future Work ticks may read GitHub and queue matching issues.'} No Work tick is requested now.` : `${request.value} ${observed.project?.name} (${request.project}) at ${observed.project?.path ?? observed.project?.remote ?? 'unknown location'}? This changes future Work eligibility, not project files or existing work.` : `Approve today's exact Work allowance request ${request.requestAt} for ${observed.proposed} fresh tokens?`
+          try { accepted = await this.options.confirm(prompt, signal) } catch { return workControlFailure(signal.aborted ? 'cancelled' : 'unavailable') }
+        }
+        if (accepted !== true || signal.aborted) return workControlFailure('cancelled')
       }
       guard()
       const result = apply(seat.root, seat.director, request, guard)

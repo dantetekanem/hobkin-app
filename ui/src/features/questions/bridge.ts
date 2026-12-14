@@ -73,6 +73,7 @@ export function connectQuestions({ host, sheet, answer, defer, approveStart }: Q
   // The questions raised for hobkin, and those already given back an answer or a "later".
   const raised = new Set<string>()
   const settled = new Set<string>()
+  const trusted = new Set<string>()
   const key = (question: {id:string;revision?:string}) => question.revision ?? question.id
 
   const follow = (question: PendingQuestion | null, before: PendingQuestion | null) => {
@@ -82,7 +83,9 @@ export function connectQuestions({ host, sheet, answer, defer, approveStart }: Q
     }
     if (question && !raised.has(key(question))) {
       recordQuestionReceipt(undefined)
-      raised.add(key(question))
+      const identity = key(question)
+      raised.add(identity)
+      if (question.workStart) trusted.add(identity)
       sheet.getState().raise(fromHost(question))
     }
   }
@@ -98,8 +101,8 @@ export function connectQuestions({ host, sheet, answer, defer, approveStart }: Q
       // A guarded refusal must never be transformed into Later, especially when the asking was replaced.
       const pending = host.getState().question
       const human = takeNativeQuestionTerminal(revision, 'answered')
-      if (pending?.workStart) {
-        if (!revision || pending.id !== id || pending.revision !== revision) continue
+      if (pending?.workStart || trusted.has(identity)) {
+        if (!pending?.workStart || !revision || pending.id !== id || pending.revision !== revision) continue
         const cancel = () => defer(id, revision).catch(() => {})
         if (human && 'value' in given && given.value === 'start' && approveStart) {
           void approveStart(id, revision).catch(cancel)

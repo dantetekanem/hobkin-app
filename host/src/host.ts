@@ -159,7 +159,7 @@ import { agentLaunchHttp } from './agent-launch-http.ts'
 import { integrationInventoryHttp } from './integration-inventory-http.ts'
 import { integrationCollectionsHttp } from './integration-collections-http.ts'
 import { githubOperatorHttp } from './github-operator-http.ts'
-import { IntegrationControl, confirmIntegrationChange } from './integration-control.ts'
+import { IntegrationControl, integrationConfirmation } from './integration-control.ts'
 import { integrationControlHttp } from './integration-control-http.ts'
 import { decisionHandlers } from './decisions.ts'
 import { actionDismissalHandlers } from './action-dismissals.ts'
@@ -191,9 +191,8 @@ import { FinishedActionControl } from './finished-action-control.ts'
 import { workMetricsHttp } from './work-metrics-http.ts'
 import { WorkControl, type WorkControlSeat } from './work-control.ts'
 import { workControlHttp } from './work-control-http.ts'
-import { workStartSheet } from './work-start-sheet.ts'
+import { confirmationSheet, type ConfirmationPrompt } from './confirm-sheet.ts'
 import { reportSettingsHttp } from './report-settings-http.ts'
-import { confirmNativeChange } from './native-confirmation.ts'
 import { dreamConfigHttp } from './dream-config-http.ts'
 import { guideHandlers } from './work-guide.ts'
 import { localTestOf } from './local-test.ts'
@@ -374,11 +373,11 @@ function parentCommand(): string {
 }
 
 // The optional private in-process fixture is restricted to the scripted model; there is no CLI, environment or request switch.
-export function scriptedChatConfirmation(options: Pick<HostOptions, 'live' | 'real' | 'scripted'>, confirmation?: typeof confirmNativeChange): typeof confirmNativeChange | undefined {
+export function scriptedChatConfirmation(options: Pick<HostOptions, 'live' | 'real' | 'scripted'>, confirmation?: ConfirmationPrompt): ConfirmationPrompt | undefined {
   return !options.live && !options.real && options.scripted ? confirmation : undefined
 }
 
-export async function startHost(options: HostOptions, testChatConfirmation?: typeof confirmNativeChange): Promise<RunningHost> {
+export async function startHost(options: HostOptions, testChatConfirmation?: ConfirmationPrompt): Promise<RunningHost> {
   // When this host loaded its code, to tell when the code on disk is newer.
   const startedAt = Date.now()
   const { root, live = false, real = false, dev = false, port = 0, log = () => {} } = options
@@ -871,9 +870,13 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     pulls: () => integrationHost?.pulls() ?? null,
   }))
   const serveWorkInspect = workInspectHttp(token, workExecution)
-  const projectConfirm = desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : async () => { throw new Unavailable('Open the Mac app to confirm this Work change.') }
+  const confirmSheet = desktop && real && live && process.platform === 'darwin' && process.env.HOBKIN_WORK_START_PIPE === '1'
+    ? confirmationSheet(questions, () => uiDrive.questionWindow(), process.stdin)
+    : undefined
+  const sheetUnavailable = (subject: string): ConfirmationPrompt => async () => { throw new Unavailable(`Open the Hobkin Mac app to confirm this ${subject}.`) }
+  const projectConfirm = confirmSheet?.promptFor('Work', { approveLabel: 'Approve' }) ?? sheetUnavailable('Work change')
   const serveWorkProjectSetup = workProjectSetupHttp(token,workExecution,projectConfirm)
-  const serveYoloSettings = workYoloSettingsHttp(token,workExecution,desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined)
+  const serveYoloSettings = workYoloSettingsHttp(token,workExecution,confirmSheet?.promptFor('Work', { approveLabel: 'Save' }))
   const offlineReady = dev && live ? offlineVerifier({
     checkout: REPO,
     owner: () => owner.captureExecution(),
@@ -885,7 +888,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       } finally { checkingCheckout = false }
     },
   }) : undefined
-  const serveYoloReadiness = workYoloReadinessHttp(token,workExecution,projectConfirm,{offlineReady})
+  const serveYoloReadiness = workYoloReadinessHttp(token,workExecution,confirmSheet?.promptFor('Work', { approveLabel: 'Run' }) ?? sheetUnavailable('Work change'),{offlineReady})
   const serveWorkProjectDetail = workProjectDetailHttp(token,workExecution,workOf)
   const serveWorkProjectGoals = workProjectGoalsHttp(token,() => {
     const seat=workExecution()
@@ -896,7 +899,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   const serveWorkMetrics = workMetricsHttp(token, workExecution, readWorkMetrics)
   const serveFinishedAction = finishedActionHttp(token, workExecution, new FinishedActionControl({
     capture: workExecution,
-    confirm: desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined,
+    confirmSheet: confirmSheet?.confirm,
   }))
   const workControlSeat = (): WorkControlSeat | null => {
     const seat = workExecution()
@@ -905,13 +908,11 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     if (typeof director?.outlook !== 'function' || typeof director.startExactNow !== 'function') return null
     return { home: seat.home, epoch: seat.epoch, root: seat.dataRoot, director }
   }
-  const startSheet = desktop && real && live && process.platform === 'darwin' && process.env.HOBKIN_WORK_START_PIPE === '1'
-    ? workStartSheet(questions, () => uiDrive.questionWindow(), process.stdin) : undefined
   const serveWorkControl = workControlHttp(token, workControlSeat, new WorkControl({
     capture: workControlSeat,
-    confirmStart: startSheet?.confirm,
-    confirm: desktop && real && live && process.platform === 'darwin' ? confirmNativeChange
-      : async () => { throw new Unavailable('Open the Mac app to confirm this Work change.') },
+    confirmStart: confirmSheet?.confirmWorkStart,
+    confirmSheet: confirmSheet?.confirm,
+    confirm: sheetUnavailable('Work change'),
   }))
   const integrationSeat = () => {
     const home = uiDrive.home
@@ -931,9 +932,9 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   })
   const serveIntegrationControl = integrationControlHttp(token, integrationSeat, new IntegrationControl({
     capture: integrationSeat,
-    confirm: desktop && real && live && process.platform === 'darwin'
-      ? confirmIntegrationChange
-      : async () => { throw new Unavailable('Open the Mac app to confirm this integration change.') },
+    confirm: confirmSheet
+      ? (change, signal) => confirmSheet.confirm(integrationConfirmation(change), signal)
+      : async () => { throw new Unavailable('Open the Hobkin Mac app to confirm this integration change.') },
     setRunning: async (id, running, guard) => {
       await loadedIntegrations.setRunning(id, running, guard)
       replyAudio.clear(id)
@@ -962,7 +963,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       await execution.app.refresh()
       return changed
     }}
-  },desktop&&real&&live&&process.platform==='darwin'?confirmNativeChange:undefined)
+  },confirmSheet?.promptFor('Routines', { approveLabel: 'Save' }))
   const serveVoicePreferences = voicePreferencesHttp(token, () => { const seat=operatorExecution(); return seat && {...seat.directories,epoch:seat.execution.epoch} })
   const reminderSeat = (): ReminderSeat | null => {
     const seat = operatorExecution()
@@ -971,7 +972,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   }
   const serveReminderOperator = reminderOperatorHttp(token, reminderSeat, new ReminderOperator({
     capture: reminderSeat,
-    confirm: desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined,
+    confirm: confirmSheet?.promptFor('Reminders', { approveLabel: 'Confirm' }),
     changed: publish,
     openReport: (home,id) => uiDrive.run({kind:'open-report',id},home),
   }))
@@ -997,8 +998,9 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     if (!server || !directories || !authority || authority.mode === 'live' && !recoverySeat()) return null
     return { ...directories, ...authority }
   }
-  const recoveryConfirm = desktop && real && live && process.platform === 'darwin' ? confirmNativeChange
-    : scriptedChatConfirmation({ live, real, scripted: options.scripted }, testChatConfirmation)
+  const scriptedConfirm = scriptedChatConfirmation({ live, real, scripted: options.scripted }, testChatConfirmation)
+  const recoveryConfirm = confirmSheet?.promptFor('Settings', { approveLabel: 'Approve' }) ?? scriptedConfirm
+  const backupConfirm = confirmSheet?.promptFor('Backup', { approveLabel: 'Confirm' }) ?? scriptedConfirm
   const serveDirectionsControl = directionsControlHttp(token, recoverySeat, recoveryConfirm ?? (async () => false))
   const serveProviderDefaults = providerDefaultsHttp(token, recoverySeat, provider => {
     const identity=executableIdentity(provider==='claude-code'?findClaude:findAgy)
@@ -1071,11 +1073,11 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   const serveReportSettings = reportSettingsHttp(token, () => {
     const seat = operatorExecution()
     return seat && { ...seat.directories, epoch: seat.execution.epoch }
-  }, desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined)
+  }, confirmSheet?.promptFor('Settings', { approveLabel: 'Save' }))
   const serveDreamConfig = dreamConfigHttp(token, () => {
     const seat = operatorExecution()
     return seat && { ...seat.directories, epoch: seat.execution.epoch }
-  }, desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined)
+  }, confirmSheet?.promptFor('Dreaming', { approveLabel: 'Save' }))
   const serveHistoryDiscovery = historyDiscoveryHttp(token, () => {
     const binding = operatorExecution()
     return binding && { ...binding.directories, epoch: binding.execution.epoch }
@@ -1087,7 +1089,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   const serveGitHubOperator = githubOperatorHttp(token, () => {
     const seat = operatorExecution()
     return seat && { ...seat.directories, epoch: seat.execution.epoch, integrations: loadedIntegrations }
-  }, desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined)
+  }, confirmSheet?.promptFor('GitHub', { approveLabel: 'Confirm' }))
   const mcpSeat = () => {
     const binding = operatorExecution()
     return binding && { home: binding.directories.home, root: binding.directories.dataRoot, epoch: binding.execution.epoch }
@@ -1095,7 +1097,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   const serveDecisionOperator=decisionOperatorHttp(token,new DecisionOperator(()=>{
     const seat=operatorExecution()
     return seat&&actionOperatorSeat(seat.execution.app,{...seat.directories,epoch:seat.execution.epoch})
-  },desktop&&real&&live&&process.platform==='darwin'?confirmNativeChange:undefined))
+  },confirmSheet?.promptFor('Action Items', { approveLabel: 'Confirm' })))
   const serveAgentReply = agentReplyHttp(token, () => {
     const seat = operatorExecution()
     if (!seat) return null
@@ -1104,7 +1106,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     if (!hobkins?.sayApprovedReply) return null
     return { ...directories, epoch: execution.epoch, snapshot: () => owner.snapshot ?? {},
       read: id => hobkins.read(id), send: (id,text,binding,guard) => hobkins.sayApprovedReply!(id,text,binding,guard) }
-  }, desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined)
+  }, confirmSheet?.promptFor('Agents', { approveLabel: 'Send' }))
   const serveAgentChild = agentChildHttp(token, () => {
     const seat = operatorExecution()
     if (!seat) return null
@@ -1113,7 +1115,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     if (!hobkins?.subagent) return null
     return { ...directories, epoch: execution.epoch, snapshot: execution.app.snapshot,
       send: (id, run, target, guard) => hobkins.subagent!(id, run, target, guard) }
-  }, desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined)
+  }, confirmSheet?.promptFor('Agents', { approveLabel: 'Confirm' }))
   const serveAgentScheduleCancel = agentScheduleCancelHttp(token, () => {
     const seat = operatorExecution()
     if (!seat) return null
@@ -1127,8 +1129,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       if (!captured) return null
       return { ...captured, cancel: guard => captured.cancel(() => guard() && activeAgentIdentity(owner.snapshot, handle)) }
     } }
-  }, desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined)
-  const mcpConfirm = desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined
+  }, confirmSheet?.promptFor('Agents', { approveLabel: 'Confirm' }))
+  const mcpConfirm = confirmSheet?.promptFor('Integrations', { approveLabel: 'Confirm' })
   const serveMcpOperator = mcpOperatorHttp(token, mcpSeat, new McpOperator({
     capture: mcpSeat,
     read: () => integrations.operatorRead(),
@@ -1151,7 +1153,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   }
   const serveLudicrousOperations = ludicrousOperationsHttp(token, ludicrousSeat, new LudicrousOperations({
     capture: ludicrousSeat,
-    confirm: desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined,
+    confirm: confirmSheet?.promptFor('Ludicrous mode', { approveLabel: 'Approve' }),
   }))
   const serveLudicrousPlan = ludicrousPlanHttp(token, () => {
     const home = uiDrive.home
@@ -1209,7 +1211,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   const serveBackupControl = backupControlHttp(token, () => {
     const seat = recoverySeat()
     return seat && { ...seat, backups }
-  }, recoveryConfirm)
+  }, backupConfirm)
   // Pi on this Mac. A live host with a launcher in the config reads Pi through it; a scripted one never does.
   const voiceSettings = new VoiceSettingsFile(() => owner.app?.runtime.directory ?? resolveDataRoot(root))
   const voiceTranscripts = new VoiceTranscriptStore(() => owner.app?.runtime.directory ?? resolveDataRoot(root), { log })
@@ -1234,7 +1236,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     },
   } satisfies Pick<HobkinsSeat, 'tierOverrides' | 'claudeMissing' | 'antigravityMissing' | 'antigravityModels' | 'onEnd' | 'modelProblem'>
   const operator = agentOperatorSeat({ owner, operatorHome, root, dataRoot: dataRootPath, home: () => uiDrive.home,
-    native: desktop && real && live && process.platform === 'darwin', ...agentChoices, onEnd: file => keptAcp.closeForEnd(file) }, undefined, scriptedChatConfirmation({ live, real, scripted: options.scripted }, testChatConfirmation))
+    native: Boolean(confirmSheet), confirm: confirmSheet?.promptFor('Agents', { approveLabel: 'Approve' }), chatConfirm: confirmSheet?.promptFor('Chat', { approveLabel: 'Send' }),
+    ...agentChoices, onEnd: file => keptAcp.closeForEnd(file) }, undefined, scriptedConfirm)
   const serveAgentLaunch = agentLaunchHttp(token, operator.launch)
   const serveChatSend = chatSendHttp(token, operator.captureChat, operator.chat)
   const serveAgentLifecycle = agentLifecycleHttp(token, operator.captureLifecycle, operator.lifecycle)
@@ -1256,10 +1259,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
   const serveReviewPreparation = reviewPreparationHttp(token, {
     capture: () => { const seat = operatorExecution(); return seat ? { ...seat.directories, epoch: seat.execution.epoch } : null },
     reviews,
-    confirm: desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : undefined,
+    confirm: confirmSheet?.promptFor('Change Review', { approveLabel: 'Confirm' }),
     stack: stacks.exact,
   })
-  const serveReviewVerdict = reviewVerdictHttp(token,{capture:()=>{const seat=operatorExecution();return seat?{...seat.directories,epoch:seat.execution.epoch}:null},read:r=>reviews.operatorVerdictPreview(r),remove:(r,guard,fingerprint)=>reviews.operatorRemove(r,guard,fingerprint),confirm:desktop&&real&&live&&process.platform==='darwin'?confirmNativeChange:undefined})
+  const serveReviewVerdict = reviewVerdictHttp(token,{capture:()=>{const seat=operatorExecution();return seat?{...seat.directories,epoch:seat.execution.epoch}:null},read:r=>reviews.operatorVerdictPreview(r),remove:(r,guard,fingerprint)=>reviews.operatorRemove(r,guard,fingerprint),confirm:confirmSheet?.promptFor('Change Review', { approveLabel: 'Confirm' })})
   const handlers: HostHandlers = {
     ...appStateHandlers({ root, owner, revision: () => sync.full().rev }),
     'conversation.send': async ({ text, images = [], report, review, item, during, sentAt }) => {
@@ -2541,10 +2544,11 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       const question = questions.current()
       if (question && !question.workStart) send(socket, { type: 'ask', question })
       uiDrive.open(socket, request.url, request.headers.origin === APP_ORIGIN)
-      startSheet?.windowChanged()
+      confirmSheet?.windowChanged()
       socket.on('message', (data) => void receive(socket, data))
       // With nobody connected, nobody is there. hobkin then keeps its questions for later.
       socket.on('close', () => {
+        confirmSheet?.windowChanged()
         windows.close(socket)
         if (!connected()) {
           user.focused = false
@@ -2637,7 +2641,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
         shutdown=true;process.off('SIGCONT',resumeRemote);syncRemoteOwner=undefined;stopRelay();remoteOwner=null
         options.remoteRelay?.close()
         uiDrive.close()
-        startSheet?.close()
+        confirmSheet?.close()
         questions.close()
         signIn.cancel()
         options.programSignIns?.close()

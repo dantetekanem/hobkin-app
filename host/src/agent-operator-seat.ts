@@ -7,7 +7,7 @@ import type { OperatorHome } from './operator-home.ts'
 import type { HobkinsSeat } from './hobkins.ts'
 import { poolHandlers } from './pool.ts'
 import { ChatSend, type ChatBinding, type ChatRequest, type ChatTurn } from './chat-send.ts'
-import { confirmNativeChange } from './native-confirmation.ts'
+import type { ConfirmationPrompt } from './confirm-sheet.ts'
 import { AgentLifecycle, lifecyclePrompt, type LifecycleAgent, type LifecycleIntent, type LifecycleSeat } from './agent-lifecycle.ts'
 import type { AgentLaunchSeat, AgentLaunchBinding, AgentLaunchPlan, AgentLaunchArgs, LaunchEngine } from './agent-launch-http.ts'
 import { launchPlacementPin } from 'hobkin/src/cli/pool/launch-placement.mjs'
@@ -26,6 +26,10 @@ interface OperatorOptions extends Pick<HobkinsSeat, 'tierOverrides' | 'modelProb
   home: () => string | null
   /** Real live native desktop, never a configuration or request value. */
   native: boolean
+  /** Trusted in-app confirmation sheet for agent launch and lifecycle on the live Mac desktop. */
+  confirm?: ConfirmationPrompt
+  /** Trusted in-app confirmation sheet for human chat sends on the live Mac desktop. */
+  chatConfirm?: ConfirmationPrompt
 }
 interface NativeApp extends HobkinApplication {
   inspectChatTurn?(target: string): ChatTurn | null
@@ -43,8 +47,8 @@ const sameEngine = (a: LaunchEngine | null, b: LaunchEngine) => Boolean(a && a.k
 /** Fixed production composition. The optional arguments are distinct private in-process launch/lifecycle and chat test seams. */
 export function agentOperatorSeat(options: OperatorOptions, testConfirmation?: AgentLaunchSeat['confirm'], testChatConfirmation?: AgentLaunchSeat['confirm']) {
   const { owner, root, dataRoot } = options
-  const nativeConfirmation = options.native && process.platform === 'darwin' ? confirmNativeChange : undefined
-  const confirm = testConfirmation ?? nativeConfirmation
+  const confirm = testConfirmation ?? (options.native ? options.confirm : undefined)
+  const chatConfirm = testChatConfirmation ?? (options.native ? (options.chatConfirm ?? options.confirm) : undefined)
   const execution = () => {
     try {
       const directories = options.operatorHome.current(options.home(), dataRoot)
@@ -191,7 +195,7 @@ export function agentOperatorSeat(options: OperatorOptions, testConfirmation?: A
     },
   }
   const captureChat = () => execution()?.binding ?? null
-  const chat = new ChatSend({ capture: captureChat, confirm: testChatConfirmation ?? nativeConfirmation, inspect: (target, binding) => current(binding).inspectChatTurn?.(target) ?? null, bind: (target, binding, request) => {
+  const chat = new ChatSend({ capture: captureChat, confirm: chatConfirm, inspect: (target, binding) => current(binding).inspectChatTurn?.(target) ?? null, bind: (target, binding, request) => {
     const app = current(binding)
     const bound = app.bindChatSend?.(target, request)
     return bound ? { description: bound.description, dispatch: (text, id, guard) => bound.dispatch(text, id, () => {

@@ -148,7 +148,7 @@ export function stepReplyProblem(step: QuestionStep, { value, values, typed }: G
  * tool, or a question a routine, work mode or another session filed. One is up at a time.
  */
 export interface PendingQuestion extends CardFacts {
-  /** A one-shot Work approval. Ordinary question commands cannot approve it. */
+  /** A one-shot trusted desktop confirmation. Ordinary question commands cannot approve it. */
   workStart?: true
   /** Names this asking. The answer carries it back. */
   id: string

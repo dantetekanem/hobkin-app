@@ -194,7 +194,7 @@ interface Ticket {
 }
 interface Options {
   capture(): LudicrousOperationsSeat | null
-  /** Only inject confirmNativeChange on a real live native Mac desktop; absence is an unconditional refusal. */
+  /** Only inject the trusted in-app confirmation sheet on a real live Mac desktop; absence is an unconditional refusal. */
   confirm?: (prompt: string, signal: AbortSignal) => Promise<boolean>
   now?: () => number
 }

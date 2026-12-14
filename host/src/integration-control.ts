@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import type { SheetConfirmation } from './confirm-sheet.ts'
 
 export type IntegrationControlError = 'invalid' | 'forbidden' | 'unauthorized' | 'unavailable' | 'stale' | 'cancelled' | 'busy' | 'unconfirmed'
 export interface IntegrationControlRequest { v: 1; id: string; running: boolean; preview: boolean }
@@ -122,26 +122,15 @@ export class IntegrationControl {
   }
 }
 
-// The script is constant; the caller chooses neither its source nor the button names. Only the exact installed id
-// and a fixed state description are passed as positional argv, never interpolated into AppleScript or shell code.
-const SCRIPT = `on run argv
-  set chosen to display dialog (item 1 of argv) with title "Hobkin — Integration change" buttons {"Cancel", "Approve"} default button "Cancel" cancel button "Cancel" with icon caution giving up after 60
-  if gave up of chosen then return "Cancelled"
-  return button returned of chosen
-end run`
-
-/** The Mac's own dialog, like the existing native folder picker. Headless/non-Mac hosts must not use this. */
-export function confirmIntegrationChange(change: IntegrationControlChange, signal: AbortSignal): Promise<boolean> {
-  if (process.platform !== 'darwin' || signal.aborted) return Promise.resolve(false)
-  const prompt = `${change.running ? 'Enable' : 'Disable'} installed integration “${change.id}”?\n\n${change.running ? 'This starts its code in Hobkin.' : 'This stops its code in Hobkin.'}\n\nChoose Approve only if you intend this exact change.`
-  return new Promise((resolve, reject) => {
-    execFile('/usr/bin/osascript', ['-e', SCRIPT, '--', prompt], { signal, timeout: 62_000, maxBuffer: 1024 }, (error, stdout, stderr) => {
-      if (signal.aborted) return resolve(false)
-      if (error) {
-        if (error.code === 1 && /-128/.test(stderr)) return resolve(false)
-        return reject(Error('The native confirmation could not be shown.'))
-      }
-      resolve(stdout.trim() === 'Approve')
-    })
-  })
+/** Plain Fincol-style confirmation shown in Hobkin’s trusted in-app QuestionSheet. */
+export function integrationConfirmation(change: IntegrationControlChange): SheetConfirmation {
+  const verb = change.running ? 'Enable' : 'Disable'
+  return {
+    from: 'Integrations',
+    question: `${verb} “${change.id}” integration?`,
+    detail: change.running
+      ? 'Starts this integration inside Hobkin.'
+      : 'Stops this integration inside Hobkin.',
+    approveLabel: verb,
+  }
 }

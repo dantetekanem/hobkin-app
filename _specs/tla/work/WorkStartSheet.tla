@@ -1,5 +1,5 @@
 ---- MODULE WorkStartSheet ----
-\* models: host/src/work-control.ts, host/src/work-start-sheet.ts, host/src/questions.ts, ui/src/features/questions/bridge.ts, src-tauri/src/lib.rs
+\* models: host/src/work-control.ts, host/src/work-start-sheet.ts, host/src/confirm-sheet.ts, host/src/questions.ts, ui/src/features/questions/bridge.ts, src-tauri/src/lib.rs
 \* words: One preview ticket, its exact Work snapshot and the private desktop answer. Dispatch means calling the director, not overriding its own gates.
 EXTENDS Naturals, TLAPS
 CONSTANTS Targets, Revisions, None
@@ -13,49 +13,49 @@ TypeOK == /\ phase \in {"ticket", "sheet", "returning", "approved", "closed"}
           /\ frame \in Revisions \cup {None} /\ accepted \in BOOLEAN /\ valid \in BOOLEAN
           /\ prompts \in 0..1 /\ dispatches \in 0..1 /\ cancelled \in BOOLEAN /\ refused \in BOOLEAN
 
-\* code: host/src/work-control.ts:109
+\* code: host/src/work-control.ts:146
 Init == /\ phase = "ticket" /\ pinned \in Targets /\ live = pinned /\ revision \in Revisions
         /\ frame = None /\ accepted = FALSE /\ valid = TRUE /\ prompts = 0 /\ dispatches = 0
         /\ cancelled = FALSE /\ refused = FALSE
 
-\* code: host/src/work-start-sheet.ts:44
+\* code: host/src/confirm-sheet.ts:230
 \* words: Consume the exact ticket once, with one eligible window and no other question.
 Show == /\ phase = "ticket" /\ valid /\ live = pinned
         /\ phase' = "sheet" /\ prompts' = prompts + 1
         /\ UNCHANGED <<pinned, live, revision, frame, accepted, valid, dispatches, cancelled, refused>>
 
-\* code: ui/src/features/questions/bridge.ts:105
+\* code: ui/src/features/questions/bridge.ts:107
 \* words: Only the explicit trusted Start in the focused main view writes this frame to its child host (src-tauri/src/lib.rs:134).
 PressStart == /\ phase = "sheet" /\ phase' = "returning" /\ frame' = revision
               /\ UNCHANGED <<pinned, live, revision, accepted, valid, prompts, dispatches, cancelled, refused>>
 
-\* code: host/src/questions.ts:135
+\* code: host/src/questions.ts:144
 \* words: Only a matching private frame resolves this still-open question to Start.
 Receive == /\ phase = "returning" /\ frame = revision
            /\ phase' = "approved" /\ accepted' = TRUE
            /\ UNCHANGED <<pinned, live, revision, frame, valid, prompts, dispatches, cancelled, refused>>
 
-\* code: host/src/work-control.ts:125
+\* code: host/src/work-control.ts:161
 \* words: The observed target can change even between receiving an answer and running the final guard.
 Change == /\ phase # "closed" /\ live = pinned /\ live' \in Targets \ {pinned}
           /\ UNCHANGED <<phase, pinned, revision, frame, accepted, valid, prompts, dispatches, cancelled, refused>>
 
-\* code: host/src/work-control.ts:119
+\* code: host/src/work-control.ts:156
 \* words: Ticket expiry, request abort or loss of the pinned window invalidates the handoff.
 Invalidate == /\ phase # "closed" /\ valid /\ valid' = FALSE
               /\ UNCHANGED <<phase, pinned, live, revision, frame, accepted, prompts, dispatches, cancelled, refused>>
 
-\* code: host/src/work-control.ts:140
+\* code: host/src/work-control.ts:177
 \* words: Missing sheet, Cancel, dismissal, timeout, a failed handoff or a rejected guard closes the request without dispatch.
 Cancel == /\ phase # "closed" /\ phase' = "closed" /\ cancelled' = TRUE
           /\ UNCHANGED <<pinned, live, revision, frame, accepted, valid, prompts, dispatches, refused>>
 
-\* code: host/src/questions.ts:194
+\* code: host/src/questions.ts:209
 \* words: Ordinary answers, wrong revisions and replays cannot create a frame, redisplay a ticket or dispatch. Record the attempt for coverage.
 Refuse == /\ refused' = TRUE
           /\ UNCHANGED <<phase, pinned, live, revision, frame, accepted, valid, prompts, dispatches, cancelled>>
 
-\* code: host/src/work-control.ts:148
+\* code: host/src/work-control.ts:191
 Dispatch == /\ phase = "approved" /\ valid /\ live = pinned
             /\ phase' = "closed" /\ dispatches' = dispatches + 1
             /\ UNCHANGED <<pinned, live, revision, frame, accepted, valid, prompts, cancelled, refused>>

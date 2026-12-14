@@ -120,19 +120,34 @@ export class Questions {
 
   ask: Ask = (request, signal) => this.present(request, signal)
 
-  /** A private, transient question. Never file it, replace another question, or replay it to a new window. */
-  askWorkStart(question: string, detail: string, show: QuestionsOptions['onChange'], signal: AbortSignal) {
+  /** A private, transient desktop confirmation. Never file it, replace another question, or replay it to a new window. */
+  askConfirmation(
+    request: { from: string; question: string; detail: string; approveLabel?: string; cancelLabel?: string },
+    show: QuestionsOptions['onChange'],
+    signal: AbortSignal,
+  ) {
     if (this.open) return Promise.resolve(undefined)
+    const cancel = request.cancelLabel?.trim() || 'Cancel'
+    const approve = request.approveLabel?.trim() || 'Approve'
     return this.present({
-      from: 'Work', question, tldr: detail, other: false, waitMs: 60_000,
-      choices: [{ label: 'Cancel', value: 'cancel' }, { label: 'Start', value: 'start' }],
+      from: request.from, question: request.question, tldr: request.detail, other: false, waitMs: 60_000,
+      choices: [{ label: cancel, value: 'cancel' }, { label: approve, value: 'start' }],
     }, signal, show)
   }
 
+  /** A private, transient question. Never file it, replace another question, or replay it to a new window. */
+  askWorkStart(question: string, detail: string, show: QuestionsOptions['onChange'], signal: AbortSignal) {
+    return this.askConfirmation({ from: 'Work', question, detail, approveLabel: 'Start' }, show, signal)
+  }
+
   /** Called only for a frame on the parent app's private pipe, never a client command. */
-  approveWorkStart(id: string, revision: string): void {
+  approveConfirmation(id: string, revision: string): void {
     const open = this.open
     if (open?.question.workStart && open.question.id === id && open.question.revision === revision) open.finish('start')
+  }
+
+  approveWorkStart(id: string, revision: string): void {
+    this.approveConfirmation(id, revision)
   }
 
   private present(request: AskRequest, signal?: AbortSignal, showStart?: QuestionsOptions['onChange']): Promise<QuestionAnswer> {
@@ -191,7 +206,7 @@ export class Questions {
    */
   answer(id: string, reply: Partial<{ value: string; typed: string; answers: readonly GivenReply[] }>, revision?: string): void {
     const open = this.opened(id, revision)
-    if (open.question.workStart) throw new Unavailable('Confirm Start in the Hobkin window.')
+    if (open.question.workStart) throw new Unavailable('Confirm this change in the Hobkin window.')
     const { steps } = open.question
     if (steps) {
       if (reply.value !== undefined || reply.typed !== undefined) throw Error(EACH)

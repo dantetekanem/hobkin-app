@@ -193,10 +193,12 @@ function Sheet({ question, at, of, left }: { question: Question; at: number; of:
   }
 
   const send = (answers: readonly StepReply[]) => {
+    const trusted = trustedGesture.current
+    trustedGesture.current = false
     const given = finalAnswer(question, answers)
-    if (question.workStart && (!trustedGesture.current || currentHostQuestion()?.revision !== question.revision)) return
+    if (question.workStart && (!trusted || currentHostQuestion()?.revision !== question.revision)) return
     if (given && stillCurrent()) {
-      if (question.revision && trustedGesture.current) markNativeQuestionTerminal(question.revision, 'answered')
+      if (question.revision && trusted) markNativeQuestionTerminal(question.revision, 'answered')
       answer(question.id, given)
     }
   }
