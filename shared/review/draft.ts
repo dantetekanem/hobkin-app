@@ -6,7 +6,7 @@
  * wires says why.
  */
 import { isTranslation } from '../../packages/change-review/src/triage.ts'
-import { parseSpec, type Spec, type SpecProof } from '../spec/parse.ts'
+import { diffSpecCriteria, parseSpec, type Spec, type SpecProof } from '../spec/parse.ts'
 import { sideText, type Capture, type CapturedFile } from './capture.ts'
 import { hashLines, splitLines } from './lines.ts'
 import { testPaths } from './flow.ts'
@@ -21,12 +21,14 @@ export interface PrepareInput {
   id: string
   change: { project: string; item: string; title: string; branch: string; risk?: string }
   capture: Capture
-  /** The change's `spec.md` at head, or null when it has none. */
-  spec: { path: string; text: string } | null
+  /** The change's `spec.md` at head, or null when it has none. The original defaults to its captured base text. */
+  spec: { path: string; text: string; original?: string } | null
   /** A file at head that is not part of the change: context the model found, or a test a Proof line names. */
   readHead(path: string): Promise<string | null>
-  /** Test results from the item's proof, keyed `path › name`. A test that is not named counts as not run. */
-  results?: Readonly<Record<string, 'passed' | 'failed'>>
+  /** Observed results at the captured head, keyed `path › name`. A test without a result counts as not run. */
+  results?: Readonly<Record<string, 'passed' | 'failed' | 'not-run' | 'proves-change'>>
+  /** Explicit manual verification by criterion ID. An omitted candidate or outcome attests a pass at this head. */
+  manualChecks?: Readonly<Record<string, { by: string; candidate?: string; note?: string; outcome?: 'passed' | 'failed' }>>
   /** The unchanged code around the change, from a call-graph scan, when one could run. */
   vicinity?: Vicinity
 }
@@ -269,6 +271,18 @@ export async function draftReview(input: PrepareInput): Promise<Draft> {
       headFiles.set(input.spec.path, input.spec.text)
     }
     const specFile = fileOf.get(input.spec.path)
+    const original = input.spec.original ?? specFile?.base
+    if (original != null) {
+      for (const change of diffSpecCriteria(parseSpec(original), spec)) {
+        const name = `Acceptance criterion ${change.id}`
+        if (change.kind === 'weakened') {
+          if (change.acceptanceChanged) notices.push(`${name} changed from the original spec. Check whether its acceptance text was weakened.`)
+          if (change.proofWeakened) notices.push(`${name} lost its proof or replaced it with prose in the current spec.`)
+        } else {
+          notices.push(`${name} was ${change.kind} from the original spec.`)
+        }
+      }
+    }
     const changedSpecLines = capture.changes.filter((change) => change.fileId === input.spec!.path && change.side === 'added')
 
     let unchangedTests = 0
@@ -281,33 +295,53 @@ export async function draftReview(input: PrepareInput): Promise<Draft> {
         subtitle: input.spec.path,
         change: !specFile ? 'unchanged' : specFile.status === 'added' ? 'added' : changedSpecLines.some((change) => change.startLine <= line.endLine && line.line <= change.endLine) ? 'modified' : 'unchanged',
         summary: cleanProse(line.text, HOST_TEXT_LIMIT),
-        status: 'proven',
+        status: 'unproven',
         ...(proof ? { proof: cleanProse(proof.text, HOST_TEXT_LIMIT) } : {}),
         anchors: [anchorOf(input.spec.text, { fileId: input.spec.path, side: 'added', startLine: line.line, endLine: line.endLine })],
         position: { x: 0, y: 0 },
       }
       nodes.push(node)
 
+      let reason: string | undefined
       if (!proof) {
-        node.status = 'unproven'
-        node.warning = 'This line has no Proof line.'
-        continue
+        reason = 'This line has no Proof line.'
+      } else if (proof.kind === 'test') {
+        const changed = units.findIndex((unit) => unit.role === 'test' && !unit.helper && !unit.loose && unit.path === proof.path && unit.symbol === proof.name && unit.ranges.some((range) => range.side === 'added'))
+        const known = changed >= 0 ? nodes[changed] : nodes.find((entry) => entry.kind === 'test' && entry.status !== undefined && entry.change === 'unchanged' && entry.subtitle === proof.path && entry.title === proof.name)
+        const test = known ?? (await unchangedTest(proof, `t${unchangedTests + 1}`))
+        const named = `\`${proof.path}\` › "${proof.name}"`
+        if (!test) {
+          reason = `The Proof line names a test that does not exist: ${named}.`
+        } else {
+          if (!known) {
+            unchangedTests += 1
+            nodes.push(test)
+          }
+          wire('proves', line.id, test.id)
+          if (test.status === 'failed') reason = `The named test failed, contradicting this criterion's proof: ${named}.`
+          else if (test.status !== 'passed' && test.status !== 'proves-change') reason = `The named test has not run or passed at this candidate yet: ${named}.`
+        }
+      } else {
+        const check = input.manualChecks?.[line.id]
+        const by = cleanProse(check?.by, TITLE_LIMIT)
+        if (!check || !by) {
+          reason = proof.kind === 'check' ? 'The manual check has not been verified yet.' : 'The prose proof has not been verified by a test or manual check.'
+        } else if (check.candidate !== undefined && check.candidate !== capture.head) {
+          reason = `The manual check by ${by} does not verify this candidate; it refers to ${check.candidate}.`
+        } else if (check.outcome !== undefined && check.outcome !== 'passed') {
+          reason = `The manual check by ${by} failed on candidate ${capture.head}.`
+        } else {
+          const verified = `Verified by ${by} on candidate ${capture.head}.`
+          const instruction = proof.kind === 'check' ? proof.text.slice('check:'.length).trimStart() : proof.text
+          node.proof = cleanProse(`check: ${verified} ${instruction}${check.note ? ` Note: ${check.note}` : ''}`, HOST_TEXT_LIMIT)
+        }
       }
-      if (proof.kind !== 'test') continue
 
-      const changed = units.find((unit) => unit.role === 'test' && !unit.helper && !unit.loose && unit.path === proof.path && unit.symbol === proof.name)
-      const known = changed?.id ?? nodes.find((entry) => entry.kind === 'test' && entry.change === 'unchanged' && entry.subtitle === proof.path && entry.title === proof.name)?.id
-      const test = known ?? (await unchangedTest(proof, `t${unchangedTests + 1}`))
-      if (test == null) {
-        node.status = 'unproven'
-        node.warning = `The Proof line names a test that does not exist: \`${proof.path}\` › "${proof.name}".`
-        continue
+      if (!reason && spec.status !== 'dropped') node.status = 'proven'
+      else {
+        const specWarning = spec.status === 'dropped' ? 'This spec was dropped.' : spec.status === 'draft' ? 'This spec is a draft.' : ''
+        node.warning = cleanProse(`${specWarning} ${reason ?? ''}`, HOST_TEXT_LIMIT)
       }
-      if (typeof test !== 'string') {
-        unchangedTests += 1
-        nodes.push(test)
-      }
-      wire('proves', line.id, typeof test === 'string' ? test : test.id)
     }
   }
 
@@ -690,7 +724,7 @@ function describeTests({ nodes, edges, capture, helpers, vicinity }: { nodes: Re
 
 /** Why nothing wires a node, in a few words, by what it is. */
 function unwiredWhy(node: ReviewNode): string {
-  if (node.kind === 'criterion') return 'No test in this change proves it.'
+  if (node.kind === 'criterion') return node.status === 'proven' ? 'Verified by a manual check, not a test.' : 'No test in this change proves it.'
   if (node.kind === 'test') return node.supports?.length ? 'A helper of the tests beside it: it reaches none of the code this change touched.' : 'It reaches none of the code this change touched.'
   if (node.kind === 'file' && ['md', 'markdown', 'txt', 'rst', 'adoc'].includes(extensionOf(node.subtitle ?? ''))) return 'Documentation: no code in this change reads it.'
   if (node.kind === 'file') return 'Nothing in this change reads it.'

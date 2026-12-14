@@ -3,11 +3,12 @@ import { test } from 'node:test';
 import { yoloPass } from '../src/cli/work/yolo-pass.mjs';
 import { yoloStatus } from '../src/cli/work/yolo-report.mjs';
 import { pullRequirements } from '../src/cli/work/yolo-pulls.mjs';
-import { fileItem, updateItem } from '../src/cli/work/store.mjs';
+import { recordGrades } from '../src/cli/work/review-grades.mjs';
+import { fileItem, readItems, updateItem } from '../src/cli/work/store.mjs';
 import { surveyUnmerged } from '../src/cli/work/unmerged.mjs';
 import { setYoloRules } from '../src/cli/work/yolo-rules.mjs';
 import { branched, git } from './helpers/work-fixture.mjs';
-import { codeHost } from './helpers/code-host.mjs';
+import { codeHost, MERGE_COMMIT } from './helpers/code-host.mjs';
 import { makeReady, NOW, scored, workspace } from './helpers/yolo-fixture.mjs';
 
 /** Finished work hobkin opened a pull request for, rated by Change Review at its head. */
@@ -79,4 +80,128 @@ test('the page can read what GitHub must have for each project, each met or not'
   assert.equal((await met()).requiredChecks, null, 'what cannot be read is not called met');
   assert.ok(host.calls.every(args => !(args[0] === 'pr' && args[1] === 'merge')), 'nothing is written to GitHub');
   assert.deepEqual(await pullRequirements(h.root, 'nowhere', { gh: host.gh }), { pull: null, requirements: [] });
+});
+
+test('A1 regression through recordGrades -> yoloPass with mergePulls: true produces 0 merges when untested/CI-only/missing-test and 1 merge when demonstrated', async t => {
+  const h = workspace(t);
+  makeReady(h);
+  setYoloRules(h.root, 'api', { mergePulls: true });
+
+  const branch = 'hobkin/fix-a1';
+  branched(h.checkouts.api, branch);
+  const head = git(h.checkouts.api, 'rev-parse', branch);
+  const base = git(h.checkouts.api, 'merge-base', 'main', head);
+  const host = codeHost({ number: 42, branch, head, baseRefOid: git(h.checkouts.api, 'rev-parse', 'main') });
+  const { id } = fileItem(h.root, 'api', { key: 'fix-a1', kind: 'fix', title: 'Fix A1 empty input', brief: 'A1. Empty input returns zero.' }, NOW);
+  updateItem(h.root, 'api', id, { state: 'pr', pr: host.url, branch, proof: 'CI lint passed.' }, NOW);
+  await surveyUnmerged(h.root, { now: NOW, gh: host.gh, reviews: `${h.base}/no-reviews` });
+  const pass = () => yoloPass(h.root, { now: NOW, gh: host.gh, handOff: () => {} });
+
+  // Case 1: Untested / CI-only / missing-test A1 with high numeric scores + missing proof + held decision -> 0 merge requests.
+  recordGrades(h.root, 'api', id, {
+    base,
+    kind: 'bug-fix',
+    head,
+    scores: {
+      ...scored({ coverage: 9, proof: 9, safety: 9, visibility: 9, rollback: 9 }),
+      proof: { score: 9, evidence: 'CI lint passed; A1 not exercised.', facts: ['ci:lint-only'] },
+    },
+    missing: 'Test empty input for A1.',
+    decision: {
+      policyVersion: 1,
+      candidate: { base, head },
+      risk: 'safe',
+      proof: 'missing',
+      eligibility: 'held',
+      requirements: [{ id: 'A1', summary: 'Empty input returns zero.', mandatory: true, state: 'missing', evidenceIds: [] }],
+      evidenceIds: [],
+      blockingReasons: ['A1 is untested (CI-only evidence does not demonstrate empty input)'],
+      nextAction: 'Add and run a test for empty input.',
+    },
+  }, NOW);
+
+  assert.deepEqual(await pass(), []);
+  assert.equal(host.merges().length, 0, 'untested/missing-test A1 produces 0 merge requests');
+  assert.match(whyOf(h, { id }).why, /A1 is untested/);
+
+  // Case 2: Even without a decision object, non-empty `missing` alone with 10/10 scores still produces 0 merge requests.
+  recordGrades(h.root, 'api', id, {
+    base,
+    kind: 'bug-fix',
+    head,
+    scores: scored(),
+    missing: 'Test empty input for A1.',
+  }, NOW + 1000);
+  assert.deepEqual(await pass(), []);
+  assert.equal(host.merges().length, 0, 'missing proof without decision still produces 0 merge requests');
+  assert.match(whyOf(h, { id }).why, /proof is still missing: Test empty input for A1\./);
+
+  // Case 3: Repaired demonstrated case -> exactly 1 merge request.
+  recordGrades(h.root, 'api', id, {
+    base,
+    kind: 'bug-fix',
+    head,
+    scores: {
+      ...scored({ coverage: 9, proof: 9, safety: 9, visibility: 9, rollback: 9 }),
+      proof: { score: 9, evidence: 'test/empty.test.mjs passed for A1.', facts: ['test:empty.test.mjs'] },
+    },
+    decision: {
+      policyVersion: 1,
+      candidate: { base, head },
+      risk: 'safe',
+      proof: 'demonstrated',
+      eligibility: 'eligible',
+      requirements: [{ id: 'A1', summary: 'Empty input returns zero.', mandatory: true, state: 'proven', evidenceIds: ['test:empty.test.mjs'] }],
+      evidenceIds: ['test:empty.test.mjs'],
+      blockingReasons: [],
+      nextAction: null,
+    },
+  }, NOW + 2000);
+
+  const merged = await pass();
+  assert.equal(merged.length, 1);
+  assert.equal(host.merges().length, 1, 'demonstrated A1 produces exactly 1 merge request');
+  assert.equal(readItems(h.root, 'api').find(item => item.id === id).state, 'merged');
+});
+
+test('ambiguous host merge failure reconciles authoritative PR state once so a merged PR is never double-merged or misclassified', async t => {
+  const h = workspace(t);
+  makeReady(h);
+  setYoloRules(h.root, 'api', { mergePulls: true });
+
+  // Case 1: Host actually merges the PR, then returns an ambiguous HTTP 502 / ETIMEDOUT error (not cutShort/killed).
+  const first = openedAsPull(h, 'Fix timeout merge');
+  const originalGh = first.host.gh;
+  first.host.gh = async args => {
+    if (args[0] === 'pr' && args[1] === 'merge' && !args.includes('--disable-auto')) {
+      first.host.calls.push(args);
+      first.host.merged = true;
+      throw Object.assign(Error('HTTP 502 Bad Gateway'), { code: 'ETIMEDOUT', stderr: 'HTTP 502: Bad Gateway' });
+    }
+    return originalGh(args);
+  };
+  await surveyUnmerged(h.root, { now: NOW, gh: first.host.gh, reviews: `${h.base}/no-reviews` });
+
+  const reports = await yoloPass(h.root, { now: NOW, gh: first.host.gh, handOff: () => {} });
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].target, MERGE_COMMIT);
+  assert.equal(first.host.merges().length, 1);
+  const item1 = readItems(h.root, 'api').find(item => item.id === first.id);
+  assert.deepEqual([item1.state, item1.landed.route, item1.landed.sha], ['merged', 'yolo', MERGE_COMMIT]);
+  // Subsequent pass must never double-merge.
+  assert.deepEqual(await yoloPass(h.root, { now: NOW + 60000, gh: first.host.gh, handOff: () => {} }), []);
+  assert.equal(first.host.merges().length, 1);
+
+  // Case 2: Ambiguous error when host did NOT merge (PR still OPEN) records clean failure and does not misclassify as merged.
+  const second = openedAsPull(h, 'Fix open 504');
+  second.host.mergeError = Object.assign(Error('HTTP 504 Gateway Timeout'), { code: 'ETIMEDOUT', stderr: 'HTTP 504: Gateway Timeout' });
+  await surveyUnmerged(h.root, { now: NOW, gh: second.host.gh, reviews: `${h.base}/no-reviews` });
+
+  assert.deepEqual(await yoloPass(h.root, { now: NOW, gh: second.host.gh, handOff: () => {} }), []);
+  const item2 = readItems(h.root, 'api').find(item => item.id === second.id);
+  assert.equal(item2.state, 'pr');
+  assert.match(item2.yoloPull.why, /HTTP 504: Gateway Timeout/);
+  // Confirmed open -> no retry within same day.
+  assert.deepEqual(await yoloPass(h.root, { now: NOW + 60000, gh: second.host.gh, handOff: () => {} }), []);
+  assert.equal(second.host.merges().length, 1);
 });

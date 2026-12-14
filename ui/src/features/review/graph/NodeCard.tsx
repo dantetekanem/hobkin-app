@@ -311,9 +311,16 @@ function Proves({ group }: { group: TestGroup }) {
 function Fact({ node }: { node: ReviewNode }) {
   if (node.kind === 'criterion') {
     if (node.warning) {
+      const label = !node.proof
+        ? 'No Proof line'
+        : /does not exist/i.test(node.warning)
+          ? 'Its test is missing'
+          : /failed|contradict/i.test(node.warning)
+            ? 'Its test failed'
+            : 'Unverified proof'
       return (
         <span className="truncate text-bad-fg" title={node.warning}>
-          {node.proof ? 'Its test is missing' : 'No Proof line'}
+          {label}
         </span>
       )
     }

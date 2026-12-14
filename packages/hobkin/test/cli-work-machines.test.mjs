@@ -13,7 +13,8 @@ import { jarPath } from '../src/cli/proof/tools.mjs';
 import { surveyAndClose } from '../src/cli/work/closing.mjs';
 import { runWorkCommand } from '../src/cli/work/commands.mjs';
 import { WorkDirector } from '../src/cli/work/director.mjs';
-import { readMachines, recordMachines } from '../src/cli/work/machines.mjs';
+import { readMachines, recordMachines, unmodeledIn } from '../src/cli/work/machines.mjs';
+import { modelsAt } from '../src/cli/work/proofs.mjs';
 import { planWork } from '../src/cli/work/plan.mjs';
 import { checkChangeModels } from '../src/cli/work/proof-checks.mjs';
 import { readyItems } from '../src/cli/work/reads.mjs';
@@ -280,4 +281,88 @@ test('a model written after the review needs a new grade, and the change merges 
   assert.deepEqual(rowOf(h, breaks).review.scores.proof, {
     score: 3, evidence: `Checkout.tla: TLC: PaidOnce breaks in 5 steps · at ${heads.get(breaks.id).slice(0, 7)}`, by: 'hobkin', run: 'payment-broke',
   }, 'the broken model is the floor, and the proof score line names it and its run');
+});
+
+test('shared-file state machines: when multiple machines share a file, a spec covering that file only satisfies machines matching its identity', async t => {
+  const h = workspace(t);
+  readyButModels(h);
+
+  const sharedFile = 'packages/hobkin/src/cli/work/yolo-pass.mjs';
+  const yoloScoresSpec = [
+    '---- MODULE YoloScores ----',
+    `\\* models: ${sharedFile}`,
+    'VARIABLE s',
+    'Init == s = 0',
+    'Step == s\' = 1',
+    'Next == Step',
+    '====',
+    '',
+  ].join('\n');
+  mkdirSync(join(h.checkouts.api, '_specs', 'tla', 'work'), { recursive: true });
+  mkdirSync(dirname(join(h.checkouts.api, sharedFile)), { recursive: true });
+  commit(h.checkouts.api, '_specs/tla/work/YoloScores.tla', yoloScoresSpec);
+
+  // Two machines share yolo-pass.mjs: YoloScores matches YoloScores.tla, YoloDeployWatch does NOT.
+  const machines = [
+    { name: 'YoloScores', files: [sharedFile] },
+    { name: 'YoloDeployWatch', files: [sharedFile] },
+  ];
+  const saved = recordMachines(h.root, 'api', { machines: [...machines, { name: 'ExplicitModelMachine', files: ['other.mjs'], model: '_specs/tla/work/Explicit.tla' }] }, { tlc: true, now: NOW });
+  assert.equal(saved.machines[2].model, '_specs/tla/work/Explicit.tla');
+  recordMachines(h.root, 'api', { machines }, { tlc: true, now: NOW });
+
+  const change = finished(h, 'Edit yolo pass', { file: sharedFile });
+  const foundModels = await modelsAt(h.checkouts.api, change.head, [sharedFile]);
+  assert.equal(foundModels.length, 1);
+  assert.equal(foundModels[0].module, 'YoloScores');
+
+  // Direct unit check: only YoloDeployWatch stays reported as unmodeled.
+  assert.deepEqual(
+    unmodeledIn(machines, { paths: [sharedFile], models: foundModels }),
+    [{ name: 'YoloDeployWatch', files: [sharedFile] }],
+  );
+
+  // When two synthetic machines share yolo-pass.mjs and NEITHER matches YoloScores.tla, BOTH stay reported.
+  const twoUnrelated = [
+    { name: 'PassThrottle', files: [sharedFile] },
+    { name: 'DeployHandoff', files: [sharedFile] },
+  ];
+  assert.deepEqual(
+    unmodeledIn(twoUnrelated, { paths: [sharedFile], models: foundModels }),
+    twoUnrelated,
+  );
+
+  // Explicit `\* machine:` tag overrides file-only coverage even for a single machine in a file.
+  const taggedSpec = [
+    '---- MODULE TaggedSpec ----',
+    '\\* models: single.mjs',
+    '\\* machine: OtherMachine',
+    '====',
+    '',
+  ].join('\n');
+  commit(h.checkouts.api, '_specs/tla/work/TaggedSpec.tla', taggedSpec);
+  const singleChange = finished(h, 'Edit single', { file: 'single.mjs' });
+  const taggedModels = await modelsAt(h.checkouts.api, singleChange.head, ['single.mjs']);
+  assert.deepEqual(taggedModels[0].machines, ['OtherMachine']);
+  assert.deepEqual(
+    unmodeledIn([{ name: 'MyMachine', files: ['single.mjs'] }], { paths: ['single.mjs'], models: taggedModels }),
+    [{ name: 'MyMachine', files: ['single.mjs'] }],
+  );
+  assert.deepEqual(
+    unmodeledIn([{ name: 'OtherMachine', files: ['single.mjs'] }], { paths: ['single.mjs'], models: taggedModels }),
+    [],
+  );
+
+  // End-to-end through survey + yoloPass: YoloScores.tla holding does NOT let a change touching YoloDeployWatch merge.
+  await survey(h);
+  writeRun(h, 'yolo-scores-held', {
+    project: 'api',
+    item: change.id,
+    spec: '_specs/tla/work/YoloScores.tla',
+    specHash: createHash('sha256').update(yoloScoresSpec).digest('hex'),
+    head: change.head,
+  });
+  assert.deepEqual(await yoloPass(h.root, { now: NOW }), []);
+  assert.equal(onMain(h, change, change.head), false);
+  assert.deepEqual(itemOf(h, change).modelAsked, { machines: [{ name: 'YoloDeployWatch', files: [sharedFile] }] });
 });

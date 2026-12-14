@@ -198,7 +198,7 @@ test('a named check returns its exit code, output and tree, and is kept as pool 
   assert.deepEqual([answer.outcome, answer.exitCode, answer.cut, answer.output], ['passed', 0, false, '12 pass\n0 fail\n']);
   assert.ok(Number.isSafeInteger(answer.durationMs) && answer.durationMs >= 0, String(answer.durationMs));
   // What was kept is the ledger's own record: the suite by its name, on the commit's tree, from the pool, by that machine.
-  assert.deepEqual(answer.kept, { at: new Date(NOW).toISOString(), check: 'suite:test', tree: s.tree, outcome: 'passed', source: 'pool',
+  assert.deepEqual(answer.kept, { at: new Date(NOW).toISOString(), check: 'suite:test', tree: s.tree, outcome: 'passed', source: 'pool', scope: 'full',
     head: s.sha, by: 'box', durationMs: answer.durationMs });
   assert.deepEqual(evidenceAt(s.root, 'api', s.tree), [answer.kept]);
   assert.equal(known(s.root, 'api', { tree: s.tree, check: 'suite:test', clean: true }).outcome, 'passed');

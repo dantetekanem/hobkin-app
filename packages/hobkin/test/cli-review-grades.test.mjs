@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { runWorkCommand } from '../src/cli/work/commands.mjs';
+import { scoresOf } from '../src/cli/work/classified.mjs';
 import { fileItem, readItems, updateItem } from '../src/cli/work/store.mjs';
 import { recordGrades } from '../src/cli/work/review-grades.mjs';
 import { branched, git } from './helpers/work-fixture.mjs';
@@ -52,4 +53,77 @@ test('the item command takes no review from a run', async t => {
 
   assert.equal(itemOf(h, change.id).review, undefined);
   assert.equal(itemOf(h, change.id).state, 'branch', 'the rest of what the run said is kept');
+});
+
+test('recordGrades persists score facts, missing, and validated decision, and rejects invalid decision payloads', async t => {
+  const h = workspace(t);
+  const change = ungraded(h, 'Fix empty input');
+  await survey(h);
+  const scoresWithFacts = {
+    ...scored({ coverage: 7, proof: 7, safety: 9, visibility: 9, rollback: 9 }),
+    coverage: { score: 7, evidence: 'Unit test covers non-empty input.', facts: ['n1:proof', 't1:test'] },
+    proof: { score: 7, evidence: 'CI ran lint only; empty input untested.', facts: ['n1:missing-test'] },
+  };
+  const decision = {
+    policyVersion: 1,
+    candidate: { base: change.base, head: change.head, effectiveTree: 'c'.repeat(40) },
+    risk: 'safe',
+    proof: 'missing',
+    eligibility: 'held',
+    requirements: [{
+      id: 'A1',
+      summary: 'Empty input returns zero.',
+      mandatory: true,
+      state: 'missing',
+      evidenceIds: ['ev-1'],
+      expected: 'Returns 0 on empty input',
+      observed: 'No test covers empty input',
+    }],
+    evidenceIds: ['ev-1'],
+    blockingReasons: ['A1 has no demonstrated test for empty input'],
+    nextAction: 'Add a test verifying empty input returns 0.',
+  };
+
+  // Invalid decision shapes fail closed before writing.
+  assert.throws(() => recordGrades(h.root, 'api', change.id, {
+    base: change.base, kind: 'bug-fix', head: change.head, scores: scoresWithFacts,
+    decision: { ...decision, policyVersion: 2 },
+  }, NOW), /policyVersion/);
+  assert.throws(() => recordGrades(h.root, 'api', change.id, {
+    base: change.base, kind: 'bug-fix', head: change.head, scores: scoresWithFacts,
+    decision: { ...decision, candidate: { ...decision.candidate, head: 'e'.repeat(40) } },
+  }, NOW), /candidate\.head/);
+  assert.throws(() => recordGrades(h.root, 'api', change.id, {
+    base: change.base, kind: 'bug-fix', head: change.head, scores: scoresWithFacts,
+    decision: { ...decision, candidate: { ...decision.candidate, base: 'd'.repeat(40) } },
+  }, NOW), /decision base/);
+  assert.throws(() => recordGrades(h.root, 'api', change.id, {
+    base: change.base, kind: 'bug-fix', head: change.head, scores: scoresWithFacts,
+    decision: { ...decision, requirements: [{ ...decision.requirements[0], state: 'bogus' }] },
+  }, NOW), /requirement state/);
+  assert.throws(() => recordGrades(h.root, 'api', change.id, {
+    base: change.base, kind: 'bug-fix', head: change.head,
+    scores: { ...scoresWithFacts, coverage: { score: 7, evidence: 'ok', facts: [''] } },
+  }, NOW), /coverage facts/);
+  assert.equal(itemOf(h, change.id).review, undefined);
+
+  const kept = recordGrades(h.root, 'api', change.id, {
+    base: change.base,
+    kind: 'bug-fix',
+    head: change.head,
+    scores: scoresWithFacts,
+    missing: 'Test empty input.',
+    decision,
+  }, NOW);
+
+  assert.deepEqual(kept.scores.coverage.facts, ['n1:proof', 't1:test']);
+  assert.deepEqual(kept.scores.proof.facts, ['n1:missing-test']);
+  assert.equal(kept.missing, 'Test empty input.');
+  assert.deepEqual(kept.decision, decision);
+  assert.deepEqual(itemOf(h, change.id).review, kept);
+
+  const derived = scoresOf(kept);
+  assert.deepEqual(derived.decision, decision);
+  assert.equal(derived.missing, 'Test empty input.');
+  assert.deepEqual(derived.scores.coverage.facts, ['n1:proof', 't1:test']);
 });

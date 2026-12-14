@@ -1,12 +1,11 @@
 /**
  * Hosted CI at the reviewed commit, read without trust: whether its checks count as tests that ran and passed there,
  * whether they are still to come, and what a pass changes in a review. A pass is never local proof: it says that tests
- * ran, not what they reach. So a changed definition no local test could answer for, whose proof is `unknown`, becomes
- * `ci-passed`: still worth a look, never safe, and with no missing test said of it.
+ * ran, not what they reach. Only strict per-file job receipts from `receiptsAtHead` grant `ci-passed`, and reapplying
+ * checks that no longer pass revokes `ci-passed` back to its prior proof.
  */
 import { type CiReceipt, receiptsOf } from './ci-receipts.ts'
 import { floor } from './floor.ts'
-import { isTestPath } from './triage.ts'
 import type { Fact, Finding, Floor, HostedChecks, Level, Proof, ReviewNode, Unit } from './types.ts'
 
 type Check = HostedChecks['checks'][number]
@@ -48,6 +47,48 @@ export function checksPending(checks: HostedChecks): boolean {
   return ci.length === 0 || ci.some((check) => check.status !== 'completed')
 }
 
+/** Whether hosted checks at `head` hold any CI check or job that ended badly or reported a failed test file. */
+export function hasBadConclusion(checks: HostedChecks | undefined, head: string): boolean {
+  if (!checks || checks.status !== 'available' || checks.headSha !== head) return false
+  if (ciChecks(checks).some((check) => check.conclusion !== null && ENDED_BADLY.has(check.conclusion))) return true
+  return (checks.ci ?? []).some((job) => (job.conclusion !== null && ENDED_BADLY.has(job.conclusion)) || job.files.some((file) => file.outcome === 'failed'))
+}
+
+function maxJobStamp(checks: HostedChecks): [number, number] | null {
+  let best: [number, number] | null = null
+  for (const job of checks.ci ?? []) {
+    const match = /\/runs\/(\d+)\/job\/(\d+)/.exec(job.url)
+    if (!match) continue
+    const pair: [number, number] = [Number(match[1]), Number(match[2])]
+    if (!best || pair[0] > best[0] || (pair[0] === best[0] && pair[1] > best[1])) best = pair
+  }
+  return best
+}
+
+const stampGreater = (a: [number, number], b: [number, number]) => a[0] > b[0] || (a[0] === b[0] && a[1] > b[1])
+
+/**
+ * Guards against an out-of-order stale success overwriting a newer failure at `head`: once `prev` has a bad
+ * conclusion at `head`, a non-failing incoming snapshot is rejected unless it shows a strictly newer completed run.
+ */
+export function isStaleSuccessOverFailure(prev: HostedChecks | undefined, fresh: HostedChecks, head: string): boolean {
+  if (!hasBadConclusion(prev, head)) return false
+  if (hasBadConclusion(fresh, head)) return false
+  if (fresh.status !== 'available' || fresh.headSha !== head) return true
+  if (checksPending(fresh)) return true
+  const prevCi = ciChecks(prev!)
+  const freshCi = ciChecks(fresh)
+  if (freshCi.length < prevCi.length) return true
+  const prevStamp = maxJobStamp(prev!)
+  const freshStamp = maxJobStamp(fresh)
+  if (prevStamp && freshStamp) return !stampGreater(freshStamp, prevStamp)
+  if (prevStamp && !freshStamp) return true
+  const prevCompleted = prevCi.filter((check) => check.status === 'completed').length
+  const freshCompleted = freshCi.filter((check) => check.status === 'completed').length
+  if (freshCi.length > prevCi.length && freshCompleted > prevCompleted) return false
+  return true
+}
+
 /**
  * What CI's jobs say of each of `files` at exactly `head`, as results that stand for a run of the file on that commit's
  * content (spec 098). Only a file a job's log names counts: a whole suite that passed names none, and a runner's whole
@@ -78,9 +119,6 @@ export function receiptsAtHead(checks: HostedChecks, head: string, files: readon
 export const passedAtHead = (checks: HostedChecks, head: string, files: readonly string[], held: ReadonlySet<string> = new Set()): CiReceipt[] =>
   receiptsAtHead(checks, head, files, held).filter((receipt) => receipt.outcome === 'passed')
 
-/** A test file the change keeps: CI's pass speaks for a change only when one comes with it. */
-const keptTest = (file: { path: string; status: string }) => isTestPath(file.path) && !['deleted', 'removed', 'unchanged'].includes(file.status)
-
 /** A test of a part that did not run here: CI's result for it is the one there is. */
 const notRunHere = (test: { at_head?: string }) => test.at_head === undefined || test.at_head === 'not-run' || test.at_head === 'skipped'
 const ciOf = ({ outcome, job, url }: { outcome: 'passed' | 'failed'; job: string; url: string }) => ({ outcome, job, url })
@@ -97,6 +135,13 @@ function named(names: readonly string[]): string {
   return shown.length < 2 ? (shown[0] ?? '') : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`
 }
 
+/** Recovers the original local evidence from an earlier `ci-passed` string when `extras.priorProof` was not saved. */
+function restoredFromHere(proof: Fact<Proof>): string {
+  const marker = ' Here: '
+  const at = proof.evidence.indexOf(marker)
+  return at >= 0 ? proof.evidence.slice(at + marker.length) : 'tests did not run here; prior hosted CI pass no longer holds'
+}
+
 export interface CiPassedInput {
   /** The review's parts: as the proof step left them, or as a saved graph.json holds them, levelled. */
   nodes: readonly ReviewNode[]
@@ -105,69 +150,104 @@ export interface CiPassedInput {
   /** The hosted checks to read, and the commit the review is of. */
   checks: HostedChecks
   head: string
-  /** The change's files, with their status as git or the code host says it (`deleted`, `removed` and `unchanged` keep no test). */
-  files: readonly { path: string; status: string }[]
+  /** The change's files, kept for callers; aggregate checks never grant CI credit without strict per-file receipts. */
+  files?: readonly { path: string; status: string }[]
+  /** Base commits merged by PR-merge CI jobs that `head` already holds. */
+  held?: ReadonlySet<string>
 }
 
-/** One line of a part's reasons that the upgrade changed: `to` is null where the line goes. */
+/** One line of a part's reasons that an upgrade or revocation changed: `from` is null when a line is added, `to` is null when removed. */
 export interface CiPassedLine {
-  from: string
+  from: string | null
   to: string | null
 }
 
 export interface CiPassed {
-  /** Every part, in order: each upgraded one a copy with its proof, and once levelled its floor, reasons and floor finding, brought up to date. */
+  /** Every part, in order: each upgraded or revoked one a copy with its proof, and once levelled its floor, reasons and floor finding, brought up to date. */
   nodes: ReviewNode[]
-  /** The units given, with the reasons and the proof fact of each upgraded part they tell brought up to date. */
+  /** The units given, with the reasons and the proof fact of each upgraded or revoked part they tell brought up to date. */
   units?: Unit[]
   /** The ids of the parts whose proof went from `unknown` to `ci-passed`. */
   upgraded: string[]
-  /** Per upgraded part that had a level, the lines of its reasons that changed, for whatever else tells them. */
+  /** The ids of the parts whose proof was revoked from `ci-passed` back to its prior proof. */
+  revoked: string[]
+  /** Per upgraded or revoked part that had a level, the lines of its reasons that changed, for whatever else tells them. */
   lines: Record<string, CiPassedLine[]>
 }
 
 /**
- * What hosted CI that passed at the reviewed commit changes in a review, when the change keeps a test file: each changed
- * definition whose proof is `unknown` becomes `ci-passed`. It runs once the proof step has run, and again on a saved
- * review whose checks came in later, with no model asked: a levelled part gets the floor the rules give it, its old
- * floor's reason and finding replaced, and the units that tell it follow. Pure: its input is left alone.
+ * Applies strict hosted CI receipts at `head` to a review's parts. A provable `unknown` part becomes `ci-passed` ONLY
+ * when `receiptsAtHead` returns at least one strict `passed` receipt for a linked `notRunHere` test file of that part
+ * and zero `failed` receipts for any of its tests. Reapplying checks that no longer provide valid strict passing
+ * receipts revokes `ci-passed` back to `extras.priorProof` (or `unknown`), clears stale pass annotations, records any
+ * failed receipt, and updates floors and units. Pure: its input is left alone.
  */
-export function applyCiPassed({ nodes, units, checks, head, files }: CiPassedInput): CiPassed {
-  const tests = files.filter(keptTest).map((file) => file.path)
-  const passed = tests.length > 0 && ciPassedAtHead(checks, head)
-  const ci = ciChecks(checks).filter(succeeded).sort((a, b) => Number(isRequired(b)) - Number(isRequired(a)))
-  // Which test files the jobs at this commit ran, and how each went, read from their logs (spec 087).
-  const jobs = checks.headSha === head ? (checks.ci ?? []) : []
+export function applyCiPassed({ nodes, units, checks, head, held = new Set() }: CiPassedInput): CiPassed {
   const upgraded: string[] = []
+  const revoked: string[] = []
   const lines: Record<string, CiPassedLine[]> = {}
-  /** Each upgraded part's proof, before and after. */
+  /** Each upgraded or revoked part's proof, before and after. */
   const proofs = new Map<string, { before: Fact<Proof>; after: Fact<Proof> }>()
   const next = nodes.map((node) => {
-    // Each of its tests that did not run here, but ran in CI: marked with how it went and the job.
-    const receipts = jobs.length && node.tests?.length ? receiptsOf(jobs, node.tests.filter(notRunHere).map((test) => test.path)) : []
-    const byFile = new Map(receipts.map((receipt) => [receipt.path, receipt]))
-    const marked = byFile.size ? node.tests!.map((test) => (notRunHere(test) && byFile.has(test.path) ? { ...test, ci: ciOf(byFile.get(test.path)!) } : test)) : node.tests
-    const passedHere = receipts.filter((receipt) => receipt.outcome === 'passed')
-    const failedHere = receipts.some((receipt) => receipt.outcome === 'failed')
-    const byFiles = passedHere.length > 0 && !failedHere
-    if (!provable(node) || node.facts.proof.value !== 'unknown' || !(byFiles || passed)) {
-      if (marked === node.tests) return node
-      return { ...node, tests: marked }
+    const allPaths = [...new Set((node.tests ?? []).map((test) => test.path))]
+    const unrunPaths = [...new Set((node.tests ?? []).filter(notRunHere).map((test) => test.path))]
+    const allReceipts = allPaths.length ? receiptsAtHead(checks, head, allPaths, held) : []
+    const unrunSet = new Set(unrunPaths)
+    const unrunReceipts = allReceipts.filter((receipt) => unrunSet.has(receipt.path))
+    const byFile = new Map(unrunReceipts.map((receipt) => [receipt.path, receipt]))
+
+    let testsChanged = false
+    const marked = node.tests?.map((test) => {
+      if (!notRunHere(test)) return test
+      const receipt = byFile.get(test.path)
+      if (receipt) {
+        const nextCi = ciOf(receipt)
+        if (test.ci?.outcome === nextCi.outcome && test.ci?.job === nextCi.job && test.ci?.url === nextCi.url) return test
+        testsChanged = true
+        return { ...test, ci: nextCi }
+      }
+      if (!test.ci) return test
+      testsChanged = true
+      const { ci: _cleared, ...rest } = test
+      return rest
+    })
+
+    const passedHere = unrunReceipts.filter((receipt) => receipt.outcome === 'passed')
+    const failedHere = allReceipts.some((receipt) => receipt.outcome === 'failed')
+    const strictPass = passedHere.length > 0 && !failedHere
+
+    if (node.facts.proof.value === 'ci-passed' && (!provable(node) || !strictPass)) {
+      const copy = structuredClone(node)
+      if (marked && testsChanged) copy.tests = structuredClone(marked)
+      const restored: Fact<Proof> = node.extras.priorProof
+        ? structuredClone(node.extras.priorProof)
+        : { value: 'unknown', evidence: restoredFromHere(node.facts.proof) }
+      delete copy.extras.priorProof
+      copy.facts.proof = restored
+      revoked.push(node.id)
+      proofs.set(node.id, { before: node.facts.proof, after: copy.facts.proof })
+      if (copy.level) lines[node.id] = refloor(copy, floorWith(node, 'ci-passed'), floorWith(copy, copy.facts.proof.value))
+      return copy
     }
-    const copy = structuredClone(node)
-    if (marked) copy.tests = structuredClone(marked)
-    copy.facts.proof = {
-      value: 'ci-passed',
-      evidence: byFiles
-        ? `Its tests passed in CI at this commit: ${named(passedHere.map((receipt) => `${receipt.path} (${receipt.job})`))}; hobkin did not run them. Here: ${node.facts.proof.evidence}`
-        : `Tests passed in CI at this commit (${named([...new Set(ci.map((check) => check.name))])}), with ${named(tests)} in the change; hobkin did not run them. Here: ${node.facts.proof.evidence}`,
+
+    if (provable(node) && node.facts.proof.value === 'unknown' && strictPass) {
+      const copy = structuredClone(node)
+      if (marked && testsChanged) copy.tests = structuredClone(marked)
+      copy.extras.priorProof = structuredClone(node.facts.proof)
+      copy.facts.proof = {
+        value: 'ci-passed',
+        evidence: `Its tests passed in CI at this commit: ${named(passedHere.map((receipt) => `${receipt.path} (${receipt.job})`))}; hobkin did not run them. Here: ${node.facts.proof.evidence}`,
+      }
+      upgraded.push(node.id)
+      proofs.set(node.id, { before: node.facts.proof, after: copy.facts.proof })
+      if (copy.level) lines[node.id] = refloor(copy, floorWith(node, 'unknown'), floorWith(copy, 'ci-passed'))
+      return copy
     }
-    upgraded.push(node.id)
-    proofs.set(node.id, { before: node.facts.proof, after: copy.facts.proof })
-    if (copy.level) lines[node.id] = refloor(copy, floorWith(node, 'unknown'), floorWith(copy, 'ci-passed'))
-    return copy
+
+    if (!testsChanged || !marked) return node
+    return { ...node, tests: marked }
   })
-  return { nodes: next, ...(units ? { units: units.map((unit) => followParts(unit, proofs, lines)) } : {}), upgraded, lines }
+  return { nodes: next, ...(units ? { units: units.map((unit) => followParts(unit, proofs, lines)) } : {}), upgraded, revoked, lines }
 }
 
 /** A levelled part on its new floor: its rule, its floor's reason and finding replaced, raised to the floor if below it. */
@@ -182,25 +262,32 @@ function refloor(node: ReviewNode, before: Floor, after: Floor): CiPassedLine[] 
     node.findings = node.findings.filter((finding) => !sameFinding(finding, before.finding!))
     changed.push({ from: before.finding.text, to: after.finding?.text ?? null })
   }
-  if (after.finding && !node.findings.some((finding) => sameFinding(finding, after.finding!))) node.findings.push(after.finding)
+  if (after.finding && !node.findings.some((finding) => sameFinding(finding, after.finding!))) {
+    node.findings.push(after.finding)
+    if (!before.finding) changed.push({ from: null, to: after.finding.text })
+  }
   level.floor = after.level
   level.rule = after.rule
   if (RANK[after.level] > RANK[level.current]) level.current = after.level
   return changed
 }
 
-/** A unit after its parts were upgraded: each changed reason line replaced once per part, and the proof fact of the part it is told by. */
+/** A unit after its parts were upgraded or revoked: each changed reason line updated once per part, and the proof fact follows. */
 function followParts(unit: Unit, proofs: ReadonlyMap<string, { before: Fact<Proof>; after: Fact<Proof> }>, lines: Readonly<Record<string, CiPassedLine[]>>): Unit {
   const members = unit.nodes.filter((id) => proofs.has(id))
   if (!members.length) return unit
   let why = [...unit.why_level]
   for (const id of members) {
     for (const { from, to } of lines[id] ?? []) {
+      if (from === null) {
+        if (to !== null && !why.includes(to)) why.push(to)
+        continue
+      }
       const at = why.indexOf(from)
       if (at >= 0) why = [...why.slice(0, at), ...(to === null ? [] : [to]), ...why.slice(at + 1)]
     }
   }
-  // A unit's facts are those of the part it is told by: where that is an upgraded part, its proof follows.
+  // A unit's facts are those of the part it is told by: where that is an upgraded or revoked part, its proof follows.
   const by = members.map((id) => proofs.get(id)!).find(({ before }) => unit.facts.proof.value === before.value && unit.facts.proof.evidence === before.evidence)
   return { ...unit, why_level: why, ...(by ? { facts: { ...unit.facts, proof: by.after } } : {}) }
 }

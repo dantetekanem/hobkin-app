@@ -346,9 +346,9 @@ function failuresIn(output) {
 }
 
 /** How many tests a run counted under a word of its closing summary, such as `# pass 3`, or 0 when it gave no such line. */
-const counted = (output, word) => Number(new RegExp(`^# ${word} (\\d+)$`, 'm').exec(String(output))?.[1] ?? 0);
+const counted = (output, word) => Number(new RegExp(`^# ${word} (\\d+)\\s*$`, 'm').exec(String(output))?.[1] ?? 0);
 /** The same count as Bun's runner closes with it, such as ` 3 pass`: its last such line, since its summary comes after anything a test says. */
-const countedByBun = (output, word) => Number([...String(output).matchAll(new RegExp(`^\\s*(\\d+) ${word}$`, 'gm'))].at(-1)?.[1] ?? 0);
+const countedByBun = (output, word) => Number([...String(output).matchAll(new RegExp(`^\\s*(\\d+) ${word}\\s*$`, 'gm'))].at(-1)?.[1] ?? 0);
 
 /**
  * A result the lane ran, kept in the project's ledger under the name every reader asks it by, for the content it ran on (098-check-evidence).
@@ -430,11 +430,18 @@ async function runWith({ runner, repo, tree, folder, path, bun }) {
     const { stdout, stderr } = await run(command, args, options);
     // Bun closes with its summary, on stderr as it stands, and Node's TAP reporter on stdout.
     const said = `${stdout}\n${stderr}`;
-    const passed = runner.name === 'bun'
-      ? countedByBun(said, 'pass') > 0 && countedByBun(said, 'fail') === 0 && countedByBun(said, 'error') === 0
-      : counted(stdout, 'pass') > 0 && counted(stdout, 'fail') === 0 && counted(stdout, 'cancelled') === 0;
+    const passCount = runner.name === 'bun' ? countedByBun(said, 'pass') : counted(stdout, 'pass');
+    const failCount = runner.name === 'bun'
+      ? countedByBun(said, 'fail') + countedByBun(said, 'errors?')
+      : counted(stdout, 'fail') + counted(stdout, 'cancelled');
+    const skipCount = runner.name === 'bun'
+      ? countedByBun(said, 'skip') + countedByBun(said, 'todo')
+      : counted(stdout, 'skipped') + counted(stdout, 'todo');
     const durationMs = Date.now() - started;
-    return passed ? { outcome: 'passed', command: shown, durationMs } : { why: `its test ${path} ran no test that passed at this commit` };
+    if (passCount <= 0) return { why: `its test ${path} ran no test that passed at this commit` };
+    if (skipCount > 0) return { why: `its test ${path} skipped or left todo cases at this commit, so every case must pass` };
+    if (failCount > 0) return { outcome: 'failed', command: shown, durationMs, why: `its test ${path} fails at this commit` };
+    return { outcome: 'passed', command: shown, durationMs };
   } catch (error) {
     if (error.code === 'ENOENT') {
       const missing = runner.name === 'bun' ? 'Bun' : 'Node';
@@ -581,12 +588,9 @@ async function landPullWork(root, { project, item, unit }, { check, test, gh, us
   const notOurs = await whyNotTheLanes(repo, start, unit.sha, changed, { tests: safetyOn(root, project.slug) });
   if (notOurs) return { why: notOurs };
 
-  // Its tests are its host's checks, which the merge below waits for, so a change with a model has only its models checked here. A change of
-  // tests alone has no model, so hobkin runs its tests itself at its head: the host's word is never the only one.
-  const itsTests = pathsOf(changed).filter(path => TEST.test(path));
-  const withAModel = proofParts(pathsOf(changed)).models.length > 0;
-  const own = withAModel ? { changed: changed.filter(({ path }) => !TEST.test(path)), test: async () => null } : { changed, test };
-  const checked = await verify({ root, project, item, repo, candidate: unit.sha, ...own, check });
+  // Every changed model and every changed test file is verified at the pull request's head, via clean full-scope ledger receipt or local execution:
+  // host CI checks alone are never assumed to cover every changed test file.
+  const checked = await verify({ root, project, item, repo, candidate: unit.sha, changed, check, test });
   if (checked.why) return checked;
 
   // A draft is its run's word that more was to come. Its models passed hobkin's own check, so it is made ready, as the user's own merge
@@ -604,7 +608,7 @@ async function landPullWork(root, { project, item, unit }, { check, test, gh, us
     const noted = readItems(root, project.slug).find(({ id }) => id === item.id)?.yoloPull?.why;
     return { why: noted ?? 'its host did not merge its pull request' };
   }
-  return { landed: { target: merged.target ?? unit.sha, part: false, pr: unit.url, ...checked, tests: itsTests } };
+  return { landed: { target: merged.target ?? unit.sha, part: false, pr: unit.url, ...checked } };
 }
 
 /** What the last pass found wrong with this very commit, while it is too soon to check it again, or null. */

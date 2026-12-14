@@ -19,6 +19,7 @@ import { appendEvent, paths } from './store.mjs';
 
 export const CLEAN_SOURCES = Object.freeze(['ci', 'pool', 'lane', 'review']);
 export const SOURCES = Object.freeze([...CLEAN_SOURCES, 'run']);
+export const SCOPES = Object.freeze(['full', 'filtered']);
 
 const TREE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const MOST_CHECK = 240;
@@ -27,6 +28,91 @@ const MOST_URL = 500;
 // A reader takes the end of the ledger. What is older than this reads as unknown, and the run that follows writes it anew.
 const MOST_READ_BYTES = 4 * 1024 * 1024;
 const GIT_TIMEOUT_MS = 30000;
+const FILTER_FLAGS = new Set([
+  '-t', '--test-name-pattern', '--testNamePattern',
+  '-k', '--grep', '-g',
+  '-n', '--name',
+  '--filter',
+  '-e', '--exclude',
+  '--only', '--test-only',
+  '--tag', '--example',
+  '--test-skip-pattern',
+]);
+const LINE_PIN = /\.[a-z0-9]{1,8}:\d+(?::\d+)?$/i;
+const URL_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
+
+function shellWords(command) {
+  const words = [];
+  let current = '';
+  let quote = null;
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i];
+    if (quote) {
+      if (ch === '\\' && quote === '"' && i + 1 < command.length) {
+        current += command[i + 1];
+        i += 1;
+      } else if (ch === quote) {
+        quote = null;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (ch === '\'' || ch === '"') {
+      quote = ch;
+    } else if (ch === '\\' && i + 1 < command.length) {
+      current += command[i + 1];
+      i += 1;
+    } else if (/\s/.test(ch)) {
+      if (current) {
+        words.push(current);
+        current = '';
+      }
+    } else {
+      current += ch;
+    }
+  }
+  if (current) words.push(current);
+  return words;
+}
+
+/** Whether a check command ran only a filtered subset of cases (via filter flags or line-pinned test paths). */
+export function isFilteredCommand(command) {
+  if (typeof command !== 'string' || !command.trim()) return false;
+  for (const word of shellWords(command)) {
+    const flag = word.split('=')[0];
+    if (FILTER_FLAGS.has(flag)) return true;
+    if (!word.startsWith('-') && !URL_SCHEME.test(word) && LINE_PIN.test(word)) return true;
+  }
+  return false;
+}
+
+const isFilteredRecord = record => record?.scope === 'filtered' || isFilteredCommand(record?.command);
+const timeOf = record => {
+  const parsed = Date.parse(record?.at ?? '');
+  return Number.isNaN(parsed) ? -Infinity : parsed;
+};
+
+/** Resolves the newest result per (check, source) by timestamp; on equal timestamps, failed wins over passed. */
+function resolveNewest(records) {
+  const newest = new Map();
+  for (const record of records) {
+    const key = `${record.check}\0${record.source}`;
+    const existing = newest.get(key);
+    if (!existing) {
+      newest.set(key, record);
+      continue;
+    }
+    const recordAt = timeOf(record);
+    const existingAt = timeOf(existing);
+    if (recordAt > existingAt) {
+      newest.set(key, record);
+    } else if (recordAt === existingAt && (record.outcome === 'failed' || existing.outcome !== 'failed')) {
+      newest.set(key, record);
+    }
+  }
+  return [...newest.values()].sort((a, b) => a.check.localeCompare(b.check) || a.source.localeCompare(b.source));
+}
 
 export const evidencePath = (root, slug) => join(paths(root, slug).directory, 'evidence.jsonl');
 
@@ -44,13 +130,15 @@ const defined = record => Object.fromEntries(Object.entries(record).filter(([, v
  * Keeps one result and gives it back, or null for an outcome that is not one. A result with no real tree, check or
  * source is a mistake in the caller, so it throws.
  */
-export function recordEvidence(root, slug, { check, tree, outcome, source, head, by, command, durationMs, url }, now = Date.now()) {
+export function recordEvidence(root, slug, { check, tree, outcome, source, scope, head, by, command, durationMs, url }, now = Date.now()) {
   if (typeof check !== 'string' || !check.trim() || check.length > MOST_CHECK) throw Error('A result needs the name of its check.');
   if (!TREE.test(tree ?? '')) throw Error('A result needs the git tree it ran on.');
   if (!SOURCES.includes(source)) throw Error(`A result's source is one of: ${SOURCES.join(', ')}.`);
+  if (scope !== undefined && !SCOPES.includes(scope)) throw Error(`A result's scope is one of: ${SCOPES.join(', ')}.`);
   if (outcome !== 'passed' && outcome !== 'failed') return null;
+  const resolvedScope = scope === 'filtered' || isFilteredCommand(command) ? 'filtered' : 'full';
   const record = defined({
-    at: new Date(now).toISOString(), check, tree, outcome, source,
+    at: new Date(now).toISOString(), check, tree, outcome, source, scope: resolvedScope,
     head: TREE.test(head ?? '') ? head : undefined,
     by: clip(by, MOST_CHECK), command: clip(command, MOST_COMMAND), url: clip(url, MOST_URL),
     durationMs: Number.isSafeInteger(durationMs) && durationMs >= 0 ? durationMs : undefined,
@@ -88,22 +176,27 @@ function readLedger(root, slug) {
   }
 }
 
-/** Everything known for a tree: the newest result of each source for each check, by check and then source. */
+/** Everything known for a tree: the newest result of each source for each check, by timestamp, then check and source. */
 export function evidenceAt(root, slug, tree) {
-  const newest = new Map();
-  for (const record of readLedger(root, slug)) if (record.tree === tree) newest.set(`${record.check}\0${record.source}`, record);
-  return [...newest.values()].sort((a, b) => a.check.localeCompare(b.check) || a.source.localeCompare(b.source));
+  return resolveNewest(readLedger(root, slug).filter(record => record.tree === tree));
 }
 
 /**
  * What a reader knows of a check on a tree. `check` is one name, or each name that answers the reader's question: a
- * whole suite speaks for one of its files. A `clean` reader takes only what ran in a clean checkout. Failed wins over
- * passed across the sources taken, and with neither the answer is `unknown`. `results` is what the answer came from.
+ * whole suite speaks for one of its files. A `clean` reader takes only what ran in a clean checkout. When `scope` is
+ * `'full'` (the default), a filtered `passed` result never satisfies a broader lookup, while a filtered `failed` result
+ * still counts as a failure. Failed wins over passed across the sources taken, and with neither the answer is `unknown`.
  */
-export function known(root, slug, { tree, check, clean = false }) {
+export function known(root, slug, { tree, check, clean = false, scope = 'full' }) {
   const names = [check].flat();
   const taken = clean ? CLEAN_SOURCES : SOURCES;
-  const results = TREE.test(tree ?? '') ? evidenceAt(root, slug, tree).filter(record => names.includes(record.check) && taken.includes(record.source)) : [];
+  const eligible = TREE.test(tree ?? '')
+    ? readLedger(root, slug).filter(record => record.tree === tree
+      && names.includes(record.check)
+      && taken.includes(record.source)
+      && (scope !== 'full' || record.outcome === 'failed' || !isFilteredRecord(record)))
+    : [];
+  const results = resolveNewest(eligible);
   const outcome = results.some(result => result.outcome === 'failed') ? 'failed' : results.some(result => result.outcome === 'passed') ? 'passed' : 'unknown';
   return { outcome, results };
 }
@@ -238,7 +331,7 @@ export async function evidenceView(root, { slug, repo, revision, gh, now = Date.
     // The same result read twice is kept once.
     if (kept?.outcome !== answer.outcome || kept.head !== commit) recordEvidence(root, slug, { check, tree, outcome: answer.outcome, source: 'ci', head: commit, url: answer.run.html_url }, now);
   }
-  const checks = evidenceAt(root, slug, tree).map(({ check, outcome, source, at, url, command }) => defined({ check, outcome, source, at, url, command }));
+  const checks = evidenceAt(root, slug, tree).map(({ check, outcome, source, scope, at, url, command }) => defined({ check, outcome, source, scope, at, url, command }));
   const host = gh && !read ? HOST_TIMEOUT_NOTE : read && !read.all ? MORE_RUNS_NOTE : null;
   return { ok: true, commit, tree, checks, unknown, ...(host ? { host } : {}) };
 }

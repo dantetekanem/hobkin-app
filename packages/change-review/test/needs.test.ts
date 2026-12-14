@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { evaluateProofDecision } from '../src/decision.ts'
 import { readReviewAnswer, reviewRequest } from '../src/model.ts'
-import { capNeeds, needsFacts, type NeedsFacts } from '../src/needs.ts'
+import { capNeeds, needsFacts, reapplyNeedsCaps, type NeedsFacts } from '../src/needs.ts'
 import type { Answered, NeedScore, ReviewNode, Triage } from '../src/types.ts'
 
+const HEAD = 'a'.repeat(40)
+const BASE = 'b'.repeat(40)
 const known = { nodes: [{ id: 'n1' }], units: [{ id: 'u1' }], claims: [] }
 const score = (value: number, evidence = `rests on test/a.test.js, score ${value}`): NeedScore => ({ score: value, evidence })
 const five = { coverage: score(8), proof: score(9), safety: score(9), visibility: score(6), rollback: score(9) }
@@ -51,19 +54,34 @@ test('the ratings are capped by the facts', () => {
   assert.equal(bitten.scores.coverage!.evidence, 'rests on test/a.test.js, score 9 Capped at 3: no test that ran proves a changed definition (formatScore).')
   assert.equal(bitten.scores.rollback!.capped!.why, 'nothing undoes DropColumn#change')
   assert.deepEqual([bitten.head, bitten.by, bitten.monitoring], ['abc123', 'change-review', 'given'])
+  assert.equal(bitten.decision?.eligibility, 'held')
+  assert.equal(bitten.decision?.risk, 'risky')
+  assert.equal(bitten.decision?.proof, 'missing')
 
-  // A cap that does not bite leaves the Reviewer's number and words; one proven definition is enough for coverage.
+  // A cap that does not bite leaves the Reviewer's number and words; one proven definition is enough for coverage cap,
+  // while decision still holds when an unproven definition remains.
   const kept = capNeeds(answered(), facts({ unproven: ['helper'], proven: 1 }), 'abc123')!
   assert.deepEqual(kept.scores.coverage, five.coverage)
+  assert.equal(kept.decision?.proof, 'missing')
+  assert.equal(kept.decision?.eligibility, 'held')
 
   // A TLA+ model of the change that breaks leaves proof at 3, as hobkin's own scores do.
-  assert.equal(capNeeds(answered(), facts({ brokenModels: ['Review.tla'] }), 'abc123')!.scores.proof!.score, 3)
+  const broken = capNeeds(answered(), facts({ brokenModels: ['Review.tla'] }), 'abc123')!
+  assert.equal(broken.scores.proof!.score, 3)
+  assert.equal(broken.decision?.proof, 'contradicted')
+  assert.equal(broken.decision?.risk, 'risky')
+  assert.equal(broken.decision?.eligibility, 'held')
+
   // A change of only models is proven by its model check, not by tests: the test caps do not apply, the check's do.
   const models = capNeeds(answered(), facts({ onlyModels: true, proven: 0, testsChanged: 0, unproven: [] }), 'abc123')!
   assert.deepEqual([models.scores.coverage!.score, models.scores.proof!.score], [8, 9])
+  assert.equal(models.decision?.proof, 'demonstrated')
+  assert.equal(models.decision?.eligibility, 'eligible')
   assert.equal(capNeeds(answered(), facts({ onlyModels: true, proven: 0, testsChanged: 0, brokenModels: ['Review.tla'] }), 'abc123')!.scores.proof!.score, 3)
-  const unchecked = capNeeds(answered(), facts({ onlyModels: true, proven: 0, testsChanged: 0, uncheckedModels: ['Review.tla'] }), 'abc123')!.scores.proof!
-  assert.deepEqual([unchecked.score, unchecked.capped?.why], [4, 'the model check of Review.tla was not run at this commit'])
+  const unchecked = capNeeds(answered(), facts({ onlyModels: true, proven: 0, testsChanged: 0, uncheckedModels: ['Review.tla'] }), 'abc123')!
+  assert.deepEqual([unchecked.scores.proof!.score, unchecked.scores.proof!.capped?.why], [4, 'the model check of Review.tla was not run at this commit'])
+  assert.equal(unchecked.decision?.proof, 'missing')
+  assert.equal(unchecked.decision?.eligibility, 'held')
 })
 
 const triage: Pick<Triage, 'range' | 'mode' | 'description_source' | 'totals' | 'claims' | 'directives'> = { range: 'a..b', mode: 'unflagged-change', description_source: 'none', totals: { files: 1, added: 1, deleted: 0 }, claims: [], directives: [] }
@@ -97,29 +115,92 @@ test("a cap's words join the evidence as one clean line, whatever the names it g
   }
 })
 
-test('tests that passed in CI at this commit lift the coverage and proof caps to 7, never to 9 or 10 without a test hobkin ran', () => {
+test('tests that passed in CI at this commit cap coverage and proof at 4 (below floor 5) and hold eligibility', () => {
   const ci = facts({ unproven: ['total'], proven: 0, testsChanged: 1, changedProof: 0, ciPassed: 1 })
   const eights = answered({ ...five, coverage: score(8), proof: score(8) })
-  const lifted = capNeeds(eights, ci, 'abc123')
-  assert.deepEqual([lifted.scores.coverage!.score, lifted.scores.proof!.score], [7, 7])
+  const lifted = capNeeds(eights, ci, HEAD, [], { base: BASE })
+  assert.deepEqual([lifted.scores.coverage!.score, lifted.scores.proof!.score], [4, 4])
   assert.equal(lifted.scores.coverage!.capped!.why, 'tests passed in CI at this commit, but no test hobkin ran proves a changed definition (total)')
   assert.equal(lifted.scores.proof!.capped!.why, 'tests passed in CI at this commit, but no added or changed test hobkin ran was measured proving a changed definition')
-  const local = capNeeds(eights, { ...ci, ciPassed: 0 }, 'abc123')
+  assert.equal(lifted.decision?.proof, 'missing')
+  assert.equal(lifted.decision?.risk, 'unknown')
+  assert.equal(lifted.decision?.eligibility, 'held')
+  assert.deepEqual(lifted.decision?.candidate, { base: BASE, head: HEAD })
+
+  const local = capNeeds(eights, { ...ci, ciPassed: 0 }, HEAD)
   assert.deepEqual([local.scores.coverage!.score, local.scores.proof!.score], [3, 4])
+
+  // Reapplying caps after CI revocation lowers coverage from 4 back to 3 cleanly without doubling cap suffixes.
+  const revoked = reapplyNeedsCaps(lifted, { ...ci, ciPassed: 0, failedTests: ['test/total.test.js'] }, { base: BASE })
+  assert.deepEqual([revoked.scores.coverage!.score, revoked.scores.proof!.score], [3, 4])
+  assert.equal(revoked.scores.coverage!.capped?.from, 8)
+  assert.equal(revoked.decision?.proof, 'contradicted')
+  assert.equal(revoked.decision?.risk, 'risky')
+  assert.equal(revoked.decision?.eligibility, 'held')
 
   // Measured from the parts: a part CI ran tests for is counted, and stays among those no test hobkin ran proves.
   const part = { ...node, facts: { ...node.facts, effect: { value: 'behaviour', evidence: '' }, proof: { value: 'ci-passed', evidence: 'Tests passed in CI at this commit.' } } } as ReviewNode
   const measured = needsFacts({ nodes: [part], files: [{ path: 'src/total.js', status: 'modified', added: 1, deleted: 1, binary: false }, { path: 'test/total.test.js', status: 'added', added: 4, deleted: 0, binary: false }], checks: [], monitoring: true })
   assert.deepEqual([measured.ciPassed, measured.proven, measured.unproven], [1, 0, ['total']])
   const problems: string[] = []
-  const near = capNeeds({ kind: 'bug-fix', scores: { coverage: { score: 9, evidence: 'CI passed at this commit.', facts: ['n1:proof'] } } }, measured, 'abc123', problems)
+  const near = capNeeds({ kind: 'bug-fix', scores: { coverage: { score: 9, evidence: 'CI passed at this commit.', facts: ['n1:proof'] } } }, measured, HEAD, problems)
   assert.equal(near.scores.coverage, undefined)
   assert.match(problems[0] ?? '', /^needs\.scores\.coverage: near-complete coverage conflicts with unproven parts or branch gaps: total/)
+})
+
+test('evaluateProofDecision keeps risk, proof, and eligibility independent and validates time-bounded exceptions', () => {
+  const demonstrated = evaluateProofDecision({ head: HEAD, base: BASE, facts: facts({ proven: 1, changedProof: 1, unproven: [] }) })
+  assert.deepEqual([demonstrated.risk, demonstrated.proof, demonstrated.eligibility, demonstrated.nextAction], ['safe', 'demonstrated', 'eligible', null])
+
+  // High scores never discharge missing proof or reviewer missing gap.
+  const withGap = evaluateProofDecision({ head: HEAD, base: BASE, facts: facts({ proven: 1, changedProof: 1, unproven: [] }), missing: 'Empty-array edge case test.' })
+  assert.deepEqual([withGap.risk, withGap.proof, withGap.eligibility], ['safe', 'missing', 'held'])
+  assert.ok(withGap.blockingReasons.some((r) => r.includes('Empty-array edge case test.')))
+
+  // Independent contradicting observation flips proof to contradicted and risk to risky.
+  const contradicted = evaluateProofDecision({
+    head: HEAD,
+    base: BASE,
+    facts: facts({ unproven: ['total'], proven: 0, ciPassed: 1, changedProof: 0 }),
+    observations: [{ id: 'a1-empty', summary: 'total([]) throws TypeError', contradicts: true, expected: '0', observed: 'TypeError', evidenceId: 'obs:empty' }],
+  })
+  assert.deepEqual([contradicted.risk, contradicted.proof, contradicted.eligibility], ['risky', 'contradicted', 'held'])
+  assert.ok(contradicted.requirements.some((req) => req.id === 'a1-empty' && req.state === 'contradicted' && req.expected === '0' && req.observed === 'TypeError'))
+
+  // Valid unexpired exception matching head grants eligibility; expired or mismatched scope stays held.
+  const now = Date.parse('2026-12-01T00:00:00.000Z')
+  const validExc = evaluateProofDecision({
+    head: HEAD,
+    base: BASE,
+    facts: facts({ unproven: ['total'], proven: 0, changedProof: 0 }),
+    exception: { by: 'alice', scope: HEAD, reason: 'Emergency hotfix', expiresAt: '2026-12-02T00:00:00.000Z' },
+    now,
+  })
+  assert.equal(validExc.eligibility, 'eligible')
+  assert.equal(validExc.proof, 'missing')
+  const expiredExc = evaluateProofDecision({
+    head: HEAD,
+    base: BASE,
+    facts: facts({ unproven: ['total'], proven: 0, changedProof: 0 }),
+    exception: { by: 'alice', scope: HEAD, reason: 'Expired', expiresAt: '2026-11-30T00:00:00.000Z' },
+    now,
+  })
+  assert.equal(expiredExc.eligibility, 'held')
+  const wrongScope = evaluateProofDecision({
+    head: HEAD,
+    base: BASE,
+    facts: facts({ unproven: ['total'], proven: 0, changedProof: 0 }),
+    exception: { by: 'alice', scope: 'c'.repeat(40), reason: 'Other commit', expiresAt: '2026-12-02T00:00:00.000Z' },
+    now,
+  })
+  assert.equal(wrongScope.eligibility, 'held')
 })
 
 test('a change nothing reads is not held for tests it has no code to run', () => {
   const unread = capNeeds(answered(), facts({ onlyUnread: true, proven: 0, testsChanged: 0, unproven: [] }), 'abc123')!
   assert.equal(unread.scores.proof!.score, answered().scores.proof!.score)
   assert.equal(unread.scores.proof!.capped, undefined)
+  assert.equal(unread.decision?.proof, 'not-applicable')
+  assert.equal(unread.decision?.eligibility, 'eligible')
   assert.equal(capNeeds(answered(), facts({ proven: 0, testsChanged: 0 }), 'abc123')!.scores.proof!.score, 4, 'a change of code with no test is still held')
 })

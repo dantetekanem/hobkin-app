@@ -861,3 +861,66 @@ test('a pull request of proof work whose host checks have not passed, or whose m
   assert.match(failed.waiting[0].why, /breaks: Safe/);
   assert.deepEqual(fails.host.merges(), []);
 });
+
+test('a test file with 1 passing case and 1 skipped or todo case never lands locally and records no passing evidence', async t => {
+  const nodeManifest = '{ "type": "module", "scripts": { "test": "node --test" } }\n';
+  const bunManifest = '{ "type": "module", "scripts": { "test": "bun test --timeout 20000" } }\n';
+
+  const cases = [
+    ['node skip', nodeManifest, 'import { test } from "node:test";\ntest("passes", () => {});\ntest.skip("skipped case", () => {});\n'],
+    ['node todo', nodeManifest, 'import { test } from "node:test";\ntest("passes", () => {});\ntest.todo("todo case", () => {});\n'],
+    ['bun skip', bunManifest, 'import { expect, test } from "bun:test";\ntest("passes", () => expect(1).toBe(1));\ntest.skip("skipped case", () => {});\n'],
+    ['bun todo', bunManifest, 'import { expect, test } from "bun:test";\ntest("passes", () => expect(1).toBe(1));\ntest.todo("todo case", () => {});\n'],
+  ];
+
+  for (const [label, manifest, body] of cases) {
+    const h = workspace(t);
+    setSafety(h.root, 'on');
+    commit(h.checkouts.api, 'package.json', manifest);
+    const work = proofWork(h, `Pin ${label}`, { files: { [TEST]: body } });
+    await survey(h);
+
+    const result = await pass(h, { check: tools().check });
+    assert.deepEqual(result.merged, [], label);
+    assert.equal(result.waiting[0].why, `its test ${TEST} skipped or left todo cases at this commit, so every case must pass`, label);
+    assert.equal(onMain(h, TEST), false, label);
+    assert.equal(itemOf(h, work).state, 'branch', label);
+
+    // No passing outcome may be written to the evidence ledger for this tree.
+    const candidateTree = treeOf(h.checkouts.api, work.head);
+    const recorded = evidenceAt(h.root, 'api', candidateTree).filter(entry => entry.check === `test:${TEST}` && entry.outcome === 'passed');
+    assert.deepEqual(recorded, [], `${label}: no passing outcome recorded in ledger`);
+  }
+});
+
+test('a mixed model+test PR always executes/verifies changed test files at its head even when host CI reports only lint', async t => {
+  // Failing test in a mixed model+test PR must NOT merge, even if model holds and host CI passes lint!
+  const failing = workspace(t);
+  const branch = 'hobkin/model-and-test';
+  const files = { ...proofFiles(), [TEST]: 'import { test } from "node:test";\ntest("conforms", () => {});\n' };
+  const head = branchWith(failing.checkouts.api, branch, files);
+  const host = codeHost({ number: 11, branch, head, baseRefOid: git(failing.checkouts.api, 'rev-parse', 'main') });
+  // Host CI only runs lint, not the changed test file.
+  host.protection = ['lint'];
+  host.required = [{ name: 'lint', bucket: 'pass' }];
+  host.view.statusCheckRollup = [{ name: 'lint', status: 'COMPLETED', conclusion: 'SUCCESS' }];
+  const { id } = fileItem(failing.root, 'api', { key: 'mixed-pr', kind: 'improvement', title: 'Model and test PR', brief: 'Prove and test.' }, NOW);
+  updateItem(failing.root, 'api', id, { state: 'pr', pr: host.url, branch, proof: 'Model and test.' }, NOW);
+  await surveyUnmerged(failing.root, { now: NOW, gh: host.gh, reviews: join(failing.base, 'no-reviews') });
+
+  const failLane = tools({}, { [TEST]: `its test ${TEST} fails at this commit: conforms` });
+  const held = await pass(failing, { ...failLane, gh: host.gh });
+  assert.deepEqual(failLane.tested.map(({ path, head: at }) => [path, at]), [[TEST, head]], 'changed test file must be verified at PR head');
+  assert.deepEqual(held.merged, []);
+  assert.equal(held.waiting[0].why, `its test ${TEST} fails at this commit: conforms`);
+  assert.deepEqual(host.merges(), [], 'mixed model+test PR must never merge with failing/unverified test');
+
+  // Passing test in the same mixed model+test PR verifies both model and test, then merges.
+  const passLane = tools();
+  const landed = await pass(failing, { ...passLane, gh: host.gh, explicit: true });
+  assert.deepEqual(passLane.tested.map(({ path, head: at }) => [path, at]), [[TEST, head]]);
+  assert.equal(passLane.checked.length, 1);
+  assert.equal(landed.merged.length, 1);
+  assert.deepEqual(landed.merged[0].tests, [TEST]);
+  assert.equal(host.merges().length, 1);
+});

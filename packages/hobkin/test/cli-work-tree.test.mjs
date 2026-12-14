@@ -4,7 +4,10 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { currentBranch, gitOrNothing, gitWithin, headBranch, prepareTree, releaseTree, retireTree, withRepository } from '../src/cli/work/tree.mjs';
+import { currentBranch, gitOrNothing, gitWithin, headBranch, landBranch, prepareTree, releaseTree, retireTree, withRepository } from '../src/cli/work/tree.mjs';
+import { initialize } from '../src/cli/config.mjs';
+import { mergeItem } from '../src/cli/work/controls.mjs';
+import { chooseProject, fileItem, updateItem } from '../src/cli/work/store.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
 const WORK_KEPT = 'Work in progress kept by Hobkin';
@@ -758,4 +761,139 @@ test('two trees of one repository made together are both ready', async t => {
   const trees = ['one', 'two', 'three'].map(name => join(base, 'trees', name));
   await Promise.all(trees.map((tree, index) => prepareTree({ repo: checkout, tree, branch: `hobkin/item-${index}` })));
   assert.deepEqual(trees.map(tree => git(tree, 'branch', '--show-current')), ['hobkin/item-0', 'hobkin/item-1', 'hobkin/item-2']);
+});
+
+test('landBranch refuses a concurrent local commit on unheld main instead of clobbering it, while origin-ahead still lands cleanly', async t => {
+  // Case 1: Concurrent commit on unheld `main` before update-ref is refused, never clobbered.
+  const first = repository(t, { remote: false });
+  const initialMain = git(first.checkout, 'rev-parse', 'main');
+  git(first.checkout, 'switch', '-qc', 'hobkin/feature');
+  writeFileSync(join(first.checkout, 'feature.txt'), 'feature\n');
+  git(first.checkout, 'add', 'feature.txt');
+  git(first.checkout, 'commit', '-qm', 'feature');
+  const featureHead = git(first.checkout, 'rev-parse', 'hobkin/feature');
+  // Switch checkout to an unrelated branch so `main` is unheld (no worktree holds refs/heads/main).
+  git(first.checkout, 'switch', '-qc', 'mine', initialMain);
+
+  // Another process advances unheld `main` concurrently after `tip` (`initialMain`) was read.
+  const concurrentTree = join(first.base, 'concurrent');
+  git(first.checkout, 'worktree', 'add', '-q', '--detach', concurrentTree, initialMain);
+  writeFileSync(join(concurrentTree, 'urgent.txt'), 'concurrent main commit\n');
+  git(concurrentTree, 'add', 'urgent.txt');
+  git(concurrentTree, 'commit', '-qm', 'concurrent commit on main');
+  const concurrentMain = git(concurrentTree, 'rev-parse', 'HEAD');
+  git(first.checkout, 'update-ref', 'refs/heads/main', concurrentMain, initialMain);
+  git(first.checkout, 'worktree', 'remove', '--force', concurrentTree);
+
+  await assert.rejects(
+    landBranch({ repo: first.checkout, base: 'main', branch: 'hobkin/feature', tip: initialMain, expectedBase: initialMain, message: 'Merge feature' }),
+    /main moved since it was read, so nothing merged/,
+  );
+  // Even without expectedBase, ancestry check catches that localBase is not in tip/target.
+  await assert.rejects(
+    landBranch({ repo: first.checkout, base: 'main', branch: 'hobkin/feature', tip: initialMain, message: 'Merge feature' }),
+    /main moved since it was read, so nothing merged/,
+  );
+  assert.equal(git(first.checkout, 'rev-parse', 'refs/heads/main'), concurrentMain, 'concurrent commit on unheld main was NOT clobbered');
+
+  // Case 2: Mid-landBranch race right before update-ref is rejected atomically by compare-and-swap!
+  const raced = repository(t, { remote: false });
+  const raceStart = git(raced.checkout, 'rev-parse', 'main');
+  git(raced.checkout, 'switch', '-qc', 'hobkin/raced');
+  writeFileSync(join(raced.checkout, 'raced.txt'), 'raced\n');
+  git(raced.checkout, 'add', 'raced.txt');
+  git(raced.checkout, 'commit', '-qm', 'raced work');
+  git(raced.checkout, 'switch', '-qc', 'mine', raceStart);
+  // Create a commit object we will slip onto refs/heads/main right before `update-ref` runs.
+  const sideTree = join(raced.base, 'side');
+  git(raced.checkout, 'worktree', 'add', '-q', '--detach', sideTree, raceStart);
+  writeFileSync(join(sideTree, 'raced-main.txt'), 'slipped in\n');
+  git(sideTree, 'add', 'raced-main.txt');
+  git(sideTree, 'commit', '-qm', 'raced commit on main');
+  const slippedMain = git(sideTree, 'rev-parse', 'HEAD');
+  git(raced.checkout, 'worktree', 'remove', '--force', sideTree);
+
+  const racedFlag = join(raced.base, 'raced.once');
+  replaceGit(t, raced.base, real => [
+    'case "$*" in',
+    `  *" update-ref refs/heads/main "*) if [ ! -f '${racedFlag}' ]; then touch '${racedFlag}'; '${real}' -C '${raced.checkout}' update-ref refs/heads/main '${slippedMain}' '${raceStart}'; fi ;;`,
+    'esac',
+    `exec '${real}' "$@"`,
+  ].join('\n'));
+  await assert.rejects(
+    landBranch({ repo: raced.checkout, base: 'main', branch: 'hobkin/raced', tip: raceStart, expectedBase: raceStart, message: 'Merge raced' }),
+    /main moved since it was read, so nothing merged/,
+  );
+  assert.equal(git(raced.checkout, 'rev-parse', 'refs/heads/main'), slippedMain, 'mid-landBranch concurrent commit on unheld main was NOT clobbered');
+
+  // Case 3: Valid origin-ahead case (origin/main is ahead of local unheld refs/heads/main) still lands cleanly!
+  const ahead = repository(t, { remote: true });
+  const oldLocalMain = git(ahead.checkout, 'rev-parse', 'refs/heads/main');
+  const pusher = join(ahead.base, 'pusher');
+  execFileSync('git', ['clone', '-q', join(ahead.base, 'origin.git'), pusher]);
+  git(pusher, 'config', 'user.email', 'test@example.com');
+  git(pusher, 'config', 'user.name', 'Test');
+  writeFileSync(join(pusher, 'upstream.txt'), 'from origin\n');
+  git(pusher, 'add', 'upstream.txt');
+  git(pusher, 'commit', '-qm', 'upstream advance');
+  git(pusher, 'push', '-q', 'origin', 'main');
+  git(ahead.checkout, 'fetch', '-q', 'origin');
+  const originMain = git(ahead.checkout, 'rev-parse', 'refs/remotes/origin/main');
+  assert.notEqual(originMain, oldLocalMain);
+
+  // Create branch from origin/main, then keep checkout on `mine` so local `main` lags behind origin/main and is unheld.
+  git(ahead.checkout, 'switch', '-qc', 'hobkin/ahead', originMain);
+  writeFileSync(join(ahead.checkout, 'ahead.txt'), 'branch work\n');
+  git(ahead.checkout, 'add', 'ahead.txt');
+  git(ahead.checkout, 'commit', '-qm', 'branch work on origin main');
+  const aheadBranchHead = git(ahead.checkout, 'rev-parse', 'hobkin/ahead');
+  git(ahead.checkout, 'switch', '-qc', 'mine', oldLocalMain);
+  assert.equal(git(ahead.checkout, 'rev-parse', 'refs/heads/main'), oldLocalMain);
+
+  const landed = await landBranch({
+    repo: ahead.checkout,
+    base: 'main',
+    branch: 'hobkin/ahead',
+    tip: originMain,
+    expectedBase: oldLocalMain,
+    message: 'Merge ahead',
+  });
+  assert.equal(landed, aheadBranchHead);
+  assert.equal(git(ahead.checkout, 'rev-parse', 'refs/heads/main'), aheadBranchHead, 'origin-ahead unheld main fast-forwards cleanly');
+
+  // Case 4: mergeItem surfaces a clean concurrent-move error without raw git noise when unheld main moves mid-merge.
+  const viaMerge = repository(t, { remote: false });
+  const root = join(viaMerge.base, 'home');
+  initialize(root, { cwd: viaMerge.base });
+  const { slug } = chooseProject(root, viaMerge.checkout, 'important');
+  const startMain = git(viaMerge.checkout, 'rev-parse', 'main');
+  git(viaMerge.checkout, 'switch', '-qc', 'hobkin/clean-err');
+  writeFileSync(join(viaMerge.checkout, 'clean.txt'), 'clean\n');
+  git(viaMerge.checkout, 'add', 'clean.txt');
+  git(viaMerge.checkout, 'commit', '-qm', 'clean work');
+  const cleanHead = git(viaMerge.checkout, 'rev-parse', 'hobkin/clean-err');
+  git(viaMerge.checkout, 'switch', '-qc', 'mine', startMain);
+  const { id } = fileItem(root, slug, { key: 'clean-err', kind: 'fix', title: 'Clean error', brief: 'Fix.' });
+  updateItem(root, slug, id, { state: 'branch', branch: 'hobkin/clean-err', proof: 'Tested.' });
+
+  const side2 = join(viaMerge.base, 'side2');
+  git(viaMerge.checkout, 'worktree', 'add', '-q', '--detach', side2, startMain);
+  writeFileSync(join(side2, 'concurrent2.txt'), 'moved\n');
+  git(side2, 'add', 'concurrent2.txt');
+  git(side2, 'commit', '-qm', 'moved main');
+  const movedMain = git(side2, 'rev-parse', 'HEAD');
+  git(viaMerge.checkout, 'worktree', 'remove', '--force', side2);
+
+  const movedFlag = join(viaMerge.base, 'moved2.once');
+  replaceGit(t, viaMerge.base, real => [
+    'case "$*" in',
+    `  *" update-ref refs/heads/main "*) if [ ! -f '${movedFlag}' ]; then touch '${movedFlag}'; '${real}' -C '${viaMerge.checkout}' update-ref refs/heads/main '${movedMain}' '${startMain}'; fi ;;`,
+    'esac',
+    `exec '${real}' "$@"`,
+  ].join('\n'));
+  await assert.rejects(
+    mergeItem(root, slug, id, { head: cleanHead }),
+    error => /main moved while "Clean error" was merging, so nothing changed\./.test(error.message) && !/fatal:|cannot lock ref/.test(error.message),
+  );
+  assert.equal(git(viaMerge.checkout, 'rev-parse', 'refs/heads/main'), movedMain);
 });

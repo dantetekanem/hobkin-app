@@ -20,8 +20,9 @@ import { attentionOf, fileBuckets, pathBucket, rankAttention } from '#shared/rev
 import type { ReviewNeeds } from '#shared/review/needs.ts'
 import { cleanProse, count, isSafePath, listed } from '#shared/review/prose.ts'
 import { PROSE_LIMIT, type NodeBucket, type Review, type ReviewFileContents, type ReviewNode } from '#shared/review/types.ts'
-import { STEP_IDS, type Effect, type Exposure, type HostedChecks, type Proof, type ReviewNode as EngineNode, type Undo, type Unit as EngineUnit } from '../../../packages/change-review/src/types.ts'
-import { applyCiPassed, checksPending } from '../../../packages/change-review/src/hosted-checks.ts'
+import { STEP_IDS, type ChangedFile, type CiPass, type Effect, type Exposure, type HostedChecks, type ModelCheck, type Proof, type ReviewNeeds as EngineNeeds, type ReviewNode as EngineNode, type TestRun, type Undo, type Unit as EngineUnit } from '../../../packages/change-review/src/types.ts'
+import { applyCiPassed, checksPending, hasBadConclusion, isStaleSuccessOverFailure, passedAtHead } from '../../../packages/change-review/src/hosted-checks.ts'
+import { needsFacts, reapplyNeedsCaps } from '../../../packages/change-review/src/needs.ts'
 import type { HostTree } from './code-hosts.ts'
 import { readEngineFacts, withEngineFacts } from './engine-facts.ts'
 import { engineNeeds } from './ratings.ts'
@@ -602,6 +603,8 @@ export interface AssessmentsOptions {
   git?: GitRun
   onChange?: () => void
   onStarting?: (target: ReviewTarget, head: string, base: string) => void
+  /** Called when refreshed hosted checks revoke prior CI credit or introduce a failure on a change review. Falls back to `onStarting`. */
+  onRevoked?: (target: ReviewTarget, head: string, base: string) => void
   explicitMerge?: (target: ReviewTarget, head: string) => boolean
   /** A run finished and its review is ready, with its summary and what it reviewed. Once for each run that finishes. */
   onReady?: (ready: { target: ReviewTarget; head: string; summary: AssessmentSummary; request?: AssessmentRequest }) => void
@@ -1247,24 +1250,91 @@ export class Assessments {
   }
 
   /**
-   * Hosted checks read again for a finished review made while its CI was still to come, written only once they settled
-   * or new ones came in. Its graph keeps them, and once CI passed at its commit each changed definition no test could
-   * answer for here becomes ci-passed, with the reasons and facts of the units that tell it (`applyCiPassed`). No model is
-   * asked. The units are written first, then the graph, each whole, so its ratings are read again after both. Answers
-   * whether anything was written.
+   * Hosted checks read again for a finished review, guarding against out-of-order stale successes overwriting newer
+   * failures while allowing reruns/failures/truncation/revocations to update an already-settled review. Recomputes
+   * units, `passed_in_ci`, and `graph.needs` (re-applying caps and `ProofDecision` with no model call), clears cached
+   * ratings, and withdraws stale recorded grades on revocation. Answers whether anything was written.
    */
   updateChecks(target: ReviewTarget, head: string, fresh: HostedChecks, files: readonly { path: string; status: string }[]): boolean {
     const folder = assessmentFolder(this.options.root, target, head)
-    const graph = readJson<{ head?: string; hostedChecks?: HostedChecks; nodes?: EngineNode[] }>(join(folder, 'graph.json'))
+    const graph = readJson<{
+      base?: string
+      head?: string
+      hostedChecks?: HostedChecks
+      heldBases?: string[]
+      nodes?: EngineNode[]
+      runs?: TestRun[]
+      passed_in_ci?: CiPass[]
+      checks?: 'once' | 'hosted'
+      model_checks?: ModelCheck[]
+      needs?: EngineNeeds
+    }>(join(folder, 'graph.json'))
     if (!graph || graph.head !== head || fresh.status !== 'available' || fresh.headSha !== head) return false
+    if (JSON.stringify(graph.hostedChecks ?? null) === JSON.stringify(fresh)) return false
+    if (isStaleSuccessOverFailure(graph.hostedChecks, fresh, head)) return false
     const settled = !checksPending(fresh)
     const more = fresh.checks.length > (graph.hostedChecks?.checks.length ?? 0)
-    if (!settled && !more) return false
+    const prevWasSettled = Boolean(graph.hostedChecks && !checksPending(graph.hostedChecks))
+    const degraded = hasBadConclusion(fresh, head) || fresh.truncated || (prevWasSettled && checksPending(fresh))
+    if (!settled && !more && !degraded) return false
+
+    const held = new Set((graph.heldBases ?? []).filter((sha): sha is string => typeof sha === 'string'))
     const written = readJson<{ units?: EngineUnit[] }>(join(folder, 'units.json'))
-    const { nodes, units, upgraded } = applyCiPassed({ nodes: graph.nodes ?? [], ...(written?.units ? { units: written.units } : {}), checks: fresh, head, files })
-    if (upgraded.length && written && units) writeWhole(join(folder, 'units.json'), JSON.stringify({ ...written, units }))
-    writeWhole(join(folder, 'graph.json'), JSON.stringify({ ...graph, hostedChecks: fresh, nodes }))
-    this.options.log?.(`Change review of ${reviewIdOf(target)} at ${head.slice(0, 7)}: its hosted checks came in${upgraded.length ? `, and ${count(upgraded.length, 'part')} became ci-passed` : ''}.`)
+    const prevNodes = graph.nodes ?? []
+    const { nodes, units, upgraded, revoked } = applyCiPassed({ nodes: prevNodes, ...(written?.units ? { units: written.units } : {}), checks: fresh, head, files, held })
+    const nodesChanged = upgraded.length > 0 || revoked.length > 0 || nodes.some((node, index) => node !== prevNodes[index])
+
+    let nextPassedInCi = graph.passed_in_ci
+    if (graph.passed_in_ci?.length || graph.checks === 'hosted' || graph.checks === 'once') {
+      const tracked = [...new Set([...(graph.passed_in_ci ?? []).map((entry) => entry.path), ...nodes.flatMap((node) => (node.tests ?? []).map((test) => test.path)), ...files.map((file) => file.path)])]
+      const stillPassed = passedAtHead(fresh, head, tracked, held).map(({ path, job, url }) => ({ path, job, url }))
+      nextPassedInCi = stillPassed.length ? stillPassed : undefined
+    }
+
+    let nextNeeds = graph.needs
+    if (graph.needs && (nodesChanged || hasBadConclusion(fresh, head) !== hasBadConclusion(graph.hostedChecks, head))) {
+      const changedFiles: ChangedFile[] = files.map((file) => ({
+        path: file.path,
+        status: (['added', 'modified', 'deleted', 'renamed', 'copied'].includes(file.status) ? file.status : 'modified') as ChangedFile['status'],
+        added: 0,
+        deleted: 0,
+        binary: false,
+      }))
+      const facts = needsFacts({
+        nodes,
+        runs: graph.runs ?? [],
+        passedInCi: nextPassedInCi ?? [],
+        files: changedFiles,
+        checks: graph.model_checks ?? [],
+        monitoring: graph.needs.monitoring === 'given',
+        ...(graph.needs.proofCoverage ? { proofCoverage: graph.needs.proofCoverage } : {}),
+      })
+      nextNeeds = reapplyNeedsCaps(graph.needs, facts, {
+        ...(typeof graph.base === 'string' ? { base: graph.base } : {}),
+        nodes,
+        ...(units ? { units } : written?.units ? { units: written.units } : {}),
+        runs: graph.runs ?? [],
+        checks: graph.model_checks ?? [],
+      })
+    }
+
+    if ((upgraded.length || revoked.length) && written && units) writeWhole(join(folder, 'units.json'), JSON.stringify({ ...written, units }))
+    const nextGraph: Record<string, unknown> = { ...graph, hostedChecks: fresh, nodes, ...(nextNeeds ? { needs: nextNeeds } : {}) }
+    if (nextPassedInCi) nextGraph.passed_in_ci = nextPassedInCi
+    else delete nextGraph.passed_in_ci
+    writeWhole(join(folder, 'graph.json'), JSON.stringify(nextGraph))
+    this.ratings.delete(this.key(target, head))
+
+    const newlyHeldOrRevoked = revoked.length > 0 || (hasBadConclusion(fresh, head) && !hasBadConclusion(graph.hostedChecks, head))
+    if (newlyHeldOrRevoked && target.kind === 'change' && typeof graph.base === 'string') {
+      ;(this.options.onRevoked ?? this.options.onStarting)?.(target, head, graph.base)
+    }
+
+    const partsNote = [
+      upgraded.length ? `${count(upgraded.length, 'part')} became ci-passed` : '',
+      revoked.length ? `${count(revoked.length, 'part')} lost ci-passed` : '',
+    ].filter(Boolean).join(', ')
+    this.options.log?.(`Change review of ${reviewIdOf(target)} at ${head.slice(0, 7)}: its hosted checks came in${partsNote ? `, and ${partsNote}` : ''}.`)
     return true
   }
 
@@ -1302,7 +1372,7 @@ export class Assessments {
     const sent = (graph as { notRated?: { tries?: unknown; why?: unknown } } | null | undefined)?.notRated
     const notRated = why ? (obsolete ? null : { tries: 0, why }) : typeof sent?.why === 'string' && Number.isInteger(sent.tries) ? { tries: sent.tries as number, why: sent.why.slice(0, 300) } : null
     const coverage = graph?.needs?.proofCoverage
-    const fresh = target.kind === 'change' && summary.storyBy === 'model' && !summary.carried && !sent && at <= summaryAt && summary.range?.head === head && graph?.head === head && graph.base === summary.range.base && rated?.head === head && rated.rate != null
+    const fresh = target.kind === 'change' && summary.storyBy === 'model' && !summary.carried && !sent && at <= summaryAt && summary.range?.head === head && graph?.head === head && graph.base === summary.range.base && rated?.head === head && rated.rate != null && rated.decision?.eligibility !== 'held'
     const needs = rated ? { ...rated, at: summary.at, ...(fresh && coverage ? { proofCoverage: coverage } : {}) } : null
     const read = { at, summaryAt, obsolete, unrun: why != null && !obsolete, base: summary.range?.base ?? graph?.base, head: summary.range?.head ?? graph?.head, needs, notRated }
     this.ratings.set(key, read)

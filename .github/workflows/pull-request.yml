@@ -3,6 +3,10 @@ name: Pull request checks
 on:
   pull_request:
 
+concurrency:
+  group: pull-request-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -13,8 +17,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # test:ci is the test suite with more time per test and fewer files at once, for GitHub's slower runners.
-        check: [test:ci, typecheck]
+        # test:ci runs the root app suites; package shards run in parallel so change-review and Hobkin review/proof/work/yolo CLI suites stay fast and covered.
+        check: [test:ci, test:ci:change-review, test:ci:hobkin-review, test:ci:hobkin-work-1, test:ci:hobkin-work-2, typecheck]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

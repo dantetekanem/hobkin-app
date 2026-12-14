@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { initialize } from '../src/cli/config.mjs';
 import { runWorkCommand } from '../src/cli/work/commands.mjs';
+import { acceptanceCriteria, passedCriteria } from '../src/cli/work/controls.mjs';
 import { chooseProject, fileItem, readItems } from '../src/cli/work/store.mjs';
 import { branched, git, repository } from './helpers/work-fixture.mjs';
 
@@ -93,4 +94,77 @@ test('adopting a branch for a stored issue cannot bypass its acceptance checklis
 test('a bounded report without an explicit checklist remains admissible', async t => {
   const { report } = setup(t);
   assert.equal((await report({ state: 'done', summary: 'No change needed.', proof: 'The reproduction passed.' })).state, 'done');
+});
+
+test('two equal-text criteria with IDs (A1, A2) or unnamed bullets stay distinct and both must pass', async t => {
+  const identifiedBrief = 'Fix empty sums.\n\nAcceptance criteria:\n- A1. Returns zero\n- A2. Returns zero';
+  assert.deepEqual(acceptanceCriteria(identifiedBrief), ['A1. Returns zero', 'A2. Returns zero']);
+
+  const { report, checkout } = setup(t, identifiedBrief);
+  const branch = 'hobkin/fix-zero';
+  branched(checkout, branch, 'zero.txt');
+  const head = git(checkout, 'rev-parse', branch);
+
+  // Bare un-prefixed criterion satisfies neither A1 nor A2.
+  assert.equal((await report({
+    state: 'branch', branch,
+    acceptance: { head, checks: [{ criterion: 'Returns zero', status: 'passed', evidence: 'bun test test/zero.test.mjs: 1 pass' }] },
+  })).state, 'open');
+
+  // Passing only A1 still leaves A2 unproved.
+  const onlyA1 = await report({
+    state: 'branch', branch,
+    acceptance: { head, checks: [{ criterion: 'A1. Returns zero', status: 'passed', evidence: 'bun test test/zero.test.mjs: A1 passed (0)' }] },
+  });
+  assert.equal(onlyA1.state, 'open');
+  assert.match(onlyA1.left, /A2\. Returns zero/);
+
+  // Passing both A1 and A2 with substantive evidence completes.
+  const both = await report({
+    state: 'branch', branch,
+    acceptance: {
+      head,
+      checks: [
+        { criterion: 'A1. Returns zero', status: 'passed', evidence: 'bun test test/zero.test.mjs: empty array returned 0' },
+        { criterion: 'A2. Returns zero', status: 'passed', evidence: 'bun test test/zero.test.mjs: whitespace string returned 0' },
+      ],
+    },
+  });
+  assert.equal(both.state, 'branch');
+
+  // Two equal unnamed bullets are NOT collapsed either: 1 report leaves 1 unproved, 2 reports pass.
+  const unnamedBrief = 'Acceptance criteria:\n- [ ] Returns zero\n- [ ] Returns zero';
+  assert.deepEqual(acceptanceCriteria(unnamedBrief), ['Returns zero', 'Returns zero']);
+  assert.equal(passedCriteria(['Returns zero', 'Returns zero'], {
+    checks: [{ criterion: 'Returns zero', status: 'passed', evidence: 'bun test test/zero.test.mjs passed case 1' }],
+  }).length, 1);
+  assert.equal(passedCriteria(['Returns zero', 'Returns zero'], {
+    checks: [
+      { criterion: 'Returns zero', status: 'passed', evidence: 'bun test test/zero.test.mjs passed case 1' },
+      { criterion: 'Returns zero', status: 'passed', evidence: 'bun test test/zero.test.mjs passed case 2' },
+    ],
+  }).length, 2);
+});
+
+test('vacuous or trivial acceptance evidence is rejected while substantive evidence passes', async t => {
+  const { report, checkout } = setup(t, 'Fix login.\n\nAcceptance criteria:\n- [ ] Rejects invalid token');
+  const branch = 'hobkin/fix-token';
+  branched(checkout, branch, 'auth.txt');
+  const head = git(checkout, 'rev-parse', branch);
+
+  for (const vacuous of ['', '   ', 'ok', 'OK', 'ok.', 'yes', 'done', 'pass', 'passed', 'lgtm', 'works', 'checked', 'verified', 'all good', 'looks good', 'it works', 'tests passed', 'implemented', '✓']) {
+    const res = await report({
+      state: 'branch',
+      branch,
+      acceptance: { head, checks: [{ criterion: 'Rejects invalid token', status: 'passed', evidence: vacuous }] },
+    });
+    assert.equal(res.state, 'open', `vacuous evidence ${JSON.stringify(vacuous)} must be rejected`);
+  }
+
+  const substantive = await report({
+    state: 'branch',
+    branch,
+    acceptance: { head, checks: [{ criterion: 'Rejects invalid token', status: 'passed', evidence: 'bun test test/auth.test.mjs: invalid token returned 401' }] },
+  });
+  assert.equal(substantive.state, 'branch');
 });

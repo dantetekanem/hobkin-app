@@ -1,10 +1,13 @@
 import { ChevronRight, CircleHelp } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { useStore } from 'zustand'
 import type { ReviewStatus } from '#shared/review/status.ts'
 import { Markdown } from '@/features/chat/markdown.ts'
 import { useSession, useSessionStore } from '../state/context.tsx'
 import { useModelRows } from '../story/use-model-checks.ts'
-import { AskLink } from './AskLink.tsx'
+import { AskLink, InvestigationLink } from './AskLink.tsx'
+import { startInvestigation, type AskReview } from './ask.ts'
+import { investigationRevision, primaryDecision, unitInvestigationScope, type PrimaryDecision } from './investigate.ts'
 import { InlineCode } from './InlineCode.tsx'
 import { ModelChecks } from './ModelChecks.tsx'
 import { ratingsOf, scoresLine } from './needs.ts'
@@ -15,6 +18,42 @@ import type { UnitMatter, WhatMatters as Matters } from './sidebar.ts'
 const HEADING = 'font-heading text-[12.5px] font-semibold tracking-[0.06em] text-muted-foreground uppercase'
 /** How many units show before "more", so the panel stays short. */
 const SHOWN = 4
+const ACTION = 'rv-matter min-h-7 rounded-md px-2 font-heading text-[13px] font-semibold'
+
+function DecisionBanner({ decision, ask }: { decision: PrimaryDecision; ask: AskReview | null }) {
+  const store = useSessionStore()
+  const ledger = useSession((session) => session.investigations)
+  const { primaryAction: action, scope, evidenceTarget: target } = decision
+  const entry = useStore(ledger, (state) => state.entries.findLast((attempt) => !attempt.stale && attempt.scopeKey === scope.key && attempt.actionId === action?.actionId))
+  const viewEvidence = () => {
+    const session = store.getState()
+    if (!target) return
+    if ('node' in target) session.reach(target.node)
+    else {
+      const step = session.view.stepOf[target.step]
+      if (step != null) session.goTo(step)
+    }
+  }
+  const inFlight = entry?.state === 'in-flight'
+  const retry = entry?.state === 'cancelled' || entry?.state === 'failed'
+  return (
+    <section aria-label="Priority decision" data-verdict={decision.verdict} className="flex flex-col gap-1 rounded-lg border border-border bg-secondary/50 px-2.5 py-2">
+      <h3 className={`font-heading text-[14px] font-semibold leading-snug ${decision.verdict === 'hold' ? 'text-warn-fg' : ''}`}>{decision.headline}</h3>
+      <p className="text-[13px] leading-snug text-muted-foreground">{decision.observed}</p>
+      {entry?.state === 'answered' ? <p role="status" className="text-xs text-muted-foreground">Sent to the review agent · not verified evidence</p> : null}
+      {entry?.state === 'failed' ? <p role="status" className="text-xs text-muted-foreground">{entry.error}</p> : null}
+      {entry?.state === 'cancelled' ? <p role="status" className="text-xs text-muted-foreground">Cancelled here; the agent may still receive it.</p> : null}
+      <div className="-mx-1 flex flex-wrap items-center gap-1">
+        {ask && action ? <button type="button" data-stop className={`${ACTION} bg-secondary`}
+          onClick={() => inFlight ? ledger.getState().cancel(entry.request) : startInvestigation(store, scope, action.actionId, ask)}>
+          {inFlight ? 'Cancel investigation' : retry ? `Retry · ${action.label}` : action.label}
+        </button> : null}
+        {target ? <button type="button" data-stop className={`${ACTION} text-muted-foreground`} onClick={viewEvidence}>View evidence</button> : null}
+        {ask ? <InvestigationLink key={`${scope.revision}:${scope.key}`} scope={scope} ask={ask} /> : null}
+      </div>
+    </section>
+  )
+}
 
 /**
  * Under the panel's header, the same on every step (the user, 2026-11-12: "Sidebar should be a constant explanation
@@ -25,12 +64,16 @@ const SHOWN = 4
  * canvas. For a hobkin change, each TLA+ model and what TLC said of it at the reviewed head sits under what it does,
  * each opening its run.
  */
-export function WhatMatters({ matters, ask, status }: { matters: Matters; ask: ((text: string) => Promise<boolean>) | null; status: ReviewStatus | null }) {
+export function WhatMatters({ matters, ask, status }: { matters: Matters; ask: AskReview | null; status: ReviewStatus | null }) {
   const store = useSessionStore()
   const [whole, setWhole] = useState(false)
   const models = useModelRows()
   const mode = useSession((session) => session.mode)
-  const head = useSession((session) => session.review.change.head)
+  const review = useSession((session) => session.review)
+  const steps = useSession((session) => session.view.story)
+  const { head, base } = review.change
+  const investigate = status?.stale || (status?.head && status.head !== head) || (status?.startsAt && status.startsAt !== base) ? null : ask
+  const decision = useMemo(() => primaryDecision(review, matters, status, steps), [review, matters, status, steps])
   const assessment = status?.assessment?.state
   const underWay = status?.state === 'preparing' || assessment === 'queued' || assessment === 'running'
   const { yours, hobkins } = useMemo(() => ratingsOf(status, head), [status, head])
@@ -45,6 +88,7 @@ export function WhatMatters({ matters, ask, status }: { matters: Matters; ask: (
 
   return (
     <section aria-label="What matters" className="flex flex-col gap-2.5 border-t border-border px-4 pt-3 pb-3">
+      {decision ? <DecisionBanner decision={decision} ask={investigate} /> : null}
       <ScoresLine line={line} />
 
       {shows.does && does ? (
@@ -91,6 +135,7 @@ export function WhatMatters({ matters, ask, status }: { matters: Matters; ask: (
                     </span>
                   </button>
                   <AskLink iconOnly words={unit.asks} ask={ask} />
+                  {investigate ? <InvestigationLink key={investigationRevision(review)} iconOnly scope={unitInvestigationScope(review, unit, steps)} ask={investigate} /> : null}
                 </li>
               )
             })}

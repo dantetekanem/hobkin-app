@@ -12,9 +12,20 @@ function checkProgress(item, head, before) {
     plan = [...new Set(acceptance.checks.map(row => row?.criterion).filter(name => typeof name === 'string' && name.trim()))];
   }
   const previous = before && head === before.head ? before.passed ?? [] : [];
-  const passed = new Set(previous);
-  for (const check of passedCriteria(assigned.length ? assigned : plan, acceptance)) passed.add(check);
-  return { advanced: passed.size > previous.length, passed: [...passed], ...(plan.length ? { plan } : {}) };
+  const current = passedCriteria(assigned.length ? assigned : plan, acceptance);
+  const counts = list => {
+    const map = new Map();
+    for (const entry of list) map.set(entry, (map.get(entry) ?? 0) + 1);
+    return map;
+  };
+  const prevCounts = counts(previous);
+  const nextCounts = counts(current);
+  const passed = [...previous];
+  for (const [check, count] of nextCounts) {
+    const extra = count - (prevCounts.get(check) ?? 0);
+    for (let i = 0; i < extra; i += 1) passed.push(check);
+  }
+  return { advanced: passed.length > previous.length, passed, ...(plan.length ? { plan } : {}) };
 }
 
 function checkpointRecord({ waiting, reported, repeated }) {

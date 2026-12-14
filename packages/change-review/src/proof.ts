@@ -520,9 +520,20 @@ const ENDING_OF_LANGUAGE: Record<string, string> = { ruby: '.rb', javascript: '.
 /** A file's ending, or the one its language goes by when its name has none. */
 const endingOf = (path: string, language?: string): string => extname(path) || ENDING_OF_LANGUAGE[language ?? ''] || ''
 
-/** Script files a probe can be checked in. JSX has no parser here. */
+/** Script files a probe can be checked in. JSX has no probe body rewriter here. */
 const PROBED_SCRIPTS = new Set(['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts'])
-const TYPESCRIPT = new Set(['.ts', '.mts', '.cts'])
+
+export type ScriptLoader = 'js' | 'jsx' | 'ts' | 'tsx'
+const SCRIPT_LOADERS: Record<string, ScriptLoader> = {
+  '.js': 'js',
+  '.mjs': 'js',
+  '.cjs': 'js',
+  '.jsx': 'jsx',
+  '.ts': 'ts',
+  '.mts': 'ts',
+  '.cts': 'ts',
+  '.tsx': 'tsx',
+}
 
 /**
  * The file with the definition in lines `node.lines` made to fail as soon as it runs: its body becomes one failing
@@ -741,22 +752,45 @@ process.stdin.on('end', () => {
 })
 `
 
-async function scriptsParse(typescript: boolean, texts: string[]): Promise<boolean[] | null> {
-  const node = proofNode()
-  if (!node) return null
-  const run = await runProgram(node, ['--experimental-vm-modules', '--no-warnings', '-e', SCRIPT_CHECK], {
-    cwd: tmpdir(),
-    env: { PATH: process.env.PATH ?? '' },
-    timeoutMs: CHECK_TIMEOUT_MS,
-    input: JSON.stringify({ typescript, texts }),
-  })
-  if (!run.started || run.code !== 0) return null
+/** Pure syntax-only JS/TS/JSX/TSX parse check using Bun's built-in transpiler (zero code execution). */
+export function bunScriptsParse(loader: ScriptLoader, texts: readonly string[]): boolean[] | null {
+  const BunRuntime = (globalThis as { Bun?: { Transpiler?: new (options: { loader: ScriptLoader }) => { transformSync(code: string): string } } }).Bun
+  if (typeof BunRuntime?.Transpiler !== 'function') return null
   try {
-    const answer: unknown = JSON.parse(run.stdout.toString('utf8'))
-    return Array.isArray(answer) && answer.length === texts.length && answer.every((item) => typeof item === 'boolean') ? answer : null
+    const transpiler = new BunRuntime.Transpiler({ loader })
+    return texts.map((text) => {
+      try {
+        transpiler.transformSync(text)
+        return true
+      } catch {
+        return false
+      }
+    })
   } catch {
     return null
   }
+}
+
+async function scriptsParse(loader: ScriptLoader, texts: string[]): Promise<boolean[] | null> {
+  if (loader === 'jsx' || loader === 'tsx') return bunScriptsParse(loader, texts)
+  const node = proofNode()
+  if (node) {
+    const run = await runProgram(node, ['--experimental-vm-modules', '--no-warnings', '-e', SCRIPT_CHECK], {
+      cwd: tmpdir(),
+      env: { PATH: process.env.PATH ?? '' },
+      timeoutMs: CHECK_TIMEOUT_MS,
+      input: JSON.stringify({ typescript: loader === 'ts', texts }),
+    })
+    if (run.started && run.code === 0) {
+      try {
+        const answer: unknown = JSON.parse(run.stdout.toString('utf8'))
+        if (Array.isArray(answer) && answer.length === texts.length && answer.every((item) => typeof item === 'boolean')) return answer
+      } catch {
+        // Fall through to Bun's pure syntax transpiler when available.
+      }
+    }
+  }
+  return bunScriptsParse(loader, texts)
 }
 
 async function rubyParses(texts: string[]): Promise<boolean[] | null> {
@@ -769,12 +803,12 @@ async function rubyParses(texts: string[]): Promise<boolean[] | null> {
   return answers
 }
 
-/** The parse check this package has: JavaScript and TypeScript through node, Ruby through `ruby -c`. */
+/** The parse check this package has: JavaScript and TypeScript through trusted node or Bun's syntax-only transpiler, Ruby through `ruby -c`. */
 export const checkParses: ParseCheck = async (path, original, changed, language) => {
   const ending = endingOf(path, language)
   let verdict: boolean[] | null = null
   if (ending === '.rb') verdict = await rubyParses([original, changed])
-  else if (PROBED_SCRIPTS.has(ending)) verdict = await scriptsParse(TYPESCRIPT.has(ending), [original, changed])
+  else if (ending in SCRIPT_LOADERS) verdict = await scriptsParse(SCRIPT_LOADERS[ending]!, [original, changed])
   if (!verdict) return `nothing here can check that ${path} still parses.`
   if (!verdict[0]) return `${path} does not parse here as it is, so a changed copy cannot be checked.`
   if (!verdict[1]) return `the changed ${path} would not parse.`
@@ -1542,7 +1576,7 @@ interface Mutated {
 }
 
 /** A node's file ready to be changed and put back: read, mutated and checked to still parse. `why` when it cannot be. */
-async function mutate({ runner, repo, head, node, diffs, parses }: Mutating, mutation: 'probe' | 'revert'): Promise<Mutated | { why: string }> {
+async function mutate({ runner, repo, head, node, diffs, parses }: Mutating, mutation: 'probe' | 'revert'): Promise<Mutated | { why: string; parseUnavailable?: boolean }> {
   const file = resolve(runner.cwd, node.path)
   try {
     // Written only where it is: a plain file, inside the checkout even once every link on the way is followed.
@@ -1559,7 +1593,7 @@ async function mutate({ runner, repo, head, node, diffs, parses }: Mutating, mut
   const changed = mutation === 'probe' ? probeNode(text, node) : revertNode(text, node.lines, diffs.find((diff) => diff.path === node.path))
   if ('why' in changed) return changed
   const unsafe = await parses(node.path, text, changed.text, node.language)
-  if (unsafe) return { why: unsafe }
+  if (unsafe) return { why: unsafe, parseUnavailable: true }
 
   const runWith = async (mutated: string, tests: readonly TestCandidate[], kind: TestRun['kind']): Promise<Ran> => {
     let ran: Ran
@@ -1620,7 +1654,10 @@ async function proveNode({
       fallback = reason
     }
   }
-  if ('why' in made) return { answer: unknown(`could not ${mutation === 'probe' ? 'make it throw' : 'put it back to base'}: ${made.why}`) }
+  if ('why' in made) {
+    const action = mutation === 'probe' ? 'make it throw' : 'put it back to base'
+    return { answer: unknown(made.parseUnavailable ? `could not ${action} (parser unavailable; review held): ${made.why}` : `could not ${action}: ${made.why}`) }
+  }
   const { text, runWith } = made
   const ran = await runWith(made.changed, passing, fallback ? 'reach' : mutation)
   if ('stopped' in ran) return ran

@@ -14,6 +14,7 @@ import { deployAnswer, type DeployAnswer } from './answer.ts'
 import { blindActions, runBlindCheck } from './blind.ts'
 import { DEFAULT_CONFIG, entryKindOf, isLifecycleTestPath, isNotRequestPath, rx, type ReviewConfig } from './config.ts'
 import { changesCode, curate, type Layout, NOT_MAPPED, standsAloneIn } from './curate.ts'
+import { evaluateProofDecision, type ProofDecision } from './decision.ts'
 import { type EntriesOutcome, type EntriesSearch, type EntryAbove, searchEntriesAbove } from './entries.ts'
 import { type EntryTestSearch, type EntryTestsOutcome, searchEntryTests } from './entrytests.ts'
 import { deriveFacts, goneAtHead, guardsPutOn, type CallerSite } from './facts.ts'
@@ -161,6 +162,8 @@ export interface ReviewChangeResult {
   answer: DeployAnswer
   /** The user's five questions answered, capped by the facts, at the review's head (spec 058). Absent: not rated. */
   needs?: ReviewNeeds
+  /** Deterministic risk, proof, and eligibility decision for this review. */
+  decision: ProofDecision
   /** Set when the ratings are not all there after the tries, with how many and why (spec 063). `needs` then holds only those given. */
   notRated?: NotRated
 }
@@ -637,12 +640,15 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   /** The user's questions answered, once the Reviewer answered and the levels are final. */
   let needs: ReviewNeeds | undefined
   let notRated: NotRated | undefined
+  /** The bases merged by CI PR-merge jobs that `head` already holds, persisted for check refreshes. */
+  let held = new Set<string>()
   const graphOf = (list: ReviewNode[]): Graph => ({
     schema: 'review-graph/1',
     range: triage.range,
     base,
     head,
     hostedChecks,
+    ...(held.size ? { heldBases: [...held] } : {}),
     model_checks: modelChecks,
     nodes: list,
     edges,
@@ -826,9 +832,8 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   }
   const referenceTests = new Set(nodes.flatMap((node) => node.reference_sites?.filter((site) => site.context.length && isTestPath(site.path)).map((site) => site.path) ?? []))
   // What CI already ran and passed on this commit's own content, of the test files the proof would run at head (spec 098).
-  // It is read only where the project's checks are not all run again: otherwise the proof is asked as it always was. A
-  // job that tested a pull request's merge counts only where this commit holds the base it merged.
-  const held = checksMode === 'again' ? new Set<string>() : await heldBases(cwd, head, hostedChecks)
+  // A job that tested a pull request's merge counts only where this commit holds the base it merged.
+  held = await heldBases(cwd, head, hostedChecks)
   const leftToCi = (): Pick<ProofRequest, 'checks' | 'ciPassed'> => {
     if (checksMode === 'again') return {}
     const asked = [...new Set([...Object.values(candidates).flatMap((found) => found.map((candidate) => candidate.path)), ...changedTests, ...referenceTests])]
@@ -906,9 +911,9 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
       node.extras.offPathProven = (candidates[node.id] ?? []).some((candidate) => candidate.lifecycle && !candidate.changed && answer.stillPass.includes(candidate.path))
     }
   }
-  // CI that passed at this exact commit, with a test file in the change, says tests ran where no local test could
-  // answer: such a part is `ci-passed`, never more than that.
-  for (const [index, node] of applyCiPassed({ nodes, checks: hostedChecks, head, files: meta.files }).nodes.entries()) nodes[index] = node
+  // Strict CI receipts at this exact commit say tests ran where no local test could answer:
+  // such a part is `ci-passed`, never more than that.
+  for (const [index, node] of applyCiPassed({ nodes, checks: hostedChecks, head, files: meta.files, held }).nodes.entries()) nodes[index] = node
   // The model checks are proof too: of a model's own lines, and words beside the level of each file it models.
   if (options.checkModel) await checkMissingModels(pairs, { cwd, head, changed: changedPaths, signal }, modelChecks, options.checkModel,
     (done, line) => tracker.tick('map-proof', provable.length + done, `map-proof: ${line}`), problems)
@@ -1137,19 +1142,23 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
         return 'value' in asked ? { text: asked.value } : asked
       }
     : undefined
+  const finalFacts = measuredNeeds()
+  const decisionContext = { base, nodes: applied.nodes, units: units.units, runs: proof.runs, checks: modelChecks }
   const rating = await rateNeeds({
     ...(answered ? { answered } : {}),
-    facts: measuredNeeds(),
+    facts: finalFacts,
     head,
     review: story,
     ...(options.monitoring?.length ? { monitoring: options.monitoring } : {}),
     tries: options.ratingTries ?? DEFAULT_RATING_TRIES,
     ...(askRatings ? { ask: askRatings } : {}),
     locations: placesIn(applied.nodes),
+    decisionContext,
     problems: dropped,
   })
   needs = rating.needs
   notRated = rating.notRated
+  const decision = needs?.decision ?? evaluateProofDecision({ head, facts: finalFacts, ...decisionContext })
   const answer = deployAnswer(units.units, words.answer, modelChecks, changesOnlyModels(changedPaths, modelPaths) ? { models: changedPaths } : undefined)
   const completeReview = scanned.ok && !scan.coverage.truncated && storyBy === 'model' && blind.ran && !blind.openQuestions.length && answer.deploy === 'safe'
   if (completeReview && needs?.kind === 'state-machine' && !needs.missing && !notRated && proofCoverage) needs = { ...needs, proofCoverage }
@@ -1162,7 +1171,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   } else {
     tracker.skip('confirm-ratings', notRated?.why ?? 'the review already has its required ratings')
   }
-  return { triage, graph, units, story, blind, rejected: applied.rejected, problems, progress: tracker.progress(), storyBy, answer, ...(needs ? { needs } : {}), ...(notRated ? { notRated } : {}) }
+  return { triage, graph, units, story, blind, rejected: applied.rejected, problems, progress: tracker.progress(), storyBy, answer, decision, ...(needs ? { needs } : {}), ...(notRated ? { notRated } : {}) }
 }
 
 /** What the blind check leaves on the units: its questions, each on the unit it was asked of. It changes no level. */

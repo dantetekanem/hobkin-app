@@ -14,6 +14,7 @@ import { bindNoteDraft, draftMatches, countNotes, noteTarget, type Note, type No
 import { commitDigits, NO_DIGITS, pressDigit } from '../story/digits.ts'
 import { goBack, goForward, NO_HISTORY, recordFocus, type FocusEntry, type FocusHistory } from '../story/history.ts'
 import type { PendingAsk } from '../panel/ask.ts'
+import { investigationRevision, type InvestigationAction, type InvestigationEntry } from '../panel/investigate.ts'
 import { backToStep, focusGroup, focusNode, focusOf, goToStep, leaveFocus, offPath, progressOf, restoreStoryVisits, startStory, stepFrom, type Fresh, type Moved, type StoryState } from '../story/story.ts'
 import { modeStart, type ReviewMode } from '../story/mode.ts'
 import { pickTravel, type Travel } from '../story/travel.ts'
@@ -79,6 +80,7 @@ export interface Session {
   history: FocusHistory
   /** What the reviewer sent hobkin from this review, the newest last, and where each stands. */
   asks: readonly PendingAsk[]
+  investigations: StoreApi<InvestigationLedger>
   /** The notes panel on the canvas: the notes about a node, or taken on a step, read beside the node. Null when closed. */
   notesShown: NotesShown | null
   /** The card of folded tests whose tests are listed under it. Null when none is. */
@@ -274,6 +276,59 @@ export interface Session {
    * on its first. The camera frames where they are again, and nothing draws in again.
    */
   adopt(review: Review): void
+}
+
+interface InvestigationLedger {
+  entries: readonly InvestigationEntry[]
+  adopt(review: Review): void
+  begin(review: Review, scopeKey: string, actionId: InvestigationAction): { request: number; started: boolean } | null
+  active(request: number): boolean
+  cancel(request: number): boolean
+  settle(request: number, outcome: 'answered' | { error: string }): void
+}
+
+/** Keep attempts across canvas remounts, but not on disk or in note drafts. Partition by memory and review host. */
+const ledgers = new WeakMap<StoreApi<MemoryState>, Map<string, StoreApi<InvestigationLedger>>>()
+function investigationsFor(review: Review, memory: StoreApi<MemoryState>): StoreApi<InvestigationLedger> {
+  let byReview = ledgers.get(memory)
+  if (!byReview) { byReview = new Map(); ledgers.set(memory, byReview) }
+  const key = JSON.stringify([(review as Review & { memoryScope?: string }).memoryScope, review.id])
+  const kept = byReview.get(key)
+  if (kept) { kept.getState().adopt(review); return kept }
+  let revision = investigationRevision(review)
+  let requested = 0
+  const ledger = createStore<InvestigationLedger>()((set, get) => ({
+    entries: [],
+    adopt: (next) => {
+      const now = investigationRevision(next)
+      if (now === revision) return
+      revision = now
+      set({ entries: get().entries.map((entry) => entry.stale ? entry : {
+        ...entry, stale: true, archivedForHead: entry.head, state: entry.state === 'in-flight' ? 'cancelled' : entry.state,
+      }) })
+    },
+    begin: (current, scopeKey, actionId) => {
+      if (investigationRevision(current) !== revision) return null
+      const entries = get().entries
+      const existing = entries.find((entry) => !entry.stale && entry.scopeKey === scopeKey && entry.actionId === actionId && entry.state === 'in-flight')
+      if (existing) return { request: existing.request, started: false }
+      const request = ++requested
+      set({ entries: [...entries, { request, reviewId: current.id, head: current.change.head, scopeKey, actionId, state: 'in-flight' }] })
+      return { request, started: true }
+    },
+    active: (request) => get().entries.some((entry) => entry.request === request && !entry.stale && entry.state === 'in-flight'),
+    cancel: (request) => {
+      if (!get().active(request)) return false
+      set({ entries: get().entries.map((entry) => entry.request === request ? { ...entry, state: 'cancelled' } : entry) })
+      return true
+    },
+    settle: (request, outcome) => {
+      if (!get().active(request)) return
+      set({ entries: get().entries.map((entry) => entry.request !== request ? entry : typeof outcome === 'string' ? { ...entry, state: outcome } : { ...entry, state: 'failed', error: outcome.error }) })
+    },
+  }))
+  byReview.set(key, ledger)
+  return ledger
 }
 
 /** The node whose code a focus opens: the first that points at lines. */
@@ -542,6 +597,7 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
       pendingDigits: '',
       history: back ? back.history : NO_HISTORY,
       asks: [],
+      investigations: investigationsFor(review, memory),
       notesShown: null,
       opened: null,
       mode: firstMode,
@@ -1044,6 +1100,7 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
         const before = get()
         const was = before.view.story[before.story.step]?.id
         review = next
+        const investigations = investigationsFor(review, memory)
         marks = marksOf(review.nodes)
         shownMarks = memory.getState().of(review).seen
         const view = viewNow()
@@ -1074,6 +1131,7 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
         memory.getState().saveProgress(review, progressOf(view, story), seen.size)
         set({
           review,
+          investigations,
           fold,
           reviewOpened: memory.getState().of(review).opened,
           seen,

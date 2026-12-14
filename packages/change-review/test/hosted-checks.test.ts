@@ -1,16 +1,28 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { CiJob } from '../src/ci-receipts.ts'
-import { applyCiPassed, checksPending, ciPassedAtHead, passedAtHead, receiptsAtHead } from '../src/hosted-checks.ts'
+import { applyCiPassed, checksPending, ciPassedAtHead, hasBadConclusion, isStaleSuccessOverFailure, passedAtHead, receiptsAtHead } from '../src/hosted-checks.ts'
 import { applyRiskEvents } from '../src/risk.ts'
 import type { HostedChecks, ReviewNode, Unit } from '../src/types.ts'
 
 const HEAD = 'a'.repeat(40)
 const OTHER = 'b'.repeat(40)
+const BASE = 'c'.repeat(40)
+const MERGED = 'd'.repeat(40)
+const URL = 'https://github.com/o/r/actions/runs/1/job/7'
 
 type Check = HostedChecks['checks'][number]
 const check = (name: string, conclusion: string | null = 'success', status = conclusion === null ? 'in_progress' : 'completed'): Check => ({ name, status, conclusion, headSha: HEAD })
 const hosted = (checks: Check[], more: Partial<HostedChecks> = {}): HostedChecks => ({ status: 'available', headSha: HEAD, checks, truncated: false, ...more })
+const job = (
+  name: string,
+  conclusion: string | null,
+  files: CiJob['files'],
+  wholeSuites: CiJob['wholeSuites'] = [],
+  tested: Pick<CiJob, 'merge' | 'mergeHead' | 'mergeBase' | 'checkedOut'> = { merge: false, checkedOut: HEAD },
+  url = `${URL}/${name}`,
+): CiJob => ({ name, url, conclusion, files, wholeSuites, ...tested })
+const ran = (path: string, outcome: 'passed' | 'failed' = 'passed') => ({ path, outcome })
 
 describe('ciPassedAtHead', () => {
   it('passes when every required CI check succeeded at the reviewed commit, whatever else is still running', () => {
@@ -53,10 +65,35 @@ describe('checksPending', () => {
   })
 })
 
+describe('hasBadConclusion and isStaleSuccessOverFailure', () => {
+  it('rejects out-of-order stale successes overwriting a newer failure while allowing genuine newer reruns', () => {
+    const failed = hosted([check('Tests', 'failure'), check('Lint', 'success')], {
+      ci: [job('Tests', 'failure', [ran('test/total.test.js', 'failed')], [], { merge: false, checkedOut: HEAD }, 'https://github.com/o/r/actions/runs/20/job/200')],
+    })
+    assert.equal(hasBadConclusion(failed, HEAD), true)
+
+    const fewerChecks = hosted([check('Tests', 'success')])
+    assert.equal(isStaleSuccessOverFailure(failed, fewerChecks, HEAD), true, 'fewer checks cannot overwrite failure')
+
+    const pendingAgain = hosted([check('Tests', null), check('Lint', 'success')])
+    assert.equal(isStaleSuccessOverFailure(failed, pendingAgain, HEAD), true, 'pending snapshot cannot overwrite failure')
+
+    const olderStamp = hosted([check('Tests', 'success'), check('Lint', 'success')], {
+      ci: [job('Tests', 'success', [ran('test/total.test.js')], [], { merge: false, checkedOut: HEAD }, 'https://github.com/o/r/actions/runs/10/job/100')],
+    })
+    assert.equal(isStaleSuccessOverFailure(failed, olderStamp, HEAD), true, 'older job stamp cannot overwrite failure')
+
+    const sameCountNoCi = hosted([check('Tests', 'success'), check('Lint', 'success')])
+    assert.equal(isStaleSuccessOverFailure(failed, sameCountNoCi, HEAD), true, 'same check count without newer run cannot overwrite failure')
+
+    const newerRerun = hosted([check('Tests', 'success'), check('Lint', 'success')], {
+      ci: [job('Tests', 'success', [ran('test/total.test.js')], [], { merge: false, checkedOut: HEAD }, 'https://github.com/o/r/actions/runs/21/job/210')],
+    })
+    assert.equal(isStaleSuccessOverFailure(failed, newerRerun, HEAD), false, 'strictly newer completed run is allowed')
+  })
+})
+
 describe('receiptsAtHead', () => {
-  const URL = 'https://github.com/o/r/actions/runs/1/job/7'
-  const job = (name: string, conclusion: string | null, files: CiJob['files'], wholeSuites: CiJob['wholeSuites'] = [], tested: Pick<CiJob, 'merge' | 'mergeHead' | 'mergeBase' | 'checkedOut'> = { merge: false, checkedOut: HEAD }): CiJob => ({ name, url: `${URL}/${name}`, conclusion, files, wholeSuites, ...tested })
-  const ran = (path: string, outcome: 'passed' | 'failed' = 'passed') => ({ path, outcome })
   const TESTS = ['test/total.test.js', 'test/tax.test.js', 'test/models/cart_test.rb']
   const green = hosted([check('test')], { ci: [job('test', 'success', [ran('test/total.test.js')])] })
 
@@ -65,23 +102,20 @@ describe('receiptsAtHead', () => {
   })
 
   it('takes only a file a log names: a whole suite that passed names none, and can leave folders or packages out', () => {
-    // `rails test` leaves out test/system, and `bun test` in one package says nothing of another's.
     const suite = hosted([check('rails'), check('bun')], { ci: [job('rails', 'success', [], ['minitest']), job('bun', 'success', [], ['script'])] })
     assert.deepEqual(receiptsAtHead(suite, HEAD, [...TESTS, 'test/system/checkout_test.rb']), [])
   })
 
   it('lets a pass stand only when every CI check at the commit completed and none ended badly, since a job whose log was not read could have failed it', () => {
-    const ran = job('test', 'success', [{ path: 'test/total.test.js', outcome: 'passed' }])
+    const passedJob = job('test', 'success', [{ path: 'test/total.test.js', outcome: 'passed' }])
     for (const [other, why] of [[check('lint', 'failure'), 'another check failed'], [check('e2e', 'cancelled'), 'another check was cancelled'], [check('e2e', null), 'another check is still running']] as const) {
-      assert.deepEqual(receiptsAtHead(hosted([check('test'), other], { ci: [ran] }), HEAD, TESTS), [], why)
+      assert.deepEqual(receiptsAtHead(hosted([check('test'), other], { ci: [passedJob] }), HEAD, TESTS), [], why)
     }
-    assert.equal(passedAtHead(hosted([check('test'), check('lint'), check('reviews', null)], { ci: [ran] }), HEAD, TESTS).length, 1, 'a check that waits on people is no CI')
+    assert.equal(passedAtHead(hosted([check('test'), check('lint'), check('reviews', null)], { ci: [passedJob] }), HEAD, TESTS).length, 1, 'a check that waits on people is no CI')
   })
 
   it("takes a job that tested a pull request's merge with its base as a run of the commit only where the commit holds that base", () => {
-    const BASE = 'c'.repeat(40)
     const merged = (tested: Pick<CiJob, 'merge' | 'mergeHead' | 'mergeBase' | 'checkedOut'>) => hosted([check('test')], { ci: [job('test', 'success', [{ path: 'test/total.test.js', outcome: 'passed' }], [], tested)] })
-    const MERGED = 'd'.repeat(40)
     const ofHead = { merge: true, mergeHead: HEAD, mergeBase: BASE, checkedOut: MERGED }
     assert.deepEqual(passedAtHead(merged(ofHead), HEAD, TESTS), [], 'a merge with a base the commit does not hold is other content')
     assert.deepEqual(passedAtHead(merged(ofHead), HEAD, TESTS, new Set([BASE])).map((receipt) => receipt.path), ['test/total.test.js'], 'a merge with a base the commit holds is the commit itself')
@@ -114,16 +148,13 @@ describe('receiptsAtHead', () => {
     const failing = (conclusion: string | null) => hosted([check('test'), check('again', conclusion)], {
       ci: [job('test', 'success', [ran('test/total.test.js'), ran('test/tax.test.js')]), job('again', conclusion, [ran('test/total.test.js', 'failed')])],
     })
-    // With a check that failed, no pass stands, and the failure is kept.
     for (const conclusion of ['failure', 'timed_out']) {
       assert.deepEqual(receiptsAtHead(failing(conclusion), HEAD, TESTS).map((receipt) => [receipt.path, receipt.outcome, receipt.job]), [['test/total.test.js', 'failed', 'again']], conclusion)
       assert.deepEqual(passedAtHead(failing(conclusion), HEAD, TESTS), [], conclusion)
     }
-    // A failure a job printed before it was cancelled, or before it has ended, is no result of its own, and still holds every pass back.
     for (const conclusion of ['cancelled', null]) {
       assert.deepEqual(receiptsAtHead(failing(conclusion), HEAD, TESTS), [], String(conclusion))
     }
-    // A job that ended well but printed a failure for a file, such as a retry, never passes that file.
     const retried = hosted([check('test')], { ci: [job('test', 'success', [ran('test/total.test.js', 'failed'), ran('test/tax.test.js')])] })
     assert.deepEqual(passedAtHead(retried, HEAD, TESTS).map((receipt) => receipt.path), ['test/tax.test.js'])
   })
@@ -160,86 +191,160 @@ function part(id: string, more: Partial<ReviewNode> = {}): ReviewNode {
   }
 }
 
-const PASSED = hosted([check('Required CI'), check('lint')])
 const FILES = [{ path: 'src/total.js', status: 'modified' }, { path: 'test/total.test.js', status: 'added' }]
+const linkedTest = (path: string, at_head: NonNullable<ReviewNode['tests']>[number]['at_head'] = 'not-run') => ({
+  path,
+  relation: 'edited' as const,
+  found: 'diff' as const,
+  lifecycle: false,
+  at_head,
+})
+const strictPassFor = (...paths: string[]): HostedChecks => hosted([check('javascript-tests')], {
+  ci: [job('javascript-tests', 'success', paths.map((path) => ran(path, 'passed')))],
+})
 
 describe('applyCiPassed', () => {
-  it("marks each of a part's tests that ran only in CI with its job, and proves the part by CI when its own tests passed there, whatever else CI did", () => {
-    const tested = (id: string, tests: ReviewNode['tests']) => part(id, { tests })
-    const nodes = [
-      tested('total', [{ path: 'test/total.test.js', relation: 'edited', found: 'diff', lifecycle: false, at_head: 'not-run' }]),
-      tested('tax', [{ path: 'test/tax.test.js', relation: 'before', found: 'import', lifecycle: false, at_head: 'not-run' }]),
-      tested('round', [{ path: 'test/round.test.js', relation: 'before', found: 'scan', lifecycle: false, at_head: 'passed' }]),
-    ]
-    // CI as a whole failed: the per-file results still say which tests ran and how.
-    const checks = hosted([check('javascript-tests', 'failure')], {
-      ci: [{ name: 'javascript-tests', url: 'https://github.com/o/r/actions/runs/1/job/7', conclusion: 'failure', files: [{ path: 'test/total.test.js', outcome: 'passed' }, { path: '/home/runner/work/r/r/test/tax.test.js', outcome: 'failed' }, { path: 'test/round.test.js', outcome: 'failed' }], wholeSuites: [] }],
+  it('upgrades a provable unknown node to ci-passed ONLY with strict per-file passing receipts at head, saving priorProof', () => {
+    const facts = (proof: ReviewNode['facts']['proof']['value'], effect: ReviewNode['facts']['effect']['value'] = 'behaviour') => ({
+      ...part('x').facts,
+      proof: { value: proof, evidence: 'from the proof step' },
+      effect: { value: effect, evidence: '' },
     })
-    const result = applyCiPassed({ nodes, checks, head: HEAD, files: [] })
-    assert.deepEqual(result.upgraded, ['total'])
-    const [total, tax, round] = result.nodes
-    assert.equal(total!.facts.proof.value, 'ci-passed')
-    assert.equal(total!.facts.proof.evidence, 'Its tests passed in CI at this commit: test/total.test.js (javascript-tests); hobkin did not run them. Here: the test command could not start: bundler is missing')
-    assert.deepEqual(total!.tests![0]!.ci, { outcome: 'passed', job: 'javascript-tests', url: 'https://github.com/o/r/actions/runs/1/job/7' })
-    assert.equal(tax!.facts.proof.value, 'unknown', 'a test that failed in CI proves nothing')
-    assert.equal(tax!.tests![0]!.ci?.outcome, 'failed')
-    // A test that ran here keeps its own result.
-    assert.equal(round!.tests![0]!.ci, undefined)
-  })
-
-  it('turns the unknown proof of each changed function into ci-passed once CI passed at the commit and the change has a test file, and nothing else', () => {
-    const facts = (proof: ReviewNode['facts']['proof']['value'], effect: ReviewNode['facts']['effect']['value'] = 'behaviour') => ({ ...part('x').facts, proof: { value: proof, evidence: 'from the proof step' }, effect: { value: effect, evidence: '' } })
     const nodes = [
-      part('total'),
-      part('removed', { change: 'removed' }),
-      part('constant', { kind: 'general' }),
-      part('comment', { facts: facts('unknown', 'text') }),
-      part('spec', { kind: 'test' }),
-      part('direct', { facts: facts('isolated') }),
-      part('untested', { facts: facts('none') }),
+      part('total', { tests: [linkedTest('test/total.test.js')] }),
+      part('removed', { change: 'removed', tests: [linkedTest('test/total.test.js')] }),
+      part('constant', { kind: 'general', tests: [linkedTest('test/total.test.js')] }),
+      part('comment', { facts: facts('unknown', 'text'), tests: [linkedTest('test/total.test.js')] }),
+      part('spec', { kind: 'test', tests: [linkedTest('test/total.test.js')] }),
+      part('direct', { facts: facts('isolated'), tests: [linkedTest('test/total.test.js')] }),
+      part('untested', { facts: facts('none'), tests: [linkedTest('test/total.test.js')] }),
+      part('localOnly', { tests: [linkedTest('test/total.test.js', 'passed')] }),
     ]
     const copy = structuredClone(nodes)
-    const result = applyCiPassed({ nodes, checks: PASSED, head: HEAD, files: FILES })
+    const checks = strictPassFor('test/total.test.js')
+    const result = applyCiPassed({ nodes, checks, head: HEAD, files: FILES })
     assert.deepEqual(nodes, copy, 'its input is left alone')
     assert.deepEqual(result.upgraded, ['total'])
+    assert.deepEqual(result.revoked, [])
     const total = result.nodes[0]!
     assert.equal(total.facts.proof.value, 'ci-passed')
-    assert.equal(total.facts.proof.evidence, 'Tests passed in CI at this commit (Required CI and lint), with test/total.test.js in the change; hobkin did not run them. Here: the test command could not start: bundler is missing')
-    assert.deepEqual(result.nodes.slice(1), copy.slice(1))
+    assert.equal(total.facts.proof.evidence, 'Its tests passed in CI at this commit: test/total.test.js (javascript-tests); hobkin did not run them. Here: the test command could not start: bundler is missing')
+    assert.deepEqual(total.extras.priorProof, copy[0]!.facts.proof)
+    assert.deepEqual(total.tests![0]!.ci, { outcome: 'passed', job: 'javascript-tests', url: `${URL}/javascript-tests` })
+    // A test that ran locally keeps its own result without ci annotation or upgrade.
+    assert.equal(result.nodes.at(-1)!.facts.proof.value, 'unknown')
+    assert.equal(result.nodes.at(-1)!.tests![0]!.ci, undefined)
   })
 
-  it('changes nothing when CI did not pass at the commit, or the change has no test file it keeps', () => {
-    const nodes = [part('total')]
-    const none = (checks: HostedChecks, files: { path: string; status: string }[]) => applyCiPassed({ nodes, checks, head: HEAD, files }).upgraded
-    assert.deepEqual(none(hosted([check('Required CI', null)]), FILES), [])
-    assert.deepEqual(none(PASSED, [{ path: 'src/total.js', status: 'modified' }]), [])
-    assert.deepEqual(none(PASSED, [{ path: 'src/total.js', status: 'modified' }, { path: 'test/total.test.js', status: 'deleted' }]), [])
-    assert.deepEqual(none(PASSED, [{ path: 'test/total.test.js', status: 'removed' }, { path: 'test/cart.test.js', status: 'unchanged' }]), [])
+  it('NEVER grants ci-passed from loose aggregate checks, lint-only CI, whole-suite guesses, wrong checkouts, truncated checks, or failing CI', () => {
+    const nodes = [part('total', { tests: [linkedTest('test/total.test.js')] })]
+    const lintOnly = hosted([check('Required CI'), check('lint')])
+    const wholeSuite = hosted([check('bun')], { ci: [job('bun', 'success', [], ['script'])] })
+    const wrongCheckout = hosted([check('javascript-tests')], { ci: [job('javascript-tests', 'success', [ran('test/total.test.js')], [], { merge: false, checkedOut: OTHER })] })
+    const unheldMerge = hosted([check('javascript-tests')], { ci: [job('javascript-tests', 'success', [ran('test/total.test.js')], [], { merge: true, mergeHead: HEAD, mergeBase: BASE, checkedOut: MERGED })] })
+    const truncated = hosted([check('javascript-tests')], { truncated: true, ci: [job('javascript-tests', 'success', [ran('test/total.test.js')])] })
+    const incomplete = hosted([check('javascript-tests'), check('e2e', null)], { ci: [job('javascript-tests', 'success', [ran('test/total.test.js')])] })
+    const otherFailed = hosted([check('javascript-tests', 'failure')], {
+      ci: [job('javascript-tests', 'failure', [ran('test/total.test.js', 'passed'), ran('test/tax.test.js', 'failed')])],
+    })
+    const unrelatedFile = strictPassFor('test/unrelated.test.js')
+
+    for (const [label, checks] of [
+      ['aggregate/lint-only with unrelated changed test', lintOnly],
+      ['whole-suite guess', wholeSuite],
+      ['wrong checkout SHA', wrongCheckout],
+      ['PR merge with unheld base', unheldMerge],
+      ['truncated checks', truncated],
+      ['incomplete checks', incomplete],
+      ['job ended in failure', otherFailed],
+      ['unrelated test file passed', unrelatedFile],
+    ] as const) {
+      const result = applyCiPassed({ nodes, checks, head: HEAD, files: FILES })
+      assert.deepEqual(result.upgraded, [], label)
+      assert.equal(result.nodes[0]!.facts.proof.value, 'unknown', label)
+    }
+
+    // Passing held base allows the PR-merge job to grant strict credit.
+    const heldResult = applyCiPassed({ nodes, checks: unheldMerge, head: HEAD, files: FILES, held: new Set([BASE]) })
+    assert.deepEqual(heldResult.upgraded, ['total'])
+    assert.equal(heldResult.nodes[0]!.facts.proof.value, 'ci-passed')
   })
 
-  it('brings a saved review up to date: the floor, its reason and its finding on each part, and the lines and facts of the units that tell it', () => {
-    const levelled = applyRiskEvents([part('total'), part('save', { facts: { ...part('x').facts, effect: { value: 'data', evidence: 'write on line 2' } } })], []).nodes
+  it('never upgrades a node when any of its linked tests failed in CI, and still records the failed receipt', () => {
+    const nodes = [
+      part('total', { tests: [linkedTest('test/total.test.js'), linkedTest('test/tax.test.js')] }),
+    ]
+    const checks = hosted([check('javascript-tests', 'failure')], {
+      ci: [job('javascript-tests', 'failure', [ran('test/total.test.js', 'passed'), ran('/home/runner/work/r/r/test/tax.test.js', 'failed')])],
+    })
+    const result = applyCiPassed({ nodes, checks, head: HEAD, files: FILES })
+    assert.deepEqual(result.upgraded, [])
+    assert.equal(result.nodes[0]!.facts.proof.value, 'unknown')
+    assert.equal(result.nodes[0]!.tests![0]!.ci, undefined, 'failed CI check invalidates pass receipt')
+    assert.equal(result.nodes[0]!.tests![1]!.ci?.outcome, 'failed')
+  })
+
+  it('brings a saved review up to date on upgrade AND revokes ci-passed cleanly back to priorProof when CI fails or invalidates', () => {
+    const raw = [
+      part('total', { tests: [linkedTest('test/total.test.js')] }),
+      part('save', { facts: { ...part('x').facts, effect: { value: 'data', evidence: 'write on line 2' } }, tests: [linkedTest('test/save.test.js')] }),
+    ]
+    const levelled = applyRiskEvents(raw, []).nodes
     const unitOf = (node: ReviewNode): Unit => ({
       id: `u-${node.id}`, title: node.id, level: 'mid', critical: false, nodes: [node.id], grouping: 'single', story_order: 1, where: '', what: '', code: [],
       facts: node.facts, why_level: [...node.level!.why, ...node.findings.map((finding) => finding.text)], would_change: [], watch: { signals: [], gaps: [] }, questions: [], reading_minutes: 1,
     })
     const units = levelled.map(unitOf)
-    const result = applyCiPassed({ nodes: levelled, units, checks: PASSED, head: HEAD, files: FILES })
-    assert.deepEqual(result.upgraded, ['total', 'save'])
-    const [total, save] = result.nodes
+
+    // 1. Upgrade with strict receipts.
+    const up = applyCiPassed({ nodes: levelled, units, checks: strictPassFor('test/total.test.js', 'test/save.test.js'), head: HEAD, files: FILES })
+    assert.deepEqual(up.upgraded, ['total', 'save'])
+    assert.deepEqual(up.revoked, [])
+    const [total, save] = up.nodes
     assert.deepEqual([total!.level!.floor, total!.level!.rule, total!.level!.current, total!.level!.why], ['mid', 5, 'mid', ['Tests passed in CI at this commit; hobkin did not run them, so which lines they reach is not shown.']])
-    assert.deepEqual(total!.findings, [], 'tests ran in CI: no test is missing')
+    assert.deepEqual(total!.findings, [], 'tests ran in CI: no missing-test floor finding')
     assert.deepEqual([save!.level!.rule, save!.findings], [4, []])
-    assert.deepEqual(result.lines.total, [
+    assert.deepEqual(up.lines.total, [
       { from: 'No test that ran shows these lines work.', to: 'Tests passed in CI at this commit; hobkin did not run them, so which lines they reach is not shown.' },
       { from: 'no test that ran shows the change', to: null },
     ])
-    assert.deepEqual(result.units!.map((unit) => unit.why_level), [
-      ['Tests passed in CI at this commit; hobkin did not run them, so which lines they reach is not shown.'],
-      ['It changes data it writes, sends or keeps, everyone runs it, and tests passed in CI at this commit; hobkin did not run them.'],
-    ])
-    assert.deepEqual(result.units!.map((unit) => unit.facts.proof), [total!.facts.proof, save!.facts.proof])
-    // Replayed from its floors, the part comes out the same: the upgrade is what the rules give.
-    assert.deepEqual(applyRiskEvents(result.nodes, []).nodes, result.nodes)
+    assert.deepEqual(up.units!.map((unit) => unit.facts.proof), [total!.facts.proof, save!.facts.proof])
+    assert.deepEqual(applyRiskEvents(up.nodes, []).nodes, up.nodes)
+
+    // 2. Revoke when a failure arrives for test/total.test.js.
+    const failedChecks = hosted([check('javascript-tests', 'failure')], {
+      ci: [job('javascript-tests', 'failure', [ran('test/total.test.js', 'failed'), ran('test/save.test.js', 'passed')])],
+    })
+    const down = applyCiPassed({ nodes: up.nodes, units: up.units, checks: failedChecks, head: HEAD, files: FILES })
+    assert.deepEqual(down.upgraded, [])
+    assert.deepEqual(down.revoked, ['total', 'save'])
+    const [revokedTotal, revokedSave] = down.nodes
+    assert.deepEqual(revokedTotal!.facts.proof, levelled[0]!.facts.proof, 'priorProof restored exactly')
+    assert.deepEqual(revokedSave!.facts.proof, levelled[1]!.facts.proof)
+    assert.equal(revokedTotal!.extras.priorProof, undefined)
+    assert.equal(revokedTotal!.tests![0]!.ci?.outcome, 'failed', 'failed CI receipt recorded')
+    assert.equal(revokedSave!.tests![0]!.ci, undefined, 'stale CI pass cleared')
+    assert.deepEqual(revokedTotal!.level!.why, ['No test that ran shows these lines work.'])
+    assert.deepEqual(revokedTotal!.findings.map((f) => f.rule), ['not-shown-by-a-test'])
+    assert.deepEqual(revokedSave!.findings.map((f) => f.rule), ['tests-not-run'])
+    assert.deepEqual(down.units!.map((unit) => unit.why_level), units.map((unit) => unit.why_level))
+    assert.deepEqual(down.units!.map((unit) => unit.facts.proof), [revokedTotal!.facts.proof, revokedSave!.facts.proof])
+    assert.deepEqual(applyRiskEvents(down.nodes, []).nodes, down.nodes)
+
+    // 3. Also revokes when checks become pending, truncated, wrong checkout, or wrong headSha, and restores legacy ci-passed without priorProof.
+    const legacy = structuredClone(up.nodes[0]!)
+    delete legacy.extras.priorProof
+    for (const bad of [
+      hosted([check('javascript-tests', null)]),
+      hosted([check('javascript-tests')], { truncated: true, ci: [job('javascript-tests', 'success', [ran('test/total.test.js')])] }),
+      hosted([check('javascript-tests')], { ci: [job('javascript-tests', 'success', [ran('test/total.test.js')], [], { merge: false, checkedOut: OTHER })] }),
+      hosted([check('javascript-tests')], { headSha: OTHER, ci: [job('javascript-tests', 'success', [ran('test/total.test.js')])] }),
+    ]) {
+      const revoked = applyCiPassed({ nodes: [legacy], checks: bad, head: HEAD, files: FILES })
+      assert.deepEqual(revoked.revoked, ['total'])
+      assert.equal(revoked.nodes[0]!.facts.proof.value, 'unknown')
+      assert.equal(revoked.nodes[0]!.facts.proof.evidence, 'the test command could not start: bundler is missing')
+      assert.equal(revoked.nodes[0]!.tests![0]!.ci, undefined)
+    }
   })
 })

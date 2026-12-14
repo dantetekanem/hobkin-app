@@ -56,7 +56,11 @@ export function recordGrades(root, slug, id, grades, now = Date.now()) {
   const head = currentHead(root, slug, item);
   if (head && kept.head !== head) throw Object.assign(Error(`The ratings are for ${kept.head.slice(0, 7)}, and "${item.title}" is at ${head.slice(0, 7)} now.`), { code: 'STALE_SURVEY_HEAD' });
   if (!fullCommit.test(grades.base ?? '') || grades.base === grades.head) throw Error('Ratings need the base of the exact pending comparison.');
-  const coverage = isProofCoverage(grades.proofCoverage) && !kept.missing ? { proofCoverage: grades.proofCoverage } : {};
+  if (kept.decision?.candidate?.base && kept.decision.candidate.base !== grades.base) {
+    throw Error('Ratings decision base does not match the pending comparison base.');
+  }
+  const decisionBlocksProof = kept.decision && (kept.decision.proof === 'missing' || kept.decision.proof === 'contradicted');
+  const coverage = isProofCoverage(grades.proofCoverage) && !kept.missing && !decisionBlocksProof ? { proofCoverage: grades.proofCoverage } : {};
   const review = { ...kept, base: grades.base, ...coverage, by: GRADED_BY, at: new Date(now).toISOString() };
   updateItem(root, slug, id, { review }, now);
   return review;

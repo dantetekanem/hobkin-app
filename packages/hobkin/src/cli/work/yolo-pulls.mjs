@@ -358,12 +358,22 @@ async function turnBackQueued(root, { project, repo, row, item, unit, gh, now })
   return null;
 }
 
+const CLEAR_MERGE_REJECTION = /\b(?:head branch was modified|base branch was modified|not mergeable|merge commits are not allowed|squash merges are not allowed|rebase merges are not allowed|protected branch|required status check|pull request is (?:a draft|closed)|review is required|policy prohibits|HTTP 4(?:00|01|03|04|05|09|22))\b/i;
+const AMBIGUOUS_MERGE_ERROR = /\b(?:timed?\s*out|timeout|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EPIPE|ENOTFOUND|EAI_AGAIN|socket hang up|connection reset|unexpected EOF|EOF|HTTP 5\d\d|502|503|504|bad gateway|service unavailable|gateway timeout|network|broken pipe|TLS|stream error)\b/i;
+
+function isAmbiguousMergeError(error) {
+  if (error?.cutShort) return true;
+  const text = `${error?.code ?? ''} ${error?.stderr ?? ''} ${error?.message ?? ''}`;
+  if (AMBIGUOUS_MERGE_ERROR.test(text)) return true;
+  return !CLEAR_MERGE_REJECTION.test(text);
+}
+
 /**
- * A merge call gh was cut short in, which may have merged on its host before it ended. Read back at once, a pull request merged at the commit
- * this pass asked for is this pass's merge, and recorded as YOLO mode's. One that cannot be read back is not: Chat says it may have merged, and
- * the survey records it as a merge on the remote if it did.
+ * A merge call that failed ambiguously (killed/timed out/network/5xx/unclear failure), which may have merged on its host before failing.
+ * Read authoritative PR state once: a pull request merged at the commit this pass asked for is reconciled as this pass's merge, one still open
+ * is recorded as not merged, and one that cannot be read back is left unretried at this commit so Chat warns and the survey reconciles it.
  */
-async function readBackCutShort(root, { project, repo, row, item, unit, gh, relied, route, now }) {
+async function readBackAmbiguous(root, { project, repo, row, item, unit, gh, relied, route, error, now }) {
   const pull = await pullNow(unit.url, repo, gh);
   if (pull?.state === 'MERGED' && pull.mergeCommit?.oid && pull.headRefOid === unit.sha) {
     closeMergedPull(root, row.slug, { ...item, pr: unit.url }, pull, now);
@@ -372,12 +382,33 @@ async function readBackCutShort(root, { project, repo, row, item, unit, gh, reli
     return { target: pull.mergeCommit.oid, pr: unit.url, ...(relied ? { relied } : {}) };
   }
   const named = `"${item.title}" on ${nameOf(project)}`;
-  const why = pull?.state === 'OPEN' ? 'gh was cut short asking its host to merge it, and it did not merge' : 'gh was cut short asking its host to merge it, and whether it merged is not known yet';
-  noteWhy(root, row.slug, item, unit.sha, why, now, { tried: true, again: true });
-  if (pull?.state !== 'OPEN') {
-    const line = `YOLO mode asked to merge ${named}, and gh was cut short before it said whether it merged. If it did, the next survey records it as a merge on the host, and it asks you.`;
-    postClientNotice(root, { key: `yolo-cut-short:${row.slug}:${item.id}:${unit.sha}`, line, tone: 'critical' }, now);
+  if (pull?.state === 'MERGED' || pull?.state === 'CLOSED') {
+    const why = pull.state === 'MERGED'
+      ? 'its pull request is already merged on its host, so the next survey records it'
+      : 'its pull request is closed on its host';
+    noteWhy(root, row.slug, item, unit.sha, why, now, { tried: true });
+    return null;
   }
+  if (error?.cutShort) {
+    const why = pull?.state === 'OPEN'
+      ? 'gh was cut short asking its host to merge it, and it did not merge'
+      : 'gh was cut short asking its host to merge it, and whether it merged is not known yet';
+    noteWhy(root, row.slug, item, unit.sha, why, now, { tried: true, again: pull?.state === 'OPEN' });
+    if (pull?.state !== 'OPEN') {
+      const line = `YOLO mode asked to merge ${named}, and gh was cut short before it said whether it merged. If it did, the next survey records it as a merge on the host, and it asks you.`;
+      postClientNotice(root, { key: `yolo-cut-short:${row.slug}:${item.id}:${unit.sha}`, line, tone: 'critical' }, now);
+    }
+    return null;
+  }
+  const detail = firstLine(error?.message ?? '').replace(/^"[^"]*" did not merge: /, '');
+  if (pull?.state === 'OPEN') {
+    noteWhy(root, row.slug, item, unit.sha, `its pull request did not merge: ${detail}`, now, { tried: true, again: true });
+    return null;
+  }
+  const why = `its host answered ambiguously when asked to merge (${detail}), and whether it merged is not known yet`;
+  noteWhy(root, row.slug, item, unit.sha, why, now, { tried: true });
+  const line = `YOLO mode asked to merge ${named}, and its host answered ambiguously before saying whether it merged (${detail}). If it did, the next survey records it as a merge on the host, and it asks you.`;
+  postClientNotice(root, { key: `yolo-ambiguous:${row.slug}:${item.id}:${unit.sha}`, line, tone: 'critical' }, now);
   return null;
 }
 
@@ -416,8 +447,13 @@ export async function mergeOwnPull(root, { row, item, unit, gh, user, route = 'y
     await mergePullRequest(root, row.slug, item.id, { head: unit.sha, url: unit.url, gh, now });
   } catch (error) {
     if (error.notMerged && error.pull?.state === 'OPEN') return turnBackQueued(root, { project, repo, row, item, unit, gh, now });
-    if (error.cutShort) return readBackCutShort(root, { project, repo, row, item, unit, gh, relied, route, now });
-    const said = error.notMerged ? `its host has not said its pull request merged, so nothing is recorded: ${firstLine(error.message)}` : `its pull request did not merge: ${firstLine(error.message).replace(/^"[^"]*" did not merge: /, '')}`;
+    if (error.notMerged) {
+      const said = `its host has not said its pull request merged, so nothing is recorded: ${firstLine(error.message)}`;
+      noteWhy(root, row.slug, item, unit.sha, said, now, { tried: true });
+      return null;
+    }
+    if (isAmbiguousMergeError(error)) return readBackAmbiguous(root, { project, repo, row, item, unit, gh, relied, route, error, now });
+    const said = `its pull request did not merge: ${firstLine(error.message).replace(/^"[^"]*" did not merge: /, '')}`;
     noteWhy(root, row.slug, item, unit.sha, said, now, { tried: true, again: true });
     return null;
   }

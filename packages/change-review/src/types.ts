@@ -11,6 +11,7 @@
  * The host hands it a checkout, a range and, when it has one, a model to ask.
  */
 import type { CiJob } from './ci-receipts.ts'
+import type { ProofDecision } from './decision.ts'
 
 // ───────────────────────── Levels ─────────────────────────
 
@@ -445,7 +446,11 @@ export interface FloorExtras {
   model?: { result: 'holds' | 'violated' | 'error' | 'unproven' | 'unchecked'; said: string }
   /** What TLC said at this commit of the models that name this file in `\* models:`. Said beside the row that decides; it never decides. */
   modeledBy?: string
+  /** The node's proof before CI credit upgraded it to `ci-passed`, so revocation restores the exact prior proof. */
+  priorProof?: Fact<Proof>
 }
+
+export type NodeExtras = FloorExtras
 
 /**
  * What TLC said of a TLA+ model at the reviewed head (050-tla-proofs), from a check hobkin ran itself: evidence, like a
@@ -684,6 +689,8 @@ export interface ReviewNeeds extends Answered {
   by: 'change-review'
   /** Whether the project's monitoring was handed in. Unknown: no visibility score is asked for. */
   monitoring: 'given' | 'unknown'
+  /** Deterministic risk, proof, and eligibility decision attached alongside the capped ratings. */
+  decision?: ProofDecision
 }
 
 /**
@@ -782,6 +789,8 @@ export interface Graph {
   head: string
   /** Validated hosted results, retained even when no Reviewer model ran. */
   hostedChecks?: HostedChecks
+  /** Base commits merged by CI PR-merge jobs that `head` already holds, persisted for check refreshes. */
+  heldBases?: string[]
   nodes: ReviewNode[]
   edges: GraphEdge[]
   coverage: { truncated: boolean; notes: string[] }

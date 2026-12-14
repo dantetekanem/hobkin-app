@@ -134,6 +134,58 @@ test("the runtime's refusal is kept in its words and not asked again for that co
   assert.equal(later.calls.length, 1)
 })
 
+test('gradesOf and GradesBridge preserve facts, missing, and candidate-bound decision while failing closed on mismatch', async () => {
+  const decision = {
+    policyVersion: 1 as const,
+    candidate: { base: 'c'.repeat(40), head: HEAD },
+    risk: 'safe' as const,
+    proof: 'demonstrated' as const,
+    eligibility: 'eligible' as const,
+    requirements: [{ id: 'proof:n1', summary: 'Demonstrate total', mandatory: true, state: 'proven' as const, evidenceIds: ['n1:proof'] }],
+    evidenceIds: ['n1:proof'],
+    blockingReasons: [],
+    nextAction: null,
+  }
+  const withDetails = rated({
+    missing: 'A test for empty input.',
+    scores: {
+      coverage: { ...score(8), facts: ['n1:proof', 'test/total.test.js'] },
+      proof: { ...score(7), facts: ['n1:proof'] },
+      safety: { ...score(9), facts: ['n1:risk'] },
+      visibility: { ...score(3), facts: [] },
+      rollback: { ...score(8), facts: ['n1:undo'] },
+    },
+    decision: { ...decision, proof: 'missing', eligibility: 'held', blockingReasons: ['Missing proof: A test for empty input.'], nextAction: 'Add test.' },
+    kind: 'state-machine',
+    proofCoverage: { spec: '_specs/001-state/spec.md', models: ['_specs/tla/s/S.tla'], tests: ['test/s.test.ts'] },
+  })
+  const built = gradesOf(withDetails, HEAD)!
+  assert.equal(built.missing, 'A test for empty input.')
+  assert.deepEqual(built.scores.coverage.facts, ['n1:proof', 'test/total.test.js'])
+  assert.equal(built.scores.visibility.facts, undefined, 'empty facts array is omitted')
+  assert.deepEqual(built.decision, withDetails.decision)
+  assert.equal(built.proofCoverage, undefined, 'proofCoverage stays gated when missing or held')
+
+  // Held decision gates proofCoverage even without a missing line.
+  const heldOnly = rated({
+    kind: 'state-machine',
+    proofCoverage: { spec: '_specs/001-state/spec.md', models: ['_specs/tla/s/S.tla'], tests: ['test/s.test.ts'] },
+    decision: { ...decision, proof: 'missing', eligibility: 'held', blockingReasons: ['Unproven definition'], nextAction: 'Add test.' },
+  })
+  assert.equal(gradesOf(heldOnly, HEAD)?.proofCoverage, undefined)
+  assert.ok(gradesOf({ ...heldOnly, decision }, HEAD)?.proofCoverage)
+
+  // Candidate head/base mismatch in decision fails closed.
+  assert.equal(gradesOf(rated({ decision: { ...decision, candidate: { base: 'c'.repeat(40), head: OTHER } } }), HEAD), null)
+  assert.equal(gradesOf(rated({ decision: { ...decision, candidate: { base: OTHER, head: HEAD } } }), HEAD), null)
+
+  const runtime = fakeRuntime()
+  const grades = bridge(runtime)
+  assert.deepEqual(await grades.send(target, withDetails, HEAD), { state: 'recorded' })
+  assert.deepEqual((runtime.calls[0]?.[3] as { missing?: string; decision?: unknown }).missing, 'A test for empty input.')
+  assert.deepEqual((runtime.calls[0]?.[3] as { decision?: unknown }).decision, withDetails.decision)
+})
+
 test("an agent's run cannot write grades: no command, tool or channel of the app carries them to the runtime", () => {
   const names = Object.keys(COMMANDS)
   assert.deepEqual(names.filter((name) => /grade/i.test(name) || /grade/i.test(COMMANDS[name as keyof typeof COMMANDS].description)), [])

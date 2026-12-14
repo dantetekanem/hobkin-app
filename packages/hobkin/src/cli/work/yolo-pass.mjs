@@ -113,7 +113,78 @@ function landingHold({ landable, leftOut, row, rules }) {
  * of it here and none lets it through. `ownReadiness` marks the project's own readiness work, which is what makes a project ready, so a
  * project that is not ready yet does not hold it, and neither does its having been filed as a feature: its rating and every other rule do.
  */
-export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = null, row, item, unit = {}, models = [], unmodeled = [], proof = null, ownReadiness = false, rules = { ...RULE_DEFAULTS, lowestRate: yolo.rate } }) {
+function waivesRequirements(decision, rawScope, states) {
+  const failing = (decision.requirements ?? []).filter(req => req.mandatory && states.includes(req.state));
+  return failing.length > 0 && failing.every(req => req.id === rawScope);
+}
+
+function exceptionWaives(decision, kind, { head, base, now }) {
+  const { exception } = decision ?? {};
+  if (!exception || !(Date.parse(exception.expiresAt) > now)) return false;
+  const rawScope = String(exception.scope ?? '').trim();
+  const scope = rawScope.toLowerCase();
+  if (!rawScope) return false;
+  if (scope === 'all' || rawScope === head || (base && head && rawScope === `${base}..${head}`)) return true;
+  if (kind === 'missing') return ['proof', 'missing', 'missing-proof'].includes(scope) || waivesRequirements(decision, rawScope, ['missing', 'unknown']);
+  if (kind === 'contradicted') return ['contradicted', 'contradicted-proof'].includes(scope);
+  if (kind === 'risky') return ['risk', 'risky'].includes(scope);
+  if (kind === 'held') {
+    const onlyMissing = decision.proof === 'missing' && decision.risk !== 'risky';
+    const onlyRisky = decision.risk === 'risky' && decision.proof !== 'missing' && decision.proof !== 'contradicted';
+    if (onlyMissing && (['proof', 'missing', 'missing-proof'].includes(scope) || waivesRequirements(decision, rawScope, ['missing', 'unknown']))) return true;
+    if (onlyRisky && ['risk', 'risky'].includes(scope)) return true;
+    if (decision.risk !== 'risky' && decision.proof !== 'contradicted' && waivesRequirements(decision, rawScope, ['missing', 'unknown'])) return true;
+    return false;
+  }
+  return false;
+}
+
+/**
+ * Policy holds carried by the review's proof decision or `missing` note: a high numeric score never overrides missing proof,
+ * contradicted proof, risky classification, or a held decision unless an unexpired matching exception waives it.
+ */
+function* decisionHolds(scores, { unit, base, now }) {
+  const { decision, missing } = scores;
+  let yielded = false;
+  let waivedMissing = false;
+  if (decision) {
+    if (decision.candidate?.head && unit?.sha && decision.candidate.head !== unit.sha) {
+      yield asks('its review decision is for another commit');
+      return;
+    }
+    if (decision.candidate?.base && base && decision.candidate.base !== base) {
+      yield asks('its review decision is for another pending comparison');
+      return;
+    }
+    const ctx = { head: decision.candidate?.head ?? unit?.sha ?? scores.head, base: decision.candidate?.base ?? base, now };
+    const contradictedBlocked = decision.proof === 'contradicted' && !exceptionWaives(decision, 'contradicted', ctx);
+    const missingBlocked = decision.proof === 'missing' && !exceptionWaives(decision, 'missing', ctx);
+    const riskyBlocked = decision.risk === 'risky' && !exceptionWaives(decision, 'risky', ctx);
+    const heldBlocked = decision.eligibility === 'held' && !exceptionWaives(decision, 'held', ctx);
+    waivedMissing = decision.proof === 'missing' && !missingBlocked;
+
+    if (contradictedBlocked || missingBlocked || riskyBlocked || heldBlocked) {
+      yielded = true;
+      const reasons = Array.isArray(decision.blockingReasons) ? decision.blockingReasons.filter(reason => typeof reason === 'string' && reason.trim()) : [];
+      if (reasons.length) {
+        for (const reason of reasons) yield asks(reason.trim());
+      } else if (contradictedBlocked) {
+        yield asks('its review found proof contradicted at this commit');
+      } else if (missingBlocked) {
+        yield asks(missing ? `its review says proof is still missing: ${missing}` : 'its review says proof is still missing');
+      } else if (riskyBlocked) {
+        yield asks('its review found this change risky');
+      } else {
+        yield asks('its review holds this change from automatic merge');
+      }
+    }
+  }
+  if (!yielded && !waivedMissing && typeof missing === 'string' && missing.trim()) {
+    yield asks(`its review says proof is still missing: ${missing.trim()}`);
+  }
+}
+
+export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = null, row, item, unit = {}, models = [], unmodeled = [], proof = null, ownReadiness = false, rules = { ...RULE_DEFAULTS, lowestRate: yolo.rate }, now = Date.now() }) {
   if (proof) {
     yield asks(`it is proof work, which lands once hobkin's own checks pass: ${proof}`);
     return;
@@ -153,6 +224,7 @@ export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = nul
   for (const model of [...models.filter(({ state }) => state === 'broken'), ...models.filter(({ state }) => !['broken', 'holds'].includes(state))]) yield asks(modelWords[model.state](model));
   for (const machine of unmodeled) yield asks(`it changes ${machine.name}, a state machine no model covers yet`);
   if (current) {
+    yield* decisionHolds(scores, { unit, base: item.review?.base ?? null, now });
     for (const floor of scores.floors) yield asks(`${floor.criterion} scored ${floor.score}, under ${floor.needs}`, FLOOR_RULES[floor.criterion]);
     if (scores.rate < rules.lowestRate) yield asks(`its general rate is ${scores.rate}, under ${rules.lowestRate}`, 'lowestRate');
   }
@@ -304,7 +376,7 @@ export function landingReasons(root) {
 }
 
 /** What `whyItAsks` reads of one waiting row, with the models covering it apart, as the pass and YOLO mode's report read it. */
-export function askedOf(root, { yolo, landing, row, item, unit }) {
+export function askedOf(root, { yolo, landing, row, item, unit, now = Date.now() }) {
   const key = `${row.slug}:${row.item}`;
   const asked = {
     yolo,
@@ -320,6 +392,7 @@ export function askedOf(root, { yolo, landing, row, item, unit }) {
     proof: proofWaitOf(root, row.slug, item, unit),
     ownReadiness: isReadinessWork(root, row.slug, item),
     rules: rulesOf(root, row.slug),
+    now,
   };
   return { asked, models: changeModels(root, row.slug, unit) };
 }
@@ -347,7 +420,7 @@ export async function yoloPass(root, { now = Date.now(), handOff, gh = defaultPu
   const user = () => (signedIn ??= signedInUser(gh));
   for (const { row, item, unit } of waitingToMerge(root, now)) {
     if (only && !only.some(wake => wake.slug === row.slug && wake.item === item.id && wake.head === unit?.sha)) continue;
-    const { asked, models } = askedOf(root, { yolo, landing, row, item, unit });
+    const { asked, models } = askedOf(root, { yolo, landing, row, item, unit, now });
     if ((mergedOn.get(row.slug) ?? 0) >= asked.rules.mergesAPass) continue;
     if (whyItAsks({ ...asked, models })) {
       askForModel(root, { asked, models, now });

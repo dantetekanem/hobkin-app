@@ -89,8 +89,22 @@ test('named hosts and invalid heads do not call GitHub', async () => {
   assert.equal(calls, 0)
 })
 
-const hosted = (checks: HostedChecks['checks']): HostedChecks => ({ status: 'available', headSha: head, checks, truncated: false })
-const ci = (status: string, conclusion: string | null) => ({ name: 'Tests', status, conclusion, headSha: head })
+const hosted = (checks: HostedChecks['checks'], extra: Partial<HostedChecks> = {}): HostedChecks => ({ status: 'available', headSha: head, checks, truncated: false, ...extra })
+const ci = (status: string, conclusion: string | null, name = 'Tests') => ({ name, status, conclusion, headSha: head })
+const strictCi = (conclusion: 'success' | 'failure', runId = 1, jobId = 10, outcome: 'passed' | 'failed' = conclusion === 'success' ? 'passed' : 'failed'): HostedChecks =>
+  hosted([ci('completed', conclusion)], {
+    ci: [
+      {
+        name: 'Tests',
+        url: `https://github.com/owner/repo/actions/runs/${runId}/job/${jobId}`,
+        conclusion,
+        files: [{ path: 'test/total.test.js', outcome }],
+        wholeSuites: [],
+        merge: false,
+        checkedOut: head,
+      },
+    ],
+  })
 const FILES = [{ path: 'src/total.js', status: 'modified' }, { path: 'test/total.test.js', status: 'added' }]
 
 /** A finished review of the pull request at `head`, made while its CI was still to come: one changed function no test could answer for here. */
@@ -99,9 +113,30 @@ function savedWhileCiRan(t: TestContext) {
   const folder = assessmentFolder(root, target, head)
   mkdirSync(folder, { recursive: true })
   const facts = { effect: { value: 'behaviour', evidence: 'executable lines changed' }, proof: { value: 'unknown', evidence: 'the test command could not start: bundler is missing' }, exposure: { value: 'everyone', evidence: 'no condition' }, undo: { value: 'rollback', evidence: 'revert' } }
-  const node = { id: 'total', kind: 'function', symbol: 'total', path: 'src/total.js', lines: [1, 3], change: 'modified', changed_lines: [2], entries: [], facts, extras: {}, conditions: [], hosts_condition: false, runs: [], sensitive: [], level: null, critical: false, findings: [], watch: null, questions: [] }
+  const node = {
+    id: 'total',
+    kind: 'function',
+    symbol: 'total',
+    path: 'src/total.js',
+    lines: [1, 3],
+    change: 'modified',
+    changed_lines: [2],
+    entries: [],
+    tests: [{ path: 'test/total.test.js', relation: 'added', found: 'diff', lifecycle: false, at_head: 'not-run' }],
+    facts,
+    extras: {},
+    conditions: [],
+    hosts_condition: false,
+    runs: [],
+    sensitive: [],
+    level: { floor: 'mid', rule: 5, current: 'mid', why: ['No test that ran shows these lines work.'], if: [] },
+    critical: false,
+    findings: [{ rule: 'not-shown-by-a-test', text: 'no test that ran shows the change', by: 'floor' }],
+    watch: null,
+    questions: [],
+  }
   writeFileSync(join(folder, 'graph.json'), JSON.stringify({ schema: 'review-graph/1', base: 'b'.repeat(40), head, hostedChecks: hosted([]), nodes: [node], edges: [] }))
-  writeFileSync(join(folder, 'units.json'), JSON.stringify({ units: [{ id: 'u1', title: 'total', level: 'mid', critical: false, nodes: ['total'], facts, why_level: ['No test that ran shows these lines work.'], questions: [] }] }))
+  writeFileSync(join(folder, 'units.json'), JSON.stringify({ units: [{ id: 'u1', title: 'total', level: 'mid', critical: false, nodes: ['total'], facts, why_level: ['No test that ran shows these lines work.', 'no test that ran shows the change'], questions: [] }] }))
   writeFileSync(join(folder, 'summary.json'), JSON.stringify({ level: 'mid', critical: false, needsYou: 0, worthALook: 1, safe: 0, storyBy: 'model', at: '2026-12-02T10:00:00.000Z', range: { base: 'b'.repeat(40), head } }))
   const assessments = new Assessments({ root, run: async () => Promise.reject(new Error('no model is asked')), repoOf: () => null })
   const saved = (file: string) => JSON.parse(readFileSync(join(folder, file), 'utf8'))
@@ -113,7 +148,7 @@ test("CI that passed at the reviewed commit is read the engine's way, and so is 
   assert.equal(checksPending(hosted([ci('in_progress', null)])), true)
 })
 
-test("a finished review made while its CI was still to come takes its checks once they come in, and CI's pass once it passed, with no model asked", (t) => {
+test("a finished review made while its CI was still to come takes its checks once they come in, and CI's pass only with strict receipts, with no model asked", (t) => {
   const { assessments, saved } = savedWhileCiRan(t)
   assert.equal(assessments.checksPendingAt(target, head), true)
   // Nothing more came in: nothing is written.
@@ -121,8 +156,11 @@ test("a finished review made while its CI was still to come takes its checks onc
   // Its check started: the graph keeps it, and nothing is proven by it yet.
   assert.equal(assessments.updateChecks(target, head, hosted([ci('in_progress', null)]), FILES), true)
   assert.deepEqual([saved('graph.json').hostedChecks.checks.length, saved('graph.json').nodes[0].facts.proof.value], [1, 'unknown'])
-  // It passed: the part no test could answer for here is ci-passed, and so is the unit that tells it.
+  // Aggregate green check without strict job receipts does NOT upgrade unknown -> ci-passed.
   assert.equal(assessments.updateChecks(target, head, hosted([ci('completed', 'success')]), FILES), true)
+  assert.equal(saved('graph.json').nodes[0].facts.proof.value, 'unknown', 'aggregate green check alone never grants ci-passed')
+  // Strict per-file job receipt at head upgrades unknown -> ci-passed and updates units.json.
+  assert.equal(assessments.updateChecks(target, head, strictCi('success', 1, 10), FILES), true)
   assert.deepEqual([saved('graph.json').nodes[0].facts.proof.value, saved('units.json').units[0].facts.proof.value], ['ci-passed', 'ci-passed'])
   assert.equal(assessments.checksPendingAt(target, head), false, 'settled: not read again')
 })
@@ -139,7 +177,7 @@ test("looking again at a pull request whose review was made while its CI ran rea
     work: () => ({ workAction: async () => ({}) }),
     card: () => null,
     assessments,
-    pullChecks: async (_target, at) => (asked.push(at), hosted([ci('completed', 'success')])),
+    pullChecks: async (_target, at) => (asked.push(at), strictCi('success', 1, 10)),
     onChange: () => (changed += 1),
     now: () => 1000,
   })
@@ -153,6 +191,125 @@ test("looking again at a pull request whose review was made while its CI ran rea
   // Settled: a later look asks nothing more.
   await reviews.lookAgain('pr:owner/repo/7', () => 1000 + 61_000)
   assert.deepEqual(asked, [head])
+})
+
+test('updateChecks revokes ci-passed on failure, recomputes graph.needs and decision, clears ratings cache, withdraws stale grades, and guards against stale successes', (t) => {
+  const root = temporaryDirectory(t)
+  const changeTarget = { kind: 'change' as const, slug: 'shop', item: 'c1' }
+  const base = 'b'.repeat(40)
+  const folder = assessmentFolder(root, changeTarget, head)
+  mkdirSync(folder, { recursive: true })
+  const originalProof = { value: 'unknown', evidence: 'the test command could not start: bundler is missing' }
+  const ciProof = { value: 'ci-passed', evidence: 'Its tests passed in CI at this commit: test/total.test.js (Tests); hobkin did not run them. Here: the test command could not start: bundler is missing' }
+  const facts = { effect: { value: 'behaviour', evidence: 'executable lines changed' }, proof: ciProof, exposure: { value: 'everyone', evidence: 'no condition' }, undo: { value: 'rollback', evidence: 'revert' } }
+  const node = {
+    id: 'total',
+    kind: 'function',
+    symbol: 'total',
+    path: 'src/total.js',
+    lines: [1, 3],
+    change: 'modified',
+    changed_lines: [2],
+    entries: [],
+    tests: [{ path: 'test/total.test.js', relation: 'added', found: 'diff', lifecycle: false, at_head: 'not-run', ci: { outcome: 'passed', job: 'Tests', url: 'https://github.com/owner/repo/actions/runs/1/job/10' } }],
+    facts,
+    extras: { priorProof: originalProof },
+    conditions: [],
+    hosts_condition: false,
+    runs: [],
+    sensitive: [],
+    level: { floor: 'mid', rule: 5, current: 'mid', why: ['Tests passed in CI at this commit; hobkin did not run them, so which lines they reach is not shown.'], if: [] },
+    critical: false,
+    findings: [],
+    watch: null,
+    questions: [],
+  }
+  const initialNeeds = {
+    kind: 'bug-fix',
+    head,
+    by: 'change-review',
+    monitoring: 'given',
+    scores: {
+      coverage: { score: 4, evidence: 'CI ran tests. Capped at 4: tests passed in CI at this commit, but no test hobkin ran proves a changed definition (total).', capped: { from: 8, why: 'tests passed in CI at this commit, but no test hobkin ran proves a changed definition (total)' } },
+      proof: { score: 4, evidence: 'CI ran tests. Capped at 4: tests passed in CI at this commit, but no added or changed test hobkin ran was measured proving a changed definition.', capped: { from: 8, why: 'tests passed in CI at this commit, but no added or changed test hobkin ran was measured proving a changed definition' } },
+      safety: { score: 9, evidence: 'Small change.' },
+      visibility: { score: 8, evidence: 'Sentry monitors errors.' },
+      rollback: { score: 9, evidence: 'Clean revert.' },
+    },
+    decision: {
+      policyVersion: 1,
+      candidate: { base, head },
+      risk: 'unknown',
+      proof: 'missing',
+      eligibility: 'held',
+      requirements: [],
+      evidenceIds: [],
+      blockingReasons: ['Hosted CI file pass does not establish revert-tested proof'],
+      nextAction: 'Run local revert-tested proof.',
+    },
+  }
+  writeFileSync(
+    join(folder, 'graph.json'),
+    JSON.stringify({
+      schema: 'review-graph/1',
+      base,
+      head,
+      test_evidence_version: 1,
+      hostedChecks: strictCi('success', 1, 10),
+      passed_in_ci: [{ path: 'test/total.test.js', job: 'Tests', url: 'https://github.com/owner/repo/actions/runs/1/job/10' }],
+      runs: [{ kind: 'baseline', tests: ['test/other.test.js'], outcome: 'passed', exit_code: 0, seconds: 0.1, failed: [], command: 'bun test test/other.test.js', condition_state: 'default' }],
+      nodes: [node],
+      edges: [],
+      needs: initialNeeds,
+    }),
+  )
+  writeFileSync(join(folder, 'units.json'), JSON.stringify({ units: [{ id: 'u1', title: 'total', level: 'mid', critical: false, nodes: ['total'], facts, why_level: ['Tests passed in CI at this commit; hobkin did not run them, so which lines they reach is not shown.'], questions: [] }] }))
+  writeFileSync(join(folder, 'summary.json'), JSON.stringify({ level: 'mid', critical: false, needsYou: 0, worthALook: 1, safe: 0, storyBy: 'model', at: '2026-12-02T10:00:00.000Z', range: { base, head } }))
+
+  const withdrawn: unknown[][] = []
+  const assessments = new Assessments({
+    root,
+    run: async () => Promise.reject(new Error('no model')),
+    repoOf: () => null,
+    onStarting: (...args) => withdrawn.push(args),
+  })
+  const saved = (file: string) => JSON.parse(readFileSync(join(folder, file), 'utf8'))
+
+  // Prime the ratings cache before refresh.
+  const before = assessments.needsOf(changeTarget, head, base)!
+  assert.equal(before.scores.coverage?.score, 4)
+  assert.equal(before.decision?.proof, 'missing')
+
+  // A rerun fails (same check count!) -> revokes ci-passed, updates units & graph.needs, clears cache, withdraws stale grades.
+  assert.equal(assessments.updateChecks(changeTarget, head, strictCi('failure', 2, 20), FILES), true)
+  assert.equal(saved('graph.json').nodes[0].facts.proof.value, 'unknown')
+  assert.equal(saved('graph.json').nodes[0].tests[0].ci.outcome, 'failed')
+  assert.equal(saved('graph.json').passed_in_ci, undefined, 'revoked test is pruned from passed_in_ci')
+  assert.equal(saved('units.json').units[0].facts.proof.value, 'unknown')
+  assert.deepEqual(withdrawn, [[changeTarget, head, base]], 'stale recorded grades withdrawn on CI revocation')
+
+  // Immediately re-reading needsOf sees refreshed caps (coverage 4 -> 3) and contradicted/risky decision (cache was cleared).
+  const after = assessments.needsOf(changeTarget, head, base)!
+  assert.equal(after.scores.coverage?.score, 3)
+  assert.equal(after.scores.proof?.score, 4)
+  assert.equal(after.decision?.proof, 'contradicted')
+  assert.equal(after.decision?.risk, 'risky')
+  assert.equal(after.decision?.eligibility, 'held')
+
+  // Out-of-order stale successes cannot overwrite the newer failure.
+  assert.equal(assessments.updateChecks(changeTarget, head, strictCi('success', 1, 10), FILES), false, 'older job stamp rejected')
+  assert.equal(assessments.updateChecks(changeTarget, head, hosted([ci('in_progress', null)]), FILES), false, 'pending snapshot rejected')
+  assert.equal(assessments.updateChecks(changeTarget, head, hosted([]), FILES), false, 'fewer checks rejected')
+  assert.equal(assessments.updateChecks(changeTarget, head, hosted([ci('completed', 'success')]), FILES), false, 'same count without newer run rejected')
+  assert.equal(saved('graph.json').nodes[0].facts.proof.value, 'unknown')
+
+  // A genuinely newer completed rerun IS accepted and re-applies caps + decision.
+  assert.equal(assessments.updateChecks(changeTarget, head, strictCi('success', 3, 30), FILES), true)
+  assert.equal(saved('graph.json').nodes[0].facts.proof.value, 'ci-passed')
+  const rerunNeeds = assessments.needsOf(changeTarget, head, base)!
+  assert.equal(rerunNeeds.scores.coverage?.score, 4)
+  assert.equal(rerunNeeds.decision?.proof, 'missing')
+  assert.equal(rerunNeeds.decision?.eligibility, 'held')
 })
 
 /** A gh that answers the check runs, and each job's log by its id; the calls it got. */

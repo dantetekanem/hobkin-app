@@ -411,20 +411,32 @@ async function mergeCommit({ repo, tip, head, message }) {
  */
 export const mergeCandidate = async ({ repo, tip, head, message }) => (await isMerged(repo, tip, head) ? head : mergeCommit({ repo, tip, head, message }));
 
+const movedRef = error => /cannot lock ref|but expected|not possible to fast-forward/i.test(`${error.stderr ?? ''} ${error.message ?? ''}`);
+
 /**
  * Lands a branch on the default branch, on the user's word. It works the merge out away from any folder, because the folder may be busy, then
  * moves the default branch forward only. A folder holding that branch moves with it by fast-forward, so git refuses rather than touch uncommitted work.
  * `tip` is where the default branch really stands, and nothing here pushes. `checked` is a commit `mergeCandidate` already made of this branch on
- * this tip, landed as it is, so what was checked is what lands.
+ * this tip, landed as it is, so what was checked is what lands. When no worktree holds `base`, `update-ref` compare-and-swaps against the
+ * observed local ref OID so concurrent commits on an unheld default branch are never clobbered.
  */
-export async function landBranch({ repo, base, branch, tip, message, expectedHead = null, checked = null }) {
+export async function landBranch({ repo, base, branch, tip, message, expectedHead = null, expectedBase = null, checked = null }) {
   const head = await git(repo, 'rev-parse', '--verify', `refs/heads/${branch}`);
   if (expectedHead && head !== expectedHead) throw Error('The branch moved since it was offered, so nothing merged.');
+  const localBase = await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${base}`);
+  if (expectedBase !== null && localBase !== expectedBase) throw Error(`${base} moved since it was read, so nothing merged.`);
+  if (localBase && !await isMerged(repo, localBase, tip)) throw Error(`${base} moved since it was read, so nothing merged.`);
   if (checked && !(await isMerged(repo, tip, checked) && await isMerged(repo, head, checked))) throw Error('The commit that was checked is not this branch on the default branch, so nothing merged.');
   const target = checked ?? await mergeCandidate({ repo, tip, head, message });
+  if (localBase && !await isMerged(repo, localBase, target)) throw Error(`${base} moved since it was read, so nothing merged.`);
   const holder = await worktreeOn(repo, base);
-  if (holder) await git(holder, 'merge', '--quiet', '--ff-only', '--no-overwrite-ignore', target);
-  else await git(repo, 'update-ref', `refs/heads/${base}`, target);
+  try {
+    if (holder) await git(holder, 'merge', '--quiet', '--ff-only', '--no-overwrite-ignore', target);
+    else await git(repo, 'update-ref', `refs/heads/${base}`, target, localBase || '0'.repeat(target.length));
+  } catch (error) {
+    if (movedRef(error)) throw Error(`${base} moved since it was read, so nothing merged.`);
+    throw error;
+  }
   return target;
 }
 

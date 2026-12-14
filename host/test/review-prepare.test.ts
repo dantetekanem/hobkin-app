@@ -87,7 +87,11 @@ test('prepares one head once', async (t) => {
 
   const opened = reviews.get(ID)
   assert.equal(opened.review.change.title, 'Say what hobkin is doing')
-  assert.ok(opened.review.nodes.some((node) => node.kind === 'criterion' && node.id === 'A1' && node.status === 'proven'))
+  const a1 = opened.review.nodes.find((node) => node.kind === 'criterion' && node.id === 'A1')
+  assert.ok(a1, 'A1 criterion projects into the review')
+  assert.equal(a1.status, 'unproven', 'without executed test results, a linked named test stays unproven')
+  assert.match(a1.warning ?? '', /not run or passed/i)
+  assert.ok(opened.review.edges.some((edge) => edge.from === 'A1' && edge.kind === 'proves' && edge.certainty === 'host'))
   assert.ok(reviews.file(ID, 'src/doing.ts').head?.includes("'working'"))
 
   // Prepared again for the same commit: the file in the home is used, and the change is not read again.

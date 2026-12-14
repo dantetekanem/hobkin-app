@@ -18,9 +18,10 @@ import { PART_WORDS, type StepUnit } from '../reading/model.ts'
 import type { MemoryState } from '../state/memory.ts'
 import type { SessionStore } from '../state/session.ts'
 import { ownsReview } from '../verdict.ts'
+import { investigationPrompt, investigationRevision, type InvestigationAction, type InvestigationScope } from './investigate.ts'
 
 /** Where a message was asked: a step, and what on it. */
-export type AskedAbout = Pick<Note, 'step' | 'target'>
+export type AskedAbout = Pick<Note, 'step' | 'target'> & { investigation?: { active: () => boolean } }
 /** Sends words to the review's agent, about `about` when given, else about what the reviewer is on. */
 export type AskReview = (text: string, onError?: (reason: string) => void, about?: AskedAbout) => Promise<boolean>
 /** The host's command that opens the review's agent and tells it words. */
@@ -82,6 +83,27 @@ export function draftWorkRequest(review: Review, notes: readonly Note[], status?
   return askForChanges(review, drafts, request)
 }
 
+/** Dispatch only after the user chooses an action. A request ID names one attempt, including across retries. */
+export function startInvestigation(session: SessionStore, scope: InvestigationScope, action: InvestigationAction, ask: AskReview): number | null {
+  const { review, investigations } = session.getState()
+  if (scope.revision !== investigationRevision(review)) return null
+  const attempt = investigations.getState().begin(review, scope.key, action)
+  if (!attempt?.started) return attempt?.request ?? null
+  const { request } = attempt
+  const active = () => investigations.getState().active(request)
+  void (async () => {
+    let failure = 'The review agent did not receive the request.'
+    try {
+      const sent = await ask(investigationPrompt(review, scope, action), (reason) => { failure = reason }, { ...scope.about, investigation: { active } })
+      // This is a delivery receipt, not a verified finding or a verdict. The conversation has the answer.
+      investigations.getState().settle(request, sent ? 'answered' : { error: failure })
+    } catch (error) {
+      investigations.getState().settle(request, { error: error instanceof Error ? error.message : failure })
+    }
+  })()
+  return request
+}
+
 /**
  * Sends words to the review's agent, saying where they were asked: `about` when given, as a note just written is, else
  * the step the reviewer is on and a node: the one given, such as the node whose code is open, else the one the reviewer
@@ -97,6 +119,21 @@ export async function askHobkin(
   const words = text.trim()
   if (!words) return false
   const state = session.getState()
+  if (about?.investigation) {
+    const { active } = about.investigation
+    if (!active()) return false
+    const id = state.review.id
+    useReviewAgent.getState().setOpen(id, true)
+    try {
+      const done = await command('review.discuss', { id, text: words })
+      if (!active()) return false
+      useReviewAgent.getState().know(id, done.hobkin)
+      return done.sent
+    } catch (error) {
+      if (active()) onError?.(error instanceof Error ? error.message : String(error))
+      return false
+    }
+  }
   const on = node ?? state.pointed ?? state.focus[0]
   const place: AskedAbout = about ?? {
     step: state.view.story[state.story.step]?.id ?? '',

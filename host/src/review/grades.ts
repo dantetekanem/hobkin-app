@@ -5,15 +5,18 @@
  * command takes none, and no command or tool of this app names the door, which only the host walks through.
  */
 import { withdrawGrades } from 'hobkin/src/cli/work/review-grades.mjs'
-import { NEED_NAMES, type NeedKind, type NeedName, type NeedScore, type ReviewNeeds } from '#shared/review/needs.ts'
+import { NEED_LINE_LIMIT, NEED_NAMES, type NeedKind, type NeedName, type NeedScore, type ProofDecision, type ReviewNeeds } from '#shared/review/needs.ts'
 import { reviewIdOf, type ReviewTarget } from '#shared/review/ids.ts'
+import { cleanProse } from '#shared/review/prose.ts'
 
-/** What `recordGrades` takes (`assertReview` in hobkin's `classified.mjs`): a kind, the full commit, and each score with its line. No rate. */
+/** What `recordGrades` takes (`assertReview` in hobkin's `classified.mjs`): a kind, the full commit, each score with its line and facts, optional missing gap and deterministic proof decision. No rate. */
 export interface Grades {
   base: string
   kind: NeedKind
   head: string
   scores: Record<NeedName, NeedScore>
+  missing?: string
+  decision?: ProofDecision
   proofCoverage?: ReviewNeeds['proofCoverage']
 }
 
@@ -28,14 +31,36 @@ export type GradeOutcome = { state: 'recorded' } | { state: 'refused'; why: stri
 /** The ratings as the runtime takes them, or null when they are not the change review's own, complete, and at this commit. */
 export function gradesOf(needs: ReviewNeeds | null | undefined, head: string | null): Grades | null {
   if (!needs?.base || !/^[0-9a-f]{40}$/.test(needs.base) || needs.base === head || needs.by !== 'change-review' || !needs.kind || !head || needs.head !== head) return null
+  if (needs.decision) {
+    if (needs.decision.candidate.head !== head) return null
+    if (needs.decision.candidate.base && needs.decision.candidate.base !== needs.base) return null
+  }
   const scores = {} as Record<NeedName, NeedScore>
   for (const name of NEED_NAMES) {
     const given = needs.scores[name]
     // hobkin takes a score only with its line of evidence, so one without is not whole yet.
     if (!given || !given.evidence.trim()) return null
-    scores[name] = { score: given.score, evidence: given.evidence }
+    const facts = Array.isArray(given.facts)
+      ? given.facts
+          .flatMap((fact) => {
+            const cleaned = cleanProse(fact, NEED_LINE_LIMIT)
+            return cleaned ? [cleaned] : []
+          })
+          .slice(0, 64)
+      : []
+    scores[name] = { score: given.score, evidence: given.evidence, ...(facts.length ? { facts } : {}) }
   }
-  return { base: needs.base, kind: needs.kind, head: needs.head, scores, ...(needs.kind === 'state-machine' && needs.proofCoverage && !needs.missing && !needs.atOtherCommit ? { proofCoverage: needs.proofCoverage } : {}) }
+  const missing = needs.missing ? cleanProse(needs.missing, NEED_LINE_LIMIT) : ''
+  const proofCoverage = needs.kind === 'state-machine' && needs.proofCoverage && !missing && !needs.atOtherCommit && needs.decision?.eligibility !== 'held' ? needs.proofCoverage : undefined
+  return {
+    base: needs.base,
+    kind: needs.kind,
+    head: needs.head,
+    scores,
+    ...(missing ? { missing } : {}),
+    ...(needs.decision ? { decision: needs.decision } : {}),
+    ...(proofCoverage ? { proofCoverage } : {}),
+  }
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))

@@ -976,7 +976,12 @@ test('a whole review of the mentions change comes out rated, at its commit, and 
 
   // No monitoring is known for this project, so the visibility the Reviewer gave is a guess: it is 3 by rule, and says so.
   const withoutPaths = (scores: Record<string, object>) => Object.fromEntries(Object.entries(scores).map(([name, { items: _items, ...kept }]: [string, { items?: unknown }]) => [name, kept]))
-  assert.deepEqual({ ...rated.needs, scores: withoutPaths(rated.needs!.scores) }, { ...needs, scores: withoutPaths({ ...needs.scores, visibility: { score: 3, evidence: 'no monitoring is known for this project, so a regression would not show', byRule: true } }), head, by: 'change-review', monitoring: 'unknown' })
+  const { decision, ...ratedWithoutDecision } = rated.needs!
+  assert.deepEqual({ ...ratedWithoutDecision, scores: withoutPaths(rated.needs!.scores) }, { ...needs, scores: withoutPaths({ ...needs.scores, visibility: { score: 3, evidence: 'no monitoring is known for this project, so a regression would not show', byRule: true } }), head, by: 'change-review', monitoring: 'unknown' })
+  assert.equal(decision?.policyVersion, 1)
+  assert.equal(decision?.candidate.head, head)
+  assert.equal(decision?.proof, 'missing')
+  assert.equal(decision?.eligibility, 'held')
   // The paths to 10: the measured gaps' items by rule (the unproven script, no monitoring known), the Reviewer's elsewhere.
   assert.deepEqual(Object.entries(rated.needs!.scores).map(([name, kept]) => [name, kept.items?.map(({ at, gain, by }) => `${at} +${gain} ${by}`)]), [
     ['coverage', ['d1 +2 rule']],
@@ -1195,18 +1200,28 @@ test('a rejected high claim cannot survive in the narrative or depress numerical
   assert.ok(result.notRated?.missing.includes('safety'))
 })
 
-test('tests that passed in CI at this commit stand in for a proof no local test could give: ci-passed, worth a look, never safe', async (t) => {
+test('tests that passed in CI at this commit stand in for a proof no local test could give only with strict per-file job receipts: ci-passed, worth a look, never safe', async (t) => {
   const { repo, base, head, out } = project(t)
-  const passed: HostedChecks = { status: 'available', headSha: head, checks: [{ name: 'Required CI', status: 'completed', conclusion: 'success', headSha: head }], truncated: false }
+  const aggregateOnly: HostedChecks = { status: 'available', headSha: head, checks: [{ name: 'Required CI', status: 'completed', conclusion: 'success', headSha: head }], truncated: false }
+  const strictPassed: HostedChecks = {
+    status: 'available',
+    headSha: head,
+    checks: [{ name: 'Required CI', status: 'completed', conclusion: 'success', headSha: head }],
+    truncated: false,
+    ci: [{ name: 'Required CI', url: CI_JOB_PAGE, conclusion: 'success', files: [{ path: 'test/total.test.js', outcome: 'passed' }], wholeSuites: [], merge: false, checkedOut: head }],
+  }
   const review = (folder: string, hostedChecks: HostedChecks) => reviewChange({ cwd: repo, base, head, out: folder, clock: steadyClock(), scan: scanning(scanOf()), proof: noTestsRan, hostedChecks })
-  const result = await review(out, passed)
+  const aggregate = await review(`${out}-aggregate`, aggregateOnly)
+  assert.equal(aggregate.graph.nodes.find((node) => node.id === 'n1')!.facts.proof.value, 'unknown', 'aggregate green check without strict job receipts never grants ci-passed')
+
+  const result = await review(out, strictPassed)
   const total = result.graph.nodes.find((node) => node.id === 'n1')!
   assert.equal(total.facts.proof.value, 'ci-passed')
-  assert.match(total.facts.proof.evidence, /^Tests passed in CI at this commit \(Required CI\), with test\/total\.test\.js in the change; hobkin did not run them\./)
+  assert.match(total.facts.proof.evidence, /^Its tests passed in CI at this commit: test\/total\.test\.js \(Required CI\); hobkin did not run them\./)
   assert.deepEqual([total.level?.current, total.level?.rule, total.findings], ['mid', 5, []])
   assert.equal(result.graph.nodes.find((node) => node.id === 'n2')!.facts.proof.value, 'not-applicable', 'a constant is decided by what it does, not by tests')
   assert.match(result.story, /Tests passed in CI at this commit for unit \d; hobkin did not run them\./)
-  const pending = await review(`${out}-pending`, { ...passed, checks: [{ ...passed.checks[0]!, status: 'in_progress', conclusion: null }] })
+  const pending = await review(`${out}-pending`, { ...strictPassed, checks: [{ ...strictPassed.checks[0]!, status: 'in_progress', conclusion: null }] })
   assert.equal(pending.graph.nodes.find((node) => node.id === 'n1')!.facts.proof.value, 'unknown', 'CI still running is no pass')
 })
 

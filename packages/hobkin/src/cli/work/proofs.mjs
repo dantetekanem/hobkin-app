@@ -24,10 +24,19 @@ const number = value => Number(value ?? 0).toLocaleString('en-US');
 /** A spec as a sentence names it: its file name. */
 export const specName = spec => basename(spec);
 
+/** The TLA+ module name from `---- MODULE Name ----`, or null when none is found. */
+export const moduleName = text => /^\s*-{4,}\s*MODULE\s+([A-Za-z0-9_]+)\s*-{4,}\s*$/m.exec(String(text))?.[1] ?? null;
+
 /** The files a spec says it models, from each `\* models: a, b` comment. */
 export const modeledFiles = text => [...String(text).matchAll(/^\s*\\\*\s*models:(.*)$/gm)]
   .flatMap(([, list]) => list.split(','))
   .map(path => path.trim().replace(/^\.\//, ''))
+  .filter(Boolean);
+
+/** The state machine names a spec explicitly declares, from each `\* machine: A` or `\* machines: A, B` comment. */
+export const modeledMachines = text => [...String(text).matchAll(/^\s*\\\*\s*machines?:(.*)$/gim)]
+  .flatMap(([, list]) => list.split(','))
+  .map(name => name.trim())
   .filter(Boolean);
 
 /**
@@ -74,12 +83,17 @@ async function readSpec(repo, head, spec, hasCfg) {
   try {
     const read = async path => (await run('git', ['-C', repo, 'show', `${head}:${path}`], { encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 })).stdout;
     const bytes = await read(spec);
+    const text = bytes.toString('utf8');
     const digest = data => createHash('sha256').update(data).digest('hex');
     const cfgHash = hasCfg ? digest(await read(spec.replace(/\.tla$/, '.cfg'))) : undefined;
+    const module = moduleName(text);
+    const machines = modeledMachines(text);
     return {
       spec,
       sha256: digest(bytes),
-      models: modeledFiles(bytes.toString('utf8')),
+      models: modeledFiles(text),
+      ...(module ? { module } : {}),
+      ...(machines.length ? { machines } : {}),
       ...(cfgHash ? { cfgHash } : {}),
     };
   } catch {
@@ -110,7 +124,15 @@ export async function modelsAt(repo, head, changed = []) {
   const edits = spec => touched.has(spec) || touched.has(spec.replace(/\.tla$/, '.cfg'));
   return (await specsAt(repo, head))
     .filter(({ spec, models }) => edits(spec) || models.some(file => touched.has(file)))
-    .map(({ spec, sha256, cfgHash, models }) => ({ spec, sha256, ...(cfgHash ? { cfgHash } : {}), changed: edits(spec), covers: models.filter(file => touched.has(file)) }));
+    .map(({ spec, sha256, cfgHash, models, module, machines }) => ({
+      spec,
+      sha256,
+      ...(cfgHash ? { cfgHash } : {}),
+      ...(module ? { module } : {}),
+      ...(machines?.length ? { machines } : {}),
+      changed: edits(spec),
+      covers: models.filter(file => touched.has(file)),
+    }));
 }
 
 /**

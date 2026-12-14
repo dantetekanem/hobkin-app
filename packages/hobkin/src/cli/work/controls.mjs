@@ -506,6 +506,9 @@ const firstLine = text => String(text).split('\n', 1)[0];
 const whyNoMerge = (error, base, title) => {
   if (error.message === 'conflict') return `"${title}" conflicts with ${base}, so nothing changed. Send an agent back to rebase it.`;
   if (/overwritten|uncommitted|local changes/i.test(`${error.stderr} ${error.message}`)) return 'The folder has uncommitted changes in files this merge touches, so nothing changed.';
+  if (/cannot lock ref|but expected|not possible to fast-forward|moved since it was read/i.test(`${error.stderr ?? ''} ${error.message ?? ''}`)) {
+    return `${base} moved while "${title}" was merging, so nothing changed.`;
+  }
   return `"${title}" did not merge: ${firstLine(error.stderr || error.message)}`;
 };
 
@@ -562,6 +565,7 @@ export async function mergeItem(root, reference, id, { route = 'chat', read = 'n
 
   const repo = project.path ?? paths(root, project.slug).clone;
   const base = await defaultBranch(repo);
+  const localBase = await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${base}`);
   const tip = await landingTip(repo, base);
   if (!tip) throw Error(`"${title}" did not merge: ${nameOf(project)} has no ${base || 'default branch'} to merge into.`);
   assertSameHead(title, head, await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`));
@@ -570,7 +574,7 @@ export async function mergeItem(root, reference, id, { route = 'chat', read = 'n
 
   const facts = await changeFacts(repo, base, branch);
   const { offer } = weighedRows(root, now).find(({ row }) => row.slug === project.slug && row.item === item.id) ?? {};
-  const target = await landBranch({ repo, base, branch, tip, expectedHead: head, message: `Merge: ${title}`, checked: checked?.target ?? null })
+  const target = await landBranch({ repo, base, branch, tip, expectedHead: head, expectedBase: localBase, message: `Merge: ${title}`, checked: checked?.target ?? null })
     .catch(error => { throw Error(whyNoMerge(error, base, title)); });
   const landing = { ...facts, base: tip, route, read, readMs, spot: Boolean(offer?.spot) };
   const closed = await closeWhatLanded({ root, repo, slug: project.slug, merged: item, target, landing, now, part });
@@ -635,8 +639,13 @@ export async function mergePullRequest(root, reference, id, { head = null, url =
   const address = url ?? await ownPullOf(repo, item, gh);
   const pinned = head ? ['--match-head-commit', head] : [];
   await gh(['pr', 'merge', address, '--merge', ...pinned], repo).catch(error => {
-    // A gh that was cut short may have merged it on its host before it ended, which the caller can read back.
-    throw Object.assign(Error(`"${item.title}" did not merge: ${firstLine(error.stderr || error.message)}`), { cutShort: Boolean(error.killed || error.signal) });
+    // A gh that was cut short or failed ambiguously may have merged it on its host before ending, which the caller can read back.
+    throw Object.assign(Error(`"${item.title}" did not merge: ${firstLine(error.stderr || error.message)}`), {
+      cutShort: Boolean(error.killed || error.signal),
+      code: error.code,
+      stderr: error.stderr,
+      cause: error,
+    });
   });
   const pull = await pullNow(address, repo, gh);
   if (pull?.state !== 'MERGED' || !pull.mergeCommit?.oid) {
@@ -801,7 +810,13 @@ async function pushAndOpen(root, project, item, head, draft, gh) {
   return { url, open };
 }
 
-// Explicit checklists are a durable contract. Copy their text, not the run's own list.
+const canonicalIdentified = text => {
+  const cleaned = String(text ?? '').replaceAll('**', '').trim();
+  const match = cleaned.match(/^(A\d+)[.:)]?\s+(.+)$/);
+  return match ? `${match[1]}. ${match[2].trim()}` : null;
+};
+
+// Explicit checklists are a durable contract. Preserve IDs and distinct entries rather than collapsing equal text.
 export function acceptanceCriteria(brief = '') {
   const criteria = [];
   let section = false;
@@ -811,12 +826,23 @@ export function acceptanceCriteria(brief = '') {
       continue;
     }
     const checkbox = line.match(/^\s*[-*]\s+\[[ xX]\]\s+(.+)$/);
-    const identified = line.replaceAll('**', '').match(/^\s*(?:[-*]\s+)?A\d+[.:)]?\s+(.+)$/);
+    const identified = line.replaceAll('**', '').match(/^\s*(?:[-*]\s+)?(A\d+)[.:)]?\s+(.+)$/);
     const bullet = section && line.match(/^\s*(?:[-*]|\d+[.)])\s+(.+)$/);
-    if (checkbox || identified || bullet) criteria.push((checkbox || identified || bullet)[1].replace(/^(?:\*\*)?A\d+(?:\*\*)?[.:)]?\s+/, '').trim());
-    else if (line.trim()) section = false;
+    if (checkbox) {
+      const raw = checkbox[1].trim();
+      const entry = canonicalIdentified(raw) ?? raw;
+      if (entry) criteria.push(entry);
+    } else if (identified) {
+      criteria.push(`${identified[1]}. ${identified[2].trim()}`);
+    } else if (bullet) {
+      const raw = bullet[1].trim();
+      const entry = canonicalIdentified(raw) ?? raw;
+      if (entry) criteria.push(entry);
+    } else if (line.trim()) {
+      section = false;
+    }
   }
-  return [...new Set(criteria)];
+  return criteria;
 }
 
 async function strictProofGap(root, slug, item, repo, head) {
@@ -827,18 +853,85 @@ async function strictProofGap(root, slug, item, repo, head) {
   return facts.length && facts.length === names.size && facts.every(fact => fact.formal) ? null : 'No passing strict proof for every recorded model on this item at the candidate commit.';
 }
 
+const VACUOUS_WORDS = new Set([
+  'ok', 'okay', 'k', 'yes', 'yep', 'yeah', 'yup', 'y', 'true',
+  'done', 'complete', 'completed', 'finished', 'ready',
+  'pass', 'passed', 'passing', 'green', 'success', 'succeeded', 'successful',
+  'lgtm', 'works', 'working', 'worked', 'fixed', 'fix',
+  'good', 'great', 'fine', 'nice', 'clean', 'valid',
+  'checked', 'check', 'verified', 'verify', 'confirmed', 'confirm', 'tested', 'test', 'tests',
+  'looks', 'look', 'all', 'it', 'is', 'its', 'this', 'that', 'to', 'me', 'now', 'here', 'still', 'just', 'very', 'so', 'and', 'already', 'sure', 'indeed',
+]);
+
+// Observable single-token evidence: an artifact/run ID (`check-one`), file path (`test/a.test.mjs`), line ref (`app.mjs:12`), or commit SHA with a digit.
+const OBSERVABLE_TOKEN = /^(?:[a-z0-9]+[-_/:#.][a-z0-9._:/#-]+|(?=[0-9a-f]*\d)[0-9a-f]{7,64})$/i;
+
+export function isSubstantiveEvidence(evidence) {
+  if (typeof evidence !== 'string') return false;
+  const trimmed = evidence.trim();
+  if (trimmed.length < 4) return false;
+  const tokens = trimmed.split(/\s+/).filter(Boolean);
+  if (!tokens.length) return false;
+  const words = tokens.map(token => token.toLowerCase().replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '')).filter(Boolean);
+  if (!words.length) return false;
+  if (tokens.length === 1) {
+    const clean = tokens[0].replace(/^[("'[\s]+|[)"'\].,!?;:\s]+$/g, '');
+    if (!OBSERVABLE_TOKEN.test(clean)) return false;
+    const parts = clean.toLowerCase().split(/[-_/:#.]+/).filter(Boolean);
+    return parts.some(part => !VACUOUS_WORDS.has(part));
+  }
+  const hasObservableDetail = tokens.some(token => /\d/.test(token) || /[/_:]/.test(token) || /\.[a-z0-9]{1,8}\b/i.test(token));
+  const substantiveWords = words.filter(word => !VACUOUS_WORDS.has(word));
+  return hasObservableDetail || substantiveWords.length >= 1;
+}
+
+function reportMatchesCriterion(report, criterion) {
+  if (!report || typeof report.criterion !== 'string') return false;
+  if (report.criterion === criterion) return true;
+  const criterionId = canonicalIdentified(criterion);
+  if (!criterionId) return false;
+  const reportCanonical = canonicalIdentified(report.criterion);
+  if (reportCanonical && reportCanonical === criterionId) return true;
+  if (typeof report.id === 'string' && /^A\d+$/.test(report.id.trim())) {
+    return `${report.id.trim()}. ${report.criterion.trim()}` === criterionId;
+  }
+  return false;
+}
+
 export function passedCriteria(criteria, acceptance) {
   const reports = Array.isArray(acceptance?.checks) ? acceptance.checks : [];
-  return criteria.filter(criterion => {
-    const matching = reports.filter(report => report?.criterion === criterion);
-    return matching.length === 1 && matching[0].status === 'passed' && typeof matching[0].evidence === 'string' && matching[0].evidence.trim();
-  });
+  const counts = new Map();
+  for (const criterion of criteria) counts.set(criterion, (counts.get(criterion) ?? 0) + 1);
+  const allowed = new Map();
+  for (const [criterion, needed] of counts) {
+    const matching = reports.filter(report => reportMatchesCriterion(report, criterion));
+    if (matching.length > needed) {
+      allowed.set(criterion, 0);
+      continue;
+    }
+    const valid = matching.filter(report => report.status === 'passed' && isSubstantiveEvidence(report.evidence)).length;
+    allowed.set(criterion, Math.min(valid, needed));
+  }
+  const passed = [];
+  for (const criterion of criteria) {
+    const left = allowed.get(criterion) ?? 0;
+    if (left > 0) {
+      passed.push(criterion);
+      allowed.set(criterion, left - 1);
+    }
+  }
+  return passed;
 }
 
 function acceptanceGap(criteria, acceptance, head, needsHead) {
   if (needsHead && (!head || acceptance?.head !== head)) return 'Acceptance evidence is missing or does not match the current branch head.';
-  const passed = passedCriteria(criteria, acceptance);
-  const missing = criteria.filter(criterion => !passed.includes(criterion));
+  const remaining = [...passedCriteria(criteria, acceptance)];
+  const missing = [];
+  for (const criterion of criteria) {
+    const at = remaining.indexOf(criterion);
+    if (at >= 0) remaining.splice(at, 1);
+    else missing.push(criterion);
+  }
   return missing.length ? `Acceptance checks still unproved: ${missing.join('; ')}` : null;
 }
 

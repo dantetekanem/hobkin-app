@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { atomicJson } from '../config.mjs';
 import { findJava, jarPath } from '../proof/tools.mjs';
 import { paths, readKeptJson } from './store.mjs';
@@ -14,6 +14,7 @@ import { paths, readKeptJson } from './store.mjs';
 const MOST_MACHINES = 100;
 const MOST_FILES = 100;
 const LONGEST_NAME = 80;
+const LONGEST_MODEL = 200;
 
 const machinesFile = (root, slug) => join(paths(root, slug).directory, 'machines.json');
 
@@ -33,13 +34,20 @@ const isOneLine = text => typeof text === 'string' && text.trim().length > 0 && 
 const projectPath = path => (typeof path === 'string' ? path.trim().replace(/^\.\//, '') : '');
 const insideProject = path => isOneLine(path) && !path.startsWith('/') && !path.split('/').includes('..');
 
-function machineOf({ name, files } = {}) {
+function machineOf({ name, files, model } = {}) {
   if (!isOneLine(name) || name.trim().length > LONGEST_NAME) throw Error(`name is the machine's name, in one line of at most ${LONGEST_NAME} characters.`);
   const paths = Array.isArray(files) ? files.map(projectPath) : [];
   if (!paths.length || paths.length > MOST_FILES || !paths.every(insideProject)) {
     throw Error(`files are the paths in the project that ${name.trim()} lives in, from its top folder: at least one and at most ${MOST_FILES}.`);
   }
-  return { name: name.trim(), files: [...new Set(paths)] };
+  if (model !== undefined && model !== null && (!isOneLine(model) || model.trim().length > LONGEST_MODEL)) {
+    throw Error(`model is the spec or module name for ${name.trim()}, in one line of at most ${LONGEST_MODEL} characters.`);
+  }
+  return {
+    name: name.trim(),
+    files: [...new Set(paths)],
+    ...(model !== undefined && model !== null ? { model: model.trim() } : {}),
+  };
 }
 
 /**
@@ -55,14 +63,57 @@ export function recordMachines(root, slug, report, { tlc, now = Date.now() } = {
   return record;
 }
 
+const normalizeIdentity = text => String(text ?? '').trim().replace(/\.tla$/i, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+
+function specIdentifiesMachine(specEntry, machine) {
+  const declared = Array.isArray(specEntry.machines) ? specEntry.machines.map(normalizeIdentity).filter(Boolean) : [];
+  const nameNorm = normalizeIdentity(machine.name);
+  const modelRaw = machine.model ? String(machine.model).trim().replace(/^\.\//, '') : null;
+  const modelNorm = modelRaw ? normalizeIdentity(basename(modelRaw)) : null;
+
+  if (declared.length) {
+    return (Boolean(nameNorm) && declared.includes(nameNorm)) || (Boolean(modelNorm) && declared.includes(modelNorm));
+  }
+  const specRaw = String(specEntry.spec ?? '').trim().replace(/^\.\//, '');
+  const specStem = normalizeIdentity(basename(specRaw));
+  const specModule = normalizeIdentity(specEntry.module);
+  if (modelRaw) {
+    return specRaw === modelRaw || (Boolean(modelNorm) && (modelNorm === specModule || modelNorm === specStem));
+  }
+  return Boolean(nameNorm) && (nameNorm === specModule || nameNorm === specStem);
+}
+
+function specCoversMachineFile(specEntry, machine, file, sharedFile) {
+  if (!(specEntry.covers ?? []).includes(file)) return false;
+  const hasExplicitMachines = Array.isArray(specEntry.machines) && specEntry.machines.length > 0;
+  if (hasExplicitMachines || sharedFile || machine.model) {
+    return specIdentifiesMachine(specEntry, machine);
+  }
+  return true;
+}
+
 /**
- * The machines a change touches with no model to answer for it: each one with the files it touches that no spec at the change's head names.
- * `unit` is the survey's, whose `models` say which touched files each covering spec names.
+ * The machines a change touches with no model to answer for it: each one with the files it touches that no matching spec at the change's head
+ * covers. When multiple registered machines share a file, a spec covering that file satisfies only machines whose identity matches the spec
+ * (`\* machine:`, `MODULE` name, spec filename, or the machine's `model`).
  */
 export function unmodeledIn(machines = [], unit = {}) {
   const touched = new Set(unit.paths ?? []);
-  const covered = new Set((unit.models ?? []).flatMap(({ covers = [] }) => covers));
+  const specs = unit.models ?? [];
+  const fileCounts = new Map();
+  for (const machine of machines) {
+    for (const file of new Set(machine.files ?? [])) {
+      fileCounts.set(file, (fileCounts.get(file) ?? 0) + 1);
+    }
+  }
   return machines
-    .map(({ name, files }) => ({ name, files: files.filter(file => touched.has(file) && !covered.has(file)) }))
+    .map(machine => {
+      const files = (machine.files ?? []).filter(file => {
+        if (!touched.has(file)) return false;
+        const sharedFile = (fileCounts.get(file) ?? 0) > 1;
+        return !specs.some(specEntry => specCoversMachineFile(specEntry, machine, file, sharedFile));
+      });
+      return { name: machine.name, files, ...(machine.model ? { model: machine.model } : {}) };
+    })
     .filter(({ files }) => files.length);
 }

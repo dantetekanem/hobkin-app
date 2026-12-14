@@ -5,11 +5,15 @@
  * evidence when it bites.
  */
 import { readFileSync } from 'node:fs'
+import { evaluateProofDecision, type ProofDecisionInput } from './decision.ts'
 import { isTestPath } from './triage.ts'
 import { changesOnlyModels, isModelFile, modelsOf, modelCheckWords } from './tla.ts'
 import { readRatings } from './model.ts'
 import { NEED_CRITERIA, NEED_KINDS } from './types.ts'
-import type { Answered, ChangedFile, CiPass, ModelCheck, NeedCriterion, NeedKind, NeedScore, NotRated, ReviewNeeds, ReviewNode, ScorePathItem, TestRun } from './types.ts'
+import type { Answered, ChangedFile, CiPass, ModelCheck, NeedCriterion, NeedKind, NeedScore, NotRated, Proof, ReviewNeeds, ReviewNode, ScorePathItem, TestRun } from './types.ts'
+
+/** Optional additional review artifacts passed through to `evaluateProofDecision`. */
+export type DecisionContext = Partial<Omit<ProofDecisionInput, 'head' | 'facts' | 'missing'>>
 
 /** A part of the review behind a measured gap: where a rule item is placed, and the places a Reviewer's item on it may name. */
 export interface GapPlace {
@@ -63,14 +67,41 @@ export interface NeedsFacts {
   places?: { unproven: GapPlace[]; unprovenByChange: GapPlace[]; undoNone: GapPlace[] }
   /** Criterion-specific measured evidence. Absent only on older callers. */
   evidence?: Record<string, { criteria: NeedCriterion[]; text: string; uncertain?: boolean; highRisk?: boolean }>
+  /** Parts with broken references or failing tests caused by the change. */
+  broken?: string[]
+  /** Test files that failed at head (locally or in CI). */
+  failedTests?: string[]
+  /** Changed definitions whose revert check could not run because no trusted parser was available. */
+  parserUnavailable?: string[]
+  /** Whether local test verification did not run for changed provable behavior. */
+  testsNotRun?: boolean
+  /** Per-definition snapshots for deterministic `ProofDecision` evaluation. */
+  definitions?: {
+    id: string
+    symbol: string
+    path: string
+    proof: Proof
+    evidence: string
+    priorEvidence?: string
+    testChangedWithIt: boolean
+    broken?: string
+    ciFailedTests?: string[]
+    localFailedTests?: string[]
+    testPaths?: string[]
+  }[]
 }
 
 /** The longest evidence hobkin keeps for a score. */
 export const LONGEST_EVIDENCE = 400
 /** Proof by a test hobkin ran. `ci-passed` is not: tests ran in CI, and what they reach is not shown. */
 const PROVEN = new Set(['lifecycle-observed', 'lifecycle', 'isolated'])
-/** The most coverage and proof may be when no test hobkin ran proves a part and CI passed at this commit. */
-const CI_CAP = 7
+/**
+ * The most coverage and proof may be when no test hobkin ran proves a part and CI passed at this commit.
+ * Strictly below the default floor of 5 so a file-level CI pass can rank reviews above 3 (nothing run) without ever
+ * clearing floors or eligibility without local revert-tested proof.
+ */
+const CI_CAP = 4
+const PARSER_UNAVAILABLE = /parser unavailable|nothing here can check that .+ still parses|does not parse here|no parser/i
 const fileOf = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path
 
 /** Prose on one line: white space made single spaces, with none at the ends. */
@@ -124,6 +155,40 @@ export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = fals
   if (onlyUnread) evidence.unread = { criteria: ['coverage', 'proof', 'safety', 'rollback'], text: `No runtime, build or generator consumer found for ${paths.join(', ')}.` }
   const placeOf = ({ id, symbol, path, lines, changed_lines }: ReviewNode): GapPlace => ({ id, symbol, path, lines, changed_lines })
   const byChange = definitions.filter((node) => !(PROVEN.has(node.facts.proof.value) && node.extras.testChangedWithIt))
+  const broken = parts.flatMap((node) => {
+    const why = node.extras.broken ?? node.findings.find((finding) => finding.rule === 'breaks-test' || finding.rule === 'dangling-reference')?.text
+    return why ? [why] : []
+  })
+  const failedTests = [
+    ...new Set([
+      ...runs.flatMap((run) => (run.kind === 'baseline' && !run.node && (run.outcome === 'failed' || run.failed.length > 0) ? (run.failed.length ? run.failed : run.tests) : [])),
+      ...parts.flatMap((node) => (node.tests ?? []).filter((test) => test.at_head === 'failed' || test.ci?.outcome === 'failed').map((test) => test.path)),
+    ]),
+  ]
+  const parserUnavailable = definitions
+    .filter((node) => PARSER_UNAVAILABLE.test(node.facts.proof.evidence) || (node.extras.priorProof !== undefined && PARSER_UNAVAILABLE.test(node.extras.priorProof.evidence)))
+    .map((node) => node.symbol)
+  const baselineNotRun = runs.some((run) => run.kind === 'baseline' && !run.node && (Boolean(run.not_run) || ['not-run', 'setup-failed', 'skipped', 'inconclusive'].includes(run.outcome ?? '')))
+  const testsNotRun = definitions.length > 0 && (baselineNotRun || definitions.some((node) => node.facts.proof.value === 'unknown' || node.facts.proof.value === 'ci-passed' || node.facts.proof.evidence.startsWith('tests were not run: ')))
+  const definitionSnapshots = definitions.map((node) => {
+    const brokenWhy = node.extras.broken ?? node.findings.find((finding) => finding.rule === 'breaks-test' || finding.rule === 'dangling-reference')?.text
+    const ciFailedTests = (node.tests ?? []).filter((test) => test.ci?.outcome === 'failed').map((test) => test.path)
+    const localFailedTests = (node.tests ?? []).filter((test) => test.at_head === 'failed').map((test) => test.path)
+    const testPaths = [...new Set((node.tests ?? []).filter((test) => test.ci || test.at_head).map((test) => test.path))]
+    return {
+      id: node.id,
+      symbol: node.symbol,
+      path: node.path,
+      proof: node.facts.proof.value,
+      evidence: node.facts.proof.evidence,
+      ...(node.extras.priorProof ? { priorEvidence: node.extras.priorProof.evidence } : {}),
+      testChangedWithIt: Boolean(node.extras.testChangedWithIt),
+      ...(brokenWhy ? { broken: brokenWhy } : {}),
+      ...(ciFailedTests.length ? { ciFailedTests } : {}),
+      ...(localFailedTests.length ? { localFailedTests } : {}),
+      ...(testPaths.length ? { testPaths } : {}),
+    }
+  })
   return {
     evidence,
     places: {
@@ -148,13 +213,18 @@ export function needsFacts({ nodes, files, checks, monitoring, onlyUnread = fals
     onlyUnread,
     brokenModels: specs.filter((spec) => checkOf(spec)?.result === 'violated').map(fileOf),
     uncheckedModels: specs.filter((spec) => !['holds', 'violated'].includes(checkOf(spec)?.result ?? '')).map(fileOf),
+    ...(broken.length ? { broken } : {}),
+    ...(failedTests.length ? { failedTests } : {}),
+    ...(parserUnavailable.length ? { parserUnavailable } : {}),
+    testsNotRun,
+    definitions: definitionSnapshots,
   }
 }
 
 /** The most each score may be, by the facts, with why: the lowest cap that applies. */
 function capsOf(facts: NeedsFacts): Partial<Record<NeedCriterion, { most: number; why: string }>> {
   const caps: Partial<Record<NeedCriterion, { most: number; why: string }>> = {}
-  // Tests that passed in CI at this commit ran, so the test caps are lifted to 7, never further: hobkin ran none of them.
+  // Tests that passed in CI at this commit ran, so coverage moves from 3 to 4 (still strictly below the default floor of 5): hobkin ran none of them.
   const ci = (facts.ciPassed ?? 0) > 0
   // A change of only TLA+ models is proven by its model check, not by tests: the test caps do not apply to it.
   if (!facts.conformance && !facts.onlyModels && facts.proven === 0 && facts.unproven.length) {
@@ -325,7 +395,7 @@ export const DEFAULT_RATING_TRIES = 3
  * monitoring known a visibility score the Reviewer gave is a guess: it is not kept, and `problems` says so. Visibility
  * is then 3 by rule and says so, which keeps the general rate. Every other rating is the Reviewer's, never invented.
  */
-export function capNeeds(answered: Answered, facts: NeedsFacts, head: string, problems: string[] = []): ReviewNeeds {
+export function capNeeds(answered: Answered, facts: NeedsFacts, head: string, problems: string[] = [], decisionContext?: DecisionContext): ReviewNeeds {
   const caps = capsOf(facts)
   const given = Object.entries(answered.scores).filter(([criterion, score]) => {
     if (criterion === 'visibility' && !facts.monitoring) {
@@ -341,7 +411,50 @@ export function capNeeds(answered: Answered, facts: NeedsFacts, head: string, pr
   const held = given.map(([criterion, kept]) => [criterion, pathOf(heldTo(kept!, caps[criterion as NeedCriterion]), gaps[criterion as NeedCriterion])] as const)
   const byRule = facts.monitoring ? [] : ([['visibility', pathOf(VISIBILITY_BY_RULE, gaps.visibility)]] as const)
   const scores = Object.fromEntries(NEED_CRITERIA.flatMap((criterion) => [...held, ...byRule].filter(([name]) => name === criterion)))
-  return { ...answered, scores, head, by: 'change-review', monitoring: facts.monitoring ? 'given' : 'unknown' }
+  const decision = evaluateProofDecision({ head, facts, ...(answered.missing ? { missing: answered.missing } : {}), ...decisionContext })
+  return { ...answered, scores, head, by: 'change-review', monitoring: facts.monitoring ? 'given' : 'unknown', decision }
+}
+
+/** Strips a prior cap suffix so an already-accepted score can be re-capped cleanly after CI check refresh or revocation. */
+function unwrapScore(kept: NeedScore): NeedScore {
+  const { capped, items: _items, explains: _explains, byRule: _byRule, ...rest } = kept
+  if (!capped) return rest
+  const suffix = ` Capped at ${kept.score}: ${oneLine(capped.why)}.`
+  const evidence = rest.evidence.endsWith(suffix) ? rest.evidence.slice(0, -suffix.length).trimEnd() : rest.evidence.replace(/\s+Capped at \d+: .*\.$/, '').trimEnd()
+  return { ...rest, score: capped.from, evidence: evidence || rest.evidence }
+}
+
+/**
+ * Re-applies measured caps, paths to 10, and deterministic `ProofDecision` onto an existing saved `ReviewNeeds`
+ * without calling a model (for example, after hosted CI checks settle or revoke `ci-passed`).
+ */
+export function reapplyNeedsCaps(existing: ReviewNeeds, facts: NeedsFacts, decisionContext?: DecisionContext): ReviewNeeds {
+  const caps = capsOf(facts)
+  const gaps = gapsOf(facts, caps)
+  const scores: Partial<Record<NeedCriterion, NeedScore>> = {}
+  for (const criterion of NEED_CRITERIA) {
+    if (criterion === 'visibility' && !facts.monitoring) {
+      scores.visibility = pathOf(VISIBILITY_BY_RULE, gaps.visibility)
+      continue
+    }
+    const kept = existing.scores[criterion]
+    if (!kept) continue
+    const raw = unwrapScore(kept)
+    const cap = caps[criterion] ?? (criterion === 'coverage' && raw.score >= 9 && (facts.unproven.length || facts.coverageGaps?.length) ? { most: 8, why: `unproven parts or branch gaps remain: ${named([...facts.unproven, ...(facts.coverageGaps ?? [])])}` } : undefined)
+    scores[criterion] = pathOf(heldTo(raw, cap), gaps[criterion])
+  }
+  const decision = evaluateProofDecision({ head: existing.head, facts, ...(existing.missing ? { missing: existing.missing } : {}), ...decisionContext })
+  const keepCoverage = existing.proofCoverage && decision.eligibility === 'eligible' && !existing.missing
+  return {
+    kind: existing.kind,
+    ...(existing.missing ? { missing: existing.missing } : {}),
+    scores,
+    head: existing.head,
+    by: 'change-review',
+    monitoring: facts.monitoring ? 'given' : 'unknown',
+    ...(keepCoverage ? { proofCoverage: existing.proofCoverage } : {}),
+    decision,
+  }
 }
 
 /** The ratings a review needs from the Reviewer: all five, or four when no monitoring is known and visibility is set by rule. */
@@ -392,6 +505,8 @@ export async function rateNeeds(input: {
   problems?: string[]
   /** The places an item may be at: the review's node ids and their changed lines at head (`placesIn`). */
   locations?: ReadonlySet<string>
+  /** Additional artifacts for evaluating `ProofDecision`. */
+  decisionContext?: DecisionContext
 }): Promise<{ needs?: ReviewNeeds; notRated?: NotRated }> {
   const { facts, head, review, monitoring, ask } = input
   const problems = input.problems ?? []
@@ -456,7 +571,7 @@ export async function rateNeeds(input: {
   }
   if (ask && tried) for (const criterion of pathless()) problems.push(`needs.scores.${criterion}: a score under 10 with no path to 10 after ${tried} ${tried === 1 ? 'try' : 'tries'}`)
   const missing = missingNow()
-  const needs = kind ? capNeeds({ kind, ...(input.answered?.missing ? { missing: input.answered.missing } : {}), scores }, facts, head, problems) : undefined
+  const needs = kind ? capNeeds({ kind, ...(input.answered?.missing ? { missing: input.answered.missing } : {}), scores }, facts, head, problems, input.decisionContext) : undefined
   if (!missing.length) return { needs }
   const why = !ask
     ? `there is no model to ask: the answer lacked ${lacking(missing)}`

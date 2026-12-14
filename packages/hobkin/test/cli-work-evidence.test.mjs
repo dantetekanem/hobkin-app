@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initialize } from '../src/cli/config.mjs';
 import { runWorkCommand } from '../src/cli/work/commands.mjs';
 import { checksMode, setChecks } from '../src/cli/work/build-settings.mjs';
-import { evidenceAt, evidencePath, known, outcomeOfCheckRun, recordEvidence, treeOf, workingTree } from '../src/cli/work/evidence.mjs';
+import { evidenceAt, evidencePath, isFilteredCommand, known, outcomeOfCheckRun, recordEvidence, treeOf, workingTree } from '../src/cli/work/evidence.mjs';
 import { chooseProject, fileItem } from '../src/cli/work/store.mjs';
 import { director, studied } from './helpers/work-director.mjs';
 import { commit, git, repository } from './helpers/work-fixture.mjs';
@@ -334,4 +334,82 @@ test('a run asks what is known of its own last commit, in its own tree, and not 
   assert.notEqual(realpathSync(seen.cwd), realpathSync(checkout), 'the run had a tree of its own');
   assert.equal(seen.answer.commit, seen.own);
   assert.deepEqual(seen.answer.checks.map(({ check, outcome }) => [check, outcome]), [['suite:test', 'passed']]);
+});
+
+test('filtered test commands never satisfy full known() lookups, while filtered failures still count as failures', t => {
+  const { root, checkout } = workspace(t);
+  const tree = treeOf(checkout, 'HEAD');
+
+  const filteredCommands = [
+    'bun test -t "only one" test/app.test.mjs',
+    'node --test --test-name-pattern="smoke" test/app.test.mjs',
+    'npx mocha --grep "login" test/app.test.mjs',
+    'npx mocha -g login test/app.test.mjs',
+    'vitest run --filter auth test/app.test.ts',
+    'ruby -Itest test/app_test.rb -n test_empty',
+    'node --test --test-only test/app.test.mjs',
+    'bun test --only test/app.test.mjs',
+    'bun test test/app.test.ts:42',
+    'bundle exec rspec spec/app_spec.rb:42',
+  ];
+  for (const [index, command] of filteredCommands.entries()) {
+    assert.equal(isFilteredCommand(command), true, command);
+    const check = `test:filtered-${index}`;
+    const kept = recordEvidence(root, 'api', { check, tree, outcome: 'passed', source: 'lane', command }, NOW + index * 1000);
+    assert.equal(kept.scope, 'filtered', command);
+    assert.equal(known(root, 'api', { tree, check, clean: true }).outcome, 'unknown', `full lookup rejects filtered pass for ${command}`);
+    assert.equal(known(root, 'api', { tree, check, clean: true, scope: 'filtered' }).outcome, 'passed', `filtered lookup sees filtered pass for ${command}`);
+  }
+
+  // Explicit scope: 'filtered' without a filtered command string is also excluded from full passes.
+  const explicitFiltered = recordEvidence(root, 'api', { check: 'test:explicit', tree, outcome: 'passed', source: 'lane', scope: 'filtered', command: 'bun test test/app.test.mjs' }, NOW);
+  assert.equal(explicitFiltered.scope, 'filtered');
+  assert.equal(known(root, 'api', { tree, check: 'test:explicit', clean: true }).outcome, 'unknown');
+
+  // Legacy JSONL records without a stored `scope` field are still detected via `command`.
+  appendFileSync(evidencePath(root, 'api'), `${JSON.stringify({
+    at: new Date(NOW).toISOString(), check: 'test:legacy', tree, outcome: 'passed', source: 'lane', command: 'bun test -t legacy test/legacy.test.mjs',
+  })}\n`);
+  assert.equal(known(root, 'api', { tree, check: 'test:legacy', clean: true }).outcome, 'unknown');
+
+  // A filtered failure STILL counts as a failure in full lookups.
+  recordEvidence(root, 'api', { check: 'test:fail-filtered', tree, outcome: 'failed', source: 'lane', command: 'bun test -t broken test/app.test.mjs' }, NOW);
+  assert.equal(known(root, 'api', { tree, check: 'test:fail-filtered', clean: true }).outcome, 'failed');
+
+  // A later filtered pass must NOT erase an earlier full failure on the same source.
+  recordEvidence(root, 'api', { check: 'test:no-erase', tree, outcome: 'failed', source: 'run', command: 'bun test test/app.test.mjs' }, NOW);
+  recordEvidence(root, 'api', { check: 'test:no-erase', tree, outcome: 'passed', source: 'run', command: 'bun test -t only_passing test/app.test.mjs' }, NOW + MINUTE);
+  assert.equal(known(root, 'api', { tree, check: 'test:no-erase' }).outcome, 'failed');
+
+  // Unfiltered commands stay scope: 'full' (including tsc -p tsconfig.json and bun --timeout).
+  for (const command of ['bun test --timeout 20000 ./test/app.test.mjs', 'node --test --test-reporter=tap test/app.test.mjs', 'tsc -p tsconfig.json']) {
+    assert.equal(isFilteredCommand(command), false, command);
+    const kept = recordEvidence(root, 'api', { check: `full:${command}`, tree, outcome: 'passed', source: 'lane', command }, NOW);
+    assert.equal(kept.scope, 'full', command);
+    assert.equal(known(root, 'api', { tree, check: `full:${command}`, clean: true }).outcome, 'passed', command);
+  }
+});
+
+test('out-of-order late passed record never overwrites a newer failed record, and failed wins on equal timestamps', t => {
+  const { root, checkout } = workspace(t);
+  const tree = treeOf(checkout, 'HEAD');
+
+  // Newer failure is recorded first, then an older/late-arriving pass is appended afterwards.
+  recordEvidence(root, 'api', { check: 'test:order', tree, outcome: 'failed', source: 'ci' }, NOW + 5 * MINUTE);
+  recordEvidence(root, 'api', { check: 'test:order', tree, outcome: 'passed', source: 'ci' }, NOW + MINUTE);
+  assert.equal(evidenceAt(root, 'api', tree).find(r => r.check === 'test:order').outcome, 'failed');
+  assert.equal(known(root, 'api', { tree, check: 'test:order', clean: true }).outcome, 'failed');
+
+  // Equal timestamps: failed wins over passed regardless of append order.
+  recordEvidence(root, 'api', { check: 'test:tie-fp', tree, outcome: 'failed', source: 'pool' }, NOW + 2 * MINUTE);
+  recordEvidence(root, 'api', { check: 'test:tie-fp', tree, outcome: 'passed', source: 'pool' }, NOW + 2 * MINUTE);
+  assert.equal(known(root, 'api', { tree, check: 'test:tie-fp', clean: true }).outcome, 'failed');
+
+  recordEvidence(root, 'api', { check: 'test:tie-pf', tree, outcome: 'passed', source: 'pool' }, NOW + 2 * MINUTE);
+  recordEvidence(root, 'api', { check: 'test:tie-pf', tree, outcome: 'failed', source: 'pool' }, NOW + 2 * MINUTE);
+  assert.equal(known(root, 'api', { tree, check: 'test:tie-pf', clean: true }).outcome, 'failed');
+
+  // Full append-only history is retained in evidence.jsonl.
+  const lines = readFileSync(evidencePath(root, 'api'), 'utf8').trim().split('\n');
+  assert.equal(lines.length, 6);
 });

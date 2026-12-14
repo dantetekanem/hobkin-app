@@ -7,7 +7,7 @@ import { basename, dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { CiReceipt } from '../src/ci-receipts.ts'
 import { gitRepo } from '../src/git.ts'
-import { candidateTests, checkParses, couldNotStart, detectRunbook, detectRunbooks, doublesIn, failuresIn, probeNode, proofOf, revertNode, runProof, type ProofNode, type RunbookOverride, type TestCandidate } from '../src/proof.ts'
+import { bunScriptsParse, candidateTests, checkParses, couldNotStart, detectRunbook, detectRunbooks, doublesIn, failuresIn, probeNode, proofOf, revertNode, runProof, type ProofNode, type RunbookOverride, type TestCandidate } from '../src/proof.ts'
 import type { FileDiff, Scan, TestRun } from '../src/types.ts'
 
 function tempDir(t: TestContext, name: string): string {
@@ -298,6 +298,13 @@ test('a probe replaces the body of an added definition with a failing statement,
   assert.deepEqual(probeNode(script, { id: 'n1', path: 'bin/report', lines: [2, 4] }), { why: 'no probe is placed in extensionless files: nothing here can check that the result still parses.' })
   assert.equal(await checkParses('bin/tool', 'function a() { return 1 }\n', 'function a() { throw new Error("x") }\n', 'javascript'), null)
   assert.equal(await checkParses('bin/tool', 'function a() { return 1 }\n', 'function a() { return 1 }\n'), 'nothing here can check that bin/tool still parses.')
+  // Bun's built-in syntax-only transpiler fallback checks JS/TS/JSX/TSX without executing code, while proofNode() stays strict.
+  assert.notEqual(proofNode(), process.versions.bun ? process.execPath : undefined, 'proofNode never substitutes Bun')
+  assert.deepEqual(bunScriptsParse('js', ['export function a() { return 1 }', 'export function a( {']), [true, false])
+  assert.deepEqual(bunScriptsParse('ts', ['export const x: number = 1', 'export const x: number = ;']), [true, false])
+  assert.deepEqual(bunScriptsParse('jsx', ['export const C = () => <div />', 'export const C = () => <div>']), [true, false])
+  assert.deepEqual(bunScriptsParse('tsx', ['export const C = (p: { x: number }) => <div>{p.x}</div>', 'export const C = () => <div']), [true, false])
+  assert.deepEqual(bunScriptsParse('js', ['process.exit(99); throw new Error("must not execute")']), [true], 'pure syntax check executes zero code')
 })
 
 // ───────────────────────── The value ─────────────────────────

@@ -210,6 +210,8 @@ export interface ReviewsOptions {
   ratingTries?: () => number | undefined
   /** Hears a finished change's ratings made at the commit the change is at, once each time they are read: the bridge to hobkin decides what goes (spec 063). */
   graded?: (target: ChangeTarget, head: string, needs: ReviewNeeds) => void
+  /** Withdraws previously recorded grades when a review becomes unrated or loses eligibility (for example after CI revocation). */
+  withdrawGrade?: (target: ChangeTarget, head: string, base: string) => void
   /** Whether an agent works on a change again, as hobkin's items say: its waiting review is dropped, and its row says why. */
   backAtWork?: (target: ChangeTarget) => boolean
   /** When a change at a commit finished, as an ISO time, or null while that is not known: the line's clock for it. */
@@ -521,9 +523,10 @@ const FULL_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 /**
  * The rules the host draws a graph by. A review asked for whose graph was drawn by older rules is drawn again: 2 is the
  * graph whose nodes say what they are and whose tests, dependencies and pull request life cycles are wired; 3 draws
- * the request's life cycle out to its entry points and routes.
+ * the request's life cycle out to its entry points and routes; 4 requires observed verification before marking spec
+ * criteria proven.
  */
-export const GRAPH_RULES = 3
+export const GRAPH_RULES = 4
 
 /** Every review the host has prepared or is preparing, and what to do with them. */
 /**
@@ -1281,7 +1284,18 @@ export class Reviews {
     if (!assessments || !pullChecks || assessments.busy(target) || !assessments.checksPendingAt(target, head)) return
     const fresh = await pullChecks(ci, head).catch(() => null)
     const files = (this.options.store.read(target, head)?.review.files ?? []).map(({ path, status }) => ({ path, status }))
-    if (fresh && assessments.updateChecks(target, head, fresh, files)) this.notify()
+    if (fresh && assessments.updateChecks(target, head, fresh, files)) {
+      if (target.kind === 'change') {
+        const range = this.startFor(reviewIdOf(target), head)
+        const needs = assessments.needsOf(target, head, range?.start)
+        if (needs && needs.head === head && this.decisionRange(target, head) && this.currentPullHead(target, head)) {
+          this.options.graded?.(target, head, range ? { ...needs, base: range.start } : needs)
+        } else if (range?.start) {
+          this.options.withdrawGrade?.(target, head, range.start)
+        }
+      }
+      this.notify()
+    }
   }
 
   /**
@@ -3320,7 +3334,7 @@ export class Reviews {
 
   /** Tells the bridge each finished change's ratings that were made at the commit it is at, so YOLO mode reads the numbers the user sees. */
   private grade(wanted: readonly Watched[]) {
-    const { graded, assessments } = this.options
+    const { graded, withdrawGrade, assessments } = this.options
     if (!graded || !assessments?.needsOf) return
     for (const entry of wanted) {
       const target = targetOfReviewId(entry.id)
@@ -3331,6 +3345,7 @@ export class Reviews {
       if (!this.decisionRange(target, head)) continue
       const needs = head ? assessments.needsOf(target, head, range?.start) : null
       if (head && needs && needs.head === head && this.currentPullHead(target, head)) graded(target, head, range ? { ...needs, base: range.start } : needs)
+      else if (head && range?.start && !needs) withdrawGrade?.(target, head, range.start)
     }
   }
 

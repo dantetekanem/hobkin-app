@@ -148,6 +148,36 @@ export function parseSpec(source: string): Spec {
   }
 }
 
+export type SpecCriterionChange =
+  | { id: string; kind: 'deleted' | 'retired' }
+  | { id: string; kind: 'weakened'; acceptanceChanged: boolean; proofWeakened: boolean }
+
+/**
+ * Compare active original criteria by stable ID, not by text or position. Changed acceptance wording is a
+ * possible weakening for a human to assess, not a semantic verdict about the old and new text.
+ */
+export function diffSpecCriteria(original: Spec, current: Spec): SpecCriterionChange[] {
+  const currentById = new Map(current.acceptance.map((line) => [line.id, line]))
+  const originalProof = new Map(original.proof.map((proof) => [proof.id, proof]))
+  const currentProof = new Map(current.proof.map((proof) => [proof.id, proof]))
+  const normalize = (text: string) => text.replace(/\s+/g, ' ').trim()
+  const changes: SpecCriterionChange[] = []
+  for (const line of original.acceptance) {
+    if (line.retired) continue
+    const next = currentById.get(line.id)
+    if (!next || next.retired) {
+      changes.push({ id: line.id, kind: next ? 'retired' : 'deleted' })
+      continue
+    }
+    const before = originalProof.get(line.id)
+    const after = currentProof.get(line.id)
+    const acceptanceChanged = normalize(line.text) !== normalize(next.text)
+    const proofWeakened = !!before && (!after || (before.kind !== 'other' && after.kind === 'other'))
+    if (acceptanceChanged || proofWeakened) changes.push({ id: line.id, kind: 'weakened', acceptanceChanged, proofWeakened })
+  }
+  return changes
+}
+
 type Frontmatter = Pick<Spec, 'id' | 'title' | 'kind' | 'status' | 'depends' | 'updated'>
 
 function readFrontmatter(lines: readonly string[], problems: string[]): { fields: Frontmatter; bodyStart: number } {

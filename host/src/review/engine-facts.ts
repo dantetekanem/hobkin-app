@@ -291,6 +291,26 @@ export function withEngineFacts(review: Review, facts: EngineFacts, files: reado
     // The words of what it lost come last, so they are never what a long summary cuts.
     node.summary = `${cleanProse(node.summary, PROSE_LIMIT.summary - took.length - 1)} ${took}`
   }
+  // Sync criterion proof status strictly from host-certified `proves` edges once local test results arrive.
+  // Never promote dropped specs, model-suggested edges, or CI-only file passes without local observation.
+  const nodeById = new Map(nodes.map((node) => [node.id, node]))
+  for (const node of nodes) {
+    if (node.kind !== 'criterion') continue
+    if (/^Dropped spec:/i.test(node.warning ?? '')) continue
+    const hostProofEdges = edges.filter((edge) => edge.from === node.id && edge.kind === 'proves' && edge.certainty === 'host')
+    if (!hostProofEdges.length) continue
+    const linkedTests = hostProofEdges.map((edge) => nodeById.get(edge.to)).filter((entry): entry is ReviewNode => entry?.kind === 'test')
+    if (!linkedTests.length) continue
+    const failedTest = linkedTests.find((test) => test.status === 'failed')
+    if (failedTest) {
+      node.status = 'unproven'
+      node.warning = `The named test failed, contradicting this criterion's proof: \`${failedTest.subtitle ?? ''}\` › "${failedTest.title}".`
+    } else if (linkedTests.every((test) => (test.status === 'passed' || test.status === 'proves-change') && test.ranIn?.place !== 'ci')) {
+      node.status = 'proven'
+      delete node.warning
+    }
+  }
+
   const allFiles = [...review.files, ...joinedFiles]
   if (review.zones === undefined) return { ...review, files: allFiles, nodes, edges }
   const zoned = withZones(withCovers(nodes, edges), edges)

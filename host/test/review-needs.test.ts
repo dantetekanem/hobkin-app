@@ -251,6 +251,38 @@ test('a review whose change review gave no ratings is not rated, and says nothin
   assert.equal(reviews.status('change:shop:a1').needs, undefined)
 })
 
+test('engineNeeds preserves score facts and validates ProofDecision without trust, clamping forged eligible payloads to held', () => {
+  const decision = {
+    policyVersion: 1,
+    candidate: { base: 'b'.repeat(40), head: HEAD },
+    risk: 'unknown',
+    proof: 'missing',
+    eligibility: 'eligible',
+    requirements: [{ id: 'proof:n1', summary: 'Demonstrate total', mandatory: true, state: 'unknown', evidenceIds: ['n1:proof'] }],
+    evidenceIds: ['n1:proof'],
+    blockingReasons: ['CI file pass is not revert-tested proof'],
+    nextAction: 'Run local revert-tested proof.',
+  }
+  const rated = engineNeeds({
+    needs: {
+      ...ENGINE_NEEDS,
+      scores: {
+        ...ENGINE_NEEDS.scores,
+        coverage: { ...answer(4), facts: ['n1:proof', '  ', 'test/total.test.js'] },
+      },
+      decision,
+    },
+  })!
+  assert.deepEqual(rated.scores.coverage?.facts, ['n1:proof', 'test/total.test.js'])
+  assert.equal(rated.decision?.eligibility, 'held', 'forged eligible without exception fails closed to held')
+  assert.equal(rated.decision?.proof, 'missing')
+  assert.equal(rated.decision?.risk, 'unknown')
+
+  // Mismatched candidate head or bad policyVersion drops decision without trusting it.
+  assert.equal(engineNeeds({ needs: { ...ENGINE_NEEDS, decision: { ...decision, candidate: { head: 'a'.repeat(40) } } } })?.decision, undefined)
+  assert.equal(engineNeeds({ needs: { ...ENGINE_NEEDS, decision: { ...decision, policyVersion: 2 } } })?.decision, undefined)
+})
+
 test('a rating carried to a validated range still names the older commit that was scored', async (t) => {
   const from = 'd'.repeat(40)
   const hobkins: ReviewNeeds = { kind: 'feature', scores: { coverage: answer(9) }, head: 'e'.repeat(40), by: 'hobkin' }
