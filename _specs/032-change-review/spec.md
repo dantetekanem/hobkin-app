@@ -118,6 +118,8 @@ When hobkin ships a change, the client reviews it in the background. It sorts th
 
 ## Proof
 
+Assessment queue ownership (part of A17): [`AssessmentQueueOwner.tla`](../tla/host/AssessmentQueueOwner.tla) and [`AssessmentQueueOwner.cfg`](../tla/host/AssessmentQueueOwner.cfg) check that replacing a running assessment stops the old base without giving up its slot before it settles. The bounded check uses two keys and one slot to exercise contention; it does not check queue order, checkout locking, or review results. `host/test/change-review-host.test.ts` exercises retargeting before and during a run.
+
 Formal model (bounded A53, superseding the model-file portion of A35): [`ModelReviewLevel.tla`](../tla/review/ModelReviewLevel.tla) and [`ModelReviewLevel.cfg`](../tla/review/ModelReviewLevel.cfg). `Check` abstracts `floor.ts` checker-result classification; `RejectHigh` abstracts the refusal in `pipeline.ts`. `InitialSafety` and `PreserveSafety` establish the model-file level and criticality invariant. Assumes a single model file, normalized checker outcomes already matched to the reviewed head, and only high/critical reviewer requests; does not model the checker, lower-level events, mixed code changes or UI. The model-only deployment answer in `answer.ts` is checked separately by existing engine tests. The head-matching boundary with [050-tla-proofs](../050-tla-proofs/spec.md) is not yet jointly proved. Other behavioral criteria and visual/empirical checks below remain outside this model.
 
 - A1. `packages/change-review/test/triage.test.ts` › "every file lands in exactly one bucket with its treatment"
