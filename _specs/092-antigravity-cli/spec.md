@@ -51,7 +51,7 @@ hobkin's other agents — durable hobkins started with Command+N, Work runs, del
 - A3. `host/test/antigravity-harness.test.ts`
 - A4. `host/test/antigravity-stream.test.ts`, `ui/test/agent-tasks.test.ts`
 - A5. `host/test/antigravity-harness.test.ts`, `host/test/antigravity-stream.test.ts`
-- A6. `host/test/antigravity-harness.test.ts`, `host/test/antigravity-asking.test.ts`
+- A6. `host/test/antigravity-harness.test.ts`, `host/test/antigravity-asking.test.ts`, `host/test/antigravity-steer-admission.test.ts`. The bounded prompt handoff model [AcpPromptOwnership.tla](../tla/host/AcpPromptOwnership.tla) and [its TLC configuration](../tla/host/AcpPromptOwnership.cfg) check that a refused steer does not take ownership and an admitted steer owns successful completion.
 - A7. `host/test/antigravity-subagents.test.ts`
 - A8. `shared/test/tiers-antigravity.test.ts`, `ui/test/subscriptions.test.ts`, `ui/test/hobkins-rules.test.ts`
 - A9. `host/test/antigravity-commands.test.ts`, `host/test/antigravity-install.test.ts`
