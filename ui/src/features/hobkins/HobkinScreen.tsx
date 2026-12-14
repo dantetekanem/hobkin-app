@@ -52,6 +52,7 @@ import { doingOf, hasHost, hueOf } from '@/lib/host/frame.ts'
 import { changeLine } from '@/features/chat/change-line.ts'
 import { sendChange } from '@/features/chat/send-change.ts'
 import { hostStore, runCommand, useHasHost, useHost } from '@/lib/host/index.ts'
+import { CommandError } from '@/lib/host/connection.ts'
 import { sentAtArg } from '@/lib/host/state.ts'
 import { tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
@@ -89,9 +90,11 @@ import { useNewHobkin } from './store.ts'
 import { useShownGrid } from '@/app/grid-store.ts'
 import { GridPages } from './GridPages.tsx'
 import { usePane } from './pane.ts'
+import { AgentVoicePanel } from '@/features/voice/AgentVoicePanel.tsx'
+import { localVoiceAgent, useVoice } from '@/features/voice/store.ts'
 import { useVoicePaneRef } from '@/features/voice/VoiceOverlay.tsx'
 import { KEPT_PAGES, keptPage, keptPagesOn, useKeptPage, useShownPage } from './page-store.ts'
-import { refuse, useRefused, useSentNotes } from './sent-notes.ts'
+import { clearConfirmation, holdConfirmation, refuse, useConfirmation, useRefused, useSentNotes } from './sent-notes.ts'
 import { timeOfTurn, useDrawnSteps, useHeldJobs, useNewestFirst, useWholeJobs } from './turn-steps.ts'
 import { useConversation, useMarkSeen, usePageShown } from './use-conversation.ts'
 import { usePalKind } from './use-pal.ts'
@@ -234,6 +237,7 @@ function OnePage() {
         <Talk
           key={agentId}
           id={id}
+          single={present && shown === agentId}
           split={split}
           sent={notes.sent[id] ?? NO_NOTES}
           sending={notes.sending[id] ?? null}
@@ -841,6 +845,8 @@ function WorkingLine({ run }: { run: string | null }) {
  */
 interface TalkProps {
   id: string
+  /** One visible chat, with or without its browser. Grids and retained pages never host a call. */
+  single?: boolean
   split: boolean
   /** What the user sent from the page, and the message on its way now: what waits for the turn in flight shows above the box. */
   sent: readonly SentNote[]
@@ -851,8 +857,10 @@ interface TalkProps {
   onTakenBack: (noteIds: readonly string[]) => void
 }
 
-function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: TalkProps) {
+function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack }: TalkProps) {
   const { hobkin, state, connected, fresh } = useHobkin(id)
+  const home = useHost((host) => host.home)
+  const unconfirmed = useConfirmation(home, id)
   // Beside another agent, the page has about the split's width or less (`091-agents-in-a-grid`).
   const pane = usePane()
   const narrow = split || pane?.narrow === true
@@ -860,6 +868,19 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
   const agent = hobkinAgentId(id)
   const images = useAgentImageInput(agent, !hobkin?.machine)
   const [draft, setDraft] = useAgentDraft(agent)
+  const voiceEpoch = useHost((host) => single && localVoiceAgent(host, id) ? host.epoch : null)
+  const configEpoch = useVoice((voice) => voice.configHostEpoch)
+  const voicing = useVoice((voice) => Boolean(single && voice.agent?.id === id))
+  useEffect(() => {
+    if (voiceEpoch !== null && voiceEpoch !== configEpoch) void useVoice.getState().loadConfig()
+  }, [voiceEpoch, configEpoch])
+  useLayoutEffect(() => {
+    if (!single) return
+    return () => {
+      const voice = useVoice.getState()
+      if (voice.agent?.id === id) voice.end()
+    }
+  }, [single, id])
   const [problem, setProblem] = useState<string | null>(null)
   /** What a /model or /effort line did, under the box. */
   const [said, setSaid] = useState<string | null>(null)
@@ -875,16 +896,23 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
   const name = hobkin?.title ?? 'the new hobkin'
   const working = hobkin?.state === 'working'
   const text = draft.trim()
-  const canSend = connected && !busy && !(hobkin?.machine && working) && (text.length > 0 || images.attachments.length > 0) && images.ready && text.length <= HOBKIN_MESSAGE_MAX
+  const canSend = connected && !busy && !unconfirmed && !(hobkin?.machine && working) && (text.length > 0 || images.attachments.length > 0) && images.ready && text.length <= HOBKIN_MESSAGE_MAX
   const box = useRef<HTMLFormElement | null>(null)
   const input = useRef<HTMLTextAreaElement | null>(null)
+  const wasVoicing = useRef(false)
+  useLayoutEffect(() => {
+    if (wasVoicing.current && !voicing && single && document.hasFocus() && document.activeElement === document.body) {
+      input.current?.focus({ preventScroll: true })
+    }
+    wasVoicing.current = voicing
+  }, [voicing, single])
   // A message that starts with a slash lists what Pi offers this hobkin's own session, and /model its tier or model.
   const slash = usePageSlash({
     agentId: agent,
     agent: { hobkin: id },
     text: draft,
     setText: setDraft,
-    open: connected && talkOpen(state) && !hobkin?.machine,
+    open: !voicing && connected && talkOpen(state) && !hobkin?.machine,
     setProblem,
     setSaid,
     onSent: (words, sent) => onSent({ text: words, at: Date.now(), ...sent }),
@@ -918,10 +946,35 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
     return <p className="shrink-0 px-[var(--page-gutter,10%)] pt-2 pb-6 text-center text-[13px] text-muted-foreground">This hobkin has ended. Its conversation stays on disk.</p>
   }
 
+  // Recover the original note by identity. Never submit another message to check whether one was saved.
+  const retryConfirmation = async () => {
+    if (!unconfirmed || !connected || busy) return
+    setBusy(true)
+    setProblem(null)
+    try {
+      const conversation = await runCommand('hobkin.read', { id })
+      if (hostStore.getState().home !== home) return
+      const matches = conversation.turns.flatMap(({ run, notes }) =>
+        (notes ?? []).filter((note) => note.noteId === unconfirmed.noteId).map((note) => ({ run, note })))
+      const found = matches.length === 1 ? matches[0] : undefined
+      if (!found || found.note.queue !== unconfirmed.queue) {
+        setProblem('Hobkin could not confirm that the message was saved.')
+        return
+      }
+      if (!clearConfirmation(home, id, unconfirmed)) return
+      onSent({ ...unconfirmed, run: found.run, started: false, receivedAt: found.note.receivedAt })
+      setSaid('Message saved.')
+    } catch {
+      setProblem('Hobkin could not check the saved message. Try again when connected.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   // `words` are sent in place of the draft, which stays: Continue. `queue` is how they wait for the turn in flight; an
   // interrupting message starts a turn of its own, so it waits for none.
   const send = async (words?: string, queue?: TalkQueue) => {
-    if (words === undefined ? !canSend : !connected || busy) return
+    if (words === undefined ? !canSend : !connected || busy || unconfirmed) return
     const text = (words ?? draft).trim()
     if (hobkin?.machine && (working || images.attachments.length || text.startsWith('/'))) {
       return setProblem(working ? 'Wait for this worker to finish its turn.' : 'Worker conversations take text, without images or slash commands.')
@@ -975,7 +1028,11 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
       onSent({ text: quoted, at, run: said.run, started: said.started, noteId, ...pictures, ...(waits && !said.started ? { queue: waits } : {}) })
       controls.giveBack(said.unsent)
     } catch (error) {
-      // Nothing was sent: the words come back into the box, with why, the images to its tray and the quotes above
+      if (waits && error instanceof CommandError && error.mayHaveRun) {
+        holdConfirmation(home, id, { text: quoted, at, noteId, ...pictures, queue: waits })
+        return
+      }
+      // A refused send returns the words to the box, with why, the images to its tray and the quotes above
       // it. A box the user left while the send was out gets them when it is back.
       if (words === undefined) refuse(id, { text, why: message(error) })
       else setProblem(message(error))
@@ -994,9 +1051,24 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
     <div className="shrink-0 px-[var(--page-gutter,10%)] pt-2 pb-2">
       {answer ? <CommandAnswerCard answer={answer} onClose={() => setAnswer(null)} /> : null}
       <QueuedRows owner={`durable:${id}`} rows={rows} className="pl-4" />
+      {unconfirmed ? (
+        <div className="px-3 pb-2 text-[12px] text-muted-foreground">
+          <p role="status">Confirmation lost. This message may already be saved.</p>
+          <p className="truncate">{unconfirmed.text || imagesLine(unconfirmed.images?.length ?? 0)}</p>
+          <button type="button" className="mr-3 underline disabled:opacity-50" disabled={!connected || busy} onClick={() => void retryConfirmation()}>
+            Retry confirmation
+          </button>
+          <button type="button" className="underline disabled:opacity-50" disabled={busy} onClick={() => {
+            if (clearConfirmation(home, id, unconfirmed)) setProblem(null)
+          }}>
+            Dismiss without resending
+          </button>
+        </div>
+      ) : null}
       {working ? <WorkingLine run={hobkin?.run ?? null} /> : null}
-      <form
+      {voicing ? <AgentVoicePanel id={id} title={name} /> : <form
         ref={box}
+        data-voice-composer={voiceEpoch !== null && connected && !busy && !unconfirmed ? agent : undefined}
         // Words selected on this page are commented on here (094-selection-comments).
         data-quote-box={agent}
         className={cn(
@@ -1064,10 +1136,10 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
             className="size-9"
           />
         </div>
-      </form>
+      </form>}
       {/* Its agents and what each is doing, under the box as pi-extended-teams draws them (SubagentActivity, 046). */}
       <SubagentActivity agentId={agent} owner={id} hue={hueOf(id)} name={name} />
-      <div className="px-3 py-1 text-[11px] leading-4 empty:hidden">
+      {!voicing && <div className="px-3 py-1 text-[11px] leading-4 empty:hidden">
         {problem || images.problem ? (
           <p role="alert" className="text-bad-fg">
             {problem ?? images.problem}
@@ -1086,9 +1158,9 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
         ) : connected ? null : (
           <p className="text-muted-foreground">hobkin is not connected, so nothing can be sent.</p>
         )}
-      </div>
+      </div>}
       {/* Control+Option+P here opens the full prompt on this box's message, sent as the box sends it. */}
-      <AgentPromptEditor
+      {!voicing && <AgentPromptEditor
         agent={agent}
         to={{
           name,
@@ -1099,7 +1171,7 @@ function Talk({ id, split, sent, sending, onSending, onSent, onTakenBack }: Talk
         canSend={canSend}
         turnRunning={controls.working}
         send={(queue) => void send(undefined, queue)}
-      />
+      />}
     </div>
   )
 }

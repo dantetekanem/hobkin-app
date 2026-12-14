@@ -36,17 +36,18 @@ async function homeWithStrays(t: TestContext) {
     mkdirSync(dirname(join(source, path)), { recursive: true })
     writeFileSync(join(source, path), text)
   }
-  const records = ['config.json', 'memory.md', 'AGENTS.md', 'sessions/one.jsonl', 'notes/a.md', 'runtime/view.json', 'runtime/handoffs/job.md', 'work/projects.jsonl', 'work/app/items.jsonl', 'work/app/project.md']
+  const records = ['config.json', 'memory.md', 'AGENTS.md', 'sessions/one.jsonl', 'notes/a.md', 'checks/daily/log.md', 'checks/daily/memory.md', 'checks/daily/dream.md', 'runtime/view.json', 'runtime/handoffs/job.md', 'work/projects.jsonl', 'work/app/items.jsonl', 'work/app/project.md']
   for (const path of records) put(path)
-  // An agent's release build at the root, a Linux VM in `runtime/` and a pack of notes in a project's folder.
+  // An agent's release build at the root, a Linux VM in `runtime/`, a pack of notes in a project's folder, and a compile cache in `checks/`.
   put('rpsleague-release-bbaa.mppfA9/source/big.bin', Buffer.alloc(3 * MB, 'x'))
   symlinkSync('/', join(source, 'rpsleague-release-bbaa.mppfA9/l'))
   put('runtime/rps-ee8d-build.OwUqoa8K/lima.tgz', Buffer.alloc(2 * MB, 'y'))
   await socketAt(t, join(source, 'runtime/rps-ee8d-build.OwUqoa8K/vms/rpg/default_ep.sock'))
   await socketAt(t, join(source, 'runtime/rps-ee8d-build.OwUqoa8K/vms/rpg/ssh.sock'))
   put('work/app/state-machines-20261121/accept.py')
+  put('checks/daily/bugs-2026-11-14/bootsnap/cache.bin', Buffer.alloc(64 * 1024, 'b'))
   put('scratch.log', 'an agent wrote this here')
-  const strays = ['rpsleague-release-bbaa.mppfA9', 'runtime/rps-ee8d-build.OwUqoa8K', 'scratch.log', 'work/app/state-machines-20261121']
+  const strays = ['checks/daily/bugs-2026-11-14', 'rpsleague-release-bbaa.mppfA9', 'runtime/rps-ee8d-build.OwUqoa8K', 'scratch.log', 'work/app/state-machines-20261121']
   return { base, source, directory: join(base, 'home-backups'), put, records, strays }
 }
 

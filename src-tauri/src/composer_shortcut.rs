@@ -10,6 +10,7 @@ const CONTROL: usize = 1 << 18;
 const COMMAND: usize = 1 << 20;
 const RETURN: u16 = 36;
 const X: u16 = 7;
+const V: u16 = 9;
 const W: u16 = 13;
 const E: u16 = 14;
 
@@ -18,7 +19,7 @@ fn is_agent_key(code: u16, flags: usize, same_window: bool) -> bool {
 }
 
 fn is_voice_key(code: u16, flags: usize, same_window: bool) -> bool {
-    code == E && flags & MODIFIERS == (CONTROL | COMMAND) && same_window
+    matches!(code, E | V) && flags & MODIFIERS == (CONTROL | COMMAND) && same_window
 }
 
 #[cfg(test)]
@@ -34,6 +35,18 @@ mod tests {
             assert!(!is_agent_key(code, CONTROL | (1 << 17), true)); // Shift
         }
         assert!(!is_agent_key(RETURN, CONTROL, true));
+    }
+
+    #[test]
+    fn agent_voice_requires_physical_control_command_v_in_the_main_window() {
+        let chord = CONTROL | COMMAND;
+        assert!(is_voice_key(9, chord, true));
+        assert!(is_voice_key(9, chord | (1 << 16), true));
+        assert!(!is_voice_key(9, chord, false));
+        assert!(!is_voice_key(9, CONTROL, true));
+        assert!(!is_voice_key(9, COMMAND, true));
+        assert!(!is_voice_key(9, chord | (1 << 17), true));
+        assert!(!is_voice_key(9, chord | (1 << 19), true));
     }
 
     #[test]
@@ -61,14 +74,14 @@ pub unsafe fn install(view: &AnyObject) {
     };
     let view = Weak::new(view);
     let monitor: RcBlock<dyn Fn(*mut AnyObject) -> *mut AnyObject> =
-        RcBlock::new(move |event: *mut AnyObject| {
+        crate::browser::focus_guard::user_input_monitor(move |event: *mut AnyObject| {
             let Some(key) = event.as_ref() else {
                 return event;
             };
             let code: u16 = msg_send![key, keyCode];
             let flags: usize = msg_send![key, modifierFlags];
             let masked = flags & MODIFIERS;
-            let voice_chord = code == E && masked == (CONTROL | COMMAND);
+            let voice_chord = is_voice_key(code, flags, true);
             let control_chord = matches!(code, RETURN | X | W) && masked == CONTROL;
             if !voice_chord && !control_chord {
                 return event;
@@ -82,8 +95,10 @@ pub unsafe fn install(view: &AnyObject) {
             };
             if voice_chord {
                 let main_window: *const AnyObject = msg_send![&*view, window];
-                if is_voice_key(code, flags, ptr::eq(main_window, window)) {
-                    let receiver = crate::VOICE_TOGGLE_KEY.lock().unwrap().clone();
+                if ptr::eq(main_window, window) {
+                    // V has its own receiver, registered only while a single agent is on screen.
+                    let channel = if code == V { &crate::AGENT_VOICE_KEY } else { &crate::VOICE_TOGGLE_KEY };
+                    let receiver = channel.lock().unwrap().clone();
                     if let Some(receiver) = receiver {
                         let repeat: bool = msg_send![key, isARepeat];
                         if repeat || receiver.send(()).is_ok() {

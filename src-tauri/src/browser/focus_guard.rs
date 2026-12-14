@@ -136,6 +136,86 @@ mod platform {
             .ok()
     }
 
+    // WebKit's WebViewImpl::doneWithKeyEvent resends the same unhandled key-down via
+    // NSApp.sendEvent, potentially long after SyntheticInputGuard has gone out of scope.
+    static CANVAS_KEY: u8 = 0;
+
+    pub fn mark_canvas_key(event: &AnyObject) {
+        let event = ptr::from_ref(event).cast_mut();
+        // SAFETY: The association is a non-retaining reference to the event itself, so it
+        // lives exactly as long as the event. No key codes, timing windows or shared queue.
+        unsafe {
+            ffi::objc_setAssociatedObject(
+                event,
+                ptr::addr_of!(CANVAS_KEY).cast(),
+                event,
+                ffi::OBJC_ASSOCIATION_ASSIGN,
+            );
+        }
+    }
+
+    /// Filter every local monitor, since any of them may see a replay first. Returning nil
+    /// stops AppKit before it can forward the key to the window's current first responder.
+    ///
+    /// # Safety
+    /// Only call the returned block with live AppKit events valid for `handle`.
+    pub unsafe fn user_input_monitor(
+        handle: impl Fn(*mut AnyObject) -> *mut AnyObject + 'static,
+    ) -> RcBlock<dyn Fn(*mut AnyObject) -> *mut AnyObject> {
+        RcBlock::new(move |event: *mut AnyObject| {
+            if event.is_null()
+                || !ffi::objc_getAssociatedObject(event, ptr::addr_of!(CANVAS_KEY).cast()).is_null()
+            {
+                return ptr::null_mut();
+            }
+            handle(event)
+        })
+    }
+
+    #[test]
+    fn replayed_canvas_key_never_reaches_the_focused_input_or_app_shortcuts() {
+        use objc2_foundation::NSString;
+        use std::rc::Rc;
+
+        objc2::rc::autoreleasepool(|_| {
+            let events = AnyClass::get(c"NSEvent").expect("AppKit");
+            let g = NSString::from_str("g");
+            // Two otherwise identical events. Only the one sent directly to WebKit belongs to Canvas.
+            let key_down = || {
+                // SAFETY: A windowless NSEvent, kept alive by the surrounding autorelease pool.
+                let event: *mut AnyObject = unsafe {
+                    msg_send![events, keyEventWithType: KEY_DOWN, location: NSPoint::new(0., 0.),
+                        modifierFlags: 0usize, timestamp: 0.0f64, windowNumber: 0isize,
+                        context: ptr::null_mut::<AnyObject>(), characters: &*g,
+                        charactersIgnoringModifiers: &*g, isARepeat: false, keyCode: 5u16]
+                };
+                assert!(!event.is_null());
+                event
+            };
+            let canvas = key_down();
+            let user = key_down();
+            let seen = Rc::new(Cell::new(0));
+            let calls = seen.clone();
+            // SAFETY: Both events live through the monitor calls below.
+            let monitor = unsafe {
+                user_input_monitor(move |event| {
+                    calls.set(calls.get() + 1);
+                    event
+                })
+            };
+            {
+                let _guard = SyntheticInputGuard::new();
+                // SAFETY: The event is non-null and still in the autorelease pool.
+                mark_canvas_key(unsafe { &*canvas });
+                assert_eq!(monitor.call((user,)), user);
+            }
+            // WebKit can resend an unhandled key after the synchronous dispatch guard is gone.
+            assert!(monitor.call((canvas,)).is_null());
+            assert_eq!(monitor.call((user,)), user);
+            assert_eq!(seen.get(), 2);
+        });
+    }
+
     /// RAII guard held on the main thread while `native_input` dispatches synthetic pointer/key events.
     pub struct SyntheticInputGuard {
         _private: (),
@@ -284,13 +364,12 @@ mod platform {
         }
         INSTALLED.store(true, Ordering::Release);
 
-        // Passive AppKit local event monitor: distinguishes genuine user clicks/typing from synthetic
-        // agent interactions and unsolicited WebKit IPC focus requests.
+        // Only genuine user clicks and typing should change the canvas focus grant.
         let Some(events_cls) = AnyClass::get(c"NSEvent") else {
             return;
         };
         let monitor: RcBlock<dyn Fn(*mut AnyObject) -> *mut AnyObject> =
-            RcBlock::new(move |event_ptr: *mut AnyObject| {
+            user_input_monitor(move |event_ptr: *mut AnyObject| {
                 if let Some(event) = event_ptr.as_ref() {
                     let kind: usize = msg_send![event, type];
                     let event_window: *mut AnyObject = msg_send![event, window];
@@ -401,6 +480,8 @@ mod platform {
 }
 
 pub use platform::{install, keep, let_go, SyntheticInputGuard};
+#[cfg(target_os = "macos")]
+pub(crate) use platform::{mark_canvas_key, user_input_monitor};
 
 #[cfg(test)]
 mod tests {

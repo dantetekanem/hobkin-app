@@ -1,27 +1,20 @@
 import type { ReviewJourneyAction,ReviewJourneyReceipt,ReviewJourneyRow,ReviewOrder } from 'hobkin/src/cli/review-journey-contract.mjs'
+import { isCatalogRead } from 'hobkin/src/cli/catalog-read.mjs'
 import { useView } from '@/app/view-store.ts'
 import { useWorkTab } from '../work/tab.ts'
 import { useReviewOrder } from '../work/review-order.ts'
 import { mountedReviewWorkspace } from './state/live-session.ts'
 import { useStory } from '../work/story-store.ts'
 import { rowsOf,stateOf } from '../work/ai-reviews.ts'
-import type { ProjectEntries, PlaceOf } from '../work/review-stacks.ts'
-import type { WorkState, WorkProject } from '#shared/protocol/work.ts'
+import type { WorkState } from '#shared/protocol/work.ts'
 import { reviewIdOf,targetOfReviewId } from '#shared/review/ids.ts'
 import { waitingRows, advanceStory } from '../work/review-story.ts'
 import type { ReviewList, ReviewListItem } from '#shared/review/status.ts'
 import { exactPullChange, type StackStrip } from './stack-strip.ts'
 import { hostStore,runCommand } from '@/lib/host/client.ts'
 
-export function journeyRows(projects:readonly ProjectEntries[],placeOf:PlaceOf,work:readonly WorkProject[]=[]):ReviewJourneyRow[]{
-  return projects.flatMap(({project,entries})=>entries.flatMap(entry=>{
-    const group=entry.kind==='row'?[{row:entry.row,place:placeOf(entry.row)}]:entry.layers
-    return group.flatMap(({row,place})=>{
-      const target=targetOfReviewId(row.item.id);if(!target)return []
-      return [{id:row.item.id,repo:target.kind==='change'?(work.find(p=>p.slug===target.slug)?.repo??target.slug):`${target.owner}/${target.repo}`,head:row.item.head,title:row.item.title,state:row.item.state,standing:row.state.kind,kind:row.item.kind,project,layer:target.kind==='change'?target.item:`#${target.number}`,position:place?.layer??null,stack:place?.id??null,...(row.link?{pr:row.link}:{})}]
-    })
-  }))
-}
+export { journeyRows } from '../work/review-queue.ts'
+
 interface Queue {home:string;epoch:number;order:ReviewOrder;rows:ReviewJourneyRow[];fresh:boolean;storyIds?:string[]}
 let queue:Queue|undefined
 let storyFrom:{home:string;epoch:unknown;queue:Queue}|undefined
@@ -61,6 +54,8 @@ export function openPreparedReviewFor(home:string,id:string,head:string,mayAct:(
   }}
 }
 export async function dispatchReviewJourney(action:ReviewJourneyAction,mayAct:()=>boolean,painted:(screen:string)=>boolean):Promise<ReviewJourneyReceipt|undefined>{
+  // Even a legacy request sent straight to the window must not touch the route, tab or sort.
+  if(isCatalogRead(action))return
   const origin=hostStore.getState();if(!origin.home||!origin.snapshotReady||origin.snapshot.connection!=='connected')return
   const valid=()=>{const now=hostStore.getState();return mayAct()&&now.home===origin.home&&now.epoch===origin.epoch&&now.snapshotReady&&now.snapshot.connection==='connected'}
   const wait=()=>new Promise<void>(resolve=>setTimeout(resolve,32))
@@ -121,17 +116,15 @@ export async function dispatchReviewJourney(action:ReviewJourneyAction,mayAct:()
     if(useStory.getState().next(gone)!==row.id)return
     return loadReader(row,from.queue.order,action)
   }
-  if(action.op==='list'&&action.order)useReviewOrder.getState().choose(action.order)
   if(useView.getState().screen!=='work')useView.getState().openScreen('work')
   useWorkTab.getState().choose('reviews')
   while(valid()){
-    if(queue?.home===origin.home&&queue.epoch===origin.epoch&&queue.fresh&&painted('work')&&useWorkTab.getState().tab==='reviews'&&(!('order' in action)||!action.order||queue.order===action.order))break
+    if(queue?.home===origin.home&&queue.epoch===origin.epoch&&queue.fresh&&painted('work')&&useWorkTab.getState().tab==='reviews')break
     await wait()
   }
   if(!valid()||!queue)return
   const mounted=queue
-  const rows=action.op==='list'?mounted.rows.filter(row=>!action.project||row.project===action.project):mounted.rows.filter(row=>row.id===action.id)
-  if(action.op==='list'||action.op==='show')return action.op==='show'&&rows.length!==1?undefined:{op:action.op,source:'mounted-queue',order:mounted.order,rows,...(action.op==='list'&&action.project?{project:action.project}:{})}
+  const rows=mounted.rows.filter(row=>row.id===action.id)
   if(rows.length!==1)return
   const row=rows[0]!
   if(!ready(row,action))return

@@ -298,7 +298,7 @@ mod platform {
     /// Gives the browser's new view the menu: the handler for what its pages say, and the script, for each page from
     /// now on and for the one already there. Tauri runs this on the main thread, where WebKit wants it, and the view is
     /// already there: `add_child` returns once it is made.
-    pub fn keep<R: Runtime>(webview: &Webview<R>, app: &AppHandle<R>) {
+    pub fn keep<R: Runtime>(webview: &Webview<R>, app: &AppHandle<R>, fresh: bool) {
         let app = app.clone();
         let _ = webview.with_webview(move |platform| {
             MENU.gone();
@@ -319,8 +319,12 @@ mod platform {
                     tell,
                 }))
             });
-            // SAFETY: the same live view and controller, on the main thread.
-            unsafe { install(view, controller) };
+            // A parked view already has the client-world handler and script. Reinstalling
+            // them on every switch would keep adding duplicate document-end scripts.
+            if fresh {
+                // SAFETY: the same live view and controller, on the main thread.
+                unsafe { install(view, controller) };
+            }
         });
     }
 
@@ -394,15 +398,15 @@ mod platform {
 
     /// Takes the handler out of the closing view, and lets the view go. Tauri runs this on the main thread before the
     /// close, which is sent after it. A newer browser's view stays.
-    pub fn let_go<R: Runtime>(webview: &Webview<R>) {
+    pub fn let_go<R: Runtime>(webview: &Webview<R>, park: bool) {
         MENU.gone();
-        let _ = webview.with_webview(|platform| {
+        let _ = webview.with_webview(move |platform| {
             let closing = platform.inner() as *const AnyObject;
             // SAFETY: the closing webview's live user content controller, on the main thread.
             if let Some(controller) =
                 unsafe { (platform.controller() as *const AnyObject).as_ref() }
             {
-                unsafe { uninstall(controller) };
+                if !park { unsafe { uninstall(controller) }; }
             }
             let _ = KEPT.try_with(|kept| {
                 let held = kept.take();
@@ -445,8 +449,8 @@ mod platform {
 mod platform {
     use tauri::{AppHandle, Runtime, Webview};
 
-    pub fn keep<R: Runtime>(_webview: &Webview<R>, _app: &AppHandle<R>) {}
-    pub fn let_go<R: Runtime>(_webview: &Webview<R>) {}
+    pub fn keep<R: Runtime>(_webview: &Webview<R>, _app: &AppHandle<R>, _fresh: bool) {}
+    pub fn let_go<R: Runtime>(_webview: &Webview<R>, _park: bool) {}
 }
 
 pub use platform::{keep, let_go};

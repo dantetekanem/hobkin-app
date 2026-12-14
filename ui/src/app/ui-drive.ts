@@ -1,4 +1,5 @@
 import {isShortcutSheetAction,matchesShortcutSheet,type ShortcutSheetAction,type ShortcutSheetReceipt} from 'hobkin/src/cli/shortcut-sheet-contract.mjs'
+import { isCatalogRead } from 'hobkin/src/cli/catalog-read.mjs'
 import { isSkillsDriveAction, matchesSkillsDrive, type SkillsDriveAction, type SkillsDriveReceipt } from 'hobkin/src/cli/skills-drive-contract.mjs'
 import { isExtensionsDriveAction, matchesExtensionsDrive, type ExtensionsDriveAction, type ExtensionsDriveReceipt } from 'hobkin/src/cli/extensions-command.mjs'
 import { isMemoryDriveAction, matchesMemoryDrive, type MemoryDriveAction, type MemoryDriveReceipt } from 'hobkin/src/cli/memory-drive-contract.mjs'
@@ -317,6 +318,7 @@ export function createUiDrive(port: WindowPort) {
 
   async function run(action: UiDriveAction, signal?: AbortSignal, wireReady?: () => boolean): Promise<UiDriveResult> {
     if (disposed || signal?.aborted) return stale()
+    if (isCatalogRead(action)) return unavailable()
     if (busy) return fail('unavailable', 'A window navigation is already in progress.')
     reloadPending=undefined
     const before = capture()

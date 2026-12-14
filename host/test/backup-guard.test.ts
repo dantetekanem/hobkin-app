@@ -27,13 +27,16 @@ const HOME = /^(?:await\s+)?(?:(?:this\.|value\.|options\.|this\.options\.|admit
 const THE_USERS_OWN = new Set(['.agents', '.bun', '.claude', '.gemini', '.hobkin-notes', '.hobkin-reports-updates.md', '.hobkin-schedules.md', '.local', '.npm-global', '.pi', 'Downloads', 'Library'])
 /** A project's folder, as hobkin's work store names it. */
 const PROJECT = /^paths\(root, \w+\)\.directory$/
+/** A check's folder, as hobkin's check and routine-memory modules name it. */
+const CHECK = /^(?:checkDirectory|checkDir)\(\s*root\s*,\s*[^)]+\)$/
 
 /** `join(<first argument>, 'a', 'b/c', …)`: the first argument, and the plain strings that follow it. */
 const JOIN = /join\(\s*([^,()]*(?:\([^()]*\))?[^,()]*?)\s*,\s*((?:'[^'\n]*'\s*,?\s*)+)/g
 
-/** The entry a join names at the root, in `runtime/` or in a project's folder, by path in the home; null when it joins onto something else. */
+/** The entry a join names at the root, in `runtime/`, in a project's folder, or in a check's folder, by path in the home; null when it joins onto something else. */
 function entryJoined(first: string, parts: string[]): string | null {
   if (PROJECT.test(first)) return `work/app/${parts[0]}`
+  if (CHECK.test(first)) return `checks/app/${parts[0]}`
   if (!HOME.test(first) || THE_USERS_OWN.has(parts[0]!)) return null
   if (parts[0] === 'runtime' && parts[1]) return `runtime/${parts[1]}`
   return parts[0]!
@@ -62,8 +65,8 @@ function namesTheCodeWrites(): Map<string, Set<string>> {
 
 test("every name hobkin and this host write at the home's root, in runtime/ and in a project's folder is hobkin's own to a backup", () => {
   const found = namesTheCodeWrites()
-  // The scan reads what it should: names from both repositories and at all three levels.
-  for (const path of ['AGENTS.md', 'client', 'runtime/brief.json', 'work/app/items.jsonl', 'work/app/yolo.json']) assert.ok(found.has(path), path)
+  // The scan reads what it should: names from both repositories and at all four levels.
+  for (const path of ['AGENTS.md', 'client', 'runtime/brief.json', 'work/app/items.jsonl', 'work/app/yolo.json', 'checks/app/log.md', 'checks/app/dream.md']) assert.ok(found.has(path), path)
   const unnamed = [...found].filter(([path]) => notHobkins(path)).map(([path, files]) => `${path} (${[...files].join(', ')})`)
   assert.deepEqual(unnamed, [], "Name these in host/src/backup.ts as hobkin's own, or leave them out on purpose there")
 })

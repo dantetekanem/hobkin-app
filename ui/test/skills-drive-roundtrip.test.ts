@@ -70,12 +70,28 @@ test('public executable uses authenticated mounted Skills data; read and toggle 
     let stdout='',stderr='';child.stdout.on('data',v=>stdout+=v);child.stderr.on('data',v=>stderr+=v);child.on('error',reject);child.on('close',status=>resolve({status,stdout,stderr}))
   })
   const ok=async(...args:string[]):Promise<SkillsDriveReceipt>=>{const result=await run(...args);assert.equal(result.status,0,result.stderr);assert.ok(!result.stdout.includes(token));return JSON.parse(result.stdout).view.skillsDrive}
-  const listing=await ok('skills','list');assert.equal(page.mounted(),'skills');assert.ok(renderCount>0)
+  const writes:string[]=[]
+  const stop=useView.subscribe(view=>writes.push(view.screen))
+  const listing=await ok('skills','list')
+  assert.deepEqual(writes,[],'a catalog read must not open Skills or engage the canvas')
   const row=listing.entries.find(entry=>entry.path===alpha)!;assert.equal(row.on,false);assert.equal(row.commandOnly,true)
   assert.ok(listing.entries.find(entry=>entry.path===broken)?.problem)
   assert.deepEqual((await ok('skills','search','alpha')).entries.map(entry=>entry.path),[alpha])
   assert.equal((await ok('skills','refresh')).entries.find(entry=>entry.path===alpha)?.version,row.version)
+  const shown=await ok('skills','show',alpha)
+  assert.match(shown.file?.body??'',/Never execute this body/)
+  assert.notEqual((await run('skills','show',join(agent,'not-listed'))).status,0)
+  const {dispatchSkillsDrive}=await import('../src/app/skills-window-drive.ts')
+  for(const action of [{kind:'skills-drive',op:'show',path:alpha},{kind:'skills-drive',op:'search',query:'alpha'}] as const){
+    assert.equal(await dispatchSkillsDrive(action,()=>true,()=>{throw Error('read waited for paint')}),undefined)
+  }
+  stop()
+  assert.deepEqual(writes,[]);assert.equal(renderCount,0)
   const detail=await ok('open','skills','--skill',alpha);assert.match(detail.file?.body??'',/Never execute this body/)
+  assert.equal(page.mounted(),'skills');assert.ok(renderCount>0)
+  const before=renderCount
+  assert.deepEqual((await ok('skills','search','no such skill')).entries,[])
+  assert.equal(renderCount,before,'a read must not touch the open selection or search field')
   await ok('open','skills','--close')
   assert.equal((await ok('skills','enable',alpha,'--version',row.version)).status,'awaiting-user')
   assert.deepEqual(readSettings(agent),{skills:['-skills/alpha/SKILL.md']})

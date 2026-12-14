@@ -38,6 +38,7 @@ import {
 
 import { formatVoiceModeMessage, scrubVoiceCompanionText, type ObservedMainMessage } from './companion.ts'
 import type { RunSummary } from '#shared/protocol/snapshot.ts'
+import type { ActivityEntry } from '#shared/protocol/activity.ts'
 
 export interface VoiceChatRow {
   role: 'user' | 'assistant' | 'notice' | 'system'
@@ -127,11 +128,12 @@ export interface VoiceHostSeat {
     }>
   >
   readHobkin: (id: string) => Promise<{
-    hobkin: { id: string; title: string; state: string; cwd: string; turns: number; run?: string | null }
+    hobkin: { id: string; title: string; state: string; cwd: string; turns: number; run?: string | null; origin?: string; mode?: string; external?: boolean }
+    activity?: readonly ActivityEntry[]
     turns: Array<{ n: number; status: string; prompt?: string; answer?: string; error?: string }>
   }>
   startHobkin: (args: { cwd: string; text?: string; title?: string; tier: TierId; engine?: HobkinEngine }) => Promise<{ id: string; title?: string; run?: string }>
-  sayHobkin: (id: string, text: string) => Promise<{ started?: boolean; queued?: boolean; run?: string } | unknown>
+  sayHobkin: (id: string, text: string, noteId?: string) => Promise<{ started?: boolean; queued?: boolean; run?: string } | unknown>
   endHobkin: (id: string) => Promise<unknown>
   listRuns: () => VoiceRun[]
   stopRun: (runId: string) => Promise<unknown>

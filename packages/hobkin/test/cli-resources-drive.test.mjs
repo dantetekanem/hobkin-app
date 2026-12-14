@@ -3,7 +3,8 @@ import {test} from 'node:test';
 import {parseUiDrive} from '../src/cli/ui-drive.mjs';
 
 test('skills use an exact scoped native action, never generic input',()=>{
-  assert.deepEqual(parseUiDrive('open',['skills','--skill','/fixture/alpha/SKILL.md','--json']),{action:{kind:'skills-drive',op:'show',path:'/fixture/alpha/SKILL.md'},json:true});
+  assert.deepEqual(parseUiDrive('open',['skills','--skill','/fixture/alpha/SKILL.md','--json']),{action:{kind:'skills-drive',op:'open-detail',path:'/fixture/alpha/SKILL.md'},json:true});
+  assert.equal(parseUiDrive('skills',['show','/fixture/alpha/SKILL.md']).action.op,'show');
   assert.throws(()=>parseUiDrive('skills',['enable','/fixture/alpha/SKILL.md']));
   assert.throws(()=>parseUiDrive('skills',['show','alpha','--run']));
   assert.deepEqual(parseUiDrive('skills',['search','alpha']),{action:{kind:'skills-drive',op:'search',query:'alpha'},json:false});

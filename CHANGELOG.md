@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.4 — 2026-12-13
+
+- Backups now leave out proof runs, downloaded tools, generated review files, check scratch folders and raw agent transcripts. Proof checks also clean up temporary graph files and skip oversized graphs.
+- Canvas keeps each agent’s page and unsent form entries when you switch chats. Late updates from the previous chat can’t take over the new page.
+- Added Voice over for individual agents and kept track of queued notes when a connection drops before confirmation.
+- Work asks before starting a job. Pi jobs can override thinking effort without changing tier settings. Reading skills and review queues from the CLI no longer changes the open window.
+
 ## 0.6.3 — 2026-12-11
 
 - Reduced redraws as replies stream in and changed how Hobkin positions the right pane to address a one-frame jump during fast scrolling on Mac.

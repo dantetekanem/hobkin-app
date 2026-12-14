@@ -33,6 +33,8 @@ export interface BrowserArea {
 
 /** What the browser shows now. */
 export interface BrowserShown {
+  /** Native mount that produced the event, when supported by the shell. */
+  scope?: string
   url: string
   title: string
   loading: boolean
@@ -64,15 +66,19 @@ export interface OnePasswordCandidate {
 }
 
 export interface BrowserShell {
+  /** Commands already enter the shared native queue synchronously, in call order. */
+  queuesCommands?: boolean
   /** Opens the page over the area, or takes the open browser there. */
-  open(url: string, area: BrowserArea, scope?: string): Promise<void>
+  open(url: string, area: BrowserArea, scope?: string, session?: string): Promise<void>
+  /** Hide and detach the live page without destroying its history or document. */
+  park?(session: string): Promise<void>
   /** Moves it over the area, or hides it with null. */
   place(area: BrowserArea | null): Promise<void>
   navigate(url: string): Promise<void>
   back(): Promise<void>
   forward(): Promise<void>
   reload(): Promise<void>
-  close(): Promise<void>
+  close(session?: string): Promise<void>
   shown(): Promise<BrowserShown | null>
   onShown(listener: (shown: BrowserShown) => void): Promise<() => void>
   /** Escape pressed in the page (_specs/040-canvas-board A14). A shell from before it never sends one. */
@@ -138,13 +144,14 @@ export function flushBrowserQueue(): Promise<void> {
 }
 
 const browser: BrowserShell = {
-  open: (url, area, scope) => inTurn('browser_open', { url, area, scope }),
+  queuesCommands: true,
+  open: (url, area, scope, session) => inTurn('browser_open', { url, area, scope, session }),
   place: (area) => inTurn('browser_place', { area }),
   navigate: (url) => inTurn('browser_navigate', { url }),
   back: () => inTurn('browser_back'),
   forward: () => inTurn('browser_forward'),
   reload: () => inTurn('browser_reload'),
-  close: () => inTurn('browser_close'),
+  close: (session) => inTurn('browser_close', { session }),
   shown: () => inTurn('browser_shown'),
   onShown: (listener) => listen<BrowserShown>('canvas-browser:state', ({ payload }) => listener(payload)),
   onKey: (listener) => listen<BrowserKey>('canvas-browser:key', ({ payload }) => {
@@ -168,10 +175,13 @@ let asked: Promise<Shell> | null = null
 /** What this window's shell offers, asked once. A shell without the commands refuses the question, and offers nothing. */
 export function shell(): Promise<Shell> {
   asked ??= inMacWindow()
-    ? invoke<{ notices?: boolean; browser?: boolean; backdrop?: boolean; onepassword?: boolean }>('shell_features').then(
+    ? invoke<{ notices?: boolean; browser?: boolean; browserSessions?: boolean; backdrop?: boolean; onepassword?: boolean }>('shell_features').then(
         (has) => ({
           notices: has.notices === true ? notices : null,
-          browser: has.browser === true ? (has.onepassword === true ? browserWithOnePassword : browser) : null,
+          browser: has.browser === true ? {
+            ...(has.onepassword === true ? browserWithOnePassword : browser),
+            ...(has.browserSessions ? { park: (session: string) => inTurn<void>('browser_close', { session, park: true }) } : {}),
+          } : null,
           backdrop: has.backdrop === true ? backdrop : null,
         }),
         () => NONE,

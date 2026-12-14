@@ -23,9 +23,10 @@ import { BACKUP_CADENCES, BACKUP_LIMIT_MAX, BACKUP_NAME, BACKUP_SAFETY_KEPT, DEF
  * report are records), the transcripts of agent runs, and the index that is built again from the notes.
  *
  * Left out as well is whatever hobkin did not write (the user, 2026-11-21, of a 2.3 GB backup that held an agent's Linux
- * VM: "this should never be in the backup path"): at the home's root, in `runtime/` and in each project's folder in
- * `work/`, a backup takes only the names hobkin and this client write there by design, and anything else at those
- * levels is left out with everything under it, whatever it is called, and told with its size (see `OWN_AT_HOME`).
+ * VM: "this should never be in the backup path"): at the home's root, in `runtime/`, in each project's folder in
+ * `work/` and in each routine's folder in `checks/`, a backup takes only the names hobkin and this client write there
+ * by design, and anything else at those levels is left out with everything under it, whatever it is called, and told
+ * with its size (see `OWN_AT_HOME`).
  *
  * `leftOut` is the one rule for all of it. A restore never moves, deletes or rolls back any of it, and never takes it
  * from an archive.
@@ -40,6 +41,9 @@ const NOT_RECORDS: readonly RegExp[] = [
   /^work\/[^/]+\/runs\/(?![0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\.report)?\.md$)[^/]+$/,
   // The checkouts Change Review reads a change from, and the clones it makes of repositories with none on this Mac.
   /^client\/review-(?:trees|clones)$/,
+  // Rebuildable Change Review caches (per-commit file copies, generated review bundles, graphs and histories). The
+  // reviewer's own notes and review state (`notes.json`, `landed.json`, `read.json`, `merge-asked.json`, etc.) stay records.
+  /^client\/reviews\/[^/]+\/(?:files-[^/]+\.json|review-[^/]+\.json|meta-[^/]+\.json|change-review|history)$/,
   // Remote authority belongs only to this Mac. Include earlier stores, staging files and DB sidecars;
   // onPurpose applies these same rules inside (even nested) migration snapshots and on restore.
   /^(?:(?:client|runtime)\/)?remote[-.](?:identity|trust|revocations|auth|credentials|voice)(?:$|[./-])/i,
@@ -47,8 +51,13 @@ const NOT_RECORDS: readonly RegExp[] = [
   // Local Voice Mode credentials and private transcripts (including the former transcript directory).
   /^voice\.json(?:\.tmp\.\d+)?$/,
   /^(?:voice-sessions|client\/voice-transcripts)$/,
-  // The transcripts of agent runs. A durable hobkin's own conversation is in `hobkins/`, which is a record.
-  /^jobs$/,
+  // Raw Pi agent transcripts (one-shot jobs and durable hobkin execution logs, which carry tool dumps, thinking and
+  // screenshots). Durable hobkin titles, asks, notes and replies stay records in `runtime/hobkin.sqlite`.
+  /^(?:jobs|hobkins)$/,
+  // Downloaded tool binaries (Java JDK, TLAPS/Isabelle/Z3, `tla2tools.jar`, `agent-browser`), installed again when missing.
+  /^tools$/,
+  // Reproducible TLA+/TLAPS proof check runs and state graphs (specs live in each project's git repository).
+  /^proofs$/,
   // The search index over the notes, built again when it is missing.
   /^runtime\/\.qmd$/,
   // The compute pool's pairings, with the tokens its machines know, and its jobs (085-compute-pool): a restore pairs again
@@ -58,19 +67,20 @@ const NOT_RECORDS: readonly RegExp[] = [
   // The run's record, its counts and its report stay records.
   /^ludicrous\/[^/]+\/(?:sessions|logs|unfinished|bin|tools|shells|locks|checks|leaders)$/,
   // What a run leaves beside its report, in the places hobkin's runs leave it (handoffs, a project's folder and its pull
-  // requests): `<name>-evidence`, `<name>.evidence`, `<name>-artifacts`, `<name>.artifacts`. A folder of the user's
-  // named like that elsewhere, such as `memory/tax-evidence`, is a record.
-  /^(?:runtime\/handoffs|work\/[^/]+|work\/[^/]+\/prs)\/[^/]+[-.](?:evidence|artifacts)$/,
+  // requests): `<name>-evidence`, `<name>.evidence`, `<name>-artifacts`, `<name>.artifacts`, `<name>-review-pack`,
+  // `<name>.review-pack`. A folder of the user's named like that elsewhere, such as `memory/tax-evidence`, is a record.
+  /^(?:runtime\/handoffs|work\/[^/]+|work\/[^/]+\/prs)\/[^/]+[-.](?:evidence|artifacts|review-pack)$/,
   // A project's check results by the content they ran on (098-check-evidence): read again from the code host, or run
   // again, when missing. Each names a git tree, so one carried over would still be true, but none is needed.
   /^work\/[^/]+\/evidence\.jsonl$/,
 ]
 
 /**
- * What hobkin and this client write by design at the home's root, in `runtime/` and in each project's folder: there a
- * backup takes these and nothing else, and `PROCESS_FILES` and `NOT_RECORDS` still leave out what they name. Each name
- * comes with the code that writes it, in hobkin's `src/cli/` or this client's `host/src/`. A name the code joins at
- * those levels that is not here fails `host/test/backup-guard.test.ts`, so it is decided before a backup drops it.
+ * What hobkin and this client write by design at the home's root, in `runtime/`, in each project's folder and in each
+ * routine's folder in `checks/`: there a backup takes these and nothing else, and `PROCESS_FILES` and `NOT_RECORDS`
+ * still leave out what they name. Each name comes with the code that writes it, in hobkin's `src/cli/` or this client's
+ * `host/src/`. A name the code joins at those levels that is not here fails `host/test/backup-guard.test.ts`, so it is
+ * decided before a backup drops it.
  */
 type Names = readonly (string | RegExp)[]
 
@@ -86,7 +96,6 @@ const OWN_AT_HOME: Names = [
   'decisions.jsonl', // decisions.mjs
   'dreams', // dream.mjs, dream/: dream consolidation journals, micro-dream candidates, and recalibration briefs
   'feedback', // feedback/outbox.mjs
-  'hobkins', // hobkins.mjs
   'imported', // history.mjs, delivery.mjs, pi-session.mjs: what `hobkin import` brought
   'ludicrous', // ludicrous/run.mjs, ludicrous/compile.mjs: each Ludicrous run's record, counts and report, and which run is the page's
   'memory.md', // memory.mjs
@@ -95,7 +104,6 @@ const OWN_AT_HOME: Names = [
   'active.json', // migration/admission.mjs: which migrated data is the home's
   'notes', // pi-session.mjs, memory-index.mjs
   'profile.json', // profile.mjs
-  'proofs', // proof/record.mjs; host/src/proofs.ts
   'reports', // reports.mjs
   'resources', // resource-use.mjs
   'reviews', // patterns.mjs
@@ -105,7 +113,6 @@ const OWN_AT_HOME: Names = [
   'sessions', // pi-session.mjs, main-session-child.mjs
   'setup.json', // setup-facts.mjs
   'telemetry', // telemetry/sender.mjs
-  'tools', // proof/setup.mjs, proof/tools.mjs: the Java, TLA+ and TLAPS that proofs run
   'work', // work/store.mjs
   // No code writes it: a dated copy of `AGENTS.md`, taken as a file at the root until someone decides.
   /^AGENTS\.before-\d{4}-\d\d-\d\d\.md$/,
@@ -173,16 +180,26 @@ const OWN_IN_PROJECT: Names = [
   'pulse', // work/build-pulse-run.mjs: what each build's pulse saw, the only record the two ways of building are compared by
   'runs', // work/director.mjs, until hobkin's cd6f3cc of 2026-11-10: the briefs and reports of runs
 ]
+const OWN_IN_CHECK: Names = [
+  'log.md', // checks.mjs
+  'memory.md', // checks.mjs
+  'cursor.json', // routine-memory.mjs
+  'hot.jsonl', // routine-memory.mjs
+  'warm.md', // routine-memory.mjs
+  'dream.md', // routine-memory.mjs, dream.mjs
+  /^once-\d{4}-\d\d-\d\d\.md$/, // checks.mjs: keepOnceFile
+]
 
-/** hobkin's names in a folder inside the home, when the folder is one of the three levels, and null for any other folder. */
+/** hobkin's names in a folder inside the home, when the folder is one of the four guarded levels, and null for any other folder. */
 function ownNamesIn(folder: string): Names | null {
   if (folder === '') return OWN_AT_HOME
   if (folder === 'runtime') return OWN_IN_RUNTIME
   if (/^work\/[^/]+$/.test(folder)) return OWN_IN_PROJECT
+  if (/^checks\/[^/]+$/.test(folder)) return OWN_IN_CHECK
   return null
 }
 
-/** For a path at one of the three levels: hobkin's names there, the path's own name, and whether it is at the root. */
+/** For a path at one of the four guarded levels: hobkin's names there, the path's own name, and whether it is at the root. */
 function level(path: string): { own: Names; name: string; home: boolean } | null {
   const slash = path.lastIndexOf('/')
   const folder = slash < 0 ? '' : path.slice(0, slash)
@@ -283,7 +300,11 @@ const diskBytes = (source: string, path: string) =>
 /** Each path with its size on disk, largest first. Never fails: the backup is made, and at worst a size is missing. */
 async function measured(source: string, paths: readonly string[]): Promise<BackupStray[]> {
   const sizes: BackupStray[] = []
-  for (const path of paths) sizes.push({ path, bytes: await diskBytes(source, path) })
+  for (const path of paths) {
+    const stat = lstatSync(join(source, path), { throwIfNoEntry: false })
+    const bytes = !stat ? null : stat.isDirectory() ? await diskBytes(source, path) : stat.size
+    sizes.push({ path, bytes })
+  }
   return sizes.sort((a, b) => (b.bytes ?? -1) - (a.bytes ?? -1))
 }
 

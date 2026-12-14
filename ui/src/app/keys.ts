@@ -15,12 +15,12 @@ import { pressEndOf } from '@/features/work/end-agent.ts'
 import { focusAgentsDock } from './AgentsDock.tsx'
 import { answerNext, nextAgentQuestion, runningAgents } from './running-agents.ts'
 import { besideAgent, keyboardHomeFor, resolveEscape, resolveKey, type KeyAction, type KeyContext, type Zone } from './key-map.ts'
-import { inOverlay, installFrameKeys } from './key-page.ts'
+import { inOverlay, installFrameKeys, overlayOpen } from './key-page.ts'
 import { travel } from './location.ts'
 import { inMenu, walkScreens, type ScreenId } from './screens.ts'
 import { useView } from './view-store.ts'
 import { agentInputOf, focusInput, messageInput, requestCanvasFocus } from './focus.ts'
-import { separateShown, shownGridNow } from './grid-store.ts'
+import { separateShown, shownGridNow, useShownGrid } from './grid-store.ts'
 export { focusCanvas, focusInput } from './focus.ts'
 
 /**
@@ -96,8 +96,20 @@ function contextOf(target: EventTarget | null): KeyContext {
   }
 }
 
+/** Both paths require the same visible recipient, never the outgoing chat during a page transition. */
+function toggleAgentVoice(target: string | null, gesture: KeyboardEvent | 'native'): boolean {
+  if (!target || (gesture !== 'native' && !gesture.isTrusted)) return false
+  const voice = useVoice.getState()
+  if (!voice.agent) {
+    const form = document.querySelector<HTMLElement>(`[data-voice-composer="${CSS.escape(target)}"]:not([inert] *)`)
+    if (!form?.getClientRects().length || overlayOpen(document)) return false
+  }
+  void voice.toggleAgent(target, gesture)
+  return true
+}
+
 /** Does what the map asked. False when there was nothing to do it with, so the key keeps its usual meaning. */
-function perform(action: KeyAction): boolean {
+function perform(action: KeyAction, event?: KeyboardEvent): boolean {
   const view = useView.getState()
   switch (action.do) {
     case 'open-screen':
@@ -203,6 +215,8 @@ function perform(action: KeyAction): boolean {
     case 'toggle-mind':
       toggleMind()
       return true
+    case 'toggle-agent-voice':
+      return event ? toggleAgentVoice(view.openAgent, event) : false
     case 'toggle-voice':
       useVoice.getState().toggle()
       return true
@@ -250,7 +264,7 @@ function onKeyDown(event: KeyboardEvent) {
     { key: event.key, code: event.code, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, repeat: event.repeat },
     contextOf(event.target),
   )
-  if (!action || !perform(action)) return
+  if (!action || !perform(action, event)) return
   event.preventDefault()
   // Command+Enter has done its work. A control that reads any Enter, as the agents list opens an agent with it, must not see it too.
   if (event.key === 'Enter' && event.metaKey) event.stopPropagation()
@@ -279,6 +293,19 @@ export function useFrameKeys(): void {
       void invoke('agent_end_key', { receiver: null }).catch(() => {})
     }
   }, [agent])
+  const grid = useShownGrid()
+  const voiceTarget = grid ? null : agent
+  useEffect(() => {
+    if (!voiceTarget || !inMacWindow()) return
+    const receiver = new Channel<void>()
+    // Capture the original recipient. A delayed native press must not start the next agent.
+    receiver.onmessage = () => { toggleAgentVoice(voiceTarget, 'native') }
+    void invoke('agent_voice_key', { receiver }).catch(() => {})
+    return () => {
+      receiver.onmessage = () => {}
+      void invoke('agent_voice_key', { receiver: null }).catch(() => {})
+    }
+  }, [voiceTarget])
   useEffect(() => {
     if (!inMacWindow()) return
     const receiver = new Channel<void>()

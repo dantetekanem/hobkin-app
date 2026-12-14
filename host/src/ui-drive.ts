@@ -1,6 +1,7 @@
 import {isShortcutSheetAction,matchesShortcutSheet} from 'hobkin/src/cli/shortcut-sheet-contract.mjs'
 import {isReviewWorkspaceAction,matchesReviewWorkspace} from 'hobkin/src/cli/review-workspace-contract.mjs'
 import type { ReviewedControlDescriptor } from '#shared/integration/manifest.ts'
+import { isCatalogRead } from 'hobkin/src/cli/catalog-read.mjs'
 import { isSkillsDriveAction, matchesSkillsDrive } from 'hobkin/src/cli/skills-drive-contract.mjs'
 import { isExtensionsDriveAction, matchesExtensionsDrive } from 'hobkin/src/cli/extensions-command.mjs'
 import { isMemoryDriveAction, matchesMemoryDrive } from 'hobkin/src/cli/memory-drive-contract.mjs'
@@ -292,6 +293,7 @@ export class UiDrive {
 
   async run(action: UiDriveAction, canonicalHome: string): Promise<UiDriveResult> {
     if (this.closed) return uiDriveFailure('unavailable')
+    if (isCatalogRead(action)) return uiDriveFailure('invalid')
     if (action.kind==='shortcut-sheet' && !isShortcutSheetAction(action) || action.kind==='review-workspace' && action.family==='shortcuts' && !isReviewWorkspaceAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'backup-window' && !isBackupWindowAction(action)) return uiDriveFailure('invalid')
     if (action.kind === 'compute-remove' && !isComputeRemoveAction(action)) return uiDriveFailure('invalid')

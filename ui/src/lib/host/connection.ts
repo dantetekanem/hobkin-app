@@ -43,13 +43,15 @@ export interface ConnectionOptions {
   onConfirmed?: (address: HostAddress, home: string) => void
 }
 
-/** A command the host refused, with its reason. */
+/** A command refusal or transport failure. A lost reply can leave an already-started command in flight. */
 export class CommandError extends Error {
   readonly code: CommandFailure | 'disconnected'
+  readonly mayHaveRun: boolean
 
-  constructor(code: CommandFailure | 'disconnected', message: string) {
+  constructor(code: CommandFailure | 'disconnected', message: string, mayHaveRun = false) {
     super(message)
     this.code = code
+    this.mayHaveRun = mayHaveRun
   }
 }
 
@@ -130,7 +132,7 @@ export class HostConnection {
       this.revokeUiDrive = undefined
       this.socket = null
       this.confirmed = null
-      for (const { reject } of this.waiting.values()) reject(new CommandError('disconnected', 'Disconnected from hobkin.'))
+      for (const { reject } of this.waiting.values()) reject(new CommandError('disconnected', 'Disconnected from hobkin.', true))
       this.waiting.clear()
       if (this.current(run)) this.retry(run)
     }

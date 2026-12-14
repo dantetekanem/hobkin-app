@@ -29,7 +29,7 @@ export interface GeminiLiveCallbacks {
   onGoAway?: (timeLeft?: string) => void
   onSetupComplete: () => void
   onAudio: (pcm24k: Buffer) => void
-  onInputTranscript: (text: string) => void
+  onInputTranscript: (text: string, finished?: boolean) => void
   onOutputTranscript: (text: string) => void
   onInterrupted: () => void
   onTurnComplete: () => void
@@ -76,7 +76,7 @@ interface GeminiServerPayload {
     interrupted?: boolean
     turnComplete?: boolean
     generationComplete?: boolean
-    inputTranscription?: { text?: string }
+    inputTranscription?: { text?: string; finished?: boolean }
     outputTranscription?: { text?: string }
     modelTurn?: {
       parts?: Array<{
@@ -389,8 +389,9 @@ export class GeminiLiveClient {
       this.callbacks.onInterrupted()
     }
 
-    if (content.inputTranscription?.text) {
-      this.callbacks.onInputTranscript(content.inputTranscription.text)
+    const input = content.inputTranscription
+    if (input?.text || input?.finished === true) {
+      this.callbacks.onInputTranscript(input.text ?? '', input.finished)
     }
 
     if (content.outputTranscription?.text) {

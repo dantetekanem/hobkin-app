@@ -25,6 +25,7 @@ export function mountedVoiceWindow(page: Document, offered: (node: HTMLElement) 
     let state = useVoice.getState()
     let status: VoiceWindowReceipt['status'] = 'applied'
     if (action.op === 'open') {
+      if (state.agent) return // Don't overlay or interfere with an agent-scoped conversation.
       // Pure native preview: no loadConfig/saveConfig, audio engine or socket.
       if (!state.open) useVoice.setState({open:true,phase:'idle',paused:false,error:null,errorCode:null,tools:[],transcript:[],settingsOpen:false,statusDetail:null,keySource:null})
       if (!await settled(overlay)) return

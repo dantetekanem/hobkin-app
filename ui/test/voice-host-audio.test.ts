@@ -2,14 +2,18 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { useView } from '../src/app/view-store.ts'
+import { useGrids } from '../src/app/grid-store.ts'
+import { gridsFromPairs } from '../src/app/grids.ts'
 import { createSession } from '../src/features/review/state/session.ts'
 import { registerActiveReviewSession } from '../src/features/review/state/live-session.ts'
 import { shownPlaces } from '../src/features/review/state/cursor.ts'
+import { agentDraftOf, changeAgentDraft } from '../src/features/work/use-agent-draft.ts'
 import { VoiceAudioEngine } from '../src/features/voice/audio.ts'
-import { prepareVoiceForReload, resolveVoiceHostAddress, restoreVoiceAfterReload, useVoice } from '../src/features/voice/store.ts'
+import { localVoiceAgent, prepareVoiceForReload, resolveVoiceHostAddress, restoreVoiceAfterReload, useVoice } from '../src/features/voice/store.ts'
 import { clearCachedHostAddress, getCachedHostAddress, getLiveHostAddress, hostStore, startHostConnection } from '../src/lib/host/client.ts'
 import { memoryStorage } from '../src/features/review/state/memory.ts'
 import type { Review } from '#shared/review/types.ts'
+import { VOICE_MODEL_DEFAULT } from '#shared/protocol/voice.ts'
 
 const first = { url: 'ws://127.0.0.1:5432', token: 'fixture-one' }
 const replacement = { ...first, token: 'fixture-two' }
@@ -342,6 +346,180 @@ test('voice follows the main hello, invalidates only a failed hint, and tears do
   } finally {
     useVoice.getState().end(); release?.(); useVoice.setState(prior, true); hostStore.setState(priorHost, true)
     unregister(); stop(); useView.setState(priorView, true); reviewMemory.setState(priorMemory, true); Socket.made = []; restore.reverse().forEach((undo) => undo()); f.restore()
+  }
+})
+
+test('Voice over requires trusted activation and matching ready, and never sends general context', async () => {
+  const f = audioFixture(), storage = memoryStorage()
+  const restore = [override(globalThis, 'location', new URL('http://localhost/?host=5432')), override(globalThis, 'sessionStorage', storage),
+    override(globalThis, 'WebSocket', Socket), override(globalThis, '__HOBKIN_HOST__', () => first)]
+  const prior = useVoice.getState(), priorHost = hostStore.getState(), priorView = useView.getState()
+  const voice = useVoice.getState
+  const id = 'acbd1234', home = '/fixture-home', gesture = { isTrusted: true }
+  const receive = (socket: Socket, type: string, data: object = {}) => socket.receive({ type, ...data })
+  const agent = { id, title: 'Fixture agent', cwd: '/fixture', engine: { kind: 'tier', tier: 'mid' }, state: 'waiting', turns: 0,
+    run: null, last: null, waiting: null, createdAt: '' } as const
+  const ready = { model: 'fixture-model', thinking: 'low', voice: 'tars', keySource: 'proxy' }
+  const priorGrids = useGrids.getState()
+  const release = startHostConnection()
+  try {
+    await new Promise<void>((done) => setImmediate(done))
+    const main = Socket.made.at(-1)!
+    await main.open()
+    main.receive({ type: 'hello', home, protocol: 1, owner: { state: 'live' } })
+    hostStore.setState((host) => ({ snapshotReady: true, snapshot: { ...host.snapshot, connection: 'connected', hobkins: [agent] } }))
+    useView.setState({ screen: 'agent', openAgent: `hobkin:${id}`, veil: null, spotlight: false, openReview: 'fixture-review' })
+    useVoice.setState({ configLoaded: true, enabled: true, configHostEpoch: hostStore.getState().epoch })
+
+    const target = `hobkin:${id}`
+    const toggle = () => voice().toggleAgent(target, gesture)
+    await voice().toggleAgent(target, new Event('keydown'))
+    await voice().toggleAgent('hobkin:dcba4321', 'native')
+    await voice().toggleAgent('job:1234', 'native')
+    await voice().toggleAgent(id, gesture)
+    useVoice.setState({ enabled: false })
+    await toggle()
+    useVoice.setState({ enabled: true })
+    assert.equal(Socket.made.at(-1), main)
+    assert.equal(f.tracks.length, 0)
+    const host = hostStore.getState()
+    const worker = { name: 'fixture-worker', workerId: '00000000-0000-0000-0000-000000000000', pairedAt: new Date(0).toISOString(), pairingId: 'a'.repeat(64) }
+    for (const unavailable of [{ ...agent, origin: 'dream' }, { ...agent, mode: 'autoresearch' }, { ...agent, machine: worker }, { ...agent, subagentMachine: worker }] as const) {
+      assert.equal(localVoiceAgent({ ...host, snapshot: { ...host.snapshot, hobkins: [unavailable] } }, id), undefined)
+    }
+
+    changeAgentDraft(target, 'An unfinished thought')
+    await voice().toggleAgent(target, 'native')
+    const viaBrowser = Socket.made.at(-1)!
+    await viaBrowser.open()
+    assert.equal(voice().agent?.id, id)
+    await voice().toggleAgent(target, new Event('keydown'))
+    await voice().toggleAgent('hobkin:dcba4321', 'native')
+    assert.equal(voice().agent?.id, id, 'untrusted and stale shortcuts cannot end a call')
+    await voice().toggleAgent(target, gesture)
+    assert.equal(voice().agent, null)
+    assert.equal(viaBrowser.readyState, 3)
+    assert.equal(agentDraftOf(target), 'An unfinished thought')
+    assert.ok(!viaBrowser.sent.some(line => line.includes(agentDraftOf(target))))
+    changeAgentDraft(target, '')
+
+    await voice().toggleAgent(target, gesture)
+    const wrong = Socket.made.at(-1)!
+    await wrong.open()
+    assert.equal(voice().open, false, 'no general overlay or CLI surface')
+    assert.deepEqual(JSON.parse(wrong.sent[0]!), { type: 'startAgent', agentId: id, readback: 'brief', model: VOICE_MODEL_DEFAULT, voice: 'tars' })
+    Context.latest.frame(0.04)
+    receive(wrong, 'phase', { phase: 'speaking' })
+    receive(wrong, 'agentLine', { agentId: id, kind: 'sent', text: 'unconfirmed' })
+    assert.equal(voice().phase, 'connecting')
+    assert.equal(wrong.sent.length, 1, 'no microphone frames before matching ready')
+    assert.equal(voice().agent?.lines.length, 0)
+    receive(wrong, 'ready', { ...ready, agentId: 'other' })
+    assert.equal(wrong.readyState, 3)
+    assert.equal(voice().phase, 'error')
+    assert.equal(f.tracks.at(-1)!.stopped, 1)
+
+    await toggle() // dismiss the failed connection
+    await toggle()
+    const oldHost = Socket.made.at(-1)!
+    await oldHost.open()
+    receive(oldHost, 'ready', ready)
+    assert.equal(oldHost.readyState, 3, 'missing id must also fail closed')
+    assert.equal(voice().phase, 'error')
+
+    await toggle()
+    const setTimer = globalThis.setTimeout
+    let readyDeadline: (() => void) | undefined
+    const undoTimer = override(globalThis, 'setTimeout', (callback: () => void, delay?: number) => {
+      if (delay === 30_000) readyDeadline = callback
+      return setTimer(callback, delay)
+    })
+    await toggle().finally(undoTimer)
+    const silentOldHost = Socket.made.at(-1)!
+    await silentOldHost.open()
+    assert.ok(readyDeadline, 'the agent handshake has a deadline even without a close or error')
+    readyDeadline()
+    assert.equal(silentOldHost.readyState, 3)
+    assert.equal(voice().phase, 'error')
+    assert.equal(Socket.made.at(-1), silentOldHost, 'no silent fallback or reconnect')
+
+    await toggle()
+    await toggle()
+    const socket = Socket.made.at(-1)!
+    await socket.open()
+    receive(socket, 'ready', { ...ready, agentId: id })
+    receive(socket, 'phase', { phase: 'listening' })
+    voice().readAgentReply()
+    assert.deepEqual(JSON.parse(socket.sent.at(-1)!), { type: 'readAgentReply' }, 'the host may have a reply from before this voice session')
+    Context.latest.frame(0.04)
+    assert.match(socket.sent.at(-1)!, /^\[binary:/)
+    receive(socket, 'navigate', { screen: 'review', reviewId: 'other' })
+    assert.equal(useView.getState().openAgent, `hobkin:${id}`)
+    receive(socket, 'transcript', { role: 'user', text: 'user words', final: true })
+    receive(socket, 'transcript', { role: 'assistant', text: 'local explanation', final: true })
+    receive(socket, 'tool', { id: '1', name: 'send_to_agent', status: 'done', summary: 'not a receipt' })
+    receive(socket, 'agentLine', { agentId: 'other', kind: 'reply', text: 'foreign reply' })
+    receive(socket, 'agentLine', { agentId: id, kind: 'queued', text: 'actual queued message' })
+    receive(socket, 'agentLine', { agentId: id, kind: 'sent', text: 'actual sent message' })
+    receive(socket, 'agentLine', { agentId: id, kind: 'reply', text: 'actual agent reply' })
+    receive(socket, 'agentLine', { agentId: id, kind: 'error', text: 'redacted agent error' })
+    assert.deepEqual(voice().agent?.lines.map(({ kind, text }) => [kind, text]), [
+      ['user', 'user words'], ['explanation', 'local explanation'], ['queued', 'actual queued message'],
+      ['sent', 'actual sent message'], ['reply', 'actual agent reply'], ['error', 'redacted agent error'],
+    ])
+    voice().setAgentReadback('full')
+    voice().readAgentReply()
+    assert.deepEqual(socket.sent.slice(-2).map((raw) => JSON.parse(raw)), [{ type: 'agentReadback', readback: 'full' }, { type: 'readAgentReply' }])
+    receive(socket, 'agentReadback', { agentId: 'other', readback: 'full' })
+    assert.equal(voice().agent?.readback, 'brief')
+    receive(socket, 'agentReadback', { agentId: id, readback: 'full' })
+    assert.equal(voice().agent?.readback, 'full')
+    for (let i = 0; i < 30; ++i) receive(socket, 'agentLine', { agentId: id, kind: 'reply', text: 'a'.repeat(12_000) })
+    assert.equal(voice().agent?.lines.length, 24)
+    assert.ok(voice().agent?.lines.every(({ text }) => text.length <= 4_000))
+    voice().togglePause()
+    assert.equal(voice().phase, 'paused')
+    voice().togglePause()
+    voice().interrupt()
+    assert.equal(JSON.parse(socket.sent.at(-1)!).type, 'interrupt')
+
+    useView.setState({ openAgent: 'hobkin:deadbeef' })
+    assert.equal(socket.readyState, 3, 'voice ends as soon as another agent is chosen')
+    assert.equal(voice().agent, null)
+    useView.setState({ openAgent: `hobkin:${id}` })
+    await toggle()
+    const inGrid = Socket.made.at(-1)!
+    useGrids.setState({ grids: gridsFromPairs([{ first: `hobkin:${id}`, second: 'hobkin:deadbeef', axis: 'row' }]) })
+    assert.equal(inGrid.readyState, 3, 'joining a grid hides the single-agent controls and ends voice immediately')
+    assert.equal(voice().agent, null)
+    await toggle()
+    assert.equal(Socket.made.at(-1), inGrid, 'cannot start under a grid')
+    useGrids.setState(priorGrids, true)
+
+    await toggle()
+    const hostChanged = Socket.made.at(-1)!
+    hostStore.setState(({ epoch }) => ({ epoch: epoch + 1 }))
+    assert.equal(hostChanged.readyState, 3, 'main host identity is pinned')
+    assert.equal(voice().agent, null)
+    useVoice.setState({ configHostEpoch: hostStore.getState().epoch })
+    await toggle()
+    const endedByVoice = Socket.made.at(-1)!
+    await endedByVoice.open()
+    receive(endedByVoice, 'ready', { ...ready, agentId: id })
+    receive(endedByVoice, 'navigate', { action: 'close-voice' })
+    assert.equal(voice().agent, null)
+    assert.equal(endedByVoice.readyState, 3)
+    assert.equal(useView.getState().openAgent, target)
+    await toggle()
+    const reloading = Socket.made.at(-1)!
+    await reloading.open()
+    assert.equal(prepareVoiceForReload(), false)
+    assert.equal(reloading.readyState, 3)
+    assert.equal(restoreVoiceAfterReload(), false)
+  } finally {
+    changeAgentDraft(`hobkin:${id}`, '')
+    voice().end(); release(); useVoice.setState(prior, true); hostStore.setState(priorHost, true); useView.setState(priorView, true); useGrids.setState(priorGrids, true)
+    Socket.made = []; restore.reverse().forEach((undo) => undo()); f.restore()
   }
 })
 

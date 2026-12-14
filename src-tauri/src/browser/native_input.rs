@@ -16,7 +16,7 @@ const READ_CONSOLE_SCRIPT: &str = "(() => { const fn = window[Symbol.for('__hobk
 
 fn ready<R: Runtime>(view: &Webview<R>) -> bool {
     let state = view.state::<Browser>();
-    state.current().as_deref() == Some(view.label()) && state.visible.load(Ordering::Acquire)
+    state.is_current(view.label()) && state.visible.load(Ordering::Acquire)
 }
 
 /// Formats a WebKit `WKJavaScriptExceptionMessage` for callers. Intentional `Error(...)` messages thrown by
@@ -667,6 +667,7 @@ fn dispatch_keys_phase<R: Runtime>(
                     return Err("The key event could not be created.".into());
                 }
                 if down {
+                    super::focus_guard::mark_canvas_key(&*event);
                     let _: () = msg_send![target, keyDown: event];
                 } else {
                     let _: () = msg_send![target, keyUp: event];

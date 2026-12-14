@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime, Url, Webview};
 
 use super::onepassword::{self, LoginCandidate};
-use super::{browser, from_main, page, read, step, text, Browser, Ordering, PendingNavigation, Shown, LABEL};
+use super::{browser, from_main, page, read, step, text, Browser, Ordering, PendingNavigation, Shown};
 
 static SHOT_SEQ: AtomicU64 = AtomicU64::new(1);
 const MAX_BATCH_ACTIONS: usize = 50;
@@ -243,10 +243,9 @@ fn format_console(raw: &str) -> String {
 }
 
 fn active_canvas<R: Runtime>(app: &AppHandle<R>, scope: &str) -> Result<Webview<R>, String> {
-    let label = format!("{LABEL}-{scope}");
     browser(app)
         .filter(|view| {
-            view.label() == label
+            app.state::<Browser>().controls(view.label(), scope)
                 && app.state::<Browser>().visible.load(Ordering::Acquire)
                 && view.window().is_visible().unwrap_or(false)
                 && !view.window().is_minimized().unwrap_or(true)

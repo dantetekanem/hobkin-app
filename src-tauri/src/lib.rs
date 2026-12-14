@@ -28,11 +28,19 @@ mod updates;
 static AGENT_END_KEY: Mutex<Option<tauri::ipc::Channel<()>>> = Mutex::new(None);
 // Main window registers a receiver so Control+Command+E toggles Voice Mode even when a child browser webview has focus.
 static VOICE_TOGGLE_KEY: Mutex<Option<tauri::ipc::Channel<()>>> = Mutex::new(None);
+static AGENT_VOICE_KEY: Mutex<Option<tauri::ipc::Channel<()>>> = Mutex::new(None);
 
 #[tauri::command]
 fn agent_end_key(webview: tauri::Webview, receiver: Option<tauri::ipc::JavaScriptChannelId>) -> Result<(), String> {
     browser::from_main(&webview)?;
     *AGENT_END_KEY.lock().unwrap() = receiver.map(|id| id.channel_on(webview));
+    Ok(())
+}
+
+#[tauri::command]
+fn agent_voice_key(webview: tauri::Webview, receiver: Option<tauri::ipc::JavaScriptChannelId>) -> Result<(), String> {
+    browser::from_main(&webview)?;
+    *AGENT_VOICE_KEY.lock().unwrap() = receiver.map(|id| id.channel_on(webview));
     Ok(())
 }
 
@@ -423,6 +431,7 @@ pub fn run() {
         // browser (036-canvas-browser), where the host is, and updates. Each answers the main window's webview only.
         .invoke_handler(tauri::generate_handler![
             agent_end_key,
+            agent_voice_key,
             voice_toggle_key,
             hobkin_window,
             approve_work_start,
@@ -451,6 +460,7 @@ pub fn run() {
         .on_page_load(|webview, payload| {
             if webview.label() == browser::MAIN && payload.event() == PageLoadEvent::Started {
                 *AGENT_END_KEY.lock().unwrap() = None;
+                *AGENT_VOICE_KEY.lock().unwrap() = None;
                 *VOICE_TOGGLE_KEY.lock().unwrap() = None;
                 let app = webview.app_handle().clone();
                 tauri::async_runtime::spawn(async move { browser::close(&app) });

@@ -168,7 +168,7 @@ export function BackupTile() {
           <h2 className="eyebrow">Backup</h2>
           <p className="mt-1 font-heading text-[20px] leading-tight font-semibold tracking-[-0.022em]">A zip of hobkin's own records</p>
           <p className="mt-1 max-w-[70ch] text-[13px] text-muted-foreground">
-            Holds settings, memory, notes, routines, reports, decisions, conversations and the work queue. Leaves out working copies and clones of projects, what runs leave beside their reports, run transcripts, the search index, and anything hobkin did not write.
+            Holds settings, memory, notes, routines, reports, decisions, conversations and the work queue. Leaves out working copies and clones of projects, installed tools, proof runs, review caches, what runs leave beside their reports, agent transcripts, the search index, and anything hobkin did not write.
           </p>
           <p className="mt-1 max-w-[70ch] text-[13px] text-muted-foreground">
             Saved on this Mac beside the hobkin folder while the host runs. A copy taken while hobkin writes is best effort, and the oldest are deleted past the limit.

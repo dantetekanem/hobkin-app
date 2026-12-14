@@ -131,58 +131,105 @@ const keyOf = (area: BrowserArea | null) => (area ? `${area.x},${area.y},${area.
 
 export type NativeView = ReturnType<typeof createNativeView>
 
-/**
- * The window's side of one native view: it is opened when it first shows, told only what changed, and closed once.
- * Calls go to the shell in the order they were made, and one that fails does not stop the next.
- */
-export function createNativeView(shell: BrowserShell, scope?: string) {
+type RequestPage = Pick<Wanted, 'url' | 'visit'>
+const samePage = (a: RequestPage, b: RequestPage | undefined) => a.url === b?.url && a.visit === b.visit
+
+/** One document per open canvas, but only one pane may drive the shell. The session ID
+ * identifies a live webview; the scope grants control only to this mount of the pane. */
+export function createBrowserSessions(shell: BrowserShell, pageOf: (owner: string) => RequestPage | undefined) {
+  type Session = RequestPage & { id: string }
+  const parked = new Map<string, Session>()
+  let active: { owner: string; session: Session; scope?: string } | null = null
+  let nextMount = 0
+  let latestClaim = 0
+  // Native commands must reach the shell's queue before a caller can flush it.
+  // Only shells without a queue need us to serialize the commands here.
   let chain: Promise<void> = Promise.resolve()
-  let opened = false
-  let closed = false
-  let visited: string | null = null
-  let placed: string | null = null
-  let typed: string | null = null
-  const run = (step: () => Promise<void>): Promise<void> => {
-    chain = chain.then(step).catch(() => {})
+  function run(step: () => Promise<void>) {
+    chain = (shell.queuesCommands ? step() : chain.then(step)).catch(() => {})
     return chain
   }
-  const whenOpen = (step: () => Promise<void>) => (opened && !closed ? run(step) : chain)
 
-  return {
-    sync({ url, visit, area }: Wanted): Promise<void> {
-      if (closed) return chain
-      const wanted = `${visit}#${url}`
-      if (!opened) {
-        if (!area) return chain
-        const start = typed ?? url
-        opened = true
-        visited = wanted
-        placed = keyOf(area)
-        typed = null
-        return run(() => shell.open(start, area, scope))
-      }
-      if (wanted !== visited) {
-        visited = wanted
-        run(() => shell.navigate(url))
-      }
-      if (keyOf(area) !== placed) {
-        placed = keyOf(area)
-        run(() => shell.place(area))
-      }
-      return chain
-    },
-    /** An address the user typed, already through `addressFrom`. */
-    go(url: string): Promise<void> {
-      if (!opened && !closed) typed = url
-      return whenOpen(() => shell.navigate(url))
-    },
-    back: () => whenOpen(() => shell.back()),
-    forward: () => whenOpen(() => shell.forward()),
-    reload: () => whenOpen(() => shell.reload()),
-    close(): Promise<void> {
-      if (closed) return chain
-      closed = true
-      return opened ? run(() => shell.close()) : chain
-    },
+  function leave() {
+    if (!active) return
+    const { owner, session } = active
+    active = null
+    const park = shell.park
+    if (park && samePage(session, pageOf(owner))) {
+      parked.set(owner, session)
+      run(() => park(session.id))
+    } else {
+      run(() => shell.close(session.id))
+    }
   }
+
+  function prune() {
+    for (const [owner, session] of parked) {
+      if (samePage(session, pageOf(owner))) continue
+      parked.delete(owner)
+      run(() => shell.close(session.id))
+    }
+    return chain
+  }
+
+  function attach(owner: string, scope?: string) {
+    const mount = ++nextMount
+    let session: Session | undefined
+    let closed = false
+    let placed: string | null = null
+    let typed: string | null = null
+    const owns = () => mount === latestClaim && !!session && session === active?.session && scope === active.scope
+    const whenOpen = (step: () => Promise<void>) => (owns() && !closed ? run(step) : chain)
+    return {
+      sync({ url, visit, area }: Wanted): Promise<void> {
+        // A departing pane can still get placement callbacks, even after its successor closes.
+        if (closed || mount < latestClaim) return chain
+        if (!owns()) {
+          if (!area) return chain
+          latestClaim = mount
+          leave()
+          const saved = parked.get(owner)
+          parked.delete(owner)
+          const resume = saved && !typed && samePage(saved, { url, visit })
+          if (saved && !resume) run(() => shell.close(saved.id))
+          session = resume ? saved : { id: crypto.randomUUID(), url, visit }
+          active = { owner, session, scope }
+          placed = keyOf(area)
+          const start = typed ?? url
+          typed = null
+          const id = session.id
+          return run(() => shell.open(start, area, scope, id))
+        }
+        if (session && !samePage(session, { url, visit })) {
+          session.url = url
+          session.visit = visit
+          run(() => shell.navigate(url))
+        }
+        if (keyOf(area) !== placed) {
+          placed = keyOf(area)
+          run(() => shell.place(area))
+        }
+        return chain
+      },
+      go(url: string): Promise<void> {
+        if (!session && !closed) typed = url
+        return whenOpen(() => shell.navigate(url))
+      },
+      back: () => whenOpen(() => shell.back()),
+      forward: () => whenOpen(() => shell.forward()),
+      reload: () => whenOpen(() => shell.reload()),
+      close(): Promise<void> {
+        if (!closed && owns()) leave()
+        closed = true
+        return chain
+      },
+      owns,
+    }
+  }
+  return { attach, prune }
+}
+
+/** A standalone view has no owner to return to. */
+export function createNativeView(shell: BrowserShell, scope?: string) {
+  return createBrowserSessions(shell, () => undefined).attach('', scope)
 }

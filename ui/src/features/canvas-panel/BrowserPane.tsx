@@ -6,13 +6,17 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import { focusQuoteBox } from '@/app/focus.ts'
 import { useStill } from '@/app/still.ts'
 import { addQuote } from '@/features/selection/quotes.ts'
+import { hostStore } from '@/lib/host/index.ts'
 import { sameFields } from '@/lib/host/frame.ts'
 import { shell, type BrowserShell, type BrowserShown, type OnePasswordCandidate } from '@/lib/native.ts'
 import { useRunningParts } from '@/integration/use-running-parts.ts'
 import './canvas-control.css'
 import { canvasSource, quoteTargetOf } from './comments.ts'
 import { PanelButton } from './PanelButton.tsx'
-import { addressFrom, areaOf, barOf, covered, createNativeView, nativeShown, supportsOnePassword, type NativeView } from './browser.ts'
+import { addressFrom, areaOf, barOf, covered, createBrowserSessions, nativeShown, supportsOnePassword, type NativeView } from './browser.ts'
+import { canvasNow } from './controls.ts'
+import { isOpen } from './rules.ts'
+import { useCanvasBoards } from './store.ts'
 import { useCanvasControl } from './control.ts'
 import { everyWhileVisible, followArea } from './placement.ts'
 
@@ -21,6 +25,20 @@ let known: BrowserShell | null = null
 void shell().then((offered) => {
   known = offered.browser
 })
+
+// The shell is shared by every pane. Host updates can retire a page even while its owner is off screen.
+let sessions: ReturnType<typeof createBrowserSessions> | undefined
+function sessionsFor(browser: BrowserShell) {
+  if (sessions) return sessions
+  const pool = createBrowserSessions(browser, (owner) => {
+    const canvas = canvasNow(owner)
+    return isOpen(canvas) && canvas.kind !== 'drawing' ? { url: canvas.url, visit: canvas.revision ?? 0 } : undefined
+  })
+  const host = hostStore.subscribe(pool.prune)
+  const boards = useCanvasBoards.subscribe(pool.prune)
+  import.meta.hot?.dispose(() => { host(); boards() })
+  return sessions = pool
+}
 
 /** The canvas's browser when the shell has it, or null: the canvas then frames pages as before. */
 export function useShellBrowser(): BrowserShell | null {
@@ -85,12 +103,12 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
   const following = useRef<{ cue(): void } | null>(null)
   const syncNow = useRef<(() => void) | null>(null)
 
-  // The native view lives as long as this pane. It follows the page area: where it is and whether anything covers it,
+  // The pane owns placement and control, not the lifetime of the page. Follow the area and whether anything covers it,
   // looked at when something can have changed that and every frame only while something moves (placement.ts). Only a
   // change reaches the shell.
   useEffect(() => {
     const element = area.current
-    const native = createNativeView(browser, scope)
+    const native = sessionsFor(browser).attach(owner, scope)
     view.current = native
     // The first look always counts as a change, so the pane also looks on the frame after it, once the slide of the
     // screen it arrives with has started and shows as running.
@@ -119,7 +137,7 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
       view.current = null
       void native.close()
     }
-  }, [browser, scope])
+  }, [browser, owner, scope])
 
   // Navigate synchronously in layout phase when Hobkin updates URL/revision so child CanvasNavigation's
   // useEffect queue flush always observes the new browser_navigate call before running actions.
@@ -147,7 +165,9 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
     let mounted = true
     // The once-a-second look mostly finds the page as it was: the pane draws again only when it changed.
     const take = (next: BrowserShown | null) => {
-      if (mounted && next) setShown((held) => (sameFields(held, next) ? held : next))
+      if (mounted && next && view.current?.owns() && (!next.scope || next.scope === scope)) {
+        setShown((held) => (sameFields(held, next) ? held : next))
+      }
     }
     const stop = browser.onShown(take)
     const stopReading = everyWhileVisible(1000, () => void browser.shown().then(take, () => {}))
@@ -156,7 +176,7 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
       stopReading()
       void stop.then((unlisten) => unlisten(), () => {})
     }
-  }, [browser])
+  }, [browser, scope])
 
   // The page keeps its own keys, and the shell tells the window of an Escape there without taking it from the page. A
   // shell from before it never tells.
@@ -164,7 +184,7 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
   escape.current = onEscape
   useEffect(() => {
     const stop = browser.onKey(({ key }) => {
-      if (key === 'Escape' && wanted.current.present) escape.current()
+      if (key === 'Escape' && wanted.current.present && view.current?.owns()) escape.current()
     })
     return () => void stop.then((unlisten) => unlisten(), () => {})
   }, [browser])
@@ -176,7 +196,7 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
   whose.current = owner
   useEffect(() => {
     const stop = browser.onComment?.(({ text, url: address }) => {
-      if (!wanted.current.present) return
+      if (!wanted.current.present || !view.current?.owns()) return
       const target = quoteTargetOf(whose.current)
       if (addQuote(target, text, canvasSource('page', null, address))) focusQuoteBox(target)
     })

@@ -19,7 +19,12 @@ export interface Refused {
   why: string
 }
 
+export interface UnconfirmedNote extends SendingNote {
+  noteId: string
+}
+
 interface Notes {
+  unconfirmed: Readonly<Record<string, UnconfirmedNote | undefined>>
   sent: Readonly<Record<string, readonly SentNote[]>>
   sending: Readonly<Record<string, SendingNote | null>>
   /** What waits for each hobkin's box to take it back, oldest first. */
@@ -35,7 +40,7 @@ interface Keeper {
   stopReceipts: (() => void) | null
 }
 
-const EMPTY: Notes = { sent: {}, sending: {}, refused: {} }
+const EMPTY: Notes = { sent: {}, sending: {}, refused: {}, unconfirmed: {} }
 const NO_NOTES: readonly SentNote[] = []
 const NONE_REFUSED: readonly Refused[] = []
 
@@ -60,7 +65,7 @@ const subscribe = (reader: () => void) => {
 function change(next: Partial<Notes>): void {
   const before = keeper.notes
   const notes: Notes = { ...before, ...next }
-  const same = notes.sent === before.sent && notes.sending === before.sending && notes.refused === before.refused
+  const same = notes.sent === before.sent && notes.sending === before.sending && notes.refused === before.refused && notes.unconfirmed === before.unconfirmed
   if (same) return
 
   keeper.notes = notes
@@ -94,6 +99,27 @@ function recall(id: string, turns: readonly HobkinTurn[]): void {
 /** The message on its way to a hobkin now, or null once its send has answered. */
 function sendingTo(id: string, note: SendingNote | null): void {
   change({ sending: { ...keeper.notes.sending, [id]: note } })
+}
+
+const confirmationKey = (home: string | null, id: string) => JSON.stringify([home, id])
+
+/** A send went out but the connection closed before its answer. Keep its identity, not a new draft. */
+export function holdConfirmation(home: string | null, id: string, note: UnconfirmedNote): void {
+  change({ unconfirmed: { ...keeper.notes.unconfirmed, [confirmationKey(home, id)]: note } })
+}
+
+export function clearConfirmation(home: string | null, id: string, note: UnconfirmedNote): boolean {
+  const key = confirmationKey(home, id)
+  if (keeper.notes.unconfirmed[key] !== note) return false
+  const unconfirmed = { ...keeper.notes.unconfirmed }
+  delete unconfirmed[key]
+  change({ unconfirmed })
+  return true
+}
+
+export function useConfirmation(home: string | null, id: string): UnconfirmedNote | undefined {
+  const key = confirmationKey(home, id)
+  return useSyncExternalStore(subscribe, () => read().unconfirmed[key], () => undefined)
 }
 
 /** Notes the user took back into the box leave the page, and stay off it. */

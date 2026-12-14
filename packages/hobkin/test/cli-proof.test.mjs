@@ -303,6 +303,8 @@ test('the events tell the run as it goes, and the record ends with the outcome a
   assert.match(record.log.at(-1).text, /holds/);
   assert.equal(existsSync(join(home, 'proofs', run.id, 'pid')), false, 'the pid file goes when the run ends');
   assert.equal(existsSync(join(home, 'proofs', run.id, 'states')), false, 'TLC\'s own state files go too');
+  assert.equal(existsSync(join(home, 'proofs', run.id, 'states.dot')), false, 'raw DOT dumps are cleaned up after parsing');
+  assert.equal(existsSync(join(home, 'proofs', run.id, 'states_liveness.dot')), false, 'liveness DOT dumps are cleaned up too');
 });
 
 test('an action that never fired is named, and the run does not count as evidence', async t => {
@@ -372,6 +374,23 @@ test('a run whose model has more than 50,000 states ends with no graph and says 
   assert.equal(run.graph, undefined);
   assert.equal(run.graphNote, 'The model has 60,000 states, more than the 50,000 hobkin draws, so there is no state graph.');
   assert.ok(!stub.calls().some(call => call.args.includes('-dump')), 'TLC never dumped the graph');
+});
+
+test('a run whose model generates more than 1,000,000 transitions skips the graph dump instead of writing a multi-gigabyte dot file', async t => {
+  const dense = readFileSync(fixture('tlc-holds.out'), 'utf8')
+    .replace('14 states generated, 8 distinct states found', '2,500,000 states generated, 20,000 distinct states found')
+    .replace(/: 14 states generated \(840 s\/min\), 8 distinct states found/, ': 2,500,000 states generated (840 s/min), 20,000 distinct states found');
+  const place = setting(t);
+  writeFileSync(join(place.project, 'dense.out'), dense);
+  const stub = stubTools(t, { ...okParse, tlc: { stdout: join(place.project, 'dense.out') } });
+  const run = await runCheck({ home: place.home, spec: place.spec, workers: 1, tools: { java: stub.java, jar: jarPath(place.home), tlapm: null } });
+
+  assert.equal(run.outcome, 'holds');
+  assert.equal(run.stats.distinct, 20000);
+  assert.equal(run.stats.generated, 2500000);
+  assert.equal(run.graph, undefined);
+  assert.match(run.graphNote ?? '', /2,500,000 transitions/);
+  assert.ok(!stub.calls().some(call => call.args.includes('-dump')), 'TLC never dumped the dense graph');
 });
 
 test('a run past its time limit is stopped and says why', async t => {

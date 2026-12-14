@@ -1,4 +1,6 @@
 import {isShortcutSheetAction,matchesShortcutSheet} from './shortcut-sheet-contract.mjs';
+import { isCatalogRead, matchesCatalogRead } from './catalog-read.mjs';
+import { resolveDataRoot } from './migration/admission.mjs';
 import { parseSkillsDrive, isSkillsDriveAction, matchesSkillsDrive } from './skills-drive-contract.mjs'
 import { parseExtensionsDrive, isExtensionsDriveAction, matchesExtensionsDrive } from './extensions-command.mjs'
 import { parseMemoryDrive, isMemoryDriveAction, matchesMemoryDrive } from './memory-drive-contract.mjs'
@@ -827,7 +829,45 @@ function acknowledgeShell(action, view) {
   }
 }
 
+// A separate path also fails closed on hosts predating headless reads. Never retry through /ui/run.
+async function readCatalog(root, { action, json }, fetchImpl) {
+  const reviews = action.kind === 'review-journey';
+  const unavailable = reviews
+    ? 'Live review queue unavailable. Use --saved for local history only, not the current queue.'
+    : 'Live Skills catalog unavailable. No window was opened.';
+  let result;
+  try {
+    const home = await realpath(root);
+    const dataRoot = resolveDataRoot(home);
+    const { port, token } = await hostAddress(home);
+    const response = await fetchImpl(`http://127.0.0.1:${port}/catalog/read`, {
+      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(timeoutMs),
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`,
+        'X-Hobkin-Home': encodeURIComponent(home), 'X-Hobkin-Data-Root': encodeURIComponent(dataRoot) },
+      body: JSON.stringify({ v: 1, action }),
+    });
+    if (!response.body) throw Error();
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      size += chunk.length;
+      if (size > 2 * 1024 * 1024) throw Error();
+      chunks.push(chunk);
+    }
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (body?.home !== home || body.source !== 'live-host' || JSON.stringify(body).includes(token)) throw Error();
+    if (response.status === 404 && body.ok === false && body.error === 'not-found' && action.op === 'show') result = null;
+    else {
+      if (!response.ok || body.ok !== true || !matchesCatalogRead(action, body.view)) throw Error();
+      result = { ok: true, home, source: 'live-host', view: body.view };
+    }
+  } catch { throw Error(unavailable); }
+  if (!result) throw Error(reviews ? 'Review not found in the live queue.' : 'Skill not found in the live catalog.');
+  return JSON.stringify(result, null, json ? 0 : 2) + '\n';
+}
+
 export async function runUiDrive(root, parsed, fetchImpl = fetch) {
+  if (isCatalogRead(parsed.action)) return readCatalog(root, parsed, fetchImpl);
   try { return await runUiDriveRequest(root, parsed, fetchImpl); }
   catch(error) {
     const {action}=parsed;

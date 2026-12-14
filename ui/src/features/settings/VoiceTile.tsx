@@ -132,7 +132,8 @@ export function VoiceTile() {
               <Kbd>⌃⌘E</Kbd>
             </div>
             <p className="text-[12.5px] text-muted-foreground">
-              Two-way live voice with Gemini 4 Live. Only listens after you press <Kbd>⌃⌘E</Kbd> or click the voice button, and stops the mic when closed.
+              Use <Kbd>⌃⌘E</Kbd> or the voice button for general voice. In one local agent’s chat, press <Kbd>⌃⌘V</Kbd> for Voice over.
+              Both use Gemini Live and stop the microphone when closed.
             </p>
           </div>
           <label className="flex items-center gap-2 text-[13px] font-medium">

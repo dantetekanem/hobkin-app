@@ -1,11 +1,13 @@
 import { create } from 'zustand'
 import {
+  isLocalVoiceChat,
   isVoiceName,
   isVoiceThinkingLevel,
   sanitizeVoicePersonality,
   VOICE_MODEL_DEFAULT,
   VOICE_NAME_DEFAULT,
   VOICE_THINKING_DEFAULT,
+  type AgentReadback,
   type VoiceActiveContext,
   type VoiceClientEvent,
   type VoiceConfigChange,
@@ -18,13 +20,15 @@ import {
   type VoiceThinkingLevel,
   type VoiceToolActivity,
 } from '#shared/protocol/voice.ts'
-import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
+import { hobkinAgentId, hobkinOfAgent } from '#shared/protocol/hobkins.ts'
+import { shownGridNow, useGrids } from '@/app/grid-store.ts'
 import { remembered } from '@/app/location.ts'
 import { useView } from '@/app/view-store.ts'
 import { applyVoiceReviewCursor, readActiveReviewState, subscribeActiveReviewState } from '@/features/review/state/live-session.ts'
 import { discoverHost } from '@/lib/host/discover.ts'
 import { clearCachedHostAddress, confirmedHomeForAddress, getCachedHostAddress, getLiveHostAddress, hostStore, runCommand } from '@/lib/host/client.ts'
 import type { HostAddress } from '@/lib/host/connection.ts'
+import { isLive, type HostState } from '@/lib/host/state.ts'
 import { QUIET_AUDIO_LEVELS, VoiceAudioEngine, type AudioLevels } from './audio.ts'
 
 const PREFS_KEY = 'hobkin-voice-prefs'
@@ -48,6 +52,8 @@ const RELOAD_HANDOFF_TTL_MS = 15_000
 const HOST_RECONNECT_DELAYS_MS = [250, 500, 1_000, 2_000, 3_000, 4_000] as const
 const MAX_TRANSCRIPT_ITEMS = 24
 const MAX_TOOL_ITEMS = 4
+const AGENT_READY_TIMEOUT_MS = 30_000
+const MAX_AGENT_LINE_CHARS = 4_000
 
 /** A connected window needs no handshake. On a cold start give the main socket a chance to win the retry. */
 export async function resolveVoiceHostAddress({
@@ -76,6 +82,35 @@ export interface TranscriptLine {
   role: 'user' | 'assistant'
   text: string
   final: boolean
+}
+
+type AgentLineKind = Extract<VoiceHostEvent, { type: 'agentLine' }>['kind']
+type AgentVoiceLine = { id: number; kind: AgentLineKind | 'user' | 'explanation'; text: string; final: boolean }
+
+interface AgentVoiceDialogue {
+  id: string
+  readback: AgentReadback
+  lines: AgentVoiceLine[]
+  ready: boolean
+}
+
+export function localVoiceAgent(host: HostState, id: string) {
+  if (!isLive(host) || !host.snapshotReady || host.snapshot.connection !== 'connected' || !host.home) return
+  const agent = host.snapshot.hobkins?.find((candidate) => candidate.id === id)
+  if (agent && isLocalVoiceChat(agent)) return agent
+}
+
+function agentViewIsOpen(id: string): boolean {
+  const view = useView.getState()
+  return view.screen === 'agent' && view.openAgent === hobkinAgentId(id) && !view.veil && !view.spotlight && !shownGridNow()
+}
+
+interface AgentVoiceOrigin {
+  id: string
+  epoch: number
+  home: string
+  address: HostAddress
+  readback: AgentReadback
 }
 
 interface SavedVoicePrefs {
@@ -155,6 +190,9 @@ export interface VoiceState {
   enabled: boolean
   saveTranscripts: boolean
   configLoaded: boolean
+  configHostEpoch: number | null
+  /** Agent dialogue lives beside chat; `open` continues to mean only the general voice overlay. */
+  agent: AgentVoiceDialogue | null
   hasStoredKey: boolean
   keyHint: string | null
   detectedSource: VoiceKeySource | null
@@ -180,6 +218,9 @@ export interface VoiceState {
   toggle: () => void
   start: (options?: VoiceStartOptions) => Promise<void>
   retry: () => Promise<void>
+  toggleAgent: (target: string, gesture: Pick<KeyboardEvent, 'isTrusted'> | 'native') => Promise<void>
+  setAgentReadback: (readback: AgentReadback) => void
+  readAgentReply: () => void
   togglePause: () => void
   interrupt: () => void
   end: () => void
@@ -196,6 +237,8 @@ interface VoiceRuntime {
   activeAudio: VoiceAudioEngine | null
   unsubscribeContext: (() => void) | null
   unsubscribeHostLink: (() => void) | null
+  unsubscribeAgentOrigin?: () => void
+  agentReadyTimer?: ReturnType<typeof setTimeout>
   hostReconnectTimer: ReturnType<typeof setTimeout> | null
   hostReconnectAttempt: number
   sessionGeneration: number
@@ -289,6 +332,8 @@ function clearHostReconnect(): void {
 function detachSocketOnly(sendStop: boolean): void {
   runtime.providerReady = false
   runtime.awaitingInterruptSeq = null
+  if (runtime.agentReadyTimer) clearTimeout(runtime.agentReadyTimer)
+  runtime.agentReadyTimer = undefined
   runtime.unsubscribeContext?.()
   runtime.unsubscribeContext = null
   if (runtime.activeSocket) {
@@ -313,7 +358,11 @@ function detachSocketOnly(sendStop: boolean): void {
   }
 }
 
-function cleanupTransport(sendStop = true): void {
+function cleanupTransport(sendStop = true, keepAgentOrigin = false): void {
+  if (!keepAgentOrigin) {
+    runtime.unsubscribeAgentOrigin?.()
+    runtime.unsubscribeAgentOrigin = undefined
+  }
   runtime.activeCompanionIds.clear()
   runtime.activeBrainIds?.clear()
   runtime.hostReconnectAttempt = 0
@@ -337,6 +386,25 @@ function appendTranscript(lines: TranscriptLine[], role: 'user' | 'assistant', c
   return [...finalized, next].slice(-MAX_TRANSCRIPT_ITEMS)
 }
 
+function finishAgentLines(lines: AgentVoiceLine[]): AgentVoiceLine[] {
+  return lines.map((line) => line.final ? line : { ...line, final: true })
+}
+
+function appendAgentLine(agent: AgentVoiceDialogue, kind: AgentVoiceLine['kind'], text: string, final: boolean): AgentVoiceDialogue {
+  function bounded(value: string) {
+    return value.length > MAX_AGENT_LINE_CHARS ? `${value.slice(0, MAX_AGENT_LINE_CHARS - 1)}…` : value
+  }
+  const last = agent.lines.at(-1)
+  if (last?.kind === kind && !last.final) {
+    return { ...agent, lines: [...agent.lines.slice(0, -1), { ...last, text: bounded(last.text + text), final }] }
+  }
+  if (!text) return agent
+  return {
+    ...agent,
+    lines: [...finishAgentLines(agent.lines), { id: ++runtime.lineCounter, kind, text: bounded(text), final }].slice(-MAX_TRANSCRIPT_ITEMS),
+  }
+}
+
 function upsertTool(tools: VoiceToolActivity[], incoming: VoiceToolActivity): VoiceToolActivity[] {
   const index = tools.findIndex((item) => item.id === incoming.id)
   if (index >= 0) {
@@ -350,89 +418,8 @@ function upsertTool(tools: VoiceToolActivity[], incoming: VoiceToolActivity): Vo
 const initialPrefs = loadPrefs()
 
 function createVoiceStore() {
-  return create<VoiceState>((set, get) => ({
-  open: false,
-  enabled: true,
-  saveTranscripts: true,
-  configLoaded: false,
-  hasStoredKey: false,
-  keyHint: null,
-  detectedSource: null,
-  phase: 'idle',
-  statusDetail: null,
-  paused: false,
-  micMuted: false,
-  error: null,
-  errorCode: null,
-  keySource: null,
-  model: VOICE_MODEL_DEFAULT,
-  voice: initialPrefs.voice,
-  thinking: initialPrefs.thinking,
-  personality: initialPrefs.personality,
-  opRef: initialPrefs.opRef,
-  transcript: [],
-  tools: [],
-  verifyingCompanion: false,
-  thinkingBrain: false,
-  settingsOpen: false,
-
-  loadConfig: async () => {
-    try {
-      const view = await runCommand('voice.read')
-      const personality = sanitizeVoicePersonality(view.personality)
-      set({
-        enabled: view.enabled,
-        saveTranscripts: view.saveTranscripts ?? true,
-        configLoaded: true,
-        voice: view.voice,
-        thinking: view.thinking,
-        personality,
-        hasStoredKey: view.hasStoredKey,
-        keyHint: view.keyHint,
-        detectedSource: view.detectedSource,
-        opRef: view.opRef,
-      })
-      savePrefs({ voice: view.voice, thinking: view.thinking, personality, opRef: view.opRef })
-      return view
-    } catch {
-      // Older running host before restart does not expose voice.read yet.
-      return null
-    }
-  },
-
-  saveConfig: async (change) => {
-    const view = await runCommand('voice.save', change)
-    const personality = sanitizeVoicePersonality(view.personality)
-    set({
-      enabled: view.enabled,
-      saveTranscripts: view.saveTranscripts ?? true,
-      configLoaded: true,
-      voice: view.voice,
-      thinking: view.thinking,
-      personality,
-      hasStoredKey: view.hasStoredKey,
-      keyHint: view.keyHint,
-      detectedSource: view.detectedSource,
-      opRef: view.opRef,
-    })
-    savePrefs({ voice: view.voice, thinking: view.thinking, personality, opRef: view.opRef })
-    if (!view.enabled && get().open) get().end()
-    return view
-  },
-
-  toggle: () => {
-    if (get().open) {
-      get().end()
-      return
-    }
-    if (get().configLoaded && !get().enabled) {
-      useView.getState().openScreen('settings')
-      return
-    }
-    void get().start()
-  },
-
-  start: async (options) => {
+  return create<VoiceState>((set, get) => {
+  const startSession = async (options?: VoiceStartOptions, agentOrigin?: AgentVoiceOrigin) => {
     const gen = ++runtime.sessionGeneration
     const startPaused = options?.paused === true
     const startResume = options?.resume === true
@@ -440,7 +427,8 @@ function createVoiceStore() {
     cleanupTransport()
 
     set({
-      open: true,
+      open: !agentOrigin,
+      agent: agentOrigin ? { id: agentOrigin.id, readback: agentOrigin.readback, ready: false, lines: [] } : null,
       phase: 'connecting',
       statusDetail: startResume ? 'Reconnecting voice…' : 'Starting microphone…',
       paused: startPaused,
@@ -459,8 +447,18 @@ function createVoiceStore() {
       if (gen !== runtime.sessionGeneration) return
       ++runtime.sessionGeneration // Also cancels pending microphone permission, worklet load, and host lookup.
       clearReloadHandoff()
-      cleanupTransport()
-      set({ phase: 'error', error, errorCode, statusDetail: null, micMuted: false, verifyingCompanion: false, thinkingBrain: false })
+      cleanupTransport(true, agentOrigin !== undefined)
+      set((state) => ({ phase: 'error', error, errorCode, statusDetail: null, micMuted: false, verifyingCompanion: false, thinkingBrain: false,
+        agent: state.agent ? { ...state.agent, ready: false, lines: finishAgentLines(state.agent.lines) } : null }))
+    }
+    if (agentOrigin) {
+      const endIfMoved = () => {
+        const host = hostStore.getState()
+        if (host.epoch !== agentOrigin.epoch || host.home !== agentOrigin.home || getLiveHostAddress() !== agentOrigin.address ||
+            !localVoiceAgent(host, agentOrigin.id) || !agentViewIsOpen(agentOrigin.id)) get().end()
+      }
+      const stops = [hostStore.subscribe(endIfMoved), useView.subscribe(endIfMoved), useGrids.subscribe(endIfMoved)]
+      runtime.unsubscribeAgentOrigin = () => stops.forEach((stop) => stop())
     }
     const audio = new VoiceAudioEngine({
       onPcmChunk: (buffer) => {
@@ -536,7 +534,8 @@ function createVoiceStore() {
         phase: 'connecting',
         statusDetail: recoveringHost ? 'Reconnecting to Hobkin host…' : 'Connecting to Hobkin host…',
       })
-      const address = await resolveVoiceHostAddress({ current: () => gen === runtime.sessionGeneration })
+      // Agent voice binds to the confirmed app host, never an old hint or a newly discovered address.
+      const address = agentOrigin?.address ?? await resolveVoiceHostAddress({ current: () => gen === runtime.sessionGeneration })
       if (gen !== runtime.sessionGeneration) return
       if (!address) {
         if (recoveringHost) {
@@ -551,7 +550,7 @@ function createVoiceStore() {
       try {
         socket = new WebSocket(`${address.url}/voice?token=${encodeURIComponent(address.token)}&window=${voiceWindowCredential()}`)
       } catch {
-        clearCachedHostAddress(address)
+        if (!agentOrigin) clearCachedHostAddress(address)
         if (recoveringHost) {
           scheduleHostReconnect('Could not open the voice connection. Please try again.')
           return
@@ -561,8 +560,21 @@ function createVoiceStore() {
       }
       socket.binaryType = 'arraybuffer'
       runtime.activeSocket = socket
+      if (agentOrigin) {
+        runtime.agentReadyTimer = setTimeout(() => {
+          fail('Voice over did not connect. Make sure the Hobkin host is up to date, then try again.')
+        }, AGENT_READY_TIMEOUT_MS)
+        runtime.agentReadyTimer.unref?.()
+      }
 
       socket.onopen = async () => {
+        if (gen !== runtime.sessionGeneration || runtime.activeSocket !== socket) return
+        if (agentOrigin) {
+          const { voice, model, opRef } = get()
+          sendControl({ type: 'startAgent', agentId: agentOrigin.id, readback: agentOrigin.readback, voice, model,
+            ...(opRef.trim() ? { opRef: opRef.trim() } : {}) })
+          return
+        }
         // Keep review hydration/graph code off the normal window startup path.
         const modules = await Promise.all([import('@/features/review/state/context.tsx'), import('@/features/review/state/memory.ts')]).catch(() => null)
         if (gen !== runtime.sessionGeneration || runtime.activeSocket !== socket) return
@@ -613,7 +625,7 @@ function createVoiceStore() {
         if (gen !== runtime.sessionGeneration || runtime.activeSocket !== socket) return
         if (event.data instanceof ArrayBuffer) {
           // Drop stale pre-interrupt PCM chunks already in flight on the local WS so playback/echo gating never re-engages.
-          if (runtime.awaitingInterruptSeq !== null) return
+          if (runtime.awaitingInterruptSeq !== null || (agentOrigin && !runtime.providerReady)) return
           runtime.activeAudio?.enqueuePcm24k(event.data)
           return
         }
@@ -623,20 +635,42 @@ function createVoiceStore() {
         } catch {
           return
         }
+        if (!message || typeof message !== 'object') return
+        if (agentOrigin && !runtime.providerReady && message.type !== 'ready' && message.type !== 'error') {
+          if (message.type === 'phase' && message.phase === 'connecting') set({ statusDetail: message.detail ?? null })
+          return
+        }
         switch (message.type) {
           case 'ready':
+            if (agentOrigin ? message.agentId !== agentOrigin.id : message.agentId !== undefined) {
+              fail('The voice bridge did not confirm the requested conversation. Please update the Hobkin host and try again.')
+              return
+            }
+            if (runtime.agentReadyTimer) clearTimeout(runtime.agentReadyTimer)
+            runtime.agentReadyTimer = undefined
             runtime.providerReady = true
             runtime.awaitingInterruptSeq = null
             runtime.hostReconnectAttempt = 0
             clearHostReconnect()
-            set({
+            set((state) => ({
               model: message.model,
               voice: message.voice,
-              thinking: message.thinking ?? get().thinking,
+              thinking: message.thinking ?? state.thinking,
               keySource: message.keySource,
               error: null,
               errorCode: null,
-            })
+              ...(state.agent ? { agent: { ...state.agent, ready: true }, phase: state.paused ? 'paused' : 'listening',
+                statusDetail: state.paused ? 'Microphone paused' : state.micMuted ? 'Microphone muted by system' : null } : {}),
+            }))
+            return
+          case 'agentLine':
+            if (!agentOrigin || message.agentId !== agentOrigin.id || typeof message.text !== 'string' ||
+                !['sent', 'queued', 'reply', 'error'].includes(message.kind)) return
+            set((state) => state.agent ? { agent: appendAgentLine(state.agent, message.kind, message.text, true) } : state)
+            return
+          case 'agentReadback':
+            if (!agentOrigin || message.agentId !== agentOrigin.id || (message.readback !== 'brief' && message.readback !== 'full')) return
+            set((state) => state.agent ? { agent: { ...state.agent, readback: message.readback } } : state)
             return
           case 'phase': {
             const current = get()
@@ -656,9 +690,19 @@ function createVoiceStore() {
             return
           }
           case 'transcript':
+            if (agentOrigin) {
+              if (typeof message.text !== 'string' || (message.role !== 'assistant' && message.role !== 'user')) return
+              const kind = message.role === 'user' ? 'user' : 'explanation'
+              set((state) => state.agent ? { agent: appendAgentLine(state.agent, kind, message.text, message.final === true) } : state)
+              return
+            }
             set((state) => ({ transcript: appendTranscript(state.transcript, message.role, message.text) }))
             return
           case 'tool':
+            if (agentOrigin) {
+              set((state) => ({ tools: upsertTool(state.tools, message) }))
+              return
+            }
             if (message.name === 'ask_companion') {
               if (message.status === 'running') runtime.activeCompanionIds.add(message.id)
               else runtime.activeCompanionIds.delete(message.id)
@@ -674,6 +718,7 @@ function createVoiceStore() {
             }))
             return
           case 'navigate': {
+            if (agentOrigin && message.action !== 'close-voice') return
             const view = useView.getState()
             if (message.action === 'close-voice') {
               get().end()
@@ -721,6 +766,7 @@ function createVoiceStore() {
             return
           }
           case 'reviewCursor': {
+            if (agentOrigin) return
             const view = useView.getState()
             if (view.screen !== 'review' || view.openReview !== message.reviewId) {
               view.openReviewFor(message.reviewId)
@@ -738,11 +784,13 @@ function createVoiceStore() {
             }
             runtime.activeAudio?.flushOutput()
             set((state) => ({
+              ...(state.agent ? { agent: { ...state.agent, lines: finishAgentLines(state.agent.lines) } } : {}),
               transcript: state.transcript.map((line) => (line.final ? line : { ...line, final: true })),
             }))
             return
           case 'turnComplete':
             set((state) => ({
+              ...(state.agent ? { agent: { ...state.agent, lines: finishAgentLines(state.agent.lines) } } : {}),
               transcript: state.transcript.map((line) => (line.final ? line : { ...line, final: true })),
             }))
             return
@@ -754,7 +802,7 @@ function createVoiceStore() {
 
       const connectionFailed = (reason: string) => {
         if (gen !== runtime.sessionGeneration || runtime.activeSocket !== socket) return
-        if (!runtime.providerReady) clearCachedHostAddress(address)
+        if (!agentOrigin && !runtime.providerReady) clearCachedHostAddress(address)
         if (recoveringHost) {
           detachSocketOnly(false)
           scheduleHostReconnect(reason)
@@ -766,7 +814,7 @@ function createVoiceStore() {
       socket.onclose = (event) => {
         if (gen !== runtime.sessionGeneration || runtime.activeSocket !== socket) return
         const code = typeof event?.code === 'number' ? event.code : 0
-        const recoverable = runtime.providerReady && (code === 1012 || code === 1001 || code === 1006)
+        const recoverable = !agentOrigin && runtime.providerReady && (code === 1012 || code === 1001 || code === 1006)
         if (recoverable) {
           clearCachedHostAddress(address)
           detachSocketOnly(false)
@@ -781,15 +829,134 @@ function createVoiceStore() {
     }
 
     await openVoiceSocket(startResume, startResume)
+  }
+
+  return {
+  open: false,
+  enabled: true,
+  saveTranscripts: true,
+  configLoaded: false,
+  configHostEpoch: null,
+  agent: null,
+  hasStoredKey: false,
+  keyHint: null,
+  detectedSource: null,
+  phase: 'idle',
+  statusDetail: null,
+  paused: false,
+  micMuted: false,
+  error: null,
+  errorCode: null,
+  keySource: null,
+  model: VOICE_MODEL_DEFAULT,
+  voice: initialPrefs.voice,
+  thinking: initialPrefs.thinking,
+  personality: initialPrefs.personality,
+  opRef: initialPrefs.opRef,
+  transcript: [],
+  tools: [],
+  verifyingCompanion: false,
+  thinkingBrain: false,
+  settingsOpen: false,
+
+  loadConfig: async () => {
+    const { epoch } = hostStore.getState()
+    try {
+      const view = await runCommand('voice.read')
+      if (hostStore.getState().epoch !== epoch) return null
+      const personality = sanitizeVoicePersonality(view.personality)
+      set({
+        enabled: view.enabled,
+        saveTranscripts: view.saveTranscripts ?? true,
+        configLoaded: true,
+        configHostEpoch: epoch,
+        voice: view.voice,
+        thinking: view.thinking,
+        personality,
+        hasStoredKey: view.hasStoredKey,
+        keyHint: view.keyHint,
+        detectedSource: view.detectedSource,
+        opRef: view.opRef,
+      })
+      savePrefs({ voice: view.voice, thinking: view.thinking, personality, opRef: view.opRef })
+      if (!view.enabled && get().agent) get().end()
+      return view
+    } catch {
+      // Older running host before restart does not expose voice.read yet.
+      return null
+    }
   },
 
+  saveConfig: async (change) => {
+    const { epoch } = hostStore.getState()
+    const view = await runCommand('voice.save', change)
+    if (hostStore.getState().epoch !== epoch) return null
+    const personality = sanitizeVoicePersonality(view.personality)
+    set({
+      enabled: view.enabled,
+      saveTranscripts: view.saveTranscripts ?? true,
+      configLoaded: true,
+      configHostEpoch: epoch,
+      voice: view.voice,
+      thinking: view.thinking,
+      personality,
+      hasStoredKey: view.hasStoredKey,
+      keyHint: view.keyHint,
+      detectedSource: view.detectedSource,
+      opRef: view.opRef,
+    })
+    savePrefs({ voice: view.voice, thinking: view.thinking, personality, opRef: view.opRef })
+    if (!view.enabled && (get().open || get().agent)) get().end()
+    return view
+  },
+
+  toggle: () => {
+    if (get().open) {
+      get().end()
+      return
+    }
+    if (get().configLoaded && !get().enabled) {
+      useView.getState().openScreen('settings')
+      return
+    }
+    void get().start()
+  },
+
+  start: (options) => startSession(options),
+
   retry: async () => {
-    await get().start()
+    if (!get().agent) await get().start()
+  },
+
+  toggleAgent: async (target, gesture) => {
+    // Native presses come only from the main WebView's private AppKit receiver, not a page event.
+    if (gesture !== 'native' && !gesture.isTrusted) return
+    const id = hobkinOfAgent(target)
+    if (!id || !agentViewIsOpen(id) || (typeof document !== 'undefined' && document.hidden)) return
+    const { enabled, configHostEpoch, open, agent } = get()
+    if (agent) {
+      if (agent.id === id) get().end()
+      return
+    }
+    if (!enabled || open) return
+    const host = hostStore.getState()
+    const address = getLiveHostAddress()
+    if (!host.home || !address || host.epoch !== configHostEpoch || !localVoiceAgent(host, id)) return
+    await startSession(undefined, { id, epoch: host.epoch, home: host.home, address, readback: 'brief' })
+  },
+
+  setAgentReadback: (readback) => {
+    if (get().agent?.ready) sendControl({ type: 'agentReadback', readback })
+  },
+
+  readAgentReply: () => {
+    const { agent, paused, phase } = get()
+    if (agent?.ready && !paused && phase !== 'connecting' && phase !== 'error') sendControl({ type: 'readAgentReply' })
   },
 
   togglePause: () => {
     const state = get()
-    if (!state.open || state.phase === 'idle' || state.phase === 'error') return
+    if ((!state.open && !state.agent?.ready) || state.phase === 'idle' || state.phase === 'error') return
     if (!state.paused && state.phase === 'connecting') return
     const nextPaused = !state.paused
     runtime.activeAudio?.setPaused(nextPaused)
@@ -807,7 +974,7 @@ function createVoiceStore() {
 
   interrupt: () => {
     const state = get()
-    if (!state.open || state.phase === 'error' || !runtime.providerReady) return
+    if ((!state.open && !state.agent?.ready) || state.phase === 'error' || !runtime.providerReady) return
     const seq = (runtime.interruptSeq = (runtime.interruptSeq ?? 0) + 1)
     runtime.awaitingInterruptSeq = seq
     runtime.activeAudio?.flushOutput()
@@ -823,6 +990,7 @@ function createVoiceStore() {
     cleanupTransport(true)
     set({
       open: false,
+      agent: null,
       phase: 'idle',
       verifyingCompanion: false,
       thinkingBrain: false,
@@ -861,7 +1029,8 @@ function createVoiceStore() {
   },
 
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
-}))
+  }
+  })
 }
 
 export const useVoice = (runtime.store ??= createVoiceStore())
@@ -869,6 +1038,10 @@ export const useVoice = (runtime.store ??= createVoiceStore())
 /** Preserves an active Voice Mode session across a window reload (Cmd+R or Vite full reload) without sending stop. */
 export function prepareVoiceForReload(): boolean {
   const state = useVoice.getState()
+  if (state.agent) {
+    state.end()
+    return false
+  }
   if (!state.open || state.phase === 'idle' || state.phase === 'error') {
     clearReloadHandoff()
     return false
@@ -884,7 +1057,7 @@ export function restoreVoiceAfterReload(): boolean {
   const handoff = consumeReloadHandoff()
   if (!handoff) return false
   const state = useVoice.getState()
-  if (state.open || (state.configLoaded && !state.enabled)) return false
+  if (state.open || state.agent || (state.configLoaded && !state.enabled)) return false
   void state.start({ paused: handoff.paused, resume: true })
   return true
 }
@@ -895,9 +1068,12 @@ if (!runtime.lifecycleBound && typeof window !== 'undefined' && typeof window.ad
     prepareVoiceForReload()
   }
   const onWake = () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
     const state = useVoice.getState()
-    if (state.open && !state.paused && state.phase !== 'idle' && state.phase !== 'error') {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      if (state.agent) state.end()
+      return
+    }
+    if ((state.open || state.agent) && !state.paused && state.phase !== 'idle' && state.phase !== 'error') {
       runtime.activeAudio?.ensureActive()
     }
   }

@@ -44,7 +44,7 @@ if(process.env.HOBKIN_REVIEW_JOURNEY!=='1'){
   const {rowsOf}=await import('../src/features/work/ai-reviews.ts'),{orderRows}=await import('../src/features/work/review-list.ts'),{placeLookup,projectEntries,entriesOf,projectLookup,oneRowPerLayer,stackLookupOf}=await import('../src/features/work/review-stacks.ts')
   const memory=reviewMemory,shown=shownPlaces(null),docPath=join(temp,'evidence-doc.md')
   writeFileSync(docPath,'# Evidence note\n')
-  useView.setState({screen:'work',trail:[],veil:null,spotlight:false});useWorkTab.getState().choose('reviews')
+  useView.setState({screen:'home',trail:[],veil:null,spotlight:false});useWorkTab.getState().choose('work')
   function Stage({review}:{review:import('#shared/review/types.ts').Review}){
     const placeKey=useMemo(()=>memoryKey(review),[review])
     const session=useMemo(()=>createSession(review,memory,placeOf(placeKey)),[review,placeKey]);useEffect(()=>{const stop=session.connect();return ()=>{leaveReview({session,memory:{flush:()=>{}},key:placeKey,closed:false,camera:null});stop()}},[session,placeKey]);useEffect(()=>registerActiveReviewSession({reviewId:review.id,session,place:'fixture',shown,workspaceEpoch:store.getState().epoch,workspaceReady:()=>true,workspaceRoot:()=>document.querySelector('[data-reader]')}),[review,session]);useEffect(()=>bindEvidencePanel(session,{open:true,toggle:()=>{},read:part=>{const state=session.getState();return readEvidencePart(part,{session,open:true,review,matters:whatMatters(review,null,state.view.story,state.view.nodes),preparation:null,assessment:null,status:undefined,models:[],seen:state.seen,ci:unavailableCi(review.change.head),merge:null,panel:null})}}),[review,session]);useEffect(()=>{const codeBox=document.querySelector('[data-rv-code]') as HTMLElement|null;if(codeBox){Object.defineProperty(codeBox,'scrollHeight',{configurable:true,value:600});Object.defineProperty(codeBox,'clientHeight',{configurable:true,value:200});codeBox.scrollTop=0}},[]);return createElement('div',{'data-reader':review.id},review.change.head,createElement('div',{'data-rv-code':'',tabIndex:-1},'code scroll body'),createElement('a',{'data-file':docPath,href:'#'},'evidence-doc.md'))
@@ -56,7 +56,7 @@ if(process.env.HOBKIN_REVIEW_JOURNEY!=='1'){
     const reviews=useReviewList(true),order=useReviewOrder(s=>s.order)
     useEffect(()=>{if(!reviews.list)return;const place=placeLookup([],[]),nativeRows=oneRowPerLayer(rowsOf(reviews.list),place),stack=stackLookupOf(place),rows=journeyRows(projectEntries(entriesOf(orderRows(nativeRows,order,stack),place),projectLookup([])),place),waiting=waitingRows(nativeRows);return mountReviewQueue({home,epoch:store.getState().epoch,order,rows,storyIds:offersStory(waiting)?sortStory(waiting,stack).map(r=>r.item.id):[],fresh:!reviews.reading&&!reviews.error})},[reviews.list,reviews.reading,reviews.error,order]);return createElement('div',{'data-queue':''},'Review queue')
   }
-  function Window(){const screen=useView(s=>s.screen),id=useView(s=>s.openReview),proof=useView(s=>s.openProof),viewer=useViewer();return createElement('section',null,screen==='review'&&id?createElement(Reader,{id,key:id}):screen==='proof'&&proof?createElement('div',{'data-proof':proof},proof):createElement(Queue),viewer.open&&viewer.path?createElement('div',{role:'dialog','data-ui-file-viewer':viewer.path,'data-ui-file-generation':String(viewer.generation)},createElement('span',{'data-ui-file-status':'text'},'loaded')):null)}
+  function Window(){const screen=useView(s=>s.screen),id=useView(s=>s.openReview),proof=useView(s=>s.openProof),viewer=useViewer();return createElement('section',null,screen==='review'&&id?createElement(Reader,{id,key:id}):screen==='proof'&&proof?createElement('div',{'data-proof':proof},proof):screen==='work'?createElement(Queue):null,viewer.open&&viewer.path?createElement('div',{role:'dialog','data-ui-file-viewer':viewer.path,'data-ui-file-generation':String(viewer.generation)},createElement('span',{'data-ui-file-status':'text'},'loaded')):null)}
   const mounted=await mountView(()=>createElement(Window),true)
   Object.assign(document,{querySelector:(selector:string)=>mounted.container.querySelector(selector),querySelectorAll:(selector:string)=>mounted.container.querySelectorAll(selector)})
   const drawn=(node:Element|null|undefined):node is HTMLElement=>Boolean(node&&(node as HTMLElement).isConnected)
@@ -70,11 +70,27 @@ if(process.env.HOBKIN_REVIEW_JOURNEY!=='1'){
     const entry=fileURLToPath(import.meta.resolve('hobkin/src/cli/main.mjs'))
     const run=(...args:string[])=>new Promise<{code:number,out:string,err:string}>(resolve=>execFile(process.execPath,[entry,...args,'--home',home,'--json'],{cwd:temp,timeout:10000,env:{HOME:temp,HOBKIN_HOME:home,PATH:process.env.PATH??''}},(error,out,err)=>resolve({code:error?1:0,out,err})))
     const ok=async(...args:string[])=>{const r=await run(...args);assert.equal(r.code,0,r.err);return JSON.parse(r.out)}
-    const saved=await ok('reviews','list','--saved');assert.equal(saved.source,'saved-local');assert.equal(saved.rows.length,10)
-    const list=await ok('reviews','list','--order','oldest');assert.equal(list.view.reviewJourney.source,'mounted-queue');assert.equal(list.view.reviewJourney.rows.length,10)
+    const writes:string[]=[]
+    const unsubscribe=[useView.subscribe(()=>writes.push('view')),useWorkTab.subscribe(()=>writes.push('tab')),useReviewOrder.subscribe(()=>writes.push('order'))]
+    const saved=await ok('reviews','list','--saved');assert.equal(saved.source,'saved-local');assert.equal(saved.currentQueue,false);assert.equal(saved.rows.length,10)
+    const list=await ok('reviews','list','--order','oldest')
+    assert.deepEqual(writes,[],'not even a transient screen, tab or sort change')
+    assert.equal(list.view.reviewJourney.source,'host-queue');assert.equal(list.view.reviewJourney.order,'oldest')
+    assert.equal(list.view.reviewJourney.rows.length,10);assert.equal(list.windowId,undefined)
     const filtered=await ok('reviews','list','--project','fixture/first');assert.equal(filtered.view.reviewJourney.project,'fixture/first');assert.equal(filtered.view.reviewJourney.rows.length,1)
     const first=variants[0]!,second=variants[1]!
     const shownRow=await ok('reviews','show',second.id);assert.equal(shownRow.view.reviewJourney.rows[0].id,second.id)
+    const missing=await run('reviews','show','pr:fixture/missing/186')
+    assert.equal(missing.code,1);assert.match(missing.err,/not found/i)
+    assert.equal((await run('reviews','show','not-an-id')).code,1)
+    // Old callers must not be able to navigate via the window adapter either.
+    for(const action of [{kind:'review-journey',op:'list',order:'priority'},{kind:'review-journey',op:'show',id:second.id}] as const){
+      assert.equal((await drive.run(action)).ok,false)
+      assert.equal(await dispatchReviewJourney(action,()=>true,()=>{throw Error('read waited for paint')}),undefined)
+    }
+    unsubscribe.forEach(stop=>stop())
+    assert.deepEqual(writes,[])
+    assert.equal(useView.getState().screen,'home')
     const opened=await ok('open','review',first.id,'--repo',first.project,'--head',first.head,'--layer',first.item);assert.equal(opened.view.reviewJourney.source,'mounted-reader');assert.match(mounted.container.textContent,new RegExp(first.head))
     const detail=await ok('reviews','view','read','--id',first.id,'--head',first.head,'--layer',first.item);assert.equal(detail.view.reviewWorkspace.action.id,first.id)
     const pin=[first.id,'--repo',first.project,'--head',first.head,'--layer',first.item]
@@ -90,7 +106,10 @@ if(process.env.HOBKIN_REVIEW_JOURNEY!=='1'){
     const noteRead=await ok('reviews','notes','list',...pin);assert.equal(noteRead.view.reviewDetail.state.target.target.kind,'lines')
     const added=await ok('reviews','notes','add',...pin,'--revision',noteRead.view.reviewDetail.state.revision,'--intent','comment','--text','synthetic local note');const note=added.view.reviewDetail.state.notes.find((n:{text:string})=>n.text==='synthetic local note');assert.equal(note.author,'user');assert.equal(note.sent,undefined);assert.ok(mountedReviewWorkspace()!.session.getState().notes.some(n=>n.id===note.id))
     const staleNote=await run('reviews','notes','add',...pin,'--revision',noteRead.view.reviewDetail.state.revision,'--intent','comment','--text','stale');assert.equal(staleNote.code,1)
+    const reader=mountedReviewWorkspace()
     await ok('reviews','show',first.id)
+    assert.equal(mountedReviewWorkspace(),reader)
+    assert.equal(useView.getState().screen,'review')
     const direct=await ok('open','review',...pin,'--file',file.path,'--side','added','--lines',`${anchor.startLine}:${anchor.startLine}`);assert.equal(direct.view.reviewDetail.state.file,file.path)
     // RV-06: resize code panel (larger/smaller) and scroll [data-rv-code] through public route
     const backGraph=await ok('reviews','code',...pin,'--move','return');assert.equal(backGraph.view.reviewDetail.state.look,'graph')

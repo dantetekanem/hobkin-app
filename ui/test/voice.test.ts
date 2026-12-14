@@ -36,6 +36,19 @@ test('Ctrl+Cmd+E toggles voice mode from anywhere and ignores repeats or partial
   assert.equal(resolveKey({ key: 'e', code: 'KeyE', ctrl: true, meta: true, shift: true }, baseContext), null)
 })
 
+test('Ctrl+Cmd+V belongs to one agent, including the split canvas, and does not take paste or repeats', () => {
+  const context: KeyContext = { ...baseContext, screen: 'agent', zone: 'canvas' }
+  const chord = { key: 'v', code: 'KeyV', ctrl: true, meta: true }
+  assert.deepEqual(resolveKey(chord, context), { do: 'toggle-agent-voice' })
+  assert.deepEqual(resolveKey(chord, { ...context, agentComposer: true }), { do: 'toggle-agent-voice' })
+  for (const patch of [{ repeat: true }, { ctrl: false }, { meta: false }, { alt: true }, { shift: true }]) {
+    assert.equal(resolveKey({ ...chord, ...patch }, context), null)
+  }
+  for (const other of [baseContext, { ...context, sharing: true }, { ...context, veilOpen: true }, { ...context, inOverlay: true }]) {
+    assert.equal(resolveKey(chord, other), null)
+  }
+})
+
 test('downsampleToPcm16 and pcm16BytesToFloat32 clamp and round-trip cleanly', () => {
   const input = new Float32Array(480) // 10ms at 48kHz
   for (let i = 0; i < input.length; i++) {

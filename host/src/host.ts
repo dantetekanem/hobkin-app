@@ -142,6 +142,7 @@ import { UiDrive } from './ui-drive.ts'
 import { ReminderOperator, reminderReportAvailable, type ReminderSeat } from './reminder-operator.ts'
 import { reminderOperatorHttp } from './reminder-operator-http.ts'
 import { uiDriveHttp } from './ui-drive-http.ts'
+import { catalogReader } from './catalog-read.ts'
 import { uiPreferencesHttp } from './ui-preferences-http.ts'
 import { preferenceWindowObserver } from './ui-preferences-window.ts'
 import { agentInventoryHttp, activeAgentIdentity } from './agent-inventory-http.ts'
@@ -827,7 +828,6 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       return execution?.home === root ? execution.epoch : null
     },
   })
-  const serveUiDrive = uiDriveHttp(token, uiDrive)
   const preferenceBinding = () => {
     const home = uiDrive.home
     const execution = owner.captureExecution()
@@ -865,6 +865,11 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
     try { if (resolveDataRoot(root) !== dataRootPath) return null } catch { return null }
     return { home, dataRoot: dataRootPath, epoch: seat.epoch, app: seat.app, snapshot: owner.snapshot }
   }
+  const serveUiDrive = uiDriveHttp(token, uiDrive, undefined, catalogReader({
+    capture: workExecution, reviews, skills,
+    work: () => owner.snapshot ? workOf(owner.snapshot) : null,
+    pulls: () => integrationHost?.pulls() ?? null,
+  }))
   const serveWorkInspect = workInspectHttp(token, workExecution)
   const projectConfirm = desktop && real && live && process.platform === 'darwin' ? confirmNativeChange : async () => { throw new Unavailable('Open the Mac app to confirm this Work change.') }
   const serveWorkProjectSetup = workProjectSetupHttp(token,workExecution,projectConfirm)
@@ -2004,7 +2009,9 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
       readHobkin: async (id) => {
         const { hobkin: item, turns } = await handlers['hobkin.read']!({ id })
         return {
-          hobkin: { id: item.id, title: item.title, state: item.state, cwd: item.cwd, turns: item.turns, run: item.run },
+          hobkin: { id: item.id, title: item.title, state: item.state, cwd: item.cwd, turns: item.turns, run: item.run,
+            origin: item.origin, mode: item.mode, external: Boolean(item.machine || item.subagentMachine) },
+          activity: item.run ? jobActivityOf(owner.snapshot)?.[item.run] : undefined,
           turns: turns.map((t) => ({
             n: t.n,
             status: t.status,
@@ -2023,7 +2030,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: typ
         })
         return { id: started.id, ...(title ? { title } : {}), ...(started.run ? { run: started.run } : {}) }
       },
-      sayHobkin: async (id, text) => handlers['hobkin.say']!({ id, text }),
+      sayHobkin: async (id, text, noteId) => handlers['hobkin.say']!({ id, text, noteId }),
       endHobkin: async (id) => handlers['hobkin.end']!({ id }),
       listRuns: () => {
         // agent.list is synchronous; keep the declared row shape rather than casting to the voice shape.

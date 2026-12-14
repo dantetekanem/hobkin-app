@@ -333,8 +333,33 @@ export interface VoiceReviewCursorEvent {
   at?: number
 }
 
+export type AgentReadback = 'brief' | 'full'
+
+/** The window, host snapshots and conversation reads must agree on what the shortcut can address. */
+export function isLocalVoiceChat(row: {
+  state?: string; origin?: string; mode?: string; machine?: unknown; subagentMachine?: unknown; external?: boolean
+}): boolean {
+  return (row.state === 'waiting' || row.state === 'working') &&
+    !row.origin && !row.mode && !row.machine && !row.subagentMachine && !row.external
+}
+
+/** Separate handshake: an older host must never mistake Voice over for a general voice session. */
+export interface AgentVoiceStart {
+  type: 'startAgent'
+  /** Raw durable hobkin id, fixed for this socket. Never taken from screen context or a tool call. */
+  agentId: string
+  readback: AgentReadback
+  voice?: VoiceName
+  model?: string
+  opRef?: string
+  paused?: boolean
+}
+
 /** Control frames sent from the window to the host `/voice` WebSocket. */
 export type VoiceClientEvent =
+  | AgentVoiceStart
+  | { type: 'agentReadback'; readback: AgentReadback }
+  | { type: 'readAgentReply' }
   | {
       type: 'start'
       voice?: VoiceName
@@ -363,7 +388,9 @@ export interface VoiceToolActivity {
 
 /** Events sent from the host `/voice` WebSocket to the window. */
 export type VoiceHostEvent =
-  | { type: 'ready'; model: string; voice: VoiceName; thinking: VoiceThinkingLevel; keySource: VoiceKeySource; sessionId?: string }
+  | { type: 'ready'; model: string; voice: VoiceName; thinking: VoiceThinkingLevel; keySource: VoiceKeySource; sessionId?: string; agentId?: string }
+  | { type: 'agentLine'; agentId: string; kind: 'sent' | 'queued' | 'reply' | 'error'; text: string }
+  | { type: 'agentReadback'; agentId: string; readback: AgentReadback }
   | { type: 'phase'; phase: VoicePhase; detail?: string }
   | { type: 'transcript'; role: 'user' | 'assistant'; text: string; final: boolean }
   | { type: 'tool'; id: string; name: string; summary: string; status: 'running' | 'done' | 'error'; background?: boolean }

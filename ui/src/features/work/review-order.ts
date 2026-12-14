@@ -1,7 +1,6 @@
 import { create, type StoreApi, type UseBoundStore } from 'zustand'
-import type { Grade, WorkState } from '#shared/protocol/work.ts'
-import { targetOfReviewId } from '#shared/review/ids.ts'
-import { REVIEW_ORDERS, type PriorityOf, type ReviewOrder } from './ai-reviews.ts'
+import { REVIEW_ORDERS, type ReviewOrder } from './ai-reviews.ts'
+export { prioritiesOfWork } from './review-queue.ts'
 
 /**
  * The order the user picked for the Review list (spec 032, 067), and where a review's priority comes from. The order is
@@ -15,28 +14,6 @@ const FIRST_ORDER: ReviewOrder = 'easiest'
 export function readReviewOrder(kept: string | null): ReviewOrder {
   const known = REVIEW_ORDERS.find((order) => order.value === kept)
   return known ? known.value : FIRST_ORDER
-}
-
-/**
- * Where each review's priority is read, from the work as the host tells it: a finished change's own grade, else the
- * priority of its project. A pull request, and a change of a project work mode does not know, has none.
- */
-export function prioritiesOfWork(work: Pick<WorkState, 'projects' | 'finished'> | null): PriorityOf {
-  const ofChange = new Map<string, Grade>()
-  const ofProject = new Map<string, Grade>()
-  for (const project of work?.projects ?? []) ofProject.set(project.slug, project.priority)
-  for (const group of work?.finished ?? []) {
-    for (const change of group.changes) {
-      if (change.grade) ofChange.set(change.key, change.grade)
-    }
-  }
-
-  return (item) => {
-    const target = targetOfReviewId(item.id)
-    if (target?.kind !== 'change') return null
-
-    return ofChange.get(`${target.slug}:${target.item}`) ?? ofProject.get(target.slug) ?? null
-  }
 }
 
 function storage(): Storage | null {

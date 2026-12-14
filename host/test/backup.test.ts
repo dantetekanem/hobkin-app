@@ -237,8 +237,9 @@ function fullHome(t: import('node:test').TestContext) {
   }
   const records = [
     'config.json', 'memory.md', 'decisions.jsonl', 'sessions/one.jsonl', 'notes/a.md', 'reports/r.md', 'routines/daily/check.md',
-    'hobkins/a1b2c3d4.jsonl', 'canvas/state.json', 'runtime/hobkin.sqlite', 'runtime/view.json', 'runtime/handoffs/job.md',
-    'runtime/handoffs/job.report.md', 'runtime/handoffs/sessions.jsonl', 'client/reviews/r.json', 'client/titles.json',
+    'checks/daily/log.md', 'checks/daily/memory.md', 'checks/daily/dream.md', 'checks/daily/cursor.json', 'checks/daily/once-2026-11-12.md',
+    'canvas/state.json', 'runtime/hobkin.sqlite', 'runtime/view.json', 'runtime/handoffs/job.md',
+    'runtime/handoffs/job.report.md', 'runtime/handoffs/sessions.jsonl', 'client/reviews/r.json', 'client/reviews/pr+acme+app+1/notes.json', 'client/reviews/pr+acme+app+1/landed.json', 'client/titles.json',
     'work/app/items.jsonl', 'work/app/project.md', 'work/app/prs/1.json', 'runtime/catch-up-request.json',
     // The memories every agent shares (057), a private one and one forgotten that can still come back, and their changes.
     'memories/lives-in-lisbon.md', 'memories/private/partner-name.md', 'memories/forgotten/old-car-2026-11-01T09-00-00Z.md', 'memories/changes.jsonl',
@@ -246,8 +247,10 @@ function fullHome(t: import('node:test').TestContext) {
   const leftOutOfIt = [
     'work/app/trees/3fa9c1/node_modules/big.js', 'work/app/trees/3fa9c1/src/app.ts', 'work/app/runs/r1/home/file', 'work/app/reviews/c1/file',
     'work/app/releases/v1/out.tgz', 'work/app/release-1-evidence/shot.png', 'runtime/handoffs/job.artifacts/out.bin',
-    'runtime/handoffs/job.evidence/log.txt', 'runtime/handoffs/no-f9f3-evidence/log.txt', 'runtime/.qmd/index.sqlite',
-    'client/review-trees/t1/file', 'jobs/1.jsonl', 'config-write/lock.sqlite',
+    'runtime/handoffs/job.evidence/log.txt', 'runtime/handoffs/no-f9f3-evidence/log.txt', 'runtime/handoffs/job.review-pack/pack.json', 'runtime/handoffs/job-review-pack/pack.md', 'runtime/.qmd/index.sqlite',
+    'client/review-trees/t1/file', 'client/reviews/pr+acme+app+1/files-abcdef123456.json', 'client/reviews/pr+acme+app+1/review-abcdef123456.json', 'client/reviews/pr+acme+app+1/meta-abcdef123456.json',
+    'client/reviews/pr+acme+app+1/change-review/graph.json', 'client/reviews/pr+acme+app+1/history/files-123456abcdef.json',
+    'jobs/1.jsonl', 'hobkins/a1b2c3d4.jsonl', 'tools/java/Contents/Home/lib/modules', 'tools/tlaps/bin/tlapm', 'proofs/20261130-010101-spec-ab12/states.dot', 'proofs/20261130-010101-spec-ab12/result.json', 'config-write/lock.sqlite',
   ]
   for (const path of [...records, ...leftOutOfIt]) put(path, `was ${path}`)
   mkdirSync(join(made.source, 'schedules'), { recursive: true })
@@ -267,10 +270,17 @@ test("a backup holds hobkin's own records, and leaves out working copies, artifa
   assert.equal(inside.some((name) => name === 'home/client/host.json' || name.startsWith('home/runtime.lock')), false)
 
   // The rule itself, by path inside the home.
-  for (const path of ['work/app/trees', 'work/app/runs/r1', 'work/app/reviews', 'work/app/releases', 'client/review-trees', 'jobs', 'runtime/.qmd', 'runtime/handoffs/x.artifacts', 'runtime/handoffs/x.evidence', 'work/app/release-1-evidence', 'runtime.lock', 'client/host.json']) {
+  for (const path of [
+    'work/app/trees', 'work/app/runs/r1', 'work/app/reviews', 'work/app/releases', 'client/review-trees',
+    'client/reviews/pr+acme+app+1/files-abcdef123456.json', 'client/reviews/pr+acme+app+1/review-abcdef123456.json', 'client/reviews/pr+acme+app+1/meta-abcdef123456.json',
+    'client/reviews/pr+acme+app+1/change-review', 'client/reviews/pr+acme+app+1/history',
+    'jobs', 'hobkins', 'tools', 'proofs', 'runtime/.qmd',
+    'runtime/handoffs/x.artifacts', 'runtime/handoffs/x.evidence', 'runtime/handoffs/x.review-pack', 'runtime/handoffs/x-review-pack',
+    'work/app/release-1-evidence', 'runtime.lock', 'client/host.json',
+  ]) {
     assert.equal(leftOut(path), true, path)
   }
-  for (const path of ['work', 'work/app', 'work/app/items.jsonl', 'work/app/prs', 'work/app/runs', 'client', 'client/reviews', 'runtime', 'runtime/handoffs', 'runtime/handoffs/job.md', 'sessions', 'hobkins', 'notes/trees', 'reviews', 'notes/evidence.md']) {
+  for (const path of ['work', 'work/app', 'work/app/items.jsonl', 'work/app/prs', 'work/app/runs', 'checks', 'checks/daily', 'checks/daily/log.md', 'checks/daily/dream.md', 'client', 'client/reviews', 'client/reviews/pr+acme+app+1/notes.json', 'runtime', 'runtime/handoffs', 'runtime/handoffs/job.md', 'sessions', 'notes/trees', 'reviews', 'notes/evidence.md']) {
     assert.equal(leftOut(path), false, path)
   }
 })

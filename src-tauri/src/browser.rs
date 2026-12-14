@@ -1,4 +1,4 @@
-//! The canvas's browser (_specs/036-canvas-browser): one native webview, a child of the main window, laid exactly over
+//! The canvas's browser (_specs/036-canvas-browser): one visible child webview, laid exactly over
 //! the canvas panel's page area, so a site that refuses to be framed still loads. The window drives it with the
 //! commands below and hears back what it shows (`canvas-browser:state`), an Escape pressed in its page
 //! (`canvas-browser:key`, see `escape`), and the words the user comments on with the menu over a selection in its page
@@ -97,11 +97,23 @@ pub(crate) struct PendingNavigation {
     pub previous_url: Option<String>,
 }
 
-/// Which webview is the browser now. A closed one leaves at once, so the next open makes a new one, even while WebKit
-/// is still taking the old one down.
+/// A webview survives an agent switch. Authority to drive it belongs only to the current mount.
+#[derive(Clone, PartialEq)]
+struct Mounted {
+    label: String,
+    scope: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct ScopedShown {
+    #[serde(flatten)]
+    shown: Shown,
+    scope: Option<String>,
+}
+
 #[derive(Default)]
 pub struct Browser {
-    current: Mutex<Option<String>>,
+    current: Mutex<Option<Mounted>>,
     made: AtomicU32,
     visible: AtomicBool,
     nav_seq: AtomicU64,
@@ -110,8 +122,27 @@ pub struct Browser {
 }
 
 impl Browser {
-    fn current(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+    fn current(&self) -> std::sync::MutexGuard<'_, Option<Mounted>> {
         self.current.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn is_current(&self, label: &str) -> bool {
+        self.current().as_ref().is_some_and(|m| m.label == label)
+    }
+
+    fn controls(&self, label: &str, scope: &str) -> bool {
+        self.current().as_ref().is_some_and(|m| m.label == label && m.scope.as_deref() == Some(scope))
+    }
+
+    fn detach(&self, label: &str) -> bool {
+        let mut current = self.current();
+        if !current.as_ref().is_some_and(|m| m.label == label) {
+            return false;
+        }
+        self.visible.store(false, Ordering::Release);
+        *current = None;
+        self.clear_pending_navigation(None);
+        true
     }
 
     fn pending_nav(&self) -> std::sync::MutexGuard<'_, Option<PendingNavigation>> {
@@ -197,8 +228,18 @@ fn bounds(area: Area) -> Rect {
 }
 
 fn browser<R: Runtime>(app: &AppHandle<R>) -> Option<Webview<R>> {
-    let label = app.state::<Browser>().current().clone()?;
-    app.get_webview(&label)
+    let mounted = app.state::<Browser>().current().clone()?;
+    app.get_webview(&mounted.label)
+}
+
+fn scoped_shown<R: Runtime>(app: &AppHandle<R>) -> Option<ScopedShown> {
+    let state = app.state::<Browser>();
+    let mounted = state.current().clone()?;
+    let shown = read(&app.get_webview(&mounted.label)?)?;
+    if state.current().as_ref() != Some(&mounted) {
+        return None;
+    }
+    Some(ScopedShown { shown, scope: mounted.scope })
 }
 
 /// What the browser shows, read from WebKit on the main thread.
@@ -253,7 +294,7 @@ fn shown_of(_platform: &tauri::webview::PlatformWebview) -> Shown {
 /// thread, where waiting for an answer from it would never end.
 fn report<R: Runtime>(app: AppHandle<R>) {
     tauri::async_runtime::spawn(async move {
-        if let Some(shown) = browser(&app).and_then(|webview| read(&webview)) {
+        if let Some(shown) = scoped_shown(&app) {
             let _ = app.emit_to(EventTarget::webview(MAIN), SHOWN, shown);
         }
     });
@@ -286,19 +327,50 @@ fn step<R: Runtime>(webview: &Webview<R>, forward: bool) -> Result<(), String> {
 #[tauri::command]
 pub fn shell_features<R: Runtime>(webview: Webview<R>) -> Result<serde_json::Value, String> {
     from_main(&webview)?;
-    Ok(serde_json::json!({ "notices": true, "browser": true, "backdrop": true, "onepassword": true }))
+    Ok(serde_json::json!({ "notices": true, "browser": true, "browserSessions": true, "backdrop": true, "onepassword": true }))
 }
 
-/// Opens the page over the area, or takes the browser that is open there and to the page.
+fn valid_id(id: &str) -> bool {
+    id.len() == 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+}
+
+fn attach<R: Runtime>(app: &AppHandle<R>, child: &Webview<R>, scope: Option<String>, fresh: bool) {
+    escape::keep(child);
+    focus_guard::keep(child);
+    selection::keep(child, app, fresh);
+    let state = app.state::<Browser>();
+    *state.current() = Some(Mounted { label: child.label().to_owned(), scope });
+    state.visible.store(true, Ordering::Release);
+    report(app.clone());
+}
+
+/// A session names a document, not an address. Returning to it must not navigate WebKit.
 #[tauri::command]
-pub async fn browser_open<R: Runtime>(app: AppHandle<R>, webview: Webview<R>, url: String, area: Area, scope: Option<String>) -> Result<(), String> {
+pub async fn browser_open<R: Runtime>(
+    app: AppHandle<R>, webview: Webview<R>, url: String, area: Area, scope: Option<String>, session: Option<String>,
+) -> Result<(), String> {
     from_main(&webview)?;
     let url = page(&url)?;
-    if scope.as_ref().is_some_and(|id| id.len() != 36 || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')) {
+    if scope.as_deref().is_some_and(|id| !valid_id(id))
+        || session.as_deref().is_some_and(|id| !valid_id(id) || scope.is_none())
+    {
         return Err("Invalid canvas view.".into());
     }
     let scoped = scope.is_some();
-    if scoped { close(&app); }
+    if let Some(id) = &session {
+        // The window's serialized queue must have detached the previous pane first.
+        if app.state::<Browser>().current().is_some() {
+            return Err("Another canvas is still open.".into());
+        }
+        if let Some(child) = app.get_webview(&format!("{LABEL}-{id}")) {
+            child.set_bounds(bounds(area)).map_err(text)?;
+            child.show().map_err(text)?;
+            attach(&app, &child, scope, false);
+            return Ok(());
+        }
+    } else if scoped {
+        close(&app);
+    }
     if let Some(open) = browser(&app) {
         let previous = read(&open).map(|s| s.url);
         let seq = app.state::<Browser>().begin_navigation(previous);
@@ -311,10 +383,11 @@ pub async fn browser_open<R: Runtime>(app: AppHandle<R>, webview: Webview<R>, ur
     }
     let own = app.config().build.dev_url.clone();
     let (on_load, on_title, on_new) = (app.clone(), app.clone(), app.clone());
-    let label = match scope {
+    let label = match session.or_else(|| scope.clone()) {
         Some(id) => format!("{LABEL}-{id}"),
         None => format!("{LABEL}-{}", app.state::<Browser>().made.fetch_add(1, Ordering::Relaxed) + 1),
     };
+    let source = label.clone();
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
         .focused(false)
         .disable_drag_drop_handler()
@@ -326,9 +399,12 @@ pub async fn browser_open<R: Runtime>(app: AppHandle<R>, webview: Webview<R>, ur
         .on_new_window(move |next, _features| {
             if page(next.as_str()).is_ok() {
                 let app = on_new.clone();
+                let source = source.clone();
                 tauri::async_runtime::spawn(async move {
-                    if let Some(open) = browser(&app) {
+                    // A background page must never open its popup in the foreground agent.
+                    if let Some(open) = browser(&app).filter(|v| v.label() == source) {
                         let previous = read(&open).map(|s| s.url);
+                        if !app.state::<Browser>().is_current(&source) { return; }
                         let seq = app.state::<Browser>().begin_navigation(previous);
                         if open.navigate(next).is_err() {
                             app.state::<Browser>().clear_pending_navigation(Some(seq));
@@ -338,7 +414,8 @@ pub async fn browser_open<R: Runtime>(app: AppHandle<R>, webview: Webview<R>, ur
             }
             NewWindowResponse::Deny
         })
-        .on_page_load(move |_, payload| {
+        .on_page_load(move |view, payload| {
+            if !on_load.state::<Browser>().is_current(view.label()) { return; }
             match payload.event() {
                 // A new page has no menu over a selection, so Escape there is the window's again.
                 PageLoadEvent::Started => selection::menu_gone(),
@@ -346,7 +423,11 @@ pub async fn browser_open<R: Runtime>(app: AppHandle<R>, webview: Webview<R>, ur
             }
             report(on_load.clone());
         })
-        .on_document_title_changed(move |_, _| report(on_title.clone()))
+        .on_document_title_changed(move |view, _| {
+            if on_title.state::<Browser>().is_current(view.label()) {
+                report(on_title.clone());
+            }
+        })
         // No camera, microphone, location or other device for a page in here, and no downloads.
         .on_permission_request(|_, _| PermissionResponse::Deny)
         .on_download(|_, _| false);
@@ -363,11 +444,7 @@ pub async fn browser_open<R: Runtime>(app: AppHandle<R>, webview: Webview<R>, ur
             return Err(err);
         }
     };
-    escape::keep(&child);
-    focus_guard::keep(&child);
-    selection::keep(&child, &app);
-    *app.state::<Browser>().current() = Some(label);
-    app.state::<Browser>().visible.store(true, Ordering::Release);
+    attach(&app, &child, scope, true);
     Ok(())
 }
 
@@ -453,16 +530,22 @@ pub async fn browser_reload<R: Runtime>(app: AppHandle<R>, webview: Webview<R>) 
 
 /// What the browser shows now, or nothing when it is not open.
 #[tauri::command]
-pub async fn browser_shown<R: Runtime>(app: AppHandle<R>, webview: Webview<R>) -> Result<Option<Shown>, String> {
+pub async fn browser_shown<R: Runtime>(app: AppHandle<R>, webview: Webview<R>) -> Result<Option<ScopedShown>, String> {
     from_main(&webview)?;
-    Ok(browser(&app).and_then(|open| read(&open)))
+    Ok(scoped_shown(&app))
 }
 
 #[tauri::command]
-pub async fn browser_close<R: Runtime>(app: AppHandle<R>, webview: Webview<R>) -> Result<(), String> {
+pub async fn browser_close<R: Runtime>(
+    app: AppHandle<R>, webview: Webview<R>, session: Option<String>, park: Option<bool>,
+) -> Result<(), String> {
     from_main(&webview)?;
-    close(&app);
-    Ok(())
+    let Some(id) = session else {
+        close(&app);
+        return Ok(());
+    };
+    if !valid_id(&id) { return Err("Invalid canvas view.".into()); }
+    release(&app, &format!("{LABEL}-{id}"), park.unwrap_or(false))
 }
 
 pub mod focus_guard;
@@ -471,17 +554,24 @@ pub mod onepassword;
 #[cfg(target_os = "macos")]
 mod native_input;
 pub mod selection;
-
-/// Closes the browser, if it is open. Also when the window's own page loads again, since a reloaded window no longer
-/// drives the browser it had.
-pub fn close<R: Runtime>(app: &AppHandle<R>) {
-    app.state::<Browser>().clear_pending_navigation(None);
-    let label = app.state::<Browser>().current().take();
-    if let Some(open) = label.and_then(|label| app.get_webview(&label)) {
+/// Disconnect keyboard, selection and automation before hiding a live page. Closing a parked
+/// page must not change the foreground agent's focus, menu or pending navigation.
+fn release<R: Runtime>(app: &AppHandle<R>, label: &str, park: bool) -> Result<(), String> {
+    let active = app.state::<Browser>().detach(label);
+    let Some(open) = app.get_webview(label) else { return Ok(()) };
+    if active {
         escape::let_go(&open);
         focus_guard::let_go(&open);
-        selection::let_go(&open);
-        let _ = open.close();
+        selection::let_go(&open, park);
+    }
+    if park && open.hide().is_ok() { return Ok(()); }
+    open.close().map_err(text)
+}
+
+/// A reload of the main webview ends every session, including the ones without a pane.
+pub fn close<R: Runtime>(app: &AppHandle<R>) {
+    for label in app.webviews().keys().filter(|name| name.starts_with("canvas-browser-")) {
+        let _ = release(app, label, false);
     }
 }
 
@@ -494,7 +584,6 @@ pub mod escape {
     use std::cell::Cell;
     use std::ptr;
 
-    use block2::RcBlock;
     use objc2::msg_send;
     use objc2::rc::{Retained, Weak};
     use objc2::runtime::{AnyClass, AnyObject};
@@ -537,7 +626,7 @@ pub mod escape {
     pub fn watch<R: Runtime>(app: &AppHandle<R>) {
         let Some(events) = AnyClass::get(c"NSEvent") else { return };
         let app = app.clone();
-        let monitor: RcBlock<dyn Fn(*mut AnyObject) -> *mut AnyObject> = RcBlock::new(move |event: *mut AnyObject| {
+        let handle = move |event: *mut AnyObject| {
             // SAFETY: AppKit calls the monitor on the main thread, with the key-down event it is about to send.
             if unsafe { escape_in_page(event) } {
                 // From a task of its own, as `report` is, so none of Tauri's work runs inside AppKit's sending of a key.
@@ -548,11 +637,12 @@ pub mod escape {
             }
             // The same event, untouched, so the page still gets its Escape.
             event
-        });
+        };
         let mask: u64 = 1 << KEY_DOWN;
         // SAFETY: setup runs on the main thread. The method takes an NSEventMask and a block from an event to an event,
         // and copies the block to keep it.
         unsafe {
+            let monitor = super::focus_guard::user_input_monitor(handle);
             let _: *mut AnyObject = msg_send![events, addLocalMonitorForEventsMatchingMask: mask, handler: &*monitor];
         }
     }
@@ -652,6 +742,26 @@ pub mod escape {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_parked_document_has_no_authority_and_resuming_requires_the_new_scope() {
+        let state = Browser::default();
+        let mount = |name: &str, scope: &str| Mounted { label: name.into(), scope: Some(scope.into()) };
+        *state.current() = Some(mount("a", "first"));
+        assert!(state.controls("a", "first"));
+        assert!(state.detach("a"));
+        assert!(!state.controls("a", "first"));
+
+        *state.current() = Some(mount("b", "second"));
+        assert!(!state.detach("a"));
+        assert!(!state.controls("a", "second"));
+        assert!(state.controls("b", "second"));
+
+        assert!(state.detach("b"));
+        *state.current() = Some(mount("a", "third"));
+        assert!(!state.controls("a", "first"));
+        assert!(state.controls("a", "third"));
+    }
 
     #[test]
     fn only_web_pages_by_the_canvas_rule_open() {

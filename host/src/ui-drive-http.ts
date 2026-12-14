@@ -1,5 +1,7 @@
 import { timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { isCatalogRead } from 'hobkin/src/cli/catalog-read.mjs'
+import type { catalogReader, CatalogResult } from './catalog-read.ts'
 import { isUiDriveAction } from '#shared/protocol/ui-drive.ts'
 import { uiDriveFailure, type UiDrive, type UiDriveError, type UiDriveResult } from './ui-drive.ts'
 
@@ -7,15 +9,16 @@ const MAX_BODY = 4096
 const statusFor = { 'no-window': 503, 'ambiguous-window': 409, invalid: 400, stale: 409, unavailable: 503, 'autoresearch-extension-unavailable': 503, 'autoresearch-project-unavailable': 503, timeout: 504, unauthorized: 401, forbidden: 403 } as const
 
 /** CLI only. No CORS, dev handshake, query credentials, arbitrary command, or path lookup from the request. */
-export function uiDriveHttp(token: string, drive: UiDrive, inputTimeoutMs = 2000) {
+export function uiDriveHttp(token: string, drive: UiDrive, inputTimeoutMs = 2000, readCatalog?: ReturnType<typeof catalogReader>) {
   const expected = Buffer.from(`Bearer ${token}`)
   return (request: IncomingMessage, response: ServerResponse): boolean => {
-    if (request.url !== '/ui/run') return false
-    const reply = (status: number, result: UiDriveResult) => {
+    const lookup = request.url === '/catalog/read'
+    if (!lookup && request.url !== '/ui/run') return false
+    const reply = (status: number, result: UiDriveResult | CatalogResult) => {
       if (response.destroyed || response.writableEnded) return
       let text = JSON.stringify(result)
       // Even a faulty window must not reflect the host credential in a label or ref.
-      if (result.ok && text.includes(token)) { status = 400; text = JSON.stringify(uiDriveFailure('invalid')) }
+      if (text.includes(token) || lookup && Buffer.byteLength(text) > 2 * 1024 * 1024) { status = 400; text = JSON.stringify(uiDriveFailure('invalid')) }
       response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'connection': 'close' }).end(text)
     }
     const refuse = (status: number, code: UiDriveError) => { reply(status, uiDriveFailure(code)); return true }
@@ -56,6 +59,16 @@ export function uiDriveHttp(token: string, drive: UiDrive, inputTimeoutMs = 2000
       if (!body || typeof body !== 'object' || Object.keys(body).length !== 2 || !('v' in body) || body.v !== 1 || !('action' in body) || !isUiDriveAction(body.action)) {
         refuse(400, 'invalid'); return
       }
+      // Old clients may still send reads to /ui/run. Refuse them before acquiring a window.
+      if (isCatalogRead(body.action)) {
+        if (!lookup) return void refuse(400, 'invalid')
+        const root = request.headers['x-hobkin-data-root']
+        if (!readCatalog || typeof root !== 'string') return void refuse(503, 'unavailable')
+        if (!response.destroyed) void readCatalog(body.action, home, root).then(
+          result => reply(result.ok ? 200 : 404, result), () => refuse(503, 'unavailable'))
+        return
+      }
+      if (lookup) return void refuse(400, 'invalid')
       // Refresh is exclusively dispatched by the host after a committed settings write.
       if (body.action.kind === 'refresh-settings') { refuse(403, 'forbidden'); return }
       if (!response.destroyed) void drive.run(body.action, home).then(result => reply(result.ok ? 200 : statusFor[result.error.code], result), () => refuse(503, 'unavailable'))

@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readProject } from '../work/store.mjs';
@@ -24,6 +24,10 @@ import { parseDot, parseState } from './values.mjs';
 const DEFAULT_MINUTES = 20;
 /** The most distinct states hobkin draws. A bigger model gets no graph. */
 const MOST_GRAPH_STATES = 50000;
+/** The most generated transitions hobkin dumps to DOT; dense graphs can otherwise write multi-gigabyte dumps. */
+const MOST_GRAPH_TRANSITIONS = 1_000_000;
+/** The largest raw DOT dump hobkin reads into memory for parsing. */
+const MAX_GRAPH_DOT_BYTES = 64 * 1024 * 1024;
 /** After SIGTERM, Java gets this long before SIGKILL, so a stop ends it inside 2 seconds. */
 const JAVA_GRACE_MS = 1000;
 /** `stop` waits this long for the run's own process to record the stop before it kills it and records it. */
@@ -31,7 +35,7 @@ const STOP_WAIT_MS = 1500;
 const POLL_MS = 50;
 const LOCK_POLL_MS = 250;
 /** TLC's and TLAPS's working files, which go when the run ends. */
-const SCRATCH = ['states', 'states-graph', 'tlapm'];
+const SCRATCH = ['states', 'states-graph', 'tlapm', 'states.dot', 'states_liveness.dot'];
 
 export const CHECK_USAGE = 'Usage: hobkin proof check <spec.tla> [--cfg file] [--project slug] [--item id] [--head sha] [--workers n] [--minutes n]';
 // `--root` and `--id` are for `checkProof`, which starts this command for the host.
@@ -542,9 +546,14 @@ export async function runCheck({
 
   /** TLC again, on a model small enough to draw, with the graph dump. */
   const drawGraph = async heap => {
-    const distinct = run.stats.distinct;
+    const { distinct, generated } = run.stats;
     if (distinct > MOST_GRAPH_STATES) {
       extra.graphNote = `The model has ${plural(distinct, 'state')}, more than the ${MOST_GRAPH_STATES.toLocaleString('en-US')} hobkin draws, so there is no state graph.`;
+      log(extra.graphNote, 'done');
+      return;
+    }
+    if (generated > MOST_GRAPH_TRANSITIONS) {
+      extra.graphNote = `The model has ${plural(generated, 'transition')}, more than the ${MOST_GRAPH_TRANSITIONS.toLocaleString('en-US')} hobkin draws, so there is no state graph.`;
       log(extra.graphNote, 'done');
       return;
     }
@@ -568,9 +577,14 @@ export async function runCheck({
       log(extra.graphNote, 'done');
       return;
     }
+    const dotBytes = statSync(dot).size;
+    if (dotBytes > MAX_GRAPH_DOT_BYTES) {
+      extra.graphNote = `The state graph dump was ${Math.round(dotBytes / (1024 * 1024))} MB, larger than the ${Math.round(MAX_GRAPH_DOT_BYTES / (1024 * 1024))} MB hobkin parses, so there is no state graph.`;
+      log(extra.graphNote, 'done');
+      return;
+    }
 
     extra.graph = parseDot(readFileSync(dot, 'utf8'), distinct);
-    extra.files = { ...extra.files, graph: 'states.dot' };
     log(`Drew the state graph: ${plural(extra.graph.nodes.length, 'state')}`, 'done');
   };
 
