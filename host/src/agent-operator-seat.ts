@@ -38,7 +38,7 @@ interface BoundLaunch {
   startBound?(args: AgentLaunchArgs, authority: { plan: AgentLaunchPlan; assertCurrent: () => void; assertDispatchable: () => void; placementPin?: string; selectedTier?: AgentLaunchArgs['selectedTier'] }): Promise<{ id: string; run: string | null; warning?: string }>
 }
 
-const sameEngine = (a: LaunchEngine | null, b: LaunchEngine) => Boolean(a && a.kind === b.kind && (a.kind === 'tier' && b.kind === 'tier' ? a.tier === b.tier : a.kind !== 'tier' && b.kind !== 'tier' && a.model === b.model && a.effort === b.effort))
+const sameEngine = (a: LaunchEngine | null, b: LaunchEngine) => Boolean(a && a.kind === b.kind && (a.kind === 'tier' && b.kind === 'tier' ? a.tier === b.tier && a.effort === b.effort : a.kind !== 'tier' && b.kind !== 'tier' && a.model === b.model && a.effort === b.effort))
 
 /** Fixed production composition. The optional arguments are distinct private in-process launch/lifecycle and chat test seams. */
 export function agentOperatorSeat(options: OperatorOptions, testConfirmation?: AgentLaunchSeat['confirm'], testChatConfirmation?: AgentLaunchSeat['confirm']) {
@@ -132,10 +132,10 @@ export function agentOperatorSeat(options: OperatorOptions, testConfirmation?: A
     const { claude, antigravity } = options.tierOverrides?.() ?? { claude: {}, antigravity: {} }
     const cc = claude[engine.tier], agy = antigravity[engine.tier]
     if (cc && agy) return null
-    if (cc) return { kind: 'claude', ...cc }
-    if (agy) return { kind: 'antigravity', ...agy }
+    if (cc) return engine.effort ? null : { kind: 'claude', ...cc }
+    if (agy) return engine.effort ? null : { kind: 'antigravity', ...agy }
     const tier = readTiers(root).tiers[engine.tier]
-    return tier?.model ? { kind: 'pi', model: tier.model, effort: tier.effort } : null
+    return tier?.model ? { kind: 'pi', model: tier.model, effort: engine.effort ?? tier.effort } : null
   }
   async function available(engine: LaunchEngine, remote: boolean): Promise<boolean> {
     if (engine.kind === 'pi') return remote || !await options.modelProblem(engine.model, engine.effort)

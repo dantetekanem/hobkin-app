@@ -90,7 +90,9 @@ export function recordRunFinished(root, run) {
     // Pi's admitted binding survives a failure before its receipt; Claude's legacy Pi placeholder does not.
     ...(!run.result?.noModel && (run.result?.performance?.model || (run.harness === 'pi' && run.model)) ? {
       model: run.result?.performance?.model ?? run.model,
-      effort: run.result?.performance?.effort ?? (run.harness === 'pi' ? run.effort : undefined),
+      effort: run.result?.effectiveEffort ?? run.result?.performance?.effort ?? (run.harness === 'pi' ? run.effort : undefined),
+      ...(run.requestedEffort ?? run.result?.requestedEffort ? { requestedEffort: run.requestedEffort ?? run.result?.requestedEffort } : {}),
+      ...(run.result?.effectiveEffort !== undefined ? { effectiveEffort: run.result.effectiveEffort } : run.effectiveEffort !== undefined ? { effectiveEffort: run.effectiveEffort } : {}),
       engine: run.result?.performance?.engine ?? (run.harness === 'pi' ? 'pi' : undefined),
     } : {}),
     status: run.status,

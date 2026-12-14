@@ -21,14 +21,28 @@ interface AgentRow {
   project: string
   model: string
   effort: string
+  requestedEffort?: string
+  effectiveEffort?: string | null
   state: 'working' | 'waiting' | 'running' | 'idle' | 'unknown'
 }
 
 // Only structured, reviewed labels; never infer a project from cwd, or a tier's effective model from its name.
 const modelName = (value: unknown): string => typeof value === 'string' && value.length <= 128 && (/^[A-Za-z0-9._-]+\/[A-Za-z0-9._:-]+$/.test(value) || (CLAUDE_MODELS as readonly string[]).includes(value) || /^gemini-[A-Za-z0-9._-]+$/.test(value)) && !value.includes('..') ? value : 'unknown'
 const effortName = (value: unknown): string => typeof value === 'string' && ([...EFFORTS, 'default'] as string[]).includes(value) ? value : 'unknown'
+const optionalEffort = (value: unknown): string | undefined => typeof value === 'string' && ([...EFFORTS, 'default'] as string[]).includes(value) ? value : undefined
 const projectName = (value: unknown): string => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value) && !value.includes('..') ? value : 'unknown'
-const metadata = (owner: AgentRow['owner'], values?: { model?: unknown; effort?: unknown }, project?: unknown) => ({ owner, project: projectName(project), model: modelName(values?.model), effort: effortName(values?.effort) })
+const metadata = (owner: AgentRow['owner'], values?: { model?: unknown; effort?: unknown; requestedEffort?: unknown; effectiveEffort?: unknown }, project?: unknown) => {
+  const requestedEffort = optionalEffort(values?.requestedEffort)
+  const effectiveEffort = values?.effectiveEffort === null ? null : optionalEffort(values?.effectiveEffort)
+  return {
+    owner,
+    project: projectName(project),
+    model: modelName(values?.model),
+    effort: effortName(values?.effort),
+    ...(requestedEffort !== undefined ? { requestedEffort } : {}),
+    ...(effectiveEffort !== undefined ? { effectiveEffort } : {}),
+  }
+}
 
 function inventory(snapshot: InventorySnapshot): AgentRow[] {
   if (snapshot.connection !== 'connected' || !Array.isArray(snapshot.runs) || !Array.isArray(snapshot.hobkins)) throw Error('unavailable snapshot')
@@ -40,7 +54,8 @@ function inventory(snapshot: InventorySnapshot): AgentRow[] {
   for (const hobkin of snapshot.hobkins) {
     const run = hobkin.state === 'working' && hobkin.run ? snapshot.runs.find(item => item.id === hobkin.run && item.scheduleId === `hobkin.${hobkin.id}`) : undefined
     const engine = hobkin.engine
-    add('durable', hobkin.id, hobkin.title, hobkin.state === 'working' || hobkin.state === 'waiting' ? hobkin.state : 'unknown', metadata('user', run ?? (engine && engine.kind !== 'tier' ? engine : undefined)))
+    const fallback = engine && engine.kind !== 'tier' ? engine : engine?.kind === 'tier' && engine.effort ? { effort: engine.effort, requestedEffort: engine.effort } : undefined
+    add('durable', hobkin.id, hobkin.title, hobkin.state === 'working' || hobkin.state === 'waiting' ? hobkin.state : 'unknown', metadata('user', run ?? fallback))
   }
   // Same membership as agent.list and the dock. A durable conversation's run is not another agent.
   for (const run of snapshot.runs) {

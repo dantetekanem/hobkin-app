@@ -251,7 +251,10 @@ function folder(cwd) {
 function engineOf(engine) {
   if (engine?.kind === 'tier') {
     if (!tierNames.includes(engine.tier)) throw Error(`A tier is one of ${tierNames.join(', ')}.`);
-    return { kind: 'tier', tier: engine.tier };
+    if (engine.effort !== undefined && !efforts.pi.includes(engine.effort)) {
+      throw Error(`A thinking level is one of ${efforts.pi.join(', ')}.`);
+    }
+    return { kind: 'tier', tier: engine.tier, ...(engine.effort === undefined ? {} : { effort: engine.effort }) };
   }
   if (engine?.kind === 'claude') {
     // Its own model and thinking, when the user chose them. The host passes them to Claude Code; with none it uses its settings.
@@ -351,6 +354,12 @@ function lastOf(run, at) {
 function turnOf(run) {
   const status = turnStatus(run.status);
   const failure = status === 'failed' ? String(run.result?.error ?? run.error ?? '') || 'It failed without saying why.' : null;
+  const hasEffortEvidence = run.effortOverride !== undefined
+    || run.result?.requestedEffort !== undefined
+    || run.result?.effectiveEffort !== undefined
+    || (run.effectiveEffort !== undefined && run.effectiveEffort !== null);
+  const requestedEffort = hasEffortEvidence ? (run.requestedEffort ?? run.result?.requestedEffort) : undefined;
+  const effectiveEffort = hasEffortEvidence ? (run.result?.effectiveEffort !== undefined ? run.result.effectiveEffort : run.effectiveEffort) : undefined;
   return {
     n: run.hobkin.turn,
     run: run.id,
@@ -362,6 +371,8 @@ function turnOf(run) {
     reply: status !== 'running' && run.result?.text?.trim() ? run.result.text : null,
     error: status === 'interrupted' ? (wasStopped(run) ? STOPPED : 'It was cut off before it finished.') : failure,
     endedAt: run.finishedAt ?? null,
+    ...(requestedEffort !== undefined ? { requestedEffort } : {}),
+    ...(effectiveEffort !== undefined ? { effectiveEffort } : {}),
     // What the user added to it while it worked, as its run keeps it (`HobkinRunner.keepNotes`).
     ...(run.notes?.length ? { notes: run.notes } : {}),
   };
@@ -772,11 +783,13 @@ export class Hobkins {
    * What a hobkin's process is started with on this binding. A turn and a process started ahead of it are both given
    * this, so the turn finds that process started as its own would be.
    */
-  processStart(record, { harness, model, effort }) {
+  processStart(record, { harness, model, effort, tier, effortOverride }) {
     return {
       harness,
       model,
       effort,
+      ...(tier ? { tier } : {}),
+      ...(effortOverride ? { effortOverride } : {}),
       cwd: record.cwd,
       sessionFile: record.sessionFile,
       purpose: 'durable',
@@ -1008,8 +1021,14 @@ export class Hobkins {
     // The host runs Claude Code or Antigravity CLI with its own settings, so the main binding only fills the run's record.
     if (engine.kind === 'claude') return { harness: 'claude', model: config.main.model, effort: config.main.effort };
     if (engine.kind === 'antigravity') return { harness: 'antigravity', model: config.main.model, effort: config.main.effort };
-    const { model, effort, tier } = tierBinding(config, engine.tier);
-    return { harness: 'pi', model, effort, tier };
+    const { model, effort: tierEffort, tier } = tierBinding(config, engine.tier);
+    return {
+      harness: 'pi',
+      model,
+      effort: engine.effort ?? tierEffort,
+      tier,
+      ...(engine.effort === undefined ? {} : { effortOverride: engine.effort }),
+    };
   }
 
   /**
@@ -1023,7 +1042,7 @@ export class Hobkins {
     const runId = turnRunId(record.id, n);
     const moving = record.handoff?.run === runId;
     const binding = record.compute?.binding ?? (moving ? record.handoff.binding : this.binding(record.engine));
-    const { harness, model, effort, tier } = binding;
+    const { harness, model, effort, tier, effortOverride } = binding;
     const inHome = !record.compute && isHome(record.cwd, this.home);
     const token = this.tokenOf(record.sessionFile);
     this.tokens.set(token, { id: record.id, run: runId });
@@ -1045,7 +1064,10 @@ export class Hobkins {
     this.runner.inboxes.set(runId, inbox);
     const request = {
       id: runId, kind: 'background', scheduleId: turnSchedule(record.id), title: record.title,
-      harness, model, effort, ...(tier ? { tier } : {}), cwd: record.cwd, harnessId,
+      harness, model, effort,
+      ...(harness === 'pi' && effort !== undefined ? { requestedEffort: effort, effectiveEffort: null } : {}),
+      ...(effortOverride ? { effortOverride } : {}),
+      ...(tier ? { tier } : {}), cwd: record.cwd, harnessId,
       hobkin: { id: record.id, turn: n, asked, ...(noteId ? { noteId } : {}), ...(from ? { from } : {}),
         ...(record.projectSessionTurn ? { projectSessionTurn: record.projectSessionTurn } : {}) },
       ...(inHome && !from ? { homeBinding: homeBinding(record, binding) } : {}),
@@ -1074,7 +1096,7 @@ export class Hobkins {
         }
       }
       mkdirSync(join(this.root, 'hobkins'), { recursive: true, mode: 0o700 });
-      const start = this.processStart(record, { harness, model, effort });
+      const start = this.processStart(record, { harness, model, effort, tier, effortOverride });
       // What changed in hobkin's memories since its index was written goes ahead of the words, once (057-shared-memory).
       // The user's slash command goes in as typed, so Pi runs it, and the news waits for the next turn.
       // A schedule's or dream's wake is its own block already. Home goals are conversation, never Pi commands.

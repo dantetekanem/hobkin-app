@@ -466,3 +466,52 @@ test("a turn's token the host itself inherited never reaches a run that is not a
   assert.equal(sessionRun?.HOBKIN_TURN, undefined, 'a run given only its name')
   assert.equal(turn?.HOBKIN_TURN, 'a'.repeat(32), 'a durable turn carries its own token, not the inherited one')
 })
+
+test('a Pi effort-overridden session stays on Pi when no external route applies and refuses without fallback when routed to Claude or Antigravity', async () => {
+  const piOverrideRun: RunFacts = {
+    id: 'session:neon',
+    scheduleId: 'session.neon',
+    title: 'Neon high job',
+    status: 'running',
+    kind: 'background',
+    harness: 'pi',
+    tier: 'high',
+    session: { name: 'neon', effort: 'high' },
+  }
+  const piOverrideRequest = { ...session, id: 's1', model: 'google-ai-ultra/gemini-4-neon', effort: 'high', tier: 'high', effortOverride: 'high' }
+
+  // 1. High tier on Pi (no external override): runs on Pi with requested effort untouched.
+  const piHost = router(CLAUDE_CODE_DEFAULTS, { s1: piOverrideRun })
+  assert.deepEqual(await piHost.run(piOverrideRequest, {}), { status: 'completed', via: 'pi' })
+  assert.deepEqual(piHost.calls.map(c => [c.harness, c.request.effort]), [['pi', 'high']])
+
+  // 2. High tier routed to Claude Code: refuses without silent fallback to Claude or Pi.
+  const claudeTierHost = router({ ...CLAUDE_CODE_DEFAULTS, tiers: { high: { model: 'opus', effort: 'xhigh' } } }, { s1: piOverrideRun })
+  const tierRefused = await claudeTierHost.run(piOverrideRequest, {}) as Record<string, unknown>
+  assert.equal(tierRefused.status, 'failed')
+  assert.equal(tierRefused.requestedEffort, 'high')
+  assert.equal(tierRefused.effectiveEffort, null)
+  assert.match(String(tierRefused.error), /routed to Claude Code/)
+  assert.deepEqual(claudeTierHost.calls, [])
+
+  // 3. Sessions globally routed to Claude Code: refuses without silent fallback.
+  const claudeSessionsHost = router(changeClaudeCode(CLAUDE_CODE_DEFAULTS, { enabled: true }), { s1: piOverrideRun })
+  const sessionsRefused = await claudeSessionsHost.run(piOverrideRequest, {}) as Record<string, unknown>
+  assert.equal(sessionsRefused.status, 'failed')
+  assert.equal(sessionsRefused.requestedEffort, 'high')
+  assert.equal(sessionsRefused.effectiveEffort, null)
+  assert.match(String(sessionsRefused.error), /routed to Claude Code/)
+  assert.deepEqual(claudeSessionsHost.calls, [])
+
+  // 4. Durable Pi turn with explicit tier effort override on a tier routed to Claude Code: refuses without bypass.
+  const durablePiOverride = {
+    id: 'd1', harness: 'pi', purpose: 'durable', cwd: '/tmp', prompt: 'Work.', sessionFile: '/tmp/d1.jsonl',
+    model: 'google-ai-ultra/gemini-4-neon', effort: 'high', tier: 'high', effortOverride: 'high',
+  }
+  const durableRefused = await claudeTierHost.run(durablePiOverride, {}) as Record<string, unknown>
+  assert.equal(durableRefused.status, 'failed')
+  assert.equal(durableRefused.requestedEffort, 'high')
+  assert.equal(durableRefused.effectiveEffort, null)
+  assert.match(String(durableRefused.error), /high tier.*routed to Claude Code/)
+  assert.deepEqual(claudeTierHost.calls, [])
+})

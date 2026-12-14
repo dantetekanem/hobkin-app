@@ -7,7 +7,7 @@ import { MESSAGE_MAX, TITLE_MAX } from './hobkins.mjs';
 import { MAX_MESSAGE_BYTES } from './runtime.mjs';
 import { cutOffReport, endSessionJob, recordSessionEnd } from './session-log.mjs';
 import { PIN_HOST_NEEDED } from './session.mjs';
-import { sessionSelection, tierNames } from './tiers.mjs';
+import { assertPiEffort, sessionSelection, tierNames } from './tiers.mjs';
 import { resumeNote, WAITING } from './run-waits.mjs';
 import { SCHEDULES_GONE } from './agent-schedules.mjs';
 import { readMemory } from './memory.mjs';
@@ -26,8 +26,9 @@ export function takeSessionRequests(root, capacity = Infinity, claudeSessionPins
   if (!existsSync(folder)) return [];
   const handoffs = join(root, 'runtime', 'handoffs');
   let places = capacity;
-  return readdirSync(folder).filter(file => file.endsWith('.json') || file.endsWith('.pin')).sort().flatMap(file => {
+  return readdirSync(folder).filter(file => file.endsWith('.json') || file.endsWith('.pin') || file.endsWith('.effort')).sort().flatMap(file => {
     const pinned = file.endsWith('.pin');
+    const effortFile = file.endsWith('.effort');
     let request = null;
     try {
       request = JSON.parse(readFileSync(join(folder, file), 'utf8'));
@@ -39,13 +40,14 @@ export function takeSessionRequests(root, capacity = Infinity, claudeSessionPins
     rmSync(join(folder, file), { force: true });
     const { name, title, cwd, wake, tier } = request ?? {};
     const brief = join(handoffs, `${name}.md`);
-    if (!NAME.test(name ?? '') || file !== `${name}.${pinned ? 'pin' : 'json'}` || typeof title !== 'string' || !isAbsolute(cwd ?? '')
+    const expectedExtension = pinned ? 'pin' : effortFile ? 'effort' : 'json';
+    if (!NAME.test(name ?? '') || file !== `${name}.${expectedExtension}` || typeof title !== 'string' || !isAbsolute(cwd ?? '')
       || !existsSync(cwd) || !statSync(cwd).isDirectory() || !existsSync(brief)) return [];
     const report = join(handoffs, `${name}.report.md`);
     let selection;
     if (pinned || request.selection !== undefined) {
       try {
-        if (!pinned || request.keep || request.machine !== undefined) throw Error('Invalid local pinned session request.');
+        if (!pinned || request.keep || request.machine !== undefined || request.effort !== undefined) throw Error('Invalid local pinned session request.');
         if (!claudeSessionPins) throw Error(PIN_HOST_NEEDED);
         selection = sessionSelection(request.selection);
       } catch (error) {
@@ -54,9 +56,21 @@ export function takeSessionRequests(root, capacity = Infinity, claudeSessionPins
         return [];
       }
     }
+    let effort;
+    if (effortFile || request.effort !== undefined) {
+      try {
+        if (!effortFile || request.selection !== undefined || request.machine !== undefined) throw Error('Invalid local effort override session request.');
+        effort = assertPiEffort(request.effort);
+      } catch (error) {
+        writeFileSync(report, error.message, { mode: 0o600 });
+        recordSessionEnd({ name, report, outcome: 'failed', ...(typeof request.effort === 'string' ? { requestedEffort: request.effort } : {}), effectiveEffort: null });
+        return [];
+      }
+    }
     return [{
       name, title: title.slice(0, 200) || name, cwd, brief, report, wake: wake === true,
       ...(selection ? { selection } : {}),
+      ...(effort ? { effort } : {}),
       ...(request.fromSidebar === true ? { fromSidebar: true } : {}),
       ...(keep ? { keep } : {}), ...(tierNames.includes(tier) ? { tier } : {}),
     }];
@@ -69,16 +83,21 @@ export function takeSessionRequests(root, capacity = Infinity, claudeSessionPins
  * message may be, as a job's is. One that cannot start, as when there are already as many hobkins as may be, ends as a
  * session that started and failed does: its report says why, and Chat and the main agent hear of it.
  */
-export async function startKeptSession({ root, hobkins, tier }, session) {
+export async function startKeptSession({ root, hobkins, tier, effort }, session) {
   const { title, cwd, brief, report } = session;
   try {
     const whole = readFileSync(brief, 'utf8');
     const fits = whole.length <= MESSAGE_MAX && Buffer.byteLength(whole) <= MAX_MESSAGE_BYTES;
-    return await hobkins.start({ text: fits ? whole : `Read ${brief} and follow it.`, cwd, engine: { kind: 'tier', tier }, title: title.slice(0, TITLE_MAX) });
+    return await hobkins.start({
+      text: fits ? whole : `Read ${brief} and follow it.`,
+      cwd,
+      engine: { kind: 'tier', tier, ...(effort === undefined ? {} : { effort }) },
+      title: title.slice(0, TITLE_MAX),
+    });
   } catch (error) {
     mkdirSync(join(root, 'runtime', 'handoffs'), { recursive: true, mode: 0o700 });
     writeFileSync(report, `It could not start as a durable hobkin. ${error.message}`, { mode: 0o600 });
-    recordSessionEnd(session);
+    recordSessionEnd({ ...session, outcome: 'failed', ...(effort === undefined ? {} : { requestedEffort: effort, effectiveEffort: null }) });
     return null;
   }
 }
@@ -104,6 +123,8 @@ function runSessionJob({ root, runner }, request, session, { prompt, waits, resu
       cwd: request.cwd,
       model: request.model,
       effort: request.effort,
+      ...(request.effortOverride ? { effortOverride: request.effortOverride } : {}),
+      ...(request.tier ? { tier: request.tier } : {}),
       prompt: prompt(),
       sessionFile: join(root, 'jobs', `${request.harnessId}.jsonl`),
       ...(waits === undefined ? {} : { waits }),
@@ -150,11 +171,22 @@ export function startSessionJob({ root, runner, model, effort, tier }, session) 
     scheduleId: `session.${name}`,
     title,
     // The pin is launch intent, not a model or effort observed by the native adapter.
-    ...(session.selection ? { harness: 'claude' } : { harness: 'pi', model, effort }),
+    ...(session.selection ? { harness: 'claude' } : {
+      harness: 'pi',
+      model,
+      effort,
+      ...(effort !== undefined ? { requestedEffort: effort, effectiveEffort: null } : {}),
+      ...(session.effort ? { effortOverride: session.effort } : {}),
+    }),
     ...(tier ? { tier } : {}),
     cwd,
     harnessId: randomUUID(),
-    session: { name, title, cwd, brief, report, wake, ...(session.selection ? { selection: session.selection } : {}), ...(session.fromSidebar ? { fromSidebar: true } : {}) },
+    session: {
+      name, title, cwd, brief, report, wake,
+      ...(session.selection ? { selection: session.selection } : {}),
+      ...(session.effort ? { effort: session.effort } : {}),
+      ...(session.fromSidebar ? { fromSidebar: true } : {}),
+    },
   };
   // The right-now list and the index of shared memories, as a routine's request carries them, when there are any (057-shared-memory).
   const prompt = () => {
@@ -179,8 +211,17 @@ export function startSessionJob({ root, runner, model, effort, tier }, session) 
  * start is admitted), and one that waited on schedules that all ended without a word is told so (056-agent-schedules).
  */
 export function resumeSessionJob({ root, runner, now }, run, woken) {
-  const { id, kind, scheduleId, title, model, effort, tier, cwd, harnessId, session, wait } = run;
-  const request = { id, kind, scheduleId, title, harness: session.selection ? 'claude' : 'pi', model, effort, ...(tier ? { tier } : {}), cwd, harnessId, session };
+  const { id, kind, scheduleId, title, model, effort, requestedEffort, effortOverride, tier, cwd, harnessId, session, wait } = run;
+  const request = {
+    id, kind, scheduleId, title,
+    harness: session.selection ? 'claude' : 'pi',
+    model,
+    effort,
+    ...(requestedEffort !== undefined ? { requestedEffort } : {}),
+    ...(effortOverride ? { effortOverride } : {}),
+    ...(tier ? { tier } : {}),
+    cwd, harnessId, session,
+  };
   return runSessionJob({ root, runner }, request, session, {
     prompt: () => woken?.() ?? (wait.schedules ? SCHEDULES_GONE : resumeNote(wait, now)),
     waits: wait.waits,

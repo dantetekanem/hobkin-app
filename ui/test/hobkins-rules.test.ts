@@ -114,6 +114,9 @@ test('the form starts the selected engine in the selected folder', () => {
 
   // How the page names what it runs on.
   assert.equal(engineLabel({ kind: 'tier', tier: 'max' }), 'Max')
+  assert.equal(engineLabel({ kind: 'tier', tier: 'high', effort: 'high' }), 'High · high')
+  assert.equal(engineLabel({ kind: 'tier', tier: 'high', effort: 'xhigh' }), 'High · extra high')
+  assert.equal(engineLabel({ kind: 'tier', tier: 'fast', effort: 'off' }), 'Fast · off')
   assert.equal(engineLabel({ kind: 'pi', model: 'openai/gpt-5', effort: 'high' }, models), 'GPT-5 · high')
   assert.equal(engineLabel({ kind: 'pi', model: 'gone/model-x', effort: 'low' }, models), 'model-x · low', 'a model Pi no longer lists, by its id')
 })

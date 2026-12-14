@@ -1520,3 +1520,45 @@ test("a tool-using run records what its first model request was made of, as hash
   assert.deepEqual(saved.map(({ at, ...facts }) => facts), [{ type: 'turn_prompt', id, ...first }]);
   assert.doesNotMatch(JSON.stringify(readEvents(input.cwd)), /PRIVATE/);
 });
+
+test('Pi harness exposes requested vs effective effort on success, runtime clamp rejection, and pre-state failure', { timeout: 3000 }, async t => {
+  // 1. Confirmed requested === effective effort.
+  const observed = [];
+  const okInput = { ...request(t), model: 'google-ai-ultra/gemini-4-neon', effort: 'high', effortOverride: 'high' };
+  const okProgram = rpc(`
+    send({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Done at high.' }] } });
+    send({ type: 'agent_settled' });
+  `, 'high', { provider: 'google-ai-ultra', id: 'gemini-4-neon' });
+  const ok = await runHarness(okInput, { spawnProcess: fake(okProgram), onBinding: info => observed.push(info) });
+  assert.equal(ok.status, 'completed');
+  assert.equal(ok.requestedEffort, 'high');
+  assert.equal(ok.effectiveEffort, 'high');
+  assert.equal(ok.effort, 'high');
+  assert.equal(ok.performance.requestedEffort, 'high');
+  assert.equal(ok.performance.effort, 'high');
+  assert.deepEqual(observed, [{ model: 'google-ai-ultra/gemini-4-neon', requestedEffort: 'high', effectiveEffort: 'high' }]);
+
+  // 2. Runtime clamp mismatch (requested max, Pi reports xhigh): fails before prompt submission with honest evidence.
+  let prompted = false;
+  const clampedInput = { ...request(t), model: 'google-ai-ultra/gemini-4-neon', effort: 'max', effortOverride: 'max' };
+  const clampedProgram = rpc(`process.exit(99);`, 'xhigh', { provider: 'google-ai-ultra', id: 'gemini-4-neon' });
+  const clamped = await runHarness(clampedInput, {
+    spawnProcess: fake(clampedProgram),
+    onEvent: event => { if (event.type === 'agent_start') prompted = true; },
+  });
+  assert.equal(prompted, false, 'no prompt may be submitted when Pi clamps effort');
+  assert.equal(clamped.status, 'failed');
+  assert.equal(clamped.requestedEffort, 'max');
+  assert.equal(clamped.effectiveEffort, 'xhigh');
+  assert.equal(clamped.effort, 'xhigh');
+  assert.match(clamped.error, /requested effort \(max; effective: xhigh\)/);
+
+  // 3. Cancellation before dispatch leaves requestedEffort recorded and effectiveEffort null.
+  const controller = new AbortController();
+  controller.abort();
+  const cancelled = await runHarness({ ...request(t), effort: 'high', signal: controller.signal });
+  assert.equal(cancelled.status, 'interrupted');
+  assert.equal(cancelled.requestedEffort, 'high');
+  assert.equal(cancelled.effectiveEffort, null);
+  assert.equal(cancelled.effort, undefined);
+});

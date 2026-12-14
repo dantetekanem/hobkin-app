@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { atomicJson, initialize } from '../src/cli/config.mjs';
+import { lockHome } from '../src/cli/home-lock.mjs';
 import { main, parseArguments } from '../src/cli/main.mjs';
 import { takeSessionRequests } from '../src/cli/session-jobs.mjs';
 import { sessionsToWake } from '../src/cli/session-log.mjs';
-import { readBrief, startSession } from '../src/cli/session.mjs';
+import { readBrief, sessionHelp, startSession } from '../src/cli/session.mjs';
 
 const dataFolder = t => {
   const root = mkdtempSync(join(tmpdir(), 'hobkin-session-'));
@@ -177,4 +179,135 @@ test('a malformed queued pin cannot spend a tier slot or turn itself into a kept
 
 test('a session needs a brief, since nobody is there to give it one', async () => {
   await assert.rejects(startSession({ brief: '  \n' }), /brief/);
+});
+
+test('per-job Pi effort overrides work for ordinary and --keep delegations using isolated .effort requests and preserve defaults', async t => {
+  const root = dataFolder(t);
+  const config = initialize(root, { cwd: root });
+  config.tiers = {
+    mid: { model: 'google-ai-ultra/gemini-4-neon', effort: 'medium' },
+    high: { model: 'google-ai-ultra/gemini-4-neon', effort: 'xhigh' },
+  };
+  atomicJson(join(root, 'config.json'), config);
+
+  assert.deepEqual(parseArguments(['session', '--tier', 'high', '--effort', 'high']), {
+    command: 'session', root: parseArguments(['session']).root, explicitRoot: false, plain: false, args: [],
+    tier: 'high', effort: 'high',
+  });
+  assert.throws(() => parseArguments(['session', '--tier', 'high', '--effort', 'high', '--effort', 'low']), /Duplicate session option: --effort/);
+
+  // Lower effort override on high tier (Neon: xhigh -> high) for ordinary job.
+  const lowered = await startSession({ root, title: 'Lower Neon', brief: 'Inspect.', cwd: root, tier: 'high', effort: 'high', wake: true });
+  assert.equal(lowered.requestedEffort, 'high');
+  // Higher effort override on mid tier (Neon: medium -> xhigh) for durable --keep session.
+  const raised = await startSession({ root, title: 'Raise Neon', brief: 'Keep going.', cwd: root, tier: 'mid', effort: 'xhigh', keep: true });
+  assert.equal(raised.requestedEffort, 'xhigh');
+  assert.match(raised.note, /durable hobkin/);
+  // Unchanged default session without --effort still writes .json and returns no requestedEffort override field.
+  const unchanged = await startSession({ root, title: 'Default high', brief: 'Default.', cwd: root, tier: 'high' });
+  assert.equal('requestedEffort' in unchanged, false);
+
+  const files = readdirSync(join(root, 'runtime', 'session-requests')).sort();
+  assert.deepEqual(files, [`${unchanged.name}.json`, `${lowered.name}.effort`, `${raised.name}.effort`].sort());
+
+  // Kept .effort request takes no ordinary capacity slot, while ordinary .effort does.
+  const takenWithZeroCap = takeSessionRequests(root, 0, false);
+  assert.deepEqual(takenWithZeroCap.map(({ name, tier, effort, keep }) => ({ name, tier, effort, keep })), [
+    { name: raised.name, tier: 'mid', effort: 'xhigh', keep: true },
+  ]);
+  const takenRest = takeSessionRequests(root, 2, false);
+  assert.deepEqual(
+    takenRest.map(({ name, tier, effort }) => ({ name, tier, effort })).sort((a, b) => a.name.localeCompare(b.name)),
+    [
+      { name: lowered.name, tier: 'high', effort: 'high' },
+      { name: unchanged.name, tier: 'high', effort: undefined },
+    ].sort((a, b) => a.name.localeCompare(b.name)),
+  );
+  // Persistent tiers in config.json stay completely unchanged.
+  assert.deepEqual(JSON.parse(readFileSync(join(root, 'config.json'), 'utf8')).tiers, config.tiers);
+});
+
+test('per-job Pi effort preflight rejects unsupported efforts, arbitrary models, --machine, external routes, and old live hosts without writing files', async t => {
+  const root = dataFolder(t);
+  const config = initialize(root, { cwd: root });
+  config.tiers = {
+    high: { model: 'google-ai-ultra/gemini-4-neon', effort: 'xhigh' },
+  };
+  atomicJson(join(root, 'config.json'), config);
+  const run = flags => main(['session', '--tier', 'high', '--home', root, '--cwd', root, ...flags], { write() {} }, { env: {}, input: Readable.from(['Go.']) });
+
+  // Syntactically invalid effort, Neon-unsupported catalog efforts (max, off), --machine, arbitrary model/provider.
+  for (const [flags, reason] of [
+    [['--effort', 'bogus'], /--effort must be one of/],
+    [['--effort', 'default'], /--effort must be one of/],
+    [['--effort', 'max'], /google-ai-ultra\/gemini-4-neon.*does not support effort "max".*low, medium, high, xhigh/],
+    [['--effort', 'off'], /google-ai-ultra\/gemini-4-neon.*does not support effort "off"/],
+    [['--effort', 'high', '--keep', '--wake'], /--wake/],
+    [['--effort', 'high', '--machine', 'any'], /--machine/],
+    [['--model', 'openai-codex/gpt-5', '--effort', 'high'], /--engine claude/],
+    [['--engine', 'pi', '--effort', 'high'], /--engine claude/],
+    [['--engine', 'antigravity', '--effort', 'high'], /--engine claude/],
+  ]) await assert.rejects(run(flags), reason);
+
+  // Missing --tier is still rejected even when --effort is supplied.
+  await assert.rejects(
+    main(['session', '--effort', 'high', '--home', root, '--cwd', root], { write() {} }, { env: {}, input: Readable.from(['Go.']) }),
+    /Name the tier this job needs with --tier:/,
+  );
+
+  // External tier override (Claude Code / Antigravity) rejects Pi effort overrides without silent fallback.
+  mkdirSync(join(root, 'client'), { recursive: true });
+  writeFileSync(join(root, 'client', 'claude-code.json'), JSON.stringify({ tiers: { high: { model: 'opus', effort: 'xhigh' } } }));
+  await assert.rejects(run(['--effort', 'high']), /routed to Claude Code/);
+  await assert.rejects(run(['--effort', 'high', '--keep']), /routed to Claude Code/);
+  writeFileSync(join(root, 'client', 'claude-code.json'), JSON.stringify({ enabled: true, kinds: { sessions: true } }));
+  await assert.rejects(run(['--effort', 'high']), /Sessions are routed to Claude Code/);
+  rmSync(join(root, 'client', 'claude-code.json'));
+
+  // An older live host holding runtime.lock without sessionEffortOverrides refuses new overrides.
+  const runtimeDir = join(root, 'runtime');
+  mkdirSync(runtimeDir, { recursive: true });
+  const releaseOld = await lockHome(runtimeDir, { onCompromised: () => {}, claudeSessionPins: false, sessionEffortOverrides: false });
+  t.after(() => releaseOld());
+  assert.match(sessionHelp(root), /needs a host with per-job effort override support/);
+  await assert.rejects(run(['--effort', 'high']), /needs a host with per-job effort override support/);
+
+  // None of the rejected attempts created briefs or request files.
+  assert.equal(readdirSync(runtimeDir).includes('handoffs'), false);
+  assert.equal(readdirSync(runtimeDir).includes('session-requests'), false);
+});
+
+test('session --help documents per-job Pi effort overrides and live host support', async t => {
+  const root = dataFolder(t);
+  const runtimeDir = join(root, 'runtime');
+  mkdirSync(runtimeDir, { recursive: true });
+  const release = await lockHome(runtimeDir, { onCompromised: () => {}, claudeSessionPins: true, sessionEffortOverrides: true });
+  t.after(() => release());
+  let help = '';
+  assert.equal(await main(['session', '--help', '--home', root], { write: chunk => { help += chunk; } }), 0);
+  assert.match(help, /--effort off\|minimal\|low\|medium\|high\|xhigh\|max/);
+  assert.match(help, /also with --keep; no --machine/);
+  assert.match(help, /This host supports per-job Pi effort overrides\./);
+  assert.match(help, /This host supports pinned jobs\./);
+});
+
+test('malformed queued .effort or smuggled effort in .json fails cleanly without falling back', async t => {
+  const root = dataFolder(t);
+  const smuggled = await startSession({ root, brief: 'Go.', cwd: root, tier: 'high', wake: true });
+  const smuggledPath = join(root, 'runtime', 'session-requests', `${smuggled.name}.json`);
+  const queued = JSON.parse(readFileSync(smuggledPath, 'utf8'));
+  writeFileSync(smuggledPath, JSON.stringify({ ...queued, effort: 'high' }));
+  assert.deepEqual(takeSessionRequests(root, 1, true), []);
+  assert.match(readFileSync(smuggled.report, 'utf8'), /Invalid local effort override/);
+  const wakeSmuggled = sessionsToWake(root).find(item => item.name === smuggled.name);
+  assert.deepEqual([wakeSmuggled.outcome, wakeSmuggled.requestedEffort, wakeSmuggled.effectiveEffort], ['failed', 'high', null]);
+
+  const badEffort = await startSession({ root, brief: 'Go.', cwd: root, tier: 'high', effort: 'high', wake: true });
+  const badPath = join(root, 'runtime', 'session-requests', `${badEffort.name}.effort`);
+  const badQueued = JSON.parse(readFileSync(badPath, 'utf8'));
+  writeFileSync(badPath, JSON.stringify({ ...badQueued, effort: 'unsupported' }));
+  assert.deepEqual(takeSessionRequests(root, 1, true), []);
+  assert.match(readFileSync(badEffort.report, 'utf8'), /--effort must be one of/);
+  const wakeBad = sessionsToWake(root).find(item => item.name === badEffort.name);
+  assert.deepEqual([wakeBad.outcome, wakeBad.requestedEffort, wakeBad.effectiveEffort], ['failed', 'unsupported', null]);
 });

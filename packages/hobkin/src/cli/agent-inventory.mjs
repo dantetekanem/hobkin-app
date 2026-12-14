@@ -51,15 +51,28 @@ export async function runAgentInventory(root, args) {
   const invalid = () => { throw Error('Invalid agent inventory receipt.'); };
   const text = value => typeof value === 'string' && !!value.trim() && !controls.test(value) && !value.includes(token);
   if (body?.ok !== true || body.home !== home || !text(body.home) || !Array.isArray(body.agents)) invalid();
+  const validEffort = value => ['unknown', 'default', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(value);
   const rows = body.agents.map(item => {
     if (!kinds.includes(item?.kind) || !text(item.id) || !item.id.startsWith(`${item.kind}:`) || !idPattern.test(item.id.slice(item.kind.length + 1)) || !text(item.name) || item.name.length > 256 || !states[item.kind].includes(item.state)) invalid();
     if (item.kind === 'main' && item.id !== 'main:main') invalid();
     const owner = item.owner ?? 'unknown', project = item.project ?? 'unknown', model = item.model ?? 'unknown', effort = item.effort ?? 'unknown';
-    if (![owner, project, model, effort].every(text) || !['user','unknown'].includes(owner) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(project) || project.includes('..') || model.length > 128 || model.includes('..') || !(/^[A-Za-z0-9._-]+\/[A-Za-z0-9._:-]+$/.test(model) || /^(?:gemini-[A-Za-z0-9._-]+|unknown|default|opus|sonnet|haiku|fable)$/.test(model)) || !['unknown','default','off','minimal','low','medium','high','xhigh','max'].includes(effort)) invalid();
-    return { kind: item.kind, id: item.id, name: item.name, state: item.state, owner, project, model, effort };
+    if (![owner, project, model, effort].every(text) || !['user','unknown'].includes(owner) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(project) || project.includes('..') || model.length > 128 || model.includes('..') || !(/^[A-Za-z0-9._-]+\/[A-Za-z0-9._:-]+$/.test(model) || /^(?:gemini-[A-Za-z0-9._-]+|unknown|default|opus|sonnet|haiku|fable)$/.test(model)) || !validEffort(effort)) invalid();
+    if (item.requestedEffort !== undefined && (!text(item.requestedEffort) || !validEffort(item.requestedEffort))) invalid();
+    if (item.effectiveEffort !== undefined && item.effectiveEffort !== null && (!text(item.effectiveEffort) || !validEffort(item.effectiveEffort))) invalid();
+    return {
+      kind: item.kind, id: item.id, name: item.name, state: item.state, owner, project, model, effort,
+      ...(item.requestedEffort !== undefined ? { requestedEffort: item.requestedEffort } : {}),
+      ...(item.effectiveEffort !== undefined ? { effectiveEffort: item.effectiveEffort } : {}),
+    };
   });
   if (rows.filter(row => row.kind === 'main').length !== 1 || new Set(rows.map(row => row.id)).size !== rows.length) invalid();
-  const line = row => `${row.id}  ${row.name}  ${row.state}  owner=${row.owner} project=${row.project} model=${row.model} effort=${row.effort}\n`;
+  const line = row => {
+    const evidence = [
+      ...(row.requestedEffort !== undefined ? [`requestedEffort=${row.requestedEffort}`] : []),
+      ...(row.effectiveEffort !== undefined ? [`effectiveEffort=${row.effectiveEffort ?? 'unconfirmed'}`] : []),
+    ];
+    return `${row.id}  ${row.name}  ${row.state}  owner=${row.owner} project=${row.project} model=${row.model} effort=${row.effort}${evidence.length ? ` ${evidence.join(' ')}` : ''}\n`;
+  };
   if (handle) {
     const row = rows.find(row => row.id === handle);
     if (!row) throw Error('Agent not listed in the live inventory.');

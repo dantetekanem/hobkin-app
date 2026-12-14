@@ -24,14 +24,17 @@ function append(folder, event) {
  * the same job again when the user stops it and asks for it back, and the task class its brief named, which its end counts in
  * (`autonomy.mjs`).
  */
-export const recordSessionStart = (root, { name, title, report, brief, cwd, wake, taskClass, tier, selection }, now = Date.now()) => append(folderOf(root), {
+export const recordSessionStart = (root, { name, title, report, brief, cwd, wake, taskClass, tier, selection, requestedEffort }, now = Date.now()) => append(folderOf(root), {
   name, title, report, ...(brief ? { brief } : {}), ...(cwd ? { cwd } : {}), ...(wake ? { wake } : {}), ...(taskClass ? { taskClass } : {}),
-  ...(tier ? { tier } : {}), ...(selection ? { selection } : {}), startedAt: new Date(now).toISOString(),
+  ...(tier ? { tier } : {}), ...(selection ? { selection } : {}), ...(requestedEffort ? { requestedEffort } : {}), startedAt: new Date(now).toISOString(),
 });
 
 /** Written when a session's job ends (`session-jobs.mjs`). A session's report sits beside this log. */
-export const recordSessionEnd = ({ name, report, reportRef, userStop, outcome }, now = Date.now()) => append(dirname(report), {
-  name, report, ...(reportRef ? { reportRef } : {}), ...(userStop ? { userStop } : {}), ...(outcome ? { outcome } : {}), endedAt: new Date(now).toISOString(),
+export const recordSessionEnd = ({ name, report, reportRef, userStop, outcome, requestedEffort, effectiveEffort }, now = Date.now()) => append(dirname(report), {
+  name, report, ...(reportRef ? { reportRef } : {}), ...(userStop ? { userStop } : {}), ...(outcome ? { outcome } : {}),
+  ...(requestedEffort !== undefined ? { requestedEffort } : {}),
+  ...(effectiveEffort !== undefined ? { effectiveEffort } : {}),
+  endedAt: new Date(now).toISOString(),
 });
 
 /**
@@ -56,7 +59,16 @@ export function endSessionJob(root, session, run) {
   const userStop = run?.userStop && run.status === 'interrupted'
     ? { runId: run.id, reason: run.userStop.reason } : undefined;
   const reportRef = run && reportTriage(run)?.level === 'useful' ? reportNoticeId(run.id) : undefined;
-  recordSessionEnd({ ...session, reportRef, userStop, outcome: run?.status });
+  const requestedEffort = run?.requestedEffort ?? run?.result?.requestedEffort ?? session.effort;
+  const effectiveEffort = run?.result?.effectiveEffort !== undefined ? run.result.effectiveEffort : run?.effectiveEffort;
+  recordSessionEnd({
+    ...session,
+    reportRef,
+    userStop,
+    outcome: run?.status,
+    ...(requestedEffort !== undefined ? { requestedEffort } : {}),
+    ...(effectiveEffort !== undefined ? { effectiveEffort } : {}),
+  });
   const { taskClass } = readLog(root).find(({ name }) => name === session.name) ?? {};
   const outcome = judged(run, userStop);
   if (taskClass && outcome) noteOutcome(root, taskClass, outcome);
@@ -166,7 +178,7 @@ const stopped = ({ runId, reason }, title, reported) => [
 ].join(' ');
 
 // A failed session is told with its outcome, its brief and its tier, so its starter can start it again from the same brief.
-const toldToMainAgent = ({ name, title, cwd, brief, said, report, reportRef, endedAt, userStop, outcome, tier, selection }) => ({
+const toldToMainAgent = ({ name, title, cwd, brief, said, report, reportRef, endedAt, userStop, outcome, tier, selection, requestedEffort, effectiveEffort }) => ({
   ...(reportRef ? { reportRef } : {}),
   name,
   title: title ?? name,
@@ -176,6 +188,8 @@ const toldToMainAgent = ({ name, title, cwd, brief, said, report, reportRef, end
   ...(userStop ? { stopRunId: userStop.runId, ...(brief ? { brief } : {}) } : {}),
   ...(outcome === 'failed' ? { outcome, ...(brief ? { brief } : {}), ...(tier ? { tier } : {}) } : {}),
   ...(selection ? { selection } : {}),
+  ...(requestedEffort !== undefined ? { requestedEffort } : {}),
+  ...(effectiveEffort !== undefined ? { effectiveEffort } : {}),
   report: said ? report : null,
 });
 

@@ -56,8 +56,18 @@ export function validateTiers(tiers) {
 }
 
 // These are Claude Code aliases, not dated model ids. The CLI is shipped without the client's shared/ sources.
+export const piLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 export const claudeModels = ['default', 'opus', 'sonnet', 'haiku', 'fable'];
 export const claudeLevels = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/** Validates a per-job Pi thinking level override without falling back. */
+export function assertPiEffort(effort) {
+  if (typeof effort !== 'string' || !piLevels.includes(effort)) {
+    throw Error(`--effort must be one of ${piLevels.join(', ')} for Pi.`);
+  }
+  return effort;
+}
+
 /** The explicit local job binding is data only; permissions and the executable always come from the host. */
 export function sessionSelection(choice) {
   if (!object(choice) || Object.keys(choice).some(key => !['engine', 'model', 'effort'].includes(key))

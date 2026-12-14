@@ -49,7 +49,8 @@ export function agentModelOf(
   if (engine?.kind === 'claude') return { model: `claude-code/${engine.model ?? 'default'}`, effort: effortOf(engine.effort) }
   if (engine?.kind === 'antigravity') return { model: `antigravity/${engine.model ?? 'default'}`, effort: effortOf(engine.effort) }
   if (run) return run.model ? { model: run.model, effort: effortOf(run.effort) } : NONE
-  return tierModel(engine?.kind === 'tier' ? engine.tier : agent.tier)
+  const resolved = tierModel(engine?.kind === 'tier' ? engine.tier : agent.tier)
+  return engine?.kind === 'tier' && engine.effort ? { ...resolved, effort: engine.effort } : resolved
 }
 
 const isTier = (value: unknown): value is TierId => TIER_IDS.includes(value as TierId)

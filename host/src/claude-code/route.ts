@@ -18,7 +18,7 @@ export interface RunFacts {
   status?: string
   harness?: string
   kind?: string
-  session?: { name?: string; selection?: { engine?: unknown; model?: unknown; effort?: unknown } }
+  session?: { name?: string; effort?: unknown; selection?: { engine?: unknown; model?: unknown; effort?: unknown } }
   /** The tier the run was given, when its record names one, as a delegated job's does. */
   tier?: unknown
   /** What a Work run works on: its project, lane and item. */
@@ -143,6 +143,22 @@ const antigravityNotInstalled = (request: Record<string, unknown>, settings: Ant
 })
 
 const oneOf = <Word extends string>(words: readonly Word[], value: unknown): Word | null => (words.includes(value as Word) ? (value as Word) : null)
+
+/** A run whose explicit Pi effort override cannot silently route to an external CLI harness. */
+const effortOverrideRefused = (request: Record<string, unknown>, target: 'claude' | 'antigravity', scope: string) => ({
+  id: request.id,
+  harness: 'pi',
+  status: 'failed',
+  text: '',
+  cost: null,
+  model: request.model,
+  effort: undefined,
+  requestedEffort: typeof request.effort === 'string' ? request.effort : undefined,
+  effectiveEffort: null,
+  sessionId: null,
+  freshSession: true,
+  error: `Per-job Pi effort override (${String(request.effort ?? 'unknown')}) cannot run while ${scope} is routed to ${target === 'claude' ? 'Claude Code' : 'Antigravity'}; no fallback was taken.`,
+})
 
 /** Read the pin from the admitted local job, never from a prompt, environment or a durable turn. */
 function pinnedChoice(run: RunFacts | undefined) {
@@ -330,6 +346,13 @@ export function routeHarness(route: HarnessRoute): Harness {
     const agyTiers = agySettings?.tiers ?? {}
     const someTierOnAgy = Object.keys(agyTiers).length > 0
 
+    // A durable Pi conversation with an explicit per-job tier effort override refuses silent bypass if that tier routes to Claude or Antigravity.
+    if (request.harness === 'pi' && request.purpose === 'durable' && typeof request.effortOverride === 'string') {
+      const durableTier = oneOf(TIER_IDS, request.tier)
+      if (durableTier && agyTiers[durableTier]) return effortOverrideRefused(request, 'antigravity', `the ${durableTier} tier`)
+      if (durableTier && claudeTiers[durableTier]) return effortOverrideRefused(request, 'claude', `the ${durableTier} tier`)
+    }
+
     const pinned = request.harness === 'claude' && request.purpose === undefined
     if (!pinned && !claudeSettings.enabled && !someTierOnClaude && !agySettings?.enabled && !someTierOnAgy) {
       return route.pi(request, options)
@@ -358,6 +381,13 @@ export function routeHarness(route: HarnessRoute): Harness {
       : null
 
     if (!target) return route.pi(request, options)
+
+    const hasPiEffortOverride = !pinned && request.harness === 'pi'
+      && (typeof request.effortOverride === 'string' || typeof run?.session?.effort === 'string')
+    if (hasPiEffortOverride) {
+      const scope = (tierOnClaude || tierOnAgy) && tier ? `the ${tier} tier` : 'sessions'
+      return effortOverrideRefused(request, target, scope)
+    }
 
     // Respect `workPrompt` for Goal Work runs (`work-goal-look`/`work-goal-do`) when building directions.
     const directionsPurpose = typeof request.workPrompt === 'string' ? request.workPrompt : purpose

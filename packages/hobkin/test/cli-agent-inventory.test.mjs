@@ -72,3 +72,36 @@ test('inventory is data-only, distinguishes duplicate names and ids across kinds
   rmSync(join(root, 'client', 'host.json'));
   await assert.rejects(runAgentInventory(root, ['list']), /not running/);
 });
+
+test('inventory exposes requested vs effective effort evidence when present on live runs and overridden durable tiers', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-agent-inventory-effort-')));
+  const token = 'fixture-effort-token';
+  const snapshot = {
+    connection: 'connected', busy: false, main: { model: 'google-ai-ultra/gemini-4-neon', effort: 'xhigh' },
+    hobkins: [
+      { id: '11223344', title: 'Durable lower', state: 'waiting', engine: { kind: 'tier', tier: 'high', effort: 'high' }, cwd: root },
+    ],
+    runs: [
+      { id: 'session:hobkin-neon-1234', title: 'Neon job', state: 'running', kind: 'background', scheduleId: 'session.hobkin-neon-1234', model: 'google-ai-ultra/gemini-4-neon', effort: 'high', requestedEffort: 'high', effectiveEffort: 'high' },
+      { id: 'session:hobkin-boot-5678', title: 'Starting job', state: 'running', kind: 'background', scheduleId: 'session.hobkin-boot-5678', model: 'google-ai-ultra/gemini-4-neon', effort: 'low', requestedEffort: 'low', effectiveEffort: null },
+    ],
+  };
+  const serve = agentInventoryHttp(token, () => root, () => snapshot);
+  const server = createServer((req, res) => { if (!serve(req, res)) res.writeHead(404).end(); });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.close(); rmSync(root, { recursive: true, force: true }); });
+  mkdirSync(join(root, 'client'));
+  const { port } = server.address();
+  writeFileSync(join(root, 'client', 'host.json'), JSON.stringify({ port, token }));
+
+  const durable = JSON.parse(await runAgentInventory(root, ['show', 'durable:11223344', '--json']));
+  assert.deepEqual([durable.effort, durable.requestedEffort], ['high', 'high']);
+
+  const confirmed = JSON.parse(await runAgentInventory(root, ['show', 'job:session:hobkin-neon-1234', '--json']));
+  assert.deepEqual([confirmed.effort, confirmed.requestedEffort, confirmed.effectiveEffort], ['high', 'high', 'high']);
+  assert.match(await runAgentInventory(root, ['show', 'job:session:hobkin-neon-1234']), /requestedEffort=high effectiveEffort=high/);
+
+  const unconfirmed = JSON.parse(await runAgentInventory(root, ['show', 'job:session:hobkin-boot-5678', '--json']));
+  assert.deepEqual([unconfirmed.effort, unconfirmed.requestedEffort, unconfirmed.effectiveEffort], ['low', 'low', null]);
+  assert.match(await runAgentInventory(root, ['show', 'job:session:hobkin-boot-5678']), /requestedEffort=low effectiveEffort=unconfirmed/);
+});

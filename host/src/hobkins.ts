@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { experimentCheckout, experimentRequest } from 'hobkin/src/cli/experiment-handoff.mjs'
 import { experimentGoal } from 'hobkin/src/cli/experiment-start-contract.mjs'
+import { readTiers } from 'hobkin/src/cli/settings.mjs'
 import { readProjects } from 'hobkin/src/cli/work/store.mjs'
 import type { DurableHobkins, HobkinCreation } from 'hobkin/src/cli/application.mjs'
 import type { CommandArgs, CommandName, CommandResults } from '#shared/commands/registry.ts'
@@ -251,6 +252,17 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
       if (!machine && engine.kind === 'pi') {
         const problem = await modelProblem(engine.model, engine.effort)
         if (problem) throw new Unavailable(problem)
+      }
+      if (!machine && engine.kind === 'tier' && engine.effort && data) {
+        try {
+          const tier = readTiers(data()).tiers[engine.tier]
+          if (tier?.model) {
+            const problem = await modelProblem(tier.model, engine.effort)
+            if (problem) throw new Unavailable(problem)
+          }
+        } catch (error) {
+          if (error instanceof Unavailable) throw error
+        }
       }
       // Without the extension `/autoresearch` would reach the model as words, so it is refused before anything starts.
       if (mode === 'autoresearch') {

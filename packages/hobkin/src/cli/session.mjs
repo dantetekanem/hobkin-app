@@ -1,11 +1,12 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { supportsClaudeSessionPins } from './home-lock.mjs';
+import { liveHomeLock, supportsClaudeSessionPins, supportsSessionEffortOverrides } from './home-lock.mjs';
 import { taskClassIn } from './autonomy.mjs';
+import { loadConfig } from './config.mjs';
 import { injectedLessons } from './learning/store.mjs';
 import { recordSessionStart } from './session-log.mjs';
-import { assertTier, claudeLevels, claudeModels, sessionSelection } from './tiers.mjs';
+import { assertPiEffort, assertTier, claudeLevels, claudeModels, piLevels, sessionSelection, tierBinding } from './tiers.mjs';
 
 const MAX_TITLE_LENGTH = 20;
 // Two or three is a job. More than that is a batch the user should see as a list first, and 26 sessions once started from a guess.
@@ -78,16 +79,91 @@ function assertNotABurst(root, now) {
 }
 
 export const PIN_HOST_NEEDED = 'This home needs a host with per-job Claude Code support. Activate the updated host before dispatching.';
+export const EFFORT_HOST_NEEDED = 'This home needs a host with per-job effort override support. Activate the updated host before dispatching.';
+
+/** Read-only check of host-owned external harness settings under client/ so Pi effort overrides reject external routes early. */
+function externalRouteProblem(root, tierName, keep) {
+  const checks = [
+    { file: join(root, 'client', 'claude-code.json'), label: 'Claude Code' },
+    { file: join(root, 'client', 'antigravity.json'), label: 'Antigravity' },
+  ];
+  for (const { file, label } of checks) {
+    if (!existsSync(file)) continue;
+    let parsed;
+    try {
+      parsed = JSON.parse(readFileSync(file, 'utf8'));
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+    const tierOverride = parsed.tiers && typeof parsed.tiers === 'object' ? parsed.tiers[tierName] : null;
+    if (tierOverride && typeof tierOverride === 'object') {
+      return `The ${tierName} tier is routed to ${label}; per-job Pi --effort overrides apply only to Pi tiers.`;
+    }
+    if (!keep && parsed.enabled === true && parsed.kinds?.sessions !== false) {
+      return `Sessions are routed to ${label}; per-job Pi --effort overrides apply only to Pi sessions.`;
+    }
+  }
+  return null;
+}
+
+/** Offline Pi catalog lookup for supported thinking levels of `provider/id`, or null when the model is not in the static catalog. */
+async function piSupportedEfforts(modelReference, providerExtensions) {
+  const slash = typeof modelReference === 'string' ? modelReference.indexOf('/') : -1;
+  if (slash < 1 || slash === modelReference.length - 1) return null;
+  try {
+    const [{ getSupportedThinkingLevels }, { ModelRuntime }] = await Promise.all([
+      import('@earendil-works/pi-ai'),
+      import('@earendil-works/pi-coding-agent'),
+    ]);
+    const runtime = await ModelRuntime.create({ allowModelNetwork: false });
+    if (providerExtensions && Object.keys(providerExtensions).length) {
+      const { loadProviderExtensions } = await import('./provider-extensions.mjs');
+      await loadProviderExtensions(runtime, providerExtensions);
+    }
+    const target = runtime.getModel(modelReference.slice(0, slash), modelReference.slice(slash + 1));
+    return target ? getSupportedThinkingLevels(target) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function assertTierEffortSupported(root, tier, effort, keep, supportedEfforts) {
+  const effectiveTier = tier ?? 'mid';
+  const external = externalRouteProblem(root, effectiveTier, keep);
+  if (external) throw Error(external);
+  if (!existsSync(join(root, 'config.json'))) return;
+  let config;
+  try {
+    config = loadConfig(root);
+  } catch {
+    return;
+  }
+  const { model } = tierBinding(config, effectiveTier);
+  if (!model) return;
+  const levels = supportedEfforts ? await supportedEfforts(model) : await piSupportedEfforts(model, config.providerExtensions);
+  if (Array.isArray(levels) && !levels.includes(effort)) {
+    throw Error(`The ${effectiveTier} tier (${model}) does not support effort "${effort}". Supported levels: ${levels.join(', ')}.`);
+  }
+}
 
 /** Read-only discovery for the same home the command would dispatch to. */
 export function sessionHelp(root) {
-  return `Usage: hobkin session --tier fast|mid|high|max [--home directory] [--title name] [--cwd directory] [--approved] < brief.md
+  const runtimeDir = join(root, 'runtime');
+  const effortStatus = supportsSessionEffortOverrides(runtimeDir)
+    ? 'This host supports per-job Pi effort overrides.'
+    : liveHomeLock(runtimeDir)
+      ? EFFORT_HOST_NEEDED
+      : 'Per-job Pi effort overrides require an updated host when dispatched.';
+  return `Usage: hobkin session --tier fast|mid|high|max [--effort ${piLevels.join('|')}] [--home directory] [--title name] [--cwd directory] [--approved] < brief.md
+  --effort  override only this local Pi job's effort (also with --keep; no --machine); uses the selected tier's Pi model without changing saved tiers, other agents or the current chat; unsupported levels fail without fallback
   --wake  give the main chat a turn with the job's report
   --keep  start a durable conversation instead of a one-off job (no --wake)
   --machine name|any [--needs tool,...] [--revision rev]  send a tier job to a paired worker
   --engine claude --model ${claudeModels.join('|')} --effort ${claudeLevels.join('|')}
     Pin one local job; all three flags are required. No --keep or --machine. Host permissions and global tiers stay unchanged.
-  ${supportsClaudeSessionPins(join(root, 'runtime')) ? 'This host supports pinned jobs. Claude Code installation and account access are not verified here.' : PIN_HOST_NEEDED}
+  ${effortStatus}
+  ${supportsClaudeSessionPins(runtimeDir) ? 'This host supports pinned jobs. Claude Code installation and account access are not verified here.' : PIN_HOST_NEEDED}
 `;
 }
 
@@ -95,8 +171,9 @@ export function sessionHelp(root) {
 function requestJob(root, request) {
   const folder = join(root, 'runtime', 'session-requests');
   mkdirSync(folder, { recursive: true, mode: 0o700 });
-  // An older host taking over after the capability check ignores .pin; it can never run it as a tier job.
-  const file = join(folder, `${request.name}.${request.selection ? 'pin' : 'json'}`);
+  // An older host taking over after the capability check ignores .pin and .effort; it can never run them as default tier jobs.
+  const extension = request.selection ? 'pin' : request.effort ? 'effort' : 'json';
+  const file = join(folder, `${request.name}.${extension}`);
   writeFileSync(`${file}.tmp`, JSON.stringify(request), { mode: 0o600 });
   renameSync(`${file}.tmp`, file);
 }
@@ -106,20 +183,27 @@ function requestJob(root, request) {
  * runs it as one of its background jobs (`session-jobs.mjs`), shown in its agents list. With `keep` it starts instead as a
  * durable hobkin (`hobkins.mjs`) that waits for the user when a turn ends, and the command's `note` says so. `wake` gives the
  * main agent a turn as soon as the session ends, so it can carry on without checking for the report on a timer. `tier` names
- * the model the work needs (`tiers.mjs`); a session with none is ordinary work. `machine` sends it to a machine in the
+ * the model the work needs (`tiers.mjs`); a session with none is ordinary work. `effort` overrides only this local Pi job's
+ * thinking level using the selected tier's model without modifying persistent tiers. `machine` sends it to a machine in the
  * user's compute pool instead (`pool/sessions.mjs`, 085-compute-pool): a paired one by name, or `any`, with the tools
  * it `needs` there and, with `revision`, the checkout's code at that commit. Without it nothing here changes.
  */
-export async function startSession({ root, title = 'session', cwd = process.cwd(), brief, keep = false, wake = false, approved = false, tier, selection, now = Date.now(), env = process.env, machine, needs, revision }) {
+export async function startSession({ root, title = 'session', cwd = process.cwd(), brief, keep = false, wake = false, approved = false, tier, effort, selection, now = Date.now(), env = process.env, machine, needs, revision, supportedEfforts }) {
   if (!brief.trim()) throw Error('A session needs a brief: pipe in what to do, what is known and what finished looks like.');
   if (tier !== undefined) assertTier(tier);
   if (keep && wake) throw Error('--wake is for work handed off to end with a report, and --keep is for a conversation the user carries on in, so leave one of them out.');
   const pooled = machine !== undefined;
   if (pooled && keep) throw Error('--keep starts a durable hobkin on this Mac, and --machine sends a session that ends with its report to another machine, so leave one of them out.');
   if (!pooled && (needs?.length || revision)) throw Error('--needs and --revision say what a session sent to another machine needs, so they go with --machine.');
+  if (effort !== undefined && selection !== undefined) throw Error('Use either --effort for a local Pi tier job or --engine claude with --model and --effort.');
   const pin = selection === undefined ? undefined : sessionSelection(selection);
+  const effortOverride = effort === undefined ? undefined : assertPiEffort(effort);
   if (pin && (keep || pooled)) throw Error('A per-job engine is for local jobs only; it cannot go with --keep or --machine.');
-  if (pin && !supportsClaudeSessionPins(join(root, 'runtime'))) throw Error(PIN_HOST_NEEDED);
+  if (effortOverride && pooled) throw Error('--effort overrides the tier\'s effort for local Pi jobs only; it cannot go with --machine.');
+  const runtimeDir = join(root, 'runtime');
+  if (pin && !supportsClaudeSessionPins(runtimeDir)) throw Error(PIN_HOST_NEEDED);
+  if (effortOverride && liveHomeLock(runtimeDir) && !supportsSessionEffortOverrides(runtimeDir)) throw Error(EFFORT_HOST_NEEDED);
+  if (effortOverride) await assertTierEffortSupported(root, tier, effortOverride, keep, supportedEfforts);
   if (!approved) assertNotABurst(root, now);
   const taskClass = taskClassIn(brief);
   const name = sessionName(title);
@@ -129,13 +213,15 @@ export async function startSession({ root, title = 'session', cwd = process.cwd(
   const pool = pooled ? await import('./pool/sessions.mjs') : null;
   const checked = pooled ? await pool.checkPoolSession({ cwd: folder, machine, needs, revision, brief }) : null;
   const file = saveBrief(root, name, brief, keep ? carryingOn() : pooled ? pool.poolFinishing() : finishing(report), { lessons: !pooled });
-  recordSessionStart(root, { name, title, report, brief: file, cwd: folder, tier, wake, taskClass, selection: pin }, now);
+  recordSessionStart(root, { name, title, report, brief: file, cwd: folder, tier, wake, taskClass, selection: pin, ...(effortOverride ? { requestedEffort: effortOverride } : {}) }, now);
   if (pooled) return pool.startPoolSession({ root, name, title, report, brief: file, cwd: folder, tier, machine, needs, checked, now });
   requestJob(root, {
     name, title, cwd: folder, wake, ...(pin ? { selection: pin } : {}),
+    ...(effortOverride ? { effort: effortOverride } : {}),
     ...(!keep && fromMain(root, env) ? { fromSidebar: true } : {}),
     ...(keep ? { keep } : {}), ...(tier ? { tier } : {}),
   });
   const watch = "hobkin's agents list, where it shows within a second while hobkin runs";
-  return keep ? { name, watch, note: KEPT } : { name, report, watch };
+  const requested = effortOverride ? { requestedEffort: effortOverride } : {};
+  return keep ? { name, watch, note: KEPT, ...requested } : { name, report, watch, ...requested };
 }

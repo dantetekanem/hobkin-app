@@ -11,8 +11,8 @@ import type { Effort, TierId } from '../tiers/tiers.ts'
 
 /** What a durable hobkin runs on, chosen once when it starts. */
 export type HobkinEngine =
-  /** One of hobkin's tiers: the model and thinking that tier has when each turn starts. */
-  | { kind: 'tier'; tier: TierId }
+  /** One of hobkin's tiers: the model and thinking that tier has when each turn starts, with an optional per-conversation Pi effort override. */
+  | { kind: 'tier'; tier: TierId; effort?: Effort }
   /**
    * The installed Claude Code, with nothing asked. `model` is one of its aliases, and `default` or none is the account's
    * own. `effort` is one of its levels, and `default` or none passes no level, so Claude Code uses its own.
@@ -107,6 +107,10 @@ export interface HobkinTurn {
   /** Why it failed or was cut off, when it was. */
   error: string | null
   endedAt: string | null
+  /** Requested thinking level for this turn when recorded by the runtime. */
+  requestedEffort?: Effort
+  /** Effective thinking level observed from the runtime, or null when unconfirmed. */
+  effectiveEffort?: Effort | null
   /** What the user added to it while it worked, oldest first. None when they added nothing, and from a runtime from before. */
   notes?: KeptNote[]
   /** Present only on the latest waiting failed Pi turn eligible to hand off to Antigravity CLI. */

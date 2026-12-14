@@ -37,6 +37,7 @@ const labelsOf = turn => ({
   ...(ENGINES.includes(turn?.engine) ? { engine: turn.engine } : {}),
   ...(named(turn?.model, 200) ? { model: turn.model } : {}),
   ...(named(turn?.effort, 32) ? { effort: turn.effort } : {}),
+  ...(named(turn?.requestedEffort, 32) ? { requestedEffort: turn.requestedEffort } : {}),
 });
 
 /** Where a turn the user sent began: at their Enter when the window said when that was, else when the words got here. */

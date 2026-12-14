@@ -196,7 +196,7 @@ const canvasOwner = Type.String({ pattern: AGENT_CANVAS_OWNER.source })
 const antigravityModel = Type.String({ pattern: ANTIGRAVITY_MODEL_PATTERN.source })
 /** What a durable hobkin runs on: a tier, Claude Code, Antigravity CLI, or a model Pi can reach with a thinking level. */
 const hobkinEngine = Type.Union([
-  Type.Object({ kind: Type.Literal('tier'), tier: tierName }, { additionalProperties: false }),
+  Type.Object({ kind: Type.Literal('tier'), tier: tierName, effort: Type.Optional(oneOf(MAIN_EFFORTS)) }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal('claude'), model: Type.Optional(oneOf(CLAUDE_MODELS)), effort: Type.Optional(oneOf(HOBKIN_CLAUDE_EFFORTS)) }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal('antigravity'), model: Type.Optional(antigravityModel), effort: Type.Optional(oneOf(HOBKIN_ANTIGRAVITY_EFFORTS)) }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal('pi'), model: Type.String({ pattern: '^[a-z0-9][a-z0-9._-]{0,63}/\\S{1,256}$' }), effort: oneOf(MAIN_EFFORTS) }, { additionalProperties: false }),

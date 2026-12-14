@@ -468,11 +468,12 @@ export async function keptCommands(sessionFile) {
 
 /** The model a started process is on, once it is seen to hold the thinking level and the model that were asked for. */
 function heldModel(request, state) {
-  const effortHeld = workPurposes.includes(request.purpose)
+  const observedEffort = typeof state?.thinkingLevel === 'string' && state.thinkingLevel ? state.thinkingLevel : null;
+  const effortHeld = workPurposes.includes(request.purpose) && !request.effortOverride
     ? keptEffort(state?.model, request.effort, state?.thinkingLevel)
     : state?.thinkingLevel === request.effort;
   if (!state?.sessionId || !effortHeld) {
-    throw Error('Pi did not retain the requested effort; no prompt was submitted.');
+    throw Error(`Pi did not retain the requested effort (${request.effort}; effective: ${observedEffort ?? 'unknown'}); no prompt was submitted.`);
   }
   const model = state.model && `${state.model.provider}/${state.model.id}`;
   if (!model || (request.model?.includes('/') && request.model !== model)) {
@@ -505,8 +506,9 @@ function startAhead(request, context) {
   const kept = keptProcesses.get(sessionFile);
   if (usable(kept, context.key)) {
     const model = heldModel(request, kept.state);
+    const observedEffort = typeof kept.state?.thinkingLevel === 'string' && kept.state.thinkingLevel ? kept.state.thinkingLevel : null;
     keepAgain(sessionFile, kept, context.keepIdleMs);
-    return Promise.resolve({ ...context.result, status: 'warmed', sessionId: kept.state.sessionId, model });
+    return Promise.resolve({ ...context.result, status: 'warmed', sessionId: kept.state.sessionId, model, effort: observedEffort ?? undefined, effectiveEffort: observedEffort });
   }
 
   // `stop` reaches it wherever it has got to: before its process exists, or while that process is asked for its state.
@@ -550,12 +552,13 @@ async function startAndKeep(request, { invocation, env, key, result, startProces
 
   try {
     const state = await child.request('get_state');
+    const observedEffort = typeof state?.thinkingLevel === 'string' && state.thinkingLevel ? state.thinkingLevel : null;
     const model = heldModel(request, state);
     if (starting.stopped) throw Error('Closed before its turn.');
 
     keep(sessionFile, { child, key, state, lane }, keepIdleMs);
     if (metricsRoot) recordEvent(metricsRoot, 'kept_process_warmed', { id: request.id, ms: Date.now() - began });
-    return { ...result, status: 'warmed', sessionId: state.sessionId, model };
+    return { ...result, status: 'warmed', sessionId: state.sessionId, model, effort: observedEffort ?? undefined, effectiveEffort: observedEffort };
   } catch (error) {
     child.terminate();
     await child.closed;
@@ -566,7 +569,7 @@ async function startAndKeep(request, { invocation, env, key, result, startProces
 }
 
 /** The caller persists admission before invoking this function. It never retries a child; only its signal stops one. */
-export async function runHarness(request, { spawnProcess = spawn, startProcess = startRpcProcess, readCompaction = piCompactionSettings, maxOutputBytes = MAX_LEFT_OUT_BYTES, onEvent = () => {}, onReady = () => {}, onIdle = () => {}, onWoken = () => {}, onControl = () => {}, continueWork, metricsRoot, ownedScope, schedules, memories, integrations, turn, keepIdleMs = KEPT_IDLE_MS, teamsDir = defaultTeamsDir(), teamsCheckMs = TEAMS_CHECK_MS, commandGraceMs = COMMAND_GRACE_MS, now = Date.now } = {}) {
+export async function runHarness(request, { spawnProcess = spawn, startProcess = startRpcProcess, readCompaction = piCompactionSettings, maxOutputBytes = MAX_LEFT_OUT_BYTES, onEvent = () => {}, onReady = () => {}, onIdle = () => {}, onWoken = () => {}, onControl = () => {}, onBinding = () => {}, continueWork, metricsRoot, ownedScope, schedules, memories, integrations, turn, keepIdleMs = KEPT_IDLE_MS, teamsDir = defaultTeamsDir(), teamsCheckMs = TEAMS_CHECK_MS, commandGraceMs = COMMAND_GRACE_MS, now = Date.now } = {}) {
   // Before anything else, so a turn nobody timed still counts its process start.
   const entered = Date.now();
   const launcherOffer = request.launcher && integrations?.offer;
@@ -579,7 +582,9 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     text: '',
     cost: null,
     model: request.model,
-    effort: request.effort,
+    effort: undefined,
+    requestedEffort: request.effort,
+    effectiveEffort: null,
     sessionId: null,
     freshSession: !existsSync(request.sessionFile),
   };
@@ -614,6 +619,17 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   // reach only the turn in flight and never a process kept for the next one.
   const released = Promise.withResolvers();
   let holding = true;
+  let bindingMutated = false;
+  const applyBinding = async change => {
+    const held = await changeOn(child, change);
+    bindingMutated = true;
+    if (held.model) result.model = held.model;
+    if (held.effort) {
+      result.effectiveEffort = held.effort;
+      result.effort = held.effort;
+    }
+    return held;
+  };
   const lease = {
     closed: released.promise,
     async subagent(target) {
@@ -629,7 +645,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     },
     force: () => { if (holding) child.force(); },
     terminate: () => { if (holding) child.terminate(); },
-    changeBinding: change => (holding ? changeOn(child, change) : Promise.reject(Error('Its turn has ended.'))),
+    changeBinding: change => (holding ? applyBinding(change) : Promise.reject(Error('Its turn has ended.'))),
     commands: () => (holding ? commandsOn(child) : Promise.reject(Error('Its turn has ended.'))),
   };
   let assistant;
@@ -911,7 +927,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     if (durable) child.closed.then(released.resolve);
     // Whoever holds the handle can also change the run's model and thinking level while it works (`HobkinRuntime.changeRun`),
     // and ask what Pi offers its session as slash commands (`HobkinRuntime.runCommands`).
-    onControl(durable ? lease : Object.assign(Object.create(child), { changeBinding: change => changeOn(child, change), commands: () => commandsOn(child) }));
+    onControl(durable ? lease : Object.assign(Object.create(child), { changeBinding: change => applyBinding(change), commands: () => commandsOn(child) }));
   } catch (error) {
     child?.terminate();
     if (child) await child.closed;
@@ -923,13 +939,17 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   try {
     // A kept process was checked when it started, and nothing it was started with has changed.
     state = reused?.state ?? await child.request('get_state');
+    const observedEffort = typeof state?.thinkingLevel === 'string' && state.thinkingLevel ? state.thinkingLevel : null;
+    result.effectiveEffort = observedEffort;
+    result.effort = observedEffort ?? undefined;
     const model = heldModel(request, state);
     result.sessionId = state.sessionId;
     result.model = model;
+    onBinding({ model, requestedEffort: request.effort, effectiveEffort: observedEffort });
     metricIdentity = Object.freeze({ runId: request.id, sessionId: state.sessionId });
     const kind = request.purpose === 'durable' ? 'durable' : workPurposes.includes(request.purpose) ? 'work' : 'other';
     metrics = createTurnMetrics({ ...metricIdentity, turn: { since: entered, origin: 'run', kind, ...turn,
-      engine: 'pi', model, effort: request.effort, marks: { ...turn?.marks, ...(reused ? {} : { spawned, ready: Date.now() }) } } });
+      engine: 'pi', model, effort: observedEffort ?? request.effort, requestedEffort: request.effort, marks: { ...turn?.marks, ...(reused ? {} : { spawned, ready: Date.now() }) } } });
     // How full its context is, as Pi's footer reads it (083-context-meter), from this run's own Pi and its settings.
     const { sessionId } = state;
     meter = piContextMeter({
@@ -1079,7 +1099,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     // The run keeps its last reading, also when it failed, and its meter tells nothing more.
     const context = await meter?.finish(finalStats);
     if (context) result.context = context;
-    if (durable && result.status === 'completed' && !child.failure && !child.exited) {
+    if (durable && result.status === 'completed' && !bindingMutated && !child.failure && !child.exited) {
       holding = false;
       released.resolve({ code: null, signal: null });
       keep(request.sessionFile, { child, key, state, lane }, keepIdleMs);

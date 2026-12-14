@@ -304,7 +304,12 @@ export function startArgs({ cwd, engine, choice, text }: StartForm): CommandArgs
 
 /** What a durable hobkin runs on, in a few words. */
 export function engineLabel(engine: HobkinEngine, models: readonly ModelChoice[] = []): string {
-  if (engine.kind === 'tier') return TIER_INFO[engine.tier].label
+  if (engine.kind === 'tier') {
+    const base = TIER_INFO[engine.tier].label
+    if (!engine.effort) return base
+    const effort = engine.effort in EFFORT_NAMES ? EFFORT_NAMES[engine.effort as HobkinClaudeEffort].toLowerCase() : engine.effort
+    return `${base} · ${effort}`
+  }
   if (engine.kind === 'claude') {
     // Its model and effort, where they are not Claude Code's own.
     const model = CLAUDE_MODEL_CHOICES.find(({ value }) => value !== 'default' && value === engine.model)?.label

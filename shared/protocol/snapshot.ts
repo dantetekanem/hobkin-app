@@ -100,6 +100,10 @@ export interface RunSummary {
   harness?: string
   model?: string
   effort?: string
+  /** Requested thinking level for this run when recorded by the runtime. */
+  requestedEffort?: string
+  /** Effective thinking level observed from the runtime, or null while unconfirmed. */
+  effectiveEffort?: string | null
   /**
    * The tier its model came from when it started, one of `fast`, `mid`, `high` and `max`: a session's own, or a work
    * run's from its project's level. hobkin keeps it when the run's model changes. None for a run on no tier, as a

@@ -109,6 +109,7 @@ test("a durable hobkin works on its engine's model, and on a tier its turn's or 
   const turn = { model: opus.id, effort: 'medium' }
   assert.deepEqual(agentModelOf(hobkin(onTier, 'working'), turn, tierModel), { model: opus.id, effort: 'medium' })
   assert.deepEqual(agentModelOf(hobkin(onTier), undefined, tierModel), { model: astra.id, effort: 'xhigh' })
+  assert.deepEqual(agentModelOf(hobkin({ kind: 'tier', tier: 'high', effort: 'high' }), undefined, tierModel), { model: astra.id, effort: 'high' })
 })
 
 test('a working run changes by its run, a durable hobkin by its id, and a waiting run not at all', () => {

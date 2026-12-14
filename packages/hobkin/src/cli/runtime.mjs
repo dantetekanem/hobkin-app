@@ -161,6 +161,7 @@ export class HobkinRuntime {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     runtime.release = await lockHome(directory, {
       claudeSessionPins: options?.claudeSessionPins,
+      sessionEffortOverrides: options?.sessionEffortOverrides ?? true,
       onCompromised: error => {
         runtime.fault = error;
         void runtime.close().catch(() => {});
@@ -804,10 +805,15 @@ export class HobkinRuntime {
       if (run.kind !== 'main' && !run.hobkin && !isQuietRun({ status: result.status, result })) {
         saveReport(this.directory, id, runReport(result, run));
       }
+      const observedRequested = result.requestedEffort ?? run.requestedEffort;
+      const observedEffective = result.effectiveEffort !== undefined ? result.effectiveEffort : run.effectiveEffort;
       Object.assign(run, {
         status: result.status,
         cost: result.cost ?? null,
         result: copy(result),
+        ...(observedRequested !== undefined ? { requestedEffort: observedRequested } : {}),
+        ...(observedEffective !== undefined ? { effectiveEffort: observedEffective } : {}),
+        ...(observedEffective ? { effort: observedEffective } : {}),
         ...(result.performance ? { performance: copy(result.performance) } : {}),
         finishedAt: new Date().toISOString(),
       });
@@ -945,6 +951,21 @@ export class HobkinRuntime {
     if (active.forceRequested) { child.force(); active.controller.abort(); }
   }
 
+  recordObservedBinding(runId, harnessId, { model, requestedEffort, effectiveEffort } = {}) {
+    const active = this.active.get(runId);
+    if (!active?.admitted || active.request.kind === 'main' || active.request.harnessId !== harnessId || active.finished) return Promise.resolve();
+    return this.change(state => {
+      const run = state.runs[runId];
+      if (!run || run.status !== 'running' || run.harnessId !== harnessId) return;
+      if (model) run.model = model;
+      if (requestedEffort !== undefined) run.requestedEffort = requestedEffort;
+      if (effectiveEffort !== undefined) {
+        run.effectiveEffort = effectiveEffort;
+        if (effectiveEffort) run.effort = effectiveEffort;
+      }
+    }).catch(() => {});
+  }
+
   /**
    * Changes a working agent's model or thinking level from its next step, through its process handle (`changeBinding` in
    * `harnesses.mjs`). The run records what Pi holds now and keeps anything Pi did not say. Answers with the run's model and level.
@@ -982,7 +1003,10 @@ export class HobkinRuntime {
         const run = state.runs[runId];
         if (!current() || run?.status !== 'running' || run.harnessId !== active.request.harnessId) throw Error('Binding outcome is unconfirmed.');
         if (held.model) run.model = held.model;
-        if (held.effort) run.effort = held.effort;
+        if (held.effort) {
+          run.effort = held.effort;
+          run.effectiveEffort = held.effort;
+        }
         active.lifecycleBinding = { model: run.model, effort: run.effort };
         active.lifecycleBindingRevision = randomUUID();
         return active.lifecycleBinding;

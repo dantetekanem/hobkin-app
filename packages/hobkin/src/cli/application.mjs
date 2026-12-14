@@ -715,6 +715,7 @@ export class HobkinApplication {
         if (verifyWorkflow && !verifyWorkflow()) throw Error('Workflow handoff is stale before harness dispatch.');
         return await run(external ? { ...started, ownedParent: true } : started, { ...runOptions, metricsRoot, ownedScope, ...(schedules ? { schedules } : {}), ...(memories ? { memories } : {}), ...(integrations ? { integrations } : {}),
           onControl: child => { if (admission) app.runtime.bindHarness(admission.id, request.id, child); },
+          ...(admission ? { onBinding: observed => { void app.runtime.recordObservedBinding(admission.id, request.id, observed); } } : {}),
         });
       } finally {
         request.signal?.removeEventListener('abort', cancel);
@@ -1064,7 +1065,9 @@ export class HobkinApplication {
           scheduleId: run.scheduleId,
           harness: run.harness,
           model: run.model,
-          effort: run.effort,
+          effort: run.effectiveEffort ?? run.effort,
+          ...(run.requestedEffort !== undefined ? { requestedEffort: run.requestedEffort } : {}),
+          ...(run.effectiveEffort !== undefined ? { effectiveEffort: run.effectiveEffort } : {}),
           // The tier its model came from: a session's own, or a work run's from its project's level (`bindingFor`).
           tier: run.tier,
           harnessId: run.harnessId,
@@ -2235,9 +2238,10 @@ export class HobkinApplication {
         // A configuration that cannot be read just now leaves the tiers as hobkin last knew them.
       }
       for (const session of requests) {
-        const { model, effort, tier } = tierBinding(config, session.tier);
+        const { model, effort: tierEffort, tier } = tierBinding(config, session.tier);
+        const effort = session.effort ?? tierEffort;
         track(session.keep
-          ? startKeptSession({ root, hobkins: this.hobkins, tier }, session)
+          ? startKeptSession({ root, hobkins: this.hobkins, tier, ...(session.effort ? { effort: session.effort } : {}) }, session)
           : startSessionJob({ root, runner: this.runner, model, effort, tier }, session));
       }
       return [...this.sessionJobs];
