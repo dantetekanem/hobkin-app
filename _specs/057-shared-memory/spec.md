@@ -76,6 +76,8 @@ A7 (outside-session inbox): `_specs/tla/continuity/MemoryInbox.tla` and `_specs/
 
 A9 (extension selection): `_specs/tla/continuity/MemoryExtensionChoice.tla` and `_specs/tla/continuity/MemoryExtensionChoice.cfg` model the ordinary Pi harness's selection of installed enabled extensions. `SelectSafe` establishes exclusion of the duplicate memory extension without excluding another enabled extension. Assumes ordinary Pi resource discovery, both fixture extensions installed and enabled; managed launchers and native model use are separate. `packages/hobkin/test/cli-memory-runs.test.mjs` checks the three actual selection cases and rejects two memory sources. The scheduling interaction with [056-agent-schedules](../056-agent-schedules/spec.md) is not composed.
 
+The background qmd retry loop is modeled separately in [`MemoryIndexRetry.tla`](../tla/continuity/MemoryIndexRetry.tla) and [`MemoryIndexRetry.cfg`](../tla/continuity/MemoryIndexRetry.cfg). `PassGate` checks that a changed signature starts a pass only after the quiet window and any retry delay. `NotifyOnce` checks that a continuing failure of the same kind does not produce another notice, even after a restart. This bounds observation to two signature changes, assumes successful health writes and one failure reason, and does not cover actual clock timing, qmd output or notice delivery to Chat. `packages/hobkin/test/cli-memory-index.test.mjs` exercises the quiet window and repeated failure with a fake qmd.
+
 ### Formal coverage ledger
 
 The following is partial coverage, not a certification of every acceptance criterion. The linked entries below give the individual assumptions and tests.
