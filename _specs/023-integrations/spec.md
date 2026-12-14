@@ -57,6 +57,8 @@ Formal model (A11, display source only): [`IntegrationDisplay.tla`](../tla/Integ
 
 Host check ownership (partial A5): [`McpCheckOwnership.tla`](../tla/host/McpCheckOwnership.tla) and [`McpCheckOwnership.cfg`](../tla/host/McpCheckOwnership.cfg) model one server, two successive checks, and three configuration identities. Turning a server off through Integrations clears its check slot and keeps its display off; closing clears the slot too. The model also represents how old callbacks are ignored and only the owning check can release the slot. It does not cover external enable/disable edits, the operator check path, or live MCP connections.
 
+The [Integration Host Lifecycle model](../tla/host/IntegrationHostLifecycle.tla) and its [TLC configuration](../tla/host/IntegrationHostLifecycle.cfg) check that one accepted integration is registered and has a live lifetime only while active. This covers successful lifecycle transitions, not failed loads, in-flight hook completion or the MCP display.
+
 - A2. `host/test/integrations.test.ts` › "lists configured servers with Pi's state"
 - A5. `host/test/integrations.test.ts` › "off and on change only enabled"
 - A6. `host/test/integrations.test.ts` › "a failed server carries Pi's message"
