@@ -59,7 +59,7 @@ A6 bounded view-replacement safety: `_specs/tla/host/HostReconnect.tla` and `_sp
 - A5. `host/test/auth.test.ts` › "refuses a missing token and a foreign origin"
 - A6. `ui/test/connection.test.ts` › "reconnects and replaces stale state"
 - A7. `host/test/home.test.ts` › "refuses the real home without --home"
-- A8. `host/test/turn.test.ts` › "forwards main-session events in order"
+- A8. `host/test/turn.test.ts` › "forwards main-session events in order" and "a UI that connects during a reply gets what was written so far". `_specs/tla/host/HostTurnRelay.tla` and `_specs/tla/host/HostTurnRelay.cfg` model the relay's one-block buffer for up to five accepted events: `NoStaleBlock` requires it to be clear whenever the assistant message is closed. The model does not check transport ordering, replay payload contents, or UI rendering.
 - A9. `host/test/live.test.ts` › "a live host on a development home goes on with the model Pi picks, and never reaches hobkin's server"
 - A10. `host/test/live.test.ts` › "a live host started inside Herdr touches no pane, and what its agent runs stays in its home"
 - A11. `host/test/live.test.ts`, both tests: the first for the scripted conversation, the second for a new one.
