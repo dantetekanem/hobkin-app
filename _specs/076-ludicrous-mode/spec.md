@@ -165,6 +165,8 @@ A1 (path display only): [`LudicrousPathDisplay.tla`](../tla/work/LudicrousPathDi
 
 A2 (early planning hold only): [`LudicrousProjectHold.tla`](../tla/work/LudicrousProjectHold.tla) and [`LudicrousProjectHold.cfg`](../tla/work/LudicrousProjectHold.cfg) check that ordinary Work stays paused during planning. After Plan → Stop → Refresh → Resume, retry takes the hold again before saving planning (issue #53). The model covers one project and sequential, completed operations; concurrent refresh, manual pause changes during the hold, and publication are outside this slice.
 
+S8 (scheduled host reads only): [`LudicrousKeeperRead.tla`](../tla/host/LudicrousKeeperRead.tla) and [`LudicrousKeeperRead.cfg`](../tla/host/LudicrousKeeperRead.cfg) check that the keeper does not notify before caching a view and notifies only when a successful read changes the cached view. A missing conductor, failed read or equal view leaves the notification count alone. This model does not check the one-second interval, immediate command reads, or which conductor owns the cached view.
+
 - A1. check: the opening's words match the ones above; still renders of the page in every phase (vite build, an SSR entry, qlmanage), light and dark, then the live window.
 - A2. `ui/test/work-ludicrous-page.test.ts` › "an existing project says nobody else should work on it, and a folder with changes keeps Let's plan this disabled with the reason"; `packages/hobkin/test/cli-ludicrous-run.test.mjs` › "Let's plan this pauses the project in Work until the run's pull request is merged or closed"
 - A3. `packages/hobkin/test/cli-ludicrous-planning.test.mjs` › "Let's plan this runs five planners on max and nothing else, and building waits for Go Ludicrous"
