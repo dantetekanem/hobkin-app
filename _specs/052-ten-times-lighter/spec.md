@@ -95,7 +95,7 @@ Partial formal model for A3, which A26 keeps: `_specs/tla/ScreenMirror.tla` and 
 - A13. check: hobkin `node scripts/perf/main-chat.mjs 2 20 30` prints the runtime's share of a core.
 - A14. hobkin `test/cli-work-tick-refresh.test.mjs` › "a tick where only a work session grew publishes its tokens and rebuilds nothing"
 - A15. check: hobkin `node scripts/perf/tick.mjs` prints CPU and file reads per tick, and three 60-second windows of the live host with nothing running.
-- A16. `host/test/activity-sync.test.ts` › "a new window gets whole steps only for the agents it watches"
+- A16. `host/test/activity-sync.test.ts` › "a new window gets whole steps only for the agents it watches". The [Window Activity Tail model](../tla/host/WindowActivityTail.tla) and its [configuration](../tla/host/WindowActivityTail.cfg) check that a watched feed stays current and that any lag behind a visibly changed feed is an unwatched tail marked for later delivery. The model assumes successful sends for one job and one window; it does not check exact timer delivery, wire diffs, or scheduling across windows.
 - A17. hobkin `test/cli-job-activity.test.mjs` › "a feed keeps 200 steps and a bounded output, and the saved session still has the rest"
 - A18. `ui/test/activity-state.test.ts` › "a run that left takes its step times with it"
 - A19. hobkin `test/cli-priority.test.mjs` › "a command starts through taskpolicy at utility priority on macOS and plainly elsewhere"
