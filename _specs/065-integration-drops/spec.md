@@ -74,6 +74,8 @@ Partial formal model (A1/A3, window part visibility): [`IntegrationWindowLoad.tl
 
 Partial formal model (A1/A3/A5, menu walk): [`IntegrationMenuWalk.tla`](../tla/IntegrationMenuWalk.tla) and [`IntegrationMenuWalk.cfg`](../tla/IntegrationMenuWalk.cfg). Preference and Navigate abstract the inputs to `walkScreens`; the safety theorems preserve absence and hidden-screen membership. Assumes a fixed loaded screen set and valid navigation input, not native rendering or keyboard delivery. The remembered menu migration provides the initial hidden choice; this checks its use, not the persistence transport.
 
+Partial formal model (A4, run activity receipts): [`ActivityToolReceipts.tla`](../tla/host/ActivityToolReceipts.tla) and [`ActivityToolReceipts.cfg`](../tla/host/ActivityToolReceipts.cfg) check that repeated snapshots emit at most one start and one end per continuous presence of a tool-call key, and that a call already ended on the first snapshot is not replayed. A missing key resets the watcher's record. Main-session events, hook execution, and command hooks are outside the model.
+
 - A1. check: a `git archive` copy with `integrations/github/` deleted: typecheck, `vite build`, the host and window tests, a scripted host started on a scratch home.
 - A2. `integrations/github/test/*` (the 024 tests, moved).
 - A3. `host/test/integration-host.test.ts`, `ui/test/integration-parts.test.ts`, on a test integration.
