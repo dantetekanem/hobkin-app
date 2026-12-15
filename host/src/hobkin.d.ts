@@ -578,6 +578,7 @@ declare module 'hobkin/src/cli/settings.mjs' {
   ): Promise<SettingsUpdate>
 
   import type { HostTiers, SlotReports, TiersChange } from '#shared/tiers/tiers.ts'
+  import type { AntigravityModelOption } from '#shared/protocol/antigravity.ts'
   export interface TierSettings {
     main: HostTiers['lead']
     tiers: HostTiers['tiers']
@@ -591,12 +592,23 @@ declare module 'hobkin/src/cli/settings.mjs' {
     projection?: Record<string, Record<string, { engine: 'external' | 'pi'; model: string | null; effort: string | null; profile: string | null; matches: boolean }>>
     projectionStatus?: 'stale' | 'failed' | 'reconciled' | 'not changed'
   }
-  export function readTiers(root: string, teamsHome?: string): TierSettings
-  export function readGuardedTiers(root: string, teamsHome?: string): GuardedTierSettings
+  export function readTiers(root: string, teamsHome?: string, writeProblem?: string, agySupported?: boolean): TierSettings
+  export function readGuardedTiers(root: string, teamsHome?: string, writeProblem?: string, agySupported?: boolean): GuardedTierSettings
 
+  interface TierSettingsOptions {
+    modelRuntime?: unknown
+    teamsHome?: string
+    antigravityModels?: () => Promise<readonly AntigravityModelOption[]>
+    agySupported?: boolean
+  }
   /** Saves tiers, review tiers and role patches in one write. A role given null follows again. */
-  export function updateTiers(root: string, change: TiersChange, options: { modelRuntime?: unknown; teamsHome?: string; guard: (current: GuardedTierSettings) => void }): Promise<GuardedTierSettings>
-  export function updateTiers(root: string, change: TiersChange, options?: { modelRuntime?: unknown; teamsHome?: string }): Promise<TierSettings>
+  export function updateTiers(root: string, change: TiersChange, options: TierSettingsOptions & { guard: (current: GuardedTierSettings) => void }): Promise<GuardedTierSettings>
+  export function updateTiers(root: string, change: TiersChange, options?: TierSettingsOptions): Promise<TierSettings>
+}
+
+declare module 'hobkin/src/cli/teams-tiers.mjs' {
+  export function agyTeamsSupported(selectedPackageRoot?: string): boolean
+  export function nativeAgySlotBindings(config: import('hobkin/src/cli/application.mjs').HobkinConfig): Record<string, { model: string; effort: string }>
 }
 
 declare module 'hobkin/src/cli/skills-extension.mjs' {

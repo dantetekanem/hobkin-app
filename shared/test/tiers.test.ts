@@ -103,3 +103,13 @@ test('child bindings use the engine’s vocabulary, patch one role at a time and
     assert.equal(checkArguments('tiers.apply', { slots: { fast: { read: { ...binding, ...change } } } }).ok, false)
   }
 })
+
+test('native Antigravity child schema requires a concrete slug and explicit Antigravity effort', () => {
+  const binding = { engine: 'agy', model: 'gemini-4-neon', effort: 'xhigh' } as const
+  assert.deepEqual(resolveTier({ ...CONFIG, slots: { fast: { read: binding } } }, 'fast'), resolveTier(CONFIG, 'fast'))
+  const check = (read: unknown) => checkArguments('tiers.apply', { slots: { fast: { read } } }).ok
+  assert.equal(check(binding), true)
+  for (const change of [{ model: 'default' }, { model: 'antigravity/gemini-4-neon' }, { model: '--sandbox' }, { effort: 'off' }, { args: ['--dangerously-skip-permissions'] }]) {
+    assert.equal(check({ ...binding, ...change }), false)
+  }
+})

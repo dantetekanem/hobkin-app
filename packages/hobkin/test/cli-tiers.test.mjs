@@ -53,7 +53,7 @@ test('slot validation names the exact field and its legal values; child choices 
   validateSlots(slots);
   for (const tier of tierNames) assert.deepEqual(tierBinding({ ...config, slots }, tier), tierBinding(config, tier));
   const cases = [
-    [{ engine: 'external' }, /slots.fast.read.engine must be pi or claude/],
+    [{ engine: 'external' }, /slots.fast.read.engine must be pi, claude or agy/],
     [{ model: 'pinned-haiku' }, /slots.fast.read.model must be one of default, opus, sonnet, haiku, fable/],
     [{ effort: 'off' }, /slots.fast.read.effort must be one of low, medium, high, xhigh, max/],
     [{ engine: 'pi' }, /slots.fast.read.model needs a model as provider\/model/],

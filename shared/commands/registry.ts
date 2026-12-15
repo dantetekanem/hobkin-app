@@ -78,7 +78,7 @@ import type { OpenedReview, ReviewCode, ReviewCursor, ReviewList, ReviewMap, Rev
 import type { ReviewFileContents } from '../review/types.ts'
 import type { NoteTarget } from '../review/notes.ts'
 import type { FirstModels } from '../tiers/first-models.ts'
-import { EFFORTS, TIER_IDS, type HostTiers } from '../tiers/tiers.ts'
+import { AGY_SLOT_MODEL_PATTERN, EFFORTS, TIER_IDS, type HostTiers } from '../tiers/tiers.ts'
 
 /**
  * Every action a person can take is a command here: a name, what it does, the shape of its arguments and where it runs.
@@ -188,6 +188,7 @@ const slotChange = Type.Optional(Type.Union([
   Type.Null(),
   Type.Object({ engine: Type.Literal('pi'), model: Type.String({ pattern: '^[^/\\s]+/\\S+$', maxLength: 200 }), effort: oneOf(EFFORTS) }, { additionalProperties: false }),
   Type.Object({ engine: Type.Literal('claude'), model: oneOf(CLAUDE_MODELS), effort: oneOf(CLAUDE_LEVELS) }, { additionalProperties: false }),
+  Type.Object({ engine: Type.Literal('agy'), model: Type.String({ pattern: AGY_SLOT_MODEL_PATTERN.source }), effort: oneOf(ANTIGRAVITY_LEVELS) }, { additionalProperties: false }),
 ]))
 const slotPair = Type.Object({ read: slotChange, write: slotChange }, { additionalProperties: false, minProperties: 1 })
 /** A durable hobkin by its id (`034-durable-hobkins`). */

@@ -59,6 +59,9 @@ export function validateTiers(tiers) {
 export const piLevels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 export const claudeModels = ['default', 'opus', 'sonnet', 'haiku', 'fable'];
 export const claudeLevels = ['low', 'medium', 'high', 'xhigh', 'max'];
+// Mirrors the packaged slot contract in shared/tiers/tiers.ts and protocol/antigravity.ts.
+const agyLevels = ['low', 'medium', 'high', 'xhigh', 'max'];
+const agyModel = /^(?!default$)[a-z0-9][a-z0-9._-]{0,127}$/;
 
 /** Validates a per-job Pi thinking level override without falling back. */
 export function assertPiEffort(effort) {
@@ -91,14 +94,16 @@ export function validateSlots(slots, { patch = false } = {}) {
       const path = `slots.${name}.${role}`;
       if (!slotRoles.includes(role)) throw Error(`${path} must be read or write`);
       if (patch && binding === null) continue;
-      if (!object(binding) || !['pi', 'claude'].includes(binding.engine)) throw Error(`${path}.engine must be pi or claude`);
+      if (!object(binding) || !['pi', 'claude', 'agy'].includes(binding.engine)) throw Error(`${path}.engine must be pi, claude or agy`);
       for (const key of Object.keys(binding)) {
         if (!['engine', 'model', 'effort'].includes(key)) throw Error(`${path}.${key} must be one of engine, model, effort`);
       }
       if (binding.engine === 'pi') {
         if (typeof binding.model !== 'string' || !/^[^/\s]+\/\S+$/.test(binding.model) || binding.model.length > 200) throw Error(`${path}.model needs a model as provider/model`);
+      } else if (binding.engine === 'agy') {
+        if (typeof binding.model !== 'string' || !agyModel.test(binding.model)) throw Error(`${path}.model needs a concrete Antigravity model slug`);
       } else if (!claudeModels.includes(binding.model)) throw Error(`${path}.model must be one of ${claudeModels.join(', ')}`);
-      const levels = binding.engine === 'pi' ? efforts.pi : claudeLevels;
+      const levels = binding.engine === 'pi' ? efforts.pi : binding.engine === 'agy' ? agyLevels : claudeLevels;
       if (!levels.includes(binding.effort)) throw Error(`${path}.effort must be one of ${levels.join(', ')}`);
     }
   }
@@ -108,7 +113,7 @@ export function validateSlots(slots, { patch = false } = {}) {
 export function slotBinding(config, name, role) {
   const pair = config.slots?.[name];
   if (pair?.[role]) return { ...pair[role], follows: null };
-  if (role === 'write' && pair?.read) return { ...pair.read, follows: 'read' };
+  if (role === 'write' && pair?.read && pair.read.engine !== 'agy') return { ...pair.read, follows: 'read' };
   const { model, effort } = tierBinding(config, name);
   return { engine: 'pi', model, effort, follows: 'tier' };
 }

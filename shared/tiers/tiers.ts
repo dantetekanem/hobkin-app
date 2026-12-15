@@ -1,3 +1,4 @@
+import type { AntigravityLevel } from '../protocol/antigravity.ts'
 import type { ClaudeTier } from './claude-code.ts'
 
 /**
@@ -25,14 +26,17 @@ export interface TierSetting {
 }
 
 export type SlotRole = 'read' | 'write'
-export type SlotBinding = ({ engine: 'pi' } & TierSetting) | ({ engine: 'claude' } & ClaudeTier)
+export const AGY_SLOT_MODEL_PATTERN = /^(?!default$)[a-z0-9][a-z0-9._-]{0,127}$/
+export type SlotBinding = ({ engine: 'pi' } & TierSetting) | ({ engine: 'claude' } & ClaudeTier) | { engine: 'agy'; model: string; effort: AntigravityLevel }
+export type AgySlotCapability = { supported: true } | { supported: false; needs: string }
+export const AGY_SLOT_NEEDS_TEAMS = 'The selected pi-extended-teams package does not advertise native Antigravity child support.'
 export type SlotPairs = Partial<Record<TierId, Partial<Record<SlotRole, SlotBinding>>>>
 export type SlotReport = {
-  engine: 'pi' | 'claude' | 'external'
+  engine: 'pi' | 'claude' | 'agy' | 'external'
   /** For an external binding, the name of the user's profile, not a guess at the model in its arguments. */
   model: string | null
   effort: Effort | null
-  kind?: 'claude' | 'opencode' | 'amp' | 'codex'
+  kind?: 'claude' | 'opencode' | 'amp' | 'codex' | 'agy'
   follows: 'tier' | 'read' | null
 } & ({ runs: true } | { runs: false; needs: string })
 export type SlotReports = Record<TierId, Record<SlotRole, SlotReport>>
@@ -75,6 +79,8 @@ export interface HostTiers {
   review: ReviewTiers
   /** Absent on hosts from before child bindings. */
   slots?: SlotReports
+  /** Capability of the selected Teams package, not a live execution or account check. */
+  slotCapabilities?: { agy: AgySlotCapability }
 }
 
 /** What `tiers.apply` saves: a model and effort for a tier, null to let it follow again, and the tier of a review role. Whatever is left out stays. */

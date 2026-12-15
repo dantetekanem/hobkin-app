@@ -49,20 +49,22 @@ import { Rise } from '@/app/Reveal.tsx'
 import { useRunningAgents } from '@/app/running-agents.ts'
 import { Hob } from '@/avatar/Hob.tsx'
 import { Button } from '@/components/ui/button.tsx'
-import { applyAntigravityTiers, useReadAntigravity } from '@/features/settings/antigravity-store.ts'
+import { applyAntigravityTiers, useAntigravity, useReadAntigravity } from '@/features/settings/antigravity-store.ts'
 import { applyClaudeTiers, useReadClaudeCode } from '@/features/settings/claude-code-store.ts'
+import { sameReadingHost } from '@/features/settings/readings-owner.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { spring, stagger } from '@/lib/motion.ts'
 import { applyTiers as applyHostTiers, readTiers } from '@/lib/host/client.ts'
 import { isLive, selectMainModel, useHasHost, useHost } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
-import { SLOT_ROLES, chooseSlot, shownSlot, slotModelId, slotName, type SlotEdits, followsWords, modelName, ownSetting, shownTier, tiersChange, type Follows, type ShownTier } from './host-tiers.ts'
+import { SLOT_ROLES, agySlotChoices, chooseSlot, shownSlot, slotModelId, slotName, type SlotEdits, followsWords, modelName, ownSetting, shownTier, tiersChange, type Follows, type ShownTier } from './host-tiers.ts'
 import { scrollToShow } from './list-scroll.ts'
 import { useModelChoices } from './models.ts'
 import { useTiers, type TierTarget } from './store.ts'
 import { bindModelPicker, type PickerState, type PickerOwner } from './picker-window.ts'
 
 type PickerTarget = TierTarget | `${TierId}/${SlotRole}`
+type HostTiersSource = { identity: string; hasLead: boolean }
 
 const TARGETS: TierTarget[] = ['lead', ...TIER_IDS]
 
@@ -129,7 +131,7 @@ function useHostTiers() {
   const link = useHost((state) => state.link)
   const live = useHost(isLive)
   const source = useHost((state) => `${state.home}\n${state.epoch}`)
-  const [readSource, setReadSource] = useState<string|null>(null)
+  const [readSource, setReadSource] = useState<HostTiersSource | null>(null)
 
   useEffect(() => {
     if (!hasHost || link !== 'open') return
@@ -140,7 +142,7 @@ function useHostTiers() {
         if (current) {
           useTiers.getState().receiveHostTiers(host)
           // An unset lead leaves the native UI on its illustrative fallback; it is not a saved choice.
-          setReadSource(host.lead.model ? source : null)
+          setReadSource({ identity: source, hasLead: host.lead.model !== null })
         }
       },
       // A host from before tiers.read leaves the window as it was. Apply then says what fixes it.
@@ -153,11 +155,13 @@ function useHostTiers() {
   return readSource
 }
 
-function TiersForm({ picking, setPicking, hostTiersSource }: { picking: PickerTarget | null; setPicking: (target: PickerTarget | null) => void; hostTiersSource:string|null }) {
+function TiersForm({ picking, setPicking, hostTiersSource }: { picking: PickerTarget | null; setPicking: (target: PickerTarget | null) => void; hostTiersSource: HostTiersSource | null }) {
   const saved = useTiers((state) => state.config)
   const slots = useTiers((state) => state.slots)
   const form = useRef<HTMLDivElement>(null)
   const hostIdentity = useHost(state=>`${state.home}\n${state.epoch}`)
+  const slotCapabilities = useTiers((state) => state.slotCapabilities)
+  const currentSlotCapabilities = hostTiersSource?.identity === hostIdentity ? slotCapabilities : undefined
   const hostCatalog = useHost(state=>state.models)
   const observedMain = useHost(state=>state.snapshot.main)
   const latestPicking = useRef<PickerTarget|null>(null)
@@ -172,6 +176,8 @@ function TiersForm({ picking, setPicking, hostTiersSource }: { picking: PickerTa
   // Which tiers run on Claude Code and Antigravity, as the host keeps them.
   const claudeCode = useReadClaudeCode()
   const agyState = useReadAntigravity()
+  const agyObservation = useAntigravity((store) => store.observedStatus)
+  const observedAgyStatus = useHost((host) => agyObservation && sameReadingHost(agyObservation.host, host) ? agyObservation.status : null)
   const agyModels = useMemo(() => antigravityChoices(agyState?.status.models ?? []), [agyState?.status.models])
   // Every model a card can name: Pi's, Claude Code's, and Antigravity's.
   const choices = useMemo(() => [...models, ...claudeChoices(), ...agyModels], [models, agyModels])
@@ -230,12 +236,25 @@ function TiersForm({ picking, setPicking, hostTiersSource }: { picking: PickerTa
       if (leadChanged) {
         const selection = await selectMainModel(draft.lead.model, draft.lead.effort)
         // The lead is hobkin's now, even if the tiers are refused next, so a second Apply does not send it again.
-        store.receiveTiers({ config: { ...saved, lead: draft.lead }, review: savedReview, follows, checks, slots })
+        store.receiveTiers({ config: { ...saved, lead: draft.lead }, review: savedReview, follows, checks, slots, slotCapabilities })
         completed.push(selection.applied ? 'lead saved and applied' : 'lead saved; live application unverified')
         if (!selection.applied) throw Error('The main conversation did not verify the new binding.')
       }
       attempting = 'tiers, slots and reviews'
-      if (change) { store.receiveHostTiers(await applyHostTiers(change)); completed.push(attempting) }
+      if (change) {
+        const result = await applyHostTiers(change)
+        store.receiveHostTiers(result)
+        completed.push(attempting)
+        attempting = 'Antigravity child routing'
+        for (const tier of TIER_IDS) for (const role of SLOT_ROLES) {
+          const selected = slotEdits[tier]?.[role]
+          if (selected?.engine !== 'agy') continue
+          const routed = result.slots?.[tier][role]
+          if (routed?.engine !== 'agy' || !routed.runs || routed.model !== selected.model || routed.effort !== selected.effort) {
+            throw Error(`${TIER_INFO[tier].label} ${role === 'read' ? 'Reads' : 'Writes'} did not verify its native Teams profile.`)
+          }
+        }
+      }
       attempting = 'Claude Code tier overrides'
       if (claudeChange) { await applyClaudeTiers(claudeChange); completed.push(attempting) }
       attempting = 'Antigravity tier overrides'
@@ -264,7 +283,7 @@ function TiersForm({ picking, setPicking, hostTiersSource }: { picking: PickerTa
     return () => removeEventListener('keydown', onKey)
   }, [changed, picking])
 
-  const view = { config: draft, follows, checks, slots }
+  const view = { config: draft, follows, checks, slots, slotCapabilities: currentSlotCapabilities }
   const settingOf = (target: TierTarget): ShownTier =>
     target === 'lead'
       ? { ...draft.lead, follows: null }
@@ -288,8 +307,9 @@ function TiersForm({ picking, setPicking, hostTiersSource }: { picking: PickerTa
     if (agyGrp && !agyGrp.offered) notes.push({ group: ANTIGRAVITY, choices: agyModels, note: agyGrp.note })
     return notes
   }, [claudeGrp, agyGrp, agyModels])
-  // A subagent slot runs on Pi or on Claude Code (`chooseSlot`), so its list offers those two and not Antigravity.
-  const slotChoices = useMemo(() => [...models, ...claudeChoices()], [models])
+  // Native AGY slot choices are independent of whole-tier Antigravity and require both kinds of evidence.
+  const nativeAgy = useMemo(() => agySlotChoices(currentSlotCapabilities?.agy, observedAgyStatus), [currentSlotCapabilities?.agy, observedAgyStatus])
+  const slotChoices = useMemo(() => [...models, ...claudeChoices(), ...nativeAgy.models], [models, nativeAgy.models])
   const slotOf = (tier: TierId, role: SlotRole) => shownSlot(view, slotEdits, tier, role, saved)
   const editSlot = (tier: TierId, role: SlotRole, binding: SlotBinding | null) => {
     setSlotEdits((edits) => ({ ...edits, [tier]: { ...edits[tier], [role]: binding } }))
@@ -368,7 +388,7 @@ function TiersForm({ picking, setPicking, hostTiersSource }: { picking: PickerTa
     const signature = JSON.stringify([base, picking, draft, review, slotEdits, claudeEdits, agyEdits, applying, problem])
     const identity = {draft:old?.draft ?? crypto.randomUUID(), generation, revision:(old?.revision ?? 0) + Number(old?.signature !== signature), signature, catalog}
     pickerIdentity.current = identity
-    observation.current = applying || slotTarget || !hostCatalog || hostTiersSource!==hostIdentity ? null : {...base,draft:identity.draft,revision:identity.revision}
+    observation.current = applying || slotTarget || !hostCatalog || (!hostTiersSource?.hasLead || hostTiersSource.identity !== hostIdentity) ? null : {...base,draft:identity.draft,revision:identity.revision}
     actionRef.current = action => {
       // Consume this committed revision before scheduling a new one.
       observation.current = null
@@ -428,7 +448,7 @@ function TiersForm({ picking, setPicking, hostTiersSource }: { picking: PickerTa
                 onFollow={(again) => follow(target, again)}
                 children={target !== 'lead' ? <div className="space-y-2 border-t border-border pt-2">
                   {SLOT_ROLES.every((role) => slotOf(target, role).follows === 'tier') && <p className="text-[11px] text-muted-foreground">Both follow this tier.</p>}
-                  {SLOT_ROLES.map((role) => <SlotRow key={role} tier={target} role={role} slot={slotOf(target, role)} models={choices}
+                  {SLOT_ROLES.map((role) => <SlotRow key={role} tier={target} role={role} slot={slotOf(target, role)} models={slotChoices}
                     onPick={() => openPicker(`${target}/${role}`)} onFollow={() => editSlot(target, role, null)}
                     onEffort={(model, effort) => editSlot(target, role, chooseSlot(model, effort).binding)} />)}
                   {SLOT_ROLES.some((role) => slotOf(target, role).engine === 'external') && <p className="text-[11px] text-muted-foreground">Choosing a model moves that slot off its profile; the profile is kept.</p>}
@@ -454,7 +474,7 @@ function TiersForm({ picking, setPicking, hostTiersSource }: { picking: PickerTa
               target={slotTarget ? slotTarget[0] : picking as TierTarget}
               role={slotTarget?.[1]}
               models={slotTarget ? slotChoices : pickerModels}
-              notes={slotTarget ? [] : pickerNotes}
+              notes={slotTarget ? (hasHost && nativeAgy.note ? [{ group: ANTIGRAVITY, choices: [], note: nativeAgy.note }] : []) : pickerNotes}
               current={slotTarget ? slotModelId(slotOf(...slotTarget)) : settingOf(picking as TierTarget).model}
               onChoose={(model) => {if(latestPicking.current===picking)slotTarget ? pickSlot(...slotTarget, model) : chooseModel(picking as TierTarget, model)}}
               onBack={() => {if(latestPicking.current===picking)setPicking(null)}}
@@ -793,7 +813,7 @@ function ModelList({ target, role, models, notes, current, onChoose, onBack, sea
         ))}
         {/* Last, like the groups they stand for, so nothing above moves when the host's answer brings them. */}
         {notes.map((entry) =>
-          filterModels(entry.choices, search).length > 0 ? (
+          (entry.choices.length ? filterModels(entry.choices, search).length > 0 : entry.group.toLowerCase().includes(search.trim().toLowerCase())) ? (
             <div key={entry.group}>
               <div className="eyebrow px-3 pt-3 pb-1">{entry.group}</div>
               <p className="px-3 py-2.5 text-[12px] text-muted-foreground">{entry.note}</p>

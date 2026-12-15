@@ -104,6 +104,45 @@ test('a custom window controls its child over RPC without prompting or aborting 
   await assert.rejects(lease.subagent({ ...target, action: 'stop' }), /not taking/);
 });
 
+for (const purpose of ['durable', 'compatibility-check']) {
+  test(`only an admitted native writer can ask the private approval channel (${purpose})`, { timeout: 5000 }, async t => {
+    const input = { ...request(t), purpose };
+    t.after(() => closeKept(input.sessionFile));
+    const expected = purpose === 'durable';
+    const program = rpc(`
+      if ((process.env.PI_TEAMS_AGY_APPROVALS === '1') !== ${expected}) process.exit(2);
+      const slots = JSON.parse(process.env.PI_TEAMS_AGY_SLOTS ?? '{}');
+      if ((slots['write-system']?.model === 'gemini-4-neon' && slots['write-system']?.effort === 'xhigh') !== ${expected}) process.exit(5);
+      const offer = (id, name, runId) => send({type:'extension_ui_request', method:'input', title:'pi-extended-teams:agy-approval:v1', id,
+        placeholder:JSON.stringify({name,runId,file:'/fixture/source.txt'})});
+      send({ type:'tool_execution_end', toolName:'spawn_swarm_agents', result:{details:{session:'session-pi-job',spawned:[
+        {name:'reader',lifecycleRunId:'read-run',role:'read',harnessKind:'agy'},
+        {name:'writer',lifecycleRunId:'write-run',role:'write',harnessKind:'agy'}]}} });
+      send({ type:'message_end', message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'Waiting for Teams.'}]} });
+      send({ type:'agent_settled' });
+      offer('reader', 'reader', 'read-run');
+      offer('stale', 'writer', 'previous-run');
+      offer('writer', 'writer', 'write-run');
+    `, undefined, undefined, undefined, `
+      if (cmd.id !== 'writer' && !cmd.cancelled) process.exit(3);
+      if (cmd.id === 'writer') {
+        if (${expected} ? cmd.value !== 'allow-once' : !cmd.cancelled) process.exit(4);
+        for (const name of ['reader','writer']) send({type:'message_end', message:{customType:'pi-extended-teams-report',details:{name}}});
+        send({ type:'message_end', message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'Pi still leads.'}]} });
+        send({ type:'agent_settled' });
+      }
+    `);
+    const asked = [];
+    const result = await runHarness(input, { spawnProcess: fake(program), teamsDir: input.cwd,
+      agySlotBindings: { 'write-system': { model: 'gemini-4-neon', effort: 'xhigh' } },
+      confirmAgySlotEdit: async (target, signal) => { assert.equal(signal.aborted, false); asked.push(target); return true; } });
+    assert.equal(result.status, 'completed');
+    assert.equal(result.harness, 'pi');
+    assert.equal(result.text, 'Pi still leads.');
+    assert.deepEqual(asked, expected ? [{name:'writer',runId:'write-run',file:'/fixture/source.txt'}] : []);
+  });
+}
+
 for (const mode of ['completed', 'failed', 'interrupted', 'capture-only', 'storage-error']) {
   test(`background metrics record locally after ${mode}`, { timeout: 3000 }, async t => {
     const input = request(t), controller = new AbortController();

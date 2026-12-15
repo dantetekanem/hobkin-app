@@ -185,21 +185,21 @@ export async function updateSettings(root, request, { modelRuntime, applyCurrent
   return { scope, persisted: { status: 'complete', settings: safeSnapshot(root, scope, scheduleId), completed }, activeRuntime, unchangedScopes: scopesFor(state.targets) };
 }
 /** The tiers as a settings window shows them: the chat's own model, every tier as it runs now, and the tier of each review role. */
-function tierSettings(config, teamsHome, writeProblem) {
-  return { main: { model: config.main.model, effort: config.main.effort }, tiers: tiersOf(config), review: reviewTiers(config), slots: slotReports(config, teamsHome, writeProblem) };
+function tierSettings(config, teamsHome, writeProblem, agySupported) {
+  return { main: { model: config.main.model, effort: config.main.effort }, tiers: tiersOf(config), review: reviewTiers(config), slots: slotReports(config, teamsHome, writeProblem, agySupported) };
 }
 
-export function readTiers(root, teamsHome, writeProblem) {
-  return tierSettings(loadConfig(resolveDataRoot(root)), teamsHome, writeProblem);
+export function readTiers(root, teamsHome, writeProblem, agySupported) {
+  return tierSettings(loadConfig(resolveDataRoot(root)), teamsHome, writeProblem, agySupported);
 }
 
 /** The CLI compares the exact durable sources, not just a model label or an in-memory snapshot. */
-export function readGuardedTiers(root, teamsHome, writeProblem) {
+export function readGuardedTiers(root, teamsHome, writeProblem, agySupported) {
   root = resolveDataRoot(root);
   const beforeConfig = fileVersion(join(root, 'config.json'));
   const beforeTeams = teamsProjectionVersion(teamsHome);
   const config = loadConfig(root);
-  const tiers = tierSettings(config, teamsHome, writeProblem);
+  const tiers = tierSettings(config, teamsHome, writeProblem, agySupported);
   const projection = teamsProjectionReports(config, teamsHome);
   const afterConfig = fileVersion(join(root, 'config.json'));
   const afterTeams = teamsProjectionVersion(teamsHome);
@@ -211,10 +211,10 @@ export function readGuardedTiers(root, teamsHome, writeProblem) {
 /**
  * Saves tiers and review tiers in one write, or nothing at all. `tiers` gives a tier a model and an effort of its own,
  * or null to let it follow again; `review` names the tier of a review role. Every model is checked against Pi's
- * catalog and credentials for Pi, or Claude Code's aliases and levels, before anything is written. A child patch
- * changes only its named roles; it never replaces the model a run uses.
+ * catalog and credentials for Pi, Claude Code's aliases and levels, or Antigravity's native catalog before anything
+ * is written. A child patch changes only its named roles; it never replaces the model a run uses.
  */
-export async function updateTiers(root, { tiers = {}, review = {}, slots } = {}, { modelRuntime, teamsHome, guard } = {}) {
+export async function updateTiers(root, { tiers = {}, review = {}, slots } = {}, { modelRuntime, teamsHome, guard, antigravityModels, agySupported } = {}) {
   root = resolveDataRoot(root);
   const config = loadConfig(root);
   const own = { ...config.tiers };
@@ -235,6 +235,7 @@ export async function updateTiers(root, { tiers = {}, review = {}, slots } = {},
   if (slots !== undefined) {
     validateSlots(slots, { patch: true });
     next.slots = { ...config.slots };
+    let agyCatalog;
     for (const [name, changes] of Object.entries(slots)) {
       const pair = { ...next.slots[name] };
       for (const [role, binding] of Object.entries(changes)) {
@@ -244,6 +245,11 @@ export async function updateTiers(root, { tiers = {}, review = {}, slots } = {},
             const model = resolveModel(binding.model, modelRuntime);
             const levels = getSupportedThinkingLevels(model);
             if (!levels.includes(binding.effort)) throw Error(`slots.${name}.${role}.effort on ${binding.model} must be one of ${levels.join(', ')}`);
+          } else if (binding.engine === 'agy') {
+            agyCatalog ??= await antigravityModels?.() ?? [];
+            if (!agyCatalog.some(model => model.id === binding.model && model.explicitEfforts?.includes(binding.effort))) {
+              throw Error(`The live Antigravity catalog does not offer ${binding.model} at ${binding.effort} for slots.${name}.${role}.`);
+            }
           }
           rebound.add(teamsTiersOf[name][role]);
           pair[role] = binding;
@@ -260,7 +266,7 @@ export async function updateTiers(root, { tiers = {}, review = {}, slots } = {},
     if (JSON.stringify(current) !== JSON.stringify(config)) throw Error(guard ? 'stale-teams-routing' : 'Hobkin configuration changed; read again before changing it.');
     if (guard) {
       projectionAtSave = teamsProjectionVersion(teamsHome);
-      guard(readGuardedTiers(root, teamsHome));
+      guard(readGuardedTiers(root, teamsHome, undefined, agySupported));
       if (slots !== undefined && projectionAtSave === null) throw Error('Teams settings are unavailable; nothing was saved.');
     }
     return next;
@@ -268,9 +274,9 @@ export async function updateTiers(root, { tiers = {}, review = {}, slots } = {},
   // Separate authorities: the configuration is committed. Never silently overwrite a changed Teams projection.
   const projectionStale = guard && slots !== undefined && projectionAtSave !== teamsProjectionVersion(teamsHome);
   const result = !projectionStale && teamsHome && slots !== undefined ? reconcileTeamsTiers(root, teamsSettingsFile(teamsHome), teamsTiers(next), teamsTiers(config), rebound, guard ? projectionAtSave : undefined) : null;
-  if (!guard) return readTiers(root, teamsHome, result?.problem);
+  if (!guard) return readTiers(root, teamsHome, result?.problem, agySupported);
   try {
-    return { ...readGuardedTiers(root, teamsHome, result?.problem), projectionStatus: projectionStale || result?.stale ? 'stale' : result?.problem ? 'failed' : result ? 'reconciled' : 'not changed' };
+    return { ...readGuardedTiers(root, teamsHome, result?.problem, agySupported), projectionStatus: projectionStale || result?.stale ? 'stale' : result?.problem ? 'failed' : result ? 'reconciled' : 'not changed' };
   } catch {
     // A concurrent edit after commit is not a failed preflight. Do not let the caller retry blindly.
     throw Error('teams-routing-saved-unverified');

@@ -359,3 +359,29 @@ test('the tiers and the two review tiers are read and saved together, as a setti
   await assert.rejects(updateTiers(root, { tiers: { huge: null } }, { modelRuntime }), /tier must be one of/);
   assert.equal(readFileSync(join(root, 'config.json'), 'utf8'), before);
 });
+
+test('saving an AGY slot requires its exact model and effort in the native catalog, before any write', async t => {
+  const root = fixture(t);
+  const file = join(root, 'config.json');
+  const before = readFileSync(file, 'utf8');
+  const binding = { engine: 'agy', model: 'gemini-4-neon', effort: 'xhigh' };
+  const change = (read = binding) => ({ slots: { fast: { read } }, review: { quick: 'max' } });
+  await assert.rejects(updateTiers(root, change()), /live Antigravity catalog/);
+  const antigravityModels = async () => [
+    { id: 'gemini-4-neon', efforts: ['high', 'xhigh'], explicitEfforts: ['xhigh'] },
+    { id: 'orchestrator', efforts: [] },
+    { id: 'unproven', efforts: ['xhigh'] },
+  ];
+  for (const patch of [{ model: 'missing' }, { model: 'orchestrator' }, { model: 'unproven' }, { effort: 'high' }]) {
+    await assert.rejects(updateTiers(root, change({ ...binding, ...patch }), { antigravityModels }), /live Antigravity catalog/);
+  }
+  assert.equal(readFileSync(file, 'utf8'), before);
+  const saved = await updateTiers(root, change(), { antigravityModels });
+  assert.deepEqual(loadConfig(root).slots.fast.read, binding);
+  assert.equal(saved.slots.fast.read.engine, 'agy');
+  assert.equal(saved.slots.fast.read.runs, false);
+  assert.equal(saved.slots.fast.write.follows, 'tier');
+  assert.equal(saved.review.quick, 'max');
+  const reset = await updateTiers(root, { slots: { fast: { read: null } } });
+  assert.equal(reset.slots.fast.read.follows, 'tier');
+});

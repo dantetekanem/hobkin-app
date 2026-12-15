@@ -12,7 +12,7 @@ function owner(initial = config()) {
     review: reviewTiers(saved),
     slots: Object.fromEntries(tierNames.map(tier => [tier, Object.fromEntries(slotRoles.map(role => {
       const binding = slotBinding(saved, tier, role);
-      return [role, { ...binding, runs: binding.engine === 'pi', ...(binding.engine === 'claude' ? { needs: 'process transport unavailable' } : {}) }];
+      return [role, { ...binding, runs: binding.engine === 'pi', ...(binding.engine !== 'pi' ? { needs: 'process transport unavailable' } : {}) }];
     }))])),
   });
   return {
@@ -86,4 +86,39 @@ test('roles are independent of child slots; stale and unguarded writes do not pr
   assert.equal(native.changes, 1);
   const handoff = await runTeamsSlotRequest(request(`role set reviewer mid --version ${after.version}`), { readTiers: native.readTiers, applyTiers: () => { throw Error('unguarded writer called'); } });
   assert.equal(handoff.status, 'handoff');
+});
+
+test('native AGY uses the guarded slot grammar and never inherits into Write', async () => {
+  const native = owner();
+  const { version } = await inspect(native);
+  const set = model => request(`slots set fast read --engine agy --model ${model} --effort xhigh --version ${version}`);
+  assert.throws(() => set('default'));
+  assert.throws(() => set('antigravity/gemini-4-neon'));
+  const state = await runTeamsSlotRequest(set('gemini-4-neon'), native);
+  assert.equal(state.status, 'saved');
+  assert.deepEqual(state.slots.fast.read, { engine: 'agy', model: 'gemini-4-neon', effort: 'xhigh', follows: null, runs: false, needs: 'process transport unavailable' });
+  assert.equal(state.slots.fast.write.engine, 'pi');
+  assert.equal(state.slots.fast.write.follows, 'tier');
+  assert.notEqual(state.version, version);
+});
+
+test('AGY Read save does not verify while the previous inherited Write projection is still stale', async () => {
+  const initial = config();
+  initial.slots.fast = { read: { engine: 'claude', model: 'opus', effort: 'high' } };
+  const native = owner(initial);
+  const observed = (view, staleWrite = false) => ({
+    ...view,
+    teamsProjection: 'available',
+    projection: Object.fromEntries(tierNames.map(tier => [tier, Object.fromEntries(slotRoles.map(role => [role, {
+      engine: 'external', matches: !(staleWrite && tier === 'fast' && role === 'write'),
+    }]))])),
+  });
+  const settings = {
+    readTiers: () => observed(native.readTiers()),
+    applyGuardedTiers: async (change, version, check) => observed(await native.applyGuardedTiers(change, version, (view, v) => check(observed(view), v)), true),
+  };
+  const { version } = await inspect(settings);
+  const receipt = await runTeamsSlotRequest(request(`slots set fast read --engine agy --model gemini-4-neon --effort xhigh --version ${version}`), settings);
+  assert.equal(receipt.slots.fast.write.follows, 'tier');
+  assert.equal(receipt.status, 'partial');
 });

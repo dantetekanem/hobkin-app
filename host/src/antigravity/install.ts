@@ -175,8 +175,8 @@ export function parseAcpModels(result: Record<string, unknown>): AntigravityMode
       const name = text(item.name) ?? id
       const isOrchestrator = /orchestrator/i.test(id) || /orchestrator/i.test(name)
       let efforts: readonly AntigravityLevel[]
+      const matched = ANTIGRAVITY_LEVELS.filter((level) => availableIds.has(`${id}-${level}`))
       if (availableHasVariants) {
-        const matched = ANTIGRAVITY_LEVELS.filter((level) => availableIds.has(`${id}-${level}`))
         if (matched.length > 0) {
           efforts = matched
         } else if (availableIds.has(id)) {
@@ -187,7 +187,7 @@ export function parseAcpModels(result: Record<string, unknown>): AntigravityMode
       } else {
         efforts = isOrchestrator ? [] : standardEfforts
       }
-      out.push({ id, name, efforts })
+      out.push({ id, name, efforts, ...(!isOrchestrator && matched.length > 0 ? { explicitEfforts: matched } : {}) })
     }
     return out
   }
@@ -215,7 +215,9 @@ export function parseAcpModels(result: Record<string, unknown>): AntigravityMode
     const isOrchestrator = /orchestrator/i.test(entry.id) || /orchestrator/i.test(entry.name)
     const observed = ANTIGRAVITY_LEVELS.filter((level) => entry.levels.has(level))
     const efforts = observed.length > 0 ? observed : availableHasVariants || isOrchestrator ? [] : standardEfforts
-    out.push({ id: entry.id, name: entry.name, efforts })
+    // A guessed base from splitting a suffix alone isn't a confirmed concrete slot model.
+    const explicitEfforts = !isOrchestrator && availableIds.has(entry.id) && observed.length > 0 ? observed : undefined
+    out.push({ id: entry.id, name: entry.name, efforts, ...(explicitEfforts ? { explicitEfforts } : {}) })
   }
   return out
 }

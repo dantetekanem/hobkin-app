@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { DEFAULT_REVIEW_TIERS, type HostTiers, type ModelChoice } from '#shared/tiers/tiers.ts'
-import { HOBKIN_FOLLOWS, LEAD_FOLLOWS, shownSlot, slotName, chooseSlot, SLOT_NEEDS, followsWords, fromHost, migrateSavedTiers, modelName, ownSetting, shownTier, tiersChange, type TiersView } from '../src/features/tiers/host-tiers.ts'
+import { HOBKIN_FOLLOWS, LEAD_FOLLOWS, agySlotChoices, shownSlot, slotName, chooseSlot, SLOT_NEEDS, followsWords, fromHost, migrateSavedTiers, modelName, ownSetting, shownTier, tiersChange, type TiersView } from '../src/features/tiers/host-tiers.ts'
 
 const HOST: HostTiers = {
   lead: { model: 'openai/steady', effort: 'medium' },
@@ -146,4 +146,37 @@ test('a reported profile keeps its name and refusal until that slot is rebound',
 
 test('selecting a Claude slot uses an alias and a supported level, never the Pi model', () => {
   assert.deepEqual(chooseSlot({ id: 'claude-code/haiku', name: 'haiku', provider: 'Claude Code', efforts: ['low', 'medium'] }, 'high'), { binding: { engine: 'claude', model: 'haiku', effort: 'medium' }, moved: 'high' })
+})
+
+test('Antigravity slot choices require Teams support and a live, concrete model with explicit efforts', () => {
+  const models = [
+    { id: 'default', name: 'Account default', efforts: ['xhigh'], explicitEfforts: ['xhigh'] },
+    { id: 'orchestrator', name: 'Orchestrator', efforts: [] },
+    { id: 'unproven', name: 'Unproven', efforts: ['xhigh'] },
+    { id: 'gemini-4-neon', name: 'Gemini 4 Neon', efforts: ['high', 'xhigh'], explicitEfforts: ['xhigh'] },
+  ] as const
+  const supported = { supported: true } as const
+  const status = { installed: true, signedIn: true, models }
+  assert.deepEqual(agySlotChoices(undefined, status).models, [])
+  assert.deepEqual(agySlotChoices({ supported: false, needs: 'Teams lacks AGY' }, status), { models: [], note: 'Teams lacks AGY' })
+  assert.deepEqual(agySlotChoices(supported, { ...status, signedIn: false }).models, [])
+  const choices = agySlotChoices(supported, status).models
+  assert.deepEqual(choices.map(({ id, efforts }) => ({ id, efforts })), [{ id: 'antigravity/gemini-4-neon', efforts: ['xhigh'] }])
+  const { binding, moved } = chooseSlot(choices[0]!, 'high')
+  assert.deepEqual({ binding, moved }, { binding: { engine: 'agy', model: 'gemini-4-neon', effort: 'xhigh' }, moved: 'high' })
+  assert.equal(slotName({ ...binding, follows: null, runs: true }, choices), 'Antigravity · Gemini 4 Neon')
+})
+
+test('a draft AGY Read releases an old inherited Write; AGY Write must be chosen explicitly', () => {
+  const view = fromHost(HOST, SHOWN)
+  const claude = { engine: 'claude', model: 'haiku', effort: 'low' } as const
+  const read = { engine: 'agy', model: 'gemini-4-neon', effort: 'xhigh' } as const
+  const slots = Object.fromEntries(Object.keys(HOST.tiers).map(tier => [tier, {
+    read: { ...claude, follows: null, runs: false, needs: SLOT_NEEDS },
+    write: { ...claude, follows: 'read', runs: false, needs: SLOT_NEEDS },
+  }])) as NonNullable<TiersView['slots']>
+  const reported = fromHost({ ...HOST, slots }, view)
+  assert.equal(shownSlot(reported, { mid: { read } }, 'mid', 'read').runs, false)
+  assert.deepEqual(shownSlot(reported, { mid: { read } }, 'mid', 'write'), { engine: 'pi', model: 'openai/steady', effort: 'medium', follows: 'tier', runs: true })
+  assert.deepEqual(shownSlot({ ...reported, slotCapabilities: { agy: { supported: true } } }, { mid: { read, write: read } }, 'mid', 'write'), { ...read, follows: null, runs: true })
 })

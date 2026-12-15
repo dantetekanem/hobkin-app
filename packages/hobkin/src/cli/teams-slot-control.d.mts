@@ -1,7 +1,7 @@
 export type TierId = 'fast' | 'mid' | 'high' | 'max'
 export type SlotRole = 'read' | 'write'
 export type ReviewRole = 'reviewer' | 'quick'
-export type SlotBinding = { engine: 'pi'; model: string; effort: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' } | { engine: 'claude'; model: 'default' | 'opus' | 'sonnet' | 'haiku' | 'fable'; effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max' }
+export type SlotBinding = { engine: 'pi'; model: string; effort: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' } | { engine: 'claude'; model: 'default' | 'opus' | 'sonnet' | 'haiku' | 'fable'; effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max' } | { engine: 'agy'; model: string; effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max' }
 export type TeamsSlotRequest =
   | { kind: 'slots.show'; tier?: TierId; role?: SlotRole }
   | { kind: 'role.show'; role?: ReviewRole }
