@@ -783,6 +783,8 @@ export interface Graph {
   /** Runner-evidence semantics used for every test receipt in this graph. */
   test_evidence_version?: 1
   model_checks?: ModelCheck[]
+  /** Read-only exact-head property verification evidence, separate from tests and TLA+ model proofs. */
+  property_checks?: PropertyEvidence[]
   schema: 'review-graph/1'
   range: string
   base: string
@@ -851,6 +853,26 @@ export interface HostedChecks {
   reason?: string
   /** GitHub Actions jobs done at the commit, each as its log says which test files it ran and how (spec 087, `ci-receipts.ts`). */
   ci?: CiJob[]
+}
+
+export const PROPERTY_EVIDENCE_STATES = ['pending', 'running', 'stalled', 'interrupted', 'unavailable', 'passed', 'violated'] as const
+export type PropertyEvidenceState = (typeof PROPERTY_EVIDENCE_STATES)[number]
+
+/**
+ * Read-only exact-head property verification evidence, separate from tests and TLA+ model proofs.
+ * A passed property never satisfies a test, a model proof, or a release check; pending, running, stalled,
+ * interrupted, and unavailable checks never read as passing.
+ */
+export interface PropertyEvidence {
+  id: string
+  state: PropertyEvidenceState
+  durationMs?: number
+}
+
+/** Exact-head property verification snapshot supplied to a review. */
+export interface PropertyVerification {
+  head: string
+  rows: readonly PropertyEvidence[]
 }
 
 /** One line of risk-events.jsonl (schemas/risk-event.schema.json). Events are the whole history: replaying them from the floors gives the graph. */

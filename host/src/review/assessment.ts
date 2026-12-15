@@ -25,6 +25,15 @@ import { applyCiPassed, checksPending, hasBadConclusion, isStaleSuccessOverFailu
 import { needsFacts, reapplyNeedsCaps } from '../../../packages/change-review/src/needs.ts'
 import type { HostTree } from './code-hosts.ts'
 import { readEngineFacts, withEngineFacts } from './engine-facts.ts'
+import {
+  applyPropertyEvidenceToStory,
+  isFullHeadSha,
+  normalizePropertyEvidence,
+  normalizeStoredPropertyChecks,
+  overlayPropertySummary,
+  propertyNoticeLines,
+  type PropertyEvidence,
+} from './property-verification.ts'
 import { engineNeeds } from './ratings.ts'
 import { assessTestEvidence, runWords, type TestGraph } from '../../../packages/change-review/src/test-evidence.ts'
 import { tokensIn } from './usage.ts'
@@ -91,6 +100,7 @@ interface GraphRun {
 interface GraphFile {
   head?: string
   model_checks?: Review['models']
+  property_checks?: unknown
   nodes?: GraphNode[]
   runs?: GraphRun[]
   not_run?: { path?: unknown; why?: unknown }[]
@@ -334,7 +344,10 @@ function scoutsNotice(scouts: unknown): string | null {
  * asked at all, a scan that ran without the newer options an older agentic-search refused, and the areas of a large
  * change no scout could read are said in its notices.
  */
-export function reconcileWithMap(review: Review, { coverage, blind, scouts }: { coverage?: { notes?: unknown } | null; blind?: ChangeAssessment['blind'] | null; scouts?: unknown }): Review {
+export function reconcileWithMap(
+  review: Review,
+  { coverage, blind, scouts, propertyChecks }: { coverage?: { notes?: unknown } | null; blind?: ChangeAssessment['blind'] | null; scouts?: unknown; propertyChecks?: readonly PropertyEvidence[] },
+): Review {
   const notices = [...review.notices]
   const titled = new Map(review.nodes.map((node) => [node.id, node.title]))
   const called = new Set(review.edges.flatMap((edge) => (edge.kind === 'calls' ? [edge.to] : edge.kind === 'called-by' ? [edge.from] : [])))
@@ -351,6 +364,7 @@ export function reconcileWithMap(review: Review, { coverage, blind, scouts }: { 
   if (blind && !blind.ran && blind.note && blind.note !== NO_MODEL) notices.push(`The blind check did not run: ${blind.note.replace(/\.+$/, '')}.`)
   const unread = scoutsNotice(scouts)
   if (unread) notices.push(unread)
+  if (propertyChecks?.length) notices.push(...propertyNoticeLines(propertyChecks))
   return { ...review, nodes, notices: [...new Set(notices)] }
 }
 
@@ -608,6 +622,8 @@ export interface AssessmentsOptions {
   explicitMerge?: (target: ReviewTarget, head: string) => boolean
   /** A run finished and its review is ready, with its summary and what it reviewed. Once for each run that finishes. */
   onReady?: (ready: { target: ReviewTarget; head: string; summary: AssessmentSummary; request?: AssessmentRequest }) => void
+  /** Read-only exact-head property verification evidence for a target revision; never writes or waits. */
+  propertyEvidence?: (target: ReviewTarget, head: string) => readonly PropertyEvidence[]
   log?: (line: string) => void
   now?: () => number
 }
@@ -763,6 +779,30 @@ export class Assessments {
     if (record.log.length > LOG_LINES) record.log.splice(0, record.log.length - LOG_LINES)
   }
 
+  private propertyRows(target: ReviewTarget, head: string, graph?: { head?: unknown; property_checks?: unknown } | null): PropertyEvidence[] {
+    if (!isFullHeadSha(head)) return []
+    if (this.options.propertyEvidence) {
+      try {
+        return normalizePropertyEvidence({ head, rows: this.options.propertyEvidence(target, head) }, head)
+      } catch (error) {
+        this.options.log?.(`Property verification of ${reviewIdOf(target)} at ${head.slice(0, 7)} could not be read: ${messageOf(error)}`)
+        return []
+      }
+    }
+    return normalizeStoredPropertyChecks(graph?.property_checks, graph?.head, head)
+  }
+
+  private withPropertySummary(target: ReviewTarget, head: string, summary: AssessmentSummary, graph?: { head?: unknown; property_checks?: unknown } | null): AssessmentSummary {
+    const stored = graph !== undefined || this.options.propertyEvidence ? graph : readJson<GraphFile>(join(assessmentFolder(this.options.root, target, head), 'graph.json'))
+    return overlayPropertySummary(summary, this.propertyRows(target, head, stored))
+  }
+
+  /** Plain-text notices for exact-head property verification evidence, even before a Change Review completes. */
+  propertyNotices(target: ReviewTarget, head: string): string[] {
+    const graph = this.options.propertyEvidence ? null : readJson<GraphFile>(join(assessmentFolder(this.options.root, target, head), 'graph.json'))
+    return propertyNoticeLines(this.propertyRows(target, head, graph))
+  }
+
   /** How the review of this commit stands: from this host's memory, else from what an earlier run left in the home. */
   status(target: ReviewTarget, head: string | null, base?: string): AssessmentStatus {
     if (!head) return { state: 'idle', head: null }
@@ -777,7 +817,7 @@ export class Assessments {
     if (known && known.state !== 'ready') return { ...known, ...kept }
     const folder = assessmentFolder(this.options.root, target, head)
     const summary = known?.summary ?? readJson<AssessmentSummary>(join(folder, 'summary.json'))
-    if (summary) return this.matches(target, head, base, summary) ? { state: 'ready', head, summary, ...kept } : { state: 'idle', head }
+    if (summary) return this.matches(target, head, base, summary) ? { state: 'ready', head, summary: this.withPropertySummary(target, head, summary), ...kept } : { state: 'idle', head }
     const failed = readJson<{ error?: unknown }>(join(folder, FAILED_FILE))
     if (typeof failed?.error === 'string') return { state: 'failed', head, error: failed.error }
     if (existsSync(join(folder, 'progress.json'))) {
@@ -1036,18 +1076,20 @@ export class Assessments {
     if (signal.aborted) throw new Error(STOPPED)
     const summary: AssessmentSummary = { ...summarize(result, this.clockIso()), range: { base, head }, ...(previous ? { before: previous } : {}) }
     const folder = assessmentFolder(root, target, head)
-    const evidence = assessTestEvidence(readJson<TestGraph>(join(folder, 'graph.json')))
+    const graph = readJson<TestGraph & GraphFile>(join(folder, 'graph.json'))
+    const evidence = assessTestEvidence(graph)
     if (evidence.obsolete) throw new Error(evidence.why)
     if (evidence.why) {
       if (deployOf(summary) === 'safe') summary.deploy = null
       summary.why = evidence.why
     }
     writeWhole(join(folder, 'summary.json'), JSON.stringify(summary))
-    say(`Finished: ${finishedWords(summary)}`)
+    const shownSummary = this.withPropertySummary(target, head, summary, graph)
+    say(`Finished: ${finishedWords(shownSummary)}`)
     this.set(target, head, { state: 'ready', head, summary })
     try {
       const request = this.records.get(this.key(target, head))?.request
-      await this.options.onReady?.({ target, head, summary, ...(request ? { request } : {}) })
+      await this.options.onReady?.({ target, head, summary: shownSummary, ...(request ? { request } : {}) })
     } catch (error) {
       this.options.log?.(`Change review of ${reviewIdOf(target)} at ${head.slice(0, 7)}: what was told of it failed: ${messageOf(error)}`)
     }
@@ -1071,14 +1113,15 @@ export class Assessments {
     // A run from before story-words.json kept the model's words in its story only.
     const words = readJson<StoryWords>(join(folder, 'story-words.json')) ?? (summary.storyBy === 'model' ? wordsInStory(story, written) : null)
     const units = written && { ...written, units: written.units.map((unit) => toldUnit(unit, words?.units?.[unit.id])) }
-    const graph = readJson<{ nodes?: GraphNode[] }>(join(folder, 'graph.json'))
+    const graph = readJson<GraphFile>(join(folder, 'graph.json'))
+    const propertyChecks = this.propertyRows(target, head, graph)
     const unitOf = new Map((units?.units ?? []).flatMap((unit) => unit.nodes.map((node) => [node, unit] as const)))
     const blind = readJson<ChangeAssessment['blind']>(join(folder, 'blind-check.json'))
     const checkedUnits = new Map((Array.isArray(blind?.check?.units) ? blind.check.units : []).map((unit) => [unit.id, unit]))
     return {
       head,
-      summary,
-      story,
+      summary: overlayPropertySummary(summary, propertyChecks),
+      story: applyPropertyEvidenceToStory(story, propertyChecks, summary.deploy === 'safe' ? summary.why : undefined),
       units,
       triage: readJson(join(folder, 'triage.json')),
       blind,
@@ -1151,7 +1194,8 @@ export class Assessments {
     const placesForRead = () => repos ??= [...new Set([this.options.hostTree?.(target)?.path ?? treeOf(this.options.root, target), target.kind === 'change' ? this.options.repoOf(target.slug) : null])].filter((place): place is string => Boolean(place && existsSync(place)))
     const found = withEngineFacts({ ...levelled, nodes }, readEngineFacts(graph), files, path => prepared.has(path) ? prepared.get(path)! : this.headText(target, review.change.head, path, deadline, presentation, placesForRead, stillCurrent))
     // Made to agree with its own map before anything is weighed or told: callers the map wires, what tests reach through them.
-    const reconciled = reconcileWithMap(found, { coverage: graph?.coverage ?? null, blind: assessment.blind, scouts: readJson(join(folder, 'scouts.json')) })
+    const propertyChecks = this.propertyRows(target, review.change.head, graph)
+    const reconciled = reconcileWithMap(found, { coverage: graph?.coverage ?? null, blind: assessment.blind, scouts: readJson(join(folder, 'scouts.json')), propertyChecks })
     // What each node asks of the reviewer, once tests say how they ran (spec 053).
     const told = withAttention(reconciled, assessment, this.bucketsOf(target, review, files), testsNotRun(levelled, tested))
     const story = unitStory(told, { units: assessment.units.units, places, words, story: assessment.story, buckets: assessment.triage?.buckets ?? [] })

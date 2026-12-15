@@ -32,6 +32,7 @@ import { assertState, attentionView, closingItems, itemCounts, itemsView, landin
 import { reviewView } from './review.mjs';
 import { readRunGuide, recordGuideRun } from './run-guide.mjs';
 import { safetyCommand } from './safety.mjs';
+import { verificationCommand, VERIFY_HELP } from './verification/commands.mjs';
 import { readSignals, recordSignals, signalGaps } from './signals.mjs';
 import {
   agentStates, chooseAutoPick, currentRequest, fileItem, folderSearched, isGoal, issueMode, landing, MAX_AGENTS, nextDiscoveryAt, nextLookAt, noteDiscovery, ownerView, paths, priorityOf, proposeProject,
@@ -85,6 +86,7 @@ Used by agents inside a run, with JSON on stdin:
   evidence <project> [commit]          what is known of a commit's checks
 Live Work, projects and goals, by exact key:
   discovery, issues, queue-row, start-now, workload, project, discover, goal
+  verify help                          discover, approve, inspect and replay properties
     hobkin work help all: each command's flags, keys and confirmations.
 `;
 
@@ -137,6 +139,7 @@ Used by agents inside a run, with JSON on stdin:
   yolo <project> [item], deployed <project> <commit>  readiness; live check
   machines, guide <project> [study]    a look's state machines; a run guide
   evidence <project> [commit]          what is known of a commit's checks
+  ${VERIFY_HELP}
 ${NAMED_WORK_HELP}
   project inspect PATH | project new PATH --kind code|goal [--wants-file -] [--yolo] [--confirm VERSION]
   discover FOLDER --list | setup FOLDER --pick PATH [--pick PATH ...] [--confirm VERSION]
@@ -583,6 +586,7 @@ export async function runWorkCommand(requestedRoot, [action, ...args], input, { 
     case 'build': return buildCommand(root, args);
     case 'checks': return checksCommand(root, args);
     case 'safety': return safetyCommand(root, args);
+    case 'verify': return verificationCommand(root, args);
     case 'evidence': return evidenceCommand(root, args, gh ? { gh } : {});
     case 'pulse': return pulseCommand(root, args);
     case 'deployed': {

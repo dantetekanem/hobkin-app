@@ -33,6 +33,7 @@ import { checkChangeModels, recheckModels } from './proof-checks.mjs';
 import { isProofWorkOn, proofPass } from './proof-lane.mjs';
 import { reviewDue, reviewMessage, reviewView } from './review.mjs';
 import { fileSafetyWork } from './safety.mjs';
+import { offerVerification } from './verification/background.mjs';
 import { readSignals } from './signals.mjs';
 import {
   answerCancel, chosenProjects, currentRequest, declinedToday, DISCOVERY_EVERY_MS, followUsage, foldersLeft, hasWorkToShow, isGoal, issueMode, itemTree, landing, levels, nextDiscoveryAt, paths, pendingCancels,
@@ -241,6 +242,7 @@ export class WorkDirector {
     if (pause?.kind === 'day') this.askForAllowance(current, budget);
     // The survey may be about to retire this pick. Plan it again after the source checks, without waiting for reviews or merges.
     if (next && this.canBegin(next)) this.begin(next, budget, current);
+    offerVerification(this, plan);
   }
 
   canBegin(next) {

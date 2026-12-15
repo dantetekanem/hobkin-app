@@ -5,6 +5,7 @@
  * code blocks.
  */
 import { DEPLOY_WORDS, deployAnswer } from './answer.ts'
+import { normalizeStoredPropertyChecks, propertyStoryLine, propertyViolationWhy } from './property-evidence.ts'
 import { assessTestEvidence, runWords } from './test-evidence.ts'
 import { isOnPath } from './curate.ts'
 import type { BlindAction, BlindCheck, CodeShown, Fact, Graph, Level, ReviewNode, StoryWords, Triage, Unit, Units, Watch } from './types.ts'
@@ -126,7 +127,10 @@ const MODE_WORDS: Record<Triage['mode'], string> = {
 function storyVerdict(input: StoryInput) {
   const answer = deployAnswer(input.units.units, input.words?.answer)
   const { why } = assessTestEvidence(input.graph)
-  return { label: why && answer.deploy === 'safe' ? 'No deployment verdict' : DEPLOY_WORDS[answer.deploy], why: why ?? answer.why }
+  const propertyChecks = normalizeStoredPropertyChecks(input.graph.property_checks, input.graph.head, input.graph.head)
+  const violation = propertyViolationWhy(propertyChecks)
+  if (answer.deploy === 'safe' && (why || violation)) return { label: 'No deployment verdict', why: why ?? violation }
+  return { label: DEPLOY_WORDS[answer.deploy], why: why ?? answer.why }
 }
 
 function opening(input: StoryInput, items: Numbered[], title: (unit: Unit) => string): string[] {
@@ -159,6 +163,8 @@ function opening(input: StoryInput, items: Numbered[], title: (unit: Unit) => st
     '',
     `**Level: ${after.now}.** ${becomes} Reading time: about ${plural(minutes, 'minute')}.`,
   ]
+  const propertiesLine = propertyStoryLine(normalizeStoredPropertyChecks(graph.property_checks, graph.head, graph.head))
+  if (propertiesLine) lines.push('', `**Properties:** ${propertiesLine}`)
   if (units.attention.parts && units.attention.parts > 1) lines.push('', `This review is split into ${units.attention.parts} parts by entry point; each unit says which part it is in.`)
   const contradicted = triage.claims.filter((claim) => claim.status === 'contradicted')
   if (contradicted.length) lines.push('', `**Contradicted:** ${contradicted.map((claim) => `${claim.text}${claim.evidence ? ` (${claim.evidence})` : ''}`).join('; ')}.`)
@@ -292,6 +298,8 @@ function conclusion(input: StoryInput, items: Numbered[], title: (unit: Unit) =>
     ci.length ? `Tests passed in CI at this commit for ${unitsText(ci)}; hobkin did not run them.` : '',
   ].filter(Boolean)
   lines.push(`**Proof:** ${proof.join(' ')}`, '')
+  const propertiesLine = propertyStoryLine(normalizeStoredPropertyChecks(graph.property_checks, graph.head, graph.head))
+  if (propertiesLine) lines.push(`**Properties:** ${propertiesLine}`, '')
 
   const attention = items.filter((item) => item.unit.level !== 'safe')
   const watched = attention.flatMap((item) => (item.unit.watch === 'not assessed' ? [] : item.unit.watch.signals.map((signal) => `${signal.kind} \`${signal.name}\``)))

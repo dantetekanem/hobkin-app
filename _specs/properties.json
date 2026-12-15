@@ -1,0 +1,12 @@
+[
+  {
+    "id": "reports-paging",
+    "rule": "Opening a report keeps earlier reports visible and adds only the whole pages needed to show the selection.",
+    "engine": "hegel",
+    "adapter": "_specs/properties/reports-paging.mjs",
+    "files": ["ui/src/features/reports/paging.ts"],
+    "actions": ["next", "back", "last", "boundary", "missing"],
+    "cases": 32,
+    "steps": 8
+  }
+]

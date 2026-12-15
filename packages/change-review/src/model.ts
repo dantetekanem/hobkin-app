@@ -12,7 +12,7 @@ import { nodeLevelOf, type RiskSource } from './risk.ts'
 import type { NeedsFacts } from './needs.ts'
 import type { ScoutReport } from './scouts.ts'
 import { EVIDENCE_KINDS, LEVELS, NEED_CRITERIA, NEED_KINDS } from './types.ts'
-import type { Answered, HostedChecks, ChangedFile, Claim, ClaimStatus, Level, FileDiff, ModelCheck, NeedCriterion, NeedKind, NeedScore, NodeTest, Question, ReviewNode, RiskEvent, RunsFrom, Signal, StoryWords, TestRun, Triage, Unit, Watch, Zone } from './types.ts'
+import type { Answered, HostedChecks, ChangedFile, Claim, ClaimStatus, Level, FileDiff, ModelCheck, NeedCriterion, NeedKind, NeedScore, NodeTest, PropertyEvidence, Question, ReviewNode, RiskEvent, RunsFrom, Signal, StoryWords, TestRun, Triage, Unit, Watch, Zone } from './types.ts'
 
 /** A unit as curate drafted it, before any model words. */
 export type DraftUnit = Pick<Unit, 'id' | 'nodes' | 'grouping' | 'level' | 'title' | 'where' | 'what'>
@@ -34,6 +34,8 @@ export interface ReviewInput {
   context?: readonly ContextEntry[]
   /** What TLC said at this commit of the TLA+ models the change adds, edits or touches a file of: evidence, like a test that ran. */
   modelChecks?: readonly ModelCheck[]
+  /** Read-only exact-head property verification evidence, separate from tests and TLA+ model proofs. */
+  propertyChecks?: readonly PropertyEvidence[]
   hostedChecks?: HostedChecks
   ratingEvidence?: NeedsFacts['evidence']
   /** The zones the nodes name (spec 055), which the Reviewer may rename. */
@@ -198,6 +200,7 @@ interface RequestData {
   scouts?: ScoutSent[]
   context?: ContextEntry[]
   model_checks?: ModelCheck[]
+  property_checks?: PropertyEvidence[]
   hosted_checks?: HostedChecks
   rating_evidence?: NeedsFacts['evidence']
   test_code?: { path: string; side: 'base' | 'head'; code: { line: number; text: string }[] }[]
@@ -565,6 +568,9 @@ export function reviewRequest(input: ReviewInput): ReviewRequest {
     ...(context.length ? { context: context.slice(0, MAX_CONTEXT).map((entry) => contextSent(entry, input, cut)) } : {}),
     ...(input.modelChecks?.length
       ? { model_checks: input.modelChecks.map(({ spec, run, result, states, rules, unfired, models, broken, steps, message }) => ({ spec, run, result, states, rules, unfired, models, broken, steps, message })) }
+      : {}),
+    ...(input.propertyChecks?.length
+      ? { property_checks: input.propertyChecks.map(({ id, state, durationMs }) => ({ id, state, ...(durationMs == null ? {} : { durationMs }) })) }
       : {}),
     ...(input.source ? { test_code: changedTestCode(input, cut) } : {}),
     ...(input.hostedChecks ? { hosted_checks: input.hostedChecks } : {}),

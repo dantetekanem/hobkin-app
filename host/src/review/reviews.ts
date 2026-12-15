@@ -1696,7 +1696,11 @@ export class Reviews {
       const base = this.startFor(id, head)?.start
       return !this.controller.signal.aborted && !this.removing.has(id) && !this.closedOn(target) && (!head || head === review.change.head) && (!base || base === review.change.base)
     }
-    return assessments.present(target, review, files, open ? stillCurrent : null) ?? { ...review, story: review.story.filter((step) => step.kind !== 'walk').map(({ travel: _travel, ...step }) => step) }
+    const presented = assessments.present(target, review, files, open ? stillCurrent : null)
+    if (presented) return presented
+    const propertyNotices = assessments.propertyNotices?.(target, review.change.head) ?? []
+    const notices = propertyNotices.length ? [...new Set([...review.notices, ...propertyNotices])] : review.notices
+    return { ...review, notices, story: review.story.filter((step) => step.kind !== 'walk').map(({ travel: _travel, ...step }) => step) }
   }
 
   /**

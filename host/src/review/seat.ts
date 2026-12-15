@@ -32,6 +32,7 @@ import { githubApi, namedApi, readCodeHosts, type CodeHosts, type HostApi } from
 import { reviewCode, reviewMap } from './guide.ts'
 import { mergePlan, movedSince } from './landing.ts'
 import { checkerForReview, reviewModelChecks } from './model-checks.ts'
+import { reviewPropertyChecks } from './property-verification.ts'
 import { pullChecks, readCiStatus } from './pull-checks.ts'
 import { monitoringLines } from './ratings.ts'
 import { capOf, triesOf } from './rules.ts'
@@ -272,6 +273,13 @@ export function hostReviews(seat: ReviewSeat): Reviews {
   }
   // A pull request is reviewed on this Mac: in the user's clone of its repository, else in a clone of hobkin's own.
   const checkout = seat.gh ? pullCheckout({ root: seat.root, folders: () => projectFolders(seat.data()), gh: seat.gh, credentialHelper: ghCredentialHelper(), hostOf: hosts.hostOf }) : undefined
+  /** Synchronous Work project slug lookup for read-only exact-head property verification evidence. */
+  const propertySlugOf = (target: ReviewTarget): string | null => {
+    if (target.kind === 'change') return target.slug
+    if (target.host) return null
+    const repo = `${target.owner}/${target.repo}`.toLowerCase()
+    return seat.work()?.projects.find((project) => project.repo?.toLowerCase() === repo)?.slug ?? null
+  }
   // The change review of each finished change and each pull request asked for (spec 032): their own tests run in a
   // review worktree, and the Reviewer and the blind check go to the tiers. Only a live host runs it: the scripted one
   // runs no tests and asks no model.
@@ -282,6 +290,11 @@ export function hostReviews(seat: ReviewSeat): Reviews {
         explicitMerge,
         root: seat.root,
         repoOf,
+        propertyEvidence: (target, head) => {
+          const data = dataNow()
+          const slug = propertySlugOf(target)
+          return data && slug ? reviewPropertyChecks({ slug, head }, { data: () => data, log: seat.log }) : []
+        },
         ...(checkout ? { pullRepo: (target, head, say) => checkout.repoFor(target, head, say) } : {}),
         // A code host's own tree, for a repository too large to check out whole (entry 15).
         hostTree: hosts.treeOf,
@@ -303,7 +316,8 @@ export function hostReviews(seat: ReviewSeat): Reviews {
           const data = dataNow()
           const project = data ? await projectOfReview(data, request.target).catch(() => null) : null
           const checks = data ? reviewChecks(data, project) : 'again'
-          const result = await reviewChange({ ...request, model, modelChecks, checkModel: checkerForReview(request.target, seat.data), verifyCoverage: request.target.kind === 'change', ...(hostedChecks ? { hostedChecks } : {}), ...(checks === 'again' ? {} : { checks }), ...(monitoring ? { monitoring } : {}), ...(tries ? { ratingTries: tries } : {}) })
+          const propertyChecks = data && project ? reviewPropertyChecks({ slug: project, head: request.head }, { data: () => data, log: seat.log }) : []
+          const result = await reviewChange({ ...request, model, modelChecks, checkModel: checkerForReview(request.target, seat.data), verifyCoverage: request.target.kind === 'change', ...(propertyChecks.length ? { propertyChecks: { head: request.head, rows: propertyChecks } } : {}), ...(hostedChecks ? { hostedChecks } : {}), ...(checks === 'again' ? {} : { checks }), ...(monitoring ? { monitoring } : {}), ...(tries ? { ratingTries: tries } : {}) })
           for (const problem of result.problems) seat.log?.(`Change review at ${request.head.slice(0, 7)}: ${problem}`)
           // What it learned of the project's test files at this commit is kept by content, whatever the choice, so no
           // other reader runs it again. Without a project hobkin can name, nothing is kept.

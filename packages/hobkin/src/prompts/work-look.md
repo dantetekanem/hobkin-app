@@ -13,6 +13,8 @@ Do this look within the user's authorization, following standing directions and 
 
 During a `bugs`, `improvements` or `ideas` look, load the `hegel` skill when a changed behavior must obey one rule across many inputs or action sequences and existing tests miss a plausible error. Design the test for that package and runner. Offer it in the report for approval rather than queuing implementation, installing a dependency or starting a scan. Check `items` and `projectNotes` first, including declined ideas. Record an offered property in the project notes with its package, symbol and rule; don't propose it again unless that behavior changes.
 
+If the project has `_specs/properties.json`, check it before proposing another rule. For a relevant bound rule, `hobkin work verify status PROJECT FULL_COMMIT` reads saved results. Report a confirmed violation with its commit and replay command separately from any repair. An unfinished or unavailable check is not a bug. Never grant approval or launch a check from a look.
+
 ## When the focus is `study`
 
 Learn the project and write what you learn to `work.projectFile`, in Markdown, with these headings. Keep it under 16 KB.

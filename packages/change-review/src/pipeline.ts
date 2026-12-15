@@ -29,6 +29,7 @@ import { DEFAULT_RATING_TRIES, needsFacts, rateNeeds, type AskRatings } from './
 import { nodeTestsOf, removedTestsOf } from './node-tests.ts'
 import { callsFromChanged, packOrigins, runsFromOf, walkOrigin } from './origins.ts'
 import { progressFiles, trackProgress } from './progress.ts'
+import { normalizePropertyEvidence } from './property-evidence.ts'
 import { candidateTests, detectRunbooks, runProof, scanLinkHolds, type ProofRequest, type ProofResult, type RunbookOverride, type TestCandidate } from './proof.ts'
 import { addedParts, carryWords, reshapeMap } from './reshape.ts'
 import { applyRiskEvents, compatibleInternalCallShape, type RejectedEvent } from './risk.ts'
@@ -53,6 +54,7 @@ import type {
   ModelChecker,
   Origin,
   Progress,
+  PropertyVerification,
   Answered,
   NotRated,
   ReviewNeeds,
@@ -98,6 +100,8 @@ export interface ReviewChangeOptions {
    */
   modelChecks?: readonly ModelCheck[]
   checkModel?: ModelChecker
+  /** Read-only exact-head property verification evidence, separate from tests and TLA+ model proofs. */
+  propertyChecks?: PropertyVerification
   /** Read-only hosted checks; only results matching this review's exact head are usable. */
   hostedChecks?: HostedChecks
   /**
@@ -486,6 +490,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     : checks.headSha !== head || checks.checks.some((check) => check.headSha !== head)
       ? { ...checks, status: 'unknown', checks: [], reason: 'Hosted checks do not all match the reviewed head.' }
       : checks
+  const propertyChecks = normalizePropertyEvidence(options.propertyChecks, head)
   const checksMode: ChecksMode = options.checks ?? 'again'
   const config = options.config ?? DEFAULT_CONFIG
   const signal = options.signal ?? new AbortController().signal
@@ -650,6 +655,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     hostedChecks,
     ...(held.size ? { heldBases: [...held] } : {}),
     model_checks: modelChecks,
+    ...(propertyChecks.length ? { property_checks: propertyChecks } : {}),
     nodes: list,
     edges,
     coverage: { truncated: scan.coverage.truncated, notes: scan.coverage.notes },
@@ -998,7 +1004,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     }
     // The author's own words go with it, from the description the review was read with (spec 086).
     const described = meta.description.body ? { description: meta.description.body } : {}
-    const request = reviewRequest({ source, hostedChecks, ratingEvidence, triage, ...described, files: meta.files, diffs, onlyUnread, nodes: applied.nodes, units: units.units, code, context, modelChecks, ...(zones?.length ? { zones } : {}), ...(options.monitoring?.length ? { monitoring: options.monitoring } : {}), ...(large ? { large } : {}), ...(scouts ? { scouts } : {}) })
+    const request = reviewRequest({ source, hostedChecks, ratingEvidence, triage, ...described, files: meta.files, diffs, onlyUnread, nodes: applied.nodes, units: units.units, code, context, modelChecks, ...(propertyChecks.length ? { propertyChecks } : {}), ...(zones?.length ? { zones } : {}), ...(options.monitoring?.length ? { monitoring: options.monitoring } : {}), ...(large ? { large } : {}), ...(scouts ? { scouts } : {}) })
     problems.push(...request.cut.map((cut) => `Left out of what the Reviewer read: ${cut}`))
     const kindAdvice = proofOnly ? '\nThe separate committed coverage verification accepted this proof-only change. Classify it as state-machine, not feature or unclear; assess all scores, safety and missing proof independently.' : ''
     const asked = await attempt(() => model({ pass: 'review', system: request.system + kindAdvice, prompt: request.prompt, signal }))

@@ -15,6 +15,7 @@ import { changeModels, specName } from './proofs.mjs';
 import { heldByItsGrade, landingList, ratingWords, weighedRows } from './reads.mjs';
 import { readMode, readProject, retryItem, updateItem } from './store.mjs';
 import { readUnmerged } from './unmerged.mjs';
+import { fullHead, readVerification } from './verification/evidence.mjs';
 import { holdProject, isReadinessWork, prepareProjects, readinessOf, readYolo, settleSwitches, yoloOnProject } from './yolo.mjs';
 import { FLOOR_RULES, floorsOf, RULE_DEFAULTS, rulesOf } from './yolo-rules.mjs';
 import { defaultPullGh, mergeOwnPull, pullCandidates, PULLS_OFF, pullSurveyHolds, signedInUser } from './yolo-pulls.mjs';
@@ -184,7 +185,25 @@ function* decisionHolds(scores, { unit, base, now }) {
   }
 }
 
-export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = null, row, item, unit = {}, models = [], unmodeled = [], proof = null, ownReadiness = false, rules = { ...RULE_DEFAULTS, lowestRate: yolo.rate }, now = Date.now() }) {
+/** Confirmed property violations bound to this exact full commit SHA. Never holds pending, running, stalled, interrupted, unavailable, passed, or other revisions. */
+function violatedProperties(properties, head) {
+  if (!fullHead(head)) return [];
+  let rows;
+  if (Array.isArray(properties)) rows = properties;
+  else if (properties && typeof properties === 'object' && properties.head === head && Array.isArray(properties.rows)) rows = properties.rows;
+  else return [];
+  const seen = new Set();
+  const violated = [];
+  for (const row of rows) {
+    const id = typeof row?.id === 'string' ? row.id.trim() : '';
+    if (!id || row?.state !== 'violated' || seen.has(id)) continue;
+    seen.add(id);
+    violated.push({ id });
+  }
+  return violated;
+}
+
+export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = null, row, item, unit = {}, models = [], unmodeled = [], properties = [], proof = null, ownReadiness = false, rules = { ...RULE_DEFAULTS, lowestRate: yolo.rate }, now = Date.now() }) {
   if (proof) {
     yield asks(`it is proof work, which lands once hobkin's own checks pass: ${proof}`);
     return;
@@ -223,6 +242,7 @@ export function* holdsOf({ yolo, on, project, readiness, landable, leftOut = nul
   // A broken model is a floor, said before the proof score of 3 it leaves.
   for (const model of [...models.filter(({ state }) => state === 'broken'), ...models.filter(({ state }) => !['broken', 'holds'].includes(state))]) yield asks(modelWords[model.state](model));
   for (const machine of unmodeled) yield asks(`it changes ${machine.name}, a state machine no model covers yet`);
+  for (const property of violatedProperties(properties, unit?.sha)) yield asks(`its property ${property.id} is violated at this commit`);
   if (current) {
     yield* decisionHolds(scores, { unit, base: item.review?.base ?? null, now });
     for (const floor of scores.floors) yield asks(`${floor.criterion} scored ${floor.score}, under ${floor.needs}`, FLOOR_RULES[floor.criterion]);
@@ -376,8 +396,9 @@ export function landingReasons(root) {
 }
 
 /** What `whyItAsks` reads of one waiting row, with the models covering it apart, as the pass and YOLO mode's report read it. */
-export function askedOf(root, { yolo, landing, row, item, unit, now = Date.now() }) {
+export function askedOf(root, { yolo, landing, row, item, unit, now = Date.now(), readProperties = readVerification }) {
   const key = `${row.slug}:${row.item}`;
+  const properties = fullHead(unit?.sha) ? { head: unit.sha, rows: readProperties(root, row.slug, unit.sha) } : { head: null, rows: [] };
   const asked = {
     yolo,
     on: yoloOnProject(root, row.slug),
@@ -389,6 +410,7 @@ export function askedOf(root, { yolo, landing, row, item, unit, now = Date.now()
     item,
     unit,
     unmodeled: unmodeledIn(readMachines(root, row.slug)?.machines, unit),
+    properties,
     proof: proofWaitOf(root, row.slug, item, unit),
     ownReadiness: isReadinessWork(root, row.slug, item),
     rules: rulesOf(root, row.slug),
@@ -405,7 +427,7 @@ export const waitingToMerge = (root, now) => [...weighedRows(root, now), ...pull
  * `gh` reaches the code host. While YOLO mode is on it also files the readiness work of any project that has none yet. A pull request whose
  * merge commit the host did not say hands on no deploy, so that merge is asked about like any other.
  */
-export async function yoloPass(root, { now = Date.now(), handOff, gh = defaultPullGh, only = null } = {}) {
+export async function yoloPass(root, { now = Date.now(), handOff, gh = defaultPullGh, only = null, readProperties = readVerification } = {}) {
   // From the first pass on, each project's switch is written down, so one taken on Work later starts off.
   settleSwitches(root);
   const yolo = readYolo(root);
@@ -420,7 +442,7 @@ export async function yoloPass(root, { now = Date.now(), handOff, gh = defaultPu
   const user = () => (signedIn ??= signedInUser(gh));
   for (const { row, item, unit } of waitingToMerge(root, now)) {
     if (only && !only.some(wake => wake.slug === row.slug && wake.item === item.id && wake.head === unit?.sha)) continue;
-    const { asked, models } = askedOf(root, { yolo, landing, row, item, unit, now });
+    const { asked, models } = askedOf(root, { yolo, landing, row, item, unit, now, readProperties });
     if ((mergedOn.get(row.slug) ?? 0) >= asked.rules.mergesAPass) continue;
     if (whyItAsks({ ...asked, models })) {
       askForModel(root, { asked, models, now });

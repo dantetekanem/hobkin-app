@@ -109,7 +109,7 @@ export function parseArguments(args) {
   let namedWork = false;
   while (values.length) {
     const flag = values.shift();
-    if (options.command === 'work' && !options.args.length && !flag.startsWith('-')) namedWork = isNamedWork([flag, ...values]) || ['project', 'discover', 'setup', 'goal', 'change', 'metrics', 'try', 'build', 'checks', 'safety', 'pulse'].includes(flag);
+    if (options.command === 'work' && !options.args.length && !flag.startsWith('-')) namedWork = isNamedWork([flag, ...values]) || ['project', 'discover', 'setup', 'goal', 'change', 'metrics', 'try', 'build', 'checks', 'safety', 'verify', 'pulse'].includes(flag);
     if (namedWork && options.args[0] === 'change' && flag === '--note' && values.length) options.args.push(flag, values.shift());
     else if (flag === '--home' && values[0] && !values[0].startsWith('-')) {
       if(yoloControl&&options.explicitRoot)throw Error('Invalid or duplicate --home.');
