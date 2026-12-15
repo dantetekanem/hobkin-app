@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { AudioLines, Brain, History, Moon, Settings2, Sun } from 'lucide-react'
+import { Brain, History, Moon, Settings2, Sun } from 'lucide-react'
 import { Mark } from '@/components/Mark.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
@@ -31,9 +31,6 @@ export function ChatHeader() {
   const settingsOpen = useView((view) => view.screen === 'settings')
   const mindOpen = useView((view) => view.screen === 'mind')
   const hasHost = useHasHost()
-  const voiceEnabled = useVoice((state) => state.enabled)
-  const voiceOpen = useVoice((state) => state.open)
-  const toggleVoice = useVoice((state) => state.toggle)
   const loadVoiceConfig = useVoice((state) => state.loadConfig)
   useEffect(() => {
     if (hasHost) void loadVoiceConfig()
@@ -63,27 +60,6 @@ export function ChatHeader() {
         ) : null}
       </div>
       <div data-tauri-drag-region className="flex-1 self-stretch" />
-      {voiceEnabled ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={toggleVoice}
-                aria-label="Voice mode"
-                aria-pressed={voiceOpen}
-                className={round(voiceOpen)}
-              />
-            }
-          >
-            <AudioLines className="size-4" aria-hidden="true" />
-          </TooltipTrigger>
-          <TooltipContent>
-            Voice mode <Kbd>⌃⌘E</Kbd>
-          </TooltipContent>
-        </Tooltip>
-      ) : null}
       {/* Hobkin's mind: the main agent at work, on the canvas beside the chat. */}
       <Tooltip>
         <TooltipTrigger

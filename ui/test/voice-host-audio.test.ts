@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { useView } from '../src/app/view-store.ts'
 import { useGrids } from '../src/app/grid-store.ts'
 import { gridsFromPairs } from '../src/app/grids.ts'
@@ -9,6 +10,9 @@ import { registerActiveReviewSession } from '../src/features/review/state/live-s
 import { shownPlaces } from '../src/features/review/state/cursor.ts'
 import { agentDraftOf, changeAgentDraft } from '../src/features/work/use-agent-draft.ts'
 import { VoiceAudioEngine } from '../src/features/voice/audio.ts'
+import { Dictation, insertSpeech } from '../src/features/voice/dictation.ts'
+import { toggleDictation, useDictation } from '../src/features/voice/dictation-window.ts'
+import { useChat } from '../src/features/chat/chat-store.ts'
 import { localVoiceAgent, prepareVoiceForReload, resolveVoiceHostAddress, restoreVoiceAfterReload, useVoice } from '../src/features/voice/store.ts'
 import { clearCachedHostAddress, getCachedHostAddress, getLiveHostAddress, hostStore, startHostConnection } from '../src/lib/host/client.ts'
 import { memoryStorage } from '../src/features/review/state/memory.ts'
@@ -298,6 +302,123 @@ test('only sustained speech during actual assistant playback triggers a local ba
   } finally { audio.stop(); fixture.restore() }
 })
 
+test('long dictation transcribes in order across pauses, stops the mic before the last result and keeps every word editable', async () => {
+  const f = audioFixture()
+  const clips: number[] = [], words: string[] = []
+  const results: ((text: string) => void)[] = []
+  const session = new Dictation({
+    ready: async () => {},
+    transcribe: async (audio) => {
+      clips.push(audio.byteLength)
+      return new Promise<string>(resolve => results.push(resolve))
+    },
+    insert: text => { words.push(text) },
+    changed() {},
+  })
+  try {
+    await session.start()
+    const ctx = Context.latest
+    const speak = (seconds: number, level: number) => {
+      for (let i = 0; i < seconds * 25; ++i) ctx.frame(level)
+    }
+    speak(15, 0.1); speak(1, 0)
+    assert.equal(clips.length, 1, 'a pause yields an interim transcript without ending the recording')
+    assert.equal(session.phase, 'recording')
+    speak(35, 0.1)
+    session.stop()
+    assert.equal(f.tracks[0]!.stopped, 1)
+    assert.equal(session.phase, 'transcribing')
+    assert.equal(clips.length, 1, 'only one request at a time')
+    for (const text of ['Start.', 'Middle.', 'End.']) {
+      results.shift()!(text)
+      await new Promise<void>(resolve => setImmediate(resolve))
+    }
+    assert.equal(clips.reduce((a, b) => a + b, 0), 51 * 32_000)
+    assert.ok(clips.every(bytes => bytes <= 30 * 32_000))
+    assert.deepEqual(words, ['Start.', 'Middle.', 'End.'])
+    assert.equal(session.phase, 'idle')
+  } finally { session.discard(); f.restore() }
+})
+
+test('slow transcription stops capture at four outstanding clips without losing the uncut tail', async () => {
+  const f = audioFixture(), words: string[] = []
+  let release!: () => void
+  const busy = new Promise<void>(done => { release = done })
+  let total = 0
+  const session = new Dictation({
+    ready: async () => {},
+    transcribe: async audio => { await busy; total += audio.byteLength; return 'word' },
+    insert: text => { words.push(text) }, changed() {},
+  })
+  try {
+    await session.start()
+    // Force quietest-frame splits one second before the end of each 28 s interval.
+    let frames = 0
+    while (session.phase === 'recording' && frames < 120 * 25) {
+      Context.latest.frame(++frames % (27 * 25) === 0 ? 0 : 0.1)
+    }
+    assert.equal(session.phase, 'transcribing')
+    assert.equal(f.tracks[0]!.stopped, 1)
+    release()
+    await new Promise<void>(done => setImmediate(done))
+    assert.equal(session.phase, 'idle')
+    assert.equal(total, frames * 1280)
+    assert.equal(words.length, 5)
+  } finally { release(); session.discard(); f.restore() }
+})
+
+test('dictation preserves an in-flight edit, replaces only the initial selection and continues before the suffix', () => {
+  const selection = { text: 'Before here after', start: 7, end: 11 }
+  const first = insertSpeech(selection, selection.text, '  one  ')
+  assert.equal(first.text, 'Before one after')
+  assert.equal(insertSpeech(first, first.text, 'two.').text, 'Before one two. after')
+  assert.equal(insertSpeech(first, 'I edited this!', 'two.').text, 'I edited this! two.')
+  assert.equal(insertSpeech(selection, 'Draft\n', 'Next line.').text, 'Draft\nNext line.')
+  assert.equal(insertSpeech(selection, '', 'a'.repeat(40_000)).text.length, 40_000)
+})
+
+test('dictation can be stopped during startup, retries the same clip without reopening the mic and ignores discarded results', async () => {
+  const f = audioFixture(), words: string[] = []
+  let ready!: () => void, resolve!: (text: string) => void
+  const clips: ArrayBuffer[] = []
+  const session = () => new Dictation({
+    ready: () => new Promise<void>(done => { ready = done }),
+    transcribe: async audio => {
+      clips.push(audio)
+      if (clips.length === 1) throw new Error('offline')
+      return new Promise<string>(done => { resolve = done })
+    },
+    insert(text) { words.push(text) }, changed() {},
+  })
+  const cancelled = session(), recording = session(), silent = session()
+  try {
+    const opening = cancelled.start()
+    cancelled.stop(); ready(); await opening
+    assert.equal(f.tracks.length, 0)
+    const waiting = recording.start()
+    ready(); await waiting
+    for (let i = 0; i < 25; i++) Context.latest.frame(0.1)
+    recording.stop()
+    await new Promise<void>(done => setImmediate(done))
+    assert.equal(recording.phase, 'retry')
+    assert.equal(f.tracks[0]!.stopped, 1)
+    recording.retry()
+    assert.equal(clips.length, 2)
+    assert.equal(clips[0], clips[1])
+    assert.equal(f.tracks.length, 1)
+    recording.discard()
+    resolve('Must not enter a new draft.')
+    await new Promise<void>(done => setImmediate(done))
+    assert.deepEqual(words, [])
+    const starting = silent.start()
+    ready(); await starting
+    for (let i = 0; i < 25; i++) Context.latest.frame(0)
+    silent.stop()
+    assert.equal(clips.length, 2)
+    assert.equal(silent.phase, 'idle')
+  } finally { cancelled.discard(); recording.discard(); silent.discard(); f.restore() }
+})
+
 class Socket {
   static OPEN = 1
   static made: Socket[] = []
@@ -419,6 +540,103 @@ test('voice follows the main hello, invalidates only a failed hint, and tears do
   } finally {
     useVoice.getState().end(); release?.(); useVoice.setState(prior, true); hostStore.setState(priorHost, true)
     unregister(); stop(); useView.setState(priorView, true); reviewMemory.setState(priorMemory, true); Socket.made = []; restore.reverse().forEach((undo) => undo()); f.restore()
+  }
+})
+
+test('trusted V and the mic target one editable draft over local HTTP, even with conversational voice disabled', async () => {
+  const f = audioFixture(), home = '/fixture-home', id = 'acbd1234', agent = `hobkin:${id}`
+  const requests: string[] = []
+  let releaseText!: () => void
+  const text = new Promise<void>(done => { releaseText = done })
+  const server = createServer(async (req, res) => {
+    assert.equal(req.url, '/voice/dictation')
+    assert.equal(req.headers.authorization, `Bearer ${first.token}`)
+    assert.equal(req.headers['x-hobkin-home'], encodeURIComponent(home))
+    requests.push(req.method!)
+    if (req.method === 'HEAD') return res.writeHead(204).end()
+    assert.equal(req.headers['content-type'], 'application/octet-stream')
+    let bytes = 0
+    for await (const chunk of req) bytes += chunk.length
+    assert.equal(bytes, 32_000)
+    await text
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ text: 'Write this.' }))
+  })
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const url = `ws://127.0.0.1:${address.port}`
+  const prior = useVoice.getState(), host = hostStore.getState(), view = useView.getState(), chat = useChat.getState()
+  const restore = [override(globalThis, 'location', new URL(`http://localhost/?host=${address.port}`)), override(globalThis, 'sessionStorage', memoryStorage()),
+    override(globalThis, 'WebSocket', Socket), override(globalThis, '__HOBKIN_HOST__', () => ({ ...first, url }))]
+  const page = Object.assign(new EventTarget(), { hidden: false, activeElement: null, querySelectorAll: () => [],
+    querySelector: () => ({ getClientRects: () => [{}], closest: () => null, selectionStart: 5, selectionEnd: 5, focus() {} }) }) as unknown as Document
+  const phase = (expected: string) => new Promise<void>(done => {
+    if (useDictation.getState().phase === expected) return done()
+    const off = useDictation.subscribe(state => { if (state.phase === expected) { off(); done() } })
+  })
+  const release = startHostConnection()
+  let main: Socket | undefined
+  try {
+    await new Promise<void>(done => setImmediate(done))
+    main = Socket.made.at(-1)!
+    await main.open()
+    main.receive({ type: 'hello', home, protocol: 1, owner: { state: 'live' } })
+    const hobkin = { id, title: 'Fixture agent', cwd: '/fixture', engine: { kind: 'tier', tier: 'mid' }, state: 'waiting', turns: 0,
+      run: null, last: null, waiting: null, createdAt: '' } as const
+    hostStore.setState({ snapshotReady: true, snapshot: { connection: 'connected', hobkins: [hobkin] } })
+    useView.setState({ screen: 'agent', openAgent: agent, veil: null, spotlight: false })
+    useVoice.setState({ open: false, enabled: false })
+    changeAgentDraft(agent, 'Draft')
+    assert.equal(toggleDictation(agent, new Event('click'), page), false)
+    assert.equal(toggleDictation('hobkin:dcba4321', 'native', page), false)
+    assert.equal(toggleDictation(agent, { isTrusted: true }, page), true)
+    await phase('recording')
+    assert.equal(f.tracks.length, 1)
+    for (let i = 0; i < 25; ++i) Context.latest.frame(0.1)
+    assert.equal(toggleDictation(agent, 'native', page), true)
+    assert.equal(f.tracks[0]!.stopped, 1)
+    changeAgentDraft(agent, 'Edited')
+    useView.setState({ screen: 'home', openAgent: null })
+    releaseText()
+    await phase('idle')
+    assert.equal(agentDraftOf(agent), 'Edited Write this.')
+    assert.equal(useChat.getState().draft.text, chat.draft.text)
+    assert.equal(toggleDictation('main', 'native', page), true)
+    await phase('recording')
+    for (let i = 0; i < 25; ++i) Context.latest.frame(0.1)
+    useVoice.setState({ open: true })
+    assert.equal(f.tracks[1]!.stopped, 1, 'opening E releases the dictation mic')
+    await phase('idle')
+    assert.equal(useChat.getState().draft.text, 'Write this.')
+    assert.equal(useChat.getState().outbox, chat.outbox)
+    assert.equal(Socket.made.at(-1), main)
+    assert.deepEqual(requests, ['HEAD', 'POST', 'HEAD', 'POST'])
+
+    useVoice.setState({ open: false })
+    useView.setState({ screen: 'agent', openAgent: agent })
+    // The main input is still usable beside an agent until a split covers it.
+    assert.equal(toggleDictation('main', { isTrusted: true }, page), true)
+    await phase('recording')
+    assert.equal(useDictation.getState().target, 'main')
+    useChat.getState().change({ type: 'editor-toggled' })
+    assert.equal(f.tracks[2]!.stopped, 1, 'the mic cannot stay open behind the full editor')
+    await phase('idle')
+    useChat.getState().change({ type: 'editor-toggled' })
+
+    assert.equal(toggleDictation(agent, 'native', page), true)
+    await phase('recording')
+    for (let i = 0; i < 25; ++i) Context.latest.frame(0.1)
+    hostStore.setState({ epoch: hostStore.getState().epoch + 1 })
+    assert.equal(f.tracks[3]!.stopped, 1)
+    assert.equal(useDictation.getState().phase, 'idle')
+    assert.equal(agentDraftOf(agent), 'Edited Write this.')
+    assert.deepEqual(requests.slice(4), ['HEAD', 'HEAD'], 'a changed host cannot receive the old recording')
+  } finally {
+    releaseText(); release(); await main?.closed
+    server.close(); changeAgentDraft(agent, '')
+    useDictation.setState({ target: null, phase: 'idle' }, true)
+    useVoice.setState(prior, true); hostStore.setState(host, true); useView.setState(view, true); useChat.setState(chat, true)
+    Socket.made = []; restore.reverse().forEach(undo => undo()); f.restore()
   }
 })
 

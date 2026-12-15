@@ -4,6 +4,7 @@ import { settleDecision } from 'hobkin/src/cli/decisions.mjs'
 import { isObject as remoteRecord } from '#shared/remote/canonical.ts'
 import { RemoteIdentity, type RemoteProtectedStore } from './remote/identity.ts'
 import { RemoteOwnerControl, remoteVoiceOwnerHttp } from './remote/access.ts'
+import { dictationHttp } from './voice/dictation.ts'
 import { visibleMetadata } from './remote/principal.ts'
 import { requireLivePrincipal, type RemoteVoicePrincipal } from './remote/leases.ts'
 import {workYoloSettingsHttp} from './work-yolo-settings-http.ts'
@@ -2341,6 +2342,12 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     },
   })
 
+  const serveDictation = dictationHttp({
+    token,
+    home: root,
+    origins: options.origins ?? [APP_ORIGIN, ...(dev ? [DEV_UI_ORIGIN] : [])],
+  })
+
   const hello = (): HelloMessage => ({
     type: 'hello',
     protocol: PROTOCOL_VERSION,
@@ -2506,6 +2513,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       serveWorkflows(request,response) ||
       serveRoutineTiming(request,response) ||
       serveRemoteOwner(request,response) ||
+      serveDictation(request, response) ||
       serveVoicePreferences(request, response) ||
       serveReminderOperator(request, response) ||
       serveUiPreferences(request, response) ||
@@ -2686,6 +2694,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
         await customTheme.close()
         await owner.close()
         await server.close()
+        await serveDictation.close()
         removeHostFile(root)
       })()
       return closing

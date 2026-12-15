@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type RefObject } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useView } from '@/app/view-store.ts'
+import { DictationButton, DictationStatus, useDictating } from '@/features/voice/DictationButton.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { useHost } from '@/lib/host/index.ts'
 import { executionKey, executionTargets } from '../work/actions.ts'
@@ -84,13 +85,14 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
   )
   const execution = useExecution()
   const stopping = main !== undefined && execution.pending[executionKey(main, 'stop')] === true
-  const canSend = ready && canSendDraft({ text, attachments })
+  const dictating = useDictating('main')
+  const canSend = !dictating && ready && canSendDraft({ text, attachments })
   // What the user sent that waits for the running turn, shown above the input until the model reads it.
   const queued = useMemo(() => sent.flatMap((entry) => (entry.queue ? [{ key: String(entry.id), queue: entry.queue, text: entry.text || imagesLine(entry.images ?? 0) }] : [])), [sent])
   // The last turn is one the user stopped and nothing has started since, so Enter in an empty message continues it.
   const stoppedTurn = useHost((state) => state.snapshot.mainStopped ?? null)
   const stopped = ready && !turnRunning && stoppedTurn !== null
-  const list = ready ? slashList(text, commands, slash) : null
+  const list = ready && !dictating ? slashList(text, commands, slash) : null
   // The report the next message is about, chosen with r on a report.
   const report = useReportReply((reply) => reply.report)
   const dropReport = useReportReply((reply) => reply.clear)
@@ -166,6 +168,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.defaultPrevented) return
+    if (dictating && event.key === 'Enter' && !event.shiftKey) return event.preventDefault()
     const element = event.currentTarget
     const plain = !event.metaKey && !event.ctrlKey && !event.altKey
     const used = () => event.preventDefault()
@@ -260,6 +263,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
               }}
             >
               <AnimatePresence initial={false}>{report ? <ReportChip key={`${report.kind ?? 'report'}:${report.id}`} title={report.title} id={report.id} kind={report.kind??'report'} onDrop={dropReport} /> : null}</AnimatePresence>
+              <DictationStatus target="main" />
               <QuoteChips target="main" />
               <AttachmentTray attachments={attachments} onRemove={detach} />
               <div className="flex items-end gap-1">
@@ -270,6 +274,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
                   autoCapitalize="off"
                   ref={input}
                   data-chat-draft-target="main:main"
+                  data-dictation={ready ? 'main' : undefined}
                   data-chat-draft-writable={ready}
                   value={text}
                   onChange={(event) => change({ type: 'typed', text: event.target.value })}
@@ -289,11 +294,12 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
                   {...(list ? { role: 'combobox', 'aria-expanded': true, 'aria-controls': listId, 'aria-autocomplete': 'list' as const } : {})}
                   aria-activedescendant={list && list.selected !== null ? slashRowId(listId, list.selected) : undefined}
                   className={cn(
-                    'scroll-quiet min-h-8 flex-1 resize-none self-center bg-transparent pt-[7px] pb-px pl-1 text-[15px] leading-snug outline-none placeholder:text-muted-foreground',
+                    'scroll-quiet min-h-8 min-w-0 flex-1 resize-none self-center bg-transparent pt-[7px] pb-px pl-1 text-[15px] leading-snug outline-none placeholder:text-muted-foreground',
                     !ready && 'cursor-default',
                   )}
                   style={{ maxHeight: MAX_INPUT_HEIGHT }}
                 />
+                <DictationButton target="main" disabled={!ready} />
                 <SendButton turnRunning={turnRunning} canSend={canSend} stopping={stopping} onStop={() => stop()} onSendKey={runSendKey} />
               </div>
             </form>

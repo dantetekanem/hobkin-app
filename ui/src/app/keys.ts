@@ -8,6 +8,7 @@ import { promptPress, talkBoxOf, useAgentPrompt } from '@/features/chat/prompt-t
 import { agentGroups } from '@/features/hobkins/list.ts'
 import { useNewHobkin } from '@/features/hobkins/store.ts'
 import { toggleMind } from '@/features/main-agent/route.ts'
+import { toggleDictation } from '@/features/voice/dictation-window.ts'
 import { useVoice } from '@/features/voice/store.ts'
 import { useNerdStats } from '@/features/settings/nerd-stats-store.ts'
 import { useSettings } from '@/features/settings/store.ts'
@@ -15,7 +16,7 @@ import { pressEndOf } from '@/features/work/end-agent.ts'
 import { focusAgentsDock } from './AgentsDock.tsx'
 import { answerNext, nextAgentQuestion, runningAgents } from './running-agents.ts'
 import { besideAgent, keyboardHomeFor, resolveEscape, resolveKey, type KeyAction, type KeyContext, type Zone } from './key-map.ts'
-import { inOverlay, installFrameKeys, overlayOpen } from './key-page.ts'
+import { inOverlay, installFrameKeys } from './key-page.ts'
 import { travel } from './location.ts'
 import { inMenu, walkScreens, type ScreenId } from './screens.ts'
 import { useView } from './view-store.ts'
@@ -94,18 +95,6 @@ function contextOf(target: EventTarget | null): KeyContext {
     board: safely(() => boardAt(target), null),
     canvasShowing: safely(() => canvasShowingNow(), null),
   }
-}
-
-/** Both paths require the same visible recipient, never the outgoing chat during a page transition. */
-function toggleAgentVoice(target: string | null, gesture: KeyboardEvent | 'native'): boolean {
-  if (!target || (gesture !== 'native' && !gesture.isTrusted)) return false
-  const voice = useVoice.getState()
-  if (!voice.agent) {
-    const form = document.querySelector<HTMLElement>(`[data-voice-composer="${CSS.escape(target)}"]:not([inert] *)`)
-    if (!form?.getClientRects().length || overlayOpen(document)) return false
-  }
-  void voice.toggleAgent(target, gesture)
-  return true
 }
 
 /** Does what the map asked. False when there was nothing to do it with, so the key keeps its usual meaning. */
@@ -215,8 +204,8 @@ function perform(action: KeyAction, event?: KeyboardEvent): boolean {
     case 'toggle-mind':
       toggleMind()
       return true
-    case 'toggle-agent-voice':
-      return event ? toggleAgentVoice(view.openAgent, event) : false
+    case 'toggle-dictation':
+      return event ? toggleDictation(view.screen === 'agent' ? view.openAgent : 'main', event) : false
     case 'toggle-voice':
       useVoice.getState().toggle()
       return true
@@ -294,12 +283,13 @@ export function useFrameKeys(): void {
     }
   }, [agent])
   const grid = useShownGrid()
-  const voiceTarget = grid ? null : agent
+  // Keep the existing AppKit V channel so installed shells also reach the main draft.
+  const voiceTarget = grid ? null : agent ?? 'main'
   useEffect(() => {
     if (!voiceTarget || !inMacWindow()) return
     const receiver = new Channel<void>()
     // Capture the original recipient. A delayed native press must not start the next agent.
-    receiver.onmessage = () => { toggleAgentVoice(voiceTarget, 'native') }
+    receiver.onmessage = () => { toggleDictation(voiceTarget, 'native') }
     void invoke('agent_voice_key', { receiver }).catch(() => {})
     return () => {
       receiver.onmessage = () => {}

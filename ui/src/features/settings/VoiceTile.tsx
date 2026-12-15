@@ -132,8 +132,8 @@ export function VoiceTile() {
               <Kbd>⌃⌘E</Kbd>
             </div>
             <p className="text-[12.5px] text-muted-foreground">
-              Use <Kbd>⌃⌘E</Kbd> or the voice button for general voice. In one local agent’s chat, press <Kbd>⌃⌘V</Kbd> for Voice over.
-              Both use Gemini Live and stop the microphone when closed.
+              Press <Kbd>⌃⌘E</Kbd> to talk with Gemini Live. To dictate without sending, press <Kbd>⌃⌘V</Kbd> or click the microphone beside your message. Press again to stop.
+              Dictation runs locally with Hex and Whisper Large v3 Turbo, even when Voice mode is off.
             </p>
           </div>
           <label className="flex items-center gap-2 text-[13px] font-medium">

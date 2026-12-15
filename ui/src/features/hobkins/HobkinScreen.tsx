@@ -90,8 +90,8 @@ import { useNewHobkin } from './store.ts'
 import { useShownGrid } from '@/app/grid-store.ts'
 import { GridPages } from './GridPages.tsx'
 import { usePane } from './pane.ts'
-import { AgentVoicePanel } from '@/features/voice/AgentVoicePanel.tsx'
-import { localVoiceAgent, useVoice } from '@/features/voice/store.ts'
+import { DictationButton, DictationStatus, useDictating } from '@/features/voice/DictationButton.tsx'
+import { localVoiceAgent } from '@/features/voice/store.ts'
 import { useVoicePaneRef } from '@/features/voice/VoiceOverlay.tsx'
 import { KEPT_PAGES, keptPage, keptPagesOn, useKeptPage, useShownPage } from './page-store.ts'
 import { clearConfirmation, holdConfirmation, refuse, useConfirmation, useRefused, useSentNotes } from './sent-notes.ts'
@@ -845,7 +845,7 @@ function WorkingLine({ run }: { run: string | null }) {
  */
 interface TalkProps {
   id: string
-  /** One visible chat, with or without its browser. Grids and retained pages never host a call. */
+  /** Only one visible chat can own a dictation, with or without its browser. */
   single?: boolean
   split: boolean
   /** What the user sent from the page, and the message on its way now: what waits for the turn in flight shows above the box. */
@@ -868,19 +868,8 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
   const agent = hobkinAgentId(id)
   const images = useAgentImageInput(agent, !hobkin?.machine)
   const [draft, setDraft] = useAgentDraft(agent)
-  const voiceEpoch = useHost((host) => single && localVoiceAgent(host, id) ? host.epoch : null)
-  const configEpoch = useVoice((voice) => voice.configHostEpoch)
-  const voicing = useVoice((voice) => Boolean(single && voice.agent?.id === id))
-  useEffect(() => {
-    if (voiceEpoch !== null && voiceEpoch !== configEpoch) void useVoice.getState().loadConfig()
-  }, [voiceEpoch, configEpoch])
-  useLayoutEffect(() => {
-    if (!single) return
-    return () => {
-      const voice = useVoice.getState()
-      if (voice.agent?.id === id) voice.end()
-    }
-  }, [single, id])
+  const local = useHost(host => Boolean(single && localVoiceAgent(host, id)))
+  const dictating = useDictating(agent)
   const [problem, setProblem] = useState<string | null>(null)
   /** What a /model or /effort line did, under the box. */
   const [said, setSaid] = useState<string | null>(null)
@@ -896,23 +885,17 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
   const name = hobkin?.title ?? 'the new hobkin'
   const working = hobkin?.state === 'working'
   const text = draft.trim()
-  const canSend = connected && !busy && !unconfirmed && !(hobkin?.machine && working) && (text.length > 0 || images.attachments.length > 0) && images.ready && text.length <= HOBKIN_MESSAGE_MAX
+  const canDictate = local && connected && !busy && !unconfirmed
+  const canSend = !dictating && connected && !busy && !unconfirmed && !(hobkin?.machine && working) && (text.length > 0 || images.attachments.length > 0) && images.ready && text.length <= HOBKIN_MESSAGE_MAX
   const box = useRef<HTMLFormElement | null>(null)
   const input = useRef<HTMLTextAreaElement | null>(null)
-  const wasVoicing = useRef(false)
-  useLayoutEffect(() => {
-    if (wasVoicing.current && !voicing && single && document.hasFocus() && document.activeElement === document.body) {
-      input.current?.focus({ preventScroll: true })
-    }
-    wasVoicing.current = voicing
-  }, [voicing, single])
   // A message that starts with a slash lists what Pi offers this hobkin's own session, and /model its tier or model.
   const slash = usePageSlash({
     agentId: agent,
     agent: { hobkin: id },
     text: draft,
     setText: setDraft,
-    open: !voicing && connected && talkOpen(state) && !hobkin?.machine,
+    open: !dictating && connected && talkOpen(state) && !hobkin?.machine,
     setProblem,
     setSaid,
     onSent: (words, sent) => onSent({ text: words, at: Date.now(), ...sent }),
@@ -1066,9 +1049,8 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
         </div>
       ) : null}
       {working ? <WorkingLine run={hobkin?.run ?? null} /> : null}
-      {voicing ? <AgentVoicePanel id={id} title={name} /> : <form
+      <form
         ref={box}
-        data-voice-composer={voiceEpoch !== null && connected && !busy && !unconfirmed ? agent : undefined}
         // Words selected on this page are commented on here (094-selection-comments).
         data-quote-box={agent}
         className={cn(
@@ -1082,6 +1064,7 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
         }}
       >
         <AgentSlashOver slash={slash} agentId={agent} box={box} input={input} />
+        <DictationStatus target={agent} />
         <QuoteChips target={agent} />
         <AttachmentTray attachments={images.attachments} onRemove={images.remove} />
         <div className="flex items-end gap-2">
@@ -1094,6 +1077,7 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
             autoCapitalize="off"
             // Which agent the box writes to, so the full prompt opened from it writes there too.
             data-agent-input={agent}
+            data-dictation={canDictate ? agent : undefined}
             data-chat-draft-target={`durable:${id}`}
             data-chat-draft-writable={connected && talkOpen(state)}
             ref={input}
@@ -1103,6 +1087,7 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
             onPaste={images.onPaste}
             onKeyDown={(event) => {
               // While the list of commands is open its keys come first, then the keys every message box shares.
+              if (dictating && event.key === 'Enter' && !event.shiftKey) return event.preventDefault()
               if (slash.onKeyDown(event) || images.removeLast(event)) return
               if (controls.onKeyDown(event)) return event.preventDefault()
               if (event.key === 'Escape') {
@@ -1121,10 +1106,11 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
             aria-label={label}
             // In the split the page is the chat's width, where a hobkin's long name would wrap the placeholder out of sight.
             className={cn(
-              'field-sizing-content max-h-40 min-h-9 flex-1 resize-none self-center bg-transparent pt-[9px] pb-[3px] text-[15px] leading-snug outline-none placeholder:text-muted-foreground',
+              'field-sizing-content max-h-40 min-h-9 min-w-0 flex-1 resize-none self-center bg-transparent pt-[9px] pb-[3px] text-[15px] leading-snug outline-none placeholder:text-muted-foreground',
               narrow && 'placeholder:truncate',
             )}
           />
+          {single && <DictationButton target={agent} disabled={!canDictate} className="size-9" />}
           <SendButton
             turnRunning={controls.working}
             canSend={canSend}
@@ -1136,11 +1122,13 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
             className="size-9"
           />
         </div>
-      </form>}
+      </form>
       {/* Its agents and what each is doing, under the box as pi-extended-teams draws them (SubagentActivity, 046). */}
       <SubagentActivity agentId={agent} owner={id} hue={hueOf(id)} name={name} />
-      {!voicing && <div className="px-3 py-1 text-[11px] leading-4 empty:hidden">
-        {problem || images.problem ? (
+      <div className="px-3 py-1 text-[11px] leading-4 empty:hidden">
+        {text.length > HOBKIN_MESSAGE_MAX ? (
+          <p role="alert" className="text-bad-fg">Your full draft is here. Split it into messages of at most {HOBKIN_MESSAGE_MAX.toLocaleString()} characters to send.</p>
+        ) : problem || images.problem ? (
           <p role="alert" className="text-bad-fg">
             {problem ?? images.problem}
           </p>
@@ -1158,9 +1146,9 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
         ) : connected ? null : (
           <p className="text-muted-foreground">hobkin is not connected, so nothing can be sent.</p>
         )}
-      </div>}
+      </div>
       {/* Control+Option+P here opens the full prompt on this box's message, sent as the box sends it. */}
-      {!voicing && <AgentPromptEditor
+      <AgentPromptEditor
         agent={agent}
         to={{
           name,
@@ -1171,7 +1159,7 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
         canSend={canSend}
         turnRunning={controls.working}
         send={(queue) => void send(undefined, queue)}
-      />}
+      />
     </div>
   )
 }
