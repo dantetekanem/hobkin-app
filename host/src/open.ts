@@ -33,6 +33,27 @@ export function openInSystem(address: string, run: Run = execFile, platform: Nod
   run(platform === 'darwin' ? 'open' : 'xdg-open', [openableUrl(address).href], () => {})
 }
 
+// Ask Launch Services for the HTTPS handler, not the app associated with .html. This URL is never visited.
+const DEFAULT_BROWSER = 'ObjC.import("AppKit"); ObjC.unwrap($.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL($.NSURL.URLWithString("https://example.invalid/")).path)'
+
+/** The caller has checked that the real path is a regular, non-executable HTML file. */
+export async function openHtmlInBrowser(path: string, run: Run = execFile, platform: NodeJS.Platform = process.platform): Promise<void> {
+  if (platform !== 'darwin') throw Error('Opening a local HTML file in the default browser requires macOS.')
+  const browser = await new Promise<string>((resolve, reject) => {
+    run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', DEFAULT_BROWSER], (error, stdout) => {
+      const app = stdout?.trimEnd()
+      if (error || !app?.startsWith('/') || !app.endsWith('.app')) reject(Error('Could not find the default browser.'))
+      else resolve(app)
+    })
+  })
+  await new Promise<void>((resolve, reject) => {
+    run('/usr/bin/open', ['-a', browser, pathToFileURL(path).href], (error) => {
+      if (error) reject(Error('Could not open the HTML file in the default browser.'))
+      else resolve()
+    })
+  })
+}
+
 /** The caller has checked the real path with openablePath. Only a PDF may target Chrome. */
 export async function openFileInSystem(path: string, pdfInChrome = false, run: Run = execFile, platform: NodeJS.Platform = process.platform): Promise<void> {
   if (pdfInChrome && (platform !== 'darwin' || !/\.pdf$/i.test(path))) throw Error('Only a local PDF on the Mac opens in Chrome.')

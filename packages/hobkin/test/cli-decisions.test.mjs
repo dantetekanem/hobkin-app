@@ -205,11 +205,26 @@ test('an answer given again from memory goes on the record, with who asked and n
   assert.deepEqual(recalled, [{ at: iso(at + DAY_MS), type: 'decision_recalled', routine: 'mail' }]);
 });
 
-test('an answer older than 30 days is no answer, and the question is filed', async t => {
+test('an unchanged routine question respects No or Keep beyond the normal recall window', async t => {
+  const root = home(t);
+  const at = Date.parse('2026-10-20T10:00:00Z');
+  const choices = [...yesNo, { value: 'keep', label: 'Keep' }];
+  for (const value of ['no', 'keep']) {
+    const ask = () => runDecideCommand(root, ['routine', 'mail'], asked({ key: value, choices }), at + 90 * DAY_MS);
+    const { id } = await runDecideCommand(root, ['routine', 'mail'], asked({ key: value, choices }), at);
+    answerDecision(root, id, value, at);
+    const result = await ask();
+    assert.equal(result.answer, value);
+    assert.equal(result.answeredAt, iso(at));
+  }
+  assert.deepEqual(openDecisions(root), []);
+});
+
+test('a yes older than 30 days is not renewed, and the question is filed', async t => {
   const root = home(t);
   const at = Date.parse('2026-10-20T10:00:00Z');
   const { id } = await runDecideCommand(root, ['routine', 'mail'], asked(), at);
-  answerDecision(root, id, 'no', at);
+  answerDecision(root, id, 'yes', at);
 
   const again = await runDecideCommand(root, ['routine', 'mail'], asked(), at + 31 * DAY_MS);
 

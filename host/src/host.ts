@@ -288,6 +288,8 @@ export interface HostOptions {
   openSystem?: (url: string) => void
   /** Opens a file in the system's default app (`file.open`). Nothing opens when not given. */
   openFile?: (path: string, pdfInChrome?: boolean) => void
+  /** Opens a checked HTML file in the system web browser, not its file association. */
+  openHtml?: (path: string) => void | Promise<void>
   /** Shows the Mac's folder chooser (`work.folder.pick`). No chooser shows when not given: the answer is no folder. The entry passes the real one. */
   pickFolder?: () => Promise<string | null>
   /**
@@ -1666,9 +1668,17 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     'appearance.customize': ({ request }) => customTheme.start(request),
     'appearance.status': ({ id }) => customTheme.status(id),
     'file.read': ({ path }) => readForViewer(path),
-    'file.open': async ({ path, pdfInChrome }) => {
+    'file.open': async ({ path, pdfInChrome, htmlInBrowser }) => {
       const real = await openablePath(path)
-      await options.openFile?.(real, pdfInChrome)
+      if (htmlInBrowser) {
+        if (pdfInChrome || !path.toLowerCase().endsWith('.html') || !real.toLowerCase().endsWith('.html')) {
+          throw new Unavailable('Only a local HTML file opens in the default browser.')
+        }
+        if (!options.openHtml) throw new Unavailable('No default browser opener is available.')
+        await options.openHtml(real)
+      } else {
+        await options.openFile?.(real, pdfInChrome)
+      }
       return done
     },
     // The Work screen's actions, each one of hobkin's own work actions. An integration hears how each ended (`afterCommand`).

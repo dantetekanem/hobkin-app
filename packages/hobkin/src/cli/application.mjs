@@ -56,7 +56,7 @@ import { answerRequest, takeRequests, tellRequests, turnToken } from './hobkin-t
 import { SCHEDULE_ENVIRONMENT, SCHEDULE_REQUESTS, scheduleAskedHere } from './agent-schedule-command.mjs';
 import { memoryHandler } from './memory-tools.mjs';
 import { memoriesStamp, publicMemoryLineOffers, RUN_MARKER } from './memories.mjs';
-import { fileTemplateNews, tickRoutineCare } from './routine-care.mjs';
+import { fileTemplateNews } from './routine-care.mjs';
 import { templateNews, templateNotice } from './routine-templates.mjs';
 import { cardActionNotice, cardActionsToPost, cardActionsToTell, markCardActionsHeard, markCardActionsPosted, recordCardAction } from './work/card-actions.mjs';
 import { askReminders, inboxNews, inboxNotice, inboxToPost, inboxToTell, markInboxHeard, markInboxPosted } from './inbox.mjs';
@@ -568,8 +568,6 @@ export class HobkinApplication {
           app.tickInbox();
           // A reversible card past its deadline takes its recommended choice, and its asker hears so (075 S8). It never throws.
           await tickDecisionDefaults(app.runtime.directory, app.now());
-          // Once an hour, with no model: a routine nobody reads, or that finds nothing new most times, gets one item in Action Items.
-          tickRoutineCare(app.runtime.directory, { loaded: app.runner.loaded, attention: app.snapshot.reportAttention, now: app.now() });
           // The daily catch-up, a pile of unread reports, or an ask from `hobkin reports catch-up` (069-report-catch-up).
           tickCatchUp(app.runtime.directory, app);
           // Scheduled dreaming, CLI dream triggers, and quiet-hours-safe Morning Recalibration delivery.
@@ -2410,13 +2408,9 @@ export class HobkinApplication {
     }
     const proposal = card?.group === 'learning' && learningState(root).proposals.find(entry => entry.id === target);
     if (!proposal) throw Error('That card is no longer available.');
-    const choices = {
-      yes: 'Yes, plan it',
-      later: 'No, but ask me later',
-      no: proposal.scope.startsWith('work.') ? 'No, never again for this repo' : 'Let it continue, don’t ask me again',
-    };
-    if (!Object.hasOwn(choices, value)) throw Error('That card does not have this choice.');
-    return this.runActionSelection({ id, title: card.title, choice: choices[value] }, () => this.answerLearning(target, value, true));
+    const choice = card.choices.find(entry => entry.value === value);
+    if (!choice) throw Error('That card does not have this choice.');
+    return this.runActionSelection({ id, title: card.title, choice: choice.label }, () => this.answerLearning(target, value, true));
   }
 
   actionSelectionReply(id) {
@@ -2714,9 +2708,8 @@ export class HobkinApplication {
   templateLine() {
     try {
       const news = templateNews(this.runtime.directory);
-      // A new or newer template becomes one item to try, so it waits in Action Items beside the notice.
-      fileTemplateNews(this.runtime.directory, news, this.now());
-      const content = templateNotice(news);
+      // Chat announces only the offers that actually made it to Action Items.
+      const content = templateNotice(fileTemplateNews(this.runtime.directory, news, this.now()));
       const at = new Date(this.now()).toISOString();
       return content && { id: `notice:templates:${at}`, role: 'notice', content, tone: 'useful', at };
     } catch {

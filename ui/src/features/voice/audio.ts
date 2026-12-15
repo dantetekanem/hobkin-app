@@ -85,6 +85,7 @@ const WATCHDOG_WINDOW_MS = 60_000
 const MAX_WATCHDOG_RECOVERIES = 4
 const CONTEXT_RESUME_TIMEOUT_MS = 350
 const MAX_FROZEN_QUEUE_AHEAD_SEC = 15
+const PLAYBACK_EDGE_SEC = 0.004
 
 function isContextInactive(context: AudioContext | null): boolean {
   const state = context?.state as string | undefined
@@ -850,7 +851,21 @@ export class VoiceAudioEngine {
     if (this.nextPlayTime <= now && !minorJitter) {
       this.speechSamples = 0
     }
-    this.nextPlayTime = startAt + buffer.duration
+    // A packet can end on a loud sample. Fade to silence only at the exposed ends of the stream,
+    // moving the pending fade out as more audio arrives so normal joins stay at full volume.
+    const endAt = startAt + buffer.duration
+    const edge = Math.min(PLAYBACK_EDGE_SEC, buffer.duration / 3)
+    const gain = targetGain.gain
+    if (this.nextPlayTime > now + PLAYBACK_EDGE_SEC) {
+      gain.cancelScheduledValues(this.nextPlayTime)
+    } else {
+      // If the previous fade has already begun, let it finish instead of jumping back to full gain.
+      if (startAt > this.nextPlayTime) gain.setValueAtTime(0, startAt)
+      gain.linearRampToValueAtTime(1, startAt + edge)
+    }
+    gain.setValueAtTime(1, endAt - edge)
+    gain.linearRampToValueAtTime(0, endAt)
+    this.nextPlayTime = endAt
     this.echoGateUntil = this.nextPlayTime + ECHO_TAIL_SEC
     this.outputRmsWindow.push({ endAt: this.nextPlayTime + ECHO_TAIL_SEC, rms: chunkRms })
     if (this.outputRmsWindow.length > 64) this.outputRmsWindow.shift()
@@ -873,12 +888,15 @@ export class VoiceAudioEngine {
     const context = this.context
     const outputGain = this.outputGain
     const fadingBurst = this.burstGain
-    // Isolate the fade-out on the outgoing burst gain so any new audio burst starts cleanly at unity with zero click/race.
+    // Keep a sooner natural fade intact. An interrupt must not raise the volume of a dying burst.
     if (context && fadingBurst) {
       const now = context.currentTime
-      fadingBurst.gain.cancelScheduledValues(now)
-      fadingBurst.gain.setValueAtTime(fadingBurst.gain.value, now)
-      fadingBurst.gain.linearRampToValueAtTime(0, now + 0.015)
+      if (this.nextPlayTime > now + 0.015) {
+        const level = fadingBurst.gain.value
+        fadingBurst.gain.cancelScheduledValues(now)
+        fadingBurst.gain.setValueAtTime(level, now)
+        fadingBurst.gain.linearRampToValueAtTime(0, now + 0.015)
+      }
       if (outputGain && context.state !== 'closed') {
         const freshBurst = context.createGain()
         freshBurst.gain.value = 1

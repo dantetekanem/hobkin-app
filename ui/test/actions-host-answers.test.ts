@@ -47,7 +47,7 @@ test('a learning proposal is answered with the three choices hobkin offers for i
   assert.deepEqual(rows[0]!.answers, { by: 'learning', id: 'a1b2c3', cardId: 'learning:a1b2c3:2026-11-09T09:00:00.000Z' })
   assert.deepEqual(rows[0]!.question.choices, [
     { value: 'yes', label: 'Yes, plan it' },
-    { value: 'later', label: 'No, but ask me later' },
+    { value: 'later', label: 'Remind me later' },
     { value: 'no', label: 'Let it continue, don’t ask me again' },
   ])
   assert.equal(rows[1]!.question.choices[2]!.label, 'No, never again for this repo', 'a proposal about a repo is never asked again for that repo')

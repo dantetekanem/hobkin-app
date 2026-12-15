@@ -143,8 +143,8 @@ test('each pattern concludes what the schedule needs, with the evidence behind i
   assert.deepEqual(concluded(verdicts('failed', 4)), { code: 'failed', conclusion: 'refactor', seen: 4, runs: 4 });
   assert.deepEqual(concluded([...verdicts('rejected', 2), ...verdicts('used', 3, 2)]), { code: 'rejected', conclusion: 'fails', seen: 2, runs: 5 });
   assert.deepEqual(concluded([...verdicts('rejected', 3), ...verdicts('used', 3, 3)]), { code: 'rejected', conclusion: 'rethink', seen: 3, runs: 6 });
-  assert.deepEqual(concluded(verdicts('quiet', 9)), { code: 'quiet', conclusion: 'refactor', seen: 9, runs: 9 });
-  assert.deepEqual(concluded([...verdicts('unread', 5), ...verdicts('quiet', 2, 5)], { ignored: true }), { code: 'unread', conclusion: 'refactor', seen: 7, runs: 7 });
+  assert.deepEqual(concluded(verdicts('quiet', 9)), { code: 'quiet', conclusion: 'observed', seen: 9, runs: 9 });
+  assert.deepEqual(concluded([...verdicts('unread', 5), ...verdicts('quiet', 2, 5)], { ignored: true }), { code: 'unread', conclusion: 'observed', seen: 7, runs: 7 });
   assert.deepEqual(concluded(verdicts('merged', 3)), { code: 'merged', conclusion: 'works', seen: 3, runs: 3 });
   assert.deepEqual(concluded(verdicts('merged', 5)), { code: 'merged', conclusion: 'ideas', seen: 5, runs: 5 });
   assert.deepEqual(concluded(verdicts('closed', 3)), { code: 'closed', conclusion: 'rethink', seen: 3, runs: 3 });

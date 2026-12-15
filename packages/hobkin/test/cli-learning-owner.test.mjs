@@ -8,7 +8,7 @@ import { runLearningCommand } from '../src/cli/learning/commands.mjs';
 import { Learner, proposalMessage } from '../src/cli/learning/learner.mjs';
 import { MAX_TOKENS, tokensIn } from '../src/cli/learning/lessons.mjs';
 import { learningNote, NO_LEARNING } from '../src/cli/learning/note.mjs';
-import { appendAction, learningState, readActions, readState } from '../src/cli/learning/store.mjs';
+import { appendAction, learningState, readActions, readState, saveState } from '../src/cli/learning/store.mjs';
 import { Telemetry } from '../src/cli/telemetry.mjs';
 import { chooseProject, fileItem, updateItem } from '../src/cli/work/store.mjs';
 
@@ -49,7 +49,13 @@ function home(t, { enabled = true } = {}) {
 
 const quiet = (when, id = `quiet-${when}`) => ({ ...blocked(when, id), result: { status: 'completed', text: 'Nothing new.' } });
 const sixBlocked = () => [1, 2, 3, 4, 5, 6].map(when => blocked(when));
-const nineQuiet = () => [1, 2, 3, 4, 5, 6, 7, 8, 9].map(when => quiet(when));
+// Alternating failures teach a real problem without triggering the consecutive-failure hold.
+function intermittentFailures(startDay = 1, id = schedule.id) {
+  return Array.from({ length: 9 }, (_, i) => {
+    const run = { ...quiet(startDay + i, `${id}-${startDay + i}`), scheduleId: id };
+    return i % 2 ? run : { ...run, status: 'failed', result: { status: 'failed', text: 'Connection lost.' } };
+  });
+}
 const holdTurn = (holdId, when, number = 1) => ({ id: `hold:${holdId}:${number}`, kind: 'main', title: 'Conversation', status: 'completed', startedAt: day(when), finishedAt: day(when) });
 const stateFile = root => join(root, 'runtime/learning.json');
 
@@ -88,20 +94,46 @@ test('nothing new means no pass and no write, so a tick stays free', t => {
   assert.equal(statSync(stateFile(h.root)).mtimeMs, written);
 });
 
+test('quiet runs and low readership teach the agent without asking for a decision, even with old proposals on disk', t => {
+  const h = home(t);
+  const other = { ...schedule, id: 'digest', title: 'Digest' };
+  const runs = Array.from({ length: 9 }, (_, i) => quiet(i + 1));
+  const unread = runs.map(run => ({ ...run, id: `report-${run.id}`, scheduleId: other.id, result: { status: 'completed', text: 'Useful: A change.' } }));
+  h.learner.settle({ runs: [...runs, ...unread], schedules: [schedule, other], attention: [{ scheduleId: other.id, ignored: true }] });
+  const state = learningState(h.root);
+  assert.deepEqual(state.lessons.map(item => [item.code, item.conclusion]), [['quiet', 'observed'], ['unread', 'observed']]);
+  assert.deepEqual(state.proposals, []);
+  assert.equal(h.learner.takePost(), null);
+
+  const legacy = state.lessons.map(lesson => ({ ...lesson, at: lesson.latest, kind: 'refactor', conclusion: 'refactor' }));
+  saveState(h.root, { ...state, proposals: legacy });
+  assert.deepEqual(learningState(h.root).proposals, []);
+  assert.equal(learningState(h.root).lessons.length, 2);
+});
+
+test('a no before a queued chat notice arrives settles it everywhere', t => {
+  const h = home(t);
+  h.settle(intermittentFailures());
+  const [{ id }] = learningState(h.root).proposals;
+  runLearningCommand(h.root, ['answer', id, 'no']);
+  assert.equal(h.learner.takePost(), null);
+  assert.deepEqual(readActions(h.root).posted, []);
+});
+
 test('a conclusion becomes one short proposal in Chat, with its evidence, and nothing else happens', t => {
   const h = home(t);
-  h.settle(nineQuiet().map(run => ({ ...run, cost: { usd: 0.4 } })));
+  h.settle(intermittentFailures().map(run => ({ ...run, cost: { usd: 0.4 } })));
 
   const post = h.learner.takePost();
 
   assert.equal(post.role, 'assistant');
-  assert.equal(post.content, '**Learning:** Site audit: nothing new 9 of the last 9, over 9 days, about $0.40 a run. Refactor it? Say yes for a plan, later to be asked again in a week, or “Let it continue, don’t ask me again” to keep the routine as it is and stop this suggestion.');
+  assert.equal(post.content, '**Learning:** Site audit: failed 5 of the last 9, over 5 days, about $0.40 a run. Refactor it? Say yes for a plan, later to be asked again in a week, or “Let it continue, don’t ask me again” to keep the routine as it is and stop this suggestion.');
   assert.equal(h.learner.takePost(), null, 'said once');
 });
 
 test('a proposal waiting to reach Chat is not lost to the passes that come first, nor told twice', t => {
   const h = home(t);
-  const runs = nineQuiet();
+  const runs = intermittentFailures();
 
   h.settle(runs);
   h.learner.moved = null;
@@ -119,7 +151,7 @@ test('a proposal waiting to reach Chat is not lost to the passes that come first
 test('history does not arrive as a wall of questions: one a day, and only a few waiting', t => {
   const h = home(t);
   const schedules = ['a', 'b', 'c', 'd', 'e'].map(id => ({ id, title: id.toUpperCase(), prompt: 'Check.' }));
-  const runs = schedules.flatMap(({ id }) => [1, 2, 3, 4, 5, 6, 7, 8, 9].map(when => ({ ...quiet(when, `${id}-${when}`), scheduleId: id })));
+  const runs = schedules.flatMap(({ id }) => intermittentFailures(1, id));
   const pass = () => {
     h.learner.settledAt = -Infinity;
     h.learner.moved = null;
@@ -140,7 +172,7 @@ test('history does not arrive as a wall of questions: one a day, and only a few 
 
 test('an answered proposal never comes back, through a restart, a cleared store or a clear of everything', t => {
   const h = home(t);
-  const runs = nineQuiet();
+  const runs = intermittentFailures();
   h.settle(runs);
   const [{ id }] = learningState(h.root).proposals;
   h.learner.takePost();
@@ -160,7 +192,7 @@ test('an answered proposal never comes back, through a restart, a cleared store 
   assert.equal(reopened.takePost(), null);
 
   appendAction(h.root, { type: 'clear', all: true, at: day(31) });
-  const again = [37, 38, 39, 40, 41, 42, 43, 44, 45].map(when => quiet(when));
+  const again = intermittentFailures(37);
   h.clock.now += 40 * DAY;
   reopened.moved = null;
   reopened.settle({ runs: [...runs, ...again], schedules: [schedule] });
@@ -170,7 +202,7 @@ test('an answered proposal never comes back, through a restart, a cleared store 
 
 test('a yes holds until the schedule changes, because then a new failure is a new question', t => {
   const h = home(t);
-  const runs = nineQuiet();
+  const runs = intermittentFailures();
   h.settle(runs);
   const [{ id }] = learningState(h.root).proposals;
   runLearningCommand(h.root, ['answer', id, 'yes']);
@@ -188,11 +220,11 @@ test('a yes holds until the schedule changes, because then a new failure is a ne
 
 test('a proposal that stops being true goes without a word', t => {
   const h = home(t);
-  h.settle(nineQuiet());
+  h.settle(intermittentFailures());
   assert.equal(learningState(h.root).proposals.length, 1);
 
   const working = [10, 11, 12].map(when => ({ ...blocked(when), id: `good-${when}`, trigger: 'manual', result: { status: 'completed', text: 'Useful: A change.' } }));
-  h.settle([...nineQuiet(), ...working]);
+  h.settle([...intermittentFailures(), ...working]);
 
   assert.deepEqual(learningState(h.root).proposals, []);
   assert.deepEqual(learningState(h.root).lessons, []);
@@ -232,22 +264,22 @@ test('a plan answered everything up to it, so the runs it covered raise no quest
 
 test('what happens after a plan is a new question', t => {
   const h = home(t);
-  const after = [10, 11, 12, 13, 14, 15, 16, 17, 18].map(when => quiet(when));
+  const after = intermittentFailures(10);
 
   h.settle([...sixBlocked(), holdTurn('blocked-2', 6.5), ...after]);
 
   const [proposal] = learningState(h.root).proposals;
   assert.equal(proposal.kind, 'refactor');
-  assert.equal(proposal.seen, 9, 'it rests only on what came after the plan');
+  assert.equal(proposal.seen, 5, 'it rests only on what came after the plan');
 });
 
 test('a proposal waiting when its check becomes held is taken back, and the agent stops hearing about it', t => {
   const h = home(t);
-  h.settle(nineQuiet());
+  h.settle(intermittentFailures());
   h.learner.takePost();
   assert.equal(JSON.parse(h.learner.note([]).split('\n')[1]).proposals.length, 1);
 
-  h.settle([...nineQuiet(), blocked(10), blocked(11)]);
+  h.settle([...intermittentFailures(), blocked(10), blocked(11), blocked(12)]);
 
   assert.deepEqual(learningState(h.root).proposals, []);
   assert.equal(JSON.parse(h.learner.note([]).split('\n')[1]).proposals, undefined);
@@ -303,7 +335,7 @@ test('a work scope has no hold, so a plan never stands in the way of its proposa
 
 test('asked later, a proposal waits a week and then comes back, is asked again and can be answered again', t => {
   const h = home(t);
-  const runs = nineQuiet();
+  const runs = intermittentFailures();
   h.settle(runs);
   const [{ id }] = learningState(h.root).proposals;
   const asked = h.learner.takePost();
@@ -358,7 +390,7 @@ test('what the main agent hears stays within the cap, proposals and the answer c
   const h = home(t);
   const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'].map(letter => `a-long-schedule-name-${letter}`);
   const schedules = names.map(id => ({ id, title: id, prompt: 'Check.' }));
-  const runs = schedules.flatMap(({ id }) => [1, 2, 3, 4, 5, 6, 7, 8, 9].map(when => ({ ...quiet(when, `${id}-${when}`), scheduleId: id })));
+  const runs = schedules.flatMap(({ id }) => intermittentFailures(1, id));
   const pass = () => {
     h.learner.moved = null;
     h.learner.settle({ runs, schedules });
@@ -380,7 +412,7 @@ test('what the main agent hears stays within the cap, proposals and the answer c
 
 test('a proposal Hobkin cannot mark as told waits for the next pass and stops nothing', t => {
   const h = home(t);
-  h.settle(nineQuiet());
+  h.settle(intermittentFailures());
   mkdirSync(join(h.root, 'runtime/learning-actions.jsonl'));
 
   assert.equal(h.learner.takePost(), null);
@@ -411,7 +443,7 @@ test('the note goes once, again when it changes, and again when compaction took 
 
 test('a proposal is in the note only once Chat has shown it, as one closed line with no path', t => {
   const h = home(t);
-  h.settle(nineQuiet());
+  h.settle(intermittentFailures());
   assert.equal(JSON.parse(h.learner.note([]).split('\n')[1]).proposals, undefined, 'the agent is not asked about what the user has not seen');
 
   h.learner.takePost();
@@ -525,12 +557,12 @@ test('the view is for a person: state, each lesson with its evidence, proposals 
   const h = home(t);
   assert.match(runLearningCommand(h.root, []), /^Learning is on\. Nothing judged yet/);
 
-  h.settle(nineQuiet());
+  h.settle(intermittentFailures());
   const view = runLearningCommand(h.root, []);
 
   assert.match(view, /^Learning is on\. Every session gets 1 lesson, about \d+ of 160 tokens\./);
-  assert.match(view, /-site-audit nothing new x5: read only what changed\n\s+refactor: nothing new 9 of the last 9, over 9 days/);
-  assert.match(view, /Proposals, told in Chat one a day:\n\n\s+[0-9a-f]{6}\s+refactor Site audit: nothing new 9 of the last 9/);
+  assert.match(view, /-site-audit failed x5: save progress, do less per run\n\s+refactor: failed 5 of the last 9, over 5 days/);
+  assert.match(view, /Proposals, told in Chat one a day:\n\n\s+[0-9a-f]{6}\s+refactor Site audit: failed 5 of the last 9/);
   assert.match(view, /hobkin learning clear <id>.*hobkin learning clear all/);
 
   setLearning(h.root, false);

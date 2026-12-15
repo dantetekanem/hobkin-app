@@ -39,7 +39,7 @@ const GROUPS: [string, ItemKind][] = [
  */
 const learningChoices = (scope: string) => [
   { value: 'yes', label: 'Yes, plan it' },
-  { value: 'later', label: 'No, but ask me later' },
+  { value: 'later', label: 'Remind me later' },
   { value: 'no', label: scope.startsWith('work.') ? 'No, never again for this repo' : 'Let it continue, don’t ask me again' },
 ]
 

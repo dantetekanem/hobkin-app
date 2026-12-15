@@ -167,7 +167,8 @@ export class Learner {
   takePost() {
     if (!this.post) return null;
     const { proposal, ...post } = this.post;
-    if (readActions(this.root).covered.some(({ id }) => id === proposal)) {
+    // Another surface can answer or retire the proposal after Chat prepared its notice.
+    if (!learningState(this.root).proposals.some(({ id }) => id === proposal)) {
       this.post = null;
       return null;
     }

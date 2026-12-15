@@ -267,7 +267,7 @@ test('a catch-up covers exactly the uncovered unread reports, once it has finish
   assert.equal(request.purpose, 'catch-up');
   assert.equal(request.model, 'fixture/fast');
   assert.equal(request.effort, 'low');
-  const { reports, routines } = JSON.parse(request.prompt);
+  const { reports } = JSON.parse(request.prompt);
   assert.deepEqual(reports.map(({ id }) => id), ['mail-1', 'digest-1'], 'newest first, and only the uncovered unread ones');
   assert.deepEqual(reports[1], {
     id: 'digest-1',
@@ -280,7 +280,6 @@ test('a catch-up covers exactly the uncovered unread reports, once it has finish
   });
   assert.equal(reports[0].triage, 'Useful: The mail check found a letter from the bank.');
   assert.equal(reports[0].text, `${long.slice(0, 600).trimEnd()}…`, 'with no short version, the start of the body');
-  assert.ok(Array.isArray(routines));
 
   await finishRun(app, 'late-1', 'Useful: This came in while the catch-up was written.');
   answered.resolve({ status: 'completed', text: CATCH_UP_TEXT, cost: null });
@@ -363,7 +362,7 @@ test('mixed catch-up preserves distinct hosted, unrun, and failed test evidence 
     assert.deepEqual(new Set(material.reports.map(({ id }) => id)), new Set(cases.map(([id]) => id)));
     for (const [id, text] of cases) assert.equal(material.reports.find(report => report.id === id).text, text);
     assert.equal(material.reports.some(({ id }) => id === worker), false, 'the failed run is rendered separately');
-    assert.deepEqual(material.routines.map(({ routine }) => routine), ['hosted'], 'unrelated routine attention is not current evidence');
+    assert.deepEqual(Object.keys(material).sort(), ['historical', 'reports', 'wordBudget']);
     return { status: 'completed', cost: null, text: `Critical: A local test failed on head def456.\n\n## What happened\n\n${cases.map(([id, text]) => `- [${id}](hobkin-report:${id}): ${text}`).join('\n')}\n\nThe hosted check passed on 75d6f19. The local test failed on def456. The dependency problem prevented the other recorded run from producing any local test evidence; these distinct results must not be attributed to a different head.` };
   };
   const { app, asked, purposes } = await openHobkin(t, root, { answer });
@@ -458,7 +457,7 @@ test('the catch-up runs with no tools, and its prompt asks for a one-minute read
   const root = home(t);
   const { args } = buildInvocation({
     id: '00000000-0000-4000-8000-000000000000', harness: 'pi', purpose: 'catch-up', cwd: root, model: 'fixture/fast', effort: 'low',
-    prompt: '{"reports":[],"routines":[]}', sessionFile: join(root, 'job.jsonl'),
+    prompt: '{"reports":[]}', sessionFile: join(root, 'job.jsonl'),
   });
 
   assert.ok(args.includes('--no-tools'));

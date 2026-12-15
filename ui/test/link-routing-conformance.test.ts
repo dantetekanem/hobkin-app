@@ -7,6 +7,7 @@ function compareRoutes(decide: typeof decideLink) {
   const targets = [
     { file: '/tmp/notes.md', href: '#' },
     { file: '/tmp/report.pdf', href: '#' },
+    { file: '/tmp/Demo Page.HTML', href: '#' },
     { file: null, href: 'https://example.org' },
     { file: null, href: '#section' },
   ]
@@ -14,6 +15,7 @@ function compareRoutes(decide: typeof decideLink) {
   const expected = [
     ['file', 'file', 'file', 'app', 'file', 'file', 'file', 'app'],
     ['file', 'file', 'file', 'app', 'file', 'file', 'chrome', 'app'],
+    ['browser-unavailable', 'browser-unavailable', 'browser', 'browser', 'browser-unavailable', 'browser-unavailable', 'browser', 'browser'],
     ['default', 'default', 'default', 'default', 'default', 'default', 'system', 'system'],
     Array(8).fill('default'),
   ]
@@ -25,7 +27,7 @@ function compareRoutes(decide: typeof decideLink) {
   }
 }
 
-test('link routing matches all 32 modeled observations', () => compareRoutes(decideLink))
+test('link routing matches all 40 modeled observations', () => compareRoutes(decideLink))
 test('routing comparison rejects a native dispatch without a host', () => {
   assert.throws(() => compareRoutes(() => 'system'), assert.AssertionError)
 })

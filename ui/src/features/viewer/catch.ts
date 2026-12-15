@@ -22,13 +22,15 @@ export interface LinkTarget {
 
 /**
  * `file`: open the viewer. `app`: the host opens the file in its default app. `system`: the host opens the address in
- * the system's app. `default`: the link works as a link does.
+ * the system's app. `browser`: open local HTML in the default browser. `browser-unavailable`: report that there
+ * is no host. `default`: the link works as a link does.
  */
-export type LinkDecision = 'file' | 'app' | 'chrome' | 'system' | 'default'
+export type LinkDecision = 'file' | 'app' | 'chrome' | 'system' | 'browser' | 'browser-unavailable' | 'default'
 
 export function decideLink({ href, file, meta = false }: LinkTarget, { inMacWindow, hasHost }: LinkEnvironment): LinkDecision {
-  // With no host to open it, the viewer says why it cannot.
   if (file) {
+    if (file.toLowerCase().endsWith('.html')) return hasHost ? 'browser' : 'browser-unavailable'
+    // With no host to open other files, the viewer says why it cannot.
     if (hasHost && meta) return 'app'
     if (hasHost && inMacWindow && /\.pdf$/i.test(file)) return 'chrome'
     return 'file'
@@ -41,6 +43,7 @@ export interface LinkActions {
   environment(): LinkEnvironment
   openFile(path: string): void
   openInApp(path: string, pdfInChrome?: boolean): void
+  openInBrowser(path: string, available: boolean): void
   openAddress(href: string): void
 }
 
@@ -58,7 +61,10 @@ export function catchLinks(page: Document, actions: LinkActions): () => void {
     const decision = decideLink({ href, file, meta: event.metaKey }, actions.environment())
     if (decision === 'default') return
     event.preventDefault()
-    if (decision === 'file') actions.openFile(file!)
+    if (file && (decision === 'browser' || decision === 'browser-unavailable')) {
+      // Unlike a source preview, this can run the page. A scripted click may not open it.
+      if (event.isTrusted) actions.openInBrowser(file, decision === 'browser')
+    } else if (decision === 'file') actions.openFile(file!)
     else if (decision === 'app' || decision === 'chrome') actions.openInApp(file!, decision === 'chrome')
     else actions.openAddress(href!)
   }

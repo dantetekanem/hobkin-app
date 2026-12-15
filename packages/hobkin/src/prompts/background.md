@@ -87,7 +87,7 @@ Only ask what you cannot settle yourself and what changes the next run. A yes yo
 - `kind` is a short class for this sort of question, in lowercase words joined by hyphens, such as `routine-time` or `merge-small-fix`. Use the same kind each time this sort of question comes up, so an earlier decision can answer it.
 - `learn` is `true` when one answer should settle every later question of this kind, because the same doubt will come back. Then `rule` says the rule back in one sentence, such as "From now on, small dependency bumps on the site merge without asking." hobkin adds one last choice, "Always: <rule>", and only that choice keeps the rule, so give at most 5 choices and none valued `always`. The question is the read-back, so never ask again to confirm it.
 
-The same question twice is the worst thing you can ask. If the user answered this key in the last 30 days, or set a standing rule for this `kind`, the command files nothing and returns that answer with its date, and a rule's words with it. Carry on with it, and say in your report which rule you followed. If something has really changed, ask again with `"changed": "what is new"`.
+Keep the same key for the same decision. A No or Keep settles it. Other answers are recalled for 30 days, and standing rules apply to their `kind`. When the command returns a prior answer, do not ask again or treat it as new permission. Only a materially different decision warrants `"changed": "what is new"`. A quiet run or an unopened report is never a reason to ask whether to keep a routine.
 
 ## Routine alerts
 

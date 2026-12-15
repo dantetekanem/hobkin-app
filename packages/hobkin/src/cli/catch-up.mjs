@@ -16,9 +16,9 @@ import { liveHomeLock } from './home-lock.mjs';
 
 /**
  * The reports catch-up (069-report-catch-up). When unread reports pile up, and once a day, hobkin writes one short
- * report over the unread reports no catch-up has covered yet: what happened, what is worth opening, and what looks not
- * useful or is usually skipped. The reports it covered count as caught up, which is not read. Both triggers are on by
- * default and kept in config.json under `catchUp`.
+ * report over the unread reports no catch-up has covered yet: what happened, what is worth opening and what can
+ * be skipped. The reports it covered count as caught up, which is not read. Both triggers are on by default
+ * and kept in config.json under `catchUp`.
  */
 
 /** The source of a catch-up's own reports, which no catch-up covers. */
@@ -178,30 +178,9 @@ function failureOpening(body) {
 
 const recentReports = (reports, now) => reports.filter(report => Date.parse(report.at) >= now - RECENT_MS);
 
-/** How the user treats each routine's latest reports, as `report-attention.json` keeps it, leaving out the catch-ups' own. */
-function routineAttention(home) {
-  try {
-    const { schedules } = JSON.parse(readFileSync(join(home, 'runtime', 'report-attention.json'), 'utf8'));
-    return schedules
-      .filter(({ scheduleId }) => scheduleId !== CATCH_UP)
-      .map(({ scheduleId, title, reports, read, nothingNew, critical, usd, ignored }) => ({
-        routine: scheduleId,
-        title,
-        reports,
-        read,
-        nothingNew,
-        critical,
-        usd,
-        ignored,
-      }));
-  } catch {
-    return [];
-  }
-}
-
 /**
- * What one catch-up covers: the newest eligible reports whose entries fit the bound, with attention only for routines
- * represented in those reports. Repeated runs of the same routine beyond the newest 2 fold into `earlierRuns`, and
+ * Cover the newest eligible reports whose entries fit the bound. The subject is the findings, not readership.
+ * Repeated runs of the same routine beyond the newest 2 fold into `earlierRuns`, and
  * identical failed worker signatures deduplicate — while every folded/deduplicated report still counts as covered.
  * Historical reports are a separate, manual catch-up, not current news.
  */
@@ -209,7 +188,6 @@ function catchUpMaterial(home, uncovered, now, trigger) {
   const recent = recentReports(uncovered, now);
   const historical = !recent.length && trigger === 'manual' && uncovered.length > 0;
   const eligible = historical ? uncovered : recent;
-  const attention = new Map(routineAttention(home).map(stats => [stats.routine, stats]));
   let schedulesById = new Map();
   try {
     schedulesById = new Map(loadSchedules(home).schedules.map(schedule => [schedule.id, schedule]));
@@ -226,11 +204,10 @@ function catchUpMaterial(home, uncovered, now, trigger) {
   }
 
   const reports = [];
-  const routines = [];
   const coveredIds = [];
   const routineSeen = new Map();
   const failureSeen = new Map();
-  let bytes = Buffer.byteLength(JSON.stringify({ reports, routines, historical }));
+  let bytes = Buffer.byteLength(JSON.stringify({ reports, historical }));
   let failures = 0;
 
   for (const report of eligible) {
@@ -266,8 +243,7 @@ function catchUpMaterial(home, uncovered, now, trigger) {
       }
     }
 
-    const stats = attention.get(entry.routine);
-    const size = Buffer.byteLength(JSON.stringify(entry)) + 1 + (stats ? Buffer.byteLength(JSON.stringify(stats)) + 1 : 0);
+    const size = Buffer.byteLength(JSON.stringify(entry)) + 1;
     if (reports.length && bytes + size > MOST_MATERIAL_BYTES) break;
 
     reports.push(entry);
@@ -277,13 +253,9 @@ function catchUpMaterial(home, uncovered, now, trigger) {
       if (seen) seen.count += 1;
       else routineSeen.set(entry.routine, { count: 1, newest: entry });
     }
-    if (stats) {
-      routines.push(stats);
-      attention.delete(entry.routine);
-    }
     bytes += size;
   }
-  return { reports, routines, coveredIds, historical, olderUnread: historical ? 0 : uncovered.length - recent.length };
+  return { reports, coveredIds, historical, olderUnread: historical ? 0 : uncovered.length - recent.length };
 }
 
 /** Execution failures are facts from the run receipt, never an inference about a project's tests. */
@@ -335,7 +307,6 @@ async function writeCatchUp(home, app, material, binding, trigger, id) {
 
   const failures = material.reports.filter(report => report.outcome === 'failed');
   const reports = material.reports.filter(report => report.outcome !== 'failed');
-  const { routines } = material;
   const workerText = failures.length ? failedRunsText(failures) : '';
   const wordBudget = Math.max(40, 200 - (workerText.match(/\S+/g)?.length ?? 0));
   const { work } = app.runner.startTracked({
@@ -354,7 +325,7 @@ async function writeCatchUp(home, app, material, binding, trigger, id) {
       model: binding.model,
       effort: 'low',
       cwd: home,
-      prompt: JSON.stringify({ reports, routines, historical: material.historical, wordBudget }),
+      prompt: JSON.stringify({ reports, historical: material.historical, wordBudget }),
       sessionFile: join(jobs, `${harnessId}.jsonl`),
       signal: AbortSignal.any([signal, AbortSignal.timeout(TIME_LIMIT_MS)]),
     }) : { status: 'completed', text: '', cost: null };

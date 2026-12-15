@@ -43,7 +43,8 @@ export function mountedFiles(page: Document, drawn: Usable, reachable: (node: HT
     const path=pathOf(node)
     if (path) {
       const decision=decideLink({file:path,href:'#',meta:system},environment())
-      return {kind:decision==='chrome'?'chrome':decision==='app'?'system-file':'file',target:path}
+      // UI Drive keeps its preview (or explicit, human-confirmed system open). Only the real click opens HTML directly.
+      return {kind:decision==='chrome'?'chrome':decision==='app'||(decision==='browser'&&system)?'system-file':'file',target:path}
     }
     const named=nativeDestination(node)
     if (named && node.getAttribute('data-ui-native-destination')===named.kind && safe(named.id,256)) return {kind:named.kind,target:named.id}

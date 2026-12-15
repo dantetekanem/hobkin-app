@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicJson } from '../config.mjs';
+import { latestAnswer } from '../decisions.mjs';
 import {
   addMemory,
   changeMemory,
@@ -271,6 +272,8 @@ export function applyDreamPass(root, parsed, {
         rejectedUngrounded += 1;
         continue;
       }
+      // Attention statistics may inform a lesson, but cannot justify a question.
+      if (item.evidenceIds.every(id => id.startsWith('att:'))) continue;
       const kind = PROPOSAL_KINDS.has(item.kind) ? item.kind : 'insight';
       const title = cleanText(item.title, 90).replace(/\n+/g, ' ');
       const detail = cleanText(item.detail, 700);
@@ -282,6 +285,8 @@ export function applyDreamPass(root, parsed, {
       }
       const key = PROPOSAL_KEY.test(item.key ?? '') ? item.key : slugKey(`${kind}-${item.routineId ?? ''}-${title}`);
       if (!key || seenKeys.has(key)) continue;
+      const previous = latestAnswer(root, `dream:${key}`);
+      if (previous?.answer === 'drop' || previous?.answer === 'done') continue;
       seenKeys.add(key);
       const routineId = typeof item.routineId === 'string' && ROUTINE_ID.test(item.routineId.trim()) ? item.routineId.trim() : null;
       proposals.push({

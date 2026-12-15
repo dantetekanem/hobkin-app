@@ -47,8 +47,9 @@ const conclusions = {
   skipped: () => 'rethink',
   failed: () => 'refactor',
   stuck: () => 'refactor',
-  quiet: () => 'refactor',
-  unread: () => 'refactor',
+  // A useful monitor can be quiet or read through a digest. Keep the lesson, not a request to change it.
+  quiet: () => 'observed',
+  unread: () => 'observed',
 };
 
 /** The conclusions worth asking about. A check that works needs no proposal, and one that fails already said so in Chat. */
@@ -126,6 +127,8 @@ export const isLesson = lesson => Boolean(lesson) && typeof lesson.latest === 's
 
 // Everything an agent could be shown from a proposal has to pass here. Its title goes only to the user.
 export const isProposal = proposal => isLesson(proposal)
+  // Older stores turned these observations into refactor proposals.
+  && proposal.code !== 'quiet' && proposal.code !== 'unread'
   && proposing.includes(proposal.kind)
   && /^[0-9a-f]{6}$/.test(proposal.id ?? '')
   && Number.isInteger(proposal.runs)

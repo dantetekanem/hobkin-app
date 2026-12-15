@@ -1,6 +1,7 @@
 import { Files } from 'lucide-react'
 import { useState } from 'react'
 import { MessageText } from '@/features/chat/markdown.ts'
+import { BOX } from '@/features/agent-activity/boxes.ts'
 import { ACTIVITY_FRAME, FoldRow, LineCounts, TRANSCRIPT_PROSE } from '@/features/agent-activity/StepView.tsx'
 import { replyOffers, taskFilesOf, type Summary } from './task-files.ts'
 export { taskFilesOf, taskFilesForTurn } from './task-files.ts'
@@ -53,7 +54,8 @@ export function TaskFiles({ summary }: { summary: Summary }) {
         </FoldRow>
         <div hidden={!open} className="pr-2.5 pb-2.5 pl-[32px]">
           {!measured.length && <p className="text-xs text-muted-foreground">{incomplete ? 'Line counts unavailable' : 'Binary files'}</p>}
-          <ul className="max-h-72 overflow-auto font-mono text-xs">
+          {/* Contain the absolute screen-reader labels in LineCounts so offscreen rows can't extend the chat. */}
+          <ul {...{ [BOX]: '' }} className="scroll-quiet relative max-h-72 overflow-auto font-mono text-xs">
             {files.map(({ path, status, from, lines }) => (
               <li key={path} className="flex items-baseline gap-2 border-t border-border py-1.5">
                 {status && <span className="w-16 shrink-0 font-sans text-muted-foreground">{status}</span>}

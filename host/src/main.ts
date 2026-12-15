@@ -8,7 +8,7 @@ import { originsFor, parseArguments, USAGE, type HostArguments } from './argumen
 import { actual, resolveHome, type ResolvedHome } from './home.ts'
 import { startHost } from './host.ts'
 import { chooseFolder } from './folder-pick.ts'
-import { openFileInSystem, openInSystem } from './open.ts'
+import { openFileInSystem, openHtmlInBrowser, openInSystem } from './open.ts'
 import { watchParent } from './parent-watch.ts'
 import { installPackage, piAgentFolder } from './pi/install.ts'
 import { configLauncher } from './setup-launcher.ts'
@@ -94,6 +94,7 @@ async function main(args: readonly string[]): Promise<void> {
     // A link or a file the user clicked opens in the Mac's default app, in the scripted host too.
     openSystem: openInSystem,
     openFile: openFileInSystem,
+    openHtml: openHtmlInBrowser,
     pickFolder: () => chooseFolder(),
     ...scripted,
     // Installing Pi or a Pi package changes the Mac outside the app: only a live host may, on the user's word in the window.

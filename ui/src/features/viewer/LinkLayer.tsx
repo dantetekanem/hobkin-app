@@ -14,7 +14,7 @@ const inMacWindow = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__'
 /**
  * Where link clicks are caught for the whole app, and where a clicked file opens (_specs/027-links-and-files).
  * In the Mac window with a host a web or mail address opens through the host (`system.open`); in a browser tab it
- * is left to work as a link. A local file opens the viewer, or with ⌘ held its default app.
+ * is left to work as a link. A local HTML link opens in the default web browser; other files keep viewer/app routing.
  */
 const nativeLinks: LinkActions & {openReview(id:string):void} = {
   environment: () => ({ inMacWindow: inMacWindow(), hasHost: hasHost(hostStore.getState()) }),
@@ -24,6 +24,15 @@ const nativeLinks: LinkActions & {openReview(id:string):void} = {
     void runCommand('file.open', pdfInChrome ? { path, pdfInChrome: true } : { path }).catch(() => {
       if (pdfInChrome) toast.error('Could not open the PDF in a new Chrome window.')
       else useViewer.getState().openFile(path)
+    })
+  },
+  openInBrowser: (path, available) => {
+    if (!available) {
+      toast.error('Connect to Hobkin before opening a local HTML file.')
+      return
+    }
+    void runCommand('file.open', { path, htmlInBrowser: true }).catch(() => {
+      toast.error('Could not open the HTML file in the default browser.')
     })
   },
   openAddress: url => void runCommand('system.open', { url }).catch(() => {}),

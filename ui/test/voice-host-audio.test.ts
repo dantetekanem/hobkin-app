@@ -51,7 +51,25 @@ class Track extends EventTarget {
   setMuted(muted: boolean) { this.muted = muted; this.dispatchEvent(new Event(muted ? 'mute' : 'unmute')) }
 }
 
-const node = () => ({ connect() {}, disconnect() {}, gain: { value: 1, cancelScheduledValues() {}, setValueAtTime() {}, linearRampToValueAtTime() {} } })
+class Gain {
+  value = 1
+  private events: { time: number; value: number; ramp: boolean }[] = []
+  cancelScheduledValues(time: number) { this.events = this.events.filter(event => event.time < time) }
+  setValueAtTime(value: number, time: number) { this.events.push({ time, value, ramp: false }) }
+  linearRampToValueAtTime(value: number, time: number) { this.events.push({ time, value, ramp: true }) }
+  at(time: number) {
+    let prev = { time: 0, value: this.value }
+    for (const event of this.events) {
+      if (event.time > time) {
+        if (!event.ramp) break
+        return prev.value + (event.value - prev.value) * (time - prev.time) / (event.time - prev.time)
+      }
+      prev = event
+    }
+    return prev.value
+  }
+}
+const node = () => ({ connect() {}, disconnect() {}, gain: new Gain() })
 class Context extends EventTarget {
   static latest: Context
   static made: Context[] = []
@@ -71,7 +89,15 @@ class Context extends EventTarget {
   createMediaStreamSource = node
   createScriptProcessor() { return this.processor }
   createBuffer(_channels: number, n: number, rate: number) { return { duration: n / rate, getChannelData: () => new Float32Array(n) } }
-  createBufferSource() { return { ...node(), start() {}, stop() {} } }
+  playback: { start: number; gain: Gain }[] = []
+  createBufferSource() {
+    let gain: Gain
+    return {
+      connect(target: ReturnType<typeof node>) { gain = target.gain },
+      start: (start: number) => this.playback.push({ start, gain }),
+      stop() {},
+    }
+  }
   frame(level: number) {
     this.processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(640).fill(level) } })
     this.currentTime += 0.04
@@ -177,6 +203,53 @@ test('capture watchdog rebuilds a silently stalled AudioContext and mic graph af
     // Once frames flow again, the watchdog disarms and stops rebuilding.
     await new Promise<void>((resolve) => setTimeout(resolve, 35))
     assert.equal(Context.made.length, rebuiltCount)
+  } finally { audio.stop(); fixture.restore() }
+})
+
+test('voice fades at silence, not at each packet boundary, and restarts softly after an underrun', async () => {
+  const fixture = audioFixture()
+  const audio = new VoiceAudioEngine({ onPcmChunk() {} })
+  const packet = new Int16Array(2400).fill(16_384).buffer // 100 ms, nonzero at both edges
+  try {
+    await audio.start()
+    const ctx = Context.latest
+    audio.enqueuePcm24k(packet)
+    const first = ctx.playback[0]!
+    assert.equal(first.gain.at(first.start), 0)
+    assert.ok(first.gain.at(first.start + 0.001) > 0 && first.gain.at(first.start + 0.001) < 1)
+    assert.equal(first.gain.at(first.start + 0.01), 1)
+
+    ctx.currentTime = first.start + 0.05
+    audio.enqueuePcm24k(packet)
+    const second = ctx.playback[1]!
+    assert.equal(second.start, first.start + 0.1)
+    assert.equal(first.gain.at(second.start - 0.001), 1)
+    assert.equal(second.gain.at(second.start), 1)
+    const end = second.start + 0.1
+    assert.ok(second.gain.at(end - 0.001) > 0 && second.gain.at(end - 0.001) < 1)
+    assert.equal(second.gain.at(end), 0)
+
+    ctx.currentTime = end + 0.01
+    audio.enqueuePcm24k(packet)
+    const restart = ctx.playback[2]!
+    assert.equal(restart.gain.at(restart.start), 0)
+    assert.equal(restart.gain.at(restart.start + 0.01), 1)
+
+    // A packet or an interrupt arriving during the last millisecond must not undo a fade in progress.
+    ctx.currentTime = restart.start + 0.099
+    const fading = restart.gain.at(ctx.currentTime)
+    audio.enqueuePcm24k(packet)
+    const late = ctx.playback[3]!
+    assert.equal(late.gain.at(ctx.currentTime), fading)
+    assert.equal(late.gain.at(late.start), 0)
+    assert.equal(late.gain.at(late.start + 0.01), 1)
+    ctx.currentTime = late.start + 0.099
+    audio.flushOutput()
+    assert.equal(late.gain.at(late.start + 0.1), 0)
+    audio.enqueuePcm24k(packet)
+    const fresh = ctx.playback[4]!
+    assert.notEqual(fresh.gain, restart.gain)
+    assert.equal(fresh.gain.at(fresh.start + 0.01), 1)
   } finally { audio.stop(); fixture.restore() }
 })
 

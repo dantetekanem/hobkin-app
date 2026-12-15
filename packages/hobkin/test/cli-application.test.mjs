@@ -2015,7 +2015,7 @@ test('after an update, Chat says once which routine templates are new', async t 
   const { templates } = listTemplates(h.root);
   const before = templates.filter(({ id }) => id !== 'important-dates').map(({ id, version }) => [id, version]);
   atomicJson(join(h.root, 'runtime', 'templates-seen.json'), { version: 1, seen: Object.fromEntries(before) });
-  const told = view => view.messages.filter(({ role, content }) => role === 'notice' && /routine template/.test(content));
+  const told = view => view.messages.filter(({ role, id }) => role === 'notice' && id.startsWith('notice:templates:'));
 
   let app = await h.openApp();
   try {
@@ -2023,12 +2023,16 @@ test('after an update, Chat says once which routine templates are new', async t 
     assert.deepEqual(again, []);
     assert.match(notice.content, /Important dates\. Each waits in Action Items/);
     assert.deepEqual(openDecisions(h.root).map(({ tldr, choices }) => [tldr, choices.map(({ value }) => value)]), [['Try the Important dates template', ['try', 'no']]]);
+    await app.workAction('decide', openDecisions(h.root)[0].id, 'no');
   } finally {
     await app.close();
   }
+  // The previously declined template has an update. It must not be announced or filed.
+  atomicJson(join(h.root, 'runtime', 'templates-seen.json'), { version: 1, seen: { ...Object.fromEntries(before), 'important-dates': 0 } });
   app = await h.openApp();
   try {
     assert.equal(told(await app.refresh()).length, 1, 'the next open says nothing new');
+    assert.deepEqual(openDecisions(h.root), []);
   } finally {
     await app.close();
   }
@@ -2100,23 +2104,23 @@ test('an action item done or turned down closes, and its routine hears, while do
   }
 });
 
-test('an answer about a routine that changes it goes to the main agent, and keeping it only closes the item', async t => {
+test('only accepting a routine template sends its file to the main agent', async t => {
   const h = fixture(t);
-  const choices = [{ value: 'later', label: 'Not now' }, { value: 'off', label: 'Turn it off' }, { value: 'keep', label: 'Keep it as it is' }];
-  const about = id => fileActionItem(h.root, { key: `care:${id}`, from: 'hobkin', title: `You opened 0 of the last 10 reports from ${id}`, choices, answerTo: { kind: 'routines', subject: 'routine', id, file: `/routines/daily/${id}.md` } }).id;
+  const choices = [{ value: 'try', label: 'Try it' }, { value: 'no', label: 'Not for me' }];
+  const about = id => fileActionItem(h.root, { key: `care:template:${id}:1`, from: 'hobkin', title: `Try ${id}`, choices, answerTo: { kind: 'routines', subject: 'template', id, file: `/templates/${id}.md` } }).id;
   const [news, disk] = ['news', 'disk'].map(about);
   const app = await h.openApp({ intervalMs: HOUR_MS });
   try {
-    await app.workAction('decide', disk, 'keep');
-    await app.workAction('decide', news, 'off');
+    await app.workAction('decide', disk, 'no');
+    await app.workAction('decide', news, 'try');
     await app.outgoing;
     await app.runtime.idle();
 
     assert.deepEqual(openDecisions(h.root), []);
     const sent = app.runtime.messages().filter(message => message.role === 'user').map(message => message.content);
     assert.equal(sent.length, 1);
-    assert.match(sent[0], /Routine file: \/routines\/daily\/news\.md/);
-    assert.match(sent[0], /Turn this routine off\.$/);
+    assert.match(sent[0], /Template file: \/templates\/news\.md/);
+    assert.match(sent[0], /Set up a routine from this template with me\.$/);
   } finally {
     await app.close();
   }

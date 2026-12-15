@@ -271,9 +271,9 @@ A proposal of kind `directions` lists rules that the AGENTS.md in Pi's own folde
 
 ## Report attention
 
-Hobkin rolls up how reports get used in `runtime/report-attention.json`: for each check's latest 10 reports, how many were opened or messaged about, plus critical and nothing-new counts, cost and `ignored`. `ignored` means at least 5 reports over at least a week, at most 1 in 5 opened, no critical finding and no requested run. The user sees this in Routines and in occasional tips.
+Hobkin rolls up how reports get used in `runtime/report-attention.json`: for each check's latest 10 reports, how many were opened or messaged about, plus critical and nothing-new counts, cost and `ignored`. `ignored` means at least 5 reports over at least a week, at most 1 in 5 opened, no critical finding and no requested run. The user can see recent counts in Routines. Never use low readership or quiet runs to push a question, tip or suggestion about keeping, pausing or changing a routine. A No or Keep settles that suggestion; only an explicit request for a reminder defers it.
 
-When the user asks what to drop or to revisit a check, use this file and the check's log, then offer concrete options: keep it, run it less often, narrow it, lower its effort, or pause or remove it. Opening is the only signal: a critical or useful line reaches Chat, so an unopened report may still have been read there. Say what the numbers show, and change a routine only when the user asks.
+When the user asks what to drop or to revisit a check, use this file and the check's log, then offer concrete options: keep it, run it less often, narrow it, lower its effort, or pause or remove it. A useful routine can be quiet, and the user may already have read the important part in Chat. Say what the numbers show, and change a routine only when the user asks.
 
 ## Telemetry
 

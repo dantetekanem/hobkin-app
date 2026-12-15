@@ -1,11 +1,11 @@
 ---
 title: Weekly review
-summary: What shipped, what you unblocked and what slipped this week, the days that were too full, how much deciding the week took, and what to approve or stop.
+summary: What shipped, what you unblocked and what slipped this week, the days that were too full and how much deciding the week took.
 recurrence: The last working day of the week
 goals: project, code, business
 effort: high
 fits: Someone who ends the week unsure what they actually got done, or who has to report on it.
-tells: What shipped, what you unblocked and what slipped, the days that were too full, the week's deciding, and what to approve or stop.
+tells: What shipped, what you unblocked and what slipped, the days that were too full and the week's deciding.
 gives: report, action
 closes: The user's own call on each thing it names. It changes nothing itself.
 version: 2
@@ -19,7 +19,7 @@ Then add the parts below. Run each `hobkin` command with `--home` set to hobkin'
 - Decision load. From `hobkin telemetry questions --days 7`, the questions each day, in total and how many hobkin settled itself (`ended.settled`). From `hobkin telemetry interruptions --days 7`, the interruptions each day. From `hobkin telemetry presence --days 7`, when they were on. Questions should fall, so say whether they did against last week, from this routine's memory or `--days 14`. Keep this week's total in memory. Add the repeats from the same view's `repeats`. From the `scoreboard` in `hobkin telemetry --days 7`, give `answers.under3s` of `answers.total`: answers that fast may be rubber stamps.
 - From `hobkin telemetry autonomy`, report each class's change in overrides and undos since the counts you kept in memory last week, and keep this week's counts. Do not propose autonomy changes based on clean streaks.
 - Outward actions that would have been blocked. From `hobkin telemetry outward --days 7`, how many of each kind. This should be zero, so any count gets a line.
-- Routines to stop. hobkin's open items in `hobkin decisions` that offer to turn a routine off, and the routines marked `ignored` in `runtime/report-attention.json` in the data folder. Name each routine once, with how many of its latest reports were opened (`read` of `reports`).
+- A quiet check or an unopened report does not mean the user should change a routine. Do not suggest stopping routines on that basis.
 
 `hobkin telemetry help` lists the views this hobkin has. When `autonomy` or `outward` is not among them yet, leave that part out and do not mention it. Do the same when the questions view has no `repeats` field yet.
 

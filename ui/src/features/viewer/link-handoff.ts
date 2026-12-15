@@ -25,8 +25,10 @@ export const useLinkHandoff = create<HandoffState>()((set, get) => ({
   },
 }))
 
+export type HandoffActions = Pick<LinkActions, 'openInApp' | 'openAddress'> & { openReview(id: string): void }
+
 /** Called only from a human's native confirmation button, never from the CLI or a navigation receipt. */
-export function confirmLinkHandoff(request: LinkHandoff, actions: LinkActions & { openReview(id: string): void }): boolean {
+export function confirmLinkHandoff(request: LinkHandoff, actions: HandoffActions): boolean {
   if (useLinkHandoff.getState().request !== request || !request.current() || !useLinkHandoff.getState().dismiss(request)) return false
   switch (request.kind) {
     case 'system-file': case 'chrome': actions.openInApp(request.target, request.kind === 'chrome'); break

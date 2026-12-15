@@ -3,7 +3,8 @@ import { test } from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Markdown } from '../src/features/chat/markdown.ts'
-import { decideLink, type LinkEnvironment } from '../src/features/viewer/catch.ts'
+import { catchLinks, decideLink, type LinkEnvironment } from '../src/features/viewer/catch.ts'
+import { ReportMarkdown } from '../src/features/reports/ReportMarkdown.tsx'
 import { localPathOf, remarkFilePaths, splitPaths } from '../src/features/viewer/paths.ts'
 
 const render = (text: string) => renderToStaticMarkup(createElement(Markdown, { text }))
@@ -52,6 +53,63 @@ test('a path inside emphasis is linked, and a tree with no path is left as it wa
 })
 
 const mac: LinkEnvironment = { inMacWindow: true, hasHost: true }
+
+test('local HTML links from chat and reports reach only the browser action on a user click', () => {
+  const chat = render('/tmp/Project Demo/index.HTML\n\n/tmp/data.json')
+  const report = renderToStaticMarkup(createElement(ReportMarkdown, {
+    text: '[Report](</tmp/Project Demo/report.html>)\n\n```\n/tmp/Project Demo/plot.HTML\n```',
+  }))
+  const files = (markup: string) => [...markup.matchAll(/<a [^>]*data-file="([^"]+)"/g)].map(match => match[1]!)
+  assert.deepEqual(files(chat), ['/tmp/Project Demo/index.HTML', '/tmp/data.json'])
+  assert.deepEqual(files(report), ['/tmp/Project Demo/report.html', '/tmp/Project Demo/plot.HTML'])
+
+  const calls: unknown[] = []
+  let listener: ((event: MouseEvent) => void) | undefined
+  let hasHost = true
+  const document = {
+    addEventListener: (type: string, handle: typeof listener) => { if (type === 'click') listener = handle },
+    removeEventListener: (type: string, handle: typeof listener) => { if (type === 'click' && listener === handle) listener = undefined },
+  }
+  const stop = catchLinks(document as unknown as Document, {
+    environment: () => ({ ...mac, hasHost }),
+    openFile: path => calls.push(['viewer', path]),
+    openInApp: path => calls.push(['app', path]),
+    openAddress: href => calls.push(['address', href]),
+    openInBrowser: (path, available) => calls.push(['browser', path, available]),
+  })
+  function click(path: string, options: { trusted?: boolean; button?: number; meta?: boolean; prevented?: boolean } = {}) {
+    const anchor = { getAttribute: (name: string) => name === 'data-file' ? path : '#' }
+    const event = {
+      target: { closest: () => anchor },
+      button: options.button ?? 0,
+      metaKey: options.meta ?? false,
+      isTrusted: options.trusted ?? true,
+      defaultPrevented: options.prevented ?? false,
+      preventDefault() { this.defaultPrevented = true },
+    }
+    listener?.(event as unknown as MouseEvent)
+    return event.defaultPrevented
+  }
+  const [page, json] = files(chat) as [string, string]
+  click(page, { trusted: false })
+  click(page, { button: 1 })
+  click(page, { prevented: true })
+  assert.deepEqual(calls, [])
+  assert.equal(click(page), true)
+  for (const path of files(report)) assert.equal(click(path, { meta: true }), true)
+  assert.equal(click(json), true)
+  hasHost = false
+  assert.equal(click(page), true)
+  stop()
+  click(page)
+  assert.deepEqual(calls, [
+    ['browser', page, true],
+    ['browser', '/tmp/Project Demo/report.html', true],
+    ['browser', '/tmp/Project Demo/plot.HTML', true],
+    ['viewer', json],
+    ['browser', page, false],
+  ])
+})
 
 test('a plain PDF click asks Chrome; command-click keeps the default-app shortcut', () => {
   const file = { href: '#', file: '/tmp/Two Pages.PDF' }

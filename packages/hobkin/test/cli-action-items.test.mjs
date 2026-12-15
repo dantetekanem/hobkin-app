@@ -14,7 +14,7 @@ import { Learner } from '../src/cli/learning/learner.mjs';
 import { learningState, readActions, saveState } from '../src/cli/learning/store.mjs';
 import { attentionView, itemCounts } from '../src/cli/work/reads.mjs';
 import { chooseProject, fileItem, proposeProject, updateItem } from '../src/cli/work/store.mjs';
-import { fileTemplateNews, lookAfterRoutines, ROUTINE_ASKS } from '../src/cli/routine-care.mjs';
+import { fileTemplateNews, ROUTINE_ASKS } from '../src/cli/routine-care.mjs';
 import { carryOutAnswer } from '../src/cli/answer.mjs';
 
 const DAY_MS = 86400000;
@@ -249,78 +249,16 @@ test('the card counts action items as their own row, apart from questions', () =
   assert.equal(groups[1].fact, 'Count the retries that fail');
 });
 
-const routine = (id, details = {}) => ({ id, title: id === 'disk' ? 'Disk space' : 'News digest', cadence: 'daily', enabled: true, at: '07:00', timezone: 'UTC', harness: 'pi', effort: 'low', model: null, cwd: '/tmp', context: [], prompt: 'Look.', path: `/home/routines/daily/${id}.md`, ...details });
-const seen = (scheduleId, details = {}) => ({ scheduleId, title: scheduleId, reports: 10, read: 1, critical: 0, nothingNew: 2, usd: 1.2, lastReadAt: null, ignored: true, ...details });
 const routineItems = root => openDecisions(root).filter(({ answerTo }) => answerTo?.kind === 'routines');
 
-test('hobkin files one item for a routine nobody reads and one for a routine that finds nothing new, and leaves the rest alone', t => {
-  const root = home(t);
-  const schedules = [routine('news'), routine('disk'), routine('kept'), routine('off', { enabled: false }), routine('once', { cadence: 'once' })];
-  const attention = [seen('news'), seen('disk', { nothingNew: 9, read: 0 }), seen('kept', { ignored: false }), seen('off'), seen('once')];
-
-  const { filed } = lookAfterRoutines(root, { schedules, attention, now: NOW });
-
-  assert.equal(filed.length, 2);
-  const [news, disk] = routineItems(root);
-  assert.equal(news.tldr, 'You opened 1 of the last 10 reports from News digest');
-  assert.match(news.question, /^Each run costs about \$0\.12\. Turning it off saves its runs/);
-  assert.deepEqual(news.choices.map(({ value }) => value), ['later', 'off', 'rework', 'keep']);
-  assert.equal(disk.tldr, 'Nothing new in 9 of the last 10 runs of Disk space');
-  assert.deepEqual(disk.choices.map(({ value }) => value), ['later', 'less', 'off', 'keep']);
-  assert.deepEqual([news.from, news.answerTo.file], ['hobkin', '/home/routines/daily/news.md']);
-
-  assert.deepEqual(lookAfterRoutines(root, { schedules, attention, now: NOW + 1000 }).filed, [], 'the same numbers file nothing again');
-});
-
-test('an item about a routine closes itself once its reports are wanted again or it is turned off', t => {
-  const root = home(t);
-  const schedules = [routine('news'), routine('disk', { title: 'Disk space' })];
-  lookAfterRoutines(root, { schedules, attention: [seen('news'), seen('disk')], now: NOW });
-
-  const { settled } = lookAfterRoutines(root, {
-    schedules: [routine('news'), routine('disk', { enabled: false })],
-    attention: [seen('news', { ignored: false }), seen('disk')],
-    now: NOW + 1000,
-  });
-
-  assert.equal(settled.length, 2);
-  assert.deepEqual(routineItems(root), []);
-});
-
-test('a routine file that did not load keeps its item, since it may only be unreadable', t => {
-  const root = home(t);
-  lookAfterRoutines(root, { schedules: [routine('news')], attention: [seen('news')], now: NOW });
-
-  assert.deepEqual(lookAfterRoutines(root, { schedules: [], attention: [seen('news')], partial: true, now: NOW + 1000 }).settled, []);
-  assert.equal(routineItems(root).length, 1);
-  assert.equal(lookAfterRoutines(root, { schedules: [], attention: [], now: NOW + 2000 }).settled.length, 1, 'once every file loads, a missing routine is gone');
-});
-
-test('keeping a routine holds across harmless definition edits for the same reason, while rework and not now re-evaluate cleanly', t => {
-  const root = home(t);
-  const schedules = [routine('news')];
-  const attention = [seen('news')];
-  lookAfterRoutines(root, { schedules, attention, now: NOW });
-  answerDecision(root, routineItems(root)[0].id, 'keep', NOW);
-
-  assert.deepEqual(lookAfterRoutines(root, { schedules, attention, now: NOW + 30 * DAY_MS }).filed, []);
-  const edited = [routine('news', { prompt: 'Look harder.' })];
-  assert.deepEqual(lookAfterRoutines(root, { schedules: edited, attention: [seen('news', { read: 0, reports: 12 })], now: NOW + 30 * DAY_MS }).filed, [], 'keep holds across harmless edits and count drift for the same reason');
-
-  // An explicit user-requested review reopens it; choosing not now holds for a week then returns.
-  assert.equal(lookAfterRoutines(root, { schedules: edited, attention, reopen: ['news'], now: NOW + 30 * DAY_MS }).filed.length, 1);
-  answerDecision(root, routineItems(root)[0].id, 'later', NOW + 30 * DAY_MS);
-  assert.deepEqual(lookAfterRoutines(root, { schedules: edited, attention, now: NOW + 32 * DAY_MS }).filed, []);
-  assert.equal(lookAfterRoutines(root, { schedules: edited, attention, now: NOW + 38 * DAY_MS }).filed.length, 1);
-});
-
-test('each new or newer template becomes one item to try, and an answer holds for that version', t => {
+test('a declined template stays declined across versions and bundles', t => {
   const root = home(t);
   const prep = { id: 'meeting-prep', title: 'Meeting prep', version: 1, summary: 'A short brief before each meeting.', fits: 'Someone who walks into meetings cold.', file: '/hobkin/routine-templates/meeting-prep.md' };
   const brief = { ...prep, id: 'morning-brief', title: 'Morning brief', version: 2 };
 
-  assert.equal(fileTemplateNews(root, { added: [prep], updated: [brief] }, NOW).length, 2);
-  assert.deepEqual(fileTemplateNews(root, { added: [prep], updated: [brief] }, NOW), [], 'filed once');
+  const news = { added: [prep], updated: [brief] };
+  assert.deepEqual(fileTemplateNews(root, news, NOW), news);
+  assert.deepEqual(fileTemplateNews(root, news, NOW), { added: [], updated: [] }, 'filed once');
 
   const [tryIt, newer] = routineItems(root);
   assert.equal(tryIt.tldr, 'Try the Meeting prep template');
@@ -330,8 +268,11 @@ test('each new or newer template becomes one item to try, and an answer holds fo
   assert.deepEqual(newer.answerTo, { kind: 'routines', subject: 'template', id: 'morning-brief', file: prep.file });
 
   answerDecision(root, tryIt.id, 'no', NOW);
-  assert.deepEqual(fileTemplateNews(root, { added: [prep] }, NOW + 60 * DAY_MS), []);
-  assert.equal(fileTemplateNews(root, { updated: [{ ...prep, version: 2 }] }, NOW + 60 * DAY_MS).length, 1, 'a newer version asks again');
+  assert.deepEqual(fileTemplateNews(root, { added: [prep] }, NOW + 60 * DAY_MS), { added: [], updated: [] });
+  const other = { ...prep, id: 'weekly', title: 'Weekly' };
+  const mixed = fileTemplateNews(root, { added: [prep, other], updated: [{ ...prep, version: 2 }] }, NOW + 60 * DAY_MS);
+  assert.deepEqual(mixed, { added: [other], updated: [] });
+  assert.deepEqual(routineItems(root).map(item => item.key), [newer.key, 'care:template:weekly:1']);
 });
 
 test('new templates from one update file one item that lists them all, once, and a newer version keeps its own', async t => {
@@ -348,8 +289,9 @@ test('new templates from one update file one item that lists them all, once, and
   const competitors = { ...runway, id: 'competitors', title: 'Competitors' };
   const brief = { ...roles, id: 'morning-brief', title: 'Morning brief', version: 2 };
 
-  assert.equal(fileTemplateNews(root, { added: [roles, runway], updated: [brief] }, NOW).length, 2);
-  assert.deepEqual(fileTemplateNews(root, { added: [roles, runway], updated: [brief] }, NOW), [], 'filed once');
+  const news = { added: [roles, runway], updated: [brief] };
+  assert.deepEqual(fileTemplateNews(root, news, NOW), news);
+  assert.deepEqual(fileTemplateNews(root, news, NOW), { added: [], updated: [] }, 'filed once');
 
   const [both, newer] = routineItems(root);
   for (const { title, summary } of [roles, runway]) assert.ok(both.question.includes(`${title}: ${summary}`), title);
@@ -366,6 +308,11 @@ test('new templates from one update file one item that lists them all, once, and
   assert.deepEqual(told, [[both.id, ROUTINE_ASKS.some, true]], 'one message to main hobkin');
 
   const later = NOW + 60 * DAY_MS;
-  assert.deepEqual(fileTemplateNews(root, { added: [runway, roles] }, later), [], 'the same set is not filed again');
-  assert.equal(fileTemplateNews(root, { added: [roles, competitors] }, later).length, 1, 'another set is');
+  assert.deepEqual(fileTemplateNews(root, { added: [runway, roles] }, later), { added: [], updated: [] }, 'the same set is not filed again');
+  assert.deepEqual(fileTemplateNews(root, { added: [roles, competitors] }, later).added, [roles, competitors], 'another set is');
+  answerDecision(root, routineItems(root).find(item => item.answerTo.subject === 'templates').id, 'no', later);
+  const fresh = { ...roles, id: 'news', title: 'News' };
+  const mixed = fileTemplateNews(root, { added: [roles, fresh], updated: [{ ...competitors, version: 2 }] }, later);
+  assert.deepEqual(mixed, { added: [fresh], updated: [] });
+  assert.deepEqual(routineItems(root).map(item => item.key), [newer.key, 'care:template:news:1']);
 });

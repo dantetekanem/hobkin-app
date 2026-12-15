@@ -88,7 +88,7 @@ const inline = {
       }, props.children)
     }
     const file = localPathOf(props.href)
-    // A local file opens in the viewer (the app's link catcher, `viewer/catch.ts`). It opens no window of its own.
+    // The shared link catcher decides how to open a local file; the anchor has no native navigation.
     if (file) return createElement('a', { ...props, href: '#', 'data-file': file, title: file, className: LINK })
     return createElement('a', {
       ...props,

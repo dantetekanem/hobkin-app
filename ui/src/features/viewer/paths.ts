@@ -8,8 +8,12 @@
  * A path in running text. Only `~/` and the folders a Mac has at its top are taken, so `and/or`, `/api/users` and
  * a route in prose stay words. A path in a link's own destination needs none of this: any full path counts there.
  */
-const PATH =
-  /(?<![\w.:/@~-])(?:~|\/(?:Users|Volumes|private|tmp|var|opt|etc|usr|home|Applications|Library|System|Developer))(?:\/[\w.@+%~-]+)+/g
+const ROOT = String.raw`(?:~|\/(?:Users|Volumes|private|tmp|var|opt|etc|usr|home|Applications|Library|System|Developer))`
+// Try a whole HTML path first: on its own line (or alone in inline code) it may contain spaces.
+const PATH = new RegExp(
+  String.raw`^${ROOT}(?:\/[\w.@+%~ -]+)+\.[hH][tT][mM][lL](?=[ \t]*$)|(?<![\w.:/@~-])${ROOT}(?:\/[\w.@+%~-]+)+`,
+  'gm',
+)
 
 /** A sentence's end is not part of the path before it. */
 const TRAILING = /[.,;:!?%+~@-]+$/

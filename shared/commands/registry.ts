@@ -1289,9 +1289,9 @@ export const COMMANDS = {
     args: Type.Object({ path: Type.String({ pattern: '^(/|~/)', maxLength: 4096 }) }, { additionalProperties: false }),
   },
   'file.open': {
-    description: 'Open a file in its default app, or a PDF in Chrome with pdfInChrome. `path` is a full path or starts with ~/. A program or an app bundle never opens this way.',
+    description: 'Open a file in its default app, a PDF in Chrome with pdfInChrome, or an HTML file in the default web browser with htmlInBrowser. `path` is a full path or starts with ~/. A program or an app bundle never opens this way.',
     runs: 'host',
-    args: Type.Object({ path: Type.String({ pattern: '^(/|~/)', maxLength: 4096 }), pdfInChrome: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
+    args: Type.Object({ path: Type.String({ pattern: '^(/|~/)', maxLength: 4096 }), pdfInChrome: Type.Optional(Type.Boolean()), htmlInBrowser: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
   },
   'replies.dress': {
     description: "How an agent's finished reply, or the user's own message, shows as the integrations change it (_specs/093-reply-glosses): words of it and what draws in their place, or for the user's words a fix, with the words as written a hover away. `text` is its Markdown, `surface` where the user reads it, and `role` whose words they are, `assistant` unless given. Answers no glosses when no integration changes replies. The words themselves never change.",

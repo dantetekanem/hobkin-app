@@ -2,6 +2,7 @@ import { ArrowLeft, FileText, Moon, Play, Reply } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useStore } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
 import type { RoutineDetailWire } from '#shared/protocol/routines.ts'
 import { categoryLabel } from '#shared/reports/categories.ts'
 import { focusInput } from '@/app/focus.ts'
@@ -26,6 +27,7 @@ import { parseLogLine } from './holds.ts'
 import { Elapsed } from './Lists.tsx'
 import { OutcomeChip, RoutineHood, StateChip } from './parts.tsx'
 import { Prose } from './Prose.tsx'
+import { routineReportStats } from './report-stats.ts'
 import { latestRuns, RUNS_SHOWN, type RoutineFacts } from './rules.ts'
 import { useRoutines, type Pending } from './store.ts'
 import { clearOf, nextRun, occurrencesBetween } from './timeline.ts'
@@ -199,6 +201,7 @@ export function Detail({ facts, data, now, zone, schedulesOnly = false, pending,
                   See reports
                 </Button>
               </div>
+              {schedulesOnly && <RoutineReportStats id={routine.id} />}
               {detailLoading && !report ? (
                 <p className="text-[14px] text-muted-foreground">Loading…</p>
               ) : report ? <Prose text={report} /> : <p className="text-[14px] text-muted-foreground">Quiet runs stay in the run log and never clutter Reports.</p>}
@@ -249,6 +252,18 @@ export function Detail({ facts, data, now, zone, schedulesOnly = false, pending,
         </div>
       </div>
     </div>
+  )
+}
+
+function RoutineReportStats({ id }: { id: string }) {
+  const [openedHome] = useState(() => hostStore.getState().home)
+  const stats = useStore(hostStore, useShallow((state) => routineReportStats(state, openedHome, id)))
+  if (!stats) return null
+  const { reports, read, nothingNew } = stats
+  return (
+    <p className="text-[12px] text-muted-foreground">
+      {reports} recent tracked {reports === 1 ? 'report' : 'reports'}: {read} read or discussed · {nothingNew} nothing new
+    </p>
   )
 }
 

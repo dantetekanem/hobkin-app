@@ -130,7 +130,7 @@ Reports without a triage line and failed runs also appear, so check `outcome` to
 
 `read` says whether the user has seen a report. `read` means they opened it for at least 3 seconds or messaged about it. `caught-up` means they never opened it, but a catch-up report covered it. `unread` means neither.
 
-A catch-up report has `routineId` `catch-up`. hobkin writes one each day at 08:00 and whenever 8 unread reports pile up, unless the user changed or turned off either. It covers the unread reports from runs that no catch-up covered yet, except those that said nothing new. In under 200 words it says what happened, which reports to open and what looks skippable, and it names each report as a link, `[title](hobkin-report:<id>)`. It suggests pausing or trimming a routine and never does either.
+A catch-up report has `routineId` `catch-up`. hobkin writes one each day at 08:00 and whenever 8 unread reports pile up, unless the user changed or turned off either. It covers the unread reports from runs that no catch-up covered yet, except those that said nothing new. In under 200 words it says what happened, which reports to open and what looks skippable, and it names each report as a link, `[title](hobkin-report:<id>)`. It reviews the reports, not whether to keep the routines.
 
 **Run history.** `checks/<id>/log.md` has one line per finished run, oldest first:
 
@@ -142,7 +142,7 @@ The fields are finish time, trigger (`scheduled` or `manual`), status, duration,
 
 **Check memory.** `checks/<id>/memory.md` is what a check keeps between runs. Its own agent maintains it.
 
-**Attention.** `runtime/report-attention.json` shows which checks earn their cost, based on each check's latest 10 reports:
+**Attention.** `runtime/report-attention.json` shows how the latest 10 reports from each check were used:
 
 ```json
 { "version": 1, "trackingSince": "2026-10-30T16:56:48.794Z", "routines": [
@@ -150,7 +150,7 @@ The fields are finish time, trigger (`scheduled` or `manual`), status, duration,
 ] }
 ```
 
-`read` counts reports opened for at least 3 seconds or messaged about, and never a caught-up one. `ignored` needs at least 5 reports over a week of tracking, at most 1 in 5 read, no critical finding and no requested run. A critical or useful line also reaches the user in Chat, so an unread report may still have been seen. Treat `ignored` as a reason to ask the user, never as a reason to change a check.
+`read` counts reports opened for at least 3 seconds or messaged about, and never a caught-up one. `ignored` needs at least 5 reports over a week of tracking, at most 1 in 5 read, no critical finding and no requested run. A critical or useful line also reaches the user in Chat, so an unread report may still have been seen. Use these counts only when the user asks. Never infer that they want to change a check from low readership or quiet runs.
 
 **User memory.** `memory.md` holds up to 20 one-line items that matter to the user right now. Read it for context. The main agent maintains it. Lasting facts about the user are memories: `hobkin memory list` prints the index, and `hobkin memory get <name>` or `hobkin memory search <words>` one whole. Outside hobkin you read only the ones the user shares with every agent, and you save one with `hobkin remember`.
 

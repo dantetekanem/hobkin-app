@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { atomicJson, initialize, loadConfig } from '../src/cli/config.mjs';
 import { clientNotice, clientNoticesToPost } from '../src/cli/client-notices.mjs';
 import { Desk } from '../src/cli/desk-queue.mjs';
-import { openDecisions } from '../src/cli/decisions.mjs';
+import { answerDecision, openDecisions } from '../src/cli/decisions.mjs';
+import { applyDreamPass } from '../src/cli/dream/apply.mjs';
 import {
   DREAM_SCHEDULE_ID,
   DreamStepQueue,
@@ -418,6 +419,18 @@ test('Step-3 micro-dream updates routine warm/dream memory on new reports and ne
   const candidates = readFileSync(candidatesPath, 'utf8');
   assert.match(candidates, /mail-triage/);
   assert.doesNotMatch(candidates, /budget-check/);
+});
+
+test('Dreaming keeps concrete findings, not readership reviews or a suggestion the user skipped', t => {
+  const root = makeHome(t);
+  const stats = { kind: 'pause-routine', key: 'pause-mail', routineId: 'mail', title: 'Pause mail', detail: 'One report opened.', evidenceIds: ['att:mail'] };
+  const finding = { kind: 'improve-routine', key: 'mail-retries', routineId: 'mail', title: 'Fix retries', detail: 'Repeated timeouts.', evidenceIds: ['rep:timeouts'] };
+  const review = () => applyDreamPass(root, { proposals: [stats, finding] }, { validEvidenceIds: new Set(['att:mail', 'rep:timeouts']), now: NOW });
+  const { proposals } = review();
+  assert.deepEqual(proposals.map(p => p.key), ['mail-retries']);
+  const { actionItemIds } = routeDreamProposals(root, proposals, { now: NOW });
+  answerDecision(root, actionItemIds[0], 'drop', NOW);
+  assert.deepEqual(review().proposals, []);
 });
 
 test('Morning Recalibration respects quiet hours, spawns gently outside quiet hours, and deduplicates open recalibration hobkins', async t => {

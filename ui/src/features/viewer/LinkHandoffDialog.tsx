@@ -2,13 +2,12 @@ import { Dialog } from '@base-ui/react/dialog'
 import { useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button.tsx'
-import { confirmLinkHandoff, type HandoffKind, useLinkHandoff } from './link-handoff.ts'
-import type { LinkActions } from './catch.ts'
+import { confirmLinkHandoff, type HandoffActions, type HandoffKind, useLinkHandoff } from './link-handoff.ts'
 
 const prompt: Record<HandoffKind, string> = { 'system-file':'Open in default app', chrome:'Open PDF in Chrome', web:'Open in browser', mail:'Open in mail app', slack:'Open in Slack', review:'Open review in Hobkin' }
 
 /** A CLI can stage one exact link, but cannot select or confirm anything on this protected surface. */
-export function LinkHandoffDialog({ actions }: { actions: LinkActions & {openReview(id:string):void} }) {
+export function LinkHandoffDialog({ actions }: { actions: HandoffActions }) {
   const request = useLinkHandoff(state => state.request)
   const prior = useRef(request)
   useEffect(() => {

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { readViews } from './view-draws.ts'
+import { scrollsInside } from '../src/features/agent-activity/boxes.ts'
+import { mountView, readViews } from './view-draws.ts'
 
 readViews({})
 const { StepItem } = await import('../src/features/agent-activity/StepView.tsx')
@@ -20,6 +21,26 @@ test('a completed task shows its eleven distinct files and only its project acti
     assert.equal((html.match(/Open a Pull Request|Commit and push|Update Pull Request/g) ?? []).length, button ? 1 : 0)
     if (button) assert.ok(html.includes(button))
   }
+})
+
+test('scrolling within an expanded file list does not take the chat off the newest message', async t => {
+  const paths = Array.from({ length: 32 }, (_, i) => `src/file-${i}.ts`)
+  const stats = Object.fromEntries(paths.map(path => [path, { status: 'modified', added: 3, removed: 1 }]))
+  const summary = taskFilesOf('```hobkin-files\n' + JSON.stringify({ project: 'shop', branch: 'main', action: 'local', files: paths, stats }) + '\n```')!
+  const view = await mountView(() => createElement(TaskFiles, { summary }))
+  t.after(() => view.unmount())
+  const toggle = view.container.querySelector('button')!
+  await view.change(() => toggle.click())
+  const list = view.container.querySelector('ul')!
+  assert.equal(list.closest('[hidden]'), null)
+  const rows = list.querySelectorAll('li')
+  Object.assign(list, { clientHeight: 288, scrollHeight: rows.length * 32, scrollTop: 60 })
+  const counts = rows[2]!.querySelector('span[title]')!
+  assert.equal(scrollsInside(counts, -40), true)
+  assert.equal(scrollsInside(counts, 40), true)
+  assert.equal(scrollsInside(toggle, -40), false)
+  list.scrollTop = 0
+  assert.equal(scrollsInside(rows[0]!, -40), false, 'at the top the transcript can scroll again')
 })
 
 function choices(reply: string, action?: 'pr' | 'push' | 'local' | 'update-pr') {

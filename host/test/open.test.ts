@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { MAX_FILE_BYTES, MAX_IMAGE_BYTES, openablePath, readForViewer } from '../src/files.ts'
 import { imageTypeOf } from '../src/image-type.ts'
-import { openableUrl, openFileInSystem, openInSystem } from '../src/open.ts'
+import { openableUrl, openFileInSystem, openHtmlInBrowser, openInSystem } from '../src/open.ts'
 import { afterTest, Client, hostFor, temporaryDirectory } from './support.ts'
 
 test('only http, https, mailto and slack addresses are openable', () => {
@@ -34,6 +34,27 @@ test('a PDF opens in a new Chrome window even when Chrome is running', async () 
   assert.deepEqual(calls, [['open', ['-n', '-b', 'com.google.Chrome', '--args', '--new-window', 'file:///tmp/One%20%23%20Two.PDF']]])
   await assert.rejects(openFileInSystem('/tmp/not-a-pdf.html', true, run, 'darwin'), /PDF/)
   assert.equal(calls.length, 1)
+})
+
+test('HTML opens as a file URL in the macOS default web app, not the default file app', async () => {
+  const calls: [string, string[]][] = []
+  const browser = '/Applications/Example Browser.app'
+  const run = ((cmd: string, args: string[], done: (error: Error | null, stdout: string) => void) => {
+    calls.push([cmd, args])
+    done(null, cmd === '/usr/bin/osascript' ? `${browser}\n` : '')
+  }) as never
+  await openHtmlInBrowser('/tmp/One # Two.HTML', run, 'darwin')
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0]?.[0], '/usr/bin/osascript')
+  assert.match(calls[0]?.[1].at(-1) ?? '', /URLForApplicationToOpenURL.*https:/)
+  assert.ok(!calls[0]?.[1].join(' ').includes('One # Two'))
+  assert.deepEqual(calls[1], ['/usr/bin/open', ['-a', browser, 'file:///tmp/One%20%23%20Two.HTML']])
+
+  const unavailable = ((cmd: string, _args: string[], done: (error: Error | null, stdout: string) => void) => {
+    assert.equal(cmd, '/usr/bin/osascript', 'no fallback launch if the browser cannot be found')
+    done(null, 'undefined\n')
+  }) as never
+  await assert.rejects(openHtmlInBrowser('/tmp/index.html', unavailable, 'darwin'), /default browser/i)
 })
 
 test('system.open opens only what the opener is handed, and refuses other addresses', { timeout: 30000 }, async (t) => {
@@ -213,7 +234,8 @@ test('a file opens in its default app only when it is plain and cannot run', asy
 test('file.read and file.open run over the socket; only file.open reaches the opener', { timeout: 30000 }, async (t) => {
   const { root } = fixtures(t)
   const opened: string[] = []
-  const host = await hostFor(t, { openFile: (path) => opened.push(path) })
+  const browser: string[] = []
+  const host = await hostFor(t, { openFile: (path) => opened.push(path), openHtml: (path) => { browser.push(path) } })
   const client = await Client.connect(host)
   afterTest(t, () => client.close())
 
@@ -231,4 +253,22 @@ test('file.read and file.open run over the socket; only file.open reaches the op
   assert.deepEqual(opened, [join(root, 'notes.txt')])
   assert.equal((await client.command('file.open', { path: join(root, 'folder') })).ok, false)
   assert.deepEqual(opened, [join(root, 'notes.txt')])
+
+  const html = join(root, 'One Page.HTML')
+  writeFileSync(html, '<p>fixture</p>')
+  const alias = join(root, 'link.html')
+  symlinkSync(html, alias)
+  const wrongType = join(root, 'text.html')
+  symlinkSync(join(root, 'notes.txt'), wrongType)
+  const executable = join(root, 'executable.html')
+  writeFileSync(executable, '<p>executable fixture</p>', { mode: 0o755 })
+  mkdirSync(join(root, 'folder.html'))
+  assert.deepEqual(browser, [])
+  assert.deepEqual(await client.run('file.open', { path: alias, htmlInBrowser: true }), { ok: true })
+  for (const path of [wrongType, executable, join(root, 'folder.html'), join(root, 'missing.html'), join(root, 'notes.txt'), 'relative.html']) {
+    assert.equal((await client.command('file.open', { path, htmlInBrowser: true })).ok, false, path)
+  }
+  assert.equal((await client.command('file.open', { path: html, htmlInBrowser: true, pdfInChrome: true })).ok, false)
+  assert.deepEqual(browser, [html])
+  assert.deepEqual(opened, [join(root, 'notes.txt')], 'HTML does not use the generic file opener')
 })

@@ -143,25 +143,28 @@ function foldLog(root) {
   return [...byId.values()];
 }
 
-/**
- * What is still open, oldest first, including what the user handed to the main agent. Each says when it takes its pick by itself
- * (`defaultsAt`, its deadline), or null when it waits for the user, so the window never promises a pick hobkin will not take.
- */
+// Retire old offers by their source, never by words that might also occur in a real action.
+function retirementReason(decision) {
+  if (isGenericRebasePrompt(decision)) return 'Generic rebase question retired without an answer or authorization.';
+  const { answerTo, key } = decision;
+  if (answerTo?.kind === 'autonomy') return 'Automatic autonomy promotion questions retired.';
+  if (answerTo?.kind === 'routines' && answerTo.subject === 'routine'
+    && typeof key === 'string' && key.startsWith('care:routine:') && /:(unread|quiet)$/.test(key)) {
+    return 'Routine report statistics no longer require a decision.';
+  }
+  return null;
+}
+
+/** Retired offers stay in history without a user answer. Only open questions can take a default or receive a reply. */
 export function openDecisions(root) {
-  const candidates = readAll(root).filter(({ answer, retiredAt }) => answer === undefined && !retiredAt);
-  const open = candidates.filter(decision => {
-    if (!isGenericRebasePrompt(decision)) return true;
-    append(root, { id: decision.id, retiredAt: new Date().toISOString(), evidence: 'Generic rebase question retired without an answer or authorization.' });
+  const open = readAll(root).filter(decision => {
+    if (decision.answer !== undefined || decision.retiredAt) return false;
+    const evidence = retirementReason(decision);
+    if (!evidence) return true;
+    append(root, { id: decision.id, retiredAt: new Date().toISOString(), evidence });
     return false;
   });
-  // Retire obsolete promotion questions without recording a user answer or touching autonomy levels.
-  for (const decision of open) {
-    if (decision.answerTo?.kind === 'autonomy') {
-      append(root, { id: decision.id, retiredAt: new Date().toISOString(), evidence: 'Automatic autonomy promotion questions retired.' });
-    }
-  }
-  return open.filter(({ answerTo }) => answerTo?.kind !== 'autonomy')
-    .map(decision => ({ ...decision, defaultsAt: !decision.handedAt && isDueAt(Infinity)(decision) ? decision.deadline : null }));
+  return open.map(decision => ({ ...decision, defaultsAt: !decision.handedAt && isDueAt(Infinity)(decision) ? decision.deadline : null }));
 }
 
 /** What waits on the user: open, less what they handed to the main agent, which closes it once it is done. */
@@ -409,14 +412,12 @@ export function answerPutOff(root, question, { value, typed }, now = Date.now())
   if (waiting) answerDecision(root, waiting.id, typed ? 'typed' : value, now, { typed });
 }
 
-/**
- * The same question twice is the worst call hobkin can make, so what was answered lately is answered. A pick taken at its deadline is nobody's
- * answer, so it is never recalled as the user's.
- */
-function recentAnswer(root, key, now) {
-  const isRemembered = ({ answeredAt, byDefault }) => answeredAt && !byDefault && now - Date.parse(answeredAt) < REMEMBERED_MS;
-  const answered = readAll(root).filter(decision => decision.key === key && isRemembered(decision));
-  return answered.toSorted((first, second) => first.answeredAt.localeCompare(second.answeredAt)).at(-1) ?? null;
+// A No or Keep settles this routine's question. Other answers expire; never revive an older
+// refusal after a newer choice. Neither automatic defaults nor evidence speak for the user.
+function recalledAnswer(root, key, now) {
+  const latest = latestAnswerMatching(root, item => item.key === key && !item.byDefault && !item.evidence);
+  if (!latest || latest.answer === 'no' || latest.answer === 'keep') return latest;
+  return now - Date.parse(latest.answeredAt) < REMEMBERED_MS ? latest : null;
 }
 
 /** What a standing rule answers, with when the user set it and the words it was said back in, so the run can say why it did not ask. */
@@ -438,7 +439,7 @@ function earlierAnswer({ answer, typed, answeredAt, choices }) {
     answer,
     label,
     answeredAt,
-    message: `The user answered this on ${answeredAt.slice(0, 10)}: ${label}. Nothing was filed, so carry on with that answer. If something changed, file it again with \`changed\` saying what.`,
+    message: `The user answered this on ${answeredAt.slice(0, 10)}: ${label}. Nothing was filed. This is not new permission. Only ask about a materially different decision, with \`changed\` saying what is new.`,
   };
 }
 
@@ -460,7 +461,7 @@ export async function runDecideCommand(root, args, input, now = Date.now(), from
   const scope = outside ? ['outside'] : args;
   const scopedKey = [...scope, key || keyOf(asked.question)].join(':');
   const recalls = asker.answerTo.kind === 'routine' && !changed?.trim();
-  const earlier = recalls ? recentAnswer(root, scopedKey, now) : null;
+  const earlier = recalls ? recalledAnswer(root, scopedKey, now) : null;
   if (earlier) {
     recordEvent(root, 'decision_recalled', { routine: asker.answerTo.id }, now);
     return earlierAnswer(earlier);
