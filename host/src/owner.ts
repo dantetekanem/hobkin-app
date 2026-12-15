@@ -17,7 +17,8 @@ import { sharedPiDirections } from './claude-code/directions.ts'
 import type { RunFacts } from './claude-code/route.ts'
 import { CLIENT_TOOL } from './client-tool.ts'
 import { loadPiCodingAgent, type PiCodingAgent } from './pi.ts'
-import { applyHostTiers, readHostTiers, readGuardedHostTiers, type GuardedHostTiers, type TierGuard } from './tiers.ts'
+import { applyHostTiers, readHostTiers, readGuardedHostTiers, type AgySlotOptions, type GuardedHostTiers, type TierGuard } from './tiers.ts'
+import { selectedTeamsSlotPackage } from './teams-slot-runtime.ts'
 import { createScriptedModel, type ScriptedOptions, type SessionTool } from './scripted.ts'
 
 /** What hobkin says when another process holds the home's lock (`src/cli/runtime.mjs`). */
@@ -49,6 +50,8 @@ export interface OwnerOptions {
   tools?: readonly SessionTool[]
   /** UI model access when no live main session can provide its own catalog. */
   modelRuntime?: () => Promise<unknown>
+  /** Current authenticated native observation, not Pi's catalog or a provider probe at save time. */
+  antigravitySlotModels?: AgySlotOptions['antigravityModels']
   /** Lets a live home run hobkin's other agents on Claude Code where its settings say so (033-claude-code-agents). */
   claudeCode?: ClaudeCodeHooks
 }
@@ -530,9 +533,19 @@ export class HomeOwner {
           return ''
         }
       }
+      const { loadConfig } = await import('hobkin/src/cli/config.mjs')
+      const { agyTeamsSupported, nativeAgySlotBindings } = await import('hobkin/src/cli/teams-tiers.mjs')
       const hooks: ClaudeCodeHooks = {
         ...this.options.claudeCode,
         sharedPi,
+        agySlotBindings: async cwd => {
+          if (!this.options.real) return {}
+          const binding = nativeAgySlotBindings(loadConfig(this.options.root))
+          if (Object.keys(binding).length && !agyTeamsSupported(await selectedTeamsSlotPackage(cwd))) {
+            throw Error('This Pi workspace does not select a Teams package with native Antigravity child support. No fallback was attempted.')
+          }
+          return binding
+        },
         ...(this.options.claudeCode.antigravity
           ? { antigravity: { ...this.options.claudeCode.antigravity, sharedPi: sharedPiAgy, skills: skillsAgy } }
           : {}),
@@ -682,13 +695,27 @@ export class HomeOwner {
     return this.options.real && this.options.live ? homedir() : undefined
   }
 
-  /** hobkin's tiers for delegated work and the two a change review uses, as its `config.json` holds them now. */
-  tiers(): Promise<HostTiers> {
-    return readHostTiers(this.options.root, this.teamsHome)
+  private async agySlots(): Promise<AgySlotOptions | undefined> {
+    if (!this.teamsHome || process.platform !== 'darwin') return undefined
+    try {
+      const { loadConfig } = await import('hobkin/src/cli/config.mjs')
+      const config = loadConfig(this.options.root)
+      // A custom launcher may load something other than the enabled entries Pi resolves for a normal job.
+      if (config.launcher) return undefined
+      const selectedTeamsPackage = await selectedTeamsSlotPackage(config.main.cwd)
+      return { selectedTeamsPackage, antigravityModels: this.options.antigravitySlotModels }
+    } catch {
+      return undefined
+    }
   }
 
-  guardedTiers(): Promise<GuardedHostTiers> {
-    return readGuardedHostTiers(this.options.root, this.teamsHome)
+  /** hobkin's tiers for delegated work and the two a change review uses, as its `config.json` holds them now. */
+  async tiers(): Promise<HostTiers> {
+    return readHostTiers(this.options.root, this.teamsHome, await this.agySlots())
+  }
+
+  async guardedTiers(): Promise<GuardedHostTiers> {
+    return readGuardedHostTiers(this.options.root, this.teamsHome, await this.agySlots())
   }
 
   /**
@@ -700,7 +727,10 @@ export class HomeOwner {
   async applyTiers(change: TiersChange, guard?: TierGuard): Promise<HostTiers> {
     const session = this.main
     const modelRuntime = this.app && session?.modelCatalog ? await session.modelCatalog() : await this.options.modelRuntime?.()
-    return guard ? applyHostTiers(this.options.root, change, modelRuntime, this.teamsHome, guard) : applyHostTiers(this.options.root, change, modelRuntime, this.teamsHome)
+    const options = await this.agySlots()
+    return guard
+      ? applyHostTiers(this.options.root, change, modelRuntime, this.teamsHome, guard, options)
+      : applyHostTiers(this.options.root, change, modelRuntime, this.teamsHome, undefined, options)
   }
 
   /**

@@ -88,6 +88,7 @@ test('parseAcpModels prefers clean base models from configOptions and computes e
           { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
           { value: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' },
           { value: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+          { value: 'new-unverified-model', name: 'New Model' },
         ],
       },
       {
@@ -114,10 +115,11 @@ test('parseAcpModels prefers clean base models from configOptions and computes e
     },
   })
   assert.deepEqual(models, [
-    { id: 'gemini-4-neon', name: 'Gemini 4 Neon', efforts: ['low', 'medium', 'high', 'xhigh'] },
-    { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon', efforts: ['low', 'medium', 'high'] },
+    { id: 'gemini-4-neon', name: 'Gemini 4 Neon', efforts: ['low', 'medium', 'high', 'xhigh'], explicitEfforts: ['low', 'medium', 'high', 'xhigh'] },
+    { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon', efforts: ['low', 'medium', 'high'], explicitEfforts: ['low', 'medium', 'high'] },
     { id: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)', efforts: [] },
-    { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', efforts: ['low', 'medium', 'high'] },
+    { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', efforts: ['low', 'medium', 'high'], explicitEfforts: ['low', 'medium', 'high'] },
+    { id: 'new-unverified-model', name: 'New Model', efforts: ['low', 'medium', 'high', 'xhigh'] },
   ])
 })
 

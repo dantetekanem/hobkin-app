@@ -36,6 +36,9 @@ export interface ClaudeCodeHooks {
   settings: () => ClaudeCodeSettings & { tiers?: ClaudeTiers }
   findClaude: () => string | null
   ask: Ask
+  /** The private desktop confirmation channel, only for an exact native agy write child of a Pi durable turn. */
+  confirmAgySlotEdit?: (edit: { name: string; runId: string; file: string }, signal: AbortSignal) => Promise<boolean>
+  agySlotBindings?: (cwd: string) => Promise<Record<string, { model: string; effort: string }>>
   runs?: ClaudeRuns
   /** The environment a run on Claude Code keeps its schedules with, from hobkin's runtime (056-agent-schedules). */
   scheduling?: HarnessRoute['scheduling']
@@ -68,10 +71,15 @@ export async function agentHarness(hooks: ClaudeCodeHooks, runFor: HarnessRoute[
   const agyWorkDirections = (purpose: string, build: { buildParts?: string[] } = {}) => harnesses.workDirections(purpose, { ...build, nativeBrowser: agyNativeBrowser() })
   const agyBackground = () => harnesses.backgroundDirections({ nativeBrowser: agyNativeBrowser() })
   return routeHarness({
-    pi: (request, options) => {
+    pi: async (request, options) => {
       hooks.runs?.onPi(String(request.id))
       hooks.antigravity?.runs?.onOther(String(request.id))
-      return (request.launcher ? harnesses.runHarness : piHarness)(request, options)
+      const binding = request.purpose === 'durable' && !request.launcher && typeof request.cwd === 'string'
+        ? await hooks.agySlotBindings?.(request.cwd) : undefined
+      const slots = Object.keys(binding ?? {})
+      const piOptions = slots.length ? { ...(options as Record<string, unknown> | undefined), agySlotBindings: binding,
+        confirmAgySlotEdit: slots.some(slot => slot.startsWith('write-')) ? hooks.confirmAgySlotEdit : undefined } : options
+      return (request.launcher ? harnesses.runHarness : piHarness)(request, piOptions)
     },
     claude: (request, options, launch) => {
       hooks.antigravity?.runs?.onOther(String(request.id))

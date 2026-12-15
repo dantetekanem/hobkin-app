@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { homedir } from 'node:os';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { isAbsolute, join, sep } from 'node:path';
 import { atomicJson, loadConfig } from './config.mjs';
 import { postClientNotice } from './client-notices.mjs';
 import { fileVersion } from './file-version.mjs';
@@ -40,25 +40,52 @@ export function teamsTiers(config) {
     for (const role of slotRoles) {
       const { engine, model, effort, follows } = slotBinding(config, name, role);
       wanted[teamsTiersOf[name][role]] = {
-        model, thinking: effort, ...(engine === 'claude' ? { harness: `hobkin-${model}-${effort}` } : {}), ...(follows === 'tier' ? {} : { explicit: follows === null }),
+        model, thinking: effort,
+        ...(engine === 'claude' ? { harness: `hobkin-${model}-${effort}` } : engine === 'agy' ? { harness: `hobkin-agy-${model}-${effort}`, kind: 'agy' } : {}),
+        ...(follows === 'tier' ? {} : { explicit: follows === null }),
       };
     }
   }
   return wanted;
 }
 
+/** The durable Pi launcher keeps the explicit native intent even if Teams' separate projection drifts. */
+export function nativeAgySlotBindings(config) {
+  return Object.fromEntries(Object.entries(teamsTiers(config)).flatMap(([slot, value]) => value.kind === 'agy'
+    ? [[slot, { model: value.model, effort: value.thinking }]] : []));
+}
+
 // Flip only after the pin in shared/setup/pi-packages.ts moves and a pane-free child proves that release works.
 const teamsHasProcessTransport = false;
-function slotStatus(binding, problem) {
-  const needs = problem || (binding.engine !== 'pi' && !teamsHasProcessTransport
-    ? 'A pi-extended-teams release with the process transport; 2.8.1 only runs external profiles in Herdr.'
-    : null);
+export const agySlotNeedsTeams = 'The selected pi-extended-teams package does not advertise native Antigravity child support.';
+
+/** The caller must supply the package root from a trusted, resolved selection, never from slot input or Teams settings. */
+export function agyTeamsSupported(selectedPackageRoot) {
+  if (typeof selectedPackageRoot !== 'string' || !isAbsolute(selectedPackageRoot)) return false;
+  try {
+    const file = join(selectedPackageRoot, 'package.json');
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.size > 1_048_576) return false;
+    const manifest = JSON.parse(readFileSync(file, 'utf8'));
+    return manifest?.name === 'pi-extended-teams' && Array.isArray(manifest.pi?.externalHarnesses) && manifest.pi.externalHarnesses.includes('agy-acp-v1');
+  } catch {
+    return false;
+  }
+}
+
+const agyProfile = binding => binding.engine === 'agy' || binding.engine === 'external' && binding.kind === 'agy';
+const managedProfile = ({ kind = 'claude', model, thinking }) => ({ kind, args: ['--model', model, '--effort', thinking] });
+function slotStatus(binding, problem, agySupported) {
+  const needs = problem || (agyProfile(binding) ? !agySupported ? agySlotNeedsTeams : binding.engine === 'external' ? 'This external Antigravity profile has not been verified by Hobkin.' : null
+    : binding.engine !== 'pi' && !teamsHasProcessTransport
+      ? 'A pi-extended-teams release with the process transport; 2.8.1 only runs external profiles in Herdr.'
+      : null);
   return needs ? { ...binding, runs: false, needs } : { ...binding, runs: true };
 }
 
 /** A scripted home has no teamsHome: it must not look in the person's real settings. A profile owns its model; its
  * name, not the Pi binding the tier would otherwise supply, is what the window can honestly show for it. */
-export function slotReports(config, teamsHome, writeProblem) {
+export function slotReports(config, teamsHome, writeProblem, agySupported = false) {
   const current = teamsHome ? readTeamsSettings(teamsSettingsFile(teamsHome), Object.values(teamsTiersOf).flatMap(Object.values)) : {};
   const { favoriteModels = {}, externalHarnesses = {}, hobkinManagedProfiles = {} } = current.settings ?? {};
   return Object.fromEntries(tierNames.map(name => [name, Object.fromEntries(slotRoles.map(role => {
@@ -70,13 +97,22 @@ export function slotReports(config, teamsHome, writeProblem) {
       const profile = Object.hasOwn(externalHarnesses, favorite.harness) ? externalHarnesses[favorite.harness] : null;
       const kind = profile?.kind;
       binding = { engine: 'external', model: typeof favorite.harness === 'string' ? favorite.harness : null, effort: favorite.thinking ?? null, follows: null,
-        ...(['claude', 'opencode', 'amp', 'codex'].includes(kind) ? { kind } : {}) };
+        ...(['claude', 'opencode', 'amp', 'codex', 'agy'].includes(kind) ? { kind } : {}) };
       if (!profile) problem = favorite.harness && typeof favorite.harness === 'string' ? `An externalHarnesses profile named ${favorite.harness}.` : 'The name of an externalHarnesses profile.';
     } else if (!binding.model && favorite?.model && !favorite.harness) {
       binding = { ...binding, model: favorite.model, effort: favorite.thinking ?? null };
     }
-    return [role, slotStatus(binding, problem)];
+    if (!problem && agySupported && binding.engine === 'agy' && !agyProjectionMatches(favorite, binding.model, binding.effort, externalHarnesses, hobkinManagedProfiles)) {
+      problem = 'The saved Antigravity binding is not projected exactly into the Teams settings.';
+    }
+    return [role, slotStatus(binding, problem, agySupported)];
   }))]));
+}
+
+function agyProjectionMatches(favorite, model, thinking, profiles, managed) {
+  const name = favorite?.harness;
+  return favorite?.model === undefined && favorite?.thinking === undefined && owned(name, profiles, managed)
+    && isDeepStrictEqual(profiles[name], managedProfile({ kind: 'agy', model, thinking }));
 }
 
 /** Projection evidence is separate from intended future child routing. Native Teams can be edited independently. */
@@ -95,8 +131,9 @@ export function teamsProjectionReports(config, home) {
     const effort = typeof favorite.thinking === 'string' ? favorite.thinking : null;
     const want = wanted[slot];
     const managed = profile && owned(profile, externalHarnesses, hobkinManagedProfiles);
-    const matches = want.harness
-      ? Boolean(managed && isDeepStrictEqual(externalHarnesses[profile], { kind: 'claude', args: ['--model', want.model, '--effort', want.thinking] }))
+    const matches = want.kind === 'agy'
+      ? agyProjectionMatches(favorite, want.model, want.thinking, externalHarnesses, hobkinManagedProfiles)
+      : want.harness ? Boolean(managed && isDeepStrictEqual(externalHarnesses[profile], managedProfile(want)))
       : !profile && (want.model ? model === want.model && effort === want.thinking : model === null);
     return [role, { engine, model: profile ? null : model, effort, profile, matches }];
   }))]));
@@ -150,7 +187,8 @@ export function writeTeamsTiers(file, wanted, previous = {}, rebound = new Set()
   const managed = { ...settings.hobkinManagedProfiles };
   const claimed = name => owned(name, profiles, managed);
   let changed = false;
-  for (const [slot, { model, thinking, harness }] of Object.entries(wanted)) {
+  for (const [slot, binding] of Object.entries(wanted)) {
+    const { model, thinking, harness, kind } = binding;
     const tier = favoriteAt(favoriteModels, slot) ?? {};
     if (tier.harness != null && !claimed(tier.harness) && !rebound.has(slot)) continue;
     // Resetting to an unnamed Pi default must release our last override, without clearing an unrelated Pi favorite.
@@ -158,14 +196,15 @@ export function writeTeamsTiers(file, wanted, previous = {}, rebound = new Set()
     const released = old?.explicit !== undefined && !tier.harness && tier.model === old.model && tier.thinking === old.thinking;
     if (!model && !claimed(tier.harness) && !released) continue;
     const next = { ...tier };
-    if (model) Object.assign(next, { model, thinking });
+    // A native AGY favorite has no Pi model or thinking to fall back to.
+    if (model && kind !== 'agy') Object.assign(next, { model, thinking });
     else { delete next.model; delete next.thinking; }
     if (harness) {
       let name = harness;
       for (let suffix = 2; Object.hasOwn(profiles, name) && !claimed(name); suffix++) name = `${harness}-${suffix}`;
       next.harness = name;
       if (!claimed(name)) {
-        managed[name] = profiles[name] = { kind: 'claude', args: ['--model', model, '--effort', thinking] };
+        managed[name] = profiles[name] = managedProfile(binding);
         changed = true;
       }
     } else delete next.harness;

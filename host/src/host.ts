@@ -559,10 +559,19 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     // What the integrations give agents (tools, hooks on tool calls, workflows), read as hobkin opens.
     integrations: () => integrationHost?.runtimeOption() ?? null,
     modelRuntime: live ? async () => ((await access()) as Partial<LiveModelAccess>).runtime : undefined,
+    antigravitySlotModels: async () => {
+      const observed = agyObserved
+      return observed?.signedIn === true && Date.now() - observed.at < 60_000 && observed.identity === executableIdentity(findAgy) ? observed.models : []
+    },
     claudeCode: {
       settings: () => claudeCode.read(),
       findClaude,
       ask: questions.ask,
+      ...(desktop && real && live && process.env.HOBKIN_WORK_START_PIPE === '1' ? {
+        confirmAgySlotEdit: async ({ name, file }, signal) => await confirmSheet?.confirm({
+          from: 'Antigravity', question: `Allow ${name} to edit once?`, detail: file, approveLabel: 'Allow once', cancelLabel: 'Deny',
+        }, signal) === true,
+      } : {}),
       runs: claudeRuns,
       windows: contextWindows,
       mcp: antigravityMcp,

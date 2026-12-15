@@ -76,10 +76,19 @@ On the user's word of 2026-11-26: "after subscription is detected, we need to ha
 - It opens from the Models tile in Settings (`020-settings`) and from the tier label on any agent, which opens it on that tier.
 - Everything in it works from the keyboard: Tab moves through the cards, the model list filters as the user types and is walked with Down and Up, Enter chooses, Escape closes the list and then the lightbox, and Cmd+Enter applies.
 
+## Native Antigravity child slots
+
+- A Reads or Writes slot can explicitly select `engine: 'agy'` for a Teams child. This is not a whole-tier Antigravity override (`092-antigravity-cli`); it does not affect the lead, the tier a job itself runs on, review tiers, or first-run defaults.
+- Offer only concrete model slugs and their explicit effort levels observed in the signed-in native catalog. No account default, fixed-effort model, or invented level. Validate the exact pair again on Apply.
+- Require evidence that the selected `pi-extended-teams` package advertises `pi.externalHarnesses: ['agy-acp-v1']` before offering or saving an Antigravity slot in the native settings UI. Finding `agy` installed is insufficient. A previously bound slot without the package support or an exact managed projection is reported as unavailable, not as a Pi fallback.
+- The managed Teams profile contains just `kind: 'agy'` and `args: ['--model', model, '--effort', effort]`. Its favorite names only that profile for routing; no fallback model, permission override, or alternate runner is written. Preserve user-owned profiles and existing projection version guards.
+- Reads on Antigravity never makes an unset Writes slot run on Antigravity. Writes follows an explicit Pi or Claude Reads, otherwise the tier, unless Writes itself is explicitly bound. Switching an inherited Writes away from its old Reads also reconciles the old Teams favorite.
+- A Pi durable chat starts a native slot through its selected Teams package. It carries the exact saved slot pair into the process; a missing or different projection cannot silently restore Pi. The native runner supports individual agents and swarms, including grouped delivery. A Mac desktop durable chat relays only an exact admitted writer’s native one-file request to the existing private confirmation sheet. Cancel revokes the grant; unattended jobs do not receive this approval relay.
+
 ## Out of scope
 
 - Per-project tiers.
-- External harnesses per tier, which pi-extended-teams supports, other than Claude Code. Since 2026-11-21 a tier may run on Claude Code, chosen from the model list's Claude Code group, and keeps its Pi model here (`033-claude-code-agents`).
+- Other external harness settings. Whole-tier Claude Code and Antigravity overrides keep their existing separate settings and behavior (`033-claude-code-agents`, `092-antigravity-cli`).
 - Cost budgets per tier. Work mode's daily token budget stays as it is.
 
 ## Acceptance
@@ -103,6 +112,10 @@ On the user's word of 2026-11-26: "after subscription is detected, we need to ha
 - A17. Outside the setup, a provider that gives hobkin its first usable model while Connect a model is up puts a home that never chose a model on Pi's default for that provider: the chat, the checks and every tier, each at the level it had, moved to the nearest the model has. Connect a model then says what was set until Go on. A home that chose a model keeps it, and the setup open, or a second provider while one already answers, sets nothing this way.
 
 ## Proof
+
+Native Antigravity child settings are covered by `ui/test/tiers-host.test.ts`, `shared/test/tiers.test.ts`, and hobkin's `cli-settings`, `cli-teams-tiers`, and `cli-teams-slot-control` tests. `cli-teams-agy-approval` and `cli-harnesses` exercise the private durable-chat approval relay. The opt-in sibling Teams tests (`PI_TEST_NATIVE_AGY=1` in `extensions/agents/external-agent.test.ts`) use the real native CLI on disposable files to check grouped read/write delivery, permission denial, and cancellation with an approval pending.
+
+The [native run model](../tla/teams/NativeAgyRun.tla) and [TLC configuration](../tla/teams/NativeAgyRun.cfg) cover one ACP child with two possible permission requests. Strict TLAPS proves the model preserves the exact binding, grants only an eligible approved request, and publishes success at most once and only after verified cleanup. The model abstracts the private desktop relay as an affirmative, current operator answer; it does not prove the OS sandbox, account availability, UI rendering, or the Teams report journal.
 
 Partial formal model: [`TierSnapshots.tla`](../tla/tiers/TierSnapshots.tla) and [`TierSnapshots.cfg`](../tla/tiers/TierSnapshots.cfg). A4 and A8 map to Edit, Confirm, Cancel and Launch; InitSafe and StepSafe establish type preservation, Frozen protects the first launch, CancelSafe preserves the committed binding and Fresh captures the next binding. This abstracts a valid model/effort pair as one setting, assumes serialized commits and launches, and bounds the model to one tier and two launches. It does not prove host persistence, UI confirmation, or the shared host/sign-in/onboarding boundaries. A9 and A12 require separate visual evidence. Other acceptance criteria remain outside this model.
 

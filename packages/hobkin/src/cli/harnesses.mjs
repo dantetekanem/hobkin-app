@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { efforts, validateBinding } from './schedules.mjs';
 import { teamControlChannel } from './team-control.mjs';
+import { AGY_APPROVAL_ENV, agyApprovalRelay } from './teams-agy-approval.mjs';
 import { piCommand, piEnvironment } from './launcher.mjs';
 import { launcherFilterArgs } from './launcher-profile.mjs';
 import { keptEffort } from './model-settings.mjs';
@@ -569,7 +570,7 @@ async function startAndKeep(request, { invocation, env, key, result, startProces
 }
 
 /** The caller persists admission before invoking this function. It never retries a child; only its signal stops one. */
-export async function runHarness(request, { spawnProcess = spawn, startProcess = startRpcProcess, readCompaction = piCompactionSettings, maxOutputBytes = MAX_LEFT_OUT_BYTES, onEvent = () => {}, onReady = () => {}, onIdle = () => {}, onWoken = () => {}, onControl = () => {}, onBinding = () => {}, continueWork, metricsRoot, ownedScope, schedules, memories, integrations, turn, keepIdleMs = KEPT_IDLE_MS, teamsDir = defaultTeamsDir(), teamsCheckMs = TEAMS_CHECK_MS, commandGraceMs = COMMAND_GRACE_MS, now = Date.now } = {}) {
+export async function runHarness(request, { spawnProcess = spawn, startProcess = startRpcProcess, readCompaction = piCompactionSettings, maxOutputBytes = MAX_LEFT_OUT_BYTES, onEvent = () => {}, onReady = () => {}, onIdle = () => {}, onWoken = () => {}, onControl = () => {}, onBinding = () => {}, continueWork, metricsRoot, ownedScope, schedules, memories, integrations, agySlotBindings, confirmAgySlotEdit, turn, keepIdleMs = KEPT_IDLE_MS, teamsDir = defaultTeamsDir(), teamsCheckMs = TEAMS_CHECK_MS, commandGraceMs = COMMAND_GRACE_MS, now = Date.now } = {}) {
   // Before anything else, so a turn nobody timed still counts its process start.
   const entered = Date.now();
   const launcherOffer = request.launcher && integrations?.offer;
@@ -593,6 +594,11 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   // every agent the run spawns follow the user's directions (`agent-directions-extension.mjs`).
   const providerEnv = request.launcher ? {} : providerExtensionBinding(request.providerExtensions, request.model, usesTools(request.purpose) ? request.extensions : []).env;
   const env = { ...piEnvironment(request.launcher), ...AGENTS_ENVIRONMENT, ...request.env, ...providerEnv, ...(launcherOffer ? integrationEnvironment(launcherOffer) : {}), ...(durable ? { PI_TEAMS_PARENT_CONTROLS: '1' } : {}) };
+  const nativeApproval = durable && !request.launcher && typeof confirmAgySlotEdit === 'function' ? confirmAgySlotEdit : undefined;
+  delete env[AGY_APPROVAL_ENV];
+  delete env.PI_TEAMS_AGY_SLOTS;
+  if (durable && !request.launcher && Object.keys(agySlotBindings ?? {}).length) env.PI_TEAMS_AGY_SLOTS = JSON.stringify(agySlotBindings);
+  if (nativeApproval) env[AGY_APPROVAL_ENV] = '1';
   // Everything a durable turn's process starts with. The conversation's next turn reuses it only when all of it is the same.
   const key = durable && JSON.stringify([invocation.command, invocation.args, request.cwd, env]);
   if (request.warm === true) {
@@ -638,6 +644,8 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       const result = await child.subagent(target);
       if (holding && target.action === 'stop' && lifecycles.get(target.name) === target.lifecycle) {
         lifecycles.delete(target.name);
+        agyWriters.delete(target.name);
+        agyApproval.revoke(target.name, target.lifecycle);
         agents.delete(target.name);
         if (leadSettled && !agents.size) void finishUnlessOut();
       }
@@ -657,6 +665,9 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   // Agents live in this child and report as later turns, so a settled lead may not be finished.
   const agents = new Set();
   const lifecycles = new Map();
+  const agyWriters = new Map();
+  const agyApproval = agyApprovalRelay({ confirm: nativeApproval, signal: request.signal, send: reply => child.send(reply),
+    owns: ({ name, runId }) => holding && !!state?.sessionId && agyWriters.get(name) === runId && lifecycles.get(name) === runId });
   let leadSettled = false;
   // A turn that starts or settles makes a read of teams' files begun before it stale.
   let turns = 0, recheck;
@@ -814,8 +825,8 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       metrics.observe(record.type === 'message_update' ? { ...record, message: streamingMessage } : record, metricIdentity);
       if (record.type === 'message_end' && record.message?.role === 'assistant') streamingMessage = undefined;
     }
-    // Nobody is watching a job, so a dialog from any extension is declined.
-    if (record.type === 'extension_ui_request' && dialogMethods.has(record.method)) {
+    // Ordinary background extension dialogs remain declined. The only approval relay is for an exact native agy writer.
+    if (record.type === 'extension_ui_request' && dialogMethods.has(record.method) && !agyApproval.receive(record)) {
       const bridged = record.method === 'input' && record.title === BRIDGE;
       const wait = bridged ? bridgeCall(record.placeholder, 'wait') : null;
       const finished = bridged ? bridgeCall(record.placeholder, 'done') : null;
@@ -848,11 +859,23 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       for (const agent of agentsStarted(record)) agents.add(agent);
       if (durable && !record.isError && ['spawn_agent', 'spawn_swarm_agents'].includes(record.toolName)) {
         const details = record.result?.details;
-        for (const member of details?.spawned ?? (details ? [details] : [])) lifecycles.set(member.name, member.lifecycleRunId);
+        for (const member of details?.spawned ?? (details ? [details] : [])) {
+          const prior = lifecycles.get(member.name);
+          if (prior && prior !== member.lifecycleRunId) agyApproval.revoke(member.name, prior);
+          lifecycles.set(member.name, member.lifecycleRunId);
+          agyWriters.delete(member.name);
+          if (nativeApproval && details.session === `session-${state?.sessionId}` && member.role === 'write' && member.harnessKind === 'agy' && typeof member.lifecycleRunId === 'string') {
+            agyWriters.set(member.name, member.lifecycleRunId);
+          }
+        }
       }
       if (record.toolName === 'stop_teammate' && !record.isError) {
         const stop = record.result?.details;
-        if (stop?.stopped === true && stop.session === `session-${state?.sessionId}` && typeof stop.agentName === 'string') agents.delete(stop.agentName);
+        if (stop?.stopped === true && stop.session === `session-${state?.sessionId}` && typeof stop.agentName === 'string') {
+          agents.delete(stop.agentName);
+          agyApproval.revoke(stop.agentName);
+          agyWriters.delete(stop.agentName);
+        }
       }
       // A code mode script's own calls count too, since Pi's waits can be called from inside one.
       for (const name of [record.toolName, ...(record.result?.details?.calls ?? []).map(call => call?.name)]) {
@@ -887,7 +910,12 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       onWoken();
     }
     if (record.type === 'message_end' && record.message?.customType === 'pi-extended-teams-report') {
-      agents.delete(record.message.details?.name);
+      const name = record.message.details?.name;
+      agents.delete(name);
+      if (typeof name === 'string') {
+        agyApproval.revoke(name);
+        agyWriters.delete(name);
+      }
     }
     if (record.type === 'message_end' && record.message?.customType === 'pi-extended-teams-wake') {
       agents.delete(completionGroup);
@@ -1093,6 +1121,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     }
     if (metricsRoot && promptFacts) recordEvent(metricsRoot, 'turn_prompt', { id: request.id, ...promptFacts });
     takesMessages = false;
+    agyApproval.revoke();
     turns++;
     clearTimeout(recheck);
     request.signal?.removeEventListener('abort', cancel);

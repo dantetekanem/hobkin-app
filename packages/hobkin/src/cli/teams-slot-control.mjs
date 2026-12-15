@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { claudeLevels, reviewRoles, slotRoles, tierNames, validateSlots } from './tiers.mjs';
 
-export const TEAMS_SLOT_HELP = `  tiers slots show [TIER [read|write]] [--json]\n  tiers slots set TIER read|write --engine pi|claude --model MODEL --effort LEVEL --version VERSION [--json]\n  tiers slots follow TIER read|write --version VERSION [--json]  Reads follows tier; Writes follows Reads when set, otherwise tier\n  tiers role show [reviewer|quick] [--json]\n  tiers role set reviewer|quick TIER --version VERSION [--json]  changes future reviews only\n`;
+export const TEAMS_SLOT_HELP = `  tiers slots show [TIER [read|write]] [--json]\n  tiers slots set TIER read|write --engine pi|claude|agy --model MODEL --effort LEVEL --version VERSION [--json]\n  tiers slots follow TIER read|write --version VERSION [--json]  Reads follows tier; Writes follows Pi or Claude Reads when set, otherwise tier\n  tiers role show [reviewer|quick] [--json]\n  tiers role set reviewer|quick TIER --version VERSION [--json]  changes future reviews only\n`;
 const entries = value => value && typeof value === 'object' && !Array.isArray(value);
 const exact = (value, names, optional = []) => entries(value) && names.every(name => Object.hasOwn(value, name)) && Object.keys(value).every(name => names.includes(name) || optional.includes(name));
 const versioned = version => typeof version === 'string' && /^[a-f0-9]{64}$/.test(version);
@@ -66,8 +66,8 @@ function tierView(tier) {
   return { model: tier.model, effort: tier.effort, follows: tier.follows };
 }
 function slotView(slot, role) {
-  if (!slot || !['pi', 'claude', 'external'].includes(slot.engine) || !model(slot.model) || !effort(slot.effort) || ![null, 'tier', ...(role === 'write' ? ['read'] : [])].includes(slot.follows) || typeof slot.runs !== 'boolean') unavailable();
-  const kind = ['claude', 'opencode', 'amp', 'codex'].includes(slot.kind) ? slot.kind : undefined;
+  if (!slot || !['pi', 'claude', 'agy', 'external'].includes(slot.engine) || !model(slot.model) || !effort(slot.effort) || ![null, 'tier', ...(role === 'write' ? ['read'] : [])].includes(slot.follows) || typeof slot.runs !== 'boolean') unavailable();
+  const kind = ['claude', 'opencode', 'amp', 'codex', 'agy'].includes(slot.kind) ? slot.kind : undefined;
   return { engine: slot.engine, model: slot.model, effort: slot.effort, follows: slot.follows, runs: slot.runs, ...(kind ? { kind } : {}), ...(slot.runs ? {} : { needs: text(slot.needs) ? slot.needs : 'Unavailable in the native Teams configuration.' }) };
 }
 function snapshot(native) {
@@ -110,6 +110,7 @@ export async function runTeamsSlotRequest(request, native) {
   if (typeof native.applyGuardedTiers !== 'function') return receipt('handoff', { reason: 'Use the native Models dialog or Reviews tile; the guarded owner is unavailable.' });
   const { tier, role, binding } = request;
   const slot = view.slots[tier]?.[role];
+  const writeFollowedRead = role === 'read' && view.slots[tier].write.follows === 'read';
   if (request.kind === 'slots.follow' && slot.engine === 'external') return receipt('handoff', { reason: 'An external profile is not a Hobkin binding. Choose a model in the native Models dialog to replace its slot; the profile itself is kept.' });
   if (request.kind.startsWith('slots.') && original.teamsProjection === 'unavailable') return receipt('handoff', { reason: 'The native Teams settings are unavailable; use the Models dialog.' });
   const change = request.kind === 'role.set' ? { review: { [role]: tier } } : { slots: { [tier]: { [role]: binding ?? null } } };
@@ -135,7 +136,10 @@ export async function runTeamsSlotRequest(request, native) {
   const matched = request.kind === 'role.set' ? view.review[role].tier === tier
     : request.kind === 'slots.follow' ? selected.follows !== null
       : selected.follows === null && ['engine', 'model', 'effort'].every(key => selected[key] === binding[key]);
-  const verifiedProjection = !request.kind.startsWith('slots.') || saved.teamsProjection === undefined || (view.projection?.[tier]?.[role]?.matches && !(role === 'read' && view.slots[tier].write.follows === 'read' && !view.projection?.[tier]?.write?.matches));
+  // A Read edit can release an inherited Write, including when Read changes to AGY.
+  const checkWrite = role === 'read' && (writeFollowedRead || view.slots[tier].write.follows === 'read');
+  const verifiedProjection = !request.kind.startsWith('slots.') || saved.teamsProjection === undefined
+    || (view.projection?.[tier]?.[role]?.matches && (!checkWrite || view.projection[tier]?.write?.matches));
   if (saved.projectionStatus === 'failed' || saved.projectionStatus === 'stale' || !matched || !verifiedProjection) return receipt('partial', { persistedConfiguration: 'saved', teamsProjection: saved.projectionStatus === 'reconciled' && !verifiedProjection ? 'not verified' : saved.projectionStatus ?? 'not verified', reason: 'Native save or Teams projection did not verify the requested routing. Inspect again; do not retry blindly.' });
   return receipt('saved', { persistedConfiguration: 'saved', teamsProjection: saved.projectionStatus ?? 'not changed', ...(slot?.engine === 'external' ? { externalProfile: 'kept; only slot binding replaced' } : {}) });
 }

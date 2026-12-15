@@ -15,8 +15,10 @@ export type AntigravityLevel = (typeof ANTIGRAVITY_LEVELS)[number]
 export interface AntigravityModelOption {
   id: string
   name: string
-  /** Empty when the model manages effort internally (for example Orchestrator models). */
+  /** Whole-agent picker levels; empty when the model manages effort internally. Older catalogs may suggest levels. */
   efforts: readonly AntigravityLevel[]
+  /** Exact variants observed for a confirmed base model. Native Teams slots cannot use suggested levels. */
+  explicitEfforts?: readonly AntigravityLevel[]
 }
 
 /** One rolling quota window returned by `agy usage --json`. */
