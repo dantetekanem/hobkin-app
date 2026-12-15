@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.8 — 2026-12-15
+
+- Work shows runnable items first and rotates between projects by priority. A shipping backlog holds new work in that project without blocking the others.
+- You can approve checks for idle Work to run. Change Review reuses results for the same commit, and you can replay confirmed failures before deciding on a fix.
+- Press ⌃⌘V to dictate with Hex in a local chat. Edit the draft before sending it.
+- You can assign Antigravity helpers to a team while keeping Pi in charge.
+- Fixed repeat prompts about routines, scrolling through changed files, and voice playback.
+
 ## 0.6.7 — 2026-12-15
 
 - The Reports tab shows the unread count across all pages and filters. A quick glance leaves a report unread. Saved reads and catch-up marks now survive activity log rotation.
