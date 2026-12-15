@@ -16,18 +16,22 @@ function loadSections() {
   return sections;
 }
 
-const SECTIONS = loadSections();
-
-export function browserSection(kind, mode) {
-  const section = SECTIONS.get(`${kind}:${mode}`);
+function requireSection(sections, kind, mode) {
+  const section = sections.get(`${kind}:${mode}`);
   if (!section) throw Error(`Missing browser prompt section: ${kind}:${mode}`);
   return section;
 }
 
+export function browserSection(kind, mode) {
+  return requireSection(loadSections(), kind, mode);
+}
+
 export function applyBrowserPrompt(text, kind, nativeBrowser = false) {
   if (!nativeBrowser) return text;
-  const fallback = browserSection(kind, 'default');
-  const native = browserSection(kind, 'native');
+  // Templates are read live; read both sections from one current file snapshot too.
+  const sections = loadSections();
+  const fallback = requireSection(sections, kind, 'default');
+  const native = requireSection(sections, kind, 'native');
   if (!text.includes(fallback)) throw Error(`Prompt for ${kind} does not contain its default browser section.`);
   return text.replace(fallback, native);
 }

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { initialize, loadConfig, nativeBrowserEnabled, setNativeBrowser } from '../src/cli/config.mjs';
 import { applyBrowserPrompt, browserSection } from '../src/cli/browser-prompt.mjs';
 import { backgroundDirections, buildInvocation, workDirections } from '../src/cli/harnesses.mjs';
@@ -36,7 +37,7 @@ function assertGuardrails(text, mode, label) {
   }
 }
 
-async function renderMainPromptsOffline(t, nativeBrowser) {
+async function renderMainPromptsOffline(t, nativeBrowser, openSession = openPiSession) {
   const refuse = () => { throw Error('Real SDK, provider, network, or process/browser execution forbidden'); };
   const mocks = [
     t.mock.method(globalThis, 'fetch', refuse),
@@ -52,7 +53,7 @@ async function renderMainPromptsOffline(t, nativeBrowser) {
     let loaderOptions;
     let sessionOptions;
     const session = { model: null, thinkingLevel: 'medium', dispose() {}, bindExtensions: async () => {}, getActiveToolNames: () => sessionOptions.tools };
-    await openPiSession({ root, config }, {
+    await openSession({ root, config }, {
       agentDir: join(root, 'agent'),
       loadSdk: async () => ({
         SessionManager: { open: () => ({ getSessionId: () => 'fake' }) },
@@ -112,16 +113,17 @@ test('nativeBrowserEnabled defaults to false on fresh homes and persists toggles
   assert.throws(() => setNativeBrowser(root, 'yes'), /on or off/);
 });
 
-test('applyBrowserPrompt switches between default Chrome guidance and native Hobkin browser across every prompt kind', () => {
-  const files = [
-    ['main', '../src/prompts/v2-runtime.md'],
-    ['background', '../src/prompts/background.md'],
-    ['durable', '../src/prompts/durable.md'],
-    ['session-job', '../src/prompts/session-job.md'],
-  ];
+const promptUrl = name => new URL(`../src/prompts/${name}.md`, import.meta.url);
+const browserTemplates = {
+  main: 'v2-runtime',
+  background: 'background',
+  durable: 'durable',
+  'session-job': 'session-job',
+};
 
-  for (const [kind, rel] of files) {
-    const raw = readFileSync(new URL(rel, import.meta.url), 'utf8');
+test('applyBrowserPrompt switches between default Chrome guidance and native Hobkin browser across every prompt kind', () => {
+  for (const [kind, template] of Object.entries(browserTemplates)) {
+    const raw = readFileSync(promptUrl(template), 'utf8');
     const off = applyBrowserPrompt(raw, kind, false);
     assert.equal(off, raw, `${kind} default stays untouched when native browser is off`);
     assert.ok(off.includes(browserSection(kind, 'default')), `${kind} file matches browser-directions.md default section`);
@@ -139,6 +141,81 @@ test('applyBrowserPrompt switches between default Chrome guidance and native Hob
     assertDefaultBrowserOpenException(on, `${kind}:native`);
     assertGuardrails(on, 'native', `${kind}:native`);
   }
+});
+
+// Load real runtime code once from an isolated copy so we can edit prompts while it stays loaded.
+function livePromptFixture(t) {
+  const runtime = mkdtempSync(join(tmpdir(), 'hobkin-browser-runtime-'));
+  t.after(() => rmSync(runtime, { recursive: true, force: true }));
+  cpSync(fileURLToPath(new URL('../src/', import.meta.url)), join(runtime, 'src'), { recursive: true });
+  copyFileSync(new URL('../package.json', import.meta.url), join(runtime, 'package.json'));
+  symlinkSync(fileURLToPath(new URL('../node_modules/', import.meta.url)), join(runtime, 'node_modules'), 'dir');
+  const path = name => join(runtime, 'src', 'prompts', `${name}.md`);
+  return {
+    read: name => readFileSync(path(name), 'utf8'),
+    write: (name, text) => writeFileSync(path(name), text),
+    load: module => import(join(runtime, 'src', 'cli', `${module}.mjs`)),
+  };
+}
+
+async function liveBrowserRoute(t, kind, load) {
+  if (kind === 'main') {
+    const { openPiSession } = await load('pi-session');
+    return () => renderMainPromptsOffline(t, true, openPiSession);
+  }
+  if (kind === 'durable') {
+    const { durableDirections } = await load('hobkins');
+    return () => durableDirections('abcd1234', { nativeBrowser: true });
+  }
+  const root = tempHome(t);
+  setNativeBrowser(root, true);
+  const { buildInvocation } = await load('harnesses');
+  const { doneExtension } = await load('done-extension');
+  const options = kind === 'session-job' ? { untilDone: true, extensions: [doneExtension] } : {};
+  return () => {
+    const { args } = buildInvocation(sampleRequest(root, options), root);
+    return args[args.indexOf('--append-system-prompt') + 1];
+  };
+}
+
+for (const [kind, template] of Object.entries(browserTemplates)) {
+  test(`${kind} loads edited browser guidance without restarting and rejects template drift`, async t => {
+    const { read, write, load } = livePromptFixture(t);
+    const render = await liveBrowserRoute(t, kind, load);
+    const { browserSection } = await load('browser-prompt');
+    const directions = read('browser-directions');
+    const raw = read(template);
+    const fallback = browserSection(kind, 'default');
+    const native = browserSection(kind, 'native');
+    assert.ok((await render()).includes(native));
+
+    const newFallback = fallback.replace('Exception:', 'Updated default guidance. Exception:');
+    const newNative = native.replace('Exception:', 'Updated native guidance. Exception:');
+    write('browser-directions', directions.replace(fallback, newFallback).replace(native, newNative));
+    write(template, raw.replace(fallback, newFallback));
+
+    const refreshed = await render();
+    assert.ok(refreshed.includes(newNative), 'next assembly uses the updated native section');
+    assert.ok(!refreshed.includes(newFallback), 'the updated default section was replaced');
+    assertGuardrails(refreshed, 'native', kind);
+    assertDefaultBrowserOpenException(refreshed, kind);
+
+    write(template, raw);
+    await assert.rejects(async () => render(), new RegExp(`Prompt for ${kind} does not contain its default browser section`));
+  });
+}
+
+test('browser section lookups reject missing sections after a live edit', async t => {
+  const { write, load } = livePromptFixture(t);
+  const { applyBrowserPrompt, browserSection } = await load('browser-prompt');
+  const { buildDirectionsOf } = await load('work/build-directions');
+  const fallback = browserSection('background', 'default');
+  assertGuardrails(buildDirectionsOf(['order', 'item'], { nativeBrowser: true }), 'native', 'pulse before edit');
+
+  write('browser-directions', `<!-- background:default -->\n${fallback}\n`);
+  assert.throws(() => applyBrowserPrompt(fallback, 'background', true), /Missing browser prompt section: background:native/);
+  assert.throws(() => buildDirectionsOf(['order', 'item'], { nativeBrowser: true }), /Missing browser prompt section: background:native/);
+  assert.equal(applyBrowserPrompt(fallback, 'background', false), fallback);
 });
 
 test('standalone main runtime prompts render the default-browser opening exception and guardrails offline', async t => {
