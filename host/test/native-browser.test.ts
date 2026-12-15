@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { backgroundDirections, workDirections } from 'hobkin/src/cli/harnesses.mjs'
 import { COMMANDS, checkArguments } from '../../shared/commands/registry.ts'
 import { antigravityDirections, withAntigravityDirections } from '../src/antigravity/directions.ts'
 import { claudeDirections } from '../src/claude-code/directions.ts'
@@ -17,23 +18,57 @@ test('native-browser commands stay user-only and validate boolean payloads', () 
   assert.equal(checkArguments('native-browser.set', { on: false }).ok, true)
 })
 
-test('Claude Code and Antigravity directions omit Hobkin Browser instructions unless native browser is enabled', () => {
-  let native = false
-  const claude = claudeDirections((purpose) => `Work ${purpose}.`, () => 'Background.', () => '', () => native)
-  const agy = antigravityDirections((purpose) => `Work ${purpose}.`, () => 'Background.', () => '', () => '', () => native)
+function assertDefaultBrowserOpenException(text: string, label: string) {
+  assert.match(text, /`http:\/\/` or `https:\/\/` page in their default browser/, `${label} scopes the exception to HTTP(S) pages in the default browser`)
+  assert.match(text, /OS URL opener \(such as `open` on macOS\) without requiring browser automation permission/, `${label} allows opening via the OS URL opener without automation permission`)
+  assert.match(text, /opening a page alone grants no permission to inspect, read, sign in to, or interact with it/i, `${label} limits opening alone to no inspection, sign-in, or interaction`)
+  assert.match(text, /never bypasses (?:those|automation blocks, private-access, sign-in, or consent|private-access, sign-in, consent, or anti-automation) rules/, `${label} preserves private-access, sign-in, consent, and anti-bypass rules`)
+  assert.doesNotMatch(text, /switch browsers\./, `${label} removes unqualified prohibition on switching browsers`)
+}
 
-  assert.doesNotMatch(claude(undefined), /browser_run|hobkin browser/)
-  assert.match(claude(undefined), /Claude in Chrome/)
-  assert.doesNotMatch(agy(undefined), /browser_run|hobkin browser/)
-  assert.match(agy(undefined), /default tooling/)
-  assert.doesNotMatch(withAntigravityDirections('Own directions.'), /browser_run|hobkin browser/)
+test('Claude Code and Antigravity directions omit Hobkin Browser instructions unless native browser is enabled and preserve the default-browser open exception', () => {
+  let native = false
+  const claude = claudeDirections((purpose, build) => workDirections(purpose, { ...build, nativeBrowser: native }), () => backgroundDirections({ nativeBrowser: native }), () => '', () => native)
+  const agy = antigravityDirections((purpose, build) => workDirections(purpose, { ...build, nativeBrowser: native }), () => backgroundDirections({ nativeBrowser: native }), () => '', () => '', () => native)
+
+  const claudeOff = claude(undefined)
+  const claudeWorkOff = claude('work-do', { buildParts: ['order', 'item'] })
+  const agyOff = agy(undefined)
+  const agyWorkOff = agy('work-do', { buildParts: ['order', 'item'] })
+  const agyOwnOff = withAntigravityDirections('Own directions.')
+  assert.doesNotMatch(claudeOff, /browser_run|hobkin browser/)
+  assert.match(claudeOff, /Claude in Chrome/)
+  assert.match(claudeOff, /private-access, sign-in, consent, and anti-automation rules/)
+  assertDefaultBrowserOpenException(claudeOff, 'claude:default')
+  assertDefaultBrowserOpenException(claudeWorkOff, 'claude-work:default')
+  assert.doesNotMatch(agyOff, /browser_run|hobkin browser/)
+  assert.match(agyOff, /default tooling/)
+  assert.match(agyOff, /do not use another tool to get past it/)
+  assertDefaultBrowserOpenException(agyOff, 'antigravity:default')
+  assertDefaultBrowserOpenException(agyWorkOff, 'antigravity-work:default')
+  assert.doesNotMatch(agyOwnOff, /browser_run|hobkin browser/)
+  assertDefaultBrowserOpenException(agyOwnOff, 'antigravity-own:default')
 
   native = true
-  assert.match(claude(undefined), /browser_run/)
-  assert.match(claude(undefined), /hobkin browser/)
-  assert.match(agy(undefined), /browser_run/)
-  assert.match(agy(undefined), /hobkin browser/)
-  assert.match(withAntigravityDirections('Own directions.', '', '', true), /browser_run/)
+  const claudeOn = claude(undefined)
+  const claudeWorkOn = claude('work-do', { buildParts: ['order', 'item'] })
+  const agyOn = agy(undefined)
+  const agyWorkOn = agy('work-do', { buildParts: ['order', 'item'] })
+  const agyOwnOn = withAntigravityDirections('Own directions.', '', '', true)
+  assert.match(claudeOn, /browser_run/)
+  assert.match(claudeOn, /hobkin browser/)
+  assert.match(claudeOn, /switch browsers for automation/)
+  assert.match(claudeOn, /do not retry through another tool/)
+  assertDefaultBrowserOpenException(claudeOn, 'claude:native')
+  assertDefaultBrowserOpenException(claudeWorkOn, 'claude-work:native')
+  assert.match(agyOn, /browser_run/)
+  assert.match(agyOn, /hobkin browser/)
+  assert.match(agyOn, /switch browsers for automation/)
+  assert.match(agyOn, /do not use another tool to get past it/)
+  assertDefaultBrowserOpenException(agyOn, 'antigravity:native')
+  assertDefaultBrowserOpenException(agyWorkOn, 'antigravity-work:native')
+  assert.match(agyOwnOn, /browser_run/)
+  assertDefaultBrowserOpenException(agyOwnOn, 'antigravity-own:native')
 })
 
 test('Voice Mode hides browser_control and falls back to the system browser when native browser is off', async () => {

@@ -10,6 +10,7 @@ import { AgentHood } from '@/components/Mark.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { useActionCount } from '@/features/actions/store.ts'
+import { unreadReportCount, useReports } from '@/features/reports/store.ts'
 import { useShellBrowser } from '@/features/canvas-panel/BrowserPane.tsx'
 import { canOpenInBrowser, closeCanvas, openInBrowser, reloadCanvas, saveCanvas } from '@/features/canvas-panel/controls.ts'
 import { canSave, isOpen, labelFor, mainPill } from '@/features/canvas-panel/rules.ts'
@@ -132,7 +133,7 @@ export function ScreenMenu({ shift = 0, transition }: { shift?: number; transiti
   const main = screens().filter((tab) => inMenu(tab.id, outOfMenu))
   // The badge matches the Action Items screen exactly: the same filtered rows it lists, so it never reads "2" over an
   // empty list. Only genuine decisions wait on the user, both in the count and on the screen.
-  const badges: Partial<Record<ScreenId, number>> = { actions: useActionCount() }
+  const badges: Partial<Record<ScreenId, number>> = { actions: useActionCount(), reports: useReports(unreadReportCount) }
   const menuTabs = main.map((tab) => ({
     tab,
     active: tab.id === screen || (onWorkPage && tab.id === 'work'),
@@ -192,6 +193,7 @@ const MenuTab = memo(function MenuTab({ tab, active, badge, status, shortcut, wo
   openMenuScreen: (screen: ScreenId) => void
 }) {
   const Icon = status?.icon ? MENU_ICON[status.icon] : tab.icon
+  const unread = tab.id === 'reports' && badge ? `${badge} unread ${badge === 1 ? 'report' : 'reports'}` : undefined
   return (
     <NativeStatusTooltip label={`${tab.label} status`} version={JSON.stringify(status)} enabled={!!status && (Boolean(status.title) || hasCard(status))}>
       {({ trigger, popup }) => (
@@ -209,6 +211,7 @@ const MenuTab = memo(function MenuTab({ tab, active, badge, status, shortcut, wo
                 data-ui-drive-integration-tab={tab.integration ? tab.id : undefined}
                 data-ui-drive-integration={tab.integration}
                 aria-label={tab.label}
+                aria-description={unread}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => {
                   // A page opened from the menu starts a new trail.
@@ -225,7 +228,10 @@ const MenuTab = memo(function MenuTab({ tab, active, badge, status, shortcut, wo
             {tab.id === 'home' ? null : <span className={cn('relative', !active && '@max-[680px]:hidden')}>{tab.label}</span>}
             {status ? <StatusChip status={status} /> : null}
             {badge ? (
-              <span className="relative grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
+              <span className={cn(
+                'relative grid h-4 min-w-4 place-items-center rounded-full px-1 text-[10px] font-semibold tabular-nums',
+                unread ? 'bg-tone-2 text-foreground' : 'bg-primary text-primary-foreground',
+              )}>
                 {badge}
               </span>
             ) : null}
@@ -236,7 +242,7 @@ const MenuTab = memo(function MenuTab({ tab, active, badge, status, shortcut, wo
             <StatusCard label={tab.label} shortcut={shortcut} status={status} popup={popup} />
           ) : (
             <TooltipContent side="bottom">
-              {tab.id === 'home' ? `${tab.label} ` : ''}{shortcut}
+              {unread ? `${unread} · ` : tab.id === 'home' || tab.id === 'reports' ? `${tab.label} ` : ''}{shortcut}
             </TooltipContent>
           )}
         </>

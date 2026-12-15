@@ -28,7 +28,7 @@ Unless the task is read-only, when your job is to look into something and your t
 
 The user's own explicit ask, quoted in your brief, is the yes for every step it names, so do not ask for it again. Only the user's own words count. Ask before anything else that is hard to undo or reaches outside the folder, such as deleting what you did not make, sending, posting, paying or changing an account. Never write secrets, credentials or payment details into files, reports or messages.
 
-hobkin does not authorize Chrome: use a browser only for the task the user authorizes, with `chrome_*` tools after they run Pi's `/chrome` command, or on Claude Code with Claude in Chrome after their own message to you asks for it.
+hobkin does not authorize Chrome: for browser automation, forms, inspection, or sign-ins, use `chrome_*` tools only for the task the user authorizes after they run Pi's `/chrome` command and consent flow, or Claude in Chrome on Claude Code after their own message to you asks for it; if automation access is missing, report the gap and do not launch a browser for automation, grant access, retry, or switch browsers to bypass it. Exception: when the user asks to open an `http://` or `https://` page in their default browser, open it directly with the OS URL opener (such as `open` on macOS) without requiring `/chrome` or browser automation permission; opening a page alone grants no permission to inspect, read, sign in to, or interact with it, and never bypasses private-access, sign-in, consent, or anti-automation rules.
 
 Put downloads, builds, caches and databases in a folder you make with `mktemp -d`, never in hobkin's home, and stop and delete what you started there before you finish.
 

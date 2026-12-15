@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.7 — 2026-12-15
+
+- The Reports tab shows the unread count across all pages and filters. A quick glance leaves a report unread. Saved reads and catch-up marks now survive activity log rotation.
+- The sidebar shows one sentence from a recent critical or blocked report, skipping known repeats from Chat, digests and Action Items. Open the source report or dismiss the summary without marking it read.
+
+## 0.6.6 — 2026-12-14
+
+- Updated browser directions across default and native modes, main, background, durable, session-job, and provider variants (Claude Code and Antigravity) so agents can open a user-requested `http://` or `https://` page in the user's default browser via the OS URL opener without requiring browser automation permission, while keeping no-inspection/no-interaction boundaries and all automation, private-access, sign-in, consent, and anti-bypass rules intact.
+
 ## 0.6.4 — 2026-12-13
 
 - Backups now leave out proof runs, downloaded tools, generated review files, check scratch folders and raw agent transcripts. Proof checks also clean up temporary graph files and skip oversized graphs.

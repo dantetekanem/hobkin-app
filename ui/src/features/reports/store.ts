@@ -5,7 +5,7 @@ import { hostStore, runCommand } from '../../lib/host/client.ts'
 import type { HostState } from '../../lib/host/state.ts'
 import { hasHost } from '../../lib/host/frame.ts'
 import { countsAsRead, type Report } from './report.ts'
-import { createInbox, openReport, removeReport, settle, undoRemove, type Inbox, type KindFilter } from './inbox.ts'
+import { createInbox, isUnread, openReport, removeReport, settle, undoRemove, type Inbox, type KindFilter } from './inbox.ts'
 import { sampleRead, sampleReports } from './sample.ts'
 import { visitReports, watchReportsVisits } from './selection.ts'
 
@@ -48,6 +48,14 @@ interface ReportsState {
   /** Takes a report off the list. It can be brought back until its undo line leaves. */
   remove: (id: string) => void
   undo: (expected?: NonNullable<Inbox['removed']>) => void
+}
+
+/** Count the same marks as the list, before filtering or paging. The read set can include a pending deletion. */
+export function unreadReportCount({ ready, inbox }: ReportsState): number {
+  if (!ready) return 0
+  let unread = 0
+  for (const report of inbox.reports) if (isUnread(inbox, report.id)) unread++
+  return unread
 }
 
 let settling: ReturnType<typeof setTimeout> | undefined
@@ -136,7 +144,9 @@ export const useReports = create<ReportsState>()((set, get) => ({
     if (completed?.id === id) {
       inbox = { ...inbox, reports: [completed, ...inbox.reports.filter((report) => report.id !== id)] }
     }
-    if (inbox.reports.some((report) => report.id === id)) set({ openId: id, inbox: openReport(inbox, id), selectionRevision: get().selectionRevision + 1 })
+    if (!inbox.reports.some((report) => report.id === id)) return
+    // A selection (including the automatic first row) can be a glance. Only samples have no host receipt.
+    set({ openId: id, inbox: get().sample ? openReport(inbox, id) : inbox, selectionRevision: get().selectionRevision + 1 })
   },
   close: () => { completedOpen = null; set({ openId: null, selectionRevision: get().selectionRevision + 1 }) },
   remove: (id) => {
@@ -260,6 +270,8 @@ function syncReports(state: HostState, previous?: HostState): void {
   const rows = ready ? state.snapshot.reports : []
   // Whatever the host sends, a report that found nothing new is no report: not listed, not unread, not counted.
   const reports = Array.isArray(rows) ? withoutNothingNew(rows).filter(isReport) : []
+  // Take receipts from the publication before retaining an exact completion body or hiding an undoable deletion.
+  const read = reports.filter(countsAsRead).map(({ id }) => id)
   if (changedHome) {
     completedOpen = null
     pending = null
@@ -275,10 +287,7 @@ function syncReports(state: HostState, previous?: HostState): void {
   if (ready) for (const id of deleting) if (!reports.some((report) => report.id === id)) deleting.delete(id)
   const hidden = sample ? [] : reports.filter((report) => deleting.has(report.id) || report.id === pending?.id)
   if (hidden.length) reports.splice(0, reports.length, ...reports.filter((report) => !hidden.includes(report)))
-  const read = [...reports, ...hidden]
-    .filter((report) => countsAsRead(report) || (!changedHome && current.inbox.read.has(report.id)))
-    .map(({ id }) => id)
-  const inbox = sample ? createInbox(sampleReports, sampleRead) : createInbox(reports, read)
+  const inbox = sample ? createInbox(withoutNothingNew(sampleReports), sampleRead) : createInbox(reports, read)
   if (pending) inbox.removed = current.inbox.removed
   else clearTimeout(settling)
   useReports.setState({

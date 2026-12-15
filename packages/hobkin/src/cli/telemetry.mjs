@@ -13,6 +13,7 @@ const MAX_IGNORED_READ_SHARE = 0.2;
 const DAY_MS = 86400000;
 
 const logPath = root => join(root, 'runtime', 'telemetry.jsonl');
+const receiptsPath = root => join(root, 'runtime', 'report-receipts.json');
 const attentionPath = root => join(root, 'runtime', 'report-attention.json');
 
 function parseEvents(file) {
@@ -68,20 +69,45 @@ function scheduleAttention(scheduleId, reports, readTimes, trackedLongEnough, le
   };
 }
 
-/** Which reports someone opened or asked about. It writes nothing, so another process can ask. */
-export const readReportIds = root => new Set(parseEvents(logPath(root)).filter(isRealRead).map(({ id }) => id));
+/** Only report IDs and their status outlive log rotation. Never overwrite an unreadable checkpoint. */
+function savedReceipts(file) {
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return new Map();
+  if (!stat.isFile() || (stat.mode & 0o077)) throw Error('Expected a private report receipt file.');
+  const { version, states } = JSON.parse(readFileSync(file, 'utf8'));
+  if (version !== 1 || !states || typeof states !== 'object' || Array.isArray(states)) throw Error('Invalid report receipts.');
+  const entries = Object.entries(states);
+  if (entries.some(([id, state]) => !id || (state !== 'read' && state !== 'caught-up'))) throw Error('Invalid report receipt.');
+  return new Map(entries);
+}
 
-/**
- * Each report's read state by its id (069-report-catch-up): `read` once someone opened it or asked about it, and
- * otherwise `caught-up` once a catch-up covered it. An unread report is not in it. It writes nothing either.
- */
-export function reportReadStates(root) {
-  const states = new Map();
-  for (const event of parseEvents(logPath(root))) {
+function applyReceipts(states, events) {
+  for (const event of events) {
+    if (typeof event.id !== 'string' || !event.id) continue;
     if (isRealRead(event)) states.set(event.id, 'read');
     else if (event.type === 'report_caught_up' && !states.has(event.id)) states.set(event.id, 'caught-up');
   }
   return states;
+}
+
+/** Which reports someone opened or asked about, never those only covered by a catch-up. */
+export function readReportIds(root) {
+  const read = new Set();
+  for (const [id, state] of reportReadStates(root)) if (state === 'read') read.add(id);
+  return read;
+}
+
+/** Read the log first: a concurrent rotation can then duplicate a receipt, but cannot leave a gap. */
+export function reportReadStates(root) {
+  const events = parseEvents(logPath(root));
+  let states;
+  try {
+    states = savedReceipts(receiptsPath(root));
+  } catch {
+    // A damaged checkpoint must not hide the receipts still in the log.
+    states = new Map();
+  }
+  return applyReceipts(states, events);
 }
 
 /** When hobkin began to watch which reports get read, in milliseconds, or null before it ever did. */
@@ -94,6 +120,7 @@ export function trackingSince(root) {
 export class Telemetry {
   constructor(root) {
     this.file = logPath(root);
+    this.receiptsFile = receiptsPath(root);
     this.attentionFile = attentionPath(root);
     this.events = parseEvents(this.file);
   }
@@ -118,10 +145,18 @@ export class Telemetry {
   }
 
   keepNewestEvents() {
-    const start = this.events.find(isStart);
-    const rest = this.events.filter(event => event !== start);
-    this.events = [start, ...rest.slice(Math.floor(rest.length / 2))];
-    writePrivate(this.file, this.events.map(event => `${JSON.stringify(event)}\n`).join(''));
+    // Fold only persisted events, not failed writes still in this process's attention history.
+    const events = parseEvents(this.file);
+    const start = events.find(isStart) ?? this.events.find(isStart);
+    if (!start) return;
+    const rest = events.filter(event => event !== start);
+    const cut = Math.floor(rest.length / 2);
+    const states = applyReceipts(savedReceipts(this.receiptsFile), rest.slice(0, cut));
+    // Save before trimming. A failure leaves the log intact; replaying both after a restart is idempotent.
+    if (states.size) writePrivate(this.receiptsFile, JSON.stringify({ version: 1, states: Object.fromEntries(states) }));
+    const kept = [start, ...rest.slice(cut)];
+    writePrivate(this.file, kept.map(event => `${JSON.stringify(event)}\n`).join(''));
+    this.events = kept;
   }
 
   recordReportRead({ id, dwellMs }, now = Date.now()) {
