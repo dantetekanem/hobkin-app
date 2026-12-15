@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
-import { useReports, watchFirstReport, watchReportRead } from '../src/features/reports/store.ts'
+import { unreadReportCount, useReports, watchFirstReport, watchReportRead } from '../src/features/reports/store.ts'
 import { useView } from '../src/app/view-store.ts'
 import { HostConnection } from '../src/lib/host/connection.ts'
 import { UNDO_MS } from '../src/features/reports/inbox.ts'
@@ -36,6 +36,44 @@ test('reports that found nothing new are neither listed nor unread, so only real
   assert.equal(useReports.getState().inbox.reports.filter(({ id }) => !useReports.getState().inbox.read.has(id)).length, 1)
 })
 
+test('the menu counts the whole admitted inbox, not the filtered page, hidden rows or another home', () => {
+  const count = () => unreadReportCount(useReports.getState())
+  assert.equal(count(), 0, 'no sample badge while connecting')
+  hello()
+  const backlog = Array.from({ length: 120 }, (_, i) => ({ ...report, id: String(i) }))
+  const covered = { ...report, id: 'covered', readState: 'caught-up' }
+  const digest = { ...report, scheduleId: 'catch-up', id: 'digest', body: 'Blocked: A card needs review.' }
+  snapshot([...backlog, covered, digest, { ...report, readState: 'read' }, { ...report, id: 'quiet', body: 'Nothing new.' }, null])
+  useReports.getState().setTitle('no matches')
+  useReports.getState().setKind('done')
+  assert.equal(count(), 121)
+  useReports.getState().remove(report.id)
+  assert.equal(count(), 121, 'a hidden read row must not cancel out another unread row')
+  useReports.getState().undo()
+  useReports.getState().remove(digest.id)
+  assert.equal(count(), 120)
+  useReports.getState().undo()
+  assert.equal(count(), 121)
+  hostStore.setState(state => applyLink(state, 'lost'))
+  assert.equal(count(), 121)
+  hello('/other')
+  assert.equal(count(), 0)
+  snapshot([report])
+  assert.equal(count(), 1)
+  snapshot([{ ...report, readState: 'read' }])
+  assert.equal(count(), 0)
+})
+
+test('the publication, not the exact completion copy in the reader, supplies the saved read', () => {
+  hello()
+  snapshot([report])
+  useReports.getState().open(report.id, { ...report, body: 'Exact copy' })
+  assert.equal(unreadReportCount(useReports.getState()), 1)
+  snapshot([{ ...report, readState: 'read' }])
+  assert.equal(useReports.getState().inbox.reports[0]?.body, 'Exact copy')
+  assert.equal(unreadReportCount(useReports.getState()), 0)
+})
+
 test('three seconds in a real report records its read; closing or changing homes cancels pending reads', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const calls: unknown[] = []
@@ -61,6 +99,26 @@ test('three seconds in a real report records its read; closing or changing homes
   hello('/different')
   t.mock.timers.tick(3000)
   assert.equal(calls.length, 1, 'never send an old-home read to the next host')
+})
+
+test('neither a glance nor a rejected read hides an unread report', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let reads = 0
+  t.mock.method(HostConnection.prototype, 'command', async () => { reads++; throw new Error('refused') })
+  hello()
+  snapshot([report])
+  useReports.getState().open(report.id)
+  const glance = watchReportRead(report.id)
+  t.mock.timers.tick(2999)
+  glance()
+  assert.equal(reads, 0)
+  assert.equal(useReports.getState().inbox.read.has(report.id), false)
+  const retry = watchReportRead(report.id)
+  t.after(retry)
+  t.mock.timers.tick(3000)
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(reads, 1)
+  assert.equal(useReports.getState().inbox.read.has(report.id), false)
 })
 
 test('a disconnected reader waits for a fresh three seconds after reconnect', async t => {
@@ -132,7 +190,7 @@ test('a new Reports visit defaults only after a fresh filtered list and never pe
   snapshot([{ ...report, id: 'other', title: 'Other', at: '2026-11-11' }, report])
   await Promise.resolve()
   assert.equal(useReports.getState().openId, report.id)
-  assert.equal(useReports.getState().inbox.read.has(report.id), true)
+  assert.equal(useReports.getState().inbox.read.has(report.id), false, 'selection is not a read receipt')
   assert.deepEqual(calls, [])
   useReports.getState().close()
   snapshot([report])
@@ -227,7 +285,7 @@ test('a host replaces samples with its exact report bodies and an empty snapshot
   assert.deepEqual(ids(), [])
 })
 
-test('updates keep filters, the open report and window read marks; removal closes the reader', () => {
+test('updates keep filters and selection without inventing a read; removal closes the reader', () => {
   hello()
   snapshot([report])
   useReports.getState().setKind('scheduled')
@@ -237,7 +295,7 @@ test('updates keep filters, the open report and window read marks; removal close
   const state = useReports.getState()
   assert.equal(state.openId, report.id)
   assert.equal(state.inbox.reports[0]?.body, 'Useful: Updated details.')
-  assert.equal(state.inbox.read.has(report.id), true)
+  assert.equal(state.inbox.read.has(report.id), false)
   assert.equal(state.kind, 'scheduled')
   assert.equal(state.title, 'morning')
   snapshot([{ ...report, id: 'next' }])

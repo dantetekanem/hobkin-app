@@ -2,6 +2,7 @@ import { useMemo, useRef } from 'react'
 import { sampleMessages } from '@/app/sample.ts'
 import { useHasHost, useHost } from '@/lib/host/index.ts'
 import type { ChatMessage } from '#shared/protocol/snapshot.ts'
+import { ReportHighlight } from '@/features/reports/ReportHighlight.tsx'
 import { useScheduleRuns } from '@/features/schedules/use-schedule-runs.ts'
 import { useChat } from './chat-store.ts'
 import { Composer } from './Composer.tsx'
@@ -54,6 +55,7 @@ export function ChatColumn() {
 
   return (
     <div ref={column} className="flex h-full min-w-0 flex-col">
+      <ReportHighlight />
       <div className="min-h-0 flex-1">
         <MessageList
           days={days}

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Telemetry } from '../src/cli/telemetry.mjs';
+import { readReportIds, reportReadStates, Telemetry } from '../src/cli/telemetry.mjs';
 
 const DAY = 86400000;
 const started = Date.parse('2026-10-01T00:00:00Z');
@@ -167,6 +167,61 @@ test('the log stays bounded and keeps its tracking start', t => {
   assert.equal(digest(telemetry.attention(dailyRuns(6), later(8))).read, 1);
   assert.equal(digest(telemetry.attention(dailyRuns(6), later(8))).ignored, true, 'the original start still counts');
   assert.equal(JSON.parse(readFileSync(file, 'utf8').split('\n')[0]).type, 'tracking_started');
+});
+
+test('report status survives rotation and reopening without keeping the old activity', t => {
+  const root = dataRoot(t);
+  const log = join(root, 'runtime/telemetry.jsonl');
+  const checkpoint = join(root, 'runtime/report-receipts.json');
+  const first = Telemetry.open(root, started);
+  first.recordReportRead({ id: 'opened', dwellMs: 3000 });
+  first.recordReportDiscussed('discussed');
+  first.recordReportRead({ id: 'glance', dwellMs: 2999 });
+  first.recordCaughtUp(['covered', 'opened'], 'old-digest');
+  const rotate = () => {
+    const filler = `${JSON.stringify({ type: 'report_read', id: 'x'.repeat(200), dwellMs: 1 })}\n`;
+    appendFileSync(log, filler.repeat(Math.ceil(1048576 / filler.length)));
+    Telemetry.open(root).recordCaughtUp(['opened'], 'new-digest');
+    assert.ok(statSync(log).size < 1048576);
+    assert.doesNotMatch(readFileSync(log, 'utf8'), /old-digest|discussed/);
+    return Telemetry.open(root);
+  };
+  const reopened = rotate();
+  const states = { opened: 'read', discussed: 'read', covered: 'caught-up' };
+  assert.deepEqual(Object.fromEntries(reportReadStates(root)), states);
+  assert.deepEqual(readReportIds(root), new Set(['opened', 'discussed']));
+  assert.equal(statSync(checkpoint).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(readFileSync(checkpoint, 'utf8')), { version: 1, states });
+  assert.equal(reopened.signals().read.size, 0, 'an archived status is not a new attention signal');
+  reopened.recordReportRead({ id: 'covered', dwellMs: 3000 });
+  assert.equal(reportReadStates(root).get('covered'), 'read');
+  rotate();
+  assert.deepEqual(Object.fromEntries(reportReadStates(root)), { ...states, covered: 'read' });
+});
+
+test('a failed receipt checkpoint leaves the log intact for the next attempt', t => {
+  const root = dataRoot(t);
+  const telemetry = Telemetry.open(root, started);
+  telemetry.recordReportDiscussed('before');
+  telemetry.recordReportRead({ id: 'after', dwellMs: 3000 });
+  const log = join(root, 'runtime/telemetry.jsonl');
+  const before = readFileSync(log, 'utf8');
+  const checkpoint = join(root, 'runtime/report-receipts.json');
+  mkdirSync(checkpoint);
+  assert.throws(() => telemetry.keepNewestEvents());
+  assert.equal(readFileSync(log, 'utf8'), before);
+  assert.deepEqual(readReportIds(root), new Set(['before', 'after']));
+  rmSync(checkpoint, { recursive: true });
+  telemetry.keepNewestEvents();
+  assert.notEqual(readFileSync(log, 'utf8'), before);
+  assert.deepEqual(readReportIds(root), new Set(['before', 'after']));
+
+  // Restart between the two renames: the checkpoint is new but the old log is still there.
+  writeFileSync(log, before);
+  const reopened = Telemetry.open(root);
+  assert.deepEqual(readReportIds(root), new Set(['before', 'after']));
+  reopened.keepNewestEvents();
+  assert.deepEqual(readReportIds(root), new Set(['before', 'after']));
 });
 
 test('telemetry that cannot be written never stops the dashboard', t => {

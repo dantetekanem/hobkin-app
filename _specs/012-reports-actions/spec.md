@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "draft",
   "depends": ["002-host"],
-  "updated": "2026-11-13"
+  "updated": "2026-12-15"
 }
 ---
 # Reports and action items
@@ -23,7 +23,9 @@ Two screens for what hobkin brought back. Reports holds what finished runs found
 - "Reply in chat" attaches the report to the next message, as `r` does in the terminal app.
 - An action item opens the way a question does: each thing it can do is written out in words, with arrow keys to choose and Enter to pick. Number keys answer directly.
 - An action item for a finished branch offers its choices and "Review", which opens Change Review.
-- The top bar's Action items tab shows a count while something waits.
+- The top bar counts decisions on Action Items and unread reports on Reports. The Reports count covers the whole inbox, regardless of its filters and pages. It leaves out deleted reports, including one waiting for Undo. Neither tab shows a zero.
+- The Conversation sidebar can show one sentence from a completed, unread report marked Critical or Blocked in the last 24 hours. It uses the original finding, not an inferred failure or a rewrite. Critical comes first, then newest. It skips historical catch-ups, automatic worker tallies, repeated headlines and matches already in Chat, a digest or Action Items. It posts nothing and takes no focus.
+- Dismissing the sentence puts away the current batch for this home, not the reports. Only new findings can take its place. Opening it goes to that exact published report.
 - Discuss (2026-11-13). Every action item and every report has one control, Discuss, in place of "Reply in chat". It takes the road a report reply already takes (`reports/reply.ts`, then `conversation.send` with `item` or `report`): the item goes on the next message as context, beside whatever is written and never over it, and the keyboard goes to the message input. It sends, answers, approves and completes nothing, the item stays open, and its words to hobkin say so. `conversation.draft` is not used, because it replaces the draft. The context names the item exactly (`actions/discuss.ts`): its kind, its id as hobkin holds it, its title, where it came from, and all its card says. A report goes by its id, and the host sends hobkin's own record of it. Keys: `r` or `m` on an item, as on a report; Right reaches it on a card, Up and Down in the open card.
 
 ### What the two screens show, and what Discuss sends for each
@@ -66,7 +68,7 @@ Before Discuss, only the last row had a way to chat ("Reply in chat", while work
 ## Acceptance
 
 - A1. Reports lists hobkin's reports newest first with title, routine, time and tone. The three filters and the title filter narrow it.
-- A2. Opening a report marks it read in hobkin, and the unread mark clears.
+- A2. A selection or a glance does not count as a read. After three seconds in the reader or an accepted discussion, the saved read clears the unread mark and updates the menu count. Catch-up coverage clears the mark without claiming a read. Both survive restart and log rotation.
 - A3. "Reply in chat" puts the report on the conversation input as an attachment, and the sent message reaches hobkin with that report.
 - A4. Action items lists every waiting item with a one-line summary and its source. The tab's count equals the number of rows.
 - A5. Answering an item by number, by arrows and Enter, or by typing another answer resolves it in hobkin, and it leaves the list. If the selection cannot be carried out, the desktop saves the actual choice and posts one Chat notice naming the card and the safe reason or unknown outcome. Only that card leaves the list, without marking its operation successful or repeating it.
@@ -78,10 +80,11 @@ Before Discuss, only the last row had a way to chat ("Reply in chat", while work
 - A11. Discuss keeps the words already written, moves the keyboard to the message input, and sends, answers, approves or completes nothing. The item stays open. The next message the user sends carries it, once.
 - A12. Discuss works from the keyboard: `r` or `m` on an item's card or open card, as on a report, but not while typing in the answer field or with a modifier. Right reaches it on a card, and Up and Down in the open card.
 - A13. A report's `<details>` block is a fold in the reader, closed unless it says `open`, with its `<summary>` as the label and its Markdown rendered inside, folds inside folds too. Any other HTML, a fold inside code, and a fold that is never closed stay text.
+- A14. One important finding can appear above the conversation outside Reports and Digest. Neither showing nor dismissing it changes the unread count. It opens the source report on request, never a stale replacement.
 
 ## Proof
 
-Formal checkpoint for A2 (local read projection): `_specs/tla/reports/ReportRead.tla` and `_specs/tla/reports/ReportRead.cfg`. `Open` and `Absent` map to `openReport`; `InitTyped`, `StepTyped` and `StepMonotone` cover membership and preservation of previously read reports. Assumes a fixed snapshot of two distinct report identities, initially unread. `ui/test/report-read-conformance.test.ts` enumerates every bounded pre-state and input, including an incompatible clearing transition. Host persistence (002-host), other report operations, and rendered unread marks remain separate proof obligations; this checkpoint does not establish a shared invariant.
+Formal checkpoint for A2 (sample-only local read projection): `_specs/tla/reports/ReportRead.tla` and `_specs/tla/reports/ReportRead.cfg`. `Open` and `Absent` map to `openReport`; `InitTyped`, `StepTyped` and `StepMonotone` cover membership and preservation of previously read reports. Assumes a fixed snapshot of two distinct report identities, initially unread. `ui/test/report-read-conformance.test.ts` enumerates every bounded pre-state and input, including an incompatible clearing transition. Host persistence (002-host), other report operations, and rendered unread marks remain separate proof obligations; this checkpoint does not establish a shared invariant.
 
 Formal checkpoint for A1, shared host inventory boundary with `_specs/002-host/spec.md`: `_specs/tla/reports/ReportVisibility.tla` and `_specs/tla/reports/ReportVisibility.cfg`. `Publish` and `Display` model the host and UI filtering independently; `InitJoint`, `StepJoint` and `StableProjection` establish exclusion of nothing-new reports and idempotent composition. Assumes valid distinct rows with fixed classification; does not model timing, reconnect, ordering, the title filter, or rendering. `host/test/report-visibility-conformance.test.ts` compares both filter entry points on every bounded inventory; the existing UI host test checks the real store projection.
 
@@ -90,7 +93,7 @@ Formal checkpoint for A1 narrowing: `_specs/tla/reports/ReportFilters.tla` and `
 - A1. `ui/test/reports.test.ts` › "filters by kind and title"
 Formal checkpoint for A2 reader lifetime: `_specs/tla/reports/ReportDwell.tla` and `_specs/tla/reports/ReportDwell.cfg`. `Disconnect`, `Reconnect`, `ChangeHome`, `ComeHome`, `Deselect`, `Unmount`, `Elapsed` and `Reject` model a single reader's timer; `StepSafe` and `EmissionSafe` establish that a new read emission requires its own active connected reader and selection. A rejected command clears the recorded bit without restarting the timer; a later link or home change can rearm it. Assumes a full dwell event and no return to a departed selection within the same watcher. `ui/test/reports-host.test.ts` exercises simulated timer and link events, including premature emission rejection. Host acceptance and durable persistence (002-host) are separate obligations; no native timing is established.
 
-Formal checkpoint for A2 and the read-state boundary with `_specs/069-report-catch-up/spec.md`: `_specs/tla/reports/ReportReadProjection.tla` and `_specs/tla/reports/ReportReadProjection.cfg`. `Read`, `Glance`, `CatchUp`, `Refresh` and `Open` model the durable and local projections. `PreserveRead`, `PreserveMark` and `RefreshClears` forbid downgrades and require the published durable state to clear the unread mark. Assumes a single retained report in the same home, successful persistence, no log truncation and an eventual snapshot. `packages/hobkin/test/report-read-projection-conformance.test.mjs` compares persisted classifications and the screen's read predicate, including the incompatible downgrade. Local refresh is covered by the existing UI host test; actual filesystem failures and native timing remain separate.
+Formal checkpoint for A2 and the read-state boundary with `_specs/069-report-catch-up/spec.md`: `_specs/tla/reports/ReportReadProjection.tla` and `_specs/tla/reports/ReportReadProjection.cfg`. `Read`, `CatchUp`, `Open`, `Glance` and `Restart` distinguish saved receipts from selection. `Checkpoint` saves only the evicted IDs and statuses in private `runtime/report-receipts.json` before `Trim` replaces the activity log. `ReadLog` reads the log first; `Refresh` combines it with the checkpoint. `PreserveRead`, `PreserveMark` and `AlwaysCountUnread` rule out downgrades and invented reads. `RefreshExact` checks the count contribution when the durable state did not change during the scan. The model assumes one report in one home, one writer, readable files and atomic replacements, not power-loss recovery or UI timing. `packages/hobkin/test/cli-telemetry.test.mjs` checks rollover, reopening and failed checkpoint writes. `packages/hobkin/test/report-read-projection-conformance.test.mjs` checks receipt sequences. `ui/test/reports-host.test.ts` and `ui/test/report-desktop-journey.test.ts` check the menu selector against host publications and a fresh CLI process.
 
 - A2. `host/test/reports.test.ts` › "opening a report records the read"
 - A3. `host/test/reports.test.ts` › "a reply carries its report"
@@ -109,6 +112,7 @@ Formal checkpoint for the local A7 undo boundary: `_specs/tla/reports/ReportUndo
 - A11. `ui/test/actions-discuss.test.ts` › "discussing an item keeps the words already written, sends nothing and answers nothing, and the next message carries it"
 - A12. `ui/test/actions-discuss.test.ts` › "r, or m as on Reports, discusses the item that has the keyboard, never while typing or with a modifier"; check: Right to Discuss on a card and Up and Down to it on an open card, then Enter.
 - A13. `ui/test/reports-folds.test.ts`, every test in it; check: a still render of a report with a fold, closed and open.
+- A14. `ui/test/report-highlight.test.ts` checks ranking, overlap, dismissal, catch-up coverage and navigation. Check the sample sidebar and the quiet state in the window before accepting the appearance.
 
 A7 also shares the deletion tombstone with [051-short-reports](../051-short-reports/spec.md). [`ShortReportDeletion.tla`](../tla/reports/ShortReportDeletion.tla) and [`ShortReportDeletion.cfg`](../tla/reports/ShortReportDeletion.cfg) model Ask, Accept, Discard and Delete. InitiallySafe and Preserved exclude a stored short version after deletion, including when the answer arrives late. The isolated `packages/hobkin/test/cli-short-reports.test.mjs` deletion comparator checks this invariant and rejects a deleted report with a stored summary. Assumptions: one eligible report, one process, successful filesystem operations and no ID reuse. This does not prove the live inventory or cross-process deletion boundary.
 
