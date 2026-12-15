@@ -1,5 +1,5 @@
 import type { QueueRow, WorkState } from '#shared/protocol/work.ts'
-import { outsidePaused, queueInSight } from './queue-rows.ts'
+import { queueInSight } from './queue-rows.ts'
 
 /**
  * The queue sheet's rules: which rows it lists and in what order, how many the queue holds, when the sheet needs
@@ -7,14 +7,19 @@ import { outsidePaused, queueInSight } from './queue-rows.ts'
  */
 
 /**
- * Every row in hobkin's order, waiting ones first and skipped ones last. A project's choice keeps its rows only. The
- * rows of paused projects come after the rest, since they start nothing until the project is switched back on.
+ * Runnable rows, then blocked, paused, and skipped. A project's choice keeps its rows only.
  */
-export function sheetRows(queue: readonly QueueRow[], pausedSlugs: ReadonlySet<string>, only: string | null): { rows: QueueRow[]; paused: QueueRow[] } {
-  const kept = only ? queue.filter(({ slug }) => slug === only) : queue
-  const { rows: active } = outsidePaused(kept, pausedSlugs)
-  const stopped = kept.filter((row) => !active.includes(row))
-  return { rows: queueInSight(active, true).rows, paused: queueInSight(stopped, true).rows }
+export function sheetRows(queue: readonly QueueRow[], pausedSlugs: ReadonlySet<string>, only: string | null): { rows: QueueRow[]; paused: QueueRow[]; skipped: QueueRow[] } {
+  const active: QueueRow[] = []
+  const paused: QueueRow[] = []
+  const skipped: QueueRow[] = []
+  for (const row of queue) {
+    if (only !== null && row.slug !== only) continue
+    if (row.skipped) skipped.push(row)
+    else if (row.slug !== null && pausedSlugs.has(row.slug)) paused.push(row)
+    else active.push(row)
+  }
+  return { rows: queueInSight(active, true).rows, paused, skipped }
 }
 
 /**
@@ -31,7 +36,7 @@ export const shownBefore = (shown: number, count: number): boolean => count > sh
 
 /** What the queue's rows add up to, so the sheet reads the whole queue again only when it changed. */
 export function queueSignature(queue: readonly QueueRow[], queued: number): string {
-  return `${queued}|${queue.map(({ key, skipped, picked }) => `${key}${skipped ? '-' : ''}${picked ? '+' : ''}`).join(',')}`
+  return JSON.stringify([queued, queue.map(({ key, skipped, picked, waiting }) => [key, skipped, picked, waiting])])
 }
 
 interface KeyPress {

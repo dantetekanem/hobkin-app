@@ -7,7 +7,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import * as store from 'hobkin/src/cli/work/store.mjs'
+import * as workCommands from 'hobkin/src/cli/work/commands.mjs'
 import { planWork } from 'hobkin/src/cli/work/plan.mjs'
+import type { HobkinSnapshot } from 'hobkin/src/cli/application.mjs'
+import { outsidePaused, queueInSight } from '../../ui/src/features/work/queue-rows.ts'
+import { workFrom } from '../src/work.ts'
 import { workInspectHttp, type WorkInspectSeat } from '../src/work-inspect-http.ts'
 import { wholeQueue } from '../src/work-queue.ts'
 import { itemsReader } from '../src/work-items.ts'
@@ -35,7 +39,8 @@ test('named Work GETs inspect the full canonical queue, workload and allowance w
   execFileSync('git', ['init', '-q', repo])
   const { slug } = chooseProject(root, repo, 'important')
   const key = (id: string) => `item:${slug}:${id}`
-  const items = Array.from({ length: 55 }, (_, i) => fileItem(root, slug, { key: `task-${i}`, kind: 'fix', title: `Task ${i}`, brief: 'Fixture only.' }))
+  const fixture = { kind: 'fix', brief: 'Fixture only.', urgent: true }
+  const items = Array.from({ length: 55 }, (_, i) => fileItem(root, slug, { ...fixture, key: `task-${i}`, title: `Task ${i}` }))
   const linked = fileItem(root, slug, { key: 'linked', kind: 'fix', title: 'Linked task', brief: 'Fixture only.', issue: { repo: 'fixture/repo', number: 3 } } as never)
   updateItem(root, slug, linked.id, { pr: 'https://github.com/fixture/repo/pull/9' })
   const skipped = key(items[0]!.id)
@@ -70,6 +75,7 @@ test('named Work GETs inspect the full canonical queue, workload and allowance w
   assert.deepEqual(queue.rows.find((row: { key: string }) => row.key === skipped).actions, ['back'])
   assert.equal(queue.rows.find((row: { key: string }) => row.key === picked).picked, true)
   assert.equal(queue.rows.some((row: { key: string }) => row.key === key(items[2]!.id)), false)
+  assert.equal(queue.previewKeys.length, 5, 'blocked P0s do not expand the preview')
   const link = queue.rows.find((row: { key: string }) => row.key === key(linked.id))
   assert.equal(link.issue.url, 'https://github.com/fixture/repo/issues/3')
   assert.equal(link.pr, 'https://github.com/fixture/repo/pull/9')
@@ -106,6 +112,34 @@ test('named Work GETs inspect the full canonical queue, workload and allowance w
   assert.equal(off.enabled, false)
   assert.equal(off.holding.kind, 'off')
   assert.equal(off.allowance, null)
+
+  // The more urgent paused project alone has enough work to fill the status cut. Its skipped item still survives.
+  const readyRepo = join(home, 'ready')
+  execFileSync('git', ['init', '-q', readyRepo])
+  const readyProject = chooseProject(root, readyRepo, 'casual')
+  writeMode(root, { enabled: true, pausedAt: null, autoPick: true, dailyTokens: 10_000_000 })
+  workers.length = 0
+  const { workStatus } = workCommands as unknown as { workStatus: (root: string, outlook: Record<string, unknown>) => HobkinSnapshot['work'] }
+  const status = workFrom({ work: workStatus(root, outlook()), waiting: null })
+  assert.ok(status)
+  assert.equal(status.queue.filter(row => !row.skipped).length, 50)
+  assert.equal(status.queue[0]?.key, `study:${readyProject.slug}`, 'runnable work survives the cut')
+  assert.equal(status.queue[0]?.waiting, null)
+  assert.equal(status.queue.at(-1)?.key, skipped)
+  const page = queueInSight(outsidePaused(status.queue, new Set([slug])).rows, false)
+  const ranked = await (await get('/work/queue')).json()
+  assert.equal(ranked.rows[0]?.key, `study:${readyProject.slug}`)
+  assert.deepEqual(ranked.previewKeys, page.rows.map(row => row.key))
+
+  setProjectPaused(root, slug, false)
+  writeMode(root, { queueSkipped: [skipped, `study:${slug}`] }) // Skip the study so its urgent items can run.
+  const manyReady = workFrom({ work: workStatus(root, outlook()), waiting: null })
+  assert.ok(manyReady)
+  const preview = queueInSight(manyReady.queue.filter(row => row.slug === slug), false).rows
+  const scopedReady = await (await get(`/work/queue?project=${encodeURIComponent(slug)}`)).json()
+  assert.equal(preview.length, 50, 'ready P0s stay in sight past five, up to the status cut')
+  assert.ok(scopedReady.rows.length > preview.length, 'the CLI still lists the full queue')
+  assert.deepEqual(scopedReady.previewKeys, preview.map(row => row.key))
   seat = null
   assert.equal((await get('/work/workload')).status, 503)
 })

@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["002-host", "017-model-tiers"],
-  "updated": "2026-11-21"
+  "updated": "2026-12-15"
 }
 ---
 # Work mode on the canvas
@@ -24,6 +24,10 @@ The Work screen shows one hobkin delegating to many. hobkin sits on the left of 
 - An agent's canvas is a rendered view of how the work is going, not a raw log: the mission (goal, question, expected result), the steps taken so far as a short path, the tool calls and their output as they happen from hobkin's job activity, and what it changed. The Agent item appears in the screen menu while one is open.
 - In the client, agents run without Herdr panes, as Pi child processes the host owns. Where hobkin needs a pane today, it gets a path without one on the `client-host` branch. Herdr is not supported: the host removes every `HERDR_*` variable before hobkin opens, for every home, the real one included, so neither hobkin nor anything it starts finds a pane. Work agents as background Pi jobs through hobkin's job runner, with no pane at all, are the hobkin lane's change on its branch.
 - The queue shows hobkin's offered rows with their grade and reason. A row can be started, skipped or moved to the front. hobkin has one key that both starts a row and puts it first (`run`, Enter in the terminal): the screen calls it Run next, and Enter on the row presses it. Skip and Put back are its `s`.
+- Rows that can start come before held rows, then paused projects and skipped rows. The first five turns stay visible even if later runnable P0s extend the preview. A blocked P0 never extends it. A global pause still stops all starts.
+- The user's runnable picks go first, then urgent work and work returning to a finished change. An ordinary row that inherits P0 takes turns like any other project. A project's finished changes hold new work on that project only.
+- When product work and background modelling both have eligible rows, every fourth contested turn goes to modelling (the weekly look and `machine:` items). Either can use otherwise idle slots. Inside each group, continuously eligible projects get four turns at P0, three at P1, two at P2 and one at P3. Existing limits still apply, including the one automatic P3 start per rolling week.
+- Only a director start spends a turn. Status reads, forecasts and holds spend none. Turns survive restart. New rows do not reset a project's place.
 - Projects show priority and the pull request setting, both changeable.
 - The projects list lives in the Work screen, not in the chat: every project work mode knows, with its state. The ones taken come first, by priority, then hobkin's proposals in the order its look ranked them, then the ones left alone. A proposal is taken or skipped as y and n answer it in the terminal, and a project left alone can be taken again.
 - How many work agents may run at once is set on the Work screen, from one to hobkin's most. hobkin's work actions have no key for it, so the host calls the function `hobkin work agents` uses (`setAgents`), and the file changes as the terminal changes it.
@@ -48,7 +52,7 @@ The Work screen shows one hobkin delegating to many. hobkin sits on the left of 
 - A1. With work mode on and two agents running, the map shows hobkin wired to two agent nodes. Each names its project, its item and what it is doing, and updates within 1 second of a change.
 - A2. An agent that finishes leaves the running column, and a notice appears in the conversation, as in the terminal app.
 - A3. Opening an agent from the list under the input, or from its node on the map, shows its canvas: mission, steps so far, and tool calls with their output, updating live. The canvas stays readable after the agent finishes.
-- A4. The queue lists hobkin's offered rows in hobkin's order. Start, Skip and "Run next" each do what the terminal keys do.
+- A4. The queue lists runnable rows before holds and takes turns across projects, even as high-priority work arrives. Start, Skip and "Run next" each do what the terminal keys do.
 - A5. Finished changes appear in hobkin's three groups, and each card shows the reason it is in its group.
 - A6. "Merge it" on a card merges on this machine and pushes nothing. A change that cannot merge says why and stays.
 - A7. A group's action (for example "Merge all 3") shows every title it will act on before it acts, then reports each result.
@@ -117,7 +121,7 @@ The later `_specs/066-work-one-list/spec.md` explicitly replaces the grouped fin
 - A1. `host/test/work.test.ts` › "running agents reach the state with what each is doing"
 - A2. `host/test/work.test.ts` › "a finished run leaves running and files a notice"
 - A3. `host/test/work.test.ts` › "job activity is forwarded and kept"
-- A4. `host/test/work.test.ts` › "queue actions call hobkin's work actions"
+- A4. `host/test/work.test.ts` › "queue actions call hobkin's work actions"; `packages/hobkin/test/cli-work-plan.test.mjs`, `cli-work-queue.test.mjs`, `cli-work-ship-first.test.mjs`, `ui/test/work-queue-rows.test.ts` and `_specs/tla/work/WorkQueueTurns.tla` and `_specs/tla/work/WorkProjectShipping.tla`.
 - A5. `host/test/work.test.ts` › "finished changes keep hobkin's groups and reasons"
 - A6. `host/test/work.test.ts` › "merge passes hobkin's refusal through"
 - A7. `host/test/work.test.ts` › "a group action lists its targets before acting"

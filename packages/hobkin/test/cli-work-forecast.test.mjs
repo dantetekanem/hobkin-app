@@ -78,6 +78,24 @@ test('what is ready now and the looks that come due later both count, by grade',
   assert.equal(line, 'Next 8h: about 3 jobs · 2 P1 · 1 P2 · 2 agents at a time.');
 });
 
+test('a short forecast counts the same weighted starts as the queue and spends no live turns', t => {
+  const root = dataRoot(t);
+  project(root, 'api');
+  project(root, 'site', 'casual');
+  writeMode(root, { agents: 1 });
+  for (let i = 0; i < 6; i++) {
+    fileItem(root, 'api', item(`api-${i}`), now);
+    fileItem(root, 'site', item(`site-${i}`), now);
+    fileItem(root, 'api', item(`machine:${i}`, { kind: 'chore', impact: 'low' }), now);
+  }
+  itemsTook(root, 2 * HOUR);
+  const first = () => planWork(root, { now }).entries.slice(0, 4).map(row => row.title);
+  const expected = ['api-0', 'site-0', 'api-1', 'machine:0'];
+  assert.deepEqual(first(), expected);
+  assert.deepEqual(forecast(root).grades, { P0: 0, P1: 2, P2: 1, P3: 1 });
+  assert.deepEqual(first(), expected);
+});
+
 test('runs take as long as the last ones like them did, and two agents fit only so many', t => {
   const root = dataRoot(t);
   for (const slug of ['api', 'web']) {
@@ -183,6 +201,29 @@ test('shipping first holds new work and its looks, and what still runs at the ba
 
   assert.deepEqual([jobs, grades.P0, limit], [1, 1, 'ship']);
   assert.equal(line, 'Next 8h: about 1 job · 1 P0 · 2 agents at a time.', 'the shipping first line beside it already says why');
+});
+
+test('the forecast keeps discovery and later looks outside the held project, even within its cache minute', t => {
+  const root = dataRoot(t);
+  project(root, 'api', 'important', now - 20 * HOUR);
+  project(root, 'web');
+  writeState(root, 'api', { lastSignalsAt: at(now) });
+  writeMode(root, { folder: '/repos', lastDiscoveryAt: at(now - 20 * HOUR) });
+  const finished = slug => Array.from({ length: SHIP_FIRST_AT }, (_, index) => {
+    const { id } = fileItem(root, slug, item(`finished ${index}`), now);
+    return updateItem(root, slug, id, { state: 'branch', branch: `hobkin/${index}` }, now);
+  });
+  const cache = () => forecastEachMinute(root, planWork(root, { now }), { now });
+  const api = finished('api');
+
+  const held = cache();
+  assert.deepEqual([held.jobs, held.limit], [1, 'ship'], 'discovery still runs, but the later API look waits');
+
+  for (const { id } of api) updateItem(root, 'api', id, { state: 'declined' }, now);
+  finished('web');
+
+  const open = cache();
+  assert.deepEqual([open.jobs, open.limit], [2, null], 'discovery and the API look run; the web pile does not limit either');
 });
 
 test('with auto-pick off it counts work that finishes what is already done, and no new work', t => {

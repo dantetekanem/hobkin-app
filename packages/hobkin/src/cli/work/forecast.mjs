@@ -5,6 +5,7 @@ import {
   beginsAChange, canStart, countsAgainst, discoveryEntry, goalLookEntry, ideasEntry, lensEntry, MAX_RUNS_A_DAY, MAX_RUNS_AT_ONCE, newWorkByItself, retryAt, signalsEntry, skipsTheHour,
   startBudgetWait, startGap, startsNewWork, waitsOnItsProject, watchRule, workOf,
 } from './plan.mjs';
+import { holdsProject } from './ship.mjs';
 import { chosenProjects, dailyLimit, grades, isGoal, lookEveryHours, paths, readState, tokenEvents, workHoursAt } from './store.mjs';
 
 export const FORECAST_HOURS = 8;
@@ -203,10 +204,10 @@ function firstStart(stop, until, from, end) {
 }
 
 /** What holds the number down, the strongest first. */
-function holdOf(stop, limit, { shipFirst, mode }) {
+function holdOf(stop, limit, shippingHolds, mode) {
   if (stop) return stop.kind;
   if (limit) return limit;
-  if (shipFirst.holding) return 'ship';
+  if (shippingHolds) return 'ship';
   return mode.autoPick ? null : 'picks';
 }
 
@@ -243,7 +244,7 @@ function forecastLine({ jobs, grades: byGrade, agents, limit, until }, now) {
  * The outlook plays the same way to midnight: about how many more new changes begin today, as the cap counts them, and when the next one starts in what it saw.
  */
 export function forecastAndOutlook(root, plan, { now = Date.now(), running = [] } = {}) {
-  const { mode, pause, entries, agents } = plan;
+  const { mode, pause, entries, agents, shipFirst: shipping } = plan;
   const from = Math.floor(now / MINUTE_MS) * MINUTE_MS;
   const end = from + FORECAST_HOURS * HOUR_MS;
   const midnight = nextMidnight(from);
@@ -251,6 +252,7 @@ export function forecastAndOutlook(root, plan, { now = Date.now(), running = [] 
   const until = stop?.until ? new Date(stop.until).getTime() : null;
 
   const ready = entries.filter(row => canStart(mode, row) && !row.paused);
+  const heldAtStart = shipping.holding && entries.some(row => row.held && !row.paused && canStart(mode, { ...row, held: false }));
   const history = costHistory(root);
   const projects = new Map(chosenProjects(root).filter(({ paused }) => !paused).map(project => [project.slug, project]));
   // What comes due later goes behind the user's picks and what is ready at its grade, the first due first.
@@ -261,12 +263,18 @@ export function forecastAndOutlook(root, plan, { now = Date.now(), running = [] 
     rank: rankOf(entry.grade),
     estimate: estimateRun(history, { kind: runKind(entry), level: entry.level }),
   });
-  const wanted = entry => mode.autoPick && !mode.queueSkipped.includes(entry.key) && !(plan.shipFirst.holding && startsNewWork(entry));
   const lengthOf = runLengths(root);
   let rules; // Both windows probe the same project state; a stopped forecast needs no rules.
   // What starts from now to `to`: the queue is built for that window, and played through it.
   const playTo = to => {
     const start = firstStart(stop, until, from, to);
+    let shippingHolds = heldAtStart;
+    const wanted = entry => {
+      if (!mode.autoPick || mode.queueSkipped.includes(entry.key)) return false;
+      if (!holdsProject(shipping, entry.slug) || !startsNewWork(entry)) return true;
+      shippingHolds = true;
+      return false;
+    };
     // A look stamps its time as it starts, so the next on its project comes due a full pace later. A first study has a look straight after it.
     const nextLook = ({ slug, kind }, at) => {
       const project = projects.get(slug);
@@ -281,9 +289,10 @@ export function forecastAndOutlook(root, plan, { now = Date.now(), running = [] 
       .filter(({ entry }) => wanted(entry))
       .map(({ entry, at }) => job(entry, at));
     const queue = [...readyJobs, ...comingJobs].toSorted(byRank);
-    return play({ plan, queue, from, start, end: to, running, lengthOf, nextLook });
+    const result = play({ plan, queue, from, start, end: to, running, lengthOf, nextLook });
+    return { ...result, shippingHolds };
   };
-  const { started, limit } = playTo(end);
+  const { started, limit, shippingHolds } = playTo(end);
   // The rest of today: the same play, to midnight, unless the window already reaches past it.
   const toMidnight = midnight <= end ? started : playTo(midnight).started;
   const changes = toMidnight.filter(row => row.change);
@@ -293,7 +302,7 @@ export function forecastAndOutlook(root, plan, { now = Date.now(), running = [] 
     jobs: started.length,
     grades: Object.fromEntries(grades.map(grade => [grade, started.filter(row => row.grade === grade).length])),
     agents,
-    limit: holdOf(stop, limit, plan),
+    limit: holdOf(stop, limit, shippingHolds, mode),
     until: until === null ? null : new Date(until).toISOString(),
   };
   const outlook = {
@@ -315,9 +324,9 @@ export function lookAheadEachMinute(root, plan, { now = Date.now(), running = []
     Math.floor(now / MINUTE_MS),
     plan.mode,
     plan.pause,
-    plan.shipFirst.holding,
+    plan.shipFirst.heldProjects,
     plan.agents,
-    plan.entries.map(({ key: row, grade, waiting }) => [row, grade, waiting]),
+    plan.entries.map(({ key: row, grade, waiting, held }) => [row, grade, waiting, held]),
     running.map(({ id, startedAt }) => [id, startedAt]),
   ]);
   const last = lastForecasts.get(root);

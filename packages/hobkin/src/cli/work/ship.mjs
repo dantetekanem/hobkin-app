@@ -1,6 +1,6 @@
 import { localDay, SHIP_FIRST_AT, workloadOf } from './store.mjs';
 
-/** How much finished work may wait, across every project, before more work stops being the way to get things shipped, unless the user sets another number. */
+/** How much finished work may wait on a project before new work there holds, unless the user sets another number. */
 export { SHIP_FIRST_AT };
 
 // Rows the Done tab lists to land. A layer with one under it that has not landed has the gap `stacked`, so only the layer that can land counts.
@@ -11,13 +11,24 @@ export const pileOf = rows => rows.filter(({ gap }) => gapsThatMove.includes(gap
 const newWorkToday = ({ ship }, now) => ship?.newWorkOn === localDay(now);
 
 /**
- * The pile as the plan, the tab and the main agent read it. `holding` is the user's own rule: while it is on, what starts is ordered, and nothing running stops.
- * The user's workload turns the rule off for good or sets its bar (`shipFirst`, `shipFirstAt`); new work for the rest of a day is a word of its own.
+ * `pile` is the total for Done. Each project reaches the bar on its own; `holding` means at least one did, and nothing running stops.
+ * The user's workload sets the bar or turns it off, and the user can still let new work start for the rest of the day.
  */
 export function shipFirst(rows, mode, now) {
-  const pile = pileOf(rows).length;
+  const waiting = pileOf(rows);
+  const pile = waiting.length;
   const { shipFirst: on, shipFirstAt: bar } = workloadOf(mode);
-  const holding = on && pile >= bar && !newWorkToday(mode, now);
-  const line = holding ? `Shipping first: ${pile} finished and waiting. New work starts under ${bar}.` : null;
-  return { pile, bar, holding, line };
+  const counts = new Map();
+  if (on && pile >= bar && !newWorkToday(mode, now)) {
+    for (const { slug } of waiting) {
+      if (slug) counts.set(slug, (counts.get(slug) ?? 0) + 1);
+    }
+  }
+  const heldProjects = [...counts.keys()].filter(slug => counts.get(slug) >= bar).sort();
+  const holding = heldProjects.length > 0;
+  const held = heldProjects.map(slug => `${slug} (${counts.get(slug)} finished and waiting)`);
+  const line = holding ? `Shipping first: ${held.join(', ')}. New work on each listed project starts below ${bar}.` : null;
+  return { pile, bar, holding, line, heldProjects };
 }
+
+export const holdsProject = ({ heldProjects }, slug) => Boolean(slug) && heldProjects.includes(slug);

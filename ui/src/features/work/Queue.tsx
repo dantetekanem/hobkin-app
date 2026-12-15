@@ -21,8 +21,8 @@ import { runWork, useWorkUi, type Said } from './store.ts'
 
 /**
  * hobkin's queue, in hobkin's order, and the projects work mode works on. A queue row starts now, runs next, is
- * skipped or is put back, as the terminal's keys do. A long queue shows its first five rows until the user asks for
- * all of it (`queue-rows.ts`). A project's priority and where its finished work goes can be changed.
+ * skipped or is put back, as the terminal's keys do. The preview shows runnable rows first and keeps every runnable
+ * P0 in sight. A project's priority and where its finished work goes can be changed.
  */
 
 const tokens = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })

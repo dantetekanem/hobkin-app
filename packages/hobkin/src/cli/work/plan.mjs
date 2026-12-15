@@ -8,7 +8,8 @@ import { belowWanted, canWatch, readSignals, signalsDue } from './signals.mjs';
 // `reads.mjs` imports this file too. Neither calls the other while loading, so the cycle is safe.
 import { heldGoals } from './goals.mjs';
 import { readyItems } from './reads.mjs';
-import { shipFirst } from './ship.mjs';
+import { holdsProject, shipFirst } from './ship.mjs';
+import { weightedTurns } from './turns.mjs';
 import { BRANCH_PREFIX } from './tree.mjs';
 import { aheadOfPace, readSubscription, usageWindows } from './usage.mjs';
 import {
@@ -187,6 +188,7 @@ function studyEntry(project, unlocked) {
     lane: 'look',
     focus: 'study',
     grade: bestGrade([priorityOf(project), ...unlocked.map(entry => entry.grade)]),
+    urgent: unlocked.some(urgentRow),
     title: 'first study',
     effort: 'medium',
     score: Math.max(worth, ...unlocked.map(entry => entry.score)),
@@ -404,8 +406,7 @@ export function discoveryEntry({ root, mode, now, running }) {
   }];
 }
 
-// A row runs among its project's priority, and each failed try moves it down one, so work that keeps failing cannot hold a band.
-// Discovery has no project, so its own grade stands in.
+// On equal service, a failed attempt lowers the project's tie-break priority one step.
 const bandOf = entry => gradeBelow(entry.priority ?? entry.grade, entry.item?.attempts ?? 0);
 
 // At P3 an item that keeps failing has no lower to go, so it comes round behind the others there.
@@ -427,8 +428,8 @@ function maxWait({ running, budget }) {
 /** With auto-pick off a row starts only on a pick, or when it finishes work already done. */
 const mayStart = ({ autoPick }, row) => autoPick || row.picked || row.item?.workCheckpoint?.resume === true || finishesWork(row);
 
-/** Only a row that can start holds another back. A skipped one stays where it is, and with auto-pick off nothing else ever starts, so waiting on anything else never ends. */
-export const canStart = (mode, row) => !row.skipped && !row.held && mayStart(mode, row);
+/** Only an eligible row can hold another behind it. A blocked checkpoint cannot do so. */
+export const canStart = (mode, row) => !row.skipped && !row.held && !row.paused && !row.item?.workCheckpoint?.blockedOn && mayStart(mode, row);
 
 // A study holds its project's items only while it can start. One its priority cannot start yet would hold back work that is never paced, such as an urgent fix.
 function needsItsStudy(context, entry, entries) {
@@ -532,59 +533,49 @@ const leftAlone = ({ now }, lastRun) => ({ slug }) => now - lastRun(slug) >= LEF
 
 const ascending = (left, right) => (left > right) - (left < right);
 
-/**
- * Within a grade, projects take turns: each one's best row first, the project that ran longest ago ahead, then each one's next row.
- * Worth still orders a project's own rows, so one project with many good rows cannot fill the front while the others wait.
- * A project whose top row was lifted for being left alone has had its first turn.
- */
-function takingTurns(rows, lastRun, lifted) {
-  const taken = new Map();
-  const turns = rows.map(row => {
-    const group = `${row.slug}:${row.grade}:${row.item?.attempts ?? 0}`;
-    const turn = taken.get(group) ?? (lifted.some(entry => entry.slug === row.slug) ? 1 : 0);
-    taken.set(group, turn + 1);
-    return { row, turn };
-  });
-  return turns.toSorted((left, right) => gradeRank(left.row.grade) - gradeRank(right.row.grade)
-    || (left.row.item?.attempts ?? 0) - (right.row.item?.attempts ?? 0)
-    || gradeRank(left.row.priority) - gradeRank(right.row.priority)
-    || left.turn - right.turn
-    || ascending(lastRun(left.row.slug), lastRun(right.row.slug)))
-    .map(({ row }) => row);
+// Routine work inherits P0 from its project. Only an actual emergency, a P0 chosen by
+// the user, or the first discovery/study that unlocks urgent work can bypass rotation.
+function urgentRow(row) {
+  return row.grade === 'P0' && (row.urgent || row.item?.kind === 'attention' || row.item?.grade === 'P0'
+    || row.kind === 'discover');
 }
 
-/** One row for each project left alone: its top one that can go. A P0 row is at the front already, and the rest are lifted only among their own priority. */
-function liftedRows(mode, entries, isLeftAlone) {
-  const canGo = entry => entry.slug && !entry.paused && !entry.skipped && !entry.held && !behindItsStartedItem(mode, entry, entries);
-  const tops = entries.filter(canGo).filter((entry, index, rows) => rows.findIndex(row => row.slug === entry.slug) === index);
-  return tops.filter(entry => isLeftAlone(entry) && !entry.picked && entry.grade !== 'P0');
-}
-
-/**
- * The user's picks go first in the order they were made, then P0 rows, then work that finishes what is already done, whatever its project's priority,
- * then each project priority in turn, so a P2 or P3 project never jumps a P1 one with new work. Within a priority, a project left alone for a day goes
- * first, and the rest take turns. What the user skipped stays in sight at the end.
- */
+/** Rows arrive in grade and worth order. A long wait only breaks ties: it never buys extra turns. */
 function inQueueOrder(mode, entries, lastRun, isLeftAlone) {
-  const queued = entries.filter(entry => !entry.picked && !entry.skipped);
-  const finishing = queued.filter(entry => entry.grade !== 'P0' && finishesWork(entry));
-  const lifted = liftedRows(mode, entries, isLeftAlone).filter(entry => !finishing.includes(entry));
-  const rest = queued.filter(entry => !lifted.includes(entry) && !finishing.includes(entry));
-  const inBand = band => entry => entry.grade !== 'P0' && bandOf(entry) === band;
-  return [
-    ...mode.queueNext.flatMap(key => entries.filter(entry => entry.key === key)),
-    ...rest.filter(entry => entry.grade === 'P0'),
-    ...finishing,
-    ...grades.flatMap(band => [
-      ...lifted.filter(inBand(band)).map(entry => ({ ...entry, why: plainList(['left alone', entry.why]) })),
-      ...takingTurns(rest.filter(inBand(band)), lastRun, lifted),
-    ]),
-    ...entries.filter(entry => entry.skipped && !entry.picked),
-  ];
+  const picks = new Map(mode.queueNext.map((key, index) => [key, index]));
+  const byPick = (a, b) => picks.get(a.key) - picks.get(b.key);
+  const picked = entries.filter(row => row.picked).sort(byPick);
+  const urgent = entries.filter(row => !row.picked && urgentRow(row));
+  // An interrupted run is already charged. When its provider pause lifts, let it
+  // resume without spending another turn. Regular checkpoints still rotate.
+  const finishing = entries.filter(row => !row.picked && !urgentRow(row)
+    && (finishesWork(row) || (mode.usagePause && row.item?.state === 'doing')));
+  const first = [...picked.filter(row => row.userPick), ...urgent, ...picked.filter(row => !row.userPick), ...finishing];
+  const ahead = new Set(first);
+  const seen = new Set(first.map(row => row.slug));
+  const lifted = new Set();
+  const ordinary = entries.filter(row => !ahead.has(row)).map(row => {
+    if (!row.slug || seen.has(row.slug)) return row;
+    seen.add(row.slug);
+    if (row.grade === 'P0' || row.waiting || !isLeftAlone(row)) return row;
+    const up = { ...row, why: plainList(['left alone', row.why]) };
+    lifted.add(up);
+    return up;
+  });
+  const tie = (a, b) => gradeRank(bandOf(a)) - gradeRank(bandOf(b))
+    || Number(lifted.has(b)) - Number(lifted.has(a))
+    || gradeRank(a.grade) - gradeRank(b.grade)
+    || (a.item?.attempts ?? 0) - (b.item?.attempts ?? 0)
+    || (lifted.has(a) ? 0 : ascending(lastRun(a.slug), lastRun(b.slug)));
+  return [...first, ...weightedTurns(ordinary, mode.queueTurns, tie)];
 }
 
 /** What a row waits on, with what stops the whole plan left to the pause. A row started now waits for no worker. */
-export const rowWait = ({ waiting, pickedNow }, free) => waiting ?? (free > 0 || pickedNow ? null : 'a free worker');
+export function rowWait({ waiting, pickedNow, needsPick }, free) {
+  if (waiting) return waiting;
+  if (needsPick) return 'auto-pick is off';
+  return free > 0 || pickedNow ? null : 'a free worker';
+}
 
 // Urgent work may pass the hour's share. A look is routine, however high it ranks. The weekly state-machines look is
 // larger than an hour's share by design, and the user asked for it by name, so the hour never holds it: the day does.
@@ -672,19 +663,29 @@ function planOf(root, { mode = readMode(root), now = Date.now(), running = [], c
         pickedNow: picked && mode.queueNow.includes(entry.key),
         estimate: estimateOf(entry.lane === 'do' ? 'do' : entry.kind, entry.level),
       };
-      return { ...row, held: shipping.holding && startsNewWork(row) };
+      return { ...row, held: holdsProject(shipping, row.slug) && startsNewWork(row) };
     })
     .toSorted(byGrade);
   const lastRun = lastRuns(context);
-  const ranked = inQueueOrder(mode, sorted, lastRun, leftAlone(context, lastRun));
-  const entries = ranked.map(entry => {
-    const own = ownWait(entry, ranked, context);
-    return { ...entry, ownWait: own, waiting: own ?? budgetWait(entry, budget) };
+  const order = rows => inQueueOrder(mode, rows, lastRun, leftAlone(context, lastRun));
+  // Compute waits before assigning turns. A blocked pick or a whole held project cannot
+  // crowd the runnable prefix or consume service in another project's rotation.
+  const rows = sorted.map(entry => {
+    const own = ownWait(entry, sorted, context);
+    return { ...entry, ownWait: own, waiting: own ?? budgetWait(entry, budget), needsPick: !mayStart(mode, entry) };
   });
-
   const subscription = { known: Boolean(reading), windows: usageWindows(reading, now), ahead: aheadOfPace(reading, now) };
   const agents = subscription.known ? mode.agents : 1;
   const free = agents - running.length - checks;
+  const active = rows.filter(row => !row.skipped && !row.paused);
+  const entries = [
+    ...order(active.filter(row => !rowWait(row, free))),
+    ...order(active.filter(row => !row.waiting && rowWait(row, free))),
+    ...order(active.filter(row => row.waiting)),
+    ...rows.filter(row => !row.skipped && row.paused),
+    ...rows.filter(row => row.skipped),
+  ];
+
   const startsAt = lastStartAt === null ? null : lastStartAt + startGap(mode, running);
   const stop = hardStop(context);
   const pause = stop ?? budgetPause(entries.filter(entry => !entry.skipped), budget, now);
@@ -731,8 +732,8 @@ export function holdingOf(plan, now = Date.now()) {
     else heldBy('nothing-queued', NO_END, () => 'Nothing is queued, so nothing starts.');
   }
   if (!mode.autoPick) heldBy('auto-pick-off', NO_END, () => 'Auto-pick is off, so only what you start runs.');
-  if (shipping.holding && queued.some(entry => entry.held)) {
-    heldBy('ship-first', NO_END, () => `${shipping.pile} finished changes wait for you, so new work holds until fewer than ${shipping.bar} wait.`);
+  if (shipping.holding && queued.length && queued.every(entry => entry.held)) {
+    heldBy('ship-first', NO_END, () => shipping.line);
   }
   if (pause?.kind === 'chosen') heldBy('paused', Date.parse(pause.until), until => `Paused until ${until} to protect the subscription, as you chose.`);
   if (pause?.kind === 'usage') heldBy('usage-limit', Date.parse(pause.until), until => `A usage limit holds new work until ${until}.`);

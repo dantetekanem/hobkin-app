@@ -6,6 +6,7 @@ import * as workCommands from 'hobkin/src/cli/work/commands.mjs'
 import { planWork, type Plan } from 'hobkin/src/cli/work/plan.mjs'
 import { readMode, readProjects } from 'hobkin/src/cli/work/store.mjs'
 import type { HobkinSnapshot } from 'hobkin/src/cli/application.mjs'
+import { outsidePaused, queueInSight } from '#shared/protocol/work-queue.ts'
 import { workFrom } from './work.ts'
 import { wholeQueue } from './work-queue.ts'
 import { itemsReader } from './work-items.ts'
@@ -93,11 +94,9 @@ export function workInspectHttp(token: string, capture: () => WorkInspectSeat | 
           ...row, paused: row.slug !== null && paused.has(row.slug),
           actions: row.skipped ? ['back'] : ['now', 'run', 'skip'],
         }))
-        // The closed page shows five rows and all unskipped P0s; paused rows are shown separately in the sheet.
-        const active = rows.filter(row => !row.paused)
-        const urgent = new Set(active.filter(row => row.grade === 'P0' && !row.skipped).map(row => row.key))
-        const other = new Set(active.filter(row => !urgent.has(row.key)).slice(0, Math.max(0, 5 - urgent.size)).map(row => row.key))
-        const previewKeys = active.filter(row => urgent.has(row.key) || other.has(row.key)).map(row => row.key)
+        // Preview exactly what the page can see in status, not the uncapped rows available in the sheet and CLI.
+        const active = outsidePaused(state.queue.filter(row => project === null || row.slug === project), paused).rows
+        const previewKeys = queueInSight(active, false).rows.map(({ key }) => key)
         body = { ...envelope, project, rows, queued: rows.filter(row => !row.skipped).length, previewKeys, projects, response: null }
       } else {
         const { workload, dailyTokens, tokensToday, agents, agentsAllowed, agentsHeld, maxAgents, held, holding, forecast, outlook, allowance } = state

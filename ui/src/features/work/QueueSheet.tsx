@@ -12,8 +12,8 @@ import { useWholeQueue } from './use-whole-queue.ts'
 
 /**
  * The queue as a sheet, built as the workload sheet is: the same dialog, a head that stays and a body that scrolls. It
- * lists every row in hobkin's order with what the page's row has and the same four actions. The rows of paused projects
- * come last under one line. The project the page shows is the sheet's, with a way to see them all from inside it.
+ * lists every row with what the page's row has and the same four actions. Paused projects' rows are grouped after
+ * blocked rows, before the skipped ones. The project the page shows is the sheet's, with a way to see them all inside it.
  * Escape and Close close it and the keyboard goes back to what had it.
  */
 interface QueueSheetProps {
@@ -63,10 +63,12 @@ function QueueBody({ work, only, live }: Pick<QueueSheetProps, 'work' | 'only' |
   const chosen = everything ? null : (only?.slug ?? null)
   const queue = useWholeQueue(true, work, live)
   const pausedSlugs = useMemo(() => new Set(work.projects.filter(({ paused }) => paused).map(({ slug }) => slug)), [work.projects])
-  const { rows, paused } = useMemo(() => sheetRows(queue, pausedSlugs, chosen), [queue, pausedSlugs, chosen])
-  const waiting = rows.filter(({ skipped }) => !skipped).length + paused.filter(({ skipped }) => !skipped).length
-  const urgent = rows.filter(({ grade, skipped }) => grade === 'P0' && !skipped).length
+  const { rows, paused, skipped } = useMemo(() => sheetRows(queue, pausedSlugs, chosen), [queue, pausedSlugs, chosen])
+  const waiting = rows.length + paused.length
+  const urgent = rows.filter(({ grade }) => grade === 'P0').length
   const pausedProjects = new Set(paused.map(({ slug }) => slug)).size
+  const pausedCount = paused.length + skipped.filter(({ slug }) => slug !== null && pausedSlugs.has(slug)).length
+  const listed = waiting + skipped.length
   const told = useWorkUi((state) => state.said['queue'])
   const forget = useWorkUi((state) => state.forget)
 
@@ -92,7 +94,7 @@ function QueueBody({ work, only, live }: Pick<QueueSheetProps, 'work' | 'only' |
       </header>
 
       <div className="@container scroll-quiet min-h-0 flex-1 overflow-y-auto px-7 pb-2">
-        {rows.length || paused.length ? (
+        {listed > 0 ? (
           <>
             <QueueColumns />
             <ul className="flex flex-col divide-y divide-border">
@@ -105,6 +107,10 @@ function QueueBody({ work, only, live }: Pick<QueueSheetProps, 'work' | 'only' |
               {paused.map((row) => (
                 <SheetRow key={row.key} row={row} live={live} />
               ))}
+              {paused.length && skipped.length ? <li className="eyebrow pt-5 pb-1">Skipped</li> : null}
+              {skipped.map((row) => (
+                <SheetRow key={row.key} row={row} live={live} />
+              ))}
             </ul>
           </>
         ) : (
@@ -114,7 +120,7 @@ function QueueBody({ work, only, live }: Pick<QueueSheetProps, 'work' | 'only' |
 
       {/* What hobkin said of the last Start now, where it stays whether the row left or not. The line keeps its height. */}
       <footer className="mx-7 flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 border-t border-border">
-        <span className="text-xs text-muted-foreground">{rows.length + paused.length} items listed{paused.length > 0 ? ` · ${paused.length} on paused projects` : ''}</span>
+        <span className="text-xs text-muted-foreground">{listed} items listed{pausedCount > 0 ? ` · ${pausedCount} on paused projects` : ''}</span>
         <p role={told?.tone === 'refused' ? 'alert' : 'status'} data-work-queue-response={told ? told.tone : undefined} className={cn('min-w-0 flex-1 truncate text-[12.5px] leading-snug', told ? (told.tone === 'refused' ? 'text-bad-fg' : '') : 'text-muted-foreground')} title={told?.text}>
           {told ? told.text : 'Enter on a row runs it next.'}
         </p>

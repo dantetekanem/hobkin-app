@@ -370,12 +370,12 @@ function ShipFirstRow({ on, at, live }: { on: boolean; at: number; live: boolean
     <Row
       setting="shipFirst"
       label="Ship first"
-      line={`Hold new work while ${number.value} or more finished changes wait for your yes or no.`}
+      line={`Hold new work on a project while ${number.value} or more of its finished changes wait for your yes or no.`}
       refused={toggle.refused ?? number.refused}
       busy={toggle.busy || number.busy}
       saved={toggle.saved || number.saved}
     >
-      <AgentsStepper compact label="Finished changes that hold new work" value={number.value} most={SHIP_FIRST_MOST} onSave={(shipFirstAt) => number.save(shipFirstAt, { shipFirstAt })} />
+      <AgentsStepper compact label="Finished changes per project that hold new work" value={number.value} most={SHIP_FIRST_MOST} onSave={(shipFirstAt) => number.save(shipFirstAt, { shipFirstAt })} />
       <span className="w-7 text-right text-[12.5px] text-muted-foreground">{toggle.value ? 'On' : 'Off'}</span>
       <Switch aria-label="Ship first" checked={toggle.value} onCheckedChange={(next) => void toggle.save(next, { shipFirst: next })} />
     </Row>

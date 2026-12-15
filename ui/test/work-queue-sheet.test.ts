@@ -19,11 +19,13 @@ const row = (key: string, slug = 'storefront', skipped = false, grade: Grade = '
 })
 const keys = (rows: readonly QueueRow[]) => rows.map(({ key }) => key)
 
-test('the sheet lists every row in hobkin order with skipped rows last, and the rows of paused projects after them', () => {
-  const queue = [row('a'), row('p1', 'api'), row('s', 'storefront', true), row('b'), row('p2', 'api'), row('ps', 'api', true)]
-  const { rows, paused } = sheetRows(queue, new Set(['api']), null)
-  assert.deepEqual(keys(rows), ['a', 'b', 's'])
-  assert.deepEqual(keys(paused), ['p1', 'p2', 'ps'])
+test('the sheet lists runnable rows, then blocked, paused and skipped rows, preserving plan order within each group', () => {
+  const blocked = { ...row('blocked', 'storefront', false, 'P0'), waiting: 'needs its study' }
+  const queue = [blocked, row('a'), row('p1', 'api'), row('s', 'storefront', true), row('b'), row('p2', 'api'), row('ps', 'api', true)]
+  const { rows, paused, skipped } = sheetRows(queue, new Set(['api']), null)
+  assert.deepEqual(keys(rows), ['a', 'b', 'blocked'])
+  assert.deepEqual(keys(paused), ['p1', 'p2'])
+  assert.deepEqual(keys(skipped), ['s', 'ps'])
 })
 
 test('a project choice keeps its rows only, and all projects shows the rest', () => {
@@ -45,12 +47,16 @@ test('the control shows only when the queue lists fewer rows than it holds', () 
   assert.equal(shownBefore(0, 0), false)
 })
 
-test('the signature changes with the rows, their order and their skips, and not with a re-read of the same queue', () => {
+test('the signature changes when order, skip, pick, count or the reason a row waits changes', () => {
   const one = [row('a'), row('b')]
   assert.equal(queueSignature(one, 2), queueSignature([row('a'), row('b')], 2))
   assert.notEqual(queueSignature(one, 2), queueSignature([row('b'), row('a')], 2))
   assert.notEqual(queueSignature(one, 2), queueSignature([row('a'), row('b', 'storefront', true)], 2))
+  assert.notEqual(queueSignature(one, 2), queueSignature([row('a'), { ...row('b'), picked: true }], 2))
   assert.notEqual(queueSignature(one, 2), queueSignature(one, 60))
+  const held = [row('a'), { ...row('b'), waiting: 'a free worker' }]
+  assert.notEqual(queueSignature(one, 2), queueSignature(held, 2))
+  assert.notEqual(queueSignature(held, 2), queueSignature([row('a'), { ...row('b'), waiting: 'shipping first' }], 2))
 })
 
 test('Q opens the queue once, with no modifier, while nothing is typed in or used it', () => {

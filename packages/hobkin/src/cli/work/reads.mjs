@@ -86,14 +86,14 @@ function nextAction({ mode, next, pause, waitingOn, entries, free, nextStartAt, 
   if (!owner) return NEEDS_AN_OWNER;
   if (pause) return pause.line;
   if (waitingOn) return waitingOn;
-  if (shipFirst.holding) return [shipFirst.line, next && `${next.project}: ${next.title} starts next.`].filter(Boolean).join(' ');
-  if (next) return `${next.project}: ${next.title} starts next.`;
-  const top = entries.find(entry => !entry.skipped);
-  if (!top) return 'Nothing is queued. The next look comes round by itself.';
-  if (!canStart(mode, top)) return 'Auto-pick is off, so only what is triggered runs.';
+  const withShipping = line => [line, shipFirst.line].filter(Boolean).join(' ');
+  if (next) return withShipping(`${next.project}: ${next.title} starts next.`);
+  const top = entries.find(entry => !entry.skipped && (!shipFirst.holding || (!entry.paused && !entry.held)));
+  if (!top) return shipFirst.line ?? 'Nothing is queued. The next look comes round by itself.';
+  if (!mode.autoPick && !top.waiting && !canStart(mode, top)) return withShipping('Auto-pick is off, so only what is triggered runs.');
   const wait = rowWait(top, free);
-  if (wait) return `${top.project}: ${top.title} is waiting: ${wait}.`;
-  return `${top.project}: ${top.title} starts at ${lookTime(nextStartAt, Date.now())}, after the gap between starts.`;
+  if (wait) return withShipping(`${top.project}: ${top.title} is waiting: ${wait}.`);
+  return withShipping(`${top.project}: ${top.title} starts at ${lookTime(nextStartAt, Date.now())}, after the gap between starts.`);
 }
 
 export function statusView(root) {

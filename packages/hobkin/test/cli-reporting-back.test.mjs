@@ -560,8 +560,10 @@ test('/work with a pile says the count, and the first pair waits in Action Items
     const view = await app.refresh();
 
     assert.equal(view.work.shipFirst.pile, 46);
-    assert.ok(view.work.plan.every(({ waiting }) => waiting === 'shipping first'));
-    assert.deepEqual(openDecisions(h.root).map(({ key }) => key), ['pair']);
+    assert.deepEqual(view.work.shipFirst.heldProjects, ['api']);
+    assert.equal(view.work.plan.find(row => row.slug === 'api').waiting, 'shipping first');
+    assert.notEqual(view.work.plan.find(row => row.kind === 'discover').waiting, 'shipping first');
+    assert.deepEqual(openDecisions(h.root).map(({ key }) => key).sort(), ['pair', 'pickup'], 'project discovery is still offered');
     assert.equal(chat(view).filter(({ content }) => /Shipping first/.test(content)).length, 0, 'the reply to /work says it, so Chat does not say it again');
   } finally {
     await app.close();
@@ -602,7 +604,11 @@ test('the main agent is told the pile plainly', async t => {
 
     await app.send('why is nothing starting?');
 
-    assert.match(sent.mock.calls[0].arguments[0], /Shipping first: 9 finished and waiting/);
+    const { shipFirst } = noteOf(sent.mock.calls[0].arguments[0]);
+    assert.deepEqual(shipFirst.heldProjects, ['api']);
+    assert.equal(shipFirst.finishedAndWaiting, 9);
+    assert.equal(shipFirst.newWorkStartsUnder, 8);
+    assert.match(shipFirst.facts, /Shipping first: api \(9 finished and waiting\)/);
   } finally {
     await app.close();
   }

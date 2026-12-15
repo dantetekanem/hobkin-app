@@ -96,7 +96,7 @@ export function workNote({ projects = [], allowanceRequest, pause, review, enabl
     ...(allowance ? { allowance } : {}),
     ...(pause ? { pause: { limitHit: pause.kind, facts: pause.line } } : {}),
     ...(review ? { review: { stale: review.stale, facts: review.message } } : {}),
-    ...(shipping ? { shipFirst: { finishedAndWaiting: shipping.pile, newWorkStartsUnder: shipping.bar, facts: shipping.line } } : {}),
+    ...(shipping ? { shipFirst: { finishedAndWaiting: shipping.pile, newWorkStartsUnder: shipping.bar, heldProjects: shipping.heldProjects, facts: shipping.line } } : {}),
     ...(sessions.length ? { sessions } : {}),
     ...(userDid.length ? { userDid: userDid.map(heardAction) } : {}),
     ...(mainStopped.length ? { mainStopped: mainStopped.map(action => ({ ...heardAction(action), mainStop: action.mainStop })) } : {}),

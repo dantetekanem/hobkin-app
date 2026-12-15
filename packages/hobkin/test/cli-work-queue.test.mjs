@@ -758,7 +758,7 @@ const finishes = h => request => {
   updateItem(h.root, project.slug, id, { state: 'done' }, h.clock);
 };
 
-test('automatic work fills available starts in priority order across P1 and P2 projects', async t => {
+test('automatic work rotates P1 and P2 projects across actual director ticks', async t => {
   const h = director(t);
   studied(h, 'tool');
   studied(h, 'site', 'casual');
@@ -769,7 +769,7 @@ test('automatic work fills available starts in priority order across P1 and P2 p
 
   await h.ticks(8);
 
-  assert.deepEqual(h.calls.map(call => h.work(call).project.slug), ['tool', 'tool', 'tool', 'tool', 'tool', 'tool', 'site', 'site']);
+  assert.deepEqual(h.calls.map(call => h.work(call).project.slug), ['tool', 'site', 'tool', 'site', 'tool', 'tool', 'tool', 'tool']);
 });
 
 test('a pick and urgent work precede eligible automatic work', async t => {

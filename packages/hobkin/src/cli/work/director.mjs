@@ -345,6 +345,7 @@ export class WorkDirector {
     const room = roomToFill(mode, this.lastStartAt);
     writeMode(this.root, {
       lastStartAt,
+      ...(entry.turnsAfterStart ? { queueTurns: entry.turnsAfterStart } : {}),
       ...(room > 0 ? { roomAdded: { ...mode.roomAdded, count: room - 1 } } : {}),
       ...(entry.picked ? { queueNext: without(mode.queueNext), queueNow: without(mode.queueNow) } : {}),
       ...(priority ? { countedStarts: withStart(mode.countedStarts, priority, this.lastStartAt) } : {}),

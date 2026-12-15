@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["032-change-review", "049-yolo-mode", "050-tla-proofs", "052-ten-times-lighter"],
-  "updated": "2026-11-23"
+  "updated": "2026-12-15"
 }
 ---
 # Work as a control room: numbers, a project page, a trail, a workload, and approval at a glance
@@ -66,7 +66,7 @@ Workload
   - changes a day: a cap on work runs started in a local day, or no cap;
   - tokens a day: any whole number of millions from 1 up, not only 10 to 200;
   - hours: always, or a window of local time outside which nothing new starts;
-  - ship first: the number of finished changes waiting at which new work is held, and whether the rule is on;
+  - ship first: the number of finished changes waiting on one project at which new work on that project is held, and whether the rule is on;
   - whether hobkin scores finished changes by itself (`reviewOnFinish`);
   - which pull requests get an AI review by themselves: mine, those waiting for my review, or none.
 - Each is kept in `<home>/work/mode.json` beside the settings there now, set through one host command, `work.workload` (agents and tokens a day keep `work.agents` and `work.tokens`), and enforced in `planOf` with the forecast agreeing.
@@ -75,7 +75,7 @@ Workload
 - The host publishes `workload`, `holding` (a kind, until when, a sentence), `outlook` (started today, more today, when the next starts) and `allowance` on the work state, all optional.
 - The sheet ends with the forecast for the settings as they stand: about how many changes start today, and when the next one starts.
 - When today's tokens are spent, the status line offers "Add today's amount again", which answers the runtime's allowance request.
-- The defaults are today's behavior: no cap on changes, always, ship first on at 8, pull requests not reviewed by themselves. Nothing changes for a home that sets nothing.
+- The defaults are today's behavior: no cap on changes, always, ship first on at 8 per project, pull requests not reviewed by themselves.
 
 AI reviews start by themselves
 - A review of a finished change that was cut short (it has progress and no answer, and nothing is running it) is started again by the background, once for each commit.

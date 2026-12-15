@@ -1,7 +1,7 @@
 import { answerDecision, fileDecision, openDecisions } from '../decisions.mjs';
 import { mergeItem, reply, requestReview } from './controls.mjs';
 import { heldByItsGrade, ratingWords, readyItems, weakEarlierWork } from './reads.mjs';
-import { pileOf, shipFirst } from './ship.mjs';
+import { holdsProject, pileOf, shipFirst } from './ship.mjs';
 import { localDay, readItems, readMode, readProject, retryItem, runnableStates, updateItem, writeMode } from './store.mjs';
 import { readUnmerged } from './unmerged.mjs';
 
@@ -45,14 +45,13 @@ function stepOf(row, units) {
 
 const moveFrom = (row, units) => ({ row, slug: row.slug, item: row.item, head: row.head, step: stepOf(row, units) });
 
-/** The top two of the pile that yes can move. A row a yes already took at this commit stays out, so a review that changed nothing is not paid for twice. */
-function nextMoves(root, rows, { ship = {} }) {
+/** The top two from held projects that yes can move. A row a yes already took at this commit stays out, so a review that changed nothing is not paid for twice. */
+function nextMoves(root, rows, pile, { ship = {} }) {
   const { projects } = readUnmerged(root);
   const unitsOf = ({ slug }) => projects[slug]?.open ?? [];
   const offered = new Set(openDecisions(root).map(({ key }) => key));
   const tried = new Set(ship.tried ?? []);
-  const moves = pileOf(rows)
-    .filter(row => !offered.has(`offer:${rowKey(row)}`))
+  const moves = pile.filter(row => !offered.has(`offer:${rowKey(row)}`))
     .map(row => rowToMove(row, rows, unitsOf(row)))
     .map(row => moveFrom(row, unitsOf(row)))
     .filter(({ step }) => step)
@@ -103,30 +102,39 @@ export function bringPair(root, now = Date.now()) {
   const mode = readMode(root);
   if (openPair(root) || !pairDue(root, mode.ship ?? {}, now)) return false;
   const rows = allRows(root);
-  if (!shipFirst(rows, mode, now).holding) return false;
-  const moves = nextMoves(root, rows, mode);
+  const shipping = shipFirst(rows, mode, now);
+  if (!shipping.holding) return false;
+  const pile = pileOf(rows).filter(({ slug }) => holdsProject(shipping, slug));
+  const moves = nextMoves(root, rows, pile, mode);
   if (!moves.length) return false;
-  fileDecision(root, pairDecision(moves, Math.max(0, pileOf(rows).length - moves.length)), now);
+  fileDecision(root, pairDecision(moves, Math.max(0, pile.length - moves.length)), now);
   return true;
 }
 
 /** Turning the mode on over the bar is said by whoever turned it on, so only the pair is left to do here. */
 export function fileFirstPair(root, now = Date.now()) {
-  const { holding, line } = shipFirst(allRows(root), readMode(root), now);
+  const { holding, line, heldProjects } = shipFirst(allRows(root), readMode(root), now);
   if (!holding) return null;
-  writeShip(root, { said: timeAt(now) });
+  writeShip(root, { said: timeAt(now), saidProjects: heldProjects });
   bringPair(root, now);
   return line;
 }
 
-/** Each tick with the mode on. Crossing the bar is said once in Chat, and pairs follow for as long as the pile stays. */
-export function watchPile(root, { holding, line }, now = Date.now()) {
-  const { said } = readMode(root).ship ?? {};
+/** Each project crossing the bar is said once in Chat. Pairs follow while any project stays at the bar. */
+export function watchPile(root, { holding, line, heldProjects }, now = Date.now()) {
+  const { said, saidProjects } = readMode(root).ship ?? {};
   if (!holding) {
-    if (said) writeShip(root, { said: null });
+    if (said) writeShip(root, { said: null, saidProjects: [] });
     return;
   }
-  if (!said) writeShip(root, { said: timeAt(now), notice: { at: timeAt(now), line } });
+  // A home with only an older timestamp already heard the original notice. Remember which projects are held now without repeating it.
+  const previous = saidProjects ?? (said ? heldProjects : []);
+  if (heldProjects.some(slug => !previous.includes(slug))) {
+    const at = timeAt(now);
+    writeShip(root, { said: at, saidProjects: heldProjects, notice: { at, line } });
+  } else if (!saidProjects || previous.length !== heldProjects.length) {
+    writeShip(root, { saidProjects: heldProjects });
+  }
   bringPair(root, now);
 }
 
@@ -167,7 +175,7 @@ async function movePair(root, rows, now) {
 }
 
 function startNewWork(root, now) {
-  writeShip(root, { newWorkOn: localDay(now), said: null });
+  writeShip(root, { newWorkOn: localDay(now), said: null, saidProjects: [] });
   return reply('New work can start until the end of today, and hobkin stays quiet about pairs until then.');
 }
 
@@ -185,13 +193,12 @@ export function answerPair(root, value, rows, now = Date.now()) {
 
 /** `hobkin work ship`. Off is the same as answering `new`, so the open pair closes with it. */
 export function setShipFirst(root, word, now = Date.now()) {
-  const shipping = shipFirst(allRows(root), readMode(root), now);
-  if (word === undefined) return shipping;
+  if (word === undefined) return shipFirst(allRows(root), readMode(root), now);
   if (!['on', 'off'].includes(word)) throw Error('Say ship on or ship off.');
   if (word === 'on') {
     writeShip(root, { newWorkOn: null, pairsAfter: null });
-    const { line } = shipFirst(allRows(root), readMode(root), now);
-    return reply(line ?? `Shipping first is on, and new work holds once ${shipping.bar} are finished and waiting. ${shipping.pile} are now.`);
+    const { line, bar, pile } = shipFirst(allRows(root), readMode(root), now);
+    return reply(line ?? `Shipping first holds new work on a project once ${bar} changes are finished and waiting there. ${pile} wait across all projects now.`);
   }
   const open = openPair(root);
   if (open) answerDecision(root, open.id, 'new', now);

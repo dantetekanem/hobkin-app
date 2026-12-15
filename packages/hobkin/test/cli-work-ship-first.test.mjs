@@ -10,7 +10,7 @@ import { answerPair, bringPair, setShipFirst, watchPile } from '../src/cli/work/
 import { planWork, startsNewWork } from '../src/cli/work/plan.mjs';
 import { readyItems, statusView } from '../src/cli/work/reads.mjs';
 import { pileOf, SHIP_FIRST_AT, shipFirst } from '../src/cli/work/ship.mjs';
-import { chooseProject, fileItem, paths, pickNext, readItems, readMode, recordTokens, setProjectPaused, updateItem, writeMode, writeState } from '../src/cli/work/store.mjs';
+import { chooseProject, fileItem, paths, pickNext, readItems, readMode, recordTokens, setProjectPaused, updateItem, writeMode, writeOwnerView, writeState } from '../src/cli/work/store.mjs';
 import { readUnmerged, surveyUnmerged } from '../src/cli/work/unmerged.mjs';
 import { branched, commit, git, repository, writeJson } from './helpers/work-fixture.mjs';
 
@@ -72,7 +72,7 @@ function finishedOn(root, slug, count, change = proved) {
 const plan = (root, options = {}) => planWork(root, { now, ...options });
 const rowTitled = (root, title) => plan(root).entries.find(entry => entry.title === title);
 
-test('a pile at the bar, counted across projects, starts no new work, and each row says why', t => {
+test('split piles at the total bar do not hold either project or file a pair', t => {
   const root = dataRoot(t);
   project(root, 'api');
   project(root, 'web');
@@ -83,11 +83,11 @@ test('a pile at the bar, counted across projects, starts no new work, and each r
 
   const { next, shipFirst: shipping, entries } = plan(root);
 
-  assert.equal(next, null);
-  assert.equal(shipping.holding, true);
-  assert.equal(shipping.pile, SHIP_FIRST_AT);
-  assert.equal(rowTitled(root, 'New feature').waiting, 'shipping first');
-  assert.equal(entries.find(entry => entry.kind === 'look').waiting, 'shipping first');
+  assert.ok(next);
+  assert.deepEqual(shipping, { pile: SHIP_FIRST_AT, bar: SHIP_FIRST_AT, holding: false, line: null, heldProjects: [] });
+  assert.equal(rowTitled(root, 'New feature').waiting, null);
+  assert.equal(entries.find(entry => entry.kind === 'look').waiting, null);
+  assert.equal(bringPair(root, now), false);
 });
 
 test('one under the bar, the queue carries on by itself', t => {
@@ -105,18 +105,20 @@ test('one under the bar, the queue carries on by itself', t => {
   assert.ok(plan(root).next);
 });
 
-test('new ideas and the daily look for projects wait too', t => {
+test('only the project at the bar holds new work, and projectless discovery is never held', t => {
   const root = dataRoot(t);
   project(root, 'api');
   project(root, 'web');
   finishedOn(root, 'web', SHIP_FIRST_AT);
-  writeState(root, 'api', { lastIdeasAt: new Date(now - 240 * HOUR).toISOString() });
+  for (const slug of ['api', 'web']) writeState(root, slug, { lastLensAt: new Date(now - 240 * HOUR).toISOString() });
   writeMode(root, { folder: '/repos', lastDiscoveryAt: new Date(now - 48 * HOUR).toISOString() });
 
-  const { entries } = plan(root);
+  const { entries, shipFirst: shipping } = plan(root);
 
-  assert.equal(entries.find(entry => entry.kind === 'ideas').waiting, 'shipping first');
-  assert.equal(entries.find(entry => entry.kind === 'discover').waiting, 'shipping first');
+  assert.deepEqual(shipping.heldProjects, ['web']);
+  assert.equal(entries.find(entry => entry.kind === 'look' && entry.slug === 'web').waiting, 'shipping first');
+  assert.equal(entries.find(entry => entry.kind === 'look' && entry.slug === 'api').waiting, null);
+  assert.equal(entries.find(entry => entry.kind === 'discover').waiting, null);
 });
 
 test('what closes a gap, urgent work and attention still start at the bar', t => {
@@ -152,8 +154,8 @@ test('the user\'s own pick still starts, and a started item carries on', t => {
   assert.equal(plan(root).next?.title, 'Their pick');
 
   writeMode(root, { queueNext: [] });
-  const started = fileItem(root, 'web', item('Under way'), now);
-  updateItem(root, 'web', started.id, { state: 'doing', branch: 'hobkin/under-way' }, now);
+  const started = fileItem(root, 'api', item('Under way'), now);
+  updateItem(root, 'api', started.id, { state: 'doing', branch: 'hobkin/under-way' }, now);
   assert.equal(plan(root).next?.title, 'Under way');
 });
 
@@ -200,7 +202,38 @@ test('status says it plainly, and the line carries the real count', t => {
   finishedOn(root, 'api', 46);
   writeFileSync(join(root, 'runtime.lock'), '');
 
-  assert.match(statusView(root).next, /Shipping first: 46 finished and waiting\. New work starts under 8\./);
+  assert.match(statusView(root).next, /Shipping first: api \(46 finished and waiting\)\. New work on each listed project starts below 8\./);
+});
+
+test('a blocked project next to a shipping hold reports its own reason, not auto-pick being off', t => {
+  const root = dataRoot(t);
+  project(root, 'api');
+  project(root, 'web');
+  finishedOn(root, 'api', SHIP_FIRST_AT);
+  writeState(root, 'web', { lastSignalsAt: new Date(now).toISOString() });
+  const { id } = fileItem(root, 'web', item('Fix the homepage'), now);
+  updateItem(root, 'web', id, { workCheckpoint: { blockedOn: { condition: 'needs approval' } } }, now);
+  writeFileSync(join(root, 'runtime.lock'), '');
+  writeOwnerView(root, { now, running: [] });
+  const { next } = statusView(root);
+  assert.match(next, /Fix the homepage is waiting: needs approval/);
+  assert.match(next, /Shipping first: api/);
+});
+
+test('status names the unheld work waiting for a worker as well as the held project', t => {
+  const root = dataRoot(t);
+  project(root, 'api');
+  project(root, 'web');
+  finishedOn(root, 'api', SHIP_FIRST_AT);
+  fileItem(root, 'api', item('Fix the API'), now);
+  fileItem(root, 'web', item('Fix the homepage'), now);
+  writeFileSync(join(root, 'runtime.lock'), '');
+  writeOwnerView(root, { now, running: [{ slug: 'web', lane: 'do' }, { slug: 'api', lane: 'do' }] });
+
+  const { next } = statusView(root);
+  assert.match(next, /Fix the homepage is waiting: a free worker/);
+  assert.match(next, /Shipping first: api/);
+  assert.doesNotMatch(next, /Fix the API/);
 });
 
 // With real git for what a pair merges.
@@ -519,18 +552,37 @@ test('ship off is the same as new and closes the open pair, and ship on holds ag
   assert.throws(() => setShipFirst(root, 'maybe', now), /ship on or ship off/);
 });
 
-test('crossing the bar with the mode on says so once and files the first pair', t => {
+test('each project crossing the bar is noticed once, and pairs only draw from held projects', t => {
   const root = dataRoot(t);
   project(root, 'api');
-  finishedOn(root, 'api', SHIP_FIRST_AT);
+  project(root, 'web');
+  finishedOn(root, 'api', SHIP_FIRST_AT - 1);
+  finishedOn(root, 'web', SHIP_FIRST_AT);
 
   watchPile(root, plan(root).shipFirst, now);
   const { notice } = readMode(root).ship;
   watchPile(root, plan(root).shipFirst, now + 1000);
 
-  assert.match(notice.line, /Shipping first: 8 finished/);
+  assert.match(notice.line, /Shipping first: web \(8 finished/);
+  assert.doesNotMatch(notice.line, /api/);
   assert.deepEqual(readMode(root).ship.notice, notice);
-  assert.ok(pair(root));
+  assert.deepEqual(pair(root).answerTo.rows.map(({ slug }) => slug), ['web', 'web']);
+  assert.match(pair(root).question, /6 more wait/);
+
+  const [first] = finishedOn(root, 'api', SHIP_FIRST_AT);
+  watchPile(root, plan(root).shipFirst, now + 2000);
+  const both = readMode(root).ship.notice;
+  assert.equal(both.at, new Date(now + 2000).toISOString());
+  assert.match(both.line, /api \(8 finished/);
+  watchPile(root, plan(root).shipFirst, now + 3000);
+  assert.deepEqual(readMode(root).ship.notice, both);
+
+  updateItem(root, 'api', first.id, { state: 'declined' }, now);
+  watchPile(root, plan(root).shipFirst, now + 4000);
+  assert.deepEqual(readMode(root).ship.notice, both, 'dropping below the bar does not raise a new notice');
+  updateItem(root, 'api', first.id, { state: 'branch' }, now);
+  watchPile(root, plan(root).shipFirst, now + 5000);
+  assert.equal(readMode(root).ship.notice.at, new Date(now + 5000).toISOString());
 });
 
 test('falling under the bar and crossing it again says so again', t => {
@@ -561,7 +613,7 @@ test('hobkin work start says the real count and files the first pair at once', a
 
   const { message } = await hobkin(root, 'start');
 
-  assert.match(message, /Shipping first: 46 finished and waiting/);
+  assert.match(message, /Shipping first: api \(46 finished and waiting\)/);
   assert.ok(pair(root));
 });
 

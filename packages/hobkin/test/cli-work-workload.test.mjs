@@ -91,11 +91,11 @@ test('a home that set none of the workload starts work exactly as before', t => 
   ]);
   assert.equal(forecastWork(root, free, { now: evening, running }).line, 'Next 8h: about 4 jobs · 1 P0 · 2 P1 · 1 P2 · 2 agents at a time.');
 
-  // Eight finished changes wait, so new work holds and what still runs at the bar goes on.
+  // Eight finished changes hold new work on that project, but urgent work still runs.
   const held = plan(busyHome(t, { waiting: 8 }), { lastStartAt: evening - MINUTE });
   assert.equal(held.next.title, 'Fix the outage');
-  assert.deepEqual(held.shipFirst, { pile: 8, bar: 8, holding: true, line: 'Shipping first: 8 finished and waiting. New work starts under 8.' });
-  assert.deepEqual(waits(held).filter(([, waiting]) => waiting === 'shipping first').map(([title]) => title), ['Fix login', 'Fix the footer', 'Add export']);
+  assert.deepEqual(held.shipFirst, { pile: 8, bar: 8, holding: true, line: 'Shipping first: web (8 finished and waiting). New work on each listed project starts below 8.', heldProjects: ['web'] });
+  assert.deepEqual(waits(held).filter(([, waiting]) => waiting === 'shipping first').map(([title]) => title), ['Fix the footer']);
 
   const kept = JSON.parse(readFileSync(join(root, 'work', 'mode.json'), 'utf8'));
   assert.deepEqual(NEW_SETTINGS.filter(name => name in kept), [], 'nothing of the workload is written for a home that set none of it');
@@ -173,7 +173,7 @@ test('with ship first off, new work starts while 8 finished changes wait, and th
 
   setShipFirstOn(root, true);
   setShipFirstAt(root, 10);
-  assert.deepEqual(plan(root, { running }).shipFirst, { pile: 8, bar: 10, holding: false, line: null });
+  assert.deepEqual(plan(root, { running }).shipFirst, { pile: 8, bar: 10, holding: false, line: null, heldProjects: [] });
   setShipFirstAt(root, 8);
   assert.equal(plan(root, { running }).shipFirst.holding, true);
 });
@@ -227,8 +227,10 @@ test('the work state says what holds work mode, until when, in one sentence', t 
   assert.deepEqual(holding(evenings), { kind: 'hours', until: at(new Date(2026, 5, 2, 9).getTime()), line: 'Work hours are 09:00 to 18:00, so nothing new starts until 09:00 tomorrow.' });
 
   const shipping = busyHome(t, { waiting: 8, urgent: false });
+  assert.equal(holding(shipping, { running: twoRunning }).kind, 'agents-busy', 'shipping does not hold the unshipped project');
+  for (const { item, slug } of plan(shipping).entries.filter(row => row.slug === 'api')) updateItem(shipping, slug, item.id, { state: 'declined' }, evening);
   assert.deepEqual(holding(shipping, { running: twoRunning.slice(0, 1) }), {
-    kind: 'ship-first', until: null, line: '8 finished changes wait for you, so new work holds until fewer than 8 wait.',
+    kind: 'ship-first', until: null, line: plan(shipping).shipFirst.line,
   });
 
   const picking = busyHome(t);

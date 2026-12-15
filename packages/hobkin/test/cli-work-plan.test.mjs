@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { budgetFor, estimateRun, costHistory, firstGuess } from '../src/cli/work/budget.mjs';
 import { workStatus } from '../src/cli/work/commands.mjs';
+import { WorkDirector } from '../src/cli/work/director.mjs';
 import { countsAgainst, ideasWanted, itemGrade, planWork } from '../src/cli/work/plan.mjs';
 import { itemsView, queueView, searchView } from '../src/cli/work/reads.mjs';
 import {
@@ -214,7 +215,149 @@ test('at P3 a failing item comes round behind the others, says so, and nothing h
   assert.match(plan(root).entries.find(entry => entry.title === 'tried').why, /tried 1 time$/);
 });
 
-test('within a grade and a number of tries the project\'s priority comes first, then worth', t => {
+// Exercise the director's real admission (including its single mode write) without launching a worker.
+// A fresh owner on every start must give the same turns as an uninterrupted one.
+function admit(root) {
+  const director = new WorkDirector({ root, now: () => now });
+  director.startDo = () => {};
+  const { next, mode, budget } = plan(root);
+  assert.ok(next?.item);
+  director.begin(next, budget, mode);
+  updateItem(root, next.slug, next.item.id, { state: 'done' }, now);
+  return next;
+}
+
+test('weighted turns survive reads, restarts and a stream of fresh P0 work without overriding weekly pacing', t => {
+  const root = dataRoot(t);
+  const slugs = ['hot', 'tool', 'site', 'toy'];
+  const more = (slug, index) => fileItem(root, slug, item(`${slug} fix ${index}`), now);
+  for (const [i, slug] of slugs.entries()) {
+    project(root, slug);
+    setProjectPriority(root, slug, `P${i}`);
+    for (let j = 0; j < 8; j++) more(slug, j);
+  }
+  const before = readMode(root);
+  const preview = plan(root).entries.slice(0, 10).map(row => row.slug);
+  assert.deepEqual(preview, ['hot', 'tool', 'site', 'toy', 'hot', 'tool', 'hot', 'site', 'tool', 'hot']);
+  assert.deepEqual(readMode(root), before);
+  const started = [];
+  for (let i = 0; i < 19; i++) {
+    const next = plan(root).next;
+    assert.equal(plan(root).next.key, next.key);
+    const { slug } = admit(root);
+    started.push(slug);
+    more(slug, i + 8);
+  }
+  assert.deepEqual(started.slice(0, 10), preview);
+  assert.deepEqual(started.slice(10), preview.filter(slug => slug !== 'toy'));
+  assert.match(plan(root).entries.find(row => row.slug === 'toy').waiting, /this week/);
+});
+
+test('a first study unlocking an emergency can pass a project that is owed its next turn', t => {
+  const root = dataRoot(t);
+  project(root, 'other');
+  fileItem(root, 'other', item('regular work'), now);
+  chooseProject(root, '/repos/hot', 'critical', now);
+  writeMode(root, { queueTurns: { product: { hot: 3, other: 0 } } });
+  assert.equal(plan(root).next.slug, 'other');
+  fileItem(root, 'hot', item('urgent repair', { urgent: true }), now);
+  assert.equal(plan(root).next.key, 'study:hot');
+  assert.equal(plan(root).entries.find(row => row.title === 'urgent repair').waiting, 'needs its study');
+});
+
+test('an interrupted checkpoint cannot hold its project behind a dependency that still needs approval', t => {
+  const root = dataRoot(t);
+  project(root, 'app');
+  const { id } = fileItem(root, 'app', item('on hold'), now);
+  updateItem(root, 'app', id, { state: 'doing', workCheckpoint: { blockedOn: { condition: 'approval' } } }, now);
+  fileItem(root, 'app', item('independent'), now);
+  assert.equal(plan(root).next.title, 'independent');
+  assert.equal(plan(root).entries[1].waiting, 'approval');
+});
+
+test('two projects at the same priority each have their own weight, regardless of grades or backlog size', t => {
+  const root = dataRoot(t);
+  for (const slug of ['a', 'b', 'c']) {
+    project(root, slug, slug === 'c' ? 'casual' : 'important');
+    const size = slug === 'a' ? 28 : 8;
+    for (let i = 0; i < size; i++) fileItem(root, slug, item(`${slug} task ${i}`, { impact: slug === 'b' ? 'low' : 'high' }), now);
+  }
+  const prefix = plan(root).entries.slice(0, 8).map(row => row.slug);
+  assert.deepEqual(prefix, ['a', 'b', 'c', 'a', 'b', 'c', 'a', 'b']);
+});
+
+test('models get one of four contested turns across projects, lend idle turns and never displace a pick or urgent fix', t => {
+  const root = dataRoot(t);
+  project(root, 'app', 'critical');
+  project(root, 'site', 'casual');
+  for (let i = 0; i < 10; i++) fileItem(root, 'app', item(`machine:state-${i}`, { kind: 'chore', impact: 'high' }), now);
+  for (let i = 0; i < 6; i++) fileItem(root, 'site', item(`product ${i}`), now);
+  const turn = () => admit(root).slug;
+  const first = plan(root).entries.slice(0, 8).map(row => row.slug);
+  assert.deepEqual(first, ['site', 'site', 'site', 'app', 'site', 'site', 'site', 'app']);
+  assert.deepEqual(Array.from({ length: 3 }, turn), first.slice(0, 3));
+  const pick = fileItem(root, 'site', item('requested'), now);
+  pickNext(root, `item:site:${pick.id}`);
+  fileItem(root, 'site', item('emergency', { urgent: true }), now);
+  assert.equal(admit(root).title, 'requested');
+  assert.equal(admit(root).title, 'emergency');
+  assert.deepEqual(Array.from({ length: 5 }, turn), first.slice(3));
+  assert.equal(turn(), 'app', 'no product work waits, so modelling can continue');
+});
+
+test('mixed queues give product work room even inside a project and count the weekly model look as modelling', t => {
+  const root = dataRoot(t);
+  project(root, 'app', 'critical');
+  writeState(root, 'app', { lastMachinesAt: null });
+  for (let i = 0; i < 6; i++) fileItem(root, 'app', item(`machine:s${i}`, { kind: 'chore', impact: 'high', effort: 'large' }), now);
+  for (let i = 0; i < 7; i++) fileItem(root, 'app', item(`product ${i}`, { impact: 'low' }), now);
+  const top = plan(root).entries.slice(0, 9);
+  assert.deepEqual(titles(top), ['product 0', 'product 1', 'product 2', 'state machines look', 'product 3', 'product 4', 'product 5', 'machine:s0', 'product 6']);
+});
+
+test('status shows a start-now ahead of a full page of ordinary picks that need a free worker', t => {
+  const root = dataRoot(t);
+  project(root, 'app');
+  const keys = Array.from({ length: 54 }, (_, i) => `item:app:${fileItem(root, 'app', item(`fix ${i}`), now).id}`);
+  writeMode(root, { agents: 1, queueNext: keys, queueNow: [keys.at(-1)] });
+  const outlook = { now, running: [{ slug: 'elsewhere', lane: 'do' }] };
+  const { plan: visible } = workStatus(root, outlook);
+  assert.equal(visible[0].key, keys.at(-1));
+  assert.equal(visible[0].waiting, null);
+  assert.equal(visible[1].waiting, 'a free worker');
+});
+
+test('status distinguishes unpicked work from runnable work without making it ineligible for a pick-up', t => {
+  const root = dataRoot(t);
+  project(root, 'app', 'critical');
+  fileItem(root, 'app', item('manual'), now);
+  writeMode(root, { autoPick: false });
+  assert.equal(plan(root).entries[0].waiting, null);
+  assert.equal(workStatus(root, { now }).plan[0].waiting, 'auto-pick is off');
+});
+
+test('blocked picks, an urgent checkpoint and paused rows never take the turn of an eligible project', t => {
+  const root = dataRoot(t);
+  project(root, 'blocked', 'critical');
+  project(root, 'idle', 'critical');
+  project(root, 'ready', 'casual');
+  for (let i = 0; i < 12; i++) {
+    const { id } = fileItem(root, 'blocked', item(`blocked ${i}`, { urgent: true }), now);
+    updateItem(root, 'blocked', id, { workCheckpoint: { blockedOn: { condition: 'Waiting for approval' } } }, now);
+    if (!i) pickNext(root, `item:blocked:${id}`);
+  }
+  fileItem(root, 'idle', item('paused'), now);
+  setProjectPaused(root, 'idle', true);
+  fileItem(root, 'ready', item('can go'), now);
+  const { entries, next } = plan(root);
+  assert.equal(entries[0].key, next.key);
+  assert.equal(next.title, 'can go');
+  assert.equal(entries[1].waiting, 'Waiting for approval');
+  assert.equal(entries.at(-1).waiting, 'paused');
+  assert.equal(new Set(entries.map(row => row.key)).size, 14);
+});
+
+test('on equal service priority breaks the tie and worth ranks the same project\'s work', t => {
   const root = dataRoot(t);
   project(root, 'tool', 'important');
   project(root, 'billing', 'critical');
@@ -223,7 +366,7 @@ test('within a grade and a number of tries the project\'s priority comes first, 
   fileItem(root, 'billing', item('big rewrite', { impact: 'medium', effort: 'large' }), now);
   fileItem(root, 'billing', item('quick tweak', { impact: 'medium', effort: 'small' }), now);
 
-  assert.deepEqual(titles(plan(root).entries), ['quick tweak', 'big rewrite', 'small win']);
+  assert.deepEqual(titles(plan(root).entries), ['quick tweak', 'small win', 'big rewrite']);
 });
 
 test('work runs by its project\'s priority, so a P0 project\'s chore goes ahead of a P1 project\'s fix, and a P3 project left alone waits its turn', t => {
@@ -240,7 +383,7 @@ test('work runs by its project\'s priority, so a P0 project\'s chore goes ahead 
   assert.deepEqual(plan(root).entries.map(({ title, grade }) => [title, grade]), [['billing chore', 'P2'], ['tool fix', 'P1'], ['toy chore', 'P3']]);
 });
 
-test('the queue runs the user\'s picks, then P0, then each project priority in turn with a project left alone first within it, then what was skipped', t => {
+test('the queue runs the user\'s picks, then weighted projects, then what was skipped', t => {
   const root = dataRoot(t);
   project(root, 'billing', 'critical');
   project(root, 'tool', 'important');
@@ -314,7 +457,7 @@ test('a P0 row needs no lift, and a project whose top row is picked gets none', 
 
   const { entries } = plan(root);
 
-  assert.deepEqual(titles(entries), ['picked', 'first', 'second', 'next']);
+  assert.deepEqual(titles(entries), ['picked', 'first', 'next', 'second']);
   assert.ok(entries.every(entry => !entry.why.startsWith('left alone')));
 });
 
@@ -407,7 +550,7 @@ test('the same work ranks by how much the project matters', t => {
   assert.deepEqual(titles(plan(root).entries), ['fix billing', 'fix tool', 'fix site']);
 });
 
-test('urgent work is P0, and within P0 the project that matters most goes first', t => {
+test('urgent work beats an inherited P0, with project priority breaking ties between urgent fixes', t => {
   const root = dataRoot(t);
   project(root, 'billing', 'critical');
   project(root, 'site', 'casual');
@@ -415,7 +558,7 @@ test('urgent work is P0, and within P0 the project that matters most goes first'
   fileItem(root, 'site', item('main is broken', { urgent: true, impact: 'high', effort: 'medium' }), now);
 
   const [first, second] = plan(root).entries;
-  assert.deepEqual([first.title, second.title], ['routine', 'main is broken'], 'a casual site does not outrank a critical quick fix');
+  assert.deepEqual([first.title, second.title], ['main is broken', 'routine'], 'an urgent fix on a casual project outranks routine P0 work');
 
   fileItem(root, 'billing', item('billing is broken', { urgent: true, impact: 'high', effort: 'medium' }), now);
   assert.equal(plan(root).entries[0].title, 'billing is broken');
@@ -688,7 +831,7 @@ test('a ship item goes ahead of the same grade of anything else, and new work be
   assert.deepEqual(titles(plan(root).entries), ['Rebase hobkin/abc onto main', 'fix', 'feature']);
 });
 
-test('work that finishes what is already done goes ahead of new work at any priority, and only P0 goes before it', t => {
+test('work that finishes what is already done goes ahead of new work, but not an urgent fix', t => {
   const root = dataRoot(t);
   project(root, 'tool');
   project(root, 'site', 'casual');
@@ -1269,7 +1412,7 @@ test('a run that would not fit what is left of the day waits, and says so', t =>
   assert.equal(entries[0].waiting, 'over today\'s budget');
 });
 
-test('a smaller run further down still fits, so the plan does not stall on the top of the list', t => {
+test('a smaller run that fits comes before one over the daily budget', t => {
   const root = dataRoot(t);
   project(root, 'api', 'critical');
   project(root, 'site', 'casual');
@@ -1279,8 +1422,9 @@ test('a smaller run further down still fits, so the plan does not stall on the t
 
   const { entries, next } = plan(root);
 
-  assert.equal(entries[0].waiting, 'over today\'s budget');
+  assert.equal(entries[0].key, next.key);
   assert.equal(next.slug, 'site');
+  assert.equal(entries[1].waiting, 'over today\'s budget');
 });
 
 test('running agents count against what is left, so the plan never promises the same tokens twice', t => {
@@ -1387,7 +1531,8 @@ test('a P0 row skips the hourly share, whatever made it P0, and nothing skips th
   recordTokens(root, { slug: 'billing', lane: 'do', tokens: 900000 }, now - HOUR / 2);
   const waitOf = title => plan(root).entries.find(entry => entry.title === title).waiting;
 
-  assert.equal(plan(root).next.title, 'main is broken');
+  assert.equal(plan(root).next.title, 'site is broken');
+  assert.equal(waitOf('main is broken'), null);
   assert.equal(waitOf('site is broken'), null);
   assert.equal(waitOf('tool fix'), 'over this hour\'s share');
 
