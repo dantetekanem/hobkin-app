@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
-import { shownGridNow, useGrids } from '@/app/grid-store.ts'
+import { shownGridNow } from '@/app/grid-store.ts'
 import { overlayOpen } from '@/app/key-page.ts'
 import { useView } from '@/app/view-store.ts'
 import { useChat } from '@/features/chat/chat-store.ts'
@@ -14,12 +14,15 @@ import { localVoiceAgent, useVoice } from './store.ts'
 interface Status {
   target: string | null
   phase: DictationPhase
+  startedAt?: number
   note?: string
 }
 
 const idle: Status = { target: null, phase: 'idle' }
 export const useDictation = create<Status>(() => idle)
 let active: Dictation | null = null
+
+export const canStopDictation = ({ phase }: Status) => phase === 'starting' || phase === 'recording'
 
 export function stopDictation(target: string) {
   if (useDictation.getState().target === target) active?.stop()
@@ -51,13 +54,15 @@ export function toggleDictation(recipient: string | null, gesture: 'native' | Pi
   const target = shortcut && page.activeElement?.matches('textarea[data-dictation="main"]') ? 'main' : recipient
   const id = hobkinOfAgent(target)
   if (target !== 'main' && (!id || foreground !== target)) return false
-  const present = () => {
-    const view = useView.getState(), voice = useVoice.getState()
-    return !page.hidden && !view.spotlight && !view.veil && !voice.open && !voice.agent && !shownGridNow() &&
-      foregroundChat() === foreground && useChat.getState().draft.place !== 'editor' && !useAgentPrompt.getState().agent
+  // Only the starting gesture needs a visible composer. The window owns the session and its draft thereafter.
+  const interrupted = () => {
+    const voice = useVoice.getState()
+    return voice.open || !!voice.agent || useChat.getState().draft.place === 'editor' || !!useAgentPrompt.getState().agent
   }
-  if (!present() || overlayOpen(page)) return false
-  const input = page.querySelector<HTMLTextAreaElement>(`textarea[data-dictation="${target}"]:not([inert] *)`)
+  const view = useView.getState()
+  if (page.hidden || view.spotlight || view.veil || shownGridNow() || interrupted() || overlayOpen(page)) return false
+  const selector = `textarea[data-dictation="${target}"]:not([inert] *)`
+  const input = page.querySelector<HTMLTextAreaElement>(selector)
   if (!input?.getClientRects().length || input.closest('[data-under-page], [data-covered]') || input.readOnly || input.disabled) return false
   if (shortcut && page.activeElement !== input && page.activeElement?.matches('textarea, input, select, [contenteditable="true"]')) return false
 
@@ -90,10 +95,7 @@ export function toggleDictation(recipient: string | null, gesture: 'native' | Pi
   const draft = () => id ? agentDraftOf(target) : useChat.getState().draft.text
   let cursor = { text: draft(), start: input.selectionStart, end: input.selectionEnd }
   const session = new Dictation({
-    ready: async signal => {
-      await request(signal)
-      if (!present() || !input.getClientRects().length || overlayOpen(page)) throw Error('Dictation cancelled.')
-    },
+    ready: async signal => { await request(signal) },
     transcribe: async (pcm, signal) => {
       const response = await request(signal, pcm)
       const result: unknown = await response.json()
@@ -101,15 +103,17 @@ export function toggleDictation(recipient: string | null, gesture: 'native' | Pi
       return result.text
     },
     insert(words) {
-      // A switch closes capture. Audio already spoken can finish only in its original, still-owned draft.
+      // Never route words by current focus: the original chat may not even be mounted.
       if (session !== active || !connected()) return
       cursor = insertSpeech(cursor, draft(), words)
       if (id) changeAgentDraft(target, cursor.text)
       else useChat.getState().change({ type: 'typed', text: cursor.text })
-      if (page.activeElement === input) page.defaultView?.requestAnimationFrame(() => {
-        if (page.activeElement !== input || input.value !== cursor.text) return
-        input.setSelectionRange(cursor.start, cursor.end)
-        if (cursor.end === cursor.text.length) input.scrollTop = input.scrollHeight
+      const focused = page.activeElement
+      if (focused?.matches(selector)) page.defaultView?.requestAnimationFrame(() => {
+        const field = page.querySelector<HTMLTextAreaElement>(selector)
+        if (!field || field !== focused || page.activeElement !== field || field.value !== cursor.text) return
+        field.setSelectionRange(cursor.start, cursor.end)
+        if (cursor.end === cursor.text.length) field.scrollTop = field.scrollHeight
       })
     },
     changed(phase, note) {
@@ -118,19 +122,21 @@ export function toggleDictation(recipient: string | null, gesture: 'native' | Pi
         active = null
         for (const off of cleanup) off()
       }
-      useDictation.setState({ target: phase === 'idle' && !note ? null : target, phase, note }, true)
+      const startedAt = phase === 'recording' ? Date.now() : undefined
+      useDictation.setState({ target: phase === 'idle' && !note ? null : target, phase, startedAt, note }, true)
     },
   })
-  const moved = () => { if (!present()) session.stop() }
+  const interrupt = () => { if (interrupted()) session.stop() }
+  // A desktop switch can hide the window. Don't open a new mic unseen, but keep an existing recording.
+  const visibility = () => { if (page.hidden && session.phase === 'starting') session.stop() }
   const unload = () => session.discard()
   const cleanup = [
     hostStore.subscribe(() => { if (!connected()) session.discard('Local connection changed. Dictation stopped.') }),
-    useVoice.subscribe(moved), useView.subscribe(moved), useGrids.subscribe(moved),
-    useChat.subscribe(moved), useAgentPrompt.subscribe(moved),
-    () => page.removeEventListener('visibilitychange', moved),
+    useVoice.subscribe(interrupt), useChat.subscribe(interrupt), useAgentPrompt.subscribe(interrupt),
+    () => page.removeEventListener('visibilitychange', visibility),
     () => page.defaultView?.removeEventListener('pagehide', unload),
   ]
-  page.addEventListener('visibilitychange', moved)
+  page.addEventListener('visibilitychange', visibility)
   page.defaultView?.addEventListener('pagehide', unload)
   active = session
   void session.start()

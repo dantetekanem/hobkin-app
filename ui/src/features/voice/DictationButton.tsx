@@ -1,22 +1,51 @@
 import { AudioLines, LoaderCircle, Mic, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
+import { useShownGrid } from '@/app/grid-store.ts'
+import { canvasGrowth, useView } from '@/app/view-store.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
+import { useHost } from '@/lib/host/hooks.ts'
 import { cn } from '@/lib/utils.ts'
-import { resolveDictation, stopDictation, toggleDictation, useDictation } from './dictation-window.ts'
+import { canStopDictation, resolveDictation, stopDictation, toggleDictation, useDictation } from './dictation-window.ts'
+import { localVoiceAgent } from './store.ts'
 
 export function useDictating(target: string) {
   return useDictation(state => state.target === target && state.phase !== 'idle')
 }
 
-function RecordingTime() {
-  const [seconds, setSeconds] = useState(0)
+function RecordingTime({ start }: { start: number }) {
+  const [now, setNow] = useState(Date.now)
   useEffect(() => {
-    const start = Date.now()
-    const timer = setInterval(() => setSeconds(Math.floor((Date.now() - start) / 1000)), 1000)
+    const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [])
+  const seconds = Math.max(0, Math.floor((now - start) / 1000))
   return <span className="tabular-nums" aria-hidden="true">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</span>
+}
+
+/** Keep a stop control in the window when navigation covers or unmounts the original mic button. */
+export function BackgroundDictation({ mainCovered }: { mainCovered: boolean }) {
+  const state = useDictation()
+  const { target, phase, startedAt } = state
+  const grid = useShownGrid()
+  const visible = useView(view => !view.spotlight && (target === 'main'
+    ? !mainCovered && !view.veil && canvasGrowth(view) === 0
+    : !grid && view.screen === 'agent' && view.openAgent === target))
+  const id = hobkinOfAgent(target)
+  const name = useHost(host => id ? localVoiceAgent(host, id)?.title : 'main chat')
+  if (!target || !canStopDictation(state) || visible) return null
+  return (
+    <div className="no-drag fixed top-14 left-4 z-50 flex max-w-[min(90vw,24rem)] items-center gap-2 rounded-full border bg-card px-3 py-1.5 text-xs">
+      <AudioLines className="size-4 shrink-0 text-primary" aria-hidden="true" />
+      <span role="status" className="truncate">{phase === 'starting' ? 'Starting dictation' : 'Dictating'} in {name || 'another chat'}</span>
+      {startedAt !== undefined && <RecordingTime start={startedAt} />}
+      <button type="button" className="font-medium underline" aria-keyshortcuts="Control+Meta+V"
+        aria-label={phase === 'starting' ? 'Cancel dictation' : 'Stop dictation'} onClick={() => stopDictation(target)}>
+        {phase === 'starting' ? 'Cancel' : 'Stop'}
+      </button>
+    </div>
+  )
 }
 
 export function DictationStatus({ target }: { target: string }) {
@@ -26,7 +55,7 @@ export function DictationStatus({ target }: { target: string }) {
   return (
     <div className="flex flex-wrap items-center gap-2 px-2 pb-1.5 text-[12px] text-muted-foreground">
       <span role="status">{note ?? (phase === 'starting' ? 'Starting dictation…' : phase === 'recording' ? 'Dictating' : 'Transcribing…')}</span>
-      {phase === 'recording' && <RecordingTime />}
+      {state.startedAt !== undefined && <RecordingTime start={state.startedAt} />}
       {phase === 'retry' && <>
         <button type="button" className="font-medium text-foreground underline" onClick={() => resolveDictation(target, 'retry')}>Retry</button>
         <button type="button" className="underline" onClick={() => resolveDictation(target, 'discard')}>Discard</button>
@@ -43,7 +72,6 @@ export function DictationButton({ target, disabled, className }: { target: strin
   const recording = ours && state.phase === 'recording'
   const pending = ours && (state.phase === 'starting' || state.phase === 'transcribing')
   const label = recording ? 'Stop dictation' : pending ? (state.phase === 'starting' ? 'Cancel dictation' : 'Transcribing…') : 'Dictate with Hex'
-  useLayoutEffect(() => () => stopDictation(target), [target])
   return (
     <Tooltip>
       <TooltipTrigger render={

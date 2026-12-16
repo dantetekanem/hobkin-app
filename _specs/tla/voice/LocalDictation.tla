@@ -1,12 +1,12 @@
 ---- MODULE LocalDictation ----
-\* models: ui/src/features/voice/dictation.ts, ui/src/features/voice/dictation-window.ts, host/src/voice/dictation.ts
-\* words: A single microphone fills one editable draft in clip order. Navigation drains to that draft; cancellation invalidates the reply even while Hex is cleaning up.
+\* models: ui/src/features/voice/dictation.ts, ui/src/features/voice/dictation-window.ts, ui/src/features/voice/DictationButton.tsx, host/src/voice/dictation.ts
+\* words: A single microphone keeps filling its original draft in clip order across navigation. Cancellation invalidates the reply even while Hex is cleaning up.
 EXTENDS Naturals, TLAPS
 CONSTANTS Chats, None
 ASSUME Ids == None \notin Chats
 
-\* pane = None represents a covered composer or Voice Mode. owner is the binding of
-\* the most recent gesture, retained for checking writes after returning to idle.
+\* pane is the visible composer, or None when covered or elsewhere. Only a start
+\* gesture binds owner; retain it to check writes even after returning to idle.
 \* Clips are ordered by ordinal, not by audio content: the FIFO is done+1..queued.
 \* dest and ticket belong to the client continuation, not the HTTP payload.
 VARIABLES phase, pane, owner, mic, queued, done, lastWrite, slot, wav, dest, ticket, event
@@ -22,13 +22,13 @@ TypeOK ==
   /\ queued \in Nat /\ done \in Nat /\ lastWrite \in Chats \cup {None}
   /\ slot \in {"free", "busy", "cleaning"} /\ wav \in BOOLEAN
   /\ dest \in Chats \cup {None} /\ ticket \in Nat
-  /\ event \in {"init", "start", "open", "clip", "limit", "stop", "submit", "hex",
+  /\ event \in {"init", "navigate", "start", "open", "clip", "limit", "stop", "submit", "hex",
                 "receive", "fail", "retry", "finish", "discard", "clean"}
 
 CaptureSafe ==
   /\ mic = (phase = "recording")
   /\ phase # "idle" => owner \in Chats
-  /\ phase \in {"starting", "recording"} => pane = owner
+  /\ event = "start" => (phase = "starting" /\ pane = owner)
 
 QueueSafe ==
   /\ done <= queued /\ queued <= done + 5
@@ -52,12 +52,18 @@ Init ==
   /\ queued = 0 /\ done = 0 /\ lastWrite = None
   /\ slot = "free" /\ wav = FALSE /\ dest = None /\ ticket = 0 /\ event = "init"
 
-\* code: ui/src/features/voice/dictation-window.ts:135
+\* code: ui/src/app/view-store.ts:345
+\* words: Changing screens during startup or capture can hide the original controls, not end the session.
+Navigate ==
+  /\ pane' \in Chats \cup {None} /\ pane' # pane
+  /\ UNCHANGED <<phase, owner, mic, clips, job>> /\ event' = "navigate"
+
+\* code: ui/src/features/voice/dictation-window.ts:141
 \* words: A trusted shortcut or click on a visible writable local draft pins the receiver.
 Start ==
-  /\ phase = "idle" /\ pane' \in Chats /\ owner' = pane' /\ phase' = "starting"
+  /\ phase = "idle" /\ pane \in Chats /\ owner' = pane /\ phase' = "starting"
   /\ queued' = 0 /\ done' = 0 /\ lastWrite' = None
-  /\ UNCHANGED <<mic, job>> /\ event' = "start"
+  /\ UNCHANGED <<pane, mic, job>> /\ event' = "start"
 
 \* code: ui/src/features/voice/dictation.ts:109
 \* words: A successful availability check and uncancelled microphone grant enable capture.
@@ -78,11 +84,11 @@ Limit ==
   /\ UNCHANGED <<pane, owner, done, lastWrite, job>> /\ event' = "limit"
 
 \* code: ui/src/features/voice/dictation.ts:126
-\* words: Toggling off, switching chats, hiding the page or entering Voice Mode closes capture before draining.
+\* words: Stop from any screen, full editor, Voice Mode or mic loss closes capture before draining.
 Stop ==
-  /\ mic /\ phase' = "transcribing" /\ mic' = FALSE /\ pane' \in Chats \cup {None}
+  /\ mic /\ phase' = "transcribing" /\ mic' = FALSE
   /\ queued' \in {queued, queued + 1}
-  /\ UNCHANGED <<owner, done, lastWrite, job>> /\ event' = "stop"
+  /\ UNCHANGED <<pane, owner, done, lastWrite, job>> /\ event' = "stop"
 
 \* code: host/src/voice/dictation.ts:163
 \* words: Only one authenticated request owns the host slot; drain always selects the oldest pending clip.
@@ -127,7 +133,7 @@ Finish ==
   /\ UNCHANGED <<mic, pane, owner, clips, job>> /\ event' = "finish"
 
 \* code: ui/src/features/voice/dictation.ts:137
-\* words: Cancel during startup, explicit discard, host invalidation or page unload also invalidates any pending completion.
+\* words: Cancellation (including a hidden window during startup), discard, host loss or unload invalidates pending results.
 Discard ==
   /\ phase # "idle" /\ phase' = "idle" /\ mic' = FALSE /\ queued' = done /\ Abort
   /\ UNCHANGED <<pane, owner, done, lastWrite>> /\ event' = "discard"
@@ -137,10 +143,12 @@ Discard ==
 Clean ==
   /\ slot = "cleaning" /\ Release /\ UNCHANGED <<ui, clips>> /\ event' = "clean"
 
-Next == Start \/ Open \/ Clip \/ Limit \/ Stop \/ Submit \/ Hex \/ Receive
+Next == Navigate \/ Start \/ Open \/ Clip \/ Limit \/ Stop \/ Submit \/ Hex \/ Receive
         \/ Fail \/ Retry \/ Finish \/ Discard \/ Clean
 Spec == Init /\ [][Next]_vars
 
+KeepsSession == pane' # pane => UNCHANGED <<phase, owner, mic, clips, job>>
+NavigationSafe == [][KeepsSession]_vars
 InOrder == [][done' > done => (done' = done + 1 /\ slot = "busy" /\ dest = owner)]_vars
 NoLateWrite == [][slot # "busy" /\ phase # "idle" => lastWrite' = lastWrite]_vars
 RetryWithoutCapture == [][phase = "retry" => (~mic' /\ done' = done)]_vars
@@ -180,9 +188,18 @@ LEMMA Inductive == Inv /\ [Next]_vars => Inv'
   BY <1>13, Ids, SMT DEF Inv, TypeOK, CaptureSafe, QueueSafe, BoundResult, Clean, Release, ui, clips, job
 <1>14. CASE UNCHANGED vars
   BY <1>14, Ids, SMT DEF Inv, TypeOK, CaptureSafe, QueueSafe, BoundResult, vars, ui, clips, job
-<1>15. QED
-  BY <1>1, <1>2, <1>3, <1>4, <1>5, <1>6, <1>7, <1>8, <1>9, <1>10, <1>11, <1>12, <1>13, <1>14 DEF Next
+<1>15. CASE Navigate
+  BY <1>15, Ids, SMT DEF Inv, TypeOK, CaptureSafe, QueueSafe, BoundResult, Navigate, ui, clips, job
+<1>16. QED
+  BY <1>1, <1>2, <1>3, <1>4, <1>5, <1>6, <1>7, <1>8, <1>9, <1>10, <1>11, <1>12, <1>13, <1>14, <1>15 DEF Next
 
 THEOREM Safety == Spec => []Inv
   BY Initial, Inductive, PTL DEF Spec
+
+THEOREM NavigationKeepsSession == Spec => NavigationSafe
+<1>1. [Next]_vars => [KeepsSession]_vars
+  BY SMT DEF Next, Navigate, Start, Open, Clip, Limit, Stop, Submit, Hex, Receive, Fail,
+             Retry, Finish, Discard, Clean, KeepsSession, vars, ui, clips, job
+<1>2. QED
+  BY <1>1, PTL DEF Spec, NavigationSafe
 ====

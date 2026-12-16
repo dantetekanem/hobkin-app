@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { createElement, Fragment } from 'react'
+import { mountView } from './view-draws.ts'
 import { useView } from '../src/app/view-store.ts'
 import { useGrids } from '../src/app/grid-store.ts'
 import { gridsFromPairs } from '../src/app/grids.ts'
@@ -11,6 +13,7 @@ import { shownPlaces } from '../src/features/review/state/cursor.ts'
 import { agentDraftOf, changeAgentDraft } from '../src/features/work/use-agent-draft.ts'
 import { VoiceAudioEngine } from '../src/features/voice/audio.ts'
 import { Dictation, insertSpeech } from '../src/features/voice/dictation.ts'
+import { BackgroundDictation, DictationButton } from '../src/features/voice/DictationButton.tsx'
 import { toggleDictation, useDictation } from '../src/features/voice/dictation-window.ts'
 import { useChat } from '../src/features/chat/chat-store.ts'
 import { localVoiceAgent, prepareVoiceForReload, resolveVoiceHostAddress, restoreVoiceAfterReload, useVoice } from '../src/features/voice/store.ts'
@@ -543,7 +546,7 @@ test('voice follows the main hello, invalidates only a failed hint, and tears do
   }
 })
 
-test('trusted V and the mic target one editable draft over local HTTP, even with conversational voice disabled', async () => {
+test('trusted V and the mic keep dictating into the original draft across screen changes over local HTTP', async () => {
   const f = audioFixture(), home = '/fixture-home', id = 'acbd1234', agent = `hobkin:${id}`
   const requests: string[] = []
   let releaseText!: () => void
@@ -568,8 +571,16 @@ test('trusted V and the mic target one editable draft over local HTTP, even with
   const prior = useVoice.getState(), host = hostStore.getState(), view = useView.getState(), chat = useChat.getState()
   const restore = [override(globalThis, 'location', new URL(`http://localhost/?host=${address.port}`)), override(globalThis, 'sessionStorage', memoryStorage()),
     override(globalThis, 'WebSocket', Socket), override(globalThis, '__HOBKIN_HOST__', () => ({ ...first, url }))]
-  const page = Object.assign(new EventTarget(), { hidden: false, activeElement: null, querySelectorAll: () => [],
-    querySelector: () => ({ getClientRects: () => [{}], closest: () => null, selectionStart: 5, selectionEnd: 5, focus() {} }) }) as unknown as Document
+  const window = new EventTarget()
+  let mounted = true
+  const input = { getClientRects: () => mounted ? [{}] : [], closest: () => null, selectionStart: 5, selectionEnd: 5 }
+  const events = Object.assign(new EventTarget(), { hidden: false, defaultView: window, activeElement: null,
+    querySelectorAll: () => [], querySelector: () => mounted ? input : null })
+  const page = events as unknown as Document
+  const hide = (hidden: boolean) => {
+    events.hidden = hidden
+    events.dispatchEvent(new Event('visibilitychange'))
+  }
   const phase = (expected: string) => new Promise<void>(done => {
     if (useDictation.getState().phase === expected) return done()
     const off = useDictation.subscribe(state => { if (state.phase === expected) { off(); done() } })
@@ -591,18 +602,53 @@ test('trusted V and the mic target one editable draft over local HTTP, even with
     assert.equal(toggleDictation('hobkin:dcba4321', 'native', page), false)
     assert.equal(toggleDictation(agent, { isTrusted: true }, page), true)
     await phase('recording')
+    const recording = useDictation.getState()
+    assert.equal(typeof recording.startedAt, 'number')
+    for (let i = 0; i < 10; ++i) Context.latest.frame(0.1)
+    restore.push(override(globalThis, 'window', window), override(navigator, 'userAgent', 'test'), override(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true))
+    const controls = await mountView(() => {
+      const here = useView(s => s.screen === 'agent' && s.openAgent === agent)
+      return createElement(Fragment, null,
+        here && createElement(DictationButton, { target: agent, disabled: false }),
+        createElement(BackgroundDictation, { mainCovered: false }))
+    }, true)
+    try {
+      assert.ok(controls.container.querySelector('button[aria-label="Stop dictation"]'))
+      mounted = false
+      await controls.change(() => useView.setState({ screen: 'agent', openAgent: 'hobkin:dcba4321' }))
+      assert.equal(f.tracks[0]!.stopped, 0, 'unmounting the original mic button must not close the microphone')
+      assert.match(controls.container.querySelector('[role="status"]')!.textContent, /Fixture agent/)
+      await controls.change(() => useView.getState().openMenuScreen('home'))
+      assert.equal(useDictation.getState().target, agent)
+      assert.equal(useDictation.getState().startedAt, recording.startedAt, 'navigation does not restart the timer')
+      assert.equal(toggleDictation('main', { isTrusted: true }, page), false, 'another composer cannot take over')
+      for (let i = 0; i < 15; ++i) Context.latest.frame(0.1)
+      const stop = controls.container.querySelector('button[aria-label="Stop dictation"]')
+      assert.ok(stop)
+      await controls.change(() => stop.click())
+    } finally { await controls.unmount() }
     assert.equal(f.tracks.length, 1)
-    for (let i = 0; i < 25; ++i) Context.latest.frame(0.1)
-    assert.equal(toggleDictation(agent, 'native', page), true)
     assert.equal(f.tracks[0]!.stopped, 1)
     changeAgentDraft(agent, 'Edited')
-    useView.setState({ screen: 'home', openAgent: null })
     releaseText()
     await phase('idle')
     assert.equal(agentDraftOf(agent), 'Edited Write this.')
     assert.equal(useChat.getState().draft.text, chat.draft.text)
+
+    mounted = true
     assert.equal(toggleDictation('main', 'native', page), true)
+    // Navigate before the local readiness check returns, with the original input gone.
+    mounted = false
+    useView.setState({ screen: 'agent', openAgent: agent })
+    assert.equal(useDictation.getState().phase, 'starting')
     await phase('recording')
+    useView.getState().openSpotlight()
+    useView.getState().closeSpotlight()
+    hide(true)
+    assert.equal(useDictation.getState().phase, 'recording', 'switching desktops is not a window unload')
+    hide(false)
+    assert.equal(useDictation.getState().target, 'main')
+    assert.equal(f.tracks[1]!.stopped, 0)
     for (let i = 0; i < 25; ++i) Context.latest.frame(0.1)
     useVoice.setState({ open: true })
     assert.equal(f.tracks[1]!.stopped, 1, 'opening E releases the dictation mic')
@@ -613,7 +659,10 @@ test('trusted V and the mic target one editable draft over local HTTP, even with
     assert.deepEqual(requests, ['HEAD', 'POST', 'HEAD', 'POST'])
 
     useVoice.setState({ open: false })
-    useView.setState({ screen: 'agent', openAgent: agent })
+    mounted = true
+    hide(true)
+    assert.equal(toggleDictation(agent, 'native', page), false, 'a hidden window cannot start dictation')
+    hide(false)
     // The main input is still usable beside an agent until a split covers it.
     assert.equal(toggleDictation('main', { isTrusted: true }, page), true)
     await phase('recording')
@@ -631,6 +680,22 @@ test('trusted V and the mic target one editable draft over local HTTP, even with
     assert.equal(useDictation.getState().phase, 'idle')
     assert.equal(agentDraftOf(agent), 'Edited Write this.')
     assert.deepEqual(requests.slice(4), ['HEAD', 'HEAD'], 'a changed host cannot receive the old recording')
+
+    assert.equal(toggleDictation(agent, 'native', page), true)
+    await phase('recording')
+    useView.getState().openMenuScreen('home')
+    assert.equal(toggleDictation('main', 'native', page), true, 'the shortcut stops it from Home')
+    assert.equal(f.tracks[4]!.stopped, 1)
+
+    assert.equal(toggleDictation('main', 'native', page), true)
+    await phase('recording')
+    window.dispatchEvent(new Event('pagehide'))
+    assert.equal(f.tracks[5]!.stopped, 1, 'unloading the window still releases the microphone')
+    assert.equal(useDictation.getState().phase, 'idle')
+
+    assert.equal(toggleDictation('main', 'native', page), true)
+    hide(true)
+    assert.equal(useDictation.getState().phase, 'idle', 'a pending microphone cannot open in a hidden window')
   } finally {
     releaseText(); release(); await main?.closed
     server.close(); changeAgentDraft(agent, '')

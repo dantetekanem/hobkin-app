@@ -45,6 +45,8 @@ export interface KeyContext {
   /** The keyboard is in a text field: an input, a textarea, the prompt editor, anything editable. */
   typing?: boolean
   agentComposer?: boolean
+  /** The shortcut can stop an existing microphone even where a new recording cannot start. */
+  dictating?: boolean
   /** The canvas that has the keyboard (its area, its drawing or its controls in the menu): whose it is and what it shows. */
   board?: { owner: string; kind: 'page' | 'drawing' } | null
   /**
@@ -150,7 +152,9 @@ export function resolveKey(press: KeyPress, context: KeyContext): KeyAction | nu
   }
   // Control+Command+V dictates into one visible composer, never an unrelated text field.
   if (press.ctrl && press.meta && !press.alt && !press.shift && press.code === 'KeyV') {
-    if (press.repeat || context.sharing || context.veilOpen || context.inOverlay || context.dialog) return null
+    if (press.repeat) return null
+    if (context.dictating) return { do: 'toggle-dictation' }
+    if (context.sharing || context.veilOpen || context.inOverlay || context.dialog) return null
     if (context.typing && context.zone !== 'input' && !context.agentComposer) return null
     return { do: 'toggle-dictation' }
   }

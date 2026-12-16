@@ -8,7 +8,7 @@ import { promptPress, talkBoxOf, useAgentPrompt } from '@/features/chat/prompt-t
 import { agentGroups } from '@/features/hobkins/list.ts'
 import { useNewHobkin } from '@/features/hobkins/store.ts'
 import { toggleMind } from '@/features/main-agent/route.ts'
-import { toggleDictation } from '@/features/voice/dictation-window.ts'
+import { canStopDictation, toggleDictation, useDictation } from '@/features/voice/dictation-window.ts'
 import { useVoice } from '@/features/voice/store.ts'
 import { useNerdStats } from '@/features/settings/nerd-stats-store.ts'
 import { useSettings } from '@/features/settings/store.ts'
@@ -92,6 +92,7 @@ function contextOf(target: EventTarget | null): KeyContext {
     outOfMenu: useSettings.getState().screensOutOfMenu,
     typing: typingIn(target),
     agentComposer: target instanceof Element && target.matches('[data-agent-input]'),
+    dictating: canStopDictation(useDictation.getState()),
     board: safely(() => boardAt(target), null),
     canvasShowing: safely(() => canvasShowingNow(), null),
   }
@@ -283,8 +284,9 @@ export function useFrameKeys(): void {
     }
   }, [agent])
   const grid = useShownGrid()
-  // Keep the existing AppKit V channel so installed shells also reach the main draft.
-  const voiceTarget = grid ? null : agent ?? 'main'
+  // A grid cannot start dictation, but the AppKit shortcut can still stop it after a switch.
+  const dictating = useDictation(canStopDictation)
+  const voiceTarget = grid && !dictating ? null : agent ?? 'main'
   useEffect(() => {
     if (!voiceTarget || !inMacWindow()) return
     const receiver = new Channel<void>()

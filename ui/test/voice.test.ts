@@ -47,7 +47,9 @@ test('Ctrl+Cmd+V dictates into the main draft or one agent, including beside its
   }
   for (const other of [{ ...context, typing: true }, { ...context, sharing: true }, { ...context, veilOpen: true }, { ...context, inOverlay: true }]) {
     assert.equal(resolveKey(chord, other), null)
+    assert.deepEqual(resolveKey(chord, { ...other, dictating: true }), { do: 'toggle-dictation' }, 'stop remains available off the original screen')
   }
+  assert.equal(resolveKey({ ...chord, repeat: true }, { ...context, dictating: true }), null)
 })
 
 test('downsampleToPcm16 and pcm16BytesToFloat32 clamp and round-trip cleanly', () => {
