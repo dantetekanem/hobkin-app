@@ -5,7 +5,7 @@ import { holdStill, useStill } from '@/app/still.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 // The line's glow is the tasks line's own (`aa-glow`).
 import '@/features/agent-activity/agent-activity.css'
-import { useDrop, type DropName } from '@/features/agent-activity/drop.ts'
+import { useDrop, useDropOutside, type DropName } from '@/features/agent-activity/drop.ts'
 import { glowIn, liveIf } from '@/features/agent-activity/glow.ts'
 import { useRoom } from '@/features/agent-activity/TaskList.tsx'
 import { spring, tween } from '@/lib/motion.ts'
@@ -47,7 +47,7 @@ interface FoldLineProps {
 /**
  * A list under an agent's header folded into one line, as the tasks line beside it reads: faces and how many, such as
  * "2 schedules". It is as wide as its words, up to 22rem, and its border breathes while one of them is working. A press or
- * Enter opens every one under it, and the same again closes it; Escape inside closes it too. It shares its place under
+ * Enter opens every one under it, and the same again, Escape inside, or a press outside closes it. It shares its place under
  * the header with the other lists, so opening one closes the others.
  *
  * Mount it in a positioned row: the open list hangs from that row, under the line.
@@ -55,18 +55,23 @@ interface FoldLineProps {
 export function FoldLine({ drop, faces, count, summary, live, hue, list, children, className }: FoldLineProps) {
   const still = useStill()
   const open = useDrop((state) => state.open === drop)
+  const root = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLButtonElement>(null)
   const panelId = useId()
 
+  useDropOutside(drop, open, root)
+
   const toggle = () => {
     // The keyboard inside the list as it closes goes back to the line.
+    const isOpen = useDrop.getState().open === drop
     const keyboardInList = document.getElementById(panelId)?.contains(document.activeElement)
-    if (open && keyboardInList) bar.current?.focus({ preventScroll: true })
-    useDrop.getState().setOpen(drop, !open)
+    if (isOpen && keyboardInList) bar.current?.focus({ preventScroll: true })
+    useDrop.getState().setOpen(drop, !isOpen)
   }
 
   return (
     <div
+      ref={root}
       className={cn('flex min-w-0 max-w-[22rem] items-center', className)}
       onKeyDown={(event) => {
         if (!open || event.key !== 'Escape') return

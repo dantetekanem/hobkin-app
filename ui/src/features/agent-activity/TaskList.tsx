@@ -7,7 +7,7 @@ import { Kbd } from '@/components/ui/kbd.tsx'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import './agent-activity.css'
-import { useDrop } from './drop.ts'
+import { useDrop, useDropOutside } from './drop.ts'
 import { glowIn, liveIf, tasksGlow } from './glow.ts'
 import { taskListKey, type TaskKeyPress } from './task-keys.ts'
 import { progressOf, taskCount, titleOf, type AgentTask, type TaskProgress, type TaskState } from './tasks.ts'
@@ -52,7 +52,7 @@ function toggleList(root: HTMLElement | null, bar: HTMLButtonElement | null): vo
  * and how many are done of how many, "2 of 5 tasks". Its task tool calls are not drawn as steps (steps.ts,
  * `tasksOnLine`): this is where they show. A click on the line or Enter on it opens every task under it, in the order
  * they run, with its state and its description, and the same again closes it. Control+Option+T does the same from anywhere on the screen
- * (task-keys.ts), and Escape inside closes it. It opens over the transcript and leaves its bottom in view, so it takes
+ * (task-keys.ts), and Escape inside or a press outside closes it. It opens over the transcript and leaves its bottom in view, so it takes
  * no room from it. Nothing shows for an agent that keeps no tasks.
  *
  * Mount it outside the steps' scroller, first in a positioned row (`AgentLines.tsx`): the open list hangs from that
@@ -74,6 +74,8 @@ function TaskBar({ tasks, hue }: { tasks: readonly AgentTask[]; hue: number }) {
   const panelId = useId()
   // Tasks there when the screen opens are simply there. Ones that come later rise in.
   const arrivedLater = useRef(!any)
+
+  useDropOutside('tasks', open, root)
 
   const toggle = () => toggleList(root.current, bar.current)
 
