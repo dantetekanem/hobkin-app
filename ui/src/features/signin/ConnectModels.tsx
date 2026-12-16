@@ -271,11 +271,13 @@ interface SigningInProps {
 
 /** A sign-in under way: what Pi says, the way back to its page, and what it asks. Any page that starts a sign-in can show it. */
 export function SigningIn({ signIn, onAnswer, onCancel }: SigningInProps) {
-  const { authUrl, instructions, prompt, lines } = signIn
+  const { authUrl, instructions, prompt, lines, finishing } = signIn
   return (
     <motion.div variants={piece} className="flex flex-col gap-4 rounded-2xl bg-surface-2 p-5">
-      <p className="text-[15px] leading-relaxed">{instructions ?? 'The sign-in page opened in your browser. This screen moves on by itself once you approve there.'}</p>
-      {authUrl ? (
+      <p role={finishing ? 'status' : undefined} className="text-[15px] leading-relaxed">
+        {finishing ? (lines.at(-1) ?? 'Refreshing model access…') : (instructions ?? 'The sign-in page opened in your browser. This screen moves on by itself once you approve there.')}
+      </p>
+      {!finishing && authUrl ? (
         <a
           href={authUrl}
           target="_blank"
@@ -287,14 +289,14 @@ export function SigningIn({ signIn, onAnswer, onCancel }: SigningInProps) {
           Open the sign-in page again
         </a>
       ) : null}
-      {prompt ? <PromptField key={prompt.id} prompt={prompt} onAnswer={(value) => onAnswer(prompt.id, value)} /> : null}
-      {lines.length ? (
+      {!finishing && prompt ? <PromptField key={prompt.id} prompt={prompt} onAnswer={(value) => onAnswer(prompt.id, value)} /> : null}
+      {!finishing && lines.length ? (
         <p role="status" className="text-[13px] text-muted-foreground">
           {lines.at(-1)}
         </p>
       ) : null}
       <div>
-        <Button data-stop data-setup-signin-control="cancel" variant="ghost" onClick={onCancel}>
+        <Button data-stop data-setup-signin-control="cancel" variant="ghost" disabled={finishing} onClick={onCancel}>
           Cancel
         </Button>
       </div>

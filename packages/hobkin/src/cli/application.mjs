@@ -112,29 +112,25 @@ export { readLocalView } from './view.mjs';
 
 const textOf = message => (typeof message.content === 'string' ? message.content
   : (message.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('\n'));
-const SIGN_IN_TROUBLE = /\b40[13]\b|unauthori[sz]ed|authentication|api key|credential|log ?in\b/i;
-/**
- * The provider's own words: the `message` of an error given as JSON, followed down through JSON held inside it, as a
- * Gemini error that came without a JSON content type holds its whole body as text.
- */
-const providerWords = text => {
-  for (let depth = 0; depth < 4; depth++) {
-    let body;
-    try { body = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)); } catch { break; }
-    const message = body?.error?.message ?? body?.message;
-    if (typeof message !== 'string' || !message.trim()) break;
-    text = message;
-  }
-  return text.trim();
-};
-/** A refused turn has no text of its own, so without this the chat just goes quiet. */
-const turnFailure = ({ stopReason, errorMessage }) => {
-  if (stopReason !== 'error' || !errorMessage) return '';
+const PROVIDER_ID = /^[a-z0-9][a-z0-9._-]{0,99}$/i;
+const httpStatus = status => new RegExp(`^${status}\\b|\\b(?:HTTP(?:/\\d(?:\\.\\d)?)?|status(?: code)?|(?:API|request) error)\\s*[:(]?\\s*${status}\\b|"(?:code|status)"\\s*:\\s*${status}\\b`, 'i');
+const QUOTA_STATUS = httpStatus(429);
+const AUTH_STATUS = httpStatus(401);
+const QUOTA = /\b(?:usage limit|quota (?:reached|exceeded)|rate[ _-]?limit(?:ed| exceeded)?|insufficient_quota|resource_exhausted)\b/i;
+const NETWORK = /\b(?:fetch failed|failed to fetch|ENOTFOUND|EAI_AGAIN|ECONN(?:RESET|REFUSED)|ETIMEDOUT|UND_ERR_[A-Z_]+|connection (?:reset|refused|closed|timed out)|connect(?:ion)? timeout|socket (?:hang up|closed)|network (?:error|request failed))\b/i;
+const AUTH = /\b(?:unauthenticated|unauthori[sz]ed|authentication(?:_error| fails| failed| required)|invalid_grant|invalid_token|token_expired|refresh_token_(?:reused|expired|invalidated)|invalid (?:api key|(?:access|refresh) token)|(?:access|refresh|authentication) token (?:has )?expired|(?:please|must) sign in again)\b/i;
 
-  const words = providerWords(errorMessage);
-  const reason = (words.match(/"message":"([^"]+)"/)?.[1] ?? words).split('\n', 1)[0];
-  const fix = SIGN_IN_TROUBLE.test(errorMessage) ? ' Sign in to that provider again with /login in `pi`, then reopen hobkin.' : '';
-  return `The model did not answer: ${reason.slice(0, 300)}${fix}`;
+/** Project fixed words and an optional provider id, never a provider payload or a link from one. */
+const turnFailure = ({ stopReason, errorMessage, provider }) => {
+  if (stopReason !== 'error') return null;
+  const error = typeof errorMessage === 'string' ? errorMessage.slice(0, 8192).trim() : '';
+  if (QUOTA_STATUS.test(error) || QUOTA.test(error)) return { content: 'The provider reported a usage limit.' };
+  if (NETWORK.test(error)) return { content: 'Hobkin could not connect to the model provider.' };
+  if (AUTH_STATUS.test(error) || AUTH.test(error)) {
+    return { content: 'The model provider rejected the sign-in.',
+      ...(typeof provider === 'string' && PROVIDER_ID.test(provider) ? { modelFailure: { kind: 'auth', provider } } : {}) };
+  }
+  return { content: 'The model did not answer.' };
 };
 const imagesIn = message => (Array.isArray(message.content) ? message.content : []).filter(part => part.type === 'image').length;
 // Every refresh hashes the whole chat, and an image would be most of what it hashes.
@@ -147,11 +143,13 @@ const chatMessage = (message, index, shown, unsettled = false) => {
   const { text: words, coveredReports } = splitReportCoverage(textOf(message), message);
   const { text, about } = typedPart(words);
   const images = imagesIn(message);
+  const failure = message.role === 'assistant' && endedTheChat ? turnFailure(message) : null;
   return {
     id: createHash('sha256').update(JSON.stringify(message, withoutImageData)).digest('hex'),
     role: message.role,
-    content: reportText(text || (endedTheChat ? turnFailure(message) : '')).slice(0, 8192),
+    content: reportText(text || failure?.content || '').slice(0, 8192),
     at: message.timestamp ?? message.at,
+    ...(failure?.modelFailure ? { modelFailure: failure.modelFailure } : {}),
     ...(about ? { about } : {}),
     ...(coveredReports && !(endedTheChat && unsettled) ? { coveredReports } : {}),
     ...(images ? { images } : {}),

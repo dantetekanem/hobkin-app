@@ -603,6 +603,12 @@ export const COMMANDS = {
     args: provider,
     hobkin: true,
   },
+  'signin.recover': {
+    description: 'Open Pi’s browser sign-in for the provider that rejected the latest main chat reply. Never replays the failed message.',
+    runs: 'host',
+    args: Type.Object({ failure: Type.String({ pattern: '^[0-9a-f]{64}$' }) }, { additionalProperties: false }),
+    outside: true,
+  },
   'signin.answer': {
     description: 'Answer what the sign-in asked, such as the redirect URL pasted from the browser.',
     runs: 'host',
@@ -2290,6 +2296,7 @@ export interface CommandResults {
   /** The settings as saved, with what the host found of Antigravity CLI. */
   'antigravity.apply': AntigravityState
   'signin.start': { ok: true }
+  'signin.recover': { ok: true }
   'signin.answer': { ok: true }
   'signin.cancel': { ok: true }
   /** `stillConnected`: Pi reaches the provider another way, such as an environment variable. `message` says so. */

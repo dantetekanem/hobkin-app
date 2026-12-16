@@ -332,8 +332,13 @@ test('captured metadata refresh preserves offline catalog and compaction facts, 
   const h = childFixture(t), p = processFixture(t), done = Promise.withResolvers(), gate = Promise.withResolvers(), refreshing = Promise.withResolvers();
   let hold = false, unreadable = false, refreshed = false;
   h.session.sessionManager.getBranch = () => [{ type: 'compaction', timestamp: 'saved-time' }];
-  h.session.modelRuntime = { refresh: async options => { assert.deepEqual(options, { allowNetwork: false }); if (unreadable) throw Error('catalog unreadable'); if (hold) { refreshing.resolve(); await gate.promise; } refreshed = true; },
-    getAvailableSnapshot: () => [{ provider: 'fixture', id: refreshed ? 'refreshed' : 'stale' }] };
+  const refreshes = [];
+  h.session.modelRuntime = { refresh: async options => {
+    refreshes.push(options);
+    if (unreadable) throw Error('fixture-private-catalog-error');
+    if (hold) { refreshing.resolve(); await gate.promise; }
+    refreshed = true;
+  }, getAvailableSnapshot: () => [{ provider: 'fixture', id: refreshed ? 'refreshed' : 'stale' }] };
   h.dependencies.loadSdk = async () => ({ AgentSessionRuntime: class { dispose() {} }, runRpcMode: async runtime => {
     await runtime.session.bindExtensions({ mode: 'rpc' }); await done.promise;
   } });
@@ -345,7 +350,12 @@ test('captured metadata refresh preserves offline catalog and compaction facts, 
   p.child.stdin.on('data', bytes => { const request = JSON.parse(bytes.toString());
     p.child.stdout.write(`${JSON.stringify({ type: 'response', id: request.id, success: true, data: { models: h.session.modelRuntime.getAvailableSnapshot() } })}\n`); });
   const catalog = await session.modelCatalog(); assert.equal(catalog.getAvailable()[0].id, 'refreshed');
-  unreadable = true; assert.equal((await session.modelCatalog()).getAvailable()[0].id, 'refreshed'); unreadable = false;
+  assert.deepEqual(refreshes.pop(), { allowNetwork: false });
+  await session.refreshProviderAccess('openai-codex');
+  assert.deepEqual(refreshes.pop(), { allowNetwork: false, providers: ['openai-codex'] });
+  unreadable = true;
+  await assert.rejects(session.refreshProviderAccess('openai-codex'), { message: 'The active Pi provider could not be refreshed.' });
+  assert.equal((await session.modelCatalog()).getAvailable()[0].id, 'refreshed'); unreadable = false;
   h.services.assertMainInvariants = () => { throw Error('fixture invariant failed'); };
   await assert.rejects(session.modelCatalog(), /fixture invariant failed/); h.services.assertMainInvariants = () => {};
   session.compaction = await transport.metadata(false);

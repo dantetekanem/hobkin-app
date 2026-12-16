@@ -336,6 +336,12 @@ export class PiRpcSession {
     return { model: this.model && `${this.model.provider}/${this.model.id}`, effort: this.thinkingLevel };
   }
 
+  /** Refresh only the authenticated provider on the same owned Pi process. Never uses RPC /reload or issues a prompt. */
+  async refreshProviderAccess(provider) {
+    if (!this.child.metadata) throw Error('This Pi launcher manages its own sign-in.');
+    await this.child.metadata(true, provider);
+  }
+
   async modelCatalog() {
     if (this.child.metadata) await this.child.metadata(true);
     const { models } = await this.child.request('get_available_models');

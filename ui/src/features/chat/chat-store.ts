@@ -18,6 +18,7 @@ import { transientLine } from './transient-line.ts'
 import { closedSlash, slashCommandIn, slashKey, slashTyped, type SlashKey, type SlashState } from './slash.ts'
 import { shownTurn } from './stop-turn.ts'
 import { firstWord } from './use-first-word.ts'
+import { chatLoginBlock, chatLoginIn, recoverableChatFailure } from './chat-login.ts'
 
 /** What a message sent during a turn does to it, as Pi's keys have it: Alt+Enter follows it up, Control+Enter interrupts it. Enter steers. */
 export type SendDuring = 'follow-up' | 'interrupt'
@@ -65,6 +66,9 @@ interface ChatState {
   /** Moves the list's selection, as the pointer does. */
   reachCommand: (index: number) => void
   runCommand: (name: string, args: string) => void
+  /** A single login request is being handed to the host; its sign-in state owns the rest. */
+  loginPending: boolean
+  recoverLogin: (target: LoginTarget) => void
   /** Pauses or resumes the time the problem line has left, while it is being read. */
   readProblem: (reading: boolean) => void
 }
@@ -75,6 +79,41 @@ const recovered = new Set<string>()
 // A problem is not kept: it goes by itself, and never reaches the conversation or its history.
 const problemLine = transientLine(() => useChat.setState({ problem: null }))
 const reason = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+type LoginTarget = { failure: string; home: string | null; epoch: number }
+
+/** A stale recovery click cannot start a login for a different failure or home. */
+function runChatLogin(action: { args: string; clearText?: string } | LoginTarget): void {
+  const seat = hostStore.getState()
+  const chat = useChat.getState()
+  if ('failure' in action && (action.home !== seat.home || action.epoch !== seat.epoch || recoverableChatFailure(seat)?.id !== action.failure)) return
+  const block = chatLoginBlock(seat, chat.loginPending)
+  if (block) {
+    useChat.setState({ problem: block, said: null })
+    return
+  }
+
+  useChat.setState({ loginPending: true, problem: null, said: null })
+  const request = 'failure' in action
+    ? runCommand('signin.recover', { failure: action.failure })
+    : runCommand('slash.run', { name: '/login', ...(action.args ? { args: action.args } : {}) })
+  void request.then(
+    () => {
+      const now = hostStore.getState()
+      const sameSeat = now.home === seat.home && now.epoch === seat.epoch
+      // Only an accepted command clears its own text; keep anything the user has started since.
+      useChat.setState(({ draft }) => ({
+        loginPending: false,
+        ...(sameSeat && 'clearText' in action && action.clearText === draft.text ? { draft: draftReducer(draft, { type: 'typed', text: '' }), slash: closedSlash } : {}),
+      }))
+    },
+    (error) => {
+      const now = hostStore.getState()
+      const problem = now.home === seat.home && now.epoch === seat.epoch ? `Sign-in could not start: ${reason(error)}` : null
+      useChat.setState({ loginPending: false, ...(problem ? { problem } : {}) })
+    },
+  )
+}
 // The outbox settles against the conversation the screen shows, so a sent row and its stored copy swap in one draw.
 // Whether a turn ended without a message is read only from a state the screen takes after hobkin took it.
 const settled = (outbox: Outbox) => {
@@ -97,6 +136,12 @@ async function sendWith(message: string | undefined, during: SendDuring | undefi
   // Settings can send a plain request without consuming the user's draft, images or report reply.
   const plain = typeof message === 'string'
   const { text, attachments } = plain ? { text: message, attachments: [] } : useChat.getState().draft
+  const login = plain ? null : chatLoginIn(text)
+  if (login) {
+    if ('problem' in login) useChat.setState({ problem: login.problem, said: null })
+    else runChatLogin({ args: login.args, clearText: text })
+    return false
+  }
   if (!canSendDraft({ text, attachments })) return false
 
   // A command written out with what follows it, such as "/feedback the list flickers", runs as that command.
@@ -188,6 +233,8 @@ export const useChat = create<ChatState>()(
       commands: [],
       commandSeat: null,
       slash: closedSlash,
+      loginPending: false,
+      recoverLogin: runChatLogin,
 
       change: (action) => {
         const discarded = action.type === 'leave-discarded' ? get().draft.attachments : []
@@ -293,6 +340,10 @@ export const useChat = create<ChatState>()(
         const { draft, commands, slash } = get()
         const result = slashKey({ text: draft.text, commands, state: slash }, key)
         if (!result) return false
+        if (result.run?.name === '/login') {
+          runChatLogin({ args: '', clearText: draft.text })
+          return true
+        }
 
         set(({ draft: now }) => ({
           slash: result.state,
@@ -307,6 +358,12 @@ export const useChat = create<ChatState>()(
       reachCommand: (index) => set(({ slash }) => (slash.selected === index ? {} : { slash: { ...slash, selected: index } })),
 
       runCommand: (name, args) => {
+        if (name === '/login') {
+          const login = chatLoginIn(`${name} ${args}`)
+          if (login && 'args' in login) runChatLogin(login)
+          else if (login) set({ problem: login.problem, said: null })
+          return
+        }
         set({ problem: null, said: null })
         // The walkthrough is built here from the list of keys: no host and no model.
         // Work is a screen of this app: it opens here, and the host only counts the run.

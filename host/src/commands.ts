@@ -43,6 +43,14 @@ export async function runCommand(handlers: HandlerSet, name: string, args: unkno
     if (hooks?.from !== 'window') return failed('unavailable', 'Only the conversation window may hand off to Antigravity.')
     return perform(handlers, name, given, log)
   }
+  // The recovery request is a user action, and a manual answer may contain a one-time callback code.
+  // Neither the command arguments nor their receipts belong in integration hooks.
+  const slash = name === 'slash.run' ? given as CommandArgs<'slash.run'> : undefined
+  const chatLogin = slash?.name === '/login' && slash.run === undefined && slash.hobkin === undefined
+  if (name === 'signin.recover' || name === 'signin.answer' || chatLogin) {
+    if (hooks?.from !== 'window') return failed('unavailable', 'Only the conversation window can request or answer this sign-in.')
+    return perform(handlers, name, given, log)
+  }
   // Directions contents and restore consent are private to the Settings window.
   // In particular, neither the request nor receipt may become workflow input.
   if (name === 'directions.read' || name === 'directions.save' || name === 'backup.restore') {

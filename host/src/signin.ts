@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { hasUsableModel, type KeyHelp, type ModelsState, type ModelsUpdate, type ProviderAccess } from '#shared/protocol/models.ts'
-import type { SignInProblem, SignInState } from '#shared/protocol/signin.ts'
+import { canChatSignIn, type ChatLoginResult, type SignInProblem, type SignInState } from '#shared/protocol/signin.ts'
 import { Unavailable } from './commands.ts'
 import { CLOUD_ROUTES, keyHelpFor } from './key-help.ts'
 import type { ModelAccess } from './model-access.ts'
@@ -88,13 +88,24 @@ interface Asked {
 
 const CANCELLED = 'Login cancelled'
 
+export interface ChatLogin {
+  failure?: string
+  /** Only the failure button is one-shot after success; a fresh, explicit /login can sign in again. */
+  atFailure?: true
+  /** The host rechecks the exact failure before the synchronous reservation, after provider lookup. */
+  check?: () => void
+  /** Refresh access on the captured main Pi process, not its prompt, tools or settings. */
+  refreshMain?: () => Promise<void>
+}
+
 export class SignIn {
   state: SignInState = { status: 'unknown' }
   /** The providers Pi knows and the models it can use now. Null until Pi has said. */
   models: ModelsState | null = null
   private readonly options: SignInOptions
   private access: Promise<ModelAccess> | null = null
-  private attempt: { id: number; controller: AbortController } | null = null
+  private attempt: { id: number; controller: AbortController; finishing?: true } | null = null
+  private chatLogin: ChatLoginResult | undefined
   private attempts = 0
   private asked: Asked | null = null
   private looking: Promise<void> | null = null
@@ -133,10 +144,8 @@ export class SignIn {
         this.lookAgain = false
         this.models = await (await this.pi()).list()
       } while (this.lookAgain)
-      if (!this.attempt) {
-        const ready = hasUsableModel(this.models)
-        this.set({ status: ready ? 'signed-in' : 'signed-out', ...(this.problem ? { problem: this.problem } : {}) })
-      } else this.options.onChange()
+      if (!this.attempt) this.settle()
+      else this.options.onChange()
     })().finally(() => {
       this.looking = null
     })
@@ -147,7 +156,7 @@ export class SignIn {
   async updateModels(): Promise<ModelsUpdate> {
     const updated = await (await this.pi()).update()
     this.models = { providers: updated.providers, models: updated.models }
-    if (!this.attempt) this.set({ status: hasUsableModel(this.models) ? 'signed-in' : 'signed-out', ...(this.problem ? { problem: this.problem } : {}) })
+    if (!this.attempt) this.settle()
     else this.options.onChange()
     return updated
   }
@@ -160,15 +169,18 @@ export class SignIn {
   }
 
   /** Starts Pi's sign-in for a provider. How it goes shows in the state. */
-  async start(id: string): Promise<void> {
+  async start(id: string, chat?: ChatLogin): Promise<void> {
     const provider = await this.provider(id)
     if (!provider.signIn) throw new Unavailable(`${provider.name} has no sign-in. ${otherRoute(provider)}`)
     if (this.attempt) throw new Unavailable('A sign-in is already under way.')
+    if (chat && !canChatSignIn(provider)) throw new Unavailable('This provider uses a different credential. Manage it in Settings → Models.')
+    if (chat?.atFailure && this.chatLogin?.failure === chat.failure && this.chatLogin?.outcome === 'completed') throw new Unavailable('This sign-in was already repaired.')
+    chat?.check?.()
 
     const attempt = { id: ++this.attempts, controller: new AbortController() }
     this.attempt = attempt
     this.problem = undefined
-    this.set({ status: 'signing-in', provider: id, lines: [] })
+    this.set({ status: 'signing-in', provider: id, lines: [], ...(chat ? { chat: true } : {}) })
     this.options.log(`Sign-in to ${id} started.`)
 
     const interaction: PiAuthInteraction = {
@@ -179,28 +191,51 @@ export class SignIn {
     void this.pi()
       .then((pi) => pi.login(id, interaction))
       .then(
-        () => this.finish(attempt.id, id, null),
-        (error) => this.finish(attempt.id, id, error),
+        () => this.finish(attempt.id, id, { ok: true }, chat),
+        (error) => this.finish(attempt.id, id, { ok: false, error }, chat),
       )
   }
 
-  private async finish(attempt: number, provider: string, error: unknown): Promise<void> {
-    if (this.attempt?.id !== attempt) return
-    const cancelled = this.attempt.controller.signal.aborted
-    this.attempt = null
-    this.asked = null
+  private settle() {
+    this.set({ status: hasUsableModel(this.models) ? 'signed-in' : 'signed-out', ...(this.problem ? { problem: this.problem } : {}), ...(this.chatLogin ? { chatLogin: this.chatLogin } : {}) })
+  }
 
-    this.problem = error === null || cancelled ? undefined : problemOf(error, provider)
-    if (error === null) this.options.log(`Signed in to ${provider}.`)
-    else this.options.log(cancelled ? `Sign-in to ${provider} cancelled.` : `Sign-in to ${provider} failed: ${this.problem!.message}`)
-    // Pi is asked again either way: it is the only one who knows what is connected now.
-    await this.refresh().catch(() => this.set({ status: 'signed-out', ...(this.problem ? { problem: this.problem } : {}) }))
+  private async finish(attempt: number, provider: string, result: { ok: true } | { ok: false; error: unknown }, chat?: ChatLogin): Promise<void> {
+    if (this.attempt?.id !== attempt) return
+    // Pi can report a committed write after a late cancel. In that case the credential really changed.
+    const cancelled = !result.ok && this.attempt.controller.signal.aborted
+    this.asked = null
+    this.attempt.finishing = true
+    let outcome: ChatLoginResult['outcome'] = cancelled ? 'cancelled' : result.ok ? 'completed' : 'failed'
+    if (!result.ok && !cancelled) {
+      const problem = problemOf(result.error, provider)
+      this.problem = chat && problem.code === 'failed' ? { ...problem, message: 'Pi could not complete the sign-in. Try again.' } : problem
+    }
+    if (result.ok && !cancelled) this.options.log(`Signed in to ${provider}.`)
+    else this.options.log(cancelled ? `Sign-in to ${provider} cancelled.` : `Sign-in to ${provider} failed: ${this.problem?.message}`)
+
+    // Keep the same exclusive attempt through refresh, including after cancel or provider failure.
+    if (chat && outcome === 'completed') {
+      this.set({ status: 'signing-in', provider, chat: true, finishing: true, lines: ['Refreshing model access in this conversation…'] })
+      try {
+        await chat.refreshMain?.()
+        await this.refresh()
+      } catch {
+        outcome = 'refresh-failed'
+        this.problem = { code: 'failed', provider, message: 'Pi signed in, but Hobkin could not refresh model access. No message was resent.' }
+      }
+    } else {
+      await this.refresh().catch(() => {})
+    }
+    if (chat) this.chatLogin = { provider, ...(chat.failure ? { failure: chat.failure } : {}), outcome }
+    this.attempt = null
+    this.settle()
   }
 
   /** Something Pi asks the user, such as the address to paste when the browser could not reach the callback. */
   private ask(attempt: number, provider: ProviderAccess, prompt: PiAuthPrompt): Promise<string> {
     return new Promise((resolve, reject) => {
-      if (this.attempt?.id !== attempt) return reject(Error(CANCELLED))
+      if (this.attempt?.id !== attempt || this.attempt.finishing || this.attempt.controller.signal.aborted) return reject(Error(CANCELLED))
       // No key passes through the app. A sign-in that wants one is Pi's to run.
       if (prompt.type === 'secret') return reject(Error(`${provider.name}'s sign-in asked for a secret, which the app never takes. Set it up in Pi with /login ${provider.id}.`))
 
@@ -227,15 +262,17 @@ export class SignIn {
   }
 
   private note(attempt: number, event: PiAuthEvent): void {
-    if (this.attempt?.id !== attempt || this.state.status !== 'signing-in') return
+    if (this.attempt?.id !== attempt || this.attempt.finishing || this.attempt.controller.signal.aborted || this.state.status !== 'signing-in') return
 
     if (event.type === 'auth_url') {
       // The page to approve on opens by itself. The UI keeps the address for opening it again.
-      if (isWebAddress(event.url)) this.options.openUrl(event.url)
+      if (!isWebAddress(event.url)) return
+      this.options.openUrl(event.url)
       this.update(attempt, { authUrl: event.url, ...(event.instructions ? { instructions: withoutSecrets(event.instructions) } : {}) })
     } else if (event.type === 'device_code') {
+      if (!isWebAddress(event.verificationUri)) return
       this.update(attempt, { authUrl: event.verificationUri, lines: [...this.state.lines, `Enter the code ${event.userCode} on the page that opened.`] })
-    } else {
+    } else if (!this.state.chat) {
       this.update(attempt, { lines: [...this.state.lines, withoutSecrets(event.message)].slice(-20) })
     }
   }
@@ -248,7 +285,7 @@ export class SignIn {
 
   /** Backs out of the sign-in under way. Pi stores nothing. */
   cancel(): void {
-    if (!this.attempt) return
+    if (!this.attempt || this.attempt.finishing) return
     this.attempt.controller.abort()
     this.asked?.reject(Error(CANCELLED))
   }
@@ -259,6 +296,7 @@ export class SignIn {
     await (await this.pi()).logout(id)
     this.options.log(`Signed out of ${id}.`)
     this.problem = undefined
+    if (this.chatLogin?.provider === id) this.chatLogin = undefined
     await this.refresh()
     const stillConnected = this.models?.providers.find((entry) => entry.id === id)?.connected === true
     const message = stillConnected

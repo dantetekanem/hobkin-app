@@ -16,6 +16,7 @@ import { agentHarness, type ClaudeCodeHooks } from './claude-code/agents.ts'
 import { sharedPiDirections } from './claude-code/directions.ts'
 import type { RunFacts } from './claude-code/route.ts'
 import { CLIENT_TOOL } from './client-tool.ts'
+import { Unavailable } from './commands.ts'
 import { loadPiCodingAgent, type PiCodingAgent } from './pi.ts'
 import { applyHostTiers, readHostTiers, readGuardedHostTiers, type AgySlotOptions, type GuardedHostTiers, type TierGuard } from './tiers.ts'
 import { selectedTeamsSlotPackage } from './teams-slot-runtime.ts'
@@ -99,6 +100,7 @@ export async function usersFolders(real: boolean, loadPi: () => Promise<Pick<PiC
 /** Native RPC binding APIs, with the SDK setters retained for in-process sessions. */
 interface PiMainSession extends MainSession {
   modelCatalog?(): Promise<unknown>
+  refreshProviderAccess?(provider: string): Promise<void>
   apply?(choice: { model?: unknown; effort?: string }): Promise<import('hobkin/src/cli/settings.mjs').Binding>
   model?: { provider: string; id: string }
   thinkingLevel: string
@@ -594,6 +596,19 @@ export class HomeOwner {
     if (this.closed || !this.app) return
     this.snapshot = snapshot
     this.options.onChange()
+  }
+
+  /** Bind the refresh to the open main session, without stopping it, changing its model, or sending a message. */
+  mainProviderRefresh(provider: string): (() => Promise<void>) | undefined {
+    const session = this.main
+    if (!session) return undefined // Startup will read Pi's store when it opens.
+    const refresh = session.refreshProviderAccess?.bind(session)
+    if (!refresh) throw new Unavailable('This conversation has no supported provider refresh.')
+    return async () => {
+      if (this.main !== session || this.closed) throw new Unavailable('The conversation changed during sign-in.')
+      await refresh(provider)
+      if (this.main !== session || this.closed) throw new Unavailable('The conversation changed during sign-in.')
+    }
   }
 
   /** The lock is held while its holder refreshes it and still runs. hobkin takes over the lock of one that was killed. */

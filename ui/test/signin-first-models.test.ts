@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ModelsState, ProviderAccess } from '../../shared/protocol/models.ts'
+import type { SignInState } from '#shared/protocol/signin.ts'
 import { connectedLater } from '../src/features/signin/connect.ts'
 
 const provider = (id: string, connected: boolean): ProviderAccess => ({ id, name: id, connected })
@@ -28,4 +29,15 @@ test('a provider that turns connected without a model Pi lists for it is not the
   const keyOnly: ModelsState = { providers: [provider('anthropic', true), provider('openai-codex', true)], models: [{ id: 'm', provider: 'openai-codex', name: 'M', thinking: ['off'], contextWindow: null }] }
 
   assert.equal(connectedLater(none, { models: keyOnly }), 'openai-codex')
+})
+
+test('chat sign-in never chooses first models while access refreshes or once it completes', () => {
+  const chat: SignInState = { status: 'signing-in', provider: 'openai-codex', chat: true, finishing: true, lines: [] }
+  const completed: SignInState = { status: 'signed-in', chatLogin: { provider: 'openai-codex', outcome: 'completed' } }
+  const none = { models: slice([]) }
+  const codex = { models: slice(['openai-codex']) }
+
+  assert.equal(connectedLater({ ...none, signIn: chat }, { ...codex, signIn: chat }), null)
+  assert.equal(connectedLater({ ...none, signIn: chat }, { ...codex, signIn: completed }), null)
+  assert.equal(connectedLater({ ...none, signIn: { status: 'signing-in', provider: 'openai-codex', lines: [] } }, codex), 'openai-codex')
 })

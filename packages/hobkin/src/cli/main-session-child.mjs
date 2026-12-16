@@ -95,7 +95,7 @@ export function startMainSessionChild(payload, { startupTimeoutMs = 180000, onFa
   try { transport.sendControl(bootstrap); } catch (error) { ready.reject(error); }
   return Object.assign(transport, {
     ready: ready.promise,
-    metadata: async catalog => {
+    metadata: async (catalog, provider) => {
       await ready.promise;
       if (pending.size >= 16) throw Error('Main child metadata capacity exceeded.');
       const id = randomUUID();
@@ -114,6 +114,7 @@ export function startMainSessionChild(payload, { startupTimeoutMs = 180000, onFa
           sessionId: admitted.sessionId,
           sessionFile: bootstrap.file,
           catalog,
+          ...(provider === undefined ? {} : { provider }),
         });
         return await waiter.promise;
       } finally {
@@ -168,10 +169,11 @@ export function runMainSessionChild(channel = process, {
       };
       identity();
       metadata = async request => {
-        fields(request, ['type', 'version', 'id', 'sessionId', 'sessionFile', 'catalog']);
+        fields(request, ['type', 'version', 'id', 'sessionId', 'sessionFile', 'catalog', 'provider']);
         if (
           stopped || request.version !== 1 || !identityString(request.id) || request.sessionId !== admittedSessionId
           || request.sessionFile !== session.sessionFile || typeof request.catalog !== 'boolean'
+          || (request.provider !== undefined && (!request.catalog || typeof request.provider !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,99}$/i.test(request.provider)))
         ) throw Error('Main child metadata request changed.');
         const reply = {
           type: request.type,
@@ -183,7 +185,15 @@ export function runMainSessionChild(channel = process, {
         try {
           identity();
           services.assertMainInvariants();
-          if (request.catalog) {
+          if (request.provider !== undefined) {
+            // Chat sign-in needs to know if the captured Pi picked up its own provider store. Report no raw provider error.
+            try {
+              const refreshed = await session.modelRuntime.refresh({ allowNetwork: false, providers: [request.provider] });
+              if (refreshed?.aborted || refreshed?.errors?.has(request.provider)) throw Error('Provider refresh failed.');
+            } catch {
+              throw Error('The active Pi provider could not be refreshed.');
+            }
+          } else if (request.catalog) {
             try {
               await session.modelRuntime.refresh({ allowNetwork: false });
             } catch {

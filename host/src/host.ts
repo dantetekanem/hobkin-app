@@ -24,13 +24,14 @@ import type { TierSetting } from '#shared/tiers/tiers.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { offlineVerifier } from 'hobkin/src/cli/work/offline-readiness.mjs'
-import { nativeBrowserEnabled, setNativeBrowser } from 'hobkin/src/cli/config.mjs'
+import { loadConfig, nativeBrowserEnabled, setNativeBrowser } from 'hobkin/src/cli/config.mjs'
 import { verifyOfflineChecks } from 'hobkin/src/cli/work/offline-checks.mjs'
 import { nativeCheckoutRollback } from 'hobkin/src/cli/work/offline-native.mjs'
 import { guestChecks } from 'hobkin/src/cli/work/offline-mac.mjs'
 import type { RawData, WebSocket } from 'ws'
 import { CLOSE, PROTOCOL_VERSION, type ClientMessage, type HelloMessage, type HostMessage, type OwnerState } from '#shared/protocol/messages.ts'
-import type { RunSummary } from '#shared/protocol/snapshot.ts'
+import type { ChatMessage, RunSummary, WireSnapshot } from '#shared/protocol/snapshot.ts'
+import { canChatSignIn, latestChatAuthFailure } from '#shared/protocol/signin.ts'
 import { preOwnerSetupEpoch } from '#shared/protocol/setup-admission.ts'
 import { shownFacts } from '#shared/protocol/timings.ts'
 import type { StopExecutionArgs, StopExecutionReceipt } from '#shared/commands/registry.ts'
@@ -1204,6 +1205,49 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     onAntigravity: (run) => antigravityRuns.has(run as { harnessId?: unknown }),
   })
   const done = { ok: true } as const
+
+  const currentChatFailure = () => {
+    const snapshot = owner.snapshot
+    if (!snapshot || snapshot.busy === true || !Array.isArray(snapshot.messages)) return undefined
+    const failure = latestChatAuthFailure(snapshot.messages as ChatMessage[])
+    return failure && sync.shown().includes(failure.id) ? failure : undefined
+  }
+
+  /** Both entry points call Pi, even before a conversation opens. Neither can dispatch a model message. */
+  const startChatLogin = async (asked = '', expectedFailure?: string) => {
+    if (!live) throw new Unavailable('Chat sign-in is available in the live app.')
+    if (owner.held) throw new Unavailable(whyNotLive(owner.state))
+    let config = owner.app?.config
+    if (!config) {
+      try { config = loadConfig(root) }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Unavailable('Hobkin could not read the local model configuration.')
+      }
+    }
+    if (config?.launcher) throw new Unavailable('This Pi launcher manages its own sign-in. Sign in through that launcher.')
+    if (!signIn.models) await signIn.refresh().catch(() => { throw new Unavailable('Pi could not list its sign-in providers. Try again.') })
+    const failure = currentChatFailure()
+    if (expectedFailure && failure?.id !== expectedFailure) throw new Unavailable('That is no longer the latest failed reply.')
+    const model = (owner.snapshot as Pick<WireSnapshot, 'main'> | null)?.main?.model ?? config?.main.model
+    const primary = failure?.modelFailure.provider ?? model?.split('/')[0]
+    const providers = signIn.models?.providers.filter(canChatSignIn) ?? []
+    const selected = asked || primary || (providers.length === 1 ? providers[0]?.id : undefined)
+    const provider = providers.find(row => row.id === selected)?.id
+    if (!provider) {
+      if (!asked && !primary && providers.length) throw new Unavailable(`Choose a provider: /login ${providers.map(row => row.id).join(' or /login ')}.`)
+      throw new Unavailable('That provider has no supported browser sign-in here. Check Settings → Models.')
+    }
+    const matchingFailure = failure?.modelFailure.provider === provider ? failure.id : undefined
+    const refreshMain = owner.mainProviderRefresh(provider)
+    await signIn.start(provider, {
+      ...(matchingFailure ? { failure: matchingFailure } : {}),
+      ...(refreshMain ? { refreshMain } : {}),
+      ...(expectedFailure ? { atFailure: true, check: () => {
+        if (currentChatFailure()?.id !== expectedFailure) throw new Unavailable('That is no longer the latest failed reply.')
+      } } : {}),
+    })
+  }
+
   // Local backup of the home: automatic while this host runs, and on the user's word (never agent restore).
   let nativeRestoreGuard: ((duringPreparedRestore?: boolean) => boolean) | null = null
   const backups = new Backups({
@@ -1333,10 +1377,18 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       const accepted = await app.continueStopped(sentAt === undefined ? {} : { sentAt })
       return { id: accepted.id, queued: accepted.queued === true }
     },
-    'slash.list': async (asked) => ({ commands: await slash.list(owner.app, slashAgent(asked)) }),
-    'slash.run': ({ name, args = '', ...asked }) => {
+    'slash.list': async (asked) => {
+      const agent = slashAgent(asked)
+      const commands = await slash.list(owner.app, agent)
+      return { commands: !agent && live ? [{ name: '/login', description: 'sign in to a model provider', source: 'hobkin' as const, count: 0 }, ...commands.filter(command => command.name !== '/login')] : commands }
+    },
+    'slash.run': async ({ name, args = '', ...asked }) => {
       const agent = slashAgent(asked)
       if (agent) return slash.run(hobkin(), name, args.trim(), agent)
+      if (name === '/login') {
+        await startChatLogin(args.trim())
+        return { said: 'Complete the sign-in in your browser. No message was resent.' }
+      }
       return name === '/reset' ? owner.resetMain(() => slash.run(hobkin(), name, args.trim())) : slash.run(hobkin(), name, args.trim())
     },
     'avatar.wake': () => {
@@ -1422,6 +1474,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     },
     'signin.start': async ({ provider }) => {
       await signIn.start(provider)
+      return done
+    },
+    'signin.recover': async ({ failure }) => {
+      await startChatLogin('', failure)
       return done
     },
     'signin.answer': ({ prompt, value }) => {

@@ -10,8 +10,8 @@ export type TurnEvent =
   /** Nothing more follows by itself (`agent_settled`). */
   | { kind: 'settled'; aborted: boolean }
   | { kind: 'message-start'; role: string }
-  /** `stop` is Pi's stop reason for an assistant message, and `error` its error text. */
-  | { kind: 'message-end'; role: string; stop?: string; error?: string }
+  /** `stop` is Pi's stop reason. Raw provider errors stay in Pi. */
+  | { kind: 'message-end'; role: string; stop?: string }
   | { kind: 'text-start'; index: number }
   | { kind: 'text-delta'; index: number; delta: string }
   /** The block's full text, which replaces what the deltas built. */

@@ -76,6 +76,8 @@ export interface ChatMessage extends Partial<ShellFields> {
   content: string
   /** When it was said: an ISO date or milliseconds since the epoch. */
   at?: string | number
+  /** The final main reply failed authentication. The actual provider error never travels with this. */
+  modelFailure?: { kind: 'auth'; provider: string }
   /** Title of the report the message is about. */
   about?: string
   /** How many images the message carries. */

@@ -1,4 +1,5 @@
 import type { ModelsState, ProviderAccess } from '#shared/protocol/models.ts'
+import type { SignInState } from '#shared/protocol/signin.ts'
 
 /** The three ways in, in the order "Connect a model" shows them. */
 export const CONNECT_ROUTES = ['signIn', 'apiKey', 'cloud'] as const
@@ -55,7 +56,9 @@ export function connectSections({ providers }: ModelsState, routes: readonly Con
 }
 
 /** The models slice as the host last sent it, or null before it sent one. */
-type Seen = { models: ModelsState | null }
+type Seen = { models: ModelsState | null; signIn?: SignInState }
+
+const fromChat = (signIn?: SignInState) => signIn?.status === 'signing-in' && signIn.chat === true
 
 /**
  * The provider that just gave hobkin its first model Pi can use, so Connect a model was up for want of one: the first
@@ -63,6 +66,8 @@ type Seen = { models: ModelsState | null }
  * slice the host sends, which is where things stand.
  */
 export function connectedLater(before: Seen, now: Seen): string | null {
+  // Chat sign-in restores access, even when it happens to make the first usable model reappear.
+  if (fromChat(before.signIn) || fromChat(now.signIn)) return null
   if (!before.models || !now.models) return null
   if (before.models.models.length > 0 || now.models.models.length === 0) return null
 

@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import type { SignInState } from '#shared/protocol/signin.ts'
+import type { SlashCommand } from '#shared/protocol/slash.ts'
 import type { PiAuthInteraction } from '../src/pi.ts'
-import { withoutSecrets } from '../src/signin.ts'
+import { runCommand, type CommandHooks } from '../src/commands.ts'
+import { SignIn, withoutSecrets } from '../src/signin.ts'
+import { turnEventOf } from '../src/turn-relay.ts'
 import { afterTest, Client, FAKE_SECRETS, fakeModelAccess, hostFor, type FakeAccessOptions, type View } from './support.ts'
 
 const AUTH_URL = 'https://auth.openai.example/authorize?client_id=pi&state=public-state'
@@ -20,6 +23,79 @@ async function signInHost(t: TestContext, options: FakeAccessOptions = {}) {
 }
 
 const signingIn = (view: View) => view.signIn as Extract<SignInState, { status: 'signing-in' }>
+
+function latch() {
+  let resolve = () => {}
+  const promise = new Promise<void>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+// A deferred fake, never a real browser or provider. The two phases must use the same single-flight lock.
+test('chat login waits for user approval and the existing chat refresh, without a duplicate sign-in', async () => {
+  const browser = browserFlow()
+  const pi = fakeModelAccess({ stored: ['openai'], flow: browser.flow })
+  const refreshing = latch()
+  const release = latch()
+  const finished = latch()
+  const opened: string[] = []
+  const signIn = new SignIn({ access: async () => pi.access, keychain: false, log: () => {}, openUrl: (url) => void opened.push(url), onChange: () => {
+    if ('chatLogin' in signIn.state && signIn.state.chatLogin) finished.resolve()
+  } })
+  const failure = 'f'.repeat(64)
+  await signIn.start('openai', { failure, refreshMain: async () => { refreshing.resolve(); await release.promise } })
+  await assert.rejects(signIn.start('openai'), /already under way/)
+  assert.deepEqual(opened, [AUTH_URL])
+  assert.equal(signIn.state.status, 'signing-in')
+  browser.approve()
+  await refreshing.promise
+  assert.deepEqual(signIn.state, { status: 'signing-in', provider: 'openai', chat: true, finishing: true, lines: ['Refreshing model access in this conversation…'] })
+  await assert.rejects(signIn.start('openai'), /already under way/)
+  signIn.cancel()
+  release.resolve()
+  await finished.promise
+  assert.deepEqual(signIn.state, { status: 'signed-in', chatLogin: { provider: 'openai', failure, outcome: 'completed' } })
+  await assert.rejects(signIn.start('openai', { failure, atFailure: true }), /already repaired/i)
+  assert.deepEqual(pi.logins, ['openai'])
+})
+
+test('a late cancel cannot hide a provider write that already committed', async () => {
+  const committed = latch()
+  const completed = latch()
+  const finished = latch()
+  const pi = fakeModelAccess({ stored: ['openai'], flow: async () => { committed.resolve(); await completed.promise } })
+  let refreshed = false
+  const signIn = new SignIn({ access: async () => pi.access, keychain: false, log: () => {}, openUrl: () => {}, onChange: () => {
+    if ('chatLogin' in signIn.state && signIn.state.chatLogin) finished.resolve()
+  } })
+  await signIn.start('openai', { refreshMain: async () => { refreshed = true } })
+  await committed.promise
+  signIn.cancel()
+  completed.resolve()
+  await finished.promise
+  assert.equal(refreshed, true)
+  assert.equal(signIn.state.status === 'signed-in' && signIn.state.chatLogin?.outcome, 'completed')
+})
+
+test('chat sign-in and callback answers are window-only and bypass integration hooks', async () => {
+  let dispatches = 0
+  const run = () => { dispatches++; return { ok: true } }
+  const hooks: CommandHooks = { from: 'window', before: async () => { throw Error('sign-in reached an integration') }, after: () => { throw Error('sign-in result reached an integration') } }
+  const handlers = { 'signin.recover': run, 'slash.run': run, 'signin.answer': run }
+  for (const [name, args] of [
+    ['signin.recover', { failure: 'f'.repeat(64) }],
+    ['slash.run', { name: '/login', args: 'openai' }],
+    ['signin.answer', { prompt: 'active', value: REDIRECT }],
+  ] as const) {
+    assert.equal((await runCommand(handlers, name, args)).ok, false)
+    assert.equal((await runCommand(handlers, name, args, hooks)).ok, true)
+  }
+  assert.equal(dispatches, 3)
+})
+
+test('turn messages never forward the raw provider failure to the window', () => {
+  assert.deepEqual(turnEventOf({ type: 'message_end', message: { role: 'assistant', stopReason: 'error', errorMessage: '401 fixture-private-value' } }),
+    { kind: 'message-end', role: 'assistant', stop: 'error' })
+})
 
 /** A flow that shows the page to approve on, then waits for the browser's answer or a pasted address, as Pi's ChatGPT sign-in does. */
 function browserFlow() {
@@ -49,6 +125,52 @@ function browserFlow() {
   }
   return { flow, approve, pasted }
 }
+
+test('main /login works before the owner or model starts, and stale failure actions cannot sign in', async (t) => {
+  const started = latch()
+  const opened: string[] = []
+  const pi = fakeModelAccess({ flow: async (_provider, { signal, notify }) => {
+    notify({ type: 'auth_url', url: AUTH_URL })
+    started.resolve()
+    await new Promise<never>((_resolve, reject) => signal?.addEventListener('abort', () => reject(Error('cancelled')), { once: true }))
+  } })
+  const host = await hostFor(t, { live: true, access: async () => pi.access, openUrl: url => void opened.push(url) })
+  const client = await Client.connect(host)
+  afterTest(t, () => client.close())
+  await client.until(view => view.signIn?.status === 'signed-out', 'no available model')
+  assert.ok((await client.run<{ commands: SlashCommand[] }>('slash.list')).commands.some(command => command.name === '/login'))
+  assert.equal((await client.command('signin.recover', { failure: 'f'.repeat(64) })).ok, false)
+  assert.equal((await client.command('slash.run', { name: '/login', args: 'google' })).ok, false)
+  assert.equal(pi.logins.length, 0)
+  await client.run('slash.run', { name: '/login', args: 'openai' })
+  await started.promise
+  assert.equal(signingIn(client.view).chat, true)
+  assert.deepEqual(opened, [AUTH_URL])
+  assert.equal((await client.command('slash.run', { name: '/login', args: 'openai' })).ok, false)
+  await client.run('signin.cancel')
+  const state = (await client.until(view => view.signIn?.status === 'signed-out' && view.signIn.chatLogin?.outcome === 'cancelled', 'cancelled sign-in')).signIn
+  assert.deepEqual(state, { status: 'signed-out', chatLogin: { provider: 'openai', outcome: 'cancelled' } })
+  assert.deepEqual(pi.logins, ['openai'])
+  assert.equal(pi.store.size, 0)
+  assert.deepEqual(client.view.messages, [])
+  assert.deepEqual(client.view.turns, [])
+})
+
+test('a chat login reports refresh failure without disclosing Pi errors or retrying', async () => {
+  const finished = latch()
+  const pi = fakeModelAccess({ stored: ['openai'] })
+  const log: string[] = []
+  const signIn = new SignIn({ access: async () => pi.access, keychain: false, log: line => void log.push(line), openUrl: () => {}, onChange: () => {
+    if ('chatLogin' in signIn.state && signIn.state.chatLogin) finished.resolve()
+  } })
+  await signIn.start('openai', { refreshMain: async () => { throw Error('fixture-private-value') } })
+  await finished.promise
+  assert.equal(signIn.state.status, 'signed-in')
+  assert.equal(signIn.state.chatLogin?.outcome, 'refresh-failed')
+  assert.match(signIn.state.problem?.message ?? '', /No message was resent/)
+  assert.doesNotMatch(JSON.stringify([signIn.state, log]), /fixture-private-value/)
+  assert.deepEqual(pi.logins, ['openai'])
+})
 
 test('reports signed out when no model is available', async (t) => {
   const { client, status } = await signInHost(t)

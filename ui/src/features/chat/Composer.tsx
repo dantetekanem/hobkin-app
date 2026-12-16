@@ -13,7 +13,9 @@ import { cn } from '@/lib/utils.ts'
 import { AttachButton, AttachmentTray } from './AttachmentTray.tsx'
 import { availabilityOf } from './availability.ts'
 import { canSendDraft, useChat } from './chat-store.ts'
+import { chatLoginAvailable, chatLoginIn } from './chat-login.ts'
 import { ChatAvatar } from './ChatAvatar.tsx'
+import { ChatLoginStrip } from './ChatLoginStrip.tsx'
 import { composerKey, type ComposerKeyAction } from './composer-keys.ts'
 import { PromptEditor } from './PromptEditor.tsx'
 import { useReportReply } from '@/features/reports/reply.ts'
@@ -86,7 +88,11 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
   const execution = useExecution()
   const stopping = main !== undefined && execution.pending[executionKey(main, 'stop')] === true
   const dictating = useDictating('main')
-  const canSend = !dictating && ready && canSendDraft({ text, attachments })
+  const loginAvailable = useHost(chatLoginAvailable)
+  const screen = useView((state) => state.screen)
+  const writable = ready || loginAvailable
+  const login = chatLoginIn(text)
+  const canSend = !dictating && (login !== null || (ready && canSendDraft({ text, attachments })))
   // What the user sent that waits for the running turn, shown above the input until the model reads it.
   const queued = useMemo(() => sent.flatMap((entry) => (entry.queue ? [{ key: String(entry.id), queue: entry.queue, text: entry.text || imagesLine(entry.images ?? 0) }] : [])), [sent])
   // The last turn is one the user stopped and nothing has started since, so Enter in an empty message continues it.
@@ -177,8 +183,9 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
       change({ type: 'editor-toggled' })
       return used()
     }
-    // While the list of commands is open its keys come first. A key the list has no use for keeps its usual meaning.
-    if (list && plain && !event.shiftKey && SLASH_KEYS.includes(event.key) && slashKey(event.key as SlashKey)) return used()
+    // A fully typed /login is reserved even before the command list loads, and may never select another command.
+    // Otherwise, the open list's unmodified keys take precedence over the send shortcuts.
+    if (list && plain && !event.shiftKey && (event.key !== 'Enter' || !login) && SLASH_KEYS.includes(event.key) && slashKey(event.key as SlashKey)) return used()
     // The frame leaves Tab to an open list, so with nothing to complete it must not walk the keyboard out of the input.
     if (list && event.key === 'Tab') return used()
 
@@ -239,6 +246,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
 
   return (
     <div className="shrink-0 pb-2">
+      <ChatLoginStrip screen={screen} />
       {/* Two columns on four rows. A tip runs across both. Under it, beside hobkin's face and from the top: what waits
           for the turn, the line that says what hobkin is doing, and the input. That line is always just above the
           input, and its row is always there, so the input never moves for it. The face stands in the input's row and
@@ -275,7 +283,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
                   ref={input}
                   data-chat-draft-target="main:main"
                   data-dictation={ready ? 'main' : undefined}
-                  data-chat-draft-writable={ready}
+                  data-chat-draft-writable={writable}
                   value={text}
                   onChange={(event) => change({ type: 'typed', text: event.target.value })}
                   onKeyDown={onKeyDown}
@@ -284,18 +292,18 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
                   onPointerDown={() => useView.getState().closeAgentCanvas()}
                   rows={1}
                   // Not `disabled`: the input is home for the keyboard, so it keeps the focus even when nothing can be sent.
-                  readOnly={!ready}
-                  aria-disabled={!ready}
+                  readOnly={!writable}
+                  aria-disabled={!writable}
                   aria-label="Message hobkin"
                   // One line always. Why nothing can be sent is said once, in the status line above.
-                  placeholder={dropping ? 'Drop the image to attach it' : report ? (report.kind === 'routine' ? 'Ask about this routine' : report.kind === 'item' ? 'Ask about this item' : 'Ask about this report') : 'Message hobkin'}
+                  placeholder={dropping ? 'Drop the image to attach it' : report ? (report.kind === 'routine' ? 'Ask about this routine' : report.kind === 'item' ? 'Ask about this item' : 'Ask about this report') : !ready && loginAvailable ? 'Type /login to sign in' : 'Message hobkin'}
                   // While the list of commands is open the input is its combobox, which is also how the frame
                   // knows to leave Tab to the list.
                   {...(list ? { role: 'combobox', 'aria-expanded': true, 'aria-controls': listId, 'aria-autocomplete': 'list' as const } : {})}
                   aria-activedescendant={list && list.selected !== null ? slashRowId(listId, list.selected) : undefined}
                   className={cn(
                     'scroll-quiet min-h-8 min-w-0 flex-1 resize-none self-center bg-transparent pt-[7px] pb-px pl-1 text-[15px] leading-snug outline-none placeholder:text-muted-foreground',
-                    !ready && 'cursor-default',
+                    !writable && 'cursor-default',
                   )}
                   style={{ maxHeight: MAX_INPUT_HEIGHT }}
                 />

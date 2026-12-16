@@ -2617,36 +2617,42 @@ const refused = {
   role: 'assistant',
   content: [],
   stopReason: 'error',
-  errorMessage: '401: {"message":"Authentication Fails, Your api key: ****0000 is invalid","type":"authentication_error"}',
+  errorMessage: '401: {"message":"The OAuth request was refused (fixture-private-value)","code":"refresh_token_reused"}',
+  provider: 'openai-codex',
   timestamp: 2,
 };
 
-test('a turn the model refused says why in Chat, and how to sign in again', async t => {
+test('a main authentication failure projects only a public recovery target and fixed copy', async t => {
   const h = fixture(t);
   const app = await h.openApp({ intervalMs: 60000 });
   t.after(() => app.close());
-  app.runtime.messages = () => [{ role: 'user', content: 'Hello', timestamp: 1 }, refused];
-
-  const { content } = (await app.refresh()).messages.at(-1);
-
-  assert.match(content, /Authentication Fails, Your api key: \*\*\*\*0000 is invalid/);
-  assert.match(content, /\/login in `pi`/);
-  assert.doesNotMatch(content, /authentication_error/);
+  for (const errorMessage of [refused.errorMessage, 'The authentication token has expired. fixture-private-value']) {
+    app.runtime.messages = () => [{ role: 'user', content: 'Hello', timestamp: 1 }, { ...refused, errorMessage }];
+    const failure = (await app.refresh()).messages.at(-1);
+    assert.match(failure.content, /sign-in/i);
+    assert.deepEqual(failure.modelFailure, { kind: 'auth', provider: 'openai-codex' });
+    assert.doesNotMatch(JSON.stringify(failure), /fixture-private-value|refresh_token_reused/);
+  }
 });
 
-test('a failure that is not about signing in does not send anyone to sign in', async t => {
+test('network, quota and permission failures do not offer sign-in', async t => {
   const h = fixture(t);
   const app = await h.openApp({ intervalMs: 60000 });
   t.after(() => app.close());
-  app.runtime.messages = () => [{ ...refused, errorMessage: 'Connection reset by peer' }];
-
-  const { content } = (await app.refresh()).messages.at(-1);
-
-  assert.match(content, /Connection reset by peer/);
-  assert.doesNotMatch(content, /\/login/);
+  for (const [errorMessage, text] of [
+    ['Connection reset by peer', /connect/i],
+    ['fetch failed: Socket closed before a response', /connect/i],
+    ['429: Quota reached. Reconnect if your credentials changed.', /usage limit/i],
+    ['403: Access to this model is restricted', /model did not answer/i],
+  ]) {
+    app.runtime.messages = () => [{ ...refused, errorMessage }];
+    const row = (await app.refresh()).messages.at(-1);
+    assert.match(row.content, text);
+    assert.equal(row.modelFailure, undefined);
+  }
 });
 
-test("a failure whose message is JSON, or JSON inside JSON as Gemini's are, shows the provider's own words", async t => {
+test('unknown nested provider errors do not disclose request or credential details', async t => {
   const h = fixture(t);
   const app = await h.openApp({ intervalMs: 60000 });
   t.after(() => app.close());
@@ -2657,7 +2663,7 @@ test("a failure whose message is JSON, or JSON inside JSON as Gemini's are, show
 
     const { content } = (await app.refresh()).messages.at(-1);
 
-    assert.equal(content, `The model did not answer: ${words}`, errorMessage);
+    assert.equal(content, 'The model did not answer.');
   }
 });
 
@@ -2668,10 +2674,9 @@ test('a failure Pi retried past stays out of Chat', async t => {
   const answer = { role: 'assistant', content: [{ type: 'text', text: 'Hello.' }], stopReason: 'stop', timestamp: 3 };
   app.runtime.messages = () => [refused, answer];
 
-  const contents = (await app.refresh()).messages.map(message => message.content);
-
-  assert.equal(contents.some(content => content.includes('Authentication Fails')), false);
-  assert.ok(contents.includes('Hello.'));
+  const messages = (await app.refresh()).messages;
+  assert.equal(messages.some(message => message.modelFailure), false);
+  assert.ok(messages.some(message => message.content === 'Hello.'));
 });
 
 const clipboardWith = bytes => ({ getFilePaths: async () => null, getImage: async () => bytes, getText: async () => null });

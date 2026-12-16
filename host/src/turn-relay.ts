@@ -31,7 +31,7 @@ function blockEvent(update: Record<string, unknown>): TurnEvent | null {
  * Pi's events are listed in its `docs/json.md`. Whole messages, tool arguments and tool results stay in the host.
  */
 export function turnEventOf(event: PiSessionEvent): TurnEvent | null {
-  const message = (event.message ?? {}) as { role?: unknown; stopReason?: unknown; errorMessage?: unknown }
+  const message = (event.message ?? {}) as { role?: unknown; stopReason?: unknown }
   switch (event.type) {
     case 'agent_start':
       return { kind: 'start' }
@@ -46,7 +46,6 @@ export function turnEventOf(event: PiSessionEvent): TurnEvent | null {
         kind: 'message-end',
         role: text(message.role),
         ...(typeof message.stopReason === 'string' ? { stop: message.stopReason } : {}),
-        ...(typeof message.errorMessage === 'string' ? { error: message.errorMessage.slice(0, 500) } : {}),
       }
     case 'message_update':
       return blockEvent((event.assistantMessageEvent ?? {}) as Record<string, unknown>)
