@@ -1,6 +1,6 @@
-import { AnimatePresence, motion } from 'motion/react'
+import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { Check, ChevronDown } from 'lucide-react'
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type RefObject } from 'react'
+import { memo, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type RefObject } from 'react'
 import { inOverlay } from '@/app/key-page.ts'
 import { holdStill, useStill } from '@/app/still.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
@@ -213,7 +213,28 @@ const STATE_WORDS: Record<TaskState, string> = { done: 'done', now: 'in progress
  */
 const Panel = memo(function Panel({ id, tasks, progress, still }: { id: string; tasks: readonly AgentTask[]; progress: TaskProgress; still: boolean }) {
   const outer = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLOListElement>(null)
   const room = useRoom(outer)
+  const present = useIsPresent()
+  const ready = present && room !== undefined
+  const showActive = useEffectEvent(() => {
+    const element = list.current
+    if (!element) return
+    const active = tasks.find((task) => task.state === 'now')
+    const row = active && Array.from(element.querySelectorAll<HTMLElement>('[data-task-id]'))
+      .find((item) => item.dataset.taskId === active.id)
+    // Layout offsets do not include the panel and row entrance transforms.
+    const height = element.clientHeight
+    const context = row ? Math.max(0, (height - row.offsetHeight) / 2) : 0
+    const top = row ? row.offsetTop - context : 0
+    element.scrollTop = Math.max(0, Math.min(top, element.scrollHeight - height))
+  })
+  // Wait for the height cap, then position once before paint. Presence also changes if the panel reopens during exit.
+  // New tasks and later size measurements must not override the reader's scroll position.
+  useLayoutEffect(() => {
+    if (ready) showActive()
+  }, [ready])
+
   const tint = useId()
   const rows: ReactElement[] = []
   const idWidth = tasks.reduce((widest, task) => Math.max(widest, task.id.length), 1)
@@ -251,10 +272,11 @@ const Panel = memo(function Panel({ id, tasks, progress, still }: { id: string; 
           <Kbd className="ml-auto">⌃⌥T</Kbd>
         </div>
         <motion.ol
+          ref={list}
           layoutScroll
           tabIndex={0}
           aria-label="The agent's tasks, in the order they run"
-          className="scroll-quiet min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2 outline-none focus-visible:[box-shadow:inset_0_0_0_2px_var(--hb-focus)]"
+          className="scroll-quiet relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2 outline-none focus-visible:[box-shadow:inset_0_0_0_2px_var(--hb-focus)]"
         >
           <AnimatePresence initial={false} mode="popLayout">
             {rows}
@@ -275,6 +297,7 @@ function rowOf(task: AgentTask, index: number, tint: string | undefined, idWidth
   return (
     <motion.li
       key={task.id}
+      data-task-id={task.id}
       layout={still ? false : 'position'}
       transition={{ layout: spring.sheet }}
       initial={holdStill({ opacity: 0, transform: 'translateY(8px)' }, still)}
