@@ -128,6 +128,10 @@ function applyState(state: HostState, message: StateMessage): HostState {
   const base: Pick<HostState, 'snapshot' | 'messages'> = message.reset ? { snapshot: {}, messages: [] } : state
   const snapshot: WireSnapshot = { ...base.snapshot, ...message.set }
   for (const key of message.unset ?? []) delete snapshot[key]
+  if (message.reportEdit && Array.isArray(snapshot.reports)) {
+    const { from, remove, rows } = message.reportEdit
+    snapshot.reports = snapshot.reports.slice(0, from).concat(rows, snapshot.reports.slice(from + remove))
+  }
   // The host sends every run's pulse anew with each publish. A pulse that says the same keeps its object, so a run's
   // working line draws again only for its own pulse.
   if (message.set?.pulses !== undefined) snapshot.pulses = keepSame(base.snapshot.pulses, message.set.pulses)

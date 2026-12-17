@@ -94,6 +94,8 @@ export interface StateMessage {
   set?: WireSnapshot
   /** Keys that left the snapshot. */
   unset?: string[]
+  /** On an ordered connection reading reports, replace this span of the previous filtered list. Resets always use set. */
+  reportEdit?: { from: number; remove: number; rows: unknown[] }
   /** Changes to the conversation. */
   messages?: MessageOp[]
   /** Changes to the jobs' activity (`jobActivity`), a job and an entry at a time. A host from before this sends the whole key in `set`. */

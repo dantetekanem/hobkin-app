@@ -117,7 +117,7 @@ export class HostConnection {
     const create = this.options.createSocket ?? ((url: string) => new WebSocket(url) as SocketLike)
     // What this window reads: a host from before ignores it and sends every feed whole.
     const factory = this.options.createUiDrive
-    const socket = create(`${address.url}/?token=${encodeURIComponent(address.token)}&${READS_PARAM}=tails,extend${factory ? '&ui=1' : ''}`)
+    const socket = create(`${address.url}/?token=${encodeURIComponent(address.token)}&${READS_PARAM}=tails,extend,reports${factory ? '&ui=1' : ''}`)
     this.revokeUiDrive?.()
     this.confirmed = null
     this.socket = socket

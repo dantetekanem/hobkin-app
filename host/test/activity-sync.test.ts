@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { MAIN_ACTIVITY, resetActivity, tailOf, type ActivityEntry } from '#shared/protocol/activity.ts'
 import type { StateMessage } from '#shared/protocol/messages.ts'
 import { applyHostMessage, initialHostState } from '../../ui/src/lib/host/state.ts'
+import { reportSnapshot } from 'hobkin/src/cli/reports.mjs'
 import { ActivityKeeper } from '../src/activity.ts'
 import { StateSync } from '../src/state-sync.ts'
 import { readsOf, Windows } from '../src/windows.ts'
@@ -177,6 +178,68 @@ function windowSocket() {
 }
 
 const READS = '/?token=t&reads=tails,extend'
+
+test('one changed report travels alone to supporting windows, with other changes in the same frame', () => {
+  const sync = new StateSync({ owner, signIn, models: null })
+  const windows = new Windows({ sync })
+  const rows = Array.from({ length: 1500 }, (_, i) => ({ id: String(i), body: 'Checked '.repeat(500) }))
+  const publish = (busy: boolean) => windows.publish({ owner, signIn, models: null, snapshot: { busy, reports: reportSnapshot(rows) } })
+  publish(false)
+  const old = windowSocket()
+  const tails = windowSocket()
+  const current = windowSocket()
+  windows.open(old.socket, readsOf(undefined))
+  windows.open(tails.socket, readsOf(READS))
+  const base = applyHostMessage(initialHostState, windows.open(current.socket, readsOf(READS + ',reports')))
+  const previous = base.snapshot.reports as typeof rows
+  rows[712]!.body = 'Updated '.repeat(500)
+  publish(true)
+  const message = current.last()
+  assert.ok(current.sent[0]!.length < 5000, 'the changed row, not six megabytes of reports')
+  assert.deepEqual(message.set, { busy: true })
+  const after = applyHostMessage(base, message)
+  assert.deepEqual(after.snapshot.reports, rows)
+  assert.equal((after.snapshot.reports as typeof rows)[711], previous[711])
+  assert.notEqual(previous[712]!.body, rows[712]!.body)
+  for (const legacy of [old, tails]) {
+    assert.deepEqual(legacy.last().set?.reports, rows)
+    assert.equal(legacy.last().rev, message.rev)
+  }
+  const fresh = windows.open(windowSocket().socket, readsOf(READS + ',reports'))
+  assert.deepEqual(fresh.set?.reports, rows)
+  publish(true)
+  assert.equal(current.sent.length, 1, 'a fresh but equal snapshot is silent')
+})
+
+test('report edits use filtered positions, keep mutable history detached and reset at an owner change', () => {
+  const sync = new StateSync({ owner, signIn, models: null })
+  const windows = new Windows({ sync })
+  const client = windowSocket()
+  const rows = [{ id: 'a', body: 'First' }, { id: 'b', body: 'Nothing new.' }, { id: 'c', body: 'Last' }]
+  const publish = () => windows.publish({ owner, signIn, models: null, snapshot: { reports: rows } })
+  publish()
+  let state = applyHostMessage(initialHostState, JSON.parse(JSON.stringify(windows.open(client.socket, readsOf('/?reads=reports')))))
+  const check = () => {
+    const count = client.sent.length
+    publish()
+    assert.equal(client.sent.length, count + 1)
+    assert.equal(client.last().set?.reports, undefined)
+    state = applyHostMessage(state, client.last())
+    assert.deepEqual(state.snapshot.reports, sync.full().set?.reports)
+  }
+  rows[1]!.body = 'New finding'
+  check()
+  rows[1]!.body = 'Revised finding'
+  check()
+  rows[1]!.body = 'Nothing new.'
+  check()
+  rows.unshift({ id: 'd', body: 'Latest' })
+  check()
+  windows.publish({ owner: { state: 'opening' }, signIn, models: null, snapshot: { reports: rows } })
+  assert.ok(client.last().reset)
+  assert.deepEqual(client.last().set?.reports, [rows[0], rows[1], rows[3]])
+})
+
 const long = (job: string) => Array.from({ length: 1000 }, (_, index) => read(`${job}-${index}`, 'export const value = 1\n'.repeat(20)))
 const busy = (jobActivity: Record<string, ActivityEntry[]>) => ({ owner, signIn, models: null, snapshot: { busy: true, jobActivity } })
 const quiet = () => () => {}

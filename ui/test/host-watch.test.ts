@@ -74,7 +74,7 @@ test('a window says what it reads in its address, and a host from before never h
   connection.start()
   await settle()
   const [socket] = sockets
-  assert.equal(new URL(socket!.url).searchParams.get('reads'), 'tails,extend')
+  assert.equal(new URL(socket!.url).searchParams.get('reads'), 'tails,extend,reports')
 
   watched.hold('r1')
   socket!.receive(hello())

@@ -2,17 +2,19 @@ import { diffActivity, sameEntry, tailOf, type ActivityEntry, type ActivityStep,
 import { READS_PARAM, type StateMessage } from '#shared/protocol/messages.ts'
 import type { HostFacts, StateSync } from './state-sync.ts'
 
-/** What a window says it reads, in its socket address (`?reads=tails,extend`). A window from before says nothing and reads every feed whole. */
+/** What a window says it reads, in its socket address (`?reads=tails,extend,reports`). A window from before says nothing and reads every feed whole. */
 export interface Reads {
   /** Jobs it does not watch come as their tails (`tailOf`). */
   tails: boolean
   /** Words and output that only grew come as what was added (`extend` steps). */
   extend: boolean
+  /** A report change may replace only a span of the filtered list. */
+  reports?: boolean
 }
 
 export function readsOf(url: string | undefined): Reads {
   const said = new URL(url ?? '/', 'http://127.0.0.1').searchParams.get(READS_PARAM)?.split(',') ?? []
-  return { tails: said.includes('tails'), extend: said.includes('extend') }
+  return { tails: said.includes('tails'), extend: said.includes('extend'), reports: said.includes('reports') }
 }
 
 /** The part of a socket the windows use. */
@@ -37,7 +39,7 @@ class ActivityView {
   private readonly sentAt = new Map<string, number>()
   /** When the tail held back soonest is due, or null when none waits. */
   due: number | null = null
-  private readonly reads: Reads
+  readonly reads: Reads
   private readonly now: () => number
 
   constructor(reads: Reads, now: () => number) {
@@ -146,7 +148,7 @@ export class Windows {
 
   /** A window that connected: the state it starts from. One that reads tails starts with every job's tail. */
   open(socket: WindowSocket, reads: Reads): StateMessage {
-    if (!reads.tails && !reads.extend) {
+    if (!reads.tails && !reads.extend && !reads.reports) {
       this.views.set(socket, null)
       return this.sync.full()
     }
@@ -166,16 +168,25 @@ export class Windows {
    */
   publish(facts: HostFacts): void {
     const open = [...this.views].filter(([socket]) => socket.readyState === socket.OPEN)
-    const message = this.sync.update(facts, { activity: open.some(([, view]) => view === null) })
+    const edits = open.some(([, view]) => view?.reads.reports)
+    const message = this.sync.update(facts, { activity: open.some(([, view]) => view === null), edits })
     const { activity: _whole, ...rest } = message ?? { type: 'state' as const, rev: this.sync.revision() }
+    // All windows advance together, but a window opened before report edits still needs the full key.
+    let legacy = message
+    let oldRest = rest
+    if (message?.reportEdit && open.some(([, view]) => !view?.reads.reports)) {
+      const { reportEdit: _edit, ...other } = rest
+      oldRest = { ...other, set: { ...other.set, reports: this.sync.full({ activity: false }).set?.reports } }
+      legacy = message.activity ? { ...oldRest, activity: message.activity } : oldRest
+    }
     let encoded: string | null = null
     for (const [socket, view] of open) {
       if (!view) {
-        if (message) socket.send((encoded ??= JSON.stringify(message)))
+        if (legacy) socket.send((encoded ??= JSON.stringify(legacy)))
         continue
       }
       if (message?.reset) view.forget()
-      this.send(socket, rest, view.steps(this.sync.activityNow()))
+      this.send(socket, view.reads.reports ? rest : oldRest, view.steps(this.sync.activityNow()))
     }
     this.schedule()
   }

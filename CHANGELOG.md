@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.11 — 2026-12-17
+
+- Report edits send only the changed span to compatible windows instead of the full report history. Words due to appear in a streaming reply no longer wait for an extra timer.
+
 ## 0.6.10 — 2026-12-17
 
 - Long conversations open faster. While a reply streams, Hobkin reuses finished turns and unchanged reports instead of rebuilding them for each update.

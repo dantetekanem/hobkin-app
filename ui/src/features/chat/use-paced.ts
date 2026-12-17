@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 /** The least time between two changes of text being written on screen. A word slower than this shows as soon as it is whole. */
 export const CADENCE_MS = 100
@@ -32,30 +32,31 @@ export function usePaced(
 ): string {
   const catchUp = (all: string) => (initial ? initial(all) : settle(all, next))
   const [shown, setShown] = useState(() => (live ? catchUp(text) : text))
-  const last = useRef(0)
-  const latest = useRef({ text, live, catchUp })
-  latest.current = { text, live, catchUp }
+  const last = useRef(-Infinity)
   const hidden = useRef(false)
-
-  // A kept page hidden by <Activity mode="hidden"> pauses effects while text keeps arriving; jump straight to everything
-  // already received before paint when it becomes visible again.
-  useLayoutEffect(() => {
-    if (hidden.current && latest.current.live) {
-      hidden.current = false
-      setShown(latest.current.catchUp(latest.current.text))
-    }
-    return () => {
-      hidden.current = true
-    }
+  useLayoutEffect(() => () => {
+    hidden.current = true
   }, [])
 
   const target = live ? next(text, shown) : text
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // A kept page's layout effects resume together. Catch up once, not one queued step at a time.
+    if (hidden.current) {
+      hidden.current = false
+      last.current = -Infinity
+      if (live) setShown(catchUp(text))
+      return
+    }
     if (!live || target === shown) return
-    const timer = setTimeout(() => {
+    const reveal = () => {
       last.current = performance.now()
       setShown(target)
-    }, Math.max(0, last.current + CADENCE_MS - performance.now()))
+    }
+    // A host batch is often already one cadence apart. Don't wait another task (and paint)
+    // when it is ready. Faster arrivals still share the deadline of the last visible step.
+    const wait = last.current + CADENCE_MS - performance.now()
+    if (wait <= 0) return reveal()
+    const timer = setTimeout(reveal, Math.ceil(wait))
     return () => clearTimeout(timer)
   }, [live, target, shown])
   return live ? shown : text

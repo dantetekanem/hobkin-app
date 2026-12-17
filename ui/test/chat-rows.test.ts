@@ -164,6 +164,42 @@ function changing(first: string) {
   }
 }
 
+test('a safe word that is due appears before a timer, even at startup; bursts still share a deadline', async () => {
+  let now = 12
+  mock.method(performance, 'now', () => now)
+  const { usePaced } = await import('../src/features/chat/use-paced.ts')
+  const { nextReveal, revealedNow } = await import('../src/features/chat/stream-buffer.ts')
+  const words = changing('')
+  const writing = changing('yes')
+  const shown: string[] = []
+  function Step() {
+    shown.push(usePaced(words.use(), writing.use() === 'yes', (text, seen) => nextReveal(text, seen, false), revealedNow))
+    return null
+  }
+  const mounted = await mountCounting(() => createElement(Step))
+  await mounted.change(() => words.set('First **bo'))
+  assert.equal(shown.at(-1), 'First', 'show the safe prefix with the incoming render')
+  const advance = (ms: number) => mounted.change(() => {
+    now += ms
+    mock.timers.tick(ms)
+  })
+  await advance(40)
+  await mounted.change(() => words.set('First **bold** '))
+  await advance(59)
+  await mounted.change(() => words.set('First **bold** word '))
+  assert.equal(shown.at(-1), 'First')
+  await advance(1)
+  assert.equal(shown.at(-1), 'First **bold** word')
+  await advance(100)
+  await mounted.change(() => words.set('First **bold** word again '))
+  assert.equal(shown.at(-1), 'First **bold** word again', 'no zero-delay timer at the deadline')
+  await mounted.change(() => words.set('First **bold** word again now '))
+  await mounted.change(() => writing.set('no'))
+  await advance(200)
+  assert.equal(shown.at(-1), words.value)
+  await mounted.unmount()
+})
+
 test("the agent page's streaming step shows its words at most ten times a second", async () => {
   let now = 1000
   mock.method(performance, 'now', () => now)

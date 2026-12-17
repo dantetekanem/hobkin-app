@@ -38,6 +38,18 @@ const activityOf = (snapshot: HobkinSnapshot | null): JobActivity => {
   return Array.isArray(snapshot?.mainActivity) ? { ...jobs, [MAIN_ACTIVITY]: snapshot.mainActivity } : jobs
 }
 
+/** Compare the JSON actually sent, not ids or row references: mutable inputs can change in place.
+ * Keep the common ends, including when filtering a quiet report inserted or removed a row. */
+function reportChange(before: string[], after: string[], rows: unknown[]): StateMessage['reportEdit'] {
+  const common = Math.min(before.length, after.length)
+  let from = 0
+  while (from < common && before[from] === after[from]) from++
+  let tail = 0
+  while (tail < common - from && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++
+  if (!from && !tail) return undefined // Nothing to reuse: the whole list is smaller.
+  return { from, remove: before.length - from - tail, rows: rows.slice(from, after.length - tail) }
+}
+
 const reportRows = new WeakMap<unknown[], readonly unknown[]>()
 
 function wireReports(list: unknown[]): readonly unknown[] {
@@ -166,7 +178,7 @@ export interface HostFacts {
  */
 export class StateSync {
   private rev = 0
-  private sent = new Map<string, string>()
+  private sent = new Map<string, string | string[]>()
   private values: WireSnapshot = {}
   private messages: ChatMessage[] = []
   private activity: JobActivity = {}
@@ -274,7 +286,7 @@ export class StateSync {
    * What changed, or null when nothing did. A new owner state starts over, because its snapshot is another source.
    * Without `activity`, the jobs' feeds are only kept, not compared: no window that connects reads them whole.
    */
-  update({ owner, signIn, models, integrations, integrationCatalog, reviewedScreens, slices, work = null, proofs, ludicrous, widgets, replies, canvas, canvases, nudge, appearance, themes, snapshot }: HostFacts, { activity: whole = true }: { activity?: boolean } = {}): StateMessage | null {
+  update({ owner, signIn, models, integrations, integrationCatalog, reviewedScreens, slices, work = null, proofs, ludicrous, widgets, replies, canvas, canvases, nudge, appearance, themes, snapshot }: HostFacts, { activity: whole = true, edits = false }: { activity?: boolean; edits?: boolean } = {}): StateMessage | null {
     const ownerChanged = this.differs('owner', owner, this.owner)
     const signInChanged = this.differs('signIn', signIn, this.signIn)
     const modelsChanged = models !== null && this.differs('models', models, this.models)
@@ -321,11 +333,21 @@ export class StateSync {
     const { values, messages } = snapshot
       ? toWire(snapshot, this.cleared, (list) => this.rowsOf(list, encodeAll), (status) => this.workOf(status, encodeAll))
       : { values: {}, messages: [] }
-    const encoded = new Map(Object.entries(values).map(([key, value]) => {
+    let reportEdit: StateMessage['reportEdit']
+    const encoded = new Map(Object.entries(values).map(([key, value]): [string, string | string[]] => {
       const kept = this.sent.get(key)
       const sameObject = kept !== undefined && value === this.values[key]
       const immutable = key === 'reports' && isReportSnapshot(snapshot?.reports)
-      return [key, sameObject && (!encodeAll || immutable) ? kept : JSON.stringify(value)]
+      if (sameObject && (!encodeAll || immutable)) return [key, kept]
+      if (key === 'reports' && Array.isArray(value)) {
+        const rows = value.map(row => JSON.stringify(row) ?? 'null')
+        if (!startOver && Array.isArray(kept)) {
+          if (kept.length === rows.length && rows.every((row, index) => row === kept[index])) return [key, kept]
+          if (edits) reportEdit = reportChange(kept, rows, value)
+        }
+        return [key, rows]
+      }
+      return [key, JSON.stringify(value)]
     }))
     const changed = [...encoded].filter(([key, json]) => startOver || this.sent.get(key) !== json).map(([key]) => key)
     const unset = startOver ? [] : [...this.sent.keys()].filter((key) => !encoded.has(key))
@@ -363,12 +385,14 @@ export class StateSync {
     )
       return null
 
+    const set = reportEdit ? changed.filter(key => key !== 'reports') : changed
     this.rev += 1
     return {
       type: 'state',
       rev: this.rev,
       ...(startOver ? { reset: true as const } : {}),
-      ...(changed.length ? { set: Object.fromEntries(changed.map((key) => [key, values[key]])) } : {}),
+      ...(set.length ? { set: Object.fromEntries(set.map((key) => [key, values[key]])) } : {}),
+      ...(reportEdit ? { reportEdit } : {}),
       ...(unset.length ? { unset } : {}),
       ...(steps.length ? { messages: steps } : {}),
       ...(activitySteps.length ? { activity: activitySteps } : {}),
