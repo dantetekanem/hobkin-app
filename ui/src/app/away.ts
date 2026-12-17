@@ -19,7 +19,7 @@ export const AWAY_AFTER_MS = 60_000
 /** Default quiet time before the window’s loops rest. */
 export const REST_AFTER_MS = ANIMATION_IDLE.initial * 1000
 /** How long a loop that starts while the page rests plays before it rests too. */
-export const LATE_LOOP_MS = 2_000
+export const LATE_LOOP_MS = 400
 
 export interface PageState {
   hidden: boolean
@@ -67,7 +67,7 @@ function isLoop(animation: Loopable): boolean {
 
 // Every loop someone holds, with how many hold it and the speed it had. On globalThis, so a hot update that runs this
 // file again shares it with the copy before it, and the page and the covered chat can hold the same loop.
-const holder = globalThis as { __hobkinHeldLoops?: Map<Loopable, { holds: number; rate: number }>; __hobkinAway?: () => void }
+const holder = globalThis as { __hobkinHeldLoops?: Map<Loopable, { holds: number; rate: number }>; __hobkinAwayStop?: () => void; __hobkinAway?: unknown }
 const heldLoops = (holder.__hobkinHeldLoops ??= new Map())
 
 function hold(animation: Loopable): void {
@@ -267,8 +267,13 @@ export function watchAway({ document, window }: Page): () => void {
 
 /** Starts watching the page, after stopping a watcher an earlier copy of this file started (a hot update). */
 export function startAway(page: Page): void {
-  holder.__hobkinAway?.()
-  holder.__hobkinAway = watchAway(page)
+  holder.__hobkinAwayStop?.()
+  // Clean up any pre-rename watcher left in the shared key without throwing if clock.ts stored a boolean there.
+  if (typeof holder.__hobkinAway === 'function') {
+    ;(holder.__hobkinAway as () => void)()
+    holder.__hobkinAway = undefined
+  }
+  holder.__hobkinAwayStop = watchAway(page)
 }
 
 if (typeof document !== 'undefined' && typeof window !== 'undefined') startAway({ document, window })

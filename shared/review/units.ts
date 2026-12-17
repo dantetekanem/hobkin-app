@@ -7,7 +7,7 @@
  */
 import { sideText, type Capture, type CapturedFile } from './capture.ts'
 import { alignRows, type AlignedRow, type ChangeRange } from './diff.ts'
-import { splitLines } from './lines.ts'
+import { indexLines, splitLines, type LineSlice } from './lines.ts'
 import { fileRole, fileStem, namesCodeShebang, type FileRole } from './paths.ts'
 import type { AnchorSide, EdgeKind } from './types.ts'
 
@@ -145,14 +145,47 @@ export function functionOwners(source: readonly string[], script = false): { own
   return { owners, cases, spans }
 }
 
+/** Only build the indexes a reader asks for: prose needs no owners and a deleted side rarely needs imports. */
+export function unitSource(text: string) {
+  const lines = splitLines(text)
+  let owners: ReturnType<typeof functionOwners> | undefined
+  let imports: Map<string, string> | undefined
+  let slice: LineSlice | undefined
+  return {
+    lines,
+    get owners() { return owners ??= functionOwners(lines) },
+    get imports() { return imports ??= importedNames(text) },
+    get slice() { return slice ??= indexLines(text) },
+  }
+}
+
+export type UnitSource = ReturnType<typeof unitSource>
+
+/** Scoped to this capture. References use the head, or the base of a deleted file. */
+export function unitSources(capture: Capture) {
+  const files = new Map(capture.files.map((file) => [file.id, file]))
+  const sources = new Map<string, UnitSource>()
+  return (fileId: string, side?: AnchorSide): UnitSource => {
+    const file = files.get(fileId)
+    const version = side ?? (file?.head == null ? 'deleted' : 'added')
+    const key = `${version}:${fileId}`
+    if (!sources.has(key)) sources.set(key, unitSource(file ? sideText(file, version) : ''))
+    return sources.get(key)!
+  }
+}
+
+export type UnitSources = ReturnType<typeof unitSources>
+
 /**
  * Where a name is declared in a file, as 1-based first and last line. Functions, methods and tests are found by
  * the same patterns as units. Classes, constants and types are found by the word that introduces them.
  * `testCase` asks for a test with that name.
  */
-export function findDeclaration(text: string, symbol: string, testCase = false): { startLine: number; endLine: number } | undefined {
-  const source = splitLines(text)
-  const { cases, spans } = functionOwners(source)
+export function findDeclaration(text: string | UnitSource, symbol: string, testCase = false): { startLine: number; endLine: number } | undefined {
+  const { lines: source, owners: { cases, spans } } = typeof text === 'string' ? unitSource(text) : text
+  // Occurrences are numbered in source order. A test may share a name with an earlier non-test.
+  const first = spans.get(`${symbol}${KEY_SEPARATOR}1`)
+  if (first && !testCase && !symbol.includes(KEY_SEPARATOR)) return { startLine: first[0] + 1, endLine: first[1] + 1 }
   for (const [key, [start, end]] of spans) {
     if (nameOf(key) === symbol && (!testCase || cases.has(key))) return { startLine: start + 1, endLine: end + 1 }
   }
@@ -560,17 +593,17 @@ export function testsThatUse(text: string, name: string): string[] {
  * The changed code a unit mentions by name. Ported from the references pi-coder sends its model, with one
  * addition for a graph: whether the name is certain to mean that unit, which decides if the host draws the wire itself.
  */
-export function unitReferences(unit: Unit, units: readonly Unit[], capture: Capture): UnitReference[] {
+export function unitReferences(unit: Unit, units: readonly Unit[], capture: Capture | UnitSources): UnitReference[] {
   const identifiers = unitIdentifiers(unit, units)
-  const file = capture.files.find((entry) => entry.id === unit.fileId)
-  const imports = file ? importedNames(sideText(file, file.head == null ? 'deleted' : 'added')) : undefined
+  const source = typeof capture === 'function' ? capture : unitSources(capture)
+  const imports = source(unit.fileId).imports
   const escaped = (symbol: string) => symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   return units
     .filter((candidate) => candidate.id !== unit.id && isCode(candidate) && !candidate.loose && identifiers.has(candidate.symbol))
     .map((candidate) => {
       const name = escaped(candidate.symbol)
       const kind = new RegExp(`<${name}[\\s/>]`).test(unit.code) ? 'renders' : new RegExp(`(?<![\\w$])${name}\\s*\\(`).test(unit.code) ? 'calls' : 'uses'
-      const certain = candidate.fileId === unit.fileId || imports?.get(candidate.symbol) === fileStem(candidate.path)
+      const certain = candidate.fileId === unit.fileId || imports.get(candidate.symbol) === fileStem(candidate.path)
       return { to: candidate.id, kind, certain }
     })
 }

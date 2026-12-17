@@ -86,6 +86,7 @@ Steps, by \`do\`:
 - \`open\` (\`url\`, full http/https), \`back\`, \`forward\`, \`reload\`, \`close\`
 - \`read\` (\`what\`: \`elements\` default interactive controls + refs + values/states; \`text\` readable text; \`all\` screen-reader accessibility tree; \`within\` CSS selector)
 - \`click\`, \`dblclick\`, \`rightclick\`, \`hover\` (\`on\` target OR viewport \`x\`/\`y\`; optional \`button\`, \`clicks\`, \`modifiers\`)
+  To download a requested file, \`click\` the site’s download control and verify the new file in \`~/Downloads\`. Isolated routines cannot download files.
 - \`fill\` (\`on\`, \`text\`), \`type\` (\`text\`, optional \`on\` or focused field), \`select\` (\`on\`, \`option\`), \`press\` (\`key\`, e.g. \`Enter\`, \`Command+a\`)
 - \`drag\` (\`on\`→\`to\` OR \`x\`/\`y\`→\`toX\`/\`toY\`), \`scroll\` (\`by\`, \`dx\`, \`to\`, or at \`x\`/\`y\`), \`upload\` (\`on\` file input, Mac picker)
 - \`wait\` (one of \`text\`, \`on\`, \`url\` glob, or \`ms\`)

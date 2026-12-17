@@ -5,7 +5,7 @@ import type { Note } from '#shared/review/notes.ts'
 import type { Review, ReviewFile, ReviewNode } from '#shared/review/types.ts'
 import { createReviewMemory, memoryStorage } from '../src/features/review/state/memory.ts'
 import { createSession, reviewNodesOf } from '../src/features/review/state/session.ts'
-import { fileRows, shortenPath, storyOrder, totalsOf } from '../src/features/review/diff/files.ts'
+import { indexFiles, shortenPath, storyOrder, totalsOf } from '../src/features/review/diff/files.ts'
 
 const sample = JSON.parse(readFileSync(new URL('../src/features/review/sample/review.json', import.meta.url), 'utf8')) as Review
 
@@ -57,7 +57,8 @@ test('a file row says its status, its size, its notes, whether a part of it need
     if (node.id === 'u17') return { ...node, level: 'high' }
     return node
   }
-  const rows = fileRows(ordered(sample), { nodes: sample.nodes.map(rated), notes, seen: new Set(['u5', 'u6', 'u2']) })
+  const list = indexFiles(ordered(sample), sample.nodes.map(rated))
+  const rows = list.rows(notes, new Set(['u5', 'u6', 'u2']))
   const row = (path: string) => rows.find((each) => each.file.path === path)!
 
   assert.deepEqual([row('src/cli/doing.mjs').letter, row('src/cli/ui.mjs').letter], ['A', 'M'])
@@ -71,7 +72,29 @@ test('a file row says its status, its size, its notes, whether a part of it need
 
   // Deleted and renamed files have their own letters.
   const other = (status: ReviewFile['status']): ReviewFile => ({ id: status, path: `${status}.txt`, status, binary: false, additions: 0, deletions: 0, summarized: false })
-  assert.deepEqual(fileRows([other('deleted'), other('renamed')], { nodes: [], notes: [], seen: new Set() }).map((each) => each.letter), ['D', 'R'])
+  assert.deepEqual(indexFiles([other('deleted'), other('renamed')], []).rows([], new Set()).map((each) => each.letter), ['D', 'R'])
+})
+
+test('an indexed list counts each note once per file and recomputes seen marks without revisiting anchors', () => {
+  const [first, second, binary] = ordered(sample)
+  assert.ok(first && second && binary)
+  const anchor = { side: 'added' as const, hash: 'h', startLine: 1, endLine: 1 }
+  const anchors = [first, first, second].map((file) => ({ ...anchor, fileId: file.id }))
+  let reads = 0
+  const joint = { ...sample.nodes[0]!, id: 'both', get anchors() { reads++; return anchors } }
+  const other = { ...joint, id: 'other', kind: 'context' as const, change: 'unchanged' as const }
+  const named = { ...joint, id: 'named', anchors: [], subtitle: binary.path }
+  const list = indexFiles([first, second, binary], [joint, other, named])
+  const note: Note = { id: 'q', target: { kind: 'node', node: joint.id }, intent: 'question', text: 'Why?', step: 's', at: 0, author: 'user' }
+  const initial = list.rows([note], new Set([joint.id]))
+  const built = reads
+  assert.deepEqual(initial.map((row) => [row.questions, row.seen]), [[1, true], [1, true], [0, false]])
+  const updated = list.rows([], new Set([named.id]))
+  assert.deepEqual(updated.map((row) => [row.questions, row.seen]), [[0, false], [0, false], [0, true]])
+  assert.equal(reads, built)
+  assert.equal(initial[0]!.questions, 1)
+  const samePath = indexFiles([binary, { ...binary, id: 'also' }], [named])
+  assert.deepEqual(samePath.rows([], new Set([named.id])).map((row) => row.seen), [true, true])
 })
 
 test('a long path is shortened from the left, keeping as many of its last folders as fit', () => {

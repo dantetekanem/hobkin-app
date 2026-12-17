@@ -160,3 +160,49 @@ test('disconnect crosses the private approval boundary and precommit refusal dif
   assert.deepEqual(await request('/agents/new', { ...input, version }), { status: 'indeterminate' })
   assert.equal(committed, 1)
 })
+
+test('launch refusal surfaces confirmation-timed-out and confirmation-unavailable reasons clearly', async t => {
+  const root = temporaryDirectory(t)
+  const input = { cwd: root, engine: { kind: 'antigravity' as const }, grant: 'none' as const }
+  const makeRequest = (confirm: AgentLaunchSeat['confirm'], confirmTimeoutMs = 60_000) => {
+    const handler = agentLaunchHttp(token, {
+      capture: () => ({ home: root, dataRoot: root, epoch: 'one' }),
+      pool: () => ({ machines: [], jobs: [] }),
+      resolveEngine: engine => engine,
+      confirm,
+      start: () => ({ id: 'deadbeef', run: null }),
+    }, 2000, confirmTimeoutMs)
+    return async (path: string, body: object) => {
+      const req = Object.assign(new EventEmitter(), {
+        url: path,
+        method: 'POST',
+        socket: { localPort: 4320, remoteAddress: '127.0.0.1' },
+        headers: {
+          host: '127.0.0.1:4320',
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          'x-hobkin-home': encodeURIComponent(root),
+          'x-hobkin-data-root': encodeURIComponent(realpathSync(root)),
+        },
+      })
+      const res = new EventEmitter() as ServerResponse
+      const result = new Promise<Record<string, unknown>>(resolve => {
+        Object.assign(res, { writeHead: () => res, end: (value: string) => { resolve(JSON.parse(value)); return res } })
+      })
+      handler(req as unknown as IncomingMessage, res)
+      req.emit('data', Buffer.from(JSON.stringify(body)))
+      req.emit('end')
+      return await result
+    }
+  }
+
+  const timedOutReq = makeRequest((_prompt, signal) => new Promise(resolve => {
+    signal.addEventListener('abort', () => resolve(false), { once: true })
+  }), 25)
+  const preview1 = await timedOutReq('/agents/new/preview', input)
+  assert.deepEqual(await timedOutReq('/agents/new', { ...input, version: preview1.version }), { status: 'refused', reason: 'confirmation-timed-out' })
+
+  const unavailableReq = makeRequest(async () => { throw Error('No single Hobkin window available.') })
+  const preview2 = await unavailableReq('/agents/new/preview', input)
+  assert.deepEqual(await unavailableReq('/agents/new', { ...input, version: preview2.version }), { status: 'refused', reason: 'confirmation-unavailable' })
+})

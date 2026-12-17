@@ -62,9 +62,9 @@ import {
   firstMessageNext,
   newestToDress,
   pageReady,
-  pageRows,
   pageState,
   pageTurns,
+  rowsForTurns,
   talkOpen,
   waitsForTurn,
   type Delivery,
@@ -441,9 +441,10 @@ function PrepareHobkin({ agent, id, sent, sending, onReady }: PrepareProps & { i
   const [drawn, setDrawn] = useState<readonly string[]>(NO_TURNS)
   const runs = useMemo(() => (run && !drawn.includes(run) ? [...drawn, run] : drawn), [drawn, run])
   const { finished, known } = useDrawnSteps(id, runs, { live: run, cwd })
+  const drawTurns = useMemo(() => rowsForTurns(turns), [turns])
   const rows = useMemo(() => {
-    return pageRows(turns, { sending: shownSending, activity: liveTurnSteps(activity, cwd), finished })
-  }, [turns, shownSending, activity, cwd, finished])
+    return drawTurns({ sending: shownSending, activity: liveTurnSteps(activity, cwd), finished })
+  }, [drawTurns, shownSending, activity, cwd, finished])
   const settled = useNewestFirst(id, runs, setDrawn, { turns, rows, known, shown: null, window: NEWEST_STEPS })
   const lines = useWholeJobs(useAgentJobs(agent))
   const ready = pageReady({ connected, state, fresh, problem, read: conversation !== null, settled }) && (lines || !connected)
@@ -569,11 +570,12 @@ function ConversationRows({ id, split, prepared, turns, cwd, sending, problem, l
   const timeOfStep = (turnRun: string) => (turnRun === run && activity ? activity.timeOf : timeOfTurn(turnRun))
   // Each run of the hobkin's schedules stands where it happened, from hobkin's record of them (056).
   const runs = useScheduleRuns({ kind: 'hobkin', id })
+  const drawTurns = useMemo(() => rowsForTurns(turns), [turns])
   const rows = useMemo(() => {
-    const said = pageRows(turns, { sending, activity: liveTurnSteps(activity, cwd, older.steps), finished })
+    const said = drawTurns({ sending, activity: liveTurnSteps(activity, cwd, older.steps), finished })
     const page: readonly ShownRow[] = drawnRows(withRuns(said, runs, rowTime))
     return offersOlder && job ? withEarlier(page, (row) => row.kind === 'step' && row.key.startsWith(`${job}:`), OLDER_ROW) : page
-  }, [turns, sending, activity, older.steps, cwd, offersOlder, job, runs, finished])
+  }, [drawTurns, sending, activity, older.steps, cwd, offersOlder, job, runs, finished])
   // A long conversation draws only its newest rows, with a row above them for the ones before (newest.ts). The step
   // being read stays where it was when older steps come.
   const newest = useNewest(id, rows, { scroller: scroll.scroller, matches: (row, run, id) => row.kind === 'step' && row.run === run && row.step.entries.some(entry => nativeEntryMatches(run, entry, id)) })
@@ -675,10 +677,11 @@ function WindowedConversation({ id, split, prepared, turns, cwd, sending, proble
   const turnsWithSteps = useMemo(() => (run && !drawn.includes(run) ? [...drawn, run] : drawn), [drawn, run])
   const { finished, known } = useDrawnSteps(id, turnsWithSteps, { live: run, cwd })
   const schedules = useScheduleRuns({ kind: 'hobkin', id })
+  const drawTurns = useMemo(() => rowsForTurns(turns), [turns])
   const rows = useMemo(() => {
-    const said = pageRows(turns, { sending, activity: liveTurnSteps(activity, cwd, older.steps), finished })
+    const said = drawTurns({ sending, activity: liveTurnSteps(activity, cwd, older.steps), finished })
     return drawnRows(withRuns(said, schedules, rowTime) as readonly ShownRow[])
-  }, [turns, sending, activity, older.steps, cwd, schedules, finished])
+  }, [drawTurns, sending, activity, older.steps, cwd, schedules, finished])
   const estimate = useCallback((row: ShownRow, width: number) => rowHeight(row, width, split), [split])
   const list = useWindowedList({ name: hobkinAgentId(id), rows, keyOf: rowKey, estimate, walkable: canStand, spacing: SPACING, activityIdentity: (row, run, id) => row.kind === 'step' && row.run === run && row.step.entries.some(entry => nativeEntryMatches(run, entry, id)) })
   const { scroll } = list

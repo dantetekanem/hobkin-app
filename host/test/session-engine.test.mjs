@@ -13,7 +13,9 @@ import { main } from 'hobkin/src/cli/main.mjs';
 import { sessionsToWake } from 'hobkin/src/cli/session-log.mjs';
 import { fakePi } from '../../packages/hobkin/test/helpers/pi-session.mjs';
 import { CLAUDE_CODE_DEFAULTS } from '../../shared/protocol/claude-code.ts';
+import { ANTIGRAVITY_DEFAULTS } from '../../shared/protocol/antigravity.ts';
 import { agentHarness } from '../src/claude-code/agents.ts';
+import { resolveKeptSessionEngine, routeHarness } from '../src/claude-code/route.ts';
 import { ClaudeRuns } from '../src/claude-code/runs.ts';
 
 // No account or real model. Record the native argv, await a steering message, then report a model different from the alias.
@@ -266,6 +268,120 @@ test('per-job Pi effort overrides flow through ordinary and durable delegations,
   } finally {
     await app?.close();
     for (const file of openedSessionFiles) await closeKept(file);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('kept sessions follow Antigravity tier overrides, honor explicit --engine antigravity (with and without --keep), and fail closed if agy is missing', { timeout: 10_000 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hobkin-session-agy-'));
+  let app;
+  let agyBinary = '/fake/agy';
+  const agyRuns = [];
+  const piRuns = [];
+  try {
+    const config = initialize(root, { cwd: root });
+    config.main.model = 'fixture/local';
+    config.tiers = {
+      mid: { model: 'fixture/mid', effort: 'medium' },
+      high: { model: 'google-ai-ultra/gemini-4-neon', effort: 'xhigh' },
+    };
+    atomicJson(join(root, 'config.json'), config);
+
+    const hooks = {
+      settings: () => ({ ...CLAUDE_CODE_DEFAULTS, tiers: {} }),
+      findClaude: () => null,
+      antigravity: {
+        settings: () => ({ ...ANTIGRAVITY_DEFAULTS, tiers: { high: { model: 'gemini-4-neon', effort: 'xhigh' } } }),
+        findAgy: () => agyBinary,
+      },
+    };
+    const routed = routeHarness({
+      pi: async request => {
+        if (request.purpose === 'durable' || request.env?.HOBKIN_CANVAS_RUN?.startsWith('session:')) piRuns.push(request);
+        return { status: 'completed', text: 'Pi finished.', cost: null };
+      },
+      claude: async () => { throw Error('Unexpected Claude call'); },
+      settings: hooks.settings,
+      findClaude: hooks.findClaude,
+      runFor: async id => Object.values((await app.runtime.state()).runs).find(run => run.harnessId === id),
+      directions: () => '',
+      antigravity: {
+        settings: hooks.antigravity.settings,
+        findAgy: hooks.antigravity.findAgy,
+        directions: () => '',
+        run: async (request, _options, launch) => {
+          agyRuns.push({
+            harness: request.harness,
+            purpose: request.purpose,
+            durable: launch.durable ?? false,
+            model: launch.settings.model,
+            effort: launch.settings.effort,
+          });
+          return {
+            id: request.id,
+            harness: 'antigravity',
+            status: 'completed',
+            text: 'Useful: Ran on Antigravity.',
+            cost: null,
+            model: `antigravity/${launch.settings.model}`,
+            effort: launch.settings.effort,
+            sessionId: 'agy-session-1',
+            freshSession: true,
+          };
+        },
+      },
+    });
+
+    app = await HobkinApplication.open(root, {
+      fetch: () => { throw Error('Fixture has no network'); },
+      createMain: fakePi(root).createMain,
+      intervalMs: 60_000,
+      claudeSessionPins: true,
+      sessionEnginePins: true,
+      resolveKeptEngine: input => resolveKeptSessionEngine(hooks, input),
+      runHarness: routed,
+    });
+
+    const queue = async flags => {
+      let json = '';
+      await main(['session', '--home', root, '--cwd', root, '--approved', ...flags], { write: s => { json += s; } },
+        { env: {}, input: Readable.from(['Work on Adjustable Blur.']) });
+      return JSON.parse(json);
+    };
+
+    // 1. `hobkin session --tier high --keep` resolves the `high -> antigravity` tier override instead of starting Pi.
+    await queue(['--tier', 'high', '--keep', '--title', 'Kept High Tier']);
+    await app.tickSessions();
+    await app.hobkins.idle();
+    const keptTier = (await app.refresh()).hobkins.find(item => item.title === 'Kept High Tier');
+    assert.deepEqual(keptTier.engine, { kind: 'antigravity', model: 'gemini-4-neon', effort: 'xhigh', tier: 'high' });
+    assert.equal(piRuns.length, 0, 'kept high-tier session must never silently fall back to Pi');
+    assert.deepEqual(agyRuns.at(-1), { harness: 'antigravity', purpose: 'durable', durable: true, model: 'gemini-4-neon', effort: 'xhigh' });
+
+    // 2. Explicit `hobkin session --engine antigravity --keep` (without --tier) starts a durable Antigravity hobkin.
+    await queue(['--engine', 'antigravity', '--keep', '--title', 'Explicit Agy Kept']);
+    await app.tickSessions();
+    await app.hobkins.idle();
+    const explicitKept = (await app.refresh()).hobkins.find(item => item.title === 'Explicit Agy Kept');
+    assert.deepEqual(explicitKept.engine, { kind: 'antigravity' });
+    assert.equal(agyRuns.at(-1).durable, true);
+
+    // 3. Explicit `hobkin session --engine antigravity --model gemini-4-neon --effort high --wake` runs an ordinary job on Antigravity.
+    const agyJob = await queue(['--engine', 'antigravity', '--model', 'gemini-4-neon', '--effort', 'high', '--wake', '--title', 'Explicit Agy Job']);
+    await app.tickSessions();
+    assert.equal(readFileSync(agyJob.report, 'utf8'), 'Useful: Ran on Antigravity.');
+    assert.deepEqual(agyRuns.at(-1), { harness: 'antigravity', purpose: undefined, durable: false, model: 'gemini-4-neon', effort: 'high' });
+
+    // 4. When `agy` is missing, `hobkin session --tier high --keep` fails closed without starting a Pi durable hobkin.
+    agyBinary = null;
+    const missingAgy = await queue(['--tier', 'high', '--keep', '--title', 'Missing Agy']);
+    await app.tickSessions();
+    await app.hobkins.idle();
+    assert.equal((await app.refresh()).hobkins.some(item => item.title === 'Missing Agy'), false);
+    assert.equal(piRuns.length, 0, 'missing agy must never fall back to Pi');
+    assert.match(readFileSync(join(root, 'runtime', 'handoffs', `${missingAgy.name}.report.md`), 'utf8'), /Antigravity CLI is not installed/);
+  } finally {
+    await app?.close();
     rmSync(root, { recursive: true, force: true });
   }
 });

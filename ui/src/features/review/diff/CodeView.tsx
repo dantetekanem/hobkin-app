@@ -18,13 +18,13 @@ import type { AskCommand } from '../panel/ask.ts'
 import { MENU } from '../panel/Header.tsx'
 import { NoteInput } from '../panel/notes.tsx'
 import { reviewMemory, useReviewMemory, useRig, useSession, useSessionStore, useSource } from '../state/context.tsx'
-import { fileSeen, placeOfPart } from '../state/look.ts'
+import { placeOfPart } from '../state/look.ts'
 import { reviewNodesOf, type Session } from '../state/session.ts'
 import { codeKey, type CodeKeyChange, type CodeKeyState } from './code-keys.ts'
 import './code-view.css'
 import { changeAt, clicked, cursorIn, lineAt, rangeOf, rowsOf, type Cursor } from './cursor.ts'
 import { FILE_ROW, FileList } from './FileList.tsx'
-import { fileRows, storyOrder } from './files.ts'
+import { indexFiles, storyOrder } from './files.ts'
 import { codeViewStore, diffOfRead, placeOf, startOf, type CodeViewStore, type FilePlace } from './view-state.ts'
 
 /** The open code view's own keys. The review asks here first while the code view is its look (`KeyEffects.codeKey`). */
@@ -42,15 +42,16 @@ export function codeViewKey(press: KeyPress): boolean {
 /** How long a word from the review stays in the line at the bottom: as long as it floats over the graph (`NOTICE_MS` in Chrome.tsx). */
 const NOTICE_MS = 2600
 
-const orders = new WeakMap<Session['view'], { review: Review; files: ReviewFile[] }>()
+const orders = new WeakMap<Session['view'], { review: Review; list: ReturnType<typeof indexFiles> }>()
 /** The files the code view lists, worked out once for each view of the review. */
-function orderOf(review: Review, view: Session['view']): ReviewFile[] {
+function orderOf(review: Review, view: Session['view']) {
   const kept = orders.get(view)
-  if (kept?.review === review) return kept.files
+  if (kept?.review === review) return kept.list
   const nodes = new Map(review.nodes.map((node) => [node.id, node]))
   const files = storyOrder(review.files, view.story, (id) => reviewNodesOf(view, id), (id) => nodes.get(id))
-  orders.set(view, { review, files })
-  return files
+  const list = indexFiles(files, review.nodes)
+  orders.set(view, { review, list })
+  return list
 }
 
 /** The file the code view shows: the one the session names when it lists it, else its first. */
@@ -60,7 +61,7 @@ function shownFile(files: readonly ReviewFile[], named: string | null): string |
 }
 
 /** The file the session's code view shows now. */
-const fileNow = (session: Session) => shownFile(orderOf(session.review, session.view), session.diff.file)
+const fileNow = (session: Session) => shownFile(orderOf(session.review, session.view).files, session.diff.file)
 
 /** The lines selected, as the session holds them for a note: with the hash of their text on their side. */
 function linesOf(file: ReviewFileContents, range: Emphasis): NonNullable<Session['selection']> {
@@ -96,14 +97,14 @@ function toggleSeen(session: Session, fileId: string): void {
 
 /** What the code view's keys read, as it is now, from the session, the code view's state and the window's choice of columns. */
 function keyState(session: Session, code: CodeViewStore, pages: { lines: number; files: number }): CodeKeyState {
-  const files = orderOf(session.review, session.view)
+  const { files, isSeen } = orderOf(session.review, session.view)
   const file = shownFile(files, session.diff.file)
   const state = code.getState()
   const place = placeOf(state.places, file)
   const diff = diffOfRead(file ? state.files[file] : undefined)
   return {
     pane: state.pane,
-    files: files.map((each) => ({ id: each.id, seen: fileSeen(session.review.nodes, each, session.seen) })),
+    files: files.map((each) => ({ id: each.id, seen: isSeen(each.id, session.seen) })),
     file,
     diff,
     view: diff ? (place.view ?? startOf(diff)) : null,
@@ -159,8 +160,8 @@ export function CodeView({ ask, units, verdict }: { ask: AskCommand | null; unit
   const places = useStore(code, (state) => state.places)
   const reads = useStore(code, (state) => state.files)
 
-  const files = useMemo(() => orderOf(review, reviewView), [review, reviewView])
-  const rows = useMemo(() => fileRows(files, { nodes: review.nodes, notes, seen }), [files, notes, review.nodes, seen])
+  const { files, rows: fileRows, isSeen } = useMemo(() => orderOf(review, reviewView), [review, reviewView])
+  const rows = useMemo(() => fileRows(notes, seen), [fileRows, notes, seen])
   const file = shownFile(files, asked.file)
   const shown = files.find((each) => each.id === file)
   const read = file ? reads[file] : undefined
@@ -383,7 +384,7 @@ export function CodeView({ ask, units, verdict }: { ask: AskCommand | null; unit
             kind={drawn && cursor ? lineAt(drawn, cursor)?.kind : undefined}
             focused={pane === 'diff'}
             split={split}
-            seen={shown ? fileSeen(review.nodes, shown, seen) : false}
+            seen={shown ? isSeen(shown.id, seen) : false}
             onSeen={() => shown && toggleSeen(store.getState(), shown.id)}
             onSplit={() => reviewMemory.getState().setSplitDiff(!split)}
             onWhole={() => diffView.current?.showWholeFile()}

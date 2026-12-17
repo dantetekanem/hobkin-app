@@ -136,6 +136,38 @@ function fixture(extraButtonCount = 0) {
   }
 }
 
+test('both Canvas click paths accept generated downloads without allowing non-web navigation', () => {
+  const link = (href: string, download: boolean) => {
+    const page = fixture()
+    const { protocol, origin } = new URL(href)
+    const anchor = page.field('Export', 'a', '', { href, protocol, origin, attrs: download ? { download: '' } : {} })
+    page.scopes.set('#export', { querySelectorAll: (query: string) => query === '*' ? [] : [anchor] })
+    const read = page.run({ do: 'read', within: '#export' }) as string
+    const on = read.match(/(e\d+) link "Export"/)?.[1]
+    assert.ok(on, read)
+    return {
+      click: () => page.run({ do: 'click', on }),
+      background: (routine = false) => page.run({ do: '__bg_pointer', kind: 'click', on, routine }),
+      events: page.events,
+    }
+  }
+  for (const href of ['blob:https://example.org/id', 'data:text/plain,example']) {
+    const download = link(href, true)
+    assert.deepEqual(JSON.parse(download.click()), [0.35, 0.2])
+    assert.equal(download.background(), 'Clicked the canvas control.')
+    assert.throws(() => download.background(true), /Not a web link/)
+    assert.equal(download.events.filter(event => event === 'Export:click').length, 1)
+    const navigation = link(href, false)
+    assert.throws(navigation.click, /Not a web link/)
+    assert.throws(navigation.background, /Not a web link/)
+  }
+  for (const href of ['file:///local', 'javascript:void(0)', 'blob:https://other.example.org/id']) {
+    const blocked = link(href, true)
+    assert.throws(blocked.click, /Not a web link/)
+    assert.throws(blocked.background, /Not a web link/)
+  }
+})
+
 test('the visible label is the ref for a visually hidden checkbox and reports the checkbox state', () => {
   const page = fixture()
   const input = page.field('3 Beds', 'input', 'checkbox', {

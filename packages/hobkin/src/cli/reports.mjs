@@ -1,8 +1,21 @@
 import fs, { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { copyJson, deepFreeze } from './file-version.mjs';
 import { crashedInCodeTool } from './code-tool-crash.mjs';
 import { routineFailureLine } from './routine-failure.mjs';
+
+// Only these detached JSON lists can be reused across activity updates. A frozen array alone
+// says nothing about edits to a report, or to its nested read state.
+const snapshots = new WeakSet();
+
+export function reportSnapshot(reports) {
+  const rows = deepFreeze(copyJson(reports));
+  snapshots.add(rows);
+  return rows;
+}
+
+export const isReportSnapshot = rows => snapshots.has(rows);
 
 export const reportText = value => String(value ?? '')
   .replace(/<!--\s*hobkin-(?:publication|question):[\s\S]*?(?:-->|$)/gi, '')

@@ -129,17 +129,17 @@ const notInstalled = (request: Record<string, unknown>, settings: ClaudeCodeSett
 })
 
 /** A run that cannot start because there is no `agy`, ended failed with the reason. */
-const antigravityNotInstalled = (request: Record<string, unknown>, settings: AntigravitySettings) => ({
+const antigravityNotInstalled = (request: Record<string, unknown>, settings: AntigravitySettings, pinned = false) => ({
   id: request.id,
   harness: 'antigravity',
   status: 'failed',
   text: '',
   cost: null,
-  model: `antigravity/${settings.model}`,
+  ...(pinned ? {} : { model: `antigravity/${settings.model}` }),
   effort: request.effort,
   sessionId: null,
   freshSession: true,
-  error: ANTIGRAVITY_NOT_INSTALLED,
+  error: pinned ? 'Antigravity CLI is not installed on this Mac. The pinned session did not start.' : ANTIGRAVITY_NOT_INSTALLED,
 })
 
 const oneOf = <Word extends string>(words: readonly Word[], value: unknown): Word | null => (words.includes(value as Word) ? (value as Word) : null)
@@ -161,14 +161,118 @@ const effortOverrideRefused = (request: Record<string, unknown>, target: 'claude
 })
 
 /** Read the pin from the admitted local job, never from a prompt, environment or a durable turn. */
-function pinnedChoice(run: RunFacts | undefined) {
+function pinnedChoice(run: RunFacts | undefined):
+  | { engine: 'claude'; model: ClaudeModel; effort: (typeof CLAUDE_LEVELS)[number] }
+  | { engine: 'antigravity'; model?: string; effort?: HobkinAntigravityEffort } {
   const name = run?.session?.name
   const choice = run?.session?.selection
-  const model = oneOf(CLAUDE_MODELS, choice?.model)
-  const effort = oneOf(CLAUDE_LEVELS, choice?.effort)
-  if (!name || run?.status !== 'running' || run.kind !== 'background' || run.harness !== 'claude' || run.id !== `session:${name}` || run.scheduleId !== `session.${name}`
-    || choice?.engine !== 'claude' || !model || !effort) throw Error('No admitted session with a valid Claude Code selection; no agent started.')
-  return { model, effort }
+  if (!name || run?.status !== 'running' || run.kind !== 'background' || run.id !== `session:${name}` || run.scheduleId !== `session.${name}`) {
+    throw Error('No admitted session with a valid local engine selection; no agent started.')
+  }
+  if (run.harness === 'claude' && choice?.engine === 'claude') {
+    const model = oneOf(CLAUDE_MODELS, choice.model)
+    const effort = oneOf(CLAUDE_LEVELS, choice.effort)
+    if (!model || !effort) throw Error('No admitted session with a valid Claude Code selection; no agent started.')
+    return { engine: 'claude', model, effort }
+  }
+  if (run.harness === 'antigravity' && choice?.engine === 'antigravity') {
+    let model: string | undefined
+    if (choice.model !== undefined) {
+      if (typeof choice.model !== 'string' || !ANTIGRAVITY_MODEL_PATTERN.test(choice.model)) {
+        throw Error('No admitted session with a valid Antigravity selection; no agent started.')
+      }
+      model = choice.model
+    }
+    let effort: HobkinAntigravityEffort | undefined
+    if (choice.effort !== undefined) {
+      const checked = oneOf(HOBKIN_ANTIGRAVITY_EFFORTS, choice.effort)
+      if (!checked) throw Error('No admitted session with a valid Antigravity selection; no agent started.')
+      effort = checked
+    }
+    return { engine: 'antigravity', ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) }
+  }
+  throw Error('No admitted session with a valid local engine selection; no agent started.')
+}
+
+export interface KeptSessionEngineInput {
+  tier: string
+  effort?: string
+  selection?: { engine: 'claude' | 'antigravity'; model?: string; effort?: string }
+}
+
+export type KeptSessionEngineResult =
+  | { engine: { kind: 'tier'; tier: string; effort?: string } }
+  | { engine: { kind: 'claude' | 'antigravity'; model?: string; effort?: string }; selectedTier?: TierId }
+
+/**
+ * Resolves the engine for a kept `hobkin session --keep` durable hobkin: honors explicit `--engine` pins and
+ * configured Antigravity/Claude Code tier overrides, failing closed if the selected CLI is missing or conflicts
+ * instead of silently falling back to Pi.
+ */
+export function resolveKeptSessionEngine(
+  hooks: Pick<HarnessRoute, 'settings' | 'findClaude'> & {
+    antigravity?: Pick<NonNullable<HarnessRoute['antigravity']>, 'settings' | 'findAgy'>
+  },
+  { tier, effort, selection }: KeptSessionEngineInput,
+): KeptSessionEngineResult {
+  if (selection) {
+    if (selection.engine === 'antigravity') {
+      if (!hooks.antigravity || !hooks.antigravity.findAgy()) {
+        throw Error('Antigravity CLI is not installed on this Mac. The durable conversation did not start.')
+      }
+      return {
+        engine: {
+          kind: 'antigravity',
+          ...(selection.model === undefined ? {} : { model: selection.model }),
+          ...(selection.effort === undefined ? {} : { effort: selection.effort }),
+        },
+      }
+    }
+    if (selection.engine === 'claude') {
+      if (!hooks.findClaude()) {
+        throw Error('Claude Code is not installed on this Mac. The durable conversation did not start.')
+      }
+      return {
+        engine: {
+          kind: 'claude',
+          ...(selection.model === undefined ? {} : { model: selection.model }),
+          ...(selection.effort === undefined ? {} : { effort: selection.effort }),
+        },
+      }
+    }
+    throw Error('Unsupported durable conversation engine selection.')
+  }
+  const tierId = oneOf(TIER_IDS, tier)
+  const claudeTier = tierId ? hooks.settings().tiers?.[tierId] : undefined
+  const agyTier = tierId ? hooks.antigravity?.settings().tiers?.[tierId] : undefined
+  if (claudeTier && agyTier) {
+    throw Error(`The ${tierId} tier is routed to both Claude Code and Antigravity; no durable conversation started.`)
+  }
+  if (agyTier) {
+    if (effort !== undefined) {
+      throw Error(`Per-job Pi effort override (${effort}) cannot run while the ${tierId} tier is routed to Antigravity; no fallback was taken.`)
+    }
+    if (!hooks.antigravity?.findAgy()) {
+      throw Error(ANTIGRAVITY_NOT_INSTALLED)
+    }
+    return {
+      engine: { kind: 'antigravity', model: agyTier.model, effort: agyTier.effort },
+      selectedTier: tierId!,
+    }
+  }
+  if (claudeTier) {
+    if (effort !== undefined) {
+      throw Error(`Per-job Pi effort override (${effort}) cannot run while the ${tierId} tier is routed to Claude Code; no fallback was taken.`)
+    }
+    if (!hooks.findClaude()) {
+      throw Error(NOT_INSTALLED)
+    }
+    return {
+      engine: { kind: 'claude', model: claudeTier.model, effort: claudeTier.effort },
+      selectedTier: tierId!,
+    }
+  }
+  return { engine: { kind: 'tier', tier, ...(effort === undefined ? {} : { effort }) } }
 }
 
 /** hobkin's data root, which it gives every run it starts as `metricsRoot`. */
@@ -353,7 +457,7 @@ export function routeHarness(route: HarnessRoute): Harness {
       if (durableTier && claudeTiers[durableTier]) return effortOverrideRefused(request, 'claude', `the ${durableTier} tier`)
     }
 
-    const pinned = request.harness === 'claude' && request.purpose === undefined
+    const pinned = (request.harness === 'claude' || request.harness === 'antigravity') && request.purpose === undefined
     if (!pinned && !claudeSettings.enabled && !someTierOnClaude && !agySettings?.enabled && !someTierOnAgy) {
       return route.pi(request, options)
     }
@@ -373,7 +477,7 @@ export function routeHarness(route: HarnessRoute): Harness {
     const agyKindOn = Boolean(agySettings?.enabled && agySettings.kinds[kind])
 
     const target: 'claude' | 'antigravity' | null =
-      pin ? 'claude'
+      pin ? pin.engine
       : tierOnAgy ? 'antigravity'
       : tierOnClaude ? 'claude'
       : agyKindOn ? 'antigravity'
@@ -394,15 +498,24 @@ export function routeHarness(route: HarnessRoute): Harness {
     // A build in the `pulse` arm reads the same parts on every engine (097-build-pulse).
     const build = buildOf(request)
 
-    if (target === 'antigravity' && agyConfig && agySettings) {
-      const chosen = tierOnAgy ? { ...agySettings, model: tierOnAgy.model, effort: tierOnAgy.effort } : agySettings
+    if (target === 'antigravity') {
+      if (!agyConfig || !agySettings) {
+        throw Error('Antigravity CLI routing is unavailable on this host. The session did not start.')
+      }
+      const agyPin = pin?.engine === 'antigravity' ? durableAntigravityChoice(pin) : null
+      const chosen = agyPin
+        ? { ...agySettings, ...agyPin.settings }
+        : tierOnAgy
+          ? { ...agySettings, model: tierOnAgy.model, effort: tierOnAgy.effort }
+          : agySettings
       const agy = agyConfig.findAgy()
-      if (!agy) return antigravityNotInstalled(request, chosen)
+      if (!agy) return antigravityNotInstalled(request, chosen, pinned)
       const commands = chosen.permissions === 'all'
       const scheduling = kind === 'sessions' ? await schedulingFor(route, String(request.id), commands) : null
       const directions = agyConfig.directions(directionsPurpose, build)
       const writing = kind === 'sessions' && typeof request.humanFacingWriting === 'string' ? request.humanFacingWriting : ''
-      return agyConfig.run(request, options, {
+      const agyRequest = agyPin?.ownLevel ? { ...request, effort: undefined } : request
+      return agyConfig.run(agyRequest, options, {
         ...(run?.id ? { runId: run.id } : {}),
         agy,
         settings: chosen,
@@ -415,7 +528,7 @@ export function routeHarness(route: HarnessRoute): Harness {
       })
     }
 
-    const binding = pin ?? tierOnClaude
+    const binding = pin?.engine === 'claude' ? pin : tierOnClaude
     const chosen = binding ? { ...claudeSettings, model: binding.model, effort: binding.effort } : claudeSettings
 
     const claude = route.findClaude()

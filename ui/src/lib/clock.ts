@@ -2,8 +2,8 @@
  * The window's clocks. Everything that shows the time at one pace (every second, every half minute) shares one timer,
  * so its texts move together in one draw instead of each on its own timer. A pace runs only while something shows it
  * and the window is in sight and in front: hidden, or behind another app, nothing ticks and the page is marked
- * `data-away`, which rests its CSS animations (globals.css). On its return every clock that is shown reads the time at
- * once (the user, 2026-12-03: "be sure the 'Working…' and other animations only renders while focused").
+ * `data-away`, which rests its CSS animations (globals.css). While the window is visible but untouched (`data-resting`),
+ * fast clocks slow to `RESTING_MIN_PACE_MS` to avoid unnecessary 1 Hz translucent repaints, snapping back at once on return.
  */
 
 interface Pace {
@@ -11,11 +11,15 @@ interface Pace {
   now: number
   listeners: Set<() => void>
   timer: ReturnType<typeof setInterval> | null
+  intervalMs: number | null
 }
+
+/** Slowest interval fast clocks (<= 1s) drop to while `<html data-resting>` is set and nobody touches the window. */
+export const RESTING_MIN_PACE_MS = 5_000
 
 // The paces live on globalThis, so a hot update that runs this file again keeps the running timers and their readers
 // instead of starting a second set beside them. The page listener is added once, by the first copy.
-const holder = globalThis as { __hobkinClocks?: Map<number, Pace>; __hobkinAway?: boolean }
+const holder = globalThis as { __hobkinClocks?: Map<number, Pace>; __hobkinClockAway?: boolean; __hobkinClockFocusSeq?: number }
 const first = holder.__hobkinClocks === undefined
 const paces = (holder.__hobkinClocks ??= new Map<number, Pace>())
 
@@ -24,11 +28,14 @@ const FRESH_MS = 1000
 
 const hidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
 /** Out of sight, or behind another app: nothing the window shows needs to move. */
-const resting = () => hidden() || holder.__hobkinAway === true
+const away = () => hidden() || holder.__hobkinClockAway === true
+/** Visible and in front, but untouched long enough for `app/away.ts` to mark `<html data-resting>`. */
+const pageResting = () => typeof document !== 'undefined' && document.documentElement?.hasAttribute?.('data-resting') === true
+const intervalFor = (everyMs: number) => (pageResting() ? Math.max(everyMs, RESTING_MIN_PACE_MS) : everyMs)
 
 function paceOf(everyMs: number): Pace {
   let pace = paces.get(everyMs)
-  if (!pace) paces.set(everyMs, (pace = { now: Date.now(), listeners: new Set(), timer: null }))
+  if (!pace) paces.set(everyMs, (pace = { now: Date.now(), listeners: new Set(), timer: null, intervalMs: null }))
   return pace
 }
 
@@ -37,14 +44,19 @@ function tick(pace: Pace): void {
   for (const listener of [...pace.listeners]) listener()
 }
 
-function run(everyMs: number, pace: Pace): void {
-  if (pace.timer !== null || pace.listeners.size === 0 || resting()) return
-  pace.timer = setInterval(() => tick(pace), everyMs)
-}
-
 function halt(pace: Pace): void {
   if (pace.timer !== null) clearInterval(pace.timer)
   pace.timer = null
+  pace.intervalMs = null
+}
+
+function run(everyMs: number, pace: Pace): void {
+  if (pace.listeners.size === 0 || away()) return
+  const targetMs = intervalFor(everyMs)
+  if (pace.timer !== null && pace.intervalMs === targetMs) return
+  halt(pace)
+  pace.intervalMs = targetMs
+  pace.timer = setInterval(() => tick(pace), targetMs)
 }
 
 /** Calls `listener` at each tick of this pace, from now until the returned function is called. */
@@ -65,16 +77,22 @@ export function readClock(everyMs: number): number {
   return pace.now
 }
 
-/** Stops or starts every pace by whether the window rests, and marks the page so its CSS animations rest with them. */
-function follow(): void {
+/** Stops, slows, or restores every pace by whether the window is away or resting, updating `data-away` when away changes. */
+function follow(syncAwayAttribute = true): void {
+  const isAway = away()
+  const isResting = pageResting()
   for (const [everyMs, pace] of paces) {
-    if (resting()) halt(pace)
-    else if (pace.listeners.size > 0 && pace.timer === null) {
-      tick(pace)
-      run(everyMs, pace)
+    if (isAway) {
+      halt(pace)
+      continue
     }
+    if (pace.listeners.size === 0) continue
+    const targetMs = isResting ? Math.max(everyMs, RESTING_MIN_PACE_MS) : everyMs
+    const waking = pace.timer === null || (pace.intervalMs !== null && pace.intervalMs > targetMs)
+    if (waking) tick(pace)
+    run(everyMs, pace)
   }
-  document.documentElement?.toggleAttribute('data-away', resting())
+  if (syncAwayAttribute) document.documentElement?.toggleAttribute?.('data-away', isAway)
 }
 
 /**
@@ -89,21 +107,32 @@ export function setWindowCheck(check: () => Promise<boolean>): void {
 }
 
 if (first && typeof document !== 'undefined') {
-  document.addEventListener('visibilitychange', follow)
+  document.addEventListener('visibilitychange', () => follow(true))
+  if (typeof MutationObserver === 'function' && document.documentElement) {
+    try {
+      new MutationObserver(() => follow(false)).observe(document.documentElement, { attributes: true, attributeFilter: ['data-resting'] })
+    } catch {
+      // Minimal test DOM shims without full Node identity skip attribute observation.
+    }
+  }
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('focus', () => {
-      holder.__hobkinAway = false
-      follow()
+      holder.__hobkinClockFocusSeq = (holder.__hobkinClockFocusSeq ?? 0) + 1
+      holder.__hobkinClockAway = false
+      follow(true)
     })
     window.addEventListener('blur', () => {
+      const seq = (holder.__hobkinClockFocusSeq = (holder.__hobkinClockFocusSeq ?? 0) + 1)
       void windowInFront().then(
         (front) => {
-          holder.__hobkinAway = !front
-          follow()
+          if (holder.__hobkinClockFocusSeq !== seq) return
+          holder.__hobkinClockAway = !front
+          follow(true)
         },
         () => {
-          holder.__hobkinAway = true
-          follow()
+          if (holder.__hobkinClockFocusSeq !== seq) return
+          holder.__hobkinClockAway = true
+          follow(true)
         },
       )
     })

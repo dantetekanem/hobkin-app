@@ -6,7 +6,7 @@ import { readDirections } from './directions.mjs';
 import { MESSAGE_MAX, TITLE_MAX } from './hobkins.mjs';
 import { MAX_MESSAGE_BYTES } from './runtime.mjs';
 import { cutOffReport, endSessionJob, recordSessionEnd } from './session-log.mjs';
-import { PIN_HOST_NEEDED } from './session.mjs';
+import { ENGINE_PIN_HOST_NEEDED, PIN_HOST_NEEDED } from './session.mjs';
 import { assertPiEffort, sessionSelection, tierNames } from './tiers.mjs';
 import { resumeNote, WAITING } from './run-waits.mjs';
 import { SCHEDULES_GONE } from './agent-schedules.mjs';
@@ -21,12 +21,13 @@ const NAME = /^hobkin-[a-z0-9-]{1,20}-[0-9a-f]{4}$/;
  * hold up is dropped. A kept session is a durable hobkin, which takes none of the `capacity` places jobs share, so it is
  * taken whatever is left of them.
  */
-export function takeSessionRequests(root, capacity = Infinity, claudeSessionPins = false) {
+export function takeSessionRequests(root, capacity = Infinity, claudeSessionPins = false, sessionEnginePins = false) {
   const folder = join(root, 'runtime', 'session-requests');
   if (!existsSync(folder)) return [];
   const handoffs = join(root, 'runtime', 'handoffs');
   let places = capacity;
-  return readdirSync(folder).filter(file => file.endsWith('.json') || file.endsWith('.pin') || file.endsWith('.effort')).sort().flatMap(file => {
+  return readdirSync(folder).filter(file => file.endsWith('.json') || file.endsWith('.pin') || file.endsWith('.keep-pin') || file.endsWith('.effort')).sort().flatMap(file => {
+    const keepPin = file.endsWith('.keep-pin');
     const pinned = file.endsWith('.pin');
     const effortFile = file.endsWith('.effort');
     let request = null;
@@ -35,21 +36,31 @@ export function takeSessionRequests(root, capacity = Infinity, claudeSessionPins
     } catch {
       // A request that cannot be read is dropped with the rest of what does not hold up.
     }
-    const keep = !pinned && request?.keep === true;
+    const keep = keepPin || (!pinned && request?.keep === true);
     if (!keep && places-- <= 0) return [];
     rmSync(join(folder, file), { force: true });
     const { name, title, cwd, wake, tier } = request ?? {};
     const brief = join(handoffs, `${name}.md`);
-    const expectedExtension = pinned ? 'pin' : effortFile ? 'effort' : 'json';
+    const expectedExtension = keepPin ? 'keep-pin' : pinned ? 'pin' : effortFile ? 'effort' : 'json';
     if (!NAME.test(name ?? '') || file !== `${name}.${expectedExtension}` || typeof title !== 'string' || !isAbsolute(cwd ?? '')
       || !existsSync(cwd) || !statSync(cwd).isDirectory() || !existsSync(brief)) return [];
     const report = join(handoffs, `${name}.report.md`);
     let selection;
-    if (pinned || request.selection !== undefined) {
+    if (keepPin || pinned || request.selection !== undefined) {
       try {
-        if (!pinned || request.keep || request.machine !== undefined || request.effort !== undefined) throw Error('Invalid local pinned session request.');
-        if (!claudeSessionPins) throw Error(PIN_HOST_NEEDED);
-        selection = sessionSelection(request.selection);
+        if (keepPin) {
+          if (request.keep !== true || request.machine !== undefined || request.effort !== undefined) throw Error('Invalid local pinned session request.');
+          if (!sessionEnginePins) throw Error(ENGINE_PIN_HOST_NEEDED);
+          selection = sessionSelection(request.selection);
+        } else {
+          if (!pinned || request.keep || request.machine !== undefined || request.effort !== undefined) throw Error('Invalid local pinned session request.');
+          selection = sessionSelection(request.selection);
+          if (selection.engine === 'antigravity') {
+            if (!sessionEnginePins) throw Error(ENGINE_PIN_HOST_NEEDED);
+          } else if (!claudeSessionPins && !sessionEnginePins) {
+            throw Error(PIN_HOST_NEEDED);
+          }
+        }
       } catch (error) {
         writeFileSync(report, error.message, { mode: 0o600 });
         recordSessionEnd({ name, report, outcome: 'failed' });
@@ -79,21 +90,45 @@ export function takeSessionRequests(root, capacity = Infinity, claudeSessionPins
 
 /**
  * A kept session (`hobkin session --keep`) starts as a durable hobkin, through the start the window uses, on the tier
- * its work was given. Its brief is its first message, or a line that points at the brief when it is longer than a
- * message may be, as a job's is. One that cannot start, as when there are already as many hobkins as may be, ends as a
- * session that started and failed does: its report says why, and Chat and the main agent hear of it.
+ * its work was given (following any host-configured Antigravity / Claude Code tier override) or on its explicit
+ * `--engine` pin. Its brief is its first message, or a line that points at the brief when it is longer than a message
+ * may be, as a job's is. One that cannot start, as when there are already as many hobkins as may be or the routed
+ * external CLI is missing, ends as a session that started and failed does: its report says why, and Chat and the main
+ * agent hear of it.
  */
-export async function startKeptSession({ root, hobkins, tier, effort }, session) {
-  const { title, cwd, brief, report } = session;
+export async function startKeptSession({ root, hobkins, tier, effort, resolveKeptEngine = null }, session) {
+  const { title, cwd, brief, report, selection } = session;
   try {
+    const resolved = resolveKeptEngine
+      ? await resolveKeptEngine({ tier, effort, selection })
+      : selection
+        ? {
+            engine: {
+              kind: selection.engine,
+              ...(selection.model === undefined ? {} : { model: selection.model }),
+              ...(selection.effort === undefined ? {} : { effort: selection.effort }),
+            },
+          }
+        : { engine: { kind: 'tier', tier, ...(effort === undefined ? {} : { effort }) } };
     const whole = readFileSync(brief, 'utf8');
     const fits = whole.length <= MESSAGE_MAX && Buffer.byteLength(whole) <= MAX_MESSAGE_BYTES;
-    return await hobkins.start({
+    const started = await hobkins.start({
       text: fits ? whole : `Read ${brief} and follow it.`,
       cwd,
-      engine: { kind: 'tier', tier, ...(effort === undefined ? {} : { effort }) },
+      engine: resolved.engine,
       title: title.slice(0, TITLE_MAX),
     });
+    if (resolved.selectedTier && started?.id && typeof hobkins.change === 'function') {
+      try {
+        await hobkins.change(records => {
+          const saved = records[started.id]?.engine;
+          if (saved?.kind === 'claude' || saved?.kind === 'antigravity') saved.tier = resolved.selectedTier;
+        });
+      } catch {
+        // The durable hobkin already started on the routed engine; missing tier metadata is non-fatal.
+      }
+    }
+    return started;
   } catch (error) {
     mkdirSync(join(root, 'runtime', 'handoffs'), { recursive: true, mode: 0o700 });
     writeFileSync(report, `It could not start as a durable hobkin. ${error.message}`, { mode: 0o600 });
@@ -171,7 +206,7 @@ export function startSessionJob({ root, runner, model, effort, tier }, session) 
     scheduleId: `session.${name}`,
     title,
     // The pin is launch intent, not a model or effort observed by the native adapter.
-    ...(session.selection ? { harness: 'claude' } : {
+    ...(session.selection ? { harness: session.selection.engine } : {
       harness: 'pi',
       model,
       effort,
@@ -214,7 +249,7 @@ export function resumeSessionJob({ root, runner, now }, run, woken) {
   const { id, kind, scheduleId, title, model, effort, requestedEffort, effortOverride, tier, cwd, harnessId, session, wait } = run;
   const request = {
     id, kind, scheduleId, title,
-    harness: session.selection ? 'claude' : 'pi',
+    harness: session.selection ? session.selection.engine : 'pi',
     model,
     effort,
     ...(requestedEffort !== undefined ? { requestedEffort } : {}),

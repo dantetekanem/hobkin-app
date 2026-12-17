@@ -218,6 +218,35 @@ interface RowsFrom {
   finished?: Readonly<Record<string, TurnActivity>>
 }
 
+/** One reader per immutable set of turns (including its notes). While the last turn streams,
+ * the host can replace the feed wrappers without changing any of the finished entries. */
+export function rowsForTurns(turns: readonly ShownTurn[]): (from: RowsFrom) => PageRow[] {
+  const live = turns.at(-1)
+  if (turns.length < 2 || !live?.live || live.ending) return (from) => pageRows(turns, from)
+  const past = turns.slice(0, -1)
+  const current = [live]
+  let kept: { feeds: Map<string, TurnActivity>; rows: PageRow[] } | undefined
+  return (from) => {
+    // A pending message can already be in any turn. Let the full pass check it.
+    if (from.sending) return pageRows(turns, from)
+    const finished = from.finished ?? NO_STEPS
+    const runs = Object.keys(finished).filter((run) => run !== live.run)
+    const previous = kept
+    if (!previous || previous.feeds.size !== runs.length || runs.some((run) => {
+      const feed = previous.feeds.get(run)
+      return !feed || feed.entries !== finished[run]!.entries || feed.cwd !== finished[run]!.cwd
+    })) {
+      // Without a timestamp, step order depends on the window's changing seenAt lookup.
+      if (runs.some((run) => finished[run]!.entries.some((entry) => entry.at == null))) return pageRows(turns, from)
+      kept = {
+        feeds: new Map(runs.map((run) => [run, finished[run]!])),
+        rows: pageRows(past, { sending: null, activity: null, finished }),
+      }
+    }
+    return kept!.rows.concat(pageRows(current, from))
+  }
+}
+
 /**
  * The conversation's rows, oldest first. Each turn's steps stand between its message and its answer, with what the user
  * added while it worked, each where it was sent, as on an agent's page: the live turn's, and those the page has of a turn

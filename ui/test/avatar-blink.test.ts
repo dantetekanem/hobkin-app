@@ -147,6 +147,13 @@ test('a hidden window, or one away, schedules no blink, and once back each face 
   assert.equal(blinks.length, 8)
   markRoot('data-away', null)
   assert.equal(timersSet.size, 1)
+
+  markRoot('data-resting', '')
+  assert.equal(timersSet.size, 0, 'resting pauses blink timers too')
+  wait(60_000)
+  assert.equal(blinks.length, 8, 'no face blinks while resting')
+  markRoot('data-resting', null)
+  assert.equal(timersSet.size, 1, 'waking from resting resumes blink scheduling')
 })
 
 test('under Still no blink is scheduled', (t) => {

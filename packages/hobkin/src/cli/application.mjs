@@ -107,7 +107,7 @@ import { safeSteps, turnFrom } from './turn-metrics.mjs';
 import { withoutSinceNote } from './prompt-parts.mjs';
 import { PastedImages } from './paste-image.mjs';
 import { forgetUnread, readUnread } from './unread.mjs';
-import { checkpointNotice, deletedReportIds, isQuietRun, lookStartupIncidents, readReport, referToReport, reportNoticeId, reportText, reportTriage, runOutcomeText, savedReportPath, saysNothingNew, splitReportCoverage, splitReportReference } from './reports.mjs';
+import { checkpointNotice, deletedReportIds, isQuietRun, lookStartupIncidents, readReport, referToReport, reportNoticeId, reportSnapshot, reportText, reportTriage, runOutcomeText, savedReportPath, saysNothingNew, splitReportCoverage, splitReportReference } from './reports.mjs';
 import { reportCategory } from './routine-categories.mjs';
 export { readLocalView } from './view.mjs';
 
@@ -278,6 +278,7 @@ function openAgentSchedules(app) {
 export class HobkinApplication {
   jobActivity = new Map();
   activeJobIds = new Set();
+  waitingSessions = new WeakMap();
   // Each working run's pulse and the main turn's, and what of them is on the wire (054-working-line).
   pulses = createPulses();
   pulseWire = createPulseWire();
@@ -440,7 +441,7 @@ export class HobkinApplication {
    * folder of workflows, `[{ id, folder, tools }]`, which run as routines do with only those tools (`workflows.mjs`).
    * Without it no agent is given anything new.
    */
-  static async open(root, { createMain, onMainStartup, canDispatchWindowGrant, askQuestion, showDone, showRow, presence, runHarness, harnessWarms, claudeSessionPins = false, ownedLifecycle, sessionDependencies, shell, now, intervalMs, signal, onChange = null, onAgentRequestFailure, memoryIndex = null, clipboard, fetch, integrations = null, teamsHome = null, reminders = null } = {}) {
+  static async open(root, { createMain, onMainStartup, canDispatchWindowGrant, askQuestion, showDone, showRow, presence, runHarness, harnessWarms, claudeSessionPins = false, sessionEnginePins = false, resolveKeptEngine = null, ownedLifecycle, sessionDependencies, shell, now, intervalMs, signal, onChange = null, onAgentRequestFailure, memoryIndex = null, clipboard, fetch, integrations = null, teamsHome = null, reminders = null } = {}) {
     signal?.throwIfAborted();
     const app = new HobkinApplication();
     app.onChange = onChange;
@@ -488,8 +489,11 @@ export class HobkinApplication {
       onChange: () => app.requestRefresh(),
     });
     app.claudeSessionPins = claudeSessionPins === true;
+    app.sessionEnginePins = sessionEnginePins === true;
+    app.resolveKeptEngine = typeof resolveKeptEngine === 'function' ? resolveKeptEngine : null;
     app.runtime = await HobkinRuntime.open(root, app.config, {
       claudeSessionPins: app.claudeSessionPins,
+      sessionEnginePins: app.sessionEnginePins,
       ownedLifecycle: ownedLifecycle ?? createOwnedLifecycle({
         onChange: () => app.requestRefresh(),
         onEvent: (identity, event) => {
@@ -1078,7 +1082,7 @@ export class HobkinApplication {
       reports: (() => {
         const carried = this.shortReports?.carry(listedReports) ?? listedReports;
         this.dreamSteps?.observe(carried);
-        return carried;
+        return reportSnapshot(carried);
       })(),
       messages: publicMemoryLineOffers(this.runtime.directory, messages, memoryStamp, this.now()),
       context: this.runtime.contextInfo(),
@@ -2257,7 +2261,7 @@ export class HobkinApplication {
         track(resumeSessionJob({ root, runner: this.runner, now: this.now() }, run, this.scheduleWakeFor(run.id)));
         capacity--;
       }
-      const requests = takeSessionRequests(root, capacity, this.claudeSessionPins);
+      const requests = takeSessionRequests(root, capacity, this.claudeSessionPins, this.sessionEnginePins);
       let config = this.config;
       try {
         if (requests.length) config = loadConfig(root);
@@ -2268,7 +2272,7 @@ export class HobkinApplication {
         const { model, effort: tierEffort, tier } = tierBinding(config, session.tier);
         const effort = session.effort ?? tierEffort;
         track(session.keep
-          ? startKeptSession({ root, hobkins: this.hobkins, tier, ...(session.effort ? { effort: session.effort } : {}) }, session)
+          ? startKeptSession({ root, hobkins: this.hobkins, tier, ...(session.effort ? { effort: session.effort } : {}), resolveKeptEngine: this.resolveKeptEngine }, session)
           : startSessionJob({ root, runner: this.runner, model, effort, tier }, session));
       }
       return [...this.sessionJobs];
@@ -2295,15 +2299,23 @@ export class HobkinApplication {
   }
 
   /**
-   * Sessions that wait and whose time has come, or that their schedules woke (056-agent-schedules), earliest first. Read
-   * whole, so it is asked only while a run waits.
+   * Sessions whose time has come or whose schedules woke them (056-agent-schedules), earliest first.
+   * Only the candidates depend on the committed document alone. Recheck time and wakes even without a commit.
    */
   async sessionsDue() {
     const now = this.now();
     const woken = new Set((this.agentSchedules?.wakes() ?? []).filter(wake => wake.owner.kind === 'run').map(wake => wake.owner.id));
-    return Object.values((await this.runtime.state()).runs)
-      .filter(run => run.status === WAITING && run.session && (Date.parse(run.wait?.until) <= now || woken.has(run.id)))
-      .toSorted((a, b) => Date.parse(a.wait.until) - Date.parse(b.wait.until));
+    const document = await this.runtime.document?.();
+    let waiting = this.waitingSessions.get(document);
+    if (!waiting) {
+      const state = document ?? await this.runtime.state();
+      waiting = Object.values(state.runs).filter(run => run.status === WAITING && run.session);
+      if (document) this.waitingSessions.set(document, waiting);
+    }
+    return waiting
+      .filter(run => Date.parse(run.wait?.until) <= now || woken.has(run.id))
+      .toSorted((a, b) => Date.parse(a.wait.until) - Date.parse(b.wait.until))
+      .map(copyJson);
   }
 
   /** Work the user chose on a card that work mode cannot start. The main agent gets it as soon as it is free, and hands it to a session. */

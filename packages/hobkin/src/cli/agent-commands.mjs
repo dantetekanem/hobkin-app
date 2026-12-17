@@ -186,6 +186,8 @@ function launchResult(result, expected) {
   const { body, ok } = result;
   if (result.status === 404) throw Error('Agent launch unsupported on the current host.');
   if (body?.status === 'refused' && body.reason === 'engine-unavailable') throw Error('Agent launch refused: selected engine unavailable.');
+  if (body?.status === 'refused' && body.reason === 'confirmation-timed-out') throw Error('Agent launch refused: confirmation sheet timed out without approval.');
+  if (body?.status === 'refused' && body.reason === 'confirmation-unavailable') throw Error('Agent launch refused: confirmation sheet unavailable (no single active Hobkin window or another question is already open).');
   if (launchErrors.includes(body?.status)) throw Error(`Agent launch: ${body.status}.`);
   if (!ok || body?.status !== expected) badReceipt();
   return body;

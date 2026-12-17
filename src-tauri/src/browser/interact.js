@@ -54,6 +54,14 @@
     try { return el.matches(selector) } catch { return false }
   }
 
+  const checkLink = el => {
+    if (!matches(el, 'a[href]') || ['https:', 'http:'].includes(el.protocol)) return
+    // A page can export a file from memory. Allow the download, not navigation to that URL.
+    if (!action.routine && el.hasAttribute('download') &&
+        (el.protocol === 'data:' || (el.protocol === 'blob:' && el.origin === location.origin))) return
+    throw Error('Not a web link.')
+  }
+
   const choiceControl = el => {
     const input = el.localName === 'label' ? el.control : null
     return input?.localName === 'input' && ['checkbox', 'radio'].includes(input.type) ? input : null
@@ -1103,7 +1111,7 @@
         const msg = `Element ${roleOf(el)} is not interactive. Use a clickable control ref or navigate instead.`
         throw Error(candidates ? `${msg}\n${candidates}` : msg)
       }
-      if (matches(el, 'a[href]') && !['https:', 'http:'].includes(el.protocol)) throw Error('Not a web link.')
+      checkLink(el)
       const pt = viewportPointOf(entry, byRef && (Boolean(choiceControl(el)) || !isInteractive(el)))
       clientX = pt[0] * vw()
       clientY = pt[1] * vh()
@@ -1377,7 +1385,7 @@
       const msg = `Element ${roleOf(el)} is not interactive. Use a clickable control ref or navigate instead.`
       throw Error(candidates ? `${msg}\n${candidates}` : msg)
     }
-    if (matches(el, 'a[href]') && !['https:', 'http:'].includes(el.protocol)) throw Error('Not a web link.')
+    checkLink(el)
     return JSON.stringify(viewportPointOf(entry))
   }
 

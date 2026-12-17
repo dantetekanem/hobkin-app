@@ -1,12 +1,14 @@
 import { createStore, type StoreApi } from 'zustand/vanilla'
 
-/** What a mirror needs of the page: its frames, a timer, a clock, and whether the page is hidden. Tests pass their own. */
+/** What a mirror needs of the page: its frames, a timer, a clock, and whether the page is hidden or resting. Tests pass their own. */
 export interface Pace {
   /** Runs `then` at the page's next animation frame. A hidden page may never run it. */
   frame: (then: () => void) => void
   timer: (then: () => void, ms: number) => void
   now: () => number
   hidden: () => boolean
+  /** True while the window is visible but untouched (`data-resting`), allowing mirrors to coalesce updates. */
+  resting?: () => boolean
 }
 
 /** A store that follows another one at a slower pace. */
@@ -22,13 +24,17 @@ export const NO_FRAME_MS = 100
 
 /**
  * A store that holds what `source` holds, taken over at most once per animation frame (`every: 'frame'`) or once per
- * `every` milliseconds, and never while the page is hidden. It takes the source's own state, never a message, so no
- * message is lost or applied twice: what it holds is always a state the source had. The source keeps every listener
- * that must hear each change at once. A mirror that follows frames takes the change once a frame runs, or after
- * `NO_FRAME_MS` without one. One that follows a time takes it at once when that long has passed since it last did,
- * and otherwise when it has.
+ * `every` milliseconds (fixed or dynamic), and never while the page is hidden. It takes the source's own state, never a
+ * message, so no message is lost or applied twice: what it holds is always a state the source had. The source keeps
+ * every listener that must hear each change at once. A mirror that follows frames takes the change once a frame runs,
+ * or after `NO_FRAME_MS` without one. One that follows a time takes it at once when that long has passed since it last
+ * did, and otherwise when it has.
  */
-export function mirrorStore<State>(source: Pick<StoreApi<State>, 'getState' | 'subscribe'>, pace: Pace, every: 'frame' | number): Mirror<State> {
+export function mirrorStore<State>(
+  source: Pick<StoreApi<State>, 'getState' | 'subscribe'>,
+  pace: Pace,
+  every: 'frame' | number | (() => number),
+): Mirror<State> {
   const store = createStore<State>(() => source.getState())
   /** The source changed since the store last took it. */
   let due = false
@@ -48,8 +54,9 @@ export function mirrorStore<State>(source: Pick<StoreApi<State>, 'getState' | 's
   /** How long until the store may take again: never long for frames, and what is left of `every` for a time. */
   const untilAllowed = (): number => {
     if (every === 'frame') return 0
-    const left = last + every - pace.now()
-    return Math.min(every, Math.max(0, left))
+    const interval = typeof every === 'function' ? every() : every
+    const left = last + interval - pace.now()
+    return Math.min(interval, Math.max(0, left))
   }
 
   const schedule = (atOnce: boolean) => {

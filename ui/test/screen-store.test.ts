@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createStore } from 'zustand/vanilla'
 import { mirrorStore, type Pace } from '../src/lib/host/mirror.ts'
-import { SCREEN_EVERY_MS, screenMirrors } from '../src/lib/host/screen.ts'
+import { RESTING_SCREEN_EVERY_MS, SCREEN_EVERY_MS, screenMirrors } from '../src/lib/host/screen.ts'
 
 /**
  * A host store that takes numbered messages, a page with frames and timers on a made-up clock, and a mirror of it. The
@@ -13,6 +13,7 @@ function page(frameMs = 16) {
   const receive = (n: number) => host.setState(({ received }) => ({ received: [...received, n] }))
   let now = 0
   let hidden = false
+  let resting = false
   let frames: (() => void)[] = []
   let timers: { at: number; then: () => void }[] = []
   const pace: Pace = {
@@ -20,6 +21,7 @@ function page(frameMs = 16) {
     timer: (then, ms) => void timers.push({ at: now + ms, then }),
     now: () => now,
     hidden: () => hidden,
+    resting: () => resting,
   }
   /** Moves the clock on, running each timer due on the way and, when the page shows, each frame every 16 ms. */
   const pass = (ms: number) => {
@@ -37,7 +39,10 @@ function page(frameMs = 16) {
     hidden = value
     if (!value) frames = []
   }
-  return { host, receive, pace, pass, hide }
+  const setResting = (value: boolean) => {
+    resting = value
+  }
+  return { host, receive, pace, pass, hide, setResting }
 }
 
 /** What a reader of the mirror draws: the state after each change, as React would draw it. */
@@ -133,4 +138,32 @@ test('a list of agents takes the screen at most once every 200 ms, and its last 
   list.show()
   assert.equal(draws.length, before + 1)
   assert.equal(list.store.getState(), host.getState())
+})
+
+test('while resting, screen updates coalesce to 5 Hz and flush immediately on wake without losing state', () => {
+  const { host, receive, pace, pass, setResting } = page(5)
+  const { frame: screen } = screenMirrors(host, pace)
+  const draws: number[] = []
+  screen.store.subscribe(() => void draws.push(pace.now()))
+
+  setResting(true)
+  for (let n = 1; n <= 100; n++) {
+    receive(n)
+    pass(10)
+  }
+  assert.equal(draws[0], 0, 'the first update draws immediately')
+  assert.ok(draws.length <= 6, `expected <= 6 draws in 1s while resting, got ${draws.length}`)
+  assert.ok(draws.every((at, index) => index === 0 || at - draws[index - 1]! >= RESTING_SCREEN_EVERY_MS))
+
+  // A new message arrives right after a resting draw, then the user wakes the window before 200ms passes.
+  pass(RESTING_SCREEN_EVERY_MS)
+  receive(101)
+  pass(10)
+  receive(102)
+  const beforeWake = draws.length
+  setResting(false)
+  pass(SCREEN_EVERY_MS)
+  screen.show()
+  assert.equal(draws.length, beforeWake + 1, 'waking flushes pending updates promptly')
+  assert.deepEqual(screen.store.getState().received.at(-1), 102)
 })

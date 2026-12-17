@@ -26,7 +26,7 @@ export interface DiffAt {
 export const listed = (file: Pick<ReviewFile, 'status'>): boolean => file.status !== 'unchanged'
 
 /** Code the change did not touch, shown for what it connects to. */
-const untouched = (node: ReviewNode) => node.kind === 'context' && node.change === 'unchanged'
+export const untouched = (node: ReviewNode) => node.kind === 'context' && node.change === 'unchanged'
 
 /**
  * The parts of the review in a file, in the review's order: those with lines in it, and a part with no lines that names

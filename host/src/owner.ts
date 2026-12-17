@@ -14,7 +14,7 @@ import { sharedPiDirectionsForAntigravity } from './antigravity/directions.ts'
 import { antigravitySkillsSection } from './antigravity/skills.ts'
 import { agentHarness, type ClaudeCodeHooks } from './claude-code/agents.ts'
 import { sharedPiDirections } from './claude-code/directions.ts'
-import type { RunFacts } from './claude-code/route.ts'
+import { resolveKeptSessionEngine, type RunFacts } from './claude-code/route.ts'
 import { CLIENT_TOOL } from './client-tool.ts'
 import { Unavailable } from './commands.ts'
 import { loadPiCodingAgent, type PiCodingAgent } from './pi.ts'
@@ -509,7 +509,7 @@ export class HomeOwner {
    * The harness hobkin starts its other agents with: its own, except where the Claude Code settings send them to
    * Claude Code. Should that fail to come together, hobkin builds its own as it always has, and every agent runs on Pi.
    */
-  private async agentHarness(): Promise<Pick<OpenOptions, 'runHarness' | 'harnessWarms' | 'claudeSessionPins'>> {
+  private async agentHarness(): Promise<Pick<OpenOptions, 'runHarness' | 'harnessWarms' | 'claudeSessionPins' | 'sessionEnginePins' | 'resolveKeptEngine'>> {
     if (!this.options.claudeCode) return {}
     try {
       const { piAgentDir } = await usersFolders(this.options.real)
@@ -553,7 +553,13 @@ export class HomeOwner {
           : {}),
       }
       // A durable hobkin on Pi goes to hobkin's own harness untouched, so this one starts its process ahead as that one does.
-      return { harnessWarms: true, claudeSessionPins: true, runHarness: await agentHarness(hooks, (harnessId: string, signal?: AbortSignal) => this.runFor(harnessId, signal)) }
+      return {
+        harnessWarms: true,
+        claudeSessionPins: true,
+        sessionEnginePins: true,
+        resolveKeptEngine: input => resolveKeptSessionEngine(hooks, input),
+        runHarness: await agentHarness(hooks, (harnessId: string, signal?: AbortSignal) => this.runFor(harnessId, signal)),
+      }
     } catch {
       return {}
     }

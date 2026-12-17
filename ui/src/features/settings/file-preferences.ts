@@ -1,4 +1,4 @@
-import { ANIMATION_IDLE, MAIN_SETTINGS_KEYS, readDictationScreenCapture, readSoundQuietHours, validAnimationIdleSeconds } from '#shared/protocol/ui-settings.ts'
+import { ANIMATION_IDLE, MAIN_SETTINGS_KEYS, readBackgroundBlur, readDictationScreenCapture, readSoundQuietHours, validAnimationIdleSeconds } from '#shared/protocol/ui-settings.ts'
 import { readFlow } from '#shared/review/layout.ts'
 import { petLibrary } from '../../avatar/custom-pet.ts'
 import { petOr } from '../../avatar/pets.ts'
@@ -33,7 +33,9 @@ export function readFilePreferences(value: Record<string, unknown>) {
     dailyTokens: typeof value.dailyTokens === 'number' && Number.isFinite(value.dailyTokens) ? stepBudget(value.dailyTokens, 0) : BUDGET.initial,
     usageEvents: bool(value.usageEvents, true), feedback: bool(value.feedback, true),
     screensOutOfMenu: Array.isArray(value.screensOutOfMenu) ? value.screensOutOfMenu.filter((id): id is string => typeof id === 'string') : [],
-    backgroundOpacity: stepOpacity(typeof value.backgroundOpacity === 'number' ? value.backgroundOpacity : 1, 0), openByDefault,
+    backgroundOpacity: stepOpacity(typeof value.backgroundOpacity === 'number' ? value.backgroundOpacity : 1, 0),
+    backgroundBlur: readBackgroundBlur(value.backgroundBlur),
+    openByDefault,
     reviewView: readLook(value.reviewView), reviewGraphFlow: readFlow(value.reviewGraphFlow),
     workingVerbs: readWorkingVerbs(value.workingVerbs), toolColors: readToolColors(value.toolColors),
   }

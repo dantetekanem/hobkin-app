@@ -62,6 +62,8 @@ export const claudeLevels = ['low', 'medium', 'high', 'xhigh', 'max'];
 // Mirrors the packaged slot contract in shared/tiers/tiers.ts and protocol/antigravity.ts.
 const agyLevels = ['low', 'medium', 'high', 'xhigh', 'max'];
 const agyModel = /^(?!default$)[a-z0-9][a-z0-9._-]{0,127}$/;
+export const antigravityLevels = ['default', ...agyLevels];
+export const antigravityModelPattern = /^(?:default|[a-z0-9][a-z0-9._-]{0,127})$/;
 
 /** Validates a per-job Pi thinking level override without falling back. */
 export function assertPiEffort(effort) {
@@ -73,11 +75,31 @@ export function assertPiEffort(effort) {
 
 /** The explicit local job binding is data only; permissions and the executable always come from the host. */
 export function sessionSelection(choice) {
-  if (!object(choice) || Object.keys(choice).some(key => !['engine', 'model', 'effort'].includes(key))
-    || choice.engine !== 'claude') throw Error('For a per-job selection use --engine claude with --model and --effort.');
-  if (!claudeModels.includes(choice.model)) throw Error(`--model must be one of ${claudeModels.join(', ')} for Claude Code.`);
-  if (!claudeLevels.includes(choice.effort)) throw Error(`--effort must be one of ${claudeLevels.join(', ')} for Claude Code.`);
-  return { engine: 'claude', model: choice.model, effort: choice.effort };
+  if (!object(choice) || Object.keys(choice).some(key => !['engine', 'model', 'effort'].includes(key))) {
+    throw Error('For a per-job selection use --engine claude with --model and --effort, or --engine antigravity.');
+  }
+  if (choice.engine === 'claude') {
+    if (!claudeModels.includes(choice.model)) throw Error(`--model must be one of ${claudeModels.join(', ')} for Claude Code.`);
+    if (!claudeLevels.includes(choice.effort)) throw Error(`--effort must be one of ${claudeLevels.join(', ')} for Claude Code.`);
+    return { engine: 'claude', model: choice.model, effort: choice.effort };
+  }
+  if (choice.engine === 'antigravity') {
+    const result = { engine: 'antigravity' };
+    if (choice.model !== undefined) {
+      if (typeof choice.model !== 'string' || !antigravityModelPattern.test(choice.model)) {
+        throw Error('--model must be "default" or a lowercase Antigravity model slug.');
+      }
+      result.model = choice.model;
+    }
+    if (choice.effort !== undefined) {
+      if (typeof choice.effort !== 'string' || !antigravityLevels.includes(choice.effort)) {
+        throw Error(`--effort must be one of ${antigravityLevels.join(', ')} for Antigravity.`);
+      }
+      result.effort = choice.effort;
+    }
+    return result;
+  }
+  throw Error('For a per-job selection use --engine claude with --model and --effort, or --engine antigravity.');
 }
 
 export const slotRoles = ['read', 'write'];

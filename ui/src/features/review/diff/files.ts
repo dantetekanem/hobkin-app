@@ -5,7 +5,7 @@
  */
 import type { Note } from '#shared/review/notes.ts'
 import type { FileStatus, ReviewFile, ReviewNode, StoryStep } from '#shared/review/types.ts'
-import { fileSeen, listed, partsInFile } from '../state/look.ts'
+import { listed, untouched } from '../state/look.ts'
 
 /**
  * The files the code view lists, in the order the story tells them: the first step that shows a file puts it first, by
@@ -63,29 +63,57 @@ export interface FileRow {
   seen: boolean
 }
 
-/** The rows of the list, one for each file, in the order given. */
-export function fileRows(
-  files: readonly ReviewFile[],
-  { nodes, notes, seen }: { nodes: readonly ReviewNode[]; notes: readonly Note[]; seen: ReadonlySet<string> },
-): FileRow[] {
-  return files.map((file) => {
-    const parts = partsInFile(nodes, file)
-    const ids = new Set(parts.map((node) => node.id))
-    const carried = notes.filter(({ target }) => {
-      if (target.kind === 'lines') return target.fileId === file.id
-      return target.kind === 'node' && ids.has(target.node)
-    })
-    return {
+/** Bind the review's parts once, in story order. Only notes and seen marks change while reading it. */
+export function indexFiles(files: readonly ReviewFile[], nodes: readonly ReviewNode[]) {
+  const byPath = new Map<string, string[]>()
+  const parts = new Map<string, { changed: string[]; needsYou: boolean }>()
+  for (const file of files) {
+    const named = byPath.get(file.path) ?? []
+    named.push(file.id)
+    byPath.set(file.path, named)
+    parts.set(file.id, { changed: [], needsYou: false })
+  }
+  const targets = new Map<string, Set<string>>()
+  for (const node of nodes) {
+    const ids = new Set(node.anchors.map((anchor) => anchor.fileId))
+    if (!ids.size && node.subtitle != null) {
+      for (const id of byPath.get(node.subtitle) ?? []) ids.add(id)
+    }
+    targets.set(node.id, ids)
+    for (const id of ids) {
+      const part = parts.get(id)
+      if (!part) continue
+      if (!untouched(node)) part.changed.push(node.id)
+      part.needsYou ||= node.attention?.tier === 'needs-you' || node.level === 'high'
+    }
+  }
+
+  const isSeen = (id: string, seen: ReadonlySet<string>): boolean => {
+    const changed = parts.get(id)?.changed
+    return !!changed?.length && changed.every((node) => seen.has(node))
+  }
+  const rows = (notes: readonly Note[], seen: ReadonlySet<string>): FileRow[] => {
+    const counts = new Map<string, Record<Note['intent'], number>>()
+    for (const { target, intent } of notes) {
+      const ids = target.kind === 'lines' ? [target.fileId] : target.kind === 'node' ? targets.get(target.node) : undefined
+      for (const id of ids ?? []) {
+        const count = counts.get(id) ?? { comment: 0, question: 0 }
+        count[intent] += 1
+        counts.set(id, count)
+      }
+    }
+    return files.map((file) => ({
       file,
       letter: LETTER[file.status],
       additions: file.additions,
       deletions: file.deletions,
-      comments: carried.filter((note) => note.intent === 'comment').length,
-      questions: carried.filter((note) => note.intent === 'question').length,
-      needsYou: parts.some((node) => node.attention?.tier === 'needs-you' || node.level === 'high'),
-      seen: fileSeen(nodes, file, seen),
-    }
-  })
+      comments: counts.get(file.id)?.comment ?? 0,
+      questions: counts.get(file.id)?.question ?? 0,
+      needsYou: parts.get(file.id)!.needsYou,
+      seen: isSeen(file.id, seen),
+    }))
+  }
+  return { files, rows, isSeen }
 }
 
 /** The list's top line: how many files and lines changed. */

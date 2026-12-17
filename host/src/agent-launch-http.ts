@@ -43,7 +43,7 @@ export interface AgentLaunchSeat {
 }
 const statuses = { invalid: 400, forbidden: 403, unauthorized: 401, 'wrong-home-or-unavailable': 409, refused: 409, conflict: 409, indeterminate: 503 } as const
 class LaunchRefusal extends Error {
-  readonly reason: 'engine-unavailable'
+  readonly reason: 'engine-unavailable' | 'confirmation-timed-out' | 'confirmation-unavailable'
   constructor(reason: LaunchRefusal['reason']) { super(reason); this.reason = reason }
 }
 const control = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
@@ -96,7 +96,7 @@ function parseRequest(value: unknown, actual: boolean): { args: Request; version
   return { args: { ...typed, grant }, ...(actual ? { version: version as string } : {}) }
 }
 
-export function agentLaunchHttp(token: string, seat: AgentLaunchSeat, inputTimeoutMs = 2000) {
+export function agentLaunchHttp(token: string, seat: AgentLaunchSeat, inputTimeoutMs = 2000, confirmTimeoutMs = 60_000) {
   const expected = Buffer.from(`Bearer ${token}`)
   const homeDir = seat.userHome ?? homedir()
   let active = false
@@ -197,9 +197,24 @@ export function agentLaunchHttp(token: string, seat: AgentLaunchSeat, inputTimeo
           if (preview) return reply(200, { status: 'preview', version: prepared.version, plan: prepared.plan, executionAvailable })
           if (!executionAvailable) return refuse('refused')
           if (prepared.version !== body.version) return refuse('conflict')
-          const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(60_000)])
+          const timeout = AbortSignal.timeout(confirmTimeoutMs)
+          const signal = AbortSignal.any([abort.signal, timeout])
           const prompt = `Create this exact ordinary agent?\n\n${JSON.stringify(prepared.plan, null, 2)}\n\n${body.args.text === undefined ? 'Create and wait.' : `Send this first message immediately:\n${body.args.text}`}\n\nApprove only if you intend this exact action.`
-          if (!await seat.confirm!(prompt, signal) || signal.aborted || !same(binding)) return refuse('refused')
+          let approved: boolean
+          try {
+            approved = await seat.confirm!(prompt, signal)
+          } catch (error) {
+            const message = error instanceof Error ? error.message : ''
+            if (message === 'No single Hobkin window available.' || message === 'Confirmation unavailable.') {
+              throw new LaunchRefusal('confirmation-unavailable')
+            }
+            throw error
+          }
+          if (!approved) {
+            if (timeout.aborted && !abort.signal.aborted) throw new LaunchRefusal('confirmation-timed-out')
+            return refuse('refused')
+          }
+          if (signal.aborted || !same(binding)) return refuse('refused')
           const fresh = await prepare(body.args, binding)
           if (signal.aborted || !same(binding) || fresh.version !== prepared.version) return refuse('conflict')
           started = true

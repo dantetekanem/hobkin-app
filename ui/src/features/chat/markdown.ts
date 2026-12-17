@@ -156,8 +156,8 @@ export function plainParagraph(text: string): string | null {
   return text.trimEnd()
 }
 
-/** Only isolated bold words, code names and explicit web links. The rest must be ordinary text, not markup. */
-const isolated = /((?<!\S)(?:\*\*[\p{L}\p{N}]+(?:[ -][\p{L}\p{N}]+)*\*\*|`[\w.-]+`|\[[A-Za-z0-9][A-Za-z0-9 .-]*\]\(https?:\/\/[A-Za-z0-9][A-Za-z0-9./_-]*\))(?=[ ,.?!:;)]|$))/u
+/** Only isolated bold words, code names, relative paths with optional line numbers and explicit web links. The rest must be ordinary text, not markup. */
+const isolated = /((?<!\S)(?:\*\*[\p{L}\p{N}]+(?:[ -][\p{L}\p{N}]+)*\*\*|`[\w.-]+(?:\/[\w.-]+)*(?::\d+)?`|\[[A-Za-z0-9][A-Za-z0-9 .-]*\]\(https?:\/\/[A-Za-z0-9][A-Za-z0-9./_-]*\))(?=[ ,.?!:;)]|$))/u
 
 function proseLine(words: string) {
   if (!/^[\p{L}\p{N}*`\[]/u.test(words) || /^\d+[.)]/.test(words)) return null

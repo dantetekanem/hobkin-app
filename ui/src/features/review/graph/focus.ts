@@ -372,7 +372,7 @@ export function planFocus(input: FocusInput, state: FocusState = NO_FOCUS): Focu
   const cards = units.flat()
 
   // Groups are read in the order of what they hold: what needs the reviewer first, then by their first member's rank.
-  const groupRank = (each: FoldGroup) => Math.min(...each.members.map((id) => entries.find((entry) => entry.node.id === id)!.rank))
+  const groupRank = (each: FoldGroup) => Math.min(...each.members.map((id) => entryOf.get(id)!.rank))
   made.sort(
     (a, b) =>
       STANDINGS.indexOf(a.standing) - STANDINGS.indexOf(b.standing) ||

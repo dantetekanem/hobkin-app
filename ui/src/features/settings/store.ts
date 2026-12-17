@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { readDictationScreenCapture, readSoundQuietHours, validAnimationIdleSeconds, type DictationScreenCaptureSettings, type SoundQuietHours } from '#shared/protocol/ui-settings.ts'
+import { readBackgroundBlur, readDictationScreenCapture, readSoundQuietHours, validAnimationIdleSeconds, validBackgroundBlur, type BackgroundBlur, type DictationScreenCaptureSettings, type SoundQuietHours } from '#shared/protocol/ui-settings.ts'
 import { syncScreenCaptureCleanupMinutes } from '../voice/screen-capture.ts'
 import { pickFilePreferences, readFilePreferences } from './file-preferences.ts'
 import { persist } from 'zustand/middleware'
@@ -59,6 +59,8 @@ interface SettingsState extends BorderColors {
   screensOutOfMenu: readonly string[]
   /** How much of the backgrounds and cards shows, 0.1 to 1. Text, icons and the focus ring stay solid (app/theme.ts). */
   backgroundOpacity: number
+  /** How far the desktop behind a translucent window is blurred in points (0, 6, 12, or 20). Disabled when solid. */
+  backgroundBlur: BackgroundBlur
   /**
    * Which kinds of an agent's tool blocks are open when they arrive (agent-activity/blocks.ts). Settings saved before
    * this was kept load with the default, as the store fills in what a saved state lacks.
@@ -128,6 +130,7 @@ interface SettingsState extends BorderColors {
   setScreenInMenu: (id: string, inMenu: boolean) => void
   setBackgroundOpacity: (opacity: number) => void
   changeBackgroundOpacity: (delta: -1 | 1) => void
+  setBackgroundBlur: (blur: BackgroundBlur) => void
   setOpenByDefault: (kind: BlockKind, open: boolean) => void
   setReviewView: (look: ReviewLook) => void
   setReviewGraphFlow: (flow: GraphFlow) => void
@@ -253,6 +256,7 @@ export const useSettings = create<SettingsState>()(
       setScreenInMenu: (id, inMenu) => set({ screensOutOfMenu: [...get().screensOutOfMenu.filter((out) => out !== id), ...(inMenu ? [] : [id])] }),
       setBackgroundOpacity: (opacity) => set({ backgroundOpacity: stepOpacity(opacity, 0) }),
       changeBackgroundOpacity: (delta) => set({ backgroundOpacity: stepOpacity(get().backgroundOpacity, delta) }),
+      setBackgroundBlur: (blur) => set({ backgroundBlur: validBackgroundBlur(blur) ? blur : readBackgroundBlur(blur) }),
       setOpenByDefault: (kind, open) => set({ openByDefault: { ...OPEN_BY_DEFAULT, ...get().openByDefault, [kind]: open } }),
       setReviewView: (reviewView) => set({ reviewView: readLook(reviewView) }),
       setReviewGraphFlow: (flow) => set({ reviewGraphFlow: readFlow(flow) }),

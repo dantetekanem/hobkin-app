@@ -3,7 +3,7 @@
  * `validateReview` checks the file against itself. `openReview` also checks its anchors against the bytes.
  */
 import { NODE_SIZE } from './layout.ts'
-import { hashLines } from './lines.ts'
+import { hashLines, indexLines, type LineSlice } from './lines.ts'
 import { isCleanProse, isSafePath, listed } from './prose.ts'
 import { connectingEdge } from './story.ts'
 import { EDGE_KINDS, HOST_TEXT_LIMIT, MAX_FOCUS, NODE_KINDS, NO_SPEC_NOTICE, PROSE_LIMIT, TITLE_LIMIT, WIRE_RULES, type AnchorSide, type NodeKind, type Review, type ReviewEdge, type ReviewNode } from './types.ts'
@@ -282,16 +282,19 @@ export type ReadSide = (fileId: string, side: AnchorSide) => string | null
 export function staleAnchors(review: Review, read: ReadSide): string[] {
   const pathOf = new Map(review.files.map((file) => [file.id, file]))
   const stale = new Set<string>()
-  const texts = new Map<string, string | null>()
+  const slices = new Map<string, LineSlice | null>()
   for (const node of review.nodes) {
     for (const anchor of node.anchors) {
       const key = `${anchor.side}:${anchor.fileId}`
-      if (!texts.has(key)) texts.set(key, read(anchor.fileId, anchor.side))
-      const text = texts.get(key)
+      if (!slices.has(key)) {
+        const text = read(anchor.fileId, anchor.side)
+        slices.set(key, text == null ? null : indexLines(text))
+      }
+      const slice = slices.get(key)
       const file = pathOf.get(anchor.fileId)
       const path = (anchor.side === 'deleted' ? file?.oldPath : undefined) ?? file?.path ?? anchor.fileId
-      if (text == null) stale.add(`${path} is not there to read at ${anchor.side === 'added' ? 'head' : 'base'}`)
-      else if (hashLines(text, anchor.startLine, anchor.endLine) !== anchor.hash) {
+      if (slice == null) stale.add(`${path} is not there to read at ${anchor.side === 'added' ? 'head' : 'base'}`)
+      else if (hashLines(slice, anchor.startLine, anchor.endLine) !== anchor.hash) {
         stale.add(anchor.startLine === anchor.endLine ? `${path}, line ${anchor.startLine}` : `${path}, lines ${anchor.startLine} to ${anchor.endLine}`)
       }
     }

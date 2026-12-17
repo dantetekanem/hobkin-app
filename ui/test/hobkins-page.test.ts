@@ -11,6 +11,7 @@ import {
   pageState,
   pageTurns,
   reloadKey,
+  rowsForTurns,
   seenToSend,
   talkOpen,
   withDrawnTurns,
@@ -90,6 +91,45 @@ test('the page orders the turns and keeps the talk box until the hobkin is ended
   assert.equal(pageState(undefined, { known: true, started: true, ready: true }), 'ended', 'gone from the snapshot once it was there')
   assert.equal(pageState(undefined, { known: false, started: false, ready: true }), 'ended', 'never there')
   assert.deepEqual((['live', 'starting', 'ended'] as const).map(talkOpen), [true, true, false])
+})
+
+test('live updates reuse only unchanged, timestamped history and always place pending notes once', () => {
+  const first = turn(1, 'completed', 'Done.')
+  const conversation = { hobkin: summary, turns: [first, turn(3, 'running')] }
+  const note = { text: 'Also this', at: 2, run: first.run, started: false }
+  const turns = pageTurns(conversation, summary, [note])
+  const draw = rowsForTurns(turns)
+  const entry: ActivityEntry = { id: 'notice', kind: 'notice', text: 'Started' }
+  let seen = 3
+  const steps = (entries: ActivityEntry[]) => ({ entries, seenAt: () => seen })
+  const history = steps([{ ...entry, at: 1 }])
+  const feed = (prior: typeof history) => ({
+    finished: { [first.run]: prior, [summary.run!]: steps([entry]) },
+    sending: null,
+    activity: steps([{ ...entry, text: 'Live' }]),
+  })
+  const before = draw(feed(history))
+  const next = { ...feed(steps(history.entries)), activity: null }
+  const after = draw(next)
+  assert.deepEqual(after, pageRows(turns, next))
+  assert.equal(after[0], before[0])
+  assert.equal(after[1], before[1])
+  assert.equal(after.at(-1)?.kind, 'thinking')
+  for (const changed of [
+    { ...next, sending: note }, { ...next, sending: { ...note, at: 4 } },
+    feed(steps([{ ...entry, at: 5 }])), { ...next, finished: {} },
+  ]) assert.deepEqual(draw(changed), pageRows(turns, changed))
+
+  // Old hosts have no event time. Changing when the window saw a step can move it across a note.
+  const legacy = feed(steps([entry]))
+  assert.equal(draw(legacy)[1]?.kind, 'said')
+  seen = 1
+  assert.equal(draw(legacy)[1]?.kind, 'step')
+  const idle = { ...summary, state: 'waiting' as const, run: null }
+  const ended = pageTurns(conversation, idle, [])
+  assert.deepEqual(rowsForTurns(ended)(next), pageRows(ended, next))
+  const done = pageTurns({ hobkin: idle, turns: [first, turn(3, 'completed', 'Ready')] }, idle, [])
+  assert.deepEqual(rowsForTurns(done)(next), pageRows(done, next))
 })
 
 test("each finished turn's steps show between its message and its answer, less the words the answer is", () => {

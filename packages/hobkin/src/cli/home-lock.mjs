@@ -55,7 +55,19 @@ export function lockHolderGone(directory) {
 export function supportsClaudeSessionPins(directory) {
   try {
     const holder = JSON.parse(readFileSync(holderPath(directory), 'utf8'));
-    return holder.claudeSessionPins === true && typeof holder.lock === 'string' && holder.lock === lockNow(directory)
+    return (holder.claudeSessionPins === true || holder.sessionEnginePins === true)
+      && typeof holder.lock === 'string' && holder.lock === lockNow(directory)
+      && Number.isSafeInteger(holder.pid) && holder.pid > 0 && running(holder.pid);
+  } catch {
+    return false;
+  }
+}
+
+/** Only a host holding this home's current lock with Antigravity & durable engine pin support advertises this capability. */
+export function supportsSessionEnginePins(directory) {
+  try {
+    const holder = JSON.parse(readFileSync(holderPath(directory), 'utf8'));
+    return holder.sessionEnginePins === true && typeof holder.lock === 'string' && holder.lock === lockNow(directory)
       && Number.isSafeInteger(holder.pid) && holder.pid > 0 && running(holder.pid);
   } catch {
     return false;
@@ -74,7 +86,7 @@ export function supportsSessionEffortOverrides(directory) {
 }
 
 /** Takes the lock on `directory` and returns its release, or fails with `LOCKED` while another process holds it. */
-export async function lockHome(directory, { onCompromised, claudeSessionPins = false, sessionEffortOverrides = true }) {
+export async function lockHome(directory, { onCompromised, claudeSessionPins = false, sessionEnginePins = false, sessionEffortOverrides = true }) {
   const take = () => lockfile.lock(directory, { retries: 0, stale: STALE_MS, update: UPDATE_MS, onCompromised }).catch(error => {
     throw error.code === 'ELOCKED' ? Error(LOCKED) : error;
   });
@@ -95,6 +107,7 @@ export async function lockHome(directory, { onCompromised, claudeSessionPins = f
       pid: process.pid,
       lock: lockNow(directory),
       ...(claudeSessionPins === true ? { claudeSessionPins } : {}),
+      ...(sessionEnginePins === true ? { sessionEnginePins } : {}),
       ...(sessionEffortOverrides === true ? { sessionEffortOverrides } : {}),
     })}\n`, { mode: 0o600 });
   } catch {

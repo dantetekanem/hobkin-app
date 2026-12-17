@@ -1,5 +1,6 @@
 import type { HobkinSnapshot } from 'hobkin/src/cli/application.mjs'
 import { scheduleDefinition } from 'hobkin/src/cli/checks.mjs'
+import { isReportSnapshot } from 'hobkin/src/cli/reports.mjs'
 import { diffActivity, MAIN_ACTIVITY, resetActivity, type JobActivity } from '#shared/protocol/activity.ts'
 import type { AppearanceRequest } from '#shared/protocol/appearance.ts'
 import type { KeptThemes } from '#shared/protocol/theme-history.ts'
@@ -26,7 +27,7 @@ import type { WorkState } from '#shared/protocol/work.ts'
  */
 const HOST_ONLY = new Set(['config', 'history', 'presentation', 'messages', 'jobActivity', 'mainActivity', 'savedAt', 'version'])
 
-/** Every key is encoded again at least this often, so a value edited in place after it was sent still goes out. */
+/** Every mutable key is encoded again at least this often, so a value edited in place after it was sent still goes out. */
 const FULL_ENCODING_MS = 1000
 
 /** Every job's activity in a snapshot. hobkin rebuilds it on each refresh, so it travels as steps (`shared/protocol/activity.ts`). */
@@ -35,6 +36,17 @@ const activityOf = (snapshot: HobkinSnapshot | null): JobActivity => {
   const jobs = activity && typeof activity === 'object' ? (activity as JobActivity) : {}
   // The main chat's own activity changes as often as a job's, so it travels the same way.
   return Array.isArray(snapshot?.mainActivity) ? { ...jobs, [MAIN_ACTIVITY]: snapshot.mainActivity } : jobs
+}
+
+const reportRows = new WeakMap<unknown[], readonly unknown[]>()
+
+function wireReports(list: unknown[]): readonly unknown[] {
+  if (!isReportSnapshot(list)) return withoutNothingNew(list)
+  const kept = reportRows.get(list)
+  if (kept) return kept
+  const rows = Object.freeze(withoutNothingNew(list))
+  reportRows.set(list, rows)
+  return rows
 }
 
 /** The routines as the UI gets them, each with the fingerprint of its definition, which a deletion must name. */
@@ -94,7 +106,7 @@ export function toWire(
   const values = Object.fromEntries(Object.entries(snapshot).filter(([key, value]) => !HOST_ONLY.has(key) && value !== undefined))
   if (Array.isArray(values.schedules)) values.schedules = schedules(values.schedules)
   // A run that found nothing new is no report: it is not listed or counted, and a routine's last run still comes from its schedule.
-  if (Array.isArray(values.reports)) values.reports = withoutNothingNew(values.reports)
+  if (Array.isArray(values.reports)) values.reports = wireReports(values.reports)
   if ('work' in values) values.work = work(values.work)
   if ('memoriesStamp' in values) {
     const stamp = readMemoriesStamp(values.memoriesStamp)
@@ -301,7 +313,7 @@ export class StateSync {
     this.work = work
 
     // hobkin changes a value by replacing it, so a value that is still the same object keeps its encoding. In case one
-    // was edited in place after it was sent, every key is encoded again, and the routines' rows worked out again, at
+    // was edited in place after it was sent, every mutable key is encoded again, and the routines' rows worked out again, at
     // least once a second.
     const now = this.now()
     const encodeAll = now - this.encodedAt >= FULL_ENCODING_MS
@@ -312,7 +324,8 @@ export class StateSync {
     const encoded = new Map(Object.entries(values).map(([key, value]) => {
       const kept = this.sent.get(key)
       const sameObject = kept !== undefined && value === this.values[key]
-      return [key, sameObject && !encodeAll ? kept : JSON.stringify(value)]
+      const immutable = key === 'reports' && isReportSnapshot(snapshot?.reports)
+      return [key, sameObject && (!encodeAll || immutable) ? kept : JSON.stringify(value)]
     }))
     const changed = [...encoded].filter(([key, json]) => startOver || this.sent.get(key) !== json).map(([key]) => key)
     const unset = startOver ? [] : [...this.sent.keys()].filter((key) => !encoded.has(key))

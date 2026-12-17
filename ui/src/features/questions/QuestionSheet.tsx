@@ -173,11 +173,16 @@ function Sheet({ question, at, of, left }: { question: Question; at: number; of:
     arrive(progress.at)
   }, [progress.at])
 
-  // hobkin's 30 seconds. They run only while the user leaves the sheet alone.
+  // hobkin's 30 seconds. They run only while the user leaves the sheet alone, measuring elapsed wall time so throttled
+  // timers in an occluded WebKit window still expire on schedule instead of stretching past the host's abort deadline.
   useEffect(() => {
+    let last = Date.now()
     const timer = setInterval(() => {
-      const engaged = Date.now() - touchedAt.current < ENGAGED_MS || typedHere
-      tick(TICK_MS, engaged)
+      const now = Date.now()
+      const elapsed = Math.max(0, now - last)
+      last = now
+      const engaged = now - touchedAt.current < ENGAGED_MS || typedHere
+      tick(elapsed, engaged)
     }, TICK_MS)
     return () => clearInterval(timer)
   }, [tick, typedHere])

@@ -14,8 +14,10 @@ import type { HostState } from './state.ts'
 
 /** How often a list of agents takes new words and steps: five times a second. */
 export const LIST_EVERY_MS = 200
-/** How often the screen takes the host's state. */
+/** How often the screen takes the host's state while active: 30 times a second. */
 export const SCREEN_EVERY_MS = 33
+/** How often the screen takes the host's state while resting (`data-resting`): five times a second. */
+export const RESTING_SCREEN_EVERY_MS = 200
 
 /** The screen's mirror (`frame`, the name an older copy of this file kept it under) and the lists' mirror of it. */
 interface Screen<State = HostState> {
@@ -25,7 +27,7 @@ interface Screen<State = HostState> {
 
 /** The screen's mirror of `source` and the lists' mirror of the screen's, on `page`'s clock. */
 export function screenMirrors<State>(source: Pick<StoreApi<State>, 'getState' | 'subscribe'>, page: Pace): Screen<State> {
-  const frame = mirrorStore(source, page, SCREEN_EVERY_MS)
+  const frame = mirrorStore(source, page, () => (page.resting?.() ? RESTING_SCREEN_EVERY_MS : SCREEN_EVERY_MS))
   const list = mirrorStore(frame.store, page, LIST_EVERY_MS)
   return { frame, list }
 }
@@ -33,11 +35,13 @@ export function screenMirrors<State>(source: Pick<StoreApi<State>, 'getState' | 
 function mirrors(): Screen | null {
   // Without frames (node, the tests) React reads the host store itself, one draw per message as before.
   if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return null
+  const isResting = () => typeof document !== 'undefined' && document.documentElement?.hasAttribute?.('data-resting') === true
   const page: Pace = {
     frame: (then) => void window.requestAnimationFrame(() => then()),
     timer: (then, ms) => void setTimeout(then, ms),
     now: () => Date.now(),
     hidden: () => typeof document !== 'undefined' && document.visibilityState === 'hidden',
+    resting: isResting,
   }
   const { frame, list } = screenMirrors(hostStore, page)
   if (typeof document !== 'undefined') {
@@ -45,6 +49,17 @@ function mirrors(): Screen | null {
       frame.show()
       list.show()
     })
+    if (typeof MutationObserver === 'function' && document.documentElement) {
+      let wasResting = isResting()
+      new MutationObserver(() => {
+        const nowResting = isResting()
+        if (wasResting && !nowResting) {
+          frame.show()
+          list.show()
+        }
+        wasResting = nowResting
+      }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-resting'] })
+    }
   }
   return { frame, list }
 }

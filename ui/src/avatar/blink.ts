@@ -51,11 +51,11 @@ const blinks = (holder.__hobkinBlinks ??= { faces: new Map(), timer: null, at: I
 
 const reduce = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
 
-/** The window is hidden or away, or movement holds still: no face blinks. */
+/** The window is hidden, away, resting, or movement holds still: no face blinks. */
 function quiet(): boolean {
   if (typeof document === 'undefined' || document.visibilityState === 'hidden') return true
   const root = document.documentElement
-  if (root.hasAttribute('data-away')) return true
+  if (root.hasAttribute('data-away') || root.hasAttribute('data-resting')) return true
   return faceMovement(root.getAttribute('data-motion'), Boolean(reduce?.matches)) === 'still'
 }
 
@@ -160,7 +160,7 @@ export function useBlinks(root: RefObject<Element | null>, on: boolean): void {
 if (first && typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => arm())
   if (typeof MutationObserver === 'function') {
-    new MutationObserver(() => arm()).observe(document.documentElement, { attributes: true, attributeFilter: ['data-away', 'data-motion'] })
+    new MutationObserver(() => arm()).observe(document.documentElement, { attributes: true, attributeFilter: ['data-away', 'data-resting', 'data-motion'] })
   }
   reduce?.addEventListener('change', () => arm())
 }

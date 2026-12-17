@@ -181,6 +181,17 @@ declare module 'hobkin/src/cli/application.mjs' {
     harnessWarms?: boolean
     /** This host understands pinned local job requests at the native Claude adapter. */
     claudeSessionPins?: boolean
+    /** This host understands Antigravity and durable (--keep) engine pin session requests. */
+    sessionEnginePins?: boolean
+    /** Resolves external tier overrides or explicit engine pins for `hobkin session --keep` durable hobkins. */
+    resolveKeptEngine?: (input: {
+      tier: string
+      effort?: string
+      selection?: { engine: 'claude' | 'antigravity'; model?: string; effort?: string }
+    }) => {
+      engine: { kind: 'tier'; tier: string; effort?: string } | { kind: 'claude' | 'antigravity'; model?: string; effort?: string }
+      selectedTier?: string
+    }
     sessionDependencies?: unknown
     askQuestion?: (request: QuestionRequest, signal?: AbortSignal) => Promise<QuestionAnswer>
     showDone?: (row?: unknown) => void

@@ -308,7 +308,7 @@ fn create_canvas_window<R: Runtime>(
             }
         })
         .on_permission_request(|_, _| PermissionResponse::Deny)
-        .on_download(|_, _| false);
+        .on_download(|view, event| super::download::allow(&view, event));
 
     match builder.build().map_err(text) {
         Ok(win) => Ok(win),
@@ -1020,6 +1020,7 @@ pub async fn browser_routine_step<R: Runtime>(
                             serde_json::json!({
                                 "do": "__bg_pointer",
                                 "kind": "click",
+                                "routine": true,
                                 "on": on,
                                 "button": "left",
                                 "clicks": 1,

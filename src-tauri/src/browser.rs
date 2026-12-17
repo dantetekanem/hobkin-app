@@ -428,9 +428,11 @@ pub async fn browser_open<R: Runtime>(
                 report(on_title.clone());
             }
         })
-        // No camera, microphone, location or other device for a page in here, and no downloads.
+        // Device permissions stay off. A parked page cannot start a download for another conversation.
         .on_permission_request(|_, _| PermissionResponse::Deny)
-        .on_download(|_, _| false);
+        .on_download(|view, event| {
+            view.state::<Browser>().is_current(view.label()) && download::allow(&view, event)
+        });
     let (x, y) = (area.x.max(0.0), area.y.max(0.0));
     let nav_seq = app.state::<Browser>().begin_navigation(None);
     let child = match webview
@@ -549,6 +551,7 @@ pub async fn browser_close<R: Runtime>(
 }
 
 pub mod background;
+mod download;
 pub mod focus_guard;
 pub mod navigation;
 pub mod onepassword;

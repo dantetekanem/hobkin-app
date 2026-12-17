@@ -157,8 +157,14 @@ test('unsupported or incomplete per-job choices fail before any brief or request
     [['--model', 'fable'], /--engine/], [pin.slice(0, 4), /--effort/],
     [['--engine', 'claude', '--model', 'other', '--effort', 'xhigh'], /model.*fable/],
     [[...pin.slice(0, 5), 'unsupported'], /effort.*xhigh/],
-    [[...pin, '--keep'], /--keep/], [[...pin, '--machine', 'any'], /--machine/],
+    [['--engine', 'antigravity', '--model', 'Bad Model!'], /lowercase Antigravity model slug/],
+    [['--engine', 'antigravity', '--effort', 'minimal'], /--effort must be one of/],
+    [[...pin, '--machine', 'any'], /--machine/],
+    [['--engine', 'antigravity', '--machine', 'any'], /--machine/],
     [pin, /host.*(activate|restart|reload)/i],
+    [[...pin, '--keep'], /host.*(activate|restart|reload)/i],
+    [['--engine', 'antigravity'], /host.*(activate|restart|reload)/i],
+    [['--engine', 'antigravity', '--keep'], /host.*(activate|restart|reload)/i],
   ]) await assert.rejects(run(flags), reason);
   assert.deepEqual(readdirSync(root), []);
 });
@@ -246,7 +252,7 @@ test('per-job Pi effort preflight rejects unsupported efforts, arbitrary models,
     [['--effort', 'high', '--machine', 'any'], /--machine/],
     [['--model', 'openai-codex/gpt-5', '--effort', 'high'], /--engine claude/],
     [['--engine', 'pi', '--effort', 'high'], /--engine claude/],
-    [['--engine', 'antigravity', '--effort', 'high'], /--engine claude/],
+    [['--engine', 'codex', '--effort', 'high'], /--engine claude/],
   ]) await assert.rejects(run(flags), reason);
 
   // Missing --tier is still rejected even when --effort is supplied.
@@ -310,4 +316,43 @@ test('malformed queued .effort or smuggled effort in .json fails cleanly without
   assert.match(readFileSync(badEffort.report, 'utf8'), /--effort must be one of/);
   const wakeBad = sessionsToWake(root).find(item => item.name === badEffort.name);
   assert.deepEqual([wakeBad.outcome, wakeBad.requestedEffort, wakeBad.effectiveEffort], ['failed', 'unsupported', null]);
+});
+
+test('antigravity and durable engine pins work without --tier, isolate .keep-pin files, and respect host capabilities', async t => {
+  const root = dataFolder(t);
+  const runtimeDir = join(root, 'runtime');
+  mkdirSync(runtimeDir, { recursive: true });
+  const release = await lockHome(runtimeDir, { onCompromised: () => {}, claudeSessionPins: true, sessionEnginePins: true, sessionEffortOverrides: true });
+  t.after(() => release());
+
+  const run = async flags => {
+    let out = '';
+    assert.equal(await main(['session', '--home', root, '--cwd', root, ...flags], { write: chunk => { out += chunk; } }, { env: {}, input: Readable.from(['Continue on Antigravity.']) }), 0);
+    return JSON.parse(out);
+  };
+
+  // Explicit --engine antigravity --keep needs no --tier, writes isolated .keep-pin, and consumes no ordinary slot.
+  const keptAgy = await run(['--engine', 'antigravity', '--keep', '--title', 'Adjustable Blur']);
+  assert.match(keptAgy.note, /durable hobkin/);
+  // Explicit --engine antigravity with model/effort as a background job writes .pin.
+  const jobAgy = await run(['--engine', 'antigravity', '--model', 'gemini-4-neon', '--effort', 'xhigh', '--wake', '--title', 'Agy Job']);
+  // Explicit --engine claude --keep also writes .keep-pin.
+  const keptClaude = await run(['--engine', 'claude', '--model', 'opus', '--effort', 'high', '--keep', '--title', 'Claude Kept']);
+
+  const files = readdirSync(join(root, 'runtime', 'session-requests')).sort();
+  assert.deepEqual(files, [`${keptAgy.name}.keep-pin`, `${keptClaude.name}.keep-pin`, `${jobAgy.name}.pin`].sort());
+
+  // With capacity 0, only .keep-pin requests are taken; .pin waits for a free job slot.
+  const takenKept = takeSessionRequests(root, 0, true, true);
+  assert.deepEqual(
+    takenKept.map(({ name, keep, selection }) => ({ name, keep, selection })).sort((a, b) => a.name.localeCompare(b.name)),
+    [
+      { name: keptAgy.name, keep: true, selection: { engine: 'antigravity' } },
+      { name: keptClaude.name, keep: true, selection: { engine: 'claude', model: 'opus', effort: 'high' } },
+    ].sort((a, b) => a.name.localeCompare(b.name)),
+  );
+  const takenJob = takeSessionRequests(root, 1, true, true);
+  assert.deepEqual(takenJob.map(({ name, keep, selection }) => ({ name, keep, selection })), [
+    { name: jobAgy.name, keep: undefined, selection: { engine: 'antigravity', model: 'gemini-4-neon', effort: 'xhigh' } },
+  ]);
 });

@@ -33,6 +33,12 @@ describe('typed durable window preference contract', () => {
     expect(parsePreference('animationIdleSeconds', '1.0')).toBeUndefined();
     expect(parsePreference('backgroundOpacity', '0.15')).toBe(.15);
     for (const text of ['0.12', '0.1500001', '0.099999999999999999', '0.150000000000000001', '0.01', '1.01', '1e0', '0.5\n', 'NaN']) expect(parsePreference('backgroundOpacity', text)).toBeUndefined();
+    expect(getPreferenceSchema('backgroundBlur').default).toBe(20);
+    for (const [text, value] of [['0', 0], ['6', 6], ['12', 12], ['20', 20]]) {
+      expect(parsePreference('backgroundBlur', text)).toBe(value);
+      expect(parseVisualPreference('backgroundBlur', text)).toBe(value);
+    }
+    for (const text of ['-1', '1', '10', '15', '21', '6.0', '20\n', 'full']) expect(parsePreference('backgroundBlur', text)).toBeUndefined();
     expect(parsePreference('openByDefault.shell', 'false')).toBe(false);
     expect(parsePreference('openByDefault.shell', 'true')).toBe(true);
     for (const text of ['TRUE', '1', 'yes', '"true"']) expect(parsePreference('sound', text)).toBeUndefined();

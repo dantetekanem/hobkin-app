@@ -33,7 +33,8 @@ Contiguous actions in `steps: [...]` or `hobkin browser batch` execute in **one*
 - **1Password Touch ID auto sign-in (`signin`):**
   - `{ do: "signin" }` matches logins in 1Password for the live HTTPS page domain via the local `op` CLI, triggers macOS Touch ID / Apple Watch approval, and injects username, password, and TOTP straight into the page inside WebKit without ever exposing secrets to the model, transcripts, or UI state.
   - If multiple logins match, it returns only non-secret titles/usernames/IDs; retry with `item: "<title or id>"`. Pass `submit: true` only when the user asked to sign in / submit.
-- **Uploads & safety:**
+- **Downloads, uploads & safety:**
+  - To download a requested file, `click` the site’s download link or button. Canvas saves attachments and page-generated exports in `~/Downloads`, including when a conversation runs in the background. Duplicate names get a number. Verify the new file before reporting success: a click only confirms the interaction. Isolated routine browsers cannot download files.
   - `{ do: "upload", on: "e7" }` opens the Mac file picker for the user (no filesystem paths accepted).
   - Arbitrary JavaScript execution is disabled on the shared authenticated canvas, and Hobkin's own local ports (`5187`, `4848`) are refused. Never ask the user to type passwords into chat—use `{ do: "signin" }` or let them sign in directly in the canvas.
 

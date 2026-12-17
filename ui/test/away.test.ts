@@ -272,29 +272,29 @@ test('a pointer move that goes nowhere, as WebKit sends after the content scroll
   stop()
 })
 
-test('a loop that starts while the window rests plays for two seconds first, and one that starts away holds at once', () => {
-  assert.equal(LATE_LOOP_MS, 2_000)
+test('a loop that starts while the window rests plays briefly first, and one that starts away holds at once', () => {
+  assert.equal(LATE_LOOP_MS, 400)
   const fake = fakePage()
   const stop = watchAway(fake.page)
   mock.timers.tick(30_000)
 
   const working = fake.start(loop())
   assert.equal(moving(working), true, 'an agent that starts working while nobody touches the window still shows it')
-  mock.timers.tick(1_000)
+  mock.timers.tick(200)
   const asking = fake.start(loop())
-  mock.timers.tick(999)
+  mock.timers.tick(199)
   assert.equal(moving(working), true)
   mock.timers.tick(1)
-  assert.equal(moving(working), false, 'two seconds on, it rests where it is')
-  assert.equal(moving(asking), true, 'a loop that started later plays its own two seconds')
-  mock.timers.tick(1_000)
+  assert.equal(moving(working), false, 'after LATE_LOOP_MS, it rests where it is')
+  assert.equal(moving(asking), true, 'a loop that started later plays its own grace window')
+  mock.timers.tick(200)
   assert.equal(moving(asking), false)
 
   const brief = fake.start(loop())
   fake.use('pointermove')
   assert.deepEqual([working, asking, brief].map(moving), [true, true, true], 'input brings every loop back')
-  mock.timers.tick(2_000)
-  assert.equal(moving(brief), true, 'and a loop woken before its two seconds were up is not rested later')
+  mock.timers.tick(LATE_LOOP_MS)
+  assert.equal(moving(brief), true, 'and a loop woken before its grace window was up is not rested later')
 
   fake.blur()
   mock.timers.tick(60_000)
@@ -306,6 +306,16 @@ test('a loop that starts while the window rests plays for two seconds first, and
   fake.focus()
   assert.deepEqual([working, asking, brief, unseen].map(moving), [true, true, true, true])
   stop()
+})
+
+test('startAway ignores non-function values left in legacy globalThis.__hobkinAway', () => {
+  const holder = globalThis as { __hobkinAway?: unknown; __hobkinAwayStop?: () => void }
+  holder.__hobkinAway = true
+  const fake = fakePage()
+  assert.doesNotThrow(() => startAway(fake.page))
+  holder.__hobkinAwayStop?.()
+  holder.__hobkinAwayStop = undefined
+  holder.__hobkinAway = undefined
 })
 
 

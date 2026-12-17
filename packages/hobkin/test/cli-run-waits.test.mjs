@@ -246,6 +246,34 @@ const session = (h, title) => startSession({ root: h.root, title, brief: `${titl
 const runOf = async (app, started) => (await app.runtime.state()).runs[`session:${started.name}`];
 const ended = root => readFileSync(join(root, 'runtime/handoffs/sessions.jsonl'), 'utf8').trim().split('\n').map(JSON.parse).filter(line => line.endedAt);
 
+test('due sessions scan a commit once but check the clock and schedule wakes on every read', async () => {
+  const app = new HobkinApplication();
+  const waiting = (id, ms) => ({ id, status: 'waiting', session: { name: id }, wait: { until: iso(NOW + ms) } });
+  let now = NOW, scans = 0, wakes = [];
+  const runs = { late: waiting('late', 200), early: waiting('early', 100), routine: { status: 'waiting', wait: { until: iso(NOW) } } };
+  let document = { get runs() { scans++; return runs; } };
+  app.runtime = { document: async () => document, state: () => assert.fail('copied the run history') };
+  app.now = () => now;
+  app.agentSchedules = { wakes: () => wakes };
+  assert.deepEqual(await app.sessionsDue(), []);
+  wakes = [{ owner: { kind: 'run', id: 'late' } }, { owner: { kind: 'main', id: 'early' } }];
+  const due = await app.sessionsDue();
+  assert.deepEqual(due, [runs.late]);
+  due[0].session.name = 'edited';
+  assert.equal(runs.late.session.name, 'late');
+  wakes = [];
+  assert.deepEqual(await app.sessionsDue(), []);
+  now += 200;
+  assert.deepEqual(await app.sessionsDue(), [runs.early, runs.late]);
+  assert.equal(scans, 1);
+  document = { runs: { ...runs, early: { ...runs.early, status: 'completed' } } };
+  assert.deepEqual(await app.sessionsDue(), [runs.late]);
+  app.runtime = { state: async () => document };
+  assert.deepEqual(await app.sessionsDue(), [runs.late]);
+  document.runs.late = { ...runs.late, status: 'completed' };
+  assert.deepEqual(await app.sessionsDue(), []);
+});
+
 test('at its time a waiting session starts again on its own session with its note and files one report', async t => {
   const h = home(t);
   let clock = NOW;

@@ -447,6 +447,60 @@
   animation-play-state: paused !important;
 }
 
+/*
+ * While the window is visible but untouched (`app/away.ts` marks it `data-resting`), pause every endless loop directly
+ * in CSS so newly mounted loops and pseudo-elements never submit compositor frames while resting, while one-shot
+ * entrances, fades and dialogs continue normally.
+ */
+:root[data-resting][data-motion='lively'] :is(.hob-layer, .hob[data-whole]),
+:root[data-resting] :is(
+  .agent-hood-ask,
+  .aa-running,
+  .aa-dots > span,
+  .cb-panel-aurora[data-controlled='true'] .cb-panel-aurora-wash,
+  .cb-control-dot,
+  .tip-ember > i,
+  .sky-drift,
+  .sky-rays,
+  .sky-fall,
+  .home-twinkle,
+  .home-walk-a,
+  .home-walk-b,
+  .svc-spin,
+  .tale-nudge,
+  .tale-float,
+  .tale-spin,
+  .tale-drift,
+  .tale-bead,
+  .tale-bob,
+  .pulse-shine,
+  .pulse-shine > span,
+  .pv-sweep,
+  .routines-ping,
+  .routines-beat,
+  .ludicrous-path .flow,
+  .world-current,
+  .world-weather,
+  .world-ripple,
+  [class*='animate-spin'],
+  [class*='animate-pulse'],
+  [class*='animate-bounce'],
+  [class*='animate-ping']
+),
+:root[data-resting] .agent-hood-ask::after,
+:root[data-resting] .aa-glow[data-live]::before,
+:root[data-resting] .cb-panel-aurora[data-controlled='true'] .cb-panel-aurora-beam::before,
+:root[data-resting] .cb-control-bar::after,
+:root[data-resting] .home-pulse::after,
+:root[data-resting] .pf-pulse::after,
+:root[data-resting] .pv-breath::after,
+:root[data-resting] .schedule-ring[data-schedules='breathes']::before,
+:root[data-resting] .world-working::before,
+:root[data-resting] .world-worker[data-live]::after,
+:root[data-resting] .context-spark::after {
+  animation-play-state: paused !important;
+}
+
 /* Give the visible seam a little room on either side without taking space from the panes. */
 [data-pane-divider] {
   cursor: grab;

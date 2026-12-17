@@ -1,12 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { liveHomeLock, supportsClaudeSessionPins, supportsSessionEffortOverrides } from './home-lock.mjs';
+import { liveHomeLock, supportsClaudeSessionPins, supportsSessionEffortOverrides, supportsSessionEnginePins } from './home-lock.mjs';
 import { taskClassIn } from './autonomy.mjs';
 import { loadConfig } from './config.mjs';
 import { injectedLessons } from './learning/store.mjs';
 import { recordSessionStart } from './session-log.mjs';
-import { assertPiEffort, assertTier, claudeLevels, claudeModels, piLevels, sessionSelection, tierBinding } from './tiers.mjs';
+import { antigravityLevels, assertPiEffort, assertTier, claudeLevels, claudeModels, piLevels, sessionSelection, tierBinding } from './tiers.mjs';
 
 const MAX_TITLE_LENGTH = 20;
 // Two or three is a job. More than that is a batch the user should see as a list first, and 26 sessions once started from a guess.
@@ -79,6 +79,7 @@ function assertNotABurst(root, now) {
 }
 
 export const PIN_HOST_NEEDED = 'This home needs a host with per-job Claude Code support. Activate the updated host before dispatching.';
+export const ENGINE_PIN_HOST_NEEDED = 'This home needs a host with Antigravity and durable engine pin support. Activate the updated host before dispatching.';
 export const EFFORT_HOST_NEEDED = 'This home needs a host with per-job effort override support. Activate the updated host before dispatching.';
 
 /** Read-only check of host-owned external harness settings under client/ so Pi effort overrides reject external routes early. */
@@ -155,15 +156,21 @@ export function sessionHelp(root) {
     : liveHomeLock(runtimeDir)
       ? EFFORT_HOST_NEEDED
       : 'Per-job Pi effort overrides require an updated host when dispatched.';
-  return `Usage: hobkin session --tier fast|mid|high|max [--effort ${piLevels.join('|')}] [--home directory] [--title name] [--cwd directory] [--approved] < brief.md
+  const enginePinStatus = supportsSessionEnginePins(runtimeDir)
+    ? 'This host supports Antigravity and durable (--keep) engine pins. CLI installation and account access are not verified here.'
+    : ENGINE_PIN_HOST_NEEDED;
+  return `Usage: hobkin session [--tier fast|mid|high|max] [--effort ${piLevels.join('|')}] [--home directory] [--title name] [--cwd directory] [--approved] < brief.md
   --effort  override only this local Pi job's effort (also with --keep; no --machine); uses the selected tier's Pi model without changing saved tiers, other agents or the current chat; unsupported levels fail without fallback
   --wake  give the main chat a turn with the job's report
-  --keep  start a durable conversation instead of a one-off job (no --wake)
+  --keep  start a durable conversation instead of a one-off job (no --wake); follows tier overrides (Antigravity / Claude Code) or explicit --engine
   --machine name|any [--needs tool,...] [--revision rev]  send a tier job to a paired worker
-  --engine claude --model ${claudeModels.join('|')} --effort ${claudeLevels.join('|')}
-    Pin one local job; all three flags are required. No --keep or --machine. Host permissions and global tiers stay unchanged.
+  --engine claude --model ${claudeModels.join('|')} --effort ${claudeLevels.join('|')} [--keep]
+    Pin one local job or durable conversation to Claude Code (all three flags required; no --machine). Host permissions and global tiers stay unchanged.
+  --engine antigravity [--model default|slug] [--effort ${antigravityLevels.join('|')}] [--keep]
+    Pin one local job or durable conversation to Antigravity CLI (model and effort default to settings; no --machine). Global tiers stay unchanged.
   ${effortStatus}
   ${supportsClaudeSessionPins(runtimeDir) ? 'This host supports pinned jobs. Claude Code installation and account access are not verified here.' : PIN_HOST_NEEDED}
+  ${enginePinStatus}
 `;
 }
 
@@ -171,8 +178,8 @@ export function sessionHelp(root) {
 function requestJob(root, request) {
   const folder = join(root, 'runtime', 'session-requests');
   mkdirSync(folder, { recursive: true, mode: 0o700 });
-  // An older host taking over after the capability check ignores .pin and .effort; it can never run them as default tier jobs.
-  const extension = request.selection ? 'pin' : request.effort ? 'effort' : 'json';
+  // An older host taking over after the capability check ignores .pin, .keep-pin and .effort; it can never run them as default tier jobs.
+  const extension = request.selection ? (request.keep ? 'keep-pin' : 'pin') : request.effort ? 'effort' : 'json';
   const file = join(folder, `${request.name}.${extension}`);
   writeFileSync(`${file}.tmp`, JSON.stringify(request), { mode: 0o600 });
   renameSync(`${file}.tmp`, file);
@@ -195,13 +202,17 @@ export async function startSession({ root, title = 'session', cwd = process.cwd(
   const pooled = machine !== undefined;
   if (pooled && keep) throw Error('--keep starts a durable hobkin on this Mac, and --machine sends a session that ends with its report to another machine, so leave one of them out.');
   if (!pooled && (needs?.length || revision)) throw Error('--needs and --revision say what a session sent to another machine needs, so they go with --machine.');
-  if (effort !== undefined && selection !== undefined) throw Error('Use either --effort for a local Pi tier job or --engine claude with --model and --effort.');
+  if (effort !== undefined && selection !== undefined) throw Error('Use either --effort for a local Pi tier job or --engine claude/antigravity.');
   const pin = selection === undefined ? undefined : sessionSelection(selection);
   const effortOverride = effort === undefined ? undefined : assertPiEffort(effort);
-  if (pin && (keep || pooled)) throw Error('A per-job engine is for local jobs only; it cannot go with --keep or --machine.');
+  if (pin && pooled) throw Error('A per-job engine is for local jobs or durable conversations only; it cannot go with --machine.');
   if (effortOverride && pooled) throw Error('--effort overrides the tier\'s effort for local Pi jobs only; it cannot go with --machine.');
   const runtimeDir = join(root, 'runtime');
-  if (pin && !supportsClaudeSessionPins(runtimeDir)) throw Error(PIN_HOST_NEEDED);
+  if (pin) {
+    const needsEnginePins = pin.engine === 'antigravity' || keep;
+    if (needsEnginePins && !supportsSessionEnginePins(runtimeDir)) throw Error(ENGINE_PIN_HOST_NEEDED);
+    if (!needsEnginePins && !supportsClaudeSessionPins(runtimeDir)) throw Error(PIN_HOST_NEEDED);
+  }
   if (effortOverride && liveHomeLock(runtimeDir) && !supportsSessionEffortOverrides(runtimeDir)) throw Error(EFFORT_HOST_NEEDED);
   if (effortOverride) await assertTierEffortSupported(root, tier, effortOverride, keep, supportedEfforts);
   if (!approved) assertNotABurst(root, now);

@@ -2,10 +2,9 @@
  * What goes into a declaration and what comes out of it, read from its first lines: the parameters and the return
  * type. Line patterns, like the units, not a parser. The model's plain words replace these when it has some.
  */
-import { splitLines } from './lines.ts'
 import { cleanProse } from './prose.ts'
 import { PROSE_LIMIT, type NodeIO } from './types.ts'
-import { findDeclaration } from './units.ts'
+import { findDeclaration, unitSource, type UnitSource } from './units.ts'
 
 const TEST_CASE = /^\s*(?:test|it|specify|describe)(?:\.\w+)?\s*\(/
 /** Where a declaration's parameter list opens: a function, a function held in a constant, or a method. */
@@ -59,10 +58,11 @@ export function signatureOf(lines: readonly string[]): NodeIO | null {
 }
 
 /** The signature of a declaration in a file, by its name. Null when it is not declared there or takes no parameters. */
-export function declaredSignature(text: string, symbol: string): NodeIO | null {
-  const found = findDeclaration(text, symbol)
+export function declaredSignature(text: string | UnitSource, symbol: string): NodeIO | null {
+  const file = typeof text === 'string' ? unitSource(text) : text
+  const found = findDeclaration(file, symbol)
   if (!found) return null
-  const source = splitLines(text)
+  const source = file.lines
   // The span starts at the comments and decorators above a declaration. Its first other line is the declaration.
   let line = found.startLine - 1
   while (line < found.endLine - 1 && /^\s*(?:$|\/\/|\/\*|\*|#(?:\s|$)|@[\w.]+)/.test(source[line] ?? '')) line += 1

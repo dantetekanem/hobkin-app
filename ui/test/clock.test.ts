@@ -8,10 +8,23 @@ let visibility: 'visible' | 'hidden' = 'visible'
 const changed: (() => void)[] = []
 const focusing: Record<string, (() => void)[]> = { focus: [], blur: [] }
 const marks = new Set<string>()
+const attrObservers: (() => void)[] = []
+Object.defineProperty(globalThis, 'MutationObserver', { configurable: true, value: class {
+  constructor(cb: () => void) { attrObservers.push(cb) }
+  observe() {}
+} })
+const setResting = (on: boolean) => {
+  if (on) marks.add('data-resting')
+  else marks.delete('data-resting')
+  for (const cb of attrObservers) cb()
+}
 Object.defineProperty(globalThis, 'document', { configurable: true, value: {
   get visibilityState() { return visibility },
   addEventListener: (type: string, listener: () => void) => type === 'visibilitychange' && changed.push(listener),
-  documentElement: { toggleAttribute: (name: string, on: boolean) => (on ? marks.add(name) : marks.delete(name)) },
+  documentElement: {
+    hasAttribute: (name: string) => marks.has(name),
+    toggleAttribute: (name: string, on: boolean) => (on ? marks.add(name) : marks.delete(name)),
+  },
 } })
 Object.defineProperty(globalThis, 'window', { configurable: true, value: {
   addEventListener: (type: string, listener: () => void) => focusing[type]?.push(listener),
@@ -28,13 +41,14 @@ const show = (now: 'visible' | 'hidden') => {
   for (const listener of changed) listener()
 }
 mock.timers.enable({ apis: ['setInterval', 'Date'], now: 1_000_000 })
-const { readClock, setWindowCheck, subscribeClock } = await import('../src/lib/clock.ts')
+const { RESTING_MIN_PACE_MS, readClock, setWindowCheck, subscribeClock } = await import('../src/lib/clock.ts')
 setWindowCheck(async () => inFront)
 const { useNow, useToday } = await import('../src/features/chat/use-now.ts')
 after(() => {
   mock.timers.reset()
   Reflect.deleteProperty(globalThis, 'document')
   Reflect.deleteProperty(globalThis, 'window')
+  Reflect.deleteProperty(globalThis, 'MutationObserver')
 })
 
 test('everything shown at one pace reads one time and moves on one tick', () => {
@@ -121,4 +135,45 @@ test('day labels draw again when the day turns, not each minute', async () => {
   assert.equal(draws, 2)
   assert.equal(today, new Date(2026, 10, 22).getTime())
   await mounted.unmount()
+})
+
+test('fast clocks slow to RESTING_MIN_PACE_MS while data-resting and snap back immediately on wake', () => {
+  const fast: number[] = []
+  const slow: number[] = []
+  const stopFast = subscribeClock(1000, () => fast.push(readClock(1000)))
+  const stopSlow = subscribeClock(30_000, () => slow.push(readClock(30_000)))
+
+  setResting(true)
+  mock.timers.tick(4000)
+  assert.equal(fast.length, 0, 'fast 1s clock does not tick every second while resting')
+  mock.timers.tick(RESTING_MIN_PACE_MS - 4000)
+  assert.equal(fast.length, 1, 'fast clock ticks once every RESTING_MIN_PACE_MS while resting')
+  assert.equal(slow.length, 0, 'slower 30s clock keeps its own cadence')
+
+  mock.timers.tick(1000)
+  setResting(false)
+  assert.equal(fast.length, 2, 'waking from resting immediately reads the current time')
+  mock.timers.tick(1000)
+  assert.equal(fast.length, 3, 'and restores the 1s cadence immediately')
+  stopFast()
+  stopSlow()
+})
+
+test('a stale async blur check resolving after focus never marks the window away', async () => {
+  let resolveFront!: (front: boolean) => void
+  setWindowCheck(() => new Promise<boolean>((resolve) => { resolveFront = resolve }))
+  const heard: number[] = []
+  const stop = subscribeClock(1000, () => heard.push(readClock(1000)))
+
+  for (const listener of focusing.blur!) listener()
+  await focus('focus')
+  resolveFront(false)
+  await Promise.resolve()
+  await Promise.resolve()
+
+  assert.equal(marks.has('data-away'), false, 'stale blur result must not override newer focus')
+  mock.timers.tick(1000)
+  assert.ok(heard.length >= 1, 'clocks continue running while focused')
+  setWindowCheck(async () => inFront)
+  stop()
 })

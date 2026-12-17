@@ -16,7 +16,7 @@ import { projectStructured, isStructuredChange } from './structured-preferences.
 // checks the entire durable-key list against that protocol, including keys we cannot safely project.
 export const WINDOW_SETTINGS_KEYS = Object.freeze([
   'movement', 'animationIdleSeconds', 'sound', 'soundStyle', 'soundQuietHours', 'dictationScreenCapture', 'messageReveal', 'typeFace', 'fontSize', 'pet', 'customPets',
-  'agents', 'dailyTokens', 'usageEvents', 'feedback', 'screensOutOfMenu', 'backgroundOpacity',
+  'agents', 'dailyTokens', 'usageEvents', 'feedback', 'screensOutOfMenu', 'backgroundOpacity', 'backgroundBlur',
   'openByDefault', 'reviewView', 'reviewGraphFlow', 'workingVerbs', 'toolColors',
   'themeChoice', 'reviewOrder', 'conversationWidth', 'routines', 'reviewPanel', 'newHobkin', 'lastCompute',
 ]);

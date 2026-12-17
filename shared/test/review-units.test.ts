@@ -3,7 +3,8 @@ import { test } from 'node:test'
 import { captureChange } from '../review/capture.ts'
 import { memoryReader, type Tree } from '../review/memory.ts'
 import { prepareReview } from '../review/prepare.ts'
-import { functionOwners, mergeTestSupport, pairTests, prepareUnits, uncoveredChanges, unitReferences, type Unit } from '../review/units.ts'
+import { declaredSignature } from '../review/signature.ts'
+import { functionOwners, mergeTestSupport, pairTests, prepareUnits, uncoveredChanges, unitReferences, unitSources, type Unit } from '../review/units.ts'
 
 /** A change as path to [before, after]. Null means the file does not exist on that side. */
 type Change = Record<string, [string | null, string | null]>
@@ -43,6 +44,28 @@ const parserChange: Change = {
 }
 
 // The tests below are ported from pi-coder's diff-story-units tests, with a graph where it had a list of steps.
+
+test('one review shares file scans across units, never between sides or subsequent captures', async () => {
+  const path = 'parser.ts'
+  const before = "import { parse } from './old'\r\nfunction read(raw: string) {\r\n  return parse(raw)\r\n}"
+  const after = "import { parse } from './now'\nfunction read(bytes: number) {\n  return parse(bytes)\n}"
+  const capture = await captured({ [path]: [before, after] })
+  const source = unitSources(capture)
+  const head = source(path, 'added')
+  const base = source(path, 'deleted')
+  assert.equal(head.lines, source(path, 'added').lines)
+  assert.equal(head.owners, source(path, 'added').owners)
+  assert.equal(head.imports, source(path).imports)
+  assert.equal(head.imports.get('parse'), 'now')
+  assert.equal(base.imports.get('parse'), 'old')
+  assert.equal(declaredSignature(head, 'read')?.in, 'bytes: number')
+  assert.equal(declaredSignature(base, 'read')?.in, 'raw: string')
+  assert.equal(base.slice(2, 3), 'function read(raw: string) {\r\n  return parse(raw)')
+  const later = unitSources(await captured({ [path]: [after, null] }))
+  assert.equal(later(path).imports.get('parse'), 'now')
+  assert.equal(later(path, 'added').slice(1, 2), '')
+  assert.notEqual(later(path).owners, head.owners)
+})
 
 test('extracts changed functions and individual tests, code first', async () => {
   const units = await unitsOf(parserChange)

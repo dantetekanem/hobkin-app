@@ -19,6 +19,13 @@ export function lineCount(text: string): number {
  * them and without the one after the last. Ported from pi-coder's `rawTextSliceForRange`.
  */
 export function sliceLines(text: string, startLine: number, endLine: number): string {
+  return indexLines(text)(startLine, endLine)
+}
+
+export type LineSlice = (startLine: number, endLine: number) => string
+
+/** Keep the original offsets, not joined diff lines: one side can mix CR, LF and CRLF. */
+export function indexLines(text: string): LineSlice {
   const starts = [0]
   const ends: number[] = []
   const separators = /\r\n|\r|\n/g
@@ -27,10 +34,11 @@ export function sliceLines(text: string, startLine: number, endLine: number): st
     starts.push(match.index + match[0].length)
   }
   ends.push(text.length)
-  return text.slice(starts[startLine - 1] ?? text.length, ends[endLine - 1] ?? text.length)
+  return (startLine, endLine) => text.slice(starts[startLine - 1] ?? text.length, ends[endLine - 1] ?? text.length)
 }
 
 /** The hash an anchor carries: SHA-256 of the exact characters of its lines. */
-export function hashLines(text: string, startLine: number, endLine: number): string {
-  return sha256(sliceLines(text, startLine, endLine))
+export function hashLines(text: string | LineSlice, startLine: number, endLine: number): string {
+  const slice = typeof text === 'string' ? indexLines(text) : text
+  return sha256(slice(startLine, endLine))
 }

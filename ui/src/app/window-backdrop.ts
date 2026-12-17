@@ -1,3 +1,4 @@
+import { readBackgroundBlur } from '#shared/protocol/ui-settings.ts'
 import type { Backdrop, BackdropShell } from '@/lib/native.ts'
 
 /**
@@ -48,29 +49,37 @@ export function backdropOf(css: string): Backdrop | null {
 /** Where the page's background is read, and what tells when it may have changed. */
 export interface BackdropPage {
   read(): string
+  /** Requested backdrop blur radius in points when translucent. Omit to keep default shell behavior. */
+  blur?: () => number
   watch(changed: () => void): () => void
 }
 
-/** The window's own page: its root's background, which changes with the theme, the opacity and a photo theme. */
+/** The window's own page: its root's background, which changes with the theme, opacity, blur and a photo theme. */
 const PAGE: BackdropPage = {
   read: () => getComputedStyle(document.documentElement).backgroundColor,
+  blur: () => {
+    const raw = document.documentElement.dataset.backdropBlur
+    return readBackgroundBlur(raw === undefined ? undefined : Number(raw))
+  },
   watch(changed) {
     const observer = new MutationObserver(changed)
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-photo', 'data-theme-fade', 'data-theme-reveal'] })
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-photo', 'data-theme-fade', 'data-theme-reveal', 'data-backdrop-blur'] })
     return () => observer.disconnect()
   },
 }
 
-/** Tells the backdrop now, and again each time the page's background changes. Returns what stops it. */
+/** Tells the backdrop now, and again each time the page's background or effective blur changes. Returns what stops it. */
 export function followBackdrop(page: BackdropPage, tell: (backdrop: Backdrop) => void): () => void {
   let told: string | null = null
   const check = () => {
     const css = page.read()
-    if (css === told) return
     const backdrop = backdropOf(css)
     if (!backdrop) return
-    told = css
-    tell(backdrop)
+    const effectiveBlur = page.blur ? (backdrop.opacity >= 1 ? 0 : readBackgroundBlur(page.blur())) : undefined
+    const key = `${css}|${effectiveBlur ?? ''}`
+    if (key === told) return
+    told = key
+    tell(effectiveBlur === undefined ? backdrop : { ...backdrop, blur: effectiveBlur })
   }
   check()
   return page.watch(check)

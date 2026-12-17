@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { scheduleDefinition } from 'hobkin/src/cli/checks.mjs'
+import { reportSnapshot } from 'hobkin/src/cli/reports.mjs'
 import type { CanvasState } from '#shared/protocol/canvas.ts'
 import { applyMessageOps, diffMessages } from '#shared/protocol/message-ops.ts'
 import type { StateMessage } from '#shared/protocol/messages.ts'
@@ -242,6 +243,40 @@ test('a snapshot key that is the same object is not serialized again, and a chan
   assert.equal(sync.update({ ...facts, snapshot: { ...snapshot, busy: true, usage: watched({ usd: 1, pending: 0 }, count) } }), null, 'an equal new value sends nothing')
   const changed = { usd: 2, pending: 0 }
   assert.deepEqual(sync.update({ ...facts, snapshot: { ...snapshot, busy: true, usage: changed } })?.set, { usage: changed })
+})
+
+test('activity keeps the filtered reports and their encoding even across a full check', () => {
+  let now = 0
+  const facts = { owner: { state: 'opening' } as const, signIn: { status: 'unknown' } as const, models: null }
+  const sync = new StateSync(facts, { now: () => now })
+  const count = { reads: 0 }
+  const original = { id: 'one', body: 'Found a change', details: { read: false } }
+  const reports = reportSnapshot([watched(original, count), { id: 'two', body: 'Nothing new.' }])
+  sync.update({ ...facts, snapshot: { reports } })
+  const shown = sync.full().set?.reports
+  assert.deepEqual(shown, [reports[0]])
+  assert.ok('details' in reports[0]! && Object.isFrozen(reports[0].details))
+  assert.ok(!Object.isFrozen(original.details), 'publishing must not freeze the source')
+  count.reads = 0
+  now = 1000
+  assert.deepEqual(sync.update({ ...facts, snapshot: { reports, busy: true } })?.set, { busy: true })
+  assert.equal(sync.full().set?.reports, shown)
+  assert.equal(count.reads, 0)
+  const changed = reportSnapshot([{ id: 'two', body: 'Now visible' }])
+  assert.deepEqual(sync.update({ ...facts, snapshot: { reports: changed } })?.set, { reports: changed })
+})
+
+test('even shallow-frozen report lists reflect edits to their mutable rows immediately', () => {
+  const facts = { owner: { state: 'opening' } as const, signIn: { status: 'unknown' } as const, models: null }
+  const sync = new StateSync(facts, { now: () => 0 })
+  const row = { id: 'one', body: 'Nothing new.' }
+  const reports = [row]
+  Object.freeze(reports)
+  assert.deepEqual(sync.update({ ...facts, snapshot: { reports } })?.set, { reports: [] })
+  row.body = 'Found a change'
+  assert.deepEqual(sync.update({ ...facts, snapshot: { reports } })?.set, { reports })
+  row.body = 'Nothing new.'
+  assert.deepEqual(sync.update({ ...facts, snapshot: { reports } })?.set, { reports: [] })
 })
 
 test('a value edited in place is sent with the first update a second after the last full check', () => {

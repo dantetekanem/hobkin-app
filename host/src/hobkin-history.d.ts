@@ -27,6 +27,8 @@ declare module 'hobkin/src/cli/work/chat.mjs' {
 }
 
 declare module 'hobkin/src/cli/reports.mjs' {
+  export function reportSnapshot<T>(reports: T[]): T[]
+  export function isReportSnapshot(rows: unknown): boolean
   /** The user's words, and the title of the report they were about. */
   export function splitReportReference(text: string): { text: string; about: string | null }
   /** Text without hobkin's hidden markers. */

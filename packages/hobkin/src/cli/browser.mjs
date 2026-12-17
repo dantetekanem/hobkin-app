@@ -10,6 +10,8 @@ not a conversation's Canvas. Its browserOrigins list limits navigation to approv
 Start with read: compact text with clickable refs, no image. Use read --all for the tree,
 read --within <css> for a region, or screenshot when text is not enough.
 Click the visible field, then type. Use signin for credentials.
+For downloads, click the site’s download control and verify the file in ~/Downloads.
+Isolated routine browsers cannot download files.
 Stop at human verification or an automation block; leave the Canvas open for the user.
 
 Global options:

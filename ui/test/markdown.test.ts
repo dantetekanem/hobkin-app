@@ -41,10 +41,10 @@ test('plain first words and finished prose skip parsing but render exactly like 
 
 test('simple paragraphs with emphasis or code match full Markdown, including while their marks are arriving', async () => {
   const { drawProse, drawReplyWith } = await import('../src/features/chat/markdown.ts')
-  const prose = ['Go **now**.', 'All **clear**.\n', 'Done.  \n\n', 'Done.\n\n Next `step`  \n\n ', 'Try `build.ts` and `app_test`.', '**Completed** in two steps.\n\n Next **check** is tomorrow.', 'Olá **mundo**!\n\n日本語のテスト']
+  const prose = ['Go **now**.', 'All **clear**.\n', 'Done.  \n\n', 'Done.\n\n Next `step`  \n\n ', 'Try `build.ts` and `app_test`.', 'Check `./src/a-b.ts:42` now.', '**Completed** in two steps.\n\n Next **check** is tomorrow.', 'Olá **mundo**!\n\n日本語のテスト']
   const syntax = [
     '1. **item**\n   continued', '    Code **only**', 'One\n---', 'Before\n\n- **nested _style_**', '**unfinished', '***both***', 'a **b ** c',
-    '**a****b**', 'a `~/file`', 'a `inline **code**`', 'a ```code```', 'a &amp; b', 'Go to www.example.org',
+    '**a****b**', 'a `~/file`', 'a `/tmp/a`', 'a `src/a:line`', 'a `src/b:24', 'a `inline **code**`', 'a ```code```', 'a &amp; b', 'Go to www.example.org',
     '**text**\n\n<script>', 'See [notes](relative)', '**name**@example.com', '`line\nbreak`',
   ]
   for (const text of prose) assert.ok(drawProse(text), text)
@@ -66,6 +66,7 @@ test('flat headings and lists preserve addresses and formatting as each line gro
     'See [release notes](https://docs.example.org/v3).\n\n## Next\n\n+ One\n+ Two',
     '### Olá\n\n* Café\n* 日本語\n\n#### Done\n\n### Again',
     '- [Support](http://example.net/help) or [FAQ](https://example.net/faq).',
+    '- Check `ui/rows.tsx:12`\n- Try `../src/rows.ts`.',
     '1. **item**', '3. First\n4. Second\n- Details\n2. More', '- a\n+ b',
     'Next steps\n\n```ts\nconst result = x => x + 1\n```\n\n1. Run `build`\n2. Check',
     '```copy\nFirst line.\nSecond line.\n```', '```html\n<img src="https://example.org/test">\n```',
@@ -90,7 +91,7 @@ test('flat headings and lists preserve addresses and formatting as each line gro
 
 test('complete rectangular tables keep the full renderer’s cells, links and surrounding paragraphs', async () => {
   const { drawProse, drawReplyWith } = await import('../src/features/chat/markdown.ts')
-  const table = '| Task | Status |\n| --- | --- |\n| `build` | **Done** |\n| [Details](https://example.org) | Waiting |'
+  const table = '| Task | Status |\n| --- | --- |\n| `src/build.ts:21` | **Done** |\n| [Details](https://example.org) | Waiting |'
   const two = `## Results\n\n${table}\n\nMore work.\n\n${table}`
   assert.ok(drawProse(two))
   const other = [table.replace('---', ':---'), table.replace('Status', 'Part \\| Name'), table.replace(' | Waiting', ''),

@@ -8,13 +8,13 @@
 import { isTranslation } from '../../packages/change-review/src/triage.ts'
 import { diffSpecCriteria, parseSpec, type Spec, type SpecProof } from '../spec/parse.ts'
 import { sideText, type Capture, type CapturedFile } from './capture.ts'
-import { hashLines, splitLines } from './lines.ts'
+import { hashLines, splitLines, type LineSlice } from './lines.ts'
 import { testPaths } from './flow.ts'
 import { extensionOf, fileName, fileRole } from './paths.ts'
 import { cleanProse, count, listed } from './prose.ts'
 import { declaredSignature } from './signature.ts'
 import { HOST_TEXT_LIMIT, NO_SPEC_NOTICE, PROSE_LIMIT, SIZE_LIMIT, TITLE_LIMIT, type EdgeKind, type NodeIO, type NodeStatus, type ReviewAnchor, type ReviewEdge, type ReviewFile, type ReviewNode, type ReviewPath } from './types.ts'
-import { codeIdentifiers, findDeclaration, importCandidates, importPath, importSpecifiers, isTopStatement, mergeTestSupport, pairTests, prepareUnits, relativeImports, resolveImport, testCaseNear, testsThatUse, unitReferences, type Unit, type UnitRange } from './units.ts'
+import { codeIdentifiers, findDeclaration, importCandidates, importPath, importSpecifiers, isTopStatement, mergeTestSupport, pairTests, prepareUnits, relativeImports, resolveImport, testCaseNear, testsThatUse, unitReferences, unitSources, type Unit, type UnitRange, type UnitSources } from './units.ts'
 import { addVicinity, type Vicinity, type VicinityTest } from './vicinity.ts'
 
 export interface PrepareInput {
@@ -56,7 +56,7 @@ export interface Draft {
 
 export const edgeId = (kind: EdgeKind, from: string, to: string) => `${kind}:${from}>${to}`
 
-export function anchorOf(text: string, range: UnitRange): ReviewAnchor {
+export function anchorOf(text: string | LineSlice, range: UnitRange): ReviewAnchor {
   return { fileId: range.fileId, side: range.side, startLine: range.startLine, endLine: range.endLine, hash: hashLines(text, range.startLine, range.endLine) }
 }
 
@@ -76,18 +76,6 @@ function changedLookup(capture: Capture): (fileId: string, side: 'added' | 'dele
 /** A test's name in words: `def test_rounds_the_total` reads "rounds the total". */
 export const testName = (symbol: string) => (/^test_\w/.test(symbol) ? symbol.slice('test_'.length).replace(/_+/g, ' ').trim() : symbol)
 
-/** The changed lines a unit holds, removed before added, as `-` or `+` and the line. */
-function changedRows(unit: Unit, file: CapturedFile, isChanged: ReturnType<typeof changedLookup>): { side: 'added' | 'deleted'; text: string }[] {
-  const rows: { side: 'added' | 'deleted'; text: string }[] = []
-  for (const side of ['deleted', 'added'] as const) {
-    const source = splitLines(sideText(file, side))
-    for (const range of unit.ranges.filter((entry) => entry.side === side)) {
-      for (let line = range.startLine; line <= range.endLine; line += 1) if (isChanged(range.fileId, side, line)) rows.push({ side, text: source[line - 1] ?? '' })
-    }
-  }
-  return rows
-}
-
 /** A line that says nothing on its own: blank, a bracket, a comment, an import. */
 const SAYS_LITTLE = /^\s*(?:[{}()[\];,]*|end|\*\/|\/\*.*|\/\/.*|#.*|\*.*|(?:import|export)\s.*\bfrom\b.*|import\s.*|require\(.*|require_relative\s.*)\s*$/
 
@@ -103,7 +91,7 @@ export function tellingLine(rows: readonly { side: 'added' | 'deleted'; text: st
   return best ? `${best.side === 'added' ? '+' : '-'} ${best.text.trim()}` : null
 }
 
-function unitNode(unit: Unit, file: CapturedFile, isChanged: ReturnType<typeof changedLookup>, results: PrepareInput['results']): ReviewNode {
+function unitNode(unit: Unit, file: CapturedFile, source: UnitSources, isChanged: ReturnType<typeof changedLookup>, results: PrepareInput['results']): ReviewNode {
   let additions = 0
   let deletions = 0
   // A unit is new when every line it holds was added, and gone when every line was removed. Blank lines do not count:
@@ -111,13 +99,15 @@ function unitNode(unit: Unit, file: CapturedFile, isChanged: ReturnType<typeof c
   let untouched = false
   // A unit whose only changed lines are blank, such as the empty line a diff added after it, did not change.
   let changedWords = false
+  const changed: { side: UnitRange['side']; text: string }[] = []
   for (const range of unit.ranges) {
-    const text = splitLines(sideText(file, range.side))
+    const text = source(file.id, range.side).lines
     for (let line = range.startLine; line <= range.endLine; line += 1) {
       const said = (text[line - 1] ?? '').trim() !== ''
       if (isChanged(range.fileId, range.side, line)) {
         if (range.side === 'added') additions += 1
         else deletions += 1
+        changed.push({ side: range.side, text: text[line - 1] ?? '' })
         changedWords ||= said
       } else if (said) untouched = true
     }
@@ -133,7 +123,7 @@ function unitNode(unit: Unit, file: CapturedFile, isChanged: ReturnType<typeof c
   const status: NodeStatus | undefined = testCase && change !== 'deleted' ? (results?.[`${unit.path} › ${unit.symbol}`] ?? 'not-run') : undefined
 
   // What changed, in its own most telling line: the card shows the counts already.
-  const line = tellingLine(changedRows(unit, file, isChanged))
+  const line = tellingLine(changed)
   let summary = line ?? 'Only blank lines changed.'
   if (unit.summarized) summary = `Shown whole: this change is over the size limits.${line ? ` ${line}` : ''}`
 
@@ -147,7 +137,7 @@ function unitNode(unit: Unit, file: CapturedFile, isChanged: ReturnType<typeof c
     summary: cleanProse(summary, PROSE_LIMIT.summary),
     ...(status ? { status } : {}),
     ...(unit.supports ? { supports: [...unit.supports] } : {}),
-    anchors: unit.ranges.map((range) => anchorOf(sideText(file, range.side), range)),
+    anchors: unit.ranges.map((range) => anchorOf(source(file.id, range.side).slice, range)),
     position: { x: 0, y: 0 },
   }
 }
@@ -214,12 +204,13 @@ export async function draftReview(input: PrepareInput): Promise<Draft> {
   const extracted = prepareUnits(capture)
   const units = mergeTestSupport(extracted)
   const isChanged = changedLookup(capture)
-  const nodes: ReviewNode[] = units.map((unit) => unitNode(unit, fileOf.get(unit.fileId)!, isChanged, input.results))
+  const source = unitSources(capture)
+  const nodes: ReviewNode[] = units.map((unit) => unitNode(unit, fileOf.get(unit.fileId)!, source, isChanged, input.results))
   // What goes in and out of each changed declaration, from its parameters and return type.
   units.forEach((unit, index) => {
     if (unit.role !== 'code' || unit.loose || unit.summarized) return
     const side = unit.ranges.some((range) => range.side === 'added') ? 'added' : 'deleted'
-    const io = declaredSignature(sideText(fileOf.get(unit.fileId)!, side), unit.symbol)
+    const io = declaredSignature(source(unit.fileId, side), unit.symbol)
     if (io && (io.in || io.out)) nodes[index]!.io = io
   })
   const covered = new Set(units.map((unit) => unit.fileId))
@@ -239,7 +230,7 @@ export async function draftReview(input: PrepareInput): Promise<Draft> {
   for (const [test, code] of pairTests(extracted)) if (merged.has(test)) wire('exercises', test, code)
   for (const unit of units) {
     if (unit.role === 'file') continue
-    for (const reference of unitReferences(unit, extracted, capture)) {
+    for (const reference of unitReferences(unit, extracted, source)) {
       // A test reaches what it names for certain as code does: by the same file, or by a name it imports from it.
       if (reference.certain) wire(unit.role === 'test' ? 'exercises' : reference.kind, unit.id, reference.to)
       else if (!wired.has(`${unit.id}>${reference.to}`)) candidates.push({ from: unit.id, to: reference.to, kind: unit.role === 'test' ? 'exercises' : reference.kind })

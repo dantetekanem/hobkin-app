@@ -22,6 +22,7 @@ import { fingerprint } from './pool/profile-wire.mjs';
 import { messagesBrief } from './wake.mjs';
 import { imagesProblem } from './paste-image.mjs';
 import { durableImages } from './hobkin-images.mjs';
+import { copyJson } from './file-version.mjs';
 import { efforts, validateBinding } from './schedules.mjs';
 import { tierBinding, tierNames } from './tiers.mjs';
 import { turnFrom } from './turn-metrics.mjs';
@@ -1603,7 +1604,7 @@ export class Hobkins {
 
   /** The hobkin and its turns, oldest first, from the runs that were its turns. */
   async read(id) {
-    const state = await this.runtime.state();
+    const state = await (this.runtime.document?.() ?? this.runtime.state());
     const record = live(state, id);
     const runs = Object.values(state.runs)
       .filter(run => run.hobkin?.id === id)
@@ -1619,11 +1620,12 @@ export class Hobkins {
         ...(offer ? { antigravityHandoff: offer } : {}),
       };
     });
-    return { hobkin: summaryOf(record, state.runs), turns };
+    // Notes and senders still belong to the committed document. Detach the reply, not every saved run.
+    return copyJson({ hobkin: summaryOf(record, state.runs), turns });
   }
 
   async image(id, runId, row, ordinal) {
-    const state = await this.runtime.state();
+    const state = await (this.runtime.document?.() ?? this.runtime.state());
     live(state, id);
     const run = state.runs[runId];
     if (run?.hobkin?.id !== id || !Number.isSafeInteger(ordinal) || ordinal < 0) return null;

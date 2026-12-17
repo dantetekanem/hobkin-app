@@ -161,6 +161,7 @@ export class HobkinRuntime {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     runtime.release = await lockHome(directory, {
       claudeSessionPins: options?.claudeSessionPins,
+      sessionEnginePins: options?.sessionEnginePins,
       sessionEffortOverrides: options?.sessionEffortOverrides ?? true,
       onCompromised: error => {
         runtime.fault = error;
