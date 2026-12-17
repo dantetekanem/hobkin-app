@@ -94,23 +94,101 @@ export function mainPill({ screen, split, main, seen }: { screen: string; split:
   return { dot: canvasDot(main.revision, seen) }
 }
 
-/** `sharing`: the open agent shares the screen with others (`091-agents-in-a-grid`). */
-type View = { screen: string; openAgent: string | null; sharing?: boolean }
+/** An agent on screen whose canvas is currently open. */
+export interface SplitCandidate {
+  agent: string
+  owner: string
+  canvas: CanvasState & { url: string }
+}
+
+/**
+ * The agent-screen view inputs for resolving a split canvas (`040-canvas-board`, `091-agents-in-a-grid`).
+ * `gridAgents`: the agents currently sharing the agent screen, in grid order; absent or empty when one agent shows alone.
+ * `preferredOwner`: the canvas owner retained across focus changes or chosen explicitly among multiple open grid canvases.
+ */
+export type SplitView = {
+  screen: string
+  openAgent: string | null
+  gridAgents?: readonly string[] | null
+  preferredOwner?: string | null
+}
 type CanvasOf = (owner: string) => CanvasState | null | undefined
 
 export const agentCanvasOwner = (agent: string | null) => hobkinOfAgent(agent) ?? sessionCanvasOwner(agent)
 
-/** Show a split only on the page of the conversation that opened it, and never while it shares the screen with others. */
-export function splitOwner({ screen, openAgent, sharing = false }: View, canvasOf: CanvasOf): string | null {
-  const id = screen === 'agent' && !sharing ? agentCanvasOwner(openAgent) : null
-  return id && isOpen(canvasOf(id)) ? id : null
+/** Every distinct on-screen agent that currently has an open canvas, in grid order (or just `openAgent` when alone). */
+export function splitCandidates({ screen, openAgent, gridAgents }: Pick<SplitView, 'screen' | 'openAgent' | 'gridAgents'>, canvasOf: CanvasOf): SplitCandidate[] {
+  if (screen !== 'agent') return []
+  const agents = gridAgents && gridAgents.length > 0 ? gridAgents : openAgent ? [openAgent] : []
+  const seen = new Set<string>()
+  const candidates: SplitCandidate[] = []
+  for (const agent of agents) {
+    const owner = agentCanvasOwner(agent)
+    if (!owner || seen.has(owner)) continue
+    seen.add(owner)
+    const canvas = canvasOf(owner)
+    if (isOpen(canvas)) candidates.push({ agent, owner, canvas })
+  }
+  return candidates
+}
+
+/**
+ * The open canvas owner to show beside the agent screen (`GridCanvasSplit.tla`).
+ * Works both for a single agent and for agents combined in a grid: prefers `preferredOwner` while it belongs to an
+ * on-screen agent with an open canvas, then `openAgent`'s own canvas, then the first open canvas in the grid.
+ */
+export function splitOwner(view: SplitView, canvasOf: CanvasOf): string | null {
+  const candidates = splitCandidates(view, canvasOf)
+  if (!candidates.length) return null
+  if (view.preferredOwner && candidates.some((candidate) => candidate.owner === view.preferredOwner)) return view.preferredOwner
+  const activeOwner = agentCanvasOwner(view.openAgent)
+  if (activeOwner && candidates.some((candidate) => candidate.owner === activeOwner)) return activeOwner
+  return candidates[0]!.owner
+}
+
+/**
+ * Next `preferredOwner` after a view, grid, or canvas change (`GridCanvasSplit.tla`).
+ * - Focusing an agent with an open canvas switches to its canvas.
+ * - Focusing or combining an agent without an open canvas preserves the currently shown canvas.
+ * - A newly opened canvas on the focused agent takes over; another grid agent opening a canvas does not yank an already-visible one.
+ * - Closing or removing the preferred owner clears it so remaining open grid canvases (or none) take over.
+ */
+export function nextPreferredSplitOwner({
+  before,
+  now,
+  preferred,
+  beforeShown,
+  wasActiveOpen,
+  canvasOf,
+}: {
+  before: Pick<SplitView, 'screen' | 'openAgent' | 'gridAgents'>
+  now: Pick<SplitView, 'screen' | 'openAgent' | 'gridAgents'>
+  preferred: string | null
+  beforeShown: string | null
+  wasActiveOpen: boolean
+  canvasOf: CanvasOf
+}): string | null {
+  if (now.screen !== 'agent') return preferred
+  const candidates = splitCandidates(now, canvasOf)
+  const has = (owner: string | null): owner is string => owner !== null && candidates.some((candidate) => candidate.owner === owner)
+  const activeOwner = agentCanvasOwner(now.openAgent)
+  const activeOpen = has(activeOwner)
+
+  if (before.openAgent !== now.openAgent) {
+    if (activeOpen) return activeOwner
+    if (has(beforeShown)) return beforeShown
+    return has(preferred) ? preferred : null
+  }
+  if (activeOpen && !wasActiveOpen) return activeOwner
+  if (has(beforeShown)) return beforeShown
+  return has(preferred) ? preferred : null
 }
 
 /**
  * The canvas on screen, and where its agent takes the keyboard: the main canvas on its place, with the message input,
- * or a durable hobkin's in its split, with the page's talk box.
+ * or an agent's canvas in its split (alone or in a grid), with the page's talk box.
  */
-export function showingCanvas(view: View, canvasOf: CanvasOf): { owner: string; agent: 'input' | 'talk' } | null {
+export function showingCanvas(view: SplitView, canvasOf: CanvasOf): { owner: string; agent: 'input' | 'talk' } | null {
   if (view.screen === 'canvas') return isOpen(canvasOf(MAIN_CANVAS)) ? { owner: MAIN_CANVAS, agent: 'input' } : null
   const owner = splitOwner(view, canvasOf)
   return owner ? { owner, agent: 'talk' } : null

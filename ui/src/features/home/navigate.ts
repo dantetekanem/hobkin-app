@@ -31,6 +31,7 @@ export function openTarget(target: HomeTarget): void {
       return openScreen(target.screen)
     case 'report':
       useReports.getState().open(target.id)
+      useReports.getState().markRead(target.id)
       return openScreen('reports')
     case 'action':
       openScreen('actions')

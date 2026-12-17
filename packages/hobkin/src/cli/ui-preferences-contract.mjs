@@ -21,6 +21,8 @@ const entries = {
   'soundQuietHours.enabled': bool(false),
   'soundQuietHours.start': clock('22:00'),
   'soundQuietHours.end': clock('08:00'),
+  'dictationScreenCapture.fps': number(1, .5, 2, .5),
+  'dictationScreenCapture.cleanupMinutes': integer(60, 15, 240, 15),
   'openByDefault.change': bool(false),
   'openByDefault.shell': bool(false),
   'openByDefault.looks': bool(false),

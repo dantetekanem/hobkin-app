@@ -30,13 +30,13 @@ Checkpoint == /\ tail = Idle
 \* words: Only a successful checkpoint allows the writer to discard the prefix. A failed write can stutter.
 Trim == /\ tail # Idle /\ log' = tail /\ tail' = Idle
         /\ UNCHANGED <<saved, scan, before, ready, mark, reader>>
-\* code: ui/src/features/reports/store.ts:149
+\* code: ui/src/features/reports/store.ts:189
 \* words: Selecting a report does not issue a receipt.
 Open == ready /\ reader' = "open" /\ UNCHANGED <<log, saved, tail, scan, before, ready, mark>>
-\* code: ui/src/features/reports/store.ts:151
+\* code: ui/src/features/reports/store.ts:293
 \* words: Leaving the reader, including a glance before dwell, does not clear the mark.
 Glance == reader = "open" /\ reader' = "left" /\ UNCHANGED <<log, saved, tail, scan, before, ready, mark>>
-\* code: ui/src/features/reports/store.ts:116
+\* code: ui/src/features/reports/store.ts:155
 \* words: A restart discards work in progress, not either file, even between the two renames.
 Restart == /\ ready' = FALSE /\ mark' = FALSE /\ reader' = "closed"
            /\ scan' = Idle /\ before' = 0 /\ tail' = Idle /\ UNCHANGED <<log, saved>>
@@ -44,14 +44,14 @@ Restart == /\ ready' = FALSE /\ mark' = FALSE /\ reader' = "closed"
 \* words: Read the log first. The history variable before remembers the durable state at the start of this scan.
 ReadLog == /\ scan = Idle /\ scan' = log /\ before' = Persisted
            /\ UNCHANGED <<log, saved, tail, ready, mark, reader>>
-\* code: ui/src/features/reports/store.ts:274
+\* code: ui/src/features/reports/store.ts:432
 \* words: Combine the captured log with the checkpoint read second and publish the resulting read mark.
 Refresh == /\ scan # Idle /\ ready' = TRUE /\ mark' = (Join(scan, saved) # 0)
            /\ scan' = Idle /\ before' = 0 /\ UNCHANGED <<log, saved, tail, reader>>
 
 Next == Read \/ CatchUp \/ Checkpoint \/ Trim \/ Open \/ Glance \/ Restart \/ ReadLog \/ Refresh
 Spec == Init /\ [][Next]_vars
-\* code: ui/src/features/reports/store.ts:54
+\* code: ui/src/features/reports/store.ts:61
 \* words: This report contributes one to the badge if it is listed without a read mark.
 Counted == ready /\ ~mark
 Typed == /\ log \in States /\ saved \in States /\ before \in States

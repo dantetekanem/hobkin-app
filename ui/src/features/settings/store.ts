@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import { readSoundQuietHours, validAnimationIdleSeconds, type SoundQuietHours } from '#shared/protocol/ui-settings.ts'
+import { readDictationScreenCapture, readSoundQuietHours, validAnimationIdleSeconds, type DictationScreenCaptureSettings, type SoundQuietHours } from '#shared/protocol/ui-settings.ts'
+import { syncScreenCaptureCleanupMinutes } from '../voice/screen-capture.ts'
 import { pickFilePreferences, readFilePreferences } from './file-preferences.ts'
 import { persist } from 'zustand/middleware'
 import type { AppearanceRequest, Background, BorderColors, BuiltInTheme } from '#shared/protocol/appearance.ts'
@@ -40,6 +41,7 @@ interface SettingsState extends BorderColors {
   sound: boolean
   soundStyle: SoundStyle
   soundQuietHours: SoundQuietHours
+  dictationScreenCapture: DictationScreenCaptureSettings
   messageReveal: MessageReveal
   typeFace: TypeFace
   fontSize: FontSize
@@ -111,6 +113,7 @@ interface SettingsState extends BorderColors {
   setSound: (on: boolean) => void
   setSoundStyle: (style: SoundStyle) => void
   setSoundQuietHours: (patch: Partial<SoundQuietHours>) => void
+  setDictationScreenCapture: (patch: Partial<DictationScreenCaptureSettings>) => void
   setMessageReveal: (mode: MessageReveal) => void
   setTypeFace: (typeFace: TypeFace) => void
   setFontSize: (fontSize: FontSize) => void
@@ -233,6 +236,11 @@ export const useSettings = create<SettingsState>()(
       setSound: (sound) => set({ sound }),
       setSoundStyle: (soundStyle) => set({ soundStyle }),
       setSoundQuietHours: (patch) => set((state) => ({ soundQuietHours: readSoundQuietHours({ ...state.soundQuietHours, ...patch }) })),
+      setDictationScreenCapture: (patch) => set((state) => {
+        const next = readDictationScreenCapture({ ...state.dictationScreenCapture, ...patch })
+        syncScreenCaptureCleanupMinutes(next.cleanupMinutes)
+        return { dictationScreenCapture: next }
+      }),
       setMessageReveal: (messageReveal) => set({ messageReveal }),
       setTypeFace: (typeFace) => set({ typeFace }),
       setFontSize: (fontSize) => set({ fontSize }),
@@ -291,3 +299,14 @@ export function useScreenInMenu(id: string): [boolean, (inMenu: boolean) => void
   const set = useSettings((settings) => settings.setScreenInMenu)
   return [!out, (inMenu) => set(id, inMenu)]
 }
+
+// Keep native macOS dictation capture cleanup retention aligned with persisted settings across startup and file sync.
+let lastSyncedCleanup = useSettings.getState().dictationScreenCapture.cleanupMinutes
+syncScreenCaptureCleanupMinutes(lastSyncedCleanup)
+useSettings.subscribe((state) => {
+  const minutes = state.dictationScreenCapture.cleanupMinutes
+  if (minutes !== lastSyncedCleanup) {
+    lastSyncedCleanup = minutes
+    syncScreenCaptureCleanupMinutes(minutes)
+  }
+})

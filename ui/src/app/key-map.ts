@@ -77,6 +77,7 @@ export type KeyAction =
   | { do: 'toggle-mind' }
   | { do: 'toggle-voice' }
   | { do: 'toggle-dictation' }
+  | { do: 'toggle-dictation-screen' }
   | { do: 'toggle-blocks' }
   | { do: 'end-agent' }
   | { do: 'separate-agent' }
@@ -150,13 +151,14 @@ export function resolveKey(press: KeyPress, context: KeyContext): KeyAction | nu
   if (press.ctrl && press.meta && !press.alt && !press.shift && press.code === 'KeyE') {
     return press.repeat ? null : { do: 'toggle-voice' }
   }
-  // Control+Command+V dictates into one visible composer, never an unrelated text field.
-  if (press.ctrl && press.meta && !press.alt && !press.shift && press.code === 'KeyV') {
+  // Control+Command+V dictates into one visible composer; Shift+Control+Command+V adds mouse-tracked screen capture.
+  if (press.ctrl && press.meta && !press.alt && press.code === 'KeyV') {
     if (press.repeat) return null
-    if (context.dictating) return { do: 'toggle-dictation' }
+    const action = press.shift ? ({ do: 'toggle-dictation-screen' } as const) : ({ do: 'toggle-dictation' } as const)
+    if (context.dictating) return action
     if (context.sharing || context.veilOpen || context.inOverlay || context.dialog) return null
     if (context.typing && context.zone !== 'input' && !context.agentComposer) return null
-    return { do: 'toggle-dictation' }
+    return action
   }
   // Command+J opens hobkin's mind, its main agent at work, beside the chat, and closes it again. Matched by where J sits.
   if (press.meta && !press.ctrl && !press.alt && !press.shift && press.code === 'KeyJ') {

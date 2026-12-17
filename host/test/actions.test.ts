@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { initialize } from 'hobkin/src/cli/config.mjs'
@@ -6,7 +7,7 @@ import { deletedReportIds } from 'hobkin/src/cli/reports.mjs'
 import { fileDecision, openDecisions } from 'hobkin/src/cli/decisions.mjs'
 import { runCommand } from '../src/commands.ts'
 import { decisionHandlers } from '../src/decisions.ts'
-import { reportHandlers } from '../src/reports.ts'
+import { isSnapshotReportRead, reportHandlers } from '../src/reports.ts'
 import type { WorkApp } from '../src/work.ts'
 import { afterTest, Client, hostFor, temporaryDirectory } from './support.ts'
 import { hostRows } from '../../ui/src/features/actions/host.ts'
@@ -23,6 +24,102 @@ test('report reads persist telemetry only for listed reports and cannot answer a
     assert.equal((await runCommand(handlers, 'report.read', { id: 'report-1', dwellMs })).ok, false)
   }
   assert.equal(reads.length, 1)
+})
+
+test('reports.readAll marks listed unread reports once and skips unlisted or already-read reports', async () => {
+  const batchCalls: unknown[] = []
+  const singleCalls: unknown[] = []
+  const reports = [
+    { id: 'unread-1' },
+    { id: 'unread-2' },
+    { id: 'covered-1', readState: 'caught-up' },
+    { id: 'read-1', readState: 'read' },
+  ]
+  const batchHandlers = reportHandlers({
+    app: () => ({
+      snapshot: { reports },
+      runtime: { directory: '' },
+      recordReportRead: (read) => { singleCalls.push(read) },
+      recordReportsRead: (ids, dwellMs) => { batchCalls.push({ ids, dwellMs }); return ids.length },
+    }),
+  })
+  assert.deepEqual(await runCommand(batchHandlers, 'reports.readAll', {}), { ok: true, value: { marked: 2 } })
+  assert.deepEqual(batchCalls, [{ ids: ['unread-1', 'unread-2'], dwellMs: 3000 }])
+
+  assert.deepEqual(
+    await runCommand(batchHandlers, 'reports.readAll', { ids: ['unread-1', 'unread-1', 'covered-1', 'read-1', 'missing'] }),
+    { ok: true, value: { marked: 2 } },
+  )
+  assert.deepEqual(batchCalls.at(-1), { ids: ['unread-1', 'covered-1'], dwellMs: 3000 })
+
+  const fallbackHandlers = reportHandlers({
+    app: () => ({
+      snapshot: { reports },
+      runtime: { directory: '' },
+      recordReportRead: (read) => { singleCalls.push(read) },
+    }),
+  })
+  assert.deepEqual(await runCommand(fallbackHandlers, 'reports.readAll', {}), { ok: true, value: { marked: 2 } })
+  assert.deepEqual(singleCalls, [{ id: 'unread-1', dwellMs: 3000 }, { id: 'unread-2', dwellMs: 3000 }])
+})
+
+test('isSnapshotReportRead honors readState read and caught-up as well as legacy boolean read', () => {
+  assert.equal(isSnapshotReportRead({ id: 'a', readState: 'read' }), true)
+  assert.equal(isSnapshotReportRead({ id: 'b', readState: 'caught-up' }), true)
+  assert.equal(isSnapshotReportRead({ id: 'c', read: true }), true)
+  assert.equal(isSnapshotReportRead({ id: 'd' }), false)
+  assert.equal(isSnapshotReportRead({ id: 'e', readState: 'unread' }), false)
+  assert.equal(isSnapshotReportRead(null), false)
+})
+
+test('reports.readAll persists read marks across host snapshots and fresh clients', { timeout: 60000 }, async (t) => {
+  const root = join(temporaryDirectory(t), 'home')
+  initialize(root, { cwd: root })
+  mkdirSync(join(root, 'runtime'), { recursive: true, mode: 0o700 })
+  const rows = ['batch:1', 'batch:2'].map((id) => ({
+    id,
+    title: `Fixture ${id}`,
+    at: '2026-12-16T08:00:00Z',
+    scheduleId: 'fixture-routine',
+    category: 'general',
+    outcome: 'imported',
+    origin: 'fixture',
+    path: 'fixture',
+    body: 'Useful: Something happened.',
+  }))
+  writeFileSync(join(root, 'runtime', 'imported-reports.json'), JSON.stringify({ version: 1, reports: rows }), { mode: 0o600 })
+
+  const host = await hostFor(t, { root })
+  const client = await Client.connect(host)
+  afterTest(t, () => client.close())
+  await client.live()
+  await client.until(
+    (view) =>
+      rows.every(({ id }) =>
+        ((view.snapshot.reports ?? []) as Array<{ id?: string; readState?: string }>).some((row) => row.id === id),
+      ),
+    'both fixture reports listed',
+  )
+
+  assert.deepEqual(await client.run('reports.readAll', {}), { marked: 2 })
+  await client.until(
+    (view) =>
+      rows.every(({ id }) =>
+        ((view.snapshot.reports ?? []) as Array<{ id?: string; readState?: string }>).some(
+          (row) => row.id === id && row.readState === 'read',
+        ),
+      ),
+    'both fixture reports marked read in snapshot',
+  )
+  assert.deepEqual(await client.run('reports.readAll', {}), { marked: 0 })
+
+  const refreshed = await Client.connect(host)
+  afterTest(t, () => refreshed.close())
+  await refreshed.live()
+  const persisted = (refreshed.view.snapshot.reports ?? []) as Array<{ id?: string; readState?: string }>
+  for (const { id } of rows) {
+    assert.equal(persisted.find((row) => row.id === id)?.readState, 'read')
+  }
 })
 
 test('report.delete hides a listed report in hobkin by its own delete, and refuses one that is not listed', async (t) => {

@@ -10,6 +10,8 @@ import type { DurableHobkins, HobkinCreation } from 'hobkin/src/cli/application.
 import type { CommandArgs, CommandName, CommandResults } from '#shared/commands/registry.ts'
 import type { AntigravityModelOption } from '#shared/protocol/antigravity.ts'
 import type { HobkinAntigravityEffort } from '#shared/protocol/hobkins.ts'
+import { splitScreenDictationBlocks } from '#shared/protocol/screen-dictation.ts'
+import { appendScreenDictationContext } from './voice/screen-capture.ts'
 import type { ModelsState } from '#shared/protocol/models.ts'
 import { antigravityChange, antigravityEngineWords, normalizeAntigravityModel, type AntigravityTiers } from '#shared/tiers/antigravity.ts'
 import { claudeChange, claudeEngineWords, type ClaudeTiers } from '#shared/tiers/claude-code.ts'
@@ -304,10 +306,13 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
       }
       return started
     },
-    'hobkin.say': ({ id, text, images = [], noteId, sentAt, queue, expectedWorker }) => ask(async (hobkins) => {
+    'hobkin.say': ({ id, text, images = [], screenCaptures = [], noteId, sentAt, queue, expectedWorker }) => ask(async (hobkins) => {
       // The images attached for it go with the words, and a message of pictures alone gets hobkin's own words.
       const pictures = images.length ? { images: imageContents(attached, images) } : {}
-      const words = text?.trim() ? text : attached?.wordsAlone() ?? ''
+      const baseWords = text?.trim() ? text : pictures.images ? attached?.wordsAlone() ?? '' : ''
+      const withCaptures = appendScreenDictationContext(baseWords, screenCaptures)
+      const words = withCaptures.text
+      if (!words.trim()) throw Error('A message needs words, an image, or a screen capture.')
       if (expectedWorker && (!externalCompute || !hobkins.sayOnCompute)) throw new Unavailable('This host cannot send this turn to the selected worker. Nothing was sent.')
       const args = {
         text: words,
@@ -334,9 +339,12 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
       if (onEnd && data) onEnd(join(data(), 'hobkins', `${id}.jsonl`))
       return result
     }),
-    'hobkin.dequeue': ({ id }) => ask((hobkins) => {
+    'hobkin.dequeue': ({ id }) => ask(async (hobkins) => {
       if (!hobkins.takeBack) throw new Unavailable('This hobkin cannot take messages back from a hobkin yet. Restart the app to load it.')
-      return hobkins.takeBack(id)
+      const taken = await hobkins.takeBack(id)
+      return {
+        unsent: taken.unsent.map(entry => ({ ...entry, text: splitScreenDictationBlocks(entry.text).text })),
+      }
     }),
     'hobkin.rename': ({ id, title }) => ask((hobkins) => hobkins.rename(id, title)),
     'hobkin.seen': ({ id }) => ask((hobkins) => hobkins.seen(id)),

@@ -199,7 +199,7 @@ function validConfirmation(request: SheetConfirmation): boolean {
  * The host token also belongs to the CLI; only the parent Tauri app can write to `parent` (stdin)
  * from the focused main webview (`approve_work_start`). Never falls back to any OS dialog.
  */
-export function confirmationSheet(questions: Questions, window: () => SheetWindow | null, parent: Readable) {
+export function confirmationSheet(questions: Questions, window: () => SheetWindow | null, parent: Readable, native?: (line: string, signal: AbortSignal) => void) {
   const pipe = createInterface({ input: parent, terminal: false })
   const closed = new AbortController()
   let pending: { socket: SheetWindow; cancel: () => void } | undefined
@@ -210,10 +210,12 @@ export function confirmationSheet(questions: Questions, window: () => SheetWindo
   pipe.once('error', close)
   pipe.once('close', () => closed.abort())
   pipe.on('line', line => {
-    if (!pending || closed.signal.aborted) return
+    if (closed.signal.aborted) return
+    if (!line.startsWith('start:')) return native?.(line, closed.signal)
+    if (!pending) return
     if (window() !== pending.socket) return pending.cancel()
-    const [op, id, revision, extra] = line.split(':')
-    if (op === 'start' && id && revision && extra === undefined) questions.approveConfirmation(id, revision)
+    const [, id, revision, extra] = line.split(':')
+    if (id && revision && extra === undefined) questions.approveConfirmation(id, revision)
   })
 
   const confirm = async (request: SheetConfirmation, signal: AbortSignal): Promise<boolean> => {

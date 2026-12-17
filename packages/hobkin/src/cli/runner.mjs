@@ -1,5 +1,5 @@
 import { staleChat } from './chat-send-native.mjs';
-import { randomUUID, createHash } from 'node:crypto';
+import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -233,6 +233,9 @@ export class HobkinRunner {
   pendingNotes = new Map();
   receivedNotes = new Map();
   #shownSteeringReceipts = null;
+  // Active routine browser grants owned strictly by admitted non-workflow schedule runs.
+  #routineBrowsers = new Map();
+  #routineBrowserTokens = new Map();
   // Only window notes Pi actually admitted, consumed at the next idle handoff for that session job.
   latestJobNotes = new Map();
 
@@ -591,25 +594,52 @@ export class HobkinRunner {
           error: 'Routine window elapsed before dispatch; no provider started.',
         };
       }
-      return this.runHarness({
-        id,
-        harness: 'pi',
-        cwd: schedule.cwd,
-        model: schedule.model,
-        effort: schedule.effort,
-        prompt,
-        sessionFile: join(directory, `${id}.jsonl`),
-        quietCheck: true,
-        ...(memories ? { memories: 'run' } : {}),
-        signal,
-      }, {
-        onEvent: event => this.onActivity(occurrence.id, event),
-        onReady: send => inbox.resolve(send),
-        ...(verify ? { verifyWorkflow: () => {
-          const selected = this.loadAll().schedules.find(item => item.id === schedule.id);
-          return !!selected && JSON.stringify(selected) === JSON.stringify(schedule) && verify(selected);
-        } } : {}),
-      });
+      let browserToken;
+      let revokeBrowser;
+      if (!admitted.integration && Array.isArray(admitted.browserOrigins) && admitted.browserOrigins.length > 0) {
+        const controller = new AbortController();
+        const abortGrant = () => controller.abort();
+        if (signal?.aborted) controller.abort();
+        else signal?.addEventListener('abort', abortGrant, { once: true });
+        browserToken = randomBytes(24).toString('base64url');
+        const grant = Object.freeze({
+          run: occurrence.id,
+          origins: Object.freeze([...admitted.browserOrigins]),
+          signal: controller.signal,
+        });
+        this.#routineBrowsers.set(occurrence.id, { grant, token: browserToken, controller });
+        this.#routineBrowserTokens.set(browserToken, grant);
+        revokeBrowser = () => {
+          signal?.removeEventListener('abort', abortGrant);
+          this.#routineBrowsers.delete(occurrence.id);
+          this.#routineBrowserTokens.delete(browserToken);
+          controller.abort();
+        };
+      }
+      try {
+        return await this.runHarness({
+          id,
+          harness: 'pi',
+          cwd: schedule.cwd,
+          model: schedule.model,
+          effort: schedule.effort,
+          prompt,
+          sessionFile: join(directory, `${id}.jsonl`),
+          quietCheck: true,
+          ...(memories ? { memories: 'run' } : {}),
+          ...(browserToken ? { env: { HOBKIN_ROUTINE_BROWSER: browserToken } } : {}),
+          signal,
+        }, {
+          onEvent: event => this.onActivity(occurrence.id, event),
+          onReady: send => inbox.resolve(send),
+          ...(verify ? { verifyWorkflow: () => {
+            const selected = this.loadAll().schedules.find(item => item.id === schedule.id);
+            return !!selected && JSON.stringify(selected) === JSON.stringify(schedule) && verify(selected);
+          } } : {}),
+        });
+      } finally {
+        revokeBrowser?.();
+      }
     }, onAdmitted);
   }
 
@@ -983,6 +1013,18 @@ export class HobkinRunner {
     return this.#shownSteeringReceipts = { ...runs };
   }
 
+  routineBrowserForAgent(agent) {
+    if (typeof agent !== 'string' || !agent) return undefined;
+    const entry = this.#routineBrowsers.get(agent);
+    return entry && !entry.grant.signal.aborted ? entry.grant : undefined;
+  }
+
+  routineBrowserForToken(token) {
+    if (typeof token !== 'string' || !token) return undefined;
+    const grant = this.#routineBrowserTokens.get(token);
+    return grant && !grant.signal.aborted ? grant : undefined;
+  }
+
   async stop() {
     this.stopped = true;
     clearInterval(this.timer);
@@ -990,5 +1032,8 @@ export class HobkinRunner {
     await this.admission;
     await Promise.all([...this.jobs.keys()].map(id => this.runtime.cancel(id)));
     await Promise.all([...this.jobs.values()]);
+    for (const entry of this.#routineBrowsers.values()) entry.controller.abort();
+    this.#routineBrowsers.clear();
+    this.#routineBrowserTokens.clear();
   }
 }

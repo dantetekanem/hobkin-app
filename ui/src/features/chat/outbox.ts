@@ -7,6 +7,8 @@ export interface OutboxEntry {
   text: string
   /** How many images went with it. */
   images?: number
+  /** Total screen-dictation screenshots attached to it. */
+  screenCaptureFrames?: number
   /** Title of the report it is about. */
   about?: string
   /** When it was sent, in milliseconds. */

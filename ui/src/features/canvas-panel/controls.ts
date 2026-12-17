@@ -1,11 +1,12 @@
 import { CANVAS_CLOSED, MAIN_CANVAS, type CanvasState } from '#shared/protocol/canvas.ts'
 import { focusInput, focusTalk } from '@/app/focus.ts'
-import { shownGridNow } from '@/app/grid-store.ts'
+import { shownGridNow, useGrids } from '@/app/grid-store.ts'
+import { agentsOf } from '@/app/grids.ts'
 import { useView } from '@/app/view-store.ts'
 import { hasHost } from '@/lib/host/frame.ts'
 import { hostStore, runCommand } from '@/lib/host/index.ts'
 import { inMacWindow } from '@/lib/native.ts'
-import { isOpen, showingCanvas, splitOwner, windowCanvas } from './rules.ts'
+import { agentCanvasOwner, isOpen, nextPreferredSplitOwner, showingCanvas, splitOwner, windowCanvas, type SplitView } from './rules.ts'
 import { hereOf, useCanvasBoards } from './store.ts'
 
 /**
@@ -45,7 +46,7 @@ export function closeCanvasFromKeys(owner: string): void {
   if (owner === MAIN_CANVAS) {
     useView.getState().closeCanvasPlace()
     focusInput()
-  } else if (!focusTalk()) {
+  } else if (!focusTalk(useView.getState().openAgent)) {
     focusInput()
   }
 }
@@ -71,16 +72,98 @@ export function openInBrowser(url: string): void {
 /** Opens the file a Save wrote. */
 export const openSaved = (path: string): void => void runCommand('file.open', { path }).catch(() => {})
 
-/** The canvas on screen now, and where its agent takes the keyboard (`showingCanvas`). */
-export function canvasShowingNow(): { owner: string; agent: 'input' | 'talk' } | null {
+/** Current view, grid membership, and preferred split owner for pure split resolution. */
+export function splitViewNow(): SplitView {
   const { screen, openAgent } = useView.getState()
-  return showingCanvas({ screen, openAgent, sharing: shownGridNow() !== null }, canvasNow)
+  const grid = shownGridNow()
+  return {
+    screen,
+    openAgent,
+    gridAgents: grid ? agentsOf(grid) : null,
+    preferredOwner: useCanvasBoards.getState().preferredSplitOwner,
+  }
 }
 
-/** The main canvas has its place in the menu: it is open, and no durable hobkin's split has the row. */
+/** The canvas on screen now, and where its agent takes the keyboard (`showingCanvas`). */
+export function canvasShowingNow(): { owner: string; agent: 'input' | 'talk' } | null {
+  return showingCanvas(splitViewNow(), canvasNow)
+}
+
+/** The main canvas has its place in the menu: it is open, and no agent split has the row. */
 export function mainCanvasInMenu(): boolean {
-  const { screen, openAgent } = useView.getState()
-  return isOpen(canvasNow(MAIN_CANVAS)) && splitOwner({ screen, openAgent, sharing: shownGridNow() !== null }, canvasNow) === null
+  return isOpen(canvasNow(MAIN_CANVAS)) && splitOwner(splitViewNow(), canvasNow) === null
+}
+
+/**
+ * Keeps `preferredSplitOwner` in sync with view, grid, and canvas changes (`GridCanvasSplit.tla`) so a split canvas
+ * never vanishes when combining agents or moving focus within a grid, and switches when focusing an agent with its own
+ * open canvas. Started once by `Frame.tsx` alongside `watchGrids`.
+ */
+export function watchSplitOwner(): () => void {
+  const readSnapshot = () => {
+    const view = splitViewNow()
+    const shown = splitOwner(view, canvasNow)
+    const activeOwner = agentCanvasOwner(view.openAgent)
+    const activeOpen = view.screen === 'agent' && activeOwner !== null && isOpen(canvasNow(activeOwner))
+    return { view, shown, activeOpen }
+  }
+
+  let prev = readSnapshot()
+  let syncing = false
+
+  const sync = () => {
+    if (syncing) return
+    const now = splitViewNow()
+    const next = nextPreferredSplitOwner({
+      before: prev.view,
+      now,
+      preferred: now.preferredOwner ?? null,
+      beforeShown: prev.shown,
+      wasActiveOpen: prev.activeOpen,
+      canvasOf: canvasNow,
+    })
+    const settledView: SplitView = { ...now, preferredOwner: next }
+    const activeOwner = agentCanvasOwner(now.openAgent)
+    prev = {
+      view: settledView,
+      shown: splitOwner(settledView, canvasNow),
+      activeOpen: now.screen === 'agent' && activeOwner !== null && isOpen(canvasNow(activeOwner)),
+    }
+    if (next !== useCanvasBoards.getState().preferredSplitOwner) {
+      syncing = true
+      try {
+        useCanvasBoards.getState().selectSplitOwner(next)
+      } finally {
+        syncing = false
+      }
+    }
+  }
+
+  const stopView = useView.subscribe((view, before) => {
+    if (view.screen !== before.screen || view.openAgent !== before.openAgent) sync()
+  })
+  const stopGrids = useGrids.subscribe((state, before) => {
+    if (state.grids !== before.grids) sync()
+  })
+  const stopHost = hostStore.subscribe((host, before) => {
+    if (host.canvases !== before.canvases) sync()
+  })
+  const stopBoards = useCanvasBoards.subscribe((state, before) => {
+    if (syncing) return
+    if (state.boards !== before.boards) {
+      sync()
+    } else if (state.preferredSplitOwner !== before.preferredSplitOwner) {
+      // Explicit owner switch (`selectSplitOwner`): adopt it as the new baseline without overriding.
+      prev = readSnapshot()
+    }
+  })
+
+  return () => {
+    stopView()
+    stopGrids()
+    stopHost()
+    stopBoards()
+  }
 }
 
 /** The canvas a key was pressed in, by the area or the menu's controls it came from: whose it is and what it shows. */

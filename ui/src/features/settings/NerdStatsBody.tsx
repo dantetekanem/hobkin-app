@@ -1,3 +1,4 @@
+import { appVersion, coreVersion } from '@/lib/build-version.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { BackupState } from '#shared/backup/types.ts'
 import type { RunTelemetry } from '#shared/protocol/snapshot.ts'
@@ -215,7 +216,7 @@ export default function NerdStatsBody({ openedAt }: { openedAt: number }) {
     {
       title: 'This window',
       rows: [
-        ['hobkin', `${__HOBKIN_VERSION__} · core ${__HOBKIN_CORE_VERSION__}`, `${import.meta.env.DEV ? 'development' : 'release'}, ${inMacWindow ? 'Mac window' : 'browser tab'}`],
+        ['hobkin', `${appVersion} · core ${coreVersion}`, `${import.meta.env.DEV ? 'development' : 'release'}, ${inMacWindow ? 'Mac window' : 'browser tab'}`],
         ['Frames per second', frames.fps !== null ? String(frames.fps) : DASH, frames.fps !== null ? `slowest frame ${frames.slowest} ms` : undefined],
         ['Refresh rate', maybe(frames.hz, (hz) => `${hz} Hz`), 'estimated'],
         ['Viewport', `${innerWidth} × ${innerHeight}`],

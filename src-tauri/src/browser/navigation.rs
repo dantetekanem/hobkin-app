@@ -12,8 +12,8 @@ use super::onepassword::{self, LoginCandidate};
 use super::{browser, from_main, page, read, step, text, Browser, Ordering, PendingNavigation, Shown};
 
 static SHOT_SEQ: AtomicU64 = AtomicU64::new(1);
-const MAX_BATCH_ACTIONS: usize = 50;
-const MAX_WAIT_MS: u64 = 60_000;
+pub(crate) const MAX_BATCH_ACTIONS: usize = 50;
+pub(crate) const MAX_WAIT_MS: u64 = 60_000;
 /// Grace window for WebKit to start provisional loading after `navigate`/`reload`/`back`/`forward`.
 const PENDING_NAV_START_GRACE: Duration = Duration::from_millis(600);
 /// Brief settle window when a loaded page still has an empty title (catches client-side JS redirects
@@ -113,7 +113,7 @@ pub enum Action {
 }
 
 impl Action {
-    fn verb(&self) -> &'static str {
+    pub(crate) fn verb(&self) -> &'static str {
         match self {
             Self::Read { .. } => "read",
             Self::Click { .. } => "click",
@@ -146,7 +146,7 @@ pub struct BatchStepResult {
     pub text: String,
 }
 
-fn destination(address: &str, own: Option<&Url>) -> Result<Url, String> {
+pub(crate) fn destination(address: &str, own: Option<&Url>) -> Result<Url, String> {
     let url = page(address)?;
     if matches!(url.port(), Some(5187 | 4848))
         || own.is_some_and(|own| own.origin() == url.origin())
@@ -156,7 +156,7 @@ fn destination(address: &str, own: Option<&Url>) -> Result<Url, String> {
     Ok(url)
 }
 
-fn raw_script(payload: serde_json::Value, url: &str) -> Result<String, String> {
+pub(crate) fn raw_script(payload: serde_json::Value, url: &str) -> Result<String, String> {
     let args = serde_json::to_string(&payload).map_err(text)?;
     if args.len() > 128 * 1024 {
         return Err("Canvas input is too long.".into());
@@ -169,7 +169,7 @@ fn raw_script(payload: serde_json::Value, url: &str) -> Result<String, String> {
     ))
 }
 
-fn interaction_script(action: &Action, url: &str) -> Result<String, String> {
+pub(crate) fn interaction_script(action: &Action, url: &str) -> Result<String, String> {
     let payload = serde_json::to_value(action).map_err(text)?;
     raw_script(payload, url)
 }
@@ -182,7 +182,7 @@ fn shots_dir() -> Result<PathBuf, String> {
     Ok(home.join("browser").join("shots"))
 }
 
-fn save_screenshot_png(bytes: &[u8]) -> Result<PathBuf, String> {
+pub(crate) fn save_screenshot_png(bytes: &[u8]) -> Result<PathBuf, String> {
     let dir = shots_dir()?;
     fs::create_dir_all(&dir).map_err(|e| format!("Could not create screenshots folder: {e}"))?;
     let epoch_ms = SystemTime::now()
@@ -214,7 +214,7 @@ struct ConsoleEntry {
     text: String,
 }
 
-fn format_console(raw: &str) -> String {
+pub(crate) fn format_console(raw: &str) -> String {
     let Ok(entries) = serde_json::from_str::<Vec<ConsoleEntry>>(raw) else {
         return "Console output was unreadable.".into();
     };
@@ -254,7 +254,7 @@ fn active_canvas<R: Runtime>(app: &AppHandle<R>, scope: &str) -> Result<Webview<
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReadyDecision {
+pub(crate) enum ReadyDecision {
     Ready,
     Wait,
     /// Pending navigation did not transition within its start grace (e.g. same-URL or hash-only navigation);
@@ -264,7 +264,7 @@ enum ReadyDecision {
 
 /// Pure readiness state machine for `ready_canvas`: waits for active WebKit loads, newly initiated
 /// navigations that have not yet flipped `isLoading`, and brief empty-title client-side redirect bootstraps.
-fn evaluate_ready_state(
+pub(crate) fn evaluate_ready_state(
     wait_for_load: bool,
     shown: &Shown,
     pending: Option<&PendingNavigation>,
@@ -314,7 +314,7 @@ fn evaluate_ready_state(
 }
 
 /// Whether an interaction error reflects a transient mid-navigation race where retrying a read-only `read` is safe.
-fn is_transient_read_navigation_error(err: &str, had_within: bool) -> bool {
+pub(crate) fn is_transient_read_navigation_error(err: &str, had_within: bool) -> bool {
     let lower = err.to_ascii_lowercase();
     err.contains("The canvas page changed.")
         || (!had_within && err.contains("No such area on this page."))
@@ -517,7 +517,7 @@ struct TypePreparePlan {
     move_ms: u64,
 }
 
-async fn sleep_ms(ms: u64) -> Result<(), String> {
+pub(crate) async fn sleep_ms(ms: u64) -> Result<(), String> {
     if ms == 0 {
         return Ok(());
     }

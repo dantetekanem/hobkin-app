@@ -41,8 +41,9 @@ test('Ctrl+Cmd+V dictates into the main draft or one agent, including beside its
   const chord = { key: 'v', code: 'KeyV', ctrl: true, meta: true }
   for (const place of [baseContext, context, { ...context, agentComposer: true, typing: true }]) {
     assert.deepEqual(resolveKey(chord, place), { do: 'toggle-dictation' })
+    assert.deepEqual(resolveKey({ ...chord, shift: true }, place), { do: 'toggle-dictation-screen' })
   }
-  for (const patch of [{ repeat: true }, { ctrl: false }, { meta: false }, { alt: true }, { shift: true }]) {
+  for (const patch of [{ repeat: true }, { ctrl: false }, { meta: false }, { alt: true }, { alt: true, shift: true }]) {
     assert.equal(resolveKey({ ...chord, ...patch }, context), null)
   }
   for (const other of [{ ...context, typing: true }, { ...context, sharing: true }, { ...context, veilOpen: true }, { ...context, inOverlay: true }]) {

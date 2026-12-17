@@ -26,6 +26,8 @@ export interface AskingSetup {
   ask: Ask
   /** Who asks on the sheet: the run's title. */
   from: string
+  /** Exact bookkeeping files bound to this live run by the runtime. */
+  canWriteBookkeepingFile?: (path: unknown) => boolean
   /** How long a question stays up on the sheet before it counts as put off. */
   answerWaitMs?: number
   /** How long to wait before asking again when the question could not be asked. */
@@ -171,8 +173,23 @@ async function answerPermission(request: ToolRequest, setup: AskingSetup, signal
  * stopping, so nothing goes back.
  */
 export function answerToolRequest(request: ToolRequest, setup: AskingSetup, signal: AbortSignal): Promise<PermissionReply | null> {
+  if (signal.aborted) return Promise.resolve(null)
   const input = isRecord(request.input) ? request.input : {}
+  // Only the native single-file operations qualify, not notebooks, commands, or an ambiguous payload.
+  if (isSingleFileUpdate(request.tool_name, input) && setup.canWriteBookkeepingFile?.(input.file_path)) {
+    return Promise.resolve({ behavior: 'allow', updatedInput: input })
+  }
   return request.tool_name === 'AskUserQuestion'
     ? answerQuestions(input, setup, signal)
     : answerPermission({ ...request, input }, setup, signal)
+}
+
+function isSingleFileUpdate(tool: string, input: Record<string, unknown>): boolean {
+  const keys = Object.keys(input)
+  if (tool === 'Write') {
+    return typeof input.content === 'string' && keys.every(key => key === 'file_path' || key === 'content')
+  }
+  return tool === 'Edit' && typeof input.old_string === 'string' && typeof input.new_string === 'string'
+    && (input.replace_all === undefined || typeof input.replace_all === 'boolean')
+    && keys.every(key => key === 'file_path' || key === 'old_string' || key === 'new_string' || key === 'replace_all')
 }

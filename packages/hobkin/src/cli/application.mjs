@@ -80,6 +80,7 @@ import { prView } from './work/reads.mjs';
 import { LandOffers, lastOfferAt, offerDecisions, retireOffers } from './work/land-offer.mjs';
 import { fileFirstPair } from './work/pairs.mjs';
 import { stalled } from './checks.mjs';
+import { runBookkeepingTarget } from './run-bookkeeping.mjs';
 import { acceptedActionDelivery, DISMISSALS_FILE, actionSelection, actionSelectionNotices, beginActionSelection, finishActionSelection, readDismissedActionIds } from './action-dismissal.mjs';
 import { runActionItemRequest } from './action-item-tool.mjs';
 import { fileDecision, findDecision, findOpenDecision, markShown, QUESTION_WAIT_MS, tickDecisionDefaults } from './decisions.mjs';
@@ -135,13 +136,29 @@ const turnFailure = ({ stopReason, errorMessage, provider }) => {
 const imagesIn = message => (Array.isArray(message.content) ? message.content : []).filter(part => part.type === 'image').length;
 // Every refresh hashes the whole chat, and an image would be most of what it hashes.
 const withoutImageData = (_, value) => (value?.type === 'image' ? { ...value, data: '' } : value);
+// Strip appended screen-dictation blocks so Chat displays clean prose and unread/dequeue never injects raw metadata.
+const SCREEN_DICTATION_BLOCK = /\n*<screen-dictation metadata="([^"\n]+)" frames="(\d+)">[\s\S]*?<\/screen-dictation>\s*/g;
+const splitScreenDictation = text => {
+  if (typeof text !== 'string' || !text.includes('<screen-dictation ')) return { text, screenCaptures: [] };
+  const screenCaptures = [];
+  const cleaned = text.replace(SCREEN_DICTATION_BLOCK, (_m, metadata, framesRaw) => {
+    const frames = Number.parseInt(framesRaw, 10);
+    screenCaptures.push({ metadata, frames: Number.isFinite(frames) && frames >= 0 ? frames : 0 });
+    return '';
+  });
+  return { text: cleaned.trim(), screenCaptures };
+};
 // What the user typed, and the report it was about, without the notes hobkin sends ahead of it.
-const typedPart = text => splitReportReference(withoutSinceNote(withoutBriefNote(withoutLearningNote(withoutWorkNote(text)))));
+const typedPart = text => {
+  const { text: stripped, screenCaptures } = splitScreenDictation(text);
+  const split = splitReportReference(withoutSinceNote(withoutBriefNote(withoutLearningNote(withoutWorkNote(stripped)))));
+  return { ...split, screenCaptures };
+};
 const coveredIn = messages => new Set(messages.flatMap(message => message.role === 'assistant' ? message.coveredReports ?? [] : []));
 const chatMessage = (message, index, shown, unsettled = false) => {
   const endedTheChat = index === shown.length - 1;
   const { text: words, coveredReports } = splitReportCoverage(textOf(message), message);
-  const { text, about } = typedPart(words);
+  const { text, about, screenCaptures } = typedPart(words);
   const images = imagesIn(message);
   const failure = message.role === 'assistant' && endedTheChat ? turnFailure(message) : null;
   return {
@@ -153,6 +170,7 @@ const chatMessage = (message, index, shown, unsettled = false) => {
     ...(about ? { about } : {}),
     ...(coveredReports && !(endedTheChat && unsettled) ? { coveredReports } : {}),
     ...(images ? { images } : {}),
+    ...(screenCaptures.length ? { screenCaptures } : {}),
   };
 };
 const visibleChatMessages = messages => messages
@@ -679,6 +697,18 @@ export class HobkinApplication {
       // Only the running run of this harness is wanted, which the run index names as the whole document would.
       const { runs } = await (app.runtime.runIndex?.() ?? app.runtime.state());
       const admission = Object.values(runs).find(item => item.harnessId === request.id && item.status === 'running');
+      const activeRun = admission && app.runtime.active.get(admission.id);
+      // Only this dispatch of the admitted background harness gets the callback. No grant travels in its prompt or environment.
+      const tracked = activeRun?.request;
+      const controller = activeRun?.controller;
+      const target = activeRun?.admitted && controller && controller.signal === request.signal && tracked?.kind === 'background'
+        && tracked.harnessId === request.id && tracked.scheduleId === admission.scheduleId
+        ? runBookkeepingTarget(metricsRoot, tracked, request) : undefined;
+      let dispatchOpen = true;
+      const canWriteBookkeepingFile = target && (path => dispatchOpen && !app.runtime.closing
+        && app.runtime.active.get(admission.id) === activeRun && activeRun.controller === controller
+        && !activeRun.finished && !activeRun.turnEnded && !activeRun.cancelling && !activeRun.transportClosed && !activeRun.forceRequested
+        && !controller.signal.aborted && target(path));
       // Checks prohibit helpers; Work stays closed until child accounting is integrated. The owned tree keeps every root
       // it had, so a start after a wait (`waits` on the request, 053-run-waits) has a root of its own beside its run's.
       const scopeId = admission && (request.waits > 0 ? `${admission.id}:after-wait:${request.waits}` : admission.id);
@@ -709,11 +739,12 @@ export class HobkinApplication {
       try {
         request.signal?.throwIfAborted();
         if (verifyWorkflow && !verifyWorkflow()) throw Error('Workflow handoff is stale before harness dispatch.');
-        return await run(external ? { ...started, ownedParent: true } : started, { ...runOptions, metricsRoot, ownedScope, ...(schedules ? { schedules } : {}), ...(memories ? { memories } : {}), ...(integrations ? { integrations } : {}),
+        return await run(external ? { ...started, ownedParent: true } : started, { ...runOptions, metricsRoot, ownedScope, canWriteBookkeepingFile, ...(schedules ? { schedules } : {}), ...(memories ? { memories } : {}), ...(integrations ? { integrations } : {}),
           onControl: child => { if (admission) app.runtime.bindHarness(admission.id, request.id, child); },
           ...(admission ? { onBinding: observed => { void app.runtime.recordObservedBinding(admission.id, request.id, observed); } } : {}),
         });
       } finally {
+        dispatchOpen = false;
         request.signal?.removeEventListener('abort', cancel);
         const cleanup = await ownedScope?.cancel();
         const active = admission && app.runtime.active.get(admission.id);
@@ -2756,6 +2787,18 @@ export class HobkinApplication {
     this.telemetry.recordReportRead(read, this.now());
     recordEvent(this.runtime.directory, 'report_read', { id: read.id, ms: read.dwellMs });
     this.requestRefresh();
+  }
+
+  recordReportsRead(ids, dwellMs = 3000) {
+    const unique = [...new Set(ids)];
+    if (!unique.length) return 0;
+    const now = this.now();
+    for (const id of unique) {
+      this.telemetry.recordReportRead({ id, dwellMs }, now);
+      recordEvent(this.runtime.directory, 'report_read', { id, ms: dwellMs });
+    }
+    this.requestRefresh();
+    return unique.length;
   }
 
   async reset() {

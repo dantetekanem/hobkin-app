@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
+import { bookkeepingFileTarget } from './bookkeeping-files.mjs';
 import { readDirections } from './directions.mjs';
 import { injectedLessons } from './learning/store.mjs';
 import { completedQuietReceipt, reportText, reportTriage, runOutcomeText, writePrivate } from './reports.mjs';
@@ -17,6 +18,16 @@ const DAY_MS = 86400000;
 const checkDirectory = (root, id) => join(root, 'checks', id);
 const memoryPath = (root, id) => join(checkDirectory(root, id), 'memory.md');
 const logPath = (root, id) => join(checkDirectory(root, id), 'log.md');
+
+/** A native routine must not claim a memory slot reserved for Work. */
+export const isWorkCheckId = id => /^work\.(?:discover|[a-z0-9-]+\.(?:look|do))$/.test(id);
+
+/** The exact file a live check may update. The home and id come from the runtime, never the tool request. */
+export function checkMemoryTarget(root, id) {
+  // Workflow checks use an integration id followed by one routine id.
+  if (!isAbsolute(root) || typeof id !== 'string' || !/^(?:[a-z0-9][a-z0-9-]{0,63}\/)?[a-z0-9][a-z0-9._-]{0,79}$/.test(id)) return undefined;
+  return bookkeepingFileTarget(root, memoryPath(root, id));
+}
 
 function runSummary(run) {
   const summary = completedQuietReceipt(run)?.summary;

@@ -1,11 +1,7 @@
 import { readFileSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 
-/**
- * The two versions the app shows about itself, in Settings and in Nerd stats: its own, and that of the hobkin core
- * it runs. Vite reads them once, as it starts (`vite.config.ts`), so a bump restarts the dev server. Without that
- * the app keeps showing the version it started with.
- */
+/** Version sources for packaged builds and for each new development window load. */
 
 const repo = path.resolve(import.meta.dirname, '..')
 
@@ -32,23 +28,4 @@ export function versionOf(file: string): string {
   } catch {
     return 'unknown'
   }
-}
-
-/** The part of Vite's dev server this uses. */
-interface DevServer {
-  watcher: {
-    add: (files: string[]) => unknown
-    on: (event: 'change', changed: (file: string) => void) => unknown
-  }
-  restart: () => Promise<void>
-}
-
-/** Restarts the dev server when a version changes, so the app shows the new one. */
-export function restartOnBump(server: DevServer): void {
-  const files = [VERSION_FILES.app, VERSION_FILES.core]
-
-  server.watcher.add(files)
-  server.watcher.on('change', (file) => {
-    if (files.includes(file)) void server.restart()
-  })
 }

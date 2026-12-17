@@ -18,7 +18,7 @@ Bring the copy up to {{branch}} on origin, then install its packages.
 - When the copy is on another branch or has uncommitted changes, ask the user here before you touch it. Offer to commit the changes on a branch of their own and switch to {{branch}}, or to leave the copy as it is.
 - When the install fails, read why, and fix what is missing from the copy's setup, such as a tool the README names. Never change a lockfile or package.json to get it through.
 
-If the update changes anything under `src-tauri`, `bun run tauri dev` rebuilds the app and restarts it about a minute after the merge. That ends this turn and the other agents running in hobkin. So run the merge and the install together, and write your report right after.
+If the update changes native code under `src-tauri`, tell the user those changes need the next macOS app build. The development launcher deliberately does not rebuild or restart the native app on a save. Do not stop or rebuild the running app.
 
 ## What you never do
 
@@ -31,6 +31,6 @@ If the update changes anything under `src-tauri`, `bun run tauri dev` rebuilds t
 Tell the user the version the copy is at now, what you did, and anything that waits for them. {{restart}}
 
 <!-- kept -->
-hobkin restarts into the new version by itself once nothing is running, this turn included, so tell the user that. Restart nothing yourself.
+The host loads its new code by itself once nothing is running, including this turn and any speech capture. The window waits for speech and unsaved drafts before it reloads. Restart nothing yourself.
 <!-- not kept -->
 This hobkin was not started by its app, so it does not restart by itself. Tell the user to restart hobkin to load the new version. Restart nothing yourself.

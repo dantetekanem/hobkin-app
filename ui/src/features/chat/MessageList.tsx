@@ -1,4 +1,4 @@
-import { ArrowDown, ChevronRight, Reply } from 'lucide-react'
+import { ArrowDown, ChevronRight, Monitor, Reply } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef } from 'react'
 import { shellFields } from '#shared/protocol/snapshot.ts'
@@ -272,6 +272,12 @@ const Message = memo(function Message({ entry, mine, mode, ask }: { entry: Messa
         <div className="mt-0.5 mb-1 flex max-w-[92%] items-center gap-1.5 text-[12px] text-code-fg">
           <Reply aria-hidden="true" className="size-3.5 shrink-0" />
           <span className="truncate">About {entry.about}</span>
+        </div>
+      ) : null}
+      {entry.screenCaptureFrames ? (
+        <div className="mt-0.5 mb-1 flex max-w-[92%] items-center gap-1.5 text-[12px] text-muted-foreground">
+          <Monitor aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
+          <span>Screen capture · {entry.screenCaptureFrames === 1 ? '1 screenshot' : `${entry.screenCaptureFrames} screenshots`}</span>
         </div>
       ) : null}
       {entry.text ? (

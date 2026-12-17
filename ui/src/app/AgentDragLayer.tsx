@@ -1,13 +1,18 @@
-import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, Pin, Replace, type LucideIcon } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, Globe, Pin, Presentation, Replace, type LucideIcon } from 'lucide-react'
 import { AnimatePresence, motion, useSpring, useTransform, useVelocity, type Variants } from 'motion/react'
 import { createPortal } from 'react-dom'
+import { CANVAS_CLOSED, type CanvasState } from '#shared/protocol/canvas.ts'
 import { AgentHood } from '@/components/Mark.tsx'
+import { agentCanvasOwner, isOpen, splitCandidates, splitOwner, windowCanvas } from '@/features/canvas-panel/rules.ts'
+import { useCanvasBoards } from '@/features/canvas-panel/store.ts'
+import { useHasHost, useHost } from '@/lib/host/index.ts'
 import { dragFollow, spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { dragPoint, useAgentDrags, type AgentDrag } from './agent-drag.ts'
-import { inGrid, paneRects, type Rect, type Side } from './grids.ts'
+import { agentsOf, columnsOf, inGrid, PANE_GAP, paneRects, type Rect, type Side } from './grids.ts'
 import { useAgent } from './running-agents.ts'
 import { useStill } from './still.ts'
+import { splitSizes, useView } from './view-store.ts'
 
 /** What the dragged agent's card says it does: the side it takes, beside whom, or whose place. */
 interface Landing {
@@ -39,9 +44,8 @@ const tint = (hue: number, alpha = 1) => `oklch(var(--agent-l, 0.62) 0.11 ${hue}
 /**
  * What a drag of an agent onto a page shows (`091-agents-in-a-grid`, `agent-drag.ts`). Over the agent screen the page
  * dims under a card for each page letting go makes, at its place: the dragged agent's in its own color, with the side it
- * takes, beside whom, or whose place. The dragged face follows the pointer over the whole window, and says why letting
- * go there does nothing. Mounted on the canvas's surface, under the screen menu, so the preview keeps to the surface and
- * the menu stays where the drag can go back to.
+ * takes, beside whom, or whose place. When an agent on screen has an open canvas/browser, the preview shows it on the
+ * right beside the combined agent cards so the resulting 3-screen layout is clear before dropping.
  */
 export function AgentDragLayer() {
   return (
@@ -55,10 +59,10 @@ export function AgentDragLayer() {
 function DropPreview() {
   const drag = useAgentDrags((state) => state.drag)
   const still = useStill()
-  const screen = drag?.screen ?? null
+  const surface = drag?.surface ?? drag?.screen ?? null
   return (
     <AnimatePresence>
-      {drag && screen ? (
+      {drag && surface ? (
         <motion.div
           key="preview"
           aria-hidden="true"
@@ -68,7 +72,7 @@ function DropPreview() {
           exit={{ opacity: 0, transition: tween.exit }}
         >
           <div className="absolute inset-0 bg-background/60 backdrop-blur-[3px]" />
-          <Cards drag={drag} screen={screen} still={still} />
+          <Cards drag={drag} screen={surface} still={still} />
         </motion.div>
       ) : null}
     </AnimatePresence>
@@ -77,21 +81,95 @@ function DropPreview() {
 
 /**
  * The pages letting go makes, at their places on the screen, the dragged agent's lit. Where letting go changes nothing,
- * the screen as it is: a page of the grid says it stays where it is.
+ * the screen as it is: a page of the grid says it stays where it is. When an agent in the resulting layout has an open
+ * canvas/browser, it stays visible on the right as an additional preview card.
  */
 function Cards({ drag, screen, still }: { drag: AgentDrag; screen: Rect; still: boolean }) {
   const target = drag.target
   const near = useAgent(target?.agent ?? null)
-  const room: Rect = { left: MARGIN, top: MARGIN, width: screen.width - MARGIN * 2, height: screen.height - MARGIN * 2 }
+  const canvases = useHost((state) => state.canvases)
+  const boards = useCanvasBoards((state) => state.boards)
+  const preferredOwner = useCanvasBoards((state) => state.preferredSplitOwner)
+  const hasHost = useHasHost()
+  const conversationWidth = useView((state) => state.conversationWidth)
+  const gridCanvasShare = useView((state) => state.gridCanvasShare)
+
   const grid = drag.plan?.grid ?? drag.grid
-  if (!grid) return drag.page ? <Card agentId={drag.page} rect={room} lifted={false} landing={null} still={still} /> : null
+  const activeAgent = drag.plan?.active ?? drag.page
+  const gridAgents = grid ? agentsOf(grid) : null
+  const canvasOf = (owner: string): CanvasState | null => {
+    const host = canvases ? (canvases[owner] ?? CANVAS_CLOSED) : null
+    return windowCanvas(host, { closed: boards[owner]?.closed ?? null, dev: null }) ?? (hasHost ? null : CANVAS_CLOSED)
+  }
+  const activeOwner = agentCanvasOwner(activeAgent)
+  const previewPreferred =
+    activeAgent !== drag.page && activeOwner && isOpen(canvasOf(activeOwner)) ? activeOwner : preferredOwner
+  const previewView = { screen: 'agent', openAgent: activeAgent, gridAgents, preferredOwner: previewPreferred }
+  const previewCandidates = splitCandidates(previewView, canvasOf)
+  const previewOwner = splitOwner(previewView, canvasOf)
+  const previewCanvas = previewOwner ? (previewCandidates.find((candidate) => candidate.owner === previewOwner) ?? null) : null
+
+  let room: Rect = { left: MARGIN, top: MARGIN, width: screen.width - MARGIN * 2, height: screen.height - MARGIN * 2 }
+  let canvasRect: Rect | null = null
+  if (previewCanvas) {
+    const cols = columnsOf(grid)
+    const sizes = splitSizes(screen.width, conversationWidth, cols, gridCanvasShare)
+    const canvasWidth = sizes.canvasWidth > 0 ? Math.min(sizes.canvasWidth, Math.max(220, screen.width - 260)) : Math.round(screen.width / (cols + 1))
+    const pageWidth = Math.max(0, screen.width - canvasWidth)
+    if (pageWidth > MARGIN * 2 && canvasWidth > MARGIN * 2) {
+      room = { left: MARGIN, top: MARGIN, width: pageWidth - MARGIN - PANE_GAP / 2, height: screen.height - MARGIN * 2 }
+      canvasRect = { left: pageWidth + PANE_GAP / 2, top: MARGIN, width: canvasWidth - MARGIN - PANE_GAP / 2, height: screen.height - MARGIN * 2 }
+    }
+  }
+
+  if (!grid) {
+    return (
+      <>
+        {drag.page ? <Card agentId={drag.page} rect={room} lifted={false} landing={null} still={still} /> : null}
+        {previewCanvas && canvasRect ? <CanvasPreviewCard agentId={previewCanvas.agent} kind={previewCanvas.canvas.kind ?? 'page'} rect={canvasRect} still={still} /> : null}
+      </>
+    )
+  }
 
   const landing = landingOf(drag, near?.title ?? 'this agent')
   // In one order whatever their places, so each card travels to its new place.
   const cards = [...paneRects(room, grid)].sort(([left], [right]) => (left < right ? -1 : 1))
-  return cards.map(([agent, rect]) => (
-    <Card key={agent} agentId={agent} rect={rect} lifted={agent === drag.agent} landing={agent === drag.agent ? landing : null} still={still} />
-  ))
+  return (
+    <>
+      {cards.map(([agent, rect]) => (
+        <Card key={agent} agentId={agent} rect={rect} lifted={agent === drag.agent} landing={agent === drag.agent ? landing : null} still={still} />
+      ))}
+      {previewCanvas && canvasRect ? <CanvasPreviewCard agentId={previewCanvas.agent} kind={previewCanvas.canvas.kind ?? 'page'} rect={canvasRect} still={still} /> : null}
+    </>
+  )
+}
+
+/** Shows the retained split canvas/browser card on the right during a combine drag, noting which agent uses it. */
+function CanvasPreviewCard({ agentId, kind, rect, still }: { agentId: string; kind: 'page' | 'drawing'; rect: Rect; still: boolean }) {
+  const agent = useAgent(agentId)
+  const hue = agent?.hue ?? 0
+  const box = { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+  const Icon = kind === 'drawing' ? Presentation : Globe
+  return (
+    <motion.div
+      key="canvas-preview"
+      className="absolute flex items-center justify-center overflow-hidden rounded-[22px] border border-border bg-surface-2/80 shadow-panel"
+      initial={{ ...box, opacity: 0, scale: 0.96 }}
+      animate={{ ...box, opacity: 1, scale: 1 }}
+      transition={still ? { duration: 0 } : spring.drop}
+    >
+      <div className="flex max-w-full flex-col items-center gap-2 px-5 text-center">
+        <span className="flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 text-[12px] font-medium text-foreground">
+          <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+          {kind === 'drawing' ? 'Canvas' : 'Browser'}
+        </span>
+        <div className="flex max-w-full items-center gap-1.5 text-[13px] text-muted-foreground">
+          <AgentHood hue={hue} size={20} mood={agent?.mood ?? 'idle'} working={agent ? !agent.waits : false} />
+          <span className="max-w-[20ch] truncate">{agent?.title ?? 'Agent'}</span>
+        </div>
+      </div>
+    </motion.div>
+  )
 }
 
 /** What the dragged agent's card says: where it goes, beside or instead of `name`, or that it stays where it is. */

@@ -26,6 +26,8 @@ export interface TalkMessage {
   noteId?: string
   /** The handles of the images attached for this agent. */
   images?: readonly string[]
+  /** Screen dictation capture IDs attached for this agent. */
+  screenCaptures?: readonly string[]
   /** When the user pressed Enter, for the timing of a turn the words start. */
   sentAt?: number
   queue?: TalkQueue
@@ -54,17 +56,19 @@ export interface AgentTalk {
 export type TalkRun = <Name extends 'agent.say' | 'agent.dequeue' | 'hobkin.say' | 'hobkin.dequeue'>(name: Name, args: CommandArgs<Name>) => Promise<CommandResults[Name]>
 
 export function agentTalk(agent: TalkAgent, run: TalkRun): AgentTalk {
-  const words = ({ text, noteId, images, queue }: TalkMessage) => ({
+  const words = ({ text, noteId, images, screenCaptures, queue }: TalkMessage) => ({
     ...(text ? { text } : {}),
     ...(noteId ? { noteId } : {}),
     ...(images?.length ? { images: [...images] } : {}),
+    ...(screenCaptures?.length ? { screenCaptures: [...screenCaptures] } : {}),
     ...(queue ? { queue } : {}),
   })
 
   if (agent.kind === 'run') {
     return {
       say: async (message) => {
-        const said = await run('agent.say', { run: agent.run, ...words(message) })
+        const { screenCaptures: _ignored, ...base } = words(message)
+        const said = await run('agent.say', { run: agent.run, ...base })
         return { queued: said.queued, started: false, run: agent.run, unsent: said.unsent ?? [] }
       },
       takeBack: async () => (await run('agent.dequeue', { run: agent.run })).unsent,
@@ -73,7 +77,14 @@ export function agentTalk(agent: TalkAgent, run: TalkRun): AgentTalk {
   return {
     say: async (message) => {
       const sentAt = message.sentAt === undefined ? {} : { sentAt: message.sentAt }
-      const said = await run('hobkin.say', { id: agent.id, ...words(message), ...sentAt, ...(agent.expectedWorker ? { expectedWorker: agent.expectedWorker } : {}) })
+      const { screenCaptures, ...base } = words(message)
+      const said = await run('hobkin.say', {
+        id: agent.id,
+        ...base,
+        ...(screenCaptures ? { screenCaptures } : {}),
+        ...sentAt,
+        ...(agent.expectedWorker ? { expectedWorker: agent.expectedWorker } : {}),
+      })
       return { queued: said.queued, started: said.started, run: said.run, unsent: said.unsent ?? [] }
     },
     takeBack: async () => (await run('hobkin.dequeue', { id: agent.id })).unsent,

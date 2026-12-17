@@ -75,6 +75,13 @@ const one = (agent: string, size = 1): Line => ({ size, cells: [{ agent, size: 1
 export const agentsOf = (grid: Grid): string[] => grid.lines.flatMap((line) => line.cells.map((cell) => cell.agent))
 export const inGrid = (grid: Grid, agent: string): boolean => grid.lines.some((line) => line.cells.some((cell) => cell.agent === agent))
 
+/** How many vertical columns of pages stand across the screen in `grid` (1 when alone or stacked, up to 3 across). */
+export function columnsOf(grid: Grid | null): number {
+  if (!grid || !grid.lines.length) return 1
+  if (grid.axis === 'row') return grid.lines.length
+  return Math.max(1, ...grid.lines.map((line) => line.cells.length))
+}
+
 /** The grid `agent` is in, if any. */
 export function gridOf(grids: readonly Grid[], agent: string | null): Grid | null {
   if (agent === null) return null

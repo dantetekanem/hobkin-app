@@ -1,4 +1,4 @@
-import { Search, X } from 'lucide-react'
+import { CheckCheck, Search, X } from 'lucide-react'
 import { motion } from 'motion/react'
 import type { RefObject } from 'react'
 import { categoryLabel } from '#shared/reports/categories.ts'
@@ -153,6 +153,43 @@ export function RoutineFilterBadge({ label, onClear }: { label: string; onClear:
       >
         Clear
         <X className="size-3" aria-hidden="true" />
+      </button>
+    </div>
+  )
+}
+
+/** Clears every unread mark in the inbox when at least one report is unread. */
+export function MarkAllRead({
+  unread,
+  busy = false,
+  disabled = false,
+  onMarkAll,
+}: {
+  unread: number
+  busy?: boolean
+  disabled?: boolean
+  onMarkAll: () => void
+}) {
+  if (unread <= 0) return null
+  return (
+    <div className="flex items-center justify-between gap-2 px-1">
+      <span className="text-[12px] text-muted-foreground tabular-nums">
+        {unread === 1 ? '1 unread' : `${unread} unread`}
+      </span>
+      <button
+        type="button"
+        data-stop=""
+        data-mark-all-read=""
+        disabled={busy || disabled}
+        onClick={onMarkAll}
+        className={cn(
+          'flex h-7 items-center gap-1.5 rounded-full bg-tone-1 px-2.5 text-[12px] font-medium whitespace-nowrap text-muted-foreground',
+          'transition-colors duration-[160ms] ease-[ease] hover:bg-surface-2 hover:text-foreground',
+          'disabled:pointer-events-none disabled:opacity-50',
+        )}
+      >
+        <CheckCheck className="size-3.5 shrink-0" aria-hidden="true" />
+        <span>{busy ? 'Marking…' : 'Mark all as read'}</span>
       </button>
     </div>
   )

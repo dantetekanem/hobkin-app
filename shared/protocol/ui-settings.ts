@@ -1,6 +1,6 @@
 /** Only durable window choices cross this boundary, never a whole store, receipt, approval or credential. */
 export const MAIN_SETTINGS_KEYS = [
-  'movement', 'animationIdleSeconds', 'sound', 'soundStyle', 'soundQuietHours', 'messageReveal', 'typeFace', 'fontSize', 'pet', 'customPets',
+  'movement', 'animationIdleSeconds', 'sound', 'soundStyle', 'soundQuietHours', 'dictationScreenCapture', 'messageReveal', 'typeFace', 'fontSize', 'pet', 'customPets',
   'agents', 'dailyTokens', 'usageEvents', 'feedback', 'screensOutOfMenu', 'backgroundOpacity',
   'openByDefault', 'reviewView', 'reviewGraphFlow', 'workingVerbs', 'toolColors',
 ] as const
@@ -61,4 +61,54 @@ export const ANIMATION_IDLE = { min: 1, max: 300, initial: 30 } as const
 
 export function validAnimationIdleSeconds(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= ANIMATION_IDLE.min && value <= ANIMATION_IDLE.max
+}
+
+/** Settings for local dictation screen capture (rate and temporary folder retention). */
+export interface DictationScreenCaptureSettings {
+  /** Screenshots per second: 0.5 (every 2s) to 2.0 (twice per second). Default 1.0. */
+  fps: number
+  /** Auto-cleanup retention in minutes: 15 to 240. Default 60 (1 hour). */
+  cleanupMinutes: number
+}
+
+export const DICTATION_CAPTURE_FPS = {
+  min: 0.5,
+  max: 2,
+  step: 0.5,
+  initial: 1,
+  choices: [0.5, 1, 2] as const,
+} as const
+
+export const DICTATION_CLEANUP_MINUTES = {
+  min: 15,
+  max: 240,
+  step: 15,
+  initial: 60,
+  choices: [30, 60, 120, 240] as const,
+} as const
+
+export const DEFAULT_DICTATION_SCREEN_CAPTURE: DictationScreenCaptureSettings = Object.freeze({
+  fps: DICTATION_CAPTURE_FPS.initial,
+  cleanupMinutes: DICTATION_CLEANUP_MINUTES.initial,
+})
+
+export function validDictationCaptureFps(value: unknown): value is number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < DICTATION_CAPTURE_FPS.min || value > DICTATION_CAPTURE_FPS.max) {
+    return false
+  }
+  const snapped = Math.round((DICTATION_CAPTURE_FPS.min + Math.round((value - DICTATION_CAPTURE_FPS.min) / DICTATION_CAPTURE_FPS.step) * DICTATION_CAPTURE_FPS.step) * 100) / 100
+  return value === snapped
+}
+
+export function validDictationCleanupMinutes(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= DICTATION_CLEANUP_MINUTES.min && value <= DICTATION_CLEANUP_MINUTES.max && (value - DICTATION_CLEANUP_MINUTES.min) % DICTATION_CLEANUP_MINUTES.step === 0
+}
+
+export function readDictationScreenCapture(value: unknown): DictationScreenCaptureSettings {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { ...DEFAULT_DICTATION_SCREEN_CAPTURE }
+  const raw = value as Record<string, unknown>
+  return {
+    fps: validDictationCaptureFps(raw.fps) ? raw.fps : DEFAULT_DICTATION_SCREEN_CAPTURE.fps,
+    cleanupMinutes: validDictationCleanupMinutes(raw.cleanupMinutes) ? raw.cleanupMinutes : DEFAULT_DICTATION_SCREEN_CAPTURE.cleanupMinutes,
+  }
 }

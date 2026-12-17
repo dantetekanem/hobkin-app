@@ -16,6 +16,7 @@ function openReport(id: string) {
   const reader = useReports.getState()
   if (!reader.inbox.reports.some(report => report.id === id)) return
   reader.open(id)
+  reader.markRead(id)
   useView.getState().openScreen('reports')
   requestCanvasFocus()
 }

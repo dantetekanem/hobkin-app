@@ -11,6 +11,7 @@ import type { Report } from '../src/features/reports/report.ts'
 import { openHighlight } from '../src/features/reports/ReportHighlight.tsx'
 import { unreadReportCount, useReports } from '../src/features/reports/store.ts'
 import { hostStore } from '../src/lib/host/client.ts'
+import { HostConnection } from '../src/lib/host/connection.ts'
 import { applyHostMessage, applyLink, initialHostState } from '../src/lib/host/state.ts'
 
 const now = Date.parse('2026-12-15T14:00Z')
@@ -96,8 +97,13 @@ test('automatic coverage is not evidence the user saw the headline of an unread 
   assert.equal(reportHighlight({ ...input, inbox: createInbox([covered], [covered.id]) }), null)
 })
 
-test('sidebar opens exactly the published report, not its namesake, and does not send or mark it read', t => {
+test('sidebar opens exactly the published report, not its namesake, marks it read on click, and never sends a message', t => {
   const before = useView.getState()
+  const calls: unknown[] = []
+  t.mock.method(HostConnection.prototype, 'command', async (name: Parameters<HostConnection['command']>[0], args: Parameters<HostConnection['command']>[1]) => {
+    calls.push([name, args])
+    return { ok: true }
+  })
   t.after(() => { hostStore.setState(initialHostState, true); useView.setState(before, true) })
   const sidebar = () => reportHighlight({ ...input, now: Date.now(), inbox: useReports.getState().inbox })
   useView.setState({ screen: 'home' })
@@ -112,10 +118,12 @@ test('sidebar opens exactly the published report, not its namesake, and does not
   assert.equal(candidate?.report, current)
   assert.equal(candidate?.text, 'The certificate expires tomorrow.')
   const messages = hostStore.getState().messages
+  calls.length = 0
   assert.equal(openHighlight(candidate!.report), true)
   assert.equal(useView.getState().screen, 'reports')
   assert.equal(useReports.getState().openId, current.id)
-  assert.equal(count(), 2)
+  assert.equal(count(), 1)
+  assert.deepEqual(calls, [['report.read', { id: current.id, dwellMs: 3000 }]])
   useView.setState({ screen: 'work' })
   useReports.getState().close()
   hostStore.setState(state => applyLink(state, 'lost'))

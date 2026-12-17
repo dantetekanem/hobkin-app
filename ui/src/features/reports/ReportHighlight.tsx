@@ -23,6 +23,7 @@ export function openHighlight(report: Report): boolean {
     const { link, snapshotReady } = hostStore.getState()
     if (link !== 'open' || !snapshotReady || !openPublishedReport(report)) return false
   }
+  useReports.getState().markRead(report.id)
   useView.getState().openScreen('reports')
   requestCanvasFocus()
   return true

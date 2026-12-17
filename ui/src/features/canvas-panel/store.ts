@@ -22,7 +22,11 @@ interface CanvasBoardsState {
   boards: Record<string, Board>
   /** Development only: the main canvas shown by hand (`window.__canvasDev`), over what the host said then. */
   dev: CanvasHere['dev']
+  /** Preferred canvas owner for the agent split, retained across focus changes or chosen explicitly in a grid. */
+  preferredSplitOwner: string | null
   reload: (owner: string) => void
+  /** Explicitly choose which open agent canvas to show in the split (or clear with null). */
+  selectSplitOwner: (owner: string | null) => void
   /** Closes the canvas here at once, while the host is told. `host` is what the host says of it now. */
   closeHere: (owner: string, host: CanvasState | null | undefined) => void
   /** Saves the drawing through `run` and keeps the answer as the note for the canvas as it is now. */
@@ -44,7 +48,11 @@ export const useCanvasBoards = create<CanvasBoardsState>()((set, get) => {
   return {
     boards: {},
     dev: null,
+    preferredSplitOwner: null,
     reload: (owner) => change(owner, (board) => ({ reloads: board.reloads + 1 })),
+    selectSplitOwner: (owner) => {
+      if (get().preferredSplitOwner !== owner) set({ preferredSplitOwner: owner })
+    },
     closeHere: (owner, host) => {
       const { dev } = get()
       if (owner === MAIN_CANVAS && dev && dev.over === canvasKey(host)) {

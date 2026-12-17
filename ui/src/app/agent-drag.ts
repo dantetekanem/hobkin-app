@@ -1,6 +1,7 @@
 import { motionValue } from 'motion/react'
 import { useMemo, type PointerEvent as ReactPointerEvent } from 'react'
 import { create } from 'zustand'
+import { activeCanvasScreen } from './focus.ts'
 import { applyPlan, useGrids } from './grid-store.ts'
 import { dropTarget, gridOf, planDrop, type DropPlan, type DropTarget, type Grid, type Point, type Rect } from './grids.ts'
 import { useView } from './view-store.ts'
@@ -26,6 +27,8 @@ export interface AgentDrag {
   grid: Grid | null
   /** The agent screen in the window, while the pointer is over it. */
   screen: Rect | null
+  /** The full canvas surface containing both the agent screen and any split canvas pane. */
+  surface: Rect | null
   /** The pointer is over the screen menu, where letting go cancels. */
   overMenu: boolean
   /** Where letting go lands, and what it makes. A target with no plan lands where the agent already is. */
@@ -59,19 +62,22 @@ const rectOf = (box: DOMRect): Rect => ({ left: box.left, top: box.top, width: b
 const inside = (point: Point, box: DOMRect) => point.x >= box.left && point.x <= box.right && point.y >= box.top && point.y <= box.bottom
 
 /** Where `drag` lands with the pointer at `point`: over the agent screen, beside a page or in its place, and what that makes. */
-function landing(drag: AgentDrag, point: Point): Pick<AgentDrag, 'screen' | 'overMenu' | 'target' | 'plan'> {
+function landing(drag: AgentDrag, point: Point): Pick<AgentDrag, 'screen' | 'surface' | 'overMenu' | 'target' | 'plan'> {
   const menu = document.querySelector('[data-menu-surface]')?.getBoundingClientRect()
   const overMenu = menu !== undefined && inside(point, menu)
-  const surface = drag.page ? document.querySelector('[data-canvas-surface]')?.getBoundingClientRect() : undefined
-  if (!surface || overMenu || !inside(point, surface)) return { screen: null, overMenu, target: null, plan: null }
-  const screen = rectOf(surface)
+  const surfaceBox = drag.page ? document.querySelector('[data-canvas-surface]')?.getBoundingClientRect() : undefined
+  // Hit-test against the actual agent section so panes align 1:1 when a split canvas occupies the right side.
+  const screenBox = drag.page ? (activeCanvasScreen()?.getBoundingClientRect() ?? surfaceBox) : undefined
+  if (!surfaceBox || !screenBox || overMenu || !inside(point, screenBox)) return { screen: null, surface: null, overMenu, target: null, plan: null }
+  const screen = rectOf(screenBox)
+  const surface = rectOf(surfaceBox)
   const target = dropTarget({ point, screen, page: drag.page, grid: drag.grid, dragged: drag.agent })
   const plan = target ? planDrop({ grids: useGrids.getState().grids, page: drag.page, dragged: drag.agent, target }) : null
-  return { screen, overMenu, target, plan }
+  return { screen, surface, overMenu, target, plan }
 }
 
-const sameLanding = (left: Pick<AgentDrag, 'screen' | 'overMenu' | 'target'>, right: Pick<AgentDrag, 'screen' | 'overMenu' | 'target'>) =>
-  JSON.stringify([left.screen, left.overMenu, left.target]) === JSON.stringify([right.screen, right.overMenu, right.target])
+const sameLanding = (left: Pick<AgentDrag, 'screen' | 'surface' | 'overMenu' | 'target'>, right: Pick<AgentDrag, 'screen' | 'surface' | 'overMenu' | 'target'>) =>
+  JSON.stringify([left.screen, left.surface, left.overMenu, left.target]) === JSON.stringify([right.screen, right.surface, right.overMenu, right.target])
 
 function begin(agent: string, from: DragFrom, element: HTMLElement, pointer: number, point: Point): void {
   try {
@@ -89,6 +95,7 @@ function begin(agent: string, from: DragFrom, element: HTMLElement, pointer: num
     page,
     grid: gridOf(useGrids.getState().grids, page),
     screen: null,
+    surface: null,
     overMenu: false,
     target: null,
     plan: null,

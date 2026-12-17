@@ -17,6 +17,7 @@ export interface MessageEntry {
   /** Title of the report the message is about. */
   about?: string
   images?: number
+  screenCaptureFrames?: number
   /** `writing`: the reply is still arriving. `queued`: sent, and hobkin has not taken it yet. */
   state?: 'writing' | 'queued'
 }
@@ -169,6 +170,7 @@ function sentEntryOf(sent: OutboxEntry): MessageEntry {
       ...asked(sent.text, sent.about),
       at: sent.at,
       ...(sent.images ? { images: sent.images } : {}),
+      ...(sent.screenCaptureFrames ? { screenCaptureFrames: sent.screenCaptureFrames } : {}),
       ...(sent.accepted ? {} : { state: 'queued' as const }),
     }
     sentEntries.set(sent, entry)
@@ -209,6 +211,7 @@ function newEntry(message: ChatMessage): Entry {
       ...(digest ? { digest } : {}),
     }
   }
+  const screenCaptureFrames = message.screenCaptures?.reduce((total, item) => total + item.frames, 0) ?? 0
   return {
     kind: 'message',
     key: message.id,
@@ -216,6 +219,7 @@ function newEntry(message: ChatMessage): Entry {
     ...(message.role === 'user' ? asked(message.content, message.about) : { text: message.content, ...(message.about ? { about: message.about } : {}) }),
     at,
     ...(message.images ? { images: message.images } : {}),
+    ...(screenCaptureFrames > 0 ? { screenCaptureFrames } : {}),
   }
 }
 

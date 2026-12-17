@@ -30,6 +30,7 @@ import { clearCachedHostAddress, confirmedHomeForAddress, getCachedHostAddress, 
 import type { HostAddress } from '@/lib/host/connection.ts'
 import { isLive, type HostState } from '@/lib/host/state.ts'
 import { QUIET_AUDIO_LEVELS, VoiceAudioEngine, type AudioLevels } from './audio.ts'
+import { protectSpeech, type SpeechProtection } from './speech-protection.ts'
 
 const PREFS_KEY = 'hobkin-voice-prefs'
 const RELOAD_HANDOFF_KEY = 'hobkin-voice-reload-handoff'
@@ -235,6 +236,7 @@ interface VoiceRuntime {
   store?: ReturnType<typeof createVoiceStore>
   activeSocket: WebSocket | null
   activeAudio: VoiceAudioEngine | null
+  protection?: SpeechProtection
   unsubscribeContext: (() => void) | null
   unsubscribeHostLink: (() => void) | null
   unsubscribeAgentOrigin?: () => void
@@ -373,6 +375,8 @@ function cleanupTransport(sendStop = true, keepAgentOrigin = false): void {
     runtime.activeAudio = null
     audio.stop()
   }
+  runtime.protection?.close()
+  runtime.protection = undefined
 }
 
 function appendTranscript(lines: TranscriptLine[], role: 'user' | 'assistant', chunk: string): TranscriptLine[] {
@@ -493,6 +497,9 @@ function createVoiceStore() {
     if (startPaused) audio.setPaused(true)
 
     try {
+      runtime.protection = protectSpeech()
+      await runtime.protection.ready
+      if (gen !== runtime.sessionGeneration) return
       await audio.start()
     } catch (error) {
       fail(error instanceof Error ? error.message : String(error))

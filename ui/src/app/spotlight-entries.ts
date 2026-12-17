@@ -289,6 +289,7 @@ function reportTarget(report: Report, now: number): SpotlightTarget {
     go: () => {
       // The screen opens on the report in its reader, and the keyboard lands there.
       useReports.getState().open(report.id)
+      useReports.getState().markRead(report.id)
       goToScreen('reports')
     },
   }

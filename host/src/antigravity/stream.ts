@@ -621,7 +621,7 @@ export class AntigravityStream {
   }
 
   /** Records a failure line into the session JSONL, matching Pi's error format. */
-  failed(reason: string): SessionLine | null {
+  failed(reason: string, mediaBlock?: { sessionId: string; checkpoint: number }): SessionLine | null {
     if (!this.sessionId) return null
     const lines: SessionLine[] = []
     this.appendMessage(lines, {
@@ -632,6 +632,7 @@ export class AntigravityStream {
       usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { total: 0 } },
       stopReason: 'error',
       errorMessage: reason.slice(0, MAX_FAILURE),
+      ...(mediaBlock ? { antigravityMediaBlock: mediaBlock } : {}),
       timestamp: this.now().getTime(),
     })
     return lines[0] ?? null

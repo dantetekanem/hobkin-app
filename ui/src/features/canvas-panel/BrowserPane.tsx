@@ -3,7 +3,10 @@ import { useCanvasToolbar } from './toolbar.tsx'
 import { useIsPresent } from 'motion/react'
 import { ArrowLeft, ArrowRight, ExternalLink, KeyRound, LoaderCircle, RotateCw, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { MAIN_CANVAS } from '#shared/protocol/canvas.ts'
+import { useAgentDrags } from '@/app/agent-drag.ts'
 import { focusQuoteBox } from '@/app/focus.ts'
+import { useAgent } from '@/app/running-agents.ts'
 import { useStill } from '@/app/still.ts'
 import { addQuote } from '@/features/selection/quotes.ts'
 import { hostStore } from '@/lib/host/index.ts'
@@ -64,8 +67,10 @@ const focusEnclosingBoard = (from: Element) => from.closest<HTMLElement>('[data-
  * menu's canvas group (040-canvas-board). A native view draws over everything, so it hides whenever anything covers the
  * area or the canvas is leaving. What the user browses to stays here: hobkin's canvas keeps the page hobkin showed.
  */
-export function BrowserPane({ owner, browser, url, title, revision, onEscape, onOpenInBrowser }: {
+export function BrowserPane({ owner, agent, browser, url, title, revision, onEscape, onOpenInBrowser }: {
   owner: string
+  /** Window agent id when shown in an agent split, used to name the agent controlling the browser. */
+  agent?: string
   browser: BrowserShell
   url: string
   title: string | null
@@ -80,6 +85,8 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
   const [scope] = useState(() => crypto.randomUUID())
   const [visible, setVisible] = useState(false)
   const still = useStill()
+  const agentDragging = useAgentDrags((state) => state.drag !== null)
+  const ownerAgent = useAgent(owner === MAIN_CANVAS ? null : (agent ?? quoteTargetOf(owner)))
   const control = useCanvasControl(owner)
   const area = useRef<HTMLDivElement | null>(null)
   const view = useRef<NativeView | null>(null)
@@ -98,8 +105,8 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
   const canOnePassword = Boolean(browser.listOnePassword && browser.fillOnePassword && supportsOnePassword(bar.opens))
 
   // What the pane wants of the native view, read at each look.
-  const wanted = useRef({ url, visit: revision ?? 0, present })
-  wanted.current = { url, visit: revision ?? 0, present }
+  const wanted = useRef({ url, visit: revision ?? 0, present, dragging: agentDragging })
+  wanted.current = { url, visit: revision ?? 0, present, dragging: agentDragging }
   const following = useRef<{ cue(): void } | null>(null)
   const syncNow = useRef<(() => void) | null>(null)
 
@@ -119,7 +126,7 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
         const hit = document.elementFromPoint(x, y)
         return hit !== null && element?.contains(hit) === true
       }
-      const show = at !== null && nativeShown({ open: wanted.current.present, covered: covered(at, ours), area: at })
+      const show = at !== null && nativeShown({ open: wanted.current.present, covered: wanted.current.dragging || covered(at, ours), area: at })
       setVisible(show)
       void native.sync({ url: wanted.current.url, visit: wanted.current.visit, area: show ? at : null })
       const now = show ? `${at.x},${at.y},${at.width},${at.height}` : 'hidden'
@@ -141,14 +148,15 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
 
   // Navigate synchronously in layout phase when Hobkin updates URL/revision so child CanvasNavigation's
   // useEffect queue flush always observes the new browser_navigate call before running actions.
+  // Also hide the native webview synchronously when an agent drag starts so the drop preview stays on top.
   useLayoutEffect(() => {
     syncNow.current?.()
-  }, [url, revision])
+  }, [url, revision, agentDragging])
 
-  // The pane leaving, or a status bar opening/closing is looked at on the next frame.
+  // The pane leaving, drag ending, or a status bar opening/closing is looked at on the next frame.
   useEffect(() => {
     following.current?.cue()
-  }, [present, url, revision, onePasswordChoices, onePasswordNote, refusal, control.active])
+  }, [present, url, revision, agentDragging, onePasswordChoices, onePasswordNote, refusal, control.active])
 
   // Clear Hobkin's in-page cursor and top glow cleanly once the control session ends.
   const wasControlled = useRef(false)
@@ -334,7 +342,7 @@ export function BrowserPane({ owner, browser, url, title, revision, onEscape, on
           className="cb-control-bar relative z-10 flex h-7 shrink-0 items-center gap-2 px-3 text-[12px]"
         >
           <span aria-hidden="true" className="cb-control-dot size-2 shrink-0 rounded-full" />
-          <span className="shrink-0 font-medium text-foreground">Being controlled by Hobkin</span>
+          <span className="min-w-0 shrink truncate font-medium text-foreground">Being controlled by {ownerAgent?.title ?? 'Hobkin'}</span>
           {control.label ? <span className="min-w-0 truncate text-muted-foreground">· {control.label}</span> : null}
           <button
             type="button"

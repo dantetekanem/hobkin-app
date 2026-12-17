@@ -183,10 +183,11 @@ export function canvasNavigation(context: HostContext) {
     return owner
   }
 
-  function dispatch(owner: string, revision: number, payload: CanvasClaim, timeoutMs: number, signal?: AbortSignal): Promise<string> {
+  function dispatch(owner: string, revision: number, url: string, payload: CanvasClaim, timeoutMs: number, signal?: AbortSignal): Promise<string> {
     const root = context.dataRoot()
     signal?.throwIfAborted()
-    if (readCanvas(root, owner).state.revision !== revision) throw Error('The canvas changed.')
+    const { state } = readCanvas(root, owner)
+    if (state.revision !== revision) throw Error('The canvas changed.')
     const id = randomUUID()
     return new Promise<string>((resolve, reject) => {
       const abort = () => end('Canvas interaction was cancelled.', true)
@@ -210,7 +211,7 @@ export function canvasNavigation(context: HostContext) {
         else resolve(text)
       }
       const timer = setTimeout(timeout, timeoutMs)
-      waiting.set(id, { request: { id, owner, revision }, payload, claimed: false, end })
+      waiting.set(id, { request: { id, owner, revision, url: state.url ?? url }, payload, claimed: false, end })
       signal?.addEventListener('abort', abort, { once: true })
       context.changed()
     })
@@ -257,12 +258,12 @@ export function canvasNavigation(context: HostContext) {
     }
     const action: CanvasAction = step as CanvasAction
     const { state } = readCanvas(root, owner)
-    if (!state.open || state.kind !== 'page') throw Error('Open a page in your canvas first.')
+    if (!state.open || state.kind !== 'page' || !state.url) throw Error('Open a page in your canvas first.')
     const timeoutMs = batchTimeout([action])
-    if (step.do !== 'wait') return dispatch(owner, state.revision, action, timeoutMs, signal)
+    if (step.do !== 'wait') return dispatch(owner, state.revision, state.url, action, timeoutMs, signal)
     const deadline = Date.now() + 25_000
     while (Date.now() < deadline) {
-      if (await dispatch(owner, state.revision, action, 20_000, signal) === 'found') {
+      if (await dispatch(owner, state.revision, state.url, action, 20_000, signal) === 'found') {
         return 'The wait condition is true in the visible canvas.'
       }
       await delay(100, undefined, { signal })
@@ -318,13 +319,13 @@ export function canvasNavigation(context: HostContext) {
         }
 
         const { state } = readCanvas(root, owner)
-        if (!state.open || state.kind !== 'page') {
+        if (!state.open || state.kind !== 'page' || !state.url) {
           results.push({ do: batch[0]!.do, ok: false, text: 'Open a page in your canvas first.' })
           break
         }
 
         try {
-          const raw = await dispatch(owner, state.revision, batch, batchTimeout(batch), signal)
+          const raw = await dispatch(owner, state.revision, state.url, batch, batchTimeout(batch), signal)
           const parsed = JSON.parse(raw) as CanvasStepOutcome[]
           if (!Array.isArray(parsed)) throw Error('Invalid batch response from canvas.')
           results.push(...parsed)

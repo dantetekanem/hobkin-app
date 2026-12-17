@@ -121,6 +121,7 @@ export function DreamTile() {
     reports.setRoutine(null)
     reports.setCategory(null)
     reports.open(latestDreamReportId)
+    reports.markRead(latestDreamReportId)
     useView.getState().openScreen('reports')
     requestCanvasFocus()
   }

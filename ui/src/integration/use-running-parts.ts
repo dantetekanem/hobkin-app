@@ -1,11 +1,11 @@
-import { useMemo } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import { useHasHost, useHost } from '../lib/host/hooks.ts'
-import { runningParts, windowParts } from './registry.ts'
+import { runningParts, subscribeWindowParts, windowParts } from './registry.ts'
 import { sampleOf } from './slice.ts'
 
 export function useRunningParts() {
   const catalog = useHost(state => state.integrationCatalog)
-  const parts = windowParts()
+  const parts = useSyncExternalStore(subscribeWindowParts, windowParts, windowParts)
   return useMemo(() => runningParts(catalog, parts), [catalog, parts])
 }
 

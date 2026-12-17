@@ -82,6 +82,8 @@ export interface ChatMessage extends Partial<ShellFields> {
   about?: string
   /** How many images the message carries. */
   images?: number
+  /** Screen dictation metadata attachments stripped from visible message prose. */
+  screenCaptures?: readonly { metadata: string; frames: number }[]
   tone?: NoticeTone
   /** On a line hobkin posts when an agent changes a memory (`057-shared-memory`): which, so the line offers Undo and See. */
   memory?: MemoryNote

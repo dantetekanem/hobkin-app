@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict'
 import { execFileSync, type spawn } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PassThrough, Writable } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test, type TestContext } from 'node:test'
-import type { QuestionAnswer } from 'hobkin/src/cli/application.mjs'
+import { HobkinApplication, type QuestionAnswer } from 'hobkin/src/cli/application.mjs'
 import { followUsage, sessionError, sessionUsage } from 'hobkin/src/cli/work/store.mjs'
 import { CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings } from '#shared/protocol/claude-code.ts'
 import { ContextWindows } from '../src/claude-code/context-windows.ts'
-import { autoCompacts, runClaudeHarness, type ClaudeChild, type ClaudeHarnessOptions, type ClaudeHarnessRequest, type ClaudeRunSetup } from '../src/claude-code/harness.ts'
+import { autoCompacts, runClaudeHarness, type ClaudeChild, type ClaudeHarnessOptions, type ClaudeHarnessRequest, type ClaudeHarnessResult, type ClaudeRunSetup } from '../src/claude-code/harness.ts'
 import type { Ask, AskRequest } from '../src/questions.ts'
 import { temporaryDirectory } from './support.ts'
 
@@ -80,15 +80,18 @@ async function until(check: () => unknown, what = 'the expected state'): Promise
   }
 }
 
+type ClaudeTurn = (request: ClaudeHarnessRequest, options?: ClaudeHarnessOptions) => Promise<ClaudeHarnessResult>
+
 interface Launch {
   settings?: ClaudeCodeSettings
   request?: Partial<ClaudeHarnessRequest>
   setup?: Partial<ClaudeRunSetup>
   options?: Pick<ClaudeHarnessOptions, 'metricsRoot' | 'turn'>
+  wrapHarness?: (run: ClaudeTurn) => ClaudeTurn
 }
 
 /** One run on a fake claude, with everything the harness hands back. */
-function launch(t: TestContext, { settings = SETTINGS, request = {}, setup = {}, options = {} }: Launch = {}) {
+function launch(t: TestContext, { settings = SETTINGS, request = {}, setup = {}, options = {}, wrapHarness }: Launch = {}) {
   const home = temporaryDirectory(t)
   const fake = new FakeClaude()
   const spawned: { command: string; args: string[]; options: Line }[] = []
@@ -109,12 +112,7 @@ function launch(t: TestContext, { settings = SETTINGS, request = {}, setup = {},
     spawned.push({ command, args, options })
     return fake
   }) as unknown as typeof spawn
-  const finished = runClaudeHarness(run, {
-    ...options,
-    onEvent: (event) => events.push(event),
-    onReady: (given) => (send = given),
-    onControl: (given) => (child = given),
-  }, {
+  const launchHarness: ClaudeTurn = (request, options) => runClaudeHarness(request, options, {
     claude: '/opt/claude/bin/claude',
     settings,
     title: TITLE,
@@ -131,6 +129,12 @@ function launch(t: TestContext, { settings = SETTINGS, request = {}, setup = {},
     askRetryMs: 5,
     askGiveUpMs: 200,
     ...setup,
+  })
+  const finished = (wrapHarness?.(launchHarness) ?? launchHarness)(run, {
+    ...options,
+    onEvent: (event) => events.push(event),
+    onReady: (given) => (send = given),
+    onControl: (given) => (child = given),
   })
   return { fake, spawned, signals, events, finished, request: run, send: () => send, child: () => child }
 }
@@ -769,6 +773,93 @@ test("Claude's questions and permission prompts are answered on the sheet one at
   run.fake.exit(0)
   assert.equal((await run.finished).status, 'completed')
   assert.equal(answerTo(run.fake.written, 'req-4'), undefined)
+})
+
+test('an admitted Work run updates its PR note and check memory without a Claude question', async (t) => {
+  const root = temporaryDirectory(t)
+  const scheduleId = 'work.finances.do'
+  const ownFolder = join(root, 'checks', scheduleId)
+  const own = join(ownFolder, 'memory.md')
+  const otherFolder = join(root, 'checks', 'work.another.do')
+  const other = join(otherFolder, 'memory.md')
+  mkdirSync(ownFolder, { recursive: true })
+  mkdirSync(otherFolder, { recursive: true })
+  writeFileSync(other, 'Leave this alone.\n')
+  const notes = join(root, 'work', 'finances', 'prs')
+  const note = join(notes, 'd32623.md')
+  const sibling = join(notes, 'fed123.md')
+  mkdirSync(notes, { recursive: true })
+  writeFileSync(sibling, 'Other item.\n')
+  const controller = new AbortController()
+  const admission = { id: 'work:finances:do:fixture', harnessId: RUN_ID, kind: 'background', status: 'running', scheduleId,
+    work: { lane: 'do', slug: 'finances', item: 'd32623', descriptionItem: 'd32623' } }
+  const app = new HobkinApplication() as HobkinApplication & { ownedHarness(run: ClaudeTurn): ClaudeTurn }
+  Object.assign(app, {
+    config: {},
+    runTitle: () => undefined,
+    runtime: {
+      directory: root,
+      runIndex: async () => ({ runs: { [admission.id]: admission } }),
+      active: new Map([[admission.id, { request: admission, admitted: true, controller }]]),
+      ownedLifecycle: { register: () => ({ cancel: async () => {} }) },
+      bindHarness: () => {},
+    },
+  })
+  const asks: string[] = []
+  const run = launch(t, {
+    wrapHarness: app.ownedHarness.bind(app),
+    request: { signal: controller.signal },
+    setup: { ask: async ({ question }) => { asks.push(question); return 'deny' } },
+  })
+  t.after(async () => { run.fake.exit(0); await run.finished })
+  await until(() => run.fake.written.length > 0, 'the first prompt')
+  run.fake.print(init())
+  const permission = async (id: string, tool: string, input: Line, envelope = {}) => {
+    run.fake.print({ ...canUseTool(id, tool, input), ...envelope })
+    await until(() => answerTo(run.fake.written, id), `${tool} permission response`)
+    return answerTo(run.fake.written, id)?.response.response
+  }
+
+  // The fake CLI performs the native write only after the actual stream-json permission reply allows it.
+  const write = { file_path: own, content: 'Checkpoint.\n' }
+  const allowed = await permission('create', 'Write', write)
+  assert.deepEqual(allowed, { behavior: 'allow', updatedInput: write })
+  writeFileSync(allowed.updatedInput.file_path, allowed.updatedInput.content)
+  const edit = { file_path: own, old_string: 'Checkpoint.', new_string: 'New checkpoint.' }
+  const edited = await permission('edit', 'Edit', edit)
+  assert.deepEqual(edited, { behavior: 'allow', updatedInput: edit })
+  writeFileSync(edited.updatedInput.file_path, readFileSync(own, 'utf8').replace(edited.updatedInput.old_string, edited.updatedInput.new_string))
+  assert.equal(readFileSync(own, 'utf8'), 'New checkpoint.\n')
+  const description = { file_path: note, content: '# Skipping a weekly goal step fails when the next day is a break\n' }
+  const described = await permission('create-note', 'Write', description)
+  assert.deepEqual(described, { behavior: 'allow', updatedInput: description })
+  writeFileSync(described.updatedInput.file_path, described.updatedInput.content)
+  const noteEdit = { file_path: note, old_string: 'fails', new_string: 'works' }
+  const updatedNote = await permission('edit-note', 'Edit', noteEdit)
+  assert.deepEqual(updatedNote, { behavior: 'allow', updatedInput: noteEdit })
+  writeFileSync(updatedNote.updatedInput.file_path, readFileSync(note, 'utf8').replace(updatedNote.updatedInput.old_string, updatedNote.updatedInput.new_string))
+  assert.match(readFileSync(note, 'utf8'), /works/)
+  assert.deepEqual(asks, [])
+
+  assert.equal((await permission('helper', 'Edit', noteEdit, { parent_tool_use_id: 'a-native-helper' })).behavior, 'deny')
+  assert.equal((await permission('wrong-session', 'Edit', noteEdit, { session_id: 'another-session' })).behavior, 'deny')
+  assert.equal((await permission('cross-item', 'Write', { ...description, file_path: sibling })).behavior, 'deny')
+  assert.equal((await permission('alias', 'Write', { ...description, file_path: `${notes}/./d32623.md` })).behavior, 'deny')
+  assert.equal((await permission('cross-check', 'Write', { ...write, file_path: other })).behavior, 'deny')
+  assert.equal((await permission('log', 'Write', { ...write, file_path: join(ownFolder, 'log.md') })).behavior, 'deny')
+  assert.equal((await permission('shell', 'Bash', { command: 'pwd' })).behavior, 'deny')
+  rmSync(own)
+  symlinkSync(other, own)
+  assert.equal((await permission('symlink', 'Write', write)).behavior, 'deny')
+  rmSync(note)
+  symlinkSync(sibling, note)
+  assert.equal((await permission('linked-note', 'Edit', noteEdit)).behavior, 'deny')
+  assert.deepEqual(asks, [`Change ${note}?`, `Change ${note}?`, `Change ${sibling}?`, `Change ${notes}/./d32623.md?`, `Change ${other}?`, `Change ${join(ownFolder, 'log.md')}?`, 'Run `pwd`?', `Change ${own}?`, `Change ${note}?`])
+  assert.equal(readFileSync(other, 'utf8'), 'Leave this alone.\n')
+  assert.equal(readFileSync(sibling, 'utf8'), 'Other item.\n')
+  run.fake.print(result('Done.'))
+  run.fake.exit(0)
+  assert.equal((await run.finished).status, 'completed')
 })
 
 /** Every event in hobkin's event log under a data root, without the time it was written. */

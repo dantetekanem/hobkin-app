@@ -1,3 +1,4 @@
+import { reloadWhenSafe } from '@/lib/window-updates.ts'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { useEffect } from 'react'
 import { inMacWindow } from '@/lib/native.ts'
@@ -207,6 +208,8 @@ function perform(action: KeyAction, event?: KeyboardEvent): boolean {
       return true
     case 'toggle-dictation':
       return event ? toggleDictation(view.screen === 'agent' ? view.openAgent : 'main', event) : false
+    case 'toggle-dictation-screen':
+      return event ? toggleDictation(view.screen === 'agent' ? view.openAgent : 'main', event, document, { screenCapture: true }) : false
     case 'toggle-voice':
       useVoice.getState().toggle()
       return true
@@ -220,7 +223,7 @@ function perform(action: KeyAction, event?: KeyboardEvent): boolean {
       // The same as Separate in the open page's header: it leaves the screen, and the others stay.
       return separateShown()
     case 'reload':
-      location.reload()
+      reloadWhenSafe()
       return true
     case 'go-back':
     case 'go-forward':
@@ -289,9 +292,11 @@ export function useFrameKeys(): void {
   const voiceTarget = grid && !dictating ? null : agent ?? 'main'
   useEffect(() => {
     if (!voiceTarget || !inMacWindow()) return
-    const receiver = new Channel<void>()
+    const receiver = new Channel<boolean>()
     // Capture the original recipient. A delayed native press must not start the next agent.
-    receiver.onmessage = () => { toggleDictation(voiceTarget, 'native') }
+    receiver.onmessage = (screenCapture) => {
+      toggleDictation(voiceTarget, 'native', document, { screenCapture: screenCapture === true })
+    }
     void invoke('agent_voice_key', { receiver }).catch(() => {})
     return () => {
       receiver.onmessage = () => {}

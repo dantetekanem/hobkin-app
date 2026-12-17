@@ -23,11 +23,11 @@ pub const MAIN: &str = "main";
 /// What the browser shows, sent to the main window's webview when it changes.
 const SHOWN: &str = "canvas-browser:state";
 /// The browser's own website data, apart from the app's (macOS 14 and later). Exactly 16 bytes.
-const DATA_STORE: [u8; 16] = *b"hobkin.canvas.v1";
+pub(crate) const DATA_STORE: [u8; 16] = *b"hobkin.canvas.v1";
 /// Safari-compatible user agent so OAuth/SSO providers do not reject the canvas as an embedded webview.
-const SAFARI_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15";
+pub(crate) const SAFARI_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15";
 /// Captures console messages and uncaught errors in a bounded ring buffer exposed only via a hidden symbol.
-const CONSOLE_CAPTURE_SCRIPT: &str = r#"(() => {
+pub(crate) const CONSOLE_CAPTURE_SCRIPT: &str = r#"(() => {
   const key = Symbol.for('__hobkin_console_v1');
   if (window[key]) return;
   const stringify = JSON.stringify;
@@ -212,7 +212,7 @@ fn page(address: &str) -> Result<Url, String> {
 
 /// Whether the browser may go somewhere: a page by the canvas's rule that is not the app's own address, or what a page
 /// uses inside itself (a blank frame, data and blob addresses). Anything else is refused: files, the app's schemes.
-fn may_visit(url: &Url, own: Option<&Url>) -> bool {
+pub(crate) fn may_visit(url: &Url, own: Option<&Url>) -> bool {
     match url.scheme() {
         "about" | "data" | "blob" => true,
         "http" | "https" => page(url.as_str()).is_ok() && own.is_none_or(|own| own.origin() != url.origin()),
@@ -330,7 +330,7 @@ pub fn shell_features<R: Runtime>(webview: Webview<R>) -> Result<serde_json::Val
     Ok(serde_json::json!({ "notices": true, "browser": true, "browserSessions": true, "backdrop": true, "onepassword": true }))
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     id.len() == 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
 }
 
@@ -548,6 +548,7 @@ pub async fn browser_close<R: Runtime>(
     release(&app, &format!("{LABEL}-{id}"), park.unwrap_or(false))
 }
 
+pub mod background;
 pub mod focus_guard;
 pub mod navigation;
 pub mod onepassword;
@@ -573,6 +574,7 @@ pub fn close<R: Runtime>(app: &AppHandle<R>) {
     for label in app.webviews().keys().filter(|name| name.starts_with("canvas-browser-")) {
         let _ = release(app, label, false);
     }
+    background::close_all(app);
 }
 
 /// Escape in a page in the browser (_specs/040-canvas-board). While a page has the keyboard its keys go to WebKit, and

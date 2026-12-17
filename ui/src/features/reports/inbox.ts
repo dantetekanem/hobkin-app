@@ -93,6 +93,22 @@ export function openReport(inbox: Inbox, id: string): Inbox {
   return { ...inbox, read: new Set([...inbox.read, id]) }
 }
 
+/** Marks the given listed reports as read, preserving previously read marks. */
+export function markReportsRead(inbox: Inbox, ids: Iterable<string>): Inbox {
+  const listed = new Set(inbox.reports.map((report) => report.id))
+  const additions: string[] = []
+  for (const id of ids) {
+    if (listed.has(id) && !inbox.read.has(id)) additions.push(id)
+  }
+  if (!additions.length) return inbox
+  return { ...inbox, read: new Set([...inbox.read, ...additions]) }
+}
+
+/** Marks every currently listed report as read. */
+export function readAllReports(inbox: Inbox): Inbox {
+  return markReportsRead(inbox, inbox.reports.map((report) => report.id))
+}
+
 /** Takes a report off the list and keeps it for `UNDO_MS`. An earlier delete that could still be undone is settled by this one. */
 export function removeReport(inbox: Inbox, id: string, now: number): Inbox {
   const index = inbox.reports.findIndex((report) => report.id === id)

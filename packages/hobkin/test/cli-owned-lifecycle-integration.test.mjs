@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test, mock, after } from 'node:test';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { linkSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DefaultResourceLoader } from '@earendil-works/pi-coding-agent';
@@ -11,6 +11,9 @@ import { HobkinApplication } from '../src/cli/application.mjs';
 import { createOwnedLifecycle } from '../src/cli/owned-agent-lifecycle.mjs';
 import { runHarness } from '../src/cli/harnesses.mjs';
 import { WorkDirector } from '../src/cli/work/director.mjs';
+import { fileItem, paths, prFile, updateItem } from '../src/cli/work/store.mjs';
+import { HobkinRunner } from '../src/cli/runner.mjs';
+import { openCheck } from '../src/cli/checks.mjs';
 
 for (const name of ['spawn', 'exec', 'execFile', 'fork', 'spawnSync', 'execSync', 'execFileSync']) mock.method(childProcess, name, () => { throw Error('Real process forbidden'); });
 syncBuiltinESMExports();
@@ -205,6 +208,113 @@ test('owned harness forwards only trusted policy while retaining closed admissio
   assert.equal(calls[0].beforeSpawn, policy); assert.equal(calls[0].allowHelpers, false);
   assert.equal(calls[0].id, 'root'); assert.deepEqual(calls[1], ['root', 'harness', 'captured']);
   assert.deepEqual(active.cleanup, { confirmed: true });
+});
+
+test('working-memory permission follows the admitted check and stops with that run', async () => {
+  const scope = { async cancel() {} };
+  const { runtime } = runtimeFixture({ register: () => scope });
+  runtime.runIndex = runtime.state;
+  const app = new HobkinApplication();
+  app.config = {};
+  app.runtime = runtime;
+  app.runTitle = () => undefined;
+  const { memory: { path: routineMemory } } = openCheck(fixtureHome, 'mail');
+  const { memory: { path: workMemory } } = openCheck(fixtureHome, 'work.finances.do');
+  const supplied = { canWriteBookkeepingFile: () => true, metricsRoot: '/not-the-configured-home' };
+  const capture = app.ownedHarness(async (_request, { canWriteBookkeepingFile: permit }) => ({
+    status: 'completed', text: 'Done', permit, own: permit?.(routineMemory), other: permit?.(workMemory),
+  }));
+
+  const routine = { id: 'mail:fixture', kind: 'background', harnessId: 'mail-harness', scheduleId: 'mail', definition: 'fixture' };
+  let afterTurn;
+  const checked = await runtime.dispatch(routine, async signal => {
+    // Request fields cannot override the active run's own identity or home.
+    const request = { id: 'mail-harness', quietCheck: true, scheduleId: 'work.finances.do', signal };
+    const { permit, own, other } = await capture(request, supplied);
+    assert.equal(own, true);
+    assert.equal(other, false);
+    assert.equal(permit(routineMemory), false, 'the allowance closes when the harness returns, even before the tracked effect ends');
+    afterTurn = permit;
+    assert.equal((await capture({ ...request, signal: new AbortController().signal }, supplied)).permit, undefined);
+    return { status: 'completed', text: 'Done' };
+  });
+  assert.equal(checked.status, 'completed', checked.result?.error);
+  // The saved run cannot issue permissions after it finishes.
+  assert.equal(afterTurn(routineMemory), false);
+
+  const job = { id: 'session:fixture', kind: 'background', harnessId: 'job-harness', scheduleId: 'session.fixture' };
+  const session = await runtime.dispatch(job, async signal => {
+    const { permit } = await capture({ id: 'job-harness', quietCheck: true, scheduleId: 'mail', signal }, supplied);
+    assert.equal(permit, undefined);
+    return { status: 'completed', text: 'Done' };
+  });
+
+  assert.equal(session.status, 'completed', session.result?.error);
+  // A native routine with a colliding name does not inherit the corresponding Work lane's authority.
+  const collision = await runtime.dispatch({ ...routine, id: 'colliding-routine', harnessId: 'collision-harness', scheduleId: 'work.finances.do' }, async signal => {
+    const { permit } = await capture({ id: 'collision-harness', quietCheck: true, signal });
+    assert.equal(permit, undefined);
+    return { status: 'completed', text: 'Done' };
+  });
+  assert.equal(collision.status, 'completed', collision.result?.error);
+});
+
+test('the Work director assigns precisely the PR note in its brief to the admitted harness', async () => {
+  const root = fixtureHome, config = { concurrency: 1, initializedAt: '2026-01-01T00:00:00Z', main: { cwd: root }, background: { model: 'test/model', effort: 'medium' } };
+  const { runtime, state } = runtimeFixture({ register: () => ({ async cancel() {} }), snapshot: () => [] });
+  runtime.runIndex = runtime.document = runtime.state;
+  const app = new HobkinApplication();
+  Object.assign(app, { runtime, config, runTitle: () => undefined });
+  const project = { slug: 'work-scope-fixture', name: 'Fixture', path: root, level: 'casual' };
+  const file = (key, kind = 'fix') => fileItem(root, project.slug, { key, kind, title: key, brief: 'Fixture.' });
+  const original = file('Original'), other = file('Other');
+  const followup = updateItem(root, project.slug, file('Follow-up', 'pr-fix').id, { ships: original.id });
+  const runner = new HobkinRunner({ root, runtime, config });
+  const note = prFile(root, project.slug, original.id), otherNote = prFile(root, project.slug, other.id);
+  const projectPaths = paths(root, project.slug);
+  const checked = [];
+  const director = new WorkDirector({ root, runtime, config, runner, runHarness: app.ownedHarness(async (request, { canWriteBookkeepingFile: permit }) => {
+    const brief = JSON.parse(request.prompt).work;
+    if (request.purpose === 'work-look') {
+      assert.equal(brief.runGuideFile, projectPaths.runGuide);
+      assert.equal(permit(brief.runGuideFile), true);
+      assert.equal(permit(projectPaths.project), false, 'a guide-only look may not change project notes');
+      assert.equal(permit(note), false);
+      checked.push(request.purpose);
+      return { status: 'interrupted', text: '' };
+    }
+    const memory = join(root, 'checks', `work.${project.slug}.do`, 'memory.md');
+    assert.equal(brief.item.prFile, note);
+    assert.equal(permit(note), true);
+    assert.equal(permit(memory), true);
+    assert.equal(permit(projectPaths.project), true);
+    for (const disallowed of [projectPaths.runGuide, projectPaths.runGuideLog, projectPaths.directions, projectPaths.items, paths(root, 'other').project]) {
+      assert.equal(permit(disallowed), false, disallowed);
+    }
+    assert.equal(permit(otherNote), false);
+    assert.equal(permit(prFile(root, project.slug, followup.id)), false);
+    writeFileSync(otherNote, 'Other item');
+    linkSync(otherNote, note);
+    assert.equal(permit(note), false, 'hard-linked description');
+    rmSync(note);
+    symlinkSync(otherNote, note);
+    assert.equal(permit(note), false, 'symlinked description');
+    rmSync(note);
+    writeFileSync(note, 'Assigned description');
+    writeFileSync(memory, 'Own check memory');
+    checked.push(request.purpose);
+    return { status: 'interrupted', text: '' };
+  }) });
+  director.place = async () => ({ cwd: realpathSync(root) });
+  director.leave = async () => {};
+  director.noteProofWork = async () => {};
+  director.startDo(project, followup);
+  await director.closing;
+  director.startLook(project, 'guide', {});
+  await director.closing;
+  assert.deepEqual(checked, ['work-do', 'work-look'], JSON.stringify(Object.values(state.runs).map(run => run.result?.error)));
+  assert.equal(readFileSync(note, 'utf8'), 'Assigned description');
+  assert.equal(readFileSync(otherNote, 'utf8'), 'Other item');
 });
 
 test('application close invalidates owned admission before waiting for main idle', { timeout: 1000 }, async () => {

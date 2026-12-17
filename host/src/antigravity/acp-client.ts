@@ -326,12 +326,25 @@ export class KeptAcpSessions {
   private readonly entries = new Map<string, KeptAcpEntry>()
   // Eviction removes a warm entry before its process exits. A guarded End still needs that exact client's receipt.
   private readonly exits = new Map<string, Set<AcpClient['closed']>>()
+  private readonly mediaCheckpoints = new Map<string, number>()
   private readonly idleMs: number
   private readonly max: number
 
   constructor({ idleMs = IDLE_MS, max = MAX_KEPT }: { idleMs?: number; max?: number } = {}) {
     this.idleMs = idleMs
     this.max = max
+  }
+
+  /** Do not automatically retry maintenance for the same native checkpoint, even after a cold resume. */
+  reserveMediaCheckpoint(sessionId: string, checkpoint: number): boolean {
+    if (this.mediaCheckpoints.get(sessionId) === checkpoint) return false
+    this.mediaCheckpoints.delete(sessionId)
+    this.mediaCheckpoints.set(sessionId, checkpoint)
+    if (this.mediaCheckpoints.size > 128) {
+      const oldest = this.mediaCheckpoints.keys().next()
+      if (!oldest.done) this.mediaCheckpoints.delete(oldest.value)
+    }
+    return true
   }
 
   take(

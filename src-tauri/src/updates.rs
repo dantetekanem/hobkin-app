@@ -67,7 +67,8 @@ pub fn start(app: &AppHandle) {
 /// Looks once, and installs what it finds. The version installed, or nothing when this one is the newest.
 async fn look(app: &AppHandle) -> tauri_plugin_updater::Result<Option<String>> {
     let Some(update) = app.updater()?.check().await? else { return Ok(None) };
-    update.download_and_install(|_, _| {}, || {}).await?;
+    let bytes = update.download(|_, _| {}, || {}).await?;
+    app.state::<crate::speech_updates::SpeechUpdates>().install(|| update.install(bytes))?;
     Ok(Some(update.version))
 }
 
@@ -97,6 +98,7 @@ pub fn update_status<R: Runtime>(app: AppHandle<R>, webview: Webview<R>) -> Resu
 #[tauri::command]
 pub fn update_restart<R: Runtime>(app: AppHandle<R>, webview: Webview<R>) -> Result<(), String> {
     from_main(&webview)?;
+    app.state::<crate::speech_updates::SpeechUpdates>().reserve_restart()?;
     app.request_restart();
     Ok(())
 }

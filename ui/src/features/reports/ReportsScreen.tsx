@@ -6,8 +6,9 @@ import { focusInput } from '@/app/keys.ts'
 import { Rise } from '@/app/Reveal.tsx'
 import { useStops } from '@/app/stops.ts'
 import { useView } from '@/app/view-store.ts'
+import { useHost } from '@/lib/host/hooks.ts'
 import { tween } from '@/lib/motion.ts'
-import { CategoryChoice, KINDS, KindChoice, RoutineFilterBadge, TitleFilter } from './Controls.tsx'
+import { CategoryChoice, KINDS, KindChoice, MarkAllRead, RoutineFilterBadge, TitleFilter } from './Controls.tsx'
 import { byDay, categoriesOf, filterReports, isUnread, neighbor, newestFirst, successor, type Inbox, type KindFilter } from './inbox.ts'
 import { reportsKey, type Where } from './keys.ts'
 import { rowVariants, useArriving, type Leaving } from './list-motion.ts'
@@ -19,7 +20,7 @@ import { Reader } from './Reader.tsx'
 import { replyToReport } from './reply.ts'
 import { DayHeading, ReportRow } from './ReportRow.tsx'
 import { useStill } from './still.ts'
-import { useReports, watchFirstReport } from './store.ts'
+import { unreadReportCount, useReports, watchFirstReport } from './store.ts'
 import { PAGE_SCROLLER, SCREEN_PANES } from '@/app/screen-layout.ts'
 
 /** Where the keyboard is, as the screen's key map counts it. */
@@ -56,7 +57,10 @@ export function ReportsScreen() {
   const routineTitle = useReports((state) => state.routineTitle)
   const title = useReports((state) => state.title)
   const openId = useReports((state) => state.openId)
-  const { setKind, setCategory, setRoutine, setTitle, open, close, remove, undo } = useReports.getState()
+  const unread = useReports(unreadReportCount)
+  const markingAllRead = useReports((state) => state.markingAllRead)
+  const hostConnected = useHost((state) => state.link === 'open')
+  const { setKind, setCategory, setRoutine, setTitle, open, markRead, markAllRead, close, remove, undo } = useReports.getState()
   useEffect(() => watchFirstReport({
     read: () => useView.getState().screen,
     subscribe: (changed) => useView.subscribe(changed),
@@ -203,6 +207,7 @@ export function ReportsScreen() {
       setDirection(1)
     }
     open(id)
+    markRead(id)
     focusReader(id)
   }
 
@@ -231,6 +236,7 @@ export function ReportsScreen() {
     if (!next) return
     setDirection(delta)
     open(next.id)
+    markRead(next.id)
     focusReader(next.id)
     // Once it is drawn: stepping can reach a report past the page the list has drawn so far.
     requestAnimationFrame(() => rowOf(next.id)?.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' }))
@@ -374,6 +380,14 @@ export function ReportsScreen() {
             <CategoryChoice category={category} options={categories} onChoose={chooseCategory} />
             {routineId ? <RoutineFilterBadge label={routineTitle ?? routineId} onClear={clearRoutine} /> : null}
             <TitleFilter value={title} onChange={chooseTitle} field={titleField} />
+            <MarkAllRead
+              unread={unread}
+              busy={markingAllRead}
+              disabled={!sample && !hostConnected}
+              onMarkAll={() => {
+                void markAllRead()
+              }}
+            />
           </Rise>
 
           <motion.div ref={scroller} layoutScroll className={`${PAGE_SCROLLER} scroll-quiet min-h-0 flex-1 overflow-y-auto overscroll-contain pb-20`}>
@@ -422,7 +436,7 @@ export function ReportsScreen() {
               ) : null}
             </AnimatePresence>
             <p className="px-3 pt-6 text-[12px] text-muted-foreground">
-              {sample ? "Sample data. hobkin's own reports show here once the host is connected." : 'Hobkin marks a report read after 3 seconds or when you discuss it. Catch-ups also clear unread marks. You can undo a deletion for a few seconds.'}
+              {sample ? "Sample data. hobkin's own reports show here once the host is connected." : 'Hobkin marks a report read when you open it or discuss it. Catch-ups also clear unread marks. You can undo a deletion for a few seconds.'}
             </p>
           </motion.div>
           {/* At the foot of the list, under the rows it is about. */}

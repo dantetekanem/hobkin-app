@@ -5,14 +5,17 @@ VARIABLE read
 Reports == {"a", "b"}
 \* words: Neither report has been read yet.
 Init == read = {}
-\* code: ui/src/features/reports/inbox.ts:69
+\* code: ui/src/features/reports/inbox.ts:91
 \* words: Opening an existing report adds its identity to the read set.
 Open == \E id \in Reports: read' = read \cup {id}
-\* code: ui/src/features/reports/inbox.ts:70
+\* code: ui/src/features/reports/inbox.ts:108
+\* words: Marking all listed reports read adds every listed identity to the read set.
+ReadAll == read' = read \cup Reports
+\* code: ui/src/features/reports/inbox.ts:92
 \* words: Opening an absent report does not change the read set.
 Absent == UNCHANGED read
-\* words: A reader opens reports or leaves the set unchanged.
-Next == Open \/ Absent
+\* words: A reader opens reports, marks all read, or leaves the set unchanged.
+Next == Open \/ ReadAll \/ Absent
 \* words: Only existing reports can become read in this fixed snapshot.
 Typed == read \subseteq Reports
 \* words: Reading never makes another report unread.
@@ -22,7 +25,7 @@ Spec == Init /\ [][Next]_read
 THEOREM InitTyped == Init => Typed
 BY DEF Init, Typed, Reports
 THEOREM StepTyped == Typed /\ [Next]_read => Typed'
-BY DEF Typed, Next, Open, Absent, Reports
+BY DEF Typed, Next, Open, ReadAll, Absent, Reports
 THEOREM StepMonotone == [Next]_read => Monotone
-BY DEF Next, Open, Absent, Monotone, Reports
+BY DEF Next, Open, ReadAll, Absent, Monotone, Reports
 ====

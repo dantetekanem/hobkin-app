@@ -12,7 +12,7 @@ import { PERMISSION_MODE, type ClaudeCodeSettings } from '#shared/protocol/claud
 import type { AgentContext } from '#shared/protocol/context.ts'
 import { claudeMcpConfig, type AntigravityMcpBridge } from '../antigravity/mcp-bridge.ts'
 import type { Ask } from '../questions.ts'
-import { answerToolRequest, type ToolRequest } from './asking.ts'
+import { answerToolRequest, type AskingSetup, type ToolRequest } from './asking.ts'
 import type { ContextWindows } from './context-windows.ts'
 import type { ReportBinding } from './runs.ts'
 import { ClaudeStream, type ClaudeRecord, type PiEvent, type SessionLine } from './stream.ts'
@@ -70,6 +70,7 @@ export interface ClaudeHarnessOptions {
   onControl?: (child: ClaudeChild) => void
   /** hobkin's data root: the turn's timings go in its event log. */
   metricsRoot?: string
+  canWriteBookkeepingFile?: AskingSetup['canWriteBookkeepingFile']
   /** What the runtime knows of the turn before it reached the harness. */
   turn?: TurnContext
 }
@@ -533,7 +534,9 @@ async function runClaudeProcess(
     }
   }
 
-  const askingSetup = { ask: setup.ask, from: setup.title, retryMs: setup.askRetryMs, giveUpMs: setup.askGiveUpMs }
+  const askingSetup: AskingSetup = {
+    ask: setup.ask, from: setup.title, retryMs: setup.askRetryMs, giveUpMs: setup.askGiveUpMs,
+  }
   // Claude waits on each of these, so every one gets an answer, one question at a time, unless Claude withdraws it.
   const control = (line: ClaudeRecord) => {
     const id = typeof line.request_id === 'string' ? line.request_id : ''
@@ -541,13 +544,17 @@ async function runClaudeProcess(
     if (!id) return
     if (body.subtype !== 'can_use_tool') return respond({ subtype: 'error', request_id: id, error: `Unsupported control request: ${clean(body.subtype)}` })
     if (!inputOpen) return
+    // Stream-json may omit the session envelope, but an explicit child, replay, or foreign session is not this dispatch.
+    const own = line.parent_tool_use_id == null && body.parent_tool_use_id == null && body.agent_id == null
+      && line.isReplay !== true && (line.session_id == null || line.session_id === sessionId)
     const controller = new AbortController()
     asking.set(id, controller)
     queue = queue
       .then(async () => {
         if (controller.signal.aborted) return
         try {
-          const reply = await answerToolRequest(body as ToolRequest, askingSetup, controller.signal)
+          const reply = await answerToolRequest(body as ToolRequest, own
+            ? { ...askingSetup, canWriteBookkeepingFile: options.canWriteBookkeepingFile } : askingSetup, controller.signal)
           if (reply && !controller.signal.aborted) respond({ subtype: 'success', request_id: id, response: reply })
         } catch {
           if (!controller.signal.aborted) respond({ subtype: 'error', request_id: id, error: 'The question could not be asked.' })

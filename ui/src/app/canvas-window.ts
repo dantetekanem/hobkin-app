@@ -3,12 +3,12 @@ import type { BrowserChromeAction } from '../../../packages/hobkin/src/cli/brows
 import { inspectCanvasToolbar } from '@/features/canvas-panel/toolbar.tsx'
 import type { CanvasToolbarAction } from '../../../packages/hobkin/src/cli/canvas-window-contract.mjs'
 import { canvasKey, isOpen, showingCanvas } from '@/features/canvas-panel/rules.ts'
-import { canvasNow } from '@/features/canvas-panel/controls.ts'
+import { canvasNow, splitViewNow } from '@/features/canvas-panel/controls.ts'
 import { hostStore } from '@/lib/host/client.ts'
 import { isLive } from '@/lib/host/state.ts'
 import { resolveAgentOpenTarget } from './agent-open-target.ts'
 import { useGrids } from './grid-store.ts'
-import { gridOf } from './grids.ts'
+import { gridOf, inGrid } from './grids.ts'
 import type { UiDriveObservation } from './ui-drive.ts'
 import { useView } from './view-store.ts'
 import { useCanvasBoards } from '@/features/canvas-panel/store.ts'
@@ -18,6 +18,12 @@ const source = () => {
   return isLive(host) && host.snapshotReady && host.snapshot.connection === 'connected' ? host : null
 }
 const safe = (o: UiDriveObservation) => o.visible && o.canvasWindowClear && !o.surface && !o.overlayStack?.length && (!o.overlay || o.overlay === 'native-browser')
+const agentOnScreen = (screen: string, openAgent: string | null, agent: string) => {
+  if (screen !== 'agent') return false
+  if (openAgent === agent) return true
+  const grid = gridOf(useGrids.getState().grids, openAgent)
+  return grid !== null && inGrid(grid, agent)
+}
 /** Focus only the shell-owned region for the exact content currently mounted in this window. */
 export function openMountedCanvas(id: string, before: UiDriveObservation, page: Document, usable: (node: HTMLElement) => boolean, mayAct: () => boolean, pane: 'conversation' | 'canvas' = 'canvas') {
   if (!/^(?:main|durable:[0-9a-f]{8})$/.test(id) || !safe(before) || !mayAct() || !page.hasFocus()) return
@@ -26,33 +32,38 @@ export function openMountedCanvas(id: string, before: UiDriveObservation, page: 
   const owner = id === 'main' ? id : id.slice(8)
   const target = id === 'main' ? null : resolveAgentOpenTarget(host.snapshot, id)
   const agent = target?.screen === 'agent' ? target.id : null
-  if (id !== 'main' && (!agent || gridOf(useGrids.getState().grids, agent))) return
+  if (id !== 'main' && !agent) return
   const content = owner === 'main' ? host.canvas : host.canvases?.[owner]
   const key = canvasKey(content)
   if (!isOpen(content) || canvasKey(canvasNow(owner)) !== key || useCanvasBoards.getState().dev && owner === 'main') return
-  const route = agent ? `agent:${agent}` : 'canvas'
+  const alreadyShowingInGrid = agent !== null && agentOnScreen(view.screen, view.openAgent, agent) && showingCanvas(splitViewNow(), canvasNow)?.owner === owner
+  const route = alreadyShowingInGrid && view.openAgent ? `agent:${view.openAgent}` : agent ? `agent:${agent}` : 'canvas'
   // A different native surface is not permission to route over it.
   if (before.overlay === 'native-browser' && (before.routeKey !== route || content.kind === 'drawing')) return
   if (!mayAct()) return
   if (before.routeKey !== route) {
     if (pane === 'conversation') return
-    if (agent) view.openAgentCanvas(agent)
-    else view.openCanvasPlace()
+    if (agent) {
+      useCanvasBoards.getState().selectSplitOwner(owner)
+      view.openAgentCanvas(agent)
+    } else view.openCanvasPlace()
   }
   let focused: HTMLElement | undefined
   return (observed: UiDriveObservation): 'waiting' | 'unavailable' | 'selected' => {
     const matches = () => {
       const current = source(), now = useView.getState()
       return Boolean(current && current.epoch === host.epoch && current.home === host.home && current.owner === host.owner &&
-        !now.previewFrom && !now.previewReturn && (agent ? resolveAgentOpenTarget(current.snapshot, id)?.id === agent && now.screen === 'agent' && now.openAgent === agent && !gridOf(useGrids.getState().grids, agent) : now.screen === 'canvas') &&
-        canvasKey(owner === 'main' ? current.canvas : current.canvases?.[owner]) === key && canvasKey(canvasNow(owner)) === key && showingCanvas(now, canvasNow)?.owner === owner)
+        !now.previewFrom && !now.previewReturn && (agent ? resolveAgentOpenTarget(current.snapshot, id)?.id === agent && agentOnScreen(now.screen, now.openAgent, agent) : now.screen === 'canvas') &&
+        canvasKey(owner === 'main' ? current.canvas : current.canvases?.[owner]) === key && canvasKey(canvasNow(owner)) === key && showingCanvas(splitViewNow(), canvasNow)?.owner === owner)
     }
     if (!mayAct() || !safe(observed) || !page.hasFocus() || !matches()) return 'unavailable'
-    if (observed.routeKey !== route || !observed.owner) return 'waiting'
+    const currentView = useView.getState()
+    const expectedRoute = agent ? `agent:${currentView.openAgent}` : 'canvas'
+    if (observed.routeKey !== expectedRoute || !observed.owner) return 'waiting'
     const contentRoot = observed.owner as HTMLElement
     const section = contentRoot.closest<HTMLElement>('[data-canvas-screen]')
     const room = section?.closest<HTMLElement>('[data-canvas-surface]')
-    if (!section || !room || !usable(section) || section.dataset.canvasScreen !== route || contentRoot.ownerDocument !== page) return 'waiting'
+    if (!section || !room || !usable(section) || section.dataset.canvasScreen !== expectedRoute || contentRoot.ownerDocument !== page) return 'waiting'
     const candidates = [...room.querySelectorAll<HTMLElement>('[data-canvas-board]')].filter(node => node.dataset.canvasBoard === owner && usable(node))
     const board = candidates.length === 1 ? candidates[0] : undefined
     if (!board || board.dataset.canvasContent !== key || board.dataset.canvasKind !== (content.kind ?? 'page') || (agent ? section.contains(board) : !contentRoot.contains(board))) return 'waiting'
@@ -79,9 +90,9 @@ function currentMountedBoard(action: {owner: string}, before:UiDriveObservation,
   const host=source(), now=useView.getState()
   if (!safe(before)||!host||!page.hasFocus()||now.previewFrom||now.previewReturn||!mayAct()) return 'unavailable' as const
   const agent=owner==='main'?null:resolveAgentOpenTarget(host.snapshot,action.owner)?.id
-  if (owner!=='main'&&(!agent||gridOf(useGrids.getState().grids,agent)))return 'unavailable' as const
-  const route=agent?`agent:${agent}`:'canvas'
-  if(before.routeKey!==route||!before.owner||showingCanvas(now,canvasNow)?.owner!==owner)return 'unavailable' as const
+  if (owner!=='main'&&(!agent||!agentOnScreen(now.screen,now.openAgent,agent)))return 'unavailable' as const
+  const route=agent?`agent:${now.openAgent}`:'canvas'
+  if(before.routeKey!==route||!before.owner||showingCanvas(splitViewNow(),canvasNow)?.owner!==owner)return 'unavailable' as const
   const content=owner==='main'?host.canvas:host.canvases?.[owner], key=canvasKey(content)
   if(!isOpen(content)||canvasKey(canvasNow(owner))!==key||owner==='main'&&useCanvasBoards.getState().dev)return 'unavailable' as const
   const section=(before.owner as HTMLElement).closest('[data-canvas-screen]')
@@ -99,8 +110,8 @@ function currentMountedBoard(action: {owner: string}, before:UiDriveObservation,
     if (!mayAct() || !page.hasFocus() || !usable(board,false) || !mayAct()) return false
     const current=source(), view=useView.getState()
     return Boolean(current && current.epoch===host.epoch && current.home===host.home && current.owner===host.owner && view===now &&
-      (owner==='main' ? !useCanvasBoards.getState().dev : resolveAgentOpenTarget(current.snapshot,action.owner)?.id===agent && !gridOf(useGrids.getState().grids,agent!)) &&
-      canvasKey(owner==='main'?current.canvas:current.canvases?.[owner])===key && canvasKey(canvasNow(owner))===key && showingCanvas(view,canvasNow)?.owner===owner && board.isConnected && mayAct())
+      (owner==='main' ? !useCanvasBoards.getState().dev : resolveAgentOpenTarget(current.snapshot,action.owner)?.id===agent && agentOnScreen(view.screen,view.openAgent,agent!)) &&
+      canvasKey(owner==='main'?current.canvas:current.canvases?.[owner])===key && canvasKey(canvasNow(owner))===key && showingCanvas(splitViewNow(),canvasNow)?.owner===owner && board.isConnected && mayAct())
   }
   return {owner, key, board, section, room, check, lifetime: JSON.stringify([host.epoch,host.home,host.owner])}
 }

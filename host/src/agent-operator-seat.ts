@@ -170,12 +170,13 @@ export function agentOperatorSeat(options: OperatorOptions, testConfirmation?: A
       current(binding)
       return launchPlacementPin(binding.dataRoot, target)
     },
-    start: async (args, binding, plan, placementPin, signal) => {
+    start: async (args, binding, plan, placementPin, signal, assertPlacement) => {
       const refused = () => Object.assign(Error('The launch is no longer available.'), { code: 'LAUNCH_REFUSED' })
       const selected = args.selectedTier && args.engine.kind !== 'tier' ? { kind: 'tier' as const, tier: args.selectedTier } : args.engine
       let app: NativeApp, durable: NonNullable<HobkinApplication['hobkins']> & Required<BoundLaunch>
       const assertDispatchable = () => {
         if (current(binding) !== app || !sameEngine(choice(selected), plan.engine) || realpathSync(plan.cwd) !== plan.cwd) throw Error('The launch choice changed.')
+        assertPlacement?.()
       }
       const assertCurrent = () => {
         if (signal.aborted) throw Error('The launch approval expired.')

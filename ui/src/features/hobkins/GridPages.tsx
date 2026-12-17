@@ -2,11 +2,14 @@ import { motion } from 'motion/react'
 import { useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { ResizeHandle } from '@/app/Divider.tsx'
 import { useAgentDrag, useDragging } from '@/app/agent-drag.ts'
+import { focusBoard } from '@/app/focus.ts'
 import { openPane, resizeGrid, separateAgent } from '@/app/grid-store.ts'
-import { agentsOf, cssOf, dividersOf, evened, nudged, placesOf, resized, sameLayout, shareBefore, type Divider, type Grid, type Place } from '@/app/grids.ts'
+import { agentsOf, columnsOf, cssOf, dividersOf, evened, nudged, placesOf, resized, sameLayout, shareBefore, type Divider, type Grid, type Place } from '@/app/grids.ts'
 import { useAgent } from '@/app/running-agents.ts'
 import { AGENT_PAGE_TOP } from '@/app/screen-layout.ts'
 import { useStill } from '@/app/still.ts'
+import { useCanvasBoards } from '@/features/canvas-panel/store.ts'
+import { useSplit, type ActiveSplit } from '@/features/canvas-panel/use-board.ts'
 import { upToAgents } from '@/features/work/agent-keys.ts'
 import { spring } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
@@ -14,6 +17,8 @@ import { PaneContext, type PaneInfo } from './pane.ts'
 
 /** Where the header of a page under another starts, in pixels from its own top: no menu floats over it. */
 const LOWER_TOP = 18
+/** Where a top pane's header starts when the menu floats over a wide right-hand split canvas instead of the grid. */
+const SPLIT_TOP = 56
 /** How far a line between pages moves for each arrow key, as a share of the room. */
 const KEY_STEP = 0.05
 
@@ -25,6 +30,10 @@ const KEY_STEP = 0.05
  */
 export function GridPages({ grid, page }: { grid: Grid; page: (agent: string) => ReactNode }) {
   const still = useStill()
+  const split = useSplit()
+  const columns = columnsOf(grid)
+  // A single stacked column beside a canvas puts the menu over the wide right canvas, freeing top room for the top pane.
+  const splitOverCanvas = split !== null && columns === 1
   const box = useRef<HTMLDivElement | null>(null)
   /** The grid while a line between pages is dragged. The grid takes its sizes once the line is let go. */
   const [moving, setMoving] = useState<Grid | null>(null)
@@ -35,10 +44,11 @@ export function GridPages({ grid, page }: { grid: Grid; page: (agent: string) =>
 
   return (
     <div ref={box} data-agent-grid className="relative h-full min-h-0 min-w-0">
+      {splitOverCanvas ? <div data-tauri-drag-region className="select-none-chrome absolute inset-x-0 top-0 z-10 h-12" /> : null}
       {agents.map((agent) => {
         const place = places.get(agent)
         return place ? (
-          <Pane key={agent} agent={agent} grid={grid} place={place} travels={!still && moving === null}>
+          <Pane key={agent} agent={agent} grid={grid} place={place} split={split} splitOverCanvas={splitOverCanvas} travels={!still && moving === null}>
             {page(agent)}
           </Pane>
         ) : null
@@ -54,6 +64,8 @@ interface PaneProps {
   agent: string
   grid: Grid
   place: Place
+  split: ActiveSplit | null
+  splitOverCanvas: boolean
   /** It travels to a new place on a spring, not while a line between the pages is dragged. */
   travels: boolean
   children: ReactNode
@@ -63,25 +75,37 @@ interface PaneProps {
  * One page of the grid. A click or the keyboard in it makes its agent the open one, and its face in the header moves it
  * onto another page (`pane.ts`).
  */
-function Pane({ agent, grid, place, travels, children }: PaneProps) {
+function Pane({ agent, grid, place, split, splitOverCanvas, travels, children }: PaneProps) {
   const handle = useAgentDrag(agent, 'page')
   const lifted = useDragging(agent)
   const others = agentsOf(grid).filter((each) => each !== agent)
   const self = useAgent(agent)
   const partner = useAgent(others.length === 1 ? others[0]! : null)
-  // A page at the screen's top leaves room for the floating menu. One that shares the width keeps its words short.
+  // A page at the screen's top leaves room for the floating menu (or the window controls when the menu sits over a wide split canvas).
   const atTop = place.top.part === 0 && place.top.px === 0
-  const narrow = place.width.part < 1
+  const narrow = place.width.part < 1 || split !== null
   const separateTitle = others.length === 1 ? `Back to ${partner?.title ?? 'the other page'} alone` : `Show the others without ${self?.title ?? 'this agent'}`
+  const candidate = split?.candidates.find((item) => item.agent === agent) ?? null
+  const splitOwner = split?.owner ?? null
   const info = useMemo<PaneInfo>(
     () => ({
-      headerTop: atTop ? AGENT_PAGE_TOP : LOWER_TOP,
+      headerTop: atTop ? (splitOverCanvas ? SPLIT_TOP : AGENT_PAGE_TOP) : LOWER_TOP,
       narrow,
       onHandleDown: handle.onPointerDown,
       separate: () => void separateAgent(agent),
       separateTitle,
+      canvas: candidate
+        ? {
+            showing: splitOwner === candidate.owner,
+            kind: candidate.canvas.kind ?? 'page',
+            open: () => {
+              if (splitOwner !== candidate.owner) useCanvasBoards.getState().selectSplitOwner(candidate.owner)
+              else focusBoard(candidate.owner)
+            },
+          }
+        : null,
     }),
-    [atTop, narrow, handle, agent, separateTitle],
+    [atTop, splitOverCanvas, narrow, handle, agent, separateTitle, candidate, splitOwner],
   )
   const style = { ...cssOf(place), '--page-gutter': narrow ? 'calc(2% + 14px)' : 'calc(8% + 0px)' } as CSSProperties
   return (
@@ -93,7 +117,7 @@ function Pane({ agent, grid, place, travels, children }: PaneProps) {
       style={style}
       onPointerDownCapture={() => openPane(agent)}
       onFocusCapture={() => openPane(agent)}
-      onKeyDown={upToAgents}
+      onKeyDown={split ? undefined : upToAgents}
     >
       <PaneContext.Provider value={info}>{children}</PaneContext.Provider>
     </motion.section>

@@ -21,6 +21,7 @@ import { CLAUDE_LEVELS } from '../tiers/claude-code.ts'
 import { DIRECTIONS_MAX_BYTES, DIRECTIONS_MISSING, type DirectionsFile, type DirectionsSaved } from '../protocol/directions.ts'
 import { MEMORY_KINDS, MEMORY_NAME, type MemoryForgot, type MemoryList, type MemoryNowChanged, type MemorySaved, type MemoryUndone } from '../protocol/memory.ts'
 import type { SettingsFile } from '../protocol/ui-settings.ts'
+import { SCREEN_CAPTURE_ID_PATTERN, SCREEN_CAPTURE_MAX_PER_MESSAGE } from '../protocol/screen-dictation.ts'
 import {
   VOICE_NAMES,
   VOICE_PERSONALITY_MAX_CHARS,
@@ -348,6 +349,7 @@ export const COMMANDS = {
       {
         text: Type.Optional(words(65536)),
         images: Type.Optional(Type.Array(words(64), { maxItems: 16 })),
+        screenCaptures: Type.Optional(Type.Array(Type.String({ pattern: SCREEN_CAPTURE_ID_PATTERN }), { maxItems: SCREEN_CAPTURE_MAX_PER_MESSAGE })),
         report: Type.Optional(words(256)),
         /** The review the user is in when they write, with the step and node they are on. hobkin gets where they are. */
         review: Type.Optional(Type.Object({ id: reviewId, step: Type.Optional(words(256)), node: Type.Optional(words(512)) }, { additionalProperties: false })),
@@ -358,8 +360,10 @@ export const COMMANDS = {
       },
       { additionalProperties: false },
     ),
-    rule: ({ text, images, report, review, item }) => {
-      if (text === undefined && !(Array.isArray(images) && images.length > 0)) return 'need words in "text" or at least one image'
+    rule: ({ text, images, screenCaptures, report, review, item }) => {
+      if (text === undefined && !(Array.isArray(images) && images.length > 0) && !(Array.isArray(screenCaptures) && screenCaptures.length > 0)) {
+        return 'need words in "text", an image, or a screen capture'
+      }
       const about = [report, review, item].filter((entry) => entry !== undefined).length
       return about > 1 ? 'need one of "report", "review" and "item", not more' : null
     },
@@ -1075,13 +1079,17 @@ export const COMMANDS = {
         expectedWorker: Type.Optional(poolTarget),
         text: Type.Optional(words(HOBKIN_MESSAGE_MAX)),
         images: Type.Optional(Type.Array(words(64), { maxItems: 16 })),
+        screenCaptures: Type.Optional(Type.Array(Type.String({ pattern: SCREEN_CAPTURE_ID_PATTERN }), { maxItems: SCREEN_CAPTURE_MAX_PER_MESSAGE })),
         noteId: Type.Optional(Type.String({ maxLength: 36, pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' })),
         sentAt,
         queue: talkQueue,
       },
       { additionalProperties: false },
     ),
-    rule: ({ text, images }) => (text !== undefined || (Array.isArray(images) && images.length > 0) ? null : 'need words in "text" or at least one image'),
+    rule: ({ text, images, screenCaptures }) =>
+      text !== undefined || (Array.isArray(images) && images.length > 0) || (Array.isArray(screenCaptures) && screenCaptures.length > 0)
+        ? null
+        : 'need words in "text", an image, or a screen capture',
   },
   'hobkin.dequeue': {
     description: "Take back what waits for a working durable hobkin's turn, as the user typed it, for its message box. The turn goes on. Pi does this on Alt+Up.",
@@ -2068,9 +2076,15 @@ export const COMMANDS = {
     hobkin: true,
   },
   'report.read': {
-    description: 'Record a report read after at least three seconds in its reader. This never completes its action.',
+    description: 'Record a report read when opened by the user or after three seconds in its reader. This never completes its action.',
     runs: 'host',
     args: Type.Object({ id: words(256), dwellMs: Type.Integer({ minimum: 3000, maximum: 86400000 }) }, { additionalProperties: false }),
+    hobkin: true,
+  },
+  'reports.readAll': {
+    description: 'Mark listed unread reports as read. When ids are given, marks only those listed reports; otherwise marks every listed unread report. Never completes any action.',
+    runs: 'host',
+    args: Type.Object({ ids: Type.Optional(Type.Array(words(256), { maxItems: 5000 })) }, { additionalProperties: false }),
     hobkin: true,
   },
   'short-reports.read': {
@@ -2531,6 +2545,7 @@ export interface CommandResults {
   /** What hobkin said of the answer, and whether the item went to the main agent in Chat and stays open until done. */
   'report.delete': { id: string; deleted: true }
   'report.read': { ok: true }
+  'reports.readAll': { marked: number }
   'short-reports.read': { on: boolean }
   'short-reports.set': { on: boolean }
   'native-browser.read': { on: boolean }

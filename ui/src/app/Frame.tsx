@@ -34,6 +34,7 @@ import { TiersLightbox } from '@/features/tiers/TiersLightbox.tsx'
 import { NewHobkin } from '@/features/hobkins/NewHobkin.tsx'
 import { NerdStatsPanel } from '@/features/settings/NerdStats.tsx'
 import { useSplit } from '@/features/canvas-panel/use-board.ts'
+import { watchSplitOwner } from '@/features/canvas-panel/controls.ts'
 import { BackgroundDictation } from '@/features/voice/DictationButton.tsx'
 import { RemoteVoiceBanner } from '@/features/voice/RemoteVoiceBanner.tsx'
 import { VoiceOverlay, VoicePaneContext } from '@/features/voice/VoiceOverlay.tsx'
@@ -80,6 +81,8 @@ export function Frame() {
   useEffect(watchKeyboard, [])
   // Agents sharing the screen lose one that has left the list once the user has left them (091).
   useEffect(watchGrids, [])
+  // Retain the active split canvas owner across grid combines and focus moves (GridCanvasSplit.tla).
+  useEffect(watchSplitOwner, [])
   useEffect(() => startAgentCompletion({
     host: hostStore,
     notice: (content) => useChat.setState(({ local }) => ({ local: [...local, {

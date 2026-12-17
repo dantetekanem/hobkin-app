@@ -7,7 +7,7 @@ import { isRefusedPlace, OWN_WINDOW_REFUSAL } from './places.ts'
 
 export const VERBS = [
   'open', 'read', 'click', 'dblclick', 'rightclick', 'fill', 'type', 'drag', 'upload', 'press', 'select', 'hover', 'scroll', 'wait',
-  'back', 'forward', 'reload', 'screenshot', 'console', 'signin', 'close', 'help',
+  'back', 'forward', 'reload', 'screenshot', 'console', 'signin', 'close', 'handoff', 'help',
 ] as const
 export type Verb = (typeof VERBS)[number]
 export const READ_KINDS = ['elements', 'text', 'all'] as const
@@ -41,6 +41,7 @@ export type BrowserStep =
   | { do: 'screenshot'; annotate?: boolean }
   | { do: 'console' | 'close' }
   | { do: 'signin'; item?: string; submit?: boolean }
+  | { do: 'handoff' }
   | { do: 'help' }
 
 interface TypedStep {
@@ -95,6 +96,7 @@ const FIELDS: Record<Verb, { needs?: readonly Field[]; takes?: readonly Field[] 
   console: {},
   signin: { takes: ['item', 'submit'] },
   close: {},
+  handoff: {},
   help: {},
 }
 

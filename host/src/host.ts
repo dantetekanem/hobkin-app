@@ -5,6 +5,7 @@ import { isObject as remoteRecord } from '#shared/remote/canonical.ts'
 import { RemoteIdentity, type RemoteProtectedStore } from './remote/identity.ts'
 import { RemoteOwnerControl, remoteVoiceOwnerHttp } from './remote/access.ts'
 import { dictationHttp } from './voice/dictation.ts'
+import { appendScreenDictationContext } from './voice/screen-capture.ts'
 import { visibleMetadata } from './remote/principal.ts'
 import { requireLivePrincipal, type RemoteVoicePrincipal } from './remote/leases.ts'
 import {workYoloSettingsHttp} from './work-yolo-settings-http.ts'
@@ -25,6 +26,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { offlineVerifier } from 'hobkin/src/cli/work/offline-readiness.mjs'
 import { loadConfig, nativeBrowserEnabled, setNativeBrowser } from 'hobkin/src/cli/config.mjs'
+import { routineBrowserForAgent, routineBrowserForToken } from 'hobkin/src/cli/routine-browser.mjs'
 import { verifyOfflineChecks } from 'hobkin/src/cli/work/offline-checks.mjs'
 import { nativeCheckoutRollback } from 'hobkin/src/cli/work/offline-native.mjs'
 import { guestChecks } from 'hobkin/src/cli/work/offline-mac.mjs'
@@ -89,6 +91,8 @@ import type { JobActivity } from '#shared/protocol/activity.ts'
 import { openablePath, readForViewer } from './files.ts'
 import { execFileSync } from 'node:child_process'
 import { hostCode, keptByApp, shouldRestart } from './code-age.ts'
+import { HostSpeechHold } from './speech-hold.ts'
+import { nativeBlogIllustration } from './blog-illustration.ts'
 import { NewVersion, REPO, versionHandlers } from './new-version.ts'
 import { SourceUpdaterRecord } from './source-updater-owner.ts'
 import { MergedPulls } from './merged-pulls.ts'
@@ -165,7 +169,7 @@ import { IntegrationControl, integrationConfirmation } from './integration-contr
 import { integrationControlHttp } from './integration-control-http.ts'
 import { decisionHandlers } from './decisions.ts'
 import { actionDismissalHandlers } from './action-dismissals.ts'
-import { reportHandlers } from './reports.ts'
+import { isSnapshotReportRead, reportHandlers } from './reports.ts'
 import { reportOutlineHttp } from './report-outline-http.ts'
 import { listActionItems, readActionDecisions } from 'hobkin/src/cli/pending-read.mjs'
 import type { ActionItemListResult } from 'hobkin/src/cli/action-item-tool.mjs'
@@ -883,9 +887,34 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     pulls: () => integrationHost?.pulls() ?? null,
   }))
   const serveWorkInspect = workInspectHttp(token, workExecution)
-  const confirmSheet = desktop && real && live && process.platform === 'darwin' && process.env.HOBKIN_WORK_START_PIPE === '1'
-    ? confirmationSheet(questions, () => uiDrive.questionWindow(), process.stdin)
+  const speech = new HostSpeechHold()
+  let dispatchIllustration: ReturnType<typeof nativeBlogIllustration> | undefined
+  const parentPipe = desktop && process.platform === 'darwin' && process.env.HOBKIN_WORK_START_PIPE === '1'
+    ? confirmationSheet(questions, () => uiDrive.questionWindow(), process.stdin, (line, signal) => {
+      const speechFrame = /^speech:(begin|end):([a-f0-9-]{36})$/u.exec(line)
+      if (speechFrame) {
+        const [, action, id] = speechFrame
+        if (!id) return
+        if (action === 'end') { speech.release(id); return }
+        const socket = uiDrive.questionWindow()
+        if (!socket) return
+        send(socket, speech.acquire(id)
+          ? { type: 'result', id, ok: true, value: { ok: true } }
+          : { type: 'result', id, ok: false, error: { code: 'unavailable', message: 'Hobkin is changing versions. Try again when it is ready.' } })
+        return
+      }
+      if (!line.startsWith('illustrate:') || !dispatchIllustration) return
+      const socket = uiDrive.questionWindow()
+      if (!socket) return
+      const offline = new AbortController()
+      const cancel = () => offline.abort()
+      socket.once('close', cancel)
+      void dispatchIllustration(line.slice('illustrate:'.length), AbortSignal.any([offline.signal, signal]), () => uiDrive.questionWindow() === socket).then(result => {
+        if (result && uiDrive.questionWindow() === socket) send(socket, result)
+      }).catch(() => log('Native illustration dispatch could not be confirmed.')).finally(() => socket.off('close', cancel))
+    })
     : undefined
+  const confirmSheet = real && live ? parentPipe : undefined
   const sheetUnavailable = (subject: string): ConfirmationPrompt => async () => { throw new Unavailable(`Open the Hobkin Mac app to confirm this ${subject}.`) }
   const projectConfirm = confirmSheet?.promptFor('Work', { approveLabel: 'Approve' }) ?? sheetUnavailable('Work change')
   const serveWorkProjectSetup = workProjectSetupHttp(token,workExecution,projectConfirm)
@@ -1294,6 +1323,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   const operator = agentOperatorSeat({ owner, operatorHome, root, dataRoot: dataRootPath, home: () => uiDrive.home,
     native: Boolean(confirmSheet), confirm: confirmSheet?.promptFor('Agents', { approveLabel: 'Approve' }), chatConfirm: confirmSheet?.promptFor('Chat', { approveLabel: 'Send' }),
     ...agentChoices, onEnd: file => keptAcp.closeForEnd(file) }, undefined, scriptedConfirm)
+  if (confirmSheet) dispatchIllustration = nativeBlogIllustration(operator.launch)
   const serveAgentLaunch = agentLaunchHttp(token, operator.launch)
   const serveChatSend = chatSendHttp(token, operator.captureChat, operator.chat)
   const serveAgentLifecycle = agentLifecycleHttp(token, operator.captureLifecycle, operator.lifecycle)
@@ -1321,7 +1351,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   const serveReviewVerdict = reviewVerdictHttp(token,{capture:()=>{const seat=operatorExecution();return seat?{...seat.directories,epoch:seat.execution.epoch}:null},read:r=>reviews.operatorVerdictPreview(r),remove:(r,guard,fingerprint)=>reviews.operatorRemove(r,guard,fingerprint),confirm:confirmSheet?.promptFor('Change Review', { approveLabel: 'Confirm' })})
   const handlers: HostHandlers = {
     ...appStateHandlers({ root, owner, revision: () => sync.full().rev }),
-    'conversation.send': async ({ text, images = [], report, review, item, during, sentAt }) => {
+    'conversation.send': async ({ text, images = [], screenCaptures = [], report, review, item, during, sentAt }) => {
       const app = hobkin()
       const pictures = attachments.handles(images)
       // The report goes as hobkin's terminal app sends it: the whole report, from hobkin's own list, ahead of the words.
@@ -1333,8 +1363,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
         : undefined
       if (report !== undefined && !about) throw new Unavailable("That report is not in hobkin's list any more.")
       // A turn needs words, so a message of pictures alone gets hobkin's own.
-      const words = text?.trim() ? text : pictures.length ? owner.imageOnlyText : null
-      if (!words) throw Error('A message needs words or an image.')
+      const baseWords = text?.trim() ? text : pictures.length ? owner.imageOnlyText : ''
+      const withCaptures = appendScreenDictationContext(baseWords, screenCaptures)
+      const words = withCaptures.text.trim() ? withCaptures.text : null
+      if (!words) throw Error('A message needs words, an image, or a screen capture.')
       // Pi's force submit: the running turn stops first, as a stop stops it, and the message starts a turn of its own.
       const unsent = during === 'interrupt' ? await interruptMain(app) : null
       // When the user sent it goes to hobkin as it came, for its timing of the turn, and only when the window sent it. A
@@ -1643,6 +1675,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     },
     'host.code': () => hostCode(startedAt),
     'host.restart': () => {
+      if (voiceBridgeInstance.isActive || !speech.retire()) throw new Unavailable('Finish speaking or transcribing before restarting the host.')
       setTimeout(() => process.kill(process.pid, 'SIGTERM'), 150).unref()
       return { ok: true as const }
     },
@@ -1983,7 +2016,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       reports: (owner.snapshot?.reports ?? []).flatMap((r) =>
         typeof r === 'object' && r !== null && visibleMetadata(r) && 'id' in r && typeof r.id === 'string' &&
           /^(?:[a-f0-9]{8}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(r.id)
-          ? [{ id: r.id, title: 'Report', read: 'read' in r && r.read === true }]
+          ? [{ id: r.id, title: 'Report', read: isSnapshotReportRead(r) }]
           : []
       ),
       decisions: [],
@@ -2218,14 +2251,14 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       },
       listReportsAndActions: () => {
         const snap = owner.snapshot as {
-          reports?: Array<{ id?: string; title?: string; read?: boolean }>
+          reports?: Array<{ id?: string; title?: string; read?: boolean; readState?: string }>
           decisions?: Array<{ id?: string; question?: string; tldr?: string; title?: string; from?: string; choices?: Array<{ value: string; label: string }>; recommended?: string | null }>
           schedules?: Array<{ id?: string; name?: string; enabled?: boolean }>
         } | null
         const pendingReminders = reminders().entries.filter((entry) => entry.status === 'pending-confirmation')
         return {
           reports: Array.isArray(snap?.reports)
-            ? snap.reports.filter((r) => typeof r.id === 'string').map((r) => ({ id: r.id!, title: r.title ?? r.id!, read: Boolean(r.read) }))
+            ? snap.reports.filter((r) => typeof r.id === 'string').map((r) => ({ id: r.id!, title: r.title ?? r.id!, read: isSnapshotReportRead(r) }))
             : [],
           decisions: Array.isArray(snap?.decisions)
             ? snap.decisions
@@ -2508,9 +2541,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     request.on('end', () => {
       if (aborted) return
       void (async () => {
-        let body: { input?: unknown; hobkin?: unknown; main?: unknown; turnToken?: unknown; runId?: unknown }
+        let body: { input?: unknown; hobkin?: unknown; main?: unknown; turnToken?: unknown; runId?: unknown; routineToken?: unknown }
         try {
           body = JSON.parse(Buffer.concat(chunks, bytes).toString('utf8')) as typeof body
+          if (!body || typeof body !== 'object' || Array.isArray(body)) throw Error('Expected an object.')
         } catch {
           response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'Invalid JSON body.' }))
           return
@@ -2526,8 +2560,16 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
           response.writeHead(503, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'Browser integration is not ready.' }))
           return
         }
+        // A CLI runId can be a public title. Only an active dispatch credential can select a routine.
+        const grant = typeof body.routineToken === 'string' ? routineBrowserForToken(owner.app, body.routineToken) : undefined
         let agent = '#main'
-        if (body.main === true) {
+        if (body.routineToken !== undefined) {
+          if (!grant || body.main !== undefined || body.hobkin !== undefined || body.turnToken !== undefined || body.runId !== undefined) {
+            response.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'No current routine browser authorization.' }))
+            return
+          }
+          agent = grant.run
+        } else if (body.main === true) {
           agent = '#main'
         } else if (body.hobkin !== undefined) {
           if (typeof body.hobkin !== 'string' || !/^[0-9a-f]{8}$/.test(body.hobkin)) {
@@ -2539,12 +2581,15 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
           const turn = typeof body.turnToken === 'string' && body.turnToken ? owner.app?.hobkins?.turnOf?.(body.turnToken) : null
           if (turn?.run) agent = turn.run
           else if (turn?.id && /^[0-9a-f]{8}$/.test(turn.id)) agent = `hobkin:${turn.id}:0`
-          else if (typeof body.runId === 'string' && body.runId) agent = body.runId
+          else if (typeof body.runId === 'string' && body.runId) {
+            agent = routineBrowserForAgent(owner.app, body.runId) ? '#unassigned' : body.runId
+          }
         }
         const controller = new AbortController()
         response.once('close', () => { if (!response.writableEnded) controller.abort() })
         try {
-          const result = await runtime.callTool('browser_run', body.input ?? {}, { agent, id: randomUUID() }, controller.signal)
+          const signal = grant ? AbortSignal.any([controller.signal, grant.signal]) : controller.signal
+          const result = await runtime.callTool('browser_run', body.input ?? {}, { agent, id: randomUUID() }, signal)
           canvases.refresh()
           response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(
             JSON.stringify({ ok: !result.failed, text: result.text }),
@@ -2705,7 +2750,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       // Whether anything runs could not be told just now: it is asked again next time.
     }
     const code = hostCode(startedAt)
-    if (!shouldRestart({ ...code, kept, busy: !quiet, now: Date.now() })) return
+    if (!shouldRestart({ ...code, kept, busy: !quiet, now: Date.now() }) || !speech.retire()) return
     log(`Restarting to load newer code: ${code.changed} of this host's files changed, and nothing is running.`)
     clearInterval(reload)
     process.kill(process.pid, 'SIGTERM')
@@ -2724,7 +2769,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
         shutdown=true;process.off('SIGCONT',resumeRemote);syncRemoteOwner=undefined;stopRelay();remoteOwner=null
         options.remoteRelay?.close()
         uiDrive.close()
-        confirmSheet?.close()
+        parentPipe?.close()
         questions.close()
         signIn.cancel()
         options.programSignIns?.close()

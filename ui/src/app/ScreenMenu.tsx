@@ -30,7 +30,7 @@ import { useGrids } from './grid-store.ts'
 import { GridGlyph } from './GridGlyph.tsx'
 import { menuItems, namesOf, type Grid } from './grids.ts'
 import { menuLayout, type SecondRow } from './menu-rows.ts'
-import { useRunningAgents, type RunningAgent } from './running-agents.ts'
+import { useAgent, useRunningAgents, type RunningAgent } from './running-agents.ts'
 import { inMenu, screens, type ScreenDefinition, type ScreenId } from './screens.ts'
 import { holdStill, useStill } from './still.ts'
 import { Trail } from './Trail.tsx'
@@ -80,8 +80,8 @@ function secondPieces({ second, canvas, split, drawn }: {
       return (
         <>
           <Agents drawn={drawn} />
-          {/* A durable hobkin's split: its canvas's group after the agents. */}
-          {split ? <CanvasGroup owner={split.owner} canvas={split.canvas} active={false} start={0} /> : null}
+          {/* An agent split: its canvas's group after the agents, noting the owning agent. */}
+          {split ? <CanvasGroup owner={split.owner} agentId={split.agent} canvas={split.canvas} active={false} start={0} /> : null}
         </>
       )
     case 'canvas':
@@ -753,7 +753,7 @@ function CloseButton({ label, index, onClick, canvasAction }: { label: string; i
  * browser, and Close. A page in the shell's browser keeps Reload and Open in the browser in its own bar. The group is
  * the canvas's too: Escape here closes it (`keys.ts`).
  */
-function CanvasGroup({ owner, canvas, active, start }: { owner: string; canvas: CanvasState & { url: string }; active: boolean; start: number }) {
+function CanvasGroup({ owner, agentId, canvas, active, start }: { owner: string; agentId?: string; canvas: CanvasState & { url: string }; active: boolean; start: number }) {
   const hasHost = useHasHost()
   const connected = useHost((state) => state.link === 'open')
   const browser = useShellBrowser()
@@ -769,12 +769,12 @@ function CanvasGroup({ owner, canvas, active, start }: { owner: string; canvas: 
     // place sends it home itself.
     const inCanvas = keyboardInCanvas()
     closeCanvas(owner)
-    if (inCanvas && owner !== MAIN_CANVAS) focusTalk()
+    if (inCanvas && owner !== MAIN_CANVAS) focusTalk(useView.getState().openAgent)
   }
 
   return (
     <CanvasToolbarContext.Provider value={{owner,key:canvasKey(canvas)}}><div data-canvas-controls={owner} data-canvas-kind={kind} data-native-canvas-key={canvasKey(canvas)} className="contents">
-      <CanvasName owner={owner} label={labelFor(canvas.url, canvas.title, kind)} index={start} active={active} />
+      <CanvasName owner={owner} agentId={agentId} label={labelFor(canvas.url, canvas.title, kind)} index={start} active={active} />
       {buttons.map((button, at) => (
         <IconButton key={button.label} label={button.label} icon={button.icon} index={start + 1 + at} onClick={button.onClick} canvasAction={button.label === "Reload" ? "reload" : button.label === "Save" ? "save" : "external"} />
       ))}
@@ -783,16 +783,17 @@ function CanvasGroup({ owner, canvas, active, start }: { owner: string; canvas: 
   )
 }
 
-/** The canvas's name with its icon. On the canvas place it carries the marker. A click puts the keyboard in the canvas. */
-function CanvasName({ owner, label, index, active }: { owner: string; label: string; index: number; active: boolean }) {
+/** The canvas's name with its icon (and owning agent's face in a split). On the canvas place it carries the marker. A click puts the keyboard in the canvas. */
+function CanvasName({ owner, agentId, label, index, active }: { owner: string; agentId?: string; label: string; index: number; active: boolean }) {
   const still = useStill()
+  const agent = useAgent(agentId ?? null)
   return (
     <motion.button
       layout="position"
       transition={spring.pill}
       type="button"
       aria-current={active ? 'page' : undefined}
-      title={label}
+      title={agent ? `${agent.title} · ${label}` : label}
       data-native-canvas-menu="focus"
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => focusBoard(owner)}
@@ -800,7 +801,11 @@ function CanvasName({ owner, label, index, active }: { owner: string; label: str
     >
       {active ? <Marker /> : null}
       <motion.span className="relative flex min-w-0 items-center gap-1.5" {...popIn(index, still)}>
-        <Presentation className="size-3.5 shrink-0" aria-hidden="true" />
+        {agent ? (
+          <AgentHood hue={agent.hue} size={16} mood={agent.mood} asking={Boolean(agent.asks)} working={!agent.waits} />
+        ) : (
+          <Presentation className="size-3.5 shrink-0" aria-hidden="true" />
+        )}
         <span className="truncate">{label}</span>
       </motion.span>
     </motion.button>

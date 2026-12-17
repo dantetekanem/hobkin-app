@@ -1,3 +1,4 @@
+import { appVersion } from '@/lib/build-version.ts'
 import { inMacWindow, updater } from '@/lib/native.ts'
 import type { UpdateSourceState, UpdateWindowAction, UpdateWindowReceipt, UpdateWindowSource } from '#shared/protocol/ui-drive-update.ts'
 import { hostStore, isLive, runCommand } from '@/lib/host/index.ts'
@@ -256,7 +257,7 @@ export function createUpdateWindowDriver(deps: UpdateWindowDeps) {
 }
 
 const packaged = inMacWindow() && import.meta.env?.DEV !== true
-const BUILD_VERSION = typeof __HOBKIN_VERSION__ === 'string' ? __HOBKIN_VERSION__ : 'unknown'
+const BUILD_VERSION = appVersion
 const driveCurrent = createUpdateWindowDriver({
   source: packaged ? 'packaged' : 'source',
   version: BUILD_VERSION,

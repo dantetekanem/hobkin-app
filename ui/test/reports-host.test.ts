@@ -408,3 +408,131 @@ test('a report a catch-up covered arrives read, and one hobkin sends with no rea
   assert.equal(useReports.getState().inbox.read.has(report.id), true)
   assert.equal(useReports.getState().inbox.read.has('local:recap:2'), false)
 })
+
+test('explicit click marks read immediately, avoids duplicate dwell/revisit reads, and upgrades caught-up reports', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const calls: unknown[] = []
+  t.mock.method(HostConnection.prototype, 'command', async (name: Parameters<HostConnection['command']>[0], args: Parameters<HostConnection['command']>[1]) => {
+    calls.push([name, args])
+    return { ok: true }
+  })
+  hello()
+  const other = { ...report, id: 'local:recap:2' }
+  const covered = { ...report, id: 'local:recap:3', readState: 'caught-up' as const }
+  const already = { ...report, id: 'local:recap:4', readState: 'read' as const }
+  snapshot([report, other, covered, already])
+  assert.equal(unreadReportCount(useReports.getState()), 2)
+
+  // Clicking an unread report updates the unread state immediately and persists once.
+  useReports.getState().open(report.id)
+  useReports.getState().markRead(report.id)
+  assert.equal(useReports.getState().inbox.read.has(report.id), true)
+  assert.equal(unreadReportCount(useReports.getState()), 1)
+  await Promise.resolve()
+  assert.deepEqual(calls, [['report.read', { id: report.id, dwellMs: 3000 }]])
+
+  // Intermediate snapshot before the host refresh finishes does not flicker back to unread.
+  snapshot([report, other, covered, already], false)
+  assert.equal(useReports.getState().inbox.read.has(report.id), true)
+  assert.equal(unreadReportCount(useReports.getState()), 1)
+
+  // Mounting the dwell watcher after clicking does not emit a duplicate read after 3s.
+  const stop = watchReportRead(report.id)
+  t.after(stop)
+  t.mock.timers.tick(3000)
+  await Promise.resolve()
+  assert.equal(calls.length, 1)
+
+  // Clicking an already confirmed read report sends nothing.
+  useReports.getState().markRead(already.id)
+  assert.equal(calls.length, 1)
+
+  // Clicking a caught-up report upgrades it to a durable read.
+  useReports.getState().markRead(covered.id)
+  await Promise.resolve()
+  assert.deepEqual(calls.at(-1), ['report.read', { id: covered.id, dwellMs: 3000 }])
+})
+
+test('ReportClickRead: rejected click rolls back unread state and stale home responses never leak', async t => {
+  let rejectFirst!: (error: Error) => void
+  let reportReadCalls = 0
+  t.mock.method(HostConnection.prototype, 'command', (name: Parameters<HostConnection['command']>[0]) => {
+    if (name !== 'report.read') return Promise.resolve({ ok: true })
+    reportReadCalls += 1
+    if (reportReadCalls === 1) return Promise.reject(new Error('refused'))
+    return new Promise((_resolve, reject) => {
+      rejectFirst = reject
+    })
+  })
+  hello('/home-a')
+  snapshot([report])
+  assert.equal(unreadReportCount(useReports.getState()), 1)
+
+  useReports.getState().markRead(report.id)
+  assert.equal(unreadReportCount(useReports.getState()), 0, 'optimistic clear on click')
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(unreadReportCount(useReports.getState()), 1, 'refusal rolls back to unread')
+
+  // Switching homes while a read is in flight clears optimistic marks and ignores late rejections from the old home.
+  useReports.getState().markRead(report.id)
+  assert.equal(unreadReportCount(useReports.getState()), 0)
+  hello('/home-b')
+  snapshot([report])
+  assert.equal(unreadReportCount(useReports.getState()), 1)
+  rejectFirst(new Error('late failure from home-a'))
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(unreadReportCount(useReports.getState()), 1)
+})
+
+test('markAllRead clears all unread reports in sample and live modes, rolls back on refusal, and falls back on an older host', async t => {
+  // Sample mode marks every sample report read locally without calling the host.
+  hostStore.setState((state) => applyLink(state, 'none'))
+  const sampleBefore = unreadReportCount(useReports.getState())
+  assert.ok(sampleBefore > 0)
+  await useReports.getState().markAllRead()
+  assert.equal(unreadReportCount(useReports.getState()), 0)
+
+  const calls: unknown[] = []
+  let mode: 'batch' | 'refuse' | 'old-host' = 'batch'
+  t.mock.method(HostConnection.prototype, 'command', async (name: Parameters<HostConnection['command']>[0], args: Parameters<HostConnection['command']>[1]) => {
+    if (name !== 'report.read' && name !== 'reports.readAll') return { ok: true }
+    calls.push([name, args])
+    if (mode === 'refuse') throw new Error('host refused')
+    if (mode === 'old-host' && name === 'reports.readAll') {
+      throw new Error('There is no command named "reports.readAll".')
+    }
+    return name === 'reports.readAll' ? { marked: 2 } : { ok: true }
+  })
+
+  const second = { ...report, id: 'local:recap:2' }
+  const already = { ...report, id: 'local:recap:3', readState: 'read' as const }
+  hello('/home-1')
+  snapshot([report, second, already])
+  assert.equal(unreadReportCount(useReports.getState()), 2)
+
+  // Refusal rolls back both unread marks cleanly.
+  mode = 'refuse'
+  await useReports.getState().markAllRead()
+  assert.equal(unreadReportCount(useReports.getState()), 2)
+  assert.equal(useReports.getState().markingAllRead, false)
+
+  // Batch command marks all listed unread reports in one RPC.
+  mode = 'batch'
+  calls.length = 0
+  await useReports.getState().markAllRead()
+  assert.deepEqual(calls, [['reports.readAll', { ids: [report.id, second.id] }]])
+  assert.equal(unreadReportCount(useReports.getState()), 0)
+
+  // Older running host without reports.readAll falls back cleanly to per-report report.read calls.
+  hello('/home-2')
+  snapshot([report, second, already])
+  mode = 'old-host'
+  calls.length = 0
+  await useReports.getState().markAllRead()
+  assert.deepEqual(calls, [
+    ['reports.readAll', { ids: [report.id, second.id] }],
+    ['report.read', { id: report.id, dwellMs: 3000 }],
+    ['report.read', { id: second.id, dwellMs: 3000 }],
+  ])
+  assert.equal(unreadReportCount(useReports.getState()), 0)
+})

@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { requestCanvasFocus } from './focus.ts'
+import { PANE_GAP, SMALLEST } from './grids.ts'
 import { arrive, readKeep } from './kept-place.ts'
 import { closeOver, depth, ground, isUnderSettings, toggleIntegrationsOver, togglePageOver, toggleSettingsOver, type Over, type PageUnderSettings } from './overlays.ts'
 import { isPartScreen } from '../integration/screens.ts'
@@ -58,13 +59,46 @@ export function covered({ growth, conversationWidth, settled, chatFocused }: {
   return settled && !chatFocused && growth >= conversationWidth
 }
 
+/** Least width, in pixels, the canvas keeps beside a multi-column grid when the window has room. */
+export const MIN_GRID_CANVAS_WIDTH = 320
+
 /**
- * A durable hobkin's split (040-canvas-board): the right side grows over the chat by the chat and the divider, the
- * page takes that room, and the canvas keeps the right side's usual width beside it.
+ * Min and max width, in pixels, the canvas may take beside a multi-column grid (`columns >= 2`).
+ * Both the canvas and every agent column keep usable width whenever the window has room.
  */
-export function splitSizes(windowWidth: number, conversationWidth: number): { grow: number; pageWidth: number; canvasWidth: number } {
-  const pageWidth = Math.max(0, conversationWidth + DIVIDER_WIDTH)
-  return { grow: pageWidth, pageWidth, canvasWidth: Math.max(0, windowWidth - pageWidth) }
+export function gridCanvasBounds(windowWidth: number, columns: number): { min: number; max: number; even: number } {
+  const total = Math.max(0, windowWidth)
+  const count = Math.max(2, columns)
+  const even = Math.round(total / (count + 1))
+  const min = Math.min(MIN_GRID_CANVAS_WIDTH, Math.floor(total / (count + 1)))
+  const minPages = count * SMALLEST.row + (count - 1) * PANE_GAP
+  const max = Math.max(min, total - minPages)
+  return { min, max, even }
+}
+
+/**
+ * An agent split (`040-canvas-board`, `091-agents-in-a-grid`): the right side grows over the chat by the chat and the
+ * divider (`grow`). With one column of agents, the page side takes that room and the canvas keeps the rest. With two
+ * or more vertical columns (e.g. 2 verticals + canvas = 3 screens), the full window is shared between the columns and
+ * the canvas: evenly (`1 / (columns + 1)` for the canvas) unless resized (`canvasShare`).
+ */
+export function splitSizes(
+  windowWidth: number,
+  conversationWidth: number,
+  columns = 1,
+  canvasShare?: number | null,
+): { grow: number; pageWidth: number; canvasWidth: number } {
+  const grow = Math.max(0, conversationWidth + DIVIDER_WIDTH)
+  if (columns <= 1) {
+    return { grow, pageWidth: grow, canvasWidth: Math.max(0, windowWidth - grow) }
+  }
+  const total = Math.max(0, windowWidth)
+  if (total === 0) return { grow, pageWidth: 0, canvasWidth: 0 }
+  const { min, max } = gridCanvasBounds(total, columns)
+  const defaultShare = 1 / (columns + 1)
+  const wantedShare = typeof canvasShare === 'number' && Number.isFinite(canvasShare) ? canvasShare : defaultShare
+  const canvasWidth = Math.min(max, Math.max(min, Math.round(total * wantedShare)))
+  return { grow, pageWidth: Math.max(0, total - canvasWidth), canvasWidth }
 }
 
 /**
@@ -98,6 +132,8 @@ interface ViewState {
   /** The spotlight (Command+K) is open over the whole window. Not saved either. */
   spotlight: boolean
   conversationWidth: number
+  /** Share of the window width (0..1) given to the canvas beside a multi-column agent grid, or null for equal screens. */
+  gridCanvasShare: number | null
   /** Id of the review open on the canvas, if any. */
   openReview: string | null
   digestId: string | null
@@ -155,6 +191,7 @@ interface ViewState {
   openSpotlight: () => void
   closeSpotlight: () => void
   resizeConversation: (width: number) => void
+  resizeGridCanvas: (share: number | null) => void
   openReviewFor: (reviewId: string) => void
   closeReview: (endDiscussion?: boolean) => void
   /** Shows an agent's canvas while the agents list has the keyboard. Leaving the list undoes it. */
@@ -320,6 +357,7 @@ export const useView = create<ViewState>()(
       veilActive: 0,
       spotlight: false,
       conversationWidth: CONVERSATION_WIDTH.initial,
+      gridCanvasShare: null,
       openReview: null,
       digestId: null,
       trail: [],
@@ -389,6 +427,8 @@ export const useView = create<ViewState>()(
       closeSpotlight: () => set({ spotlight: false }),
       resizeConversation: (width) =>
         set({ conversationWidth: Math.round(Math.min(CONVERSATION_WIDTH.max, Math.max(CONVERSATION_WIDTH.min, width))) }),
+      resizeGridCanvas: (share) =>
+        set({ gridCanvasShare: share === null || !Number.isFinite(share) ? null : Math.min(0.85, Math.max(0.1, share)) }),
       openReviewFor: (openReview) => {
         const view = get()
         // A review opened over a review, or over the Settings opened over one, takes its place: closing it goes back to

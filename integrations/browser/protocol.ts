@@ -3,7 +3,7 @@
  * of each conversation's native Canvas browser.
  */
 
-export interface CanvasRequest { id: string; owner: string; revision: number }
+export interface CanvasRequest { id: string; owner: string; revision: number; url?: string }
 export interface CanvasControl { owner: string; label: string; live: boolean; since: number }
 export type MouseButton = 'left' | 'right' | 'middle'
 export type CanvasAction =
@@ -25,13 +25,26 @@ export type CanvasAction =
 
 export type CanvasClaim = CanvasAction | CanvasAction[]
 
+/** Lease ids are routing handles, never the private credential carried by a routine's CLI. */
+export interface RoutineRequest { lease: string; id: string }
+export type RoutineAction =
+  | { do: 'open'; url: string }
+  | { do: 'close' | 'handoff' | 'screenshot' }
+  | { do: 'click'; on: string }
+  | Extract<CanvasAction, { do: 'read' | 'scroll' | 'select' }>
+export interface RoutineClaim { origins: readonly string[]; step: RoutineAction }
+export interface RoutineResult { text: string; handedOff: boolean }
+
 /** What the window is told. Nothing secret. */
 export interface BrowserState {
+  routine?: { lease: string; id?: string }[]
   navigation?: CanvasRequest[]
   controlling?: CanvasControl[]
 }
 
 export interface BrowserResults {
+  'browser.routine.claim': RoutineClaim | null
+  'browser.routine.finish': null
   'browser.canvas.claim': CanvasClaim | null
   'browser.canvas.finish': null
   'browser.canvas.release': null

@@ -2,10 +2,11 @@ import { create } from 'zustand'
 import { toast } from 'sonner'
 import { withoutNothingNew } from '#shared/reports/nothing-new.ts'
 import { hostStore, runCommand } from '../../lib/host/client.ts'
+import { RESTART_NEEDED } from '../../lib/host/refusal.ts'
 import type { HostState } from '../../lib/host/state.ts'
 import { hasHost } from '../../lib/host/frame.ts'
 import { countsAsRead, type Report } from './report.ts'
-import { createInbox, isUnread, openReport, removeReport, settle, undoRemove, type Inbox, type KindFilter } from './inbox.ts'
+import { createInbox, isUnread, markReportsRead, openReport, readAllReports, removeReport, settle, undoRemove, type Inbox, type KindFilter } from './inbox.ts'
 import { sampleRead, sampleReports } from './sample.ts'
 import { visitReports, watchReportsVisits } from './selection.ts'
 
@@ -36,14 +37,20 @@ interface ReportsState {
   title: string
   /** The report open in the reader, if any. */
   openId: string | null
+  /** True while a batch "Mark all as read" request is in flight. */
+  markingAllRead: boolean
 
   setKind: (kind: KindFilter) => void
   setCategory: (category: string | null) => void
   setRoutine: (routineId: string | null, routineTitle?: string | null) => void
   openForRoutine: (routineId: string, routineTitle?: string) => void
   setTitle: (title: string) => void
-  /** Opens a report locally. The mounted reader records sustained reading separately. */
+  /** Opens a report locally. Programmatic opens rely on reader dwell; explicit user clicks call `markRead`. */
   open: (id: string, completed?: Report) => void
+  /** Records a report read immediately (on explicit user click/open), rolling back if the host refuses. */
+  markRead: (id: string) => void
+  /** Marks every currently listed unread report read, rolling back any report the host refuses. */
+  markAllRead: () => Promise<void>
   close: () => void
   /** Takes a report off the list. It can be brought back until its undo line leaves. */
   remove: (id: string) => void
@@ -63,12 +70,42 @@ let settling: ReturnType<typeof setTimeout> | undefined
 let pending: { id: string; home: string; epoch: number; owner: HostState['owner']; removed: NonNullable<Inbox['removed']> } | null = null
 /** Reports hobkin was told to delete, until its snapshot stops listing them. */
 const deleting = new Set<string>()
+/** Monotonic generation incremented on home change so late responses from an old home are ignored. */
+let homeGeneration = 0
+/** Monotonic token per click/batch read attempt so a superseded failure cannot roll back a newer attempt. */
+let readAttempt = 0
+/** Optimistic/settled reads awaiting confirmation in a host snapshot for the current home. */
+const pendingReads = new Map<string, { token: number; settled: boolean }>()
 const READ_MS = 3000
 
 type ReadTimer = (callback: () => void, delay: number) => () => void
 const scheduleRead: ReadTimer = (callback, delay) => {
   const timer = setTimeout(callback, delay)
   return () => clearTimeout(timer)
+}
+
+function publishedRows(host: HostState): Report[] {
+  return Array.isArray(host.snapshot.reports) ? withoutNothingNew(host.snapshot.reports).filter(isReport) : []
+}
+
+function hostReadInfo(host: HostState, id: string): { listed: boolean; confirmedRead: boolean } {
+  const row = publishedRows(host).find((report) => report.id === id)
+  return { listed: row !== undefined, confirmedRead: row?.readState === 'read' }
+}
+
+function alreadyReadOnHost(host: HostState, id: string): boolean {
+  return pendingReads.has(id) || hostReadInfo(host, id).confirmedRead
+}
+
+function rebuildInboxRead(): void {
+  const current = useReports.getState()
+  if (current.sample || !current.ready) return
+  const rows = publishedRows(hostStore.getState())
+  const read = new Set<string>()
+  for (const report of rows) {
+    if (countsAsRead(report) || pendingReads.has(report.id)) read.add(report.id)
+  }
+  useReports.setState({ inbox: { ...current.inbox, read } })
 }
 
 /** The mounted reader owns this lifetime, not its retained selection after leaving Reports. */
@@ -80,9 +117,10 @@ export function watchReportRead(id: string, schedule: ReadTimer = scheduleRead):
   const start = () => {
     cancelRead()
     const host = hostStore.getState()
-    if (recorded || host.home !== home || host.link !== 'open') return
+    if (recorded || host.home !== home || host.link !== 'open' || alreadyReadOnHost(host, id)) return
     cancelRead = schedule(() => {
-      if (hostStore.getState().home !== home || useReports.getState().openId !== id) return
+      const currentHost = hostStore.getState()
+      if (currentHost.home !== home || useReports.getState().openId !== id || alreadyReadOnHost(currentHost, id)) return
       recorded = true
       void runCommand('report.read', { id, dwellMs: READ_MS }).catch((error: unknown) => {
         recorded = false
@@ -107,9 +145,10 @@ let completedOpen: Report | null = null
 
 /**
  * The Reports screen's state. It outlives the screen, so leaving Reports and coming back finds the same
- * filters and the same open report. The host persists read marks after three seconds; actions stay open.
- * A delete of a real report waits out its undo time, then hobkin deletes it (`report.delete`, which cannot be
- * undone). Until hobkin's snapshot stops listing it, snapshots do not bring it back.
+ * filters and the same open report. Explicit clicks and Mark all as read persist reads immediately with
+ * rollback on host refusal; an automatically opened report records its read after three seconds. Actions
+ * stay open. A delete of a real report waits out its undo time, then hobkin deletes it (`report.delete`,
+ * which cannot be undone). Until hobkin's snapshot stops listing it, snapshots do not bring it back.
  */
 export const useReports = create<ReportsState>()((set, get) => ({
   sample: true,
@@ -122,6 +161,7 @@ export const useReports = create<ReportsState>()((set, get) => ({
   routineTitle: null,
   title: '',
   openId: null,
+  markingAllRead: false,
 
   setKind: (kind) => set({ kind }),
   setCategory: (category) => set({ category }),
@@ -145,8 +185,110 @@ export const useReports = create<ReportsState>()((set, get) => ({
       inbox = { ...inbox, reports: [completed, ...inbox.reports.filter((report) => report.id !== id)] }
     }
     if (!inbox.reports.some((report) => report.id === id)) return
-    // A selection (including the automatic first row) can be a glance. Only samples have no host receipt.
+    // Programmatic/automatic selection (including the first-row visit) does not issue a read receipt.
     set({ openId: id, inbox: get().sample ? openReport(inbox, id) : inbox, selectionRevision: get().selectionRevision + 1 })
+  },
+  markRead: (id) => {
+    const { sample, inbox } = get()
+    if (!inbox.reports.some((report) => report.id === id)) return
+    if (sample) {
+      set({ inbox: openReport(inbox, id) })
+      return
+    }
+    const host = hostStore.getState()
+    if (host.home === null || host.link !== 'open') return
+    const info = hostReadInfo(host, id)
+    if (!info.listed || info.confirmedRead || pendingReads.has(id)) return
+    const gen = homeGeneration
+    const token = ++readAttempt
+    pendingReads.set(id, { token, settled: false })
+    set({ inbox: openReport(get().inbox, id) })
+    void runCommand('report.read', { id, dwellMs: READ_MS }).then(
+      () => {
+        if (homeGeneration !== gen || pendingReads.get(id)?.token !== token) return
+        if (hostReadInfo(hostStore.getState(), id).confirmedRead) pendingReads.delete(id)
+        else pendingReads.set(id, { token, settled: true })
+      },
+      (error: unknown) => {
+        if (homeGeneration !== gen || pendingReads.get(id)?.token !== token) return
+        pendingReads.delete(id)
+        rebuildInboxRead()
+        toast.error(error instanceof Error ? error.message : 'Could not save the report read.')
+      },
+    )
+  },
+  markAllRead: async () => {
+    const { sample, inbox, markingAllRead } = get()
+    if (markingAllRead) return
+    if (sample) {
+      set({ inbox: readAllReports(inbox) })
+      return
+    }
+    const host = hostStore.getState()
+    if (host.home === null || host.link !== 'open') {
+      toast.error('hobkin is not connected, so reports were not marked read.')
+      return
+    }
+    const listed = new Set(publishedRows(host).map((report) => report.id))
+    const targets = inbox.reports
+      .filter((report) => isUnread(inbox, report.id) && listed.has(report.id) && !pendingReads.has(report.id))
+      .map((report) => report.id)
+    if (!targets.length) return
+    const gen = homeGeneration
+    const token = ++readAttempt
+    for (const id of targets) pendingReads.set(id, { token, settled: false })
+    set({ markingAllRead: true, inbox: markReportsRead(get().inbox, targets) })
+    const settleIds = (ids: readonly string[]) => {
+      if (homeGeneration !== gen) return
+      const currentRows = new Map(publishedRows(hostStore.getState()).map((report) => [report.id, report]))
+      for (const id of ids) {
+        if (pendingReads.get(id)?.token !== token) continue
+        if (currentRows.get(id)?.readState === 'read') pendingReads.delete(id)
+        else pendingReads.set(id, { token, settled: true })
+      }
+    }
+    const rollbackIds = (ids: readonly string[]) => {
+      if (homeGeneration !== gen) return
+      let changed = false
+      for (const id of ids) {
+        if (pendingReads.get(id)?.token !== token) continue
+        pendingReads.delete(id)
+        changed = true
+      }
+      if (changed) rebuildInboxRead()
+    }
+    try {
+      await runCommand('reports.readAll', { ids: targets })
+      settleIds(targets)
+    } catch (error: unknown) {
+      if (error instanceof Error && error.message === RESTART_NEEDED) {
+        const settled: string[] = []
+        const failed: string[] = []
+        let firstFailure: unknown = null
+        for (const id of targets) {
+          if (homeGeneration !== gen) return
+          try {
+            await runCommand('report.read', { id, dwellMs: READ_MS })
+            settled.push(id)
+          } catch (itemError: unknown) {
+            failed.push(id)
+            firstFailure ??= itemError
+          }
+        }
+        settleIds(settled)
+        rollbackIds(failed)
+        if (failed.length && homeGeneration === gen) {
+          toast.error(firstFailure instanceof Error ? firstFailure.message : 'Could not mark all reports as read.')
+        }
+      } else {
+        rollbackIds(targets)
+        if (homeGeneration === gen) {
+          toast.error(error instanceof Error ? error.message : 'Could not mark reports as read.')
+        }
+      }
+    } finally {
+      if (homeGeneration === gen) set({ markingAllRead: false })
+    }
   },
   close: () => { completedOpen = null; set({ openId: null, selectionRevision: get().selectionRevision + 1 }) },
   remove: (id) => {
@@ -271,12 +413,23 @@ function syncReports(state: HostState, previous?: HostState): void {
   // Whatever the host sends, a report that found nothing new is no report: not listed, not unread, not counted.
   const reports = Array.isArray(rows) ? withoutNothingNew(rows).filter(isReport) : []
   // Take receipts from the publication before retaining an exact completion body or hiding an undoable deletion.
-  const read = reports.filter(countsAsRead).map(({ id }) => id)
   if (changedHome) {
+    homeGeneration += 1
+    pendingReads.clear()
     completedOpen = null
     pending = null
     deleting.clear()
+  } else if (ready) {
+    const newSession = previous !== undefined && (state.epoch !== previous.epoch || state.owner !== previous.owner)
+    const byId = new Map(reports.map((report) => [report.id, report]))
+    for (const [id, entry] of pendingReads) {
+      const row = byId.get(id)
+      if (!row || row.readState === 'read' || (newSession && entry.settled)) {
+        pendingReads.delete(id)
+      }
+    }
   }
+  const read = reports.filter((report) => countsAsRead(report) || pendingReads.has(report.id)).map(({ id }) => id)
   if (pending && !pendingPublication(pending, state)) pending = null
   if (completedOpen && current.openId === completedOpen.id) {
     const index = reports.findIndex(({ id }) => id === completedOpen!.id)
@@ -295,7 +448,7 @@ function syncReports(state: HostState, previous?: HostState): void {
     ready,
     inbox,
     openId: !changedHome && inbox.reports.some(({ id }) => id === current.openId) ? current.openId : null,
-    ...(changedHome ? { kind: 'all', category: null, routineId: null, routineTitle: null, title: '' } : {}),
+    ...(changedHome ? { kind: 'all', category: null, routineId: null, routineTitle: null, title: '', markingAllRead: false } : {}),
   })
 }
 

@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkHold, logRun, openCheck, scheduleDefinition } from '../src/cli/checks.mjs';
+import { checkHold, checkMemoryTarget, logRun, openCheck, scheduleDefinition } from '../src/cli/checks.mjs';
 
 const DAY = 86400000;
 const schedule = { id: 'mail', title: 'Mail', prompt: 'Check mail.' };
@@ -58,6 +58,50 @@ test('a first run gets an empty memory and a folder to save it in', t => {
   assert.deepEqual(check.memory, { path: join(root, 'checks/mail/memory.md'), text: '', truncated: false });
   assert.deepEqual(check.log, []);
   assert.equal(statSync(join(root, 'checks/mail')).mode & 0o777, 0o700);
+});
+
+test('checking a memory target accepts its exact path and rejects aliases and links', t => {
+  const root = home(t);
+  const { memory: { path: own } } = openCheck(root, 'work.finances.do');
+  const { memory: { path: other } } = openCheck(root, 'work.another.do');
+  const allowed = checkMemoryTarget(root, 'work.finances.do');
+  assert.equal(allowed(own), true, 'first write can create memory');
+  writeFileSync(own, 'Own memory');
+  assert.equal(allowed(own), true, 'an existing regular file can be edited');
+  for (const path of [other, 'memory.md', `${root}/checks/./work.finances.do/memory.md`, `${root}/checks/WORK.FINANCES.DO/memory.md`, `${root}/checks/work.finances.do/log.md`]) {
+    assert.equal(allowed(path), false, path);
+  }
+  assert.equal(checkMemoryTarget(root, '../another'), undefined);
+  writeFileSync(other, 'Other memory');
+  rmSync(own);
+  symlinkSync(other, own);
+  assert.equal(allowed(own), false, 'file symlink');
+  rmSync(own);
+  linkSync(other, own);
+  assert.equal(allowed(own), false, 'hard link');
+  rmSync(join(root, 'checks/work.finances.do'), { recursive: true });
+  symlinkSync(join(root, 'checks/work.another.do'), join(root, 'checks/work.finances.do'));
+  assert.equal(allowed(own), false, 'check directory symlink');
+  assert.equal(readFileSync(other, 'utf8'), 'Other memory');
+});
+
+test('a workflow memory target pins the configured home and does not follow a checks link', t => {
+  const root = home(t), actual = join(root, 'configured'), alias = join(root, 'home'), elsewhere = join(root, 'other');
+  const id = 'weather/forecast';
+  mkdirSync(join(actual, 'checks', id), { recursive: true });
+  mkdirSync(join(elsewhere, id), { recursive: true });
+  mkdirSync(join(elsewhere, 'checks', id), { recursive: true });
+  symlinkSync(actual, alias);
+  const requested = join(alias, 'checks', id, 'memory.md');
+  const allowed = checkMemoryTarget(alias, id);
+  assert.equal(allowed(requested), true);
+  assert.equal(allowed(join(actual, 'checks', id, 'memory.md')), true);
+  rmSync(join(actual, 'checks'), { recursive: true });
+  symlinkSync(elsewhere, join(actual, 'checks'));
+  assert.equal(allowed(requested), false);
+  rmSync(alias);
+  symlinkSync(elsewhere, alias);
+  assert.equal(allowed(requested), false);
 });
 
 test('oversized memory is cut and flagged so it can never break the prompt', t => {

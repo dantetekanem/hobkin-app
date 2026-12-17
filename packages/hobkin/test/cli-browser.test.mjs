@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -81,6 +81,24 @@ test('parseBrowserArgs handles help, batch, raw JSON run, and global options', a
   const fromStdin = await parseBrowserArgs(['run', '-'], Readable.from(['[{"do":"read","what":"text"}]']));
   assert.equal(fromStdin.help, false);
   assert.deepEqual(fromStdin.input, { target: 'canvas', steps: [{ do: 'read', what: 'text' }] });
+});
+
+test('an admitted routine sends only its private dispatch credential, never the title or a personal Canvas selector', async t => {
+  const root = temp();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'client'));
+  writeFileSync(join(root, 'client', 'host.json'), JSON.stringify({ port: 49999, token: 'fixture' }));
+  const env = { HOBKIN_ROUTINE_BROWSER: 'dispatch', HOBKIN_RUN: 'A public title', HOBKIN_TURN: 'unrelated' };
+  const bodies = [];
+  const fetchImpl = async (_url, request) => {
+    bodies.push(JSON.parse(request.body));
+    return Response.json({ ok: true, text: 'Result' });
+  };
+  for (const args of [['read'], ['handoff']]) await runBrowserCommand(root, args, { env, fetchImpl });
+  for (const args of [['--main', 'read'], ['--hobkin', 'abcdef12', 'read'], ['--main', 'toolbar', 'address']]) {
+    await assert.rejects(runBrowserCommand(root, args, { env, fetchImpl }), /routine.*own browser/i);
+  }
+  assert.deepEqual(bodies, ['read', 'handoff'].map(verb => ({ input: { target: 'canvas', do: verb }, routineToken: 'dispatch' })));
 });
 
 test('runBrowserCommand posts authenticated requests to the running host and routes turn tokens', async () => {

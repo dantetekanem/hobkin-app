@@ -103,8 +103,8 @@ test('click the exact Home card, inspect the real committed saved run, and retur
     const selected=(await show()).view.home;assert.equal(selected.selectedCard,second.id)
     const receipt=await ok('home','choose',selected.sections[0].entries[1].actions.find((a:any)=>a.label==='Read report').ref)
     assert.equal(receipt.view.homeChoice.destination,`report:${second.id}`)
-    assert.equal(observe().selection,`reports:${second.id}`);assert.deepEqual(reads(),[])
-    await new Promise<void>((resolve,reject)=>{const timer=setTimeout(()=>{stop();reject(Error('reader dwell missing'))},8000);const stop=store.subscribe(s=>{if(Array.isArray(s.snapshot.reports)&&s.snapshot.reports.some(row=>row.id===second.id&&row.readState==='read')){clearTimeout(timer);stop();resolve()}})})
+    assert.equal(observe().selection,`reports:${second.id}`)
+    await new Promise<void>((resolve,reject)=>{const timer=setTimeout(()=>{stop();reject(Error('click read missing'))},8000);const stop=store.subscribe(s=>{if(Array.isArray(s.snapshot.reports)&&s.snapshot.reports.some(row=>row.id===second.id&&row.readState==='read')){clearTimeout(timer);stop();resolve()}})})
     assert.deepEqual(reads().map(r=>[r.id,r.dwellMs]),[[second.id,3000]])
     assert.equal((await ok('open','report',second.id,'--saved-run')).view.report.part,'saved-run')
     const panel=mounted.container.querySelector('[data-saved-run]')!

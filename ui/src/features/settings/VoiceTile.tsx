@@ -1,5 +1,7 @@
-import { AudioLines, ExternalLink, KeyRound, Sparkles, Trash2 } from 'lucide-react'
+import { AudioLines, ExternalLink, KeyRound, Monitor, Sparkles, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { DICTATION_CAPTURE_FPS, DICTATION_CLEANUP_MINUTES } from '#shared/protocol/ui-settings.ts'
+import { useSettings } from './store.ts'
 import {
   VOICE_NAMES,
   VOICE_PERSONALITY_MAX_CHARS,
@@ -62,6 +64,8 @@ export function VoiceTile() {
   const opRef = useVoice((s) => s.opRef)
   const loadConfig = useVoice((s) => s.loadConfig)
   const saveConfig = useVoice((s) => s.saveConfig)
+  const dictationScreenCapture = useSettings((s) => s.dictationScreenCapture)
+  const setDictationScreenCapture = useSettings((s) => s.setDictationScreenCapture)
 
   const [keyDraft, setKeyDraft] = useState('')
   const [opDraft, setOpDraft] = useState(opRef)
@@ -132,7 +136,7 @@ export function VoiceTile() {
               <Kbd>⌃⌘E</Kbd>
             </div>
             <p className="text-[12.5px] text-muted-foreground">
-              Press <Kbd>⌃⌘E</Kbd> to talk with Gemini Live. To dictate without sending, press <Kbd>⌃⌘V</Kbd> or click the microphone beside your message. Press again to stop.
+              Press <Kbd>⌃⌘E</Kbd> to talk with Gemini Live. To dictate without sending, press <Kbd>⌃⌘V</Kbd> (or <Kbd>⇧⌃⌘V</Kbd> to capture mouse-tracked screenshots alongside your words).
               Dictation runs locally with Hex and Whisper Large v3 Turbo, even when Voice mode is off.
             </p>
           </div>
@@ -318,6 +322,75 @@ export function VoiceTile() {
         </div>
 
         <RemoteVoiceSection />
+
+        {/* Full-width Dictation screen capture settings */}
+        <div className="flex min-w-0 flex-col gap-3 rounded-2xl bg-surface p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Monitor className="size-3.5 text-muted-foreground" aria-hidden="true" />
+              <span className="text-[13px] font-medium">Dictation screen capture</span>
+              <Kbd>⇧⌃⌘V</Kbd>
+            </div>
+            <span className="text-[11.5px] text-muted-foreground">1080p 16:9 WebP · temp folder only</span>
+          </div>
+          <div className="grid grid-cols-2 gap-3 @max-[720px]:grid-cols-1">
+            <div className="flex min-w-0 flex-col gap-2">
+              <span className="text-[12px] font-medium text-muted-foreground">Screenshot rate</span>
+              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Dictation screenshot rate">
+                {DICTATION_CAPTURE_FPS.choices.map((fps) => {
+                  const label = fps === 0.5 ? 'Every 2s (0.5 fps)' : fps === 1 ? 'Every 1s (1 fps)' : '2× / sec (2 fps)'
+                  return (
+                    <button
+                      key={fps}
+                      type="button"
+                      role="radio"
+                      aria-checked={dictationScreenCapture.fps === fps}
+                      data-stop=""
+                      onClick={() => setDictationScreenCapture({ fps })}
+                      className={cn(
+                        'rounded-full border px-3 py-1 text-[12px] font-medium transition-colors',
+                        dictationScreenCapture.fps === fps
+                          ? 'border-foreground/30 bg-foreground text-background'
+                          : 'border-border bg-background text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+            <div className="flex min-w-0 flex-col gap-2">
+              <span className="text-[12px] font-medium text-muted-foreground">Auto-cleanup</span>
+              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Dictation capture auto-cleanup">
+                {DICTATION_CLEANUP_MINUTES.choices.map((minutes) => {
+                  const label = minutes < 60 ? `${minutes} min` : minutes === 60 ? '1 hour' : `${minutes / 60} hours`
+                  return (
+                    <button
+                      key={minutes}
+                      type="button"
+                      role="radio"
+                      aria-checked={dictationScreenCapture.cleanupMinutes === minutes}
+                      data-stop=""
+                      onClick={() => setDictationScreenCapture({ cleanupMinutes: minutes })}
+                      className={cn(
+                        'rounded-full border px-3 py-1 text-[12px] font-medium transition-colors',
+                        dictationScreenCapture.cleanupMinutes === minutes
+                          ? 'border-foreground/30 bg-foreground text-background'
+                          : 'border-border bg-background text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      {label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
+          <p className="text-[11.5px] text-muted-foreground">
+            Saves mouse-tracked screenshots and <code className="text-[11px]">metadata.txt</code> in macOS temp storage (excluded from backups) and deletes finished captures automatically after the retention window.
+          </p>
+        </div>
 
         {/* Full-width Session transcripts toggle */}
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-2xl bg-surface p-4">

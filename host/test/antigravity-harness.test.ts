@@ -16,15 +16,17 @@ import {
   type AntigravityChild,
   type AntigravityHarnessOptions,
   type AntigravityHarnessRequest,
+  type AntigravityHarnessResult,
 } from '../src/antigravity/harness.ts'
 
 /** Writes an executable fake `agy` script speaking ACP v1 JSON-RPC 2.0 over stdio. */
-function makeFakeAgy(dir: string, logFile: string): string {
+function makeFakeAgy(dir: string, logFile: string, permissionRequests: { sessionId?: string; path: string; content: string; before?: string }[] = []): string {
   const script = join(dir, 'fake-agy')
   const js = `#!/usr/bin/env node
 const fs = require('node:fs');
 const readline = require('node:readline');
 const logFile = ${JSON.stringify(logFile)};
+const permissionRequests = ${JSON.stringify(permissionRequests)};
 const log = (entry) => fs.appendFileSync(logFile, JSON.stringify({ pid: process.pid, argv: process.argv.slice(2), ...entry }) + '\\n');
 const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\\n');
 
@@ -33,12 +35,37 @@ let currentModel = 'gemini-4-neon';
 let currentEffort = 'medium';
 let pendingCancel = null;
 let activeSteerable = null;
+let permissionPrompt = null;
+let nextPermission = 0;
+const askPermission = () => {
+  const request = permissionRequests[nextPermission];
+  send({ jsonrpc: '2.0', id: 'permission-' + nextPermission, method: 'session/request_permission', params: {
+    sessionId: request.sessionId || sessionId,
+    toolCall: { toolCallId: 'file-' + nextPermission, kind: 'edit',
+      name: request.before === undefined ? 'write_to_file' : 'replace_file_content',
+      rawInput: request.before === undefined
+        ? { TargetFile: request.path, CodeContent: request.content, Overwrite: true, Append: false, Description: 'Write a note' }
+        : { TargetFile: request.path, TargetContent: request.before, ReplacementContent: request.content, StartLine: 1, EndLine: 1, AllowMultiple: false },
+      locations: [{ path: request.path }] },
+    options: [{ optionId: 'always', kind: 'allow_always' }, { optionId: 'once', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }],
+  } });
+};
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on('line', (line) => {
   if (!line.trim()) return;
   const msg = JSON.parse(line);
-  log({ method: msg.method, id: msg.id, params: msg.params });
+  log({ method: msg.method, id: msg.id, params: msg.params, outcome: msg.result?.outcome });
+
+  if (permissionPrompt !== null && msg.id === 'permission-' + nextPermission && msg.result?.outcome) {
+    const { path, content, before } = permissionRequests[nextPermission++];
+    if (msg.result.outcome.optionId === 'once') {
+      fs.writeFileSync(path, before === undefined ? content : fs.readFileSync(path, 'utf8').replace(before, content));
+    }
+    if (nextPermission < permissionRequests.length) askPermission();
+    else send({ jsonrpc: '2.0', id: permissionPrompt, result: { stopReason: 'end_turn' } });
+    return;
+  }
 
   if (msg.method === 'initialize') {
     send({
@@ -133,6 +160,11 @@ rl.on('line', (line) => {
   }
 
   if (msg.method === 'session/prompt') {
+    if (permissionRequests.length) {
+      permissionPrompt = msg.id;
+      askPermission();
+      return;
+    }
     const text = (msg.params.prompt || []).map((b) => b.text || '').join(' ');
 
     // Simulate real agy acp concurrent session/prompt steering:
@@ -265,6 +297,59 @@ rl.on('line', (line) => {
   chmodSync(script, 0o755)
   return script
 }
+
+test('Antigravity Work writes its assigned PR note and edits its check memory without a question', async (t) => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-agy-permissions-')))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const logFile = join(home, 'rpc.jsonl')
+  const scheduleId = 'work.finances.do'
+  const checkFolder = join(home, 'checks', scheduleId)
+  const notesFolder = join(home, 'work', 'finances', 'prs')
+  mkdirSync(checkFolder, { recursive: true })
+  mkdirSync(notesFolder, { recursive: true })
+  const own = join(checkFolder, 'memory.md')
+  const note = join(notesFolder, 'd32623.md')
+  const other = join(notesFolder, 'dec234.md')
+  writeFileSync(own, 'Before')
+  writeFileSync(other, 'Other item')
+  const agy = makeFakeAgy(home, logFile, [
+    { path: note, content: '# Skipping a weekly goal step fails when the next day is a break\n' },
+    { path: own, before: 'Before', content: 'Checkpoint' },
+    { path: other, content: 'Not mine' },
+    { sessionId: 'different-session', path: own, content: 'Not my session' },
+  ])
+  const controller = new AbortController()
+  const admission = { id: 'work:finances:do:fixture', harnessId: 'agy-work-fixture', kind: 'background', status: 'running', scheduleId,
+    work: { lane: 'do', slug: 'finances', item: 'd32623', descriptionItem: 'd32623' } }
+  type Turn = (request: AntigravityHarnessRequest & { purpose: string }, options?: AntigravityHarnessOptions) => Promise<AntigravityHarnessResult>
+  const app = new HobkinApplication() as HobkinApplication & { ownedHarness(run: Turn): Turn }
+  Object.assign(app, { config: {}, runTitle: () => undefined, runtime: {
+    directory: home,
+    runIndex: async () => ({ runs: { [admission.id]: admission } }),
+    active: new Map([[admission.id, { request: admission, admitted: true, controller }]]),
+    ownedLifecycle: { register: () => ({ cancel: async () => {} }) },
+    bindHarness() {},
+  } })
+  const asks: string[] = []
+  const run = app.ownedHarness((request, options) => runAntigravityHarness(request, options ?? {}, {
+    agy, settings: { ...ANTIGRAVITY_DEFAULTS, permissions: 'ask' }, title: 'Finances fixture', directions: '',
+    ask: async ({ question }) => { asks.push(question); return 'deny' },
+  }))
+  const result = await run({ id: admission.harnessId, purpose: 'work-do', cwd: home, prompt: 'Record the fix.',
+    sessionFile: join(home, 'turn.jsonl'), signal: controller.signal })
+  assert.equal(result.status, 'completed', result.error)
+  const replies = readFileSync(logFile, 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(line => line.outcome)
+  assert.deepEqual(replies.map(line => [line.id, line.outcome]), [
+    ['permission-0', { outcome: 'selected', optionId: 'once' }],
+    ['permission-1', { outcome: 'selected', optionId: 'once' }],
+    ['permission-2', { outcome: 'selected', optionId: 'deny' }],
+    ['permission-3', { outcome: 'selected', optionId: 'deny' }],
+  ])
+  assert.deepEqual(asks, [`Change ${other}?`, `Change ${own}?`])
+  assert.equal(readFileSync(own, 'utf8'), 'Checkpoint')
+  assert.match(readFileSync(note, 'utf8'), /next day is a break/)
+  assert.equal(readFileSync(other, 'utf8'), 'Other item')
+})
 
 test('runAntigravityHarness runs bypassed durable turns, reuses warm ACP session, and preserves cache on cold resume', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'hobkin-agy-harness-'))

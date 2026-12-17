@@ -14,7 +14,8 @@ import { agentDraftOf, changeAgentDraft } from '../src/features/work/use-agent-d
 import { VoiceAudioEngine } from '../src/features/voice/audio.ts'
 import { Dictation, insertSpeech } from '../src/features/voice/dictation.ts'
 import { BackgroundDictation, DictationButton } from '../src/features/voice/DictationButton.tsx'
-import { toggleDictation, useDictation } from '../src/features/voice/dictation-window.ts'
+import { resolveDictation, setScreenCaptureBackendForTest, toggleDictation, toggleDictationScreenCapture, useDictation } from '../src/features/voice/dictation-window.ts'
+import { screenCapturesOf, takeScreenCaptures, useScreenCaptures } from '../src/features/voice/screen-capture.ts'
 import { useChat } from '../src/features/chat/chat-store.ts'
 import { localVoiceAgent, prepareVoiceForReload, resolveVoiceHostAddress, restoreVoiceAfterReload, useVoice } from '../src/features/voice/store.ts'
 import { clearCachedHostAddress, getCachedHostAddress, getLiveHostAddress, hostStore, startHostConnection } from '../src/lib/host/client.ts'
@@ -675,11 +676,13 @@ test('trusted V and the mic keep dictating into the original draft across screen
     assert.equal(toggleDictation(agent, 'native', page), true)
     await phase('recording')
     for (let i = 0; i < 25; ++i) Context.latest.frame(0.1)
-    hostStore.setState({ epoch: hostStore.getState().epoch + 1 })
+    hostStore.setState({ home: '/different-home' })
     assert.equal(f.tracks[3]!.stopped, 1)
-    assert.equal(useDictation.getState().phase, 'idle')
+    await phase('retry')
     assert.equal(agentDraftOf(agent), 'Edited Write this.')
-    assert.deepEqual(requests.slice(4), ['HEAD', 'HEAD'], 'a changed host cannot receive the old recording')
+    assert.deepEqual(requests.slice(4), ['HEAD', 'HEAD'], 'a changed home cannot receive the old recording')
+    resolveDictation(agent, 'discard')
+    hostStore.setState({ home })
 
     assert.equal(toggleDictation(agent, 'native', page), true)
     await phase('recording')
@@ -699,7 +702,129 @@ test('trusted V and the mic keep dictating into the original draft across screen
   } finally {
     releaseText(); release(); await main?.closed
     server.close(); changeAgentDraft(agent, '')
-    useDictation.setState({ target: null, phase: 'idle' }, true)
+    useDictation.setState({ target: null, phase: 'idle', screenCapture: false, screenCaptureId: null, armedScreenCapture: {} }, true)
+    useVoice.setState(prior, true); hostStore.setState(host, true); useView.setState(view, true); useChat.setState(chat, true)
+    Socket.made = []; restore.reverse().forEach(undo => undo()); f.restore()
+  }
+})
+
+test('Shift+Ctrl+Cmd+V and composer toggle drive screen-captured dictation, mid-recording pause/resume, finalize, and discard', async () => {
+  const f = audioFixture(), storage = memoryStorage(), home = '/fixture/home'
+  const id = '1234abcd', agent = `hobkin:${id}`
+  const server = createServer((req, res) => {
+    if (req.method === 'HEAD') return void res.writeHead(204).end()
+    req.resume()
+    req.once('end', () => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ text: 'Look at this panel.' })))
+  })
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+  const port = (server.address() as { port: number }).port
+  const address = { url: `ws://127.0.0.1:${port}`, token: 'sc-token' }
+  const restore = [override(globalThis, 'location', new URL(`http://localhost/?host=${port}`)), override(globalThis, 'sessionStorage', storage),
+    override(globalThis, 'WebSocket', Socket), override(globalThis, '__HOBKIN_HOST__', () => address)]
+  const prior = useVoice.getState(), host = hostStore.getState(), view = useView.getState(), chat = useChat.getState()
+  const events = Object.assign(new EventTarget(), { hidden: false })
+  const win = Object.assign(new EventTarget(), { requestAnimationFrame: (fn: FrameRequestCallback) => (fn(0), 0) })
+  const input = {
+    value: '', selectionStart: 0, selectionEnd: 0, readOnly: false, disabled: false, scrollHeight: 0, scrollTop: 0,
+    getClientRects: () => [{}], closest: () => null, matches: () => false, setSelectionRange() {},
+  }
+  const page = Object.assign(events, {
+    activeElement: null, defaultView: win,
+    querySelector: (selector: string) => selector.startsWith('textarea[data-dictation=') ? input : null,
+    querySelectorAll: () => [],
+  }) as unknown as Document
+  const phase = (expected: string) => new Promise<void>(done => {
+    if (useDictation.getState().phase === expected) return done()
+    const off = useDictation.subscribe(state => { if (state.phase === expected) { off(); done() } })
+  })
+
+  const ops: string[] = []
+  let seq = 0
+  let failPermission = false
+  setScreenCaptureBackendForTest({
+    supported: () => true,
+    syncCleanup: (minutes) => { ops.push(`cleanup:${minutes}`) },
+    start: async (fps, offsetMs) => {
+      if (failPermission) throw Error('PERMISSION_DENIED: Screen Recording permission is required')
+      const capId = `20261217-091022-0000000${++seq}`
+      ops.push(`start:${capId}:${fps}:${offsetMs}`)
+      return { id: capId, dir: `/tmp/${capId}`, framesDir: `/tmp/${capId}/screenshots`, fps }
+    },
+    pause: async (capId) => {
+      ops.push(`pause:${capId}`)
+      return { id: capId, active: true, paused: true, frameCount: 3, limitReached: false, lastError: null }
+    },
+    resume: async (capId, fps) => {
+      ops.push(`resume:${capId}:${fps}`)
+      return { id: capId, active: true, paused: false, frameCount: 3, limitReached: false, lastError: null }
+    },
+    finalize: async (capId, segments, durationMs) => {
+      ops.push(`finalize:${capId}:${segments.length}:${durationMs}`)
+      return { id: capId, metadataPath: `/tmp/${capId}/metadata.txt`, framesDir: `/tmp/${capId}/screenshots`, frameCount: 5, durationMs, limitReached: false }
+    },
+    release: (capId, deleteNow) => { ops.push(`release:${capId}:${deleteNow}`) },
+  })
+
+  const release = startHostConnection()
+  let main: Socket | undefined
+  try {
+    await new Promise<void>(done => setImmediate(done))
+    main = Socket.made.at(-1)!
+    await main.open()
+    main.receive({ type: 'hello', home, protocol: 1, owner: { state: 'live' } })
+    const hobkin = { id, title: 'Screen agent', cwd: '/fixture', engine: { kind: 'tier', tier: 'mid' }, state: 'waiting', turns: 0,
+      run: null, last: null, waiting: null, createdAt: '' } as const
+    hostStore.setState({ snapshotReady: true, snapshot: { connection: 'connected', hobkins: [hobkin] } })
+    useView.setState({ screen: 'agent', openAgent: agent, veil: null, spotlight: false })
+    useVoice.setState({ open: false, enabled: false })
+    changeAgentDraft(agent, '')
+
+    // 1. Shift+Ctrl+Cmd+V starts with screen capture ON, second Shift+Ctrl+Cmd+V pauses/resumes, Ctrl+Cmd+V stops and attaches chip.
+    assert.equal(toggleDictation(agent, 'native', page, { screenCapture: true }), true)
+    await phase('recording')
+    assert.equal(useDictation.getState().screenCapture, true)
+    assert.equal(toggleDictation(agent, 'native', page, { screenCapture: true }), true)
+    await new Promise<void>(done => setTimeout(done, 10))
+    assert.equal(useDictation.getState().phase, 'recording', 'Shift+Ctrl+Cmd+V pauses screen capture without stopping dictation')
+    assert.equal(useDictation.getState().screenCapture, false)
+    assert.equal(toggleDictation(agent, 'native', page, { screenCapture: true }), true)
+    await new Promise<void>(done => setTimeout(done, 10))
+    assert.equal(useDictation.getState().screenCapture, true)
+    for (let i = 0; i < 12; ++i) Context.latest.frame(0.1)
+    assert.equal(toggleDictation(agent, 'native', page, { screenCapture: false }), true)
+    await phase('idle')
+    const attached = screenCapturesOf(useScreenCaptures.getState(), agent)
+    assert.equal(attached.length, 1)
+    assert.equal(attached[0]!.frameCount, 5)
+    assert.equal(screenCapturesOf(useScreenCaptures.getState(), 'main').length, 0)
+    takeScreenCaptures(agent)
+
+    // 2. Pre-recording composer toggle arms normal Ctrl+Cmd+V once, then resets back to false.
+    assert.equal(toggleDictationScreenCapture(agent, { isTrusted: true }), true)
+    assert.equal(useDictation.getState().armedScreenCapture[agent], true)
+    assert.equal(toggleDictation(agent, 'native', page), true)
+    await phase('recording')
+    assert.equal(useDictation.getState().armedScreenCapture[agent], undefined, 'armed toggle resets so next Ctrl+Cmd+V defaults to false')
+    assert.equal(useDictation.getState().screenCapture, true)
+    win.dispatchEvent(new Event('pagehide'))
+    await phase('idle')
+    await new Promise<void>(done => setTimeout(done, 10))
+    assert.ok(ops.some(op => op.startsWith('release:20261217-091022-00000002:true')), 'discard immediately deletes capture')
+
+    // 3. Permission denied degrades cleanly to audio-only dictation with a clear notice.
+    failPermission = true
+    assert.equal(toggleDictation(agent, 'native', page, { screenCapture: true }), true)
+    await phase('recording')
+    assert.equal(useDictation.getState().screenCapture, false)
+    assert.match(useDictation.getState().screenCaptureNotice ?? '', /Screen Recording permission/)
+    assert.equal(toggleDictation(agent, 'native', page), true)
+    await phase('idle')
+  } finally {
+    setScreenCaptureBackendForTest(null)
+    takeScreenCaptures(agent); takeScreenCaptures('main')
+    release(); await main?.closed
+    server.close(); changeAgentDraft(agent, '')
+    useDictation.setState({ target: null, phase: 'idle', screenCapture: false, screenCaptureId: null, armedScreenCapture: {} }, true)
     useVoice.setState(prior, true); hostStore.setState(host, true); useView.setState(view, true); useChat.setState(chat, true)
     Socket.made = []; restore.reverse().forEach(undo => undo()); f.restore()
   }

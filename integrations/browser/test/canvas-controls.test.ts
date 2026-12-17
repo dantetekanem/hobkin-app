@@ -64,10 +64,11 @@ function fixture(extraButtonCount = 0) {
   const extraButtons = Array.from({ length: extraButtonCount }, (_, i) => field(`Item ${i} ${'x'.repeat(150)}`, 'button'))
   const allContext = [...controls, gameCanvas, ...extraButtons]
 
+  const scopes = new Map<string, object>()
   const document: Record<string, unknown> = {
     title: 'Example Form',
     activeElement: null,
-    querySelector: (sel: string) => sel === '#last-section' ? { querySelectorAll: (q: string) => q === '*' ? [] : extraButtons.slice(-1) } : null,
+    querySelector: (sel: string) => scopes.get(sel) ?? (sel === '#last-section' ? { querySelectorAll: (q: string) => q === '*' ? [] : extraButtons.slice(-1) } : null),
     querySelectorAll: (sel: string) => (sel === '*' ? [] : sel === 'canvas' ? [gameCanvas] : sel.includes('canvas') ? allContext : controls),
     getElementById: (id: string) => overlays.get(id) ?? null,
     elementFromPoint: () => done,
@@ -105,10 +106,13 @@ function fixture(extraButtonCount = 0) {
       display: el.style?.display ?? 'block',
       visibility: el.style?.visibility ?? 'visible',
       opacity: el.style?.opacity ?? '1',
+      cursor: el.style?.cursor ?? 'auto',
+      pointerEvents: el.style?.pointerEvents ?? 'auto',
     }),
     innerWidth: 100,
     innerHeight: 100,
     location: new URL(url),
+    URL,
     Event,
     InputEvent: Event,
     KeyboardEvent: Event,
@@ -119,6 +123,8 @@ function fixture(extraButtonCount = 0) {
   })
   return {
     run: (step: Record<string, unknown>) => act(step, url),
+    field,
+    scopes,
     title,
     select,
     email,
@@ -129,6 +135,112 @@ function fixture(extraButtonCount = 0) {
     overlays,
   }
 }
+
+test('the visible label is the ref for a visually hidden checkbox and reports the checkbox state', () => {
+  const page = fixture()
+  const input = page.field('3 Beds', 'input', 'checkbox', {
+    nodeType: 1,
+    getBoundingClientRect: () => ({ left: -1000, top: 0, right: -999, bottom: 1, width: 1, height: 1 }),
+  })
+  const label = page.field('3 Beds', 'label', '', {
+    nodeType: 1,
+    control: input,
+    click() { page.events.push('label activation'); input.checked = !input.checked },
+  })
+  Object.assign(input, { labels: [label] })
+  const children = [input, label]
+  page.scopes.set('#filters', page.field('Filters', 'section', '', {
+    nodeType: 1,
+    childNodes: children,
+    querySelectorAll: (query: string) => query === '*' ? [] : children,
+    contains: (el: object) => children.some(child => child === el),
+  }))
+  const read = () => page.run({ do: 'read', within: '#filters' }) as string
+  const first = read()
+  const ref = first.match(/(e\d+) checkbox "3 Beds" \[not checked\] @\(35,20\)/)?.[1]
+  assert.ok(ref, first)
+  assert.equal(first.match(/checkbox "3 Beds"/g)?.length, 1)
+  assert.equal(page.run({ do: '__bg_pointer', kind: 'click', on: ref }), 'Clicked the canvas control.')
+  assert.deepEqual(page.events.filter(e => e === 'label activation'), ['label activation'])
+  assert.match(read(), new RegExp(`${ref} checkbox "3 Beds" \\[checked[,\\]]`))
+  const full = page.run({ do: 'read', what: 'all', within: '#filters' }) as string
+  assert.equal(full.match(/checkbox "3 Beds"/g)?.length, 1)
+  assert.match(full, new RegExp(`${ref} checkbox "3 Beds" \\[checked[,\\]]`))
+  input.disabled = true
+  assert.match(read(), /\[checked, disabled[,\]]/)
+  assert.throws(() => page.run({ do: '__bg_pointer', kind: 'click', on: ref }), /disabled/)
+  assert.equal(input.checked, true)
+})
+
+test('visible gallery tiles and controls have refs; obscured and stale refs cannot click', () => {
+  const page = fixture()
+  let opened = false
+  let covered = false
+  const tile = page.field('+ 22 Photos', 'div', '', {
+    style: { cursor: 'pointer' },
+    click() { opened = true },
+    getRootNode: () => ({ elementFromPoint: (): unknown => covered ? {} : tile }),
+  })
+  const nextStyle = { cursor: 'pointer' }
+  const next = page.field('Next photo', 'span', '', { style: nextStyle })
+  const art = page.field('Decorative image', 'img')
+  const preview = page.field('', 'figure', '', {
+    style: { cursor: 'pointer' }, querySelectorAll: () => [page.field('Front yard', 'img', '', { alt: 'Front yard' })],
+  })
+  page.scopes.set('#gallery', { querySelectorAll: (query: string) => query === '*' ? [] : [tile, preview, art] })
+  page.scopes.set('#lightbox', { querySelectorAll: (query: string) => query === '*' ? [] : opened ? [next] : [] })
+  const gallery = page.run({ do: 'read', within: '#gallery' }) as string
+  const tileRef = gallery.match(/(e\d+) clickable "\+ 22 Photos"/)?.[1]
+  assert.ok(tileRef, gallery)
+  assert.match(gallery, /e\d+ clickable "Front yard"/)
+  assert.doesNotMatch(gallery, /e\d+ .*Decorative image/)
+  covered = true
+  assert.throws(() => page.run({ do: '__bg_pointer', on: tileRef }), /covered/)
+  assert.equal(opened, false)
+  covered = false
+  page.run({ do: '__bg_pointer', on: tileRef })
+  assert.equal(opened, true)
+  const lightbox = page.run({ do: 'read', within: '#lightbox' }) as string
+  const nextRef = lightbox.match(/(e\d+) clickable "Next photo"/)?.[1]
+  assert.ok(nextRef, lightbox)
+  assert.throws(() => page.run({ do: '__bg_pointer', on: tileRef }), /No visible control/)
+  page.run({ do: '__bg_pointer', on: nextRef })
+  assert.ok(page.events.includes('Next photo:click'))
+  nextStyle.cursor = 'auto'
+  assert.throws(() => page.run({ do: '__bg_pointer', on: nextRef }), /no longer clickable/)
+})
+
+test('full read shows only safe sources of loaded rendered photos, including inside controls', () => {
+  const page = fixture()
+  const photo = (name: string, currentSrc: string, extra: Record<string, unknown> = {}) => page.field(name, 'img', '', {
+    nodeType: 1, currentSrc, complete: true, naturalWidth: 1280,
+    attrs: { alt: name, 'data-src': 'https://cdn.example.org/hidden-original.jpg' }, ...extra,
+  })
+  const exterior = photo('Front', 'https://cdn.example.org/front.jpg')
+  const tile = page.field('View front', 'button', '', {
+    nodeType: 1, childNodes: [exterior], querySelectorAll: () => [exterior],
+  })
+  const secret = photo('Signed photo', 'https://cdn.example.org/signed.jpg?token=private')
+  const userinfo = photo('Credential URL', 'https://user:private@cdn.example.org/private.jpg')
+  const inline = photo('Inline photo', 'data:image/png;base64,private')
+  const privateHost = photo('Internal photo', 'https://127.0.0.1/private.jpg')
+  const unloaded = photo('Unloaded photo', 'https://cdn.example.org/unloaded.jpg', { complete: false })
+  const offscreen = photo('Offscreen photo', 'https://cdn.example.org/offscreen.jpg', {
+    getBoundingClientRect: () => ({ left: 150, top: 10, right: 200, bottom: 30, width: 50, height: 20 }),
+  })
+  const hidden = page.field('Hidden slide', 'div', '', {
+    nodeType: 1, style: { opacity: '0' }, childNodes: [photo('Hidden photo', 'https://cdn.example.org/hidden.jpg')],
+  })
+  const children = [tile, secret, userinfo, inline, privateHost, unloaded, offscreen, hidden]
+  page.scopes.set('#photos', page.field('Gallery', 'section', '', {
+    nodeType: 1, childNodes: children, querySelectorAll: (query: string) => query === '*' ? [] : children,
+  }))
+  const full = page.run({ do: 'read', what: 'all', within: '#photos' }) as string
+  assert.match(full, /img "Front" src="https:\/\/cdn\.example\.org\/front\.jpg"/)
+  assert.deepEqual(full.match(/src="[^"]+"/g), ['src="https://cdn.example.org/front.jpg"'])
+  assert.doesNotMatch(full, /(?:https?:\/\/|data:).*private|hidden-original/)
+  assert.doesNotMatch(page.run({ do: 'read', within: '#photos' }) as string, /front\.jpg/)
+})
 
 test('edit and select the controls in the last read document; only the file control can be hit for an upload', () => {
   const page = fixture()
@@ -169,6 +281,9 @@ test('a default read is bounded text with stable clickable refs; a scoped read r
   assert.doesNotMatch(first, /Item 199 /)
   assert.equal(page.run({ do: 'read' }), first)
   assert.deepEqual(JSON.parse(page.run({ do: 'click', on: 'e1' }) as string), [0.35, 0.2])
+  const lastShown = [...first.matchAll(/^e(\d+) /gm)].at(-1)?.[1]
+  assert.ok(lastShown)
+  assert.throws(() => page.run({ do: '__bg_pointer', on: `e${Number(lastShown) + 1}` }), /No visible control/)
   const narrowed = page.run({ do: 'read', within: '#last-section' }) as string
   const lastRef = narrowed.match(/(e\d+) button "Item 199 /)?.[1]
   assert.ok(lastRef)

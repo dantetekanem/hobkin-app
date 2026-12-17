@@ -109,9 +109,11 @@ export function focusQuoteBox(target: string): void {
   else document.querySelector<HTMLElement>(agentInputOf(target))?.focus({ preventScroll: true })
 }
 
-/** Puts the keyboard in the talk box of the durable hobkin's page on screen. False when there is none. */
-export function focusTalk(): boolean {
-  const box = activeCanvasScreen()?.querySelector<HTMLElement>('[data-agent-input]')
+/** Puts the keyboard in the talk box of the open agent's page on screen (or `agent`'s pane in a grid). False when there is none. */
+export function focusTalk(agent?: string | null): boolean {
+  const section = activeCanvasScreen()
+  const box = (agent ? section?.querySelector<HTMLElement>(agentInputOf(agent)) : null)
+    ?? section?.querySelector<HTMLElement>('[data-agent-input]')
   box?.focus({ preventScroll: true })
   return Boolean(box)
 }

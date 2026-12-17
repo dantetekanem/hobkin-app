@@ -1,3 +1,4 @@
+import { reloadWhenSafe } from '@/lib/window-updates.ts'
 import { useReducedMotion } from 'motion/react'
 import { createContext, useContext, type ReactNode } from 'react'
 import { useStore } from 'zustand'
@@ -32,7 +33,7 @@ const holder = globalThis as { __hobkinReviewMemory?: { store: ReviewMemoryStore
 const kept = holder.__hobkinReviewMemory
 const fresh = !kept || kept.made !== createReviewMemory
 const reloading = import.meta.hot != null && fresh && typeof document !== 'undefined' && document.querySelector('[data-rv-root]') != null
-if (reloading) location.reload()
+if (reloading) reloadWhenSafe()
 
 /** What the reviewer left in every review, kept across reloads. */
 export const reviewMemory: ReviewMemoryStore = kept && (!fresh || reloading) ? kept.store : keepMemory()

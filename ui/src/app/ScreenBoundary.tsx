@@ -1,3 +1,4 @@
+import { reloadWhenSafe } from '@/lib/window-updates.ts'
 import { Component, Fragment, type ErrorInfo, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button.tsx'
 import { loadFailed } from './lazy-screen.ts'
@@ -83,7 +84,7 @@ export class ScreenBoundary extends Component<{ children: ReactNode; of?: string
           <p className="font-mono text-[12px] break-words text-muted-foreground">{this.state.message}</p>
           {this.state.where.length ? <p className="font-mono text-[12px] break-words text-muted-foreground">in {this.state.where.join(' › ')}</p> : null}
           <div className="flex gap-2">
-            {this.state.reload ? <Button onClick={() => location.reload()}>Reload</Button> : <Button onClick={this.tryAgain}>Try again</Button>}
+            {this.state.reload ? <Button onClick={reloadWhenSafe}>Reload</Button> : <Button onClick={this.tryAgain}>Try again</Button>}
             <Button
               variant="outline"
               onClick={() => {

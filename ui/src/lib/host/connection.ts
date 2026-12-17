@@ -3,6 +3,7 @@ import { PROTOCOL_VERSION, READS_PARAM, type ClientMessage, type CommandFailure,
 import { isUiDriveAction, UI_DRIVE_TIMEOUT_MS, type UiDriveAction, type UiDriveReceipt, type UiDriveRequest } from '#shared/protocol/ui-drive.ts'
 import { isPreOwnerSetupAction, preOwnerSetupEpoch } from '#shared/protocol/setup-admission.ts'
 import type { OwnerState } from '#shared/protocol/messages.ts'
+import type { BlogIllustrationResult } from '#shared/protocol/blog-illustration.ts'
 import type { SignInState } from '#shared/protocol/signin.ts'
 import type { UiDriveResult } from '../../app/ui-drive.ts'
 import type { Link } from './state.ts'
@@ -198,6 +199,41 @@ export class HostConnection {
     if (!this.socket) return false
     this.socket.send(JSON.stringify(message))
     return true
+  }
+
+  /** Waits for the existing result packet, but submits only through the private native bridge. Never resends. */
+  waitForBlogIllustration(id: string, submit: () => Promise<void>, timeoutMs = 30_000): Promise<BlogIllustrationResult> {
+    return this.waitForNativeResult(id, submit, 'Illustration start unconfirmed. Check Agents before retrying.', timeoutMs).then(value => {
+      if (value && typeof value === 'object' && 'id' in value && typeof value.id === 'string' && /^[a-f0-9]{8}$/u.test(value.id) &&
+          'run' in value && value.run === `hobkin:${value.id}:1`) return { id: value.id, run: value.run }
+      throw new CommandError('disconnected', 'Illustration start unconfirmed. Check Agents before retrying.', true)
+    })
+  }
+
+  waitForNativeResult(id: string, submit: () => Promise<void>, unconfirmed: string, timeoutMs: number): Promise<unknown> {
+    if (!this.getLiveHostAddress() || this.waiting.has(id)) {
+      return Promise.reject(new CommandError('disconnected', 'Not submitted: no available connection to hobkin.'))
+    }
+    return new Promise((resolve, reject) => {
+      const uncertain = () => new CommandError('disconnected', unconfirmed, true)
+      const fail = (error: Error) => { clearTimeout(timer); reject(error) }
+      const abandon = () => {
+        if (this.waiting.get(id) !== waiting) return
+        this.waiting.delete(id)
+        fail(uncertain())
+      }
+      const waiting: Waiting = {
+        resolve: (value) => {
+          clearTimeout(timer)
+          resolve(value)
+        },
+        reject: fail,
+      }
+      const timer = setTimeout(abandon, timeoutMs)
+      this.waiting.set(id, waiting)
+      // Register first: the result can arrive before the native send acknowledgment.
+      try { void submit().catch(abandon) } catch { abandon() }
+    })
   }
 
   /** Runs a command in the host. Rejects with the host's reason, or at once when there is no connection. */

@@ -22,7 +22,7 @@ Install hobkin from https://github.com/dantetekanem/hobkin-app on this Mac and s
    Check `bun --version`, `rustc -V` and `cargo -V` in this shell. Use the tools already on PATH
    if they match. For anything missing or the wrong version, use an approved installer or ask me for
    the managed package. Don't install a version manager. Once the checks pass, run `bun run bootstrap`.
-3. Run `bun run tauri dev` in the foreground in the current shell. The first build takes a few minutes.
+3. Run `bun run tauri dev` in the foreground in the current shell. The first build takes a few minutes. UI saves reload once speech and unsaved drafts are clear. Native changes take effect the next time you build and open the app; the native dev watcher cannot safely restart a recording window.
    Don't open or copy Terminal, add anything to the Dock, create a launcher, or run hobkin in the background.
    If you can't keep a foreground command attached, stop and give me the command to run myself.
 4. When the hobkin window opens, tell me to follow its setup there. Don't sign in to anything for me.

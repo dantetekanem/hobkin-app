@@ -27,8 +27,10 @@ import { HobkinScreen } from '@/features/hobkins/HobkinScreen.tsx'
 import { useVoice } from '@/features/voice/store.ts'
 import { NotWiredYet } from './NotWiredYet.tsx'
 import { AgentDragLayer } from './AgentDragLayer.tsx'
-import { Divider } from './Divider.tsx'
+import { Divider, GridCanvasDivider } from './Divider.tsx'
 import { dragLeft, useDragEdge } from './drag-edge.ts'
+import { useShownGrid } from './grid-store.ts'
+import { columnsOf } from './grids.ts'
 import { useKeptPlace } from './kept-place.ts'
 import { keepAgentPreview } from './keep-agent.ts'
 import { ScreenBoundary } from './ScreenBoundary.tsx'
@@ -214,6 +216,9 @@ export function Canvas() {
   const View = needsModel ? SignInScreen : page ?? WorkScreen
   const splitNow = useSplit()
   const split = needsModel ? null : splitNow
+  const shownGrid = useShownGrid()
+  const gridColumns = columnsOf(shownGrid)
+  const multiColumnSplit = split !== null && gridColumns > 1
   // A review with its own agent open beside it covers the chat the way a split does: the agent takes the chat's place,
   // inside the review's screen, and the review the rest (086-review-rework).
   const besideReview = useAgentBesideReview() && !needsModel
@@ -227,8 +232,8 @@ export function Canvas() {
   useCanvasPlace({ covered: grow > 0, split: split ? { owner: split.owner, revision: split.canvas.revision } : null })
   const growth = useGrowth(splitting, enteringAgent, still, motionOf)
   const pageInset = usePageInset(enteringAgent, split !== null, sizes.canvasWidth, still)
-  // While the split grows the right side over the chat, what floats over the canvas moves back by as much.
-  const shift = splitting ? grow : 0
+  // Single-column splits keep the floating menu over the wide right canvas; multi-column splits (e.g. 2 verticals + canvas = 3 screens) center it across the full window.
+  const shift = splitting && !multiColumnSplit ? grow : 0
   const dragEdge = useDragEdge((state) => state.edge)
   // Each agent has a key of its own, which focus and the keys go by. The agents share one section, though: moving from
   // one agent to the next, a durable hobkin or a run, keeps the canvas and its controls in place, and only the agent's
@@ -269,14 +274,18 @@ export function Canvas() {
         transition={growth}
       />
       {/* Keep the grip at the visible seam, above the panes, including when an agent's canvas covers the sidebar. */}
-      {grow === 0 || split ? <Divider style={{ right: split ? sizes.canvasWidth : '100%' }} /> : null}
+      {multiColumnSplit ? (
+        <GridCanvasDivider columns={gridColumns} canvasWidth={sizes.canvasWidth} />
+      ) : grow === 0 || split ? (
+        <Divider style={{ right: split ? sizes.canvasWidth : '100%' }} />
+      ) : null}
       {needsModel ? null : <ScreenMenu shift={shift} transition={growth} />}
       {/* Every page starts at the same height under the menu and the trail, whatever the menu shows (screen-layout.ts). */}
       {/* The right side itself: an agent's navigator opens over 95% of it (SubagentActivity.tsx). */}
       <div data-canvas-surface className="relative grid h-full overflow-hidden rounded-l-[26px] bg-surface shadow-float" style={PAGE_START}>
-        {/* A durable hobkin's canvas in its split, drawn before the screens. */}
+        {/* An agent's canvas in its split (single agent or grid), drawn before the screens. */}
         <AnimatePresence initial={false}>
-          {split ? <CanvasPane key="split" owner={split.owner} width={sizes.canvasWidth} /> : null}
+          {split ? <CanvasPane key="split" split={split} width={sizes.canvasWidth} /> : null}
         </AnimatePresence>
         <AnimatePresence initial={false} custom={travelOf}>
           <motion.section

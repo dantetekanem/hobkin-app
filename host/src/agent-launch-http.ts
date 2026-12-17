@@ -37,8 +37,8 @@ export interface AgentLaunchSeat {
   canPinRemote?: boolean
   /** Private hash of the exact worker endpoint. Never serialized in a public plan. */
   pinPlacement?: (binding: AgentLaunchBinding, target: PoolTarget) => string | null
-  /** Canonical ordinary-agent command; pin the launch to the supplied plan and check signal at native admission. */
-  start: (args: AgentLaunchArgs, binding: Binding, plan: AgentLaunchPlan, placementPin: string | undefined, signal: AbortSignal) => Promise<CommandResults['hobkin.start']> | CommandResults['hobkin.start']
+  /** Canonical ordinary-agent command. A private native caller may further pin the folder identity at dispatch. */
+  start: (args: AgentLaunchArgs, binding: Binding, plan: AgentLaunchPlan, placementPin: string | undefined, signal: AbortSignal, assertPlacement?: () => void) => Promise<CommandResults['hobkin.start']> | CommandResults['hobkin.start']
   userHome?: string
 }
 const statuses = { invalid: 400, forbidden: 403, unauthorized: 401, 'wrong-home-or-unavailable': 409, refused: 409, conflict: 409, indeterminate: 503 } as const

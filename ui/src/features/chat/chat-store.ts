@@ -11,6 +11,7 @@ import { executionKey, executionTargets, type ExecutionControl } from '../work/a
 import { runExecution, useExecution } from '../work/store.ts'
 import { useReportReply, withRoutineReference } from '@/features/reports/reply.ts'
 import { restoreQuotes, takeQuotes, withQuotes } from '@/features/selection/quotes.ts'
+import { confirmSentScreenCaptures, restoreScreenCaptures, screenCapturesOf, takeScreenCaptures, useScreenCaptures } from '@/features/voice/screen-capture.ts'
 import { draftReducer, emptyDraft, storedDraft, type DraftAction, type DraftState } from './draft.ts'
 import { attachImages, forgetPreviews as forget, releaseImages } from './image-uploads.ts'
 import { emptyOutbox, settleOutbox, settleStored, type Outbox, type OutboxEntry } from './outbox.ts'
@@ -124,9 +125,9 @@ const retainsAttachment = (draft: DraftState, id: string) =>
   draft.attachments.some((attachment) => attachment.id === id) ||
   draft.kept.some((entry) => entry.attachments.some((attachment) => attachment.id === id))
 
-/** Whether the draft can go: it has words or an image, and hobkin holds every image. */
-export const canSendDraft = ({ text, attachments }: Pick<DraftState, 'text' | 'attachments'>): boolean =>
-  (text.trim().length > 0 || attachments.length > 0) && attachments.every(({ handle }) => handle !== undefined)
+/** Whether the draft can go: it has words, an image, or a screen capture, and hobkin holds every image. */
+export const canSendDraft = ({ text, attachments, hasScreenCapture = false }: Pick<DraftState, 'text' | 'attachments'> & { hasScreenCapture?: boolean }): boolean =>
+  (text.trim().length > 0 || attachments.length > 0 || hasScreenCapture) && attachments.every(({ handle }) => handle !== undefined)
 
 /**
  * Sends the draft, or plain `message` without touching the draft, as the chat store's `send` and `sendDuring` do. During a turn it
@@ -142,10 +143,11 @@ async function sendWith(message: string | undefined, during: SendDuring | undefi
     else runChatLogin({ args: login.args, clearText: text })
     return false
   }
-  if (!canSendDraft({ text, attachments })) return false
+  const pendingCaptures = plain ? [] : screenCapturesOf(useScreenCaptures.getState(), 'main')
+  if (!canSendDraft({ text, attachments, hasScreenCapture: pendingCaptures.length > 0 })) return false
 
   // A command written out with what follows it, such as "/feedback the list flickers", runs as that command.
-  const command = plain || attachments.length ? null : slashCommandIn(text.trim(), useChat.getState().commands)
+  const command = plain || attachments.length || pendingCaptures.length ? null : slashCommandIn(text.trim(), useChat.getState().commands)
   if (command) {
     useChat.getState().change({ type: 'sent' })
     useChat.getState().runCommand(command.name, command.args)
@@ -159,6 +161,9 @@ async function sendWith(message: string | undefined, during: SendDuring | undefi
   if (report) useReportReply.getState().clear()
   // The slices the user chose to comment on go first, as quotes, once (094-selection-comments).
   const quotes = plain ? [] : takeQuotes('main')
+  const captures = plain ? [] : takeScreenCaptures('main')
+  const captureIds = captures.map((capture) => capture.id)
+  const captureFrames = captures.reduce((total, capture) => total + capture.frameCount, 0)
   const quoted = withQuotes(quotes, words)
   // A routine goes as a line before the words, since hobkin's `about` only knows reports. The chat shows it as "About ...".
   const routine = report?.kind === 'routine' && report.file
@@ -173,6 +178,7 @@ async function sendWith(message: string | undefined, during: SendDuring | undefi
     id: ++sends,
     text: sentText,
     images: images.length,
+    ...(captureFrames > 0 ? { screenCaptureFrames: captureFrames } : {}),
     at: Date.now(),
     accepted: false,
     ...(about ? { about } : {}),
@@ -183,11 +189,19 @@ async function sendWith(message: string | undefined, during: SendDuring | undefi
   const attached = item ? { item } : report && !routine ? { report: report.id } : {}
   // When the user sent it goes along, to a host that takes it, and the reply's first words are timed from then.
   const measure = firstWord.sent(entry.at, hostStore.getState())
-  const args = { ...(sentText ? { text: sentText } : {}), ...(images.length ? { images } : {}), ...attached, ...(during ? { during } : {}), ...sentAtArg(hostStore.getState(), entry.at) }
+  const args = {
+    ...(sentText ? { text: sentText } : {}),
+    ...(images.length ? { images } : {}),
+    ...(captureIds.length ? { screenCaptures: captureIds } : {}),
+    ...attached,
+    ...(during ? { during } : {}),
+    ...sentAtArg(hostStore.getState(), entry.at),
+  }
   return runCommand('conversation.send', args).then(
     (said) => {
       firstWord.accepted(measure, said)
       forget(attachments)
+      confirmSentScreenCaptures(captures)
       // hobkin took it. It stays on screen, without the queued mark, until the stored conversation shows it. The
       // screen may still show hobkin idle from before it took it, so only a stored copy takes the row away here.
       // Whether it waits for a turn is now hobkin's word: one that started its own turn joins the conversation.
@@ -203,6 +217,7 @@ async function sendWith(message: string | undefined, during: SendDuring | undefi
       // A message that did not go takes its report back, unless another one was chosen meanwhile, and its quotes.
       if (report && !useReportReply.getState().report) useReportReply.getState().attach(report)
       restoreQuotes('main', quotes)
+      restoreScreenCaptures('main', captures)
       useChat.setState(({ draft, outbox }) => ({
         outbox: { ...outbox, entries: outbox.entries.filter((sent) => sent.id !== entry.id) },
         draft: plain ? draft : draftReducer(draft, { type: 'restored', text, attachments }),

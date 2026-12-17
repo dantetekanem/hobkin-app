@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createInbox, openReport } from '../src/features/reports/inbox.ts'
+import { createInbox, openReport, readAllReports } from '../src/features/reports/inbox.ts'
 import type { Report } from '../src/features/reports/report.ts'
 
 const reports: Report[] = ['a', 'b'].map(id => ({ id, title: id, body: '', outcome: 'completed' }))
@@ -15,6 +15,9 @@ test('ReportRead: every bounded read transition agrees with the inbox', () => {
       assert.deepEqual(openReport(inbox, id).read, expected)
       assert.deepEqual(inbox.read, new Set(initial))
     }
+    const inbox = createInbox(reports, initial)
+    assert.deepEqual(readAllReports(inbox).read, new Set(['a', 'b']))
+    assert.deepEqual(inbox.read, new Set(initial))
   }
 })
 

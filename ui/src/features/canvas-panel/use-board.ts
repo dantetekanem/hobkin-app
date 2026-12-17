@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useState } from 'react'
 import { CANVAS_CLOSED, MAIN_CANVAS, type CanvasState } from '#shared/protocol/canvas.ts'
 import { useGrids } from '@/app/grid-store.ts'
-import { gridOf } from '@/app/grids.ts'
+import { agentsOf, columnsOf, gridOf } from '@/app/grids.ts'
 import { useStill } from '@/app/still.ts'
 import { splitSizes, useView } from '@/app/view-store.ts'
 import { useHasHost, useHost } from '@/lib/host/index.ts'
-import { agentCanvasOwner, splitOwner, windowCanvas } from './rules.ts'
-import { useCanvasBoards } from './store.ts'
+import { splitCandidates, splitOwner, windowCanvas, type SplitCandidate } from './rules.ts'
+import { useCanvasBoards, type Board } from './store.ts'
 
 /**
  * What the views read of each canvas: straight from the host's state, with the window's own part (`store.ts`) over it.
  * Each canvas is its owner's: `main` for the main hobkin's, a durable hobkin's id for its own.
  */
+
+const EMPTY_BOARDS: Record<string, Board> = {}
 
 /** `owner`'s canvas as the window shows it (`windowCanvas`), or null while the host has not said. A window with no host at all knows it is closed. */
 export function useBoard(owner: string | null): CanvasState | null {
@@ -30,30 +32,73 @@ export function useBoard(owner: string | null): CanvasState | null {
   }, [owner, host, closed, dev, hasHost])
 }
 
-/** The agent whose page is on screen, if its canvas is open. Never while it shares the screen with others (091). */
-export function useSplit(): { owner: string; canvas: CanvasState & { url: string } } | null {
-  const screen = useView((view) => view.screen)
-  const openAgent = useView((view) => view.openAgent)
-  const sharing = useGrids((state) => gridOf(state.grids, openAgent) !== null)
-  const id = screen === 'agent' && !sharing ? agentCanvasOwner(openAgent) : null
-  const canvas = useBoard(id)
-  return useMemo(() => {
-    const owner = splitOwner({ screen, openAgent, sharing }, () => canvas)
-    if (!owner || !canvas?.url) return null
-    return { owner, canvas: { ...canvas, url: canvas.url } }
-  }, [screen, openAgent, sharing, canvas])
+/** The active agent split beside the agent screen (alone or sharing a grid). */
+export interface ActiveSplit {
+  /** Canvas owner (`hobkin` id or `session-...` owner). */
+  owner: string
+  /** Window agent id (`hobkin:<id>` or `session:<name>`) currently using this canvas. */
+  agent: string
+  /** Open canvas state for `owner`. */
+  canvas: CanvasState & { url: string }
+  /** All on-screen agents that currently have an open canvas, in grid order. */
+  candidates: readonly SplitCandidate[]
+  /** True while the agent screen is displaying a multi-agent grid. */
+  inGrid: boolean
 }
 
-/** The split's sizes now, from the window's width as it is resized and the chat's width. */
+/**
+ * The agent split currently open beside the agent screen, whether one agent shows alone or several share a grid.
+ * Notes which agent owns the canvas and lists all grid agents with open canvases so the user can see and switch them.
+ */
+export function useSplit(): ActiveSplit | null {
+  const screen = useView((view) => view.screen)
+  const openAgent = useView((view) => view.openAgent)
+  const grid = useGrids((state) => (screen === 'agent' ? gridOf(state.grids, openAgent) : null))
+  const canvases = useHost((state) => (screen === 'agent' ? state.canvases : null))
+  const boards = useCanvasBoards((state) => (screen === 'agent' ? state.boards : EMPTY_BOARDS))
+  const preferredOwner = useCanvasBoards((state) => state.preferredSplitOwner)
+  const hasHost = useHasHost()
+
+  return useMemo(() => {
+    if (screen !== 'agent') return null
+    const gridAgents = grid ? agentsOf(grid) : null
+    const canvasOf = (owner: string): CanvasState | null => {
+      const host = canvases ? (canvases[owner] ?? CANVAS_CLOSED) : null
+      return windowCanvas(host, { closed: boards[owner]?.closed ?? null, dev: null }) ?? (hasHost ? null : CANVAS_CLOSED)
+    }
+    const view = { screen, openAgent, gridAgents, preferredOwner }
+    const candidates = splitCandidates(view, canvasOf)
+    const owner = splitOwner(view, canvasOf)
+    if (!owner) return null
+    const active = candidates.find((candidate) => candidate.owner === owner)
+    if (!active) return null
+    return {
+      owner: active.owner,
+      agent: active.agent,
+      canvas: active.canvas,
+      candidates,
+      inGrid: grid !== null,
+    }
+  }, [screen, openAgent, grid, canvases, boards, preferredOwner, hasHost])
+}
+
+/** The split's sizes now, from the window's width, the chat's width, and the active grid's column count. */
 export function useSplitSizes(): ReturnType<typeof splitSizes> {
   const conversationWidth = useView((view) => view.conversationWidth)
+  const gridCanvasShare = useView((view) => view.gridCanvasShare)
+  const screen = useView((view) => view.screen)
+  const openAgent = useView((view) => view.openAgent)
+  const columns = useGrids((state) => columnsOf(screen === 'agent' ? gridOf(state.grids, openAgent) : null))
   const [width, setWidth] = useState(() => (typeof innerWidth === 'number' ? innerWidth : 0))
   useEffect(() => {
     const resize = () => setWidth(innerWidth)
     addEventListener('resize', resize)
     return () => removeEventListener('resize', resize)
   }, [])
-  return useMemo(() => splitSizes(width, conversationWidth), [width, conversationWidth])
+  return useMemo(
+    () => splitSizes(width, conversationWidth, columns, gridCanvasShare),
+    [width, conversationWidth, columns, gridCanvasShare],
+  )
 }
 
 /**

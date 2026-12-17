@@ -5,7 +5,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -13,6 +13,7 @@ use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, RunEvent, Wry, WindowEvent};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
+mod app_nap;
 mod backdrop;
 mod browser;
 mod bun_runtime;
@@ -21,6 +22,8 @@ mod composer_shortcut;
 mod host_file;
 mod login_path;
 mod notices;
+mod screen_capture;
+mod speech_updates;
 mod updates;
 
 // Only an open agent page registers a receiver. The native monitor can then route a real
@@ -28,7 +31,8 @@ mod updates;
 static AGENT_END_KEY: Mutex<Option<tauri::ipc::Channel<()>>> = Mutex::new(None);
 // Main window registers a receiver so Control+Command+E toggles Voice Mode even when a child browser webview has focus.
 static VOICE_TOGGLE_KEY: Mutex<Option<tauri::ipc::Channel<()>>> = Mutex::new(None);
-static AGENT_VOICE_KEY: Mutex<Option<tauri::ipc::Channel<()>>> = Mutex::new(None);
+// Payload carries whether Shift was held (true = Shift+Ctrl+Cmd+V with screen capture; false = Ctrl+Cmd+V).
+static AGENT_VOICE_KEY: Mutex<Option<tauri::ipc::Channel<bool>>> = Mutex::new(None);
 
 #[tauri::command]
 fn agent_end_key(webview: tauri::Webview, receiver: Option<tauri::ipc::JavaScriptChannelId>) -> Result<(), String> {
@@ -103,6 +107,7 @@ async fn hobkin_window(webview: tauri::Webview, op: NativeWindowOp, enabled: Opt
 
 /// The port a host started with `--dev` listens on. The development UI asks it for the host's address.
 const DEV_PORT: u16 = 5188;
+const DEV_UI_PORT: u16 = 5187;
 
 /// The host this app started, if it started one. hobkin runs inside it, with all its background work:
 /// routines, checks, agents and memory, as in the terminal app.
@@ -128,9 +133,38 @@ fn approve_work_start(webview: tauri::Webview, id: String, revision: String) -> 
     browser::from_main(&webview)?;
     let focused = webview.window().is_focused().map_err(|error| error.to_string())?;
     let frame = start_frame(focused, &id, &revision)?;
-    let host = webview.state::<Host>();
-    let mut child = host.0.try_lock().map_err(|_| "Work host unavailable.")?;
-    let pipe = child.as_mut().and_then(|child| child.stdin.as_mut()).ok_or("No Work host.")?;
+    write_host_frame(webview.app_handle(), &frame)
+}
+
+fn illustration_frame(focused: bool, id: &str, epoch: &str, submitted_at: u64, request: &str) -> Result<String, String> {
+    // Reuse the native confirmation frame's strict identifier and focus check, but keep receipt kinds separate.
+    start_frame(focused, id, epoch)?;
+    if request.len() > 12_288 || !request.starts_with("/illustrate ") {
+        return Err("Invalid blog illustration request.".into());
+    }
+    let body = serde_json::json!({ "id": id, "epoch": epoch, "submittedAt": submitted_at, "request": request });
+    Ok(format!("illustrate:{body}\n"))
+}
+
+#[tauri::command]
+fn launch_blog_illustration(webview: tauri::Webview, id: String, epoch: String, submitted_at: u64, request: String) -> Result<(), String> {
+    browser::from_main(&webview)?;
+    let url = webview.url().map_err(|error| error.to_string())?;
+    let internal = matches!((url.scheme(), url.host_str(), url.port()), ("tauri", Some("localhost"), None));
+    let development = cfg!(debug_assertions)
+        && matches!((url.scheme(), url.host_str(), url.port()), ("http", Some("127.0.0.1"), Some(DEV_UI_PORT)));
+    if !internal && !development {
+        return Err("Only Hobkin’s own Chat can start an illustration.".into());
+    }
+    let focused = webview.window().is_focused().map_err(|error| error.to_string())?;
+    let frame = illustration_frame(focused, &id, &epoch, submitted_at, &request)?;
+    write_host_frame(webview.app_handle(), &frame)
+}
+
+fn write_host_frame<R: tauri::Runtime>(app: &AppHandle<R>, frame: &str) -> Result<(), String> {
+    let host = app.state::<Host>();
+    let mut child = host.0.lock().map_err(|_| "Hobkin host unavailable.")?;
+    let pipe = child.as_mut().and_then(|child| child.stdin.as_mut()).ok_or("No app-owned Hobkin host.")?;
     pipe.write_all(frame.as_bytes()).map_err(|error| error.to_string())
 }
 
@@ -420,13 +454,20 @@ pub fn run() {
                 }
             }
         })
-        // Reopens the window at the size, position and maximized state it was last left in.
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        // Reopens the main window at the size, position and maximized state it was last left in.
+        // Background canvas and routine browser windows stay unmanaged so they never pop visible on create.
+        .plugin(tauri_plugin_window_state::Builder::default().with_filter(|label| label == browser::MAIN).build())
         // The Mac's notifications for what needs the user (037-notifications).
         .plugin(tauri_plugin_notification::init())
         .manage(Host(Mutex::new(None)))
+        .manage(app_nap::AppNapGuard::begin(
+            "Hobkin background Canvas and routine browser dispatch",
+        ))
         .manage(browser::Browser::default())
+        .manage(browser::background::BackgroundBrowsers::default())
         .manage(updates::Ready::default())
+        .manage(speech_updates::SpeechUpdates::default())
+        .manage(Arc::new(screen_capture::ScreenCaptures::default()))
         // The window's own commands: what this shell offers, what is behind the page (052), notifications, the canvas's
         // browser (036-canvas-browser), where the host is, and updates. Each answers the main window's webview only.
         .invoke_handler(tauri::generate_handler![
@@ -435,6 +476,7 @@ pub fn run() {
             voice_toggle_key,
             hobkin_window,
             approve_work_start,
+            launch_blog_illustration,
             browser::shell_features,
             backdrop::window_backdrop,
             browser::browser_open,
@@ -443,6 +485,11 @@ pub fn run() {
             browser::navigation::browser_canvas_clear_visual,
             browser::navigation::browser_onepassword_list,
             browser::navigation::browser_onepassword_fill,
+            browser::background::browser_canvas_background_action,
+            browser::background::browser_canvas_background_batch,
+            browser::background::browser_canvas_background_close,
+            browser::background::browser_routine_step,
+            browser::background::browser_routine_close,
             browser::browser_place,
             browser::browser_navigate,
             browser::browser_back,
@@ -453,6 +500,17 @@ pub fn run() {
             notices::notice_permission,
             notices::notice_send,
             host_file::host_address,
+            screen_capture::screen_capture_permission,
+            screen_capture::screen_capture_request_permission,
+            screen_capture::screen_capture_start,
+            screen_capture::screen_capture_pause,
+            screen_capture::screen_capture_resume,
+            screen_capture::screen_capture_status,
+            screen_capture::screen_capture_finalize,
+            screen_capture::screen_capture_release_draft,
+            screen_capture::screen_capture_set_cleanup,
+            screen_capture::screen_capture_cleanup_now,
+            speech_updates::speech_capture,
             updates::update_status,
             updates::update_restart,
         ])
@@ -462,7 +520,11 @@ pub fn run() {
                 *AGENT_END_KEY.lock().unwrap() = None;
                 *AGENT_VOICE_KEY.lock().unwrap() = None;
                 *VOICE_TOGGLE_KEY.lock().unwrap() = None;
+                webview.state::<Arc<screen_capture::ScreenCaptures>>().page_changed();
                 let app = webview.app_handle().clone();
+                for id in webview.state::<speech_updates::SpeechUpdates>().page_changed() {
+                    let _ = write_host_frame(&app, &format!("speech:end:{id}\n"));
+                }
                 tauri::async_runtime::spawn(async move { browser::close(&app) });
             }
         })
@@ -471,6 +533,7 @@ pub fn run() {
             let child = start_host(app.handle());
             *app.state::<Host>().0.lock().unwrap() = child;
             keep_host(app.handle().clone());
+            app.state::<Arc<screen_capture::ScreenCaptures>>().start_sweeper();
             notices::open_on_click(app.handle());
             updates::start(app.handle());
             // Escape in a page in the canvas's browser closes the canvas, though the page has the keys (040-canvas-board).
@@ -489,13 +552,13 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| match event {
-            // Closing the window keeps hobkin working in the background. Quitting the app stops it.
-            WindowEvent::CloseRequested { api, .. } => {
+            // Closing the main window keeps hobkin working in the background; secondary/handed-off windows close normally.
+            WindowEvent::CloseRequested { api, .. } if window.label() == browser::MAIN => {
                 let _ = window.hide();
                 api.prevent_close();
             }
-            // Where the window is and how big is written as it changes, not only when the app quits.
-            WindowEvent::Moved(_) | WindowEvent::Resized(_) => keep_window_place(window.app_handle()),
+            // Where the main window is and how big is written as it changes, not only when the app quits.
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) if window.label() == browser::MAIN => keep_window_place(window.app_handle()),
             // The window in front means you are here: hobkin's notifications leave Notification Center (037-notifications).
             WindowEvent::Focused(true) if window.label() == browser::MAIN => notices::clear_delivered(),
             _ => {}
@@ -513,6 +576,8 @@ pub fn run() {
             }
         }
         RunEvent::Exit => {
+            app.state::<Arc<screen_capture::ScreenCaptures>>().shutdown();
+            app.state::<app_nap::AppNapGuard>().end();
             if let Some(mut child) = app.state::<Host>().0.lock().unwrap().take() {
                 stop_host(&mut child);
             }
@@ -537,6 +602,21 @@ mod tests {
         assert!(start_frame(true, id, "").is_err());
         assert!(start_frame(true, &id.replace('-', "\n"), revision).is_err());
         assert_eq!(start_frame(true, id, revision).unwrap(), format!("start:{id}:{revision}\n"));
+    }
+
+    #[test]
+    fn native_illustration_requires_focus_and_keeps_multiline_brief_in_one_frame() {
+        let id = "1beaa132-1833-48ce-a655-0b66fd65cf82";
+        let epoch = "a0744bb7-504e-4a0d-94fe-c8804e5260d9";
+        let request = "/illustrate /blog :: cover\nstart:a:b";
+        assert!(illustration_frame(false, id, epoch, 42, request).is_err());
+        assert!(illustration_frame(true, id, "other owner", 42, request).is_err());
+        assert!(illustration_frame(true, id, epoch, 42, "start Antigravity").is_err());
+        let framed = illustration_frame(true, id, epoch, 42, request).unwrap();
+        assert_eq!(framed.lines().count(), 1);
+        let body: serde_json::Value = serde_json::from_str(framed.strip_prefix("illustrate:").unwrap()).unwrap();
+        assert_eq!(body["request"], request);
+        assert_eq!(body["epoch"], epoch);
     }
 
     #[test]

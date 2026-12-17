@@ -70,6 +70,7 @@ const MAX_REASON_LENGTH = 500;
 const looksThatWrite = ['study', 'bugs', 'improvements', 'guide'];
 // The looks that write a code project's run guide (`run-guide.mjs`).
 const looksThatWriteTheGuide = ['study', 'guide'];
+const looksThatWriteProjectNotes = ['study', 'goal', 'bugs', 'improvements', 'ideas', 'state-machines'];
 // Nothing else gives a run a deadline, and a run that has hung holds its worker for good.
 const QUIET_MS = HOUR_MS;
 const QUIET_REASON = 'It went quiet for an hour.';
@@ -902,6 +903,8 @@ export class WorkDirector {
       ...(focus === 'state-machines' ? this.bindingOfTier('max', 'xhigh') : this.bindingFor(level, 'look')),
       instructions: `Look at ${project.name} with the focus ${focus}.`,
       prepare: entry => this.place(entry, { project, tree, writes: looksThatWrite.includes(focus) }),
+      writesProjectNotes: looksThatWriteProjectNotes.includes(focus),
+      writesRunGuide: !isGoal(project) && looksThatWriteTheGuide.includes(focus),
       work: place => ({ lane: 'look', focus, tokens, place, ...ideas, ...this.describeLook(project, focus) }),
       settle: run => this.settleLook(slug, run, earlier),
     });
@@ -1173,7 +1176,7 @@ export class WorkDirector {
    * `tier` is the tier the run's model came from, which its record and its harness request carry (`bindingFor`). Finding
    * projects runs on the chat's own model and carries none.
    */
-  start({ key, planKey, grade, lane, slug, item, branch, ships, title, purpose, workPrompt, cwd, level, kind = lane, estimate = {}, model, effort, tier, instructions, prepare, work, build, settle, handed = null }) {
+  start({ key, planKey, grade, lane, slug, item, branch, ships, title, purpose, workPrompt, cwd, level, kind = lane, estimate = {}, model, effort, tier, instructions, prepare, work, build, settle, writesProjectNotes = lane === 'do', writesRunGuide = false, handed = null }) {
     const harnessId = handed?.harnessId ?? randomUUID();
     // Its first run already ended in the record as left running, and an id is only ever used once.
     const id = `work:${slug ?? 'discover'}:${lane}:${handed ? randomUUID() : harnessId}`;
@@ -1189,7 +1192,12 @@ export class WorkDirector {
       ...(tier ? { tier } : {}),
       cwd,
       harnessId,
-      work: { slug, lane, item, planKey },
+      work: {
+        slug, lane, item, planKey,
+        ...(ships ? { descriptionItem: ships } : {}),
+        ...(writesProjectNotes ? { writesProjectNotes } : {}),
+        ...(writesRunGuide ? { writesRunGuide } : {}),
+      },
     };
     const sessionFile = join(this.root, 'jobs', `${harnessId}.jsonl`);
     const startedAt = handed?.startedAt ?? new Date(this.now()).toISOString();

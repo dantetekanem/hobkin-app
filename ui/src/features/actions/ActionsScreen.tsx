@@ -132,7 +132,10 @@ export function ActionsScreen() {
 
   /** Something hobkin keeps elsewhere opens there, and the keyboard goes along. */
   const openWhereHandled = (opens: NonNullable<WaitingRow['opens']>) => {
-    if (opens.screen === 'reports') useReports.getState().open(opens.report)
+    if (opens.screen === 'reports') {
+      useReports.getState().open(opens.report)
+      useReports.getState().markRead(opens.report)
+    }
     const view = useView.getState()
     view.openScreen(opens.screen)
     view.engageCanvas()

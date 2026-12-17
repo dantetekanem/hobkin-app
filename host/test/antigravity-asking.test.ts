@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { answerAcpElicitation, answerAcpPermission, autoApproveAcpPermission } from '../src/antigravity/asking.ts'
+import { allowBookkeepingEditOnce, answerAcpElicitation, answerAcpPermission, autoApproveAcpPermission } from '../src/antigravity/asking.ts'
 
 test('answerAcpPermission maps Hobkin question answers to ACP outcomes', async () => {
   const baseParams = {
@@ -47,6 +47,34 @@ test('answerAcpPermission maps Hobkin question answers to ACP outcomes', async (
   )
   assert.equal(asked, false)
   assert.deepEqual(aborted, { outcome: { outcome: 'cancelled' } })
+})
+
+test('the ACP exception requires a native single-file update and an unambiguous allow-once option', () => {
+  const own = '/home/checks/mail/memory.md'
+  const other = '/home/checks/other/memory.md'
+  const options = [{ optionId: 'always', kind: 'allow_always' }, { optionId: 'one', kind: 'allow_once' }]
+  const call = {
+    kind: 'edit', name: 'edit_file', rawInput: { Path: own, Edits: [{ Target: 'Before', Replacement: 'After' }] },
+    locations: [{ path: own }], content: [{ type: 'diff', path: own }],
+  }
+  const canWrite = (path: unknown) => path === own
+  assert.deepEqual(allowBookkeepingEditOnce({ toolCall: call, options }, canWrite), { outcome: { outcome: 'selected', optionId: 'one' } })
+  for (const toolCall of [
+    { ...call, kind: 'delete' },
+    { ...call, name: 'run_command' },
+    { ...call, rawInput: { Path: own, CommandLine: 'pwd' } },
+    { ...call, rawInput: { ...call.rawInput, TargetFile: other } },
+    { ...call, rawInput: { Path: own, Edits: [{ Target: 'old', Replacement: 'new', Path: other }] } },
+    { ...call, name: 'write_to_file', rawInput: { TargetFile: own, CodeContent: 'new', Append: true, Overwrite: true } },
+    { ...call, name: 'write_to_file', rawInput: { TargetFile: own, CodeContent: 'new', CommandLine: 'pwd' } },
+    { ...call, locations: [{ path: own }, { path: other }] },
+    { ...call, content: [{ type: 'diff', path: other }] },
+    { kind: 'edit', locations: [{ path: own }] },
+  ]) {
+    assert.equal(allowBookkeepingEditOnce({ toolCall, options }, canWrite), undefined)
+  }
+  assert.equal(allowBookkeepingEditOnce({ toolCall: call, options: options.slice(0, 1) }, canWrite), undefined)
+  assert.equal(allowBookkeepingEditOnce({ toolCall: call, options: [...options, { optionId: 'one', kind: 'reject_once' }] }, canWrite), undefined)
 })
 
 test('answerAcpElicitation maps Question Sheet step replies to accept and cancel', async () => {

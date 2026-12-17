@@ -1,5 +1,5 @@
-import { AudioLines, LoaderCircle, Mic, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { AudioLines, LoaderCircle, Mic, Monitor, MonitorOff, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
 import { useShownGrid } from '@/app/grid-store.ts'
 import { canvasGrowth, useView } from '@/app/view-store.ts'
@@ -7,7 +7,16 @@ import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { useHost } from '@/lib/host/hooks.ts'
 import { cn } from '@/lib/utils.ts'
-import { canStopDictation, resolveDictation, stopDictation, toggleDictation, useDictation } from './dictation-window.ts'
+import {
+  canStopDictation,
+  isScreenCaptureArmed,
+  resolveDictation,
+  sampleDictationScale,
+  stopDictation,
+  toggleDictation,
+  toggleDictationScreenCapture,
+  useDictation,
+} from './dictation-window.ts'
 import { localVoiceAgent } from './store.ts'
 
 export function useDictating(target: string) {
@@ -24,10 +33,43 @@ function RecordingTime({ start }: { start: number }) {
   return <span className="tabular-nums" aria-hidden="true">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</span>
 }
 
+function RecordingIcon({ target, recording, className }: { target: string; recording: boolean; className: string }) {
+  const icon = useRef<SVGSVGElement>(null)
+  useEffect(() => {
+    const node = icon.current
+    if (!node || !recording) return
+    const view = node.ownerDocument.defaultView
+    const reduced = view?.matchMedia?.('(prefers-reduced-motion: reduce)')
+    if (!view || !reduced) return
+    let frame: number | undefined
+    let scale = 1
+    const tick = () => {
+      const next = sampleDictationScale(target)
+      scale = Math.abs(next - scale) < 0.005 ? next : scale + (next - scale) * 0.36
+      node.style.transform = scale === 1 ? '' : `scaleY(${scale.toFixed(3)})`
+      frame = view.requestAnimationFrame(tick)
+    }
+    const reset = () => {
+      if (frame !== undefined) view.cancelAnimationFrame(frame)
+      frame = undefined
+      scale = 1
+      node.style.transform = ''
+    }
+    const preference = () => {
+      reset()
+      if (!reduced.matches) frame = view.requestAnimationFrame(tick)
+    }
+    preference()
+    reduced.addEventListener('change', preference)
+    return () => { reduced.removeEventListener('change', preference); reset() }
+  }, [target, recording])
+  return <AudioLines ref={icon} className={className} aria-hidden="true" />
+}
+
 /** Keep a stop control in the window when navigation covers or unmounts the original mic button. */
 export function BackgroundDictation({ mainCovered }: { mainCovered: boolean }) {
   const state = useDictation()
-  const { target, phase, startedAt } = state
+  const { target, phase, startedAt, screenCapture } = state
   const grid = useShownGrid()
   const visible = useView(view => !view.spotlight && (target === 'main'
     ? !mainCovered && !view.veil && canvasGrowth(view) === 0
@@ -36,10 +78,26 @@ export function BackgroundDictation({ mainCovered }: { mainCovered: boolean }) {
   const name = useHost(host => id ? localVoiceAgent(host, id)?.title : 'main chat')
   if (!target || !canStopDictation(state) || visible) return null
   return (
-    <div className="no-drag fixed top-14 left-4 z-50 flex max-w-[min(90vw,24rem)] items-center gap-2 rounded-full border bg-card px-3 py-1.5 text-xs">
-      <AudioLines className="size-4 shrink-0 text-primary" aria-hidden="true" />
-      <span role="status" className="truncate">{phase === 'starting' ? 'Starting dictation' : 'Dictating'} in {name || 'another chat'}</span>
+    <div className="no-drag fixed top-14 left-4 z-50 flex max-w-[min(90vw,28rem)] items-center gap-2 rounded-full border bg-card px-3 py-1.5 text-xs">
+      <RecordingIcon target={target} recording={phase === 'recording'} className="size-4 shrink-0 text-primary" />
+      <span role="status" className="truncate">
+        {phase === 'starting' ? 'Starting dictation' : screenCapture ? 'Dictating + screen' : 'Dictating'} in {name || 'another chat'}
+      </span>
       {startedAt !== undefined && <RecordingTime start={startedAt} />}
+      {phase === 'recording' && (
+        <button
+          type="button"
+          className={cn('inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 font-medium transition-colors',
+            screenCapture ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:text-foreground')}
+          aria-pressed={screenCapture}
+          aria-keyshortcuts="Shift+Control+Meta+V"
+          aria-label={screenCapture ? 'Turn screen capture off' : 'Turn screen capture on'}
+          onClick={event => toggleDictationScreenCapture(target, event.nativeEvent)}
+        >
+          {screenCapture ? <Monitor className="size-3.5" aria-hidden="true" /> : <MonitorOff className="size-3.5" aria-hidden="true" />}
+          <span>{screenCapture ? 'Screen on' : 'Screen off'}</span>
+        </button>
+      )}
       <button type="button" className="font-medium underline" aria-keyshortcuts="Control+Meta+V"
         aria-label={phase === 'starting' ? 'Cancel dictation' : 'Stop dictation'} onClick={() => stopDictation(target)}>
         {phase === 'starting' ? 'Cancel' : 'Stop'}
@@ -51,17 +109,83 @@ export function BackgroundDictation({ mainCovered }: { mainCovered: boolean }) {
 export function DictationStatus({ target }: { target: string }) {
   const state = useDictation()
   if (state.target !== target || (state.phase === 'idle' && !state.note)) return null
-  const { phase, note } = state
+  const { phase, note, screenCapture, screenCaptureNotice } = state
+  const statusText = note ?? (phase === 'starting'
+    ? 'Starting dictation…'
+    : phase === 'recording'
+      ? (screenCapture ? 'Dictating with screen capture' : 'Dictating')
+      : 'Transcribing…')
   return (
     <div className="flex flex-wrap items-center gap-2 px-2 pb-1.5 text-[12px] text-muted-foreground">
-      <span role="status">{note ?? (phase === 'starting' ? 'Starting dictation…' : phase === 'recording' ? 'Dictating' : 'Transcribing…')}</span>
+      <span role="status">{statusText}</span>
       {state.startedAt !== undefined && <RecordingTime start={state.startedAt} />}
+      {phase === 'recording' && (
+        <button
+          type="button"
+          onMouseDown={event => event.preventDefault()}
+          onClick={event => toggleDictationScreenCapture(target, event.nativeEvent)}
+          aria-pressed={screenCapture}
+          aria-keyshortcuts="Shift+Control+Meta+V"
+          className={cn(
+            'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors',
+            screenCapture
+              ? 'border-primary/40 bg-primary/15 text-primary'
+              : 'border-border bg-background text-muted-foreground hover:text-foreground',
+          )}
+        >
+          {screenCapture ? <Monitor className="size-3" aria-hidden="true" /> : <MonitorOff className="size-3" aria-hidden="true" />}
+          <span>Screen {screenCapture ? 'On' : 'Off'}</span>
+        </button>
+      )}
+      {screenCaptureNotice && phase !== 'idle' && <span className="text-muted-foreground">· {screenCaptureNotice}</span>}
       {phase === 'retry' && <>
         <button type="button" className="font-medium text-foreground underline" onClick={() => resolveDictation(target, 'retry')}>Retry</button>
         <button type="button" className="underline" onClick={() => resolveDictation(target, 'discard')}>Discard</button>
       </>}
       {phase === 'idle' && <button type="button" aria-label="Dismiss dictation notice" onClick={() => resolveDictation(target, 'discard')}><X className="size-3.5" /></button>}
     </div>
+  )
+}
+
+/**
+ * Visible screen-capture toggle right in the composer input.
+ * Defaults to off for normal Ctrl+Cmd+V; turns on when toggled or started with Shift+Ctrl+Cmd+V.
+ */
+export function ScreenCaptureToggle({ target, disabled, className }: { target: string; disabled: boolean; className?: string }) {
+  const state = useDictation()
+  const ours = state.target === target
+  const active = isScreenCaptureArmed(state, target)
+  const blocked = state.phase === 'idle'
+    ? disabled
+    : !ours || state.phase !== 'recording'
+  const label = state.phase === 'recording' && ours
+    ? (active ? 'Turn off screen capture' : 'Turn on screen capture')
+    : (active ? 'Screen capture on for next dictation' : 'Screen capture off for dictation')
+  return (
+    <Tooltip>
+      <TooltipTrigger render={
+        <button
+          type="button"
+          data-dictation-screen-toggle={target}
+          aria-label={label}
+          aria-pressed={active}
+          aria-keyshortcuts="Shift+Control+Meta+V"
+          disabled={blocked}
+          onMouseDown={event => event.preventDefault()}
+          onClick={event => toggleDictationScreenCapture(target, event.nativeEvent)}
+          className={cn(
+            'grid size-8 shrink-0 place-items-center rounded-full outline-offset-2 transition-colors active:scale-[0.97] disabled:opacity-50',
+            active
+              ? 'bg-primary/15 text-primary hover:bg-primary/20'
+              : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
+            className,
+          )}
+        />
+      }>
+        {active ? <Monitor className="size-4" aria-hidden="true" /> : <MonitorOff className="size-4" aria-hidden="true" />}
+      </TooltipTrigger>
+      <TooltipContent>{label} <Kbd>⇧⌃⌘V</Kbd></TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -88,7 +212,7 @@ export function DictationButton({ target, disabled, className }: { target: strin
         />
       }>
         {pending ? <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden="true" /> : recording
-          ? <AudioLines className="size-4" aria-hidden="true" /> : <Mic className="size-4" aria-hidden="true" />}
+          ? <RecordingIcon target={target} recording className="size-4" /> : <Mic className="size-4" aria-hidden="true" />}
       </TooltipTrigger>
       <TooltipContent>{label} <Kbd>⌃⌘V</Kbd></TooltipContent>
     </Tooltip>

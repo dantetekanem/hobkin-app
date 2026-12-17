@@ -14,9 +14,10 @@ import type { PiEvent, SessionLine } from '../claude-code/stream.ts'
 import type { TurnContext } from '../claude-code/timing.ts'
 import type { Ask } from '../questions.ts'
 import { AcpClient, type KeptAcpSessions } from './acp-client.ts'
-import { answerAcpElicitation, answerAcpPermission, autoApproveAcpPermission } from './asking.ts'
+import { allowBookkeepingEditOnce, answerAcpElicitation, answerAcpPermission, autoApproveAcpPermission } from './asking.ts'
 import type { AntigravityCommands } from './commands.ts'
 import type { AntigravityMcpBridge } from './mcp-bridge.ts'
+import { attachmentBytes, INLINE_ATTACHMENTS_FULL, INLINE_MEDIA_CHECKPOINT_AT, INLINE_MEDIA_LIMIT, isInlineMediaError, MEDIA_HISTORY_FULL, retainedInlineMedia } from './media-budget.ts'
 import { AcpPromptTurn } from './prompt-turn.ts'
 import type { ReportAntigravityBinding } from './runs.ts'
 import { AntigravityStream, userReceipt } from './stream.ts'
@@ -64,6 +65,8 @@ export interface AntigravityHarnessOptions {
   onReady?: (send: (message: string | undefined, images?: ImageContent[], how?: SendHow, assertCurrent?: () => void) => Promise<AntigravitySent>) => void
   onControl?: (child: AntigravityChild) => void
   metricsRoot?: string
+  /** Runtime authority for this live run's exact bookkeeping files. */
+  canWriteBookkeepingFile?: (path: unknown) => boolean
   turn?: TurnContext
 }
 
@@ -144,6 +147,7 @@ const EFFORTS = new Map([
   ['max', 'max'],
 ])
 const COMPACT_PROMPT = /^\/compact(?:\s|$)/
+const RECOVER_MEDIA = /^\/recover-media(?:\s|$)/
 const STEER_GUIDANCE = readFileSync(new URL('./prompts/steer.md', import.meta.url), 'utf8').trim()
 
 const clean = (value: unknown) => stripVTControlCharacters(String(value ?? '')).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '')
@@ -162,28 +166,39 @@ function acpArguments(settings: AntigravitySettings): string[] {
   ]
 }
 
-/** Reads the last entry ID and header existence of an existing session JSONL so new turns chain via `parentId`. */
-function readExistingSessionTail(file: string): { hasHeader: boolean; lastParentId: string | null } {
+interface SessionTail {
+  hasHeader: boolean
+  lastParentId: string | null
+  mediaBlock?: { sessionId: string; checkpoint: number }
+}
+
+/** Reads the append point and the last confirmed media failure from Hobkin's display transcript. */
+function readExistingSessionTail(file: string): SessionTail {
   if (!file) return { hasHeader: false, lastParentId: null }
   try {
     const stat = statSync(file)
     if (!stat.isFile() || stat.size === 0) return { hasHeader: false, lastParentId: null }
     const text = readFileSync(file, 'utf8')
-    let hasHeader = false
-    let lastParentId: string | null = null
+    const tail: SessionTail = { hasHeader: false, lastParentId: null }
     for (const line of text.split('\n')) {
       const trimmed = line.trim()
       if (!trimmed) continue
       try {
         const parsed: unknown = JSON.parse(trimmed)
         if (!isRecord(parsed)) continue
-        if (parsed.type === 'session') hasHeader = true
-        if (typeof parsed.id === 'string' && parsed.type !== 'session') lastParentId = parsed.id
+        if (parsed.type === 'session') tail.hasHeader = true
+        if (typeof parsed.id === 'string' && parsed.type !== 'session') tail.lastParentId = parsed.id
+        if (isRecord(parsed.message) && parsed.message.role === 'assistant' && parsed.message.stopReason === 'error') {
+          const block = parsed.message.antigravityMediaBlock
+          if (isRecord(block) && typeof block.sessionId === 'string' && typeof block.checkpoint === 'number') {
+            tail.mediaBlock = { sessionId: block.sessionId, checkpoint: block.checkpoint }
+          }
+        }
       } catch {
         // Ignore truncated trailing line.
       }
     }
-    return { hasHeader, lastParentId }
+    return tail
   } catch {
     return { hasHeader: false, lastParentId: null }
   }
@@ -445,6 +460,22 @@ async function runTurn(
     return { ...result, status: 'interrupted', error: 'Cancelled before dispatch.' }
   }
 
+  let recoveryPrompt: string | null = null
+  let recoveryDispatched = false
+  const words = request.prompt.trimStart()
+  if (RECOVER_MEDIA.test(words)) {
+    if (!setup.durable || !request.resume) {
+      return { ...result, error: '/recover-media is only for an existing Antigravity conversation.' }
+    }
+    recoveryPrompt = words.slice('/recover-media'.length).trimStart()
+    if (!recoveryPrompt.trim() || recoveryPrompt.startsWith('/')) {
+      return { ...result, error: 'Send /recover-media followed by a new plain-text request. Earlier turns stay in this chat but will not be replayed.' }
+    }
+    if (attachmentBytes(request.images) > INLINE_MEDIA_LIMIT) return { ...result, error: INLINE_ATTACHMENTS_FULL }
+    // Evict only this chat's idle client. Its native session and transcript stay on disk.
+    setup.kept?.close(request.sessionFile)
+  }
+
   // Prepare per-session MCP bridge for Hobkin's drop-in integration tools (e.g. `browser_run`).
   const mcpPrep = setup.mcp
     ? await setup.mcp.prepare({ agent: setup.durable ? 'durable' : 'runs', id: runId }).catch(() => ({
@@ -473,7 +504,7 @@ async function runTurn(
   }
 
   // Try reusing a warm `agy acp` process for durable hobkins (0 spawn latency + warm prompt cache!).
-  const kept = setup.durable && request.resume && setup.kept
+  const kept = recoveryPrompt === null && setup.durable && request.resume && setup.kept
     ? setup.kept.take(request.sessionFile, {
         sessionId: request.resume,
         cwd: request.cwd,
@@ -526,9 +557,11 @@ async function runTurn(
   let forced = false
   let promptActive = false
   let transcriptWatch: TranscriptWatch | null = null
+  let transcriptFile: string | null = null
   let onStreamUpdate: (kind: string) => void = () => {}
   const askingControllers = new Set<AbortController>()
   let askQueue = Promise.resolve()
+  let maintenanceText: string | null = null
 
   const reportBinding = () => {
     setup.onBinding?.(currentModel, currentEffort)
@@ -582,6 +615,12 @@ async function runTurn(
         }
       }
 
+      if (maintenanceText !== null && (update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk')) {
+        if (update.sessionUpdate === 'agent_message_chunk' && isRecord(update.content)) {
+          maintenanceText = (maintenanceText + textOf(update.content.text)).slice(0, MAX_ERROR)
+        }
+        return
+      }
       const { events, lines } = stream.acceptUpdate(update)
       writeSession(lines)
       emit(events)
@@ -601,9 +640,11 @@ async function runTurn(
         if (controller.signal.aborted) {
           return method === 'session/request_permission' ? { outcome: { outcome: 'cancelled' } } : { action: 'cancel' }
         }
-        return method === 'session/request_permission'
-          ? answerAcpPermission(params, askingSetup, controller.signal)
-          : answerAcpElicitation(params, askingSetup, controller.signal)
+        if (method === 'elicitation/create') return answerAcpElicitation(params, askingSetup, controller.signal)
+        const canWrite = options.canWriteBookkeepingFile
+        const own = canWrite && promptActive && !stopping && !forced && sessionId && params.sessionId === sessionId
+          ? allowBookkeepingEditOnce(params, canWrite) : undefined
+        return own ?? answerAcpPermission(params, askingSetup, controller.signal)
       })
       askQueue = job.then(() => {}, () => {})
       try {
@@ -686,6 +727,7 @@ async function runTurn(
   }
 
   let turnError: string | null = null
+  let mediaBlock: SessionTail['mediaBlock']
   let keepWarm = false
 
   try {
@@ -706,7 +748,7 @@ async function runTurn(
       )
 
       let sessionRes: Record<string, unknown>
-      if (request.resume) {
+      if (request.resume && recoveryPrompt === null) {
         // Cache-safe resume: NEVER pass `_meta.antigravity.systemPrompt.append` on resume so prompt-cache stays warm!
         try {
           sessionRes = await client.send(
@@ -746,6 +788,9 @@ async function runTurn(
       }
 
       if (!sessionId) throw Error('Antigravity CLI did not return a session ID.')
+      if (recoveryPrompt !== null && sessionId === request.resume) {
+        throw Error('Antigravity did not open a clean session. The new request was not sent.')
+      }
       const cfg = readConfigValues(sessionRes)
       if (cfg.model) currentModel = cfg.model
       if (cfg.effort) currentEffort = cfg.effort
@@ -784,6 +829,7 @@ async function runTurn(
     // Register mid-turn message steering, follow-ups, interrupts, and take-back with Hobkin's runner.
     interface QueuedPrompt {
       text: string
+      recoveryText?: string
       images?: ImageContent[]
       emitReceipt?: boolean
     }
@@ -816,6 +862,7 @@ async function runTurn(
 
     // Watch `transcript.jsonl` for automatic/manual `CHECKPOINT` compactions and actual `USER_INPUT` steer admissions.
     const brainDir = setup.brainDir ?? join(homedir(), '.gemini', 'antigravity-cli', 'brain')
+    transcriptFile = join(brainDir, sessionId!, '.system_generated', 'logs', 'transcript.jsonl')
     transcriptWatch = watchTranscript(brainDir, sessionId!, {
       onCompactingStart: () => emit(stream.beginCompacting()),
       onCompactingDone: () => emit(stream.endCompacting()),
@@ -854,6 +901,10 @@ async function runTurn(
           return { steering: [], followUp: taken }
         }
         const text = message ?? ''
+        if (RECOVER_MEDIA.test(text.trimStart())) {
+          throw Object.assign(Error('Wait for this turn to finish before using /recover-media.'), { notQueued: true })
+        }
+        if (attachmentBytes(images) > INLINE_MEDIA_LIMIT) throw Object.assign(Error(INLINE_ATTACHMENTS_FULL), { notQueued: true })
         if (how === 'follow-up') {
           followUpQueue.push({ text, images, emitReceipt: true })
           return { disposition: 'queued' as const }
@@ -918,6 +969,7 @@ async function runTurn(
     // 2. Run prompt loop (initial prompt, plus any interrupt replacement or queued follow-ups).
     let nextPrompt: QueuedPrompt | null = {
       text: request.prompt,
+      ...(recoveryPrompt === null ? {} : { recoveryText: recoveryPrompt }),
       images: request.images,
       emitReceipt: false,
     }
@@ -927,17 +979,58 @@ async function runTurn(
       nextPrompt = null
       const isCompact = COMPACT_PROMPT.test(current.text.trimStart())
 
-      basePromptsPending.push(steerMarker(current.text))
       const started = stream.beginPrompt(current.text, current.images, isCompact)
       writeSession(started.lines)
       emit(started.events)
+      if (stopping || forced) break
 
+      const freshBytes = attachmentBytes(current.images)
+      if (freshBytes > INLINE_MEDIA_LIMIT) throw Error(INLINE_ATTACHMENTS_FULL)
+      if (setup.durable && !current.text.trimStart().startsWith('/')) {
+        const before = retainedInlineMedia(transcriptFile)
+        const blocked = tail.mediaBlock
+        if (before.bytes >= INLINE_MEDIA_LIMIT || (blocked && blocked.sessionId === sessionId && before.checkpoint <= blocked.checkpoint)) {
+          throw Error(MEDIA_HISTORY_FULL)
+        }
+        const estimate = before.bytes + freshBytes
+        const compact = before.bytes > 0 && estimate >= INLINE_MEDIA_CHECKPOINT_AT
+          && (setup.kept?.reserveMediaCheckpoint(sessionId!, before.checkpoint) ?? true)
+        if (compact) {
+          // Only between user prompts. Bare /compact pauses in agy; it does not replay the user request or run tools.
+          // Keep the actual prompt and its images out of maintenance, and do not start it on uncertainty.
+          maintenanceText = ''
+          emit(stream.beginCompacting())
+          try {
+            if (stopping || forced) break
+            const compacted = await client.send('session/prompt', { sessionId, prompt: buildPromptBlocks('/compact') }, 150_000)
+            if (stopping || forced) break
+            stream.recordUsage(compacted)
+            if (isInlineMediaError(maintenanceText)) throw Error(MEDIA_HISTORY_FULL)
+            const after = retainedInlineMedia(transcriptFile)
+            if (compacted.stopReason !== 'end_turn' || after.checkpoint <= before.checkpoint) {
+              throw Error('Antigravity did not confirm a media checkpoint. Your message was not sent to the provider. Try bare /compact once.')
+            }
+            if (after.bytes + freshBytes > INLINE_MEDIA_LIMIT) throw Error(MEDIA_HISTORY_FULL)
+          } finally {
+            maintenanceText = null
+            transcriptWatch.poll()
+            emit(stream.endCompacting())
+          }
+        } else if (estimate > INLINE_MEDIA_LIMIT) {
+          throw Error(MEDIA_HISTORY_FULL)
+        }
+      }
+      if (stopping || forced) break
+
+      const wireText = current.recoveryText ?? current.text
+      basePromptsPending.push(steerMarker(wireText))
       promptActive = true
       timing.prompted()
       let response: Record<string, unknown>
       let finalCompact = isCompact
       try {
-        const reply = client.send('session/prompt', { sessionId, prompt: buildPromptBlocks(current.text, current.images) }, 0).then((result) => {
+        if (current.recoveryText !== undefined) recoveryDispatched = true
+        const reply = client.send('session/prompt', { sessionId, prompt: buildPromptBlocks(wireText, current.images) }, 0).then((result) => {
           if (current.emitReceipt && result.stopReason && result.stopReason !== 'cancelled') emit([userReceipt(current.text, current.images)])
           return result
         })
@@ -975,6 +1068,7 @@ async function runTurn(
       writeSession(finished.lines)
       emit(finished.events)
 
+      if (isInlineMediaError(finished.text)) throw Error(MEDIA_HISTORY_FULL)
       if (hasFollowUp) {
         nextPrompt = followUpQueue.shift() ?? null
       }
@@ -984,7 +1078,14 @@ async function runTurn(
       keepWarm = Boolean(setup.durable && setup.kept && sessionId && client.alive)
     }
   } catch (error) {
-    turnError = clean((error as Error | null)?.message ?? error).trim() || 'Antigravity CLI failed.'
+    const message = clean((error as Error | null)?.message ?? error).trim()
+    turnError = isInlineMediaError(message) ? MEDIA_HISTORY_FULL : message || 'Antigravity CLI failed.'
+    if (turnError === MEDIA_HISTORY_FULL && sessionId && transcriptFile) {
+      mediaBlock = { sessionId, checkpoint: Math.max(
+        retainedInlineMedia(transcriptFile).checkpoint,
+        tail.mediaBlock?.sessionId === sessionId ? tail.mediaBlock.checkpoint : -1,
+      ) }
+    }
   } finally {
     promptActive = false
     onStreamUpdate = () => {}
@@ -1022,7 +1123,9 @@ async function runTurn(
     }
   }
 
-  result.sessionId = sessionId ?? stream.sessionId
+  // Once dispatch was attempted, keep the new session even if ACP subsequently fails or the user stops.
+  // Before that, retain the old binding so a setup failure can't silently switch the conversation.
+  if (recoveryPrompt === null || recoveryDispatched) result.sessionId = sessionId ?? stream.sessionId
   if (currentModel ?? stream.model) result.model = `${ANTIGRAVITY_PREFIX}${currentModel ?? stream.model}`
   if (currentEffort) result.effort = currentEffort
   if (result.sessionId) result.tokens = stream.tokens
@@ -1036,7 +1139,7 @@ async function runTurn(
 
   if (turnError) {
     result.error = turnError.slice(0, MAX_ERROR)
-    const errLine = stream.failed(result.error)
+    const errLine = stream.failed(result.error, mediaBlock)
     if (errLine) writeSession([errLine])
     return result
   }

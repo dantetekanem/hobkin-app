@@ -8,12 +8,24 @@ import { defineIntegration } from '#shared/integration/manifest.ts'
 
 const receipt = { id: Type.String({ maxLength: 64 }), owner: Type.String({ maxLength: 72 }) }
 
+const routine = { id: Type.String({ maxLength: 36 }), lease: Type.String({ maxLength: 36 }) }
+
 export default defineIntegration({
   id: 'browser',
   name: 'Browser',
   line: "Hobkin's native Canvas browser",
   screens: [],
   commands: {
+    'browser.routine.claim': {
+      description: 'Take one approved step for an isolated routine browser.',
+      runs: 'host',
+      args: Type.Object(routine, { additionalProperties: false }),
+    },
+    'browser.routine.finish': {
+      description: 'Return an isolated routine browser result.',
+      runs: 'host',
+      args: Type.Object({ ...routine, text: Type.String({ maxLength: 32000 }), failed: Type.Optional(Type.Boolean()), handedOff: Type.Boolean() }, { additionalProperties: false }),
+    },
     'browser.canvas.claim': {
       description: 'Take one pending navigation for the visible canvas.',
       runs: 'host',

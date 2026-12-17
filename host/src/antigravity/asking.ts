@@ -93,6 +93,57 @@ function permissionQuestion(toolCall: Record<string, unknown>): { question: stri
   return { question: title ? `Allow ${bounded(title, 200)}?` : 'Allow Antigravity tool call?' }
 }
 
+const FILE_WRITES = new Set(['write_file', 'write_to_file'])
+const FILE_EDITS = new Set(['edit_file', 'replace_file_content', 'multi_replace_file_content'])
+const editPairs = [['Target', 'Replacement'], ['TargetContent', 'ReplacementContent'], ['oldText', 'newText']] as const
+
+function editMetadata(key: string, value: unknown): boolean {
+  if (key === 'Description' || key === 'Instruction' || key === 'CodeMarkdownLanguage') return typeof value === 'string'
+  if (key === 'AllowMultiple') return typeof value === 'boolean'
+  return (key === 'StartLine' || key === 'EndLine') && typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
+}
+
+const fileEdit = (args: unknown): boolean => isRecord(args) && editPairs.some(([old, replacement]) =>
+  typeof args[old] === 'string' && typeof args[replacement] === 'string'
+  && Object.entries(args).every(([key, value]) => key === old || key === replacement || editMetadata(key, value)))
+
+function fileWrite(args: Record<string, unknown>): boolean {
+  const content = ['Content', 'content', 'CodeContent'].filter(key => Object.hasOwn(args, key))
+  return content.length === 1 && typeof args[content[0]] === 'string'
+    && !(args.Overwrite === true && args.Append === true)
+    && Object.entries(args).every(([key, value]) => key === content[0] || (key === 'Description' && typeof value === 'string')
+      || ((key === 'Overwrite' || key === 'Append') && typeof value === 'boolean'))
+}
+
+/** A permission request may describe its target several ways; they must all agree with the single native operation. */
+export function allowBookkeepingEditOnce(
+  params: Record<string, unknown>,
+  canWriteBookkeepingFile: (path: unknown) => boolean,
+): Record<string, unknown> | undefined {
+  const call = params.toolCall
+  if (!isRecord(call) || call.kind !== 'edit' || !isRecord(call.rawInput)) return
+  const { Path, path, TargetFile, ...args } = call.rawInput
+  const paths = [Path, path, TargetFile].filter(value => value !== undefined)
+  if (paths.length !== 1 || typeof paths[0] !== 'string') return
+  const target = paths[0]
+  const isWrite = fileWrite(args)
+  const isEdit = fileEdit(args) || ['Edits', 'ReplacementChunks'].some(key => {
+    const edits = args[key]
+    return Array.isArray(edits) && edits.length > 0 && edits.every(fileEdit)
+      && Object.entries(args).every(([field, value]) => field === key || editMetadata(field, value))
+  })
+  if (!isWrite && !isEdit) return
+  if (call.name != null && !(isWrite ? FILE_WRITES : FILE_EDITS).has(textOf(call.name))) return
+  if (call.locations != null && (!Array.isArray(call.locations) || !call.locations.every(location => isRecord(location) && location.path === target))) return
+  if (call.content != null && (!Array.isArray(call.content) || !call.content.every(item => isRecord(item) && item.type === 'diff' && item.path === target))) return
+  if (!canWriteBookkeepingFile(target)) return
+
+  const options = parseOptions(params.options)
+  const [once, ...otherOnce] = options.filter(option => option.kind === 'allow_once')
+  if (!once || otherOnce.length || options.filter(option => option.optionId === once.optionId).length !== 1) return
+  return { outcome: { outcome: 'selected', optionId: once.optionId } }
+}
+
 /** Auto-approves an ACP `session/request_permission` request (used in bypassed durable / "Everything" modes). */
 export function autoApproveAcpPermission(params: Record<string, unknown>): Record<string, unknown> {
   const options = parseOptions(params.options)

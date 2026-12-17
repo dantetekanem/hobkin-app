@@ -19,8 +19,10 @@ import { useBoard } from './use-board.ts'
  *
  * The area is where the keyboard is "in the canvas": Escape there closes it, Command+S saves a drawing (`keys.ts`).
  */
-export function CanvasView({ owner, arrived, className, style, ref }: {
+export function CanvasView({ owner, agent, arrived, className, style, ref }: {
   owner: string
+  /** Window agent id when shown in an agent split, so BrowserPane names the controlling agent. */
+  agent?: string
   /** The canvas has arrived where it shows: a drawing then plays its first entrance. */
   arrived: boolean
   className?: string
@@ -58,6 +60,7 @@ export function CanvasView({ owner, arrived, className, style, ref }: {
         <BrowserPane
           key={owner}
           owner={owner}
+          agent={agent}
           browser={browser}
           url={canvas.url}
           title={canvas.title}

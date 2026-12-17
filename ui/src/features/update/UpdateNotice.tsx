@@ -5,6 +5,7 @@ import { useView } from '@/app/view-store.ts'
 import { Toaster } from '@/components/ui/sonner.tsx'
 import { hostStore, isLive, runCommand } from '@/lib/host/index.ts'
 import { inMacWindow, updater } from '@/lib/native.ts'
+import { windowUpdates } from '@/lib/window-updates.ts'
 import { putOff, remindLater } from './later.ts'
 import {
   clearUpdateWindowNotice, setSourceUpdaterAgentAccess,
@@ -95,7 +96,7 @@ async function showReadyNotice(version: string): Promise<boolean> {
     testId: `update-ready:${version}`,
     toasterId: TOASTER,
     duration: Infinity,
-    action: { label: 'Restart', onClick: () => void updater.restart().catch(() => {}) },
+    action: { label: 'Restart', onClick: () => windowUpdates.request('restart', () => updater.restart()) },
     onDismiss: () => clearUpdateWindowNotice('packaged', version),
   })
   setUpdateWindowNotice({ source: 'packaged', version, open: () => visibleToast(`update-ready:${version}`) })

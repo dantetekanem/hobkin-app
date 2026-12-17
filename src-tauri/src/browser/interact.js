@@ -19,6 +19,8 @@
     '[role=heading]', '[role=dialog]', '[role=alertdialog]', '[role=alert]', '[role=status]',
   ].join(',')
 
+  const POINTER_TAGS = new Set(['div', 'span', 'figure', 'picture', 'li', 'img', 'svg'])
+  const READ_QUERY = `${CONTEXT_QUERY},${[...POINTER_TAGS].join(',')}`
   const LANDMARK_TAGS = new Set(['main', 'nav', 'header', 'footer', 'aside', 'dialog', 'form', 'section', 'article', 'table'])
   const LANDMARK_ROLES = new Set(['main', 'navigation', 'banner', 'contentinfo', 'complementary', 'dialog', 'alertdialog', 'region', 'form', 'search', 'alert', 'status', 'tablist', 'tabpanel', 'menu', 'menubar', 'table'])
   const INTERACTIVE_ROLES = new Set(['button', 'link', 'textbox', 'searchbox', 'combobox', 'listbox', 'option', 'checkbox', 'radio', 'switch', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'slider', 'spinbutton', 'treeitem', 'gridcell'])
@@ -51,6 +53,20 @@
     if (!el || typeof el.matches !== 'function') return false
     try { return el.matches(selector) } catch { return false }
   }
+
+  const choiceControl = el => {
+    const input = el.localName === 'label' ? el.control : null
+    return input?.localName === 'input' && ['checkbox', 'radio'].includes(input.type) ? input : null
+  }
+
+  const hasArea = el => {
+    const box = el.getBoundingClientRect()
+    return box.width > 0 && box.height > 0
+  }
+  const styleOf = el => el && typeof getComputedStyle === 'function' ? getComputedStyle(el) : null
+  const choiceLabel = el => choiceControl(el) && visible(el) && hasArea(el) && styleOf(el)?.pointerEvents !== 'none'
+  const disabled = el => matches(el, ':disabled,[aria-disabled=true]') || Boolean(el.closest?.('[inert]'))
+  const controlDisabled = el => disabled(el) || Boolean(choiceControl(el) && disabled(el.control))
 
   const labelledBy = el => {
     const ids = (getAttr(el, 'aria-labelledby') || '').trim()
@@ -88,6 +104,7 @@
     if (tag === 'button' || tag === 'summary') return 'button'
     if (tag === 'textarea') return 'textbox'
     if (tag === 'select') return 'combobox'
+    if (tag === 'label' && choiceControl(el)) return el.control.type
     if (tag === 'iframe') return 'iframe'
     if (tag === 'img') return 'img'
     if (/^h[1-6]$/.test(tag)) return `heading[level=${tag[1]}]`
@@ -115,6 +132,16 @@
     if (typeof el.hasAttribute === 'function' && el.hasAttribute('onclick')) return true
     return false
   }
+
+  // A pointer cursor can signal a custom control without HTML/ARIA semantics. Surface
+  // the boundary where it starts, rather than every child inheriting that cursor.
+  const pointerControl = el => {
+    if (!POINTER_TAGS.has(el.localName) || !visible(el) || !hasArea(el) || el.closest?.('[inert],[aria-hidden=true]')) return false
+    const style = styleOf(el)
+    if (style?.cursor !== 'pointer' || style.pointerEvents === 'none') return false
+    return styleOf(el.parentElement)?.cursor !== 'pointer'
+  }
+  const isRefControl = el => isInteractive(el) || pointerControl(el)
 
   const isClickableElement = el => {
     if (isInteractive(el)) return true
@@ -144,8 +171,10 @@
   }
 
   const describe = (el, refId) => {
-    const role = roleOf(el)
-    const label = nameOf(el)
+    const inferred = refId && !isInteractive(el)
+    const role = inferred ? 'clickable' : roleOf(el)
+    const image = () => Array.from(el.querySelectorAll?.('img') || []).find(visible)
+    const label = nameOf(el) || (inferred || role === 'button' ? clean(image()?.alt) : '')
     const parts = [refId ? `${refId} ${role}` : role]
     if (label) parts.push(JSON.stringify(label))
 
@@ -168,12 +197,13 @@
     }
 
     const states = []
-    const ariaChecked = getAttr(el, 'aria-checked')
+    const stateControl = choiceControl(el) || el
+    const ariaChecked = getAttr(stateControl, 'aria-checked')
     if (type === 'checkbox' || type === 'radio' || role === 'checkbox' || role === 'radio' || role === 'switch') {
-      const checked = ariaChecked !== null ? ariaChecked === 'true' : Boolean(el.checked)
+      const checked = ariaChecked !== null ? ariaChecked === 'true' : Boolean(stateControl.checked)
       states.push(checked ? 'checked' : 'not checked')
     }
-    if (matches(el, ':disabled,[aria-disabled=true]') || (typeof el.closest === 'function' && el.closest('[inert]'))) states.push('disabled')
+    if (controlDisabled(el)) states.push('disabled')
     if (el.readOnly || getAttr(el, 'aria-readonly') === 'true') states.push('readonly')
     if (el.required || getAttr(el, 'aria-required') === 'true') states.push('required')
     if (getAttr(el, 'aria-invalid') === 'true') states.push('invalid')
@@ -224,7 +254,9 @@
     if (!root || typeof root.querySelectorAll !== 'function' || depth > 4) return []
     const items = []
     for (const el of root.querySelectorAll(selector)) {
-      if (visible(el)) items.push({ el, offset })
+      if (!visible(el)) continue
+      if (selector === READ_QUERY && POINTER_TAGS.has(el.localName) && !matches(el, CONTEXT_QUERY) && !isRefControl(el)) continue
+      items.push({ el, offset })
     }
     for (const node of root.querySelectorAll('*')) {
       if (node.id === OVERLAY_ID || node.id === VISUAL_ID) continue
@@ -273,27 +305,81 @@
     return chunks.join('\n\n')
   }
 
+  function renderedPhotoSource(el, offset) {
+    // Read the chosen, loaded raster image only. Never read lazy attributes, srcset,
+    // app state, CSS URLs or make a request. Omit URLs carrying query data or credentials.
+    const src = el.currentSrc
+    if (!el.complete || !(el.naturalWidth > 0) || !src || src.length > 1024 || !visible(el)) return ''
+    if (el.closest?.('[inert],[aria-hidden=true]')) return ''
+    const box = el.getBoundingClientRect()
+    let left = Math.max(box.left, -offset.x), right = Math.min(box.right, vw() - offset.x)
+    let top = Math.max(box.top, -offset.y), bottom = Math.min(box.bottom, vh() - offset.y)
+    for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+      const style = styleOf(parent)
+      if (style?.display === 'none' || parseFloat(style?.opacity) <= 0.01 || style?.contentVisibility === 'hidden') return ''
+      if (!style || style.display === 'contents') continue
+      const clip = parent.getBoundingClientRect()
+      if (style.overflowX && style.overflowX !== 'visible') {
+        left = Math.max(left, clip.left)
+        right = Math.min(right, clip.right)
+      }
+      if (style.overflowY && style.overflowY !== 'visible') {
+        top = Math.max(top, clip.top)
+        bottom = Math.min(bottom, clip.bottom)
+      }
+    }
+    if (!(right > left && bottom > top)) return ''
+    try {
+      const url = new URL(src)
+      // Limit the readout to ordinary HTTPS media paths on DNS names, not loopback,
+      // local hosts, literal IPs, non-web schemes or arbitrary application routes.
+      if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.port) return ''
+      const host = url.hostname.replace(/\.$/, '')
+      if (!/\.[a-z]{2,}$/i.test(host) || /\.(?:local|localhost|internal|lan|home|corp|arpa|onion|test|invalid|example)$/i.test(host)) return ''
+      if (!/\.(?:avif|gif|jpe?g|png|webp)$/i.test(url.pathname)) return ''
+      return url.href
+    } catch { return '' }
+  }
+
   function buildA11yTree(root, offset = { x: 0, y: 0 }, maxChars = 16000) {
     const lines = []
     let chars = 0
+    let truncated = false
     const pushLine = (indent, text) => {
-      if (chars >= maxChars) return false
       const line = `${'  '.repeat(Math.min(indent, 6))}${text}`
+      if (chars + line.length + 1 > maxChars) {
+        truncated = true
+        return false
+      }
       lines.push(line)
       chars += line.length + 1
       return true
     }
+    const pushControl = (indent, el, offset, prefix = '') => {
+      const id = isRefControl(el) ? ref(el, offset) : null
+      if (pushLine(indent, `${prefix}${describe(el, id)}`)) return true
+      if (id) refs.byId.delete(id)
+      return false
+    }
+
+    const photoLine = (el, offset) => {
+      const alt = clean(getAttr(el, 'alt') || getAttr(el, 'aria-label'), 160)
+      const src = renderedPhotoSource(el, offset)
+      return alt || src ? `img${alt ? ` ${JSON.stringify(alt)}` : ''}${src ? ` src=${JSON.stringify(src)}` : ''}` : ''
+    }
 
     // Fallback for lightweight unit-test fixtures that do not implement childNodes.
     if (!root || !root.childNodes) {
-      for (const item of collect(root || document, CONTEXT_QUERY, offset)) {
-        if (!pushLine(0, describe(item.el, isInteractive(item.el) ? ref(item.el, item.offset) : null))) break
+      for (const item of dedupeEntries(collect(root || document, READ_QUERY, offset))) {
+        if (!pushControl(0, item.el, item.offset)) break
       }
+      if (truncated) lines.push('… (truncated; pass `within` CSS selector to narrow)')
       return lines.join('\n')
     }
 
+    const seenChoices = new Set()
     const walk = (node, indent, curOffset, depth) => {
-      if (chars >= maxChars || !node || depth > 24) return
+      if (truncated || !node || depth > 24) return
       if (node.nodeType === 3) {
         const text = clean(node.nodeValue, 300)
         if (text) pushLine(indent, text)
@@ -306,12 +392,23 @@
       if (!visible(node)) return
 
       const explicitRole = getAttr(node, 'role')
-      const interactive = isInteractive(node)
       const isHeading = /^h[1-6]$/.test(tag) || explicitRole === 'heading'
       const isLandmark = LANDMARK_TAGS.has(tag) || (explicitRole && LANDMARK_ROLES.has(explicitRole))
 
-      if (interactive) {
-        pushLine(indent, `- ${describe(node, ref(node, curOffset))}`)
+      if (isRefControl(node)) {
+        if (tag === 'input' && [...node.labels || []].some(label => choiceLabel(label) && root.contains?.(label))) return
+        const choice = choiceControl(node)
+        if (choice) {
+          if (!choiceLabel(node) || seenChoices.has(choice)) return
+          seenChoices.add(choice)
+        }
+        if (!pushControl(indent, node, curOffset, '- ')) return
+        const photos = tag === 'img' ? [node] : node.querySelectorAll?.('img') || []
+        for (const photo of photos) {
+          if (!visible(photo)) continue
+          const line = photoLine(photo, curOffset)
+          if (line && !pushLine(indent + 1, `- ${line}`)) break
+        }
         return
       }
       if (isHeading) {
@@ -320,8 +417,8 @@
         return
       }
       if (tag === 'img') {
-        const alt = clean(getAttr(node, 'alt') || getAttr(node, 'aria-label'), 160)
-        if (alt) pushLine(indent, `- img ${JSON.stringify(alt)}`)
+        const line = photoLine(node, curOffset)
+        if (line) pushLine(indent, `- ${line}`)
         return
       }
       if (tag === 'canvas') {
@@ -355,7 +452,7 @@
     }
 
     walk(root, 0, offset, 0)
-    if (chars >= maxChars) lines.push('… (truncated; pass `within` CSS selector to narrow)')
+    if (truncated) lines.push('… (truncated; pass `within` CSS selector to narrow)')
     return lines.join('\n')
   }
 
@@ -370,12 +467,16 @@
   }
 
   function dedupeEntries(entries) {
+    const labelledChoices = new Set(entries.filter(item => choiceLabel(item.el)).map(item => item.el.control))
     const seen = new Set()
     const out = []
     for (const item of entries) {
-      const el = item.el.control && visible(item.el.control) ? item.el.control : item.el
-      if (seen.has(el)) continue
-      seen.add(el)
+      const choice = choiceControl(item.el)
+      if (labelledChoices.has(item.el) || (choice && !choiceLabel(item.el))) continue
+      const el = !choice && item.el.control && visible(item.el.control) ? item.el.control : item.el
+      const key = choice || el
+      if (seen.has(key)) continue
+      seen.add(key)
       out.push({ el, offset: item.offset })
     }
     if (out.length > 1 && out.every(item => matches(item.el, 'a[href]') && item.el.href === out[0].el.href)) {
@@ -439,13 +540,11 @@
       throw Error(entries.length ? 'Several controls match. Read and use a ref.' : 'No visible control matches. Read the page again.')
     }
     const found = entries[0]
-    if (matches(found.el, ':disabled,[aria-disabled=true]') || (typeof found.el.closest === 'function' && found.el.closest('[inert]'))) {
-      throw Error('That control is disabled.')
-    }
+    if (controlDisabled(found.el)) throw Error('That control is disabled.')
     return found
   }
 
-  function viewportPointOf(entry) {
+  function viewportPointOf(entry, requireControlHit = false) {
     const { el, offset } = entry
     const w = vw(), h = vh()
     const measure = () => {
@@ -466,7 +565,12 @@
       const localY = pt.y - offset.y
       const root = typeof el.getRootNode === 'function' ? el.getRootNode() : document
       const hit = typeof root?.elementFromPoint === 'function' ? root.elementFromPoint(localX, localY) : null
-      return Boolean(hit && !(hit === el || (typeof el.contains === 'function' && el.contains(hit)) || hit.control === el || (typeof hit.contains === 'function' && hit.contains(el))))
+      if (requireControlHit) {
+        if (!hit || !(hit === el || el.contains?.(hit))) return true
+        const innerControl = hit.closest?.(INTERACTIVE_QUERY)
+        return Boolean(innerControl && innerControl !== el && el.contains?.(innerControl))
+      }
+      return Boolean(hit && !(hit === el || el.contains?.(hit) || hit.control === el || hit.contains?.(el)))
     }
 
     let rect = measure()
@@ -965,6 +1069,184 @@
     })
   }
 
+  // ── Internal: background/routine DOM dispatch (no AppKit NSEvent / OS input) ────────────────
+  if (action.do === '__bg_pointer') {
+    const kind = action.kind || 'click'
+    const mods = new Set((action.modifiers || []).map(m => String(m).toLowerCase()))
+    const modInit = {
+      shiftKey: mods.has('shift'),
+      ctrlKey: mods.has('ctrl') || mods.has('control'),
+      altKey: mods.has('alt') || mods.has('option'),
+      metaKey: mods.has('meta') || mods.has('cmd') || mods.has('command'),
+    }
+    let el
+    let clientX
+    let clientY
+    if (typeof action.x === 'number' && typeof action.y === 'number') {
+      normCoord(action.x, action.y)
+      clientX = action.x
+      clientY = action.y
+      el = (typeof document.elementFromPoint === 'function' ? document.elementFromPoint(clientX, clientY) : null) || document.body || document.documentElement
+    } else {
+      if (refs.readURL !== location.href) throw Error('Read this canvas page before interacting with it.')
+      const entry = resolveTarget(action.on, false)
+      el = entry.el
+      const byRef = /^e\d+$/.test(action.on)
+      if (byRef && (!isRefControl(el) || (choiceControl(el) && !choiceLabel(el)))) {
+        throw Error('That control is no longer clickable. Read the page again.')
+      }
+      if ((kind === 'click' || kind === 'dblclick' || kind === 'rightclick') && typeof action.on === 'string' && action.on.startsWith('css:') && !isClickableElement(el)) {
+        const candidates = dedupeEntries(collect(document, INTERACTIVE_QUERY))
+          .slice(0, 6)
+          .map(item => describe(item.el, ref(item.el, item.offset)))
+          .join('\n')
+        const msg = `Element ${roleOf(el)} is not interactive. Use a clickable control ref or navigate instead.`
+        throw Error(candidates ? `${msg}\n${candidates}` : msg)
+      }
+      if (matches(el, 'a[href]') && !['https:', 'http:'].includes(el.protocol)) throw Error('Not a web link.')
+      const pt = viewportPointOf(entry, byRef && (Boolean(choiceControl(el)) || !isInteractive(el)))
+      clientX = pt[0] * vw()
+      clientY = pt[1] * vh()
+    }
+    if (!el) throw Error('The control cannot be hit.')
+    const buttonName = kind === 'rightclick' ? 'right' : String(action.button || 'left').toLowerCase()
+    const button = buttonName === 'right' ? 2 : buttonName === 'middle' ? 1 : 0
+    const buttonsMask = button === 2 ? 2 : button === 1 ? 4 : 1
+    const baseInit = {
+      ...modInit,
+      clientX,
+      clientY,
+      screenX: clientX,
+      screenY: clientY,
+      button,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      pointerId: 1,
+      pointerType: 'mouse',
+      isPrimary: true,
+    }
+    const fire = (type, extra = {}) => {
+      const Ctor = type.startsWith('pointer') && typeof PointerEvent === 'function' ? PointerEvent : MouseEvent
+      el.dispatchEvent(new Ctor(type, { ...baseInit, ...extra }))
+    }
+    fire('pointerover', { buttons: 0 })
+    fire('mouseover', { buttons: 0 })
+    fire('pointerenter', { bubbles: false, buttons: 0 })
+    fire('mouseenter', { bubbles: false, buttons: 0 })
+    fire('pointermove', { buttons: 0 })
+    fire('mousemove', { buttons: 0 })
+    if (kind === 'hover') return 'Hovered over the control.'
+
+    const clicks = kind === 'dblclick' ? 2 : Math.max(1, Math.min(3, Number(action.clicks ?? 1)))
+    for (let detail = 1; detail <= clicks; detail++) {
+      fire('pointerdown', { buttons: buttonsMask, detail })
+      fire('mousedown', { buttons: buttonsMask, detail })
+      if (detail === 1 && typeof el.focus === 'function') {
+        try { el.focus({ preventScroll: true }) } catch { el.focus() }
+      }
+      fire('pointerup', { buttons: 0, detail })
+      fire('mouseup', { buttons: 0, detail })
+      if (button === 0) {
+        if (detail === 1 && clicks === 1 && !modInit.shiftKey && !modInit.ctrlKey && !modInit.altKey && !modInit.metaKey && typeof el.click === 'function') {
+          el.click()
+        } else {
+          fire('click', { buttons: 0, detail })
+        }
+      } else if (button === 1) {
+        fire('auxclick', { buttons: 0, detail })
+      } else if (button === 2) {
+        fire('contextmenu', { buttons: 0, detail })
+      }
+    }
+    if (button === 0 && clicks >= 2) fire('dblclick', { buttons: 0, detail: 2 })
+    if (button === 2) return 'Right-clicked the canvas.'
+    if (button === 1) return 'Middle-clicked the canvas.'
+    if (clicks === 2) return 'Double-clicked the canvas.'
+    if (clicks === 3) return 'Triple-clicked the canvas.'
+    return 'Clicked the canvas control.'
+  }
+
+  if (action.do === '__bg_type') {
+    if (refs.readURL !== location.href) throw Error('Read this canvas page before interacting with it.')
+    const entry = action.on ? resolveTarget(action.on, true) : null
+    const el = entry?.el || activeInDoc(document)
+    if (!el || el === document.body) throw Error('No focused field to type into. Pass `on` or click a field first.')
+    validateEditable(el, false)
+    if (typeof el.focus === 'function') el.focus()
+    const chunk = String(action.text ?? '')
+    const inserted = chunk ? Boolean((el.ownerDocument || document).execCommand?.('insertText', false, chunk)) : true
+    if (!inserted && chunk) setFieldValue(el, chunk, false)
+    return action.on ? 'Typed into the field.' : 'Typed into the focused field.'
+  }
+
+  if (action.do === '__bg_press') {
+    if (refs.readURL !== location.href) throw Error('Read this canvas page before interacting with it.')
+    const raw = String(action.key ?? '').trim()
+    if (!raw) throw Error('Key description is empty.')
+    const parts = raw.split('+').map(s => s.trim()).filter(Boolean)
+    const mods = { shiftKey: false, ctrlKey: false, altKey: false, metaKey: false }
+    const keys = []
+    for (const part of parts) {
+      const lower = part.toLowerCase()
+      if (lower === 'shift') mods.shiftKey = true
+      else if (lower === 'ctrl' || lower === 'control') mods.ctrlKey = true
+      else if (lower === 'alt' || lower === 'option') mods.altKey = true
+      else if (lower === 'meta' || lower === 'cmd' || lower === 'command') mods.metaKey = true
+      else keys.push(part)
+    }
+    if (!keys.length) throw Error('Key chord needs a non-modifier key.')
+    const normalizeKey = token => {
+      if (token === 'Return') return 'Enter'
+      if (token === 'Esc') return 'Escape'
+      if (token === 'Space') return ' '
+      if (token === 'Left') return 'ArrowLeft'
+      if (token === 'Right') return 'ArrowRight'
+      if (token === 'Up') return 'ArrowUp'
+      if (token === 'Down') return 'ArrowDown'
+      return token
+    }
+    const target = activeInDoc(document) || document.body || document.documentElement
+    const count = Math.max(1, Math.min(30, Number(action.repeat ?? 1)))
+    for (let i = 0; i < count; i++) {
+      for (const token of keys) {
+        const key = normalizeKey(token)
+        const init = { ...mods, key, bubbles: true, cancelable: true, composed: true }
+        const accepted = target.dispatchEvent(new KeyboardEvent('keydown', init))
+        if (accepted && (key.length === 1 || key === 'Enter')) {
+          target.dispatchEvent(new KeyboardEvent('keypress', init))
+        }
+        if (accepted && key === 'Enter' && !mods.ctrlKey && !mods.altKey && !mods.metaKey && !mods.shiftKey) {
+          const form = target.form
+          if (form && typeof form.requestSubmit === 'function') form.requestSubmit()
+        }
+        target.dispatchEvent(new KeyboardEvent('keyup', init))
+      }
+    }
+    return count > 1 ? `Sent ${raw} ×${count} to the canvas.` : 'Sent the key to the canvas.'
+  }
+
+  if (action.do === '__bg_drag') {
+    normCoord(action.x, action.y)
+    normCoord(action.toX, action.toY)
+    const start = { clientX: action.x, clientY: action.y }
+    const end = { clientX: action.toX, clientY: action.toY }
+    const at = pt => (typeof document.elementFromPoint === 'function' ? document.elementFromPoint(pt.clientX, pt.clientY) : null) || document.body || document.documentElement
+    const emit = (node, suffix, pt, buttons) => {
+      const init = { ...pt, bubbles: true, cancelable: true, composed: true, buttons, pointerId: 1, pointerType: 'mouse', isPrimary: true }
+      if (typeof PointerEvent === 'function') node.dispatchEvent(new PointerEvent('pointer' + suffix, init))
+      node.dispatchEvent(new MouseEvent('mouse' + suffix, init))
+    }
+    const origin = at(start)
+    emit(origin, 'down', start, 1)
+    for (let i = 1; i <= 8; i++) {
+      const pt = { clientX: start.clientX + (end.clientX - start.clientX) * i / 8, clientY: start.clientY + (end.clientY - start.clientY) * i / 8 }
+      emit(at(pt), 'move', pt, 1)
+    }
+    emit(at(end), 'up', end, 0)
+    return 'Dragged in the canvas. Read the page to verify the result.'
+  }
+
   // ── wait ────────────────────────────────────────────────────────────────────────────────────
   if (action.do === 'wait') {
     let found = false
@@ -1008,7 +1290,9 @@
     if (action.what === 'all') {
       return `${header}\n${buildA11yTree(root, { x: 0, y: 0 }, 16000)}`
     }
-    const entries = dedupeEntries(collect(root, CONTEXT_QUERY))
+    const items = collect(root, READ_QUERY)
+    if (action.within && visible(root) && isRefControl(root)) items.unshift({ el: root, offset: { x: 0, y: 0 } })
+    const entries = dedupeEntries(items)
     const maxChars = 8000
     const more = count => `… and ${count} more; pass \`within\` to narrow`
     const lines = [clean(header, 512)]
@@ -1016,10 +1300,14 @@
     let count = 0
     for (const item of entries) {
       if (count >= 250) break
-      const line = describe(item.el, isInteractive(item.el) ? ref(item.el, item.offset) : null)
+      const id = isRefControl(item.el) ? ref(item.el, item.offset) : null
+      const line = describe(item.el, id)
       const remaining = entries.length - count - 1
       const reserved = remaining ? 1 + more(remaining).length : 0
-      if (chars + 1 + line.length + reserved > maxChars) break
+      if (chars + 1 + line.length + reserved > maxChars) {
+        if (id) refs.byId.delete(id)
+        break
+      }
       lines.push(line)
       chars += 1 + line.length
       count++

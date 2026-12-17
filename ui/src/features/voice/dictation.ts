@@ -1,7 +1,20 @@
 import { VOICE_INPUT_RATE } from '#shared/protocol/voice.ts'
-import { pcm16Rms, VoiceAudioEngine } from './audio.ts'
+import { VoiceAudioEngine } from './audio.ts'
+import { DictationMeter } from './dictation-meter.ts'
 
 type Cursor = { text: string; start: number; end: number }
+
+export interface DictationSegment {
+  startMs: number
+  endMs: number
+  text: string
+}
+
+export interface AudioClip {
+  pcm: ArrayBuffer
+  startMs: number
+  endMs: number
+}
 
 /** Only replace a selection if it's still the draft the user started with. */
 export function insertSpeech(cursor: Cursor, draft: string, transcript: string): Cursor {
@@ -21,6 +34,16 @@ interface Options {
   transcribe(pcm: ArrayBuffer, signal: AbortSignal): Promise<string>
   insert(words: string): void
   changed(phase: DictationPhase, note?: string): void
+  /** Called once microphone is live right before entering `recording`. */
+  onRecordingStarted?(): Promise<void> | void
+  /** When true, slices on tighter natural pauses (3-9s) so screen frames align closely to phrases. */
+  tightChunking?(): boolean
+  /** Called immediately when the microphone stops capturing new audio (including before retry). */
+  onMicClosed?(): void
+  /** Called after all clips have finished transcribing and before entering `idle` normally. */
+  onComplete?(segments: readonly DictationSegment[], durationMs: number): Promise<void> | void
+  /** Called when the session is explicitly cancelled or discarded. */
+  onDiscard?(): void
 }
 
 const BYTES_PER_SECOND = VOICE_INPUT_RATE * 2
@@ -28,20 +51,35 @@ const MAX_PENDING = 4
 
 /** Prefer a pause between sentences. Even uninterrupted speech stays within Whisper's 30 s window. */
 class SpeechBuffer {
-  private frames: { pcm: ArrayBuffer; level: number }[] = []
+  private frames: { pcm: ArrayBuffer; level: number; startMs: number; endMs: number }[] = []
   private bytes = 0
   private quiet = 0
+  private totalBytes = 0
 
-  push(pcm: ArrayBuffer) {
-    const level = pcm16Rms(pcm)
-    this.frames.push({ pcm, level })
+  elapsedMs(): number {
+    return Math.round((this.totalBytes / BYTES_PER_SECOND) * 1000)
+  }
+
+  push(pcm: ArrayBuffer, level: number, tight = false): AudioClip | undefined {
+    const startMs = Math.round((this.totalBytes / BYTES_PER_SECOND) * 1000)
+    this.totalBytes += pcm.byteLength
+    const endMs = Math.round((this.totalBytes / BYTES_PER_SECOND) * 1000)
+    this.frames.push({ pcm, level, startMs, endMs })
     this.bytes += pcm.byteLength
     this.quiet = level < 0.008 ? this.quiet + pcm.byteLength : 0
-    if (this.bytes >= 12 * BYTES_PER_SECOND && this.quiet >= 0.48 * BYTES_PER_SECOND) return this.take()
-    if (this.bytes < 28 * BYTES_PER_SECOND) return
-    // Cut at the quietest frame in the final three seconds, retaining the rest for the next clip.
+
+    const pauseMinSeconds = tight ? 3 : 12
+    const pauseQuietSeconds = tight ? 0.4 : 0.48
+    const maxSeconds = tight ? 9 : 28
+    const scanTailSeconds = tight ? 2 : 3
+
+    if (this.bytes >= pauseMinSeconds * BYTES_PER_SECOND && this.quiet >= pauseQuietSeconds * BYTES_PER_SECOND) {
+      return this.take()
+    }
+    if (this.bytes < maxSeconds * BYTES_PER_SECOND) return
+    // Cut at the quietest frame in the final tail window, retaining the rest for the next clip.
     let cut = this.frames.length, scanned = 0
-    for (let i = cut - 1; i >= 0 && scanned < 3 * BYTES_PER_SECOND; i--) {
+    for (let i = cut - 1; i >= 0 && scanned < scanTailSeconds * BYTES_PER_SECOND; i--) {
       const frame = this.frames[i]!
       if (frame.level < this.frames[cut - 1]!.level) cut = i + 1
       scanned += frame.pcm.byteLength
@@ -49,20 +87,25 @@ class SpeechBuffer {
     return this.take(cut)
   }
 
-  take(count = this.frames.length) {
+  take(count = this.frames.length): AudioClip | undefined {
     const frames = this.frames.splice(0, count)
     const length = frames.reduce((total, frame) => total + frame.pcm.byteLength, 0)
     this.bytes -= length
     this.quiet = Math.min(this.quiet, this.bytes)
     // Don't ask Whisper to guess words for long pauses or an empty final clip.
-    if (!frames.some(frame => frame.level > 0.002)) return
+    const speechFrames = frames.filter(frame => frame.level > 0.002)
+    if (!speechFrames.length) return
     const clip = new Uint8Array(length)
     let offset = 0
     for (const { pcm } of frames) {
       clip.set(new Uint8Array(pcm), offset)
       offset += pcm.byteLength
     }
-    return clip.buffer
+    return {
+      pcm: clip.buffer,
+      startMs: speechFrames[0]!.startMs,
+      endMs: speechFrames[speechFrames.length - 1]!.endMs,
+    }
   }
 }
 
@@ -71,19 +114,25 @@ export class Dictation {
   private readonly options: Options
   private readonly abort = new AbortController()
   private readonly speech = new SpeechBuffer()
-  private readonly clips: ArrayBuffer[] = []
-  private readonly mic: VoiceAudioEngine
+  private readonly clips: AudioClip[] = []
+  private readonly segments: DictationSegment[] = []
+  private readonly mic: Pick<VoiceAudioEngine, 'start' | 'stop'>
+  private readonly meter = new DictationMeter()
   private working = false
   private inserted = false
   private notice?: string
   phase: DictationPhase = 'starting'
 
-  constructor(options: Options) {
+  constructor(
+    options: Options,
+    openMic = (callbacks: ConstructorParameters<typeof VoiceAudioEngine>[0]): Pick<VoiceAudioEngine, 'start' | 'stop'> => new VoiceAudioEngine(callbacks),
+  ) {
     this.options = options
-    this.mic = new VoiceAudioEngine({
+    this.mic = openMic({
       onPcmChunk: pcm => {
         if (this.phase !== 'recording') return
-        const clip = this.speech.push(pcm)
+        const tight = this.options.tightChunking?.() === true
+        const clip = this.speech.push(pcm, this.meter.note(pcm), tight)
         if (!clip) return
         this.clips.push(clip)
         if (this.clips.length >= MAX_PENDING) this.stop('Dictation stopped so Hex can catch up.')
@@ -94,7 +143,12 @@ export class Dictation {
     })
   }
 
+  sampleScale() { return this.meter.scale() }
+
+  elapsedAudioMs() { return this.speech.elapsedMs() }
+
   private update(phase: DictationPhase, note?: string) {
+    if (phase !== 'recording') this.meter.clear()
     this.phase = phase
     this.options.changed(phase, note)
   }
@@ -106,6 +160,12 @@ export class Dictation {
       await this.options.ready(signal)
       if (signal.aborted) return
       await this.mic.start()
+      if (signal.aborted) {
+        this.mic.stop()
+        return
+      }
+      const started = this.options.onRecordingStarted?.()
+      if (started) await started
       if (!signal.aborted) this.update('recording')
     } catch (error) {
       if (!signal.aborted) this.discard(error instanceof Error ? error.message : 'Could not start dictation.')
@@ -114,6 +174,7 @@ export class Dictation {
 
   private closeMic() {
     this.mic.stop()
+    this.options.onMicClosed?.()
     const tail = this.speech.take()
     if (tail) this.clips.push(tail)
   }
@@ -133,11 +194,16 @@ export class Dictation {
     void this.drain()
   }
 
-  discard(note?: string) {
+  private finish(note?: string) {
     this.abort.abort()
     this.mic.stop()
     this.clips.length = 0
     this.update('idle', note)
+  }
+
+  discard(note?: string) {
+    if (this.phase !== 'idle') this.options.onDiscard?.()
+    this.finish(note)
   }
 
   private async drain() {
@@ -146,15 +212,22 @@ export class Dictation {
     const { signal } = this.abort
     try {
       while (this.clips.length) {
-        const words = (await this.options.transcribe(this.clips[0]!, signal)).trim()
+        const current = this.clips[0]!
+        const words = (await this.options.transcribe(current.pcm, signal)).trim()
         if (signal.aborted) return
         if (words) {
           this.options.insert(words)
+          this.segments.push({ startMs: current.startMs, endMs: current.endMs, text: words })
           this.inserted = true
         }
         this.clips.shift()
       }
-      if (this.phase === 'transcribing') this.discard(this.notice ?? (this.inserted ? undefined : 'No speech detected.'))
+      if (this.phase === 'transcribing') {
+        const completion = this.options.onComplete?.(this.segments, this.speech.elapsedMs())
+        if (completion) await completion
+        if (signal.aborted) return
+        this.finish(this.notice ?? (this.inserted ? undefined : 'No speech detected.'))
+      }
     } catch {
       if (signal.aborted) return
       // Keep the failed clip at the head, then the last words recorded while Hex was working.

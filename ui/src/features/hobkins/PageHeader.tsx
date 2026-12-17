@@ -1,3 +1,4 @@
+import { Globe, Presentation } from 'lucide-react'
 import { AnimatePresence, motion, useIsPresent } from 'motion/react'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { AgentContext } from '#shared/protocol/context.ts'
@@ -227,6 +228,37 @@ export function PageHeader({ agentId, split, face, title, rename, agent, externa
           </Tooltip>
         )}
         <ContextMeter context={context} />
+        {pane?.canvas ? (
+          <button
+            type="button"
+            data-pane-canvas={agentId}
+            data-pane-canvas-showing={pane.canvas.showing ? 'true' : undefined}
+            title={
+              pane.canvas.showing
+                ? `Using the ${pane.canvas.kind === 'drawing' ? 'canvas' : 'browser'} on the right`
+                : `Show this agent's ${pane.canvas.kind === 'drawing' ? 'canvas' : 'browser'} on the right`
+            }
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={pane.canvas.open}
+            style={
+              pane.canvas.showing && agent
+                ? {
+                    backgroundColor: `oklch(var(--agent-l, 0.62) 0.11 ${agent.hue} / 0.15)`,
+                    borderColor: `oklch(var(--agent-l, 0.62) 0.11 ${agent.hue} / 0.42)`,
+                  }
+                : undefined
+            }
+            className={cn(
+              'flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition-colors duration-[160ms] ease-[ease]',
+              pane.canvas.showing
+                ? 'text-foreground hover:brightness-95 dark:hover:brightness-110'
+                : 'border-border text-muted-foreground hover:bg-surface-2 hover:text-foreground',
+            )}
+          >
+            {pane.canvas.kind === 'drawing' ? <Presentation className="size-3 shrink-0" aria-hidden="true" /> : <Globe className="size-3 shrink-0" aria-hidden="true" />}
+            <span className="@max-[420px]:hidden">{pane.canvas.kind === 'drawing' ? 'Canvas' : 'Browser'}</span>
+          </button>
+        ) : null}
         {pane ? (
           // Separate, beside End: this page leaves the screen and the others stay. Control+Z presses it for the open one.
           <Button

@@ -1,0 +1,1211 @@
+//! Background Canvas and isolated Routine browser engine.
+//!
+//! Runs dedicated hidden `WebviewWindow` instances offscreen so:
+//! - A conversation's Canvas browser (`canvas-bg-<owner>`, shared Canvas profile) continues working
+//!   when the user switches chats, hides the Canvas pane, or minimizes Hobkin, without mutating any
+//!   parked foreground `canvas-browser-*` webview (`BrowserSessions` invariant preserved).
+//! - An opted-in unattended routine (`routine-browser-<lease>`, ephemeral `.incognito(true)` store)
+//!   runs with zero shared cookies/logins, strict `https://` origin allowlisting, ref-only DOM
+//!   interaction (zero OS input), and one-way visual `handoff` that retires the lease.
+//!
+//! No Tauri capability names these window labels, so pages inside them reach zero IPC commands.
+//! Every command here answers only the main window's own webview (`from_main`).
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use tauri::webview::{NewWindowResponse, PageLoadEvent, PermissionResponse, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Runtime, Url, Webview, WebviewUrl, WebviewWindow};
+
+use super::navigation::{
+    destination, evaluate_ready_state, format_console, interaction_script,
+    is_transient_read_navigation_error, raw_script, save_screenshot_png, sleep_ms, Action,
+    BatchStepResult, ReadyDecision, MAX_BATCH_ACTIONS, MAX_WAIT_MS,
+};
+use super::{
+    from_main, may_visit, page, read, step as step_history, text, valid_id, PendingNavigation,
+    Shown, CONSOLE_CAPTURE_SCRIPT, DATA_STORE, SAFARI_USER_AGENT,
+};
+
+const BG_CANVAS_PREFIX: &str = "canvas-bg-";
+const ROUTINE_PREFIX: &str = "routine-browser-";
+const DEFAULT_WIDTH: f64 = 1280.0;
+const DEFAULT_HEIGHT: f64 = 900.0;
+const LOAD_TIMEOUT: Duration = Duration::from_secs(15);
+
+#[derive(Default)]
+struct NavTracker {
+    nav_seq: AtomicU64,
+    page_finished_seq: AtomicU64,
+    pending_nav: Mutex<Option<PendingNavigation>>,
+}
+
+impl NavTracker {
+    fn pending_nav(&self) -> std::sync::MutexGuard<'_, Option<PendingNavigation>> {
+        self.pending_nav.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn begin_navigation(&self, previous_url: Option<String>) -> u64 {
+        let seq = self.nav_seq.fetch_add(1, Ordering::AcqRel) + 1;
+        *self.pending_nav() = Some(PendingNavigation {
+            seq,
+            started_at: Instant::now(),
+            previous_url,
+        });
+        seq
+    }
+
+    fn clear_pending_navigation(&self, up_to_seq: Option<u64>) {
+        let mut slot = self.pending_nav();
+        match (slot.as_ref(), up_to_seq) {
+            (_, None) => *slot = None,
+            (Some(pending), Some(seq)) if pending.seq <= seq => *slot = None,
+            _ => {}
+        }
+    }
+
+    fn mark_page_finished(&self) {
+        let finished = self.nav_seq.load(Ordering::Acquire);
+        self.page_finished_seq.fetch_max(finished, Ordering::AcqRel);
+        self.clear_pending_navigation(Some(finished));
+    }
+
+    fn snapshot(&self) -> (Option<PendingNavigation>, u64) {
+        let pending = self.pending_nav().clone();
+        let finished = self.page_finished_seq.load(Ordering::Acquire);
+        (pending, finished)
+    }
+}
+
+struct BackgroundCanvasEntry {
+    label: String,
+    revision: u64,
+    nav: Arc<NavTracker>,
+}
+
+struct RoutineEntry {
+    label: String,
+    origins: Vec<String>,
+    nav: Arc<NavTracker>,
+}
+
+#[derive(Default)]
+pub struct BackgroundBrowsers {
+    canvases: Mutex<HashMap<String, BackgroundCanvasEntry>>,
+    routines: Mutex<HashMap<String, RoutineEntry>>,
+}
+
+impl BackgroundBrowsers {
+    fn canvases(&self) -> std::sync::MutexGuard<'_, HashMap<String, BackgroundCanvasEntry>> {
+        self.canvases.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn routines(&self) -> std::sync::MutexGuard<'_, HashMap<String, RoutineEntry>> {
+        self.routines.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "do", rename_all = "lowercase", deny_unknown_fields)]
+pub enum RoutineStep {
+    Open {
+        url: String,
+    },
+    Close {},
+    Handoff {},
+    Screenshot {},
+    Click {
+        on: String,
+    },
+    Read {
+        what: Option<String>,
+        within: Option<String>,
+    },
+    Scroll {
+        by: Option<i64>,
+        dx: Option<i64>,
+        to: Option<String>,
+        x: Option<f64>,
+        y: Option<f64>,
+    },
+    Select {
+        on: String,
+        option: String,
+    },
+}
+
+#[derive(Debug, Serialize)]
+pub struct RoutineStepResult {
+    pub text: String,
+    #[serde(rename = "handedOff")]
+    pub handed_off: bool,
+}
+
+/// Validates a Canvas owner id (`main`, durable 8-hex id, or `session-...` slug) before using it in a window label.
+pub(crate) fn valid_owner(owner: &str) -> bool {
+    !owner.is_empty()
+        && owner.len() <= 72
+        && owner
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Validates a ref identifier (`e1`, `e42`) for routine click/select actions.
+pub(crate) fn is_ref_id(on: &str) -> bool {
+    let Some(digits) = on.strip_prefix('e') else {
+        return false;
+    };
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Validates an approved routine origin list: 1..=8 exact `https://` origins without path/query/userinfo or Hobkin ports.
+pub(crate) fn validate_routine_origins(origins: &[String], own: Option<&Url>) -> Result<Vec<String>, String> {
+    if origins.is_empty() || origins.len() > 8 {
+        return Err("Routine browser requires 1 to 8 approved https origins.".into());
+    }
+    let mut normalized = Vec::with_capacity(origins.len());
+    for raw in origins {
+        let parsed = Url::parse(raw).map_err(|_| format!("Invalid routine origin: {raw}"))?;
+        if parsed.scheme() != "https" {
+            return Err("Routine browser origins must use https.".into());
+        }
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return Err("Routine browser origins must not contain credentials.".into());
+        }
+        if parsed.host_str().is_none_or(str::is_empty)
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+            || !matches!(parsed.path(), "" | "/")
+        {
+            return Err(format!("Routine origin must be a bare origin without path or query: {raw}"));
+        }
+        if matches!(parsed.port(), Some(5187 | 4848))
+            || own.is_some_and(|own_url| own_url.origin() == parsed.origin())
+        {
+            return Err("Routine browser cannot target Hobkin's own address.".into());
+        }
+        let origin = parsed.origin().ascii_serialization();
+        if raw.trim_end_matches('/') != origin {
+            return Err(format!("Routine origin must be canonical: {raw}"));
+        }
+        if !normalized.contains(&origin) {
+            normalized.push(origin);
+        }
+    }
+    Ok(normalized)
+}
+
+/// Whether an ephemeral routine browser may visit `url`: internal subresources (`about:`, `data:`, `blob:`)
+/// or an exact `https://` match in `allowed_origins` (never Hobkin's own origin or ports).
+pub(crate) fn routine_may_visit(url: &Url, allowed_origins: &[String], own: Option<&Url>) -> bool {
+    match url.scheme() {
+        "about" | "data" | "blob" => true,
+        "https" => {
+            page(url.as_str()).is_ok()
+                && !matches!(url.port(), Some(5187 | 4848))
+                && own.is_none_or(|own_url| own_url.origin() != url.origin())
+                && allowed_origins
+                    .iter()
+                    .any(|allowed| allowed == &url.origin().ascii_serialization())
+        }
+        _ => false,
+    }
+}
+
+/// Validates that a routine browser destination (on open or before acting) is an `https://` URL on an approved origin.
+pub(crate) fn routine_destination(
+    address: &str,
+    allowed_origins: &[String],
+    own: Option<&Url>,
+) -> Result<Url, String> {
+    let url = destination(address, own)?;
+    if url.scheme() != "https" || !routine_may_visit(&url, allowed_origins, own) {
+        return Err("This site is not in the routine’s approved browserOrigins.".into());
+    }
+    Ok(url)
+}
+
+fn validate_mouse_button(raw: Option<&str>) -> Result<&'static str, String> {
+    match raw.map(str::to_ascii_lowercase).as_deref() {
+        None | Some("left") => Ok("left"),
+        Some("right") => Ok("right"),
+        Some("middle") => Ok("middle"),
+        Some(other) => Err(format!(
+            "Unknown mouse button: {other}. Use left, right, or middle."
+        )),
+    }
+}
+
+fn validate_modifiers(modifiers: Option<&[String]>) -> Result<Vec<String>, String> {
+    let Some(list) = modifiers else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::with_capacity(list.len());
+    for modifier in list {
+        let lower = modifier.to_ascii_lowercase();
+        match lower.as_str() {
+            "shift" | "ctrl" | "control" | "alt" | "option" | "meta" | "cmd" | "command" => {
+                out.push(lower)
+            }
+            _ => return Err(format!("Unknown modifier: {modifier}.")),
+        }
+    }
+    Ok(out)
+}
+
+fn create_canvas_window<R: Runtime>(
+    app: &AppHandle<R>,
+    label: &str,
+    url: Url,
+    nav: Arc<NavTracker>,
+) -> Result<WebviewWindow<R>, String> {
+    let own = app.config().build.dev_url.clone();
+    let own_nav = own.clone();
+    let own_new = own;
+    let app_new = app.clone();
+    let label_new = label.to_owned();
+    let nav_new = nav.clone();
+    let nav_load = nav.clone();
+
+    let seq = nav.begin_navigation(None);
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
+        .visible(false)
+        .focused(false)
+        .skip_taskbar(true)
+        .decorations(false)
+        .shadow(false)
+        .inner_size(DEFAULT_WIDTH, DEFAULT_HEIGHT)
+        .disable_drag_drop_handler()
+        .user_agent(SAFARI_USER_AGENT)
+        .initialization_script(CONSOLE_CAPTURE_SCRIPT)
+        .profile_identifier(DATA_STORE)
+        .on_navigation(move |next| {
+            may_visit(next, own_nav.as_ref()) && !matches!(next.port(), Some(5187 | 4848))
+        })
+        .on_new_window(move |next, _features| {
+            if may_visit(&next, own_new.as_ref()) && !matches!(next.port(), Some(5187 | 4848)) {
+                let app = app_new.clone();
+                let label = label_new.clone();
+                let nav = nav_new.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Some(win) = app.get_webview_window(&label) {
+                        let prev = read(win.as_ref()).map(|s| s.url);
+                        let seq = nav.begin_navigation(prev);
+                        if win.navigate(next).is_err() {
+                            nav.clear_pending_navigation(Some(seq));
+                        }
+                    }
+                });
+            }
+            NewWindowResponse::Deny
+        })
+        .on_page_load(move |_win, payload| {
+            if payload.event() == PageLoadEvent::Finished {
+                nav_load.mark_page_finished();
+            }
+        })
+        .on_permission_request(|_, _| PermissionResponse::Deny)
+        .on_download(|_, _| false);
+
+    match builder.build().map_err(text) {
+        Ok(win) => Ok(win),
+        Err(err) => {
+            nav.clear_pending_navigation(Some(seq));
+            Err(err)
+        }
+    }
+}
+
+fn create_routine_window<R: Runtime>(
+    app: &AppHandle<R>,
+    label: &str,
+    url: Url,
+    origins: Vec<String>,
+    nav: Arc<NavTracker>,
+) -> Result<WebviewWindow<R>, String> {
+    let own = app.config().build.dev_url.clone();
+    let own_nav = own.clone();
+    let own_new = own;
+    let origins_nav = origins.clone();
+    let origins_new = origins;
+    let app_new = app.clone();
+    let label_new = label.to_owned();
+    let nav_new = nav.clone();
+    let nav_load = nav.clone();
+
+    let seq = nav.begin_navigation(None);
+    let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
+        .visible(false)
+        .focused(false)
+        .skip_taskbar(true)
+        .decorations(false)
+        .shadow(false)
+        .inner_size(DEFAULT_WIDTH, DEFAULT_HEIGHT)
+        .disable_drag_drop_handler()
+        .user_agent(SAFARI_USER_AGENT)
+        .initialization_script(CONSOLE_CAPTURE_SCRIPT)
+        .incognito(true)
+        .on_navigation(move |next| routine_may_visit(next, &origins_nav, own_nav.as_ref()))
+        .on_new_window(move |next, _features| {
+            if routine_may_visit(&next, &origins_new, own_new.as_ref()) {
+                let app = app_new.clone();
+                let label = label_new.clone();
+                let nav = nav_new.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Some(win) = app.get_webview_window(&label) {
+                        let prev = read(win.as_ref()).map(|s| s.url);
+                        let seq = nav.begin_navigation(prev);
+                        if win.navigate(next).is_err() {
+                            nav.clear_pending_navigation(Some(seq));
+                        }
+                    }
+                });
+            }
+            NewWindowResponse::Deny
+        })
+        .on_page_load(move |_win, payload| {
+            if payload.event() == PageLoadEvent::Finished {
+                nav_load.mark_page_finished();
+            }
+        })
+        .on_permission_request(|_, _| PermissionResponse::Deny)
+        .on_download(|_, _| false);
+
+    match builder.build().map_err(text) {
+        Ok(win) => Ok(win),
+        Err(err) => {
+            nav.clear_pending_navigation(Some(seq));
+            Err(err)
+        }
+    }
+}
+
+fn ensure_canvas_window<R: Runtime>(
+    app: &AppHandle<R>,
+    owner: &str,
+    url: &str,
+    revision: u64,
+) -> Result<(WebviewWindow<R>, Arc<NavTracker>), String> {
+    if !valid_owner(owner) {
+        return Err("Invalid canvas owner.".into());
+    }
+    let own = app.config().build.dev_url.clone();
+    let parsed = destination(url, own.as_ref())?;
+    let label = format!("{BG_CANVAS_PREFIX}{owner}");
+
+    let existing = {
+        let state = app.state::<BackgroundBrowsers>();
+        let canvases = state.canvases();
+        canvases
+            .get(owner)
+            .map(|entry| (entry.label.clone(), entry.revision, entry.nav.clone()))
+    };
+
+    if let Some((stored_label, stored_rev, nav)) = existing {
+        if let Some(win) = app.get_webview_window(&stored_label) {
+            if stored_rev != revision {
+                let previous = read(win.as_ref()).map(|s| s.url);
+                let seq = nav.begin_navigation(previous);
+                if let Err(err) = win.navigate(parsed).map_err(text) {
+                    nav.clear_pending_navigation(Some(seq));
+                    return Err(err);
+                }
+                let state = app.state::<BackgroundBrowsers>();
+                let mut canvases = state.canvases();
+                if let Some(entry) = canvases.get_mut(owner) {
+                    entry.revision = revision;
+                }
+            }
+            return Ok((win, nav));
+        }
+        // Window disappeared outside our close path; drop stale metadata and recreate below.
+        app.state::<BackgroundBrowsers>().canvases().remove(owner);
+    }
+
+    if let Some(stale) = app.get_webview_window(&label) {
+        let _ = stale.destroy();
+    }
+
+    let nav = Arc::new(NavTracker::default());
+    let win = create_canvas_window(app, &label, parsed, nav.clone())?;
+    app.state::<BackgroundBrowsers>().canvases().insert(
+        owner.to_owned(),
+        BackgroundCanvasEntry {
+            label,
+            revision,
+            nav: nav.clone(),
+        },
+    );
+    Ok((win, nav))
+}
+
+async fn ready_background<R: Runtime>(
+    app: &AppHandle<R>,
+    win: &WebviewWindow<R>,
+    nav: &Arc<NavTracker>,
+    wait_for_load: bool,
+    allowed_origins: Option<Vec<String>>,
+) -> Result<(Shown, Url), String> {
+    let win_owned = win.clone();
+    let nav_owned = nav.clone();
+    let own = app.config().build.dev_url.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let deadline = Instant::now() + LOAD_TIMEOUT;
+        let mut empty_title_since: Option<(Instant, String)> = None;
+        loop {
+            let now = Instant::now();
+            let shown = match read(win_owned.as_ref()) {
+                Some(s) => s,
+                None => {
+                    if now >= deadline {
+                        return Err("The background page is not ready.".into());
+                    }
+                    std::thread::sleep(Duration::from_millis(35));
+                    continue;
+                }
+            };
+            let (pending, finished_seq) = nav_owned.snapshot();
+            match evaluate_ready_state(
+                wait_for_load,
+                &shown,
+                pending.as_ref(),
+                finished_seq,
+                &mut empty_title_since,
+                now,
+            ) {
+                ReadyDecision::Ready => {
+                    let url = match &allowed_origins {
+                        Some(origins) => routine_destination(&shown.url, origins, own.as_ref())?,
+                        None => destination(&shown.url, own.as_ref())?,
+                    };
+                    return Ok((shown, url));
+                }
+                ReadyDecision::ClearPendingAndProceed(seq) => {
+                    nav_owned.clear_pending_navigation(Some(seq));
+                    if evaluate_ready_state(
+                        wait_for_load,
+                        &shown,
+                        None,
+                        finished_seq,
+                        &mut empty_title_since,
+                        now,
+                    ) == ReadyDecision::Ready
+                    {
+                        let url = match &allowed_origins {
+                            Some(origins) => {
+                                routine_destination(&shown.url, origins, own.as_ref())?
+                            }
+                            None => destination(&shown.url, own.as_ref())?,
+                        };
+                        return Ok((shown, url));
+                    }
+                }
+                ReadyDecision::Wait => {}
+            }
+            if now >= deadline {
+                return Err("The page is still loading.".into());
+            }
+            std::thread::sleep(Duration::from_millis(35));
+        }
+    })
+    .await
+    .map_err(text)?
+}
+
+async fn execute_background_action<R: Runtime>(
+    app: &AppHandle<R>,
+    win: &WebviewWindow<R>,
+    nav: &Arc<NavTracker>,
+    action: &Action,
+    batch_mode: bool,
+) -> Result<String, String> {
+    match action {
+        Action::Signin { .. } => {
+            return Err("1Password sign-in requires the visible canvas on screen.".into());
+        }
+        Action::Upload { .. } => {
+            return Err("File upload requires the visible canvas on screen.".into());
+        }
+        Action::Wait { ms: Some(ms), .. } => {
+            sleep_ms((*ms).min(MAX_WAIT_MS)).await?;
+            return Ok("Wait ended.".into());
+        }
+        _ => {}
+    }
+
+    #[cfg(target_os = "macos")]
+    if batch_mode {
+        if let Action::Wait { ms: None, .. } = action {
+            let deadline = Instant::now() + Duration::from_secs(25);
+            loop {
+                let (shown, _) = ready_background(app, win, nav, false, None).await?;
+                if let Ok(ans) = super::native_input::interact_background(
+                    win.as_ref(),
+                    interaction_script(action, &shown.url)?,
+                ) {
+                    if ans == "found" {
+                        return Ok("The wait condition is true in the canvas.".into());
+                    }
+                }
+                if Instant::now() >= deadline {
+                    return Err("The canvas wait condition did not become true.".into());
+                }
+                sleep_ms(80).await?;
+            }
+        }
+    }
+
+    let wait_for_load = !matches!(
+        action,
+        Action::Back | Action::Forward | Action::Reload | Action::Wait { .. }
+    );
+    let (shown, _) = ready_background(app, win, nav, wait_for_load, None).await?;
+
+    match action {
+        Action::Back | Action::Forward => {
+            let forward = matches!(action, Action::Forward);
+            if !(if forward { shown.forward } else { shown.back }) {
+                return Err("No page in that direction.".into());
+            }
+            let seq = nav.begin_navigation(Some(shown.url));
+            if let Err(err) = step_history(win.as_ref(), forward) {
+                nav.clear_pending_navigation(Some(seq));
+                return Err(err);
+            }
+            Ok("Navigated in the canvas.".into())
+        }
+        Action::Reload => {
+            let seq = nav.begin_navigation(Some(shown.url));
+            if let Err(err) = win.reload().map_err(text) {
+                nav.clear_pending_navigation(Some(seq));
+                return Err(err);
+            }
+            Ok("Reloading the canvas.".into())
+        }
+        #[cfg(target_os = "macos")]
+        Action::Console => {
+            let raw = super::native_input::read_console_background(win.as_ref())?;
+            Ok(format_console(&raw))
+        }
+        #[cfg(target_os = "macos")]
+        Action::Screenshot { annotate, .. } => {
+            let want_annotate = annotate.unwrap_or(false);
+            let legend = if want_annotate {
+                let show_script = raw_script(
+                    serde_json::json!({ "do": "__annotate", "show": true }),
+                    &shown.url,
+                )?;
+                Some(super::native_input::interact_background(
+                    win.as_ref(),
+                    show_script,
+                )?)
+            } else {
+                None
+            };
+            let captured =
+                super::native_input::snapshot_png_background(win.as_ref(), shown.url.clone());
+            if want_annotate {
+                if let Ok(hide_script) = raw_script(
+                    serde_json::json!({ "do": "__annotate", "show": false }),
+                    &shown.url,
+                ) {
+                    let _ = super::native_input::interact_background(win.as_ref(), hide_script);
+                }
+            }
+            let bytes = captured?;
+            let path = save_screenshot_png(&bytes)?;
+            let display = path.display();
+            match legend {
+                Some(text) if !text.is_empty() => {
+                    Ok(format!("Saved annotated screenshot: {display}\n{text}"))
+                }
+                _ => Ok(format!("Saved screenshot: {display}")),
+            }
+        }
+        #[cfg(target_os = "macos")]
+        Action::Click {
+            on,
+            x,
+            y,
+            button,
+            clicks,
+            modifiers,
+        } => {
+            let btn = validate_mouse_button(button.as_deref())?;
+            let mods = validate_modifiers(modifiers.as_deref())?;
+            let script = raw_script(
+                serde_json::json!({
+                    "do": "__bg_pointer",
+                    "kind": "click",
+                    "on": on,
+                    "x": x,
+                    "y": y,
+                    "button": btn,
+                    "clicks": clicks.unwrap_or(1),
+                    "modifiers": mods,
+                }),
+                &shown.url,
+            )?;
+            super::native_input::interact_background(win.as_ref(), script)
+        }
+        #[cfg(target_os = "macos")]
+        Action::Dblclick {
+            on,
+            x,
+            y,
+            modifiers,
+        } => {
+            let mods = validate_modifiers(modifiers.as_deref())?;
+            let script = raw_script(
+                serde_json::json!({
+                    "do": "__bg_pointer",
+                    "kind": "dblclick",
+                    "on": on,
+                    "x": x,
+                    "y": y,
+                    "modifiers": mods,
+                }),
+                &shown.url,
+            )?;
+            super::native_input::interact_background(win.as_ref(), script)
+        }
+        #[cfg(target_os = "macos")]
+        Action::Rightclick {
+            on,
+            x,
+            y,
+            modifiers,
+        } => {
+            let mods = validate_modifiers(modifiers.as_deref())?;
+            let script = raw_script(
+                serde_json::json!({
+                    "do": "__bg_pointer",
+                    "kind": "rightclick",
+                    "on": on,
+                    "x": x,
+                    "y": y,
+                    "modifiers": mods,
+                }),
+                &shown.url,
+            )?;
+            super::native_input::interact_background(win.as_ref(), script)
+        }
+        #[cfg(target_os = "macos")]
+        Action::Hover { on, x, y } => {
+            let script = raw_script(
+                serde_json::json!({
+                    "do": "__bg_pointer",
+                    "kind": "hover",
+                    "on": on,
+                    "x": x,
+                    "y": y,
+                }),
+                &shown.url,
+            )?;
+            super::native_input::interact_background(win.as_ref(), script)
+        }
+        #[cfg(target_os = "macos")]
+        Action::Type { on, text } => {
+            let script = raw_script(
+                serde_json::json!({
+                    "do": "__bg_type",
+                    "on": on,
+                    "text": text,
+                }),
+                &shown.url,
+            )?;
+            super::native_input::interact_background(win.as_ref(), script)
+        }
+        #[cfg(target_os = "macos")]
+        Action::Press { key, repeat, .. } => {
+            let script = raw_script(
+                serde_json::json!({
+                    "do": "__bg_press",
+                    "key": key,
+                    "repeat": repeat.unwrap_or(1),
+                }),
+                &shown.url,
+            )?;
+            super::native_input::interact_background(win.as_ref(), script)
+        }
+        #[cfg(target_os = "macos")]
+        Action::Drag {
+            x: Some(x),
+            y: Some(y),
+            to_x: Some(to_x),
+            to_y: Some(to_y),
+            ..
+        } => {
+            let script = raw_script(
+                serde_json::json!({
+                    "do": "__bg_drag",
+                    "x": x,
+                    "y": y,
+                    "toX": to_x,
+                    "toY": to_y,
+                }),
+                &shown.url,
+            )?;
+            super::native_input::interact_background(win.as_ref(), script)
+        }
+        #[cfg(target_os = "macos")]
+        Action::Read { within, .. } => {
+            match super::native_input::interact_background(
+                win.as_ref(),
+                interaction_script(action, &shown.url)?,
+            ) {
+                Ok(out) => Ok(out),
+                Err(err) if is_transient_read_navigation_error(&err, within.is_some()) => {
+                    let (retry_shown, _) = ready_background(app, win, nav, true, None).await?;
+                    super::native_input::interact_background(
+                        win.as_ref(),
+                        interaction_script(action, &retry_shown.url)?,
+                    )
+                }
+                Err(err) => Err(err),
+            }
+        }
+        #[cfg(target_os = "macos")]
+        _ => super::native_input::interact_background(
+            win.as_ref(),
+            interaction_script(action, &shown.url)?,
+        ),
+        #[cfg(not(target_os = "macos"))]
+        _ => Err("Background canvas interactions require the Mac window.".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn browser_canvas_background_action<R: Runtime>(
+    app: AppHandle<R>,
+    webview: Webview<R>,
+    owner: String,
+    url: String,
+    revision: u64,
+    action: Action,
+) -> Result<String, String> {
+    from_main(&webview)?;
+    let (win, nav) = ensure_canvas_window(&app, &owner, &url, revision)?;
+    execute_background_action(&app, &win, &nav, &action, false).await
+}
+
+#[tauri::command]
+pub async fn browser_canvas_background_batch<R: Runtime>(
+    app: AppHandle<R>,
+    webview: Webview<R>,
+    owner: String,
+    url: String,
+    revision: u64,
+    actions: Vec<Action>,
+) -> Result<Vec<BatchStepResult>, String> {
+    from_main(&webview)?;
+    if actions.is_empty() || actions.len() > MAX_BATCH_ACTIONS {
+        return Err(format!(
+            "Canvas batch takes between 1 and {MAX_BATCH_ACTIONS} actions."
+        ));
+    }
+    let (win, nav) = ensure_canvas_window(&app, &owner, &url, revision)?;
+    let mut results = Vec::with_capacity(actions.len());
+    for action in &actions {
+        let verb = action.verb();
+        match execute_background_action(&app, &win, &nav, action, true).await {
+            Ok(text) => results.push(BatchStepResult {
+                verb,
+                ok: true,
+                text,
+            }),
+            Err(err) => {
+                results.push(BatchStepResult {
+                    verb,
+                    ok: false,
+                    text: err,
+                });
+                break;
+            }
+        }
+    }
+    Ok(results)
+}
+
+#[tauri::command]
+pub async fn browser_canvas_background_close<R: Runtime>(
+    app: AppHandle<R>,
+    webview: Webview<R>,
+    owner: String,
+) -> Result<(), String> {
+    from_main(&webview)?;
+    if !valid_owner(&owner) {
+        return Err("Invalid canvas owner.".into());
+    }
+    let removed = app.state::<BackgroundBrowsers>().canvases().remove(&owner);
+    if let Some(entry) = removed {
+        if let Some(win) = app.get_webview_window(&entry.label) {
+            let _ = win.destroy();
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn browser_routine_step<R: Runtime>(
+    app: AppHandle<R>,
+    webview: Webview<R>,
+    lease: String,
+    origins: Vec<String>,
+    step: RoutineStep,
+) -> Result<RoutineStepResult, String> {
+    from_main(&webview)?;
+    if !valid_id(&lease) {
+        return Err("Invalid routine browser lease.".into());
+    }
+    let own = app.config().build.dev_url.clone();
+    let allowed = validate_routine_origins(&origins, own.as_ref())?;
+    let label = format!("{ROUTINE_PREFIX}{lease}");
+
+    match step {
+        RoutineStep::Open { url } => {
+            let parsed = routine_destination(&url, &allowed, own.as_ref())?;
+            let existing = {
+                let state = app.state::<BackgroundBrowsers>();
+                let routines = state.routines();
+                routines
+                    .get(&lease)
+                    .map(|entry| (entry.label.clone(), entry.nav.clone()))
+            };
+            let (win, nav) = if let Some((stored_label, nav)) = existing {
+                if let Some(win) = app.get_webview_window(&stored_label) {
+                    let prev = read(win.as_ref()).map(|s| s.url);
+                    let seq = nav.begin_navigation(prev);
+                    if let Err(err) = win.navigate(parsed).map_err(text) {
+                        nav.clear_pending_navigation(Some(seq));
+                        return Err(err);
+                    }
+                    (win, nav)
+                } else {
+                    app.state::<BackgroundBrowsers>().routines().remove(&lease);
+                    let nav = Arc::new(NavTracker::default());
+                    let win =
+                        create_routine_window(&app, &label, parsed, allowed.clone(), nav.clone())?;
+                    app.state::<BackgroundBrowsers>().routines().insert(
+                        lease.clone(),
+                        RoutineEntry {
+                            label,
+                            origins: allowed.clone(),
+                            nav: nav.clone(),
+                        },
+                    );
+                    (win, nav)
+                }
+            } else {
+                if let Some(stale) = app.get_webview_window(&label) {
+                    let _ = stale.destroy();
+                }
+                let nav = Arc::new(NavTracker::default());
+                let win =
+                    create_routine_window(&app, &label, parsed, allowed.clone(), nav.clone())?;
+                app.state::<BackgroundBrowsers>().routines().insert(
+                    lease.clone(),
+                    RoutineEntry {
+                        label,
+                        origins: allowed.clone(),
+                        nav: nav.clone(),
+                    },
+                );
+                (win, nav)
+            };
+            let (shown, _) = ready_background(&app, &win, &nav, true, Some(allowed)).await?;
+            Ok(RoutineStepResult {
+                text: format!("Opened {}.", shown.url),
+                handed_off: false,
+            })
+        }
+        RoutineStep::Close {} => {
+            let removed = app.state::<BackgroundBrowsers>().routines().remove(&lease);
+            if let Some(entry) = removed {
+                if let Some(win) = app.get_webview_window(&entry.label) {
+                    let _ = win.destroy();
+                }
+            }
+            Ok(RoutineStepResult {
+                text: "Closed the routine browser.".into(),
+                handed_off: false,
+            })
+        }
+        RoutineStep::Handoff {} => {
+            // Retire the lease immediately so the routine can never touch this window again.
+            let removed = app
+                .state::<BackgroundBrowsers>()
+                .routines()
+                .remove(&lease)
+                .ok_or_else(|| "Open an approved page in the routine browser first.".to_string())?;
+            let win = app
+                .get_webview_window(&removed.label)
+                .ok_or_else(|| "The routine browser is no longer open.".to_string())?;
+            let shown_url = read(win.as_ref())
+                .map(|s| s.url)
+                .filter(|u| !u.is_empty())
+                .unwrap_or_else(|| "the page".into());
+            let _ = win.set_decorations(true);
+            let _ = win.set_skip_taskbar(false);
+            let _ = win.set_title("Hobkin Routine — Verification Needed");
+            win.show().map_err(text)?;
+            let _ = win.set_focus();
+            Ok(RoutineStepResult {
+                text: format!("Handed off {shown_url} to the user for verification."),
+                handed_off: true,
+            })
+        }
+        other => {
+            let (stored_label, stored_origins, nav) = {
+                let state = app.state::<BackgroundBrowsers>();
+                let routines = state.routines();
+                let entry = routines.get(&lease).ok_or_else(|| {
+                    "Open an approved page in the routine browser first.".to_string()
+                })?;
+                (entry.label.clone(), entry.origins.clone(), entry.nav.clone())
+            };
+            let win = app
+                .get_webview_window(&stored_label)
+                .ok_or_else(|| "The routine browser is no longer open.".to_string())?;
+            let (shown, _) =
+                ready_background(&app, &win, &nav, true, Some(stored_origins.clone())).await?;
+            #[cfg(target_os = "macos")]
+            {
+                let answer = match other {
+                    RoutineStep::Read { what, within } => {
+                        let action = Action::Read {
+                            what,
+                            within: within.clone(),
+                        };
+                        match super::native_input::interact_background(
+                            win.as_ref(),
+                            interaction_script(&action, &shown.url)?,
+                        ) {
+                            Ok(out) => out,
+                            Err(err)
+                                if is_transient_read_navigation_error(&err, within.is_some()) =>
+                            {
+                                let (retry_shown, _) = ready_background(
+                                    &app,
+                                    &win,
+                                    &nav,
+                                    true,
+                                    Some(stored_origins),
+                                )
+                                .await?;
+                                super::native_input::interact_background(
+                                    win.as_ref(),
+                                    interaction_script(&action, &retry_shown.url)?,
+                                )?
+                            }
+                            Err(err) => return Err(err),
+                        }
+                    }
+                    RoutineStep::Scroll { by, dx, to, x, y } => {
+                        let action = Action::Scroll { by, dx, to, x, y };
+                        super::native_input::interact_background(
+                            win.as_ref(),
+                            interaction_script(&action, &shown.url)?,
+                        )?
+                    }
+                    RoutineStep::Click { on } => {
+                        if !is_ref_id(&on) {
+                            return Err("Routine click requires a control ref such as e1.".into());
+                        }
+                        let script = raw_script(
+                            serde_json::json!({
+                                "do": "__bg_pointer",
+                                "kind": "click",
+                                "on": on,
+                                "button": "left",
+                                "clicks": 1,
+                                "modifiers": [],
+                            }),
+                            &shown.url,
+                        )?;
+                        super::native_input::interact_background(win.as_ref(), script)?
+                    }
+                    RoutineStep::Select { on, option } => {
+                        if !is_ref_id(&on) {
+                            return Err("Routine select requires a control ref such as e1.".into());
+                        }
+                        let action = Action::Select { on, option };
+                        super::native_input::interact_background(
+                            win.as_ref(),
+                            interaction_script(&action, &shown.url)?,
+                        )?
+                    }
+                    RoutineStep::Screenshot {} => {
+                        let bytes = super::native_input::snapshot_png_background(
+                            win.as_ref(),
+                            shown.url.clone(),
+                        )?;
+                        let path = save_screenshot_png(&bytes)?;
+                        format!("Saved screenshot: {}", path.display())
+                    }
+                    RoutineStep::Open { .. }
+                    | RoutineStep::Close {}
+                    | RoutineStep::Handoff {} => {
+                        unreachable!()
+                    }
+                };
+                Ok(RoutineStepResult {
+                    text: answer,
+                    handed_off: false,
+                })
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = (other, shown);
+                Err("Routine browser interactions require the Mac window.".into())
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn browser_routine_close<R: Runtime>(
+    app: AppHandle<R>,
+    webview: Webview<R>,
+    lease: String,
+) -> Result<(), String> {
+    from_main(&webview)?;
+    if !valid_id(&lease) {
+        return Err("Invalid routine browser lease.".into());
+    }
+    let removed = app.state::<BackgroundBrowsers>().routines().remove(&lease);
+    if let Some(entry) = removed {
+        if let Some(win) = app.get_webview_window(&entry.label) {
+            let _ = win.destroy();
+        }
+    }
+    Ok(())
+}
+
+/// Destroys every tracked background canvas and active routine browser window (e.g. on main webview reload).
+/// Handed-off routine windows have already been removed from `routines` and stay open for the user.
+pub fn close_all<R: Runtime>(app: &AppHandle<R>) {
+    let Some(state) = app.try_state::<BackgroundBrowsers>() else {
+        return;
+    };
+    let canvas_labels: Vec<String> = state
+        .canvases()
+        .drain()
+        .map(|(_, entry)| entry.label)
+        .collect();
+    let routine_labels: Vec<String> = state
+        .routines()
+        .drain()
+        .map(|(_, entry)| entry.label)
+        .collect();
+    for label in canvas_labels.into_iter().chain(routine_labels) {
+        if let Some(win) = app.get_webview_window(&label) {
+            let _ = win.destroy();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn valid_owner_accepts_main_durable_and_session_ids_and_rejects_unsafe_labels() {
+        assert!(valid_owner("main"));
+        assert!(valid_owner("553437ef"));
+        assert!(valid_owner("session-hobkin-preview-abcd"));
+        for bad in ["", "../etc", "a b", "owner:1", "owner/2", &"a".repeat(73)] {
+            assert!(!valid_owner(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn is_ref_id_only_accepts_numeric_control_refs() {
+        assert!(is_ref_id("e1"));
+        assert!(is_ref_id("e420"));
+        for bad in ["", "e", "e-1", "css:button", "Submit", "e1a"] {
+            assert!(!is_ref_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn routine_origin_validation_and_navigation_allowlist_enforce_exact_https_origins() {
+        let own = Url::parse("http://127.0.0.1:5187").unwrap();
+        let origins = validate_routine_origins(
+            &["https://www.rentfaster.ca".into()],
+            Some(&own),
+        )
+        .expect("canonical https origin should be accepted");
+        assert_eq!(origins, vec!["https://www.rentfaster.ca"]);
+
+        assert!(routine_destination(
+            "https://www.rentfaster.ca/ab/calgary/rentals/",
+            &origins,
+            Some(&own)
+        )
+        .is_ok());
+        assert!(routine_may_visit(
+            &Url::parse("about:blank").unwrap(),
+            &origins,
+            Some(&own)
+        ));
+
+        for rejected in [
+            "http://www.rentfaster.ca/",
+            "https://rentfaster.ca/",
+            "https://www.rentfaster.ca.evil.example/",
+            "https://example.org/",
+            "http://127.0.0.1:5187/",
+            "http://localhost:4848/",
+            "file:///etc/passwd",
+        ] {
+            assert!(
+                routine_destination(rejected, &origins, Some(&own)).is_err(),
+                "{rejected}"
+            );
+        }
+
+        for bad_origin in [
+            "http://www.rentfaster.ca",
+            "https://www.rentfaster.ca/path",
+            "https://user:pass@www.rentfaster.ca",
+            "https://localhost:5187",
+        ] {
+            assert!(
+                validate_routine_origins(&[bad_origin.into()], Some(&own)).is_err(),
+                "{bad_origin}"
+            );
+        }
+    }
+
+    #[test]
+    fn routine_step_deserialization_rejects_disallowed_verbs_and_fields() {
+        for ok in [
+            r#"{"do":"open","url":"https://www.rentfaster.ca/"}"#,
+            r#"{"do":"read","what":"text"}"#,
+            r#"{"do":"scroll","by":600}"#,
+            r#"{"do":"click","on":"e4"}"#,
+            r#"{"do":"select","on":"e9","option":"House"}"#,
+            r#"{"do":"screenshot"}"#,
+            r#"{"do":"handoff"}"#,
+            r#"{"do":"close"}"#,
+        ] {
+            assert!(serde_json::from_str::<RoutineStep>(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            r#"{"do":"signin"}"#,
+            r#"{"do":"upload","on":"e1"}"#,
+            r#"{"do":"fill","on":"e1","text":"secret"}"#,
+            r#"{"do":"press","key":"Enter"}"#,
+            r#"{"do":"click","x":10,"y":20}"#,
+            r#"{"do":"click","on":"e1","button":"right"}"#,
+            r#"{"do":"screenshot","annotate":true}"#,
+        ] {
+            assert!(serde_json::from_str::<RoutineStep>(bad).is_err(), "{bad}");
+        }
+    }
+}

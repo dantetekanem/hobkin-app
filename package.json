@@ -1,6 +1,6 @@
 {
   "name": "hobkin-client",
-  "version": "0.6.8",
+  "version": "0.6.9",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -32,7 +32,7 @@
     "test:ci:all": "bun run test:ci && bun run test:ci:change-review && bun run test:ci:hobkin-review && bun run test:ci:hobkin-work-1 && bun run test:ci:hobkin-work-2",
     "test:backup:stress": "bun test ./host/test/backup.stress.ts",
     "check:contrast": "bun scripts/contrast.ts",
-    "tauri": "bun --bun ./node_modules/@tauri-apps/cli/tauri.js",
+    "tauri": "bun scripts/tauri.ts",
     "host": "bun host/src/main.ts",
     "host:dev": "bun host/src/main.ts --dev",
     "host:live": "bun host/src/main.ts --dev --live"

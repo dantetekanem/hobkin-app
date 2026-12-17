@@ -1,15 +1,18 @@
+import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import type { CommandArgs, CommandName, CommandResults } from '#shared/commands/registry.ts'
 import type { PresenceMessage } from '#shared/protocol/messages.ts'
+import type { BlogIllustrationResult } from '#shared/protocol/blog-illustration.ts'
 import type { QuestionReply, StepsReply } from '#shared/protocol/question.ts'
 import type { ShownFacts } from '#shared/protocol/timings.ts'
 import type { HostTiers, TiersChange } from '#shared/tiers/tiers.ts'
 import { inMacWindow } from '../native.ts'
+import { reloadWhenSafe } from '../window-updates.ts'
 import { HostConnection, type HostAddress } from './connection.ts'
 import { discoverHost } from './discover.ts'
 import { explainRefusal } from './refusal.ts'
-import { applyHostMessage, applyLink, initialHostState, type HostState } from './state.ts'
+import { applyHostMessage, applyLink, initialHostState, isLive, type HostState } from './state.ts'
 import { followWatching, Watched } from './watch.ts'
 
 /** The window's one store and connection, how many hold the connection open, and the jobs it watches. */
@@ -70,9 +73,9 @@ function keep(): Kept {
 // making a second one that nothing starts, which left the window on sample data. The window keeps the connection
 // code it opened with until it reloads. A copy of this file from before kept nothing here: its window reloads once.
 const holder = globalThis as { __hobkinHost?: Kept }
-if (!holder.__hobkinHost && typeof document !== 'undefined' && document.getElementById('root')?.hasChildNodes()) location.reload()
+if (!holder.__hobkinHost && typeof document !== 'undefined' && document.getElementById('root')?.hasChildNodes()) reloadWhenSafe()
 // Older connections kept through a hot update cannot deliver the new live notification.
-if (holder.__hobkinHost && !holder.__hobkinHost.connection.subscribeAgentRequestFailures && typeof document !== 'undefined') location.reload()
+if (holder.__hobkinHost && !holder.__hobkinHost.connection.subscribeAgentRequestFailures && typeof document !== 'undefined') reloadWhenSafe()
 const kept = (holder.__hobkinHost ??= keep())
 const { connection } = kept
 const watched = (kept.watched ??= new Watched())
@@ -166,6 +169,28 @@ export function runCommand<Name extends CommandName>(name: Name, ...args: {} ext
   return connection.command(name, (args[0] ?? {}) as CommandArgs<Name>).catch((error: unknown) => {
     throw explainRefusal(error)
   })
+}
+
+/** A native capture is pinned at the parent pipe even if the window's WebSocket reconnects. */
+export async function nativeSpeechCapture(id: string, active: boolean): Promise<void> {
+  const submit = () => invoke<void>('speech_capture', { id, active })
+  if (!active) return submit()
+  if (!mainDesktopWindow() || !connection.waitForNativeResult) throw Error('The desktop capture guard is not available.')
+  const value = await connection.waitForNativeResult(id, submit, 'Could not protect the microphone. Try again when Hobkin is connected.', 5000)
+  if (!value || typeof value !== 'object' || !('ok' in value) || value.ok !== true) throw Error('The capture guard could not be confirmed.')
+}
+
+/** Used only by the native main composer's direct submit handler, never by the command registry. */
+export async function launchBlogIllustration(request: string): Promise<BlogIllustrationResult> {
+  if (!mainDesktopWindow()) throw new Error('Illustrations can only be started from the desktop main Chat composer.')
+  const state = hostStore.getState()
+  const owner = state.snapshot.stopControls
+  if (!isLive(state) || !state.snapshotReady || !owner?.epoch || owner.home !== state.home || !getLiveHostAddress() || !connection.waitForBlogIllustration) {
+    throw new Error('Not submitted: connect to the local hobkin owner first.')
+  }
+  const id = crypto.randomUUID()
+  const submittedAt = Date.now()
+  return connection.waitForBlogIllustration(id, () => invoke<void>('launch_blog_illustration', { id, epoch: owner.epoch, submittedAt, request }))
 }
 
 /** Tells hobkin whether the user is here, for its rules about when to ask something. */

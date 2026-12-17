@@ -9,7 +9,7 @@
   const reload = () => location.reload()
   panel.onsubmit = (event) => {
     event.preventDefault()
-    reload()
+    window.hobkinRecovery.reload()
   }
 
   function record(phase, error) {

@@ -1,4 +1,4 @@
-import { ANIMATION_IDLE, MAIN_SETTINGS_KEYS, readSoundQuietHours, validAnimationIdleSeconds } from '#shared/protocol/ui-settings.ts'
+import { ANIMATION_IDLE, MAIN_SETTINGS_KEYS, readDictationScreenCapture, readSoundQuietHours, validAnimationIdleSeconds } from '#shared/protocol/ui-settings.ts'
 import { readFlow } from '#shared/review/layout.ts'
 import { petLibrary } from '../../avatar/custom-pet.ts'
 import { petOr } from '../../avatar/pets.ts'
@@ -24,6 +24,7 @@ export function readFilePreferences(value: Record<string, unknown>) {
     animationIdleSeconds: validAnimationIdleSeconds(value.animationIdleSeconds) ? value.animationIdleSeconds : ANIMATION_IDLE.initial,
     sound: bool(value.sound, false), soundStyle: oneOf(value.soundStyle, 'basic', 'lively'),
     soundQuietHours: readSoundQuietHours(value.soundQuietHours),
+    dictationScreenCapture: readDictationScreenCapture(value.dictationScreenCapture),
     messageReveal: oneOf(value.messageReveal, 'natural', 'blocks'),
     typeFace: oneOf(value.typeFace, 'space-grotesk', 'inter', 'geist', 'dm-sans', 'figtree'),
     fontSize: oneOf(value.fontSize, 'default', 'small', 'large', 'extra-large'),

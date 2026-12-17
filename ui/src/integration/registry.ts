@@ -7,7 +7,11 @@ import type { WindowPart } from './contract.ts'
  * lives on `globalThis`, so a hot update of this module keeps it.
  */
 
-const slot = globalThis as { __hobkinWindowParts?: readonly WindowPart[] }
+const slot = globalThis as {
+  __hobkinWindowParts?: readonly WindowPart[]
+  __hobkinWindowPartListeners?: Set<() => void>
+}
+const listeners = () => (slot.__hobkinWindowPartListeners ??= new Set())
 
 /** Every part, in the order of their folders' names. Empty until they are handed in. */
 export function windowParts(): readonly WindowPart[] {
@@ -16,8 +20,15 @@ export function windowParts(): readonly WindowPart[] {
 
 const NO_PARTS: readonly WindowPart[] = []
 
+export function subscribeWindowParts(listener: () => void): () => void {
+  const set = listeners()
+  set.add(listener)
+  return () => { set.delete(listener) }
+}
+
 export function setWindowParts(parts: readonly WindowPart[]): void {
   slot.__hobkinWindowParts = [...parts].sort((left, right) => left.manifest.id.localeCompare(right.manifest.id))
+  for (const listener of listeners()) listener()
 }
 
 /** The part of the integration with this id. */

@@ -29,6 +29,8 @@ export interface WindowPart<State = unknown> {
   screens?: readonly ScreenPart[]
   /** Mounted only for the visible native page belonging to this conversation. */
   canvasNavigation?: ComponentType<{ owner: string; revision: number; scope: string }>
+  /** Mounted once at app root while this integration runs, independent of which screen or canvas is visible. */
+  background?: ComponentType
   /** Its card on the Integrations screen, above the MCP servers. */
   card?: ComponentType<{ still: boolean }>
   /** Its mark in the app's palette: up to two letters and a hue. */

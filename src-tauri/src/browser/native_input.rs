@@ -81,16 +81,17 @@ unsafe fn describe_webkit_error(error: &NSError, ns_string_cls: &AnyClass) -> St
     error.localizedDescription().to_string()
 }
 
-fn eval_in_world<R: Runtime>(
+fn eval_in_world_inner<R: Runtime>(
     view: &Webview<R>,
     script: String,
     page_world: bool,
     timeout: Duration,
+    require_foreground: bool,
 ) -> Result<String, String> {
     let (tx, rx) = mpsc::channel();
     let held = view.clone();
     view.with_webview(move |platform| {
-        if !ready(&held) {
+        if require_foreground && !ready(&held) {
             let _ = tx.send(Err("The visible canvas changed.".into()));
             return;
         }
@@ -143,8 +144,22 @@ fn eval_in_world<R: Runtime>(
     })?
 }
 
+fn eval_in_world<R: Runtime>(
+    view: &Webview<R>,
+    script: String,
+    page_world: bool,
+    timeout: Duration,
+) -> Result<String, String> {
+    eval_in_world_inner(view, script, page_world, timeout, true)
+}
+
 pub fn interact<R: Runtime>(view: &Webview<R>, script: String) -> Result<String, String> {
     eval_in_world(view, script, false, Duration::from_secs(8))
+}
+
+/// Evaluates an interaction script inside a dedicated background or routine WKWebView's private client world.
+pub(crate) fn interact_background<R: Runtime>(view: &Webview<R>, script: String) -> Result<String, String> {
+    eval_in_world_inner(view, script, false, Duration::from_secs(12), false)
 }
 
 /// Reads buffered console messages and uncaught page errors from the initialization script's ring buffer.
@@ -152,8 +167,16 @@ pub fn read_console<R: Runtime>(view: &Webview<R>) -> Result<String, String> {
     eval_in_world(view, READ_CONSOLE_SCRIPT.to_owned(), true, Duration::from_secs(5))
 }
 
-/// Captures a PNG screenshot of the live WKWebView via Apple's native snapshot API.
-pub fn snapshot_png<R: Runtime>(view: &Webview<R>, expected: String) -> Result<Vec<u8>, String> {
+/// Reads buffered console messages and uncaught page errors from a dedicated background WKWebView.
+pub(crate) fn read_console_background<R: Runtime>(view: &Webview<R>) -> Result<String, String> {
+    eval_in_world_inner(view, READ_CONSOLE_SCRIPT.to_owned(), true, Duration::from_secs(5), false)
+}
+
+fn snapshot_png_inner<R: Runtime>(
+    view: &Webview<R>,
+    expected: String,
+    require_foreground: bool,
+) -> Result<Vec<u8>, String> {
     let (tx, rx) = mpsc::channel();
     let held = view.clone();
     view.with_webview(move |platform| {
@@ -168,7 +191,7 @@ pub fn snapshot_png<R: Runtime>(view: &Webview<R>, expected: String) -> Result<V
         // SAFETY: with_webview executes on the main AppKit thread while `wk` is alive.
         unsafe {
             let wk = &*platform.inner().cast::<AnyObject>();
-            if !ready(&held) || !at_url(wk, &expected) {
+            if (require_foreground && !ready(&held)) || !at_url(wk, &expected) {
                 let _ = tx.send(Err("The canvas page changed.".into()));
                 return;
             }
@@ -216,6 +239,16 @@ pub fn snapshot_png<R: Runtime>(view: &Webview<R>, expected: String) -> Result<V
     .map_err(text)?;
     rx.recv_timeout(Duration::from_secs(10))
         .map_err(|_| "WebKit did not finish capturing the screenshot.".to_owned())?
+}
+
+/// Captures a PNG screenshot of the live WKWebView via Apple's native snapshot API.
+pub fn snapshot_png<R: Runtime>(view: &Webview<R>, expected: String) -> Result<Vec<u8>, String> {
+    snapshot_png_inner(view, expected, true)
+}
+
+/// Captures a PNG screenshot of a dedicated background or routine WKWebView via Apple's native snapshot API.
+pub(crate) fn snapshot_png_background<R: Runtime>(view: &Webview<R>, expected: String) -> Result<Vec<u8>, String> {
+    snapshot_png_inner(view, expected, false)
 }
 
 // Only send input to this webview, never to the OS event queue, a file picker, or an unrelated window.

@@ -5,7 +5,9 @@ import { Activity, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import type { ActivityEntry } from '#shared/protocol/activity.ts'
 import { projectSuggestion } from '#shared/protocol/hobkin-project.ts'
 import { contextsOf, currentContext } from '#shared/protocol/context.ts'
+import { Monitor } from 'lucide-react'
 import { HOBKIN_MESSAGE_MAX, HOBKIN_TITLE_MAX, hobkinAgentId, hobkinOfAgent, type HobkinConversation, type HobkinSummary, type HobkinTurn } from '#shared/protocol/hobkins.ts'
+import { splitScreenDictationBlocks } from '#shared/protocol/screen-dictation.ts'
 import { focusAgentsDock } from '@/app/AgentsDock.tsx'
 import { useStill } from '@/app/still.ts'
 import { useView } from '@/app/view-store.ts'
@@ -90,7 +92,9 @@ import { useNewHobkin } from './store.ts'
 import { useShownGrid } from '@/app/grid-store.ts'
 import { GridPages } from './GridPages.tsx'
 import { usePane } from './pane.ts'
-import { DictationButton, DictationStatus, useDictating } from '@/features/voice/DictationButton.tsx'
+import { DictationButton, DictationStatus, ScreenCaptureToggle, useDictating } from '@/features/voice/DictationButton.tsx'
+import { ScreenCaptureChips } from '@/features/voice/ScreenCaptureChips.tsx'
+import { confirmSentScreenCaptures, restoreScreenCaptures, screenCapturesOf, takeScreenCaptures, useScreenCaptures } from '@/features/voice/screen-capture.ts'
 import { localVoiceAgent } from '@/features/voice/store.ts'
 import { useVoicePaneRef } from '@/features/voice/VoiceOverlay.tsx'
 import { KEPT_PAGES, keptPage, keptPagesOn, useKeptPage, useShownPage } from './page-store.ts'
@@ -758,6 +762,8 @@ const STEP = 'rounded-[18px] outline-none focus-visible:[box-shadow:0_0_0_2px_va
  */
 function Said({ text, images, stored, id, at, delivery, from = null, fullWidth = false, ask = false }: { text: string; images?: readonly Attachment[]; stored?: { run: string; row: string; count: number }; id: string; at: number | null; delivery: Delivery | null; from?: string | null; fullWidth?: boolean; ask?: boolean }) {
   const arrival = useArrival()
+  const split = useMemo(() => splitScreenDictationBlocks(text), [text])
+  const captureFrames = split.captures.reduce((total, item) => total + item.frames, 0)
   return (
     <li data-step="note" tabIndex={-1} className={cn('group w-full min-w-0 outline-none', arrival)}>
       <Stamped at={at} line={from ? 'from' : 'bubble'}>
@@ -769,11 +775,17 @@ function Said({ text, images, stored, id, at, delivery, from = null, fullWidth =
           )}
         >
           {from ? <p className="mb-1 text-[11px] leading-normal text-muted-foreground">From {from}</p> : null}
+          {captureFrames > 0 ? (
+            <p className="mb-1 flex items-center gap-1.5 text-[11.5px] leading-normal text-muted-foreground">
+              <Monitor aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
+              <span>Screen capture · {captureFrames === 1 ? '1 screenshot' : `${captureFrames} screenshots`}</span>
+            </p>
+          ) : null}
           {images?.length ? <SentImages attachments={images} /> : stored ? <StoredImages messageId={stored.row} count={stored.count} durable={{ id, run: stored.run, row: stored.row }} /> : null}
           <div>
             {/* The user's own words may come back with fixes, asked while they are the newest (093-reply-glosses); another
                 hobkin's note shows as sent. */}
-            {from ? <MessageText text={text} role="user" /> : <ReplyText text={text} surface="durable" role="user" ask={ask} />}
+            {from ? <MessageText text={split.text} role="user" /> : <ReplyText text={split.text} surface="durable" role="user" ask={ask} />}
           </div>
           <DeliveryMark delivery={delivery} why="The turn ended without a confirmed receipt." />
         </div>
@@ -885,8 +897,9 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
   const name = hobkin?.title ?? 'the new hobkin'
   const working = hobkin?.state === 'working'
   const text = draft.trim()
+  const screenCaptures = useScreenCaptures((state) => screenCapturesOf(state, agent))
   const canDictate = local && connected && !busy && !unconfirmed
-  const canSend = !dictating && connected && !busy && !unconfirmed && !(hobkin?.machine && working) && (text.length > 0 || images.attachments.length > 0) && images.ready && text.length <= HOBKIN_MESSAGE_MAX
+  const canSend = !dictating && connected && !busy && !unconfirmed && !(hobkin?.machine && working) && (text.length > 0 || images.attachments.length > 0 || screenCaptures.length > 0) && images.ready && text.length <= HOBKIN_MESSAGE_MAX
   const box = useRef<HTMLFormElement | null>(null)
   const input = useRef<HTMLTextAreaElement | null>(null)
   // A message that starts with a slash lists what Pi offers this hobkin's own session, and /model its tier or model.
@@ -917,7 +930,7 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
   }, [sent, sending, hobkin])
   const controls = useTalkControls(talkAgent, {
     canSend,
-    empty: !text && images.attachments.length === 0,
+    empty: !text && images.attachments.length === 0 && screenCaptures.length === 0,
     queued: rows.length > 0,
     send: (words, queue) => void send(words, queue),
     setDraft,
@@ -973,16 +986,18 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
       return
     }
     // A command its session offers runs there, and a bare /model opens the choice of tier or model.
-    if (!images.attachments.length && slash.sendCommand(text)) return
+    if (!images.attachments.length && !screenCaptures.length && slash.sendCommand(text)) return
     // A /model or /effort line changes how the hobkin works instead of being sent to it.
     const change = changeLine(text)
     if (change) {
       if ('problem' in change) return setProblem(change.problem)
       setBusy(true)
       setProblem(null)
-      setDraft('')
       const done = await sendChange({ hobkin: id }, change, { live: true, run: (name, args) => runCommand(name, args as never) })
-      if (done.ok) setSaid(done.message)
+      if (done.ok) {
+        setDraft(now => now === draft ? '' : now)
+        setSaid(done.message)
+      }
       else {
         setProblem(done.why)
         setDraft((now) => now || text)
@@ -998,17 +1013,27 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
     const pictures = attached.length ? { images: attached } : {}
     // The slices the user chose to comment on go first, as quotes, once (094-selection-comments).
     const quotes = words === undefined ? takeQuotes(agent) : []
+    const captures = words === undefined ? takeScreenCaptures(agent) : []
+    const captureIds = captures.map((capture) => capture.id)
     const quoted = withQuotes(quotes, text)
     const waits = working && queue !== 'interrupt' ? (queue ?? 'steer') : undefined
     setBusy(true)
     setProblem(null)
+    onSending({ text: quoted || (captures.length ? 'See the attached screen capture.' : ''), at, ...pictures, ...(waits ? { queue: waits } : {}) })
     if (words === undefined) setDraft('')
-    onSending({ text: quoted, at, ...pictures, ...(waits ? { queue: waits } : {}) })
     try {
       // When Enter was pressed goes with the words, for the timing of the turn, to a host that takes it.
       const handles = attached.flatMap(({ handle }) => (handle ? [handle] : []))
-      const said = await controls.talk.say({ text: quoted, noteId, images: handles, ...sentAtArg(hostStore.getState(), at), ...(queue ? { queue } : {}) })
-      onSent({ text: quoted, at, run: said.run, started: said.started, noteId, ...pictures, ...(waits && !said.started ? { queue: waits } : {}) })
+      const said = await controls.talk.say({
+        text: quoted,
+        noteId,
+        images: handles,
+        ...(captureIds.length ? { screenCaptures: captureIds } : {}),
+        ...sentAtArg(hostStore.getState(), at),
+        ...(queue ? { queue } : {}),
+      })
+      confirmSentScreenCaptures(captures)
+      onSent({ text: quoted || (captures.length ? 'See the attached screen capture.' : ''), at, run: said.run, started: said.started, noteId, ...pictures, ...(waits && !said.started ? { queue: waits } : {}) })
       controls.giveBack(said.unsent)
     } catch (error) {
       if (waits && error instanceof CommandError && error.mayHaveRun) {
@@ -1021,6 +1046,7 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
       else setProblem(message(error))
       useAgentImages.getState().restore(agent, attached)
       restoreQuotes(agent, quotes)
+      restoreScreenCaptures(agent, captures)
     } finally {
       onSending(null)
       setBusy(false)
@@ -1065,6 +1091,7 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
       >
         <AgentSlashOver slash={slash} agentId={agent} box={box} input={input} />
         <DictationStatus target={agent} />
+        <ScreenCaptureChips target={agent} />
         <QuoteChips target={agent} />
         <AttachmentTray attachments={images.attachments} onRemove={images.remove} />
         <div className="flex items-end gap-2">
@@ -1110,6 +1137,7 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
               narrow && 'placeholder:truncate',
             )}
           />
+          {single && <ScreenCaptureToggle target={agent} disabled={!canDictate} className="size-9" />}
           {single && <DictationButton target={agent} disabled={!canDictate} className="size-9" />}
           <SendButton
             turnRunning={controls.working}
@@ -1197,31 +1225,32 @@ export function HobkinBeside({ id, voiceSeat }: { id: string; voiceSeat?: RefCal
  * and it draws again only for its own agent.
  */
 export const AgentPane = memo(function AgentPane({ agent }: { agent: string }) {
+  const split = useSplit() !== null
   const id = hobkinOfAgent(agent)
-  if (id) return <HobkinPane id={id} />
+  if (id) return <HobkinPane id={id} split={split} />
   return (
     <>
       <StopAsk runId={agent} />
       <div className="relative min-h-0 flex-1">
-        <RunPart agentId={agent} split={false} />
+        <RunPart agentId={agent} split={split} />
       </div>
-      <RunTalk agentId={agent} split={false} />
+      <RunTalk agentId={agent} split={split} />
     </>
   )
 })
 
 /** A durable hobkin's page in a grid: the turns it drew last are drawn first, so the page left for the grid shows as it was. */
-function HobkinPane({ id }: { id: string }) {
+function HobkinPane({ id, split }: { id: string; split: boolean }) {
   const notes = useSentNotes()
   return (
     <>
       <TurnStopAsk id={id} />
       <div className="relative min-h-0 flex-1">
-        <Part id={id} split={false} beside prepared sent={notes.sent[id] ?? NO_NOTES} sending={notes.sending[id] ?? null} recall={notes.recall} />
+        <Part id={id} split={split} beside prepared sent={notes.sent[id] ?? NO_NOTES} sending={notes.sending[id] ?? null} recall={notes.recall} />
       </div>
       <Talk
         id={id}
-        split={false}
+        split={split}
         sent={notes.sent[id] ?? NO_NOTES}
         sending={notes.sending[id] ?? null}
         onSending={(note) => notes.sendingTo(id, note)}

@@ -6,6 +6,7 @@ use std::ptr;
 
 // AppKit device-independent modifier flags, minus Caps Lock (which need not be turned off to send).
 const MODIFIERS: usize = 0xff_0000 & !(1 << 16);
+const SHIFT: usize = 1 << 17;
 const CONTROL: usize = 1 << 18;
 const COMMAND: usize = 1 << 20;
 const RETURN: u16 = 36;
@@ -18,8 +19,23 @@ fn is_agent_key(code: u16, flags: usize, same_window: bool) -> bool {
     matches!(code, X | W) && flags & MODIFIERS == CONTROL && same_window
 }
 
-fn is_voice_key(code: u16, flags: usize, same_window: bool) -> bool {
-    matches!(code, E | V) && flags & MODIFIERS == (CONTROL | COMMAND) && same_window
+fn is_voice_toggle_key(code: u16, flags: usize, same_window: bool) -> bool {
+    code == E && flags & MODIFIERS == (CONTROL | COMMAND) && same_window
+}
+
+/// Returns `Some(false)` for Control+Command+V (dictation) and `Some(true)` for Shift+Control+Command+V (dictation + screen capture).
+fn dictation_key_screen_capture(code: u16, flags: usize, same_window: bool) -> Option<bool> {
+    if code != V || !same_window {
+        return None;
+    }
+    let masked = flags & MODIFIERS;
+    if masked == (CONTROL | COMMAND) {
+        Some(false)
+    } else if masked == (SHIFT | CONTROL | COMMAND) {
+        Some(true)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -32,32 +48,35 @@ mod tests {
             assert!(is_agent_key(code, CONTROL, true));
             assert!(is_agent_key(code, CONTROL | (1 << 16), true)); // Caps Lock
             assert!(!is_agent_key(code, CONTROL, false));
-            assert!(!is_agent_key(code, CONTROL | (1 << 17), true)); // Shift
+            assert!(!is_agent_key(code, CONTROL | SHIFT, true)); // Shift
         }
         assert!(!is_agent_key(RETURN, CONTROL, true));
     }
 
     #[test]
-    fn agent_voice_requires_physical_control_command_v_in_the_main_window() {
+    fn agent_voice_supports_plain_and_shift_control_command_v_in_the_main_window() {
         let chord = CONTROL | COMMAND;
-        assert!(is_voice_key(9, chord, true));
-        assert!(is_voice_key(9, chord | (1 << 16), true));
-        assert!(!is_voice_key(9, chord, false));
-        assert!(!is_voice_key(9, CONTROL, true));
-        assert!(!is_voice_key(9, COMMAND, true));
-        assert!(!is_voice_key(9, chord | (1 << 17), true));
-        assert!(!is_voice_key(9, chord | (1 << 19), true));
+        assert_eq!(dictation_key_screen_capture(V, chord, true), Some(false));
+        assert_eq!(dictation_key_screen_capture(V, chord | (1 << 16), true), Some(false));
+        assert_eq!(dictation_key_screen_capture(V, chord | SHIFT, true), Some(true));
+        assert_eq!(dictation_key_screen_capture(V, chord | SHIFT | (1 << 16), true), Some(true));
+        assert_eq!(dictation_key_screen_capture(V, chord, false), None);
+        assert_eq!(dictation_key_screen_capture(V, chord | SHIFT, false), None);
+        assert_eq!(dictation_key_screen_capture(V, CONTROL, true), None);
+        assert_eq!(dictation_key_screen_capture(V, COMMAND, true), None);
+        assert_eq!(dictation_key_screen_capture(V, chord | (1 << 19), true), None);
+        assert_eq!(dictation_key_screen_capture(V, chord | SHIFT | (1 << 19), true), None);
     }
 
     #[test]
     fn voice_toggle_requires_control_command_e_in_the_main_window() {
-        assert!(is_voice_key(E, CONTROL | COMMAND, true));
-        assert!(is_voice_key(E, CONTROL | COMMAND | (1 << 16), true)); // Caps Lock
-        assert!(!is_voice_key(E, CONTROL | COMMAND, false));
-        assert!(!is_voice_key(E, CONTROL, true));
-        assert!(!is_voice_key(E, COMMAND, true));
-        assert!(!is_voice_key(E, CONTROL | COMMAND | (1 << 17), true)); // Shift
-        assert!(!is_voice_key(X, CONTROL | COMMAND, true));
+        assert!(is_voice_toggle_key(E, CONTROL | COMMAND, true));
+        assert!(is_voice_toggle_key(E, CONTROL | COMMAND | (1 << 16), true)); // Caps Lock
+        assert!(!is_voice_toggle_key(E, CONTROL | COMMAND, false));
+        assert!(!is_voice_toggle_key(E, CONTROL, true));
+        assert!(!is_voice_toggle_key(E, COMMAND, true));
+        assert!(!is_voice_toggle_key(E, CONTROL | COMMAND | SHIFT, true)); // Shift
+        assert!(!is_voice_toggle_key(X, CONTROL | COMMAND, true));
     }
 }
 
@@ -81,9 +100,10 @@ pub unsafe fn install(view: &AnyObject) {
             let code: u16 = msg_send![key, keyCode];
             let flags: usize = msg_send![key, modifierFlags];
             let masked = flags & MODIFIERS;
-            let voice_chord = is_voice_key(code, flags, true);
+            let voice_toggle = is_voice_toggle_key(code, flags, true);
+            let dictation_screen = dictation_key_screen_capture(code, flags, true);
             let control_chord = matches!(code, RETURN | X | W) && masked == CONTROL;
-            if !voice_chord && !control_chord {
+            if !voice_toggle && dictation_screen.is_none() && !control_chord {
                 return event;
             }
             let Some(view) = view.load() else {
@@ -93,16 +113,23 @@ pub unsafe fn install(view: &AnyObject) {
             let Some(window) = window.as_ref() else {
                 return event;
             };
-            if voice_chord {
+            if voice_toggle || dictation_screen.is_some() {
                 let main_window: *const AnyObject = msg_send![&*view, window];
                 if ptr::eq(main_window, window) {
-                    // V has its own receiver, registered only while a single agent is on screen.
-                    let channel = if code == V { &crate::AGENT_VOICE_KEY } else { &crate::VOICE_TOGGLE_KEY };
-                    let receiver = channel.lock().unwrap().clone();
-                    if let Some(receiver) = receiver {
-                        let repeat: bool = msg_send![key, isARepeat];
-                        if repeat || receiver.send(()).is_ok() {
-                            return ptr::null_mut();
+                    let repeat: bool = msg_send![key, isARepeat];
+                    if let Some(screen_capture) = dictation_screen {
+                        let receiver = crate::AGENT_VOICE_KEY.lock().unwrap().clone();
+                        if let Some(receiver) = receiver {
+                            if repeat || receiver.send(screen_capture).is_ok() {
+                                return ptr::null_mut();
+                            }
+                        }
+                    } else {
+                        let receiver = crate::VOICE_TOGGLE_KEY.lock().unwrap().clone();
+                        if let Some(receiver) = receiver {
+                            if repeat || receiver.send(()).is_ok() {
+                                return ptr::null_mut();
+                            }
                         }
                     }
                 }

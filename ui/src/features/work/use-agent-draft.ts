@@ -6,6 +6,7 @@ const useDrafts = create(() => new Map<string, string>())
 
 /** Reload cannot preserve these window-only drafts, even when their talk box is unmounted. */
 export const hasAgentDrafts = () => useDrafts.getState().size > 0
+export const observeAgentDrafts = (changed: () => void) => useDrafts.subscribe(changed)
 
 export const agentDraftOf = (agent:string) => useDrafts.getState().get(agent) ?? ''
 

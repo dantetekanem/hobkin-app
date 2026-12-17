@@ -1,4 +1,5 @@
 import fs, { existsSync, lstatSync, readdirSync, renameSync, symlinkSync, unlinkSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { isAbsolute, join } from 'node:path';
 import { parseCompatibility } from './legacy-schedules.mjs';
 import { writePrivate } from './reports.mjs';
@@ -16,7 +17,7 @@ export const efforts = {
 };
 const legacyClaudeEfforts = ['low', 'medium', 'high', 'xhigh', 'max'];
 const MEMORY_FOCUSES = ['delta', 'threads', 'trend', 'ledger'];
-const fields = new Set(['id', 'title', 'at', 'window', 'timezone', 'enabled', 'enabledAt', 'harness', 'model', 'effort', 'cwd', 'context', 'weekday', 'day', 'date', 'template', 'events', 'confirm', 'category', 'memoryPolicy']);
+const fields = new Set(['id', 'title', 'at', 'window', 'timezone', 'enabled', 'enabledAt', 'harness', 'model', 'effort', 'cwd', 'context', 'weekday', 'day', 'date', 'template', 'events', 'confirm', 'category', 'memoryPolicy', 'browserOrigins']);
 // The template a routine came from, by its file name and version, such as `job-openings@1`, so setup can tell which cards were written.
 const TEMPLATE_NAMED = /^[a-z0-9]+(?:-[a-z0-9]+)*@[1-9]\d*$/;
 const controls = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/;
@@ -52,6 +53,15 @@ export function validateMemoryPolicy(policy) {
     if (policy.warm.days !== undefined && (!Number.isInteger(policy.warm.days) || policy.warm.days < 1 || policy.warm.days > 365)) throw Error('memoryPolicy.warm.days must be an integer 1..365');
     if (policy.warm.runs !== undefined && (!Number.isInteger(policy.warm.runs) || policy.warm.runs < 1 || policy.warm.runs > 200)) throw Error('memoryPolicy.warm.runs must be an integer 1..200');
   }
+}
+
+function browserOrigin(value) {
+  const url = typeof value === 'string' && URL.parse(value);
+  // Compare the original spelling: even a trailing slash or an explicit :443 is not an origin here.
+  if (!url || url.protocol !== 'https:' || url.port || url.origin !== value) return false;
+  const host = url.hostname;
+  return host.length <= 253 && host.includes('.') && !isIP(host) && !host.endsWith('.localhost') && !host.endsWith('.local')
+    && host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
 }
 
 export function validateBinding(binding, { allowLegacyHarness = false } = {}) {
@@ -193,6 +203,11 @@ export function parseSchedule(source, cadence, path) {
       throw Error('category must be a lowercase slug (letters, digits, hyphens, up to 32 chars)');
     }
     validateMemoryPolicy(value.memoryPolicy);
+    const origins = value.browserOrigins;
+    if (origins !== undefined && (!Array.isArray(origins) || origins.length < 1 || origins.length > 8
+      || new Set(origins).size !== origins.length || !origins.every(browserOrigin))) {
+      throw Error('browserOrigins must list 1–8 distinct exact HTTPS origins like https://example.org');
+    }
     if (cadence === 'once') scheduleDate(value.date);
     else if (value.date !== undefined) throw Error('date is for once routines only');
     if (value.confirm !== undefined) validateConfirm(value.confirm);

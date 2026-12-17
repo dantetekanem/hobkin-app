@@ -5,7 +5,8 @@ import { join } from 'node:path';
 
 export const USAGE = `Usage: hobkin browser [options] <command> [args]
 
-Control Hobkin's built-in native Canvas browser directly from any agent or shell.
+Control Hobkin's native browser. An opted-in routine uses its own temporary browser,
+not a conversation's Canvas. Its browserOrigins list limits navigation to approved sites.
 Start with read: compact text with clickable refs, no image. Use read --all for the tree,
 read --within <css> for a region, or screenshot when text is not enough.
 Click the visible field, then type. Use signin for credentials.
@@ -43,6 +44,7 @@ Web page commands:
   signin [--item <name|id>] [--submit]    1Password Touch ID auto sign-in (secret-free)
   upload <target>                         Open Mac file picker on a file input
   back | forward | reload | close         Navigation & close
+  handoff                                 Routine only: stop automation and show the page for the user
   batch '<cmd1>' '<cmd2>' ...             Run many commands in ONE fast native batch call
   run <json | ->                          Run raw JSON step or steps array (from arg or stdin)
   help                                    Print this guide
@@ -251,6 +253,7 @@ export function parseStepTokens(tokens) {
     case 'back':
     case 'forward':
     case 'reload':
+    case 'handoff':
     case 'close':
       return { do: verb };
     case 'signin':
@@ -335,6 +338,10 @@ export async function parseBrowserArgs(args, inputStream = process.stdin) {
 export async function runBrowserCommand(root, args, { env = process.env, input = process.stdin, fetchImpl = fetch, configuredHome } = {}) {
   const parsed = await parseBrowserArgs(args, input);
   if (parsed.help) return { text: USAGE };
+  const routineToken = env.HOBKIN_ROUTINE_BROWSER;
+  if (routineToken !== undefined && (!routineToken || parsed.main || parsed.hobkin !== undefined)) {
+    throw Error('An authorized routine can only use its own browser. Omit --main and --hobkin.');
+  }
   if (parsed.preferenceStatus) {
     const { runBrowserPreferenceStatus } = await import('./browser-preference.mjs');
     return runBrowserPreferenceStatus(root, { json: parsed.json });
@@ -366,7 +373,7 @@ export async function runBrowserCommand(root, args, { env = process.env, input =
     throw Error('Hobkin host address file is incomplete.');
   }
 
-  const payload = {
+  const payload = routineToken ? { input: parsed.input, routineToken } : {
     input: parsed.input,
     ...(parsed.hobkin ? { hobkin: parsed.hobkin } : {}),
     ...(parsed.main ? { main: true } : {}),

@@ -56,6 +56,13 @@ keeper.notes = { ...EMPTY, ...keeper.notes }
 
 const read = () => keeper.notes
 
+export const hasUnsettledAgentNotes = () => {
+  const { sending, refused, unconfirmed } = read()
+  return Object.values(sending).some(Boolean) || Object.values(refused).some(notes => notes.length > 0) || Object.values(unconfirmed).some(Boolean)
+}
+
+export const observeAgentNotes = (reader: () => void) => subscribe(reader)
+
 const subscribe = (reader: () => void) => {
   keeper.readers.add(reader)
   return () => void keeper.readers.delete(reader)

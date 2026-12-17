@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.9 — 2026-12-17
+
+- Press ⇧⌃⌘V (or flip the composer screen-capture toggle) to capture mouse-tracked 16:9 1080p WebP screenshots and plain-text `metadata.txt` in macOS temp storage alongside local Hex dictation, with configurable rate (`0.5–2 fps`) and auto-cleanup retention (`30m–4h`) in Settings.
+- Background Canvas and routine browser steps run offscreen with App Nap protection, while split-grid chats keep their Canvas panels cleanly routed.
+- Dictation keeps running across screen switches, drives a live volume meter, and holds app updates/restarts until recording and transcription finish.
+- Added Antigravity ACP media-budget checkpoint/recovery, native `/illustrate` launch from chat, click-to-read reports, and provider sign-in recovery from chat.
+
 ## 0.6.8 — 2026-12-15
 
 - Work shows runnable items first and rotates between projects by priority. A shipping backlog holds new work in that project without blocking the others.
