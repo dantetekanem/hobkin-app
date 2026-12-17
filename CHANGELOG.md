@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.10 — 2026-12-17
+
+- Long conversations open faster. While a reply streams, Hobkin reuses finished turns and unchanged reports instead of rebuilding them for each update.
+- Change Review prepares large files faster and updates the file list without rescanning the graph for every note or seen mark.
+- Sessions can use Antigravity directly or through a tier, including sessions you keep.
+- Canvas saves requested downloads to `~/Downloads`, even when the chat is in the background. Isolated routine browsers still block downloads.
+- In Settings, you can adjust backdrop blur separately from window opacity.
+
 ## 0.6.9 — 2026-12-17
 
 - Press ⇧⌃⌘V (or flip the composer screen-capture toggle) to capture mouse-tracked 16:9 1080p WebP screenshots and plain-text `metadata.txt` in macOS temp storage alongside local Hex dictation, with configurable rate (`0.5–2 fps`) and auto-cleanup retention (`30m–4h`) in Settings.
