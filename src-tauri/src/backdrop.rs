@@ -1,8 +1,10 @@
 //! What is behind the window's page (_specs/052-ten-times-lighter, A20). The window starts transparent with the desktop
-//! blurred behind it, so a background opacity below 1 lets the desktop show. While the page paints a solid background
-//! that only costs: WindowServer blends and blurs the window on every update, and never treats the windows behind it
-//! as covered. So the window says how much of its own background shows, and at 1 the window becomes opaque in the
-//! theme's color with nothing blurred behind it.
+//! blurred behind it, so a background opacity below 1 lets the desktop show. Keep that blur independent of the page's
+//! animations where possible. At opacity 1, remove the effect and make the window opaque in the theme's color so
+//! WindowServer can treat windows behind it as covered.
+
+#[cfg(target_os = "macos")]
+mod layer;
 
 #[cfg(target_os = "macos")]
 use objc2::msg_send;
@@ -55,6 +57,13 @@ extern "C" {
 /// Blurs what is behind the window by `radius` points, or not at all with 0.
 #[cfg(target_os = "macos")]
 fn blur(ns_window: &AnyObject, radius: i32) {
+    // Keep exactly one blur. Clear the legacy window-wide effect when the independent layer
+    // handles the desktop, and also clear it when the page asks for no blur.
+    let window_radius = if layer::replace(ns_window, radius).is_some() {
+        0
+    } else {
+        radius
+    };
     // SAFETY: ns_window is the live NSWindow of this window; windowNumber takes no arguments and returns an NSInteger.
     unsafe {
         let number: isize = msg_send![ns_window, windowNumber];
@@ -64,7 +73,7 @@ fn blur(ns_window: &AnyObject, radius: i32) {
         let _ = CGSSetWindowBackgroundBlurRadius(
             CGSDefaultConnectionForThread(),
             window_id,
-            radius as std::ffi::c_int,
+            window_radius,
         );
     }
 }

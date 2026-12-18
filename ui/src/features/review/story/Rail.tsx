@@ -23,25 +23,30 @@ const LONG = 32
  */
 export function Rail() {
   const store = useSessionStore()
-  const steps = useSession((session) => session.view.story)
-  const step = useSession((session) => session.story.step)
+  const { steps, index: step } = useSession((session) => session.walk)
+  const request = useSession((session) => session.review.change.title)
   const seen = useSession((session) => session.story.seen)
   const away = useSession((session) => awayFrom(session.story))
   const pending = useSession((session) => session.pendingDigits)
   const flow = useSession((session) => session.view.flow)
   const reduced = useReduced()
-  const pager = useMemo(() => pagerOf({ steps, step, seen, away, pending }), [away, pending, seen, step, steps])
+  const pager = useMemo(() => {
+    const labeled = steps[0]?.kind === 'outcome' && request ? [{ id: steps[0].id, title: request }, ...steps.slice(1)] : steps
+    return pagerOf({ steps: labeled, step, seen, away, pending })
+  }, [away, pending, request, seen, step, steps])
 
   return (
     <nav aria-label="Steps" data-away={away} className="rv-float rv-pager pointer-events-auto min-w-0">
-      <PagerArrow label="Previous step" keys={ARROW[turnedArrow('left', flow)]} disabled={!pager.back} onClick={() => store.getState().step(-1)}>
+      <PagerArrow label={away ? `Back to step ${step + 1}` : 'Previous step'} keys={ARROW[turnedArrow('left', flow)]} disabled={!pager.back} onClick={() => store.getState().step(-1)}>
         <ChevronLeft />
       </PagerArrow>
       <div className="rv-pager-middle min-w-0">
-        <span className="rv-pager-label" aria-live="polite" aria-label={pending ? undefined : `Step ${step + 1} of ${steps.length}, ${seen.length} seen`}>
+        <span className="rv-pager-label" aria-live="polite" aria-label={pending || away ? undefined : `${pager.label}, ${pager.positions.filter((position) => position.seen).length} seen`}>
           {pending ? (
             // A digit waiting for a second one: the number typed so far, in the accent, until it is taken.
             <span className="rv-pager-typed">{pager.label}</span>
+          ) : away ? (
+            <button type="button" onClick={() => store.getState().back()} className="underline underline-offset-2">{pager.label}</button>
           ) : (
             <>
               Step <b>{step + 1}</b> of {steps.length}
@@ -62,9 +67,9 @@ export function Rail() {
                         className="rv-dot"
                         data-current={position.current}
                         data-seen={position.seen}
-                        aria-current={position.current ? 'step' : undefined}
+                        aria-current={!away && position.current ? 'step' : undefined}
                         aria-label={`Step ${position.index + 1}: ${position.title}`}
-                        onClick={() => store.getState().goTo(position.index)}
+                        onClick={() => store.getState().walkTo(position.index)}
                       />
                     }
                   >

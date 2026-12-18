@@ -18,6 +18,7 @@ import { deployOf, deployWhy, type AssessmentLogLine, type AssessmentRequest, ty
 import { unavailableCi, validatedCi, type ReviewCi } from '#shared/review/ci.ts'
 import type { ReviewNeeds } from '#shared/review/needs.ts'
 import { ratingOf } from './ratings.ts'
+import { observations } from './observations.ts'
 import { count } from '#shared/review/prose.ts'
 import { IDLE_STATUS, shownAsRow, type MergeAsked, type OpenedReview, type ReviewCursor, type ReviewLanding, type ReviewList, type ReviewListItem, type ReviewNotes, type ReviewPeople, type ReviewRepoLine, type ReviewStatus, type ReviewTurn, type VerdictPreview } from '#shared/review/status.ts'
 import { hashLines, lineCount } from '#shared/review/lines.ts'
@@ -1052,10 +1053,11 @@ export class Reviews {
   /**
    * Every review the host knows, newest first: what it prepared or is preparing since it started, and every review in
    * the home. Each says what it is about, how its preparation stands, and how its change review does, without its steps
-   * or its log. One thing is listed once: a pull request a listed finished change opened is that change's row.
+   * or its log. One row per linked pair; prefer Work unless only the PR has a graph for this revision.
    */
   list(): ReviewList {
     const stored = new Map(this.options.store.list().map((entry) => [reviewIdOf(entry.target), entry]))
+    const currentPulls = new Map<string, string>()
     // A finished change with nothing prepared yet has no status and nothing in the home: it is listed while it waits its turn.
     const items = [...new Set([...this.statuses.keys(), ...stored.keys(), ...this.finished])].flatMap((id): { item: ReviewListItem; at: number }[] => {
       const target = targetOfReviewId(id)
@@ -1076,10 +1078,13 @@ export class Reviews {
       const waiting = this.waitsItsTurn(id, target, status)
       // Nothing ran, nothing waits: a finished change the background will not prepare at this commit is not listed for it.
       if (!kept && !this.statuses.has(id) && !waiting) return []
-      // Built for an older commit, and not in its repository's line: it waits its turn to be built again (spec 058).
+      // A queued rebuild does not make the graph from the previous commit current.
       const builtFor = kept?.change?.head
-      const outOfLine = target.kind === 'change' ? !this.line.current.has(id) : !this.watchedPulls.has(id)
-      const outdated = !status.phase && outOfLine && head != null && builtFor != null && builtFor !== head && /^[0-9a-f]{40}$/.test(builtFor)
+      const outdated = head != null && builtFor != null && builtFor !== head && FULL_COMMIT.test(builtFor)
+      if (target.kind === 'pull' && head && builtFor === head && status.state === 'ready' && !status.stale &&
+          !status.phase && !status.landing && !status.mergeAsked && this.currentPullHead(target, head)) {
+        currentPulls.set(id, head)
+      }
       const turn = waiting || outdated ? this.turnOf(id, target, head) : undefined
       const needs = !this.decisionRange(target, head) ? [] : this.needsOf(target, status.comparison ? head : builtFor ?? head, head, known?.state === 'ready' ? known.summary?.carried : undefined)
       const rating = this.ratingFor(target, head, known, turn, needs)
@@ -1106,16 +1111,14 @@ export class Reviews {
         ...(needs.length ? { needs } : {}),
         rating,
         ...(known?.state === 'ready' && known.summary?.carried ? { carried: { from: known.summary.carried.from, why: known.summary.carried.why } } : {}),
-        ...(this.decisionRange(target, head) && kept?.change?.lines != null ? { lines: kept.change.lines } : {}),
+        ...(!outdated && this.decisionRange(target, head) && kept?.change?.lines != null ? { lines: kept.change.lines } : {}),
         readyAt: known?.state === 'ready' ? known.summary?.at ?? null : null,
         preparedAt: kept?.meta?.preparedAt ?? null,
         updatedAt: new Date(at).toISOString(),
       }
       return [{ item, at }]
     })
-    // A pull request is hidden behind its change's row only where the window shows that row.
-    const shownRows = items.filter(({ item }) => shownAsRow(item)).map(({ item }) => item.id)
-    const behindRows = this.pullsOfChanges(shownRows)
+    const behindRows = this.linkedRowsToHide(items.map(({ item }) => item), currentPulls)
     const once = items.filter(({ item }) => !behindRows.has(item.id))
     once.sort((a, b) => b.at - a.at || a.item.id.localeCompare(b.item.id))
     const reviews = once.map(({ item }) => item)
@@ -1148,15 +1151,27 @@ export class Reviews {
     return [...lines.values()]
   }
 
-  /** The review names of the pull requests these finished changes opened, as their cards give the address. */
-  private pullsOfChanges(ids: readonly string[]): Set<string> {
-    const pulls = new Set<string>()
-    for (const id of ids) {
-      const target = targetOfReviewId(id)
-      const opened = target?.kind === 'change' ? this.pullOfChange(target) : null
-      if (opened) pulls.add(reviewIdOf(opened.pull))
+  /** Pick a whole row, never copy a PR's evidence, identity or notes onto a different review.
+   * Work retains stacks, ongoing work, failed landings and ambiguous links. */
+  private linkedRowsToHide(rows: readonly ReviewListItem[], currentPulls: ReadonlyMap<string, string>) {
+    const hidden = new Set<string>()
+    const linked = new Map<string, ReviewListItem | null>()
+    for (const row of rows) {
+      if (row.kind !== 'change' || !row.pr || !shownAsRow(row)) continue
+      const pull = targetOfReviewId(row.pr)
+      if (pull?.kind !== 'pull') continue
+      const id = reviewIdOf(pull)
+      linked.set(id, linked.has(id) ? null : row)
     }
-    return pulls
+    for (const [pull, change] of linked) {
+      const target = change && targetOfReviewId(change.id)
+      const usePull = change?.outdated && change.state === 'ready' && change.head === currentPulls.get(pull) &&
+        !change.phase && !change.mergeAsked && !change.waiting && target?.kind === 'change' &&
+        change.assessment?.state !== 'running' && change.assessment?.state !== 'queued' &&
+        !this.options.card(target.slug, target.item)?.stack
+      hidden.add(usePull ? change.id : pull)
+    }
+    return hidden
   }
 
   /**
@@ -1373,12 +1388,13 @@ export class Reviews {
   }
 
   /** Refresh checks the actual head before applying a previous merge order or the unchanged-review prompt. */
-  async refresh(id: string, changeReview = true, byAgent = false, exact?: { head: string; base: string; guard: () => void }): Promise<ReviewStatus> {
+  async refresh(id: string, changeReview = true, byAgent = false, exact?: { head: string; base: string; guard: () => void } | { head: string }): Promise<ReviewStatus> {
     const target = this.target(id)
     if (this.closedOn(target)) throw new Unavailable(closedWords(target))
     const head = await this.options.sources[target.kind].head(target)
     if (!head) throw new Unavailable('The current commit could not be verified. Nothing was rebuilt.')
-    if (exact) {
+    if (exact && !('guard' in exact) && head !== exact.head) throw new Unavailable('The current commit changed. Nothing was rebuilt.')
+    if (exact && 'guard' in exact) {
       if (head !== exact.head || await this.options.sources[target.kind].start?.(target, head) !== exact.base) throw new Unavailable('The current review range changed.')
       exact.guard()
     }
@@ -1390,7 +1406,7 @@ export class Reviews {
     const pull = target.kind === 'pull' ? target : this.pullOfChange(target)?.pull
     if (pull && this.autoSelected(target)) this.observePull(target, pull, head)
     if (target.kind === 'pull') void this.lookMerge(id, target)
-    return this.prepare(id, { head, refresh: true, asked: true, changeReview, byAgent, confirmedAgain: !!exact })
+    return this.prepare(id, { head, refresh: true, asked: true, changeReview, byAgent, confirmedAgain: !!exact && 'guard' in exact })
   }
 
   /**
@@ -1582,7 +1598,7 @@ export class Reviews {
     this.set(id, { phase: 'checking' })
     const { review: completed, corrections } = await completeReview(draft)
     for (const line of corrections) this.options.log?.(`Review ${id}: ${line}`)
-    // A pull request's description is shown as its author wrote it. Nothing in the review rests on it.
+    // Keep the author's intent with the comparison, separate from evidence about the code.
     const review = input.description === undefined ? completed : { ...completed, change: { ...completed.change, description: input.description } }
 
     const files = filesOf(draft.input.capture.files, draft.headFiles, review)
@@ -1636,8 +1652,8 @@ export class Reviews {
           target,
           head: change.head,
           base: change.base,
-          // A pull request's title and description are claims the review checks, never instructions.
-          description: target.kind === 'pull' ? { source: 'pull-request', title: change.title, ...(change.description ? { body: change.description } : {}) } : { source: 'commits', title: change.title },
+          // Both a Work card and a pull request supply claims to check, never instructions.
+          description: { source: target.kind === 'pull' ? 'pull-request' : 'commits', title: change.title, ...(change.description ? { body: change.description } : {}) },
           request: requestOf(target, review),
           ...(run?.head === change.head ? { log: run.lines, startedAt: run.startedAt } : {}),
         },
@@ -1695,6 +1711,12 @@ export class Reviews {
       const head = this.headOf(id, this.options.head?.(target) ?? null)
       const base = this.startFor(id, head)?.start
       return !this.controller.signal.aborted && !this.removing.has(id) && !this.closedOn(target) && (!head || head === review.change.head) && (!base || base === review.change.base)
+    }
+    // Old saved local reviews lack the description. Show matching public intent without rewriting the saved
+    // assessment or implying that the original model saw it.
+    if (target.kind === 'change' && !review.change.description) {
+      const description = this.options.sources.change.descriptionAt?.(target, review.change.head)
+      if (description) review = { ...review, change: { ...review.change, description } }
     }
     const presented = assessments.present(target, review, files, open ? stillCurrent : null)
     if (presented) return presented
@@ -1870,8 +1892,10 @@ export class Reviews {
     const saved=this.options.store.notes(target)
     const key=draftRevisionKey(review.id,review.change.head,review.snapshot,review.change.item)
     const draft=saved.drafts?.[key]??(saved.draft?.binding&&draftKeyOf(saved.draft.binding)!==key?null:saved.draft)
+    const shown = this.shown(target, prepared, true)
+    const facts = observations(shown.nodes, prepared.files)
     return {
-      review: this.shown(target, prepared, true),
+      review: { ...shown, observations: facts },
       notes: {entries:saved.entries,draft},
       status: { ...status, stale: status.stale || (status.head != null && status.head !== review.change.head && status.landing?.state !== 'refreshing'), ...(assessment ? { assessment } : {}) },
       ...(assessments ? { assessment: showAssessment ? assessments.read(target, review.change.head, review.change.base) : null } : {}),

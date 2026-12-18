@@ -17,7 +17,8 @@ import { createSession } from '../src/features/review/state/session.ts'
 
 const sample = JSON.parse(readFileSync(new URL('../src/features/review/sample/review.json', import.meta.url), 'utf8')) as Review
 const criterion: ReviewNode = { ...sample.nodes[0]!, id: 'A1', kind: 'criterion', title: 'A1', summary: 'Empty input must return zero', status: 'unproven' }
-const review = { ...sample, nodes: [criterion, ...sample.nodes.filter((node) => node.id !== criterion.id)] }
+// Keep the demo's intentionally broken TLA+ run out of these criterion-only cases.
+const review = { ...sample, id: 'criterion-fixture', nodes: [criterion, ...sample.nodes.filter((node) => node.id !== criterion.id)] }
 const matters = { does: null, units: [], questions: { count: 0, step: null } }
 const idle = { ...IDLE_STATUS(review.id), head: review.change.head }
 const green = { ...idle, ci: { head: review.change.head, state: 'passed', total: 1, running: 0, failed: [] } } satisfies ReviewStatus
@@ -40,7 +41,7 @@ test('contradicting observations outrank missing proof; green CI alone does not 
 })
 
 test('decision fallbacks distinguish failed checks, floors, risky units, waiting, and clean verdicts', () => {
-  const plain = { ...review, nodes: review.nodes.filter((node) => node.kind !== 'criterion' && node.status !== 'failed') }
+  const plain = { ...review, nodes: review.nodes.filter((node) => node.kind !== 'criterion').map((node) => node.kind === 'test' ? { ...node, status: 'passed' as const } : node) }
   const ci = { ...green, ci: { ...green.ci, state: 'pending', running: 1 } } satisfies ReviewStatus
   const safe = { ...idle, assessment: { head: review.change.head, state: 'ready', summary: { deploy: 'safe', level: 'safe', critical: false, needsYou: 0, worthALook: 0, safe: 1, storyBy: 'host', at: '' } } } satisfies ReviewStatus
   assert.equal(primaryDecision(plain, matters, idle), null)
@@ -67,7 +68,7 @@ test('what matters renders the decision before ratings; opening the disclosure l
   const ask = async () => { calls++; return true }
   const stage = { session } as Parameters<typeof StageProvider>[0]['value']
   const draw = (children: Parameters<typeof StageProvider>[0]['children']) => renderToStaticMarkup(createElement(StageProvider, { value: stage, children }))
-  const view = draw(createElement(WhatMatters, { matters, status: rated('missing', missing), ask }))
+  const view = draw(createElement(WhatMatters, { matters, status: rated('missing', missing), decision: hold(), models: [], ask }))
   const banner = view.indexOf('Hold · A1')
   assert.ok(banner >= 0 && banner < view.indexOf('aria-label="Scores"'))
   assert.match(view, /aria-expanded="false"/)

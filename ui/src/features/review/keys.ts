@@ -115,6 +115,11 @@ function nextWire(session: Session): string | null {
   return wires[at + 1] ?? null
 }
 
+/** Opening the choices never selects a verdict. Scope it to the review that owns the key or button. */
+export function openReviewActions(from: HTMLElement): void {
+  from.closest('[data-rv-root]')?.querySelector('[data-rv-submit]')?.dispatchEvent(new CustomEvent('rv-submit'))
+}
+
 /** The keys of the panel, the review's input and the verdict. Null for any other. */
 function panelKeys(session: Session, key: string, effects: KeyEffects): boolean | null {
   switch (key) {
@@ -254,9 +259,9 @@ export function pressKey(session: Session, press: KeyPress, effects: KeyEffects)
 
   switch (key) {
     case 'Home':
-      return session.goTo(0), true
+      return session.walkTo(0), true
     case 'End':
-      return session.goTo(session.view.story.length - 1), true
+      return session.walkTo(session.walk.steps.length - 1), true
     // Enter opens the code of the focus, and Enter again closes it, putting the review back as it was. On a group card
     // of a large change, it opens the group in place, and closes it again.
     case 'Enter': {

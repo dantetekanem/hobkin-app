@@ -1,15 +1,15 @@
 import { Maximize, RotateCcw } from 'lucide-react'
 import { AnimatePresence, motion, useTransform } from 'motion/react'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Unit } from '#shared/review/assessment.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
-import { spring, tween } from '@/lib/motion.ts'
+import { tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import type { AskCommand } from './panel/ask.ts'
 import { NoteInput } from './panel/notes.tsx'
 import { proofRoom } from './proof/beside.ts'
-import { useReduced, useReviewMemory, useRig, useSession, useSessionStore } from './state/context.tsx'
+import { useReviewMemory, useRig, useSession, useSessionStore } from './state/context.tsx'
 import { MODE_KEYS, type ReviewMode } from './story/mode.ts'
 import { LOOK_KEY } from './state/look.ts'
 import { Rail } from './story/Rail.tsx'
@@ -52,10 +52,6 @@ export function Notice() {
   )
 }
 
-/** Where the dock rises from. Under reduced motion it only fades in, where it rests. */
-const BELOW = 'translateY(26px) scale(0.98)'
-const RESTING = 'translateY(0px) scale(1)'
-
 // `pressable` gives the round buttons the hover and pressed layer every row and card that acts has (spec 053).
 const ROUND = 'rv-float pressable pointer-events-auto grid size-9 place-items-center rounded-full text-foreground transition-transform duration-[140ms] ease-[var(--ease-out)] active:scale-[0.94] [&_svg]:size-4'
 
@@ -74,7 +70,7 @@ function RoundButton({ label, keys, onClick, children, className }: { label: str
 const CHOICES: { id: ReviewMode | 'code'; label: string; keys: string; tip: string }[] = [
   { id: 'code', label: 'Code', keys: LOOK_KEY, tip: 'The change as a diff, file by file, with comments and questions on its lines' },
   { id: 'roam', label: 'Free Roam', keys: MODE_KEYS.roam, tip: 'Move between nodes as you like, with nothing leading. Starts on the whole graph' },
-  { id: 'story', label: 'Story', keys: MODE_KEYS.story, tip: 'Walk the story step by step. Starts at its first step' },
+  { id: 'story', label: 'Brief', keys: MODE_KEYS.story, tip: 'Return to the decision, then open any part of the story' },
 ]
 
 /**
@@ -127,13 +123,11 @@ export function ModeSwitch() {
  * step leads, so the rail is not shown. It rides up on the code panel, and keeps to the middle of what the steps panel
  * leaves uncovered.
  *
- * It is drawn once the review has loaded, after the screen's own entrance has played, so it rises on its own initial
- * and animate. A `Rise` here would wait for that entrance and stay hidden (Reveal.tsx), which hid the step pager.
+ * Controls mount at their final position. A background webview can suspend the entrance halfway through.
  */
-export function Dock({ room, ask, units }: { room: number; ask: AskCommand | null; units?: readonly Unit[] | undefined }) {
+export function Dock({ room, ask, units, brief }: { room: number; ask: AskCommand | null; units?: readonly Unit[] | undefined; brief: boolean }) {
   const store = useSessionStore()
   const rig = useRig()
-  const reduced = useReduced()
   const review = useSession((session) => session.review)
   const moved = useReviewMemory((memory) => Object.keys(memory.of(review).positions).length > 0)
   const story = useSession((session) => session.mode === 'story')
@@ -144,31 +138,40 @@ export function Dock({ room, ask, units }: { room: number; ask: AskCommand | nul
   // One transform on one element carries everything here above the code panel and clear of the steps panel.
   const lift = useTransform(() => `translateX(${uncoveredMiddle(rig)}px) translateY(${-rig.panel.get()}px)`)
 
+  // Reserve the dock's actual height as the composer grows or the controls wrap.
+  // The graph framing stays fixed so typing never pans the camera.
+  const dock = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const element = dock.current
+    const root = element?.closest<HTMLElement>('[data-rv-root]')
+    if (!element || !root) return
+    const fit = () => root.style.setProperty('--rv-dock-height', `${element.offsetHeight}px`)
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(element)
+    return () => {
+      observer.disconnect()
+      root.style.removeProperty('--rv-dock-height')
+    }
+  }, [])
+
   return (
-    <motion.div className="pointer-events-none absolute inset-x-0 bottom-0 z-10" style={{ transform: lift }}>
+    <motion.div ref={dock} className="rv-dock pointer-events-none absolute inset-x-0 bottom-0 z-10" style={{ transform: lift }}>
       {/* Only as wide as what the steps panel and the proof leave, so the rail never slides under them. */}
-      <div className="mx-auto" style={{ maxWidth: Math.max(240, left) }}>
-      <motion.div
-        className="flex flex-col items-center gap-2.5 px-3.5 pt-3.5 pb-2"
-        initial={{ opacity: 0, transform: reduced ? RESTING : BELOW }}
-        animate={{ opacity: 1, transform: RESTING, transition: { transform: spring.rise, opacity: tween.enter } }}
-      >
-        <div className="flex items-center justify-center gap-2">
+      <div className="mx-auto flex flex-col items-center gap-2.5 px-3.5 py-3.5" style={{ maxWidth: Math.max(240, left) }}>
+        <div className="flex max-w-full flex-wrap items-center justify-center gap-2">
           <ModeSwitch />
           <RoundButton label="The whole graph" keys="G" onClick={() => store.getState().leave() || store.getState().refit()}>
             <Maximize />
           </RoundButton>
-          {story ? <Rail /> : null}
-          {moved ? (
+          {story && !brief ? <Rail /> : null}
+          {moved && !brief ? (
             <RoundButton label="Put the nodes back" onClick={() => store.getState().resetLayout()}>
               <RotateCcw />
             </RoundButton>
-          ) : (
-            <span className="size-9 shrink-0" aria-hidden="true" />
-          )}
+          ) : null}
         </div>
         <NoteInput ask={ask} units={units} />
-      </motion.div>
       </div>
     </motion.div>
   )

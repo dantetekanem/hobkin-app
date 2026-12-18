@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.0 — 2026-12-18
+
+- Change Review opens with the request, what changed and what still needs checking. Follow the decisions on the graph, open the exact code or test, then return to your place. Press S to see your review actions.
+- Reviews distinguish failed assertions from errors that prevented a test from checking the behavior. An older review no longer counts as ready for a newer commit.
+- When a change conflicts with its base, ask its review agent to rebase locally, run checks and request another review. Updating a published PR requires confirmation and preserves its history.
+- Hobkin can resume an interrupted conversation when the provider’s quota resets. You can cancel the retry during the countdown.
+- In split view, Tasks and Schedules open only in the pane you chose. Claude Code keeps earlier replies when you steer a turn. Hover over the microphone to find the screen capture control.
+- Background Canvas pages can keep animating. Canvas handles more controls inside dialogs and web components. On Mac, adjusting window opacity no longer reapplies the same desktop blur at every step.
+- Hobkin reuses file reads and batches Git lookups when preparing reviews, checking project rules and running Work.
+
 ## 0.6.12 — 2026-12-17
 
 - Long agent replies keep their first line in view as the text arrives. Choose Newest message to jump to the end and follow the rest of the reply.

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readReviewAnswer } from '../src/model.ts'
-import { DEFAULT_RATING_TRIES, rateNeeds, type NeedsFacts } from '../src/needs.ts'
+import { DEFAULT_RATING_TRIES, needsFacts, rateNeeds, type NeedsFacts } from '../src/needs.ts'
 import type { Answered, NeedScore } from '../src/types.ts'
 
 /** A score as the Reviewer gives it, with its path to 10 when under 10 (spec 088), so no call is made for a path. */
@@ -21,7 +21,7 @@ function reviewer(...answers: (string | null | { failed: string })[]) {
   return { ask, prompts }
 }
 const ratings = (scores: Answered['scores']) => JSON.stringify({ needs: { scores } })
-const asked = (prompt: string) => JSON.parse(prompt.slice(prompt.indexOf('\n') + 1)) as { missing: string[]; given: Record<string, unknown>; try: number; of: number }
+const asked = (prompt: string) => JSON.parse(prompt.slice(prompt.indexOf('\n') + 1)) as { missing: string[]; paths: string[]; given: Record<string, unknown>; try: number; of: number }
 const base = { facts: facts(), head: 'abc123', review: 'The review says things.', problems: [] as string[] }
 
 test('an answer with all five ratings is kept with no second call', async () => {
@@ -96,6 +96,45 @@ test('with no monitoring known visibility is 3 by rule, says so, is not asked fo
   const mixed = await rateNeeds({ ...base, facts: facts({ monitoring: false }), answered: answered(rest), tries: 3, ask: asking.ask })
   assert.deepEqual(asked(asking.prompts[0]!).missing, ['coverage'])
   assert.equal(mixed.needs!.scores.visibility!.score, 3)
+})
+
+test('a lockfile-only review with no measured rating facts does not ask for scores it cannot keep', async () => {
+  const measured = needsFacts({ nodes: [], checks: [], monitoring: false, files: [{ path: 'Gemfile.lock', status: 'modified', added: 16, deleted: 3, binary: false }] })
+  const { ask, prompts } = reviewer(ratings(five))
+  const input = { ...base, facts: measured, answered: { kind: 'package-update', scores: {} } as Answered, locations: new Set<string>() }
+  const done = await rateNeeds({ ...input, tries: 3, ask })
+  const noRetries = await rateNeeds({ ...input, tries: 0, ask })
+  assert.equal(prompts.length, 0)
+  assert.deepEqual(done.notRated?.missing, ['coverage', 'proof', 'safety', 'rollback'])
+  assert.equal(done.notRated?.tries, 0)
+  assert.match(done.notRated?.why ?? '', /no measured rating evidence/)
+  assert.deepEqual(done.needs, noRetries.needs, 'scores and decision stay unchanged')
+  assert.deepEqual(Object.keys(done.needs!.scores), ['visibility'])
+})
+
+test('even with no citable rating evidence, a missing kind is still asked for', async () => {
+  const { ask, prompts } = reviewer(JSON.stringify({ needs: { kind: 'package-update' } }))
+  const done = await rateNeeds({ ...base, facts: facts({ evidence: {}, monitoring: false }), tries: 3, ask })
+  assert.deepEqual(prompts.map((prompt) => asked(prompt).missing), [['kind']])
+  assert.equal(done.needs?.kind, 'package-update')
+  assert.deepEqual(done.notRated?.missing, ['coverage', 'proof', 'safety', 'rollback'])
+  assert.equal(done.notRated?.tries, 1)
+})
+
+test('without any mapped locations, file evidence can still ground a score and project items are still requested', async () => {
+  const path = 'test/resolve.test.ts'
+  const measured = facts({ monitoring: false, evidence: { [path]: { criteria: ['proof'], text: 'A changed test was not run.' } } })
+  const first = { score: 6, evidence: 'The changed test was not run.', facts: [path] }
+  const problems: string[] = []
+  const { ask, prompts } = reviewer(
+    ratings({ proof: { ...first, items: score(6).items!.map((item) => ({ ...item, at: 'n1' })) } }),
+    ratings({ proof: score(7), rollback: score(10) }),
+  )
+  const done = await rateNeeds({ ...base, facts: measured, answered: answered({}), locations: new Set(), tries: 3, ask, problems })
+  assert.deepEqual(prompts.map((prompt) => [asked(prompt).missing, asked(prompt).paths]), [[['proof'], []], [[], ['proof']]])
+  assert.deepEqual(done.notRated?.missing, ['coverage', 'safety', 'rollback'])
+  assert.deepEqual(done.needs?.scores.proof, { ...first, items: score(7).items, explains: { points: 3, of: 4 } })
+  assert.ok(problems.some((problem) => problem.includes('location is not in the review')), problems.join('\n'))
 })
 
 test('the tries are a parameter: the default is 3, none asks nothing, and no model says why', async () => {

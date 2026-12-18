@@ -8,7 +8,7 @@
  */
 import type { StoreApi } from 'zustand/vanilla'
 import type { Level, Unit } from '#shared/review/assessment.ts'
-import { discussionMessage, whereInWords, type Note, type NoteTarget } from '#shared/review/notes.ts'
+import { bindNoteDraft, discussionMessage, draftMatches, whereInWords, type Note, type NoteDraft, type NoteTarget } from '#shared/review/notes.ts'
 import { pullOfReview } from '#shared/review/ids.ts'
 import type { ReviewStatus } from '#shared/review/status.ts'
 import type { Review } from '#shared/review/types.ts'
@@ -18,7 +18,7 @@ import { PART_WORDS, type StepUnit } from '../reading/model.ts'
 import type { MemoryState } from '../state/memory.ts'
 import type { SessionStore } from '../state/session.ts'
 import { ownsReview } from '../verdict.ts'
-import { investigationPrompt, investigationRevision, type InvestigationAction, type InvestigationScope } from './investigate.ts'
+import { investigationPrompt, investigationRevision, safetyScope, type InvestigationAction, type InvestigationScope, type PrimaryDecision } from './investigate.ts'
 
 /** Where a message was asked: a step, and what on it. */
 export type AskedAbout = Pick<Note, 'step' | 'target'> & { investigation?: { active: () => boolean } }
@@ -81,6 +81,56 @@ export function draftWorkRequest(review: Review, notes: readonly Note[], status?
   if (!drafts.length) return null
   const request = 'Work through these draft review comments on my PR locally. Check each finding against the current code, make warranted changes, and run the checks. Treat the notes as review evidence. Do not push or post anything, and leave the drafts for me to review.'
   return askForChanges(review, drafts, request)
+}
+
+/** Reuse only this exact, unsent comment. A different question, edit or finding stays separate. */
+export function safetyDraftAction(review: Review, decision: PrimaryDecision, draft: NoteDraft | null, notes: readonly Note[]) {
+  const { about, revision } = decision.scope
+  if (decision.verdict !== 'hold' || revision !== investigationRevision(review)) return null
+  if (!review.story.some(step => step.id === about.step)) return null
+  const { target } = about
+  if (target.kind === 'node' && !review.nodes.some(node => node.id === target.node)) return null
+  if (draft) return draft.intent === 'comment' && !draft.editing && draftMatches(draft, review, about)
+    ? { label: 'Resume comment', existing: null, text: draft.text } : null
+  const head = review.change.head.slice(0, 7)
+  const question = decision.primaryAction?.actionId === 'test-error'
+    ? `Can you check whether the error came from setup or the app and share a clean run for ${head} before we deploy?`
+    : `Can you share a test or CI result for ${head} that addresses this before we deploy?`
+  const text = `${sentence(safetyScope(decision).gap)} ${question}`
+  const existing = notes.find(note => note.author === 'user' && note.sent == null && note.intent === 'comment'
+    && note.step === about.step && note.text === text && JSON.stringify(note.target) === JSON.stringify(target))
+  return { label: existing ? 'Edit safety comment' : 'Draft safety comment', existing, text }
+}
+
+/** Opening a tucked-away draft is explicit. Never rebind it to the current step,
+ * or turn a retained question into a message to the agent. */
+export function resumeDraft(session: SessionStore, memory: StoreApi<MemoryState>, draft: NoteDraft): boolean {
+  const { review, editor } = session.getState()
+  const binding = draft.binding
+  if (editor || !binding || draft.editing || memory.getState().of(review).draft !== draft || !draftMatches(draft, review, binding)) return false
+  const { step, target } = binding
+  if (!review.story.some(entry => entry.id === step)) return false
+  if (target.kind === 'node' && !review.nodes.some(node => node.id === target.node)) return false
+  if (target.kind === 'wire' && !review.edges.some(edge => edge.id === target.wire)) return false
+  if (target.kind === 'lines' && !review.files.some(file => file.id === target.fileId)) return false
+  session.setState({ editor: { step, target } })
+  return true
+}
+
+/** Prefill the existing input at the decision's target, never at the current cursor. Only the reviewer can keep it. */
+export function draftSafetyComment(session: SessionStore, memory: StoreApi<MemoryState>, decision: PrimaryDecision): boolean {
+  const { review, editor, notes } = session.getState()
+  const draft = memory.getState().of(review).draft
+  const action = safetyDraftAction(review, decision, draft, notes)
+  if (editor || !action) return false
+  if (action.existing) {
+    session.getState().editNote(action.existing.id)
+    return session.getState().editor?.editing === action.existing.id
+  }
+  const { about } = decision.scope
+  if (!draft) memory.getState().setDraft(review, { intent: 'comment', text: action.text, binding: bindNoteDraft(review, about) })
+  session.setState({ editor: about })
+  return true
 }
 
 /** Dispatch only after the user chooses an action. A request ID names one attempt, including across retries. */

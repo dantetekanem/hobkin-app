@@ -9,7 +9,7 @@ import { prepareReview } from '#shared/review/prepare.ts'
 import type { Review, ReviewFileContents, ReviewNode } from '#shared/review/types.ts'
 import { validateReview } from '#shared/review/validate.ts'
 import type { Vicinity } from '#shared/review/vicinity.ts'
-import { assessmentFolder, Assessments } from '../src/review/assessment.ts'
+import { assessmentFolder, Assessments, withAttention } from '../src/review/assessment.ts'
 import { readEngineFacts } from '../src/review/engine-facts.ts'
 import { temporaryDirectory } from './support.ts'
 
@@ -49,7 +49,7 @@ async function prepared(vicinity: Vicinity = saysResearching, removed: Tree = {}
 }
 
 /** What the change review left in the home for the review's commit: one unit over doingAfter, and `graph`. */
-function reviewed(t: TestContext, review: Review, graph: object, repo: string | null = null): Assessments {
+function reviewed(t: TestContext, review: Review, graph: object, repo: string | null = null, narrative?: { why: string; what: string; reasons: string[] }): Assessments {
   const root = temporaryDirectory(t)
   const folder = assessmentFolder(root, TARGET, review.change.head)
   mkdirSync(folder, { recursive: true })
@@ -61,7 +61,8 @@ function reviewed(t: TestContext, review: Review, graph: object, repo: string | 
     needsYou: 0,
     worthALook: 1,
     safe: 0,
-    storyBy: 'host',
+    storyBy: narrative ? 'model' : 'host',
+    ...(narrative ? { why: narrative.why, deploy: 'risky' } : {}),
     at: '2026-11-23T10:00:00.000Z',
     range: { base: review.change.base, head: review.change.head },
   })
@@ -69,9 +70,10 @@ function reviewed(t: TestContext, review: Review, graph: object, repo: string | 
     schema: 'review-units/1',
     map: 'node-level',
     attention: { units: 1, reading_minutes: 1 },
-    units: [{ id: 'u1', title: 'A tool is research', level: 'mid', critical: false, nodes: ['n1'], grouping: 'single', story_order: 1, where: '', what: '', code: [], facts, why_level: [], would_change: [], watch: 'not assessed', questions: [], reading_minutes: 1 }],
+    units: [{ id: 'u1', title: 'A tool is research', level: 'mid', critical: false, nodes: ['n1'], grouping: 'single', story_order: 1, where: '', what: '', code: [], facts, why_level: narrative?.reasons ?? [], would_change: [], watch: 'not assessed', questions: [], reading_minutes: 1 }],
   })
-  write('story.md', '# Say a tool is research\n')
+  if (narrative) write('story-words.json', { units: { u1: { what: narrative.what } } })
+  write('story.md', '# Say a tool is research\n' + (narrative ? `**Risky to deploy.** ${narrative.why}\n` : ''))
   write('graph.json', graph)
   return new Assessments({ root, run: async () => Promise.reject(new Error('not run here')), repoOf: () => repo })
 }
@@ -169,6 +171,172 @@ test("a test the host shows takes the change review's result at the change's com
   const shown = assessments.present(TARGET, review, files)!
 
   assert.equal(titled(shown.nodes, 'says researching').status, 'failed')
+})
+
+test('runner errors are not assertion failures, even when the engine marked the named case or whole file failed', async (t) => {
+  const { review, files } = await prepared()
+  const path = 'test/doing.test.ts'
+  const tests = [
+    { path, relation: 'before', found: 'scan', at_head: 'failed' },
+    { path, relation: 'before', symbol: 'says researching', line: 2, found: 'scan', at_head: 'failed' },
+    { path, relation: 'before', symbol: 'keeps idle', line: 5, found: 'scan', at_head: 'passed' },
+  ]
+  const baseline = { kind: 'baseline', outcome: 'failed', tests: [path], failed: [path], exit_code: 1 }
+  const runs = [
+    { ...baseline, tests: [path, 'test/other.test.ts'], output_tail: '3 tests, 1 assertion, 0 failures, 2 errors, 0 skips' },
+    { ...baseline, output_tail: 'private details\n\u001b[31m2 tests, 1 assertion, 0 failures, 1 error, 0 skips\u001b[0m', cases: [
+      { path, name: 'says researching', status: 'failed' }, { path, name: 'keeps idle', status: 'passed' },
+    ] },
+  ]
+  const assessment = reviewed(t, review, { nodes: [{ ...doingAfterNode, tests, runs }], runs })
+  const shown = assessment.present(TARGET, review, files)!
+  assert.equal(shown.runnerErrors, 1, 'count the isolated run once, not the batch or duplicate records on nodes')
+  for (const title of ['says researching', 'doing.test.ts']) {
+    const node = titled(shown.nodes, title)
+    assert.equal(node.status, 'not-run')
+    assert.equal(node.runnerError, true)
+    assert.match(node.summary, /suite.*1 error.*0 failures/i)
+    assert.doesNotMatch(node.summary, /private details|it fails|runner|inconclusive/i)
+  }
+  assert.equal(titled(shown.nodes, 'keeps idle').status, 'passed')
+  assert.equal(titled(shown.nodes, 'keeps idle').runnerError, undefined)
+  assert.deepEqual(validateReview(shown), [])
+})
+
+test('an isolated suite error exposes only observed Rails responses and Sprockets frames, never raw output', async (t) => {
+  const { review, files } = await prepared()
+  const { base, head } = review.change
+  const path = 'test/doing.test.ts'
+  const tests = [{ path, relation: 'before', found: 'scan', at_head: 'failed' }]
+  const totals = '17 tests, 7 assertions, 0 failures, 16 errors, 0 skips'
+  const frames = "    /private/path/sprockets/base.rb:81:in 'Sprockets::Base#find_asset'\n    /private/path/sprockets/manifest.rb:125:in 'block in Sprockets::Manifest#find'"
+  const run = (tail: string) => ({ kind: 'baseline', outcome: 'failed', tests: [path], failed: [path], output_tail: `${tail}\n${totals}` })
+  const show = (...runs: object[]) => reviewed(t, review, { base, head, nodes: [{ ...doingAfterNode, tests }], runs }).present(TARGET, review, files)!
+  const suite = { tests: 17, errors: 16 }
+  const stack = show(run(frames))
+  for (const name of ['says researching', 'doing.test.ts']) {
+    const node = titled(stack.nodes, name)
+    assert.equal(node.runnerError, true)
+    assert.deepEqual(node.testError, { suite, assetLookup: true })
+    assert.match(node.summary, /17 tests.*16 errors.*0 failures.*Sprockets.*asset/i)
+    assert.equal(node.attention?.tier, 'safe', 'unchanged tests do not gain attention')
+    const changed = withAttention({ ...stack, nodes: [{ ...node, change: 'modified' }] }, { nodes: [] }, new Map()).nodes[0]!
+    assert.equal(changed.attention?.tier, 'needs-you')
+    assert.match(changed.attention!.reasons.join(' '), /suite.*errors/i)
+    assert.doesNotMatch(changed.attention!.reasons.join(' '), /did not run/i)
+    assert.doesNotMatch(node.summary, /HTTP|500|build|missing|runner|inconclusive/i)
+  }
+  const both = show(run(`\u001b[31mCompleted 503 Service Unavailable in 32ms\u001b[0m\n${frames}`))
+  assert.deepEqual(titled(both.nodes, 'doing.test.ts').testError, { suite, assetLookup: true, httpStatus: 503 })
+  assert.match(titled(both.nodes, 'doing.test.ts').summary, /HTTP 503/)
+  assert.doesNotMatch(JSON.stringify(both), /private\/path|Service Unavailable|output_tail/)
+  const status = run('Completed 500 Internal Server Error in 5ms')
+  assert.deepEqual(titled(show(status).nodes, 'doing.test.ts').testError, { suite, httpStatus: 500 })
+  const unscoped = reviewed(t, review, { nodes: [{ ...doingAfterNode, tests }], runs: [status] }).present(TARGET, review, files)!
+  assert.equal(titled(unscoped.nodes, 'doing.test.ts').testError, undefined)
+  const conflicting = { ...status, output_tail: status.output_tail.replace('16 errors', '15 errors') }
+  assert.equal(titled(show(status, conflicting).nodes, 'doing.test.ts').testError?.suite, undefined)
+  for (const runs of [
+    [run('HTTP 500\nExpected: Completed 500\nSprockets::Base#find_asset\nCompleted 400 Bad Request in 5ms')],
+    [run('Completed 500 Internal Server Error in 2ms\nCompleted 502 Bad Gateway in 5ms')],
+    [status, run('Completed 502 Bad Gateway in 5ms')],
+  ]) assert.deepEqual(titled(show(...runs).nodes, 'doing.test.ts').testError, { suite })
+  for (const runs of [
+    [{ ...status, kind: 'probe' }], [{ ...status, node: 'n1' }], [{ ...status, outcome: 'setup-failed' }],
+    [{ ...status, tests: [path, 'other.rb'] }], [{ ...status, failed: ['other.rb'] }], [{ ...status, not_run: 'stopped' }],
+    [{ ...status, cases: [{ path: 'other.rb', name: 'another', status: 'failed' }] }],
+    [status, { ...status, output_tail: status.output_tail.replace('0 failures', '1 failure') }],
+    [{ ...status, output_tail: status.output_tail.replace('0 failures', '1 failure') }],
+  ]) assert.equal(titled(show(...runs).nodes, 'doing.test.ts').testError, undefined)
+})
+
+test('saved failure prose does not overrule exact error-only receipts in the walkthrough, code panel or attention reasons', async (t) => {
+  const { review, files } = await prepared()
+  const { base, head } = review.change
+  const path = 'test/doing.test.ts'
+  const error = { kind: 'baseline', outcome: 'failed', tests: [path], failed: [path], exit_code: 1, output_tail: '2 runs, 1 assertion, 0 failures, 1 error, 0 skips' }
+  const failure = { ...error, output_tail: '2 runs, 1 assertion, 1 failure, 0 errors, 0 skips' }
+  const reason = `${path} fails here with the change in place.`
+  const unchanged = 'The test fails when the change is put back.'
+  const what = 'A tool changes the label. The request still fails at head.'
+  const why = 'Baseline: the runner reported test failures.'
+  const node = { ...doingAfterNode, findings: [{ rule: 'failing-test', text: reason, by: 'proof' }] }
+  const project = (runs: object[], at = head) => reviewed(t, review, { base, head: at, nodes: [node], runs }, null, { why, what, reasons: [reason, unchanged] })
+  const a = project([error, { ...failure, kind: 'revert', node: 'n1' }])
+  const assessment = a.read(TARGET, head, base)!
+  const shown = a.present(TARGET, review, files)!
+  assert.match(assessment.summary.why!, /suite.*errors/i)
+  assert.doesNotMatch(assessment.summary.why!, /runner|inconclusive/i)
+  assert.equal(a.status(TARGET, head, base).summary?.why, assessment.summary.why)
+  assert.equal(assessment.summary.deploy, 'risky')
+  const unit = assessment.units!.units[0]!
+  assert.ok(unit.why_level.includes(unchanged))
+  assert.ok(!unit.why_level.includes(reason))
+  assert.match(unit.what, /^A tool changes the label\..*errors/i)
+  assert.doesNotMatch(JSON.stringify(unit), /runner|inconclusive/i)
+  assert.equal(shown.story.find(s => s.unit === 'u1')!.text, unit.what)
+  const code = titled(shown.nodes, 'doingAfter')
+  assert.equal(code.summary, unit.what)
+  assert.doesNotMatch(code.attention!.reasons.join(' '), /fails with this change/)
+  assert.equal(a.notRatedOf(TARGET, head, base)?.why, assessment.summary.why)
+  assert.equal(project([error], 'different').read(TARGET, head, base), null, 'a graph for another head is rejected outright')
+  for (const other of [project([error, failure]), project([{ ...error, output_tail: 'no totals' }])]) {
+    const saved = other.read(TARGET, head, base)!
+    assert.equal(saved.summary.why, why)
+    assert.equal(saved.units!.units[0]!.what, what)
+    assert.ok(saved.nodes[0]!.findings?.some(f => f.rule === 'failing-test'))
+  }
+})
+
+test('an isolated setup error keeps the paths that could not start separate from green suites and mutation probes', async (t) => {
+  const { review, files } = await prepared()
+  const problem = { kind: 'baseline', outcome: 'setup-failed', tests: ['test/doing.test.ts'], not_run: 'private setup details' }
+  const rows = [problem, { ...problem, node: 'n1', tests: ['other.ts'] }, { ...problem, kind: 'revert', tests: ['else.ts'] }]
+  const a = reviewed(t, review, { nodes: [{ ...doingAfterNode, runs: rows }], runs: rows })
+  assert.deepEqual(a.present(TARGET, review, files)!.setupFailed, problem.tests)
+})
+
+test('a sibling failure never turns a retry error into a failed criterion', async (t) => {
+  const { review, files } = await prepared()
+  const path = 'test/doing.test.ts'
+  const name = 'says researching'
+  const named = titled(review.nodes, name)
+  const criterion: ReviewNode = { ...named, id: 'A1', kind: 'criterion', title: 'A1', status: 'proven', warning: "The named test failed, contradicting this criterion's proof: old result." }
+  const graph: Review = {
+    ...review, nodes: [...review.nodes, criterion],
+    edges: [...review.edges, { id: 'proved', kind: 'proves', from: 'A1', to: named.id, certainty: 'host' }],
+  }
+  const tests = [name, 'keeps idle'].map((symbol, i) => ({ path, symbol, line: i ? 5 : 2, relation: 'before', found: 'scan', at_head: 'failed' }))
+  const run = { kind: 'baseline', outcome: 'failed', tests: [path], failed: [path], exit_code: 1 }
+  const failure = { ...run, cases: [{ path, name, status: 'skipped' }, { path, name: 'keeps idle', status: 'failed' }] }
+  const errors = { ...run, cases: [{ path, name, status: 'failed' }, { path, name: 'keeps idle', status: 'passed' }], output_tail: '2 runs, 1 assertion, 0 failures, 1 error, 0 skips' }
+  const places = tests.map(({ symbol, line }, i) => ({ id: 't' + i, kind: 'test', path, symbol, lines: [line, line + 2], change: 'modified' }))
+  for (const runs of [[failure, errors], [errors, failure]]) {
+    const a = reviewed(t, graph, { nodes: [{ ...doingAfterNode, tests }, ...places], runs })
+    const shown = a.present(TARGET, graph, files)!
+    assert.equal(titled(shown.nodes, name).status, 'not-run')
+    assert.equal(titled(shown.nodes, name).runnerError, true)
+    assert.equal(titled(shown.nodes, 'keeps idle').status, 'failed')
+    assert.equal(titled(shown.nodes, 'A1').status, 'unproven')
+    assert.doesNotMatch(titled(shown.nodes, 'A1').warning ?? '', /named test failed/)
+  }
+})
+
+test('a mixed failure survives an error-only retry; an ambiguous isolated error total is omitted', async (t) => {
+  const { review, files } = await prepared()
+  const path = 'test/doing.test.ts'
+  const test = { path, relation: 'before', symbol: 'says researching', line: 2, found: 'scan', at_head: 'failed' }
+  const baseline = { kind: 'baseline', outcome: 'failed', tests: [path], failed: [path], exit_code: 1 }
+  const runs = [
+    { ...baseline, cases: [{ path, name: test.symbol, status: 'failed' }], output_tail: '2 runs, 1 assertion, 1 failure, 1 error, 0 skips' },
+    { ...baseline, output_tail: '2 runs, 1 assertion, 0 failures, 1 error, 0 skips' },
+    { ...baseline, output_tail: '2 runs, 1 assertion, 0 failures, 2 errors, 0 skips' },
+  ]
+  const shown = reviewed(t, review, { nodes: [{ ...doingAfterNode, tests: [test] }], runs }).present(TARGET, review, files)!
+  const node = titled(shown.nodes, 'says researching')
+  assert.equal(node.status, 'failed')
+  assert.equal(node.runnerError, undefined)
+  assert.equal(shown.runnerErrors, undefined)
 })
 
 test('a test that did not run here but ran in CI shows how it went there, with its job (spec 087)', async (t) => {

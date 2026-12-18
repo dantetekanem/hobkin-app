@@ -1,5 +1,5 @@
 import { useTipOccasion } from '@/features/discovery/local-occasions.ts'
-import { ArrowLeft, Check, ChevronDown, ChevronRight, ChevronUp, CornerDownLeft, LoaderCircle, Minus, TriangleAlert, X, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight, ChevronUp, CornerDownLeft, Info, LoaderCircle, Minus, TriangleAlert, X, type LucideIcon } from 'lucide-react'
 import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import type { BlindCheck, Unit } from '#shared/review/assessment.ts'
 import type { ReviewNode } from '#shared/review/types.ts'
@@ -8,7 +8,11 @@ import { cn } from '@/lib/utils.ts'
 import type { Tone } from '../../proofs/run/run-view.ts'
 import { LevelBadge, statusOf } from '../graph/kinds.tsx'
 import { isChangedCode, originWords, trailOf, type Trail } from '../graph/trail.ts'
+import { openReviewActions } from '../keys.ts'
 import { AskLink } from '../panel/AskLink.tsx'
+import type { WalkLesson } from '../panel/defense.ts'
+import { openEvidenceNode } from '../panel/open-evidence.ts'
+import { InlineCode } from '../panel/InlineCode.tsx'
 import { questionAsk } from '../panel/ask.ts'
 import { pressRow, rowWords } from '../proof/beside.ts'
 import { useReduced, useSession, useSessionStore } from '../state/context.tsx'
@@ -39,6 +43,8 @@ export interface CardActions {
 
 interface BodyProps {
   content: CardContent
+  historical?: boolean
+  lesson?: WalkLesson | null
   /** The unit the step tells, or the node's, from the change review. */
   unit: Unit | undefined
   /** The change review's blind check, whose second reader can give the unit another level. Null when it did not run. */
@@ -67,7 +73,8 @@ const TESTS_SHOWN = 4
  * a Discuss each, and Read more for the rest. Open code and the way back come last. Beside its level, the level the
  * blind check's second reader would give it instead, where it disagreed. Drawn twice: once unseen, to measure it.
  */
-export function StepBody({ content, unit, blind, gap, graph, ask, actions, canOpenCode, compact, code }: BodyProps) {
+export function StepBody({ content, unit, blind, gap, graph, ask, actions, canOpenCode, compact, code, historical = false, lesson: reading }: BodyProps) {
+  const lesson = !compact && content.kind === 'step' ? reading : null
   const focus = useMemo(() => (content.kind === 'step' ? content.step.focus : [content.node.id]), [content])
   const changed = focus.find((id) => isChangedCode(graph.nodeOf.get(id)))
   const trail = useMemo(() => (changed ? trailOf(graph, changed) : null), [changed, graph])
@@ -77,52 +84,66 @@ export function StepBody({ content, unit, blind, gap, graph, ask, actions, canOp
   useTipOccasion('origin', trail?.origin && changed)
   useTipOccasion('story', content.kind === 'step' && focus[0])
 
+  const renderPart = (part: typeof parts[number]) => {
+    switch (part.part) {
+      case 'eyebrow':
+        return <Eyebrow key="eyebrow" part={part} />
+      case 'claim':
+        return (
+          <Fragment key="claim">
+            <h3 className="rv-step-claim"><InlineCode text={part.text} /></h3>
+            {lesson ? <Explanation lesson={lesson} historical={historical} actions={actions} /> : null}
+          </Fragment>
+        )
+      case 'from':
+        return trail ? <From key="from" trail={trail} nodeOf={graph.nodeOf} onGo={actions.goTo} /> : null
+      case 'why':
+        return <p key="why" className="rv-step-text"><InlineCode text={part.text} /></p>
+      case 'catch':
+        return <Catch key="catch" part={part} />
+      case 'sure':
+        return (
+          <Sure key="sure" part={part}>
+            <Tests tests={tests} models={models} code={code} onShow={actions.showTest} />
+          </Sure>
+        )
+      case 'todo':
+        return unit ? <Questions key="todo" part={part} unit={unit} ask={ask} /> : null
+      case 'more':
+        return <More key="more" more={part.more} expanded={!!lesson} />
+    }
+  }
+
+  // Make the comparison the explanation, not a preamble to the same facts. Never
+  // put a warning or a failed check behind the disclosure.
+  const supplementary = (part: typeof parts[number]) => !!lesson && (
+    part.part === 'from' || part.part === 'more' || part.part === 'todo' ||
+    (part.part === 'why' && lesson.now.length > 0) ||
+    (part.part === 'sure' && !!lesson.example && part.tone !== 'bad')
+  )
+  const rest = parts.filter(supplementary)
   return (
     <div className="rv-step-body">
-      {/* Each part keyed by its name, so how sure keeps its list open or closed as the code panel opens and closes. */}
-      {parts.map((part) => {
-        switch (part.part) {
-          case 'eyebrow':
-            return <Eyebrow key="eyebrow" part={part} />
-          case 'claim':
-            return (
-              <h3 key="claim" className="rv-step-claim">
-                {part.text}
-              </h3>
-            )
-          case 'from':
-            return trail ? <From key="from" trail={trail} nodeOf={graph.nodeOf} onGo={actions.goTo} /> : null
-          case 'why':
-            return (
-              <p key="why" className="rv-step-text">
-                {part.text}
-              </p>
-            )
-          case 'catch':
-            return <Catch key="catch" part={part} />
-          case 'sure':
-            return (
-              <Sure key="sure" part={part}>
-                <Tests tests={tests} models={models} code={code} onShow={actions.showTest} />
-              </Sure>
-            )
-          case 'todo':
-            return unit ? <Questions key="todo" part={part} unit={unit} ask={ask} /> : null
-          case 'more':
-            return <More key="more" more={part.more} />
-        }
-      })}
+      {historical ? <p className="text-warn-fg">Historical comparison · not evidence for the current revision</p> : null}
+      {parts.filter(part => !supplementary(part)).map(renderPart)}
       {compact ? null : (
         <div className="rv-step-actions">
+          {rest.length ? (
+            <details className="rv-reader-extra">
+              <summary>Review notes and checks</summary>
+              <div className="rv-reader-notes">{rest.map(renderPart)}</div>
+            </details>
+          ) : null}
           {canOpenCode ? (
             <button type="button" className="rv-step-action" onClick={actions.openCode}>
-              Open code
+              {code ? 'Close code' : 'Open code'}
               <Kbd>
                 <CornerDownLeft />
               </Kbd>
             </button>
           ) : null}
-          {content.kind === 'node' && content.backTo != null ? (
+          {content.kind === 'step' && content.backTo == null ? <GuideAction index={content.index} /> : null}
+          {content.backTo != null ? (
             <button type="button" className="rv-step-action" onClick={actions.back}>
               <ArrowLeft aria-hidden="true" />
               Back to step {content.backTo + 1}
@@ -131,6 +152,83 @@ export function StepBody({ content, unit, blind, gap, graph, ask, actions, canOp
           ) : null}
         </div>
       )}
+    </div>
+  )
+}
+
+/** The last stop opens the same choices as S. It never restarts the guide or submits. */
+function GuideAction({ index }: { index: number }) {
+  const store = useSessionStore()
+  const steps = useSession(session => session.walk.steps)
+  const guided = useSession(session => session.mode === 'story' && session.look === 'graph')
+  if (!guided || !index || steps[0]?.kind !== 'outcome') return null
+  const next = steps[index + 1]
+  return next ? (
+    <button type="button" className="rv-reader-next" title={`Next: ${next.title}`} onClick={() => store.getState().walkTo(index + 1)}>
+      Continue <ArrowRight aria-hidden size={16} />
+    </button>
+  ) : (
+    <button type="button" className="rv-reader-next" onClick={event => openReviewActions(event.currentTarget)}>
+      Review actions <Kbd>S</Kbd>
+    </button>
+  )
+}
+
+/** The comparison is a claim about source. A matching example is a separate claim
+ * about a test, with its own result and a direct route to its code. */
+function Explanation({ lesson, historical, actions }: { lesson: WalkLesson; historical: boolean; actions: CardActions }) {
+  const store = useSessionStore()
+  const editing = useSession(session => session.editor !== null)
+  const { earlier, now, example, mapped } = lesson
+  const contrast = now.find(row => row.contrast)
+  const testContrast = mapped && !contrast ? example?.observations.find(row => row.contrast)?.contrast : undefined
+  const explanation = contrast?.contrast ?? testContrast
+  const visible = now.slice(0, 2)
+  if (contrast && !visible.includes(contrast)) visible[1] = contrast
+  const site = earlier?.node.subtitle?.split('/').slice(-2).join('/') || earlier?.node.title
+  return (
+    <div className="rv-reading" data-review-explanation>
+      {earlier || visible.length ? (
+        <div className="rv-reading-change">
+          {earlier ? (
+            <section>
+              <h4>Before</h4>
+              <p><InlineCode text={earlier.fact.plain ?? earlier.fact.text} /></p>
+              <button type="button" className="rv-reading-location" disabled={editing} title="Open the previous rule in code" onClick={() => openEvidenceNode(store, earlier.node.id, 'source')}>
+                {site}:{earlier.fact.line}
+              </button>
+            </section>
+          ) : null}
+          {visible.length ? (
+            <section>
+              <h4>Now</h4>
+              <p><InlineCode text={visible.map(row => row.plain ?? row.text).join(' ')} /></p>
+            </section>
+          ) : null}
+        </div>
+      ) : null}
+      {explanation ? (
+        <div className="rv-reading-why">
+          <h4>{testContrast ? 'What the test protects' : 'Why it matters'}</h4>
+          <p><InlineCode text={explanation} /></p>
+        </div>
+      ) : null}
+      {example ? (
+        <section className="rv-reading-test">
+          <div className="rv-reading-test-head">
+            <h4>{mapped ? 'Test' : 'Related test · coverage unconfirmed'}</h4>
+            {!historical && example.result ? (
+              <span className={example.node.runnerError ? 'text-warn-fg' : example.node.status === 'failed' ? 'text-bad-fg' : 'text-muted-foreground'}>
+                {example.result}
+              </span>
+            ) : null}
+          </div>
+          <button type="button" className="rv-reading-example" disabled={editing} onClick={() => actions.showTest(example.node.id)}>
+            <span>{example.node.title}</span> <ArrowUpRight aria-hidden="true" size={16} />
+          </button>
+          {!testContrast && example.observations.length ? <p>Expected: <InlineCode text={example.observations.slice(-2).map(row => row.plain ?? row.text).join(' ')} /></p> : null}
+        </section>
+      ) : null}
     </div>
   )
 }
@@ -150,8 +248,8 @@ export function Eyebrow({ part }: { part: EyebrowPart }) {
 export function Catch({ part }: { part: CatchPart }) {
   return (
     <p className="rv-step-catch" data-tone={part.tone} title={part.whole}>
-      <TriangleAlert aria-hidden="true" />
-      <span>{part.text}</span>
+      {part.tone === 'info' ? <Info aria-hidden="true" /> : <TriangleAlert aria-hidden="true" />}
+      <span><InlineCode text={part.text} /></span>
     </p>
   )
 }
@@ -207,15 +305,15 @@ function Questions({ part, unit, ask }: { part: TodoPart; unit: Unit; ask: BodyP
 }
 
 /** "Read more", closed at first: where it sits, why its level, who it reaches, what to watch and what it holds. */
-function More({ more }: { more: ReadMore }) {
+function More({ more, expanded = false }: { more: ReadMore; expanded?: boolean }) {
   const [open, setOpen] = useState(false)
   return (
     <>
-      <button type="button" className="rv-step-more" aria-expanded={open} onClick={() => setOpen((shown) => !shown)}>
+      {!expanded && <button type="button" className="rv-step-more" aria-expanded={open} onClick={() => setOpen((shown) => !shown)}>
         {open ? 'Read less' : 'Read more'}
         {open ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
-      </button>
-      {open ? (
+      </button>}
+      {expanded || open ? (
         <div className="rv-step-details">
           {more.where ? <p className="rv-step-where">{more.where}</p> : null}
           {more.level ? (
@@ -419,7 +517,7 @@ function ModelRow({ model }: { model: ModelLine }) {
   )
   if (!model.run) {
     return (
-      <div className="rv-tests-row" data-model="" title={`${model.text}. hobkin has no check of this model at the reviewed commit.`}>
+      <div className="rv-tests-row" data-model="" title={`${model.text}. No run details are available here.`}>
         {parts}
       </div>
     )

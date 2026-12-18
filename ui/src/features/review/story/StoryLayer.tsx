@@ -8,14 +8,18 @@ import { drawnTrail, isChangedCode } from '../graph/trail.ts'
 import { wireCurve } from '../graph/wire-path.ts'
 import { inProofPanel } from '../keys.ts'
 import type { AskCommand } from '../panel/ask.ts'
+import { briefSource } from '../panel/brief.ts'
+import { openEvidenceNode } from '../panel/open-evidence.ts'
 import { STEPS_STRIP, stepsPanelWidth } from '../panel/StepsPanel.tsx'
 import { useAskHobkin } from '../panel/use-ask.ts'
+import { proofRoom } from '../proof/beside.ts'
 import { unitInFocus } from '../reading/model.ts'
 import { useReduced, useRig, useSession, useSessionStore } from '../state/context.tsx'
 import { notesAbout, notesOnStep } from '../state/quick-notes.ts'
 import { BesideCard, type BesidePlace } from './Beside.tsx'
 import { testCardOf } from './node-tests.ts'
-import { cameraFor, composeShot, frameStep, framingOf, openingFocus, placeCard, revealNode, storyDock, storyZoom, viewportFor, type Camera, type Size } from './camera.ts'
+import { BriefWindow } from './BriefWindow.tsx'
+import { REVIEW_COVER, uncoveredArea, cameraFor, composeShot, frameBriefStep, frameStep, framingOf, openingFocus, placeCard, revealNode, storyDock, storyZoom, viewportFor, type Camera, type Size } from './camera.ts'
 import { NotesBody } from './NotesBody.tsx'
 import { StepBody, type CardGraph } from './StepBody.tsx'
 import { CardBody, type CardContent } from './StepCard.tsx'
@@ -26,8 +30,10 @@ import { ratingGap } from './words.ts'
 
 const notesWidth = (area: Rect) => Math.round(Math.max(240, Math.min(340, area.width - 40)))
 
-/** The camera follows the graph; the step remains in the same corner of the review. */
-export function StoryLayer({ canvas, panelHeight, units, blind = null, ask = null, resume = null }: {
+/** Keep the graph framed even when DecisionPage tells the opening instead of a step card. */
+export function StoryLayer({ canvas, opening = false, panelHeight, units, blind = null, ask = null, resume = null, historical = false }: {
+  opening?: boolean
+  historical?: boolean
   canvas: Size
   panelHeight: number
   /** The change review's units, when it has rated this change. */
@@ -46,28 +52,31 @@ export function StoryLayer({ canvas, panelHeight, units, blind = null, ask = nul
   const view = useSession((session) => session.view)
   const focus = useSession((session) => session.focus)
   const story = useSession((session) => session.story)
+  const walk = useSession((session) => session.walk)
   // In Free Roam no step leads, so nothing offers to go back to one.
   const roam = useSession((session) => session.mode === 'roam')
   const move = useSession((session) => session.move)
   const nodeOf = useSession((session) => session.nodeOf)
   const panelOpen = useSession((session) => session.panelOpen)
   const code = useSession((session) => session.code)
-  const codeOpen = code != null
+  const source = useSession(briefSource)
   // The steps panel covers the left of the canvas by as much of it as is on screen. The outline floats over the graph and
   // takes no room from it (086-review-rework).
   const side = panelOpen ? stepsPanelWidth(canvas.width) : STEPS_STRIP
-  const area = rig.area(panelHeight, side)
+  const proof = useSession((session) => session.proof != null) ? proofRoom(canvas.width - side) : null
+  const right = proof && !proof.covers ? proof.width : 0
+  const area = uncoveredArea(canvas, { top: REVIEW_COVER.top, bottom: REVIEW_COVER.bottom + panelHeight, left: side, right })
 
   const content = useMemo<CardContent | null>(() => {
     if (story.detour) {
       const node = nodeOf.get(story.detour)
-      return node ? { kind: 'node', key: `node:${node.id}`, node, backTo: roam ? null : story.step } : null
+      return node ? { kind: 'node', key: `node:${node.id}`, node, backTo: roam ? null : walk.index } : null
     }
     // The whole graph, or a unit's nodes shown from the story: no step is told beside them. "Back to step N" waits below.
     if (story.whole || story.group) return null
-    const step = view.story[story.step]
-    return step ? { kind: 'step', key: `step:${step.id}`, step, index: story.step, total: view.story.length } : null
-  }, [nodeOf, roam, story.detour, story.group, story.step, story.whole, view.story])
+    const step = walk.detail ?? walk.steps[walk.index]
+    return step ? { kind: 'step', key: `step:${step.id}`, step, index: walk.index, total: walk.steps.length, backTo: walk.detail ? walk.index : null } : null
+  }, [nodeOf, roam, story.detour, story.group, story.whole, walk])
 
   // The unit a step tells, by its own name or by its nodes', and the unit of a node looked at.
   const unit = useMemo(() => {
@@ -89,27 +98,29 @@ export function StoryLayer({ canvas, panelHeight, units, blind = null, ask = nul
   const askAbout = useAskHobkin(ask, about ? (view.groups[about]?.tests[0] ?? about) : null)
   const actions = useMemo(
     () => ({
-      openCode: () => void store.getState().openCode(),
+      openCode: () => void store.getState().toggleCode(),
       back: () => store.getState().back(),
-      showTest: (id: string) => void store.getState().showTest(id),
+      showTest: (id: string) => openEvidenceNode(store, id),
       goTo: (id: string) => store.getState().reach(id),
     }),
     [store],
   )
 
-  const dock = storyDock(area)
-  // With the code panel open, it explains the unit beside its code, and the card keeps its eyebrow, its bottom line, its
-  // way in and how sure.
-  const compact = content != null && focus.length > 0 && codeOpen
+  const reading = !roam
+  const dock = storyDock(area, reading ? 'brief' : 'side')
+  // Only Free Roam uses a compact card alongside the code panel's explanation.
+  const compact = roam && content != null && focus.length > 0 && code != null
   const canOpenCode = own.some((id) => (nodeOf.get(id)?.anchors.length ?? 0) > 0)
-  const last = useRef<number | null>(null)
+  const last = useRef<{ key: number; width: number } | null>(null)
 
   useLayoutEffect(() => {
     if (canvas.width < 2 || canvas.height < 2) return
-    // Only a move moves the camera: nothing else that changes here frames anything again.
-    if (last.current === move.key) return
+    // Reclaim graph space when the sidebar or the window changes width. Text
+    // expansion, evidence and typing must not replay travel or reset a pan.
     const first = last.current == null
-    last.current = move.key
+    const resize = last.current?.key === move.key
+    if (resize && (!reading || !content || last.current?.width === area.width)) return
+    last.current = { key: move.key, width: area.width }
     const rectOf = new Map<string, Rect>(view.nodes.map((node) => [node.id, nodeRect(node.kind, node.position)]))
     const told = focus.filter((id) => rectOf.has(id))
     /** The boxes of those of these nodes the graph draws. */
@@ -117,22 +128,23 @@ export function StoryLayer({ canvas, panelHeight, units, blind = null, ask = nul
     const graphArea = content ? dock.graph : area
     // One zoom for the whole story, in the room beside the step's card: a step is framed at it, or smaller only when its
     // focus does not fit there (the user, 2026-12-03: "the graphs are still doing weird jumps").
-    const zoom = storyZoom(view.story.map((step) => rectsOf(step.focus)), dock.graph)
+    const zoom = storyZoom(walk.steps.map((step) => rectsOf(step.focus)), dock.graph)
     /** A focus at the story's zoom, with the caller and the tests of its changed code when they fit at it too. */
     const framed = (ids: readonly string[]): Camera => {
       const changed = ids.find((id) => isChangedCode(nodeOf.get(id)))
       const caller = changed ? drawnTrail(view, changed).at(-2) : undefined
       const tests = changed ? testCardOf(view, changed) : null
       const along = rectsOf([caller, tests].filter((id) => id != null && !ids.includes(id)))
-      const shot = frameStep({ focus: rectsOf(ids), along, area: graphArea, maxZoom: zoom })
+      const frame = reading ? frameBriefStep : frameStep
+      const shot = frame({ focus: rectsOf(ids), along, area: graphArea, maxZoom: zoom })
       return { ...shot.camera, offsetX: (graphArea.width - area.width) / 2 }
     }
     let target: Camera | null = null
     const framing = framingOf({ first, kind: move.kind, focus: told.length })
     // The opening has no node of its own: it frames where the walk begins, as the walk's first step does.
-    const opening = content?.kind === 'step' && told.length === 0 ? openingFocus(view.story, rectOf) : null
-    if (opening) {
-      target = framed(opening)
+    const start = content?.kind === 'step' && told.length === 0 ? openingFocus(walk.steps, rectOf) : null
+    if (start) {
+      target = framed(start)
     } else if (framing === 'reveal') {
       const now = cameraFor(rig.viewport.get(), graphArea)
       const camera = revealNode({ node: rectOf.get(told[0]!)!, camera: now, area: graphArea })
@@ -147,7 +159,7 @@ export function StoryLayer({ canvas, panelHeight, units, blind = null, ask = nul
     // Coming back to a review left for another page, the camera is where the reviewer left it.
     if (first && resume) target = resume
     if (target) {
-      if (first || reduced) {
+      if (first || reduced || resize) {
         rig.goTo(target, { cut: true })
       } else if (move.kind === 'step' || move.kind === 'jump') {
         const edge = move.travel ? view.edges.find((entry) => entry.id === move.travel!.wire) : undefined
@@ -157,22 +169,26 @@ export function StoryLayer({ canvas, panelHeight, units, blind = null, ask = nul
         rig.goTo(target)
       }
     }
-  }, [area, canvas.height, canvas.width, content, dock, focus, move, nodeOf, reduced, resume, rig, view])
+  }, [area, canvas.height, canvas.width, content, dock, focus, move, nodeOf, reading, reduced, resume, rig, view, walk.steps])
 
+  const showCard = !opening && !proof?.covers && (roam || !code || source === 'alongside')
+  const label = content?.kind === 'step' ? 'This step' : 'This node'
+  const body = !showCard || !content ? null : content.kind === 'step' && content.backTo == null && content.step.kind !== 'walk' ? (
+    <CardBody content={content} units={units} />
+  ) : (
+    <StepBody content={content} lesson={walk.lesson} historical={historical} unit={unit} blind={blind} gap={ratingGap(units)} graph={graphFacts} ask={askAbout} actions={actions} canOpenCode={canOpenCode} compact={compact} code={code} />
+  )
   return (
     <>
-      {content ? (
-        <DockedCard box={dock.card} area={area} label={content.kind === 'step' ? 'This step' : 'This node'} placeKey={content.key}>
-          {/* The opening tells the whole change and the closing what is left; every other step and node is a step's card. */}
-          {content.kind === 'step' && content.step.kind !== 'walk' ? (
-            <CardBody content={content} units={units} />
-          ) : (
-            <StepBody content={content} unit={unit} blind={blind} gap={ratingGap(units)} graph={graphFacts} ask={askAbout} actions={actions} canOpenCode={canOpenCode} compact={compact} code={code} />
-          )}
-        </DockedCard>
+      {body && content ? reading ? (
+        <BriefWindow key={content.key} label={label} left={side} right={right} room={area.width} panelHeight={panelHeight}>
+          {body}
+        </BriefWindow>
+      ) : (
+        <DockedCard box={dock.card} area={area} label={label} placeKey={content.key}>{body}</DockedCard>
       ) : null}
-      <NotesBeside area={area} step={content ? dock.card : null} />
-      <BackPill show={!roam && offPath({ ...review, ...view }, story) && !content} step={story.step} onBack={actions.back} />
+      <NotesBeside area={area} step={body ? dock.card : null} />
+      <BackPill show={!roam && offPath({ ...review, ...view }, story) && !content} step={walk.index} onBack={actions.back} />
     </>
   )
 }
@@ -209,7 +225,7 @@ function NotesBeside({ area, step }: { area: Rect; step: Rect | null }) {
     const index = view.stepOf[shown.step] ?? -1
     const steps = view.story[index]?.steps ?? [shown.step]
     const beside = focus[0] ?? null
-    return beside ? { key: `notes:step:${shown.step}`, beside, title: `Notes on step ${index + 1}`, notes: notesOnStep(notes, steps) } : null
+    return beside ? { key: `notes:step:${shown.step}`, beside, title: view.story[index]?.title ?? 'Notes on this topic', notes: notesOnStep(notes, steps) } : null
   }, [focus, nodeOf, notes, shown, view.groups, view.stepOf, view.story])
   const close = useMemo(() => () => store.getState().showNotes(null), [store])
 

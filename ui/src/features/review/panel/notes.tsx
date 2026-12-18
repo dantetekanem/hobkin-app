@@ -9,7 +9,7 @@ import { draftMatches, targetLabel, type Note, type NoteIntent } from '../notes/
 import { reviewMemory, useReviewMemory, useSession, useSessionStore } from '../state/context.tsx'
 import type { SessionStore } from '../state/session.ts'
 import { runCommand } from '@/lib/host/index.ts'
-import { submitNote, type AskCommand, type PendingAsk, type PlaceComment } from './ask.ts'
+import { resumeDraft, submitNote, type AskCommand, type PendingAsk, type PlaceComment } from './ask.ts'
 import { askExample, noteShown } from './sidebar.ts'
 import { useAskHobkin } from './use-ask.ts'
 
@@ -54,7 +54,7 @@ export function NoteRow({ note, review }: { note: Note; review: Review }) {
   const store = useSessionStore()
   const Icon = note.intent === 'question' ? CircleHelp : MessageSquare
   // Numbered by the story on screen, which can fold steps together.
-  const stepIndex = useSession((session) => session.view.story.findIndex((step) => step.id === note.step))
+  const stepIndex = useSession((session) => session.walk.steps.findIndex((step) => step.steps.includes(note.step)))
   const about = note.target.kind === 'step' ? null : targetLabel(review, note.target)
   const by = note.author === 'hobkin' ? 'Hobkin' : 'You'
 
@@ -140,7 +140,7 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
   // The choice holds from one note to the next.
   const [chosen, setChosen] = useState<NoteMode>(draft?.intent === 'question' ? 'discuss' : 'comment')
   const drafted = draft != null
-  const mode: NoteMode = draft ? (draft.intent === 'comment' ? 'comment' : editor?.ask ? 'ask' : 'discuss') : chosen
+  const mode: NoteMode = draft ? (draft.intent === 'comment' ? 'comment' : editor?.ask && send ? 'ask' : 'discuss') : chosen
   const intent = intentOf(mode)
   useEffect(() => {
     if (drafted) setChosen(mode)
@@ -148,6 +148,8 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
 
   const target = editor ? targetLabel(review, editor.target) : null
   const text = draft?.text ?? ''
+  const parked = !editor && draft && !draft.editing && draft.binding && text.trim() && draftMatches(draft, review, draft.binding)
+    ? draft.binding : null
   const asking = mode === 'ask'
   const said = newest?.state === 'failed' ? `Not sent. ${newest.error ?? ''}` : newest ? SAYS[newest.state] : undefined
 
@@ -187,7 +189,7 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
     element.style.height = ''
     if (element.value) element.style.height = `${Math.min(element.scrollHeight, INPUT_HEIGHT)}px`
   }
-  useLayoutEffect(fit, [text])
+  useLayoutEffect(fit, [text, parked])
   useLayoutEffect(() => {
     const element = field.current
     if (!element) return
@@ -201,7 +203,23 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
     return () => observer.disconnect()
     // The observer is made once; `fit` reads the field each time.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [parked])
+
+  // Escape stows the draft rather than leaving a disabled editor over the next step.
+  // Keep its subject visible even after the reviewer navigates away.
+  if (parked && draft) {
+    const label = parked.target.kind === 'step'
+      ? review.story.find(entry => entry.id === parked.step)?.title ?? 'Original step'
+      : targetLabel(review, parked.target)
+    return (
+      <button type="button" className="rv-float pointer-events-auto flex max-w-full items-center gap-2 rounded-full px-4 py-2 text-sm hover:text-sun-fg"
+        onPointerDown={event => event.stopPropagation()} onClick={() => resumeDraft(store, reviewMemory, draft)}>
+        <Pencil aria-hidden className="size-3.5 shrink-0" />
+        <span className="shrink-0 font-semibold">Resume {draft.intent}</span>
+        <span className="truncate text-muted-foreground">{label}</span>
+      </button>
+    )
+  }
 
   return (
     <div
@@ -219,7 +237,7 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
         <div className="flex items-end gap-1">
           <div className="flex h-8 shrink-0 items-center">
             <div className="flex h-7 items-center rounded-full bg-surface-2 p-0.5" role="group" aria-label="What this note is">
-              {MODES.map((choice) => (
+              {MODES.filter(choice => send || choice.mode !== 'ask').map((choice) => (
                 <button
                   key={choice.mode}
                   type="button"
@@ -232,7 +250,7 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
                     mode === choice.mode ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  {choice.label}
+                  {!send && choice.mode === 'discuss' ? 'Question' : choice.label}
                 </button>
               ))}
             </div>
@@ -242,12 +260,12 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
             data-rv-ask-input={send ? true : undefined}
             value={text}
             rows={1}
-            aria-label={`${FIELD_WORDS[mode]} ${target ?? 'what you are on'}`}
+            aria-label={`${!send && mode === 'discuss' ? 'A question on' : FIELD_WORDS[mode]} ${target ?? 'what you are on'}`}
             placeholder={
               mode === 'comment'
                 ? 'What should change, or be remembered?'
                 : mode === 'discuss'
-                  ? 'What do you want to talk over with the agent?'
+                  ? (send ? 'What do you want to talk over with the agent?' : 'What question should be kept with this review?')
                   : send
                     ? `e.g. ${askExample(step, units, nodes, on)}`
                     : 'Hobkin is not connected to this sample review: the question is kept as a note'
@@ -271,7 +289,7 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
               }
             }}
             className="scroll-quiet min-h-8 min-w-0 flex-1 resize-none self-center bg-transparent py-1 pl-1 text-left text-[15px] leading-snug outline-none placeholder:text-muted-foreground"
-            style={{ maxHeight: INPUT_HEIGHT }}
+            style={{ maxHeight: `min(${INPUT_HEIGHT}px, 22vh)` }}
           />
           <button
             type="button"
@@ -287,7 +305,7 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
           </button>
         </div>
       </div>
-      <div className="flex min-h-6 flex-wrap items-center gap-x-2.5 gap-y-1 rounded-xl border border-border bg-card px-3 py-1 text-[12px] leading-none whitespace-nowrap text-foreground">
+      <div className="flex min-h-6 flex-wrap items-center gap-x-2.5 gap-y-1 rounded-xl border border-border bg-card px-3 py-1 text-[12px] leading-none whitespace-nowrap text-foreground" data-rv-hints={!target && !said ? '' : undefined}>
         {target ? (
           <>
             <span className="min-w-0 truncate">on {target}</span>
@@ -307,14 +325,16 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
               <Kbd>C</Kbd> comment
             </span>
             <span className="flex shrink-0 items-center gap-1">
-              <Kbd>D</Kbd> discuss
+              <Kbd>D</Kbd> {send ? 'discuss' : 'question'}
             </span>
-            <span className="flex shrink-0 items-center gap-1">
-              <Kbd>S</Kbd> review actions
-            </span>
-            <span className="flex shrink-0 items-center gap-1">
-              <Kbd>⌘D</Kbd> agent
-            </span>
+            {send ? <>
+              <span className="flex shrink-0 items-center gap-1">
+                <Kbd>S</Kbd> review actions
+              </span>
+              <span className="flex shrink-0 items-center gap-1">
+                <Kbd>⌘D</Kbd> agent
+              </span>
+            </> : null}
             <span className="flex shrink-0 items-center gap-1">
               <Kbd>⌘/</Kbd> keys
             </span>

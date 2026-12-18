@@ -1,13 +1,13 @@
 import { LoaderCircle, RefreshCw, Sparkles, X } from 'lucide-react'
-import { AnimatePresence, motion } from 'motion/react'
+import { motion } from 'motion/react'
 import { createElement, memo, useEffect, useState, type ReactElement } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { create } from 'zustand'
 import type { CommandArgs, CommandResults } from '#shared/commands/registry.ts'
 import { describedMarkdown } from '#shared/review/description.ts'
+import { targetOfReviewId } from '#shared/review/ids.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
-import { spring } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { useReduced, useRig, useSession, useSessionStore } from '../state/context.tsx'
 
@@ -58,31 +58,26 @@ const drawnImages = new Map<string, string>()
  * The user, 2026-12-03: "description should be a whole panel like extending sidebar to the right, where it will render
  * images and more, and with a button option 'Make it brief' ... (like steps to test, just need what i am reading)".
  */
-export function DescriptionPanel({ canvas, command }: { canvas: number; command: DescriptionCommand | null }) {
+export function DescriptionPanel({ canvas, room, command }: { canvas: number; room: number; command: DescriptionCommand | null }) {
   const rig = useRig()
   const reduced = useReduced()
   const open = useSession((session) => session.description)
-  const width = descriptionWidth(canvas)
-  const transition = reduced ? { duration: 0 } : spring.screen
+  const pull = useSession((session) => targetOfReviewId(session.review.id)?.kind === 'pull')
+  const width = Math.min(descriptionWidth(canvas), Math.max(0, room))
   return (
     // At the right edge of the panel as it is on screen, the panel over it: the description slides out from under it.
     <motion.div className="pointer-events-none absolute inset-y-0 left-0 z-[14] overflow-hidden" style={{ x: rig.side, width: width + 40 }}>
-      <AnimatePresence initial={false}>
-        {open ? (
-          <motion.aside
-            key="description"
-            aria-label="The pull request's description"
-            data-rv-description
-            className="rv-description-panel pointer-events-auto absolute inset-y-0 left-0 flex flex-col"
-            style={{ width }}
-            initial={{ x: -width }}
-            animate={{ x: 0, transition }}
-            exit={{ x: -width, transition: reduced ? { duration: 0 } : spring.screenExit }}
-          >
-            <DescriptionBody command={command} />
-          </motion.aside>
-        ) : null}
-      </AnimatePresence>
+      {open ? (
+        <aside
+          aria-label={pull ? "The pull request's description" : 'Local work item description'}
+          data-rv-description
+          data-rv-enter={reduced ? undefined : 'description'}
+          className="rv-description-panel pointer-events-auto absolute inset-y-0 left-0 flex flex-col"
+          style={{ width }}
+        >
+          <DescriptionBody command={pull ? command : null} />
+        </aside>
+      ) : null}
     </motion.div>
   )
 }
@@ -90,7 +85,8 @@ export function DescriptionPanel({ canvas, command }: { canvas: number; command:
 function DescriptionBody({ command }: { command: DescriptionCommand | null }) {
   const store = useSessionStore()
   const review = useSession((session) => session.review)
-  const brief = useBriefs((state) => state.briefs[review.id] ?? NO_BRIEF)
+  const pull = targetOfReviewId(review.id)?.kind === 'pull'
+  const brief = useBriefs((state) => (pull ? state.briefs[review.id] : null) ?? NO_BRIEF)
   const written = review.change.description
   const reading = brief.view === 'brief' && brief.text ? brief.text : null
   const shown = reading ?? (written ? describedMarkdown(written) : '')
@@ -119,11 +115,13 @@ function DescriptionBody({ command }: { command: DescriptionCommand | null }) {
         </p>
       ) : null}
       <div className="rv-scroll min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-6" tabIndex={-1}>
+        <h3 className="mb-3 font-heading text-xl font-semibold [overflow-wrap:anywhere]">{review.change.title}</h3>
+        {!pull ? <p className="mb-3 text-sm text-muted-foreground">From the local Work item.</p> : null}
         {shown ? (
           <DescriptionText key={reading ? 'brief' : 'written'} markdown={shown} review={review.id} command={command} />
         ) : (
           <p className="text-[14px] text-muted-foreground">
-            {written === '' ? 'This pull request has no description.' : 'This review was prepared before it kept the description. Rebuild it to read it here.'}
+            {pull && written === '' ? 'This pull request has no description.' : 'No description was saved with this review.'}
           </p>
         )}
       </div>

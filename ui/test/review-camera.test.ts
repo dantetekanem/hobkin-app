@@ -4,8 +4,9 @@ import { test } from 'node:test'
 import { layoutZones, NODE_SIZE, nodeRect, ZONE_FRAME, zoneRects, type Rect, type ZoneNode } from '#shared/review/layout.ts'
 import { stressReview } from '#shared/review/stress.ts'
 import type { Review } from '#shared/review/types.ts'
-import { BESIDE_GAP, cameraFor, composeShot, FRAME, openingFocus, storyDock, storyZoom, frameStep, framingOf, headingsOf, placeCard, revealNode, toScreen, uncoveredArea, viewportFor, type Camera, type Size } from '../src/features/review/story/camera.ts'
+import { BESIDE_GAP, briefPlacement, cameraFor, composeShot, FRAME, openingFocus, storyDock, storyZoom, frameBriefStep, frameStep, framingOf, headingsOf, placeCard, revealNode, toScreen, uncoveredArea, viewportFor, type Camera, type Size } from '../src/features/review/story/camera.ts'
 import { createCameraRig } from '../src/features/review/story/rig.ts'
+import { alignViewport } from '../src/features/review/story/useCamera.ts'
 import { arrange } from '../src/features/review/graph/arrange.ts'
 import { wireCurve } from '../src/features/review/graph/wire-path.ts'
 import { pullReview } from '../src/features/review/sample/pull.ts'
@@ -352,6 +353,24 @@ function rigByHand() {
   return { rig, springs }
 }
 
+test('a graph mounted after the brief takes the current shot before the next motion, without echoing a pan', () => {
+  const { rig } = rigByHand()
+  rig.goTo({ x: 8200, y: 420, zoom: 0.75 }, { cut: true })
+  let viewport = { x: 0, y: 0, zoom: 1 }
+  let writes = 0
+  const graph = {
+    getViewport: () => viewport,
+    setViewport(next: typeof viewport) { viewport = next; writes++ },
+  }
+  alignViewport(graph, rig.viewport.get())
+  assert.deepEqual(viewport, rig.viewport.get())
+  assert.equal(writes, 1)
+  viewport = { ...viewport, x: viewport.x + 40 }
+  rig.takeFrom(viewport)
+  alignViewport(graph, rig.viewport.get())
+  assert.equal(writes, 1)
+})
+
 /** The camera is on the straight line from one camera to another, at `p` of the way. */
 function onLine(camera: Camera, from: Camera, to: Camera, p: number, where: string) {
   for (const key of ['x', 'y', 'zoom', 'offsetX'] as const) {
@@ -417,7 +436,55 @@ test('the far look is decided by where a move lands, before it starts, and never
   assert.equal(rig.current().zoom, 0.5)
 })
 
-test('the step dock reserves a strip on the right; opening code changes its height, not its anchor', () => {
+test('Brief leaves the left of the stage to the graph, inside both side panels and clear of the controls', () => {
+  for (const left of [52, 372]) {
+    for (const width of [240, 420, 717, 760, 908, 940, 1220, 1440, 2419, 2627]) {
+      for (const height of [126, 440, 870]) {
+        const area = { x: left, y: 112, width, height }
+        const { card, graph } = storyDock(area, 'brief')
+        assert.ok(inside(card, area) && inside(graph, area))
+        const opening = briefPlacement(width, true)
+        assert.equal(opening.width + 2 * opening.inset, width)
+        const gutter = left + width - card.x - card.width
+        assert.deepEqual(briefPlacement(width, false), { width: card.width, inset: gutter })
+        assert.ok(gutter >= 16 && gutter <= 48)
+        assert.equal(card.y + card.height / 2, area.y + height / 2)
+        assert.ok(card.width <= 840 && card.width >= Math.min(width - 40, width >= 908 ? 580 : 396))
+        if (width >= 717 && height >= 440) {
+          assert.ok(graph.width >= NODE_SIZE.code.width * FRAME.reading + 2 * FRAME.margin)
+          assert.ok(card.x >= left + graph.width)
+          assert.ok(card.x - left > gutter * 5)
+          assert.ok(!overlap(graph, card))
+          const node = { x: 3000, y: 1020, ...NODE_SIZE.code }
+          const { camera } = frameStep({ area: graph, focus: [node] })
+          const shot = toScreen(node, { ...camera, offsetX: (graph.width - width) / 2 }, area)
+          assert.ok(inside(shot, graph) && !overlap(shot, card))
+        }
+      }
+    }
+  }
+})
+
+test('a wider graph reveals the connected definitions beside the Brief without making a lone node microscopic', () => {
+  const focus = [[0, 328], [840, 0], [840, 164]].map(([x, y]) => nodeRect('code', { x: x!, y: y! }))
+  for (const side of [372, 52]) {
+    const area = { x: side, y: 112, width: 1280 - side, height: 640 }
+    const { graph, card } = storyDock(area, 'brief')
+    const input = { area: graph, focus, maxZoom: 0.9 }
+    const shot = frameBriefStep(input)
+    if (side === 372) {
+      assert.deepEqual(shot, frameStep(input), 'keep a readable anchor when the whole group cannot fit')
+      continue
+    }
+    assert.ok(shot.whole && shot.camera.zoom >= 0.5)
+    for (const node of focus) {
+      const screen = toScreen(node, { ...shot.camera, offsetX: (graph.width - area.width) / 2 }, area)
+      assert.ok(inside(screen, graph) && !overlap(screen, card))
+    }
+  }
+})
+
+test('Free Roam and compact cards reserve a strip on the right; opening code changes its height, not its anchor', () => {
   const area = { x: 300, y: 112, width: 850, height: 640 }
   const { card, graph } = storyDock(area)
   assert.equal(card.x + card.width, area.x + area.width - FRAME.margin)

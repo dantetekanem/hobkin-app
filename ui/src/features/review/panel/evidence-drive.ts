@@ -24,21 +24,22 @@ interface PanelEvidence {
   session:SessionStore; open:boolean; review:Review; matters:WhatMatters; preparation:ReviewStatus|null; assessment:ChangeAssessment|null;
   status:AssessmentStatus | undefined; models:readonly ModelRow[]; seen:ReadonlySet<string>; ci:EvidenceFacts['ci']; merge:EvidenceFacts['merge'];
   panel:HTMLElement|null
+  target?:EvidenceFacts['target']
 }
 /** The mounted panel's own records, comparisons and wording. No generation or source read. */
 export function readEvidencePart(part:EvidencePart, facts:PanelEvidence):unknown{
   const {session,open,review,matters,preparation,assessment,status,models,seen,merge,ci,panel}=facts
   const state=session.getState()
   switch(part){
-    case 'steps':return {open,current:state.view.story[state.story.step]?.id??null,steps:state.view.story}
+    case 'steps':return {open,current:state.walk.steps[state.walk.index]?.id??null,steps:state.walk.steps}
     case 'description':return {open:state.description,written:review.change.description??null}
     case 'overview':return {change:review.change,summary:matters.does,questions:matters.questions}
     case 'risks':return {badge:headerBadge(assessment,status),units:matters.units,recorded:assessment?.units??null}
-    case 'evidence':return {lines:evidenceLines({nodes:review.nodes,assessment,status,parts:matters.units,models,seen,merge:merge??null,ci,candidate:review.change.head}),models}
+    case 'evidence':return {lines:evidenceLines({nodes:review.nodes,assessment,status,parts:matters.units,models,seen,merge:merge??null,ci,candidate:review.change.head,target:facts.target}),models}
     case 'checks':return {merge:merge??null,ci:ci??null,models,comparison:preparation?.comparison??null}
     case 'metrics':return scoresLine({...ratingsOf(preparation,review.change.head),head:review.change.head,underWay:preparation?.state==='preparing'||status?.state==='queued'||status?.state==='running'})
     case 'author':return panel?.querySelector('[data-rv-author]')?.textContent?.trim()||null
-    case 'tests':return review.nodes.filter(node=>node.kind==='test').map(node=>({id:node.id,title:node.title,status:node.status??null,covers:node.covers??null,supports:node.supports??null,anchors:node.anchors,ranIn:node.ranIn??null}))
+    case 'tests':return review.nodes.filter(node=>node.kind==='test').map(node=>({id:node.id,title:node.title,status:node.status??null,...(node.runnerError ? {runnerError:true,testError:node.testError??null,summary:node.summary}:{}),covers:node.covers??null,supports:node.supports??null,anchors:node.anchors,ranIn:node.ranIn??null}))
     case 'source':return {files:review.files,paths:review.paths??null}
     case 'shortcuts':return panel?.closest('[data-rv-root]')?.querySelector('[data-ui-drive-overlay="shortcuts"]')?.textContent?.trim()||null
   }

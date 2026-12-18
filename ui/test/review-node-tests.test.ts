@@ -134,14 +134,15 @@ test('a test opened from the card shows its code where the reviewer is, and the 
   const { story, focus, move } = session.getState()
   assert.deepEqual(focus, [idOf('fetch_errors')])
 
-  assert.equal(session.getState().showTest('u14'), true)
+  assert.equal(session.getState().showSource('u14'), true)
   assert.equal(session.getState().code, 'u14', 'the failed test is in the code panel')
   assert.deepEqual([session.getState().story.step, session.getState().focus, session.getState().move.key], [story.step, focus, move.key], 'nothing moved')
-  assert.equal(session.getState().showTest('u9'), true)
+  assert.equal(session.getState().showSource('u9'), true)
   assert.equal(session.getState().code, 'u9', 'another test of the same card takes its place')
-  assert.equal(session.getState().showTest('nowhere'), false)
+  assert.equal(session.getState().showSource('nowhere'), false)
   assert.equal(session.getState().code, 'u9')
 
-  session.getState().step(1)
-  assert.equal(session.getState().code, session.getState().focus[0], 'the next step shows its own code')
+  // Additional topics are explicit links, not stops the reviewer has to walk through.
+  session.getState().goTo(3)
+  assert.equal(session.getState().code, session.getState().focus[0], 'the selected topic shows its own code')
 })

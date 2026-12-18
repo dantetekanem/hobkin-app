@@ -4,6 +4,7 @@ import type { Unit } from '#shared/review/assessment.ts'
 import { captureChange, type ChangeReader } from '#shared/review/capture.ts'
 import { prepareReview } from '#shared/review/prepare.ts'
 import { NO_SPEC_NOTICE, type ReviewNode } from '#shared/review/types.ts'
+import { errorOnlyCount } from '../../packages/change-review/src/run-evidence.ts'
 import { unitStory, unitWords, type UnitPlace } from '../src/review/unit-story.ts'
 
 /** A change in memory: the cart's total rounds, an old total goes, a locale changes, and its test changes. */
@@ -136,9 +137,58 @@ test('local failures identify failed or proving cases, while file success leaves
     unitWords(graph, { units: [], places, words: null, runs, ...(notRun ? { notRun } : {}) }).find((node) => node.id === test.id)!
   const file = 'test/models/cart_test.rb'
   assert.deepEqual([words([{ kind: 'baseline', tests: [file], failed: [file], failed_at: [{ path: file, line: 3 }] }]).status, words([{ kind: 'baseline', tests: [file], failed: [file], failed_at: [{ path: file, line: 3 }] }]).summary], ['failed', `${words([]).summary.split('. ')[0]}. It fails at the change's commit.`])
-  assert.equal(words([{ kind: 'baseline', tests: [file], failed: [] }, { kind: 'probe', node: 'n1', tests: [file], failed: [file], failed_at: [{ path: file, line: 3 }] }]).status, 'proves-change')
+  assert.equal(words([{ kind: 'baseline', tests: [file], failed: [] }, { kind: 'probe', node: 'n1', tests: [file], failed: [file], failed_at: [{ path: file, line: 3 }] }]).status, 'not-run')
   assert.equal(words([{ kind: 'baseline', tests: [file], failed: [] }, { kind: 'revert', node: 'n1', tests: [file], failed: [] }]).status, 'not-run')
   assert.match(words([], 'no way to run this repository’s tests was found.').summary, /Not run: no way to run this repository’s tests was found\.$/)
+})
+
+test('a case with setup in its first source block points past the setup without claiming it ran', async () => {
+  const graph = await review()
+  const path = 'test/models/cart_test.rb'
+  const original = graph.nodes.find(node => node.kind === 'test')!
+  const node = { ...original, anchors: original.anchors.map(anchor => ({ ...anchor, startLine: 1 })) }
+  const locate = (source: string) => unitWords({ ...graph, nodes: [node] }, {
+    units: [], places: [], words: null, sources: new Map([[path, source]]), runs: [],
+  })[0]!
+  const exact = locate(HEAD[path]!)
+  assert.equal(exact.testLine, 2)
+  assert.equal(exact.status, 'not-run')
+  assert.deepEqual(exact.anchors, node.anchors)
+  assert.equal(locate(HEAD[path]!.replace('rounded', '#{value}')).testLine, undefined)
+  assert.equal(locate(HEAD[path]! + HEAD[path]!).testLine, undefined)
+})
+
+test('a missing scan symbol may use an exact static declaration and its Minitest receipt, never a template or sibling', async () => {
+  const graph = await review()
+  const path = 'test/models/cart_test.rb'
+  const file = HEAD[path]!
+  const receipt = (name: string, source = file) => unitWords(graph, {
+    units: [], places: [], words: null, sources: new Map([[path, source]]),
+    runs: [{ kind: 'baseline', tests: [path], failed: [], cases: [{ path, name, status: 'passed' }] }],
+  }).find((node) => node.kind === 'test')!.status
+  const name = 'CartTest#test_total_is_rounded'
+  assert.equal(receipt(name), 'passed')
+  assert.equal(receipt(name, file.replace('test "total is rounded" do', 'def test_total_is_rounded')), 'passed')
+  assert.equal(receipt('OtherTest#test_total_is_rounded'), 'not-run')
+  assert.equal(receipt(name, file.replace('rounded', '#{value}')), 'not-run')
+  assert.equal(receipt(name, file + file), 'not-run')
+  assert.equal(receipt(name, file.replace('total is rounded', 'another example')), 'not-run')
+})
+
+test('a skipped or unobserved case cannot prove a mutation just because its sibling passed', async () => {
+  const graph = await review()
+  const path = 'test/models/cart_test.rb'
+  const placesWithNames = places.map((p) => p.kind === 'test' ? { ...p, symbol: 'rounds' } : p)
+  const sibling = { path, name: 'smoke', status: 'passed' as const }
+  const run = { kind: 'baseline', tests: [path], failed: [] }
+  for (const kind of ['revert', 'probe']) {
+    const mutation = { kind, node: 'n1', tests: [path], failed: [path], cases: [{ path, name: 'rounds', status: 'failed' as const }] }
+    for (const outcome of ['skipped', undefined, 'passed'] as const) {
+      const cases = outcome ? [sibling, { path, name: 'rounds', status: outcome }] : [sibling]
+      const result = unitWords(graph, { units: [], places: placesWithNames, words: null, runs: [{ ...run, cases }, mutation] }).find((n) => n.kind === 'test')!
+      assert.equal(result.status, outcome === 'passed' ? 'proves-change' : 'not-run', kind + ':' + outcome)
+    }
+  }
 })
 
 test('a case without a local receipt preserves startup, stopped and skipped explanations', async () => {
@@ -163,18 +213,20 @@ test('a case without a local receipt preserves startup, stopped and skipped expl
   assert.equal(words([{ kind: 'baseline', tests: [file, other], failed: [other] }, { kind: 'baseline', tests: [file], failed: [] }]).status, 'not-run', 'running the file alone is still not a case receipt')
 })
 
-test('only a test the run failed in proves the change: a sibling remains unknown', async () => {
+test('a passing case proves the change only if the failure is in that case', async () => {
   const graph = await review()
   const test = graph.nodes.find((node) => node.kind === 'test')!
   const file = 'test/models/cart_test.rb'
   const reverted = (failed_at: { path: string; line: number }[]) =>
-    unitWords(graph, { units: [], places, words: null, runs: [{ kind: 'baseline', tests: [file], failed: [] }, { kind: 'revert', node: 'n1', tests: [file], failed: [file], failed_at }] }).find((node) => node.id === test.id)!
+    unitWords(graph, {
+      units: [], places: places.map((p) => p.kind === 'test' ? { ...p, symbol: 'rounds' } : p), words: null,
+      runs: [{ kind: 'baseline', tests: [file], failed: [], cases: [{ path: file, name: 'rounds', status: 'passed' }] }, { kind: 'revert', node: 'n1', tests: [file], failed: [file], failed_at }],
+    }).find((node) => node.id === test.id)!
   // The test is lines 2 to 4 of its file.
   assert.equal(reverted([{ path: file, line: 3 }]).status, 'proves-change')
   const other = reverted([{ path: file, line: 40 }])
-  assert.equal(other.status, 'not-run')
-  assert.match(other.summary, /No individual result/)
-  assert.equal(reverted([{ path: 'test/models/order_test.rb', line: 3 }]).status, 'not-run', 'a failure in another file is not this test’s')
+  assert.equal(other.status, 'passed')
+  assert.equal(reverted([{ path: 'test/models/order_test.rb', line: 3 }]).status, 'passed', 'a failure in another file is not this test’s')
 })
 
 test('a file-level reach result does not establish a named case passed', async () => {
@@ -228,6 +280,68 @@ test("a Rails test is told by Minitest's case of its class and method", async ()
   }
   assert.equal(told('CartTest#test_total_is_rounded').status, 'passed')
   assert.equal(told('OrderTest#test_total_is_rounded').status, 'not-run')
+})
+
+test('an error-only baseline is neither a failed assertion nor proof, even with a legacy failure receipt or frame', async () => {
+  const graph = await review()
+  const path = 'test/models/cart_test.rb'
+  const name = 'CartTest#test_total_is_rounded'
+  const parts = { units: [], words: null, places: [{ ...places[2]!, symbol: 'CartTest test "total is rounded"' }] }
+  const baseline = { kind: 'baseline', tests: [path], failed: [path], runnerErrors: errorOnlyCount('17 tests, 7 assertions, 0 failures, 16 errors, 0 skips') }
+  const frame = { path, line: 3 }
+  const failed = { path, name, status: 'failed' as const }
+  const probe = { kind: 'probe', node: 'n1', tests: [path], failed: [path], cases: [failed] }
+  for (const evidence of [{}, { failed_at: [frame] }, { cases: [failed] }]) {
+    const node = unitWords(graph, { ...parts, runs: [{ ...baseline, ...evidence }, probe] }).find((node) => node.kind === 'test')!
+    assert.equal(node.status, 'not-run')
+    assert.equal(node.runnerError, true)
+    assert.match(node.summary, /suite.*16 errors.*0 failures/i)
+    assert.doesNotMatch(node.summary, /it fails|it proves|it passes|runner|inconclusive/i)
+    assert.equal(node.testError, undefined)
+  }
+  const mixed = { ...baseline, cases: [failed], runnerErrors: errorOnlyCount('17 runs, 7 assertions, 1 failure, 15 errors, 0 skips') }
+  for (const runs of [[mixed], [baseline, mixed], [{ ...baseline, cases: [failed], runnerErrors: errorOnlyCount('logs mention 0 failures, 16 errors') }]]) {
+    assert.equal(unitWords(graph, { ...parts, runs }).find((node) => node.kind === 'test')?.status, 'failed')
+  }
+  const passed = { ...baseline, cases: [{ path, name, status: 'passed' as const }] }
+  assert.equal(unitWords(graph, { ...parts, runs: [passed] }).find((node) => node.kind === 'test')?.status, 'passed')
+  const retry = { kind: 'baseline', tests: [path], failed: [], cases: passed.cases }
+  assert.equal(unitWords(graph, { ...parts, runs: [baseline, retry] }).find((node) => node.kind === 'test')?.status, 'not-run')
+  const sibling = { ...baseline, tests: [path, 'another.rb'], failed: ['another.rb'] }
+  assert.doesNotMatch(unitWords(graph, { ...parts, runs: [sibling] }).find((node) => node.kind === 'test')!.summary, /runner.*error/i)
+})
+
+test('only observations from this case’s isolated error receipt survive projection and re-projection', async () => {
+  const graph = await review()
+  const path = 'test/models/cart_test.rb'
+  const parts = { units: [], words: null, places: [{ ...places[2]!, symbol: 'CartTest test "total is rounded"' }] }
+  const baseline = { kind: 'baseline', tests: [path], failed: [path], runnerErrors: 2, testError: { assetLookup: true } }
+  const passed = { ...baseline, cases: [{ path, name: 'CartTest#test_total_is_rounded', status: 'passed' as const }], testError: { httpStatus: 500 } }
+  const batch = { ...passed, tests: [path, 'other.rb'], cases: [] }
+  const nodes = unitWords(graph, { ...parts, runs: [batch, passed, baseline] })
+  const node = nodes.find(n => n.kind === 'test')!
+  assert.equal(node.runnerError, true)
+  assert.deepEqual(node.testError, { assetLookup: true })
+  assert.match(node.summary, /Sprockets.*asset/i)
+  assert.doesNotMatch(node.summary, /500|missing|build/)
+  const retried = unitWords({ ...graph, nodes }, { ...parts, runs: [passed] }).find(n => n.kind === 'test')!
+  assert.equal(retried.status, 'passed')
+  assert.equal(retried.runnerError, undefined)
+  assert.equal(retried.testError, undefined)
+})
+
+test('a local runner error does not replace a CI result already on a test', async () => {
+  const graph = await review()
+  const own = graph.nodes.find((node) => node.kind === 'test')!
+  const path = own.subtitle!
+  const ranIn = { place: 'ci' as const, job: 'ruby', url: 'https://github.com/o/r/actions/runs/1/job/7' }
+  const runs = [{ kind: 'baseline', tests: [path], failed: [path], runnerErrors: 1 }]
+  for (const status of ['failed', 'passed'] as const) {
+    const node = { ...own, status, ranIn }
+    const told = unitWords({ ...graph, nodes: [node] }, { units: [], places, words: null, runs })
+    assert.equal(told[0]?.status, status)
+    assert.equal(told[0]?.runnerError, undefined)
+  }
 })
 
 test('a case the runner places on other lines than the test’s is not its result', async () => {

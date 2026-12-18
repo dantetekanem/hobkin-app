@@ -551,6 +551,7 @@ pub async fn browser_close<R: Runtime>(
 }
 
 pub mod background;
+mod background_window;
 mod download;
 pub mod focus_guard;
 pub mod navigation;

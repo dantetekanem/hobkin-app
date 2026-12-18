@@ -232,6 +232,8 @@ const skillToggle = Type.Object({ path: Type.String({minLength:2,maxLength:4096,
 const extensionToggle = Type.Object({path:Type.String({minLength:2,maxLength:4096,pattern:'^(/|builtin:[a-z0-9.-]+$)'}),expected:Type.Optional(Type.Object({from:Type.Union([Type.Literal('folder'),Type.Literal('settings'),Type.Literal('package'),Type.Literal('built-in')]),package:Type.Union([Type.String({maxLength:4096}),Type.Null()]),on:Type.Boolean(),version:Type.Union([Type.String({maxLength:512}),Type.Null()])},{additionalProperties:false}))},{additionalProperties:false})
 /** A review by what it reviews: a finished change, `change:<slug>:<item>`, or a pull request, `pr:<owner>/<repo>/<number>`. */
 const reviewId = Type.String({ pattern: '^(change|pr):\\S{3,300}$' })
+const reviewRevision = Type.String({ pattern: '^[0-9a-f]{40}$' })
+const conflictRecovery = Type.Object({ head: reviewRevision, start: reviewRevision, base: words(255), pull: Type.Union([reviewId, Type.Null()]) }, { additionalProperties: false })
 const verdict = oneOf(['comment', 'approve', 'approve-merge', 'request-changes', 'discard', 'discard-branch'])
 const noteTarget = Type.Union([
   Type.Object({ kind: Type.Literal('step') }, { additionalProperties: false }),
@@ -1343,7 +1345,7 @@ export const COMMANDS = {
   'review.again': {
     description: 'Request a fresh review of this exact review on the user’s word. Verifies the current commit, keeps the agent in the review queue and returns the review status, including any wait or confirmation needed, and a native Markdown link back.',
     runs: 'host',
-    args: Type.Object({ id: reviewId }, { additionalProperties: false }),
+    args: Type.Object({ id: reviewId, head: Type.Optional(reviewRevision) }, { additionalProperties: false }),
   },
   'review.open': {
     description: 'Return a native Markdown link to this exact review. It navigates only when the user clicks it and runs no review.',
@@ -1378,7 +1380,7 @@ export const COMMANDS = {
     description:
       "Discuss a review with its own agent, by its review id: a durable hobkin on the high tier, in the change's folder, that hears only this review. The first ask starts it with a brief of the change and how to read the review, then `text`. An ask after its agent ended reopens the same hobkin, with its history, and tells it `text`; an ask while it is there tells it `text`, or only answers with it when there is none. Answers with the hobkin, and whether this ask started it, reopened it, or sent `text`. Two asks at once start one agent. It spends high runs, so only the window sends it.",
     runs: 'host',
-    args: Type.Object({ id: reviewId, text: Type.Optional(words(HOBKIN_MESSAGE_MAX)) }, { additionalProperties: false }),
+    args: Type.Object({ id: reviewId, text: Type.Optional(words(HOBKIN_MESSAGE_MAX)), recovery: Type.Optional(conflictRecovery) }, { additionalProperties: false }),
   },
   'review.discuss-end': {
     description:

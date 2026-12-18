@@ -59,7 +59,7 @@ test('panel reads keep original description, test coverage and unknown CI rather
  assert.equal(tests[0]?.status,'not-run');assert.deepEqual(tests[0]?.covers,['u1']);assert.equal(tests[0]?.id,testNode.id)
  const evidence=readEvidencePart('evidence',facts) as {lines:{key:string;text:string}[]}
  assert.equal(evidence.lines.find(line=>line.key==='ci')?.text,'Unavailable')
- assert.equal(evidence.lines.find(line=>line.key==='tests')?.text,'1 did not run')
+ assert.equal(evidence.lines.find(line=>line.key==='tests')?.text,'1 without a result')
  assert.equal(readEvidencePart('author',facts),null)
 })
 test('expired paint and changed selection while a proof read is pending cannot focus or admit anything',async()=>{

@@ -122,6 +122,8 @@ test('review.again checks the current head before refusing an existing merge ord
   t.after(() => reviews.close())
   const again = reviewHandlers(reviews, 'hobkin')['review.again']!
   const id = 'change:shop:c3'
+  await assert.rejects(async () => again({ id, head: sha(21) }), /current commit changed/)
+  assert.deepEqual(checked.splice(0), [id])
   reviews.skipForMerge(id, sha(22))
   await assert.rejects(async () => again({ id }), /merge was requested at/)
   assert.deepEqual(checked, [id], 'the current head was verified before the guard')

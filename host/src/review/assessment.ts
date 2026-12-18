@@ -35,10 +35,11 @@ import {
   type PropertyEvidence,
 } from './property-verification.ts'
 import { engineNeeds } from './ratings.ts'
+import { errorOnlyCount } from '../../../packages/change-review/src/run-evidence.ts'
 import { assessTestEvidence, runWords, type TestGraph } from '../../../packages/change-review/src/test-evidence.ts'
 import { tokensIn } from './usage.ts'
 import { readyHostTree } from './host-tree.ts'
-import { testsNotRun, unitStory, unitWords, type UnitPlace, type UnitRun } from './unit-story.ts'
+import { isolatedRunnerErrors, testsNotRun, unitStory, unitWords, type UnitPlace, type UnitRun } from './unit-story.ts'
 import { readyInstalls } from './tree-installs.ts'
 
 const run = promisify(execFile)
@@ -87,17 +88,20 @@ export interface ProgressLike {
 /** What the host reads of a test run in the engine's graph.json. */
 interface GraphRun {
   kind: string
+  outcome?: string
   node?: string
   tests?: string[]
   failed?: string[]
   failed_at?: { path: string; line: number }[]
-  cases?: { path: string; name: string; status: 'passed' | 'failed' | 'skipped' }[]
+  cases?: TestRun['cases']
+  output_tail?: unknown
   /** Why the run tells nothing of how its files did. */
   not_run?: unknown
 }
 
 /** What the host reads of the engine's graph.json: its nodes, every test run, and the change's tests no run ran. */
 interface GraphFile {
+  base?: string
   head?: string
   model_checks?: Review['models']
   property_checks?: unknown
@@ -108,10 +112,33 @@ interface GraphFile {
   coverage?: { notes?: unknown }
 }
 
+/** Keep only positive observations from the isolated suite. A stack frame is not an HTTP response or a cause. */
+function suiteObservations(tail: string): Pick<UnitRun, 'testCount' | 'testError'> {
+  const plain = tail.replace(/\x1b\[[\d;]*m/g, '')
+  const testCount = Number(/^\s*(\d+) (?:runs|tests), \d+ assertions?, 0 failures?, \d+ errors?, \d+ skips?\s*$/m.exec(plain)?.[1])
+  const statuses = new Set([...plain.matchAll(/^[ \t]*(?:I, \[[^\r\n]*\] +INFO -- : )?Completed (5\d\d)(?=\s|$)/gm)].map(m => Number(m[1])))
+  const httpStatus = statuses.size === 1 ? statuses.values().next().value : undefined
+  const assetLookup = /\b(?:base|manifest)\.rb:\d+:in ['`](?:block (?:\(\d+ levels\) )?in )?Sprockets::(?:Base#find_asset|Manifest#find)'[ \t]*$/m.test(plain)
+  const testError = { ...(httpStatus ? { httpStatus } : {}), ...(assetLookup ? { assetLookup } : {}) }
+  return { ...(testCount ? { testCount } : {}), ...(assetLookup || httpStatus ? { testError } : {}) }
+}
+
+function isolatedPath(run: GraphRun): string | undefined {
+  const path = run.tests?.length === 1 ? run.tests[0] : undefined
+  if (!path || run.failed?.some(file => file !== path) || run.failed_at?.some(at => at.path !== path) || run.cases?.some(c => c.path !== path)) return undefined
+  return path
+}
+
 /** A run as the unit story reads it. One that says why it tells nothing of its files keeps that reason. */
-function unitRunOf(run: GraphRun): UnitRun {
+function unitRunOf(run: GraphRun, exactRange = false): UnitRun {
+  const baseline = run.kind === 'baseline' && !run.node && !run.not_run && (!run.outcome || run.outcome === 'failed')
+  const tail = baseline && typeof run.output_tail === 'string' ? run.output_tail : undefined
+  const runnerErrors = tail && errorOnlyCount(tail)
   return {
     kind: run.kind,
+    ...(run.kind === 'baseline' && !run.node && run.outcome === 'setup-failed' ? { setupFailed: true } : {}),
+    ...(runnerErrors ? { runnerErrors } : {}),
+    ...(runnerErrors && exactRange && isolatedPath(run) && tail ? suiteObservations(tail) : {}),
     ...(run.node ? { node: run.node } : {}),
     tests: run.tests ?? [],
     failed: run.failed ?? [],
@@ -143,13 +170,62 @@ interface GraphNode {
   /** What its change does, how far tests show it, who it reaches and what undoes it, each with what it rests on: a proof of `tests were not run: …` when no test could run. */
   facts?: Partial<Record<'effect' | 'proof' | 'exposure' | 'undo', { value?: unknown; evidence?: string }>>
   /** What the review found of it, by the kind of thing found and who found it. */
-  findings?: { rule?: unknown; by?: unknown }[]
+  findings?: { rule?: unknown; by?: unknown; text?: unknown }[]
   questions?: unknown[]
   /** Why its entry in the map could not be checked, when it could not. */
   unverified?: string
   confidence?: unknown
   sensitive?: unknown[]
   callers?: { total?: unknown }
+}
+
+const OLD_FAILURE = `Baseline: ${runWords('failed')}.`
+const SUITE_ERRORS = 'Baseline: the test suites ran and reported errors, with 0 failures.'
+
+/** Old reports classified Minitest E as F. Correct the presentation only when *every* negative
+ * baseline receipt in this exact comparison explicitly says zero failures. Keep the raw report,
+ * the risk level, CI and mutation evidence intact. Mixed and incomplete receipts do not qualify. */
+function errorOnlyFiles(graph: GraphFile | null | undefined, head: string, base: string | undefined): Set<string> {
+  const files = new Set<string>()
+  if (!graph || graph.head !== head || !base || graph.base !== base) return files
+  for (const run of [...(graph.runs ?? []), ...(graph.nodes ?? []).flatMap(node => node.runs ?? [])]) {
+    if (run.kind !== 'baseline' || run.node) continue
+    if (run.outcome !== 'failed' && !run.failed?.length && !run.failed_at?.length && !run.cases?.some(c => c.status === 'failed')) continue
+    if (!unitRunOf(run).runnerErrors) return new Set()
+    const path = isolatedPath(run)
+    if (path) files.add(path)
+  }
+  return files
+}
+
+/** Correct only generated claims about a baseline test. A failed write, a counterexample on
+ * revert and a failure reported by CI have different meanings. Never edit the source or diff. */
+function reconcileTestWords(line: string, files: ReadonlySet<string>): string {
+  if (!files.size) return line
+  return line.split(/(?<=[.!?;])\s+/).map(part => {
+    if (/\b(?:CI|revert|without the change|put back|made to throw)\b/i.test(part)) return part
+    return part.replace(/(\b(?:case|request|test)\b[^.;!?]*?) (?:still )?fails(?: at head)?(?:, without a failure trace[^.]+)?\.$/i, '$1 remains unverified. The test suite reported errors, with 0 failures.')
+      .replace(/\bthe failing (.{1,80}?) request\b/i, 'the unverified $1 request')
+  }).join(' ')
+}
+
+const failureReason = (files: ReadonlySet<string>, line: unknown) => {
+  const path = typeof line === 'string' && /^(.*?) fails here with the change in place\.$/.exec(line)?.[1]
+  return path && files.has(path) ? path : undefined
+}
+
+function reconcileUnit(unit: Unit, files: ReadonlySet<string>): Unit {
+  if (!files.size || typeof unit.what !== 'string' || !Array.isArray(unit.why_level)) return unit
+  const correct = (text: string) => reconcileTestWords(text, files)
+  return {
+    ...unit, what: correct(unit.what),
+    why_level: unit.why_level.map(line => {
+      const path = failureReason(files, line)
+      return path ? `${path}: the test suite ran and reported errors, with 0 failures.` : correct(line)
+    }),
+    questions: (unit.questions ?? []).map(q => ({ ...q, text: correct(q.text) })),
+    ...(unit.members ? { members: unit.members.map(m => ({ ...m, what: correct(m.what) })) } : {}),
+  }
 }
 
 const RANK: Record<Level, number> = { safe: 0, mid: 1, high: 2 }
@@ -251,7 +327,7 @@ export function withAttention(review: Review, assessment: Pick<ChangeAssessment,
       change: node.change,
       size,
       ...(node.status ? { status: node.status } : {}),
-      ...(why ? { notRun: why } : {}),
+      ...(node.runnerError ? { suiteError: node.summary } : why ? { notRun: why } : {}),
       ...(node.warning ? { warning: node.warning } : {}),
       ...(way ? { wayIn: way } : {}),
       ...(gone ? { testsGone: gone } : {}),
@@ -380,7 +456,7 @@ function known<Value extends string>(allowed: ReadonlySet<string>, value: unknow
 }
 
 /** What the change review found of a definition, as the window needs it, and what the blind check said of its unit. */
-function foundOf(node: GraphNode, checked: BlindCheck['units'][number] | undefined): Partial<RatedNode> {
+function foundOf(node: GraphNode, checked: BlindCheck['units'][number] | undefined, errors: ReadonlySet<string>): Partial<RatedNode> {
   const effect = known<Effect>(EFFECTS, node.facts?.effect?.value)
   const proof = known<Proof>(PROOFS, node.facts?.proof?.value)
   const exposure = known<Exposure>(EXPOSURES, node.facts?.exposure?.value)
@@ -388,6 +464,7 @@ function foundOf(node: GraphNode, checked: BlindCheck['units'][number] | undefin
   const confidence = known<'low' | 'medium' | 'high'>(CONFIDENCES, node.confidence)
   const findings = (Array.isArray(node.findings) ? node.findings : []).flatMap((finding) => {
     if (typeof finding?.rule !== 'string') return []
+    if (finding.rule === 'failing-test' && finding.by === 'proof' && failureReason(errors, finding.text)) return []
     return [{ rule: finding.rule, by: typeof finding.by === 'string' ? finding.by : '' }]
   })
   const questions = Array.isArray(node.questions) ? node.questions.length : 0
@@ -792,9 +869,10 @@ export class Assessments {
     return normalizeStoredPropertyChecks(graph?.property_checks, graph?.head, head)
   }
 
-  private withPropertySummary(target: ReviewTarget, head: string, summary: AssessmentSummary, graph?: { head?: unknown; property_checks?: unknown } | null): AssessmentSummary {
+  private withPropertySummary(target: ReviewTarget, head: string, summary: AssessmentSummary, graph?: GraphFile | null): AssessmentSummary {
     const stored = graph !== undefined || this.options.propertyEvidence ? graph : readJson<GraphFile>(join(assessmentFolder(this.options.root, target, head), 'graph.json'))
-    return overlayPropertySummary(summary, this.propertyRows(target, head, stored))
+    const corrected = summary.why === OLD_FAILURE && this.ratingsOf(target, head)?.notRated?.why === SUITE_ERRORS ? { ...summary, why: SUITE_ERRORS } : summary
+    return overlayPropertySummary(corrected, this.propertyRows(target, head, stored))
   }
 
   /** Plain-text notices for exact-head property verification evidence, even before a Change Review completes. */
@@ -1112,8 +1190,14 @@ export class Assessments {
     const written = readJson<Units>(join(folder, 'units.json'))
     // A run from before story-words.json kept the model's words in its story only.
     const words = readJson<StoryWords>(join(folder, 'story-words.json')) ?? (summary.storyBy === 'model' ? wordsInStory(story, written) : null)
-    const units = written && { ...written, units: written.units.map((unit) => toldUnit(unit, words?.units?.[unit.id])) }
     const graph = readJson<GraphFile>(join(folder, 'graph.json'))
+    const errors = errorOnlyFiles(graph, head, base ?? summary.range?.base)
+    const units = written && { ...written, units: written.units.map(unit => reconcileUnit(toldUnit(unit, words?.units?.[unit.id]), errors)) }
+    if (errors.size) {
+      if (summary.why === OLD_FAILURE) summary.why = SUITE_ERRORS
+      // Preserve the original narrative and code samples, with the correction before the transcript.
+      story = `> ${SUITE_ERRORS} The original review below counted those errors as test failures.\n\n${story}`
+    }
     const propertyChecks = this.propertyRows(target, head, graph)
     const unitOf = new Map((units?.units ?? []).flatMap((unit) => unit.nodes.map((node) => [node, unit] as const)))
     const blind = readJson<ChangeAssessment['blind']>(join(folder, 'blind-check.json'))
@@ -1142,7 +1226,7 @@ export class Assessments {
           critical: node.critical,
           unit: unit?.id ?? null,
           ...removed,
-          ...foundOf(node, unit && checkedUnits.get(unit.id)),
+          ...foundOf(node, unit && checkedUnits.get(unit.id), errors),
         }
         return [rated]
       }),
@@ -1180,26 +1264,35 @@ export class Assessments {
     // Every run once: a run that concerns several definitions is listed under each of them, and the graph lists them all.
     const runs = new Map<string, UnitRun>()
     const recorded = [...(graph?.nodes ?? []).flatMap((node) => node.runs ?? []), ...(graph?.runs ?? [])]
-    for (const run of recorded) runs.set(JSON.stringify([run.kind, run.node ?? null, run.tests ?? []]), unitRunOf(run))
+    for (const run of recorded) {
+      const projected = unitRunOf(run, graph?.head === review.change.head && graph.base === review.change.base)
+      // Repeated requests can have different receipts. Do not overwrite an explicit failure with a later error.
+      runs.set(JSON.stringify(projected), projected)
+    }
     const unrun = (graph?.not_run ?? []).flatMap(({ path, why }) => (typeof path === 'string' && typeof why === 'string' ? [{ path, why }] : []))
-    const words = readJson<StoryWords>(join(folder, 'story-words.json'))
+    // read() already applied and reconciled the unit text. Do not put the raw model answer back over it.
+    const opening = readJson<StoryWords>(join(folder, 'story-words.json'))
+    const words = opening && { title: opening.title, does: opening.does }
     const levelled = withLevels(review, assessment)
     // When no test could run, every definition's proof says why.
     const notRun = (graph?.nodes ?? []).map((node) => node.facts?.proof?.evidence ?? '').find((evidence) => evidence.startsWith(NOT_RUN))?.slice(NOT_RUN.length)
-    const tested = { units: assessment.units.units, places, words, runs: [...runs.values()], ...(runs.size === 0 && notRun ? { notRun } : {}), ...(unrun.length ? { unrun } : {}) }
+    const prepared = new Map(files?.map(file => [file.path, file.head]))
+    const tested = { units: assessment.units.units, places, words, sources: prepared, runs: [...runs.values()], ...(runs.size === 0 && notRun ? { notRun } : {}), ...(unrun.length ? { unrun } : {}) }
     const nodes = unitWords(levelled, tested)
     // What the change review's own walk found that the host's did not (spec 055), before attention weighs it.
-    const prepared = new Map(files?.map(file => [file.path, file.head]))
     let repos: string[] | undefined
     const placesForRead = () => repos ??= [...new Set([this.options.hostTree?.(target)?.path ?? treeOf(this.options.root, target), target.kind === 'change' ? this.options.repoOf(target.slug) : null])].filter((place): place is string => Boolean(place && existsSync(place)))
-    const found = withEngineFacts({ ...levelled, nodes }, readEngineFacts(graph), files, path => prepared.has(path) ? prepared.get(path)! : this.headText(target, review.change.head, path, deadline, presentation, placesForRead, stillCurrent))
+    const readHead = (path: string) => prepared.has(path) ? prepared.get(path)! : this.headText(target, review.change.head, path, deadline, presentation, placesForRead, stillCurrent)
+    const found = withEngineFacts({ ...levelled, nodes }, readEngineFacts(graph), files, readHead, tested.runs)
     // Made to agree with its own map before anything is weighed or told: callers the map wires, what tests reach through them.
     const propertyChecks = this.propertyRows(target, review.change.head, graph)
     const reconciled = reconcileWithMap(found, { coverage: graph?.coverage ?? null, blind: assessment.blind, scouts: readJson(join(folder, 'scouts.json')), propertyChecks })
     // What each node asks of the reviewer, once tests say how they ran (spec 053).
     const told = withAttention(reconciled, assessment, this.bucketsOf(target, review, files), testsNotRun(levelled, tested))
     const story = unitStory(told, { units: assessment.units.units, places, words, story: assessment.story, buckets: assessment.triage?.buckets ?? [] })
-    return { ...told, story, ...(graph?.head === review.change.head && graph.model_checks ? { models: graph.model_checks } : {}) }
+    const runnerErrors = isolatedRunnerErrors(tested.runs)
+    const setupFailed = [...new Set(tested.runs.flatMap(run => run.setupFailed ? run.tests.filter(isSafePath) : []))]
+    return { ...told, story, ...(setupFailed.length ? { setupFailed } : {}), ...(runnerErrors ? { runnerErrors } : {}), ...(graph?.head === review.change.head && graph.model_checks ? { models: graph.model_checks } : {}) }
   }
 
   /**
@@ -1407,11 +1500,12 @@ export class Assessments {
     if (kept?.at === at && kept.summaryAt === summaryAt) return kept
     const summary = readJson<AssessmentSummary>(summaryFile)
     if (!summary?.at || (summary.range && summary.range.head !== head)) return null
-    const graph = readJson<TestGraph & { head?: string; base?: string; needs?: { proofCoverage?: ReviewNeeds['proofCoverage'] } }>(file)
+    const graph = readJson<TestGraph & GraphFile & { needs?: { proofCoverage?: ReviewNeeds['proofCoverage'] } }>(file)
     if (!graph) return null
     if (graph.head && graph.head !== (summary.carried?.from ?? head)) return null
     if (summary.range && graph?.base && !summary.carried && graph.base !== summary.range.base) return null
-    const { obsolete, why } = assessTestEvidence(graph)
+    const { obsolete, why: evidence } = assessTestEvidence(graph)
+    const why = evidence === OLD_FAILURE && errorOnlyFiles(graph, head, summary.range?.base).size ? SUITE_ERRORS : evidence
     const rated = why ? undefined : engineNeeds(graph)
     const sent = (graph as { notRated?: { tries?: unknown; why?: unknown } } | null | undefined)?.notRated
     const notRated = why ? (obsolete ? null : { tries: 0, why }) : typeof sent?.why === 'string' && Number.isInteger(sent.tries) ? { tries: sent.tries as number, why: sent.why.slice(0, 300) } : null

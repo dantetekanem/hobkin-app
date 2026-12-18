@@ -1,7 +1,7 @@
 import { ChevronRight, ChevronsLeft, FolderGit2, GitPullRequest, RefreshCw, X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { ChangeAssessment } from '#shared/review/assessment.ts'
-import { pullOfReview, pullUrl, targetOfReviewId } from '#shared/review/ids.ts'
+import { pullUrl } from '#shared/review/ids.ts'
 import type { ReviewStatus } from '#shared/review/status.ts'
 import type { Review } from '#shared/review/types.ts'
 import { PAGE_TOP } from '@/app/screen-layout.ts'
@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils.ts'
 import { underWay } from '../preparing-model.ts'
 import { useSession, useSessionStore } from '../state/context.tsx'
 import { usePullPeople } from '../use-people.ts'
+import { reviewIdentity } from './brief.ts'
 import { ByLineNames } from './ByLine.tsx'
 import { carriedLine, outdatedNotice } from './outdated.ts'
 import { Risk } from './Risk.tsx'
@@ -32,13 +33,13 @@ export const MENU = { width: 560, bottom: PAGE_TOP + 30, gap: 12 } as const
 /**
  * The top of the review panel, the same for the whole review, whatever the step: which project changes, as a link to
  * its pull request with the number when it has one (its own, or the one a finished change opened), the change's
- * title, who the pull request is from, and the overall risk right under that, always there ("Safe", "Mid risk" or
- * "High risk", how far along the change review is, that it failed and why, or that there is none), "Merged" beside it
- * once the change merged, how many units sit at each level, its size and the commits it was built from, and for a
+ * title, who the pull request is from, and review progress or failure. The deployment answer is given here only when
+ * there is no decision below. The header also shows the size and commits the review was built from, and for a
  * pull request from GitHub a button that opens the description its author wrote in its own panel beside this one
  * (spec 086). What the change does is told under "What matters".
  */
-export function PanelHeader({ review, overlap, onHide, onClose, live, preparation, assessment, rebuild }: {
+export function PanelHeader({ review, overlap, onHide, onClose, live, preparation, assessment, rebuild, hasDecision }: {
+  hasDecision: boolean
   review: Review
   /** How much of the panel's width the frame's menu covers at its top. */
   overlap: number
@@ -52,18 +53,16 @@ export function PanelHeader({ review, overlap, onHide, onClose, live, preparatio
 }) {
   const store = useSessionStore()
   const described = useSession((session) => session.description)
-  const pull = targetOfReviewId(review.id)?.kind === 'pull'
-  // The pull request this review has: its own, or the one its finished change opened.
-  const pullRequest = pullOfReview(review.id, preparation?.pr)
+  const { pull, linked: pullRequest, kind, description } = reviewIdentity(review, preparation)
   const pullRequestPage = pullRequest ? pullUrl(pullRequest) : null
-  const { project, item, title, files, additions, deletions, base, head } = review.change
+  const { project, title, files, additions, deletions, base, head } = review.change
   const comparison = preparation?.comparison
   const historical = comparison && (comparison !== 'pending' || preparation.stale)
   const Place = pull ? GitPullRequest : FolderGit2
   const place = (
     <>
       <Place className="size-3.5 shrink-0" aria-hidden="true" />
-      <span className="truncate">{placeName(review, pullRequest?.number ?? null)}</span>
+      <span className="truncate">{project}</span>
     </>
   )
 
@@ -72,7 +71,7 @@ export function PanelHeader({ review, overlap, onHide, onClose, live, preparatio
       {/* Floated, so the words beside it wrap clear of the menu and run full width below it. */}
       {overlap > 0 ? <div aria-hidden="true" className="float-right" style={{ width: overlap, height: MENU.bottom - 14 }} /> : null}
       <div className="flex items-center gap-1">
-        <p className="flex min-w-0 flex-1 items-center gap-1.5 font-heading text-[13px] font-semibold text-muted-foreground" title={pull ? `${project}${item}` : `The project ${project}`}>
+        <p className="flex min-w-0 flex-1 items-center gap-1.5 font-heading text-[13px] font-semibold text-muted-foreground" title={`${project} · ${kind}`}>
           {pullRequestPage ? (
             // The pull request's page, opened in the browser as every link in the window is. Underlined, as the panel's links are.
             <a href={pullRequestPage} target="_blank" rel="noopener noreferrer" data-stop className="flex min-w-0 items-center gap-1.5 underline underline-offset-2 hover:text-foreground">
@@ -91,6 +90,7 @@ export function PanelHeader({ review, overlap, onHide, onClose, live, preparatio
         </QuietButton>
       </div>
       <StackStrip reviewId={review.id} head={review.change.head} live={live} />
+      <p className="mt-1.5 text-[13px] font-medium text-muted-foreground">{kind}</p>
       <h2 className="mt-1 font-heading text-[17px] leading-[1.28] font-semibold tracking-[-0.02em] text-pretty [overflow-wrap:anywhere]">{title}</h2>
       {pullRequest && live ? <ByLine id={review.id} /> : null}
       {/* A change that lands is never reviewed again, so its review offers no "Try again", nor does one with a run under way. */}
@@ -104,19 +104,21 @@ export function PanelHeader({ review, overlap, onHide, onClose, live, preparatio
           merged={preparation?.landing?.state === 'merged'}
           rerun={live && !preparation?.landing && !underWay(preparation) ? rebuild : null}
           onOpenAction={openAction}
+          hasDecision={hasDecision}
         />
       )}
       <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[13px] text-muted-foreground">
         <span>
           {files} {files === 1 ? 'file' : 'files'}
         </span>
-        <span className="font-mono text-[12.5px]" aria-label={`${additions} lines added, ${deletions} removed`}>
+        <span className="font-mono text-[12.5px]" aria-label={`Hobkin diff: ${additions} lines added, ${deletions} removed`}
+          title="Counted in this diff. Git can match repeated lines differently.">
           <span className="text-ok-fg">+{additions}</span> <span className="text-bad-fg">−{deletions}</span>
         </span>
         <span className="font-mono text-[12.5px]" title="The commits this review was built from">
           {base.slice(0, 7)}..{head.slice(0, 7)}
         </span>
-        {pull ? (
+        {pull || review.change.description?.trim() ? (
           <button
             type="button"
             data-stop
@@ -124,27 +126,15 @@ export function PanelHeader({ review, overlap, onHide, onClose, live, preparatio
             onClick={() => store.getState().toggleDescription()}
             className="flex h-7 items-center gap-1 rounded-full bg-background px-2.5 font-heading text-[13px] font-medium text-foreground transition-transform duration-[140ms] ease-[var(--ease-out)] active:scale-[0.97] [&_svg]:size-3.5"
           >
-            Description
+            {description}
             <ChevronRight aria-hidden="true" className={cn('transition-transform duration-[160ms] ease-[var(--ease-out)]', described && 'rotate-180')} />
           </button>
         ) : null}
       </div>
-      {/* Under the commits it shows, every review keeps a place for a carry, so nothing moves when one is said. */}
       <Carried status={preparation} />
       <Outdated review={review} preparation={preparation} live={live} rebuild={rebuild} />
     </header>
   )
-}
-
-/**
- * What the top line calls the change: a pull request by its repository and number, a finished change by its project,
- * with the number of the pull request it opened once it has one.
- */
-function placeName(review: Review, openedNumber: number | null): string {
-  const { project, item } = review.change
-  if (targetOfReviewId(review.id)?.kind === 'pull') return `${project} ${item}`
-  if (openedNumber !== null) return `${project} #${openedNumber}`
-  return project
 }
 
 /**
@@ -190,14 +180,14 @@ function QuietButton({ label, keys, onClick, children }: { label: string; keys: 
 
 /**
  * A review carried to the commit it shows says so where the verdict is given (spec 058): from which commit, that its
- * tests ran at this one, and that it was built from that one, with the host's reason in its tooltip. Its two lines are
- * there for every review, empty when it was built where it is.
+ * tests ran at this one, and that it was built from that one, with the host's reason in its tooltip.
  */
 function Carried({ status }: { status: ReviewStatus | null }) {
   const carried = carriedLine(status?.carried)
+  if (!carried) return null
   return (
-    <p className="mt-1.5 line-clamp-2 min-h-10 text-[13px] leading-5 text-pretty text-sun-fg" title={carried?.why}>
-      {carried?.words}
+    <p className="mt-1.5 text-[13px] leading-5 text-pretty text-sun-fg" title={carried.why}>
+      {carried.words}
     </p>
   )
 }

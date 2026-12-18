@@ -576,3 +576,518 @@ test('scrolled-off and sticky-header-covered controls never emit negative coordi
   assert.throws(() => act({ do: 'click', on: 'css:[invalid' }, url), /Invalid CSS selector/)
   assert.throws(() => act({ do: 'read', within: '[invalid' }, url), /Invalid CSS selector/)
 })
+
+interface MockStyle {
+  display?: string
+  visibility?: string
+  opacity?: string
+  cursor?: string
+  pointerEvents?: string
+  contentVisibility?: string
+}
+
+interface MockTextNode {
+  nodeType: 3
+  nodeValue: string
+  parentElement: MockEl | null
+}
+
+interface MockShadowRoot {
+  nodeType: 11
+  host: MockEl
+  childNodes: MockNode[]
+  querySelectorAll(sel: string): MockEl[]
+  getElementById(id: string): MockEl | null
+  elementFromPoint(): MockEl | null
+}
+
+type MockNode = MockEl | MockTextNode
+
+interface MockEl {
+  nodeType: 1
+  localName: string
+  id: string
+  type: string
+  value: string
+  open?: boolean
+  isModal?: boolean
+  isConnected: boolean
+  readOnly: boolean
+  disabled: boolean
+  isContentEditable: boolean
+  parentElement: MockEl | null
+  ownerDocument: unknown
+  childNodes: MockNode[]
+  shadowRoot: MockShadowRoot | null
+  assigned?: MockNode[]
+  style: MockStyle
+  rect: { left: number; top: number; right: number; bottom: number; width: number; height: number }
+  innerText: string
+  textContent: string
+  attrs: Record<string, string>
+  getAttribute(name: string): string | null
+  hasAttribute(name: string): boolean
+  getClientRects(): unknown[]
+  getBoundingClientRect(): { left: number; top: number; right: number; bottom: number; width: number; height: number }
+  checkVisibility(opts?: { checkOpacity?: boolean; checkVisibilityCSS?: boolean }): boolean
+  matches(selector: string): boolean
+  closest(selector: string): MockEl | null
+  contains(other: unknown): boolean
+  querySelectorAll(selector: string): MockEl[]
+  getRootNode(): MockShadowRoot | { elementFromPoint(): MockEl | null; getElementById(id: string): MockEl | null }
+  assignedNodes?(opts?: { flatten?: boolean }): MockNode[]
+  assignedElements?(opts?: { flatten?: boolean }): MockEl[]
+  scrollIntoView(): void
+  focus(): void
+  dispatchEvent(): boolean
+}
+
+function createTreeFixture(url: string) {
+  const byId = new Map<string, MockEl>()
+  let activeEl: MockEl | null = null
+  const overlays = new Map<string, { id: string; children: unknown[]; style: Record<string, string>; setAttribute(): void; appendChild(c: unknown): void; remove(): void }>()
+
+  function effectiveStyle(el: MockEl): Required<MockStyle> {
+    let vis = el.style.visibility
+    if (!vis) {
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        if (p.style.visibility) { vis = p.style.visibility; break }
+      }
+    }
+    return {
+      display: el.style.display ?? 'block',
+      visibility: vis ?? 'visible',
+      opacity: el.style.opacity ?? '1',
+      cursor: el.style.cursor ?? 'auto',
+      pointerEvents: el.style.pointerEvents ?? 'auto',
+      contentVisibility: el.style.contentVisibility ?? 'visible',
+    }
+  }
+
+  function matchSingle(el: MockEl, raw: string): boolean {
+    const sel = raw.trim()
+    if (!sel) return false
+    if (sel === '*') return true
+    if (sel === ':modal') return Boolean(el.isModal)
+    if (sel === ':disabled') return el.disabled
+    if (sel === 'a[href]') return el.localName === 'a' && 'href' in el.attrs
+    if (sel === 'dialog[open]') return el.localName === 'dialog' && (Boolean(el.open) || 'open' in el.attrs)
+    if (sel === 'input:not([type=hidden])') return el.localName === 'input' && el.type !== 'hidden'
+    if (sel === '[tabindex]:not([tabindex="-1"])') return 'tabindex' in el.attrs && el.attrs.tabindex !== '-1'
+    if (sel.startsWith('input:is(')) {
+      return el.localName === 'input' && sel.includes(`[type=${el.type || 'text'}]`)
+    }
+    if (sel.startsWith('#')) return el.id === sel.slice(1)
+    if (sel.startsWith('[') && sel.endsWith(']')) {
+      const inner = sel.slice(1, -1)
+      const eq = inner.indexOf('=')
+      if (eq < 0) return inner in el.attrs
+      const k = inner.slice(0, eq)
+      const v = inner.slice(eq + 1).replace(/^"|"$/g, '')
+      return el.attrs[k] === v
+    }
+    return el.localName === sel
+  }
+
+  function matchAny(el: MockEl, selector: string): boolean {
+    return selector.split(',').some(part => matchSingle(el, part))
+  }
+
+  function descendants(root: { childNodes: MockNode[] }): MockEl[] {
+    const out: MockEl[] = []
+    const visit = (nodes: MockNode[]) => {
+      for (const n of nodes) {
+        if (n.nodeType === 1) {
+          out.push(n)
+          visit(n.childNodes)
+        }
+      }
+    }
+    visit(root.childNodes)
+    return out
+  }
+
+  const docRoot = {
+    elementFromPoint: (): MockEl | null => null,
+    getElementById: (id: string) => byId.get(id) ?? null,
+  }
+
+  function el(
+    localName: string,
+    opts: {
+      id?: string
+      type?: string
+      attrs?: Record<string, string>
+      style?: MockStyle
+      rect?: MockEl['rect']
+      text?: string
+      innerText?: string
+      textContent?: string
+      open?: boolean
+      isModal?: boolean
+      children?: MockNode[]
+    } = {},
+  ): MockEl {
+    const attrs = { ...(opts.attrs ?? {}) }
+    const children = opts.children ?? []
+    const node: MockEl = {
+      nodeType: 1,
+      localName,
+      id: opts.id ?? '',
+      type: opts.type ?? (localName === 'input' ? 'text' : ''),
+      value: '',
+      open: opts.open,
+      isModal: opts.isModal,
+      isConnected: true,
+      readOnly: false,
+      disabled: false,
+      isContentEditable: false,
+      parentElement: null,
+      ownerDocument: null,
+      childNodes: [],
+      shadowRoot: null,
+      style: opts.style ?? {},
+      rect: opts.rect ?? { left: 100, top: 100, right: 260, bottom: 136, width: 160, height: 36 },
+      get innerText(): string {
+        if (opts.innerText !== undefined) return opts.innerText
+        if (opts.text !== undefined) return opts.text
+        return node.childNodes
+          .map(c => (c.nodeType === 3 ? c.nodeValue : c.innerText))
+          .filter(Boolean)
+          .join(' ')
+      },
+      get textContent(): string {
+        if (opts.textContent !== undefined) return opts.textContent
+        if (opts.text !== undefined) return opts.text
+        return node.childNodes
+          .map(c => (c.nodeType === 3 ? c.nodeValue : c.textContent))
+          .filter(Boolean)
+          .join(' ')
+      },
+      attrs,
+      getAttribute: name => (name in attrs ? attrs[name]! : null),
+      hasAttribute: name => name in attrs,
+      getClientRects() {
+        const st = effectiveStyle(node)
+        if (st.display === 'none' || st.display === 'contents') return []
+        for (let p = node.parentElement; p; p = p.parentElement) {
+          if (effectiveStyle(p).display === 'none') return []
+        }
+        return [node.rect]
+      },
+      getBoundingClientRect: () => node.rect,
+      checkVisibility(checkOpts) {
+        if (!node.getClientRects().length) return false
+        for (let cur: MockEl | null = node; cur; cur = cur.parentElement) {
+          const st = effectiveStyle(cur)
+          if (st.display === 'none' || st.contentVisibility === 'hidden') return false
+          if (checkOpts?.checkOpacity && parseFloat(st.opacity) <= 0.01) return false
+        }
+        if (checkOpts?.checkVisibilityCSS) {
+          const own = effectiveStyle(node).visibility
+          if (own === 'hidden' || own === 'collapse') return false
+        }
+        return true
+      },
+      matches: selector => matchAny(node, selector),
+      closest(selector) {
+        for (let cur: MockEl | null = node; cur; cur = cur.parentElement) {
+          if (matchAny(cur, selector)) return cur
+        }
+        return null
+      },
+      contains(other) {
+        if (other === node) return true
+        return descendants(node).includes(other as MockEl)
+      },
+      querySelectorAll: selector => descendants(node).filter(d => matchAny(d, selector)),
+      getRootNode() {
+        let cur: MockEl = node
+        while (cur.parentElement) cur = cur.parentElement
+        const sr = shadowOwners.get(cur)
+        return sr ?? { ...docRoot, elementFromPoint: () => node }
+      },
+      scrollIntoView() {},
+      focus() { activeEl = node },
+      dispatchEvent: () => true,
+    }
+    if (node.id) byId.set(node.id, node)
+    append(node, ...children)
+    return node
+  }
+
+  const shadowOwners = new WeakMap<MockEl, MockShadowRoot>()
+
+  function textNode(value: string): MockTextNode {
+    return { nodeType: 3, nodeValue: value, parentElement: null }
+  }
+
+  function append(parent: MockEl | MockShadowRoot, ...children: MockNode[]): void {
+    for (const child of children) {
+      parent.childNodes.push(child)
+      if (parent.nodeType === 1) {
+        child.parentElement = parent
+      } else if (child.nodeType === 1) {
+        shadowOwners.set(child, parent)
+      }
+    }
+  }
+
+  function attachShadow(host: MockEl, children: MockNode[]): MockShadowRoot {
+    const sr: MockShadowRoot = {
+      nodeType: 11,
+      host,
+      childNodes: [],
+      querySelectorAll: selector => descendants(sr).filter(d => matchAny(d, selector)),
+      getElementById: id => descendants(sr).find(d => d.id === id) ?? null,
+      elementFromPoint: () => null,
+    }
+    append(sr, ...children)
+    const markRoot = (nodes: MockNode[]) => {
+      for (const n of nodes) {
+        if (n.nodeType === 1) {
+          shadowOwners.set(n, sr)
+          markRoot(n.childNodes)
+        }
+      }
+    }
+    markRoot(sr.childNodes)
+    host.shadowRoot = sr
+    return sr
+  }
+
+  function slot(assigned: MockNode[], name?: string): MockEl {
+    const s = el('slot', {
+      attrs: name ? { name } : {},
+      style: { display: 'contents' },
+      innerText: '',
+      textContent: '',
+    })
+    s.assigned = assigned
+    s.assignedNodes = () => assigned
+    s.assignedElements = () => assigned.filter((n): n is MockEl => n.nodeType === 1)
+    return s
+  }
+
+  const body = el('body', { id: 'body' })
+  const document: Record<string, unknown> = {
+    title: 'Cloud Console Fixture',
+    get activeElement() { return activeEl },
+    body,
+    documentElement: {
+      scrollHeight: 1600,
+      appendChild(node: { id: string }) { overlays.set(node.id, node as never) },
+    },
+    getElementById: (id: string) => overlays.get(id) ?? byId.get(id) ?? null,
+    querySelector: (sel: string) => descendants(body).find(d => matchAny(d, sel)) ?? null,
+    querySelectorAll: (sel: string) => descendants(body).filter(d => matchAny(d, sel)),
+    createElement: (tag: string) => ({
+      tag, id: '', textContent: '', children: [] as unknown[], style: {} as Record<string, string>,
+      setAttribute() {}, appendChild(c: unknown) { this.children.push(c) }, remove() { overlays.delete(this.id) },
+    }),
+  }
+
+  const act = runInNewContext(`(${source})`, {
+    document,
+    window: { scrollX: 0, scrollY: 0, scrollBy() {}, scrollTo() {} },
+    getComputedStyle: (target: MockEl) => effectiveStyle(target),
+    innerWidth: 1280,
+    innerHeight: 900,
+    location: new URL(url),
+    URL,
+    Event,
+    InputEvent: Event,
+    KeyboardEvent: Event,
+    MouseEvent: Event,
+    PointerEvent: Event,
+  })
+
+  return {
+    run: (step: Record<string, unknown>) => act(step, url),
+    body,
+    el,
+    textNode,
+    append,
+    attachShadow,
+    slot,
+    overlays,
+  }
+}
+
+test('Material 3 Angular modal dialog is never truncated behind aria-hidden background or dropped by display:contents, tabindex=0, or deep nesting', () => {
+  const page = createTreeFixture('https://example.org/iam/settings')
+  const bgButtons = Array.from({ length: 220 }, (_, i) =>
+    page.el('button', { text: `Background Console Resource Item ${i} with long label` }),
+  )
+  const bgShutdown = page.el('button', { id: 'bg-shutdown', text: 'Shut down' })
+  const appShell = page.el('pan-shell', {
+    attrs: { 'aria-hidden': 'true' },
+    children: [bgShutdown, ...bgButtons],
+  })
+  const hiddenEarlierDialog = page.el('div', {
+    attrs: { role: 'dialog', 'aria-label': 'Hidden drawer' },
+    style: { display: 'none' },
+    children: [page.el('button', { text: 'Stale' })],
+  })
+  const focusTrapAnchor = page.el('div', {
+    attrs: { tabindex: '0', 'aria-hidden': 'true' },
+    text: '',
+  })
+  const dlgHeading = page.el('h2', { id: 'dlg-title-0', text: 'Shut down project' })
+  const dlgCopy = page.el('p', { children: [page.textNode('Enter the project ID to shut down.')] })
+  const projInput = page.el('input', {
+    id: 'proj-input',
+    type: 'text',
+    attrs: { 'aria-label': 'Project ID' },
+  })
+  // Nest 28 wrappers deep to exceed the old depth > 24 cutoff.
+  let deep: MockNode = page.el('div', { children: [dlgHeading, dlgCopy, projInput] })
+  for (let i = 0; i < 28; i++) deep = page.el('div', { children: [deep] })
+
+  const scrollContent = page.el('mat-dialog-content', {
+    attrs: { tabindex: '0' },
+    children: [deep],
+  })
+  const cancelBtn = page.el('button', { text: 'Cancel' })
+  const shutdownBtn = page.el('button', {
+    id: 'dlg-shutdown',
+    text: 'Shut down',
+    rect: { left: 600, top: 480, right: 720, bottom: 520, width: 120, height: 40 },
+  })
+  const wrapper = page.el('cfc-dialog-wrapper', {
+    style: { display: 'contents' },
+    children: [scrollContent, page.el('mat-dialog-actions', { children: [cancelBtn, shutdownBtn] })],
+  })
+  const modal = page.el('mat-dialog-container', {
+    id: 'mat-mdc-dialog-0',
+    attrs: { role: 'dialog', 'aria-modal': 'true', tabindex: '-1', 'aria-labelledby': 'dlg-title-0' },
+    rect: { left: 400, top: 250, right: 880, bottom: 600, width: 480, height: 350 },
+    children: [wrapper],
+  })
+  page.append(page.body, appShell, hiddenEarlierDialog, focusTrapAnchor, modal)
+
+  const readOut = page.run({ do: 'read' }) as string
+  assert.match(readOut, /dialog "Shut down project"/)
+  assert.match(readOut, /text "Project ID"/)
+  assert.match(readOut, /button "Cancel"/)
+  assert.match(readOut, /button "Shut down"/)
+  assert.doesNotMatch(readOut, /Background Console Resource Item/)
+
+  const treeOut = page.run({ do: 'read', what: 'all' }) as string
+  assert.match(treeOut, /- dialog "Shut down project"/)
+  assert.match(treeOut, /Enter the project ID to shut down\./)
+  assert.match(treeOut, /text "Project ID"/)
+  assert.match(treeOut, /button "Shut down"/)
+
+  // `within: "[role=dialog]"` skips the earlier display:none dialog and reads the open one.
+  const withinOut = page.run({ do: 'read', within: '[role=dialog]' }) as string
+  assert.match(withinOut, /button "Shut down"/)
+  assert.doesNotMatch(withinOut, /Stale/)
+
+  // Clicking by label resolves the modal button cleanly without colliding with the background "Shut down" button.
+  const pt = JSON.parse(page.run({ do: 'click', on: 'Shut down' }) as string) as [number, number]
+  assert.ok(pt[0] > 0.5 && pt[0] < 0.6, `expected dialog button x, got ${pt[0]}`)
+
+  // Annotated screenshots badge the active modal's controls rather than 150 background buttons.
+  const legend = page.run({ do: '__annotate', show: true }) as string
+  assert.match(legend, /button "Shut down"/)
+  assert.doesNotMatch(legend, /Background Console Resource Item/)
+})
+
+test('Material 3 Shadow DOM <md-dialog> recovers slotted button labels, dialog title, nested shadow inputs, and within:dialog', () => {
+  const page = createTreeFixture('https://example.org/cloudshell')
+  const bgBtn = page.el('button', { text: 'Background Action' })
+
+  const headlineLight = page.el('div', { attrs: { slot: 'headline' }, text: 'Authorize Cloud Shell', children: [page.textNode('Authorize Cloud Shell')] })
+  const descLight = page.el('p', { text: 'Allow Cloud Shell credentials.', children: [page.textNode('Allow Cloud Shell credentials.')] })
+
+  const realInput = page.el('input', { id: 'reason-input', type: 'text', attrs: { 'aria-label': 'Reason' } })
+  const innerField = page.el('md-outlined-field', { children: [realInput] })
+  page.attachShadow(innerField, [page.slot([realInput])])
+  const textField = page.el('md-outlined-text-field', {})
+  page.attachShadow(textField, [innerField])
+  const contentLight = page.el('div', { attrs: { slot: 'content' }, children: [descLight, textField] })
+
+  const makeShadowButton = (label: string) => {
+    const txt = page.textNode(label)
+    const host = page.el('md-filled-button', { children: [txt] })
+    // Mirror real WebKit: inner shadow <button> wrapping <slot> has empty innerText & textContent.
+    const btn = page.el('button', { innerText: '', textContent: '', children: [page.slot([txt])] })
+    page.attachShadow(host, [btn])
+    return host
+  }
+  const cancelHost = makeShadowButton('Cancel')
+  const authHost = makeShadowButton('Authorize')
+  const actionsLight = page.el('div', { attrs: { slot: 'actions' }, children: [cancelHost, authHost] })
+
+  const mdDialog = page.el('md-dialog', {
+    id: 'm3-dlg',
+    style: { display: 'contents' },
+    children: [headlineLight, contentLight, actionsLight],
+  })
+  const styleEl = page.el('style', { text: 'dialog { border-radius: 28px; }' })
+  const headlineWrap = page.el('div', { id: 'hl', innerText: '', textContent: '', children: [page.slot([headlineLight], 'headline')] })
+  const scroller = page.el('div', { attrs: { tabindex: '0' }, children: [page.slot([contentLight], 'content')] })
+  const actionsWrap = page.el('div', { children: [page.slot([actionsLight], 'actions')] })
+  const shadowDialog = page.el('dialog', {
+    id: 'inner-dlg',
+    open: true,
+    isModal: true,
+    attrs: { open: '', 'aria-labelledby': 'hl' },
+    children: [headlineWrap, scroller, actionsWrap],
+  })
+  page.attachShadow(mdDialog, [styleEl, shadowDialog])
+  page.append(page.body, bgBtn, mdDialog)
+
+  const readOut = page.run({ do: 'read' }) as string
+  assert.match(readOut, /dialog "Authorize Cloud Shell"/)
+  assert.match(readOut, /text "Reason"/)
+  assert.match(readOut, /button "Cancel"/)
+  assert.match(readOut, /button "Authorize"/)
+  assert.doesNotMatch(readOut, /Background Action/)
+
+  const treeOut = page.run({ do: 'read', what: 'all' }) as string
+  assert.match(treeOut, /- dialog "Authorize Cloud Shell"/)
+  assert.match(treeOut, /Allow Cloud Shell credentials\./)
+  assert.match(treeOut, /text "Reason"/)
+  assert.match(treeOut, /button "Authorize"/)
+
+  const textOut = page.run({ do: 'read', what: 'text' }) as string
+  assert.match(textOut, /Authorize Cloud Shell/)
+  assert.match(textOut, /Allow Cloud Shell credentials\./)
+  assert.doesNotMatch(textOut, /border-radius/)
+
+  const withinOut = page.run({ do: 'read', within: 'dialog' }) as string
+  assert.match(withinOut, /button "Authorize"/)
+})
+
+test('non-modal dialog under visibility:hidden wrapper is hoisted ahead of large page content and zero-area modal placeholders are ignored', () => {
+  const page = createTreeFixture('https://example.org/nonmodal')
+  const zeroAreaPlaceholder = page.el('div', {
+    attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Collapsed placeholder' },
+    rect: { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 },
+  })
+  const bgButtons = Array.from({ length: 220 }, (_, i) =>
+    page.el('button', { text: `Page Nav Control ${i} descriptive padding label` }),
+  )
+  const visInner = page.el('div', {
+    attrs: { role: 'dialog', 'aria-label': 'Verify Access' },
+    style: { visibility: 'visible' },
+    children: [page.el('button', { text: 'Continue Verification' })],
+  })
+  const visOuter = page.el('div', {
+    style: { visibility: 'hidden' },
+    children: [page.textNode('Hidden wrapper secret'), visInner],
+  })
+  page.append(page.body, zeroAreaPlaceholder, ...bgButtons, visOuter)
+
+  const readOut = page.run({ do: 'read' }) as string
+  assert.match(readOut, /dialog "Verify Access"/)
+  assert.match(readOut, /button "Continue Verification"/)
+  assert.doesNotMatch(readOut, /Collapsed placeholder/)
+
+  const treeOut = page.run({ do: 'read', what: 'all' }) as string
+  assert.match(treeOut, /- dialog "Verify Access"/)
+  assert.match(treeOut, /button "Continue Verification"/)
+  assert.doesNotMatch(treeOut, /Hidden wrapper secret/)
+})

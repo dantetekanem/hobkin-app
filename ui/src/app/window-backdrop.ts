@@ -68,7 +68,7 @@ const PAGE: BackdropPage = {
   },
 }
 
-/** Tells the backdrop now, and again each time the page's background or effective blur changes. Returns what stops it. */
+/** Tells the shell now and whenever its native backing color or blur changes. Returns what stops it. */
 export function followBackdrop(page: BackdropPage, tell: (backdrop: Backdrop) => void): () => void {
   let told: string | null = null
   const check = () => {
@@ -76,7 +76,9 @@ export function followBackdrop(page: BackdropPage, tell: (backdrop: Backdrop) =>
     const backdrop = backdropOf(css)
     if (!backdrop) return
     const effectiveBlur = page.blur ? (backdrop.opacity >= 1 ? 0 : readBackgroundBlur(page.blur())) : undefined
-    const key = `${css}|${effectiveBlur ?? ''}`
+    // Below 100% the shell always paints clear. The page alone paints its tint and opacity, so a slider
+    // drag needn't invalidate the window and reinstall the same desktop blur at every step.
+    const key = backdrop.opacity >= 1 ? `solid:${backdrop.color}` : `clear:${effectiveBlur ?? 'default'}`
     if (key === told) return
     told = key
     tell(effectiveBlur === undefined ? backdrop : { ...backdrop, blur: effectiveBlur })

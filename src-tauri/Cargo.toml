@@ -51,5 +51,8 @@ panic = "unwind"
 objc2 = "0.6"
 # The Mac's own notification permission (037-notifications): asked and read through UNUserNotificationCenter.
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSBundle", "NSError"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std", "NSString", "NSBundle", "NSError",
+    "NSArray", "NSEnumerator", "NSValue", "NSGeometry", "objc2-core-foundation",
+] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "UNUserNotificationCenter", "UNNotificationSettings"] }

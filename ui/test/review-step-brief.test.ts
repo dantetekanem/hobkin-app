@@ -5,10 +5,11 @@ import type { Unit } from '#shared/review/assessment.ts'
 import type { Note } from '#shared/review/notes.ts'
 import { NO_SPEC_NOTICE, type Review, type ReviewNode } from '#shared/review/types.ts'
 import { arrange } from '../src/features/review/graph/arrange.ts'
+import { toStepUnit } from '../src/features/review/reading/model.ts'
 import { pullAssessment, pullReview } from '../src/features/review/sample/pull.ts'
 import { briefOf, closingBrief, openingBrief, PARTS, type BriefPart } from '../src/features/review/story/brief.ts'
 import { testsFor } from '../src/features/review/story/node-tests.ts'
-import { plainSentences, ratingGap, testsWords } from '../src/features/review/story/words.ts'
+import { modelsWords, plainSentences, ratingGap, testsWords } from '../src/features/review/story/words.ts'
 
 const pull = pullReview('pr:hobkin-sample/storefront/482')
 const units = pullAssessment().units!.units
@@ -63,6 +64,29 @@ test('every step card shows its parts in the BRIEF order, and a part with nothin
   assert.ok(cards > 10)
 })
 
+test('the warning says what the evidence misses, not what correctly failed on revert', () => {
+  const first = units[0]!
+  const shown = (unit: Unit) => stepCards(pull, [unit])[0]!.parts
+  const why_level = ['Tests that call it directly fail without the change. No test goes through a request to it.']
+  const direct: Unit = { ...first, level: 'mid', critical: false, why_level,
+    facts: { ...first.facts, proof: { value: 'isolated', evidence: 'unit.rb fails when Delivery#credit? is put back to base; no request reaches it' } },
+    members: [{ name: 'credit?', what: 'Checks for a receipt.' }, { name: 'send', what: 'Sends a message.' }] }
+  const gap = partOf(shown(direct), 'catch')!
+  assert.match(gap.text, /request.*credit\?/)
+  assert.doesNotMatch(gap.text, /fail/)
+  const other = { ...direct, members: [{name: 'send', what: 'Sends a message.'}] }
+  assert.doesNotMatch(partOf(shown(other), 'catch')!.text, /credit\?/, 'an unmatched symbol is not blamed')
+  const high = { ...direct, level: 'high' as const, why_level: ['The balance is debited twice.', ...why_level] }
+  assert.equal(partOf(shown(high), 'catch')?.text, 'The balance is debited twice.')
+  const load: Unit = { ...direct, why_level: ['It takes effect at load, or adds to the schema.'],
+    facts: { ...first.facts, effect: { value: 'load', evidence: 'initializer' }, undo: { value: 'rollback', evidence: 'release' } } }
+  const parts = shown(load)
+  assert.match(partOf(parts, 'catch')!.text, /loads/)
+  assert.equal(partOf(parts, 'catch')!.tone, 'info')
+  assert.deepEqual(toStepUnit(load).why, [partOf(parts, 'catch')!.text], 'the code panel should explain the same rule')
+  assert.doesNotMatch(wordsOf(parts), /schema/)
+})
+
 test('the catch says what could break a part that needs a look, in one line, and how sure joins the proof and the tests', () => {
   const [high, mid, text, report] = stepCards(pull, units).map((card) => card.parts)
 
@@ -77,14 +101,14 @@ test('the catch says what could break a part that needs a look, in one line, and
   assert.equal(partOf(text!, 'catch'), undefined, 'a safe part has none')
 
   // One line of evidence: the proof and the tests together, a failure first to the eye. A press shows the tests.
-  assert.equal(partOf(high!, 'sure')!.text, 'Proven by tests of this code alone · 7 tests, 1 did not run')
+  assert.equal(partOf(high!, 'sure')!.text, 'Proven by tests of this code alone · 7 tests, 1 without a result')
   const failing = partOf(mid!, 'sure')!
   assert.equal(failing.text, 'Proven against stand-ins · 6 tests, 1 fails')
   assert.equal(failing.tone, 'bad')
   assert.equal(failing.list, true)
   assert.ok(failing.whole.startsWith('Proven against stand-ins: '), 'the evidence for the proof in its tooltip')
   const untested = partOf(text!, 'sure')!
-  assert.equal(untested.text, 'Nothing to prove: it does not run')
+  assert.equal(untested.text, 'No runtime proof assigned')
   assert.equal(untested.list, false, 'nothing to press with no tests')
   assert.equal(partOf(report!, 'sure')!.tone, 'quiet', 'a test that did not run is no pass')
 
@@ -112,12 +136,36 @@ const NOTICES = [
 const mids = units.map((unit) => ({ ...unit, level: unit.level === 'safe' ? ('safe' as const) : ('mid' as const) }))
 const passing = (count: number) => Array.from({ length: count }, (): Pick<ReviewNode, 'status'> => ({ status: 'passed' }))
 
+test('passing related tests are not a green check for behavior that was never verified', () => {
+  const content = { kind: 'step' as const, key: 'gap', step: pull.story[1]!, index: 1, total: pull.story.length }
+  const first = units[0]!
+  for (const value of ['none', 'unknown'] as const) {
+    const unit: Unit = { ...first, facts: { ...first.facts, proof: { value, evidence: 'No matching check' } } }
+    const show = (tests: Pick<ReviewNode, 'status'>[]) => partOf(briefOf({
+      content, unit, tests, blind: null, gap: null, models: [], from: false, graph: { nodeOf: new Map(), covers: {} },
+    }), 'sure')!
+    const related = show(passing(11))
+    assert.equal(related.tone, 'quiet')
+    assert.match(related.text, /11 tests pass.*unverified/)
+    assert.equal(show([{ status: 'failed' }]).tone, 'bad')
+  }
+})
+
+test('the step reports incomplete model coverage rather than a universal pass', () => {
+  assert.equal(modelsWords([{ tone: 'ok' }, { tone: 'warn' }]), '1 model incomplete')
+  assert.equal(modelsWords([{ tone: 'warn' }, { tone: 'bad' }]), '1 model fails')
+  const content = { kind: 'step' as const, key: 'first', step: pull.story[1]!, index: 1, total: pull.story.length }
+  const parts = briefOf({ content, unit: units[0], blind: null, gap: null, tests: passing(1), models: [{ tone: 'warn' }],
+    from: false, graph: { nodeOf: new Map(), covers: {} } })
+  assert.equal(partOf(parts, 'sure')?.tone, 'quiet')
+})
+
 test('the opening is the BRIEF of the whole change: what it does, the call, the catch that matters most and how sure', () => {
   const step = { title: 'React Flow 13 migration for the proof and review graphs', text: 'Both canvases pass the app theme through `forceColorMode`. Camera and background code read dimensions and zoom from `useViewportStore`.' }
   const parts = openingBrief({ step, index: 0, total: 12, units: mids, notices: NOTICES, tests: passing(4) })
   assert.deepEqual(names(parts), ['eyebrow', 'claim', 'why', 'catch', 'sure'])
   assert.equal(partOf(parts, 'eyebrow')!.text, 'Step 1 of 12')
-  assert.equal(partOf(parts, 'claim')!.text, 'Safe to merge', 'the call, answer first')
+  assert.equal(partOf(parts, 'claim')!.text, 'No high-risk parts flagged', 'a partial scan is not a merge recommendation')
   assert.equal(partOf(parts, 'why')!.text, 'Both canvases pass the app theme through `forceColorMode`.', 'what it does, in one sentence')
   // A notice that limits how far the review can be trusted is one catch line, in plain words. No other notice shows.
   assert.equal(partOf(parts, 'catch')!.text, 'Callers may be missing: the scan stopped early.')
@@ -165,8 +213,10 @@ test('the closing says what is left, and Submit', () => {
 
 test('how sure says how many of the tests ran in CI rather than here (spec 087)', () => {
   const ci = { place: 'ci' as const, job: 'javascript-tests', url: 'https://github.com/o/r/actions/runs/1/job/7' }
+  assert.equal(testsWords([{ status: undefined }, { status: 'not-run', runnerError: true }]), '1 test in a suite with errors')
+  assert.equal(testsWords([{ status: 'passed' }, { status: 'not-run', runnerError: true }, { status: 'not-run' }]), '3 tests, 1 in suites with errors, 1 without a result')
   assert.equal(testsWords([{ status: 'passed', ranIn: ci }]), '1 test passes in CI')
   assert.equal(testsWords([{ status: 'failed', ranIn: ci }]), '1 test fails in CI')
   assert.equal(testsWords([{ status: 'passed' }, { status: 'passed', ranIn: ci }, { status: 'passed', ranIn: ci }]), '3 tests pass, 2 in CI')
-  assert.equal(testsWords([{ status: 'passed' }, { status: 'failed', ranIn: ci }, { status: 'not-run' }]), '3 tests, 1 fails, 1 did not run, 1 in CI')
+  assert.equal(testsWords([{ status: 'passed' }, { status: 'failed', ranIn: ci }, { status: 'not-run' }]), '3 tests, 1 fails, 1 without a result, 1 in CI')
 })

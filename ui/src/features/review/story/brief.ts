@@ -16,7 +16,7 @@ import { KIND, statusOf } from '../graph/kinds.tsx'
 import { secondReader, unitMark } from '../reading/model.ts'
 import { NO_TEST } from './node-tests.ts'
 import type { CardContent } from './StepCard.tsx'
-import { catchOf, changeCall, isBlindNote, modelsWords, plainSentences, proofShort, proofWords, reachWords, testsWords, tldrOf, trustCatch, watchWords } from './words.ts'
+import { catchOf, changeCall, isBlindNote, modelsWords, plainSentences, proofShort, proofWords, reachWords, riskReasons, startupOnly, testsWords, tldrOf, trustCatch, watchWords } from './words.ts'
 
 /** The parts of every card, in the one order they always come in. */
 export const PARTS = ['eyebrow', 'claim', 'from', 'why', 'catch', 'sure', 'todo', 'more'] as const
@@ -51,7 +51,7 @@ export interface CatchPart {
   part: 'catch'
   text: string
   whole: string
-  tone: 'bad' | 'warn'
+  tone: 'bad' | 'warn' | 'info'
 }
 /** How sure: the proof and the tests on one line, the evidence in its tooltip. `list`: a press shows the tests. */
 export interface SurePart {
@@ -103,8 +103,6 @@ const RANK: Record<Level, number> = { high: 0, mid: 1, safe: 2 }
 
 const counted = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 const stopless = (words: string) => words.trim().replace(/\.+$/, '')
-/** Every reason a part has its level, in plain words. */
-const reasonsOf = (unit: Pick<Unit, 'why_level'>) => unit.why_level.map((reason) => plainSentences(reason).join(' ')).filter(Boolean)
 
 type Parts = { [Name in BriefPart['part']]?: Extract<BriefPart, { part: Name }> | null }
 /** The parts that have something to say, in the one order. */
@@ -125,7 +123,7 @@ function toneOf(tests: readonly Pick<ReviewNode, 'status'>[], models: readonly {
   const failing = tests.some((test) => test.status === 'failed') || models.some((model) => model.tone === 'bad')
   if (failing) return 'bad'
   const allPass = tests.length > 0 && tests.every((test) => test.status === 'passed' || test.status === 'proves-change')
-  return allPass ? 'ok' : 'quiet'
+  return allPass && models.every((model) => model.tone === 'ok') ? 'ok' : 'quiet'
 }
 
 export interface StepBriefInput {
@@ -153,7 +151,7 @@ function subjectOf(content: CardContent) {
   if (content.kind === 'step') {
     const { step, index, total } = content
     return {
-      place: `Step ${index + 1} of ${total}`,
+      place: content.backTo != null ? 'Additional topic' : `Step ${index + 1} of ${total}`,
       title: step.title,
       text: step.text,
       level: step.level,
@@ -211,7 +209,7 @@ const claimOf = (text: string): ClaimPart | null => (text ? { part: 'claim', tex
 function stepCatch(unit: Unit): CatchPart | null {
   const text = catchOf(unit)
   if (!text) return null
-  return { part: 'catch', text, whole: reasonsOf(unit).join(' '), tone: unit.level === 'high' ? 'bad' : 'warn' }
+  return { part: 'catch', text, whole: riskReasons(unit).join(' '), tone: unit.level === 'high' ? 'bad' : startupOnly(unit) ? 'info' : 'warn' }
 }
 
 /**
@@ -223,20 +221,24 @@ function sureOf(unit: Unit | undefined, gap: string | null, tests: StepBriefInpu
   const proof = unit ? proofShort(unit.facts) : gap ? stopless(gap) : null
   const tested = testsWords(tests) ?? (unit ? null : stopless(NO_TEST))
   const evidence = [tested, modelsWords(models)].filter((words): words is string => words != null)
-  const text = [proof, ...evidence].filter((words): words is string => words != null).join(' · ')
+  const tone = toneOf(tests, models)
+  const unverified = tone === 'ok' && (unit?.facts.proof.value === 'none' || unit?.facts.proof.value === 'unknown')
+  const text = unverified
+    ? [...evidence, 'This behavior is still unverified'].join(' · ')
+    : [proof, ...evidence].filter((words): words is string => words != null).join(' · ')
   const whole = unit ? [proofWords(unit.facts), ...evidence.map((words) => `${words}.`)].join(' ') : `${text}.`
   return {
     part: 'sure',
     text,
     whole,
-    tone: toneOf(tests, models),
+    tone: unverified ? 'quiet' : tone,
     list: tests.length > 0 || models.length > 0,
   }
 }
 
 /** What "Read more" keeps for a step the change review told. Its questions and its proof are on the card already. */
 function unitMore(unit: Unit): ReadMore {
-  const reasons = reasonsOf(unit).slice(0, MOST)
+  const reasons = riskReasons(unit).slice(0, MOST)
   const levelTitle = unit.level === 'safe' ? 'Why it is safe' : `Why it is ${unit.level === 'high' ? 'high' : 'mid'} risk`
   const members = unit.members ?? []
   return {
@@ -283,7 +285,7 @@ export interface OpeningInput {
 }
 
 /**
- * The opening, the BRIEF of the whole change: the call first ("Safe to merge" or "2 parts need you"), what the change
+ * Fallback opening on a graph card: what the risk assessment flagged, what the change
  * does in one sentence, the one catch that matters most, and how its tests went. No title again, no count of files and
  * lines, which the panel's header has, and none of the scanner's notices, which are hobkin's limits: a notice that
  * limits how far the review can be trusted is said as the catch, unless a part can break.
@@ -317,7 +319,7 @@ function changeCatch(units: readonly Unit[], notices: readonly string[]): CatchP
   const named = (unit: Unit): CatchPart => ({
     part: 'catch',
     text: unit.title,
-    whole: [`${stopless(unit.title)}.`, ...reasonsOf(unit)].join(' '),
+    whole: [`${stopless(unit.title)}.`, ...riskReasons(unit)].join(' '),
     tone: unit.level === 'high' ? 'bad' : 'warn',
   })
   if (worst?.level === 'high') return named(worst)

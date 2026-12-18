@@ -274,6 +274,7 @@ fn create_canvas_window<R: Runtime>(
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
         .visible(false)
         .focused(false)
+        .focusable(false)
         .skip_taskbar(true)
         .decorations(false)
         .shadow(false)
@@ -311,7 +312,10 @@ fn create_canvas_window<R: Runtime>(
         .on_download(|view, event| super::download::allow(&view, event));
 
     match builder.build().map_err(text) {
-        Ok(win) => Ok(win),
+        Ok(win) => {
+            super::background_window::activate(&win, DEFAULT_WIDTH, DEFAULT_HEIGHT);
+            Ok(win)
+        }
         Err(err) => {
             nav.clear_pending_navigation(Some(seq));
             Err(err)
@@ -340,6 +344,7 @@ fn create_routine_window<R: Runtime>(
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
         .visible(false)
         .focused(false)
+        .focusable(false)
         .skip_taskbar(true)
         .decorations(false)
         .shadow(false)
@@ -375,7 +380,10 @@ fn create_routine_window<R: Runtime>(
         .on_download(|_, _| false);
 
     match builder.build().map_err(text) {
-        Ok(win) => Ok(win),
+        Ok(win) => {
+            super::background_window::activate(&win, DEFAULT_WIDTH, DEFAULT_HEIGHT);
+            Ok(win)
+        }
         Err(err) => {
             nav.clear_pending_navigation(Some(seq));
             Err(err)
@@ -536,6 +544,8 @@ async fn execute_background_action<R: Runtime>(
         }
         _ => {}
     }
+
+    super::background_window::ensure_active(win, DEFAULT_WIDTH, DEFAULT_HEIGHT);
 
     #[cfg(target_os = "macos")]
     if batch_mode {
@@ -878,6 +888,7 @@ pub async fn browser_routine_step<R: Runtime>(
             };
             let (win, nav) = if let Some((stored_label, nav)) = existing {
                 if let Some(win) = app.get_webview_window(&stored_label) {
+                    super::background_window::ensure_active(&win, DEFAULT_WIDTH, DEFAULT_HEIGHT);
                     let prev = read(win.as_ref()).map(|s| s.url);
                     let seq = nav.begin_navigation(prev);
                     if let Err(err) = win.navigate(parsed).map_err(text) {
@@ -949,9 +960,11 @@ pub async fn browser_routine_step<R: Runtime>(
                 .map(|s| s.url)
                 .filter(|u| !u.is_empty())
                 .unwrap_or_else(|| "the page".into());
+            let _ = win.set_focusable(true);
             let _ = win.set_decorations(true);
             let _ = win.set_skip_taskbar(false);
             let _ = win.set_title("Hobkin Routine — Verification Needed");
+            super::background_window::restore_for_handoff(&win);
             win.show().map_err(text)?;
             let _ = win.set_focus();
             Ok(RoutineStepResult {
@@ -971,6 +984,7 @@ pub async fn browser_routine_step<R: Runtime>(
             let win = app
                 .get_webview_window(&stored_label)
                 .ok_or_else(|| "The routine browser is no longer open.".to_string())?;
+            super::background_window::ensure_active(&win, DEFAULT_WIDTH, DEFAULT_HEIGHT);
             let (shown, _) =
                 ready_background(&app, &win, &nav, true, Some(stored_origins.clone())).await?;
             #[cfg(target_os = "macos")]

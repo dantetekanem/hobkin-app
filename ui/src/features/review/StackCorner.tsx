@@ -20,7 +20,8 @@ export function StackCorner({ review, preparation, live, action }: { review: Rev
   const merged = preparation?.landing?.state === 'merged'
   const button = stackButton({ merged, busy, lines: review.change.additions + review.change.deletions })
   const code = useRefreshCode(review.id, live)
-  const stale = refreshCodeButton({ merged, busy: code.busy, code: preparation?.code })
+  // Conflict recovery lives beside the conflict. The older shortcut starts a merge-only agent.
+  const stale = refreshCodeButton({ merged, busy: code.busy, code: preparation?.code?.conflict ? undefined : preparation?.code })
   return (
     <>
       {error || code.error ? (

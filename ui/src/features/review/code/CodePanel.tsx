@@ -11,18 +11,19 @@ import { cn } from '@/lib/utils.ts'
 import { useTimings } from '../dev/dev.ts'
 import { KIND } from '../graph/kinds.tsx'
 import type { AskCommand } from '../panel/ask.ts'
+import { briefSource } from '../panel/brief.ts'
+import { currentRule } from '../panel/defense.ts'
 import { useAskHobkin } from '../panel/use-ask.ts'
 import { toStepUnit, unitInFocus } from '../reading/model.ts'
 import { reviewMemory, useReduced, useReviewMemory, useRig, useSession, useSessionStore, useSource } from '../state/context.tsx'
+import { clampShare, codeShare, PANEL_SHARE } from '../state/look.ts'
 import { DiffView, type DiffViewHandle, type LineLink, type LineMark } from './DiffView.tsx'
 import type { Emphasis } from './diff-rows.ts'
 import { Explanation, type ExplainedUnit } from './Explanation.tsx'
 import { connectedLines } from './links.ts'
+import { matchesTest, ruleEvidence, testEvidence } from './test-evidence.ts'
 
-/** The share of the window's height the panel may take. */
-export const PANEL_SHARE = { initial: 0.3, min: 0.2, max: 0.7, step: 0.05 }
-
-export const clampShare = (share: number) => Math.min(PANEL_SHARE.max, Math.max(PANEL_SHARE.min, share))
+export { clampShare, PANEL_SHARE }
 
 /** Narrower than this, the explanation and the code are two tabs instead of two columns. */
 const SPLIT_WIDTH = 760
@@ -86,6 +87,8 @@ export function CodePanel({ height, windowHeight, units, ask }: {
   const review = useSession((session) => session.review)
   const focus = useSession((session) => session.focus)
   const code = useSession((session) => session.code)
+  const codeAt = useSession((session) => session.codeAt)
+  const groups = useSession((session) => session.view.groups)
   const nodeOf = useSession((session) => session.nodeOf)
   const edges = useSession((session) => session.view.edges)
   const split = useReviewMemory((memory) => memory.splitDiff)
@@ -95,7 +98,9 @@ export function CodePanel({ height, windowHeight, units, ask }: {
   const stepUnit = useSession((session) => session.view.story[session.story.step]?.unit)
   const diffView = useRef<DiffViewHandle>(null)
   const sheet = useRef<HTMLElement>(null)
-  const [narrow, setNarrow] = useState(false)
+  const alongside = useSession(briefSource) === 'alongside'
+  const [small, setNarrow] = useState(false)
+  const narrow = small && !alongside
   const [tab, setTab] = useState<'explain' | 'code'>('explain')
   const [dragging, setDragging] = useState(false)
   // The panel keeps what it showed while it slides away.
@@ -115,9 +120,18 @@ export function CodePanel({ height, windowHeight, units, ask }: {
     tabs.find((tab) => tab.node.id === shownCode && (picked?.fileId ?? fileOf[tab.node.id] ?? tab.fileId) === tab.fileId) ??
     tabs.find((tab) => tab.node.id === shownCode) ?? tabs[0]
 
-  // What the change review says about this code: the unit of the node shown, else the unit the step tells, else the
-  // most worrying unit of what is in focus.
+  const path = review.files.find((entry) => entry.id === active?.fileId)
+  const evidence = useMemo(() => active && path && !groups[active.node.id] ? testEvidence(active.node, path, review.observations) : null, [active, groups, path, review.observations])
+  const earlier = useSession(session => session.walk.lesson?.earlier?.fact)
+  const rule = useMemo(() => {
+    if (!active || !path) return null
+    const fact = earlier?.node === active.node.id ? earlier : review.story.length === 1 ? currentRule(review, active.node) : undefined
+    return fact ? ruleEvidence(active.node, path, fact) : null
+  }, [active, path, earlier, review])
+  const citation = evidence ?? rule
+  // A test can be opened from an unrelated step. Only the test itself can explain its result.
   const unit = useMemo<ExplainedUnit | undefined>(() => {
+    if (active?.node.kind === 'test') return undefined
     const focused = focus.map((id) => nodeOf.get(id)).filter((node): node is ReviewNode => node != null)
     const found = unitInFocus(units, active ? [active.node] : [], null) ?? units?.find((entry) => entry.id === stepUnit) ?? unitInFocus(units, focused, pointed)
     return found ? { ...toStepUnit(found), what: found.what, where: found.where } : undefined
@@ -156,7 +170,7 @@ export function CodePanel({ height, windowHeight, units, ask }: {
     if (visible !== onScreen) setOnScreen(visible)
   })
 
-  const drawnHeight = height || Math.round(clampShare(reviewMemory.getState().panelShare ?? PANEL_SHARE.initial) * windowHeight)
+  const drawnHeight = height || Math.round(codeShare(reviewMemory.getState().panelShare, active?.node) * windowHeight)
   const transform = useTransform(() => `translateY(${Math.max(0, drawnHeight - rig.panel.get())}px)`)
   // The steps panel is full height on the left, so the code starts where it ends, and follows it as it tucks away. The
   // proof beside the graph is full height on the right, so the code ends where it starts.
@@ -166,18 +180,21 @@ export function CodePanel({ height, windowHeight, units, ask }: {
   // The file's two sides come from the source. The review file itself holds no code.
   const [files, setFiles] = useState<Record<string, ReviewFileContents | { failed: string }>>({})
   const fileId = active?.fileId
+  const fileKey = JSON.stringify([review.id, review.change.item, review.change.head, review.snapshot, fileId])
   useEffect(() => {
-    if (!fileId || files[fileId]) return
+    if (!fileId || files[fileKey]) return
     let current = true
     source.getFile(review.id, fileId).then(
-      (file) => current && setFiles((before) => ({ ...before, [fileId]: file })),
-      (error: unknown) => current && setFiles((before) => ({ ...before, [fileId]: { failed: error instanceof Error ? error.message : 'The file did not load.' } })),
+      (file) => current && setFiles((before) => ({ ...before, [fileKey]: file })),
+      (error: unknown) => current && setFiles((before) => ({ ...before, [fileKey]: { failed: error instanceof Error ? error.message : 'The file did not load.' } })),
     )
     return () => {
       current = false
     }
-  }, [fileId, files, review.id, source])
-  const file = fileId ? files[fileId] : undefined
+  }, [fileId, fileKey, files, review.id, source])
+  const read = files[fileKey]
+  const file = useMemo(() => citation && read && !('failed' in read) && !matchesTest(read, citation)
+    ? { failed: evidence ? 'The source no longer matches this test.' : 'The source no longer matches the cited rule.' } : read, [read, citation, evidence])
 
   const emphasis = useMemo<Emphasis[]>(
     () => (active ? active.node.anchors.filter((anchor) => anchor.fileId === active.fileId).map(({ side, startLine, endLine }) => ({ side, startLine, endLine })) : []),
@@ -186,6 +203,10 @@ export function CodePanel({ height, windowHeight, units, ask }: {
 
   // Lines selected for a note, and the lines of this file that already carry notes.
   const selection = useMemo<Emphasis | null>(() => (picked && picked.fileId === fileId ? { side: picked.side, startLine: picked.startLine, endLine: picked.endLine } : null), [fileId, picked])
+  // On narrow panels the first view of a case must include its source, not just the explanation tab.
+  useLayoutEffect(() => {
+    if (open && citation) setTab('code')
+  }, [open, codeAt, citation])
   // An external line selection may be in a different file or below the opening scroll position. Keep it visible.
   useEffect(() => {
     if (selection && open && narrow) setTab('code')
@@ -241,7 +262,7 @@ export function CodePanel({ height, windowHeight, units, ask }: {
         else if (view && view.blocks() > 1) view.toEdgeBlock(by === 1 ? 'first' : 'last')
         return true
       }
-      const share = reviewMemory.getState().panelShare ?? PANEL_SHARE.initial
+      const share = codeShare(reviewMemory.getState().panelShare, active?.node)
       switch (key.toLowerCase()) {
         // V for the view in one column or two. S is the steps panel's.
         case 'v':
@@ -283,11 +304,10 @@ export function CodePanel({ height, windowHeight, units, ask }: {
 
   const recordFirstLines = useMemo(() => (ms: number) => useTimings.getState().record('First lines', ms), [])
   const { icon: Icon } = active ? KIND[active.node.kind] : KIND.code
-  const path = review.files.find((entry) => entry.id === active?.fileId)
 
   const explanation = (
-    <div className="rv-explain rv-scroll h-full min-h-0 overflow-y-auto px-4 py-3.5" data-rv-code tabIndex={-1}>
-      <Explanation unit={unit} node={active?.node} ask={askAbout} />
+    <div key={shownCode} className="rv-explain rv-scroll h-full min-h-0 overflow-y-auto px-4 py-3.5" data-rv-code tabIndex={-1}>
+      <Explanation unit={unit} node={active?.node} evidence={evidence} previous={rule} ask={askAbout} />
     </div>
   )
   const diff = (
@@ -297,7 +317,7 @@ export function CodePanel({ height, windowHeight, units, ask }: {
       ) : 'failed' in file ? (
         <p className="dv-note px-4 py-5 font-sans text-[14px] opacity-70">{file.failed}</p>
       ) : (
-        <DiffView key={file.fileId} ref={diffView} file={file} emphasis={emphasis} split={split} selection={selection} onSelect={onSelect} marks={marks} links={links} onFirstLines={recordFirstLines} />
+        <DiffView key={citation ? `${fileKey}:${codeAt}` : fileKey} ref={diffView} file={file} emphasis={emphasis} lineTag={citation?.tag} split={split} selection={selection} onSelect={onSelect} marks={marks} links={links} onFirstLines={recordFirstLines} />
       )}
     </div>
   )
@@ -331,7 +351,7 @@ export function CodePanel({ height, windowHeight, units, ask }: {
         }}
         onPointerUp={() => setDragging(false)}
         onPointerCancel={() => setDragging(false)}
-        onDoubleClick={() => resize(PANEL_SHARE.initial)}
+        onDoubleClick={() => resize(codeShare(null, active?.node))}
       >
         <span className="mt-[9px] h-1 w-10 rounded-full bg-[color-mix(in_oklab,var(--hb-code-text)_26%,transparent)] transition-[background-color,transform] duration-[160ms] ease-[var(--ease-out)] group-hover:scale-x-125 group-hover:bg-[color-mix(in_oklab,var(--hb-code-text)_50%,transparent)] group-active:scale-x-125" />
       </div>
@@ -381,8 +401,8 @@ export function CodePanel({ height, windowHeight, units, ask }: {
             {active?.node.title}
           </span>
         )}
-        <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] opacity-70" title={path?.path}>
-          {path?.oldPath && path.oldPath !== path.path ? `${path.oldPath} → ${path.path}` : path?.path}
+        <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] opacity-70" title={citation?.location ?? path?.path}>
+          {citation?.location ?? (path?.oldPath && path.oldPath !== path.path ? `${path.oldPath} → ${path.path}` : path?.path)}
         </span>
         {active?.node.stats && active.node.kind !== 'criterion' && active.node.kind !== 'context' ? (
           <span className="shrink-0 font-mono text-[12.5px]">
@@ -400,7 +420,9 @@ export function CodePanel({ height, windowHeight, units, ask }: {
         </PanelButton>
       </header>
 
-      {narrow ? (
+      {alongside ? (
+        <div className="min-h-0 flex-1">{diff}</div>
+      ) : narrow ? (
         <div className="min-h-0 flex-1">{tab === 'explain' ? explanation : diff}</div>
       ) : (
         <div className="grid min-h-0 flex-1 grid-cols-[minmax(300px,36%)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">

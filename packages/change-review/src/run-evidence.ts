@@ -1,8 +1,18 @@
 import type { TestRun, TestRunOutcome } from './types.ts'
 
+const MINITEST_TOTALS = /^\s*(\d+) (?:runs|tests), \d+ assertions?, (\d+) failures?, (\d+) errors?, (\d+) skips?\s*$/m
+
+/** Older Minitest receipts combined E and F. Only an unambiguous error-only report distinguishes them after the fact. */
+export function errorOnlyCount(tail: string): number | undefined {
+  const reports = [...tail.replace(/\x1b\[[\d;]*m/g, '').matchAll(new RegExp(MINITEST_TOTALS, 'gm'))]
+  if (reports.length !== 1) return undefined
+  const [, total, failures, errors, skipped] = reports[0]!.map(Number)
+  return failures === 0 && errors > 0 && Number.isSafeInteger(total) && errors + skipped <= total ? errors : undefined
+}
+
 /** Read the runner's counts, never the number of paths on the command line. */
 function counts(output: string): { passed: number; failed: number; skipped: number } | null {
-  const rails = /^\s*(\d+) (?:runs|tests), \d+ assertions?, (\d+) failures?, (\d+) errors?, (\d+) skips?\s*$/m.exec(output)
+  const rails = MINITEST_TOTALS.exec(output)
   const rspec = /^\s*(\d+) examples?, (\d+) failures?(?:, (\d+) pending)?\s*$/m.exec(output)
   if (rails || rspec) {
     const m = (rails ?? rspec)!

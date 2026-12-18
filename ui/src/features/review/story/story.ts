@@ -7,8 +7,10 @@ import { focusLevels } from '../graph/levels.ts'
 import type { StoredProgress } from '../state/memory.ts'
 
 export interface StoryState {
-  /** Index of the current step. Off the path, this is the step to come back to. */
+  /** Index in the full catalogue, including named topics outside the guide. */
   step: number
+  /** Only while reading an additional topic: the guided stop to return to, by stable id. */
+  returnTo?: string
   /** Visible step ids for the pager, in visit order. */
   seen: string[]
   /** Stable constituent ids for persistence; an older kept place may only have `seen`. */
@@ -67,7 +69,8 @@ export function focusOf(review: Story, state: StoryState): string[] {
 
 /** True when the reviewer is looking at something other than the current step: "Back to step N" is offered. */
 export function offPath(review: Story, state: StoryState): boolean {
-  return state.detour != null || state.group != null || (state.whole && besideOf(review, state.step).length > 0)
+  const opening = state.step === 0 && review.story[0]?.kind === 'outcome'
+  return state.returnTo != null || state.detour != null || state.group != null || (state.whole && (opening || besideOf(review, state.step).length > 0))
 }
 
 /**
@@ -177,12 +180,12 @@ export function leaveFocus(_review: Story, state: StoryState): StoryState {
   return { ...state, detour: null, group: null, whole: true }
 }
 
-export function progressOf(review: Story, state: StoryState): StoredProgress {
+export function progressOf(review: Story, state: StoryState, walk = { steps: review.story, index: state.step }): StoredProgress {
   return {
-    step: review.story[state.step]?.id ?? '',
+    step: walk.steps[walk.index]?.id ?? '',
     seen: state.reviewedStepIds ?? state.seen,
     revealed: state.revealed,
-    ...(review.story[state.step] ? { currentStep: state.step + 1 } : {}),
-    totalSteps: review.story.length,
+    ...(walk.steps[walk.index] ? { currentStep: walk.index + 1 } : {}),
+    totalSteps: walk.steps.length,
   }
 }

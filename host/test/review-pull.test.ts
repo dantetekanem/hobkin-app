@@ -125,7 +125,10 @@ function fakeEngine({ fail = false } = {}) {
     const node = { critical: false, level: { current: 'high' } }
     // The test passed at head and failed with the total put back: it proves the change.
     const ran = [
-      { kind: 'baseline', tests: ['test/models/cart_test.rb'], failed: [], exit_code: 0, outcome: 'passed' },
+      {
+        kind: 'baseline', tests: ['test/models/cart_test.rb'], failed: [], exit_code: 0, outcome: 'passed',
+        cases: [{ path: 'test/models/cart_test.rb', name: 'total is rounded', status: 'passed' }],
+      },
       { kind: 'baseline', tests: ['test/integration/shop_test.rb'], failed: [], exit_code: 1, outcome: 'setup-failed', not_run: 'Missing rack-3.2.9.' },
       { kind: 'revert', node: 'n1', tests: ['test/models/cart_test.rb'], failed: ['test/models/cart_test.rb'], failed_at: [{ path: 'test/models/cart_test.rb', line: 3 }] },
     ]

@@ -281,12 +281,12 @@ export function zonesOf(review: Pick<Review, 'nodes' | 'edges' | 'zones'>, drawn
 
 const some = (count: number, one: string, many: string) => `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`
 
-/** What a zone holds, in a few words: "3 subjects · 1 needs you · 2 changed · 7 tests", or "Unchanged". */
+/** What a zone holds, in a few words: "3 subjects · 1 flagged · 2 changed · 7 tests", or "Unchanged". */
 export function zoneWords(zone: Pick<GraphZone, 'counts' | 'subjects' | 'tests'>): string {
   const { changed, needsYou, tests } = zone.counts
   const parts = [
     zone.subjects > 1 ? some(zone.subjects, 'subject', 'subjects') : '',
-    needsYou > 0 ? `${needsYou.toLocaleString('en-US')} ${needsYou === 1 ? 'needs' : 'need'} you` : '',
+    needsYou > 0 ? `${needsYou.toLocaleString('en-US')} flagged` : '',
     changed > 0 && !zone.tests ? `${changed.toLocaleString('en-US')} changed` : '',
     tests > 0 ? some(tests, 'test', 'tests') : '',
   ].filter(Boolean)

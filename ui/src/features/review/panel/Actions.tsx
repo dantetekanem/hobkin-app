@@ -44,33 +44,34 @@ export function Actions({ layout = 'panel', ...props }: VerdictProps & {
   const line = layout === 'line'
   const size = line ? 'h-8 text-[13px]' : 'h-9 text-[14px]'
   return (
-    <section ref={section} aria-label="Verdict" data-rv-submit className="flex min-w-0 items-center gap-1.5">
+    <section ref={section} aria-label="Verdict" data-rv-submit className={cn('flex min-w-0 items-center gap-1.5', !line && 'flex-wrap')}>
       {landing?.state === 'merged' ? (
         <p className={cn('flex min-w-0 items-center gap-2 px-1 font-heading font-semibold', line ? 'text-[13px] whitespace-nowrap' : 'flex-1 text-[14px] leading-snug text-pretty')}>
           <CircleCheck aria-hidden="true" className="size-4 shrink-0 text-ok-fg" />
           <span className="min-w-0">{mergedWords(landing)}</span>
         </p>
       ) : (
-        <Button data-stop data-submit variant="default" className={cn(size, 'justify-between gap-2 rounded-full px-3 font-semibold', !line && 'flex-1')} onClick={() => open(null)}>
+        <Button data-stop data-submit={props.verdict ? '' : undefined} aria-keyshortcuts="S" variant="default" className={cn(size, 'justify-between gap-2 rounded-full px-3 font-semibold', !line && 'flex-1')} onClick={() => open(null)}>
           <span className="inline-flex items-center gap-1.5">Review actions <CornerDownLeft aria-hidden="true" className="size-3.5" /></span>
           <Kbd className="bg-primary-foreground/15 text-primary-foreground">S</Kbd>
         </Button>
       )}
-      <Button
-        data-stop
-        data-discuss
-        variant="outline"
-        className={cn(size, 'justify-between gap-2 rounded-full px-3 font-semibold')}
-        title={props.ask ? 'Open the review’s agent beside the review, with the questions that wait' : 'Hobkin is not connected here.'}
-        disabled={!props.ask}
-        onClick={(event) => event.currentTarget.dispatchEvent(new CustomEvent('rv-discuss', { bubbles: true }))}
-      >
-        <span>
-          Discuss
-          {questions > 0 ? <span className="ml-1.5 tabular-nums">{questions}</span> : null}
-        </span>
-        <Kbd>⌘D</Kbd>
-      </Button>
+      {props.ask ? (
+        <Button
+          data-stop
+          data-discuss
+          variant="outline"
+          className={cn(size, 'justify-between gap-2 rounded-full px-3 font-semibold')}
+          title="Open the review’s agent beside the review, with the questions that wait"
+          onClick={(event) => event.currentTarget.dispatchEvent(new CustomEvent('rv-discuss', { bubbles: true }))}
+        >
+          <span>
+            Discuss
+            {questions > 0 ? <span className="ml-1.5 tabular-nums">{questions}</span> : null}
+          </span>
+          <Kbd>⌘D</Kbd>
+        </Button>
+      ) : null}
       {asked && over ? createPortal(<Submit {...props} asked={asked} onClose={() => setAsked(null)} />, over) : null}
     </section>
   )

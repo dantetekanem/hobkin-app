@@ -6,7 +6,10 @@
  * were made at, and who made them: the change review, or hobkin's own scored run. Read without trust, so a window can
  * take them from any host.
  */
+import { MAX_REQUIREMENTS, requirementWindow } from '../../packages/change-review/src/decision.ts'
 import { cleanProse } from './prose.ts'
+
+export { MAX_REQUIREMENTS }
 
 /** The five questions, in the order hobkin asks them (`CRITERIA` in hobkin's `classified.mjs`). */
 export const NEED_NAMES = ['coverage', 'proof', 'safety', 'visibility', 'rollback'] as const
@@ -38,6 +41,8 @@ export interface ProofDecision {
   proof: ProofState
   eligibility: EligibilityState
   requirements: DecisionRequirement[]
+  /** Full count before limiting details; absent on older decisions and small lists. */
+  requirementCount?: number
   evidenceIds: string[]
   blockingReasons: string[]
   nextAction: string | null
@@ -94,7 +99,6 @@ const PROOF_STATES: readonly ProofState[] = ['demonstrated', 'missing', 'contrad
 const ELIGIBILITY_STATES: readonly EligibilityState[] = ['eligible', 'held']
 const REQUIREMENT_STATES: readonly DecisionRequirement['state'][] = ['proven', 'missing', 'contradicted', 'unknown']
 const MAX_FACTS = 64
-const MAX_REQUIREMENTS = 100
 const MAX_EVIDENCE_IDS = 200
 const MAX_BLOCKING_REASONS = 100
 
@@ -171,11 +175,14 @@ function decisionOf(value: unknown, expectedHead: string): ProofDecision | undef
   if (sent.nextAction !== null && typeof sent.nextAction !== 'string') return undefined
 
   const requirements: DecisionRequirement[] = []
-  for (const item of sent.requirements.slice(0, MAX_REQUIREMENTS)) {
+  for (const item of requirementWindow(sent.requirements)) {
     const parsed = requirementOf(item)
     if (!parsed) return undefined
     requirements.push(parsed)
   }
+  // A list of exactly 100 from an older host may be a prefix; don't claim we know its total.
+  const total = typeof sent.requirementCount === 'number' && Number.isSafeInteger(sent.requirementCount) && sent.requirementCount >= sent.requirements.length
+    ? sent.requirementCount : sent.requirements.length > MAX_REQUIREMENTS ? sent.requirements.length : undefined
   const evidenceIds = stringList(sent.evidenceIds, MAX_EVIDENCE_IDS)
   const blockingReasons = stringList(sent.blockingReasons, MAX_BLOCKING_REASONS)
   const nextAction = sent.nextAction === null ? null : (lineOf(sent.nextAction) || null)
@@ -184,7 +191,8 @@ function decisionOf(value: unknown, expectedHead: string): ProofDecision | undef
   const proof = sent.proof as ProofState
   const rawEligibility = sent.eligibility as EligibilityState
   // Fail closed: an untrusted payload without an exception cannot declare eligible when risk/proof/reasons hold.
-  const mustHold = risk !== 'safe' || proof === 'missing' || proof === 'contradicted' || blockingReasons.length > 0
+  const mustHold = risk !== 'safe' || proof === 'missing' || proof === 'contradicted' || blockingReasons.length > 0 ||
+    requirements.some(req => req.state === 'contradicted' || (req.mandatory && req.state !== 'proven'))
   const eligibility: EligibilityState = rawEligibility === 'eligible' && mustHold && !exception ? 'held' : rawEligibility
 
   return {
@@ -198,6 +206,7 @@ function decisionOf(value: unknown, expectedHead: string): ProofDecision | undef
     proof,
     eligibility,
     requirements,
+    ...(total !== undefined ? { requirementCount: total } : {}),
     evidenceIds,
     blockingReasons,
     nextAction,

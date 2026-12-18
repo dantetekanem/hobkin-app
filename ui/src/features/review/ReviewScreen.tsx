@@ -26,7 +26,7 @@ import { DIVIDER_WIDTH, useView } from '@/app/view-store.ts'
 import { Hob } from '@/avatar/Hob.tsx'
 import { Button } from '@/components/ui/button.tsx'
 import { Dock, Notice } from './Chrome.tsx'
-import { clampShare, CodePanel, PANEL_SHARE, panelKey } from './code/CodePanel.tsx'
+import { CodePanel, panelKey } from './code/CodePanel.tsx'
 import { useStory } from '@/features/work/story-store.ts'
 import { useStoryGone } from '@/features/work/use-story-waiting.ts'
 import { useSettings } from '@/features/settings/store.ts'
@@ -38,8 +38,10 @@ import { planEntrance, type EntrancePlan } from './graph/entrance-plan.ts'
 import { Finder } from './graph/Finder.tsx'
 import { Graph } from './graph/Graph.tsx'
 import { WireCard } from './graph/WireCard.tsx'
-import { inProofPanel, keyOwner, listsKeys, opensAgent, pressKey } from './keys.ts'
+import { inProofPanel, keyOwner, listsKeys, openReviewActions, opensAgent, pressKey } from './keys.ts'
 import { Actions } from './panel/Actions.tsx'
+import { showsBrief } from './panel/brief.ts'
+import { differentRange } from './panel/investigate.ts'
 import { LAYER_EVENT } from './panel/StackStrip.tsx'
 import { useAskHobkin } from './panel/use-ask.ts'
 import { StackCorner } from './StackCorner.tsx'
@@ -57,9 +59,9 @@ import { followCursor, shownPlaces } from './state/cursor.ts'
 import { isDuplicateVoiceCursor, registerActiveReviewSession } from './state/live-session.ts'
 import { leaveReview } from './state/leave.ts'
 import { placeOf, resumedCamera } from './state/place.ts'
-import { LOOK_KEY } from './state/look.ts'
+import { codeShare, LOOK_KEY } from './state/look.ts'
 import { createSession } from './state/session.ts'
-import type { Size } from './story/camera.ts'
+import { REVIEW_COVER, type Size } from './story/camera.ts'
 import { Outline } from './outline/Outline.tsx'
 import { proofFrom, ProofBeside, type ProofKeys } from './proof/ProofBeside.tsx'
 import { MODE_KEYS } from './story/mode.ts'
@@ -67,12 +69,6 @@ import { StoryLayer } from './story/StoryLayer.tsx'
 import { useCamera } from './story/useCamera.ts'
 import { afterVerdict, matchesAgentAction, verdictKind, type VerdictCommands, type VerdictOutcome } from './verdict.ts'
 
-/**
- * What floats over the canvas, which the focus is never framed under: the frame's two menus at the top
- * (the main one, and under it the pill of the screen that is open for now), and at the bottom the rail with the
- * review's input under it.
- */
-const COVER = { top: 112, bottom: 148 }
 /** Below this zoom a card shows only its name, large. */
 const FAR = 0.6
 /** Below this one a zone's heading is larger again, so the zones of a large review still read as a map. */
@@ -244,8 +240,10 @@ function ReviewWaiting({ status, reason, closeReview }: { status: string; reason
  * The review panel, with how the review stands as the host says it. Only the panel follows each status: one that
  * changes every second while a change review runs draws the panel again, not the graph and the rest of the stage.
  */
-function Panel({ canvas, loader, live, close, verdict, ask, landed }: {
+function Panel({ canvas, loader, live, close, verdict, ask, landed, brief, preparing }: {
   canvas: Size
+  brief: boolean
+  preparing: boolean
   loader: ReviewLoader
   live: boolean
   close: () => void
@@ -259,10 +257,10 @@ function Panel({ canvas, loader, live, close, verdict, ask, landed }: {
   const reviewId = useSession((session) => session.review.id)
   const tucked = useReviewAgent((state) => live && state.agents[reviewId]?.open === true)
   const chrome = useMemo<PanelChrome>(
-    () => ({ live, preparation, assessment, rebuild: () => void loader.refresh(), close, verdict, saveNotes: loader.saveNotes, ask, landed, tucked }),
-    [live, preparation, assessment, loader, close, verdict, ask, landed, tucked],
+    () => ({ live, preparation, preparing, assessment, rebuild: () => void loader.refresh(), close, verdict, saveNotes: loader.saveNotes, ask, landed, tucked }),
+    [live, preparation, preparing, assessment, loader, close, verdict, ask, landed, tucked],
   )
-  return <StepsPanel canvas={canvas} chrome={chrome} />
+  return <StepsPanel canvas={canvas} chrome={chrome} brief={brief} />
 }
 
 /**
@@ -330,6 +328,7 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
   },[shortcuts])
   const proofKeys = useRef<ProofKeys | null>(null)
   const assessment = useStore(loader, (state) => state.assessment)
+  const historical = useStore(loader, (state) => differentRange(review, state.preparation))
 
   // Once the host took a verdict the review closes: a merged change with "Merged!", any other with a short confirmation,
   // even a change an agent brings up to date first. A verdict that lands after the reviewer has left this review closes
@@ -391,6 +390,8 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
   // for, and shows its progress in place of the bare graph until it is ready (spec 071).
   useLayoutEffect(() => void loader.setLook(look), [loader, look])
   const waiting = useStore(loader, waitsForReview)
+  const opening = useStore(session, showsBrief)
+  const brief = opening && !waiting
   useEffect(() => session.connect(), [session])
   // The reviewer's memory is written at most once a second, and at once when the review closes or the window goes. A
   // review left for another page keeps its place, to come back to.
@@ -431,11 +432,10 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
 
   const [canvas, setCanvas] = useState<Size>({ width: 0, height: 0 })
   const [windowHeight, setWindowHeight] = useState(() => innerHeight)
-  const codeOpen = useStore(session, (state) => state.code != null)
+  const code = useStore(session, (state) => state.code ? state.nodeOf.get(state.code) : null)
   const stepsOpen = useStore(session, (state) => state.panelOpen)
-  const share = useReviewMemory((memory) => memory.panelShare) ?? PANEL_SHARE.initial
-  // The panel takes a share of the window's height, 30% until the reviewer drags it.
-  const panelHeight = codeOpen ? Math.round(clampShare(share) * windowHeight) : 0
+  const share = useReviewMemory((memory) => memory.panelShare)
+  const panelHeight = code ? Math.round(codeShare(share, code) * windowHeight) : 0
 
   // The frame grows and shrinks the canvas on a spring, so the size is watched, never assumed.
   useLayoutEffect(() => {
@@ -444,7 +444,7 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
     const measure = () => {
       // offsetWidth, not the bounding box: the screen arrives scaled, and the layout size is the true one.
       const size = { width: element.offsetWidth, height: element.offsetHeight }
-      camera.setCanvas(size, COVER)
+      camera.setCanvas(size, REVIEW_COVER)
       setCanvas((before) => (before.width === size.width && before.height === size.height ? before : size))
     }
     measure()
@@ -460,7 +460,7 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
 
   // The entrance plays the first time a review is opened. After that its nodes are simply there.
   const [entrance, setEntrance] = useState<EntrancePlan | null>(() => {
-    if (reduced || reviewMemory.getState().of(review).opened) return null
+    if (brief || reduced || reviewMemory.getState().of(review).opened) return null
     const view = session.getState().view
     return planEntrance(view.nodes, view.edges, view.flow)
   })
@@ -501,7 +501,7 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
     takeKeyboardIfNowhere(element)
     const frame = requestAnimationFrame(() => takeKeyboardIfNowhere(element))
     return () => cancelAnimationFrame(frame)
-  }, [assessment])
+  }, [assessment, brief])
 
   // ⌘D, the panel's Discuss and Submit's "Discuss with the agent" (`rv-discuss`): the questions that wait go to the
   // review's agent, which opens beside the review, and the keyboard goes to its talk box. With nothing waiting and the
@@ -578,12 +578,12 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
       }
       if (target.closest('input, textarea, select, [contenteditable="true"]')) return
       // A focused button is pressed by Enter and Space, as buttons are.
-      if ((event.key === 'Enter' || event.key === ' ') && target.closest('button, a, [role="button"]')) return
+      if ((event.key === 'Enter' || event.key === ' ') && target.closest('button, a, summary, [role="button"]')) return
       // While the graph look waits for its change review there is no graph to walk, and no input to write in: only the
       // switch's keys work (spec 071), so nothing happens out of sight.
       if (session.getState().look === 'graph' && waitsForReview(loader.getState()) && !SWITCH_KEYS.has(event.key)) return
       // Inside the code and the description, Up and Down scroll it.
-      if (target.closest('[data-rv-code], [data-rv-description]') && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(event.key) && !event.shiftKey) return
+      if (target.closest('[data-rv-code], [data-rv-description], [data-rv-reader]') && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(event.key) && !event.shiftKey) return
       const steps = element.querySelector<HTMLElement>('[data-rv-steps]')
       const inSteps = steps?.contains(target) ?? false
       // Inside the panel, Up and Down are its own.
@@ -607,7 +607,7 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
         // S opens Submit over the review, from the verdict in the panel's foot or along the code view's line, which hears
         // `rv-submit` (`panel/Actions.tsx`). A key held down only repeats.
         submit: () => {
-          if (!event.repeat) element.querySelector('[data-rv-submit]')?.dispatchEvent(new CustomEvent('rv-submit'))
+          if (!event.repeat) openReviewActions(element)
         },
         // A and M open Submit on their choice, which shows what it will do: the same key, Enter or a second click there
         // within ten seconds does it. A key held down only repeats: it never gives that second press.
@@ -646,8 +646,8 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
   // shown, the graph frames where the story is when it comes back.
   const [resume, setResume] = useState(() => resumedCamera(kept, session.getState().resumed))
   useEffect(() => {
-    if (look === 'code') setResume(null)
-  }, [look])
+    if (look === 'code' || brief) setResume(null)
+  }, [look, brief])
 
   return (
     <StageProvider value={stage}>
@@ -661,12 +661,12 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
               <PreparingGraph loader={loader} closeReview={close} />
             ) : look === 'graph' ? (
               <>
-                <div ref={graph} className="absolute inset-0">
+                <div ref={graph} className="rv-graph absolute inset-0" inert={brief}>
                   <Graph />
                 </div>
-                <StoryLayer canvas={canvas} panelHeight={panelHeight} units={assessment?.units?.units} blind={assessment?.blind?.check ?? null} ask={ask} resume={resume} />
+                <StoryLayer opening={brief} canvas={canvas} panelHeight={panelHeight} historical={historical} units={assessment?.units?.units} blind={assessment?.blind?.check ?? null} ask={ask} resume={resume} />
                 <Outline panelHeight={panelHeight} />
-                <DescriptionPanel canvas={canvas.width} command={describe} />
+                <DescriptionPanel canvas={canvas.width} room={room} command={describe} />
                 <WireCard />
               </>
             ) : (
@@ -676,11 +676,11 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
             {look === 'graph' && !waiting ? (
               <>
                 <Notice />
-                <Dock room={room} ask={ask} units={assessment?.units?.units} />
+                <Dock room={room} ask={ask} units={assessment?.units?.units} brief={brief} />
               </>
             ) : null}
             {/* The review's panel is the graph's: the code view is the code alone, with the verdict along its line (the user, 2026-11-25). */}
-            {look === 'graph' ? <Panel canvas={canvas} loader={loader} live={live} close={close} verdict={verdict} ask={ask} landed={landed} /> : null}
+            {look === 'graph' ? <Panel canvas={canvas} loader={loader} preparing={waiting} live={live} close={close} verdict={verdict} ask={ask} landed={landed} brief={brief} /> : null}
             {look === 'graph' ? <CodePanel height={panelHeight} windowHeight={windowHeight} units={assessment?.units?.units} ask={ask} /> : null}
             <ProofBeside canvas={canvas.width} room={room} root={root} keys={proofKeys} />
             {shortcuts ? (

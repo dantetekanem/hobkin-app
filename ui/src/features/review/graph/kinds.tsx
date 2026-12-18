@@ -20,7 +20,7 @@ export interface NodeStatusView {
  * The small fact at the bottom right of a card: proven or not, a test's result, added or changed. A test's result is
  * one of four (the user, 2026-11-12): Passed, Failed, Proves the change (it fails with the change undone) or Not run.
  */
-export function statusOf(node: Pick<ReviewNode, 'kind' | 'status' | 'change' | 'supports' | 'ranIn'>): NodeStatusView {
+export function statusOf(node: Pick<ReviewNode, 'kind' | 'status' | 'change' | 'supports' | 'ranIn' | 'runnerError'>): NodeStatusView {
   if (node.kind === 'criterion') {
     return node.status === 'unproven' ? { text: 'Unproven', icon: TriangleAlert, tone: 'bad' } : { text: 'Proven', icon: CircleCheck, tone: 'ok' }
   }
@@ -32,6 +32,7 @@ export function statusOf(node: Pick<ReviewNode, 'kind' | 'status' | 'change' | '
     if (node.status === 'passed') return { text: 'Passed', icon: Check, tone: 'ok' }
     if (node.status === 'proves-change') return { text: 'Proves the change', icon: ShieldCheck, tone: 'ok' }
     if (node.status === 'failed') return { text: 'Failed', icon: X, tone: 'bad' }
+    if (node.runnerError) return { text: 'Suite error', icon: TriangleAlert, tone: 'quiet' }
     return { text: 'Not run', icon: Minus, tone: 'quiet' }
   }
   if (node.change === 'added') return { text: 'New', icon: Plus, tone: 'quiet' }

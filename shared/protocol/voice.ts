@@ -261,15 +261,15 @@ export interface VoiceReviewProgressSummary {
 }
 
 export interface VoiceActiveReviewState {
-  /** 1-based step index currently shown on screen (`view.story` index + 1). */
+  /** 1-based position on the visible walkthrough, not the index in the full topic catalogue. */
   step: number
-  /** Total visible story steps on screen (`view.story.length`). */
+  /** Total steps on the visible walkthrough. */
   totalSteps: number
-  /** Active step id (`view.story[index].id`). */
+  /** Active step id. */
   stepId?: string
   /** Underlying raw `review.story` step ids folded into this visible step. */
   stepIds?: string[]
-  /** Ordered visible step ids on screen (`view.story.map(s => s.id)`), for exact 1:1 step indexing. */
+  /** Ordered visible step ids on screen, for exact 1:1 step indexing. */
   stepOrder?: string[]
   /** Focused node id on screen (detour, pointed node, or primary focus). */
   nodeId?: string | null

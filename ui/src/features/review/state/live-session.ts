@@ -50,15 +50,15 @@ export function subscribeMountedReviewWorkspace(listener:()=>void):()=>void {
 
 function deriveReviewState(session: SessionStore): VoiceActiveReviewState {
   const state = session.getState()
-  const totalSteps = state.view.story.length
-  const stepIndex = totalSteps > 0 ? Math.max(0, Math.min(totalSteps - 1, state.story.step)) : 0
-  const currentStep = totalSteps > 0 ? state.view.story[stepIndex] : undefined
+  const { steps, index: stepIndex } = state.walk
+  const totalSteps = steps.length
+  const currentStep = steps[stepIndex]
   const nodeId = state.story.detour ?? state.pointed ?? state.focus[0] ?? null
   return {
     step: totalSteps > 0 ? stepIndex + 1 : 0,
     totalSteps,
     ...(currentStep ? { stepId: currentStep.id, stepIds: [...currentStep.steps] } : {}),
-    stepOrder: state.view.story.map((entry) => entry.id),
+    stepOrder: steps.map((entry) => entry.id),
     opened: state.reviewOpened,
     reviewedStepIds: state.story.reviewedStepIds ?? state.story.seen,
     seenNodeCount: state.seen.size,
@@ -187,9 +187,9 @@ export function applyVoiceReviewCursor(event: VoiceReviewCursorEvent): boolean {
     typeof event.step === 'number' &&
     Number.isInteger(event.step) &&
     event.step >= 1 &&
-    before.view.story.length > 0
+    before.walk.steps.length > 0
   ) {
-    before.goTo(Math.min(event.step, before.view.story.length) - 1)
+    before.walkTo(Math.min(event.step, before.walk.steps.length) - 1)
     moved = true
   } else if (event.node && before.nodeOf.has(event.node)) {
     before.reach(event.node)

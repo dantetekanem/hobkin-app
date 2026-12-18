@@ -29,6 +29,20 @@ test("the review's agent opens beside the review with the hobkin the host names,
   assert.equal(useReviewAgent.getState().of('change:hobkin:1').open, true)
 })
 
+test('a confirmed conflict sends a structured request to the review agent, without a verdict or free text', async () => {
+  useReviewAgent.setState({ agents: {} })
+  const id = 'pr:org/app/6'
+  const recovery = { head: 'd'.repeat(40), start: 'c'.repeat(40), base: 'main', pull: id }
+  const calls: unknown[] = []
+  const result = await useReviewAgent.getState().discuss(id, async (name, args) => {
+    calls.push([name, args])
+    return { hobkin: 'h8', started: true, reopened: false, sent: true }
+  }, recovery)
+  assert.equal(result?.sent, true)
+  assert.deepEqual(calls, [['review.discuss', { id, recovery }]])
+  assert.equal(useReviewAgent.getState().of(id).open, true)
+})
+
 test("an agent the host cannot start shows beside the review with why, and the next ask clears it", async () => {
   useReviewAgent.setState({ agents: {} })
   const refusing: DiscussCommand = async () => {

@@ -465,12 +465,15 @@ const MOST_OF_REVIEW = 30_000
 const TO_TEN = () => readFileSync(new URL('../prompts/to-ten.md', import.meta.url), 'utf8')
 
 /** What the narrow call is told, and what it asks for: only the ratings that are missing. */
-function ratingsRequest({ held, missing, paths, kind, review, monitoring, attempt, of, facts }: { facts: NeedsFacts; held: Answered['scores']; missing: readonly ('kind' | NeedCriterion)[]; paths: readonly NeedCriterion[]; kind?: NeedKind; review: string; monitoring?: readonly string[]; attempt: number; of: number }) {
+function ratingsRequest({ held, missing, paths, kind, review, monitoring, attempt, of, facts, locations }: { facts: NeedsFacts; held: Answered['scores']; missing: readonly ('kind' | NeedCriterion)[]; paths: readonly NeedCriterion[]; kind?: NeedKind; review: string; monitoring?: readonly string[]; attempt: number; of: number; locations?: ReadonlySet<string> }) {
+  const examplePlace = locations?.size ? 'n1' : 'project'
   const system = [
     "You are the Reviewer of a change. Your earlier answer left some of the user's ratings out or malformed, or gave a score under 10 with no path to 10. Give only the ratings named in `missing`, each from 1 to 10, as the user reads them: a whole number and one line of evidence that names what it rests on.",
     'For each name in `paths`, give the score and evidence you gave in `given` again, with its `items`: what would make it 10. The number you gave first is kept.',
-    'Never give a rating that is not in `missing` or `paths`. Answer with one JSON object: {"needs":{"kind":"<one of ' + NEED_KINDS.join(', ') + '>","scores":{"<name>":{"score":7,"evidence":"one line","facts":["rating_evidence key"],"items":[{"at":"n1","do":"one line","why":"one line","gain":2,"effort":"small"}]}}}}. The kind is needed only when `missing` names it.',
+    'Never give a rating that is not in `missing` or `paths`. Answer with one JSON object: {"needs":{"kind":"<one of ' + NEED_KINDS.join(', ') + '>","scores":{"<name>":{"score":7,"evidence":"one line","facts":["rating_evidence key"],"items":[{"at":"' + examplePlace + '","do":"one line","why":"one line","gain":2,"effort":"small"}]}}}}. The kind is needed only when `missing` names it.',
+    ...(facts.evidence ? ['For each score in `missing`, cite `rating_evidence` keys whose `criteria` include that score.'] : []),
     TO_TEN(),
+    ...(!locations?.size ? ['There are no mapped item locations. Only `at: "project"` is accepted. Use it for genuine project-level items; never invent a location or item.'] : []),
   ].join('\n')
   const data = { rating_evidence: facts.evidence, measured: { unproven: facts.unproven, coverage_gaps: facts.coverageGaps, high: facts.high, changed_proof: facts.changedProof, undo_none: facts.undoNone }, ask: 'missing-ratings', try: attempt, of, kind: kind ?? null, missing, paths, given: held, monitoring: monitoring?.length ? monitoring : 'unknown', review: review.slice(0, MOST_OF_REVIEW) }
   return { attempt, of, system, prompt: `Ratings still missing\n${JSON.stringify(data)}` }
@@ -487,8 +490,8 @@ export type AskRatings = (call: { attempt: number; of: number; system: string; p
 
 /**
  * The five ratings of a review, always (spec 063). What the Reviewer's answer lacks, a missing score or one that did
- * not hold, is asked again in a narrow call that names only what is still missing, at most `tries` times and never
- * once more than needed. A score the Reviewer gave is never replaced. After the last try what is missing stays
+ * not hold, is asked again if it can be supported, in a narrow call at most `tries` times and never once more than
+ * needed. A score the Reviewer gave is never replaced. After the last try what is missing stays
  * missing and `notRated` says how many tries and why: never a guessed number. Only visibility with no monitoring
  * known is set by rule, and says so.
  */
@@ -508,7 +511,7 @@ export async function rateNeeds(input: {
   /** Additional artifacts for evaluating `ProofDecision`. */
   decisionContext?: DecisionContext
 }): Promise<{ needs?: ReviewNeeds; notRated?: NotRated }> {
-  const { facts, head, review, monitoring, ask } = input
+  const { facts, head, review, monitoring, ask, locations } = input
   const problems = input.problems ?? []
   const allowed = Math.max(0, Math.floor(Number.isFinite(input.tries) ? input.tries : DEFAULT_RATING_TRIES))
   const required = requiredOf(facts)
@@ -520,6 +523,12 @@ export async function rateNeeds(input: {
   })) as Answered['scores']
   const scores: Answered['scores'] = validScores(input.answered?.scores ?? {})
   const missingNow = (): ('kind' | NeedCriterion)[] => [...(kind ? [] : (['kind'] as const)), ...required.filter((criterion) => !scores[criterion])]
+  // With an explicit evidence catalog, unsupportedScore rejects every score without a compatible own key.
+  // Its absence is the legacy case, not evidence that a rating is impossible. Item locations don't constrain scores.
+  const evidence = facts.evidence
+  const supported = evidence && new Set(Object.getOwnPropertyNames(evidence).flatMap((key) => evidence[key]?.criteria ?? []))
+  const canAsk = (name: 'kind' | NeedCriterion) => !supported || name === 'kind' || supported.has(name)
+  const askableMissing = () => missingNow().filter(canAsk)
   // A score under 10 whose path is still empty once the rule's items for its measured gap are in: asked for its items (spec 088).
   const caps = capsOf(facts)
   const gaps = gapsOf(facts, caps)
@@ -531,11 +540,12 @@ export async function rateNeeds(input: {
   })
   let reason = input.answered ? 'the answer lacked ratings' : 'the answer had no ratings'
   let tried = 0
-  while (ask && tried < allowed && (missingNow().length || pathless().length)) {
-    tried += 1
-    const missing = missingNow()
+  while (ask && tried < allowed) {
+    const missing = askableMissing()
     const paths = pathless()
-    const call = ratingsRequest({ facts, held: scores, missing, paths, ...(kind ? { kind } : {}), review, ...(monitoring ? { monitoring } : {}), attempt: tried, of: allowed })
+    if (!missing.length && !paths.length) break
+    tried += 1
+    const call = ratingsRequest({ facts, held: scores, missing, paths, ...(kind ? { kind } : {}), review, ...(monitoring ? { monitoring } : {}), ...(locations ? { locations } : {}), attempt: tried, of: allowed })
     const answer = await ask(call)
     if ('failed' in answer) {
       reason = `the Reviewer could not be asked (${answer.failed})`
@@ -546,7 +556,7 @@ export async function rateNeeds(input: {
       reason = 'the Reviewer gave no answer'
       continue
     }
-    const read = readRatings(answer.text, [...missing.filter((name): name is NeedCriterion => name !== 'kind'), ...paths], missing.includes('kind'), input.locations)
+    const read = readRatings(answer.text, [...missing.filter((name): name is NeedCriterion => name !== 'kind'), ...paths], missing.includes('kind'), locations)
     // An item whose place is not in the review is dropped and said in the problems, as in the first answer.
     problems.push(...read.why.filter((line) => /^\w+\.items\[\d+\]: /.test(line)).map((line) => `needs.scores.${line}; dropped`))
     if (read.kind && !kind) kind = read.kind
@@ -563,7 +573,7 @@ export async function rateNeeds(input: {
     }
     const valid = validScores(Object.fromEntries(Object.entries(read.scores).filter(([criterion]) => !paths.includes(criterion as NeedCriterion))))
     for (const criterion of required) if (valid[criterion] && !scores[criterion]) scores[criterion] = valid[criterion]
-    const left = missingNow()
+    const left = askableMissing()
     if (left.length) {
       reason = read.why.find((line) => left.some((name) => line.startsWith(`${name}:`))) ?? read.why[0] ?? 'the answer lacked ratings'
       problems.push(`Ratings asked for again (try ${tried} of ${allowed}): ${reason}.`)
@@ -573,10 +583,14 @@ export async function rateNeeds(input: {
   const missing = missingNow()
   const needs = kind ? capNeeds({ kind, ...(input.answered?.missing ? { missing: input.answered.missing } : {}), scores }, facts, head, problems, input.decisionContext) : undefined
   if (!missing.length) return { needs }
-  const why = !ask
-    ? `there is no model to ask: the answer lacked ${lacking(missing)}`
+  const askable = missing.filter(canAsk)
+  const unsupported = missing.filter((name) => !canAsk(name))
+  const whyAsked = !askable.length ? '' : !ask
+    ? `there is no model to ask: the answer lacked ${lacking(askable)}`
     : tried === 0
-      ? `no tries were allowed: the answer lacked ${lacking(missing)}`
-      : `after ${tried} ${tried === 1 ? 'try' : 'tries'} the answer still lacked ${lacking(missing)}: ${reason}`
+      ? `no tries were allowed: the answer lacked ${lacking(askable)}`
+      : `after ${tried} ${tried === 1 ? 'try' : 'tries'} the answer still lacked ${lacking(askable)}: ${reason}`
+  const whyUnasked = unsupported.length ? `no measured rating evidence supports ${lacking(unsupported)}` : ''
+  const why = [whyAsked, whyUnasked].filter(Boolean).join('; ')
   return { ...(needs ? { needs } : {}), notRated: { tries: tried, missing, why } }
 }

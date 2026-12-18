@@ -9,6 +9,14 @@ import type { Note, NoteIntent, NoteTarget } from '../notes/notes.ts'
 
 export type ReviewLook = 'graph' | 'code'
 
+/** A test needs room for both its setup and its assertions. A manual resize always takes precedence. */
+export const PANEL_SHARE = { initial: 0.3, test: 0.5, min: 0.2, max: 0.7, step: 0.05 }
+export const clampShare = (share: number) => Math.min(PANEL_SHARE.max, Math.max(PANEL_SHARE.min, share))
+
+export function codeShare(saved: number | null, node?: ReviewNode): number {
+  return clampShare(saved ?? (node?.kind === 'test' && node.status ? PANEL_SHARE.test : PANEL_SHARE.initial))
+}
+
 /** The code view's key, which goes back to the graph too: I, beside O and P, as Code sits beside Free Roam and Story on the switch. */
 export const LOOK_KEY = 'I'
 

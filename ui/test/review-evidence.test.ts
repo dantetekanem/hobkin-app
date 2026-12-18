@@ -44,11 +44,21 @@ test('the evidence above the verdict reads, in order, the tests, the AI review, 
   }
   assert.deepEqual(said(facts), [
     // A helper is no test of its own. A failed test opens first.
-    { label: 'Tests', text: '2 pass · 1 fails · 1 did not run', tone: 'bad', opens: { to: 'node', id: 't2' } },
+    { label: 'Tests', text: '2 pass · 1 fails · 1 without a result', tone: 'bad', opens: { to: 'node', id: 't2' } },
     { label: 'Review', text: 'Risky · 2 parts need you', tone: 'bad', opens: { to: 'step', index: 3 } },
     { label: 'Models and proofs', text: '1 holds · 1 fails · 1 still checking · 1 not checked', tone: 'bad', opens: { to: 'proof' } },
     { label: 'Needs you', text: '1 of 2 seen', tone: 'warn', opens: { to: 'unseen' } },
   ])
+})
+
+test('a model without a run or with untouched actions cannot count as a clean hold', () => {
+  const pending = { run: null, tone: 'warn' as const }
+  const missed = { run: 'run', tone: 'warn' as const }
+  assert.equal(lines({ models: [pending] })[2]!.text, '1 not checked')
+  assert.equal(lines({ models: [missed] })[2]!.text, '1 incomplete')
+  const mixed = lines({ models: [{ run: 'ok', tone: 'ok' }, pending, missed] })[2]!
+  assert.equal(mixed.text, '1 holds · 1 incomplete · 1 not checked')
+  assert.equal(mixed.tone, 'warn')
 })
 
 test('a clean change reads as clean, and each line still opens what it counts', () => {
@@ -80,7 +90,7 @@ test('a review with no tests, no models and no AI answer yet says so plainly, an
     models: [{ run: null, tone: 'quiet' }],
   })
   assert.deepEqual(unran, [
-    { label: 'Tests', text: '2 did not run', tone: 'quiet', opens: { to: 'node', id: 't1' } },
+    { label: 'Tests', text: '1 without a result', tone: 'quiet', opens: { to: 'node', id: 't1' } },
     { label: 'Review', text: 'Reviewing… 40%', tone: 'live', opens: null },
     { label: 'Models and proofs', text: '1 not checked', tone: 'quiet', opens: null },
     { label: 'Needs you', text: 'Nothing', tone: 'quiet', opens: null },

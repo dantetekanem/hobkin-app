@@ -3,7 +3,7 @@ import { ChevronsRight } from 'lucide-react'
 import { animate, motion, useTransform } from 'motion/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeAssessment } from '#shared/review/assessment.ts'
-import type { ReviewStatus } from '#shared/review/status.ts'
+import { IDLE_STATUS, type ReviewStatus } from '#shared/review/status.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { useDragEdge } from '@/app/drag-edge.ts'
@@ -14,6 +14,10 @@ import type { Size } from '../story/camera.ts'
 import type { VerdictCommands, VerdictOutcome } from '../verdict.ts'
 import { Actions } from './Actions.tsx'
 import { Evidence } from './Evidence.tsx'
+import { DecisionPage } from './DecisionPage.tsx'
+import { graphReading } from './defense.ts'
+import { primaryDecision } from './investigate.ts'
+import { proofRoom } from '../proof/beside.ts'
 import { draftWorkRequest, type AskCommand } from './ask.ts'
 import { MENU, PanelHeader } from './Header.tsx'
 import { pullMergeOf } from './merge.ts'
@@ -38,6 +42,8 @@ export function stepsPanelWidth(canvas: number): number {
 /** What the review screen hands the panel: whether it is live, how the preparation stands, the way out, and the verdict. */
 export interface PanelChrome {
   live: boolean
+  /** While the graph is preparing, its note input and evidence destinations are not mounted. */
+  preparing?: boolean
   preparation: ReviewStatus | null
   /** The change review, once it is ready. */
   assessment: ChangeAssessment | null
@@ -85,21 +91,20 @@ const HEADING = 'font-heading text-[12.5px] font-semibold tracking-[0.06em] text
  * order is: this step > description that matters for me > agent I can ping and ask > other info"), where the step is
  * told on the canvas, in its card, and never again here ("step is just duplicating side bar"). At its top, the same
  * for the whole review: which project changes, the title with its overall risk, its size and its commits. Then, in the
- * middle, the same on every step: the five scores, what needs a look, the notes written on the review and the evidence;
- * in Free Roam, where no story says it, also what the change does. The middle scrolls only when it does not fit. At its
+ * middle, the decision (unless the opening already shows it), specific checks and the reviewer's notes; in Free Roam,
+ * where no story says it, also what the change does. The middle scrolls only when it does not fit. At its
  * foot, never scrolling and in the same places for every review, the verdict: Submit and Discuss (`Actions`). A note is
  * written, and the review's agent asked, in the review's input at the bottom of the canvas (`NoteInput`), and the agent
  * answers beside the review, in its own conversation: nothing here imitates the chat (the user, 2026-11-12).
  *
- * It stays open. The reviewer can hide it, with its chevron or \, to give the graph its width: a strip is left that
- * brings it back. While the review's agent is open beside the review it is tucked to that strip, and \ brings it back
- * until the agent closes; then it is as the reviewer had it. Hidden, it comes back while the keyboard is in it. The part
- * of it on screen counts as covered, so nothing is ever framed under it.
+ * The reviewer can hide it with its chevron or \. Only opening the review agent tucks it to the same strip.
+ * A press of \ brings it back for the rest of that tuck, then it is as the reviewer had it. Hidden, it comes back
+ * while the keyboard is in it. The camera leaves space for the visible part of the panel.
  *
  * Purpose of the motion: spatial consistency. It slides on the same spring as the canvas grows on, so hiding it and
  * bringing it straight back turns it round from where it is. Nothing in it is dimmed or blurred on the way.
  */
-export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChrome }) {
+export function StepsPanel({ canvas, chrome, brief = false }: { canvas: Size; chrome: PanelChrome; brief?: boolean }) {
   const store = useSessionStore()
   const rig = useRig()
   const reduced = useReduced()
@@ -111,15 +116,16 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
   const notes = useSession((session) => session.notes)
   const removed = useSession((session) => session.view.removed)
   const mode = useSession((session) => session.mode)
-  const [hiding, setHiding] = useState<PanelHide>(() => ({ hidden: false, tucked: chrome.tucked === true, out: false }))
-  const [within, setWithin] = useState(false)
-  // The review's agent opening or closing tucks the panel, or gives it back as the reviewer had it.
   const tucked = chrome.tucked === true
+  const [hiding, setHiding] = useState<PanelHide>(() => ({ hidden: false, tucked, out: false }))
+  const [within, setWithin] = useState(false)
   if (hiding.tucked !== tucked) setHiding(tuckPanel(hiding, tucked))
   const shut = panelShut(hiding)
 
   const width = stepsPanelWidth(canvas.width)
   const open = !shut || within
+  const left = open ? width : STEPS_STRIP
+  const proof = useSession((session) => session.proof != null) ? proofRoom(canvas.width - left) : null
   useEffect(() => store.getState().setPanelOpen(open), [open, store])
   // The window's drag strip starts where the part of the panel on screen ends, so its top line takes its own clicks.
   useEffect(() => {
@@ -143,8 +149,31 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
 
   const matters = useMemo(() => whatMatters(review, chrome.assessment, steps, nodes), [chrome.assessment, nodes, review, steps])
   // A pull request's merge and CI, as its code host last said them, show in the evidence before any press.
-  const merge = useMemo(() => pullMergeOf(chrome.preparation), [chrome.preparation])
+  const merge = useMemo(() => {
+    const status = chrome.preparation
+    const pull = pullMergeOf(status)
+    if (pull || !status?.code?.conflict || status.head !== review.change.head || status.stale) return pull
+    return { state: 'conflicts' as const, base: status.code.base, head: status.head, ci: null }
+  }, [chrome.preparation, review.change.head])
   const models = useModelRows()
+  // A local preview has the saved assessment but no host status. Use its actual range and observation.
+  const comparison = useMemo<ReviewStatus | null>(() => {
+    if (chrome.preparation || !chrome.assessment) return chrome.preparation
+    const { head, summary } = chrome.assessment
+    return { ...IDLE_STATUS(review.id), head, assessment: { state: 'ready', head, summary } }
+  }, [chrome.preparation, chrome.assessment, review.id])
+  const decision = useMemo(() => primaryDecision(review, matters, comparison, steps, models), [review, matters, comparison, steps, models])
+  const hasWalk = useSession(session => session.walk.steps.some(step => step.kind === 'walk'))
+  const graph = useMemo(() => graphReading(review, steps, comparison, chrome.assessment, hasWalk),
+    [review, steps, comparison, chrome.assessment, hasWalk])
+  const action = decision?.evidenceTarget
+  const actionNode = action && 'node' in action ? action.node : undefined
+  // A mapped example breaks ties in the checks, but isn't a second decision action.
+  const target = useMemo(() => {
+    const example = graph?.example?.test
+    if (!example || (actionNode && graph.plan.nodes.get(actionNode)?.kind === 'test')) return action
+    return { node: example.node.id }
+  }, [graph, action, actionNode])
   const seen = useSession((session) => session.seen)
   const status = chrome.preparation ? assessmentOf(chrome.preparation) : undefined
   const ci = chrome.preparation?.ci ?? (chrome.live ? unavailableCi(review.change.head) : null)
@@ -154,10 +183,10 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
       setHiding((before) => showPanel(before, show))
       if (!show) panel.current?.closest<HTMLElement>('[data-rv-root]')?.focus({ preventScroll: true })
     },
-    read: (part) => readEvidencePart(part, { session: store, open, review, matters, preparation: chrome.preparation, assessment: chrome.assessment, status, models, seen, merge, ci, panel: panel.current }),
-  }), [store, open, steps, review, matters, chrome.assessment, chrome.preparation, status, merge, ci, models, seen])
+    read: (part) => readEvidencePart(part, { session: store, open, review, matters, preparation: chrome.preparation, assessment: chrome.assessment, status, models, seen, merge, ci, target, panel: panel.current }),
+  }), [store, open, steps, review, matters, chrome.assessment, chrome.preparation, status, merge, ci, models, seen, target])
   // A quick link's words go to the review's agent at once, which answers beside the review.
-  const ask = useAskHobkin(chrome.ask)
+  const ask = useAskHobkin(chrome.live && !chrome.preparing ? chrome.ask : null)
   const draftWork = draftWorkRequest(review, notes, chrome.preparation)
   const [draftSend, setDraftSend] = useState<'idle' | 'sending' | 'sent' | 'failed'>('idle')
 
@@ -179,10 +208,12 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
   const toggle = useRef(hide)
   toggle.current = shut ? bringBack : hide
 
-  // The list keeps its newest note in view.
+  // Reveal the newest note, starting at its author if it is taller than the list.
   useLayoutEffect(() => {
     const element = noteList.current
-    if (element) element.scrollTop = element.scrollHeight
+    if (!element) return
+    const newest = element.querySelector('ol > :last-child')
+    element.scrollTop = element.scrollHeight - Math.max(element.clientHeight, newest?.clientHeight ?? 0)
   }, [listed.length])
   // \ (`rv-toggle`) hides the panel, or brings it back.
   useEffect(() => {
@@ -193,7 +224,11 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
     return () => element.removeEventListener('rv-toggle', flip)
   }, [])
 
-  return (
+  return <>
+    {brief && !chrome.preparing && !proof?.covers ? (
+      <DecisionPage matters={matters} assessment={chrome.assessment} graph={graph} status={comparison} decision={decision} ask={ask}
+        left={left} right={proof?.width} room={Math.max(0, canvas.width - left - (proof?.width ?? 0))} />
+    ) : null}
     <motion.aside
       ref={panel}
       aria-label="Review"
@@ -216,10 +251,15 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
           preparation={chrome.preparation}
           assessment={chrome.assessment}
           rebuild={chrome.rebuild}
+          hasDecision={decision != null && !chrome.preparing}
         />
 
         <div className="rv-scroll min-h-0 flex-1 overflow-y-auto">
-          <WhatMatters matters={matters} ask={ask} status={chrome.preparation} />
+          {!chrome.preparing ? (
+            <WhatMatters matters={matters} ask={ask} status={comparison} decision={decision} models={models} brief={brief}
+              checks={<Evidence target={target} merge={merge} ci={ci} listedNode={brief ? undefined : actionNode}
+                status={chrome.preparation} command={chrome.live ? chrome.ask : null} />} />
+          ) : null}
 
           {shows.comments ? (
             <section aria-label="Comments and questions" className="flex flex-col gap-2 px-4 pt-3 pb-3">
@@ -255,11 +295,6 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
             </section>
           ) : null}
 
-          {/* What the verdict rests on, last in the middle, right above the foot (spec 053). */}
-          <div className="flex flex-col gap-2.5 border-t border-border px-4 pt-3 pb-3">
-            <Evidence assessment={chrome.assessment} status={status} parts={matters.units} merge={merge} ci={ci} heading={HEADING} />
-          </div>
-
           {looks > 0 ? (
             <footer className="px-4 py-2 text-[12.5px] text-muted-foreground">
               <details>
@@ -281,9 +316,11 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
         </div>
 
         {/* The verdict never scrolls: its foot is the same place for every review. */}
-        <div className="shrink-0 border-t border-border px-4 pt-3 pb-3.5">
-          <Actions review={review} notes={notes} live={chrome.live} verdict={chrome.verdict} saveNotes={chrome.saveNotes} status={chrome.preparation} rebuild={chrome.rebuild} ask={ask} {...(chrome.landed ? { landed: chrome.landed } : {})} />
-        </div>
+        {!chrome.preparing || chrome.verdict || ask || chrome.preparation?.landing?.state === 'merged' ? (
+          <div className="shrink-0 border-t border-border px-4 pt-3 pb-3.5">
+            <Actions review={review} decision={chrome.preparing ? null : decision} risks={chrome.preparing ? undefined : matters.units} notes={notes} live={chrome.live} verdict={chrome.verdict} saveNotes={chrome.saveNotes} status={chrome.preparation} rebuild={chrome.rebuild} ask={ask} {...(chrome.landed ? { landed: chrome.landed } : {})} />
+          </div>
+        ) : null}
       </div>
 
       {/* Hidden, the strip says the panel is there and brings it back. */}
@@ -314,5 +351,5 @@ export function StepsPanel({ canvas, chrome }: { canvas: Size; chrome: PanelChro
         <span className="font-heading text-[12.5px] font-semibold tracking-[0.08em] text-muted-foreground uppercase [writing-mode:vertical-rl]">Review</span>
       </motion.div>
     </motion.aside>
-  )
+  </>
 }

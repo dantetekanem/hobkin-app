@@ -110,13 +110,13 @@ export function actOnReviewWorkspace(session: SessionStore, action: ReviewWorksp
         s.goTo(s.view.stepOf[target]!); break
       }
       case 'number': {
-        if (s.mode !== 'story' || !s.view.story[action.number-1]) return
-        s.goTo(action.number-1); break
+        if (s.mode !== 'story' || !s.walk.steps[action.number-1]) return
+        s.walkTo(action.number-1); break
       }
       case 'next': case 'previous': case 'first': case 'last': {
-        if (s.mode !== 'story' || s.view.story.length === 0) return
+        if (s.mode !== 'story' || s.walk.steps.length === 0) return
         if (action.op === 'next' || action.op === 'previous') s.step(action.op === 'next' ? 1 : -1)
-        else s.goTo(action.op === 'first' ? 0 : s.view.story.length - 1)
+        else s.walkTo(action.op === 'first' ? 0 : s.walk.steps.length - 1)
         break
       }
       case 'back': if (!s.historyBack()) return; break
@@ -210,5 +210,7 @@ export function actOnReviewWorkspace(session: SessionStore, action: ReviewWorksp
   if (action.family==='graph'&&action.op==='move-node'&&(!selectedNode||selectedNode.position.x!==action.x||selectedNode.position.y!==action.y)) return
   const read=action.family==='graph'&&action.op==='read'||action.family==='view'&&action.op==='read'
   const remainingUnseen = after.review.nodes.some(node => node.attention) ? unseenNeeds(after.review.nodes, after.seen) : null
-  return {action,state:{...(outline?{outline}:{}),...(finderDetails?{finderDetails}:{}),remainingUnseen,panel:null,mode:after.mode,look:after.look,step:after.view.story[after.story.step]?.id??null,stepNumber:after.view.story[after.story.step]?after.story.step+1:null,focus:[...after.focus],whole:after.story.whole,finder:after.finder,outlineAsked:after.outlineAsked,wire:after.wire,flow:after.view.flow,seen:[...after.seen],removed:after.view.removed.map(e=>e.id),confirmed:after.view.edges.filter(e=>e.decision==='confirmed').map(e=>e.id),viewport:camera?{...camera.viewport.get()}:null,stepIds:after.view.story[after.story.step]?.steps??[],pointed:after.pointed,moveKey:after.move.key,initialMoveKey:s.move.key,initialOutlineAsked:s.outlineAsked,focusedGraph:after.view.plan.active,foldedZones:[...(after.fold.zones??[])],openedGroups:[...after.fold.opened],affected,initialViewport,markedAll:affected.length>0&&affected.every(id=>after.seen.has(id)),position:selectedNode?{...selectedNode.position}:null,available:read?{nodes:[...after.nodeOf.keys()],steps:after.view.story.flatMap(step=>step.steps),wires:[...after.edgeOf.keys()],zones:after.view.zones.map(z=>z.id),groups:after.view.plan.order,files:after.review.files.map(f=>f.id)}:null}}
+  // A named topic still confirms its constituent stepIds below, without claiming a numbered stop.
+  const stop = after.walk.detail ? null : after.walk.steps[after.walk.index]
+  return {action,state:{...(outline?{outline}:{}),...(finderDetails?{finderDetails}:{}),remainingUnseen,panel:null,mode:after.mode,look:after.look,step:stop?.id??null,stepNumber:stop?after.walk.index+1:null,focus:[...after.focus],whole:after.story.whole,finder:after.finder,outlineAsked:after.outlineAsked,wire:after.wire,flow:after.view.flow,seen:[...after.seen],removed:after.view.removed.map(e=>e.id),confirmed:after.view.edges.filter(e=>e.decision==='confirmed').map(e=>e.id),viewport:camera?{...camera.viewport.get()}:null,stepIds:after.view.story[after.story.step]?.steps??[],pointed:after.pointed,moveKey:after.move.key,initialMoveKey:s.move.key,initialOutlineAsked:s.outlineAsked,focusedGraph:after.view.plan.active,foldedZones:[...(after.fold.zones??[])],openedGroups:[...after.fold.opened],affected,initialViewport,markedAll:affected.length>0&&affected.every(id=>after.seen.has(id)),position:selectedNode?{...selectedNode.position}:null,available:read?{nodes:[...after.nodeOf.keys()],steps:after.walk.steps.flatMap(step=>step.steps),wires:[...after.edgeOf.keys()],zones:after.view.zones.map(z=>z.id),groups:after.view.plan.order,files:after.review.files.map(f=>f.id)}:null}}
 }

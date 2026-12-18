@@ -20,6 +20,8 @@ export interface TestCounts {
   ran: number
   failed: number
   notRun: number
+  /** Mapped tests without a result because the suite encountered errors, not an error count. */
+  interrupted?: number
   /** Of those that ran, the ones that fail with the change undone: they prove the change itself. */
   proves: number
 }
@@ -103,8 +105,9 @@ function subjectOf(test: ReviewNode, edges: readonly ReviewEdge[], nodeOf: Reado
 
 function countsOf(tests: readonly ReviewNode[]): TestCounts {
   const counts: TestCounts = { ran: 0, failed: 0, notRun: 0, proves: 0 }
-  for (const { status } of tests) {
+  for (const { status, runnerError } of tests) {
     if (status === 'passed' || status === 'failed' || status === 'proves-change') counts.ran += 1
+    else if (runnerError) counts.interrupted = (counts.interrupted ?? 0) + 1
     else counts.notRun += 1
     if (status === 'failed') counts.failed += 1
     if (status === 'proves-change') counts.proves += 1
@@ -115,7 +118,7 @@ function countsOf(tests: readonly ReviewNode[]): TestCounts {
 /** A card says what its worst test says: a failure first, then nothing run, then a proof of the change. */
 function groupStatus(counts: TestCounts): NodeStatus {
   if (counts.failed > 0) return 'failed'
-  if (counts.ran === 0) return 'not-run'
+  if (counts.interrupted || counts.ran === 0) return 'not-run'
   return counts.proves > 0 ? 'proves-change' : 'passed'
 }
 
@@ -168,23 +171,26 @@ function cardOf(group: TestGroup, nodeOf: ReadonlyMap<string, ReviewNode>): Revi
     stats: members.reduce((sum, member) => ({ additions: sum.additions + (member.stats?.additions ?? 0), deletions: sum.deletions + (member.stats?.deletions ?? 0) }), { additions: 0, deletions: 0 }),
     summary: group.subject ? `Covers ${nodeOf.get(group.subject)?.title ?? group.subject}.` : `Tests in ${group.file ?? files[0] ?? 'this change'}.`,
     status: groupStatus(group.counts),
+    ...(group.counts.interrupted && !group.counts.failed ? { runnerError: true } : {}),
     anchors: members.flatMap((member) => member.anchors),
     position: { x: 0, y: 0 },
   }
 }
 
-const RESULT_WORDS: readonly [string, (status: NodeStatus | undefined) => boolean][] = [
-  ['Passed', (status) => status === 'passed'],
-  ['Failed', (status) => status === 'failed'],
-  ['Proves the change', (status) => status === 'proves-change'],
-  ['Not run', (status) => status !== 'passed' && status !== 'failed' && status !== 'proves-change'],
+type TestResult = Pick<ReviewNode, 'title' | 'status' | 'runnerError'>
+const RESULT_WORDS: readonly [string, (test: TestResult) => boolean][] = [
+  ['Passed', ({ status }) => status === 'passed'],
+  ['Failed', ({ status }) => status === 'failed'],
+  ['Proves the change', ({ status }) => status === 'proves-change'],
+  ['Suite error', ({ status, runnerError }) => status === 'not-run' && !!runnerError],
+  ['Not run', ({ status, runnerError }) => status === 'not-run' && !runnerError],
 ]
 const listed = (names: readonly string[]) => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`)
 
 /** A card's tests by name, by their result: "Passed: a and b. Failed: c." */
-export function testsInWords(tests: readonly Pick<ReviewNode, 'title' | 'status'>[]): string {
+export function testsInWords(tests: readonly TestResult[]): string {
   return RESULT_WORDS.flatMap(([words, has]) => {
-    const names = tests.filter((test) => has(test.status)).map((test) => test.title)
+    const names = tests.filter(has).map((test) => test.title)
     return names.length > 0 ? [`${words}: ${listed(names)}.`] : []
   }).join(' ')
 }

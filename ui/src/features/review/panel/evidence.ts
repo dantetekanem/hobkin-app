@@ -10,12 +10,15 @@ import type { AssessmentStatus, ChangeAssessment } from '#shared/review/assessme
 import type { ReviewNode } from '#shared/review/types.ts'
 import type { Tone } from '../../proofs/run/run-view.ts'
 import type { ModelRow } from '../story/node-models.ts'
+import type { EvidenceTarget } from './investigate.ts'
 import type { MergeState, PullCi, PullMerge } from './merge.ts'
 import { headerBadge, NO_VERDICT, type HeaderBadge, type UnitMatter } from './sidebar.ts'
 
 export interface EvidenceFacts {
   /** Every node of the review, the folded ones too. */
-  nodes: readonly Pick<ReviewNode, 'id' | 'kind' | 'status' | 'supports' | 'attention'>[]
+  nodes: readonly Pick<ReviewNode, 'id' | 'kind' | 'status' | 'supports' | 'attention' | 'runnerError'>[]
+  /** The decision can break ties, but never hide a more severe test result. */
+  target?: EvidenceTarget | null
   /** The change review, once it is ready. */
   assessment: Pick<ChangeAssessment, 'summary'> | null
   /** How the change review stands, as the host says. */
@@ -46,21 +49,25 @@ export interface EvidenceLine {
 const counted = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 const joined = (parts: readonly (string | null)[]) => parts.filter((part) => part != null).join(' · ')
 
-function testsLine(nodes: EvidenceFacts['nodes']): EvidenceLine {
-  // A helper the tests use is a test node, and no test of its own.
-  const tests = nodes.filter((node) => node.kind === 'test' && !node.supports?.length)
+function testsLine({ nodes, target }: Pick<EvidenceFacts, 'nodes' | 'target'>): EvidenceLine {
+  // Only executable cases have a status. A helper can be in this column even without any mapped callers.
+  const tests = nodes.filter((node) => node.kind === 'test' && node.status != null && !node.supports?.length)
   if (tests.length === 0) return { key: 'tests', label: 'Tests', text: 'None in this change', tone: 'quiet', opens: null }
   const passed = tests.filter((node) => node.status === 'passed' || node.status === 'proves-change')
   const failed = tests.filter((node) => node.status === 'failed')
-  const unran = tests.filter((node) => !passed.includes(node) && !failed.includes(node))
+  const pending = tests.filter(({ status }) => status !== 'passed' && status !== 'proves-change' && status !== 'failed')
+  const errors = pending.filter((node) => node.runnerError)
+  const unran = pending.length - errors.length
   const text = joined([
     passed.length ? counted(passed.length, 'passes', 'pass') : null,
     failed.length ? counted(failed.length, 'fails', 'fail') : null,
-    unran.length ? `${unran.length} did not run` : null,
+    errors.length ? `${errors.length} in suites with errors` : null,
+    unran ? `${unran} without a result` : null,
   ])
-  const tone = testsTone(passed.length, failed.length, unran.length)
-  // A test that failed is the one to read first, then one that did not run.
-  const first = failed[0] ?? unran[0] ?? passed[0]!
+  const tone = !failed.length && errors.length ? 'warn' : testsTone(passed.length, failed.length, pending.length)
+  const priority = failed.length ? failed : errors.length ? errors : pending.length ? pending : passed
+  const match = target && 'node' in target ? priority.find((test) => test.id === target.node) : null
+  const first = match ?? priority[0]!
   return { key: 'tests', label: 'Tests', text, tone, opens: { to: 'node', id: first.id } }
 }
 
@@ -96,10 +103,12 @@ function modelsLine(models: EvidenceFacts['models']): EvidenceLine {
   const line = (text: string, tone: Tone, opens: EvidenceOpens | null): EvidenceLine => ({ key: 'models', label: 'Models and proofs', text, tone, opens })
   if (models.length === 0) return line('None in this change', 'quiet', null)
   const of = (...tones: Tone[]) => models.filter((model) => tones.includes(model.tone)).length
-  const hold = of('ok', 'warn')
+  const hold = of('ok')
   const fail = of('bad')
   const checking = of('live')
-  const unchecked = of('quiet')
+  // Warnings cover both absent runs and runs that left actions unexercised. Neither is a clean pass.
+  const incomplete = models.filter((model) => model.tone === 'warn' && model.run).length
+  const unchecked = of('quiet', 'warn') - incomplete
   const text =
     hold === models.length
       ? `${hold} of ${counted(hold, 'holds', 'hold')}`
@@ -107,6 +116,7 @@ function modelsLine(models: EvidenceFacts['models']): EvidenceLine {
           hold ? counted(hold, 'holds', 'hold') : null,
           fail ? counted(fail, 'fails', 'fail') : null,
           checking ? `${checking} still checking` : null,
+          incomplete ? `${incomplete} incomplete` : null,
           unchecked ? `${unchecked} not checked` : null,
         ])
   const tone = modelsTone({ hold, fail, checking, unchecked, warned: of('warn') })
@@ -117,8 +127,9 @@ function modelsLine(models: EvidenceFacts['models']): EvidenceLine {
 function modelsTone(counts: { hold: number; fail: number; checking: number; unchecked: number; warned: number }): Tone {
   if (counts.fail) return 'bad'
   if (counts.checking) return 'live'
+  if (counts.warned) return 'warn'
   if (counts.hold === 0) return 'quiet'
-  if (counts.unchecked || counts.warned) return 'warn'
+  if (counts.unchecked) return 'warn'
   return 'ok'
 }
 
@@ -171,19 +182,28 @@ function statusLine(ci: ReviewCi, candidate?: string): EvidenceLine {
   if (ci.state === 'stale' || (candidate && ci.head !== candidate)) return line('For another commit', 'quiet')
   if (ci.state === 'unavailable') return line('Unavailable', 'quiet')
   if (ci.state === 'pending') return line(ci.total ? `Pending · ${ci.total - ci.running} of ${ci.total} done` : 'Pending · none reported', 'live')
-  if (ci.state === 'failed') return line(`Failed: ${ci.failed.join(', ')}`, 'bad')
+  if (ci.state === 'failed') return line(ci.failed.length ? `Failed: ${ci.failed.join(', ')}` : 'Check failed', 'bad')
   return line('Reported checks passed', 'ok')
 }
 
-export function evidenceLines(facts: EvidenceFacts): EvidenceLine[] {
+type CheckFacts = Pick<EvidenceFacts, 'nodes' | 'target' | 'merge' | 'ci' | 'candidate'>
+
+/** The panel shows individual model runs separately. Navigation history is not a deployment check. */
+export function checkLines(facts: CheckFacts): EvidenceLine[] {
   const merge = facts.merge ? mergeLines(facts.merge) : []
-  const lines = [testsLine(facts.nodes), answerLine(facts), modelsLine(facts.models), seenLine(facts), ...merge.filter((line) => line.key !== 'ci')]
+  const lines = [testsLine(facts), ...merge.filter((line) => line.key !== 'ci')]
   if (facts.ci) return [...lines, statusLine(facts.ci, facts.candidate)]
   // A merge snapshot is only relevant to the candidate on screen.
   if (facts.merge && facts.candidate && facts.merge.head !== facts.candidate) {
     return [...lines, { key: 'ci', label: 'CI', text: 'For another commit', tone: 'quiet', opens: null }]
   }
   return [...lines, ...merge.filter((line) => line.key === 'ci')]
+}
+
+/** Keep the full evidence record available to the review drive without repeating it in the sidebar. */
+export function evidenceLines(facts: EvidenceFacts): EvidenceLine[] {
+  const [tests, ...host] = checkLines(facts)
+  return [tests, answerLine(facts), modelsLine(facts.models), seenLine(facts), ...host]
 }
 
 /** What the first press of a yes says while nodes that need the reviewer are not seen. Null when every one is. */

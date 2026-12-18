@@ -15,7 +15,7 @@ import { PROSE_LIMIT, TITLE_LIMIT, type NodeStatus, type Review, type ReviewEdge
 import { testCaseNear } from '#shared/review/units.ts'
 import { withZones } from '#shared/review/zones.ts'
 import type { NodeTest, Origin, OriginStep, RemovedTest, RunsFrom } from '../../../packages/change-review/src/types.ts'
-import { holdsPlace } from './unit-story.ts'
+import { baselineErrors, holdsPlace, type UnitRun } from './unit-story.ts'
 
 type EngineOrigin = Pick<Origin, 'kind' | 'label' | 'exact' | 'hops'> & { chain: Pick<OriginStep, 'symbol' | 'path' | 'line'>[] }
 type EngineRunsFrom =
@@ -199,7 +199,7 @@ function wholeFile(text: string): { startLine: number; endLine: number } | undef
  * has its covers and zones found again for what joined, with the Reviewer's names for its zones. `readHead` reads a
  * file at the change's commit, for a test in a file the review does not hold yet; the file then joins the review.
  */
-export function withEngineFacts(review: Review, facts: EngineFacts, files: readonly ReviewFileContents[] = [], readHead: (path: string) => string | null = () => null): Review {
+export function withEngineFacts(review: Review, facts: EngineFacts, files: readonly ReviewFileContents[] = [], readHead: (path: string) => string | null = () => null, runs: readonly UnitRun[] = []): Review {
   if (!hasFacts(facts)) return review
   const holds = holdsPlace(review)
   let nodes = review.nodes.map((node) => ({ ...node }))
@@ -242,8 +242,13 @@ export function withEngineFacts(review: Review, facts: EngineFacts, files: reado
       const node = shownTest(test) ?? (test.relation === 'before' ? joinBefore(test, code) : undefined)
       if (!node) continue
       for (const target of code) wire(node.id, target.id)
+      // Older graphs used the same at_head value for errors and failed assertions. This also covers tests
+      // that just joined the graph, which the earlier case projection could not see.
+      const errors = node.status === 'not-run' && baselineErrors(runs, test.path, test.symbol)
       const result = resultOf(test)
-      if (result && node.status === 'not-run') results.set(node.id, result)
+      if (errors && (result || (test.at_head === 'not-run' && !test.ci))) {
+        if (!node.runnerError) Object.assign(node, errors)
+      } else if (result && node.status === 'not-run') results.set(node.id, result)
       // One that did not run here but ran in CI takes how it went there, with its job.
       else if (!result && test.ci && node.status === 'not-run' && !RAN.includes(test.at_head)) inCi.set(node.id, test.ci)
       if (test.assertionsRemoved && node.change === 'modified') weakened.set(node.id, Math.max(weakened.get(node.id) ?? 0, test.assertionsRemoved))
@@ -274,12 +279,16 @@ export function withEngineFacts(review: Review, facts: EngineFacts, files: reado
     if (removed.has(node.id)) node.summary = removedTestWords(nodes, edges, node)
     const ci = inCi.get(node.id)
     if (ci && !result) {
+      delete node.runnerError
+      delete node.testError
       node.status = ci.outcome
       node.ranIn = { place: 'ci', job: ci.job, url: ci.url }
       const went = `It ${ci.outcome} in CI (${ci.job}) at the change's commit; hobkin did not run it here.`
       node.summary = cleanProse(`${cleanProse(node.summary, PROSE_LIMIT.summary - went.length - 1)} ${went}`, PROSE_LIMIT.summary)
     }
     if (result) {
+      delete node.runnerError
+      delete node.testError
       node.status = result
       // One that joined on its name alone already says how it did, and is never said to cover the code.
       if (!byName.has(node.id)) node.summary = cleanProse(`${testCovers(nodes, edges, node).said} ${RESULT_WORDS[result]}`, PROSE_LIMIT.summary)
@@ -308,6 +317,10 @@ export function withEngineFacts(review: Review, facts: EngineFacts, files: reado
     } else if (linkedTests.every((test) => (test.status === 'passed' || test.status === 'proves-change') && test.ranIn?.place !== 'ci')) {
       node.status = 'proven'
       delete node.warning
+    } else {
+      node.status = 'unproven'
+      // Reprojecting a saved review must retire our previous failure claim, not the author's other warnings.
+      if (node.warning?.startsWith("The named test failed, contradicting this criterion's proof:")) delete node.warning
     }
   }
 

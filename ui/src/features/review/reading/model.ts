@@ -5,6 +5,7 @@
  */
 import { DEPLOY_WORDS, deployOf, deployWhy, sinceLastReview, type AssessmentStatus, type BlindCheck, type ChangeAssessment, type Deploy, type Level, type RiskFix, type Unit } from '#shared/review/assessment.ts'
 import type { Review, ReviewLevel } from '#shared/review/types.ts'
+import { riskReasons } from '../story/words.ts'
 
 /**
  * What a part of the change is, said of the part and never as a risk of its own: risk is the whole change's, and the
@@ -120,7 +121,7 @@ export function toStepUnit(unit: Unit): StepUnit {
       { name: 'Runs for', text: factText(unit.facts.exposure) },
       { name: 'Undone by', text: factText(unit.facts.undo) },
     ],
-    why: unit.why_level,
+    why: riskReasons(unit),
     wouldChange: unit.would_change,
     questions: unit.questions.map(({ text, why }) => ({ text, why })),
   }

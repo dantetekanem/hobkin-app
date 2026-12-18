@@ -7,6 +7,7 @@ import { NODE_SIZE } from '#shared/review/layout.ts'
 import { useTheme } from '@/app/theme.ts'
 import { useReduced, useRig, useSession, useSessionStore } from '../state/context.tsx'
 import { pulsePoint } from '../story/travel.ts'
+import { alignViewport } from '../story/useCamera.ts'
 import { QUIET_ENTRANCE_ABOVE } from './entrance-plan.ts'
 import { isFoldGroup } from './focus.ts'
 import { GroupCard } from './GroupCard.tsx'
@@ -109,6 +110,7 @@ export function Graph() {
       edges={edges}
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
+      onInit={(instance) => alignViewport(instance, rig.viewport.get())}
       onNodesChange={onNodesChange}
       onNodeClick={onNodeClick}
       onNodeDoubleClick={onNodeDoubleClick}

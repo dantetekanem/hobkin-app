@@ -111,7 +111,11 @@ test('Update opens one agent in the copy, told both versions and the branch, and
   assert.equal(kept.started.length, 1)
   const [agent] = kept.started
   assert.deepEqual({ cwd: agent!.cwd, title: agent!.title }, { cwd: copy, title: 'Update hobkin to 0.2.4' })
-  for (const fact of ['0.2.3', '0.2.4', copy, 'origin/main', 'a fast-forward should do', 'restarts into the new version by itself']) {
+  for (const fact of [
+    '0.2.3', '0.2.4', copy, 'origin/main', 'a fast-forward should do',
+    'The host loads its new code by itself once nothing is running',
+    'native code under `src-tauri`', 'those changes need the next macOS app build',
+  ]) {
     assert.ok(agent!.text.includes(fact), `the agent is told: ${fact}`)
   }
   assert.equal(versionIn(copy), '0.2.3', 'the host itself changes nothing in the copy')

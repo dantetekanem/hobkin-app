@@ -56,6 +56,23 @@ test('the shell hears the backdrop as the window starts, and again only when the
   assert.equal(page.watching, 0)
 })
 
+test('sliding opacity below 100% paints in the page without reapplying the same native blur', () => {
+  const page = fakePage('rgb(14, 15, 19)')
+  const told: unknown[] = []
+  const stop = followBackdrop({ ...page, blur: () => 20 }, (backdrop) => told.push(backdrop))
+  for (let step = 19; step >= 2; step--) page.change(`rgba(14, 15, 19, ${step / 20})`)
+  page.change('rgba(25, 25, 28, 0.75)')
+  page.change('rgb(25, 25, 28)')
+  page.change('rgb(32, 32, 34)')
+  assert.deepEqual(told, [
+    { opacity: 1, color: [14, 15, 19], blur: 0 },
+    { opacity: 0.95, color: [14, 15, 19], blur: 20 },
+    { opacity: 1, color: [25, 25, 28], blur: 0 },
+    { opacity: 1, color: [32, 32, 34], blur: 0 },
+  ])
+  stop()
+})
+
 test('a shell from before the command is never asked, and the page is not watched', async () => {
   const page = fakePage('rgb(14, 15, 19)')
   startWindowBackdrop(async () => ({ backdrop: null }), page)

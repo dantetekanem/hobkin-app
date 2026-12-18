@@ -35,14 +35,14 @@ export interface Pager {
 }
 
 /** Off the path: a node or a unit focused outside the story, or the whole graph. */
-export function awayFrom(story: Pick<StoryState, 'detour' | 'group' | 'whole'>): boolean {
-  return story.detour != null || story.group != null || story.whole
+export function awayFrom(story: Pick<StoryState, 'returnTo' | 'detour' | 'group' | 'whole'>): boolean {
+  return story.returnTo != null || story.detour != null || story.group != null || story.whole
 }
 
 export function pagerOf({ steps, step, seen, away, pending }: PagerInput): Pager {
   const last = steps.length - 1
   return {
-    label: pending ? `Go to ${pending}…` : `Step ${step + 1} of ${steps.length}`,
+    label: pending ? `Go to ${pending}…` : away ? `Back to step ${step + 1}` : `Step ${step + 1} of ${steps.length}`,
     positions: steps.map((entry, index) => ({ index, title: entry.title, current: index === step, seen: seen.includes(entry.id) })),
     away,
     // Off the path both ways lead back onto it: back to the step it left, on to the one after.

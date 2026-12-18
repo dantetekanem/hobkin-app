@@ -29,23 +29,29 @@ export function reviewedChange(review: Pick<Review, 'id'> & { change: Pick<Revie
  * The model a file is: a `.tla` spec itself, or the spec a `.cfg` under a `tla` folder configures, beside it, as in
  * `_specs/tla/<area>/<Machine>.cfg`. Null for any other file.
  */
-export function modelOf(path: string | null | undefined, known: readonly string[] = []): string | null {
+export function modelOf(path: string | null | undefined, known: readonly string[] | ReadonlySet<string> = []): string | null {
   if (!path) return null
   if (path.endsWith('.tla')) return path
-  if (path.endsWith('.cfg') && known.includes(path.replace(/\.cfg$/, '.tla'))) return path.replace(/\.cfg$/, '.tla')
+  if (path.endsWith('.cfg')) {
+    const sibling = path.replace(/\.cfg$/, '.tla')
+    if ('has' in known ? known.has(sibling) : known.includes(sibling)) return sibling
+  }
   return /(?:^|\/)tla\/(?:[^/]+\/)*[^/]+\.cfg$/.test(path) ? path.replace(/\.cfg$/, '.tla') : null
 }
 
 /** The models of the nodes in focus, each once, in their order: from each node's file, or its path when it has no lines. */
 export function modelsIn(nodes: readonly Pick<ReviewNode, 'anchors' | 'subtitle'>[], files: readonly Pick<ReviewFile, 'id' | 'path'>[]): string[] {
-  const paths = nodes.map((node) => files.find((file) => file.id === node.anchors[0]?.fileId)?.path ?? node.subtitle)
-  return [...new Set(paths.map((path) => modelOf(path, files.map((file) => file.path))).filter((spec): spec is string => spec != null))]
+  const byId = new Map(files.map((file) => [file.id, file.path]))
+  const known = new Set(byId.values())
+  const paths = nodes.map((node) => byId.get(node.anchors[0]?.fileId ?? '') ?? node.subtitle)
+  return [...new Set(paths.map((path) => modelOf(path, known)).filter((spec): spec is string => spec != null))]
 }
 
 /** The models the change adds or edits. A file it only shows, or deletes, is not one of its models. */
 export function changedModels(files: readonly Pick<ReviewFile, 'path' | 'status'>[]): string[] {
   const edited = files.filter((file) => file.status === 'added' || file.status === 'modified' || file.status === 'renamed')
-  return [...new Set(edited.map((file) => modelOf(file.path, files.map((entry) => entry.path))).filter((spec): spec is string => spec != null))]
+  const known = new Set(files.map((file) => file.path))
+  return [...new Set(edited.map((file) => modelOf(file.path, known)).filter((spec): spec is string => spec != null))]
 }
 
 const count = (value: number) => value.toLocaleString('en-US')
@@ -117,7 +123,7 @@ export interface ModelRow {
   /** "holds · 15 states", "NoRepost breaks · 5 steps", "checking · 1,204 states", "not checked at this commit". */
   said: string
   tone: Tone
-  /** Null when nothing checked it, and the row opens nothing. */
+  /** Null without a link to a run. A saved summary can still have a result. */
   run: string | null
 }
 

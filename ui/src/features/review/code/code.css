@@ -161,6 +161,23 @@
   user-select: none;
 }
 
+/* The case result belongs to its declaration, not to a particular assertion in the body. */
+.dv .dv-code .dv-tag {
+  display: inline-block;
+  margin-right: 0.8em;
+  padding: 0 0.5em;
+  background: color-mix(in oklab, currentColor 12%, var(--hb-code-bg));
+  border-radius: 4px;
+  font-family: var(--font-heading);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.55;
+  user-select: none;
+}
+.dv .dv-code .dv-tag[data-tone='bad'] { color: var(--hb-bad-fg); }
+.dv .dv-code .dv-tag[data-tone='warn'] { color: var(--hb-warn-fg); }
+.dv .dv-code .dv-tag[data-tone='ok'] { color: var(--hb-ok-fg); }
+
 .dv-line[data-noted='true'] .dv-no:first-of-type {
   box-shadow: inset 2px 0 0 color-mix(in oklab, var(--hb-accent) 70%, transparent);
 }

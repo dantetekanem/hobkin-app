@@ -836,9 +836,9 @@ export function reviewHandlers(reviews: Reviews, from: 'window' | 'hobkin' = 'wi
     'review.prepare': ({ id, refresh, changeReview }) => refresh && from === 'window'
       ? reviews.refresh(id, changeReview)
       : reviews.prepare(id, { refresh, changeReview, asked: true, ...(from === 'hobkin' ? { byAgent: true } : {}) }),
-    'review.again': async ({ id }) => {
+    'review.again': async ({ id, head }) => {
       const link = reviewLink(id)
-      const status = await reviews.refresh(id, true, from === 'hobkin')
+      const status = await reviews.refresh(id, true, from === 'hobkin', head ? { head } : undefined)
       return { ...status, link }
     },
     'review.open': ({ id }) => ({ link: reviewLink(id) }),

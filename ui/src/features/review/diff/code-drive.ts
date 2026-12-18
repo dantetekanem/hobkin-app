@@ -2,7 +2,7 @@ import {isCodeAction,type CodeAction,type CodeReceipt,type CodeMove,type CodeLin
 import {hashLines,splitLines} from '#shared/review/lines.ts'
 import type {ReviewFileContents} from '#shared/review/types.ts'
 import {revealLines,rowOfLine,type DiffLine} from '../code/diff-rows.ts'
-import {fileSeen} from '../state/look.ts'
+import {clampShare,codeShare,fileSeen,PANEL_SHARE} from '../state/look.ts'
 import type {MemoryState} from '../state/memory.ts'
 import {reviewNodesOf,type SessionStore} from '../state/session.ts'
 import {codeKey} from './code-keys.ts'
@@ -22,12 +22,16 @@ export async function actOnReviewCode(session:SessionStore,memory:StoreApi<Memor
  const code=codeViewStore(session,`${review.change.head}:${review.snapshot}`), before=code.getState(), files=storyOrder(review.files,initial.view.story,id=>reviewNodesOf(initial.view,id),id=>initial.nodeOf.get(id))
  const seen=files.map(f=>({id:f.id,seen:fileSeen(review.nodes,f,initial.seen)}))
  const move='move'in action?action.move:undefined
- const readState=(file: string|null,side:'added'|'deleted'|null=null,start:number|null=null,end:number|null=null,text:string[]=[],whole=false,rows:CodeLineProjection[]=[],rowsBefore=0,rowsOmitted=0):CodeReceipt=>({action,state:{look:session.getState().look,file:files.find(f=>f.id===file)?.path??null,side,start,end,text,split:memory.getState().splitDiff,whole,seen:file?fileSeen(review.nodes,files.find(f=>f.id===file)!,session.getState().seen):false,code:session.getState().code,panelShare:memory.getState().panelShare??0.3,binary:files.find(f=>f.id===file)?.binary??false,rows,rowsBefore,rowsOmitted}})
+ const panelShare=()=>{
+   const {code,nodeOf}=session.getState()
+   return codeShare(memory.getState().panelShare,code?nodeOf.get(code):undefined)
+ }
+ const readState=(file: string|null,side:'added'|'deleted'|null=null,start:number|null=null,end:number|null=null,text:string[]=[],whole=false,rows:CodeLineProjection[]=[],rowsBefore=0,rowsOmitted=0):CodeReceipt=>({action,state:{look:session.getState().look,file:files.find(f=>f.id===file)?.path??null,side,start,end,text,split:memory.getState().splitDiff,whole,seen:file?fileSeen(review.nodes,files.find(f=>f.id===file)!,session.getState().seen):false,code:session.getState().code,panelShare:panelShare(),binary:files.find(f=>f.id===file)?.binary??false,rows,rowsBefore,rowsOmitted}})
  if(move==='focus'||move==='hide'||move==='return'||move==='larger'||move==='smaller'){
    if(move==='focus'){if(initial.look!=='graph'||!initial.openCode())return}
    else if(move==='hide'){if(initial.look!=='graph'||!initial.code)return;initial.closeCode()}
    else if(move==='return'){if(initial.look!=='code')return;initial.setLook('graph')}
-   else {if(initial.look!=='graph'||!initial.code)return;const current=memory.getState().panelShare??0.3;const next=Math.min(0.7,Math.max(0.2,current+(move==='larger'?0.05:-0.05)));if(next===current)return;memory.getState().setPanelShare(next)}
+   else {if(initial.look!=='graph'||!initial.code)return;const current=panelShare();const next=clampShare(current+(move==='larger'?PANEL_SHARE.step:-PANEL_SHARE.step));if(next===current)return;memory.getState().setPanelShare(next)}
    return same()?readState(null):undefined
  }
  let file=('file'in action?files.find(f=>f.path===action.file):files.find(f=>f.id===initial.diff.file)??files[0])

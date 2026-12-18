@@ -274,9 +274,11 @@ function NodeCardComponent({ id }: NodeProps) {
 
 /** What the tests of a card did: how many ran, failed and were not run. How many prove the change is in its footer. */
 function GroupCounts({ group }: { group: TestGroup }) {
-  const { ran, failed, notRun } = group.counts
+  const { ran, failed, notRun, interrupted = 0 } = group.counts
+  const unknown = interrupted + notRun
+  const detail = interrupted ? `${interrupted} in suites with errors, ${notRun} without results` : `${notRun} not run`
   return (
-    <p className="rv-counts" aria-label={`${ran} ran, ${failed} failed, ${notRun} not run`}>
+    <p className="rv-counts" aria-label={`${ran} ran, ${failed} failed, ${detail}`}>
       <span data-tone="ok">
         <Check aria-hidden="true" />
         {ran} ran
@@ -285,9 +287,9 @@ function GroupCounts({ group }: { group: TestGroup }) {
         <X aria-hidden="true" />
         {failed} failed
       </span>
-      <span data-tone={notRun > 0 ? 'quiet' : 'none'}>
+      <span data-tone={unknown > 0 ? 'quiet' : 'none'} title={detail}>
         <Minus aria-hidden="true" />
-        {notRun} not run
+        {unknown} {interrupted ? 'unknown' : 'not run'}
       </span>
     </p>
   )

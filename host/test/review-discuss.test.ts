@@ -229,6 +229,86 @@ test('ending the agent keeps the record, and discussing again reopens the same h
   assert.deepEqual(reviews.status(ID).agent, { hobkin: '00000001', ended: false })
 })
 
+function conflictReview(t: TestContext, facts: DiscussFacts = OWN) {
+  const fake = fakeHobkins({ facts })
+  const root = temporaryDirectory(t)
+  const { reviews } = reviewsOver(t, root)
+  const id = facts.kind === 'own' ? ID : 'pr:me/hobkin/7'
+  const status = { ...reviews.status(ID), id, head: HEAD, code: { behind: 2, base: 'main', conflict: true },
+    ...(facts.pull ? { owner: { mine: true, author: 'me' }, pr: facts.pull.address } : {}) }
+  const row = { id, status, head: HEAD, base: START, active: false, stale: false, waiting: false, generation: '1', current: () => true }
+  const dispatch = () => discussHandlers({ useAgents: () => {}, notify: () => {}, operatorPreparation: async () => row, status: () => status }, fake.seat(root))['review.discuss']!
+  const send = dispatch()
+  const recovery = { head: HEAD, start: START, base: 'main', pull: facts.pull ? 'pr:me/hobkin/7' : null }
+  return { ...fake, row, status, send, dispatch, request: { id, recovery } }
+}
+
+test('one conflict click belongs to the exact review agent, including repeats and host reloads', async (t) => {
+  const { request, send, dispatch, started, said } = conflictReview(t, MINE)
+  const [first, second] = await Promise.all([send(request), send(request)])
+  assert.equal(first.sent, true)
+  assert.equal(second.sent, false)
+  assert.equal(second.hobkin, first.hobkin)
+  assert.equal((await dispatch()(request)).sent, false)
+  assert.equal(started.length, 1)
+  assert.deepEqual(said, [])
+  const instruction = started[0]!.text.split('## Conflict recovery').at(-1)!
+  assert.ok(instruction.includes(HEAD) && instruction.includes(START))
+  assert.match(instruction, /rebase/i)
+  assert.match(instruction, /plain push/i)
+  assert.match(instruction, /never force/i)
+  assert.ok(instruction.includes(`hobkin review again '{"id":"${request.id}","head":`))
+})
+
+test('an unpublished conflict stays local, uses the existing conversation and can retry a stale request', async (t) => {
+  const { send, request, said, started } = conflictReview(t)
+  const first = await send({ id: ID })
+  await assert.rejects(async () => send({ ...request, recovery: { ...request.recovery, head: START } }))
+  const receipt = await send(request)
+  assert.equal(receipt.hobkin, first.hobkin)
+  assert.equal(started.length, 1)
+  assert.equal(said.length, 1)
+  assert.match(said[0]!.text, /push nothing/i)
+  assert.doesNotMatch(said[0]!.text, /plain push/i)
+  assert.match(said[0]!.text, /review again/)
+})
+
+test('a failed send is not remembered as delivery and ending the review agent frees its request', async (t) => {
+  const { request, seat, said, row } = conflictReview(t)
+  const root = temporaryDirectory(t)
+  const fake = seat(root)
+  const handlers = discussHandlers({ useAgents: () => {}, notify: () => {}, operatorPreparation: async () => row, status: () => row.status }, fake)
+  await handlers['review.discuss']!({ id: ID })
+  const original = fake.say
+  fake.say = async () => { throw new Error('send failed') }
+  await assert.rejects(async () => handlers['review.discuss']!(request), /send failed/)
+  fake.say = original
+  assert.ok((await handlers['review.discuss']!(request)).sent)
+  await handlers['review.discuss-end']!({ id: ID })
+  assert.ok((await handlers['review.discuss']!(request)).sent)
+  assert.equal(said.length, 2)
+})
+
+test('a changed source, permission or active landing cannot be recovered by a stale button', async (t) => {
+  const { send, request, row, status, started } = conflictReview(t, MINE)
+  const refuse = async () => assert.rejects(async () => send(request))
+  await assert.rejects(async () => send({ ...request, text: 'instead' }))
+  await assert.rejects(async () => send({ ...request, recovery: { ...request.recovery, pull: null } }))
+  for (const change of [{ active: true }, { stale: true }, { head: START }, { base: HEAD }, { current: () => false }]) {
+    const previous = { ...row }
+    Object.assign(row, change)
+    await refuse()
+    Object.assign(row, previous)
+  }
+  for (const change of [{ owner: { mine: false } }, { owner: undefined }, { landing: { state: 'refreshing' } }, { code: { base: 'other', conflict: true } }, { code: { base: 'main', conflict: false } }]) {
+    const previous = { ...status }
+    Object.assign(status, change)
+    await refuse()
+    Object.assign(status, previous, { landing: undefined })
+  }
+  assert.equal(started.length, 0)
+})
+
 test('a review that never had an agent has nothing to end', async (t) => {
   const { end, calls } = discussing(t)
 

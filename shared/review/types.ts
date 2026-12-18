@@ -126,6 +126,12 @@ export interface ReviewNode {
   covers?: string[]
   /** For a test the change edited: how many assertions the change took out of it, as the change review found (spec 055). */
   assertionsRemoved?: number
+  /** A literal case declaration within the head anchor, when the block begins before the test itself. */
+  testLine?: number
+  /** Compatibility flag: the suite ran and reported errors, not failed assertions. No case verdict (`not-run`). */
+  runnerError?: boolean
+  /** Observations in that isolated suite's baseline output, not a diagnosis or a case-level result. */
+  testError?: { httpStatus?: number; assetLookup?: boolean; suite?: { tests: number; errors: number } }
   /** For a test that did not run here: it ran in CI at the change's commit, in this job, and its `status` is how it went there (spec 087). */
   ranIn?: { place: 'ci'; job: string; url: string }
   anchors: ReviewAnchor[]
@@ -276,7 +282,7 @@ export interface ReviewChange {
   files: number
   /** The risk the item named, if any. Shown in the closing step. */
   risk?: string
-  /** A pull request's description, as its author wrote it on GitHub. Empty when it has none, missing for a hobkin change. */
+  /** Authored pull request description or the public Work card's intent. A claim, not evidence. */
   description?: string
 }
 
@@ -297,7 +303,25 @@ export interface ReviewModel {
   steps?: number
 }
 
+/** A static observation from one checked anchor. Never run evidence, a call edge or a change of rating. */
+export interface ReviewObservation {
+  node: string
+  side: AnchorSide
+  line: number
+  text: string
+  /** Optional reading of the same anchored operation without source syntax. */
+  plain?: string
+  /** A local counterfactual about the observed operation; not an assertion about author intent. */
+  contrast?: string
+}
+
 export interface Review {
+  /** Optional reading aid from the prepared sides, not part of the stored assessment. */
+  observations?: ReviewObservation[]
+  /** Errors in isolated, error-only baseline runs, once per file. Not a count of affected nodes. */
+  runnerErrors?: number
+  /** Paths requested by local baseline commands that failed during setup, not failed assertions. */
+  setupFailed?: string[]
   models?: ReviewModel[]
   version: 1
   id: string

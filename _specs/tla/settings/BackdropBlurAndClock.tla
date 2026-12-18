@@ -1,10 +1,10 @@
 ---- MODULE BackdropBlurAndClock ----
-\* models: src-tauri/src/backdrop.rs, ui/src/app/window-backdrop.ts, ui/src/lib/clock.ts, ui/src/app/away.ts
-\* words: Independent translucent backdrop blur (always 0 when solid), translucent native shadow disable, and generation-guarded focus/blur/resting clock state machine.
+\* models: src-tauri/src/backdrop.rs, src-tauri/src/backdrop/layer.rs, ui/src/app/window-backdrop.ts, ui/src/lib/clock.ts, ui/src/app/away.ts
+\* words: One desktop blur at most (layer or fallback), no shadow while translucent, and a generation-guarded clock.
 EXTENDS Naturals, TLAPS
 
-VARIABLES opacity, savedBlur, windowOpaque, windowShadow, appliedBlur, focused, hidden, resting, focusSeq, pendingBlur, pendingSeq, clockAway, clockPace
-vars == <<opacity, savedBlur, windowOpaque, windowShadow, appliedBlur, focused, hidden, resting, focusSeq, pendingBlur, pendingSeq, clockAway, clockPace>>
+VARIABLES opacity, savedBlur, windowOpaque, windowShadow, layerBlur, windowBlur, focused, hidden, resting, focusSeq, pendingBlur, pendingSeq, clockAway, clockPace
+vars == <<opacity, savedBlur, windowOpaque, windowShadow, layerBlur, windowBlur, focused, hidden, resting, focusSeq, pendingBlur, pendingSeq, clockAway, clockPace>>
 
 Opacities == {"translucent", "solid"}
 Blurs == {0, 6, 12, 20}
@@ -17,13 +17,25 @@ EffectiveBlur(op, b) == IF op = "solid" THEN 0 ELSE b
 \* words: Effective clock pace stops while hidden or away, slows while resting, and runs actively otherwise.
 PaceOf(hid, aw, rest) == IF hid \/ aw THEN "stopped" ELSE IF rest THEN "resting" ELSE "active"
 
-\* words: Start solid with native shadow enabled, default saved blur 20 (effective blur 0), visible, focused, and active clock.
+\* code: src-tauri/src/backdrop.rs:62, src-tauri/src/backdrop/layer.rs:69
+\* words: A native update replaces the old layer. Only a failed installation uses the window-wide fallback.
+Install(radius) ==
+  \/ /\ layerBlur' = radius
+     /\ windowBlur' = 0
+  \/ /\ layerBlur' = 0
+     /\ windowBlur' = radius
+
+\* code: src-tauri/src/backdrop.rs:84
+\* words: The shell opens translucent at default blur, before the first page update can make it solid.
 Init ==
-  /\ opacity = "solid"
+  /\ opacity = "translucent"
   /\ savedBlur = 20
-  /\ windowOpaque = TRUE
-  /\ windowShadow = TRUE
-  /\ appliedBlur = 0
+  /\ windowOpaque = FALSE
+  /\ windowShadow = FALSE
+  /\ \/ /\ layerBlur = 20
+        /\ windowBlur = 0
+     \/ /\ layerBlur = 0
+        /\ windowBlur = 20
   /\ focused = TRUE
   /\ hidden = FALSE
   /\ resting = FALSE
@@ -33,22 +45,24 @@ Init ==
   /\ clockAway = FALSE
   /\ clockPace = "active"
 
-\* code: ui/src/app/window-backdrop.ts:72, src-tauri/src/backdrop.rs:89
+\* code: ui/src/app/window-backdrop.ts:81, src-tauri/src/backdrop.rs:98
 \* words: Changing background opacity updates native opaqueness and native shadow, and enforces blur 0 when solid or savedBlur when translucent.
 SetOpacity(op) ==
   /\ op \in Opacities
   /\ opacity' = op
   /\ windowOpaque' = (op = "solid")
   /\ windowShadow' = (op = "solid")
-  /\ appliedBlur' = EffectiveBlur(op, savedBlur)
+  /\ IF op = opacity THEN UNCHANGED <<layerBlur, windowBlur>>
+     ELSE Install(EffectiveBlur(op, savedBlur))
   /\ UNCHANGED <<savedBlur, focused, hidden, resting, focusSeq, pendingBlur, pendingSeq, clockAway, clockPace>>
 
-\* code: ui/src/app/window-backdrop.ts:72, src-tauri/src/backdrop.rs:35
+\* code: ui/src/app/window-backdrop.ts:81, src-tauri/src/backdrop.rs:37
 \* words: Changing saved blur updates applied blur only while translucent; solid windows remain at applied blur 0.
 SetBlur(b) ==
   /\ b \in Blurs
   /\ savedBlur' = b
-  /\ appliedBlur' = EffectiveBlur(opacity, b)
+  /\ IF opacity = "solid" \/ b = savedBlur THEN UNCHANGED <<layerBlur, windowBlur>>
+     ELSE Install(EffectiveBlur(opacity, b))
   /\ UNCHANGED <<opacity, windowOpaque, windowShadow, focused, hidden, resting, focusSeq, pendingBlur, pendingSeq, clockAway, clockPace>>
 
 \* code: ui/src/lib/clock.ts:124
@@ -59,7 +73,7 @@ BlurStart ==
   /\ focusSeq' = focusSeq + 1
   /\ pendingBlur' = TRUE
   /\ pendingSeq' = focusSeq + 1
-  /\ UNCHANGED <<opacity, savedBlur, windowOpaque, windowShadow, appliedBlur, hidden, resting, clockAway, clockPace>>
+  /\ UNCHANGED <<opacity, savedBlur, windowOpaque, windowShadow, layerBlur, windowBlur, hidden, resting, clockAway, clockPace>>
 
 \* code: ui/src/lib/clock.ts:118
 \* words: Window focus advances the focus generation, immediately clears away, and restores clock pace.
@@ -69,7 +83,7 @@ Focus ==
   /\ focusSeq' = focusSeq + 1
   /\ clockAway' = FALSE
   /\ clockPace' = PaceOf(hidden, FALSE, resting)
-  /\ UNCHANGED <<opacity, savedBlur, windowOpaque, windowShadow, appliedBlur, hidden, resting, pendingBlur, pendingSeq>>
+  /\ UNCHANGED <<opacity, savedBlur, windowOpaque, windowShadow, layerBlur, windowBlur, hidden, resting, pendingBlur, pendingSeq>>
 
 \* code: ui/src/lib/clock.ts:126
 \* words: Resolving an async windowInFront check updates clockAway only if its generation still matches focusSeq; stale checks are dropped.
@@ -81,7 +95,7 @@ BlurResolve(front) ==
      THEN /\ clockAway' = ~front
           /\ clockPace' = PaceOf(hidden, ~front, resting)
      ELSE /\ UNCHANGED <<clockAway, clockPace>>
-  /\ UNCHANGED <<opacity, savedBlur, windowOpaque, windowShadow, appliedBlur, focused, hidden, resting, focusSeq, pendingSeq>>
+  /\ UNCHANGED <<opacity, savedBlur, windowOpaque, windowShadow, layerBlur, windowBlur, focused, hidden, resting, focusSeq, pendingSeq>>
 
 \* code: ui/src/lib/clock.ts:109
 \* words: Visibility change stops clocks while hidden and resumes the active or resting pace when visible again.
@@ -89,7 +103,7 @@ SetHidden(h) ==
   /\ h \in BOOLEAN
   /\ hidden' = h
   /\ clockPace' = PaceOf(h, clockAway, resting)
-  /\ UNCHANGED <<opacity, savedBlur, windowOpaque, windowShadow, appliedBlur, focused, resting, focusSeq, pendingBlur, pendingSeq, clockAway>>
+  /\ UNCHANGED <<opacity, savedBlur, windowOpaque, windowShadow, layerBlur, windowBlur, focused, resting, focusSeq, pendingBlur, pendingSeq, clockAway>>
 
 \* code: ui/src/lib/clock.ts:112
 \* words: Entering or leaving data-resting adjusts fast clock pace without clobbering clockAway.
@@ -97,7 +111,7 @@ SetResting(r) ==
   /\ r \in BOOLEAN
   /\ resting' = r
   /\ clockPace' = PaceOf(hidden, clockAway, r)
-  /\ UNCHANGED <<opacity, savedBlur, windowOpaque, windowShadow, appliedBlur, focused, hidden, focusSeq, pendingBlur, pendingSeq, clockAway>>
+  /\ UNCHANGED <<opacity, savedBlur, windowOpaque, windowShadow, layerBlur, windowBlur, focused, hidden, focusSeq, pendingBlur, pendingSeq, clockAway>>
 
 Next ==
   \/ \E op \in Opacities : SetOpacity(op)
@@ -115,7 +129,8 @@ TypeOK ==
   /\ savedBlur \in Blurs
   /\ windowOpaque \in BOOLEAN
   /\ windowShadow \in BOOLEAN
-  /\ appliedBlur \in Blurs
+  /\ layerBlur \in Blurs
+  /\ windowBlur \in Blurs
   /\ focused \in BOOLEAN
   /\ hidden \in BOOLEAN
   /\ resting \in BOOLEAN
@@ -127,11 +142,13 @@ TypeOK ==
 
 \* words: Solid windows are always opaque with backdrop blur disabled (0).
 OpaqueDisablesBlur ==
-  opacity = "solid" => (windowOpaque /\ appliedBlur = 0)
+  opacity = "solid" => (windowOpaque /\ layerBlur = 0 /\ windowBlur = 0)
 
-\* words: Translucent windows are non-opaque and apply the exact saved blur radius.
+\* words: Both paths are off at zero. Otherwise exactly one applies the full saved radius.
 TranslucentMatchesSaved ==
-  opacity = "translucent" => (~windowOpaque /\ appliedBlur = savedBlur)
+  opacity = "translucent" =>
+    /\ ~windowOpaque
+    /\ ((layerBlur = savedBlur /\ windowBlur = 0) \/ (layerBlur = 0 /\ windowBlur = savedBlur))
 
 \* words: Native window drop shadow is enabled only while solid and disabled while translucent.
 TranslucentDisablesShadow ==
@@ -162,9 +179,9 @@ THEOREM StepSafety == Safe /\ [Next]_vars => Safe'
 <1> SUFFICES ASSUME Safe, [Next]_vars PROVE Safe'
   OBVIOUS
 <1>1. CASE \E op \in Opacities : SetOpacity(op)
-  BY <1>1, SMT DEF Safe, TypeOK, OpaqueDisablesBlur, TranslucentMatchesSaved, TranslucentDisablesShadow, StaleBlurNeverMarksAway, ClockPaceSafe, SetOpacity, Opacities, Blurs, Seqs, Paces, EffectiveBlur, PaceOf
+  BY <1>1, SMT DEF Safe, TypeOK, OpaqueDisablesBlur, TranslucentMatchesSaved, TranslucentDisablesShadow, StaleBlurNeverMarksAway, ClockPaceSafe, SetOpacity, Install, Opacities, Blurs, Seqs, Paces, EffectiveBlur, PaceOf
 <1>2. CASE \E b \in Blurs : SetBlur(b)
-  BY <1>2, SMT DEF Safe, TypeOK, OpaqueDisablesBlur, TranslucentMatchesSaved, TranslucentDisablesShadow, StaleBlurNeverMarksAway, ClockPaceSafe, SetBlur, Opacities, Blurs, Seqs, Paces, EffectiveBlur, PaceOf
+  BY <1>2, SMT DEF Safe, TypeOK, OpaqueDisablesBlur, TranslucentMatchesSaved, TranslucentDisablesShadow, StaleBlurNeverMarksAway, ClockPaceSafe, SetBlur, Install, Opacities, Blurs, Seqs, Paces, EffectiveBlur, PaceOf
 <1>3. CASE BlurStart
   BY <1>3, SMT DEF Safe, TypeOK, OpaqueDisablesBlur, TranslucentMatchesSaved, TranslucentDisablesShadow, StaleBlurNeverMarksAway, ClockPaceSafe, BlurStart, Opacities, Blurs, Seqs, Paces, EffectiveBlur, PaceOf
 <1>4. CASE Focus

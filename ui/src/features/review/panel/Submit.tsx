@@ -1,5 +1,4 @@
-import { CircleCheck, RefreshCw, TriangleAlert } from 'lucide-react'
-import { motion } from 'motion/react'
+import { CircleCheck, RefreshCw, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import type { ReviewLanding, ReviewStatus, VerdictPreview } from '#shared/review/status.ts'
@@ -11,17 +10,18 @@ import { dayLabel, timeOf } from '@/features/reports/time.ts'
 import { Button } from '@/components/ui/button.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { assessmentOf } from '@/features/work/review-follow.ts'
-import { tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import type { Note } from '../notes/notes.ts'
 import { registerNativeSuggestion } from '../review-suggestion-drive.ts'
 import '../preparing/preparing.css'
 import { underWay } from '../preparing-model.ts'
-import { reviewMemory, useSession } from '../state/context.tsx'
+import { reviewMemory, useReduced, useSession } from '../state/context.tsx'
 import type { AskReview } from './ask.ts'
 import { AskLink } from './AskLink.tsx'
 import { unansweredWords, unseenNeeds, unseenWords } from './evidence.ts'
-import { headerBadge } from './sidebar.ts'
+import { headerBadge, type UnitMatter } from './sidebar.ts'
+import { ReviewFollowUp } from './ReviewFollowUp.tsx'
+import type { PrimaryDecision } from './investigate.ts'
 import { CONFIRM_MS, createPanelFailure, createVerdictChoices, failureRequest, handOver, heldDown, suggestionNote, VERDICT_CHOICES, verdictComments, verdictKind, type FailureRequest, type VerdictCommands, type VerdictOutcome } from '../verdict.ts'
 import { createReviewRemoval, KEEPS, lineAction, REMOVE_REVIEW_LINES, removeChoices, submitKey, submitOf, type RemoveChoice, type RemoveWays, type SubmitAction, type SubmitLine } from './foot.ts'
 
@@ -29,8 +29,10 @@ import { createReviewRemoval, KEEPS, lineAction, REMOVE_REVIEW_LINES, removeChoi
 export interface VerdictProps {
   review: Review
   notes: readonly Note[]
+  decision?: PrimaryDecision | null
+  risks?: readonly UnitMatter[]
   live: boolean
-  /** The host's verdict commands, for a live review or a sample that has a made-up host. Without them nothing can be chosen. */
+  /** Host commands are required for a verdict. A disconnected review can still show evidence and keep notes. */
   verdict?: VerdictCommands | null
   /** Keeps the reviewer's notes in the host first, so what the host shows is what goes. */
   saveNotes?: () => Promise<void>
@@ -117,10 +119,11 @@ function doesOf(line: SubmitLine, kind: 'change' | 'pull', ways: RemoveWays, cod
  * stays as it was. Nothing in it moves on the way (the user, 2026-11-12: "approve and merge is doing a weird jump"): its
  * lines keep their size and place whatever they say, and what it says grows below them.
  */
-export function Submit({ review, notes, live, verdict, saveNotes, landed, ask, status, rebuild, asked, onClose }: VerdictProps & {
+export function Submit({ review, notes, decision, risks, live, verdict, saveNotes, landed, ask, status, rebuild, asked, onClose }: VerdictProps & {
   asked: SubmitAsk
   onClose: () => void
 }) {
+  const reduced = useReduced()
   const kind = verdictKind(review.id)
   const codeHost = pullOfReview(review.id)?.host ?? 'GitHub'
   const questions = questionsToDiscuss(notes).length
@@ -324,10 +327,11 @@ export function Submit({ review, notes, live, verdict, saveNotes, landed, ask, s
         close()
         return
       case 'walk': {
-        const stops = [...(dialog.current?.querySelectorAll<HTMLElement>('[data-submit-line]:not([disabled])') ?? [])]
+        const stops = [...(dialog.current?.querySelectorAll<HTMLElement>('[data-submit-line]:not([disabled]), [data-review-follow-up] button:not([disabled])') ?? [])]
         const at = stops.indexOf(document.activeElement as HTMLElement)
         const next = at < 0 ? stops.at(action.by > 0 ? 0 : -1) : stops[Math.max(0, Math.min(stops.length - 1, at + action.by))]
         next?.focus({ preventScroll: true })
+        next?.scrollIntoView({ block: 'nearest' })
         return
       }
       case 'none':
@@ -363,6 +367,10 @@ export function Submit({ review, notes, live, verdict, saveNotes, landed, ask, s
   // Under the choices, Submit says something only while it has something to say.
   const speaks = removeShown || Boolean(landing) || flow.busy || flow.error != null || flow.preview != null || flow.message != null || !live
 
+  // Reuse the same dialog and keyboard handling. A saved review has no command
+  // channel; it offers local work only, never a pretend submission.
+  const followUp = !landing && !armed && !flow.busy && !removalFlow.busy && !removeShown && !flow.error && !removalFlow.error
+    && (!verdict || decision != null || notes.length > 0 || status?.assessment?.fix?.state === 'waiting')
   const lineOf = (line: SubmitLine) => {
     const key = line.kind === 'verdict' ? line.verdict : line.kind
     const choice = line.kind === 'verdict' ? line : null
@@ -438,15 +446,14 @@ export function Submit({ review, notes, live, verdict, saveNotes, landed, ask, s
     // A focus or a blur in Submit is its own: the steps panel it is drawn from must not come out for it.
     <div className="absolute inset-0 z-40 flex justify-center px-6 pt-[16vh] pb-6" onFocus={(event) => event.stopPropagation()} onBlur={(event) => event.stopPropagation()}>
       <button type="button" tabIndex={-1} aria-label="Close review actions" className="absolute inset-0 cursor-default bg-background/40" onClick={close} />
-      <motion.div
+      <div
         ref={dialog}
         role="dialog"
         data-ui-drive-overlay="review-verdict"
         aria-label="Review actions"
         tabIndex={-1}
-        initial={{ opacity: 0, transform: 'translateY(6px) scale(0.98)' }}
-        animate={{ opacity: 1, transform: 'translateY(0px) scale(1)', transition: tween.enter }}
-        className="rv-float relative flex max-h-full w-full max-w-[460px] flex-col gap-1 self-start rounded-2xl p-2 outline-none"
+        data-rv-enter={reduced ? undefined : 'actions'}
+        className={cn('rv-float rv-scroll relative flex max-h-full w-full flex-col gap-1 self-start overflow-y-auto rounded-2xl p-2 outline-none', verdict ? 'max-w-[460px]' : 'max-w-[560px]')}
         onKeyDownCapture={hearKey}
         onBlur={(event) => {
           // The keyboard leaving Submit takes back the choice that waits, but never one the host is doing.
@@ -457,22 +464,26 @@ export function Submit({ review, notes, live, verdict, saveNotes, landed, ask, s
       >
         <header className="flex items-center gap-2 px-2.5 pt-1.5 pb-1">
           <h2 className="min-w-0 flex-1 font-heading text-[15px] font-semibold">Review actions</h2>
-          <span className="flex items-center gap-1 text-[12.5px] text-muted-foreground">
-            <Kbd>esc</Kbd> closes
-          </span>
+          <button type="button" className="flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[12.5px] text-muted-foreground hover:bg-secondary" onClick={close} aria-label="Return to the review">
+            <Kbd>esc</Kbd> <X size={16} aria-hidden />
+          </button>
         </header>
-        {why ? <p className="px-2.5 pb-1 text-[13px] text-pretty text-muted-foreground">{why}</p> : null}
+        {verdict && why ? <p className="px-2.5 pb-1 text-[13px] text-pretty text-muted-foreground">{why}</p> : null}
         {merged ? (
           <p className="flex items-center gap-2 px-2.5 py-2 font-heading text-[15px] leading-snug font-semibold text-pretty">
             <CircleCheck aria-hidden="true" className="size-[18px] shrink-0 text-ok-fg" />
             <span>{mergedWords(landing)}</span>
           </p>
-        ) : (
-          <div className="flex flex-col gap-0.5" role="group" aria-label="What to do with the review">
+        ) : verdict ? (
+          <div className="flex shrink-0 flex-col gap-0.5" role="group" aria-label="What to do with the review">
             {lines.map(lineOf)}
           </div>
-        )}
-        {speaks ? (
+        ) : null}
+        {followUp ? (
+          <ReviewFollowUp review={review} status={status} notes={notes} decision={decision} risks={risks}
+            local={!verdict} live={live} ask={ask} close={close} />
+        ) : null}
+        {speaks && (verdict || landing) ? (
           <div className="flex max-h-[min(340px,42vh)] min-h-0 flex-col gap-1.5 pt-1">
             {removeShown ? (
               <RemoveSaid ways={ways} choices={choosable} flow={flow} removal={removalFlow} lines={flow.preview?.verdict === 'discard-branch' ? flow.preview.lines : null} buttons={buttons} onChoose={choose} />
@@ -482,7 +493,7 @@ export function Submit({ review, notes, live, verdict, saveNotes, landed, ask, s
             {failure && (flow.error || removalFlow.error) ? <AskLink key={failure.words} words={failure.words} ask={ask ? failure.ask : null} className="self-start" /> : null}
           </div>
         ) : null}
-      </motion.div>
+      </div>
     </div>
   )
 }

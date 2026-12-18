@@ -5,6 +5,7 @@ import type { FinishedChange, MergingRow } from '#shared/protocol/work.ts'
 import { learnCodeHosts } from '#shared/review/ids.ts'
 import type { ReviewListItem } from '#shared/review/status.ts'
 import { rowsOf, type ReviewRow } from '../src/features/work/ai-reviews.ts'
+import { reviewQueueRows } from '../src/features/work/review-queue.ts'
 import { orderRows } from '../src/features/work/review-list.ts'
 import { sortStory, waitingRows } from '../src/features/work/review-story.ts'
 import { entriesOf, oneRowPerLayer, placeLookup, projectEntries, projectLookup, rowsIn, stackHeading, stackLookupOf } from '../src/features/work/review-stacks.ts'
@@ -23,6 +24,19 @@ const changeReview = (layer: number, over: Partial<ReviewListItem> = {}) => item
 const pullReview = (layer: number, over: Partial<ReviewListItem> = {}) => item(`pr:dantetekanem/rpsleague/${195 + layer}`, { kind: 'pull', project: 'dantetekanem/rpsleague', head: head(layer), ...over })
 const rows = (reviews: ReviewListItem[]): ReviewRow[] => rowsOf({ reviews })
 const placeOf = placeLookup(changes)
+
+test('exact navigation cannot offer the saved graph of a different commit as ready', () => {
+  const stale = { outdated: { builtFor: head(9) } }
+  const list = [pullReview(1, { ...stale, waiting: true }), changeReview(2, stale), pullReview(3)]
+  const rows = reviewQueueRows({ reviews: list }, null, [], 'newest')
+  const at = (id: string) => rows.find(row => row.id === id)
+  assert.deepEqual(list.map(item => at(item.id)?.state), ['idle', 'idle', 'ready'])
+  assert.deepEqual(list.map(item => at(item.id)?.head), [head(1), head(2), head(3)])
+  assert.deepEqual(list.map(item => at(item.id)?.standing), ['waits', 'waits', 'ready'])
+  const [building] = reviewQueueRows({ reviews: [pullReview(1, { ...stale, phase: 'reading' })] }, null, [], 'newest')
+  assert.deepEqual([building?.state, building?.standing], ['preparing', 'reviewing'])
+  assert.equal(list[0]?.state, 'ready', 'the old graph remains available as history')
+})
 
 test('story and list agree on distinct stack layers for every duplicate-row combination', () => {
   const candidates = [changeReview(1), pullReview(1), changeReview(2), pullReview(2)]

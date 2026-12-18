@@ -27,6 +27,8 @@ export interface ProofDecision {
   proof: ProofState
   eligibility: EligibilityState
   requirements: DecisionRequirement[]
+  /** Full count before limiting details; absent on older decisions and small lists. */
+  requirementCount?: number
   evidenceIds: string[]
   blockingReasons: string[]
   nextAction: string | null
@@ -62,7 +64,20 @@ export interface ProofDecisionInput {
 const PROVEN: ReadonlySet<string> = new Set(['lifecycle-observed', 'lifecycle', 'isolated'])
 const PARSER_UNAVAILABLE = /parser unavailable|nothing here can check that .+ still parses|does not parse here|no parser/i
 const LINE_LIMIT = 400
-const MAX_REQUIREMENTS = 100
+export const MAX_REQUIREMENTS = 100
+
+/** One pass, bounded extra storage, stable within a priority. Both writer and reader keep
+ * contradictions ahead of mandatory gaps, and those ahead of ordinary receipts. */
+export function requirementWindow<T extends Pick<DecisionRequirement, 'state' | 'mandatory'>>(all: T[]): T[] {
+  if (all.length <= MAX_REQUIREMENTS) return all
+  const conflicts: T[] = [], gaps: T[] = [], others: T[] = []
+  for (const item of all) {
+    const bucket = item?.state === 'contradicted' ? conflicts : item?.mandatory && item.state !== 'proven' ? gaps : others
+    if (bucket.length < MAX_REQUIREMENTS) bucket.push(item)
+  }
+  return [...conflicts, ...gaps, ...others].slice(0, MAX_REQUIREMENTS)
+}
+
 const MAX_EVIDENCE_IDS = 200
 const MAX_BLOCKING_REASONS = 100
 
@@ -441,7 +456,8 @@ export function evaluateProofDecision(input: ProofDecisionInput): ProofDecision 
     hasParserHold ||
     hasCiWithoutRevert ||
     hasUnprovenProvable ||
-    hasUnrunOnlyTests
+    hasUnrunOnlyTests ||
+    requirements.some(req => req.mandatory && req.state !== 'proven')
   ) {
     proof = 'missing'
   } else if (facts.onlyUnread || (!hasProvableBehavior && !facts.onlyModels && !facts.conformance)) {
@@ -454,11 +470,10 @@ export function evaluateProofDecision(input: ProofDecisionInput): ProofDecision 
     blockingReasons.push('Tests did not run locally for changed behavior')
   }
 
-  const finalRequirements = requirements.slice(0, MAX_REQUIREMENTS)
   const finalBlocking = unique(blockingReasons, MAX_BLOCKING_REASONS)
   const finalEvidenceIds = unique(evidencePool, MAX_EVIDENCE_IDS)
   const exception = cleanException(input.exception)
-  const waived = exception ? exceptionGrantsEligibility(exception, { head, base, risk, proof, requirements: finalRequirements, now: input.now ?? Date.now() }) : false
+  const waived = exception ? exceptionGrantsEligibility(exception, { head, base, risk, proof, requirements, now: input.now ?? Date.now() }) : false
   const held = risk !== 'safe' || proof === 'missing' || proof === 'contradicted' || finalBlocking.length > 0
   const eligibility: EligibilityState = held && !waived ? 'held' : 'eligible'
 
@@ -484,7 +499,8 @@ export function evaluateProofDecision(input: ProofDecisionInput): ProofDecision 
     risk,
     proof,
     eligibility,
-    requirements: finalRequirements,
+    requirements: requirementWindow(requirements),
+    ...(requirements.length >= MAX_REQUIREMENTS ? { requirementCount: requirements.length } : {}),
     evidenceIds: finalEvidenceIds,
     blockingReasons: finalBlocking,
     nextAction,

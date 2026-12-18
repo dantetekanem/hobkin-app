@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { hobkinAgentId } from '#shared/protocol/hobkins.ts'
+import { conflictKey, conflictRequest, type ConflictRequest } from '#shared/review/conflict.ts'
 import { reviewIdOf, targetOfReviewId } from '#shared/review/ids.ts'
 import type { ReviewStatus } from '#shared/review/status.ts'
 import { Unavailable, type HostHandlers } from '../commands.ts'
@@ -53,7 +54,8 @@ export interface DiscussSeat {
   end: (hobkin: string) => Promise<unknown>
 }
 
-type Agent = NonNullable<ReviewStatus['agent']>
+type Agent = NonNullable<ReviewStatus['agent']> & { recovery?: string }
+const recoveryPrompt = readPromptFile(new URL('./recover-conflict.md', import.meta.url))
 
 const template = readPromptFile(new URL('./discuss.md', import.meta.url))
 const NOT_KNOWN = 'not known to hobkin: work it out with git'
@@ -121,7 +123,8 @@ function readRecords(file: string): Record<string, Agent> {
     if (typeof agent !== 'object' || agent === null) continue
     if (!('hobkin' in agent) || typeof agent.hobkin !== 'string') continue
     if (!('ended' in agent) || typeof agent.ended !== 'boolean') continue
-    records[id] = { hobkin: agent.hobkin, ended: agent.ended }
+    records[id] = { hobkin: agent.hobkin, ended: agent.ended,
+      ...('recovery' in agent && typeof agent.recovery === 'string' ? { recovery: agent.recovery } : {}) }
   }
   return records
 }
@@ -182,7 +185,7 @@ async function succeeds(work: () => Promise<unknown>): Promise<boolean> {
  * `review.discuss` and `review.discuss-end`. It also gives the reviews their agents, so each review's status says its
  * agent, and a verdict that ends the review for now, or a removal, ends it.
  */
-export function discussHandlers(reviews: Pick<Reviews, 'useAgents' | 'notify'>, seat: DiscussSeat): Pick<HostHandlers, 'review.discuss' | 'review.discuss-end'> {
+export function discussHandlers(reviews: Pick<Reviews, 'useAgents' | 'notify' | 'operatorPreparation' | 'status'>, seat: DiscussSeat): Pick<HostHandlers, 'review.discuss' | 'review.discuss-end'> {
   const records = agentRecords(seat.root)
   const keep = (id: string, agent: Agent) => {
     records.keep(id, agent)
@@ -207,19 +210,42 @@ export function discussHandlers(reviews: Pick<Reviews, 'useAgents' | 'notify'>, 
     return (await succeeds(() => seat.history(hobkinAgentId(hobkin)))) ? 'ended' : 'gone'
   }
 
-  const discuss = async (id: string, text: string | undefined) => {
-    const words = text?.trim() ? text : undefined
+  // Never turn arbitrary discussion text into authority to update a PR. Re-read both the branch and
+  // the permitted action inside this review's serialized turn, even for an agent already in History.
+  const recoveryFor = async (id: string, request: ConflictRequest) => {
+    const row = await reviews.operatorPreparation(id)
+    const facts = await factsFor(seat, id)
+    const live = conflictRequest(reviews.status(id), row.base)
+    const pull = facts.pull && targetOfReviewId(facts.pull.address)
+    if (!live || conflictKey(live) !== conflictKey(request) || row.active || row.stale || !row.current() ||
+      row.head !== request.head || facts.head !== request.head || facts.base !== request.base || !facts.folder || !facts.branch ||
+      facts.branch === request.base || facts.kind === 'other' || (facts.pull && pull?.kind !== 'pull') ||
+      (pull ? reviewIdOf(pull) : null) !== request.pull) {
+      throw new Unavailable('This conflict or its branch changed, is busy, or is not yours. Refresh the review before trying again.')
+    }
+    const scope = JSON.stringify({ id, branch: facts.branch, ...live })
+    return { facts, words: fill(recoveryPrompt.main, { id, scope, update: recoveryPrompt.part(live.pull ? 'pull' : 'local') }) }
+  }
+
+  const discuss = async (id: string, text: string | undefined, recovery?: ConflictRequest) => {
+    if (recovery && text !== undefined) throw new Unavailable('Choose conflict recovery or send a message, not both.')
     const kept = records.of(id)
     const state = kept ? await stateOf(kept.hobkin) : 'gone'
+    const key = recovery && conflictKey(recovery)
+    if (key && kept?.recovery === key && state === 'live' && !kept.ended) {
+      return { hobkin: kept.hobkin, started: false, reopened: false, sent: false }
+    }
+    const update = recovery ? await recoveryFor(id, recovery) : null
+    const words = update?.words ?? (text?.trim() ? text : undefined)
     if (!kept || state === 'gone') {
-      const facts = await factsFor(seat, id)
+      const facts = update?.facts ?? await factsFor(seat, id)
       const brief = discussBrief(id, facts, seat.root)
       const started = await seat.start({
         cwd: facts.folder ?? '~',
         title: discussTitle(facts.title),
         text: words === undefined ? brief : `${brief}\n\n${words}`,
       })
-      keep(id, { hobkin: started.id, ended: false })
+      keep(id, { hobkin: started.id, ended: false, ...(key ? { recovery: key } : {}) })
       return { hobkin: started.id, started: true, reopened: false, sent: words !== undefined }
     }
 
@@ -227,6 +253,7 @@ export function discussHandlers(reviews: Pick<Reviews, 'useAgents' | 'notify'>, 
     if (state === 'ended') await seat.reopen(hobkin)
     if (state === 'ended' || kept.ended) keep(id, { hobkin, ended: false })
     if (words !== undefined) await seat.say(hobkin, words)
+    if (key) keep(id, { hobkin, ended: false, recovery: key })
     return { hobkin, started: false, reopened: state === 'ended', sent: words !== undefined }
   }
 
@@ -246,7 +273,7 @@ export function discussHandlers(reviews: Pick<Reviews, 'useAgents' | 'notify'>, 
   })
 
   return {
-    'review.discuss': ({ id, text }) => inTurn(id, (review) => discuss(review, text)),
+    'review.discuss': ({ id, text, recovery }) => inTurn(id, (review) => discuss(review, text, recovery)),
     'review.discuss-end': ({ id }) => inTurn(id, finish),
   }
 }

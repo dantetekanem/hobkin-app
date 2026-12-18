@@ -14,6 +14,8 @@ import { bindNoteDraft, draftMatches, countNotes, noteTarget, type Note, type No
 import { commitDigits, NO_DIGITS, pressDigit } from '../story/digits.ts'
 import { goBack, goForward, NO_HISTORY, recordFocus, type FocusEntry, type FocusHistory } from '../story/history.ts'
 import type { PendingAsk } from '../panel/ask.ts'
+import { traceStep, walkOf } from '../panel/brief.ts'
+import { guideOf } from '../panel/defense.ts'
 import { investigationRevision, type InvestigationAction, type InvestigationEntry } from '../panel/investigate.ts'
 import { backToStep, focusGroup, focusNode, focusOf, goToStep, leaveFocus, offPath, progressOf, restoreStoryVisits, startStory, stepFrom, type Fresh, type Moved, type StoryState } from '../story/story.ts'
 import { modeStart, type ReviewMode } from '../story/mode.ts'
@@ -39,6 +41,8 @@ export interface Session {
   reviewOpened: boolean
   /** The review as the reviewer left it: moved nodes, removed and confirmed wires. */
   view: ReviewView
+  /** Numbered path on screen. view.story is the full catalogue for notes, risks and named links. */
+  walk: ReturnType<typeof walkOf>
   nodeOf: ReadonlyMap<string, ReviewNode>
   edgeOf: ReadonlyMap<string, ViewEdge>
   /** Which pins of each node have a wire: `in` on the left, `out` on the right, or at the top and the bottom top to bottom. */
@@ -130,6 +134,8 @@ export interface Session {
   codeAt: number
 
   step(delta: number): void
+  walkTo(index: number): void
+  /** Direct link into the full catalogue, not a number on the pager. */
   goTo(index: number): void
   focusOn(nodeId: string): void
   back(): void
@@ -150,10 +156,10 @@ export interface Session {
   /** Shows another node's code in the open panel, without moving the focus. */
   showCode(nodeId: string): void
   /**
-   * Shows a test's code, opening the panel when it is closed, from the list of tests on the card beside the focus: the
+   * Shows a test or source citation, opening the panel when it is closed. The
    * focus, the step and the camera stay where they are. False for a node the review does not have.
    */
-  showTest(testId: string): boolean
+  showSource(nodeId: string): boolean
   /** A digit toward a step number: 1 to 9 are steps 1 to 9, 0 is step 10, and two quick digits make one number. */
   typeDigit(digit: string): void
   openFinder(): void
@@ -439,6 +445,7 @@ function keptPlace(graph: Placed, kept: SessionPlace): { story: StoryState; hist
 export function createSession(opened: Review, memory: StoreApi<MemoryState>, kept: SessionPlace | null = null, opens: { look?: ReviewLook; flow?: GraphFlow } = {}): SessionStore {
   /** The review on screen: the one opened, then each newer copy of it taken in (`adopt`). */
   let review = opened
+  let guide = guideOf(opened)
   // Keep delivery receipts in memory, but a question that reached the agent is no longer a review item.
   const visibleNotes = (state: MemoryState) => state.notesOf(review).filter(isVisibleReviewNote)
   /** Which of its groups are open. Kept here too, so the view can be worked out before the store holds it. */
@@ -487,21 +494,25 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
 
   const store = createStore<Session>()((set, get) => {
     /** Everything that follows from the story and the view. */
-    const derive = (view: ReviewView, story: StoryState) => {
+    const derive = (view: ReviewView, state: StoryState, from?: string) => {
+      const walk = walkOf(view, state.step, guide, state.returnTo ?? from)
+      // A rewritten assessment can promote a topic or remove the remembered stop.
+      const returnTo = walk.detail ? walk.steps[walk.index]?.id : undefined
+      const story = state.returnTo === returnTo ? state : { ...state, returnTo }
       const focus = focusOf({ ...review, ...view }, story)
-      return { view, ...shapeOf(view), story, focus, levels: focusLevels(view, focus), revealed: new Set(story.revealed) }
+      return { view, ...shapeOf(view), story, walk, focus, levels: focusLevels(view, focus), revealed: new Set(story.revealed) }
     }
 
-    const entryOf = (story: StoryState): FocusEntry => ({ step: story.step, detour: story.detour, group: story.group, whole: story.whole })
+    const entryOf = ({ step, detour, group, whole, returnTo }: StoryState) => ({ step, detour, group, whole, ...(returnTo ? { returnTo } : {}) })
     /**
      * Moves the focus. Every move but a single step along the story is kept in the history: a walk with
      * Left and Right already goes back and forward on its own.
      */
     const apply = (moved: Moved, kind: Move['kind'], preferred?: string, history?: FocusHistory) => {
       const before = get()
-      const next = derive(before.view, moved.state)
+      const next = derive(before.view, moved.state, before.walk.steps[before.walk.index]?.id)
       const travel = kind === 'whole' ? null : pickTravel(before.view.edges, before.focus, next.focus, preferred)
-      memory.getState().saveProgress(review, progressOf(before.view, moved.state), before.seen.size)
+      memory.getState().saveProgress(review, progressOf(before.view, moved.state, next.walk), before.seen.size)
       // A step visited on the path is seen: every node the review's own steps under it focus. In the code view a file is
       // seen when the reviewer says so, so a step gone to from the panel marks nothing there.
       const { detour, group, whole, step } = moved.state
@@ -512,7 +523,7 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
       const code = before.code == null ? null : (codeTarget(next.view, next.focus) ?? before.code)
       if (code != null) markSeen(reviewNodesOf(next.view, code))
       set({
-        history: history ?? (kind === 'step' ? before.history : recordFocus(before.history, entryOf(before.story), entryOf(moved.state))),
+        history: history ?? (kind === 'step' ? before.history : recordFocus(before.history, entryOf(before.story), entryOf(next.story))),
         ...next,
         move: { key: before.move.key + 1, fresh: moved.fresh, travel, kind },
         wire: null,
@@ -544,13 +555,14 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
       }
     }
     /** The move that puts the reviewer back on a place they were. */
-    const movedTo = (entry: FocusEntry): Moved => {
+    const movedTo = (entry: FocusEntry & Pick<StoryState, 'returnTo'>): Moved => {
       let moved = goToStep(graph(), get().story, entry.step)
       if (entry.detour || entry.group?.length) {
         const detour = entry.detour ? focusNode(graph(), moved.state, entry.detour) : focusGroup(graph(), moved.state, entry.group!)
         moved = { state: detour.state, fresh: { nodes: [...moved.fresh.nodes, ...detour.fresh.nodes], wires: [...moved.fresh.wires, ...detour.fresh.wires] } }
       }
       if (entry.whole) moved = { state: leaveFocus(graph(), moved.state), fresh: moved.fresh }
+      if (entry.returnTo) moved.state.returnTo = entry.returnTo
       return moved
     }
     /** Folds the review again as `next` says. The reviewer stays where they are, on what is drawn now. */
@@ -615,8 +627,21 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
       codeAt: 0,
       resumed: back != null,
 
+      walkTo: (index) => {
+        const { view, walk } = get()
+        const step = walk.steps[index]
+        if (!step) return
+        if (guide == null) return get().goTo(index)
+        const target = view.stepOf[step.id]
+        if (target != null) traceStep(store, target)
+      },
       step: (delta) => {
-        const { story } = get()
+        const { story, walk } = get()
+        if (guide != null) {
+          const index = stepFrom({ ...get().view, story: walk.steps }, { ...story, step: walk.index }, delta)
+          if (index !== walk.index || offPath(graph(), story)) get().walkTo(index)
+          return
+        }
         const index = stepFrom(graph(), story, delta)
         if (index === story.step && !offPath(graph(), story)) return
         // Riding the wire the review names only makes sense when moving one step forward along the path.
@@ -625,9 +650,18 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
         followInCode(get().view.story[index]?.focus ?? [])
       },
       goTo: (index) => {
-        const { story } = get()
-        const there = index === story.step && !offPath(graph(), story)
-        if (!there) apply(goToStep(graph(), story, index), Math.abs(index - story.step) === 1 ? 'step' : 'jump')
+        const { story, walk, view, look, code, wire, notesShown } = get()
+        if (index === 0 && view.story[0]?.kind === 'outcome' && look === 'graph') {
+          // A named link, Home and walkTo(0) must all reopen the Brief, even with code over it.
+          if (code) get().closeCode()
+          if (wire || notesShown) set({ wire: null, notesShown: null })
+        }
+        const away = offPath(graph(), story)
+        if (index !== story.step || away) {
+          const target = guide ? walk.steps.indexOf(view.story[index]!) : index
+          const along = !away && target >= 0 && Math.abs(target - walk.index) === 1
+          apply(goToStep(graph(), story, index), along ? 'step' : 'jump')
+        }
         // In the code view, the step the reviewer is on shows its code too.
         followInCode(get().view.story[index]?.focus ?? [])
       },
@@ -643,11 +677,15 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
       back: () => {
         const { story, mode } = get()
         // Going back to the step is going to a step: it is framed again. In Free Roam there is no step to go back to.
-        if (mode === 'story' && offPath(graph(), story)) apply(backToStep(graph(), story), 'jump')
+        if (mode !== 'story' || !offPath(graph(), story)) return
+        if (guide) get().walkTo(get().walk.index)
+        else apply(backToStep(graph(), story), 'jump')
       },
       leave: () => {
-        const { story, focus } = get()
-        if (focus.length === 0) return false
+        const { story, focus, mode } = get()
+        // The opening is a brief, not the whole graph, even though neither focuses a node.
+        const fromBrief = mode === 'story' && story.step === 0 && !story.whole && graph().story[0]?.kind === 'outcome'
+        if (focus.length === 0 && !fromBrief) return false
         apply({ state: leaveFocus(graph(), story), fresh: { nodes: [], wires: [] } }, 'whole')
         return true
       },
@@ -692,18 +730,18 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
         return true
       },
       typeDigit: (digit) => {
-        const total = get().view.story.length
+        const total = get().walk.steps.length
         clearTimeout(digitTimer)
         const result = pressDigit(digits, digit, Date.now(), total)
         digits = result.buffer
         set({ pendingDigits: digits.digits })
-        if (result.jump != null) get().goTo(result.jump)
+        if (result.jump != null) get().walkTo(result.jump)
         if (result.wait != null) {
           digitTimer = setTimeout(() => {
-            const taken = commitDigits(digits, get().view.story.length)
+            const taken = commitDigits(digits, get().walk.steps.length)
             digits = taken.buffer
             set({ pendingDigits: '' })
-            if (taken.jump != null) get().goTo(taken.jump)
+            if (taken.jump != null) get().walkTo(taken.jump)
           }, result.wait)
         }
       },
@@ -839,12 +877,12 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
         set({ code: nodeId, ...(get().code !== nodeId ? { selection: null } : {}) })
         markSeen(reviewNodesOf(get().view, nodeId))
       },
-      showTest: (testId) => {
-        if (!get().nodeOf.has(testId)) return false
-        if (get().look === 'code') return followInCode([testId]), true
+      showSource: (nodeId) => {
+        if (!get().nodeOf.has(nodeId)) return false
+        if (get().look === 'code') return followInCode([nodeId]), true
         beforeCode = null
-        set({ code: testId, wire: null, ...(get().code !== testId ? { selection: null } : {}), ...(get().code == null ? { codeAt: (openedCount += 1) } : {}) })
-        markSeen([testId])
+        set({ code: nodeId, wire: null, ...(get().code !== nodeId ? { selection: null } : {}), ...(get().code == null ? { codeAt: (openedCount += 1) } : {}) })
+        markSeen([nodeId])
         return true
       },
       moveNode: (nodeId, position) => memory.getState().moveNode(review, nodeId, position, flow),
@@ -1100,6 +1138,7 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
         const before = get()
         const was = before.view.story[before.story.step]?.id
         review = next
+        guide = guideOf(next)
         const investigations = investigationsFor(review, memory)
         marks = marksOf(review.nodes)
         shownMarks = memory.getState().of(review).seen
@@ -1116,7 +1155,7 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
         // Free Roam has no step to stand on: without its node, it has the whole graph, as it starts.
         if (before.mode === 'roam' && story.detour == null && story.group == null) story = leaveFocus(now, story)
 
-        const shaped = derive(view, story)
+        const shaped = derive(view, story, before.story.returnTo)
         const has = (id: string | null): id is string => id != null && shaped.nodeOf.has(id)
         const code = has(before.code) ? before.code : null
         const hovered = has(before.hovered) ? before.hovered : null
@@ -1128,7 +1167,7 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
         if (code == null || !sameRevision) beforeCode = null
         const notes=visibleNotes(memory.getState())
         const seen = seenNow()
-        memory.getState().saveProgress(review, progressOf(view, story), seen.size)
+        memory.getState().saveProgress(review, progressOf(view, story, shaped.walk), seen.size)
         set({
           review,
           investigations,
@@ -1170,13 +1209,13 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
     if (!moved) return
     const view = viewNow()
     const { story, hovered, focus, wire } = store.getState()
-    store.setState({ view, ...shapeOf(view), levels: focusLevels(view, focus), hover: hoverLevels(view, hovered), revealed: new Set(story.revealed), wire: view.edges.some((edge) => edge.id === wire) ? wire : null })
+    store.setState({ view, walk: walkOf(view, story.step, guide, story.returnTo), ...shapeOf(view), levels: focusLevels(view, focus), hover: hoverLevels(view, hovered), revealed: new Set(story.revealed), wire: view.edges.some((edge) => edge.id === wire) ? wire : null })
   }
   const connect = () => {
     // Only a mounted review counts as opened. An animation (including reduced motion) never owns persistence.
     memory.getState().markOpened(review)
     const current = store.getState()
-    memory.getState().saveProgress(review, progressOf(current.view, current.story), seenNow().size)
+    memory.getState().saveProgress(review, progressOf(current.view, current.story, current.walk), seenNow().size)
     sync(memory.getState())
     return memory.subscribe(sync)
   }

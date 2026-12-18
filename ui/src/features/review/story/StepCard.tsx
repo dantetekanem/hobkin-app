@@ -1,6 +1,7 @@
 import type { Unit } from '#shared/review/assessment.ts'
 import type { ReviewNode, StoryStep } from '#shared/review/types.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
+import { openReviewActions } from '../keys.ts'
 import { unseenNeeds } from '../panel/evidence.ts'
 import { useSession, useSessionStore } from '../state/context.tsx'
 import { closingBrief, openingBrief } from './brief.ts'
@@ -11,6 +12,8 @@ export interface StepContent {
   kind: 'step'
   key: string
   step: StoryStep
+  /** Additional topic: the numbered stop to return to, not this topic’s position. */
+  backTo?: number | null
   index: number
   total: number
 }
@@ -42,12 +45,7 @@ export function CardBody({ content, units }: { content: StepContent; units?: rea
    * wait, and U the next part that needs the reader. They ask the review's own listeners, so each does what its key does.
    */
   const pressFor = (keys: string | undefined): ((from: HTMLElement) => void) | null => {
-    if (keys === 'S') {
-      return (from) => {
-        const submit = from.closest('[data-rv-root]')?.querySelector('[data-rv-submit]')
-        submit?.dispatchEvent(new CustomEvent('rv-submit'))
-      }
-    }
+    if (keys === 'S') return openReviewActions
     if (keys === '⌘D') return (from) => from.closest('[data-rv-root]')?.dispatchEvent(new CustomEvent('rv-discuss'))
     if (keys === 'U') return () => store.getState().nextUnseen(1)
     return null

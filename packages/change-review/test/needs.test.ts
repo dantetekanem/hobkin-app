@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { evaluateProofDecision } from '../src/decision.ts'
+import { evaluateProofDecision, MAX_REQUIREMENTS, requirementWindow } from '../src/decision.ts'
 import { readReviewAnswer, reviewRequest } from '../src/model.ts'
 import { capNeeds, needsFacts, reapplyNeedsCaps, type NeedsFacts } from '../src/needs.ts'
 import type { Answered, NeedScore, ReviewNode, Triage } from '../src/types.ts'
@@ -194,6 +194,48 @@ test('evaluateProofDecision keeps risk, proof, and eligibility independent and v
     now,
   })
   assert.equal(wrongScope.eligibility, 'held')
+})
+
+test('ReviewRequirementWindow: the production cut retains the most serious evidence in every eight-item suffix', () => {
+  const ordinary = Array.from({ length: MAX_REQUIREMENTS }, (_, id) => ({ id, state: 'proven' as const, mandatory: true }))
+  const states = ['proven', 'missing', 'contradicted'] as const
+  for (let pattern = 0; pattern < 3 ** 8; pattern++) {
+    const suffix = Array.from({ length: 8 }, (_, i) => ({ id: MAX_REQUIREMENTS + i, state: states[Math.floor(pattern / 3 ** i) % 3]!, mandatory: true }))
+    const result = requirementWindow([...ordinary, ...suffix])
+    const blockers = [...suffix.filter(r => r.state === 'contradicted'), ...suffix.filter(r => r.state === 'missing')]
+    assert.equal(result.length, MAX_REQUIREMENTS)
+    assert.deepEqual(result.slice(0, blockers.length), blockers)
+    assert.equal(result.at(-1), ordinary[MAX_REQUIREMENTS - blockers.length - 1])
+  }
+})
+
+test('the requirement display limit cannot hide late gaps, approve an exception for two gaps, or bury a contradiction', () => {
+  const definitions = Array.from({ length: 101 }, (_, i) => ({
+    id: 'n' + i, symbol: 'action' + i, path: 'app.ts', proof: 'isolated' as const, evidence: 'test detected reversal', testChangedWithIt: true,
+  }))
+  const missing = { ...definitions[100]!, proof: 'none' as const, evidence: 'no test' }
+  for (const index of [0, 49, 99, 100]) {
+    const list: NonNullable<NeedsFacts['definitions']> = definitions.slice(0, 100)
+    list.splice(index, 0, missing)
+    const result = evaluateProofDecision({ head: HEAD, facts: facts({ definitions: list, proven: 100, onlyModels: true }) })
+    assert.equal(result.requirements[0]!.id, 'proof:n100')
+    assert.equal(result.requirements.length, 100)
+    assert.equal(result.requirementCount, 101)
+    assert.equal(result.proof, 'missing')
+    assert.equal(result.eligibility, 'held')
+  }
+  const two = evaluateProofDecision({
+    head: HEAD, now: 1, facts: facts({ definitions: [{ ...missing, id: 'first' }, ...definitions.slice(0, 99), missing], unproven: ['first', 'last'] }),
+    exception: { by: 'reviewer', scope: 'proof:first', reason: 'one waiver', expiresAt: '2030-01-01T00:00:00Z' },
+  })
+  assert.equal(two.eligibility, 'held')
+  const disputed = evaluateProofDecision({ head: HEAD, facts: facts({ definitions: definitions.map(d => ({ ...d, proof: 'none' })) }),
+    observations: [{ id: 'A1', summary: 'Once only', contradicts: true, observed: 'twice' }] })
+  assert.equal(disputed.requirements[0]?.id, 'A1')
+  assert.equal(disputed.proof, 'contradicted')
+  const clean = evaluateProofDecision({ head: HEAD, facts: facts({ definitions, proven: definitions.length }) })
+  assert.equal(clean.eligibility, 'eligible')
+  assert.equal(clean.requirementCount, 101)
 })
 
 test('a change nothing reads is not held for tests it has no code to run', () => {

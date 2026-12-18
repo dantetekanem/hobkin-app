@@ -128,13 +128,23 @@ export interface WhatMatters {
 
 const RANK: Record<Level, number> = { high: 0, mid: 1, safe: 2 }
 
-/** The step that tells a unit: the one that names it, else the first whose focus holds a node it rates. */
-function stepOfUnit(id: string, steps: readonly StoryStep[], nodes: readonly NodeUnit[]): number | null {
-  const named = steps.findIndex((step) => step.unit === id)
-  if (named >= 0) return named
-  const rated = new Set(nodes.filter((node) => node.unit === id).map((node) => node.id))
-  const shown = steps.findIndex((step) => step.focus.some((node) => rated.has(node)))
-  return shown >= 0 ? shown : null
+/** Index the first named step, then fall back to the first focus. A large review pays for its graph just once. */
+function unitPlaces(steps: readonly StoryStep[], nodes: readonly NodeUnit[]) {
+  const step = new Map<string, number>()
+  const node = new Map<string, string>()
+  const units = new Map<string, string>()
+  for (const { id, unit } of nodes) if (unit) {
+    units.set(id, unit)
+    if (!node.has(unit)) node.set(unit, id)
+  }
+  steps.forEach(({ unit }, index) => { if (unit && !step.has(unit)) step.set(unit, index) })
+  steps.forEach(({ focus }, index) => {
+    for (const id of focus) {
+      const unit = units.get(id)
+      if (unit && !step.has(unit)) step.set(unit, index)
+    }
+  })
+  return { step, node }
 }
 
 /**
@@ -151,6 +161,7 @@ export function whatMatters(
   const said = changeDescription(review, assessment)
   const does = said ? sentencesOf(said).filter((sentence) => !WORKING.test(sentence)).slice(0, SENTENCES).join(' ') || null : null
   const rated = [...(assessment?.units?.units ?? [])].sort((a, b) => RANK[a.level] - RANK[b.level] || a.story_order - b.story_order)
+  const places = unitPlaces(steps, nodes)
   const units = rated
     .filter((unit) => unit.level !== 'safe')
     .map((unit): UnitMatter => {
@@ -161,18 +172,18 @@ export function whatMatters(
         level: unit.level,
         critical: unit.critical,
         ...(mark ? { mark } : {}),
-        step: stepOfUnit(unit.id, steps, nodes),
-        node: nodes.find((node) => node.unit === unit.id)?.id ?? null,
+        step: places.step.get(unit.id) ?? null,
+        node: places.node.get(unit.id) ?? null,
         asks: unitAsk(unit),
       }
     })
   // The same question from two units is one question.
   const asked = rated.flatMap((unit) => unit.questions.map((question) => ({ text: question.text.trim(), unit: unit.id })))
-  const distinct = asked.filter((question, index) => asked.findIndex((other) => other.text === question.text) === index)
+  const distinct = new Set(asked.map((question) => question.text))
   const closing = steps.findIndex((step) => step.kind === 'closing')
   const open = review.spec?.openQuestions.length ?? 0
   const questions = rated.length
-    ? { count: distinct.length, step: distinct[0] ? stepOfUnit(distinct[0].unit, steps, nodes) : null }
+    ? { count: distinct.size, step: asked[0] ? places.step.get(asked[0].unit) ?? null : null }
     : { count: open, step: open > 0 && closing >= 0 ? closing : null }
   return { does, units, questions }
 }

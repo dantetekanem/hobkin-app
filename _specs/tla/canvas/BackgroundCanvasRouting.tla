@@ -90,7 +90,7 @@ FallbackToBackground ==
   /\ executions' = "one"
   /\ UNCHANGED <<fgMounted, winVisible, winFocused, parkedTouched, routineLease>>
 
-\* code: src-tauri/src/browser/background.rs:783
+\* code: src-tauri/src/browser/background.rs:793
 \* words: Background claim executes once in its dedicated canvas-bg webview without touching parked foreground views.
 RunBackground ==
   /\ req = "claimed_bg"
@@ -106,21 +106,21 @@ ToggleVisibility ==
   /\ winFocused' \in BOOLEAN
   /\ UNCHANGED <<req, parkedTouched, executions, routineLease>>
 
-\* code: src-tauri/src/browser/background.rs:870
+\* code: src-tauri/src/browser/background.rs:880
 \* words: Routine opens an isolated ephemeral lease when none is active.
 RoutineOpen ==
   /\ routineLease = "none"
   /\ routineLease' = "active"
   /\ UNCHANGED <<req, fgMounted, winVisible, winFocused, parkedTouched, executions>>
 
-\* code: src-tauri/src/browser/background.rs:938
+\* code: src-tauri/src/browser/background.rs:949
 \* words: Routine handoff reveals the ephemeral window and permanently retires the lease.
 RoutineHandoff ==
   /\ routineLease = "active"
   /\ routineLease' = "handed_off"
   /\ UNCHANGED <<req, fgMounted, winVisible, winFocused, parkedTouched, executions>>
 
-\* code: src-tauri/src/browser/background.rs:926
+\* code: src-tauri/src/browser/background.rs:937
 \* words: Routine closes its active ephemeral lease.
 RoutineClose ==
   /\ routineLease = "active"

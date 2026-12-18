@@ -3,7 +3,10 @@
  * answers with a camera and with a place for the step's card: beside its node when the step has a focus, and beside
  * the whole graph for the opening and the closing. And when the camera moves at all: only for a step.
  */
-import { boundsOf, ZONE_FRAME, type Point, type Rect } from '#shared/review/layout.ts'
+import { boundsOf, NODE_SIZE, ZONE_FRAME, type Point, type Rect } from '#shared/review/layout.ts'
+
+/** Top menus and the review controls at the bottom. The reader and camera share these insets. */
+export const REVIEW_COVER = { top: 112, bottom: 148 } as const
 
 export interface Size {
   width: number
@@ -371,6 +374,17 @@ export function frameStep({ focus, others = [], along = [], area, card = null, m
   return { camera, card: { ...placed, x: placed.x + shift.x, y: placed.y + shift.y, anchor }, whole }
 }
 
+/** Prefer the complete highlighted path when its names can still be read. Below
+ * half size, keep the normal anchor instead of shrinking a large map to dots. */
+export function frameBriefStep(input: Pick<StepFrameInput, 'focus' | 'area' | 'along' | 'maxZoom'>): StepFrame {
+  const { area, focus } = input
+  if (focus.length < 2) return frameStep(input)
+  const box = boundsOf(focus)
+  const padding = marginOf(area) * 2
+  const fit = Math.min((area.width - padding) / box.width, (area.height - padding) / box.height)
+  return fit >= 0.5 && fit < FRAME.reading ? frameStep({ ...input, reading: 0.5 }) : frameStep(input)
+}
+
 export interface RevealInput {
   /** The node to show, in graph coordinates. */
   node: Rect
@@ -439,8 +453,30 @@ export function openingFocus(story: readonly { focus: readonly string[] }[], dra
   return story.map((step) => step.focus.filter((id) => drawn.has(id))).find((ids) => ids.length > 0) ?? null
 }
 
-/** The step stays at the top right. Its content height never changes the room a node is framed in. */
-export function storyDock(area: Rect): { card: Rect; graph: Rect } {
+/** The opening is centered. Then the explanation floats at the right, with room for
+ * a column of graph nodes even on a laptop. Keep a readable page when both won't fit. */
+export function briefPlacement(room: number, opening: boolean) {
+  const preferred = opening ? Math.max(688, room - 640) : Math.max(588, Math.round(room * 0.48))
+  const gutter = clamp(Math.round(room * 0.025), 16, 48)
+  // Give up reader width before covering the focused node. The sidebar stays where the reviewer put it.
+  const column = Math.ceil(NODE_SIZE.code.width * FRAME.reading + 2 * FRAME.margin)
+  const available = opening ? room : Math.max(396, room - gutter - column)
+  const width = Math.max(1, Math.min(840, preferred, available, room - 32))
+  const centered = Math.max(0, (room - width) / 2)
+  const inset = opening ? centered : Math.min(centered, gutter)
+  return { width, inset }
+}
+
+/** Frame the first step even behind the opening: dismissing the blur won't move the graph.
+ * Free Roam and code use the smaller side card. */
+export function storyDock(area: Rect, placement: 'brief' | 'side' = 'side'): { card: Rect; graph: Rect } {
+  if (placement === 'brief') {
+    const { width, inset } = briefPlacement(area.width, false)
+    const space = area.width - width - inset
+    const card = { ...area, x: area.x + space, width }
+    // On phone-sized windows avoid zooming the graph down to a sliver.
+    return { card, graph: { ...area, width: Math.min(area.width, Math.max(224, space)) } }
+  }
   const margin = marginOf(area)
   const width = Math.min(380, Math.max(260, area.width * 0.35), area.width * 0.5)
   const card = { x: area.x + area.width - margin - width, y: area.y + margin, width, height: area.height - 2 * margin }

@@ -4,14 +4,15 @@ import { Button } from '@/components/ui/button.tsx'
 import { NO_VERDICT, type HeaderBadge, type HeaderFix } from './sidebar.ts'
 
 /**
- * The review's one answer for the whole change, as a badge under the title, which is always there. Rated: Risky to
+ * The assessment, when there is no more specific decision. Rated: Risky to
  * deploy or Safe to deploy, Critical beside it when something is, what hobkin does about a risky answer on its own
  * change, and why in a sentence under it. Under way: how far along it is, the badge filling as it goes, and what it is
  * doing. Failed: why, in plain words, and a way to try again. None: "Not reviewed", or "No deployment verdict" with why
  * under it and a way to run the review again. A change that merged says "Merged" beside it, whatever it says.
  * `rerun` runs the review again, null where it is not offered: a sample, a change that lands, or a run under way.
  */
-export function Risk({ badge, merged, rerun, onOpenAction }: {
+export function Risk({ badge, merged, rerun, onOpenAction, hasDecision }: {
+  hasDecision: boolean
   badge: HeaderBadge
   merged: boolean
   rerun: (() => void) | null
@@ -20,20 +21,22 @@ export function Risk({ badge, merged, rerun, onOpenAction }: {
 }) {
   const landed = merged ? <MergedChip /> : null
   if (badge.kind === 'rated') {
+    if (hasDecision && !badge.critical && !landed && !badge.fix && !badge.again) return null
     return (
       <div className="mt-2 flex flex-col gap-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="rv-risk" data-level={badge.deploy === 'risky' ? 'high' : 'safe'} title="The review's answer for the whole change">
-            {badge.label}
-          </span>
+          {!hasDecision ? (
+            <span className="rv-risk" data-level={badge.deploy === 'risky' ? 'high' : 'safe'} title="The review's answer for the whole change">
+              {badge.label}
+            </span>
+          ) : null}
           {badge.critical ? <span className="rv-risk rv-risk-critical">Critical</span> : null}
           {landed}
           {badge.fix?.opens ? <ActionItemButton action={badge.fix.opens.action} onOpen={onOpenAction} /> : null}
         </div>
         {badge.fix ? <FixLine fix={badge.fix} /> : null}
-        {/* Why, for the whole change. What a part is shows on the part; risk is said here only. */}
-        <p className="text-[13.5px] leading-snug text-pretty [overflow-wrap:anywhere]">{badge.why}</p>
-        {badge.since ? <p className="text-[12.5px] leading-snug text-pretty text-muted-foreground [overflow-wrap:anywhere]">{badge.since}</p> : null}
+        {!hasDecision ? <p className="text-[13.5px] leading-snug text-pretty [overflow-wrap:anywhere]">{badge.why}</p> : null}
+        {!hasDecision && badge.since ? <p className="text-[12.5px] leading-snug text-pretty text-muted-foreground [overflow-wrap:anywhere]">{badge.since}</p> : null}
         {badge.again ? <p className="text-[12.5px] text-muted-foreground">{badge.again}</p> : null}
       </div>
     )
@@ -76,6 +79,7 @@ export function Risk({ badge, merged, rerun, onOpenAction }: {
       </div>
     )
   }
+  if (hasDecision && badge.label !== NO_VERDICT) return landed
   return (
     <Status
       badge={
@@ -90,7 +94,7 @@ export function Risk({ badge, merged, rerun, onOpenAction }: {
       }
     >
       {/* Why, under the badge, so the badge stays one short line in the panel. */}
-      {badge.why ? <p className="text-[13.5px] leading-snug text-pretty text-muted-foreground [overflow-wrap:anywhere]">{badge.why}</p> : null}
+      {!hasDecision && badge.why ? <p className="text-[13.5px] leading-snug text-pretty text-muted-foreground [overflow-wrap:anywhere]">{badge.why}</p> : null}
     </Status>
   )
 }

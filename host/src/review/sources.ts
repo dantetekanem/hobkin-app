@@ -4,6 +4,7 @@
  * Mac. Both only read what the user has: a pull request is fetched into hobkin's own refs. Each answers the commit the
  * change is at, cheaply, and the whole change at that commit for the review passes.
  */
+import { scrubText } from '#shared/integrations/redact.ts'
 import { captureChange, type SizeLimit } from '#shared/review/capture.ts'
 import type { PrepareInput } from '#shared/review/draft.ts'
 import { reviewIdOf, type ReviewTarget } from '#shared/review/ids.ts'
@@ -19,8 +20,8 @@ import { pullRefs, type PullCheckout, type PullTarget, type Say } from './pull-c
 import { pullCode } from './refresh-code.ts'
 
 /**
- * What the review passes need, but its id. A pull request also has its description, which the review shows as it is,
- * and whose it is, which decides whether it can be merged or closed from here.
+ * What the review passes need, but its id. The description is the Work card's intent or the pull request's own
+ * body. Who owns a pull request decides whether it can be merged or closed from here.
  */
 export type ChangeInput = Omit<PrepareInput, 'id'> & { description?: string; owner?: PullOwner; code?: ReviewStatus['code'] }
 
@@ -41,6 +42,8 @@ export interface ReviewSource {
   start?(target: ReviewTarget, head: string): Promise<string | null>
   /** Whether this verified range has identical trees despite different commits. */
   empty?(target: ReviewTarget, base: string, head: string): Promise<boolean>
+  /** Public intent for a saved local review, only if the card still identifies the same head. */
+  descriptionAt?(target: ReviewTarget, head: string): string | undefined
   /** The whole change at that commit. */
   read(target: ReviewTarget, head: string, watch?: ReadWatch): Promise<ChangeInput>
 }
@@ -58,10 +61,18 @@ export function specPathFor(branch: string | null, changed: readonly { path: str
 export interface ChangeFacts {
   project: string
   title: string
+  /** Work's first paragraph of the local PR description, falling back to the change summary. */
+  about?: string | null
   branch: string | null
   head: string | null
   /** Its place in a stack: a layer starts at the commit under it, the bottom layer where a change always started. */
   stack?: { base: string | null }
+}
+
+/** Only Work's public card line (LONGEST_ABOUT), never the private brief, proof or handoff notes. */
+function publicIntent(facts: ChangeFacts | null, head: string) {
+  const about = facts?.head === head ? facts.about : null
+  return typeof about === 'string' && about.length <= 420 ? scrubText(about.trim().replace(/\s+/g, ' ')) || undefined : undefined
 }
 
 /** A finished hobkin change, read with git in the project's own repository. */
@@ -106,6 +117,7 @@ export function changeSource({
   }
   return {
     start: startAt,
+    descriptionAt: (target, head) => target.kind === 'change' ? publicIntent(find(target.slug, target.item), head) : undefined,
     async empty(target, base, head) {
       return (await git(where(target).repo).changed(base, head)).length === 0
     },
@@ -125,7 +137,9 @@ export function changeSource({
       const specText = specPath ? await reader.text(head, specPath) : null
       if (vicinity) watch?.say?.('Mapping the callers and callees.')
       const around = vicinity ? await vicinity(repo, base, head) : undefined
+      const description = publicIntent(facts, head)
       return {
+        ...(description ? { description } : {}),
         change: { project: facts.project, item: change.kind === 'change' ? change.item : '', title: facts.title, branch: facts.branch ?? head.slice(0, 12) },
         capture,
         spec: specPath && specText != null ? { path: specPath, text: specText } : null,

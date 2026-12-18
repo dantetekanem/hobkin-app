@@ -15,10 +15,11 @@
 
   const CONTEXT_QUERY = [
     INTERACTIVE_QUERY,
-    'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'iframe', 'canvas',
+    'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'iframe', 'canvas', 'dialog[open]',
     '[role=heading]', '[role=dialog]', '[role=alertdialog]', '[role=alert]', '[role=status]',
   ].join(',')
 
+  const DIALOG_QUERY = 'dialog[open],[role=dialog],[role=alertdialog]'
   const POINTER_TAGS = new Set(['div', 'span', 'figure', 'picture', 'li', 'img', 'svg'])
   const READ_QUERY = `${CONTEXT_QUERY},${[...POINTER_TAGS].join(',')}`
   const LANDMARK_TAGS = new Set(['main', 'nav', 'header', 'footer', 'aside', 'dialog', 'form', 'section', 'article', 'table'])
@@ -33,25 +34,57 @@
   const vw = () => (typeof innerWidth === 'number' && innerWidth > 0 ? innerWidth : 1000)
   const vh = () => (typeof innerHeight === 'number' && innerHeight > 0 ? innerHeight : 800)
 
+  const getAttr = (el, attr) => (typeof el?.getAttribute === 'function' ? el.getAttribute(attr) : null)
+  const matches = (el, selector) => {
+    if (!el || typeof el.matches !== 'function') return false
+    try { return el.matches(selector) } catch { return false }
+  }
+  const styleOf = el => {
+    if (!el || typeof getComputedStyle !== 'function') return null
+    try { return getComputedStyle(el) } catch { return null }
+  }
+  const hostOrParent = el => {
+    if (!el) return null
+    if (el.parentElement) return el.parentElement
+    const root = typeof el.getRootNode === 'function' ? el.getRootNode() : null
+    return root && root !== el && root.host ? root.host : null
+  }
+  const isAriaHidden = el => {
+    for (let cur = el; cur; cur = hostOrParent(cur)) {
+      if (getAttr(cur, 'aria-hidden') === 'true') return true
+    }
+    return false
+  }
+  const subtreeHidden = el => {
+    if (!el || el.nodeType !== 1) return false
+    if (el.id === OVERLAY_ID || el.id === VISUAL_ID) return true
+    if (getAttr(el, 'aria-hidden') === 'true') return true
+    const style = styleOf(el)
+    if (style && (style.display === 'none' || parseFloat(style.opacity) <= 0.01 || style.contentVisibility === 'hidden')) return true
+    return false
+  }
+
   const visible = el => {
     if (!el || typeof el.getClientRects !== 'function') return false
     if (el.id === OVERLAY_ID || el.id === VISUAL_ID) return false
     if (typeof el.closest === 'function' && (el.closest(`#${OVERLAY_ID}`) || el.closest(`#${VISUAL_ID}`))) return false
     if (!el.getClientRects().length) return false
     if (typeof el.checkVisibility === 'function' && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false
-    if (typeof getComputedStyle === 'function') {
-      try {
-        const style = getComputedStyle(el)
-        if (style && (style.visibility === 'hidden' || style.visibility === 'collapse' || parseFloat(style.opacity) <= 0.01)) return false
-      } catch { /* ignore detached/mock nodes */ }
-    }
+    const style = styleOf(el)
+    if (style && (style.visibility === 'hidden' || style.visibility === 'collapse' || parseFloat(style.opacity) <= 0.01)) return false
     return true
   }
 
-  const getAttr = (el, attr) => (typeof el.getAttribute === 'function' ? el.getAttribute(attr) : null)
-  const matches = (el, selector) => {
-    if (!el || typeof el.matches !== 'function') return false
-    try { return el.matches(selector) } catch { return false }
+  const isDialogElement = el => {
+    if (!el) return false
+    const role = getAttr(el, 'role')
+    if (role === 'dialog' || role === 'alertdialog') return true
+    return el.localName === 'dialog' && (Boolean(el.open) || Boolean(el.hasAttribute?.('open')))
+  }
+  const isModalDialog = el => {
+    if (!isDialogElement(el)) return false
+    if (getAttr(el, 'aria-modal') === 'true') return true
+    return el.localName === 'dialog' && matches(el, ':modal')
   }
 
   const checkLink = el => {
@@ -71,10 +104,34 @@
     const box = el.getBoundingClientRect()
     return box.width > 0 && box.height > 0
   }
-  const styleOf = el => el && typeof getComputedStyle === 'function' ? getComputedStyle(el) : null
   const choiceLabel = el => choiceControl(el) && visible(el) && hasArea(el) && styleOf(el)?.pointerEvents !== 'none'
-  const disabled = el => matches(el, ':disabled,[aria-disabled=true]') || Boolean(el.closest?.('[inert]'))
+  const disabled = el => {
+    if (matches(el, ':disabled,[aria-disabled=true]') || Boolean(el.closest?.('[inert]'))) return true
+    for (let cur = hostOrParent(el); cur; cur = hostOrParent(cur)) {
+      if (typeof cur.hasAttribute === 'function' ? cur.hasAttribute('inert') : getAttr(cur, 'inert') !== null) return true
+    }
+    return false
+  }
   const controlDisabled = el => disabled(el) || Boolean(choiceControl(el) && disabled(el.control))
+
+  // In WebKit, a Shadow DOM button/heading wrapping `<slot>` reports empty innerText and textContent.
+  const slottedText = el => {
+    if (!el || typeof el.querySelectorAll !== 'function') return ''
+    const parts = []
+    for (const slot of el.querySelectorAll('slot')) {
+      if (typeof slot.assignedNodes !== 'function') continue
+      for (const node of slot.assignedNodes({ flatten: true })) {
+        if (node.nodeType === 1) {
+          if (subtreeHidden(node)) continue
+          const text = node.innerText || node.textContent || ''
+          if (text.trim()) parts.push(text.trim())
+        } else if (node.nodeType === 3 && node.nodeValue?.trim()) {
+          parts.push(node.nodeValue.trim())
+        }
+      }
+    }
+    return parts.join(' ')
+  }
 
   const labelledBy = el => {
     const ids = (getAttr(el, 'aria-labelledby') || '').trim()
@@ -84,7 +141,7 @@
     return ids.split(/\s+/).map(id => {
       const target = (typeof root?.getElementById === 'function' ? root.getElementById(id) : null)
         || (typeof doc?.getElementById === 'function' ? doc.getElementById(id) : null)
-      return target?.innerText || target?.textContent || ''
+      return target?.innerText || target?.textContent || slottedText(target) || ''
     }).join(' ').trim()
   }
 
@@ -100,6 +157,7 @@
       || (isButtonInput ? el.value : '')
       || el.innerText
       || el.textContent
+      || slottedText(el)
       || el.title
     )
   }
@@ -128,16 +186,25 @@
     return tag || 'element'
   }
 
-  const isInteractive = el => {
+  const isNativeOrRoleInteractive = el => {
     const tag = el.localName || ''
     if (tag === 'a' || tag === 'button' || tag === 'input' || tag === 'select' || tag === 'textarea' || tag === 'summary' || tag === 'label') return true
     if (el.isContentEditable) return true
     const role = getAttr(el, 'role')
     if (role && INTERACTIVE_ROLES.has(role)) return true
     if (getAttr(el, 'draggable') === 'true') return true
+    if (typeof el.hasAttribute === 'function' && el.hasAttribute('onclick')) return true
+    return false
+  }
+
+  const isInteractive = el => {
+    if (isNativeOrRoleInteractive(el)) return true
+    const tag = el.localName || ''
+    const role = getAttr(el, 'role')
+    // Focusable landmarks (e.g., dialog/region with tabindex="0" for focus trapping or scrolling) are containers, not buttons.
+    if (LANDMARK_TAGS.has(tag) || (role && LANDMARK_ROLES.has(role))) return false
     const tab = getAttr(el, 'tabindex')
     if (tab !== null && tab !== '-1') return true
-    if (typeof el.hasAttribute === 'function' && el.hasAttribute('onclick')) return true
     return false
   }
 
@@ -257,27 +324,43 @@
     return id
   }
 
-  /** Collects visible elements matching `selector` across shadow roots and same-origin iframes. */
-  function collect(root, selector, offset = { x: 0, y: 0 }, depth = 0) {
-    if (!root || typeof root.querySelectorAll !== 'function' || depth > 4) return []
+  /** Collects visible elements matching `selector` across shadow roots, slots, and same-origin iframes. */
+  function collect(root, selector, offset = { x: 0, y: 0 }, depth = 0, seen = new Set(), seenRoots = new Set()) {
+    if (!root || typeof root.querySelectorAll !== 'function' || depth > 12 || seenRoots.has(root)) return []
+    seenRoots.add(root)
     const items = []
-    for (const el of root.querySelectorAll(selector)) {
-      if (!visible(el)) continue
-      if (selector === READ_QUERY && POINTER_TAGS.has(el.localName) && !matches(el, CONTEXT_QUERY) && !isRefControl(el)) continue
+    const maybeAdd = el => {
+      if (!visible(el) || isAriaHidden(el) || seen.has(el)) return
+      if (isDialogElement(el) && typeof el.getBoundingClientRect === 'function' && !hasArea(el)) return
+      if (selector === READ_QUERY && POINTER_TAGS.has(el.localName) && !matches(el, CONTEXT_QUERY) && !isRefControl(el)) return
+      seen.add(el)
       items.push({ el, offset })
+    }
+    if (root.shadowRoot && !subtreeHidden(root)) {
+      items.push(...collect(root.shadowRoot, selector, offset, depth + 1, seen, seenRoots))
+    }
+    for (const el of root.querySelectorAll(selector)) {
+      maybeAdd(el)
     }
     for (const node of root.querySelectorAll('*')) {
       if (node.id === OVERLAY_ID || node.id === VISUAL_ID) continue
-      if (node.shadowRoot) {
-        items.push(...collect(node.shadowRoot, selector, offset, depth + 1))
+      if (node.shadowRoot && !subtreeHidden(node)) {
+        items.push(...collect(node.shadowRoot, selector, offset, depth + 1, seen, seenRoots))
       }
-      if (node.localName === 'iframe' && visible(node)) {
+      if (node.localName === 'slot' && typeof node.assignedElements === 'function') {
+        for (const assigned of node.assignedElements({ flatten: true })) {
+          if (subtreeHidden(assigned)) continue
+          if (matches(assigned, selector)) maybeAdd(assigned)
+          items.push(...collect(assigned, selector, offset, depth + 1, seen, seenRoots))
+        }
+      }
+      if (node.localName === 'iframe' && visible(node) && !isAriaHidden(node)) {
         try {
           const doc = node.contentDocument
           if (doc && doc.body) {
             const box = node.getBoundingClientRect()
             const childOffset = { x: offset.x + box.left, y: offset.y + box.top }
-            items.push(...collect(doc, selector, childOffset, depth + 1))
+            items.push(...collect(doc, selector, childOffset, depth + 1, seen, seenRoots))
           }
         } catch {
           // Cross-origin iframe: keep the iframe element itself in context.
@@ -287,23 +370,115 @@
     return items
   }
 
-  function collectText(root, depth = 0) {
-    if (!root || depth > 4) return ''
+  /** Collects all elements matching `selector` (visible or hidden) across shadow roots and same-origin iframes. */
+  function collectMatches(root, selector, offset = { x: 0, y: 0 }, depth = 0, seen = new Set(), seenRoots = new Set()) {
+    if (!root || typeof root.querySelectorAll !== 'function' || depth > 12 || seenRoots.has(root)) return []
+    seenRoots.add(root)
+    const items = []
+    for (const el of root.querySelectorAll(selector)) {
+      if (el.id === OVERLAY_ID || el.id === VISUAL_ID || seen.has(el)) continue
+      seen.add(el)
+      items.push({ el, offset })
+    }
+    for (const node of root.querySelectorAll('*')) {
+      if (node.id === OVERLAY_ID || node.id === VISUAL_ID) continue
+      if (node.shadowRoot && !subtreeHidden(node)) {
+        items.push(...collectMatches(node.shadowRoot, selector, offset, depth + 1, seen, seenRoots))
+      }
+      if (node.localName === 'iframe' && visible(node) && !isAriaHidden(node)) {
+        try {
+          const doc = node.contentDocument
+          if (doc && doc.body) {
+            const box = node.getBoundingClientRect()
+            const childOffset = { x: offset.x + box.left, y: offset.y + box.top }
+            items.push(...collectMatches(doc, selector, childOffset, depth + 1, seen, seenRoots))
+          }
+        } catch { /* cross-origin */ }
+      }
+    }
+    return items
+  }
+
+  function findVisibleDialogs(root = document, offset = { x: 0, y: 0 }) {
+    return collect(root, DIALOG_QUERY, offset).filter(item =>
+      isDialogElement(item.el) && (typeof item.el.getBoundingClientRect !== 'function' || hasArea(item.el))
+    )
+  }
+
+  function activeModalEntry(root = document) {
+    const modals = findVisibleDialogs(root).filter(item => isModalDialog(item.el))
+    return modals.length ? modals[modals.length - 1] : null
+  }
+
+  function findWithinRoot(selector) {
+    let first
+    try {
+      first = document.querySelector(selector)
+    } catch {
+      throw Error(`Invalid CSS selector ${JSON.stringify(selector)}.`)
+    }
+    // Lightweight unit-test fixtures return custom scope objects without DOM layout methods.
+    if (first && typeof first.getClientRects !== 'function') {
+      return { el: first, offset: { x: 0, y: 0 } }
+    }
+    const isReachable = el => !subtreeHidden(el) && ((visible(el) && (typeof el.getBoundingClientRect !== 'function' || hasArea(el))) || styleOf(el)?.display === 'contents')
+    if (first && isReachable(first)) {
+      return { el: first, offset: { x: 0, y: 0 } }
+    }
+    // `first` was null (e.g. inside Shadow DOM or same-origin iframe) or hidden (e.g. closed earlier dialog).
+    const all = collectMatches(document, selector)
+    for (let i = all.length - 1; i >= 0; i--) {
+      if (isReachable(all[i].el)) return all[i]
+    }
+    if (first) return { el: first, offset: { x: 0, y: 0 } }
+    return all[0] || null
+  }
+
+  function collectText(root, depth = 0, seen = new Set()) {
+    if (!root || depth > 12 || seen.has(root)) return ''
+    if (root.nodeType === 1 && subtreeHidden(root)) return ''
+    seen.add(root)
     const chunks = []
+    if (root.nodeType === 11) {
+      // ShadowRoot has no innerText; avoid dumping <style>/<script> text via raw textContent.
+      for (const child of root.childNodes || []) {
+        if (child.nodeType === 3 && child.nodeValue?.trim()) chunks.push(child.nodeValue.trim())
+        else if (child.nodeType === 1 && !['script', 'style', 'noscript', 'template'].includes(child.localName)) {
+          const t = collectText(child, depth + 1, seen)
+          if (t) chunks.push(t)
+        }
+      }
+      return chunks.join('\n\n')
+    }
+    if (root.shadowRoot) {
+      const shadow = collectText(root.shadowRoot, depth + 1, seen)
+      if (shadow) chunks.push(shadow)
+      return chunks.join('\n\n')
+    }
     const base = typeof root.innerText === 'string' ? root.innerText : (root.textContent || '')
     if (base.trim()) chunks.push(base.trim())
     if (typeof root.querySelectorAll === 'function') {
       for (const node of root.querySelectorAll('*')) {
-        if (node.id === OVERLAY_ID || node.id === VISUAL_ID) continue
+        if (node.id === OVERLAY_ID || node.id === VISUAL_ID || subtreeHidden(node)) continue
         if (node.shadowRoot) {
-          const shadow = collectText(node.shadowRoot, depth + 1)
+          const shadow = collectText(node.shadowRoot, depth + 1, seen)
           if (shadow) chunks.push(shadow)
         }
-        if (node.localName === 'iframe' && visible(node)) {
+        if (node.localName === 'slot' && typeof node.assignedNodes === 'function') {
+          for (const assigned of node.assignedNodes({ flatten: true })) {
+            if (assigned.nodeType === 3 && assigned.nodeValue?.trim()) {
+              chunks.push(assigned.nodeValue.trim())
+            } else if (assigned.nodeType === 1) {
+              const t = collectText(assigned, depth + 1, seen)
+              if (t) chunks.push(t)
+            }
+          }
+        }
+        if (node.localName === 'iframe' && visible(node) && !isAriaHidden(node)) {
           try {
             const doc = node.contentDocument
             if (doc?.body) {
-              const framed = collectText(doc.body, depth + 1)
+              const framed = collectText(doc.body, depth + 1, seen)
               if (framed) chunks.push(framed)
             }
           } catch { /* cross-origin */ }
@@ -349,7 +524,7 @@
     } catch { return '' }
   }
 
-  function buildA11yTree(root, offset = { x: 0, y: 0 }, maxChars = 16000) {
+  function buildA11yTree(root, offset = { x: 0, y: 0 }, maxChars = 16000, prioritize = []) {
     const lines = []
     let chars = 0
     let truncated = false
@@ -377,7 +552,7 @@
     }
 
     // Fallback for lightweight unit-test fixtures that do not implement childNodes.
-    if (!root || !root.childNodes) {
+    if (!root || (!root.childNodes && !root.shadowRoot)) {
       for (const item of dedupeEntries(collect(root || document, READ_QUERY, offset))) {
         if (!pushControl(0, item.el, item.offset)) break
       }
@@ -386,67 +561,97 @@
     }
 
     const seenChoices = new Set()
-    const walk = (node, indent, curOffset, depth) => {
-      if (truncated || !node || depth > 24) return
+    const visited = new Set()
+    const hasChildElements = el => {
+      if (el.shadowRoot) return true
+      for (const child of el.childNodes || []) {
+        if (child.nodeType === 1) return true
+      }
+      return false
+    }
+
+    const walk = (node, indent, curOffset, depth, textVisible = true) => {
+      if (truncated || !node || depth > 64) return
       if (node.nodeType === 3) {
+        if (!textVisible) return
         const text = clean(node.nodeValue, 300)
         if (text) pushLine(indent, text)
         return
       }
       if (node.nodeType !== 1) return
-      if (node.id === OVERLAY_ID || node.id === VISUAL_ID) return
+      if (visited.has(node)) return
+      if (subtreeHidden(node)) return
       const tag = node.localName || ''
       if (tag === 'script' || tag === 'style' || tag === 'noscript' || tag === 'template') return
-      if (!visible(node)) return
+      visited.add(node)
+
+      // `<slot>` uses `display: contents` so it has no CSS boxes of its own; walk its assigned flat-tree nodes.
+      if (tag === 'slot') {
+        const assigned = typeof node.assignedNodes === 'function' ? node.assignedNodes({ flatten: true }) : []
+        const slotChildren = assigned.length ? assigned : (node.childNodes || [])
+        for (const child of slotChildren) walk(child, indent, curOffset, depth + 1, textVisible)
+        return
+      }
+
+      const style = styleOf(node)
+      const isDisplayContents = style?.display === 'contents'
+      const nodeVisible = visible(node)
+      const childTextVisible = isDisplayContents
+        ? (textVisible && style?.visibility !== 'hidden' && style?.visibility !== 'collapse')
+        : nodeVisible
 
       const explicitRole = getAttr(node, 'role')
       const isHeading = /^h[1-6]$/.test(tag) || explicitRole === 'heading'
       const isLandmark = LANDMARK_TAGS.has(tag) || (explicitRole && LANDMARK_ROLES.has(explicitRole))
 
-      if (isRefControl(node)) {
-        if (tag === 'input' && [...node.labels || []].some(label => choiceLabel(label) && root.contains?.(label))) return
-        const choice = choiceControl(node)
-        if (choice) {
-          if (!choiceLabel(node) || seenChoices.has(choice)) return
-          seenChoices.add(choice)
+      if (nodeVisible && isRefControl(node)) {
+        // A generic scrollable/focusable container with only tabindex="0" (e.g. mat-dialog-content) must not swallow child controls.
+        const isTabOnlyContainer = !isNativeOrRoleInteractive(node) && !pointerControl(node) && hasChildElements(node)
+        if (!isTabOnlyContainer) {
+          if (tag === 'input' && [...node.labels || []].some(label => choiceLabel(label) && root.contains?.(label))) return
+          const choice = choiceControl(node)
+          if (choice) {
+            if (!choiceLabel(node) || seenChoices.has(choice)) return
+            seenChoices.add(choice)
+          }
+          if (!pushControl(indent, node, curOffset, '- ')) return
+          const photos = tag === 'img' ? [node] : node.querySelectorAll?.('img') || []
+          for (const photo of photos) {
+            if (!visible(photo)) continue
+            const line = photoLine(photo, curOffset)
+            if (line && !pushLine(indent + 1, `- ${line}`)) break
+          }
+          return
         }
-        if (!pushControl(indent, node, curOffset, '- ')) return
-        const photos = tag === 'img' ? [node] : node.querySelectorAll?.('img') || []
-        for (const photo of photos) {
-          if (!visible(photo)) continue
-          const line = photoLine(photo, curOffset)
-          if (line && !pushLine(indent + 1, `- ${line}`)) break
-        }
-        return
       }
-      if (isHeading) {
+      if (nodeVisible && isHeading) {
         const headingText = nameOf(node)
         if (headingText) pushLine(indent, `- ${roleOf(node)} ${JSON.stringify(headingText)}`)
         return
       }
-      if (tag === 'img') {
+      if (nodeVisible && tag === 'img') {
         const line = photoLine(node, curOffset)
         if (line) pushLine(indent, `- ${line}`)
         return
       }
-      if (tag === 'canvas') {
+      if (nodeVisible && tag === 'canvas') {
         pushLine(indent, `- ${describe(node, null)}`)
         return
       }
-      if (tag === 'iframe') {
+      if (nodeVisible && tag === 'iframe') {
         const title = clean(node.title || getAttr(node, 'aria-label') || node.src, 160)
         pushLine(indent, `- iframe ${JSON.stringify(title || 'frame')}`)
         try {
           if (node.contentDocument?.body) {
             const box = node.getBoundingClientRect()
-            walk(node.contentDocument.body, indent + 1, { x: curOffset.x + box.left, y: curOffset.y + box.top }, depth + 1)
+            walk(node.contentDocument.body, indent + 1, { x: curOffset.x + box.left, y: curOffset.y + box.top }, depth + 1, true)
           }
         } catch { /* cross-origin */ }
         return
       }
 
       let nextIndent = indent
-      if (isLandmark) {
+      if (nodeVisible && isLandmark) {
         const label = clean(labelledBy(node) || getAttr(node, 'aria-label'), 120)
         const role = explicitRole || roleOf(node)
         pushLine(indent, `- ${role}${label ? ` ${JSON.stringify(label)}` : ''}`)
@@ -454,12 +659,16 @@
       }
 
       if (node.shadowRoot) {
-        for (const child of node.shadowRoot.childNodes || []) walk(child, nextIndent, curOffset, depth + 1)
+        for (const child of node.shadowRoot.childNodes || []) walk(child, nextIndent, curOffset, depth + 1, childTextVisible)
+        return
       }
-      for (const child of node.childNodes || []) walk(child, nextIndent, curOffset, depth + 1)
+      for (const child of node.childNodes || []) walk(child, nextIndent, curOffset, depth + 1, childTextVisible)
     }
 
-    walk(root, 0, offset, 0)
+    for (let i = prioritize.length - 1; i >= 0; i--) {
+      walk(prioritize[i].el, 0, prioritize[i].offset, 0, true)
+    }
+    walk(root, 0, offset, 0, true)
     if (truncated) lines.push('… (truncated; pass `within` CSS selector to narrow)')
     return lines.join('\n')
   }
@@ -520,19 +729,24 @@
       }
     } else {
       const wanted = plain(on)
-      const allInteractive = dedupeEntries(collect(document, INTERACTIVE_QUERY))
-      const pool = preferFields
-        ? allInteractive.filter(item => FIELD_ROLES.has(roleOf(item.el)) || item.el.isContentEditable)
-        : allInteractive
-      const searchPool = pool.length ? pool : allInteractive
-
-      const exact = searchPool.filter(item => plain(nameOf(item.el)) === wanted)
-      if (exact.length) {
-        entries = exact
-      } else {
-        const fuzzy = searchPool.filter(item => plain(nameOf(item.el)).includes(wanted))
-        entries = fuzzy
+      const modal = activeModalEntry(document)
+      const modalInteractive = modal ? dedupeEntries(collect(modal.el, INTERACTIVE_QUERY, modal.offset)) : []
+      const matchIn = list => {
+        const pool = preferFields
+          ? list.filter(item => FIELD_ROLES.has(roleOf(item.el)) || item.el.isContentEditable)
+          : list
+        const searchPool = pool.length ? pool : list
+        const exact = searchPool.filter(item => plain(nameOf(item.el)) === wanted)
+        const matched = exact.length ? exact : searchPool.filter(item => plain(nameOf(item.el)).includes(wanted))
+        return { matched, searchPool }
       }
+      let result = modalInteractive.length ? matchIn(modalInteractive) : { matched: [], searchPool: [] }
+      if (!result.matched.length) {
+        const allInteractive = dedupeEntries(collect(document, INTERACTIVE_QUERY))
+        result = matchIn(allInteractive)
+      }
+      entries = result.matched
+      const searchPool = result.searchPool
       if (entries.length !== 1) {
         const candidates = entries.length > 1
           ? entries.slice(0, 5).map(item => describe(item.el, ref(item.el, item.offset))).join('\n')
@@ -951,7 +1165,21 @@
     if (!action.show) return 'ok'
     refs.readURL = location.href
     refs.byId.clear()
-    const entries = dedupeEntries(collect(document, INTERACTIVE_QUERY)).slice(0, 150)
+    const modal = activeModalEntry(document)
+    const rawItems = modal
+      ? collect(modal.el, INTERACTIVE_QUERY, modal.offset)
+      : (() => {
+          const dialogs = findVisibleDialogs(document)
+          if (!dialogs.length) return collect(document, INTERACTIVE_QUERY)
+          const seen = new Set()
+          const combined = []
+          for (let i = dialogs.length - 1; i >= 0; i--) {
+            combined.push(...collect(dialogs[i].el, INTERACTIVE_QUERY, dialogs[i].offset, 0, seen))
+          }
+          combined.push(...collect(document, INTERACTIVE_QUERY, { x: 0, y: 0 }, 0, seen))
+          return combined
+        })()
+    const entries = dedupeEntries(rawItems).slice(0, 150)
     const legend = []
     const overlay = typeof document.createElement === 'function' ? document.createElement('div') : null
     if (overlay) {
@@ -1278,14 +1506,20 @@
   // ── read ────────────────────────────────────────────────────────────────────────────────────
   if (action.do === 'read') {
     let root
+    let rootOffset = { x: 0, y: 0 }
+    let activeModal = null
+    let openDialogs = []
     if (action.within) {
-      try {
-        root = document.querySelector(action.within)
-      } catch {
-        throw Error(`Invalid CSS selector ${JSON.stringify(action.within)}.`)
-      }
+      const found = findWithinRoot(action.within)
+      root = found?.el || null
+      rootOffset = found?.offset || { x: 0, y: 0 }
     } else {
-      root = document.body || document.documentElement
+      const baseRoot = document.body || document.documentElement
+      openDialogs = baseRoot ? findVisibleDialogs(baseRoot) : []
+      const modals = openDialogs.filter(item => isModalDialog(item.el))
+      activeModal = modals.length ? modals[modals.length - 1] : null
+      root = activeModal ? activeModal.el : baseRoot
+      rootOffset = activeModal ? activeModal.offset : { x: 0, y: 0 }
     }
     if (!root) throw Error('No such area on this page.')
     refs.readURL = location.href
@@ -1296,10 +1530,28 @@
     }
     refs.byId.clear()
     if (action.what === 'all') {
-      return `${header}\n${buildA11yTree(root, { x: 0, y: 0 }, 16000)}`
+      const prioritize = (!action.within && !activeModal && openDialogs.length) ? openDialogs : []
+      return `${header}\n${buildA11yTree(root, rootOffset, 16000, prioritize)}`
     }
-    const items = collect(root, READ_QUERY)
-    if (action.within && visible(root) && isRefControl(root)) items.unshift({ el: root, offset: { x: 0, y: 0 } })
+    let items
+    if (!action.within && !activeModal && openDialogs.length) {
+      const seen = new Set()
+      items = []
+      for (let i = openDialogs.length - 1; i >= 0; i--) {
+        const dlg = openDialogs[i]
+        if (!seen.has(dlg.el)) {
+          seen.add(dlg.el)
+          items.push(dlg)
+        }
+        items.push(...collect(dlg.el, READ_QUERY, dlg.offset, 0, seen))
+      }
+      items.push(...collect(root, READ_QUERY, rootOffset, 0, seen))
+    } else {
+      items = collect(root, READ_QUERY, rootOffset)
+      if ((action.within || activeModal) && visible(root) && (isRefControl(root) || isDialogElement(root)) && !items.some(i => i.el === root)) {
+        items.unshift({ el: root, offset: rootOffset })
+      }
+    }
     const entries = dedupeEntries(items)
     const maxChars = 8000
     const more = count => `… and ${count} more; pass \`within\` to narrow`

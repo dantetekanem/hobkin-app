@@ -11,7 +11,7 @@ import type { Level, StoryWords, Unit } from '#shared/review/assessment.ts'
 import { pathBucket } from '#shared/review/attention.ts'
 import { testCovers } from '#shared/review/draft.ts'
 import { caseOutcome } from '../../../packages/change-review/src/test-case.ts'
-import { cleanProse, listed } from '#shared/review/prose.ts'
+import { cleanProse, count, listed } from '#shared/review/prose.ts'
 import { connectingEdge } from '#shared/review/story.ts'
 import { HOST_TEXT_LIMIT, MAX_FOCUS, PROSE_LIMIT, SIZE_LIMIT, type NodeBucket, type NodeStatus, type Review, type ReviewFile, type ReviewNode, type StoryStep } from '#shared/review/types.ts'
 
@@ -43,6 +43,11 @@ export interface UnitRun {
   node?: string
   tests: readonly string[]
   failed: readonly string[]
+  setupFailed?: boolean
+  /** Baseline suite errors when the report explicitly counted zero failures. */
+  runnerErrors?: number
+  testCount?: number
+  testError?: ReviewNode['testError']
   /** Case-local failure locations. Missing locations say nothing about individual cases. */
   failed_at?: readonly { path: string; line: number }[]
   /** Each case's own result, as its runner gave it, with the case's line when the runner says where it is. */
@@ -66,6 +71,8 @@ export interface UnitWordsParts {
   units: readonly Unit[]
   places: readonly UnitPlace[]
   words: StoryWords | null
+  /** Prepared head text for exact declaration matching when the scan omitted a test. */
+  sources?: ReadonlyMap<string, string | null>
   /** Every test run the change review made. */
   runs: readonly UnitRun[]
   /** Why no test ran, when the change review says so. */
@@ -77,9 +84,80 @@ export interface UnitWordsParts {
 /** How the change review's runs went for one test: what it shows, the definitions it proves and runs through, and why it did not run. */
 interface TestTold {
   status: NodeStatus
+  testLine?: number
   proves: string[]
   reaches: string[]
   why?: string
+  errors?: SuiteError
+}
+
+type SuiteError = Pick<ReviewNode, 'summary' | 'runnerError' | 'testError'>
+
+/** Count only isolated baseline runs. Never sum the same file across retries, batch runs or mutation runs. */
+export function isolatedRunnerErrors(runs: readonly UnitRun[]): number | undefined {
+  const counts = new Map<string, number>()
+  for (const run of runs) {
+    if (run.kind !== 'baseline' || run.node || run.tests.length !== 1 || !run.runnerErrors) continue
+    const path = run.tests[0]!
+    if (counts.has(path) && counts.get(path) !== run.runnerErrors) return undefined
+    counts.set(path, run.runnerErrors)
+  }
+  const total = [...counts.values()].reduce((sum, errors) => sum + errors, 0)
+  return total && Number.isSafeInteger(total) ? total : undefined
+}
+
+/** Prefer an isolated run; a batch error is relevant only to a file the runner identified. Keep explicit passes and skips. */
+export function baselineErrors(runs: readonly UnitRun[], path: string, symbol?: string, lines?: [number, number]): SuiteError | undefined {
+  const atHead = runs.filter((run) => run.kind === 'baseline' && !run.node && run.tests.includes(path))
+  const alone = atHead.filter((run) => run.tests.length === 1)
+  const relevant = alone.length ? alone : atHead.filter((run) => run.failed.includes(path))
+  // A sibling can fail in one attempt while this case errors in another. A path alone cannot identify a case.
+  const competingFailure = relevant.some((run) => {
+    if (run.runnerErrors || run.not_run) return false
+    const receipt = caseOutcome(run, path, symbol, lines)
+    if (receipt) return receipt === 'failed'
+    if (!symbol && !lines) return run.failed.includes(path)
+    return lines && run.failed.includes(path) && run.failed_at?.some((at) => at.path === path && lines[0] <= at.line && at.line <= lines[1])
+  })
+  if (competingFailure) return undefined
+  const errors = relevant.filter((run) => {
+    if (!run.runnerErrors || run.setupFailed || run.not_run) return false
+    const receipt = caseOutcome(run, path, symbol, lines)
+    return receipt !== 'passed' && receipt !== 'skipped'
+  })
+  const first = errors[0]
+  if (!first) return undefined
+  // Keep the legacy flag for an explicitly identified batch failure, but never assign batch details to a file.
+  if (!alone.length) return { runnerError: true, summary: 'The test batch ran and reported errors, with 0 failures.' }
+  const total = errors.every(run => run.testCount === first.testCount) && first.testCount
+  const amount = errors.every(run => run.runnerErrors === first.runnerErrors) && first.runnerErrors
+  const httpStatus = errors.every(run => run.testError?.httpStatus === first.testError?.httpStatus) && first.testError?.httpStatus
+  const assetLookup = errors.some(run => run.testError?.assetLookup)
+  const summary = `The suite ran: ${total ? `${count(total, 'test')}, ` : ''}${amount ? count(amount, 'error') : 'errors'}, 0 failures.`
+    + (httpStatus ? ` Rails logged HTTP ${httpStatus}.` : '')
+    + (assetLookup ? ' The stack shows a Sprockets asset lookup.' : '')
+  const suite = total && amount && Number.isSafeInteger(total) && Number.isSafeInteger(amount) ? { tests: total, errors: amount } : undefined
+  const testError = { ...(httpStatus ? { httpStatus } : {}), ...(assetLookup ? { assetLookup } : {}), ...(suite ? { suite } : {}) }
+  return { runnerError: true, summary, ...(httpStatus || assetLookup || suite ? { testError } : {}) }
+}
+
+/** Recover a name only for an unambiguous, literal Minitest declaration in the captured head. No template expansion. */
+function minitestCases(text: string) {
+  const result = new Map<string, { symbol: string; line: number }>()
+  const declarations = [...text.matchAll(/^[ \t]*(?:class|module)\s+([A-Z]\w*(?:::[A-Z]\w*)*)/gm)]
+  if (declarations.length !== 1 || !declarations[0]![1]!.endsWith('Test') || !declarations[0]![0].startsWith('class ')) return result
+  const owner = declarations[0]![1]!
+  const seen = new Set<string>()
+  for (const [i, line] of text.split('\n').entries()) {
+    const found = /^[ \t]+(?:def (test_\w+)[ \t]*$|test (["'])([^"'#\\]+)\2 do[ \t]*$)/.exec(line)
+    if (!found) continue
+    const name = found[1]?.slice(5).replace(/_/g, ' ') ?? found[3]!
+    const symbol = found[1] ? `${owner}#${found[1]}` : `${owner} test "${name}"`
+    if (seen.has(name)) result.delete(name)
+    else result.set(name, { symbol, line: i + 1 })
+    seen.add(name)
+  }
+  return result
 }
 
 /**
@@ -91,6 +169,7 @@ function testsTold(review: Review, parts: UnitWordsParts): Map<string, TestTold>
   const files = new Map(review.files.map((file) => [file.id, file]))
   const symbolOf = new Map(parts.places.map((place) => [place.id, place.symbol ?? place.id]))
   const unrun = new Map((parts.unrun ?? []).map((entry) => [entry.path, entry.why]))
+  const named = new Map<string, ReturnType<typeof minitestCases>>()
   const told = new Map<string, TestTold>()
   for (const node of review.nodes) {
     if (node.kind !== 'test' || node.status == null || !node.subtitle) continue
@@ -100,24 +179,50 @@ function testsTold(review: Review, parts: UnitWordsParts): Map<string, TestTold>
     const places = parts.places.filter((place) => place.kind === 'test' && place.path === path && place.change !== 'removed')
     const matching = places.filter((place) => here.some((anchor) => anchor.startLine === place.lines[0]))
     const place = matching.length === 1 ? matching[0] : undefined
-    const name = place?.symbol && places.filter((entry) => entry.symbol === place.symbol).length === 1 ? place.symbol : undefined
-    const receipt = (run: UnitRun) => caseOutcome(run, path, name, place?.lines)
+    let name = place?.symbol && places.filter((entry) => entry.symbol === place.symbol).length === 1 ? place.symbol : undefined
+    let lines = place?.lines
+    // The first test can own imports and setup. Point to the declaration, but
+    // keep the original range and hash for validating the entire block.
+    let testLine: number | undefined
+    if (path.endsWith('_test.rb') && parts.sources && (!matching.length || here.some(a => a.startLine === 1))) {
+      if (!named.has(path)) named.set(path, minitestCases(parts.sources.get(path) ?? ''))
+      const candidate = named.get(path)?.get(node.title)
+      const anchor = candidate && here.find((span) => span.startLine <= candidate.line && candidate.line <= span.endLine)
+      if (anchor) {
+        if (candidate.line !== anchor.startLine) testLine = candidate.line
+        if (!matching.length) {
+          name = candidate.symbol
+          lines = [candidate.line, anchor.endLine]
+        }
+      }
+    }
+    const receipt = (run: UnitRun) => caseOutcome(run, path, name, lines)
     const failedIn = (run: UnitRun) => {
+      if (run.runnerErrors) return false
       const outcome = receipt(run)
       if (outcome) return outcome === 'failed'
-      return !run.not_run && run.failed.includes(path) && run.failed_at?.some((at) => at.path === path && (place ? place.lines[0] <= at.line && at.line <= place.lines[1] : here.some((anchor) => anchor.startLine <= at.line && at.line <= anchor.endLine)))
+      return !run.not_run && run.failed.includes(path) && run.failed_at?.some((at) => at.path === path && (lines ? lines[0] <= at.line && at.line <= lines[1] : here.some((anchor) => anchor.startLine <= at.line && at.line <= anchor.endLine)))
     }
     const namesOf = (kinds: readonly string[]) => [...new Set(ran.filter((run) => kinds.includes(run.kind) && run.node && failedIn(run)).map((run) => symbolOf.get(run.node!) ?? run.node!))]
     const failsAtHead = ran.some((run) => run.kind === 'baseline' && !run.node && failedIn(run))
-    const proves = namesOf(['revert', 'probe'])
     const atHead = ran.filter((run) => run.kind === 'baseline' && !run.node)
     const alone = atHead.filter((run) => run.tests.length === 1)
     const telling = alone.length ? alone : atHead
-    // Match only the exact scan name, never a suffix or parameterized template.
-    const status: NodeStatus = failsAtHead || telling.some((run) => receipt(run) === 'failed') ? 'failed' : proves.length ? 'proves-change' : telling.some((run) => receipt(run) === 'passed') ? 'passed' : 'not-run'
-    const missing = telling.some((run) => receipt(run) === 'skipped') ? 'the runner skipped this case.' : telling.length ? 'no case-local execution receipt was recorded.' : 'the file was not run.'
+    // A legacy failed receipt can mean an error, not an assertion. Keep explicit sibling passes and skips.
+    const passed = telling.some((run) => receipt(run) === 'passed')
+    const skipped = telling.some((run) => receipt(run) === 'skipped')
+    const errors = baselineErrors(atHead, path, name, lines)
+    if (!failsAtHead && errors) {
+      if (node.ranIn) continue
+      told.set(node.id, { status: 'not-run', testLine, proves: [], reaches: [], errors, why: errors.summary })
+      continue
+    }
+    // A mutation failure is a comparison, not evidence that the original passed. A sibling's pass never counts.
+    const proves = passed && !skipped ? namesOf(['revert', 'probe']) : []
+    const status: NodeStatus = failsAtHead ? 'failed' : proves.length ? 'proves-change' : passed ? 'passed' : 'not-run'
+    const missing = skipped ? 'the runner skipped this case.' : telling.length ? 'no case-local execution receipt was recorded.' : 'the file was not run.'
     const why = status === 'not-run' ? (telling.find((run) => run.not_run)?.not_run ?? unrun.get(path) ?? parts.notRun ?? missing) : undefined
-    told.set(node.id, { status, proves, reaches: namesOf(['reach']), ...(why ? { why } : {}) })
+    told.set(node.id, { status, testLine, proves, reaches: namesOf(['reach']), ...(why ? { why } : {}) })
   }
   return told
 }
@@ -171,7 +276,11 @@ export function unitWords(review: Review, parts: UnitWordsParts): ReviewNode[] {
     }
     const told = tests.get(node.id)
     if (!told) return node
-    const { status, proves, reaches, why } = told
+    const { status, proves, reaches, why, errors } = told
+    const { runnerError: _previous, testError: _details, testLine: _line, ...rest } = node
+    const current = told.testLine ? { ...rest, testLine: told.testLine } : rest
+    // A suite error is not a reachability measurement. Keep static links in the graph.
+    if (errors) return { ...current, status, ...errors }
     const result = {
       failed: "It fails at the change's commit.",
       'proves-change': `It proves the change: it fails when ${listed(proves.slice(0, 2))}${proves.length > 2 ? ' and more' : ''} ${proves.length === 1 ? 'is' : 'are'} put back.`,
@@ -180,7 +289,7 @@ export function unitWords(review: Review, parts: UnitWordsParts): ReviewNode[] {
         : "It passes at the change's commit, and no change put back made it fail.",
       'not-run': why === 'no case-local execution receipt was recorded.' ? 'No individual result was recorded; the file ran.' : `Not run${why ? `: ${why.replace(/\.$/, '')}` : ' by the change review'}.`,
     }[status as 'failed' | 'proves-change' | 'passed' | 'not-run']
-    return { ...node, status, summary: cleanProse(`${testCovers(review.nodes, review.edges, node).said} ${result}`, PROSE_LIMIT.summary) }
+    return { ...current, status, summary: cleanProse(`${testCovers(review.nodes, review.edges, node).said} ${result}`, PROSE_LIMIT.summary) }
   })
 }
 

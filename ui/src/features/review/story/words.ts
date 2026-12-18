@@ -17,7 +17,7 @@ const PROOF: Record<Facts['proof']['value'], string> = {
   'ci-passed': 'Tests passed in CI, not run here',
   none: 'No test proves it',
   unknown: 'Not known what proves it',
-  'not-applicable': 'Nothing to prove: it does not run',
+  'not-applicable': 'No runtime proof assigned',
 }
 const EXPOSURE: Record<Facts['exposure']['value'], string> = {
   'nobody-yet': 'Nobody runs it yet',
@@ -127,19 +127,43 @@ export function isBlindNote(question: { text: string; why?: string }): boolean {
 
 const counted = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
-/**
- * The catch of a part that needs a look (the user, 2026-12-03: the BRIEF's one thing that could make it wrong): the first
- * sentence of the first reason it has its level, in plain words. Null for a safe part, or one with no reason said.
- */
-export function catchOf(unit: Pick<Unit, 'level' | 'why_level'>): string | null {
-  if (unit.level === 'safe') return null
-  return unit.why_level.map((reason) => plainSentences(reason)[0]).find((sentence) => sentence != null) ?? null
+/** Older reports store the wording of the entire risk rule. Show only the branch
+ * supported by the facts. A passing mutation check is not itself a warning. */
+type Risk = Pick<Unit, 'level' | 'why_level' | 'facts' | 'members'>
+const STARTUP = 'It takes effect at load, or adds to the schema.'
+const DIRECT_ONLY = 'Tests that call it directly fail without the change. No test goes through a request to it.'
+
+export function riskReasons(unit: Risk): string[] {
+  const { effect, proof } = unit.facts
+  const reasons = unit.why_level.map((reason) => {
+    const plain = plainSentences(reason).join(' ')
+    if (plain === STARTUP && effect.value === 'load') return 'This change takes effect when the app loads.'
+    if (plain === DIRECT_ONLY && proof.value === 'isolated') {
+      // The proof may be for only one method of a grouped change. Do not apply
+      // that gap to every method (or use the neighboring example's name).
+      const method = proof.evidence.match(/ fails when [\w:]+#(\w+[?!]?) is put back to base\b/)?.[1]
+      return method && unit.members?.some(member => member.name === method)
+        ? `No request test reached \`${method}\`. Only a direct test caught the difference.`
+        : 'Direct tests caught the difference, but request coverage is unverified.'
+    }
+    return plain
+  })
+  return [...new Set(reasons.filter(Boolean))]
 }
 
-/** The call the change review's parts make for the whole change: "2 parts need you" for the parts that can break, else "Safe to merge". */
+export function startupOnly(unit: Risk): boolean {
+  return unit.level === 'mid' && unit.facts.effect.value === 'load' && unit.why_level.length === 1 &&
+    plainSentences(unit.why_level[0]!).join(' ') === STARTUP
+}
+
+export function catchOf(unit: Risk): string | null {
+  return unit.level === 'safe' ? null : plainSentences(riskReasons(unit)[0] ?? '')[0] ?? null
+}
+
+/** A risk count is not a merge recommendation. */
 export function changeCall(units: readonly Pick<Unit, 'level'>[]): string {
   const high = units.filter((unit) => unit.level === 'high').length
-  return high === 0 ? 'Safe to merge' : `${counted(high, 'part needs', 'parts need')} you`
+  return high === 0 ? 'No high-risk parts flagged' : `${counted(high, 'part needs', 'parts need')} you`
 }
 
 /**
@@ -163,18 +187,20 @@ export function trustCatch(notices: readonly string[]): string | null {
   return null
 }
 
-/** How a card's tests went, in a few words: "3 tests pass", "3 tests, 1 fails", "1 test did not run". Null with none. */
-export function testsWords(tests: readonly { status?: string; ranIn?: unknown }[]): string | null {
+/** Only executable cases count. Missing receipts do not tell us whether a test ran. */
+export function testsWords(nodes: readonly { status?: string; ranIn?: unknown; runnerError?: boolean }[]): string | null {
+  const tests = nodes.filter((test) => test.status != null)
   if (tests.length === 0) return null
   const passed = tests.filter((test) => test.status === 'passed' || test.status === 'proves-change').length
   const failed = tests.filter((test) => test.status === 'failed').length
-  const unran = tests.length - passed - failed
+  const errors = tests.filter((test) => test.status === 'not-run' && test.runnerError).length
+  const unknown = tests.length - passed - failed - errors
   // A test that did not run here but ran in CI says so (spec 087): how it went is CI's word, not a run here.
   const inCi = tests.filter((test) => test.ranIn != null).length
   const where = inCi ? `${inCi} in CI` : null
-  if (tests.length === 1) return `1 test ${passed ? 'passes' : failed ? 'fails' : 'did not run'}${inCi ? ' in CI' : ''}`
+  if (tests.length === 1) return `1 test ${passed ? 'passes' : failed ? 'fails' : errors ? 'in a suite with errors' : 'without a result'}${inCi ? ' in CI' : ''}`
   if (passed === tests.length) return [`${tests.length} tests pass`, where].filter(Boolean).join(', ')
-  return [`${tests.length} tests`, failed ? counted(failed, 'fails', 'fail') : null, unran ? `${unran} did not run` : null, where].filter(Boolean).join(', ')
+  return [`${tests.length} tests`, failed ? counted(failed, 'fails', 'fail') : null, errors ? `${errors} in suites with errors` : null, unknown ? `${unknown} without a result` : null, where].filter(Boolean).join(', ')
 }
 
 /** What TLC said of the models in focus, by the worst of them: "1 model fails", "2 models hold". Null with none. */
@@ -183,6 +209,7 @@ export function modelsWords(models: readonly { tone: Tone }[]): string | null {
   const of = (...tones: Tone[]) => models.filter((model) => tones.includes(model.tone)).length
   if (of('bad')) return counted(of('bad'), 'model fails', 'models fail')
   if (of('live')) return `${counted(of('live'), 'model', 'models')} checking`
+  if (of('warn')) return counted(of('warn'), 'model incomplete', 'models incomplete')
   if (of('quiet')) return `${counted(of('quiet'), 'model', 'models')} not checked`
   return counted(models.length, 'model holds', 'models hold')
 }

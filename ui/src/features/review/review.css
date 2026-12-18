@@ -40,6 +40,271 @@
   background: transparent;
 }
 
+/* Only the opening treats the live map as scenery. The step reader itself has
+   no scrim: the graph remains sharp and interactive right up to its edges. */
+.rv-graph[inert] {
+  background: var(--hb-bg);
+  filter: brightness(0.62) blur(4px);
+  pointer-events: none;
+}
+.rv-guide {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--hb-border);
+}
+.rv-guide ol {
+  display: grid;
+  gap: 2px;
+  margin: 6px -8px 0;
+  max-height: 30vh;
+  overflow-y: auto;
+}
+.rv-guide button {
+  display: grid;
+  grid-template-columns: 21px minmax(0, 1fr);
+  gap: 9px;
+  text-align: left;
+  width: 100%;
+  padding: 7px 8px;
+  font-size: 14px;
+  line-height: 1.45;
+  border-radius: 9px;
+}
+.rv-guide button > span:first-child {
+  height: 21px;
+  border-radius: 50%;
+  background: var(--hb-surface-2);
+  color: var(--hb-muted);
+  font: 600 12px/21px var(--font-heading);
+  text-align: center;
+}
+.rv-guide button:hover,
+.rv-guide button[aria-current] {
+  background: var(--hb-surface-2);
+}
+.rv-guide button[aria-current] > span:first-child {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.rv-dock [data-rv-hints] {
+  display: none;
+}
+.rv-step.rv-reader {
+  container: brief / inline-size;
+  border-radius: 20px;
+  background: var(--hb-surface);
+  box-shadow: 0 0 0 1px var(--hb-border-strong), var(--hb-float);
+  overflow-wrap: anywhere;
+}
+.rv-reader .rv-step-body {
+  --reader-gap: 18px;
+  gap: var(--reader-gap);
+  padding: 28px 34px 24px;
+  font-size: 16px;
+  line-height: 1.55;
+}
+.rv-reader .rv-step-eyebrow {
+  gap: 6px 14px;
+  margin-bottom: -9px;
+}
+.rv-reader .rv-step-eyebrow > span:first-child,
+.rv-reader .rv-reading h4 {
+  font-family: var(--font-heading);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.055em;
+  line-height: 1.45;
+  text-transform: uppercase;
+}
+.rv-reader .rv-step-eyebrow > span:first-child {
+  color: var(--hb-sun-fg);
+}
+.rv-reader .rv-step-claim {
+  font-size: 28px;
+  letter-spacing: -0.03em;
+  line-height: 1.18;
+  text-wrap: pretty;
+}
+.rv-reader .rv-step-claim code {
+  font-size: 0.85em;
+}
+.rv-reader .rv-step-text {
+  font-size: inherit;
+}
+.rv-reader-decision,
+.rv-reading-test {
+  display: grid;
+  gap: 7px;
+  border-top: 1px solid var(--hb-border);
+  padding-top: var(--reader-gap);
+}
+.rv-reading {
+  display: grid;
+  gap: var(--reader-gap);
+}
+.rv-reading-change {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--reader-gap);
+  border-block: 1px solid var(--hb-border);
+  padding-block: var(--reader-gap);
+}
+.rv-reading-change:has(+ .rv-reading-test) {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.rv-reading-change > section + section {
+  border-left: 1px solid var(--hb-border);
+  padding-left: var(--reader-gap);
+}
+.rv-reading h4 {
+  margin-bottom: 6px;
+  color: var(--hb-muted);
+}
+.rv-reading-change > section:last-child h4 {
+  color: var(--hb-text);
+}
+.rv-reading-why {
+  padding-left: 16px;
+  border-left: 3px solid var(--hb-accent);
+}
+.rv-reading-test-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  justify-content: space-between;
+  font-size: 14px;
+}
+.rv-reading-test-head h4 {
+  margin: 0;
+}
+.rv-reading-test p {
+  font-size: 15px;
+  color: var(--hb-muted);
+}
+.rv-reading-location,
+.rv-reading-example {
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--hb-border-strong);
+  text-underline-offset: 4px;
+}
+.rv-reading-location {
+  margin-top: 8px;
+  font: 13px/1.5 var(--font-mono);
+  color: var(--hb-muted);
+}
+.rv-reading-example {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  justify-self: start;
+  font-weight: 600;
+}
+.rv-reading-example svg {
+  flex-shrink: 0;
+  align-self: center;
+}
+.rv-reader :is(.rv-reading-location, .rv-reading-example):disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.rv-reader :is(.rv-reading-location, .rv-reading-example):enabled:hover {
+  color: var(--hb-sun-fg);
+  text-decoration-color: currentColor;
+}
+.rv-reader-foot,
+.rv-reader .rv-step-actions:not(:empty) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  border-top: 1px solid var(--hb-border);
+  padding-top: 16px;
+}
+.rv-reader-extra {
+  margin-right: auto;
+  max-width: 100%;
+}
+.rv-reader-extra > summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--hb-muted);
+}
+.rv-reader-extra > summary:hover {
+  color: var(--hb-text);
+}
+.rv-reader-extra[open] {
+  width: 100%;
+}
+.rv-reader-extra[open] > summary {
+  margin-bottom: 14px;
+}
+.rv-reader-notes {
+  display: grid;
+  gap: 14px;
+}
+.rv-reader-next {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: 999px;
+  padding: 10px 18px;
+  font-family: var(--font-heading);
+  font-weight: 650;
+  font-size: 15px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.rv-reader .rv-step-actions .rv-reader-next {
+  font-size: 14px;
+  padding: 7px 14px;
+  margin-left: auto;
+}
+.rv-reader .rv-step-catch > span {
+  display: block;
+  overflow: visible;
+}
+.rv-step-catch[data-tone='info'] :is(svg, span) {
+  color: var(--hb-muted);
+}
+.rv-reader-next:hover {
+  background: color-mix(in oklab, var(--primary) 90%, var(--hb-text));
+}
+@container brief (580px <= width < 700px) {
+  .rv-reader .rv-step-body {
+    --reader-gap: 14px;
+    padding: 22px 24px;
+  }
+  .rv-reader .rv-step-claim {
+    font-size: 24px;
+  }
+}
+@container brief (width < 580px) {
+  .rv-reader .rv-step-body {
+    --reader-gap: 16px;
+    padding: 20px;
+  }
+  .rv-reader .rv-step-claim {
+    font-size: 23px;
+  }
+  .rv-reading-change {
+    grid-auto-flow: row;
+  }
+  .rv-reading-change > section + section {
+    border: 0;
+    padding-left: 0;
+  }
+}
+@media (height < 960px) {
+  .rv-reader .rv-step-body {
+    --reader-gap: 14px;
+    padding-block: 19px;
+  }
+}
+
 .rv .react-flow__pane {
   cursor: grab;
 }
@@ -618,6 +883,16 @@
   background: var(--rv-float);
   color: var(--hb-text);
   box-shadow: var(--hb-float);
+}
+
+/* Both overlays must already be readable when opened. A suspended webview
+ * may never deliver the last frame of an entrance or exit animation. */
+[data-rv-enter] {
+  transition: translate 160ms var(--ease-out);
+}
+@starting-style {
+  [data-rv-enter='actions'] { translate: 0 5px; }
+  [data-rv-enter='description'] { translate: -8px 0; }
 }
 
 .rv-text {

@@ -34,6 +34,28 @@ function host(statuses: ReviewStatus[], prepared?: ReviewStatus) {
   return { loader, calls, gets: () => calls.filter((name) => name === 'review.get').length, wait: (ms: number) => { clock += ms } }
 }
 
+test('opening source on an exact review pins both its commit and the displayed graph', async () => {
+  const head = 'b'.repeat(40)
+  const current = { ...review, change: { ...review.change, head } }
+  const status = { ...IDLE_STATUS(id), state: 'ready' as const, head }
+  const requests: unknown[] = []
+  const command = (async (name: string, request: unknown) => {
+    if (name === 'review.status') return status
+    if (name === 'review.get') return { review: current, status, notes: { entries: [], draft: null } }
+    if (name === 'review.file') { requests.push(request); throw Error('Snapshot replaced') }
+    throw Error(name)
+  }) as ReviewCommands
+  const loader = createReviewLoader({ id, exactHead: head, scope: 'host:/fixture', command, memory: createReviewMemory() })
+  try {
+    await loader.load()
+    assert.equal(loader.getState().status, 'ready')
+    await assert.rejects(loader.source.getFile(id, 'f1'), /Snapshot replaced/)
+    assert.deepEqual(requests, [{ id, fileId: 'f1', exactHead: head, snapshot: current.snapshot }])
+  } finally {
+    loader.dispose()
+  }
+})
+
 test('a pull request stays on the preparing view until its first change review is ready, whatever the host calls its state', async () => {
   const { loader, gets, wait } = host([
     { ...IDLE_STATUS(id), state: 'preparing', phase: 'reading', startedAt: iso(0) },

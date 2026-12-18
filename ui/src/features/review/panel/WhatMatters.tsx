@@ -1,170 +1,182 @@
-import { ChevronRight, CircleHelp } from 'lucide-react'
-import { useMemo, useState } from 'react'
-import { useStore } from 'zustand'
+import { useMemo, type ReactNode } from 'react'
 import type { ReviewStatus } from '#shared/review/status.ts'
 import { Markdown } from '@/features/chat/markdown.ts'
-import { useSession, useSessionStore } from '../state/context.tsx'
-import { useModelRows } from '../story/use-model-checks.ts'
-import { AskLink, InvestigationLink } from './AskLink.tsx'
-import { startInvestigation, type AskReview } from './ask.ts'
-import { investigationRevision, primaryDecision, unitInvestigationScope, type PrimaryDecision } from './investigate.ts'
+import { reviewMemory, useReviewMemory, useSession, useSessionStore } from '../state/context.tsx'
+import type { ModelRow } from '../story/node-models.ts'
+import { awayFrom } from '../story/pager.ts'
+import { InvestigationButton, InvestigationLink } from './AskLink.tsx'
+import { draftSafetyComment, safetyDraftAction, type AskReview } from './ask.ts'
+import { briefSource, traceStep } from './brief.ts'
 import { InlineCode } from './InlineCode.tsx'
+import { differentRange, safetyCheck, safetyScope, unitInvestigationScope, type PrimaryDecision } from './investigate.ts'
 import { ModelChecks } from './ModelChecks.tsx'
 import { ratingsOf, scoresLine } from './needs.ts'
+import { openEvidenceNode } from './open-evidence.ts'
 import { panelSections } from './sections.ts'
 import { ScoresLine } from './ScoresLine.tsx'
-import type { UnitMatter, WhatMatters as Matters } from './sidebar.ts'
+import type { WhatMatters as Matters } from './sidebar.ts'
 
 const HEADING = 'font-heading text-[12.5px] font-semibold tracking-[0.06em] text-muted-foreground uppercase'
-/** How many units show before "more", so the panel stays short. */
-const SHOWN = 4
-const ACTION = 'rv-matter min-h-7 rounded-md px-2 font-heading text-[13px] font-semibold'
+const ACTION = 'rv-matter min-h-7 rounded-md px-2 py-1 text-left font-heading text-[13px] font-semibold'
 
-function DecisionBanner({ decision, ask }: { decision: PrimaryDecision; ask: AskReview | null }) {
+function SafetyComment({ decision, onFollow }: { decision: PrimaryDecision; onFollow?: () => void }) {
   const store = useSessionStore()
-  const ledger = useSession((session) => session.investigations)
-  const { primaryAction: action, scope, evidenceTarget: target } = decision
-  const entry = useStore(ledger, (state) => state.entries.findLast((attempt) => !attempt.stale && attempt.scopeKey === scope.key && attempt.actionId === action?.actionId))
-  const viewEvidence = () => {
-    const session = store.getState()
-    if (!target) return
-    if ('node' in target) session.reach(target.node)
-    else {
-      const step = session.view.stepOf[target.step]
-      if (step != null) session.goTo(step)
-    }
-  }
-  const inFlight = entry?.state === 'in-flight'
-  const retry = entry?.state === 'cancelled' || entry?.state === 'failed'
+  const review = useSession((session) => session.review)
+  const notes = useSession(session => session.notes)
+  const editing = useSession((session) => session.editor != null)
+  const draft = useReviewMemory((memory) => memory.of(review).draft)
+  if (editing) return <p role="status" className="px-2 py-1 text-[13px] text-muted-foreground">Editing a draft. Nothing posted.</p>
+  const action = safetyDraftAction(review, decision, draft, notes)
+  if (action?.existing && onFollow) return null // The dialog already offers Edit on that note.
+  if (!action) return draft ? <p className="px-2 text-[13px] text-muted-foreground">Finish your current draft before starting another.</p> : null
   return (
-    <section aria-label="Priority decision" data-verdict={decision.verdict} className="flex flex-col gap-1 rounded-lg border border-border bg-secondary/50 px-2.5 py-2">
-      <h3 className={`font-heading text-[14px] font-semibold leading-snug ${decision.verdict === 'hold' ? 'text-warn-fg' : ''}`}>{decision.headline}</h3>
-      <p className="text-[13px] leading-snug text-muted-foreground">{decision.observed}</p>
-      {entry?.state === 'answered' ? <p role="status" className="text-xs text-muted-foreground">Sent to the review agent · not verified evidence</p> : null}
-      {entry?.state === 'failed' ? <p role="status" className="text-xs text-muted-foreground">{entry.error}</p> : null}
-      {entry?.state === 'cancelled' ? <p role="status" className="text-xs text-muted-foreground">Cancelled here; the agent may still receive it.</p> : null}
-      <div className="-mx-1 flex flex-wrap items-center gap-1">
-        {ask && action ? <button type="button" data-stop className={`${ACTION} bg-secondary`}
-          onClick={() => inFlight ? ledger.getState().cancel(entry.request) : startInvestigation(store, scope, action.actionId, ask)}>
-          {inFlight ? 'Cancel investigation' : retry ? `Retry · ${action.label}` : action.label}
-        </button> : null}
-        {target ? <button type="button" data-stop className={`${ACTION} text-muted-foreground`} onClick={viewEvidence}>View evidence</button> : null}
-        {ask ? <InvestigationLink key={`${scope.revision}:${scope.key}`} scope={scope} ask={ask} /> : null}
-      </div>
-    </section>
+    <button type="button" data-stop className={`${ACTION} bg-secondary`} onClick={() => { if (draftSafetyComment(store, reviewMemory, decision)) onFollow?.() }}>
+      {action.label}
+    </button>
   )
 }
 
-/**
- * Under the panel's header, the same on every step (the user, 2026-11-12: "Sidebar should be a constant explanation
- * of what this does. not long."): the five scores on one line (spec 058); then, in Free Roam only, since
- * the story's opening says it otherwise, what the change does, in three sentences at most; one line for each unit
- * that needs a look, its level and its claim, which goes to the step that tells it, with a quick link that asks hobkin
- * about it; and how many questions are open, which goes to the step of the first. The step itself is told on the
- * canvas. For a hobkin change, each TLA+ model and what TLC said of it at the reviewed head sits under what it does,
- * each opening its run.
- */
-export function WhatMatters({ matters, ask, status }: { matters: Matters; ask: AskReview | null; status: ReviewStatus | null }) {
+export function DecisionActions({ decision, ask, proofListed, onFollow }: { decision: PrimaryDecision; ask: AskReview | null; proofListed?: boolean; onFollow?: () => void }) {
   const store = useSessionStore()
-  const [whole, setWhole] = useState(false)
-  const models = useModelRows()
+  const { primaryAction: action, scope, evidenceTarget: target } = decision
+  const node = useSession((session) => target && 'node' in target ? session.nodeOf.get(target.node) : null)
+  const step = useSession((session) => target && 'step' in target ? session.view.stepOf[target.step] : null)
+  const editing = useSession((session) => session.editor != null)
+  const held = decision.verdict === 'hold'
+  return (
+    <div className="-mx-2 flex flex-wrap items-start gap-1">
+      {node ? (
+        <button type="button" data-stop disabled={editing} className={ACTION} onClick={() => { onFollow?.(); openEvidenceNode(store, node.id) }}>
+          Open {node.kind}{node.kind === 'test' && !decision.observed.includes(node.title) && !decision.nextCheck?.includes(node.title) ? <>: <InlineCode text={node.title} /></> : null}
+        </button>
+      ) : target && 'run' in target && !proofListed ? (
+        <button type="button" data-stop data-proof-from="decision" className={ACTION} onClick={() => { onFollow?.(); store.getState().openProof(target.run, 'decision') }}>Open proof</button>
+      ) : step != null ? (
+        <button type="button" data-stop className={ACTION} onClick={() => { onFollow?.(); traceStep(store, step) }}>Open step</button>
+      ) : null}
+      {held ? <SafetyComment decision={decision} onFollow={onFollow} /> : null}
+      {ask && held && !onFollow ? <InvestigationButton scope={safetyScope(decision)} ask={ask} action={safetyCheck.id} label={safetyCheck.label} /> : null}
+      {ask && action ? <InvestigationButton scope={scope} ask={ask} action={action.actionId} label={`Ask agent: ${action.label}`} /> : null}
+      {ask && !onFollow ? <InvestigationLink key={`${scope.revision}:${scope.key}`} scope={scope} ask={ask} /> : null}
+    </div>
+  )
+}
+
+/** Show the same stops as the pager, never an inventory of graph nodes. A detour
+ * can return to its remembered step; it cannot acquire a new number. */
+function BriefContents() {
+  const store = useSessionStore()
+  const { steps, index } = useSession(session => session.walk)
+  const aside = useSession(session => awayFrom(session.story) || briefSource(session) === 'reference')
+  if (steps.length < 2 || steps[0]?.kind !== 'outcome') return null
+  // Long authored walkthroughs keep their pager. Only show the decision and
+  // nearby destinations here, without renumbering or building the full list.
+  const stops = steps.length <= 5 ? steps.map((_, at) => at)
+    : [0, ...[index - 1, index, index + 1].filter(at => at > 0 && at < steps.length)]
+  return (
+    <nav aria-label="In this brief" className="rv-guide">
+      <h3 className={HEADING}>In this brief</h3>
+      <ol>
+        {stops.map(at => {
+          const step = steps[at]!
+          const current = at === index
+          const name = at === 0 ? 'Decision' : step.title
+          return (
+            <li key={step.id}>
+              <button type="button" data-guide-stop={at} aria-current={current && !aside ? 'step' : undefined}
+                onClick={(event) => {
+                  // Hand the arrow keys back to the walk. A focused sidebar button would pin the panel over the graph.
+                  event.currentTarget.closest<HTMLElement>('[data-rv-root]')?.focus({ preventScroll: true })
+                  const state = store.getState()
+                  if (state.code) state.closeCode()
+                  store.getState().walkTo(at)
+                }}>
+                <span>{at + 1}</span>
+                <span>{current && aside ? 'Return to: ' : null}<InlineCode text={name} /></span>
+              </button>
+            </li>
+          )
+        })}
+      </ol>
+    </nav>
+  )
+}
+
+/** On the opening, the main page already gives the decision and its actions. Keep the checks in the same place. */
+export function WhatMatters({ matters, ask, status, decision, models, checks, brief }: {
+  matters: Matters
+  ask: AskReview | null
+  status: ReviewStatus | null
+  decision: PrimaryDecision | null
+  models: readonly ModelRow[]
+  checks?: ReactNode
+  brief?: boolean
+}) {
+  const store = useSessionStore()
   const mode = useSession((session) => session.mode)
   const review = useSession((session) => session.review)
   const steps = useSession((session) => session.view.story)
-  const { head, base } = review.change
-  const investigate = status?.stale || (status?.head && status.head !== head) || (status?.startsAt && status.startsAt !== base) ? null : ask
-  const decision = useMemo(() => primaryDecision(review, matters, status, steps), [review, matters, status, steps])
-  const assessment = status?.assessment?.state
-  const underWay = status?.state === 'preparing' || assessment === 'queued' || assessment === 'running'
+  const { head } = review.change
+  const historical = differentRange(review, status)
   const { yours, hobkins } = useMemo(() => ratingsOf(status, head), [status, head])
-  const line = useMemo(() => scoresLine({ yours, hobkins, head, underWay }), [yours, hobkins, head, underWay])
-  const { does, questions } = matters
+  const line = useMemo(() => scoresLine({ yours, hobkins, head, underWay: false }), [yours, hobkins, head])
+  const { does } = matters
   const shows = panelSections({ mode, does, notices: 0, notes: 0 })
-  const units = whole ? matters.units : matters.units.slice(0, SHOWN)
-  const go = (unit: UnitMatter) => {
-    if (unit.step != null) store.getState().goTo(unit.step)
-    else if (unit.node) store.getState().focusOn(unit.node)
-  }
+  const risks = brief || historical ? [] : matters.units.filter(unit => unit.level === 'high' && decision?.scope.key !== `unit:${unit.key}`)
+  const target = decision?.evidenceTarget
+  const proofListed = target && 'run' in target && models.some(model => model.run === target.run)
 
   return (
-    <section aria-label="What matters" className="flex flex-col gap-2.5 border-t border-border px-4 pt-3 pb-3">
-      {decision ? <DecisionBanner decision={decision} ask={investigate} /> : null}
-      <ScoresLine line={line} />
-
+    <section aria-label="What matters" className="flex flex-col gap-3 border-t border-border px-4 py-3 [overflow-wrap:anywhere]">
+      {mode === 'story' ? <BriefContents /> : null}
+      {!brief && decision ? (
+        <section aria-label="Priority decision" data-verdict={decision.verdict} className="flex flex-col gap-1.5">
+          <h3 className={`font-heading text-[15px] font-semibold leading-snug ${decision.verdict === 'hold' ? 'text-warn-fg' : ''}`}><InlineCode text={decision.headline} /></h3>
+          <p className="text-sm leading-snug"><InlineCode text={decision.observed} /></p>
+          {decision.nextCheck ? <p className="text-sm leading-snug"><strong className="font-semibold">{decision.primaryAction?.actionId === 'test-error' ? 'Still unverified: ' : 'Next check: '}</strong><InlineCode text={decision.nextCheck} /></p> : null}
+          {!historical ? <DecisionActions decision={decision} ask={ask} proofListed={!!proofListed} /> : null}
+        </section>
+      ) : null}
+      {checks}
+      {models.length > 0 && models.every(model => model.tone === 'ok' && !model.run) ? (
+        <details>
+          <summary className="cursor-pointer font-heading text-sm font-medium">TLA+ · {models.length} {models.length === 1 ? 'model holds' : 'models hold'} in this comparison</summary>
+          <ModelChecks rows={models} heading={HEADING} />
+        </details>
+      ) : models.length > 0 ? <ModelChecks rows={models} heading={HEADING} /> : null}
       {shows.does && does ? (
         <div className="flex flex-col gap-1.5">
           <h3 className={HEADING}>What this change does</h3>
-          <div className="text-[15px] leading-[1.55] text-pretty [overflow-wrap:anywhere]">
-            <Markdown text={does} />
-          </div>
+          <div className="text-sm leading-normal text-pretty"><Markdown text={does} /></div>
         </div>
       ) : null}
-
-      {models.length > 0 ? <ModelChecks rows={models} heading={HEADING} /> : null}
-
-      {units.length > 0 ? (
-        <div className="flex flex-col gap-0.5">
-          <h3 className={HEADING}>Needs a look</h3>
-          <ul className="-mx-2 flex flex-col">
-            {units.map((unit) => {
-              const where = unit.step != null ? `step ${unit.step + 1}` : unit.node ? 'its node' : null
-              return (
-                <li key={unit.key} className="flex items-center gap-0.5">
-                  <button
-                    type="button"
-                    data-stop
-                    disabled={!where}
-                    title={where ? `${unit.text} (go to ${where})` : unit.text}
-                    onClick={() => go(unit)}
-                    className="rv-matter flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left"
-                  >
-                    {/* A part that can break is marked, and a changed contract nothing shows working, short, its words whole
-                        in its tooltip. The rest are worth a look, and say why in their own words. */}
-                    {unit.level === 'high' ? (
-                      <span className="rv-level shrink-0" data-level="high" data-critical={unit.critical}>
-                        Breaks
-                        {unit.critical ? <span className="sr-only">, and needs a fix</span> : null}
-                      </span>
-                    ) : unit.mark ? (
-                      <span className="rv-level shrink-0" data-level="mid" title={unit.mark}>
-                        Contract
-                      </span>
-                    ) : null}
-                    <span className="min-w-0 flex-1 truncate text-[14px]">
-                      <InlineCode text={unit.text} />
-                    </span>
-                  </button>
-                  <AskLink iconOnly words={unit.asks} ask={ask} />
-                  {investigate ? <InvestigationLink key={investigationRevision(review)} iconOnly scope={unitInvestigationScope(review, unit, steps)} ask={investigate} /> : null}
-                </li>
-              )
-            })}
-          </ul>
-          {matters.units.length > SHOWN ? (
-            <button type="button" data-stop onClick={() => setWhole((before) => !before)} className="self-start font-heading text-[13px] font-semibold text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
-              {whole ? 'Show fewer' : `Show ${matters.units.length - SHOWN} more`}
-            </button>
+      {risks.length || !line.quiet ? (
+        <details>
+          <summary className="cursor-pointer font-heading text-sm font-medium">{risks.length ? `${risks.length} other ${risks.length === 1 ? 'risk' : 'risks'} in this comparison` : 'Review scores'}</summary>
+          {risks.length ? (
+            <ul aria-label="High risks" className="mt-2 flex flex-col gap-1 text-sm">
+              {risks.map(unit => {
+                const { node, step } = unit
+                const open = step != null ? () => traceStep(store, step) : node ? () => openEvidenceNode(store, node) : null
+                const title = <><strong className="font-semibold text-warn-fg">{unit.critical ? 'Critical' : 'Risk'}: </strong><InlineCode text={unit.text} /></>
+                return (
+                  <li key={unit.key}>
+                    {open ? (
+                      <button type="button" data-stop className="rv-matter -mx-2 rounded-md px-2 py-1 text-left" onClick={open}>
+                        {title}
+                        <span className="mt-1 block font-heading text-[13px] font-semibold underline underline-offset-2">
+                          {step != null ? 'Review risk' : 'Show on graph'} <span aria-hidden>→</span>
+                        </span>
+                      </button>
+                    ) : title}
+                    {ask ? <InvestigationButton scope={unitInvestigationScope(review, unit, steps)} ask={ask} action={safetyCheck.id} label={safetyCheck.label} /> : null}
+                  </li>
+                )
+              })}
+            </ul>
           ) : null}
-        </div>
-      ) : null}
-
-      {questions.count > 0 ? (
-        <button
-          type="button"
-          data-stop
-          disabled={questions.step == null}
-          onClick={() => questions.step != null && store.getState().goTo(questions.step)}
-          className="rv-matter -mx-2 flex h-8 items-center gap-2 rounded-lg px-2 text-left"
-        >
-          <CircleHelp aria-hidden="true" className="size-4 shrink-0 text-sun-fg" />
-          <span className="min-w-0 flex-1 truncate text-[14px]">{questions.count === 1 ? '1 open question' : `${questions.count} open questions`}</span>
-          {questions.step != null ? (
-            <span className="flex shrink-0 items-center gap-0.5 font-heading text-[12.5px] font-semibold text-muted-foreground">
-              Step {questions.step + 1}
-              <ChevronRight aria-hidden="true" className="size-3.5" />
-            </span>
-          ) : null}
-        </button>
+          {!line.quiet ? <div className="mt-2"><ScoresLine line={line} /></div> : null}
+        </details>
       ) : null}
     </section>
   )

@@ -49,7 +49,7 @@ test('the pager counts the steps and walks them: back and next one at a time, a 
   // Off the path, on a node of no step, both ways lead back: back to the step it left, next to the one after.
   session.getState().focusOn(idOf('CHANGELOG.md'))
   pager = pagerNow(session)
-  assert.deepEqual([pager.away, pager.back, pager.next, pager.label], [true, true, true, `Step 9 of ${total}`])
+  assert.deepEqual([pager.away, pager.back, pager.next, pager.label], [true, true, true, 'Back to step 9'])
   session.getState().step(-1)
   assert.deepEqual([pagerNow(session).away, pagerNow(session).label], [false, `Step 9 of ${total}`])
 

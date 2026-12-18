@@ -404,7 +404,13 @@ export function createReviewLoader({ id, exactHead, scope, memory, command, samp
       if (!review) throw new Error('The review is not ready.')
       return review
     },
-    getFile: (_reviewId, fileId) => command ? command('review.file', { id, fileId }) : sample!.getFile(id, fileId),
+    async getFile(_reviewId, fileId) {
+      if (!command) return sample!.getFile(id, fileId)
+      if (!pinnedHead) return command('review.file', { id, fileId })
+      const { review, status } = store.getState()
+      if (disposed || status !== 'ready' || review?.change.head !== pinnedHead) throw new Error('The exact review is not open.')
+      return command('review.file', { id, fileId, exactHead: pinnedHead, snapshot: review.snapshot })
+    },
   }
   const saveNotes = async () => {
     await flushNotes()

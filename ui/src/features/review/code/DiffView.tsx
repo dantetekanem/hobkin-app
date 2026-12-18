@@ -42,6 +42,12 @@ export interface LinePlace {
   line: number
 }
 
+/** A label anchored to one line of one side, even when that context line appears twice. */
+interface LineTag extends LinePlace {
+  text: string
+  tone: 'ok' | 'bad' | 'warn' | 'quiet'
+}
+
 export interface DiffViewHandle {
   /** Reveals twenty more lines around every group. For a key, where a button cannot be pointed at. */
   showMore(): void
@@ -92,6 +98,8 @@ export interface DiffViewProps {
   diff?: Diff
   /** Lines to point at: they carry an accent bar, and other changes step back. The view opens scrolled to them. */
   emphasis?: readonly Emphasis[]
+  /** When present, open at this tagged line rather than the first change in the range. */
+  lineTag?: LineTag
   /**
    * What of the diff is on screen, for a caller that keeps it, as the code view keeps it for each file: `onView` hears
    * every change, such as Show more, and the view no longer scrolls by itself. Else the view keeps its own.
@@ -142,6 +150,7 @@ export function DiffView({
   patch,
   diff: given,
   emphasis,
+  lineTag,
   view: kept,
   onView,
   split = false,
@@ -214,15 +223,15 @@ export function DiffView({
     },
   })
 
-  // Open on the lines pointed at: the first of them that changed, or the first of them. A caller that keeps the view scrolls it.
-  const target = useMemo(() => openingIndex(items, view.emphasis), [items, view.emphasis])
+  // A tag names the exact opening row. Do not scroll to a nearby assertion or to the other side's line.
+  const target = useMemo(() => lineTag ? rowOfLine(items, lineTag.side, lineTag.line) : openingIndex(items, view.emphasis), [items, lineTag, view.emphasis])
   const aimed = useRef<unknown>(null)
   useLayoutEffect(() => {
     if (controlled || aimed.current === view.emphasis || items.length === 0) return
     aimed.current = view.emphasis
-    if (target >= 0) virtual.scrollToIndex(Math.max(0, target - 3), { align: 'start' })
+    if (target >= 0) virtual.scrollToIndex(lineTag ? target : Math.max(0, target - 3), { align: 'start' })
     else scroller.current?.scrollTo({ top: 0 })
-  }, [controlled, items.length, target, view.emphasis, virtual])
+  }, [controlled, items.length, target, view.emphasis, lineTag, virtual])
 
   const reported = useRef<unknown>(null)
   useEffect(() => {
@@ -324,7 +333,7 @@ export function DiffView({
     [diff, split, items, selection, onSelect, onLine, kept, insertAt],
   )
 
-  const lineProps = { base, head, dim: pointing, selection, marks, links, glyphs, cursor, onPick: picks }
+  const lineProps = { base, head, dim: pointing, selection, marks, links, glyphs, cursor, lineTag, onPick: picks }
   const draw = (item: DiffItem | SplitItem) =>
     item.type === 'gap' ? (
       <Gap item={item} whole={!diff.partial} onMore={(direction) => setView((now) => expandGap(now, item.id, direction))} onWhole={() => setView(showWholeFile)} />
@@ -384,10 +393,11 @@ interface LineProps {
   /** Given, the line keeps a cell of the gutter for its notes' glyphs. */
   glyphs?: readonly LineGlyph[] | undefined
   cursor?: LineCursor | null | undefined
+  lineTag?: LineTag
   onPick: ((line: DiffLine, extend: boolean, column: 'old' | 'new') => void) | undefined
 }
 
-const Line = memo(function Line({ line, numbers, base, head, dim, selection, marks, links, glyphs, cursor, onPick }: LineProps) {
+const Line = memo(function Line({ line, numbers, base, head, dim, selection, marks, links, glyphs, cursor, lineTag, onPick }: LineProps) {
   if (!line) return <div className="dv-line" data-kind="none">{glyphs ? <span className="dv-glyph" /> : null}</div>
   // A removed line is read from the old side. Every other line is as it stands in the new one.
   const source = line.kind === 'removed' ? base : head
@@ -442,6 +452,9 @@ const Line = memo(function Line({ line, numbers, base, head, dim, selection, mar
         {line.kind === 'added' ? '+' : line.kind === 'removed' ? '−' : ''}
       </span>
       <code className="dv-code">
+        {lineTag && lineNumberOn(line, lineTag.side) === lineTag.line && (numbers === 'both' || numbers === (lineTag.side === 'added' ? 'new' : 'old')) ? (
+          <span className="dv-tag" data-tone={lineTag.tone}>{lineTag.text}</span>
+        ) : null}
         {line.text === ''
           ? '​'
           : segmentsOf(line.text, tokens, line.words).map((segment, index) => {

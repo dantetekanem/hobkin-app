@@ -7,6 +7,7 @@
 import { create } from 'zustand'
 import { useView } from '@/app/view-store.ts'
 import { hostStore, runCommand } from '@/lib/host/client.ts'
+import type { ConflictRequest } from '#shared/review/conflict.ts'
 import { reviewIdOf, targetOfReviewId } from '#shared/review/ids.ts'
 
 /** What `review.discuss` answers: the review's hobkin, and whether it was started, reopened, or told the words. */
@@ -18,7 +19,7 @@ export interface DiscussResult {
 }
 
 /** Asks the host to open the review's agent, and to tell it `text` when given. */
-export type DiscussCommand = (name: 'review.discuss', args: { id: string; text?: string }) => Promise<DiscussResult>
+export type DiscussCommand = (name: 'review.discuss', args: { id: string; text?: string; recovery?: ConflictRequest }) => Promise<DiscussResult>
 
 /** One review's agent, as the window last heard of it. */
 export interface ReviewAgent {
@@ -42,7 +43,7 @@ interface AgentState {
    * Opens the review's agent beside it, started or reopened by the host when it has to, and tells it `text` when there
    * is any. True once the host has the words, or has the agent open when there were none.
    */
-  discuss(review: string, command: DiscussCommand, text?: string): Promise<DiscussResult | null>
+  discuss(review: string, command: DiscussCommand, request?: string | ConflictRequest): Promise<DiscussResult | null>
   /** The host named the review's agent, as a review's status does after a restart. */
   know(review: string, hobkin: string | null): void
   /** Changes the pane alone, e.g. after a verdict whose host has already ended the agent. */
@@ -57,11 +58,11 @@ export const useReviewAgent = create<AgentState>()((set, get) => {
   return {
     agents: {},
     of: (review) => get().agents[review] ?? NONE,
-    discuss: async (review, command, text) => {
-      const words = text?.trim()
+    discuss: async (review, command, request) => {
+      const words = typeof request === 'string' ? request.trim() : undefined
       change(review, { busy: true, error: null, open: true })
       try {
-        const done = await command('review.discuss', { id: review, ...(words ? { text: words } : {}) })
+        const done = await command('review.discuss', { id: review, ...(typeof request === 'object' ? { recovery: request } : words ? { text: words } : {}) })
         change(review, { hobkin: done.hobkin, busy: false })
         return done
       } catch (error) {

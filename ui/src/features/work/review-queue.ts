@@ -34,7 +34,16 @@ export function journeyRows(projects:readonly ProjectEntries[],placeOf:PlaceOf,w
     const group=entry.kind==='row'?[{row:entry.row,place:placeOf(entry.row)}]:entry.layers
     return group.flatMap(({row,place})=>{
       const target=targetOfReviewId(row.item.id);if(!target)return []
-      return [{id:row.item.id,repo:target.kind==='change'?(work.find(p=>p.slug===target.slug)?.repo??target.slug):`${target.owner}/${target.repo}`,head:row.item.head,title:row.item.title,state:row.item.state,standing:row.state.kind,kind:row.item.kind,project,layer:target.kind==='change'?target.item:`#${target.number}`,position:place?.layer??null,stack:place?.id??null,...(row.link?{pr:row.link}:{})}]
+      // The queue can open history; exact navigation can only open the named commit.
+      const older = row.item.state === 'ready' && row.item.outdated
+      const state = older ? (row.item.phase ? 'preparing' : 'idle') : row.item.state
+      const standing = older && row.state.kind === 'ready' ? 'waits' : row.state.kind
+      const repo = target.kind === 'change' ? (work.find(p => p.slug === target.slug)?.repo ?? target.slug) : `${target.owner}/${target.repo}`
+      return [{
+        id: row.item.id, repo, head: row.item.head, title: row.item.title, state, standing,
+        kind: row.item.kind, project, layer: target.kind === 'change' ? target.item : `#${target.number}`,
+        position: place?.layer ?? null, stack: place?.id ?? null, ...(row.link ? { pr: row.link } : {}),
+      }]
     })
   }))
 }

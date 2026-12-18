@@ -78,6 +78,18 @@ test('reads actual old-side rows, walks file and columns and refuses fabricated 
  expect(selected?.state.rows.some(row=>row.kind==='split'&&row.left?.kind==='removed')).toBe(true)
 })
 
+test('test evidence starts at half height without replacing a saved panel size',async()=>{
+ const memory=createReviewMemory(memoryStorage()),session=createSession(fixture,memory)
+ const target=fixture.nodes.find(n=>n.kind==='test'&&n.status&&n.anchors.length)!
+ session.getState().showSource(target.id)
+ expect(session.getState().code).toBe(target.id)
+ expect(memory.getState().panelShare).toBe(null)
+ const adjust=(move:string)=>actOnReviewCode(session,memory,parsed('--move',move),()=>true,read)
+ expect((await adjust('smaller'))?.state.panelShare).toBeCloseTo(0.45)
+ memory.getState().setPanelShare(0.3)
+ expect((await adjust('larger'))?.state.panelShare).toBeCloseTo(0.35)
+})
+
 test('graph focus opens and resizes its own code panel, closes it without changing graph mode',async()=>{
  const memory=createReviewMemory(memoryStorage()),session=createSession(fixture,memory)
  session.getState().goTo(3)
