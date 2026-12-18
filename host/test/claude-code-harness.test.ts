@@ -559,6 +559,7 @@ test('until its result gives its own window, a run reads the one the last sessio
 test("a run Claude ends with an error fails in Claude's words, and its session says so", async (t) => {
   const run = launch(t)
   await until(() => run.send(), 'the run to start')
+  const before = Date.now()
   const limit = 'Claude AI usage limit reached. Try again in 30 minutes.'
   run.fake.print(init(), { type: 'result', subtype: 'success', is_error: true, result: limit, session_id: RUN_ID, total_cost_usd: 0 })
   await until(() => run.fake.inputClosed, 'the input to close')
@@ -566,6 +567,7 @@ test("a run Claude ends with an error fails in Claude's words, and its session s
   const ended = await run.finished
   assert.equal(ended.status, 'failed')
   assert.equal(ended.error, limit)
+  assert.ok(ended.quota?.resetAt && ended.quota.resetAt >= before + 1800000 && ended.quota.resetAt <= Date.now() + 1800000)
   assert.equal(sessionError(run.request.sessionFile), limit, "Work's usage-limit check reads the provider's words")
 
   const counted = launch(t)
@@ -584,6 +586,26 @@ test("a run Claude ends with an error fails in Claude's words, and its session s
   await until(() => broke.fake.inputClosed, 'the input to close')
   broke.fake.exit(1)
   assert.equal((await broke.finished).error, 'Hook PreToolUse:Bash failed: exit 2')
+})
+
+test('Claude quota resume pins the observed slug and uses rejected rate-limit metadata only on terminal failure', async t => {
+  const resetsAt = Math.floor(Date.now() / 1000) + 600
+  const rejected = { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt }, session_id: RUN_ID }
+  for (const [text, failed, limited] of [
+    ["You've hit your limit", true, true], ['Discussing rate limits', false, false], ['Limit', true, true],
+    ['Invalid API key', true, false], ['Hook PreToolUse:Bash failed: exit 2', true, false],
+  ] as const) {
+    const run = launch(t, { request: { resume: RUN_ID, quotaSession: RUN_ID, quotaModel: MODEL } })
+    await until(() => run.send())
+    const args = run.spawned[0]!.args
+    assert.equal(args[args.indexOf('--resume') + 1], RUN_ID)
+    assert.equal(args[args.indexOf('--model') + 1], MODEL)
+    run.fake.print(init(), rejected, result(text, { is_error: failed }))
+    await until(() => run.fake.inputClosed)
+    run.fake.exit(failed ? 1 : 0)
+    const ended = await run.finished
+    assert.deepEqual(ended.quota, limited ? { resetAt: resetsAt * 1000 } : undefined)
+  }
 })
 
 test('stop interrupts and ends the run, and force kills it', async (t) => {

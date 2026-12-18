@@ -14,6 +14,7 @@ import { applyBrowserPrompt } from './browser-prompt.mjs';
 import { bindingChange, closeKept, keptCommands } from './harnesses.mjs';
 import { piSelection } from './astra-persistent-extension.mjs';
 import { turnRunId, turnSchedule } from './hobkin-ids.mjs';
+import { armQuota, claimQuota, pruneAgentQuota, QUOTA_NOTICE, QUOTA_PROMPT, sameQuotaContext } from './quota-resume.mjs';
 import { answerTell, takeTellRequests, TELL_MAX, TOO_LONG, TURN_HOME, TURN_TOKEN, turnToken } from './hobkin-tell.mjs';
 import { controlWait, MAX_MESSAGE_BYTES } from './runtime.mjs';
 import { durableLifecycleAgent, sameLifecycleAgent, staleLifecycle, bindingMatches, futureOnlyBinding } from './agent-lifecycle-runtime.mjs';
@@ -464,6 +465,7 @@ export async function workspaceDispatch(root, job, onAllow) {
 export class Hobkins {
   // Each hobkin's turn in flight, settled once its record is updated.
   ending = new Map();
+  sending = new Map();
   closing = new Set();
   // The records as this process last wrote them. Nothing else writes them, so the wake can read them without waiting.
   records = {};
@@ -520,6 +522,8 @@ export class Hobkins {
     const { result, records, mail } = await this.runtime.change(state => {
       state.hobkins ??= {};
       const result = update(state.hobkins, state);
+      // A manual turn, wake, handoff, engine change or end supersedes a quota wait atomically.
+      for (const record of Object.values(state.hobkins)) pruneAgentQuota(record);
       return { result: copy(result), records: copy(state.hobkins), mail: copy(state.hobkinMail ?? {}) };
     });
     Object.assign(this, { records, mail });
@@ -537,9 +541,11 @@ export class Hobkins {
         Object.assign(record, {
           state: 'waiting', run: null,
           last: cutOff(run) ? { status: 'interrupted', said: CUT_OFF, at } : lastOf(run, at),
-          ...(record.compute?.machine && run?.result?.sessionId ? { engineSession: run.result.sessionId } : {}),
+          ...((record.compute?.machine || run?.result?.quota) && run?.result?.sessionId ? { engineSession: run.result.sessionId } : {}),
           waiting: { since: at, seen: false },
         });
+        // A crash between the run receipt and finishTurn must not lose the provider deadline.
+        armQuota(record, run);
       }
     });
     openWindows.set(this.root, { runtime: new WeakRef(this.runtime), runner: new WeakRef(this.runner),
@@ -885,7 +891,18 @@ export class Hobkins {
     return this.#say(id, args, expectedWorker);
   }
 
-  async #say(id, { text, noteId, sentAt, images, queue, workspace, from } = {}, expectedWorker, approved, bound) {
+  // A manual send owns the next turn from entry, before its first asynchronous read of the conversation.
+  async #say(id, ...args) {
+    this.sending.set(id, (this.sending.get(id) ?? 0) + 1);
+    try { return await this.#sendTurn(id, ...args); }
+    finally {
+      const left = this.sending.get(id) - 1;
+      if (left) this.sending.set(id, left);
+      else this.sending.delete(id);
+    }
+  }
+
+  async #sendTurn(id, { text, noteId, sentAt, images, queue, workspace, from } = {}, expectedWorker, approved, bound) {
     if (workspace !== undefined) throw Error('A workspace is chosen only when the conversation starts.');
     // Where the turn these words start begins: the user's Enter, when the window said when that was.
     const began = turnFrom(sentAt);
@@ -1015,6 +1032,25 @@ export class Hobkins {
     }
   }
 
+  /** Claim and reserve the next turn together. Unlike say(), this cannot become a steering message. */
+  async resumeQuota(ticket, available) {
+    const id = ticket.conversation;
+    const next = await this.change((hobkins, state) => {
+      if (this.sending.has(id) || this.closing.has(id) || this.ending.has(id) || this.#heldTurns(id).length
+        || !claimQuota(state, ticket, this.now(), available)) return null;
+      const record = hobkins[id];
+      record.state = 'working';
+      record.run = turnRunId(id, ++record.turns);
+      record.waiting = null;
+      // Keep the original message budget. This is not a fresh user authorization.
+      return record;
+    });
+    if (!next) return;
+    this.startTurn(next, QUOTA_NOTICE, { kind: 'main' }, undefined, {}, current => {
+      if (!available() || !sameQuotaContext(ticket, current)) throw Error('The conversation changed before quota recovery. Nothing was sent.');
+    }, undefined, QUOTA_PROMPT, ticket);
+  }
+
   /** The binding of a turn about to start. A tier is read now, so a tier the user just changed is used at once. */
   binding(engine) {
     if (engine.kind === 'pi') return { harness: 'pi', model: engine.model, effort: engine.effort };
@@ -1043,11 +1079,12 @@ export class Hobkins {
    * runs, so `hobkin tell` from it is sent as this hobkin and spends the turn's count (`record.count`), and the home to
    * reach hobkin through. `images` are what the user attached to the words, as `{ images }`, or nothing.
    */
-  startTurn(record, asked, from = null, began = { since: Date.now(), origin: 'run', marks: {} }, images = {}, beforeFirstModel, noteId, promptOverride) {
+  startTurn(record, asked, from = null, began = { since: Date.now(), origin: 'run', marks: {} }, images = {}, beforeFirstModel, noteId, promptOverride, quota) {
     const n = record.turns;
     const runId = turnRunId(record.id, n);
     const moving = record.handoff?.run === runId;
-    const binding = record.compute?.binding ?? (moving ? record.handoff.binding : this.binding(record.engine));
+    const binding = quota && !quota.slug ? { harness: 'pi', model: quota.model, effort: quota.effort }
+      : record.compute?.binding ?? (moving ? record.handoff.binding : this.binding(record.engine));
     const { harness, model, effort, tier, effortOverride } = binding;
     const inHome = !record.compute && isHome(record.cwd, this.home);
     const token = this.tokenOf(record.sessionFile);
@@ -1062,6 +1099,7 @@ export class Hobkins {
     const { model: antigravityModel, effort: antigravityEffort } = record.engine.kind === 'antigravity' ? record.engine : {};
     const antigravity = {
       ...(antigravityModel === undefined ? {} : { model: antigravityModel }),
+      ...(quota?.slug && harness === 'antigravity' ? { model: quota.slug } : {}),
       ...(antigravityEffort === undefined ? {} : { effort: antigravityEffort }),
     };
     const harnessId = randomUUID();
@@ -1070,6 +1108,7 @@ export class Hobkins {
     this.runner.inboxes.set(runId, inbox);
     const request = {
       id: runId, kind: 'background', scheduleId: turnSchedule(record.id), title: record.title,
+      ...(quota ? { quotaAttempt: quota.attempt + 1 } : {}),
       harness, model, effort,
       ...(harness === 'pi' && effort !== undefined ? { requestedEffort: effort, effectiveEffort: null } : {}),
       ...(effortOverride ? { effortOverride } : {}),
@@ -1123,6 +1162,7 @@ export class Hobkins {
         prompt: news ? `${news.text}${words}` : words,
         ...images,
         ...(resume ? { resume } : {}),
+        ...(quota ? { quotaSession: quota.session, quotaModel: quota.slug } : {}),
         ...(Object.keys(claude).length ? { claude } : {}),
         ...(Object.keys(antigravity).length ? { antigravity } : {}),
         signal,
@@ -1193,6 +1233,7 @@ export class Hobkins {
         // A turn that ended with no reading leaves the last one there was.
         ...contextField(lastContext(run)),
       });
+      armQuota(record, run);
     });
   }
 

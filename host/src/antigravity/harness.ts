@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import type { ImageContent } from 'hobkin/src/cli/application.mjs'
 import { recordEvent } from 'hobkin/src/cli/events.mjs'
+import { quotaSignal, type QuotaSignal } from 'hobkin/src/cli/quota-signal.mjs'
 import { ANTIGRAVITY_ACP_MODE, type AntigravitySettings } from '#shared/protocol/antigravity.ts'
 import type { AgentContext } from '#shared/protocol/context.ts'
 import { ANTIGRAVITY_PREFIX, normalizeAntigravityModel } from '#shared/tiers/antigravity.ts'
@@ -44,6 +45,8 @@ export interface AntigravityHarnessRequest {
   sessionFile: string
   /** Session ID returned by an earlier turn of a durable hobkin. */
   resume?: string
+  quotaSession?: string
+  quotaModel?: string
   effort?: string
   tier?: string
   purpose?: string
@@ -116,9 +119,12 @@ export interface AntigravityHarnessResult {
   tokens?: number
   context?: AgentContext
   error?: string
+  quota?: QuotaSignal
   performance?: Omit<AntigravityTurnFacts, 'steps'>
 }
 
+// agy can finish an ACP prompt normally with only this native notice. Do not classify ordinary replies by keyword.
+const QUOTA_WARNING = /^(?:\d\d?:\d\d:\d\d [AP]M\s+)?(?:⚠️?\s*)?(Individual quota reached\. Please upgrade your subscription to increase your limits\.(?: Resets in [\d dhms]+\.)?)$/i
 const MAX_ERROR = 2000
 const REPO_BIN_DIR = fileURLToPath(new URL('../../../node_modules/.bin', import.meta.url))
 
@@ -443,7 +449,7 @@ async function runTurn(
   const runId = setup.runId ?? request.id
   const desiredEffort = levelOf(settings.effort, request)
 
-  const requestedModel = normalizeAntigravityModel(settings.model)
+  const requestedModel = request.quotaSession && request.quotaModel ? request.quotaModel : normalizeAntigravityModel(settings.model)
   const result: AntigravityHarnessResult = {
     id: request.id,
     harness: 'antigravity',
@@ -460,6 +466,9 @@ async function runTurn(
     return { ...result, status: 'interrupted', error: 'Cancelled before dispatch.' }
   }
 
+  if (request.quotaSession !== undefined && (!request.resume || request.resume !== request.quotaSession || RECOVER_MEDIA.test(request.prompt.trimStart()))) {
+    return { ...result, error: 'The original Antigravity session is required.' }
+  }
   let recoveryPrompt: string | null = null
   let recoveryDispatched = false
   const words = request.prompt.trimStart()
@@ -727,6 +736,7 @@ async function runTurn(
   }
 
   let turnError: string | null = null
+  let quota: QuotaSignal | null = null
   let mediaBlock: SessionTail['mediaBlock']
   let keepWarm = false
 
@@ -761,7 +771,12 @@ async function runTurn(
             20_000,
           )
           sessionId = textOf(sessionRes.sessionId) || request.resume
-        } catch {
+          if (request.quotaSession && sessionId !== request.quotaSession) {
+            sessionId = request.quotaSession
+            throw Error('Antigravity did not resume the original session.')
+          }
+        } catch (error) {
+          if (request.quotaSession) throw error
           // If the old ACP session is gone from disk, fall back cleanly to a fresh session with directions.
           sessionRes = await client.send(
             'session/new',
@@ -808,6 +823,9 @@ async function runTurn(
       const cfg = readConfigValues(answer)
       currentModel = cfg.model ?? requestedModel
       if (cfg.effort) currentEffort = cfg.effort
+    }
+    if (request.quotaSession && request.quotaModel && currentModel !== request.quotaModel) {
+      throw Error('Antigravity did not retain the original model.')
     }
     if (desiredEffort && currentEffort !== desiredEffort) {
       try {
@@ -1041,6 +1059,9 @@ async function runTurn(
         const finished = await turn.finish()
         response = finished.response
         finalCompact = finished.compact
+      } catch (error) {
+        quota = quotaSignal(error)
+        throw error
       } finally {
         promptActive = false
         turn = null
@@ -1068,6 +1089,11 @@ async function runTurn(
       writeSession(finished.lines)
       emit(finished.events)
 
+      const warning = QUOTA_WARNING.exec(clean(stream.finalMessage).trim())?.[1]
+      if (response.stopReason !== 'cancelled' && (warning || response.error || response.stopReason === 'error')) {
+        quota = quotaSignal(warning ? { ...response, message: warning } : response)
+        if (quota) throw Error(warning || 'Antigravity reported a usage limit.')
+      }
       if (isInlineMediaError(finished.text)) throw Error(MEDIA_HISTORY_FULL)
       if (hasFollowUp) {
         nextPrompt = followUpQueue.shift() ?? null
@@ -1138,6 +1164,7 @@ async function runTurn(
   }
 
   if (turnError) {
+    if (quota) result.quota = quota
     result.error = turnError.slice(0, MAX_ERROR)
     const errLine = stream.failed(result.error, mediaBlock)
     if (errLine) writeSession([errLine])

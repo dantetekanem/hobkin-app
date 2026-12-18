@@ -13,6 +13,7 @@ import { providerExtensionBinding } from './provider-extensions.mjs';
 import { clean, startRpcProcess } from './rpc-process.mjs';
 import { createTurnMetrics } from './turn-metrics.mjs';
 import { googleAiUltraAllowance, isRoutineAttempt, quotaWait, routineAttempt } from './routine-failure.mjs';
+import { quotaSignal } from './quota-signal.mjs';
 import { BRIDGE, serveBridge } from './bridge.mjs';
 import { ownedParentExtension } from './owned-agent-parent-extension.mjs';
 import { createOwnedAgentSessionTool } from './owned-agent-tool.mjs';
@@ -822,7 +823,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   };
   const accept = record => {
     attempt?.observe(record);
-    if (attempt && (record.type === 'auto_retry_start' || (record.type === 'message_start' && record.message?.role === 'assistant'))) assistant = undefined;
+    if ((attempt || assistant?.stopReason === 'error') && (record.type === 'auto_retry_start' || (record.type === 'message_start' && record.message?.role === 'assistant'))) assistant = undefined;
     if (metrics) {
       // RPC strips cumulative message snapshots from deltas. Retain only the current request's scalar identity.
       if (record.type === 'message_start' && record.message?.role === 'assistant') {
@@ -973,7 +974,10 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   request.signal?.addEventListener('abort', cancel, { once: true });
   try {
     // A kept process was checked when it started, and nothing it was started with has changed.
-    state = reused?.state ?? await child.request('get_state');
+    state = reused && request.quotaSession === undefined ? reused.state : await child.request('get_state');
+    if (request.quotaSession !== undefined && request.quotaSession !== state.sessionId) {
+      throw Error('Pi did not retain the original session; no prompt was submitted.');
+    }
     const { effort: observedEffort } = observedBinding(state);
     result.effectiveEffort = observedEffort;
     result.effort = observedEffort ?? undefined;
@@ -1121,6 +1125,10 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     result.status = (child.failure ?? error).interrupted ? 'interrupted' : 'failed';
     result.error = clean((child.failure ?? error).message).slice(0, 2000);
     if (child.failure || result.status !== 'failed') delete result.handoff;
+    else if (modelFailed && assistant?.stopReason === 'error' && !request.signal?.aborted) {
+      const signal = quotaSignal(assistant, now());
+      if (signal) result.quota = signal;
+    }
     if (attempt) {
       result.routineFailure = attempt.failure({ modelFailed: modelFailed && !child.failure, cancelled: request.signal?.aborted, interrupted: result.status === 'interrupted' });
       if (result.status === 'failed' && crashedInCodeTool(result.error)) result.routineFailure.cause = 'code_tool_crash';

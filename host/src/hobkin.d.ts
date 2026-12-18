@@ -298,6 +298,7 @@ declare module 'hobkin/src/cli/application.mjs' {
     /** Absent in a runtime from before. What waits for the running turn, as the user typed it, taken out of Pi's queue; the turn goes on. */
     dequeue?(): Promise<string[]>
     /** Absent in a runtime from before. Sends Continue as the user's message, only while the last main turn is one the user stopped. */
+    cancelQuota?(id: string): Promise<boolean>
     continueStopped?(timing?: { sentAt?: number }): Promise<{ id: string; queued?: boolean }>
     messageImage(args: { sessionId: string; messageId: string; ordinal: number }): { mimeType: string; data: string } | null
     /** Takes the image on the clipboard into the draft. With no `image`, `notice` says why not. */

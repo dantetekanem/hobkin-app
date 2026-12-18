@@ -36,6 +36,7 @@ import { useWindowedList, WindowedRows } from '@/features/agent-activity/windowe
 import { textHeight, windowedSteps } from '@/features/agent-activity/windowed-place.ts'
 import { olderPlace, useOlderNearView } from '@/features/agent-activity/older-near.ts'
 import { AttachmentTray, SentImages } from '@/features/chat/AttachmentTray.tsx'
+import { QuotaWaitStrip } from '@/features/chat/QuotaWaitStrip.tsx'
 import { StoredImages } from '@/features/chat/StoredImages.tsx'
 import type { Attachment } from '@/features/chat/draft.ts'
 import { MessageText } from '@/features/chat/markdown.ts'
@@ -1062,6 +1063,7 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
   return (
     <div className="shrink-0 px-[var(--page-gutter,10%)] pt-2 pb-2">
       {answer ? <CommandAnswerCard answer={answer} onClose={() => setAnswer(null)} /> : null}
+      <QuotaWaitStrip conversation={id} />
       <QueuedRows owner={`durable:${id}`} rows={rows} className="pl-4" />
       {unconfirmed ? (
         <div className="px-3 pb-2 text-[12px] text-muted-foreground">

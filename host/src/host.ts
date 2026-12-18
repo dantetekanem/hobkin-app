@@ -1398,6 +1398,11 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       const unsent = await interruptMain(hobkin())
       return { stopped: unsent !== null, unsent: unsent ?? [] }
     },
+    'quota.cancel': async ({ id }) => {
+      const app = hobkin()
+      if (!app.cancelQuota) throw new Unavailable('This hobkin cannot cancel a quota wait.')
+      return { cancelled: await app.cancelQuota(id) }
+    },
     'conversation.dequeue': async () => {
       const app = hobkin()
       if (!app.dequeue) throw new Unavailable('This hobkin cannot take its queue back.')

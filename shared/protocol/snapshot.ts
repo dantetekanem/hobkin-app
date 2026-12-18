@@ -259,7 +259,19 @@ export interface StopControlTarget extends Omit<ExecutionTarget, 'home' | 'epoch
 /** Provenance of an exact original source updater under the live native execution owner. */
 export interface SourceUpdaterOwner { home: string; epoch: string; id: string; createdAt: string }
 
+export interface QuotaWait {
+  id: string
+  /** `main` or the raw eight-hex durable hobkin id. */
+  conversation: string
+  run: string
+  /** Epoch milliseconds, or null when the reset is not known. */
+  resetAt: number | null
+  status: 'waiting' | 'blocked' | 'unknown' | 'exhausted' | 'unsafe'
+}
+
 export interface WireSnapshot {
+  /** Live quota waits by conversation. Older hosts omit this. */
+  quotaWaits?: readonly QuotaWait[]
   /** Null when no exact live original updater is attested. Missing on older hosts. */
   sourceUpdater?: SourceUpdaterOwner | null
   /** Latest explicit alert request from each enabled routine; never an approval. */

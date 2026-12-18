@@ -91,7 +91,7 @@ export const restartingAfterCodeToolCrash = run => async (request, options = {})
   try {
     const first = await attempt(request);
     // Even this known crash can follow a completed write. A routine must not replay unverified effects.
-    if (isRoutineAttempt(request)) return first;
+    if (isRoutineAttempt(request) || first?.quota || request.quotaSession) return first;
     if (first?.status !== 'failed' || !crashedInCodeTool(first.error) || request.signal?.aborted) return first;
     const { images: _images, ...rest } = request;
     const again = await attempt(existsSync(request.sessionFile)

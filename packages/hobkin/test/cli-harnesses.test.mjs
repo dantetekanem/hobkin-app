@@ -1031,6 +1031,25 @@ test('the output byte bound applies to each LF-delimited record, not to a long h
   assert.match(rejected.error, /record exceeded its byte limit/);
 });
 
+test('Pi quota signals require a terminal assistant failure and a continuation requires its original session', async t => {
+  const now = Date.now();
+  for (const [session, recovered, expected] of [['pi-job', false, 'failed'], ['pi-job', true, 'completed'], ['other', false, 'failed']]) {
+    const input = { ...request(t), purpose: 'durable', quotaSession: session };
+    t.after(() => closeKept(input.sessionFile));
+    const result = await runHarness(input, { now: () => now, teamsDir: input.cwd, spawnProcess: fake(rpc(`
+      send({ type: 'message_end', message: { role: 'assistant', stopReason: 'error', errorMessage: '429', retryAfterMs: 7000, content: [] } });
+      if (${recovered}) {
+        send({ type: 'auto_retry_start' });
+        send({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Quota reached.' }] } });
+      }
+      send({ type: 'agent_settled' });
+    `)) });
+    assert.equal(result.status, expected);
+    if (session !== 'pi-job') assert.match(result.error, /session.*no prompt/i);
+    assert.deepEqual(result.quota, !recovered && session === 'pi-job' ? { resetAt: now + 7000 } : undefined);
+  }
+});
+
 test('settled Pi failures retain only a recognized safe quota wait', async t => {
   const observed = 'Quota reached. Please wait 37m13s. (Enable AI credits fallback with /antigravity.credits on) Next: switch models or try again after reset.';
   for (const [message, expected] of [

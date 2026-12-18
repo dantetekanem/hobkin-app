@@ -20,6 +20,7 @@ const setResting = (on: boolean) => {
 }
 Object.defineProperty(globalThis, 'document', { configurable: true, value: {
   get visibilityState() { return visibility },
+  getElementById: () => null,
   addEventListener: (type: string, listener: () => void) => type === 'visibilitychange' && changed.push(listener),
   documentElement: {
     hasAttribute: (name: string) => marks.has(name),
@@ -176,4 +177,40 @@ test('a stale async blur check resolving after focus never marks the window away
   assert.ok(heard.length >= 1, 'clocks continue running while focused')
   setWindowCheck(async () => inFront)
   stop()
+})
+
+// Import after installing the fake DOM and timers above, just like useNow.
+test('the quota strip follows the shared clock without announcing each tick', async t => {
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { QuotaWaitStrip } = await import('../src/features/chat/QuotaWaitStrip.tsx')
+  const { hostStore } = await import('../src/lib/host/client.ts')
+  const { screenStore } = await import('../src/lib/host/screen.ts')
+  const { applyLink } = await import('../src/lib/host/state.ts')
+  const previous = hostStore.getState()
+  t.mock.method(screenStore, 'getInitialState', hostStore.getState)
+  const render = (conversation: string) => renderToStaticMarkup(createElement(QuotaWaitStrip, { conversation }))
+  try {
+    const future = Date.now() + 431_000
+    const main = { id: 'quota-1', conversation: 'main', run: 'turn-1', resetAt: future, status: 'waiting' } as const
+    const agent = { ...main, id: 'quota-2', conversation: '1234abcd', run: 'turn-2', status: 'blocked' } as const
+    hostStore.setState({ ...previous, snapshotReady: true, link: 'open', epoch: 1, home: '/fake/home',
+      owner: { state: 'live', limits: { images: 4, imageBytes: 1 } }, snapshot: { connection: 'connected', quotaWaits: [main, agent] } }, true)
+    const waiting = render('main')
+    assert.match(waiting, /role="status"/)
+    assert.match(waiting, /role="timer" aria-live="off"/)
+    assert.ok(waiting.includes(`dateTime="${new Date(future).toISOString()}"`))
+    assert.ok(waiting.includes(new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' }).format(future)))
+    assert.match(waiting, /automatic resume/i)
+    assert.match(waiting, /Cancel wait/)
+    assert.doesNotMatch(waiting, /availability or approval/)
+    assert.match(waiting, /7 min 11 sec/)
+    mock.timers.tick(1000)
+    assert.match(render('main'), /7 min 10 sec/)
+    assert.match(render(agent.conversation), /availability or approval/)
+    assert.doesNotMatch(render(agent.conversation), /role="timer"/)
+    hostStore.setState(applyLink(hostStore.getState(), 'lost'), true)
+    assert.doesNotMatch(render('main'), /Cancel wait|role="timer"|Quota limit/)
+  } finally {
+    hostStore.setState(previous, true)
+  }
 })

@@ -108,6 +108,7 @@ rl.on('line', (line) => {
   }
 
   if (msg.method === 'session/resume') {
+    if (msg.params.sessionId === 'gone') return send({ id: msg.id, error: { message: '429 Too many requests' } });
     sessionId = msg.params.sessionId || sessionId;
     send({
       jsonrpc: '2.0',
@@ -166,6 +167,18 @@ rl.on('line', (line) => {
       return;
     }
     const text = (msg.params.prompt || []).map((b) => b.text || '').join(' ');
+
+    if (text === 'quota-error') return send({ id: msg.id, error: { code: -32603, message: 'Request failed', data: { status: 429, retryAfter: 12 } } });
+    if (text === 'quota-warning' || text === 'quota-after-work') {
+      if (text === 'quota-after-work') {
+        send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Checking the file.' } } } });
+        send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'usage_update', used: 100 } } });
+      }
+      for (const part of ['01:38:56 PM Individual quota reached. Please upgrade your subscription ', 'to increase your limits. Resets in 7m11s.']) {
+        send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: part } } } });
+      }
+      return send({ id: msg.id, result: { stopReason: 'end_turn' } });
+    }
 
     // Simulate real agy acp concurrent session/prompt steering:
     // resolve the superseded prompt IMMEDIATELY and transfer execution to the new prompt.
@@ -297,6 +310,31 @@ rl.on('line', (line) => {
   chmodSync(script, 0o755)
   return script
 }
+
+test('Antigravity terminal quota warning and ACP failure carry reset time, but chat and failed resume do not', async t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'hobkin-agy-quota-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const log = join(cwd, 'rpc.jsonl')
+  const agy = makeFakeAgy(cwd, log)
+  const run = (prompt: string, resume?: string) => runAntigravityHarness({
+    cwd, prompt, id: 'turn', sessionFile: join(cwd, 'turn.jsonl'), resume, quotaSession: resume,
+  }, {}, { agy, brainDir: cwd, settings: ANTIGRAVITY_DEFAULTS, durable: true, title: 'Test', directions: '', ask: async () => null })
+  for (const [prompt, delay] of [['quota-warning', 431000], ['quota-error', 12000], ['quota-after-work', 431000]] as const) {
+    const before = Date.now()
+    const result = await run(prompt)
+    assert.equal(result.status, 'failed')
+    assert.equal(result.sessionId, 'agy-sess-1')
+    const at = result.quota?.resetAt
+    assert.ok(at && at >= before + delay && at <= Date.now() + delay)
+  }
+  const chat = await run('Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 7m11s.')
+  assert.equal(chat.status, 'completed')
+  assert.equal(chat.quota, undefined)
+  const gone = await run('continue', 'gone')
+  assert.equal(gone.status, 'failed')
+  assert.equal(gone.quota, undefined)
+  assert.equal(readFileSync(log, 'utf8').trim().split('\n').filter(line => JSON.parse(line).method === 'session/new').length, 4)
+})
 
 test('Antigravity Work writes its assigned PR note and edits its check memory without a question', async (t) => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-agy-permissions-')))

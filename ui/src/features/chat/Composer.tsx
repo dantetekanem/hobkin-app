@@ -21,6 +21,7 @@ import { canSendDraft, useChat } from './chat-store.ts'
 import { chatLoginAvailable, chatLoginIn } from './chat-login.ts'
 import { ChatAvatar } from './ChatAvatar.tsx'
 import { ChatLoginStrip } from './ChatLoginStrip.tsx'
+import { QuotaWaitStrip } from './QuotaWaitStrip.tsx'
 import { composerKey, type ComposerKeyAction } from './composer-keys.ts'
 import { PromptEditor } from './PromptEditor.tsx'
 import { useReportReply } from '@/features/reports/reply.ts'
@@ -269,6 +270,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
   return (
     <div className="shrink-0 pb-2">
       <ChatLoginStrip screen={screen} />
+      <div className="mx-2"><QuotaWaitStrip conversation="main" /></div>
       {/* Two columns on four rows. A tip runs across both. Under it, beside hobkin's face and from the top: what waits
           for the turn, the line that says what hobkin is doing, and the input. That line is always just above the
           input, and its row is always there, so the input never moves for it. The face stands in the input's row and

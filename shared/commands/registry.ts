@@ -396,6 +396,11 @@ export const COMMANDS = {
     runs: 'host',
     args: Type.Object({ sentAt }, { additionalProperties: false }),
   },
+  'quota.cancel': {
+    description: 'Cancel the queued continuation for this exact quota wait.',
+    runs: 'host',
+    args: Type.Object({ id: words(256) }, { additionalProperties: false }),
+  },
   'startup.force': {
     description: 'Fence this startup and force only its captured child. Closure, durable persistence and outer cleanup are separate facts.',
     runs: 'host',
@@ -2286,6 +2291,7 @@ export interface CommandResults {
   'conversation.stop': { stopped: boolean; unsent: string[] }
   'conversation.dequeue': { unsent: string[] }
   'conversation.continue': { id: string; queued: boolean }
+  'quota.cancel': { cancelled: boolean }
   'execution.stop': StopExecutionReceipt
   'startup.force': StartupForceReceipt
   'slash.list': { commands: SlashCommand[] }

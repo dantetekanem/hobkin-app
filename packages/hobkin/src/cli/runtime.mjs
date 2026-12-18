@@ -29,6 +29,8 @@ import { clockTime, WAITING } from './run-waits.mjs';
 import { keepUnread, steeringNeverRead } from './unread.mjs';
 import { MAIN_PULSE_KEY, feedPiEvent } from './pulse.mjs';
 import { executionGeneration } from './agent-lifecycle-runtime.mjs';
+import { armQuota } from './quota-resume.mjs';
+import { quotaSignal } from './quota-signal.mjs';
 
 // The whole conversation is in its messages. This is a view of what it does now, so a long chat keeps only its latest steps.
 const MAIN_ACTIVITY_ENTRIES = 200;
@@ -115,12 +117,13 @@ function recordMainStop(root, run, actions) {
 
 export class HobkinRuntime {
   /** `pulses` (`pulse.mjs`), when given, is where the main turn's pulse is kept for whoever publishes it. */
-  constructor(root, config, { createMain = openPiSession, onMainStartup, askQuestion, triggerSchedule, messageCheck, stopWorkload, actionItems, ownedAgent, ownedLifecycle, agentSchedules, memoryKeeper, integrations, editReport, metricsNow, pulses = null, stopWaitMs = STOP_WAIT_MS, unreadWaitMs = UNREAD_WAIT_MS, onChange = () => {}, onMainEvent = () => {} } = {}) {
+  constructor(root, config, { createMain = openPiSession, quotaNow = Date.now, onMainStartup, askQuestion, triggerSchedule, messageCheck, stopWorkload, actionItems, ownedAgent, ownedLifecycle, agentSchedules, memoryKeeper, integrations, editReport, metricsNow, pulses = null, stopWaitMs = STOP_WAIT_MS, unreadWaitMs = UNREAD_WAIT_MS, onChange = () => {}, onMainEvent = () => {} } = {}) {
     // What the main agent's memory tools reach, `{ recall, remember }` (057-shared-memory).
     this.memoryKeeper = memoryKeeper;
     this.directory = root;
     this.config = config;
     this.createMain = createMain;
+    this.quotaNow = quotaNow;
     this.pulses = pulses;
     this.stopWaitMs = stopWaitMs;
     this.unreadWaitMs = unreadWaitMs;
@@ -419,6 +422,7 @@ export class HobkinRuntime {
     try {
       unsubscribe = main.subscribe(event => {
         feed.accept(event);
+        if (this.mainTurn?.session === main) this.observeTool(this.mainTurn.id, event);
         this.onMainEvent(event);
         if (!TURN_BOUNDS.has(event.type)) this.stepMainPulse((pulses, now) => feedPiEvent(pulses, MAIN_PULSE_KEY, event, now));
         if (event.type === 'tool_execution_start') this.mainTool = event.toolName;
@@ -742,6 +746,15 @@ export class HobkinRuntime {
     recordCardAction(this.directory, { id: `main-stop:${turn.id}`, did: 'stopped your turn', line: 'You stopped hobkin.' }, now);
   }
 
+  /** Only the ids of unacknowledged calls, never their arguments. A missing receipt makes retry unsafe. */
+  observeTool(id, event) {
+    if (event?.type !== 'tool_execution_start' && event?.type !== 'tool_execution_end') return;
+    const active = this.active.get(id);
+    if (!active) return;
+    if (event.type === 'tool_execution_start') (active.pendingTools ??= new Set()).add(event.toolCallId);
+    else if (event.toolCallId) active.pendingTools?.delete(event.toolCallId);
+  }
+
   /** `resume` admits a run that waited back to running, only while its record still says it waits (053-run-waits). */
   async admit(request, { resume = false } = {}) {
     this.check();
@@ -758,6 +771,7 @@ export class HobkinRuntime {
         return true;
       }
       if (Object.hasOwn(state.runs, request.id)) return false;
+      if (request.kind === 'main' && !request.parentRunId && state.main) delete state.main.quotaWait;
       state.runs[request.id] = {
         ...copy(request),
         status: 'running',
@@ -818,6 +832,12 @@ export class HobkinRuntime {
         ...(result.performance ? { performance: copy(result.performance) } : {}),
         finishedAt: new Date().toISOString(),
       });
+      const active = this.active.get(id);
+      if (result.quota && (active?.controller.signal.aborted || active?.userStop || active?.cancelling || active?.forceRequested)) delete run.result.quota;
+      if (run.result.quota && (active?.pendingTools?.size || active?.cleanup?.confirmed === false)) run.result.quota.unsafe = true;
+      if (run.kind === 'main' && this.mainTurn?.id === id && !this.mainTurn.stopping && state.main?.sessionId === run.sessionId) {
+        armQuota(state.main, run, this.main);
+      }
       return copy(run);
     });
     if (finished && finished.status !== WAITING) {
@@ -1282,7 +1302,7 @@ export class HobkinRuntime {
     try { check(); return check; } catch { return null; }
   }
 
-  async send(text, id = randomUUID(), images, began, onRead, queue = 'steer', bound) {
+  async send(text, id = randomUUID(), images, began, onRead, queue = 'steer', bound, origin = {}) {
     // When the runtime took the words: a turn nobody timed counts from here.
     const handed = Date.now();
     if (bound) bound();
@@ -1306,7 +1326,7 @@ export class HobkinRuntime {
       await this.mainWork;
       this.check();
       if (this.resetting) throw Error('Main conversation is resetting.');
-      return this.send(text, id, images, began, onRead, queue);
+      return this.send(text, id, images, began, onRead, queue, undefined, origin);
     }
     if (this.mainBusy || this.main.isStreaming) throw Error(MAIN_BUSY);
 
@@ -1333,6 +1353,7 @@ export class HobkinRuntime {
       id,
       kind: 'main',
       title: 'Conversation',
+      ...(origin.quotaAttempt ? { quotaAttempt: origin.quotaAttempt } : {}),
       prompt: text,
       harness: 'pi',
       sessionId: session.sessionId,
@@ -1359,6 +1380,10 @@ export class HobkinRuntime {
           ...(this.config.providerExtensions ? { providerExtensions: this.config.providerExtensions } : {}),
         } });
         signal.addEventListener('abort', cancelChildren, { once: true });
+        origin.check?.();
+        const before = session.messages;
+        const previousLength = before.length;
+        const previous = before.findLast(message => message.role === 'assistant');
         await withPiCancellation(session, signal, () => session.prompt(text, {
           images,
           preflightResult: result => {
@@ -1387,7 +1412,12 @@ export class HobkinRuntime {
         if (facts) await withPiCancellation(session, signal, () => session.prompt(facts));
         const last = session.messages.filter(message => message.role === 'assistant').at(-1);
         if (facts && last === earlier) throw Error('Owned descendants require a later parent response');
+        // Only the settled error from this chat turn counts. Pi can emit several errors and then succeed.
+        const quota = origin.chat && last?.stopReason === 'error' && !signal.aborted && !session.isRetrying
+          && (session.messages.length > previousLength || !previous || previous.timestamp !== last.timestamp || previous.errorMessage !== last.errorMessage)
+          ? quotaSignal(last, this.quotaNow()) : null;
         return outcome = {
+          ...(quota ? { quota } : {}),
           status: last?.stopReason === 'stop' ? 'completed' : 'incomplete',
           stopReason: last?.stopReason,
           cost: costOf(session),

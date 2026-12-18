@@ -275,6 +275,11 @@ export class AntigravityStream {
     this.newId = newId
   }
 
+  /** The last completed response, separate from any progress earlier in the prompt. */
+  get finalMessage(): string {
+    return this.finishedTextSegments.at(-1) ?? ''
+  }
+
   get lastEntryId(): string | null {
     return this.parentId
   }

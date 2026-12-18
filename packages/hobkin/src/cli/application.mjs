@@ -45,7 +45,9 @@ import { endSessionJob, markHeard, markPosted, markWoken, sessionNotice, session
 import { resumeSessionJob, startKeptSession, startSessionJob, takeSessionRequests } from './session-jobs.mjs';
 import { MOST_WAITS, WAITING } from './run-waits.mjs';
 import { AgentScheduleRunner } from './agent-schedule-runner.mjs';
-import { scheduledText, scheduleWakeBlock, sameOwner, isLive } from './agent-schedules.mjs';
+import { scheduledText, scheduleWakeBlock, sameOwner, isDue, isLive } from './agent-schedules.mjs';
+import { quotaSignal } from './quota-signal.mjs';
+import { claimQuota, quotaView, quotaWaits, QUOTA_NOTICE, QUOTA_PROMPT, sameQuotaContext } from './quota-resume.mjs';
 import { externalChildrenForTurn } from './owned-agent-external.mjs';
 import { isTurnRunId } from './hobkin-ids.mjs';
 import { tierBinding } from './tiers.mjs';
@@ -86,7 +88,7 @@ import { stalled } from './checks.mjs';
 import { runBookkeepingTarget } from './run-bookkeeping.mjs';
 import { acceptedActionDelivery, DISMISSALS_FILE, actionSelection, actionSelectionNotices, beginActionSelection, finishActionSelection, readDismissedActionIds } from './action-dismissal.mjs';
 import { runActionItemRequest } from './action-item-tool.mjs';
-import { fileDecision, findDecision, findOpenDecision, markShown, QUESTION_WAIT_MS, tickDecisionDefaults } from './decisions.mjs';
+import { fileDecision, findDecision, findOpenDecision, markShown, openDecisions, QUESTION_WAIT_MS, tickDecisionDefaults } from './decisions.mjs';
 import { isPresent } from './pending.mjs';
 import { Desk } from './desk-queue.mjs';
 import { listActionItems, readActionDecisions, readPending, readWaiting } from './pending-read.mjs';
@@ -118,17 +120,16 @@ const textOf = message => (typeof message.content === 'string' ? message.content
   : (message.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('\n'));
 const PROVIDER_ID = /^[a-z0-9][a-z0-9._-]{0,99}$/i;
 const httpStatus = status => new RegExp(`^${status}\\b|\\b(?:HTTP(?:/\\d(?:\\.\\d)?)?|status(?: code)?|(?:API|request) error)\\s*[:(]?\\s*${status}\\b|"(?:code|status)"\\s*:\\s*${status}\\b`, 'i');
-const QUOTA_STATUS = httpStatus(429);
 const AUTH_STATUS = httpStatus(401);
-const QUOTA = /\b(?:usage limit|quota (?:reached|exceeded)|rate[ _-]?limit(?:ed| exceeded)?|insufficient_quota|resource_exhausted)\b/i;
 const NETWORK = /\b(?:fetch failed|failed to fetch|ENOTFOUND|EAI_AGAIN|ECONN(?:RESET|REFUSED)|ETIMEDOUT|UND_ERR_[A-Z_]+|connection (?:reset|refused|closed|timed out)|connect(?:ion)? timeout|socket (?:hang up|closed)|network (?:error|request failed))\b/i;
 const AUTH = /\b(?:unauthenticated|unauthori[sz]ed|authentication(?:_error| fails| failed| required)|invalid_grant|invalid_token|token_expired|refresh_token_(?:reused|expired|invalidated)|invalid (?:api key|(?:access|refresh) token)|(?:access|refresh|authentication) token (?:has )?expired|(?:please|must) sign in again)\b/i;
 
 /** Project fixed words and an optional provider id, never a provider payload or a link from one. */
-const turnFailure = ({ stopReason, errorMessage, provider }) => {
+const turnFailure = message => {
+  const { stopReason, errorMessage, provider } = message;
   if (stopReason !== 'error') return null;
   const error = typeof errorMessage === 'string' ? errorMessage.slice(0, 8192).trim() : '';
-  if (QUOTA_STATUS.test(error) || QUOTA.test(error)) return { content: 'The provider reported a usage limit.' };
+  if (quotaSignal(message)) return { content: 'The provider reported a usage limit.' };
   if (NETWORK.test(error)) return { content: 'Hobkin could not connect to the model provider.' };
   if (AUTH_STATUS.test(error) || AUTH.test(error)) {
     return { content: 'The model provider rejected the sign-in.',
@@ -168,6 +169,7 @@ const chatMessage = (message, index, shown, unsettled = false) => {
     id: createHash('sha256').update(JSON.stringify(message, withoutImageData)).digest('hex'),
     role: message.role,
     content: reportText(text || failure?.content || '').slice(0, 8192),
+    ...(message.role === 'user' && text === QUOTA_PROMPT ? { role: 'notice', content: QUOTA_NOTICE } : {}),
     at: message.timestamp ?? message.at,
     ...(failure?.modelFailure ? { modelFailure: failure.modelFailure } : {}),
     ...(about ? { about } : {}),
@@ -294,6 +296,7 @@ export class HobkinApplication {
   workReadCount = 0;
   outgoing = Promise.resolve();
   sending = 0;
+  blockedQuotas = new Set();
   // Holds this process has nothing more to do for: one try each, and the next start picks up a turn that was cut off.
   handledHolds = new Set();
   // Scheduled failures already told, and when this process opened. The scheduler stamps its messages by the wall clock, so this does too.
@@ -328,6 +331,7 @@ export class HobkinApplication {
   }
 
   observeActivity(id, event) {
+    this.runtime?.observeTool?.(id, event);
     // How full its context is (083-context-meter): kept for the window, and nothing a run's steps show.
     if (event?.type === CONTEXT_EVENT) {
       if (this.contexts.keep(id, event.context)) this.requestRefresh(true);
@@ -441,6 +445,7 @@ export class HobkinApplication {
     signal?.throwIfAborted();
     const app = new HobkinApplication();
     app.onChange = onChange;
+    app.canResumeQuota = () => !canDispatchWindowGrant || canDispatchWindowGrant(app);
     app.integrations = integrations;
     app.reminderAccess = reminders;
     app.now = () => new Date(now?.() ?? Date.now()).getTime();
@@ -488,6 +493,7 @@ export class HobkinApplication {
     app.sessionEnginePins = sessionEnginePins === true;
     app.resolveKeptEngine = typeof resolveKeptEngine === 'function' ? resolveKeptEngine : null;
     app.runtime = await HobkinRuntime.open(root, app.config, {
+      quotaNow: app.now,
       claudeSessionPins: app.claudeSessionPins,
       sessionEnginePins: app.sessionEnginePins,
       ownedLifecycle: ownedLifecycle ?? createOwnedLifecycle({
@@ -576,6 +582,8 @@ export class HobkinApplication {
           await app.drainMail();
           app.tickWakes();
           await app.tickAgentSchedules();
+          // Mail, existing schedules and manual sends have priority over an automatic continuation.
+          await app.tickQuota();
           void app.tickSessions();
           app.tickPool();
           app.tickCompaction();
@@ -1212,6 +1220,7 @@ export class HobkinApplication {
       reportAttention: this.telemetry.attention(runs.filter(run => !run.hobkin), this.now(), this.ledger),
       work,
       hobkins: hobkinSummaries(state),
+      quotaWaits: quotaView(state, this.blockedQuotas),
       decisions: readActionDecisions(this.runtime.directory),
       waiting,
       wins: this.winsToday(),
@@ -1299,7 +1308,7 @@ export class HobkinApplication {
     if (bound) {
       // Bound native user chat cannot reopen, steer, or wait for another turn. Preserve the exact words.
       bound.check();
-      const accepted = await this.runtime.send(text, bound.id, undefined, turn, undefined, queue ?? 'steer', bound.check);
+      const accepted = await this.runtime.send(text, bound.id, undefined, turn, undefined, queue ?? 'steer', bound.check, { chat: true });
       this.hobkins.userWrote();
       this.dropUnread();
       this.requestRefresh();
@@ -1410,7 +1419,7 @@ export class HobkinApplication {
     const images = attachments.length ? this.pastedImages.contents(attachments) : undefined;
     for (;;) {
       try {
-        return await this.runtime.send(message, undefined, images, turn, onRead, queue);
+        return await this.runtime.send(message, undefined, images, turn, onRead, queue, undefined, { chat: true });
       } catch (error) {
         if (error.message !== MAIN_BUSY) throw error;
         // Only a turn, or a chat too full to wait, holds what the user sent. A compaction hobkin began early gives way.
@@ -1483,6 +1492,62 @@ export class HobkinApplication {
       return answer;
     } catch (error) {
       return { ok: false, reason: String(error?.message ?? error) };
+    }
+  }
+
+  async cancelQuota(id) {
+    return this.hobkins.change((_, state) => {
+      const ticket = quotaWaits(state).find(wait => wait.id === id);
+      if (!ticket) return false;
+      const owner = ticket.conversation === 'main' ? state.main : state.hobkins[ticket.conversation];
+      delete owner.quotaWait;
+      return true;
+    });
+  }
+
+  quotaAvailable(conversation) {
+    if (this.closing || this.runtime.closing || this.runtime.fault || this.runner.stopped || !this.canResumeQuota()
+      || this.presenting || this.presence?.().occupied) return false;
+    const main = conversation === 'main';
+    const owner = main ? { kind: 'main' } : { kind: 'hobkin', id: conversation };
+    if (this.agentSchedules.wakesFor(owner).length || this.agentSchedules.schedules.some(schedule =>
+      sameOwner(schedule.owner, owner) && (schedule.state === 'running' || isDue(schedule, this.now())))) return false;
+    return main ? !this.waking && !this.sending && !this.unread?.length && !this.runtime.main?.isRetrying
+        && !openDecisions(this.runtime.directory).some(({ answerTo }) => answerTo?.kind === 'chat')
+      : !this.hobkins.delivering.has(conversation) && !this.hobkins.closing.has(conversation);
+  }
+
+  /** The runner already ticks on wake and after relaunch. Never give the renderer a dispatch timer. */
+  async tickQuota() {
+    const state = await this.runtime.document();
+    const blocked = new Set();
+    for (const ticket of quotaWaits(state)) {
+      if (ticket.status !== 'waiting' || ticket.resetAt > this.now()) continue;
+      const available = () => this.quotaAvailable(ticket.conversation);
+      const main = ticket.conversation === 'main';
+      const free = main && this.runtime.bindMainChat();
+      if (!available() || (main && !free)) { blocked.add(ticket.id); continue; }
+      if (!main) {
+        await this.hobkins.resumeQuota(ticket, available);
+        continue;
+      }
+      const session = this.runtime.main;
+      const check = () => {
+        if (!available() || !sameQuotaContext(ticket, session, session)) throw staleChat();
+      };
+      const claimed = await this.runtime.change(doc => claimQuota(doc, ticket, this.now(), () => {
+        try { free(); return available(); } catch { return false; }
+      }, session));
+      if (!claimed) continue;
+      // Never steer a new turn or put a quota prompt into the user's outgoing queue.
+      try {
+        await this.runtime.send(QUOTA_PROMPT, undefined, undefined, undefined, undefined, 'steer',
+          () => { free(); check(); }, { chat: true, quotaAttempt: ticket.attempt + 1, check });
+      } catch { /* The claim stays consumed on lost admission. Never replay an uncertain send. */ }
+    }
+    if (blocked.size !== this.blockedQuotas.size || [...blocked].some(id => !this.blockedQuotas.has(id))) {
+      this.blockedQuotas = blocked;
+      this.requestRefresh();
     }
   }
 
@@ -1725,6 +1790,10 @@ export class HobkinApplication {
    */
   async interrupt() {
     const turn = this.runtime.mainTurn;
+    if (!turn) {
+      const wait = (await this.runtime.document?.())?.main?.quotaWait;
+      if (wait && await this.cancelQuota(wait.id)) return [];
+    }
     const unsent = await this.runtime.interrupt();
     if (!unsent) return null;
     const recovery = this.recoverMainStop(turn);
@@ -2146,6 +2215,8 @@ export class HobkinApplication {
   // Compacting takes the chat away for about a minute, so it goes where nobody is waiting on it. A busy session that reaches the force
   // level is Pi's to compact between model calls. This is never awaited, because schedules keep their time.
   tickCompaction() {
+    // Don't rewrite the failed transcript under a pending continuation.
+    if (this.snapshot.quotaWaits?.some(wait => wait.conversation === 'main' && ['waiting', 'blocked'].includes(wait.status))) return false;
     const now = this.now();
     const lastMessageAt = this.runtime.messages().at(-1)?.timestamp ?? 0;
     const due = compactionDue({

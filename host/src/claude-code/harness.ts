@@ -7,6 +7,7 @@ import type { Readable } from 'node:stream'
 import { stripVTControlCharacters } from 'node:util'
 import type { ImageContent } from 'hobkin/src/cli/application.mjs'
 import { recordEvent } from 'hobkin/src/cli/events.mjs'
+import { quotaSignal, type QuotaSignal } from 'hobkin/src/cli/quota-signal.mjs'
 import { atUtilityPriority } from 'hobkin/src/cli/priority.mjs'
 import { PERMISSION_MODE, type ClaudeCodeSettings } from '#shared/protocol/claude-code.ts'
 import type { AgentContext } from '#shared/protocol/context.ts'
@@ -35,6 +36,8 @@ export interface ClaudeHarnessRequest {
   sessionFile: string
   /** The Claude session an earlier turn of a durable hobkin started. Claude continues it instead of starting one. */
   resume?: string
+  quotaSession?: string
+  quotaModel?: string
   effort?: string
   /** The tier the run's model came from, one of fast, mid, high and max, for a Work run or a delegated job. */
   tier?: string
@@ -137,6 +140,7 @@ export interface ClaudeHarnessResult {
   /** How full its context was when it ended (083-context-meter), as its stream last read it. */
   context?: AgentContext
   error?: string
+  quota?: QuotaSignal
   /** When each moment of the turn came, and what it spent: hobkin's `run_performance` facts. The event also lists each response. */
   performance?: Omit<TurnFacts, 'steps'>
 }
@@ -219,6 +223,8 @@ function claudeArguments(
   mcpConfig: string | null = null,
 ): string[] {
   const level = levelOf(effort, request)
+  const slug = request.quotaSession && request.quotaSession === request.resume && request.quotaModel && /^[a-z0-9][a-z0-9._-]{0,127}$/i.test(request.quotaModel)
+    ? request.quotaModel : model
   return [
     '-p',
     '--input-format', 'stream-json',
@@ -230,7 +236,7 @@ function claudeArguments(
     '--permission-mode', PERMISSION_MODE[permissions],
     ...(request.resume ? ['--resume', request.resume] : ['--session-id', sessionId]),
     ...(directions ? ['--append-system-prompt', directions] : []),
-    ...(model === 'default' ? [] : ['--model', model]),
+    ...(slug === 'default' ? [] : ['--model', slug]),
     ...(level ? ['--effort', level] : []),
     ...(chrome ? ['--chrome'] : []),
     ...(mcpConfig ? ['--mcp-config', mcpConfig] : []),
@@ -400,6 +406,7 @@ async function runTurn(request: ClaudeHarnessRequest, options: ClaudeHarnessOpti
   if (request.signal?.aborted) return { ...result, status: 'interrupted', error: 'Cancelled before dispatch.' }
 
   if (request.resume !== undefined && !UUID.test(request.resume)) return { ...result, error: 'The Claude session to continue is not a valid session id.' }
+  if (request.quotaSession !== undefined && request.quotaSession !== request.resume) return { ...result, error: 'The original Claude session is missing.' }
   const sessionId = request.resume ?? (UUID.test(request.id) ? request.id : randomUUID())
   const mcpScopeId = setup.runId ?? request.id
   const mcpPrep = setup.mcp
@@ -637,6 +644,9 @@ async function runClaudeProcess(
     timers.push(untaken)
   }
 
+  let prompted = false
+  let rejected: ClaudeRecord | undefined
+  let quota: QuotaSignal | null = null
   const take = (line: ClaudeRecord) => {
     timing.observe(line)
     if (line.type === 'control_request') return control(line)
@@ -648,6 +658,19 @@ async function runClaudeProcess(
       if (line.type === 'system' && line.subtype === 'init') reportModel(line.model, effort)
       else if (line.type === 'assistant' && isRecord(line.message) && line.message.role === 'assistant' && line.message.model !== '<synthetic>') {
         reportModel(line.message.model, effort)
+      }
+    }
+    if (line.type === 'result') quota = null
+    if (prompted && line.parent_tool_use_id == null && line.isReplay !== true && (!line.session_id || line.session_id === sessionId)) {
+      if (line.type === 'rate_limit_event' && isRecord(line.rate_limit_info)) {
+        rejected = line.rate_limit_info.status === 'rejected' ? { ...line.rate_limit_info, code: 'rate_limit' } : undefined
+      } else if (line.type === 'assistant') {
+        rejected = line.error === 'rate_limit' ? rejected ?? { code: 'rate_limit' } : undefined
+      } else if (line.type === 'result') {
+        // A rate-limit event can precede a successful retry. Only the last failed result has authority.
+        const end = outcome(line)
+        if ('error' in end) quota = quotaSignal({ ...line, message: end.error, metadata: rejected })
+        rejected = undefined
       }
     }
     if (line.type === 'result') resultSeen = true
@@ -711,6 +734,7 @@ async function runClaudeProcess(
     return { ...result, error: clean((error as Error | null)?.message ?? error).slice(0, MAX_ERROR) }
   }
   if (!stopping && !forced && !exited) {
+    prompted = true
     write(userMessage(request.prompt, sessionId, request.images))
     timing.prompted()
     takesMessages = true
@@ -774,6 +798,11 @@ async function runClaudeProcess(
     result.status = 'completed'
     result.text = ending.text
     return result
+  }
+  if (quota && last) {
+    result.quota = quota
+    result.sessionId ??= costSession
+    if (reportedModel) result.model = `claude-code/${reportedModel}`
   }
   result.error = ending.error.slice(0, MAX_ERROR)
   const said = stream.failed(result.error)
