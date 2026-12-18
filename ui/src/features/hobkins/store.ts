@@ -30,7 +30,9 @@ type LastChoice = { cwd: string | null; engine: EngineChoice | null; claude?: Cl
 function withEngine(last: LastChoice, engine: EngineChoice): LastChoice {
   if (engine.kind === 'autoresearch') return last
   return {
-    ...last, engine,
+    ...last,
+    // ⌘N + Enter should not silently start another Persistent chat. Keep the model, not the opt-in.
+    engine: engine.kind === 'pi' && engine.effort === 'persistent' ? { ...engine, effort: null } : engine,
     ...(engine.kind === 'claude' && engine.model && engine.effort && { claude: { model: engine.model, effort: engine.effort } }),
     ...(engine.kind === 'antigravity' && engine.model && engine.effort && { antigravity: { model: engine.model, effort: engine.effort } }),
   }

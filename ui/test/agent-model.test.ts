@@ -157,3 +157,11 @@ test('the levels offered are the current model’s own, and none for a model the
   assert.deepEqual(effortsOf('openrouter/unknown', choices), [])
   assert.deepEqual(effortsOf(null, choices), [])
 })
+
+test('switching models while Persistent selects a fixed effort, even on another capable model', () => {
+  const current: AgentModel = { model: 'openai/gpt-6.3-astra', effort: 'persistent' }
+  const other: ModelChoice = { id: 'openai-codex/gpt-6.3-astra', name: 'Astra', provider: 'Codex', efforts: ['low', 'medium', 'high'], persistent: true }
+  assert.deepEqual(changeFor(current, other), { model: other.id, effort: 'medium' })
+  assert.deepEqual(changeFor(current, { ...other, efforts: ['high'] }), { model: other.id, effort: 'high' })
+  assert.deepEqual(changeFor(current, { ...other, efforts: [] }), { model: other.id, effort: 'off' })
+})

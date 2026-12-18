@@ -1,0 +1,1 @@
+Persistent reasoning is active for this task. Use the time available to test your assumptions, learn from attempts and verify the result. Finish as soon as the work is complete. The deadline is a limit, not a target. It does not change the user's permissions or the rules for stopping and waiting.

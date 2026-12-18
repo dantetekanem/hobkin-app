@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { atomicJson, initialize } from '../src/cli/config.mjs';
 import { HobkinApplication } from '../src/cli/application.mjs';
-import { closeKept, runHarness } from '../src/cli/harnesses.mjs';
+import { buildInvocation, closeKept, runHarness } from '../src/cli/harnesses.mjs';
 import { HobkinRuntime } from '../src/cli/runtime.mjs';
 import { fakePi } from './helpers/pi-session.mjs';
 
@@ -28,12 +28,12 @@ const folder = t => {
 };
 
 /** A Pi process in memory: it holds a model and a thinking level, takes Pi's setters, and runs a prompt until `finish`. */
-function memoryPi() {
+function memoryPi(virtualId) {
   const pi = { held: { provider: 'test', id: 'model' }, level: 'medium', sent: [] };
   pi.startProcess = ({ onRecord }) => {
     const closed = Promise.withResolvers();
-    pi.finish = text => {
-      onRecord({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text }] } });
+    pi.finish = (text, errorMessage) => {
+      onRecord({ type: 'message_end', message: { role: 'assistant', stopReason: errorMessage ? 'error' : 'stop', errorMessage, content: [{ type: 'text', text }] } });
       onRecord({ type: 'agent_settled' });
     };
     pi.child = {
@@ -43,7 +43,11 @@ function memoryPi() {
       request(type, data = {}) {
         pi.sent.push(type);
         if (type === 'get_state') return Promise.resolve({ sessionId: 'pi-job', model: { ...pi.held }, thinkingLevel: pi.level });
-        if (type === 'set_model') { pi.held = { provider: data.provider, id: data.modelId }; return Promise.resolve(pi.held); }
+        if (type === 'set_model') {
+          pi.held = { provider: data.provider, id: data.modelId };
+          if (data.modelId === virtualId) Object.assign(pi.held, { api: 'pi-virtual' });
+          return Promise.resolve(pi.held);
+        }
         if (type === 'set_thinking_level') { pi.level = data.level; return Promise.resolve(); }
         if (type === 'prompt') return Promise.resolve({ disposition: 'started' });
         if (type === 'get_session_stats') return Promise.resolve({ sessionId: 'pi-job', cost: 0 });
@@ -100,6 +104,61 @@ test("a durable turn's handle changes its process only while the turn runs", asy
   pi.sent.length = 0;
   await assert.rejects(handle.changeBinding({ effort: 'high' }), /turn has ended/);
   assert.deepEqual(pi.sent, [], 'the process kept for the next turn is not touched');
+});
+
+test('a durable Astra turn verifies the Pi route before dispatch and switches either way without sending an unknown thinking level', async t => {
+  const model = 'openai-codex/gpt-6.3-astra';
+  const input = job(t, { purpose: 'durable', model, effort: 'persistent' });
+  t.after(() => closeKept(input.sessionFile));
+  const { args } = buildInvocation(input);
+  const virtualId = args[args.indexOf('--model') + 1].split('/')[1];
+  const level = args[args.indexOf('--thinking') + 1];
+  assert.notEqual(level, 'persistent');
+  assert.notEqual(virtualId, 'gpt-6.3-astra');
+  assert.throws(() => buildInvocation({ ...input, model: 'other/gpt-6.3-astra' }), /Astra/);
+  assert.throws(() => buildInvocation({ ...input, purpose: undefined }), /effort|durable/);
+  assert.throws(() => buildInvocation({ ...input, launcher: { command: ['other-pi'] } }), /local durable/);
+
+  const pi = memoryPi(virtualId);
+  pi.held = { provider: 'openai-codex', id: 'gpt-6.3-astra' };
+  pi.level = level;
+  const refused = await runHarness(input, { startProcess: pi.startProcess });
+  assert.equal(refused.status, 'failed');
+  assert.equal(pi.sent.includes('prompt'), false);
+
+  pi.held = { provider: 'openai-codex', id: virtualId, api: 'pi-virtual' };
+  const warmed = await runHarness({ ...input, warm: true }, { startProcess: pi.startProcess });
+  assert.deepEqual([warmed.status, warmed.model, warmed.effectiveEffort], ['warmed', model, 'persistent']);
+  let handle, observed;
+  const run = runHarness(input, { startProcess: pi.startProcess, onControl: control => { handle = control; }, onBinding: binding => { observed = binding; } });
+  await until(() => pi.sent.includes('prompt'));
+  assert.deepEqual(observed, { model, requestedEffort: 'persistent', effectiveEffort: 'persistent' });
+  assert.deepEqual(await handle.changeBinding({ effort: 'high' }), { model, effort: 'high' });
+  assert.equal(pi.held.id, 'gpt-6.3-astra');
+  assert.deepEqual(await handle.changeBinding({ effort: 'persistent' }), { model, effort: 'persistent' });
+  assert.deepEqual([pi.held.id, pi.level], [virtualId, level]);
+  pi.finish('Done.');
+  assert.equal((await run).effectiveEffort, 'persistent');
+  await assert.rejects(handle.changeBinding({ effort: 'high' }), /turn has ended/);
+});
+
+test('Astra failures explain expiry and rejected modes without leaking provider detail or retrying at a fixed level', async t => {
+  for (const [error, explanation] of [['Response incomplete: reasoning_deadline_exceeded', /24-hour deadline/],
+    ["Unsupported value: 'disabled' for reasoning.effort", /Persistent.*fixed/i], ['Unknown parameter: reasoning.experimental', /Persistent.*fixed/i]]) {
+    const input = job(t, { purpose: 'durable', model: 'openai-codex/gpt-6.3-astra', effort: 'persistent' });
+    const { args } = buildInvocation(input);
+    const pi = memoryPi();
+    pi.held = { provider: 'openai-codex', id: args.at(-1).split('/')[1], api: 'pi-virtual' };
+    pi.level = args[args.indexOf('--thinking') + 1];
+    const run = runHarness(input, { startProcess: pi.startProcess });
+    await until(() => pi.sent.includes('prompt'));
+    pi.finish('', `${error}: PRIVATE`);
+    const failed = await run;
+    assert.equal(failed.status, 'failed');
+    assert.match(failed.error, explanation);
+    assert.doesNotMatch(failed.error, /PRIVATE/);
+    assert.equal(pi.sent.filter(type => type === 'prompt').length, 1);
+  }
 });
 
 /** A runtime whose state is a plain object, with one background run whose process takes changes as Pi would. */
@@ -171,10 +230,11 @@ test('every run that is not working changes nothing', async t => {
 });
 
 /** hobkin with durable hobkins whose turns run in a stand-in that hands the runtime a process handle, as the real one does. */
-async function hobkinsFixture(t) {
+async function hobkinsFixture(t, tierModel) {
   const root = folder(t);
   const config = initialize(root, { cwd: root, now: '2026-01-01T00:00:00Z' });
   config.main.model = 'fixture/local';
+  if (tierModel) config.tiers = { mid: { model: tierModel, effort: 'high' } };
   atomicJson(join(root, 'config.json'), config);
   const project = join(root, 'project');
   mkdirSync(project);
@@ -217,6 +277,42 @@ test('a waiting hobkin saves the change, and its next turn starts with it', asyn
   const tier = await h.app.hobkins.start({ cwd: h.project, engine: { kind: 'tier', tier: 'mid' } });
   assert.deepEqual((await h.app.hobkins.changeEngine(tier.id, { effort: 'low' })).engine, { kind: 'pi', model: 'fixture/local', effort: 'low' });
   assert.deepEqual(h.asked, [], 'no turn was running to take it');
+});
+
+test('persistent belongs to one Astra conversation, not a tier, another provider or a different model', async t => {
+  const h = await hobkinsFixture(t);
+  const engine = { kind: 'pi', model: 'openai/gpt-6.3-astra', effort: 'persistent' };
+  const { id } = await h.app.hobkins.start({ cwd: h.project, engine });
+  assert.deepEqual(await engineOf(h.app, id), engine);
+  await h.app.hobkins.say(id, { text: 'Go.' });
+  const call = await until(() => h.calls[0]);
+  assert.equal(call.request.effort, 'persistent');
+  await h.app.hobkins.changeEngine(id, { effort: 'max' });
+  assert.deepEqual((await h.app.hobkins.changeEngine(id, { effort: 'persistent' })).engine, engine);
+  call.end.resolve({ status: 'completed', text: 'Done.', cost: null });
+  for (const model of ['openai/gpt-6.2-astra', 'other/gpt-6.3-astra', 'openai/gpt-6.3-astra-test']) {
+    await assert.rejects(h.app.hobkins.start({ cwd: h.project, engine: { ...engine, model } }), /Astra/);
+  }
+  await assert.rejects(h.app.hobkins.start({ cwd: h.project, engine: { kind: 'tier', tier: 'mid', effort: 'persistent' } }), /thinking level/);
+  await assert.rejects(h.app.hobkins.startOnCompute({ cwd: h.project, engine, machine: 'remote' }), /local Astra chat/);
+  await assert.rejects(h.app.hobkins.start({ cwd: h.project, engine, mode: 'autoresearch' }), /local Astra chat/);
+  await assert.rejects(h.app.hobkins.start({ cwd: h.project, engine, origin: 'dream' }), /local Astra chat/);
+  const ordinary = await h.app.hobkins.start({ cwd: h.project, engine: { ...engine, model: 'other/test', effort: 'high' } });
+  await assert.rejects(h.app.hobkins.changeEngine(ordinary.id, { effort: 'persistent' }), /Astra/);
+  assert.equal((await engineOf(h.app, ordinary.id)).effort, 'high');
+});
+
+test('a chat on an Astra tier can opt in without changing that tier for the next chat', async t => {
+  const model = 'openai-codex/gpt-6.3-astra';
+  const h = await hobkinsFixture(t, model);
+  const start = () => h.app.hobkins.start({ cwd: h.project, engine: { kind: 'tier', tier: 'mid' } });
+  const { id } = await start();
+  const changed = await h.app.hobkins.changeEngine(id, { effort: 'persistent' });
+  assert.deepEqual(changed.engine, { kind: 'pi', model, effort: 'persistent' });
+  const other = await start();
+  const binding = h.app.hobkins.binding(await engineOf(h.app, other.id));
+  assert.equal(binding.model, model);
+  assert.notEqual(binding.effort, 'persistent');
 });
 
 test("a working hobkin's turn takes only what changed, and keeps the change for later turns", async t => {

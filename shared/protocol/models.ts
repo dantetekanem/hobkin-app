@@ -31,6 +31,8 @@ export interface ModelChoice {
   name: string
   /** The thinking levels Pi allows for it, lowest first. */
   thinking: string[]
+  /** Explicit opt-in for a local durable Pi chat, never a fixed thinking level. */
+  persistent?: true
   /** Its context window in tokens, when Pi knows it. */
   contextWindow: number | null
   /** What Pi says a million tokens cost, in and out, in US dollars. Left out when Pi knows no price. */

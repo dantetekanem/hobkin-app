@@ -24,6 +24,7 @@ export function choicesFromPi({ providers, models }: ModelsState): ModelChoice[]
     name: model.name,
     provider: names.get(model.provider) ?? model.provider,
     efforts: effortsOf(model.thinking),
+    ...(model.persistent === true ? { persistent: true as const } : {}),
     ...(model.contextWindow ? { context: model.contextWindow } : {}),
   }))
 }

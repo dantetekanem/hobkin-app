@@ -14,7 +14,7 @@ import type { AutoresearchView } from '../protocol/autoresearch.ts'
 import { KEPT_ASKED_MAX, KEPT_ID_PATTERN, KEPT_NAME_MAX, THEME_SNAPSHOT_PATTERN, type KeptThemes } from '../protocol/theme-history.ts'
 import { AGENT_CANVAS_OWNER } from 'hobkin/src/cli/canvas-owner.mjs'
 import { DRAWING_MAX_BYTES, type CanvasContent, type CanvasSaved, type CanvasState } from '../protocol/canvas.ts'
-import { HOBKIN_ANTIGRAVITY_EFFORTS, HOBKIN_CLAUDE_EFFORTS, HOBKIN_MESSAGE_MAX, HOBKIN_MODES, HOBKIN_TELL_MAX, HOBKIN_TITLE_MAX, type HobkinAntigravityEffort, type HobkinConversation, type HobkinReach, type HobkinSummary, type KeptNote } from '../protocol/hobkins.ts'
+import { CHAT_EFFORTS, HOBKIN_ANTIGRAVITY_EFFORTS, HOBKIN_CLAUDE_EFFORTS, HOBKIN_MESSAGE_MAX, HOBKIN_MODES, HOBKIN_TELL_MAX, HOBKIN_TITLE_MAX, type HobkinAntigravityEffort, type HobkinConversation, type HobkinReach, type HobkinSummary, type KeptNote } from '../protocol/hobkins.ts'
 import { CLAUDE_AGENT_KINDS, CLAUDE_EFFORTS, CLAUDE_MODELS, CLAUDE_PERMISSIONS, type ClaudeCodeState } from '../protocol/claude-code.ts'
 import { ANTIGRAVITY_AGENT_KINDS, ANTIGRAVITY_EFFORTS, ANTIGRAVITY_LEVELS, ANTIGRAVITY_MODEL_PATTERN, ANTIGRAVITY_PERMISSIONS, type AntigravityState } from '../protocol/antigravity.ts'
 import { CLAUDE_LEVELS } from '../tiers/claude-code.ts'
@@ -201,7 +201,7 @@ const hobkinEngine = Type.Union([
   Type.Object({ kind: Type.Literal('tier'), tier: tierName, effort: Type.Optional(oneOf(MAIN_EFFORTS)) }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal('claude'), model: Type.Optional(oneOf(CLAUDE_MODELS)), effort: Type.Optional(oneOf(HOBKIN_CLAUDE_EFFORTS)) }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal('antigravity'), model: Type.Optional(antigravityModel), effort: Type.Optional(oneOf(HOBKIN_ANTIGRAVITY_EFFORTS)) }, { additionalProperties: false }),
-  Type.Object({ kind: Type.Literal('pi'), model: Type.String({ pattern: '^[a-z0-9][a-z0-9._-]{0,63}/\\S{1,256}$' }), effort: oneOf(MAIN_EFFORTS) }, { additionalProperties: false }),
+  Type.Object({ kind: Type.Literal('pi'), model: Type.String({ pattern: '^[a-z0-9][a-z0-9._-]{0,63}/\\S{1,256}$' }), effort: oneOf(CHAT_EFFORTS) }, { additionalProperties: false }),
 ])
 /** One of the schedules an agent keeps for itself, by the runtime's id for it (`056-agent-schedules`). */
 const scheduleId = Type.String({ pattern: '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$' })
@@ -1126,7 +1126,7 @@ export const COMMANDS = {
     description:
       "Change the model or thinking level a durable hobkin works on, from the window's message box (/model, /effort). `model` is a full provider/model or a short name that only one model Pi can use matches; a hobkin on Claude Code takes one of Claude Code's own (default, opus, sonnet, haiku, fable, also as claude-code/opus) and its levels low to max. The turn in flight takes it from its next step, and every later turn keeps it. Refused for one that ended. hobkin changes one only when the user asks it to.",
     runs: 'host',
-    args: Type.Object({ id: hobkinId, model: Type.Optional(words(200)), effort: Type.Optional(oneOf(MAIN_EFFORTS)) }, { additionalProperties: false }),
+    args: Type.Object({ id: hobkinId, model: Type.Optional(words(200)), effort: Type.Optional(oneOf(CHAT_EFFORTS)) }, { additionalProperties: false }),
     rule: ({ model, effort }) => (model !== undefined || effort !== undefined ? null : 'need a model or a thinking level to change'),
     hobkin: true,
   },

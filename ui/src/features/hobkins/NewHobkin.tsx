@@ -1,7 +1,7 @@
 import { Dialog } from '@base-ui/react/dialog'
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
-import { hobkinAgentId } from '#shared/protocol/hobkins.ts'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { PERSISTENT_WARNING, hobkinAgentId, type ChatEffort } from '#shared/protocol/hobkins.ts'
 import { antigravityTiersOf, normalizeAntigravityModel } from '#shared/tiers/antigravity.ts'
 import { claudeTiersOf } from '#shared/tiers/claude-code.ts'
 import { TIER_IDS, type ModelChoice } from '#shared/tiers/tiers.ts'
@@ -225,7 +225,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const models = useMemo(() => {
     if (hasModelList || modelChoices.length || wanted?.kind !== 'pi' || !wanted.model) return modelChoices
     // The model list hasn't arrived after reload. Offer only the remembered model and effort; the host verifies both.
-    return [{ id: wanted.model, name: wanted.model, provider: wanted.model.split('/')[0]!, efforts: [wanted.effort ?? 'medium'] }]
+    return [{ id: wanted.model, name: wanted.model, provider: wanted.model.split('/')[0]!, efforts: [wanted.effort === 'persistent' ? 'medium' : wanted.effort ?? 'medium'] }]
   }, [hasModelList, modelChoices, wanted])
   const claude = useClaudeCode((state) => state.state)
   const antigravity = useAntigravity((state) => state.state)
@@ -442,6 +442,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
             <label className="flex shrink-0 cursor-pointer items-center gap-2 text-sm">
               <input type="checkbox" className="size-4 appearance-auto accent-primary" checked={external} disabled={!!prepared} onChange={event => {
                 setExternal(event.target.checked)
+                if (event.target.checked && choice.kind === 'pi' && choice.effort === 'persistent') setChosen({ ...choice, effort: null })
                 if (!event.target.checked) setCompute({ ...draft, workspace: { ...workspace, testing: false } })
               }} />
               Use external compute
@@ -458,7 +459,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
           <fieldset disabled={!!prepared}>
           <EngineGroup offers={offers} choice={choice} onChoose={setChosen} />
           <AnimatePresence initial={false}>
-            {choice.kind === 'pi' ? <Custom key="custom" models={customModels} choice={choice} onChoose={setChosen} /> : null}
+            {choice.kind === 'pi' ? <Custom key="custom" models={customModels} choice={choice} local={!external} onChoose={setChosen} /> : null}
             {choice.kind === 'claude' ? <ClaudeOptions key="claude" choice={choice} onChoose={setChosen} /> : null}
             {choice.kind === 'antigravity' ? (
               <AntigravityOptions key="antigravity" models={antigravityOffer?.models ?? []} choice={choice} onChoose={setChosen} />
@@ -776,13 +777,16 @@ function AutoresearchOptions({ offer, choice, onChoose }: {
 const modelLabel = ({ name, provider }: ModelChoice) => `${name} · ${provider}`
 
 /** Custom: any model Pi can reach now, and one of that model's own thinking levels. */
-function Custom({ models, choice, onChoose }: { models: readonly ModelChoice[]; choice: Extract<EngineChoice, { kind: 'pi' }>; onChoose: (choice: EngineChoice) => void }) {
+function Custom({ models, choice, local, onChoose }: { models: readonly ModelChoice[]; choice: Extract<EngineChoice, { kind: 'pi' }>; local: boolean; onChoose: (choice: EngineChoice) => void }) {
   const still = useStill()
   const model = models.find(({ id }) => id === choice.model)
-  const efforts = model?.efforts ?? []
+  const warningId = useId()
+  const offerPersistent = local && model?.persistent === true
+  const fixed = model?.efforts ?? []
+  const efforts: readonly ChatEffort[] = offerPersistent ? [...fixed, 'persistent'] : fixed
   // The level it will run at: the one chosen, or that model's nearest.
   const engine = engineOf(choice, models)
-  const level = engine?.kind === 'pi' ? engine.effort : null
+  const level = engine?.kind === 'pi' ? engine.effort : efforts[0]
   const levelAt = level ? Math.max(0, efforts.indexOf(level)) : 0
 
   return (
@@ -795,7 +799,7 @@ function Custom({ models, choice, onChoose }: { models: readonly ModelChoice[]; 
       <Select
         items={models.map((option) => ({ value: option.id, label: modelLabel(option) }))}
         value={choice.model}
-        onValueChange={(value) => value && onChoose({ kind: 'pi', model: String(value), effort: choice.effort })}
+        onValueChange={(value) => value && onChoose({ kind: 'pi', model: String(value), effort: choice.effort === 'persistent' ? null : choice.effort })}
       >
         <SelectTrigger aria-label="Model" className={cn('min-w-56 flex-1', FIELD_SELECT)}>
           <SelectValue placeholder="Choose a model" />
@@ -812,6 +816,7 @@ function Custom({ models, choice, onChoose }: { models: readonly ModelChoice[]; 
         <div
           role="radiogroup"
           aria-label="Thinking"
+          aria-describedby={offerPersistent ? warningId : undefined}
           className="flex flex-wrap gap-1"
           onKeyDown={(event) => moveIn(event, efforts.length, levelAt, (index) => onChoose({ ...choice, effort: efforts[index]! }))}
         >
@@ -830,7 +835,7 @@ function Custom({ models, choice, onChoose }: { models: readonly ModelChoice[]; 
                   selected ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
                 )}
               >
-                {option}
+                {option === 'persistent' ? 'Persistent' : option}
               </button>
             )
           })}
@@ -838,6 +843,7 @@ function Custom({ models, choice, onChoose }: { models: readonly ModelChoice[]; 
       ) : model ? (
         <span className="text-[12px] text-muted-foreground">This model does not think.</span>
       ) : null}
+      {offerPersistent ? <p id={warningId} className="basis-full text-xs text-muted-foreground">Persistent: {PERSISTENT_WARNING}</p> : null}
     </motion.div>
   )
 }

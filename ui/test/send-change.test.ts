@@ -18,3 +18,12 @@ test('a refusal says why, and a window with no host refuses a sample agent witho
   const never = async () => { throw Error('asked') }
   assert.deepEqual(await sendChange({ agent: 'sample' }, { effort: 'low' }, { live: false, run: never as never }), { ok: false, why: 'A sample agent has no model to change.' })
 })
+
+test('Persistent dispatches to the durable chat command only', async () => {
+  const calls: unknown[][] = []
+  const run = async (name: string, args: unknown) => (calls.push([name, args]), { message: 'Persistent' })
+  const live = { live: true, run }
+  assert.equal((await sendChange({ agent: 'work:a' }, { effort: 'persistent' }, live)).ok, false)
+  assert.equal((await sendChange({ hobkin: 'a1b2c3d4' }, { effort: 'persistent' }, live)).ok, true)
+  assert.deepEqual(calls, [['hobkin.change', { id: 'a1b2c3d4', effort: 'persistent' }]])
+})

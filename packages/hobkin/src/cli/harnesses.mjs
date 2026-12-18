@@ -7,6 +7,7 @@ import { AGY_APPROVAL_ENV, agyApprovalRelay } from './teams-agy-approval.mjs';
 import { piCommand, piEnvironment } from './launcher.mjs';
 import { launcherFilterArgs } from './launcher-profile.mjs';
 import { keptEffort } from './model-settings.mjs';
+import { astraExtension, observedBinding, persistentFailure, piSelection } from './astra-persistent-extension.mjs';
 import { extensionArguments, extensionPaths, LEFT_OUT_WITH_MEMORIES } from './pi-extensions.mjs';
 import { providerExtensionBinding } from './provider-extensions.mjs';
 import { clean, startRpcProcess } from './rpc-process.mjs';
@@ -199,7 +200,8 @@ const workerPromise = text => /^(?:(?:ok(?:ay)?|approved|sure|understood|got it|
 export function buildInvocation(request, root) {
   const maxPromptBytes = promptByteLimit();
   if (request.harness !== 'pi') throw Error('Execution requires an explicit Pi binding.');
-  validateBinding(request);
+  const selection = piSelection(request);
+  validateBinding({ harness: request.harness, ...selection });
   // A request to start a conversation's process ahead of its turn (`warm`) has no words yet.
   const warm = request.warm === true;
   if (!uuid.test(request.id) || !isAbsolute(request.cwd ?? '')
@@ -238,7 +240,7 @@ export function buildInvocation(request, root) {
   const args = [
     '--mode', 'rpc',
     '--session', request.sessionFile,
-    '--thinking', request.effort,
+    '--thinking', selection.effort,
     // Tool-enabled jobs keep Pi's normal prompt, tool guidance and extension guidelines.
     ...(noTools ? [
       '--no-tools',
@@ -256,7 +258,9 @@ export function buildInvocation(request, root) {
     ...(lives && request.humanFacingWriting ? ['--append-system-prompt', request.humanFacingWriting] : []),
   ];
   if (!request.launcher) args.push(...providerExtensionBinding(request.providerExtensions, request.model, noTools ? [] : request.extensions).args);
-  if (request.model) args.push('--model', request.model);
+  // A durable turn can switch into Persistent on its next call, even when it started on another model.
+  if (durable && !request.launcher) args.push('--extension', astraExtension);
+  if (selection.model) args.push('--model', selection.model);
   return piCommand(request.launcher, args);
 }
 
@@ -433,20 +437,24 @@ export function bindingChange({ model, effort } = {}) {
   if (model !== undefined && (typeof model !== 'string' || !/^[^/\s-][^/\s]*\/\S+$/.test(model) || model.length > 200)) {
     throw Error('A Pi model is named as provider/model.');
   }
-  if (effort !== undefined && !efforts.pi.includes(effort)) throw Error(`A thinking level is one of ${efforts.pi.join(', ')}.`);
+  if (effort !== undefined && effort !== 'persistent' && !efforts.pi.includes(effort)) throw Error(`A thinking level is one of ${efforts.pi.join(', ')}.`);
   return { ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) };
 }
 
 /** Pi's own setters for only what the change names, then what Pi holds now. Pi takes it from its next model call. */
-async function changeOn(child, change) {
-  const { model, effort } = bindingChange(change);
+async function changeOn(child, change, current, { purpose, launcher }) {
+  let { model, effort } = bindingChange(change);
+  const switching = effort === 'persistent' || current.effort === 'persistent';
+  const target = { model: model ?? current.model, effort: effort ?? current.effort };
+  if (switching) ({ model, effort } = piSelection({ ...target, purpose, launcher }));
   if (model !== undefined) {
     const slash = model.indexOf('/');
     await child.request('set_model', { provider: model.slice(0, slash), modelId: model.slice(slash + 1) });
   }
   if (effort !== undefined) await child.request('set_thinking_level', { level: effort });
-  const state = await child.request('get_state');
-  return { model: state?.model ? `${state.model.provider}/${state.model.id}` : null, effort: state?.thinkingLevel ?? null };
+  const held = observedBinding(await child.request('get_state'));
+  if (switching && (held.model !== target.model || held.effort !== target.effort)) throw Error('Pi did not retain the requested Astra mode.');
+  return held;
 }
 
 /**
@@ -469,14 +477,13 @@ export async function keptCommands(sessionFile) {
 
 /** The model a started process is on, once it is seen to hold the thinking level and the model that were asked for. */
 function heldModel(request, state) {
-  const observedEffort = typeof state?.thinkingLevel === 'string' && state.thinkingLevel ? state.thinkingLevel : null;
+  const { model, effort: observedEffort } = observedBinding(state);
   const effortHeld = workPurposes.includes(request.purpose) && !request.effortOverride
     ? keptEffort(state?.model, request.effort, state?.thinkingLevel)
-    : state?.thinkingLevel === request.effort;
+    : observedEffort === request.effort;
   if (!state?.sessionId || !effortHeld) {
     throw Error(`Pi did not retain the requested effort (${request.effort}; effective: ${observedEffort ?? 'unknown'}); no prompt was submitted.`);
   }
-  const model = state.model && `${state.model.provider}/${state.model.id}`;
   if (!model || (request.model?.includes('/') && request.model !== model)) {
     throw Error('Pi did not retain the requested model; no prompt was submitted.');
   }
@@ -507,7 +514,7 @@ function startAhead(request, context) {
   const kept = keptProcesses.get(sessionFile);
   if (usable(kept, context.key)) {
     const model = heldModel(request, kept.state);
-    const observedEffort = typeof kept.state?.thinkingLevel === 'string' && kept.state.thinkingLevel ? kept.state.thinkingLevel : null;
+    const { effort: observedEffort } = observedBinding(kept.state);
     keepAgain(sessionFile, kept, context.keepIdleMs);
     return Promise.resolve({ ...context.result, status: 'warmed', sessionId: kept.state.sessionId, model, effort: observedEffort ?? undefined, effectiveEffort: observedEffort });
   }
@@ -553,7 +560,7 @@ async function startAndKeep(request, { invocation, env, key, result, startProces
 
   try {
     const state = await child.request('get_state');
-    const observedEffort = typeof state?.thinkingLevel === 'string' && state.thinkingLevel ? state.thinkingLevel : null;
+    const { effort: observedEffort } = observedBinding(state);
     const model = heldModel(request, state);
     if (starting.stopped) throw Error('Closed before its turn.');
 
@@ -627,8 +634,8 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   let holding = true;
   let bindingMutated = false;
   const applyBinding = async change => {
-    const held = await changeOn(child, change);
     bindingMutated = true;
+    const held = await changeOn(child, change, result, request);
     if (held.model) result.model = held.model;
     if (held.effort) {
       result.effectiveEffort = held.effort;
@@ -967,7 +974,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   try {
     // A kept process was checked when it started, and nothing it was started with has changed.
     state = reused?.state ?? await child.request('get_state');
-    const observedEffort = typeof state?.thinkingLevel === 'string' && state.thinkingLevel ? state.thinkingLevel : null;
+    const { effort: observedEffort } = observedBinding(state);
     result.effectiveEffort = observedEffort;
     result.effort = observedEffort ?? undefined;
     const model = heldModel(request, state);
@@ -1052,8 +1059,12 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     const chosenEnd = waiting || done !== undefined || quietEnd || commandOnly || stoppedItself;
     if (!chosenEnd && assistant?.stopReason === 'toolUse') throw Error(stoppedMidStep([...calledLast]));
     if (!chosenEnd && (assistant?.stopReason !== 'stop' || !result.text.trim())) {
-      // Only retain the known quota sentence, never the provider payload or paid fallback advice.
+      // Only retain known failure descriptions, never the provider payload or paid fallback advice.
       modelFailed = true;
+      if (result.effort === 'persistent' && assistant?.stopReason === 'error') {
+        const failure = persistentFailure(assistant.errorMessage);
+        if (failure) throw Error(failure);
+      }
       const quota = assistant?.stopReason === 'error' ? quotaWait(assistant.errorMessage) : undefined;
       const ultraAllowance = assistant?.stopReason === 'error'
         && (!assistant.provider || assistant.provider === 'google-ai-ultra')
@@ -1128,8 +1139,8 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     // The run keeps its last reading, also when it failed, and its meter tells nothing more.
     const context = await meter?.finish(finalStats);
     if (context) result.context = context;
+    holding = false;
     if (durable && result.status === 'completed' && !bindingMutated && !child.failure && !child.exited) {
-      holding = false;
       released.resolve({ code: null, signal: null });
       keep(request.sessionFile, { child, key, state, lane }, keepIdleMs);
     } else {

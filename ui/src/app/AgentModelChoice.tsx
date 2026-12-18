@@ -1,8 +1,9 @@
 import { Check, Search } from 'lucide-react'
-import { memo, useMemo, useRef, useState, type RefObject } from 'react'
+import { memo, useId, useMemo, useRef, useState, type RefObject } from 'react'
+import { PERSISTENT_WARNING, isLocalPiChat, type ChatEffort } from '#shared/protocol/hobkins.ts'
 import { antigravityChoices } from '#shared/tiers/antigravity.ts'
 import { claudeChoices } from '#shared/tiers/claude-code.ts'
-import { TIER_IDS, TIER_INFO, filterModels, type Effort, type ModelChoice, type TierId } from '#shared/tiers/tiers.ts'
+import { TIER_IDS, TIER_INFO, filterModels, type ModelChoice, type TierId } from '#shared/tiers/tiers.ts'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover.tsx'
 import { sendChange, type ChangeTarget } from '@/features/chat/send-change.ts'
 import { useAntigravity } from '@/features/settings/antigravity-store.ts'
@@ -94,6 +95,16 @@ function fullName({ model, effort }: AgentModel): string {
   return effort ? `${model} at ${effort}` : model
 }
 
+/** Use the durable record, not a matched tier or the run summary, to scope the opt-in. */
+function useLocalPiChat(agent: RunningAgent): boolean {
+  const id = agent.durable?.id
+  return useListHost(({ snapshot }) => {
+    if (!id) return false
+    const hobkin = snapshot.hobkins?.find((item) => item.id === id)
+    return !!hobkin && isLocalPiChat(hobkin)
+  })
+}
+
 interface ModelChoicePopoverProps {
   agent: RunningAgent
   target: ChangeTarget
@@ -112,7 +123,7 @@ function useModelChange(target: ChangeTarget, { current, tiers }: AgentRuns) {
   const [busy, setBusy] = useState(false)
   const [answer, setAnswer] = useState<Answer | null>(null)
 
-  const send = async (change: { model?: string; effort?: Effort } | null) => {
+  const send = async (change: { model?: string; effort?: ChatEffort } | null) => {
     if (!change || busy) return
     setBusy(true)
     setAnswer(null)
@@ -127,7 +138,7 @@ function useModelChange(target: ChangeTarget, { current, tiers }: AgentRuns) {
     clear: () => setAnswer(null),
     onTier: (tier: TierId) => void send(changeForTier(current, tiers[tier])),
     onModel: (model: ModelChoice) => void send(changeFor(current, model)),
-    onEffort: (effort: Effort) => void send(effort === current.effort ? null : { effort }),
+    onEffort: (effort: ChatEffort) => void send(effort === current.effort ? null : { effort }),
   }
 }
 
@@ -136,6 +147,7 @@ function ModelChoicePopover({ agent, target, runs, models, words, shown, full }:
   const agyModels = useAntigravity((store) => store.state?.status.models)
   const { clear, ...choice } = useModelChange(target, runs)
   const ownCli = onClaudeCode(agent) || onAntigravity(agent)
+  const localPiChat = useLocalPiChat(agent)
   // Where the keyboard was before the choice opened: it goes back there, not to the pill, which is out of Tab's way.
   const back = useRef<HTMLElement | null>(null)
 
@@ -166,7 +178,7 @@ function ModelChoicePopover({ agent, target, runs, models, words, shown, full }:
         sideOffset={6}
         data-agent-model=""
         finalFocus={() => (back.current?.isConnected ? back.current : true)}
-        className="w-80 gap-2 p-2"
+        className="w-80 max-w-[calc(100vw-1rem)] gap-2 p-2"
         // The popup is drawn outside the row but sits inside it for React: its clicks and keys are its own, so x in the
         // search never stops the agent and a click never opens its page.
         onClick={(event) => event.stopPropagation()}
@@ -180,6 +192,7 @@ function ModelChoicePopover({ agent, target, runs, models, words, shown, full }:
           tiers={ownCli ? null : runs.tiers}
           harnessNote={onAntigravity(agent) ? "Antigravity's own models and levels" : undefined}
           models={choicesFor(agent, models, agyModels ?? [])}
+          localPiChat={localPiChat}
           {...choice}
         />
       </PopoverContent>
@@ -214,6 +227,7 @@ function ChoiceOver({ agent, target, open, onOpenChange, anchor, back }: ChoiceO
   const models = useModelChoices()
   const agyModels = useAntigravity((store) => store.state?.status.models)
   const ownCli = onClaudeCode(agent) || onAntigravity(agent)
+  const localPiChat = useLocalPiChat(agent)
   const { clear, ...choice } = useModelChange(target, runs)
 
   return (
@@ -231,7 +245,7 @@ function ChoiceOver({ agent, target, open, onOpenChange, anchor, back }: ChoiceO
         sideOffset={8}
         data-agent-model=""
         finalFocus={back}
-        className="w-80 gap-2 p-2"
+        className="w-80 max-w-[calc(100vw-1rem)] gap-2 p-2"
         // Drawn outside the page but inside it for React: its keys are its own, so they never walk the page's steps.
         onKeyDown={(event) => event.stopPropagation()}
       >
@@ -242,6 +256,7 @@ function ChoiceOver({ agent, target, open, onOpenChange, anchor, back }: ChoiceO
           tiers={ownCli ? null : runs.tiers}
           harnessNote={onAntigravity(agent) ? "Antigravity's own models and levels" : undefined}
           models={choicesFor(agent, models, agyModels ?? [])}
+          localPiChat={localPiChat}
           {...choice}
         />
       </PopoverContent>
@@ -268,19 +283,23 @@ interface ModelChoiceBodyProps {
   answer: Answer | null
   onTier: (tier: TierId) => void
   onModel: (model: ModelChoice) => void
-  onEffort: (effort: Effort) => void
+  onEffort: (effort: ChatEffort) => void
+  localPiChat?: boolean
 }
 
 /**
  * The choice itself: hobkin's tiers with the one it runs on chosen, a search, Pi's models by provider with the current
- * one checked, the current model's levels, and one line for hobkin's answer. Every part keeps its height, so the popup
- * never grows or shrinks under the pointer.
+ * one checked, the current model's levels, and a line for hobkin's answer. Thinking levels can wrap so all choices
+ * remain reachable, including Persistent on a supported chat.
  */
-export function ModelChoiceBody({ title, current, tier, tiers, harnessNote, models, busy, answer, onTier, onModel, onEffort }: ModelChoiceBodyProps) {
+export function ModelChoiceBody({ title, current, tier, tiers, harnessNote, models, busy, answer, onTier, onModel, onEffort, localPiChat }: ModelChoiceBodyProps) {
   const [search, setSearch] = useState('')
+  const warningId = useId()
   const found = useMemo(() => filterModels(models, search), [models, search])
   const providers = [...new Set(found.map((model) => model.provider))]
-  const efforts = effortsOf(current.model, models)
+  const offerPersistent = localPiChat && models.some((model) => model.id === current.model && model.persistent === true)
+  const fixed = effortsOf(current.model, models)
+  const efforts: readonly ChatEffort[] = offerPersistent ? [...fixed, 'persistent'] : fixed
   const status = busy ? 'Asking hobkin…' : (answer?.words ?? (tiers ? 'It takes a new tier, model or level from its next step.' : 'It takes a new model or level from its next step.'))
 
   return (
@@ -357,7 +376,7 @@ export function ModelChoiceBody({ title, current, tier, tiers, harnessNote, mode
           </div>
         ))}
       </div>
-      <div role="radiogroup" aria-label="Thinking" className="flex h-6 items-center gap-1 overflow-hidden px-1">
+      <div role="radiogroup" aria-label="Thinking" aria-describedby={offerPersistent ? warningId : undefined} className="flex min-h-6 flex-wrap items-center gap-1 px-1">
         {efforts.length === 0 ? (
           <span className="text-[11px] text-muted-foreground">No thinking levels known for this model.</span>
         ) : (
@@ -370,18 +389,20 @@ export function ModelChoiceBody({ title, current, tier, tiers, harnessNote, mode
                 role="radio"
                 aria-checked={selected}
                 disabled={busy}
+                title={effort === 'persistent' ? PERSISTENT_WARNING : undefined}
                 onClick={() => onEffort(effort)}
                 className={cn(
                   'h-6 shrink-0 rounded-full px-2 text-[11px] font-medium transition-[background-color,color] duration-[160ms] ease-[ease] disabled:opacity-60',
                   selected ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
                 )}
               >
-                {effort}
+                {effort === 'persistent' ? 'Persistent' : effort}
               </button>
             )
           })
         )}
       </div>
+      {offerPersistent ? <p id={warningId} className="px-1 text-[11px] text-muted-foreground">Persistent: {PERSISTENT_WARNING}</p> : null}
       <p role="status" title={answer?.words} className={cn('line-clamp-2 h-8 px-1 text-[11px] leading-4', answer && !answer.ok ? 'text-bad-fg' : 'text-muted-foreground')}>
         {status}
       </p>

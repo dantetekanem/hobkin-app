@@ -6,7 +6,7 @@ import type { ActivityEntry } from '#shared/protocol/activity.ts'
 import { projectSuggestion } from '#shared/protocol/hobkin-project.ts'
 import { contextsOf, currentContext } from '#shared/protocol/context.ts'
 import { Monitor } from 'lucide-react'
-import { HOBKIN_MESSAGE_MAX, HOBKIN_TITLE_MAX, hobkinAgentId, hobkinOfAgent, type HobkinConversation, type HobkinSummary, type HobkinTurn } from '#shared/protocol/hobkins.ts'
+import { HOBKIN_MESSAGE_MAX, HOBKIN_TITLE_MAX, PERSISTENT_WARNING, hobkinAgentId, hobkinOfAgent, isLocalPiChat, type HobkinConversation, type HobkinSummary, type HobkinTurn } from '#shared/protocol/hobkins.ts'
 import { splitScreenDictationBlocks } from '#shared/protocol/screen-dictation.ts'
 import { focusAgentsDock } from '@/app/AgentsDock.tsx'
 import { useStill } from '@/app/still.ts'
@@ -991,7 +991,7 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
     // A command its session offers runs there, and a bare /model opens the choice of tier or model.
     if (!images.attachments.length && !screenCaptures.length && slash.sendCommand(text)) return
     // A /model or /effort line changes how the hobkin works instead of being sent to it.
-    const change = changeLine(text)
+    const change = changeLine(text, !!hobkin && isLocalPiChat(hobkin))
     if (change) {
       if ('problem' in change) return setProblem(change.problem)
       setBusy(true)
@@ -999,7 +999,7 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
       const done = await sendChange({ hobkin: id }, change, { live: true, run: (name, args) => runCommand(name, args as never) })
       if (done.ok) {
         setDraft(now => now === draft ? '' : now)
-        setSaid(done.message)
+        setSaid('effort' in change && change.effort === 'persistent' ? `${done.message} ${PERSISTENT_WARNING}` : done.message)
       }
       else {
         setProblem(done.why)

@@ -3,6 +3,10 @@
  * Paths and signatures are those of `packages/hobkin` at commit a78669a. hobkin stays the owner of all of it.
  */
 
+declare module 'hobkin/src/cli/astra-persistent-extension.mjs' {
+  export function supportsPersistent(model: { id: string; provider: string; api?: string; baseUrl?: string }): boolean
+}
+
 declare module 'hobkin/src/cli/application.mjs' {
   import type { ExecutionTarget, StopExecutionArgs, StopExecutionReceipt } from '#shared/commands/registry.ts'
   import type { HobkinConversation, HobkinEngine, HobkinMode, HobkinReach, HobkinSummary } from '#shared/protocol/hobkins.ts'
@@ -23,6 +27,8 @@ declare module 'hobkin/src/cli/application.mjs' {
   export type HobkinCreation = { id: string; run: string | null; createdAt: string }
 
   export interface DurableHobkins {
+    /** Resolve a tier before changing an individual conversation, without editing the tier. */
+    binding?(engine: Extract<HobkinEngine, { kind: 'tier' }>): { model?: string | null }
     /** With no `text` it starts waiting, and `run` is null: its first turn is the first message sent to it. */
     start(args: { cwd: string; engine: HobkinEngine; text?: string; title?: string; mode?: HobkinMode }, onCreated?: (creation: HobkinCreation) => void): Promise<{ id: string; run: string | null }>
     /** Separate entry: an older runtime must not discard the external selection and run locally. */

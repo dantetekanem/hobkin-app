@@ -84,6 +84,14 @@ test('an Autoresearch launch never becomes the default, including after upgradin
   sheet.getState().cacheRoutes('/other', { antigravity: { installed: false, tiers: {} } })
   assert.equal(sheet.getState().routes?.claude, undefined)
   assert.deepEqual(sheet.getState().started, { id: 'experiment', onClaude: false })
+
+  const astra = { kind: 'pi', model: 'openai/gpt-6.3-astra', effort: 'persistent' } as const
+  const nextLaunch = { ...astra, effort: null }
+  sheet.getState().selectEngine(astra)
+  assert.deepEqual(sheet.getState().last.engine, nextLaunch)
+  sheet.getState().remember({ id: 'persistent-chat' }, '/next', astra)
+  await sheet.persist.rehydrate()
+  assert.deepEqual(sheet.getState().last.engine, nextLaunch)
 })
 
 test('Autoresearch starts normal Home chat without automatically starting an experiment', () => {

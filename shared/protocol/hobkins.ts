@@ -1,7 +1,12 @@
 import type { ClaudeModel } from './claude-code.ts'
 import type { PoolTarget } from './pool.ts'
 import type { AgentContext } from './context.ts'
-import type { Effort, TierId } from '../tiers/tiers.ts'
+import { EFFORTS, type Effort, type TierId } from '../tiers/tiers.ts'
+
+/** Persistent is an explicit local Pi chat choice, never a tier or worker effort. */
+export const CHAT_EFFORTS = [...EFFORTS, 'persistent'] as const
+export type ChatEffort = (typeof CHAT_EFFORTS)[number]
+export const PERSISTENT_WARNING = 'A task can run for up to 24 hours and use more tokens.'
 
 /**
  * Durable hobkins: the hobkins the user starts with Command+N and drives themselves. Each keeps one conversation,
@@ -27,7 +32,7 @@ export type HobkinEngine =
    */
   | { kind: 'antigravity'; model?: string; effort?: HobkinAntigravityEffort; tier?: TierId }
   /** Any model Pi can reach, as `provider/id`, with one of its thinking levels; `tier: null` records an explicit Custom launch. */
-  | { kind: 'pi'; model: string; effort: Effort; tier?: null }
+  | { kind: 'pi'; model: string; effort: ChatEffort; tier?: null }
 
 /**
  * What a durable hobkin does beyond talking, chosen once when it starts. `autoresearch` runs pi-autoresearch's loop in
@@ -77,6 +82,10 @@ export interface HobkinSummary {
   context?: AgentContext
 }
 
+export function isLocalPiChat(hobkin: Pick<HobkinSummary, 'engine' | 'machine' | 'subagentMachine' | 'mode' | 'origin'>): boolean {
+  return (hobkin.engine.kind === 'pi' || hobkin.engine.kind === 'tier') && !hobkin.machine && !hobkin.subagentMachine && !hobkin.mode && !hobkin.origin
+}
+
 /**
  * Who asked for a turn: the user, the main hobkin, or another durable hobkin by its id, with its name when it sent
  * (`hobkin tell`). Words from either hobkin are an agent's, acting for the user, and the page must not show them as the user's.
@@ -108,9 +117,9 @@ export interface HobkinTurn {
   error: string | null
   endedAt: string | null
   /** Requested thinking level for this turn when recorded by the runtime. */
-  requestedEffort?: Effort
+  requestedEffort?: ChatEffort
   /** Effective thinking level observed from the runtime, or null when unconfirmed. */
-  effectiveEffort?: Effort | null
+  effectiveEffort?: ChatEffort | null
   /** What the user added to it while it worked, oldest first. None when they added nothing, and from a runtime from before. */
   notes?: KeptNote[]
   /** Present only on the latest waiting failed Pi turn eligible to hand off to Antigravity CLI. */

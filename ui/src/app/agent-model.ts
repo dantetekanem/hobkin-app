@@ -1,3 +1,4 @@
+import type { ChatEffort } from '#shared/protocol/hobkins.ts'
 import type { AntigravityModelOption } from '#shared/protocol/antigravity.ts'
 import { ANTIGRAVITY_LEVELS, antigravityChoices } from '#shared/tiers/antigravity.ts'
 import { CLAUDE_LEVELS, claudeChoices } from '#shared/tiers/claude-code.ts'
@@ -14,7 +15,7 @@ import type { RunningAgent } from './running-agents.ts'
 /** A model as `provider/id`, and its thinking level, when known. */
 export interface AgentModel {
   model: string | null
-  effort: Effort | null
+  effort: ChatEffort | null
 }
 
 const NONE: AgentModel = { model: null, effort: null }
@@ -103,7 +104,7 @@ export function changeForTier(current: AgentModel, tier: AgentModel): { model?: 
   if (!tier.model) return null
   const change = {
     ...(tier.model === current.model ? {} : { model: tier.model }),
-    ...(tier.effort && tier.effort !== current.effort ? { effort: tier.effort } : {}),
+    ...(tier.effort && tier.effort !== 'persistent' && tier.effort !== current.effort ? { effort: tier.effort } : {}),
   }
   return Object.keys(change).length ? change : null
 }
@@ -154,6 +155,7 @@ export function changeTarget(agent: Pick<RunningAgent, 'id' | 'durable' | 'onCla
 /** What choosing `choice` sends: the model, with the level carried over or moved to the nearest one it offers. Null for its own model. */
 export function changeFor(current: AgentModel, choice: ModelChoice): { model: string; effort?: Effort } | null {
   if (choice.id === current.model) return null
+  if (current.effort === 'persistent') return { model: choice.id, effort: choice.efforts.length ? clampEffort(choice, 'medium') : 'off' }
   if (!current.effort || choice.efforts.length === 0) return { model: choice.id }
   return { model: choice.id, effort: clampEffort(choice, current.effort) }
 }

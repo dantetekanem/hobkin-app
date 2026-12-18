@@ -21,3 +21,9 @@ test('words that are not slash lines stay messages', () => {
     assert.equal(changeLine(text), null, text)
   }
 })
+
+test('only a durable chat command accepts Persistent', () => {
+  assert.deepEqual(changeLine('/effort persistent', true), { effort: 'persistent' })
+  assert.deepEqual(changeLine('/effort persistent'), { problem: 'Write /effort and one of off, minimal, low, medium, high, xhigh, max.' })
+  assert.equal('problem' in changeLine('/effort persistent now', true)!, true)
+})

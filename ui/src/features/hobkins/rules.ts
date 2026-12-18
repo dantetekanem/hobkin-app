@@ -8,6 +8,7 @@ import { CLAUDE_MODELS, type ClaudeCodeSettings, type ClaudeModel } from '#share
 import {
   HOBKIN_ANTIGRAVITY_EFFORTS,
   HOBKIN_CLAUDE_EFFORTS,
+  type ChatEffort,
   type HobkinAntigravityEffort,
   type HobkinClaudeEffort,
   type HobkinEngine,
@@ -85,7 +86,7 @@ export type EngineChoice =
   | { kind: 'tier'; tier: TierId }
   | ({ kind: 'claude' } & Partial<ClaudeChoice>)
   | ({ kind: 'antigravity' } & Partial<AntigravityChoice>)
-  | { kind: 'pi'; model: string | null; effort: Effort | null }
+  | { kind: 'pi'; model: string | null; effort: ChatEffort | null }
   | { kind: 'autoresearch'; tier: TierId }
 
 /** Every model Claude Code offers, by name. */
@@ -218,6 +219,7 @@ export function engineOf(choice: EngineChoice | null, models: readonly ModelChoi
 
   const model = models.find(({ id }) => id === choice.model)
   if (!model) return null
+  if (choice.effort === 'persistent') return model.persistent ? { kind: 'pi', model: model.id, effort: 'persistent' } : null
   // A model that does not think runs with thinking off. Any other runs at the level asked for, or its nearest.
   const effort = model.efforts.length ? clampEffort(model, choice.effort ?? 'medium') : 'off'
   return { kind: 'pi', model: model.id, effort }

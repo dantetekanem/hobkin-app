@@ -23,6 +23,8 @@ export interface PiProvider {
 
 /** A chat model as Pi's catalog has it. */
 export interface PiModel {
+  api?: string
+  baseUrl?: string
   id: string
   provider: string
   name: string

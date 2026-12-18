@@ -58,3 +58,9 @@ test('a model id with a slash of its own still gets its provider in front', () =
   const [choice] = choicesFromPi({ providers, models: [{ id: 'moonshotai/kimi-k2.6', provider: 'openrouter', name: 'Kimi K2.6', thinking: [], contextWindow: null }] })
   assert.equal(choice!.id, 'openrouter/moonshotai/kimi-k2.6')
 })
+
+test('the chat capability travels alongside fixed efforts rather than widening the tier list', () => {
+  const [choice] = choicesFromPi({ providers: [], models: [{ id: 'gpt-6.3-astra', name: 'Astra', provider: 'openai', thinking: ['low', 'max'], contextWindow: null, persistent: true }] })
+  assert.deepEqual(choice?.efforts, ['low', 'max'])
+  assert.equal(choice?.persistent, true)
+})

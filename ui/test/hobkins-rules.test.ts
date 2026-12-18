@@ -211,3 +211,16 @@ test('Antigravity offers live models, tiers, and Cmd+N start args', () => {
   assert.equal(engineLabel({ kind: 'antigravity', model: 'gemini-4-neon', effort: 'high' }), 'Antigravity · gemini-4-neon · high')
   assert.equal(engineLabel({ kind: 'antigravity', model: 'default', effort: 'default' }), 'Antigravity')
 })
+
+test('Persistent is an explicit Custom launch on an advertised model, not a fixed tier effort', () => {
+  const astra: ModelChoice = { id: 'openai/gpt-6.3-astra', provider: 'OpenAI', name: 'Astra', efforts: ['off', 'high'], persistent: true }
+  const choice = { kind: 'pi', model: astra.id, effort: 'persistent' } as const
+  assert.equal(engineOf(choice, [{ ...astra, persistent: undefined }]), null)
+  const args = startArgs({ cwd: HOME_FOLDER, choice, engine: engineOf(choice, [astra]) })
+  assert.deepEqual(args, { cwd: '~', selectedTier: null, engine: choice })
+  assert.deepEqual(checkArguments('hobkin.start', args), { ok: true })
+  assert.equal(checkArguments('hobkin.start', { cwd: '~', engine: { kind: 'tier', tier: 'mid', effort: 'persistent' } }).ok, false)
+  assert.equal(checkArguments('hobkin.change', { id: 'a1b2c3d4', effort: 'persistent' }).ok, true)
+  assert.equal(checkArguments('agent.change', { run: 'work:1', effort: 'persistent' }).ok, false)
+  assert.equal(checkArguments('models.select', { model: astra.id, effort: 'persistent' }).ok, false)
+})

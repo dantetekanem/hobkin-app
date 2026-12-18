@@ -12,6 +12,7 @@ import { canvasSkill, closeCanvas, readCanvases } from './canvas.mjs';
 import { loadConfig, nativeBrowserEnabled } from './config.mjs';
 import { applyBrowserPrompt } from './browser-prompt.mjs';
 import { bindingChange, closeKept, keptCommands } from './harnesses.mjs';
+import { piSelection } from './astra-persistent-extension.mjs';
 import { turnRunId, turnSchedule } from './hobkin-ids.mjs';
 import { answerTell, takeTellRequests, TELL_MAX, TOO_LONG, TURN_HOME, TURN_TOKEN, turnToken } from './hobkin-tell.mjs';
 import { controlWait, MAX_MESSAGE_BYTES } from './runtime.mjs';
@@ -249,7 +250,7 @@ function folder(cwd) {
 }
 
 /** What it runs on, checked once at the start, as a binding is checked anywhere else. */
-function engineOf(engine) {
+function engineOf(engine, { mode, origin } = {}) {
   if (engine?.kind === 'tier') {
     if (!tierNames.includes(engine.tier)) throw Error(`A tier is one of ${tierNames.join(', ')}.`);
     if (engine.effort !== undefined && !efforts.pi.includes(engine.effort)) {
@@ -278,9 +279,11 @@ function engineOf(engine) {
   if (engine?.kind === 'pi') {
     const { model, effort } = engine;
     if (typeof model !== 'string' || !/^[^/\s-][^/\s]*\/\S+$/.test(model) || model.length > 200) throw Error('A Pi model is named as provider/model.');
-    if (!efforts.pi.includes(effort)) throw Error(`A thinking level is one of ${efforts.pi.join(', ')}.`);
+    if (effort === 'persistent' && (mode || origin)) throw Error('Persistent requires a local Astra chat.');
+    const selection = piSelection({ model, effort, purpose: 'durable' });
+    if (!efforts.pi.includes(selection.effort)) throw Error(`A thinking level is one of ${efforts.pi.join(', ')}.`);
     try {
-      validateBinding({ harness: 'pi', model, effort });
+      validateBinding({ harness: 'pi', ...selection });
     } catch {
       throw Error('That Pi model cannot run.');
     }
@@ -589,6 +592,7 @@ export class Hobkins {
   }
 
   async #startExternal(args, guard) {
+    if (args.engine?.effort === 'persistent') throw Error('Persistent requires a local Astra chat.');
     const compute = chatGrant(this.root, args, this.binding(engineOf(args.engine)), this.home, Boolean(guard));
     if (compute.machine) checkRemoteWords(args.text, args.images);
     return this.#launch(args, compute, guard);
@@ -598,7 +602,7 @@ export class Hobkins {
     const { text, cwd, engine, title, mode, origin } = args;
     const asked = text == null ? null : message(text);
     const given = title == null ? '' : named(title);
-    const runsOn = engineOf(engine);
+    const runsOn = engineOf(engine, args);
     const checkedMode = modeOf(mode, runsOn);
     if (origin !== undefined && origin !== 'dream') throw Error('Unsupported hobkin origin.');
     const naming = namingWords(asked, checkedMode);
@@ -1214,7 +1218,7 @@ export class Hobkins {
   #futureEngine(record, action, value) {
     const change = action === 'change-model' ? { model: value } : { effort: value };
     if (record.engine.kind === 'claude' || record.engine.kind === 'antigravity') return engineOf({ ...record.engine, ...change });
-    return engineOf({ kind: 'pi', ...this.binding(record.engine), ...bindingChange(change) });
+    return engineOf({ kind: 'pi', ...this.binding(record.engine), ...bindingChange(change) }, record);
   }
 
   #checkLifecycle(record, intent) {
@@ -1441,7 +1445,7 @@ export class Hobkins {
     // What it works on now: the turn in flight's, which a change may have moved, else what its next turn would start with.
     const now = turn?.status === 'running' ? { model: turn.model, effort: turn.effort } : this.binding(record.engine);
     if (!asked.model && !now.model) throw Error('Name the model too: this hobkin has no model of its own yet.');
-    const engine = engineOf({ kind: 'pi', model: asked.model ?? now.model, effort: asked.effort ?? now.effort });
+    const engine = engineOf({ kind: 'pi', model: asked.model ?? now.model, effort: asked.effort ?? now.effort }, record);
 
     const run = await this.saveEngine(id, engine);
     if (!run) return { engine, turn: null };

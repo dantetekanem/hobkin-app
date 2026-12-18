@@ -96,6 +96,8 @@ export interface ModelChoice {
   provider: string
   /** The thinking levels this model supports. */
   efforts: readonly Effort[]
+  /** An optional host capability used only by the local durable chat controls. */
+  persistent?: true
   /** Context size in tokens, when the provider reports one. */
   context?: number
 }

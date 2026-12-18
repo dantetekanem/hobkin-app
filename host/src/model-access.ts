@@ -1,3 +1,4 @@
+import { supportsPersistent } from 'hobkin/src/cli/astra-persistent-extension.mjs'
 import { scrubText } from '#shared/integrations/redact.ts'
 import type { ModelChoice, ModelsState, ModelsUpdate, ProviderAccess } from '#shared/protocol/models.ts'
 import { CLOUD_ROUTES } from './key-help.ts'
@@ -55,13 +56,14 @@ function priceOf({ cost }: PiModel): ModelChoice['cost'] {
   return known ? { input, output } : undefined
 }
 
-export function modelChoiceOf(model: PiModel, thinking: string[]): ModelChoice {
+export function modelChoiceOf(model: PiModel, thinking: string[], nativePi = false): ModelChoice {
   const cost = priceOf(model)
   return {
     id: model.id,
     provider: model.provider,
     name: model.name,
     thinking,
+    ...(nativePi && supportsPersistent(model) ? { persistent: true as const } : {}),
     contextWindow: Number.isFinite(model.contextWindow) ? (model.contextWindow as number) : null,
     ...(cost ? { cost } : {}),
   }
@@ -181,7 +183,7 @@ export interface LiveModelAccess extends ModelAccess {
  * Pi's own model runtime, on Pi's own files: `~/.pi/agent/auth.json`, `models.json` and the environment, as `pi` and
  * the terminal app use them. Only `--live` opens this. `options` point it elsewhere, for tests.
  */
-export async function piModelAccess(options: Record<string, unknown> = {}, providerExtensions?: Record<string, string>): Promise<LiveModelAccess> {
+export async function piModelAccess(options: Record<string, unknown> = {}, providerExtensions?: Record<string, string>, nativePi = true): Promise<LiveModelAccess> {
   const [pi, ai, keyVariables, defaults] = await Promise.all([loadPiCodingAgent(), loadPiAi(), loadPiKeyVariables(), loadPiDefaultModels()])
   const runtime = await pi.ModelRuntime.create({ allowModelNetwork: false, ...options })
   if (providerExtensions && Object.keys(providerExtensions).length) {
@@ -205,7 +207,7 @@ export async function piModelAccess(options: Record<string, unknown> = {}, provi
         return connectedBy ? { ...access, connectedBy } : access
       })
       .filter(reachable)
-    const models = (await runtime.getAvailable()).map((model) => modelChoiceOf(model, ai.getSupportedThinkingLevels(model)))
+    const models = (await runtime.getAvailable()).map((model) => modelChoiceOf(model, ai.getSupportedThinkingLevels(model), nativePi))
     return { providers, models }
   }
 

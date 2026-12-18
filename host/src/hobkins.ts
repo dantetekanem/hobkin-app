@@ -9,11 +9,13 @@ import { readProjects } from 'hobkin/src/cli/work/store.mjs'
 import type { DurableHobkins, HobkinCreation } from 'hobkin/src/cli/application.mjs'
 import type { CommandArgs, CommandName, CommandResults } from '#shared/commands/registry.ts'
 import type { AntigravityModelOption } from '#shared/protocol/antigravity.ts'
-import type { HobkinAntigravityEffort } from '#shared/protocol/hobkins.ts'
+import { isLocalPiChat, type HobkinAntigravityEffort } from '#shared/protocol/hobkins.ts'
 import { splitScreenDictationBlocks } from '#shared/protocol/screen-dictation.ts'
 import { appendScreenDictationContext } from './voice/screen-capture.ts'
 import type { ModelsState } from '#shared/protocol/models.ts'
 import { antigravityChange, antigravityEngineWords, normalizeAntigravityModel, type AntigravityTiers } from '#shared/tiers/antigravity.ts'
+import { effortsOf } from '#shared/tiers/from-pi.ts'
+import { clampEffort } from '#shared/tiers/tiers.ts'
 import { claudeChange, claudeEngineWords, type ClaudeTiers } from '#shared/tiers/claude-code.ts'
 import { imageContents, type AgentImages } from './attachments.ts'
 import { Unavailable, type HostHandlers } from './commands.ts'
@@ -64,6 +66,13 @@ type HobkinHandlers = Pick<HostHandlers, Exclude<Names, 'hobkin.start'>> & {
 const OLD_RUNTIME = 'This hobkin does not have durable hobkins yet. Restart the app to load them.'
 const NO_MESSAGES = 'This hobkin cannot pass messages between hobkins yet. Restart the app to load them.'
 const TIER_ROUTE_CHANGED = "This tier's harness, model, or effort changed while the launch sheet was open. Refresh the tier choices and try again. Nothing started."
+
+const PERSISTENT_LOCAL = 'Persistent is only available in local Pi chats, without external compute.'
+const PERSISTENT_MODEL = 'Persistent requires GPT-6.3 Astra through OpenAI or ChatGPT Codex.'
+
+function catalogChoice(models: ModelsState | null, model: string | undefined) {
+  return models?.models.find((choice) => `${choice.provider}/${choice.id}` === model)
+}
 
 export function hobkinHandlers({ app, data, externalCompute = false, claudeMissing, antigravityMissing, antigravityModels, onEnd, modelProblem, autoresearchMissing, tierOverrides, models, home = homedir(), images: attached }: HobkinsSeat): HobkinHandlers {
   const durable = (): DurableHobkins => {
@@ -251,7 +260,10 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
         const missing = antigravityMissing ? await antigravityMissing() : null
         if (missing) throw new Unavailable(missing)
       }
-      if (!machine && engine.kind === 'pi') {
+      if (engine.kind === 'pi' && engine.effort === 'persistent') {
+        if (mode || machine || subagentMachine || workspace || selectedTier) throw new Unavailable(PERSISTENT_LOCAL)
+        if (!catalogChoice((await models?.()) ?? null, engine.model)?.persistent) throw new Unavailable(PERSISTENT_MODEL)
+      } else if (!machine && engine.kind === 'pi') {
         const problem = await modelProblem(engine.model, engine.effort)
         if (problem) throw new Unavailable(problem)
       }
@@ -353,15 +365,28 @@ export function hobkinHandlers({ app, data, externalCompute = false, claudeMissi
       if (!hobkins.changeEngine) throw new Unavailable("This hobkin cannot change a hobkin's model yet. Restart the app to load it.")
       // One on Claude Code moves among Claude Code's own (079-claude-code-commands). A level alone is checked against
       // the model the hobkin runs on now, when it has one of its own.
-      const engine = (await ask((all) => all.read(id))).hobkin.engine
+      const { hobkin } = await ask((all) => all.read(id))
+      const { engine } = hobkin
+      if (effort === 'persistent' && !isLocalPiChat(hobkin)) throw new Unavailable(PERSISTENT_LOCAL)
       const liveAgyModels = engine.kind === 'antigravity' ? (await antigravityModels?.().catch(() => [])) ?? [] : []
+      const piModels = engine.kind === 'pi' || engine.kind === 'tier' ? (await models?.()) ?? null : null
       const asked =
         engine.kind === 'claude'
           ? claudeChange({ model, effort })
           : engine.kind === 'antigravity'
             ? antigravityChange({ model, effort }, liveAgyModels)
-            : changeFrom((await models?.()) ?? null, { model, effort }, engine.kind === 'pi' ? engine.model : null)
+            : changeFrom(piModels, { model, effort: effort === 'persistent' ? undefined : effort }, engine.kind === 'pi' ? engine.model : null)
       if ('problem' in asked) throw new Unavailable(asked.problem)
+      if (effort === 'persistent') {
+        // Changing a tier chat saves its resolved model on this chat alone. The runtime checks the
+        // actual model in flight before saving, even if the tier changed since the picker opened.
+        const target = asked.change.model ?? (engine.kind === 'tier' ? hobkins.binding?.(engine).model : engine.model)
+        if (!target || !catalogChoice(piModels, target)?.persistent) throw new Unavailable(PERSISTENT_MODEL)
+        asked.change.effort = effort
+      } else if (engine.kind === 'pi' && engine.effort === 'persistent' && asked.change.model && asked.change.model !== engine.model && effort === undefined) {
+        const efforts = effortsOf(catalogChoice(piModels, asked.change.model)?.thinking ?? [])
+        asked.change.effort = efforts.length ? clampEffort({ efforts }, 'medium') : 'off'
+      }
       const { engine: saved, turn } = await ask((all) => all.changeEngine!(id, asked.change))
       const now =
         saved.kind === 'claude'

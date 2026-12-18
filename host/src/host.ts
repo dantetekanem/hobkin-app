@@ -465,7 +465,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
             } catch (error) {
               if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
             }
-            const pi = await piModelAccess({}, config?.launcher ? undefined : config?.providerExtensions)
+            const pi = await piModelAccess({}, config?.launcher ? undefined : config?.providerExtensions, !config?.launcher)
             return withLauncher(pi, launcherModels)
           })()
         : scriptedModelAccess())

@@ -498,3 +498,46 @@ test('local start forwards only private creation proof and keeps the public rece
   assert.equal(calls[1]!.length, 1)
   assert.deepEqual(calls[1]![0], calls[0]![0])
 })
+
+test('Persistent reaches the runtime only for a supported local Pi chat', async (t) => {
+  const model = 'openai/gpt-6.3-astra'
+  const engine = { kind: 'pi', model, effort: 'persistent' } as const
+  const choice = { id: 'gpt-6.3-astra', provider: 'openai', name: 'Astra', thinking: ['high'], contextWindow: null, persistent: true as const }
+  const calls: [string, unknown][] = []
+  let current: HobkinSummary = { ...summary, engine: { ...engine, effort: 'high' } }
+  const lowModel = { ...choice, id: 'other', thinking: ['low'], persistent: undefined }
+  let available = [choice, lowModel]
+  let tierModel = 'openai/other'
+  const machine = { name: 'studio', workerId: '05950f7f-63f2-448a-a677-b51625f257ac', pairedAt: '2026-12-03T01:00:00.000Z', pairingId: 'a'.repeat(64) }
+  const { handlers, home } = fixture(t, { models: async () => ({ providers: [], models: available }) }, {
+    start: async (args: { engine: unknown }) => (calls.push(['start', args.engine]), { id: summary.id, run: null }),
+    read: async () => ({ ...conversation, hobkin: current }),
+    binding: () => ({ model: tierModel }),
+    changeEngine: async (_id: string, change: unknown) => (calls.push(['change', change]), { engine, turn: null }),
+  })
+  const start = { cwd: home, engine }
+  const change = { id: summary.id, effort: 'persistent' }
+  assert.equal((await runCommand(handlers, 'hobkin.start', start)).ok, true)
+  assert.equal((await runCommand(handlers, 'hobkin.change', change)).ok, true)
+  assert.deepEqual(calls, [['start', engine], ['change', { effort: 'persistent' }]])
+  current = { ...current, mode: 'autoresearch' }
+  assert.equal((await runCommand(handlers, 'hobkin.change', change)).ok, false)
+  current = { ...summary, engine: { kind: 'tier', tier: 'mid' } }
+  assert.equal((await runCommand(handlers, 'hobkin.change', change)).ok, false)
+  tierModel = model
+  assert.equal((await runCommand(handlers, 'hobkin.change', change)).ok, true)
+  assert.deepEqual(calls.at(-1), ['change', { effort: 'persistent' }])
+  for (const destination of [{ machine }, { subagentMachine: machine }]) {
+    current = { ...summary, ...destination, engine }
+    assert.equal((await runCommand(handlers, 'hobkin.change', change)).ok, false)
+    assert.equal((await runCommand(handlers, 'hobkin.start', { ...start, ...destination })).ok, false)
+  }
+  current = { ...summary, engine }
+  assert.equal((await runCommand(handlers, 'hobkin.start', { ...start, mode: 'autoresearch' })).ok, false)
+  assert.equal((await runCommand(handlers, 'hobkin.change', { id: summary.id, model: 'other' })).ok, true)
+  assert.deepEqual(calls.at(-1), ['change', { model: 'openai/other', effort: 'low' }])
+  available = []
+  assert.equal((await runCommand(handlers, 'hobkin.start', start)).ok, false)
+  assert.equal((await runCommand(handlers, 'hobkin.change', change)).ok, false)
+  assert.equal(calls.length, 4)
+})
