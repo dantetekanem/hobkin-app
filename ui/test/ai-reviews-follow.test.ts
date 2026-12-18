@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { ReviewList, ReviewListItem } from '#shared/review/status.ts'
-import { followReviewList } from '../src/features/work/review-list-follow.ts'
+import { createReviewListSource } from '../src/features/work/review-list-follow.ts'
 import { reviewStarted } from '../src/features/work/review-started.ts'
 
 const HEAD = 'f3a9c1e7'.padEnd(40, '0')
@@ -26,14 +26,16 @@ function hostWith(reviews: ReviewListItem[]) {
   return host
 }
 
+const source = (run: () => Promise<ReviewList>) => createReviewListSource({ run, readableOwner: () => 'host', watch: () => () => {}, random: () => 0 })
+
 /** Lets the host's answers in. */
 const answered = () => new Promise((resolve) => setImmediate(resolve))
 
-test('the list is asked for at once, every second while a review runs, and every three once none does', async (t) => {
+test('the list is asked for at once, every second while a review runs, and at a safety deadline once none does', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const host = hostWith([RUNNING])
   const shown: string[] = []
-  const follow = followReviewList({ run: host.run, onList: (list) => shown.push(list.reviews[0]?.assessment?.state ?? 'none'), onError: () => {} })
+  const follow = source(host.run)({ owner: 'host', fast: true, onList: (list) => shown.push(list.reviews[0]?.assessment?.state ?? 'none'), onError: () => {} })
   await answered()
   assert.equal(host.asked, 1, 'asked once, when the screen opens')
 
@@ -48,7 +50,7 @@ test('the list is asked for at once, every second while a review runs, and every
   t.mock.timers.tick(1_000)
   await answered()
   assert.equal(host.asked, 2, 'nothing runs now, so it waits longer')
-  t.mock.timers.tick(8_000)
+  t.mock.timers.tick(9_000)
   await answered()
   assert.equal(host.asked, 3)
   assert.deepEqual(shown, ['running', 'ready', 'ready'])
@@ -65,18 +67,18 @@ test('a failed ask says why, keeps asking, and an answer that comes back after s
   host.failNext = true
   const errors: string[] = []
   const lists: number[] = []
-  const follow = followReviewList({ run: host.run, onList: (list) => lists.push(list.reviews.length), onError: (message) => errors.push(message) })
+  const follow = source(host.run)({ owner: 'host', fast: true, onList: (list) => lists.push(list.reviews.length), onError: (message) => errors.push(message) })
   await answered()
   assert.deepEqual(errors, ['The host is not answering.'])
   assert.deepEqual(lists, [])
 
-  t.mock.timers.tick(3_000)
+  t.mock.timers.tick(10_000)
   await answered()
   assert.deepEqual(lists, [0], 'the next ask answers')
 
   let release: (list: ReviewList) => void = () => {}
   const shownLate: ReviewList[] = []
-  const late = followReviewList({ run: () => new Promise<ReviewList>((resolve) => (release = resolve)), onList: (list) => shownLate.push(list), onError: () => {} })
+  const late = source(() => new Promise<ReviewList>((resolve) => (release = resolve)))({ owner: 'host', fast: true, onList: (list) => shownLate.push(list), onError: () => {} })
   late.stop()
   release({ reviews: [RUNNING] })
   await answered()
@@ -88,7 +90,7 @@ test('asked to look now, the list is read at once and not ten seconds later, so 
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const host = hostWith([READY])
   const shown: string[] = []
-  const follow = followReviewList({ run: host.run, onList: (list) => shown.push(list.reviews[0]?.assessment?.state ?? 'none'), onError: () => {} })
+  const follow = source(host.run)({ owner: 'host', fast: true, onList: (list) => shown.push(list.reviews[0]?.assessment?.state ?? 'none'), onError: () => {} })
   await answered()
   assert.deepEqual(shown, ['ready'])
 
@@ -108,7 +110,7 @@ test('a review started anywhere in this window has every list read at once, and 
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const host = hostWith([READY])
   const shown: string[] = []
-  const follow = followReviewList({ run: host.run, onList: (list) => shown.push(list.reviews[0]?.assessment?.state ?? 'none'), onError: () => {} })
+  const follow = source(host.run)({ owner: 'host', fast: true, onList: (list) => shown.push(list.reviews[0]?.assessment?.state ?? 'none'), onError: () => {} })
   await answered()
 
   host.reviews = [RUNNING]

@@ -5,6 +5,7 @@ import { openDecisions } from '../decisions.mjs';
 import { dropReport, readReport, saveReport } from '../reports.mjs';
 import { scoresOf } from './classified.mjs';
 import { whyWorkModeWaits } from './controls.mjs';
+import { oneRead } from './one-read.mjs';
 import { readJson, readMode, readProject } from './store.mjs';
 import { needOf } from './yolo-parts.mjs';
 import { AFTER_DEPLOY_MINUTES, askedOf, deployOf, deployWords, holdsOf, kindWords, landingReasons, READINGS, readLedger, waitingToMerge } from './yolo-pass.mjs';
@@ -217,8 +218,10 @@ function mergeFact(merge, readings) {
  * `waits` says why nothing merges by itself anywhere while work mode is off or paused.
  */
 export function yoloStatus(root, now = Date.now()) {
-  const view = yoloView(root);
-  const changes = waitingChanges(root, view, now);
+  const { view, changes } = oneRead(() => {
+    const view = yoloView(root);
+    return { view, changes: waitingChanges(root, view, now) };
+  });
   const ledger = readLedger(root);
   const readings = ledger.filter(line => line.after);
   const projects = view.projects.map(project => ({
@@ -238,13 +241,15 @@ export function writeYoloReports(root, { slug = null, now = Date.now() } = {}) {
   if (readMode(root).automaticYoloReports === false) return [];
   const yolo = readYolo(root);
   const before = readIndex(root);
-  const projects = yoloView(root).projects.filter(project => {
-    const named = !slug || project.slug === slug;
-    return named && ((yolo.on && project.on) || before[project.slug]);
+  // The same survey and proof results serve every project and change. End the read before saving any report.
+  const { projects, changes } = oneRead(() => {
+    const projects = yoloView(root).projects.filter(project => {
+      const named = !slug || project.slug === slug;
+      return named && ((yolo.on && project.on) || before[project.slug]);
+    });
+    return { projects, changes: projects.length ? waitingChanges(root, yolo, now, { report: true }) : [] };
   });
   if (!projects.length) return [];
-
-  const changes = waitingChanges(root, yolo, now, { report: true });
   const ledger = readLedger(root);
   const waits = whyWorkModeWaits(readMode(root), now);
   const handed = new Set(openDecisions(root).filter(decision => decision.handedAt).map(decision => decision.id));

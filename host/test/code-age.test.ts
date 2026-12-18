@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { hostCode, ownRoots, shouldRestart } from '../src/code-age.ts'
+import { hostCode, ownRoots, shouldRestart, startCodeReload, type HostCode } from '../src/code-age.ts'
 import { temporaryDirectory } from './support.ts'
 
 test('a host says when the code on disk is newer than the code it started with, and how many files changed', (t) => {
@@ -52,4 +52,110 @@ test('a host restarts itself for newer code only when it is kept by the app, not
   assert.equal(shouldRestart({ ...quiet, busy: true }), false, 'an agent, a review or a chat turn is running: nothing is stopped for this')
   assert.equal(shouldRestart({ ...quiet, kept: false }), false, 'a host somebody runs by hand would not come back')
   assert.equal(shouldRestart({ ...quiet, now: Date.parse('2026-11-12T22:00:30.000Z') }), false, 'files are still being changed')
+  assert.equal(shouldRestart({ ...quiet, now: Date.parse('2026-11-12T22:01:00.000Z') }), true, 'exactly one minute is enough')
+})
+
+function reloadFixture(kept = true) {
+  const calls: string[] = []
+  const timers = new Set<() => void>()
+  let active = false, unknown = false, speaking = false
+  let code: HostCode = { startedAt: '2000-01-01T00:00:00.000Z', changed: 1, newestAt: '2000-01-01T00:01:00.000Z' }
+  let onScan: () => void = () => {}
+  const stop = startCodeReload({
+    kept,
+    busy: () => {
+      calls.push('busy')
+      if (unknown) throw Error('Cannot read reviews')
+      return active
+    },
+    scan: () => {
+      calls.push('scan')
+      onScan()
+      return code
+    },
+    retire: () => { calls.push('retire'); return !speaking },
+    restart: () => { calls.push('restart') },
+  }, (check, delay) => {
+    assert.ok(delay >= 20_000 && delay < 25_000)
+    assert.equal(timers.size, 0, 'only one pending check')
+    const fire = () => { timers.delete(fire); check() }
+    timers.add(fire)
+    return () => { timers.delete(fire) }
+  })
+  const pending = () => {
+    const [fire] = timers
+    assert.ok(fire, 'a check is pending')
+    return fire
+  }
+  return {
+    calls, timers, stop, pending, tick: () => pending()(),
+    busy: () => { active = true }, unknown: () => { unknown = true },
+    quiet: () => { active = false; unknown = false },
+    speaking: (value: boolean) => { speaking = value },
+    duringScan: (fn: () => void) => { onScan = fn },
+    disk: (changed: number, newestAt: string | null) => { code = { ...code, changed, newestAt } },
+  }
+}
+
+test('unkept hosts never arm the background check or ask about work or code', () => {
+  const reload = reloadFixture(false)
+  assert.equal(reload.timers.size, 0)
+  reload.stop()
+  assert.deepEqual(reload.calls, [])
+})
+
+test('busy or unreadable hosts skip the scan; quiet hosts scan once and retry without a settled candidate', () => {
+  const reload = reloadFixture()
+  reload.busy()
+  reload.tick()
+  reload.unknown()
+  reload.tick()
+  assert.deepEqual(reload.calls.splice(0), ['busy', 'busy'])
+
+  reload.quiet()
+  reload.disk(0, null)
+  reload.tick()
+  reload.disk(1, new Date(Date.now() + 60_000).toISOString())
+  reload.tick()
+  reload.duringScan(() => { throw Error('Source tree could not be read') })
+  reload.tick()
+  assert.deepEqual(reload.calls, ['busy', 'scan', 'busy', 'scan', 'busy', 'scan'])
+  assert.equal(reload.timers.size, 1)
+})
+
+test('a settled candidate must pass the final quiet check and retire speech before a one-shot restart', () => {
+  const reload = reloadFixture()
+  reload.duringScan(reload.busy)
+  reload.tick()
+  assert.deepEqual(reload.calls.splice(0), ['busy', 'scan', 'busy'])
+  reload.quiet()
+  reload.duringScan(reload.unknown)
+  reload.tick()
+  assert.deepEqual(reload.calls.splice(0), ['busy', 'scan', 'busy'])
+  reload.quiet()
+  reload.duringScan(() => {})
+  reload.speaking(true)
+  reload.tick()
+  assert.deepEqual(reload.calls.splice(0), ['busy', 'scan', 'busy', 'retire'])
+  reload.speaking(false)
+  reload.tick()
+  assert.deepEqual(reload.calls, ['busy', 'scan', 'busy', 'retire', 'restart'])
+  assert.equal(reload.timers.size, 0)
+})
+
+test('closing cancels the pending check, including a stale callback, and vetoes a restart during a check', () => {
+  const pending = reloadFixture()
+  const stale = pending.pending()
+  pending.stop()
+  pending.stop()
+  assert.equal(pending.timers.size, 0)
+  stale()
+  assert.deepEqual(pending.calls, [])
+  assert.equal(pending.timers.size, 0)
+
+  const running = reloadFixture()
+  running.duringScan(running.stop)
+  running.tick()
+  assert.deepEqual(running.calls, ['busy', 'scan'])
+  assert.equal(running.timers.size, 0)
 })

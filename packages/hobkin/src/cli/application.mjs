@@ -10,6 +10,7 @@ import { HobkinRuntime, MAIN_BUSY, MAX_MESSAGE_BYTES, controlWait, descendantRec
 import { ChatImages } from './chat-images.mjs';
 import { createOwnedLifecycle } from './owned-agent-lifecycle.mjs';
 import { reportRequestFailure, withRequestFailures } from './agent-request-failures.mjs';
+import { BackgroundJobs } from './background-jobs.mjs';
 import { HobkinRunner } from './runner.mjs';
 import { JobActivity, MOST_OUTPUT, MOST_STEPS } from './job-activity.mjs';
 import { createPulses, createPulseWire, feedPiEvent } from './pulse.mjs';
@@ -52,7 +53,7 @@ import { TeamsTiers } from './teams-tiers.mjs';
 import { agentSchedulesBrief, failureKey, handOffBrief, isQuietScheduledRun, isWakeBrief, jobsBrief, messagesBrief, scheduledBrief, scheduledFailure, sessionsBrief } from './wake.mjs';
 import { Hobkins, hobkinSummaries } from './hobkins.mjs';
 import { executionGeneration, jobLifecycleAgent, staleLifecycle, stopLifecycleJob, supportsJobStop, supportsJobBinding, changeLifecycleJob, mainLifecycleAgent, lifecycleTurnTarget, stopLifecycleTurn } from './agent-lifecycle-runtime.mjs';
-import { answerRequest, takeRequests, tellRequests, turnToken } from './hobkin-tell.mjs';
+import { answerRequest, isRequestFile, takeRequests, tellRequests, turnToken } from './hobkin-tell.mjs';
 import { SCHEDULE_ENVIRONMENT, SCHEDULE_REQUESTS, scheduleAskedHere } from './agent-schedule-command.mjs';
 import { memoryHandler } from './memory-tools.mjs';
 import { memoriesStamp, publicMemoryLineOffers, RUN_MARKER } from './memories.mjs';
@@ -76,8 +77,10 @@ import { ludicrousReports } from './ludicrous/compile.mjs';
 import { LudicrousConductor } from './ludicrous/conductor.mjs';
 import { releaseHolds } from './ludicrous/run.mjs';
 import { ghWithin } from './work/unmerged.mjs';
+import { IdleWorkRefresh } from './work/idle-refresh.mjs';
+import { oneRead } from './work/one-read.mjs';
 import { prView } from './work/reads.mjs';
-import { LandOffers, lastOfferAt, offerDecisions, retireOffers } from './work/land-offer.mjs';
+import { firstOfferAt, LandOffers, lastOfferAt, offerDecisions, retireOffers } from './work/land-offer.mjs';
 import { fileFirstPair } from './work/pairs.mjs';
 import { stalled } from './checks.mjs';
 import { runBookkeepingTarget } from './run-bookkeeping.mjs';
@@ -388,14 +391,7 @@ export class HobkinApplication {
 
   /** Asks for a refresh of the activity once a change held back may go out. A refresh already asked for sooner stays. */
   refreshWhenDue(heldUntil) {
-    if (heldUntil === undefined || (this.pulseTimer && this.pulseDue <= heldUntil)) return;
-    clearTimeout(this.pulseTimer);
-    this.pulseDue = heldUntil;
-    this.pulseTimer = setTimeout(() => {
-      this.pulseTimer = null;
-      this.requestRefresh(true);
-    }, heldUntil - Date.now());
-    this.pulseTimer.unref();
+    if (heldUntil !== undefined) this.background.push('pulse', heldUntil - Date.now());
   }
 
   /** A run's pulse goes once the state says the run no longer runs. One that began after the state was read keeps its own. */
@@ -573,11 +569,11 @@ export class HobkinApplication {
         onIdleChange: () => app.requestRefresh(),
         onConfirmDue: (schedule, occurrence) => app.confirmRoutines?.consider(schedule, occurrence),
         onTick: async () => {
-          await app.tickWork();
+          const mayOffer = await app.tickWork();
           await app.tickRefreshed();
           await app.tickHolds();
           // Before the wakes, so a message `hobkin tell` left this second can go in this tick's.
-          await app.hobkins.tick();
+          await app.drainMail();
           app.tickWakes();
           await app.tickAgentSchedules();
           void app.tickSessions();
@@ -593,7 +589,7 @@ export class HobkinApplication {
           // Scheduled dreaming, CLI dream triggers, and quiet-hours-safe Morning Recalibration delivery.
           tickDream(app.runtime.directory, app);
           app.remote.tick();
-          app.landOffers.next();
+          if (mayOffer) app.landOffers.next();
           app.lookForReturn();
           // Not awaited: it holds a question on screen for as long as it stays there.
           app.presentDecision();
@@ -641,6 +637,7 @@ export class HobkinApplication {
       signal?.throwIfAborted();
       // Before anything starts: a durable hobkin's turn that was running when hobkin stopped is over.
       await app.hobkins.open();
+      app.idleWork = new IdleWorkRefresh(app.runtime.directory);
       app.runner.start({ intervalMs });
       // Report deletions and Action Item dismissals can arrive from another process.
       app.deletionWatcher = watch(join(app.runtime.directory, 'runtime'), (_event, name) => {
@@ -651,6 +648,7 @@ export class HobkinApplication {
       try {
         app.decisionsWatcher = watch(app.runtime.directory, (_event, name) => {
           if (name === 'decisions.jsonl') app.requestRefresh();
+          if (name === 'work' || name === 'proofs') app.idleWork.reset(name);
         });
         app.decisionsWatcher.unref();
       } catch {
@@ -658,7 +656,7 @@ export class HobkinApplication {
       }
       // `hobkin tell` runs in a durable hobkin's own shell and waits for the answer, so its message is taken as soon as
       // it is written. The tick looks too, for a change the watcher missed.
-      app.tellWatcher = watch(tellRequests(app.runtime.directory), () => { void app.hobkins.tick(); });
+      app.tellWatcher = watch(tellRequests(app.runtime.directory), (_event, name) => app.tellChanged(name));
       app.tellWatcher.unref();
       // Only `main` asks for this, so nothing else that opens an application can start a real qmd.
       if (memoryIndex) {
@@ -757,6 +755,26 @@ export class HobkinApplication {
     };
   }
 
+  // Mail and a full projection can both be awaiting I/O. Keep room for the live stream.
+  get background() {
+    return this.backgroundJobs ??= new BackgroundJobs({
+      mail: () => this.hobkins.tick(),
+      dashboard: async work => {
+        const snapshot = await this.project(work);
+        return this.keepNewerWork(work) ?? snapshot;
+      },
+      pulse: () => this.requestRefresh(true),
+      activity: () => this.publishActivity(),
+    }, {
+      limit: 3,
+      onError: (_key, error) => {
+        this.snapshot = { ...this.snapshot, error: error.message };
+        recordEvent(this.runtime.directory, 'error_shown', { from: 'refresh' });
+        this.onChange?.(this.snapshot);
+      },
+    });
+  }
+
   /**
    * `work` is Work's status as a tick just read it, for the refresh it asks for. A refresh asked for anything else reads Work again.
    * A whole rebuild goes out 25 ms after it is asked. Activity does too after a quiet moment, then no sooner than 100 ms after it last
@@ -765,29 +783,22 @@ export class HobkinApplication {
   requestRefresh(activityOnly = false, work = null) {
     if (this.closing || !this.runner) return;
     if (!activityOnly) {
-      this.refreshDirty = true;
-      this.workAsRead = work;
+      this.background.cancel('activity');
+      this.background.push('dashboard', REFRESH_DELAY_MS, work);
+    } else if (!this.background.pending('dashboard')) {
+      const delay = (this.activityAt ?? -Infinity) + ACTIVITY_EVERY_MS - Date.now();
+      this.background.push('activity', Math.max(REFRESH_DELAY_MS, delay));
     }
-    const now = Date.now();
-    const soonest = now + REFRESH_DELAY_MS;
-    const due = this.refreshDirty ? soonest : Math.max(soonest, (this.activityAt ?? -Infinity) + ACTIVITY_EVERY_MS);
-    if (this.refreshTimer) {
-      if (this.refreshDue <= due) return;
-      clearTimeout(this.refreshTimer);
-    }
-    this.refreshDue = due;
-    this.refreshTimer = setTimeout(() => {
-      this.refreshTimer = null;
-      const work = this.workAsRead;
-      this.workAsRead = null;
-      const update = this.refreshDirty ? this.refresh(work) : Promise.resolve().then(() => this.publishActivity());
-      void update.catch(error => {
-        this.snapshot = { ...this.snapshot, error: error.message };
-        recordEvent(this.runtime.directory, 'error_shown', { from: 'refresh' });
-        this.onChange?.(this.snapshot);
-      });
-    }, due - now);
-    this.refreshTimer.unref();
+  }
+
+  // Only completed request files wake the reader. The periodic drain still covers missed file events,
+  // memory requests and remote results. Each pass takes every request, not just the last file name.
+  tellChanged(name) {
+    if (!name || isRequestFile(name)) this.background.push('mail');
+  }
+
+  drainMail() {
+    if (!this.closing) return this.background.runNow('mail');
   }
 
   // The stream carries turn admission receipts as well as activity. Neither needs a full state rebuild.
@@ -814,14 +825,13 @@ export class HobkinApplication {
 
   /** `work` is Work as the tick that asked for this refresh read it. Any other caller changed something, so Work is read again. */
   refresh(work = null) {
-    if (!this.refreshing) {
-      this.refreshDirty = false;
-      this.refreshing = this.project(work).then(snapshot => this.keepNewerWork(work) ?? snapshot).finally(() => {
-        this.refreshing = null;
-        if (this.refreshDirty) this.requestRefresh(false, this.workAsRead);
-      });
-    }
-    return this.refreshing;
+    if (this.closing) return Promise.resolve(this.snapshot);
+    this.background.cancel('activity');
+    return this.background.runNow('dashboard', work);
+  }
+
+  get refreshing() {
+    return this.background.running('dashboard');
   }
 
   async project(workAsRead = null) {
@@ -875,7 +885,7 @@ export class HobkinApplication {
     // Every line after these is new to Chat, for the desk.
     const fresh = notices.length;
     const noticedRunIds = new Set(this.noticeRunIds);
-    const work = this.workView(workAsRead);
+    const { work, waiting } = this.workPanel(workAsRead);
     const asked = work.allowanceRequest;
     const askedId = asked && `notice:work-allowance:${asked.at}`;
     if (asked && !noticeIds.has(askedId)) {
@@ -1203,7 +1213,7 @@ export class HobkinApplication {
       work,
       hobkins: hobkinSummaries(state),
       decisions: readActionDecisions(this.runtime.directory),
-      waiting: this.waitingNow(),
+      waiting,
       wins: this.winsToday(),
       connection: 'connected',
       unread: this.unread,
@@ -1994,6 +2004,11 @@ export class HobkinApplication {
     return receipt;
   }
 
+  // Waiting includes the uncut branch list. Read it with Work, before building the rest of the view.
+  workPanel(status = null) {
+    return oneRead(() => ({ work: this.workView(status), waiting: this.waitingNow() }));
+  }
+
   workView(status = null) {
     const discovering = this.director.running().some(run => run.lane === 'discover');
     return { ...(status ?? workStatus(this.runtime.directory, this.director.outlook())), discovering };
@@ -2019,18 +2034,34 @@ export class HobkinApplication {
     const root = this.runtime.directory;
     // The director's look of this tick serves its Work status too, while nothing it read has changed since.
     const outlook = this.director.outlook();
-    const watched = {
-      work: workStatus(root, outlook, { shared: this.director.sharedLook?.(outlook), plan: this.director.planWork }),
+    const shared = this.director.sharedLook?.(outlook);
+    const now = this.now();
+    const inputs = {
       decisions: readActionDecisions(root),
       learning: learningEnabled(root),
-      // At least once a minute, for whatever else in the dashboard moves with the clock alone.
-      minute: Math.floor(this.now() / 60_000),
+      // The dashboard also shows things that move with the clock alone.
+      minute: Math.floor(now / 60_000),
     };
+    const look = () => this.readWorkTick(root, outlook, shared, inputs);
+    if (!this.idleWork) return now >= look();
+    const idle = !shared && !outlook.running?.length && !readMode(root).enabled;
+    const key = idle ? JSON.stringify([inputs, outlook.checks, outlook.lastStartAt]) : null;
+    return now >= this.idleWork.read(now, key, look);
+  }
+
+  readWorkTick(root, outlook, shared, inputs) {
+    // Work already ranks every branch, including those beyond the screen's limit. Only carry a hint across
+    // the awaits: after a merge or a decision the offer must still be checked against the current files.
+    const { work, offerAt } = oneRead(() => ({
+      work: workStatus(root, outlook, { shared, plan: this.director.planWork }),
+      offerAt: firstOfferAt(root),
+    }), shared?.kept);
+    const watched = { work, ...inputs };
     // How much of a usage window's time has gone moves on every tick, so it counts in whole percent, as Work's words say it.
     const inWholePercent = (key, value) => (key === 'elapsedPercent' && typeof value === 'number' ? Math.round(value) : value);
     this.workReads.set(watched.work, ++this.workReadCount);
     const signature = JSON.stringify(watched, inWholePercent);
-    if (signature === this.workSignature) return;
+    if (signature === this.workSignature) return offerAt;
     // A running agent's token counts move with every message it writes. When nothing else moved, the counts go out the light way.
     const steady = JSON.stringify({ ...watched, work: withoutLiveCounts(watched.work) }, inWholePercent);
     const countsOnly = this.workSignature != null && steady === this.steadyWorkSignature;
@@ -2038,6 +2069,7 @@ export class HobkinApplication {
     this.steadyWorkSignature = steady;
     if (countsOnly) this.publishWork(watched.work);
     else this.requestRefresh(false, watched.work);
+    return offerAt;
   }
 
   /** Work as a tick just read it, published as activity is: the rest of the view stays as the last rebuild made it. */
@@ -2819,8 +2851,8 @@ export class HobkinApplication {
     this.agentSchedules?.endOwner({ kind: 'main' }, 'the chat was reset');
     this.workNoteSeen = null;
     await this.refreshing?.catch(() => {});
-    clearTimeout(this.refreshTimer);
-    this.refreshTimer = null;
+    this.background.cancel('dashboard');
+    this.background.cancel('activity');
     await this.delivery.syncEvidence();
     this.ledger.sync(await this.runtime.state());
     this.ledger.resetEstimate();
@@ -2835,13 +2867,13 @@ export class HobkinApplication {
       if (this.openedAt) recordEvent(this.runtime.directory, 'app_closed', { ms: this.now() - this.openedAt });
       this.runtime.abandonTurns();
       this.closing = (async () => {
-        clearTimeout(this.refreshTimer);
-        clearTimeout(this.pulseTimer);
+        const drainedJobs = this.background.close();
         this.shortReports?.close();
         this.dreamSteps?.close();
         this.moods?.stop();
         this.deletionWatcher?.close();
         this.decisionsWatcher?.close();
+        this.idleWork?.close();
         this.tellWatcher?.close();
         this.teamsAgents?.close();
         let drained = false;
@@ -2851,14 +2883,15 @@ export class HobkinApplication {
           // A scheduled command running now stops too, and the next start counts its run as cut off.
           await Promise.all([children, this.runtime.quitMain(), this.runner?.stop(), this.confirmRoutines?.close(), this.memoryIndex?.stop(), this.agentSchedules?.close(), this.ludicrous?.close()]);
           // A durable hobkin's turn stopped here reads as cut off, so its record is written before the store closes.
+          await drainedJobs;
           await this.hobkins?.idle();
           // No turn runs now, so the processes kept for the hobkins' next turns close too.
           await this.hobkins?.closeKept();
           await this.delivery?.close();
           await this.runtime.idle();
           this.pastedImages?.clear();
-          await this.refreshing;
-          if (this.runner) await this.refresh();
+          // Final durable view, after every producer and queued reader has stopped.
+          if (this.runner) await this.project();
           drained = true;
         } finally {
           await this.runtime.close(drained ? { beforeUnlock } : undefined);

@@ -90,7 +90,7 @@ import { startOf, workflowHandlers, workflowsHttp, bindWorkflowTarget, offerWork
 import type { JobActivity } from '#shared/protocol/activity.ts'
 import { openablePath, readForViewer } from './files.ts'
 import { execFileSync } from 'node:child_process'
-import { hostCode, keptByApp, shouldRestart } from './code-age.ts'
+import { hostCode, keptByApp, startCodeReload } from './code-age.ts'
 import { HostSpeechHold } from './speech-hold.ts'
 import { nativeBlogIllustration } from './blog-illustration.ts'
 import { NewVersion, REPO, versionHandlers } from './new-version.ts'
@@ -2742,20 +2742,16 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     if (Array.isArray(runs) && runs.some(going)) return true
     return reviews.list().reviews.some((item) => item.state === 'preparing' || item.assessment?.state === 'queued' || item.assessment?.state === 'running')
   }
-  const reload = setInterval(() => {
-    let quiet = false
-    try {
-      quiet = !busy()
-    } catch {
-      // Whether anything runs could not be told just now: it is asked again next time.
-    }
-    const code = hostCode(startedAt)
-    if (!shouldRestart({ ...code, kept, busy: !quiet, now: Date.now() }) || !speech.retire()) return
-    log(`Restarting to load newer code: ${code.changed} of this host's files changed, and nothing is running.`)
-    clearInterval(reload)
-    process.kill(process.pid, 'SIGTERM')
-  }, 20_000)
-  reload.unref()
+  const stopCodeReload = startCodeReload({
+    kept,
+    busy,
+    scan: () => hostCode(startedAt),
+    retire: () => speech.retire(),
+    restart: (code) => {
+      log(`Restarting to load newer code: ${code.changed} of this host's files changed, and nothing is running.`)
+      process.kill(process.pid, 'SIGTERM')
+    },
+  })
 
   if (options.remoteRelay) void options.remoteRelay.start().catch(() => log('Remote voice relay unavailable'))
   let closing: Promise<void> | null = null
@@ -2766,6 +2762,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     url: socketUrl(server.port),
     close: () => {
       closing ??= (async () => {
+        stopCodeReload()
         shutdown=true;process.off('SIGCONT',resumeRemote);syncRemoteOwner=undefined;stopRelay();remoteOwner=null
         options.remoteRelay?.close()
         uiDrive.close()

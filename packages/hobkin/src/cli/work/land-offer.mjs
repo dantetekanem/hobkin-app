@@ -1,6 +1,6 @@
 import { learningEnabled } from '../config.mjs';
 import { answerDecision, lastFiledAt, openDecisions } from '../decisions.mjs';
-import { weighedRows } from './reads.mjs';
+import { offerCandidates, weighedRows } from './reads.mjs';
 import { paths, readItems, readJson } from './store.mjs';
 
 const QUIET_HOURS_MS = 2 * 3600000;
@@ -107,16 +107,31 @@ const rowKeysIn = answerTo => offeredIn(answerTo).map(({ item }) => `${answerTo.
 
 const askedNow = root => new Set(openDecisions(root).flatMap(({ answerTo }) => (answerTo?.kind === 'merge' ? rowKeysIn(answerTo) : [])));
 
-const isHeld = ({ offerHeldUntil }, now) => Date.parse(offerHeldUntil ?? '') > now;
+function unasked(root, rows) {
+  const eligible = rows.filter(({ offer }) => offer?.offerable);
+  if (!eligible.length) return [];
+  const asked = askedNow(root);
+  return eligible.filter(({ row }) => !asked.has(`${row.slug}:${row.item}`));
+}
+
+function opensAt({ item }) {
+  const until = Date.parse(item.offerHeldUntil ?? '');
+  return Number.isNaN(until) ? -Infinity : until;
+}
+
+/** Only the earliest time can leave the dashboard read. The actual offer always checks the current files again. */
+export function firstOfferAt(root) {
+  let first = Infinity;
+  for (const entry of unasked(root, weighedRows(root))) first = Math.min(first, opensAt(entry));
+  return first;
+}
 
 const signalOf = (root, slug) => readJson(paths(root, slug).signals, {}).signal ?? 0;
 
 /** What could be offered now, best first, leaving out what is already asked or held. With learning off nothing is judged, so only the plain question goes. */
 export function offerDecisions(root, now = Date.now()) {
   if (!learningEnabled(root)) return [];
-  const asked = askedNow(root);
-  const isAsked = ({ slug, item }) => asked.has(`${slug}:${item}`);
-  const offered = weighedRows(root, now).filter(({ row, item, offer }) => offer?.offerable && !isAsked(row) && !isHeld(item, now));
+  const offered = unasked(root, offerCandidates(root, now)).filter(entry => opensAt(entry) <= now);
   return alike(offered).map(group => {
     const signal = signalOf(root, group[0].row.slug);
     return group.length > 1 ? sharedOffer(group, signal) : singleOffer(group[0], signal);
@@ -154,7 +169,7 @@ const offerRow = ({ row: { slug, project, item, title }, offer: { pattern, tier,
 /** `hobkin work offers`: what qualifies and why the rest does not, reading only. */
 export function offersView(root, now = Date.now()) {
   if (!learningEnabled(root)) return { learning: false, offers: [], rest: [] };
-  const rows = weighedRows(root, now).filter(({ row }) => row.gap !== 'yours');
+  const rows = offerCandidates(root, now).filter(({ row }) => row.gap !== 'yours');
   return {
     learning: true,
     offers: rows.filter(({ offer }) => offer.offerable).map(offerRow),

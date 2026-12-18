@@ -1,21 +1,23 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { createReviewAgain, NOTHING_CHANGED } from '../src/features/work/review-row-actions.ts'
+import { onAnyReviewStarted } from '../src/features/work/review-started.ts'
 
 /** A host that records what it was asked, and the list hears each review started. */
-function fakeHost() {
+function fakeHost(t: TestContext) {
   const asked: { name: string; args: unknown }[] = []
   let started = 0
   const command = async (name: string, args: unknown) => {
     asked.push({ name, args })
     return {}
   }
-  return { asked, command, started: () => (started += 1), count: () => started }
+  t.after(onAnyReviewStarted(() => { started += 1 }))
+  return { asked, command, count: () => started }
 }
 
-test('Review again with nothing changed since the review says what it costs first, and builds it on the second press', async () => {
-  const host = fakeHost()
-  const again = createReviewAgain({ id: 'change:shop:carried', unchanged: true, command: host.command, started: host.started })
+test('Review again with nothing changed since the review says what it costs first, and builds it on the second press', async (t) => {
+  const host = fakeHost(t)
+  const again = createReviewAgain({ id: 'change:shop:carried', unchanged: true, command: host.command })
 
   await again.press()
   assert.deepEqual(again.getState(), { armed: true, busy: false, error: null })
@@ -31,21 +33,22 @@ test('Review again with nothing changed since the review says what it costs firs
   again.cancel()
 })
 
-test('Review again on a change that moved, or a review that stopped, builds it on the first press; Review now builds a waiting one', async () => {
-  const host = fakeHost()
-  const moved = createReviewAgain({ id: 'change:shop:old', unchanged: false, command: host.command, started: host.started })
+test('Review again on a change that moved, or a review that stopped, builds it on the first press; Review now builds a waiting one', async (t) => {
+  const host = fakeHost(t)
+  const moved = createReviewAgain({ id: 'change:shop:old', unchanged: false, command: host.command })
   await moved.press()
   assert.deepEqual(host.asked, [{ name: 'review.prepare', args: { id: 'change:shop:old', refresh: true } }])
 
-  const now = createReviewAgain({ id: 'change:shop:w1', unchanged: false, now: true, command: host.command, started: host.started })
+  const now = createReviewAgain({ id: 'change:shop:w1', unchanged: false, now: true, command: host.command })
   await now.press()
   assert.deepEqual(host.asked.at(-1), { name: 'review.prepare', args: { id: 'change:shop:w1' } })
   assert.equal(host.count(), 2)
 })
 
-test('a host that says nothing changed builds nothing on the first ask: its words are said, and the next press asks again and builds', async () => {
+test('a host that says nothing changed builds nothing on the first ask: its words are said, and the next press asks again and builds', async (t) => {
   const asked: unknown[] = []
   let started = 0
+  t.after(onAnyReviewStarted(() => { started += 1 }))
   const why = 'Nothing changed since this review, so it was not built: it costs a whole review. Ask again to build it.'
   const again = createReviewAgain({
     id: 'change:shop:c33e10',
@@ -54,7 +57,6 @@ test('a host that says nothing changed builds nothing on the first ask: its word
       asked.push(args)
       return asked.length === 1 ? { again: { why } } : {}
     },
-    started: () => (started += 1),
   })
 
   await again.press()
@@ -76,12 +78,11 @@ test('a press the host refuses says why, and Escape takes back the one that wait
     command: async () => {
       throw new Error('The review tree is busy.')
     },
-    started: () => {},
   })
   await refusing.press()
   assert.equal(refusing.getState().error, 'The review tree is busy.')
 
-  const waiting = createReviewAgain({ id: 'change:shop:carried', unchanged: true, command: async () => ({}), started: () => {} })
+  const waiting = createReviewAgain({ id: 'change:shop:carried', unchanged: true, command: async () => ({}) })
   await waiting.press()
   waiting.cancel()
   assert.equal(waiting.getState().armed, false)

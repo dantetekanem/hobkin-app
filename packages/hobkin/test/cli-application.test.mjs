@@ -1459,8 +1459,8 @@ for (const status of ['completed', 'failed', 'interrupted']) {
       const h = fixture(t);
       const app = await h.openApp({ intervalMs: 60000 });
       t.after(() => app.close());
-      clearTimeout(app.refreshTimer);
-      app.refreshTimer = null;
+      app.background.cancel('dashboard');
+      app.background.cancel('activity');
       app.requestRefresh = () => {}; // Keep the terminal events in one projection, independent of timer timing.
       const published = [];
       app.onChange = view => published.push(view);

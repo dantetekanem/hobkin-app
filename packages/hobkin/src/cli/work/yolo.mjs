@@ -4,6 +4,7 @@ import { triggerRow } from './controls.mjs';
 import { readMachines } from './machines.mjs';
 import { nameOf } from './names.mjs';
 import { offlineProof } from './offline-readiness.mjs';
+import { oneRead, readOnce } from './one-read.mjs';
 import { machinesLookDue } from './plan.mjs';
 import { mainFacts, readRuns, specName } from './proofs.mjs';
 import { chosenProjects, fileItem, isGoal, ownerView, paths, pickNow, putBackInQueue, readItems, readJson, readKeptJson, readMode, runnableStates, skipInQueue, updateItem, workName, writeMode } from './store.mjs';
@@ -222,7 +223,10 @@ export function holdProject(root, slug, { item, title }, now = Date.now()) {
 const mainSpecs = (root, slug) => readUnmerged(root).projects[slug]?.models?.specs ?? [];
 
 /** What hobkin's latest run of each TLA+ spec on the project's default branch says of it, as the last survey found them there. */
-export const mainModels = (root, slug) => mainFacts(readRuns(root), { slug, specs: mainSpecs(root, slug) });
+export const mainModels = (root, slug) => readOnce(`mainModels:${root}:${slug}`, () => {
+  const specs = mainSpecs(root, slug);
+  return specs.length ? mainFacts(readRuns(root), { slug, specs }) : [];
+});
 
 // The part of the bar each switch lets go of. The others are improvements and never hold anything back.
 const BAR_RULES = { tests: 'testsPass', rollback: 'wayBackKnown', models: 'noModelBreaks' };
@@ -273,6 +277,10 @@ function needsOf(record, parts, rules) {
  * on the default branch yet, so it counts once that branch lands.
  */
 export function readinessOf(root, slug) {
+  return oneRead(() => readReadiness(root, slug));
+}
+
+function readReadiness(root, slug) {
   const record = readKeptJson(readinessFile(root, slug), null);
   const items = readItems(root, slug);
   const own = items.find(({ key }) => key === READY_KEY) ?? null;
@@ -312,6 +320,10 @@ function workOf(item, running) {
  * to its branch, when its readiness was last recorded, what hobkin's runs say of its models on the default branch, and its own switch as `on`.
  */
 export function yoloView(root) {
+  return oneRead(() => readYoloView(root));
+}
+
+function readYoloView(root) {
   const { running } = ownerView(root);
   const mode = readMode(root);
   const projects = chosenProjects(root).filter(project => !isGoal(project)).map(project => {

@@ -52,21 +52,22 @@ function cardSources(root, hidden) {
   };
 }
 
+function waitingInputs(root, now, hidden = new Set(readDismissedActionIds(root))) {
+  return { ...cardSources(root, hidden), ready: readyAndPulls(root), launches: launchesIn(root), now };
+}
+
 function pendingInputs(root, now) {
   const hidden = new Set(readDismissedActionIds(root));
   return {
-    ...cardSources(root, hidden),
-    ready: readyAndPulls(root),
+    ...waitingInputs(root, now, hidden),
     decisions: openDecisions(root).filter(({ id }) => !hidden.has(id)),
-    launches: launchesIn(root),
     // What the desk holds for the next digest (075 S4), so nothing it held is out of sight.
     held: readHeld(root),
-    now,
   };
 }
 
 /** Native pending retains the broader Work queue but omits the same dismissed cards. */
-export const readPending = (requestedRoot, { now = Date.now() } = {}) => pendingCard(pendingInputs(resolveDataRoot(requestedRoot), now));
+export const readPending = (requestedRoot, { now = Date.now() } = {}) => pendingCard(oneRead(() => pendingInputs(resolveDataRoot(requestedRoot), now)));
 
 const visibleDecisions = (root, hidden) => waitingDecisions(root).filter(({ id }) => !hidden.has(id));
 
@@ -90,7 +91,7 @@ export function readActionDecisions(requestedRoot) {
 /** The dashboard's generated waiting rows, including Work rows that aren't desktop Action Items. */
 export function readWaiting(requestedRoot, { now = Date.now() } = {}) {
   const root = resolveDataRoot(requestedRoot);
-  return waitingRows(oneRead(() => pendingInputs(root, now)));
+  return waitingRows(oneRead(() => waitingInputs(root, now)));
 }
 
 const PROJECT_CHOICES = [

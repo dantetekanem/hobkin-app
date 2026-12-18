@@ -86,7 +86,7 @@ function againOf(answer: unknown): string | null {
  * the next press; `unchanged` makes the row ask first by itself, for one with no host to ask. Each waits ten seconds for
  * its second press, as the row's other confirms do. `started` hears that the host took it, so the list is read again.
  */
-export function createReviewAgain({ id, unchanged, now = false, command, started }: { id: string; unchanged: boolean; now?: boolean; command: BuildCommand; started: () => void }) {
+export function createReviewAgain({ id, unchanged, now = false, command }: { id: string; unchanged: boolean; now?: boolean; command: BuildCommand }) {
   const store = createStore<{ armed: boolean; busy: boolean; error: string | null }>(() => ({ armed: false, busy: false, error: null }))
   let waiting: ReturnType<typeof setTimeout> | undefined
   /** What the host said when it built nothing, while the row waits for the second press. */
@@ -111,10 +111,9 @@ export function createReviewAgain({ id, unchanged, now = false, command, started
     store.setState({ armed: false, busy: true, error: null })
     try {
       const answer = await command('review.prepare', now ? { id } : { id, refresh: true })
-      reviewStarted(id)
       const nothingBuilt = armed ? null : againOf(answer)
       if (nothingBuilt) arm(nothingBuilt)
-      else started()
+      else reviewStarted(id)
     } catch (error) {
       store.setState({ error: messageOf(error) })
     } finally {

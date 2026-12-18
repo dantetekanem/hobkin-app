@@ -19,6 +19,7 @@ export const TELL_MAX = 4096;
 
 const TOKEN = /^[0-9a-f]{32}$/;
 const REQUEST = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/;
+export const isRequestFile = name => REQUEST.test(name);
 const ANSWER = '.answer.json';
 // What a write or a take leaves for a moment: `<id>.json.tmp`, `<id>.answer.json.tmp` and `<id>.json.taken`.
 const PASSING = /\.json\.(tmp|taken)$/;
@@ -211,7 +212,7 @@ export function takeRequests(root, name, now = Date.now()) {
       const entry = lstatSync(path);
       if (name.endsWith(ANSWER) || PASSING.test(name)) {
         if (!entry.isDirectory() && now - entry.mtimeMs > STALE_MS) rmSync(path, { force: true });
-      } else if (REQUEST.test(name)) {
+      } else if (isRequestFile(name)) {
         if (entry.isFile()) {
           const request = take(path, name);
           if (request) taken.push(request);

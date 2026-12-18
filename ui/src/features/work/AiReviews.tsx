@@ -220,13 +220,10 @@ const sampleBuild = async () => {
  * within ten seconds: a live host says it, in its own words, and the sample's row says it by itself. The button keeps
  * its width while it asks, so nothing beside it moves. It says so while the host is asked, and why when it refuses.
  */
-function useReviewAgain(row: ReviewRow, live: boolean, onAgain: () => void) {
+function useReviewAgain(row: ReviewRow, live: boolean) {
   const { word, now } = buildButton(row)
   // A live host decides whether anything changed; only a row with no host to ask checks by itself.
   const unchanged = !live && !now && nothingChanged(row)
-  // Read when the host took it, so a list that reads itself again with a new function never starts this over.
-  const started = useRef(onAgain)
-  started.current = onAgain
   const again = useMemo(
     () =>
       createReviewAgain({
@@ -234,7 +231,6 @@ function useReviewAgain(row: ReviewRow, live: boolean, onAgain: () => void) {
         unchanged,
         now,
         command: live ? (name, args) => runCommand(name, args) : sampleBuild,
-        started: () => started.current(),
       }),
     [row.item.id, unchanged, now, live],
   )
@@ -435,7 +431,7 @@ function Card({ row, live, onAgain, line, at = null }: { row: ReviewRow; live: b
   const recorded = item.kind === 'pull' ? peopleOfOwner(item.owner) : null
   const people = answered ?? recorded
   const again = canReviewAgain(row)
-  const control = useReviewAgain(row, live, onAgain)
+  const control = useReviewAgain(row, live)
   const stopping = useStop(item.id, live, onAgain)
   const rowControls = useRowActions(row, live, onAgain)
   const stopsHere = !again && !item.waiting

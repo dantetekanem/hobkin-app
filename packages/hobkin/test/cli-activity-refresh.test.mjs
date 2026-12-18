@@ -57,6 +57,60 @@ test('a full refresh takes precedence over streamed activity in either order', a
   assert.equal(h.projects(), 2);
 });
 
+test('an immediate read consumes the queued dashboard without sending a stray activity update', async t => {
+  const h = fixture(t);
+  h.app.requestRefresh(true);
+  h.app.requestRefresh();
+  await h.app.refresh();
+  await h.flush();
+  assert.equal(h.projects(), 1);
+  assert.equal(h.published.length, 0);
+});
+
+test('a burst during projection leaves only the latest Work hint, even when its timer comes due', async t => {
+  const h = fixture(t);
+  const release = Promise.withResolvers();
+  const reads = [];
+  h.app.project = async work => { reads.push(work); if (reads.length === 1) await release.promise; };
+  const first = h.app.refresh();
+  for (let id = 1; id <= 100; id++) h.app.requestRefresh(false, { id });
+  t.mock.timers.tick(50);
+  assert.deepEqual(reads, [null]);
+  release.resolve();
+  await first;
+  await h.flush();
+  assert.deepEqual(reads, [null, { id: 100 }]);
+});
+
+test('the shell watcher and the runner share a single mail drain, not the messages inside it', async t => {
+  const h = fixture(t);
+  const gate = Promise.withResolvers();
+  const messages = [];
+  const files = ['one'];
+  const name = '5e3ed4a0-a4e4-46c5-8e76-ee365681e750.json';
+  let calls = 0;
+  h.app.hobkins = { async tick() {
+    calls++;
+    messages.push(...files.splice(0));
+    if (calls === 1) await gate.promise;
+  } };
+  for (const suffix of ['.tmp', '.taken', '.answer.json']) h.app.tellChanged(name + suffix);
+  await h.flush();
+  assert.equal(calls, 0);
+  h.app.tellChanged(name);
+  const first = h.app.drainMail();
+  files.push('two', 'three');
+  for (let i = 0; i < 30; i++) h.app.tellChanged(name);
+  h.app.tellChanged(null);
+  t.mock.timers.tick(5);
+  assert.equal(calls, 1);
+  gate.resolve();
+  await first;
+  await h.flush();
+  assert.deepEqual(messages, ['one', 'two', 'three']);
+  assert.equal(calls, 2);
+});
+
 test('a full refresh requested during projection still gets its follow-up', async t => {
   const h = fixture(t);
   const release = Promise.withResolvers();

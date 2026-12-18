@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,6 +7,8 @@ import { test } from 'node:test';
 import { HobkinApplication } from '../src/cli/application.mjs';
 import { initialize } from '../src/cli/config.mjs';
 import { fileDecision } from '../src/cli/decisions.mjs';
+import { IdleWorkRefresh } from '../src/cli/work/idle-refresh.mjs';
+import { planWork } from '../src/cli/work/plan.mjs';
 import { chooseProject, fileItem, writeMode } from '../src/cli/work/store.mjs';
 import { repository } from './helpers/work-fixture.mjs';
 
@@ -43,6 +46,101 @@ function fixture(t) {
   const grow = () => { running[0].tokens += 1500; running[0].cached += 40000; };
   return { root, app, running, published, tick, grow };
 }
+
+function idle(t, random = () => 0) {
+  const h = fixture(t);
+  writeMode(h.root, { enabled: false });
+  h.running.pop();
+  const listeners = new Map();
+  const watch = (path, options, changed) => {
+    assert.equal(options.recursive, true);
+    const handle = Object.assign(new EventEmitter(), {
+      changed, unref() {}, close() { listeners.delete(path); },
+    });
+    listeners.set(path, handle);
+    return handle;
+  };
+  const refresh = new IdleWorkRefresh(h.root, { watch, random });
+  h.app.idleWork = refresh;
+  t.after(() => refresh.close());
+  let plans = 0;
+  h.app.director.planWork = (...args) => { plans += 1; return planWork(...args); };
+  return { ...h, refresh, listeners, watcher: folder => listeners.get(join(h.root, folder)), plans: () => plans };
+}
+
+test('idle Work coalesces file events, ignores proof chatter and never holds up actions, jobs or decisions', async t => {
+  const h = idle(t);
+  await h.tick(0);
+  for (let i = 0; i < 5; i++) await h.tick();
+  assert.equal(h.plans(), 1);
+  h.watcher('proofs').changed('change', 'run/events.jsonl');
+  await h.tick();
+  assert.equal(h.plans(), 1);
+  h.watcher('proofs').changed('rename', 'run/result.json');
+  h.watcher('proofs').changed('change', 'run/result.json');
+  await h.tick();
+  assert.equal(h.plans(), 2);
+  fileItem(h.root, 'api', { key: 'added', kind: 'fix', title: 'Added', brief: 'From the CLI.' });
+  h.watcher('work').changed('change', 'api/items.jsonl');
+  assert.equal(await h.tick(), 2, 'external work appears on the next tick');
+  fileDecision(h.root, { from: 'work', question: 'Merge?', choices: [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }] }, NOW);
+  assert.equal(await h.tick(), 3, 'a decision does not wait for a file event');
+  assert.equal(h.plans(), 4);
+  h.running.push({ id: 'finishing', slug: 'api', lane: 'do', startedAt: new Date(NOW).toISOString() });
+  await h.tick();
+  await h.tick();
+  h.running.pop();
+  await h.tick();
+  assert.equal(h.plans(), 7, 'a job still finishing after Work was switched off and its final refresh');
+  writeMode(h.root, { enabled: true });
+  await h.tick();
+  await h.tick();
+  assert.equal(h.plans(), 9, 'enabled Work always runs its normal plan');
+});
+
+test('idle deadlines are sampled once per successful look, not pushed ahead each second', t => {
+  const samples = [0, 0.99, 0.5];
+  const h = idle(t, () => samples.shift());
+  let reads = 0;
+  const look = now => h.refresh.read(now, 'same', () => ++reads === 1 ? 5000 : Infinity);
+  assert.equal(look(0), 5000);
+  assert.equal(look(14_999), 5000, 'a real offer may become due during an idle interval');
+  assert.equal(look(15_000), Infinity);
+  look(59_999);
+  assert.equal(reads, 2);
+  look(60_000);
+  assert.equal(reads, 3);
+  assert.deepEqual(samples, []);
+});
+
+test('lost watchers fall back to short random checks, recover and close without retaining a failed look', t => {
+  const h = idle(t);
+  let reads = 0;
+  const look = now => h.refresh.read(now, 'same', () => { reads += 1; return 0; });
+  look(0);
+  const first = h.watcher('proofs');
+  first.emit('error', Error('events lost'));
+  look(1);
+  assert.equal(reads, 2);
+  assert.notEqual(h.watcher('proofs'), first);
+  h.watcher('work').changed('rename', null);
+  assert.throws(() => h.refresh.read(2, 'same', () => { throw Error('busy'); }), /busy/);
+  look(3);
+  look(1);
+  assert.equal(reads, 4, 'retry after failure or a backwards clock');
+  h.refresh.close();
+  assert.equal(h.listeners.size, 0);
+  first.changed('rename', 'late/result.json');
+  assert.equal(look(50_000), Infinity);
+  assert.equal(reads, 4, 'closing cannot arm another watch or scan');
+
+  let tries = 0;
+  const failed = new IdleWorkRefresh(h.root, { watch() { tries++; throw Error('no watch'); }, random: () => 0 });
+  t.after(() => failed.close());
+  for (const now of [0, 1000, 4999, 5000]) failed.read(now, 'same', () => { reads++; return Infinity; });
+  assert.equal(reads, 6);
+  assert.equal(tries, 4, 'retry both folders only when due');
+});
 
 test('a tick where only a work session grew publishes its tokens and rebuilds nothing', async t => {
   const h = fixture(t);

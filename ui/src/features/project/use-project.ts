@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { runningAgents } from '@/app/running-agents.ts'
 import { listedAgents } from '@/features/hobkins/list.ts'
 import { useSettings } from '@/features/settings/store.ts'
-import { followReviewList } from '@/features/work/review-list-follow.ts'
+import { followReviewList, reviewListOwner } from '@/features/work/review-list-follow.ts'
 import { SAMPLE_REVIEW_LIST } from '@/features/work/sample-reviews.ts'
 import { keepEachEqual, sameAgentsQuietly } from '@/lib/host/frame.ts'
 import { runCommand, useHasHost, useHost, useListHostKept } from '@/lib/host/index.ts'
@@ -35,30 +35,31 @@ export function useProjectAgents(slug: string): AgentRow[] {
  * only when what this project's part of the list says changed, not on every read of it. Without a host, the sample's.
  */
 export function useProjectReviews(live: boolean, slug: string): ProjectReviews | null {
-  const home = useHost((state) => state.home)
-  const [held, setHeld] = useState<{ home: string | null; slug: string; said: string; reviews: ProjectReviews } | null>(null)
+  const owner = reviewListOwner(useHost((state) => state.home), useHost((state) => state.epoch))
+  const [held, setHeld] = useState<{ owner: string; slug: string; said: string; reviews: ProjectReviews } | null>(null)
 
   useEffect(() => {
     if (!live) return
     const follow = followReviewList({
-      run: () => runCommand('review.list'),
+      owner,
+      fast: true,
       onList: (list) => {
         const reviews = reviewsOf(list, slug)
         const said = JSON.stringify(reviews)
         setHeld((before) => {
-          const sameAsBefore = before?.home === home && before.slug === slug && before.said === said
-          return sameAsBefore ? before : { home, slug, said, reviews }
+          const sameAsBefore = before?.owner === owner && before.slug === slug && before.said === said
+          return sameAsBefore ? before : { owner, slug, said, reviews }
         })
       },
       // What was read before stays, and the next turn asks again.
       onError: () => {},
     })
     return () => follow.stop()
-  }, [live, home, slug])
+  }, [live, owner, slug])
 
   const sample = useMemo(() => (live ? null : reviewsOf(SAMPLE_REVIEW_LIST, slug)), [live, slug])
-  // What was read for another host or another project is not this page's.
-  const followed = held && held.home === home && held.slug === slug ? held.reviews : null
+  // What was read for another connection or another project is not this page's.
+  const followed = held && held.owner === owner && held.slug === slug ? held.reviews : null
   return sample ?? followed
 }
 

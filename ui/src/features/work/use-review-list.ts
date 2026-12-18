@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReviewList } from '#shared/review/status.ts'
-import { runCommand, useHost } from '@/lib/host/index.ts'
-import { followReviewList, type ReviewListFollow } from './review-list-follow.ts'
+import { useHost } from '@/lib/host/index.ts'
+import { followReviewList, reviewListOwner, type ReviewListFollow } from './review-list-follow.ts'
 import { SAMPLE_REVIEW_LIST } from './sample-reviews.ts'
 
 export interface ReviewListView {
@@ -27,9 +27,10 @@ const SAMPLE: Shown = { list: SAMPLE_REVIEW_LIST, reading: false, error: null }
  * Every AI review the host knows, followed while the screen is open (`review-list-follow.ts`), and asked anew from
  * another host. Without a host, the sample.
  */
-export function useReviewList(live: boolean, { keepLast = false } = {}): ReviewListView {
+export function useReviewList(live: boolean, { keepLast = false, fast = true } = {}): ReviewListView {
   const home = useHost((state) => state.home)
   const epoch = useHost((state) => state.epoch)
+  const disconnected = useHost((state) => state.link === 'lost')
   const [view, setView] = useState<HostRead | null>(null)
   const retained = keepLast && lastWorkList?.home === home && lastWorkList?.epoch === epoch ? lastWorkList.list : null
   const following = useRef<ReviewListFollow | null>(null)
@@ -43,7 +44,8 @@ export function useReviewList(live: boolean, { keepLast = false } = {}): ReviewL
     setView(null)
     if (!live) return
     const follow = followReviewList({
-      run: () => runCommand('review.list'),
+      owner: reviewListOwner(home, epoch),
+      fast: false,
       onList: (list) => {
         if (keepLast && home !== null) lastWorkList = { home, epoch, list }
         setView({ home, epoch, list, reading: false, error: null })
@@ -57,7 +59,12 @@ export function useReviewList(live: boolean, { keepLast = false } = {}): ReviewL
     }
   }, [live, home, epoch, keepLast])
 
+  useEffect(() => following.current?.setFast(fast), [fast, live, home, epoch, keepLast])
+
   if (!live) return { ...SAMPLE, refresh }
   const current = view?.home === home && view?.epoch === epoch ? view : null
-  return { list: current?.list ?? retained, reading: current?.reading ?? true, error: current?.error ?? null, refresh }
+  const list = current?.list ?? retained
+  // Keep the last rows on screen, but do not advertise them as fresh while the source is paused on disconnect.
+  if (disconnected) return { list, reading: false, error: 'Disconnected from hobkin.', refresh }
+  return { list, reading: current?.reading ?? true, error: current?.error ?? null, refresh }
 }

@@ -4,10 +4,12 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { HobkinApplication } from '../src/cli/application.mjs';
 import { initialize, setLearning } from '../src/cli/config.mjs';
 import { fileDecision, markShown, openDecisions } from '../src/cli/decisions.mjs';
 import { runWorkCommand } from '../src/cli/work/commands.mjs';
 import { answerOffer, askAgent, declineItem, mergeItem } from '../src/cli/work/controls.mjs';
+import { IdleWorkRefresh } from '../src/cli/work/idle-refresh.mjs';
 import { LandOffers, lastOfferAt, offerDecisions, offersView, retireOffers } from '../src/cli/work/land-offer.mjs';
 import { offerFor } from '../src/cli/work/patterns.mjs';
 import { readTrackRecords, readyItems } from '../src/cli/work/reads.mjs';
@@ -156,6 +158,48 @@ const seesRequests = h => {
   mkdirSync(paths(h.root, 'api').directory, { recursive: true });
   writeFileSync(paths(h.root, 'api').signals, JSON.stringify({ signal: 3 }));
 };
+
+test('each Work tick flags potential offers even without a screen change, and stops when none qualify', async t => {
+  const h = workspace(t);
+  const app = new HobkinApplication();
+  Object.assign(app, {
+    now: () => NOW, runtime: { directory: h.root }, moods: { notice() {} }, learner: { enabled: () => false },
+    director: { tick() {}, outlook: () => ({ now: NOW }) }, requestRefresh() {},
+  });
+  assert.equal(await app.tickWork(), false);
+  history(h);
+  qualifying(h, 'cashback');
+  await survey(h);
+  assert.equal(await app.tickWork(), true);
+  assert.equal(await app.tickWork(), true, 'the two-hour quiet period can expire on an unchanged tick');
+  setLearning(h.root, false);
+  assert.equal(await app.tickWork(), false);
+});
+
+test('an idle tick skips held and already asked branches but notices a hold expiring between dashboard reads', async t => {
+  const h = workspace(t);
+  history(h);
+  qualifying(h, 'later', { offerHeldUntil: iso(NOW + HOUR) });
+  qualifying(h, 'first', { offerHeldUntil: iso(NOW + 2000) });
+  await survey(h);
+  let now = NOW;
+  const app = new HobkinApplication();
+  Object.assign(app, {
+    now: () => now, runtime: { directory: h.root }, moods: { notice() {} }, learner: { enabled: () => false },
+    director: { tick() {}, outlook: () => ({ now }) }, requestRefresh() {},
+    idleWork: new IdleWorkRefresh(h.root, { watch() { throw Error('no events'); } }),
+  });
+  t.after(() => app.idleWork.close());
+  assert.equal(await app.tickWork(), false);
+  now += 1999;
+  assert.equal(await app.tickWork(), false);
+  now += 1;
+  assert.equal(await app.tickWork(), true);
+  const [offer] = offerDecisions(h.root, now);
+  fileDecision(h.root, offer, now);
+  assert.equal(await app.tickWork(), false, 'already asked; do not rank it again on each idle tick');
+  assert.equal(app.workReadCount, 2, 'only the first tick and the new decision read Work');
+});
 
 test('a branch like one that held gets an offer with counts, one named risk and the harmless choice first', async t => {
   const h = workspace(t);

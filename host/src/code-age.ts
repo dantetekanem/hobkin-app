@@ -80,6 +80,68 @@ export function shouldRestart({ changed, newestAt, kept, busy, now }: { changed:
   return now - Date.parse(newestAt) >= SETTLED_MS
 }
 
+interface CodeReload {
+  kept: boolean
+  busy(): boolean
+  scan(): HostCode
+  retire(): boolean
+  restart(code: HostCode): void
+}
+
+type ScheduleReload = (check: () => void, delay: number) => () => void
+
+const scheduleReload: ScheduleReload = (check, delay) => {
+  const timer = setTimeout(check, delay)
+  timer.unref()
+  return () => clearTimeout(timer)
+}
+
+/** Poll only for an app-kept host. The busy checks, scan, speech hold and signal stay synchronous. */
+export function startCodeReload({ kept, busy, scan, retire, restart }: CodeReload, schedule = scheduleReload): () => void {
+  if (!kept) return () => {}
+
+  let stopped = false
+  let cancel: (() => void) | undefined
+  const stop = () => {
+    stopped = true
+    cancel?.()
+    cancel = undefined
+  }
+  const quiet = () => {
+    if (stopped) return false
+    try {
+      const idle = !busy()
+      return idle && !stopped
+    } catch {
+      // If we cannot tell whether something is running, try again later without scanning or restarting.
+      return false
+    }
+  }
+  const check = () => {
+    if (!quiet()) return
+    let code: HostCode
+    try {
+      code = scan()
+    } catch {
+      // A failed scan is not evidence that the files have settled.
+      return
+    }
+    if (!shouldRestart({ ...code, kept, busy: false, now: Date.now() }) || !quiet() || !retire()) return
+    stop()
+    restart(code)
+  }
+  const arm = () => {
+    // Spread checks across hosts; this delay never shortens the independent one-minute settle requirement.
+    cancel = schedule(() => {
+      cancel = undefined
+      check()
+      if (!stopped) arm()
+    }, 20_000 + Math.floor(Math.random() * 5_000))
+  }
+  arm()
+  return stop
+}
+
 /** Whether the app started this host and will start another when it ends: the app's own process is its parent. */
 export function keptByApp(parentCommand: string): boolean {
   return /(^|\/)hobkin(\.app\/|$|\s)/.test(parentCommand.trim()) || /target\/(debug|release)\/hobkin\b/.test(parentCommand)

@@ -6,7 +6,7 @@ import { scoresOf } from './classified.mjs';
 import { forecastWork } from './forecast.mjs';
 import { knownSoFar, launchSince, openLaunches } from './launches.mjs';
 import { findItem, findProject, nameOf } from './names.mjs';
-import { readOnce } from './one-read.mjs';
+import { oneRead, readOnce } from './one-read.mjs';
 import { offerFor, trackRecords } from './patterns.mjs';
 import { canStart, itemGrade, planWork, queuedReviewOnly, rowWait, withPending } from './plan.mjs';
 import { GRADED_BY, gradesMatch } from './review-grades.mjs';
@@ -272,20 +272,25 @@ function aboutOf(file, summary) {
   return summary ? oneLine(summary, LONGEST_ABOUT) : null;
 }
 
-function readyRow(root, project, item, items, openUnits = []) {
+function readyRow(root, project, item, items, openUnits = [], { offersOnly = false } = {}) {
   const { id, title, branch = null, summary = null, left = null, proof = null, updatedAt = null, quality = null, notices = null, launch = null } = item;
   const unit = openUnits.find(({ branch: name }) => name === branch) ?? {};
   const { behind = null, conflict = null, size = null, safety = null, onlyDocs = false, landedOn = null, sha = null } = unit;
+  const stack = stackPlaces(items, openUnits).get(branch) ?? null;
+  // Offers use the same ordering and stack rules as Work, but never display a review, description or model results.
+  const ranked = {
+    slug: project.slug, project: nameOf(project), item: id, title,
+    at: updatedAt, conflict, size, safety,
+    quality: quality && { rating: quality.rating, reason: quality.reason, stale: !scoresHoldAt(quality.head, unit) },
+    gap: gapOf(item, unit, items, stack),
+  };
+  if (offersOnly) return ranked;
+
   const models = changeModels(root, project.slug, unit);
   const localChange = unit.kind === 'branch' && unit.sha && !unit.landedOn
     && !unit.pullsUnknown && !unit.readFailed && unit.homeActionable !== false;
-  // Where it stands among the finished branches built on each other, or null when none is under or over it.
-  const stack = stackPlaces(items, openUnits).get(branch) ?? null;
   return {
-    slug: project.slug,
-    project: nameOf(project),
-    item: id,
-    title,
+    ...ranked,
     // How much the work matters, as the queue ranks it, without what earlier tries took off.
     grade: itemGrade(project, { ...item, attempts: 0 }),
     kind: item.kind ?? null,
@@ -297,12 +302,7 @@ function readyRow(root, project, item, items, openUnits = []) {
     left: leftForTheUser(item) ? left : null,
     attentionKind: attentionKind(item),
     waitsForTheYes: leftForTheUser(item) && waitsOnlyForTheYes(item),
-    at: updatedAt,
     behind,
-    conflict,
-    size,
-    safety,
-    quality: quality && { rating: quality.rating, reason: quality.reason, stale: !scoresHoldAt(quality.head, unit) },
     // Native review grades belong to one pending range. Older run scores remain separately attributed.
     review: item.review && (item.review.by !== GRADED_BY || gradesMatch(item.review, unit, stack)) ? { ...scoresOf(item.review, models), base: item.review.base ?? null, stale: !scoresHoldAt(item.review.head, unit) } : null,
     // Keep old native evidence separate: it never feeds rate, merge choices or readiness.
@@ -314,7 +314,6 @@ function readyRow(root, project, item, items, openUnits = []) {
     onlyDocs,
     landedOn,
     homeActionable: !item.closedPr && !item.closedByUser && (item.kind === 'yours' || Boolean(localChange)),
-    gap: gapOf(item, unit, items, stack),
     stack,
     holds: stackedBeneath(unit, openUnits).length,
     described: existsSync(prFile(root, project.slug, id)),
@@ -351,9 +350,9 @@ const likeOf = ({ precedent }, slug) => precedent && {
   ...(precedent.slug === slug ? {} : { from: precedent.slug }),
 };
 
-function weighedRow({ root, project, item, items, units, records }) {
+function weighedRow({ root, project, item, items, units, records, offersOnly }) {
   const { slug } = project;
-  const row = readyRow(root, project, item, items, units);
+  const row = readyRow(root, project, item, items, units, { offersOnly });
   const unit = units.find(({ branch }) => branch === item.branch);
   const beneath = unit ? stackedBeneath(unit, units) : [];
   const offer = records && offerFor({ slug, item, unit, gap: row.gap, records, beneath });
@@ -365,10 +364,13 @@ function weighedRow({ root, project, item, items, units, records }) {
  * further than this. One look at work mode, such as the plan and the status around it, works them out once.
  */
 export function weighedRows(root, now = Date.now()) {
-  return readOnce(`weighed:${root}`, () => weighRows(root, now));
+  return oneRead(() => readOnce(`weighed:${root}`, () => weighRows(root, now)));
 }
 
-function weighRows(root, now) {
+/** An offer is not a Work card. Never put these partial rows in the full rows' cache. */
+export const offerCandidates = (root, now) => oneRead(() => weighRows(root, now, { offersOnly: true }));
+
+function weighRows(root, now, { offersOnly = false } = {}) {
   const { projects: surveyed } = readUnmerged(root);
   const records = learningEnabled(root) ? readTrackRecords(root, now) : null;
   return chosenProjects(root)
@@ -377,7 +379,7 @@ function weighRows(root, now) {
       const units = surveyed[project.slug]?.open ?? [];
       return items
         .filter(item => isWaiting(item, items, units))
-        .map(item => weighedRow({ root, project, item, items, units, records }));
+        .map(item => weighedRow({ root, project, item, items, units, records, offersOnly }));
     })
     .toSorted((first, second) => nextToMerge(first.row, second.row));
 }
@@ -469,6 +471,10 @@ function oncePerBranch(rows) {
 
 /** Every item recorded as a PR, read against what the last survey found open. Each row carries its `pr`, or `unread` when there is nothing to grade. */
 export function pullRequestRows(root) {
+  return oneRead(() => readOnce(`pulls:${root}`, () => readPullRows(root)));
+}
+
+function readPullRows(root) {
   const { projects: surveyed } = readUnmerged(root);
   return chosenProjects(root).flatMap(project => {
     const items = readItems(root, project.slug);
@@ -501,6 +507,10 @@ function landingRows(root, explicit = false) {
  * because it lands on its host and not here. `surveyedAt` says how old this is, and `hobkin work sync` brings it up to date.
  */
 export function landingList(root, { explicit = false } = {}) {
+  return oneRead(() => readLandingList(root, explicit));
+}
+
+function readLandingList(root, explicit) {
   const { at, projects } = readUnmerged(root);
   const rows = landingRows(root, explicit).map(row => [row, row.unread ?? whyLeftOut(row, projects[row.slug]?.open ?? [], explicit)]);
   return {

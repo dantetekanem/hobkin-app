@@ -18,17 +18,19 @@ const list: ReviewList = { reviews: [{ id: 'change:shop:test', project: 'shop', 
 test('Ready for Review keeps its controls and last rows during reads, errors and retries, but not across hosts', async (t) => {
   let resolve!: (list: ReviewList) => void
   let reject!: (error: Error) => void
+  let reads = 0
   t.mock.method(HostConnection.prototype, 'command', (name: string) => {
     assert.equal(name, 'review.list')
+    reads++
     return new Promise<ReviewList>((yes, no) => { resolve = yes; reject = no })
   })
   const previousOrder = useReviewOrder.getState().order
-  const previousHome = hostStore.getState().home
+  const { home, link, snapshotReady, owner, epoch } = hostStore.getState()
   t.after(() => {
     useReviewOrder.getState().choose(previousOrder)
-    hostStore.setState({ home: previousHome })
+    hostStore.setState({ home, link, snapshotReady, owner, epoch })
   })
-  hostStore.setState({ home: '/test/work' })
+  hostStore.setState({ home: '/test/work', link: 'open', snapshotReady: true, owner: { state: 'live', limits: { images: 4, imageBytes: 1 } } })
   let refresh = () => {}
   const mount = () => mountView(() => {
     const reviews = useReviewList(true, { keepLast: true })
@@ -62,9 +64,27 @@ test('Ready for Review keeps its controls and last rows during reads, errors and
     await back.change(() => resolve({ reviews: [] }))
     assert.match(back.container.textContent, /No review yet/)
     assert.ok(!back.container.textContent.includes(title))
-    await back.change(() => hostStore.setState({ home: '/test/other' }))
+    await back.change(refresh)
+    const beforeDisconnect = reads
+    const late = resolve
+    await back.change(() => hostStore.setState({ link: 'lost' }))
+    assert.match(back.container.textContent, /Disconnected from hobkin/)
+    await back.change(refresh)
+    assert.equal(reads, beforeDisconnect, 'a toolbar refresh does not send to a lost connection')
+    await back.change(() => hostStore.setState({ link: 'open', snapshotReady: false }))
+    assert.equal(reads, beforeDisconnect, 'hello alone is not a ready snapshot')
+    await back.change(() => hostStore.setState({ snapshotReady: true, epoch: epoch + 1 }))
+    assert.equal(reads, beforeDisconnect + 1, 'the replacement epoch starts a read without waiting for the old one')
     assert.match(back.container.textContent, /Reading reviews/)
     assert.doesNotMatch(back.container.textContent, /No review yet/)
+    await back.change(() => late(list))
+    assert.doesNotMatch(back.container.textContent, new RegExp(title))
+    await back.change(() => resolve(list))
+    assert.ok(back.container.textContent.includes(title))
+    await back.change(() => hostStore.setState({ home: '/test/other' }))
+    assert.match(back.container.textContent, /Reading reviews/)
+    assert.ok(!back.container.textContent.includes(title))
+    await back.change(() => resolve({ reviews: [] }))
   } finally {
     await back.unmount()
   }

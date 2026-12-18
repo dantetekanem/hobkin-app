@@ -5,7 +5,7 @@ import { learnCodeHosts } from '#shared/review/ids.ts'
 import type { ReviewList, ReviewListItem } from '#shared/review/status.ts'
 import { aiOf, pullReviewId, pullSections, startAiReview } from '../window/pull-reviews.ts'
 import { rowsOf } from '../../../ui/src/features/work/ai-reviews.ts'
-import { followReviewList } from '../../../ui/src/features/work/review-list-follow.ts'
+import { createReviewListSource } from '../../../ui/src/features/work/review-list-follow.ts'
 import { SAMPLE_REVIEW_LIST } from '../../../ui/src/features/work/sample-reviews.ts'
 
 const HEAD = 'f3a9c1e7'.padEnd(40, '0')
@@ -117,13 +117,19 @@ test('a failed review-list refresh hides previous AI reviews until a successful 
   let list: ReviewList | null = null
   let reviewError: string | null = null
   const sections = () => pullSections(github, rowsOf(list), { reviewError })
-  const follow = followReviewList({
+  const subscribe = createReviewListSource({
+    readableOwner: () => 'test-host',
+    watch: () => () => {},
     run: async () => {
       const reply = replies.shift()
       if (!reply) throw new Error('Unexpected review.list request')
       if (reply instanceof Error) throw reply
       return reply
     },
+  })
+  const follow = subscribe({
+    owner: 'test-host',
+    fast: true,
     onList: (next) => {
       list = next
       reviewError = null

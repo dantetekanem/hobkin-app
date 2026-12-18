@@ -4,9 +4,14 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { HobkinApplication } from '../src/cli/application.mjs';
 import { workStatus } from '../src/cli/work/commands.mjs';
-import { initialize } from '../src/cli/config.mjs';
-import { readWaiting } from '../src/cli/pending-read.mjs';
+import { initialize, setLearning } from '../src/cli/config.mjs';
+import { LandOffers, offerDecisions, offersView } from '../src/cli/work/land-offer.mjs';
+import { readPending, readWaiting } from '../src/cli/pending-read.mjs';
+import { landingList, pullRequestRows, weighedRows } from '../src/cli/work/reads.mjs';
+import { writeYoloReports, yoloStatus } from '../src/cli/work/yolo-report.mjs';
+import { setYolo, yoloView } from '../src/cli/work/yolo.mjs';
 import { oneRead } from '../src/cli/work/one-read.mjs';
 import { planWork } from '../src/cli/work/plan.mjs';
 import { fileItem, readItems } from '../src/cli/work/store.mjs';
@@ -29,7 +34,7 @@ function home(t) {
   const survey = join(root, 'work', 'unmerged.json');
   writeJson(survey, { at: '2026-11-20T10:00:00Z', projects: { api: { open: [], models: { head: 'b'.repeat(40), specs: [{ spec: SPEC, sha256: HASH, models: ['door.rb'] }] } } } });
   const run = (id, outcome, finished) => writeJson(join(root, 'proofs', id, 'result.json'), {
-    id, project: 'api', spec: SPEC, specHash: HASH, outcome, finished, rules: [], actions: [{ name: 'Open', count: 2 }],
+    id, project: 'api', head: 'b'.repeat(40), spec: SPEC, specHash: HASH, outcome, finished, rules: [], actions: [{ name: 'Open', count: 2 }],
   });
   run('older', 'holds', '2026-11-20T09:00:00Z');
   // Finished work waiting on a branch, with the description its run wrote: each ready row reads it.
@@ -41,9 +46,11 @@ function home(t) {
   const counted = { survey: 0, runs: 0, ready: 0, items: 0 };
   const items = join(root, 'work', 'api', 'items.jsonl');
   const { readFileSync, readdirSync, lstatSync } = fs;
+  let descriptionChecks = 0;
   // Each read of a project's items looks at its file first, to tell whether the copy it keeps is still true.
   t.mock.method(fs, 'lstatSync', (...args) => {
     if (String(args[0]) === items) counted.items += 1;
+    if (String(args[0]) === described) descriptionChecks += 1;
     return lstatSync(...args);
   });
   t.mock.method(fs, 'readFileSync', (...args) => {
@@ -69,10 +76,37 @@ function home(t) {
     counted.items = 0;
     return now;
   };
-  return { root, run, reads };
+  return { root, run, reads, descriptionChecks: () => descriptionChecks };
 }
 
 const modelsOf = (status, slug) => status.projects.find(project => project.slug === slug).models?.map(({ spec, state, run }) => [spec, state, run]);
+
+function coveredChanges(t) {
+  const h = home(t);
+  initialize(h.root, { cwd: h.root });
+  setLearning(h.root, true);
+  const items = ['abc123', 'def456', 'aaa111', 'bbb222'].map((id, index) => ({
+    id, key: `fix:${id}`, kind: 'fix', title: `Fix ${id}`, state: index < 2 ? 'branch' : 'pr',
+    branch: `hobkin/${id}`, attempts: 0, ...(index < 2 ? {} : { pr: `https://example.org/${id}` }),
+  }));
+  fs.writeFileSync(join(h.root, 'work', 'api', 'items.jsonl'), items.map(item => JSON.stringify(item)).join('\n') + '\n');
+  const open = items.map(({ branch, state, pr }) => ({ branch, kind: state, url: pr, sha: 'b'.repeat(40), models: [{ spec: SPEC, sha256: HASH }] }));
+  writeJson(join(h.root, 'work', 'unmerged.json'), { projects: { api: { open } } });
+  h.reads();
+  return h;
+}
+
+test('merge suggestions rank covered branches without loading proof history or branch descriptions, even on repeated empty ticks', t => {
+  const h = coveredChanges(t);
+  const offers = new LandOffers({ file: () => assert.fail('no precedent'), offers: () => offerDecisions(h.root) });
+  offers.next();
+  offers.next();
+  assert.deepEqual(offersView(h.root).rest.map(row => row.item), ['abc123', 'def456']);
+  assert.deepEqual([h.reads().runs, h.descriptionChecks()], [0, 0]);
+  assert.deepEqual(workStatus(h.root).ready.map(row => row.models[0].spec), [SPEC, SPEC]);
+  assert.ok(h.descriptionChecks() > 0);
+  assert.equal(h.reads().runs, 1, 'the full status still includes the evidence');
+});
 
 test('one Work status looks at the survey, each project\'s items and the proof runs once each, and reads no file that did not change', t => {
   const h = home(t);
@@ -96,6 +130,46 @@ test('the next Work status reads again, so a run that ended since shows', t => {
 
   assert.deepEqual(modelsOf(workStatus(h.root), 'api'), [[SPEC, 'broken', 'newer']]);
   assert.deepEqual(h.reads(), { survey: 0, runs: 1, ready: 0, items: 1 });
+});
+
+test('one dashboard builds Work and Waiting from the same proof scan, fresh again at the next push', t => {
+  const h = coveredChanges(t);
+  const app = new HobkinApplication();
+  app.runtime = { directory: h.root };
+  app.director = { running: () => [], outlook: () => ({}) };
+  app.now = Date.now;
+  for (const id of ['older', 'newer']) {
+    if (id === 'newer') h.run(id, 'broken', '2026-11-20T11:00:00Z');
+    const { work, waiting } = app.workPanel();
+    assert.equal(work.ready[0].models[0].run, id);
+    assert.equal(waiting.branches[0].models[0].run, id);
+    assert.equal(h.reads().runs, 1);
+  }
+});
+
+test('a standalone list shares one proof scan across all its branches and PRs, never across requests', t => {
+  const h = coveredChanges(t);
+  for (const view of [weighedRows, pullRequestRows, landingList, readPending, readWaiting, yoloStatus]) {
+    view(h.root);
+    assert.equal(h.reads().runs, 1, view.name);
+  }
+  setYolo(h.root, { on: true });
+  h.reads();
+  assert.ok(writeYoloReports(h.root).length > 0);
+  assert.equal(h.reads().runs, 1, 'reports share the proof scan before writing');
+});
+
+test('readiness skips proof history without models and shares a fresh scan across projects with models', t => {
+  const h = coveredChanges(t);
+  assert.ok(yoloView(h.root).projects.every(project => !project.models));
+  assert.equal(h.reads().runs, 0);
+  const models = { specs: [{ spec: SPEC, sha256: HASH }] };
+  writeJson(join(h.root, 'work', 'unmerged.json'), { projects: { api: { open: [], models }, web: { open: [], models } } });
+  assert.deepEqual(modelsOf(yoloView(h.root), 'api'), [[SPEC, 'holds', 'older']]);
+  assert.equal(h.reads().runs, 1);
+  h.run('latest', 'broken', '2026-11-20T12:00:00Z');
+  assert.deepEqual(modelsOf(yoloStatus(h.root), 'api'), [[SPEC, 'broken', 'latest']]);
+  assert.equal(h.reads().runs, 1);
 });
 
 test('an item filed during one look at work mode shows in the rest of that look', t => {
