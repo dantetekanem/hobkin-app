@@ -1,5 +1,6 @@
 import { hobkinAgentId, type HobkinEngine, type HobkinSummary } from '#shared/protocol/hobkins.ts'
 import type { RunSummary, WireSnapshot } from '#shared/protocol/snapshot.ts'
+import { menuItems, type Grid } from '../../app/grids.ts'
 import type { Tier } from '../../app/sample.ts'
 import { TIER_BY_EFFORT, agentFromRun, agentsFrom, doingOf, folderName, hueOf, isAgentRun, madeOnce, updateOf, waitNoteOf, type HostedAgent, type MadeLists } from '../../lib/host/frame.ts'
 
@@ -137,11 +138,38 @@ export function wordsOf(snapshot: WireSnapshot, agentId: string): string | undef
 }
 
 /**
+ * Brings agents sharing a grid adjacent within one list section, anchored at its first member's slot and ordered
+ * as their pages stand on screen (`menuItems`).
+ */
+function clusterByGrids<Agent extends ListedAgent>(list: Agent[], grids: readonly Grid[]): Agent[] {
+  if (!grids.length || list.length < 2) return list
+  const byId = new Map(list.map((agent) => [agent.id, agent]))
+  return menuItems(
+    list.map((agent) => agent.id),
+    grids,
+  ).flatMap((item) =>
+    item.kind === 'grid'
+      ? item.ids.flatMap((id) => {
+          const agent = byId.get(id)
+          return agent ? [agent] : []
+        })
+      : [byId.get(item.id)!],
+  )
+}
+
+/**
  * The agents list in its two groups: the durable hobkins, then the agents that come and go under their count.
+ * When grids are given, screens combined on the canvas sit together inside their group in on-screen order.
  * `walk` is the order Up and Down go through them all, the durable hobkins first.
  */
-export function agentGroups<Agent extends ListedAgent>(agents: readonly Agent[]): { durable: Agent[]; others: Agent[]; walk: Agent[] } {
-  const durable = agents.filter((agent) => agent.durable)
-  const others = agents.filter((agent) => !agent.durable)
+export function agentGroups<Agent extends ListedAgent>(agents: readonly Agent[], grids: readonly Grid[] = []): { durable: Agent[]; others: Agent[]; walk: Agent[] } {
+  const durable = clusterByGrids(
+    agents.filter((agent) => agent.durable),
+    grids,
+  )
+  const others = clusterByGrids(
+    agents.filter((agent) => !agent.durable),
+    grids,
+  )
   return { durable, others, walk: [...durable, ...others] }
 }

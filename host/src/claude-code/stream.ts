@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { AgentContext } from '#shared/protocol/context.ts'
+import type { EarlierReply } from '#shared/protocol/hobkins.ts'
 
 /**
  * Claude Code's stream, as a Pi run gives it (`033-claude-code-agents`). `claude -p --output-format stream-json` prints
@@ -153,6 +154,10 @@ export class ClaudeStream {
   tokens = 0
   /** The last `result` record. The run's last one decides how it ended. */
   result: ClaudeRecord | null = null
+  /** When the last `result`'s text began (or when the result arrived if none streamed), in epoch ms. */
+  resultAt: number | null = null
+  /** Completed replies from earlier `result` records in this run, before a queued note produced a later result. */
+  earlierReplies: EarlierReply[] = []
 
   /** How full the context is (083-context-meter): the latest reply's tokens, null after a compaction until the next one. */
   private holds: number | null = null
@@ -167,6 +172,8 @@ export class ClaudeStream {
   private readonly newId: () => string
   /** The text block Claude is writing, opened by its stream events and closed by the record that carries it whole. */
   private open: { index: unknown; text: string } | null = null
+  /** When the latest assistant text block began, in epoch ms, for stamping a superseded result's earlier reply. */
+  private lastTextAt: number | null = null
   /** Receipts that arrived while a text block was open. Sent at once, they would split its words in two. */
   private held: PiEvent[] = []
   private reply: Reply | null = null
@@ -218,7 +225,13 @@ export class ClaudeStream {
       this.flush(lines)
       this.countElsewhere(record.modelUsage, lines)
       this.window = windowOf(record.modelUsage, this.model) || this.window
+      if (this.result && this.result.subtype === 'success' && this.result.is_error !== true) {
+        const earlier = textOf(this.result.result)
+        if (earlier.trim()) this.earlierReplies.push({ text: earlier, at: this.resultAt ?? this.now().getTime() })
+      }
       this.result = record
+      this.resultAt = this.lastTextAt ?? this.now().getTime()
+      this.lastTextAt = null
     }
     this.tell(events)
     return { events, lines }
@@ -293,6 +306,7 @@ export class ClaudeStream {
       if (block.type === 'thinking') events.push(partUpdate('thinking_start', event.index))
       if (block.type === 'tool_use') events.push(partUpdate('toolcall_start', event.index))
       if (block.type !== 'text') return
+      this.lastTextAt = this.now().getTime()
       this.open = { index: event.index, text: textOf(block.text) }
       events.push(messageStart())
       if (this.open.text) events.push(textDelta(this.open.text))
@@ -320,7 +334,10 @@ export class ClaudeStream {
       if (block.type === 'text') {
         const text = textOf(block.text)
         if (this.open) this.close(events, text)
-        else if (text.trim()) events.push(messageStart(), messageEnd('assistant', text))
+        else if (text.trim()) {
+          this.lastTextAt = this.now().getTime()
+          events.push(messageStart(), messageEnd('assistant', text))
+        }
       } else if (block.type === 'tool_use' && textOf(block.id)) {
         this.close(events)
         const id = textOf(block.id)

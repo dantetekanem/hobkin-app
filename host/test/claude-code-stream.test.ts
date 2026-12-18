@@ -468,3 +468,30 @@ test("a subagent's own work reaches the rows under the input as a teams agent's 
   const calls = (activity.snapshot() as ActivityEntry[]).filter((entry) => entry.kind === 'tool').map(({ name, state }) => [name, state])
   assert.deepEqual(calls, [['Agent', 'completed'], [AGENT_REPORT, 'completed']])
 })
+
+test('a run that emits multiple successful results keeps each earlier reply with its timestamp and skips error results', () => {
+  let ms = 1_700_000_000_000
+  const stream = new ClaudeStream({ cwd: '/work', now: () => new Date(ms) })
+  stream.accept(init)
+
+  ms = 1_700_000_053_000
+  stream.accept(streamed({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }))
+  stream.accept(streamed({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'This was a kernel panic.' } }))
+  ms = 1_700_000_053_300
+  stream.accept(assistant('msg_1', { type: 'text', text: 'This was a kernel panic.' }))
+  stream.accept({ type: 'result', subtype: 'success', is_error: false, result: 'This was a kernel panic.', session_id: SESSION })
+  assert.deepEqual(stream.earlierReplies, [], 'a single result has no earlier replies')
+
+  // An interrupted sub-turn error result never becomes an earlier reply.
+  ms = 1_700_000_055_000
+  stream.accept(replay('im updating to 26.7.4'))
+  ms = 1_700_000_056_000
+  stream.accept({ type: 'result', subtype: 'error_during_execution', is_error: true, result: '', session_id: SESSION })
+  ms = 1_700_000_057_000
+  stream.accept(assistant('msg_2', { type: 'text', text: 'Good. The update fixes it.' }))
+  ms = 1_700_000_058_000
+  stream.accept({ type: 'result', subtype: 'success', is_error: false, result: 'Good. The update fixes it.', session_id: SESSION })
+
+  assert.deepEqual(stream.earlierReplies, [{ text: 'This was a kernel panic.', at: 1_700_000_053_000 }])
+  assert.equal(stream.result?.result, 'Good. The update fixes it.')
+})

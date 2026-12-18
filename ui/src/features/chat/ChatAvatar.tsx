@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
+import { RUNNING_BADGE_MIN, useActiveAgentCount } from '@/app/running-agents.ts'
 import { sampleStatus } from '@/app/sample.ts'
 import { useStill } from '@/app/still.ts'
 import { Hob, useHobReactions } from '@/avatar/Hob.tsx'
@@ -29,6 +30,8 @@ export function ChatAvatar({ followWithin, typing }: ChatAvatarProps) {
   const searching = useHost((state) => state.snapshot.searching === true)
   const tooling = useHost((state) => state.snapshot.tooling === true)
   const running = useHost((state) => (state.snapshot.runs ?? []).some((run) => run.state === 'running' && run.kind === 'background'))
+  const activeCount = useActiveAgentCount()
+  const runningCount = activeCount >= RUNNING_BADGE_MIN ? activeCount : null
   const waiting = useHost((state) => (state.snapshot.decisions?.length ?? 0) > 0)
   const startedAt = useHost((state) => turnStartedAt(state.snapshot))
   // With no model to answer there is nothing to react to.
@@ -67,8 +70,27 @@ export function ChatAvatar({ followWithin, typing }: ChatAvatarProps) {
   return (
     // Out of the keyboard's way: poking the face is play, and typing wakes it.
     // `data-hob-home` marks where hobkin's face lives, for pages that hand the face over to it, such as the first-run setup.
-    <button type="button" aria-label="hobkin" data-hob-home data-chat-pet={drawn ? '' : undefined} tabIndex={-1} className="col-start-1 row-start-4 cursor-default self-end rounded-full outline-offset-2" style={drawn ? FACE_OVERHANG : undefined} {...handlers}>
+    <button
+      type="button"
+      aria-label={runningCount === null ? 'hobkin' : `hobkin, ${runningCount} hobkins running`}
+      title={runningCount === null ? undefined : `${runningCount} hobkins running`}
+      data-hob-home
+      data-chat-pet={drawn ? '' : undefined}
+      tabIndex={-1}
+      className="relative col-start-1 row-start-4 cursor-default self-end rounded-full outline-offset-2"
+      style={drawn ? FACE_OVERHANG : undefined}
+      {...handlers}
+    >
       <Hob mood={mood} size={FACE_SIZE} followWithin={followWithin} />
+      {drawn && runningCount !== null ? (
+        <span
+          aria-hidden="true"
+          data-running-hobkins-count={String(runningCount)}
+          className="pointer-events-none absolute right-[13px] bottom-[9px] z-10 grid h-[18px] min-w-[18px] place-items-center rounded-full border border-border-strong/70 bg-card px-1 text-[10px] leading-none font-semibold text-foreground tabular-nums shadow-xs"
+        >
+          {runningCount}
+        </span>
+      ) : null}
     </button>
   )
 }

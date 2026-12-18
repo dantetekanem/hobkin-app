@@ -156,6 +156,28 @@ export function othersCount({ working, waiting, idle = 0 }: { working: number; w
 /** An agent of a list whose face holds still: a durable hobkin between its turns, a living job idle between its own, or a run that waits for its time. */
 export const atRest = (agent: Pick<RunningAgent, 'durable' | 'waits' | 'idle'>): boolean => agent.durable?.state === 'waiting' || agent.waits !== undefined || agent.idle !== undefined
 
+/** The minimum number of actively running hobkins before showing the count badge near the pet. */
+export const RUNNING_BADGE_MIN = 4
+
+/** How many listed hobkins and agents are actively working right now, excluding waiting and idle ones. */
+export function activeAgentCount(agents: readonly Pick<RunningAgent, 'durable' | 'waits' | 'idle'>[]): number {
+  return agents.reduce((count, agent) => count + (atRest(agent) ? 0 : 1), 0)
+}
+
+/** The count shown near the pet once at least four hobkins are running, or null below that. */
+export function petRunningBadge(agents: readonly Pick<RunningAgent, 'durable' | 'waits' | 'idle'>[]): number | null {
+  const count = activeAgentCount(agents)
+  return count >= RUNNING_BADGE_MIN ? count : null
+}
+
+/** How many hobkins and agents are actively working right now; re-renders only when the count itself changes. */
+export function useActiveAgentCount(): number {
+  const live = useHasHost()
+  const hosted = useListHost((state) => (live ? activeAgentCount(listedAgents(state.snapshot)) : 0))
+  const limit = useSettings((state) => state.agents)
+  return live ? hosted : Math.min(POOL.length, limit)
+}
+
 /** The line under a waiting or idle run's name: until when or since when, then its words, or its project when it has none. */
 export const waitingRowWords = (agent: Pick<RunningAgent, 'doing' | 'project'>, words: string | undefined): string => `${agent.doing} · ${words ?? agent.project}`
 

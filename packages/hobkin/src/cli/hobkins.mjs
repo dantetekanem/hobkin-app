@@ -379,6 +379,7 @@ function turnOf(run) {
     ...(effectiveEffort !== undefined ? { effectiveEffort } : {}),
     // What the user added to it while it worked, as its run keeps it (`HobkinRunner.keepNotes`).
     ...(run.notes?.length ? { notes: run.notes } : {}),
+    ...(Array.isArray(run.result?.earlierReplies) && run.result.earlierReplies.length ? { earlierReplies: run.result.earlierReplies } : {}),
   };
 }
 

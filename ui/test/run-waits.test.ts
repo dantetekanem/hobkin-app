@@ -10,7 +10,7 @@ import { agentsFrom, waitingWords } from '../src/lib/host/frame.ts'
 // The app's `@/` imports point at ui/src, as Vite resolves them.
 
 Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage: { getItem: () => null, setItem() {}, removeItem() {} } } })
-const { agentCounts, atRest, othersCount, waitingRowWords } = await import('../src/app/running-agents.ts')
+const { activeAgentCount, agentCounts, atRest, othersCount, petRunningBadge, RUNNING_BADGE_MIN, waitingRowWords } = await import('../src/app/running-agents.ts')
 
 const run = (id: string, rest: Partial<RunSummary> = {}): RunSummary => ({ id, title: `Run ${id}`, state: 'running', kind: 'background', cwd: '/fake/app', ...rest })
 const UNTIL = '2026-11-22T00:10:00.000Z'
@@ -90,4 +90,48 @@ test('a host from before sends no waiting run, and the list says what it always 
   assert.deepEqual(agents.map(({ id, doing, mood }) => ({ id, doing, mood })), [{ id: 'r1', doing: 'starting', mood: 'thinking' }])
   assert.ok(agents.every((agent) => !('waits' in agent)))
   assert.deepEqual(ended.map(({ doing }) => doing), ['starting', 'completed'])
+})
+
+test('petRunningBadge counts only actively running hobkins and appears at four or more', () => {
+  assert.equal(RUNNING_BADGE_MIN, 4)
+  const workingHobkin = (id: string) => ({
+    id,
+    title: id,
+    cwd: '/fake/app',
+    engine: { kind: 'tier' as const, tier: 'high' as const },
+    state: 'working' as const,
+    run: `hobkin:${id}:1`,
+    turns: 1,
+    last: null,
+    waiting: null,
+    createdAt: '2026-12-18T10:00:00.000Z',
+  })
+  const waitingHobkin = (id: string) => ({
+    ...workingHobkin(id),
+    state: 'waiting' as const,
+    run: null,
+    waiting: { since: '2026-12-18T10:01:00.000Z', seen: true },
+  })
+  const idleRun = run('i1', { state: 'running', idle: true, idleSince: '2026-12-18T10:01:00.000Z' })
+
+  const threeActive = listedAgents({
+    hobkins: [workingHobkin('h1'), workingHobkin('h2'), waitingHobkin('w1'), waitingHobkin('w2')],
+    runs: [run('r1'), waiting, idleRun],
+  })
+  assert.equal(activeAgentCount(threeActive), 3)
+  assert.equal(petRunningBadge(threeActive), null)
+
+  const fourActive = listedAgents({
+    hobkins: [workingHobkin('h1'), workingHobkin('h2'), workingHobkin('h3'), waitingHobkin('w1')],
+    runs: [run('r1'), waiting, idleRun],
+  })
+  assert.equal(activeAgentCount(fourActive), 4)
+  assert.equal(petRunningBadge(fourActive), 4)
+
+  const fiveActive = listedAgents({
+    hobkins: [workingHobkin('h1'), workingHobkin('h2'), workingHobkin('h3'), workingHobkin('h4')],
+    runs: [run('r1'), waiting],
+  })
+  assert.equal(activeAgentCount(fiveActive), 5)
+  assert.equal(petRunningBadge(fiveActive), 5)
 })

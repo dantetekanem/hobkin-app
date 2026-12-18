@@ -122,8 +122,16 @@ export interface HobkinTurn {
   effectiveEffort?: ChatEffort | null
   /** What the user added to it while it worked, oldest first. None when they added nothing, and from a runtime from before. */
   notes?: KeptNote[]
+  /** Completed replies emitted earlier in this turn before a queued note triggered another response, for turns whose steps are not saved. */
+  earlierReplies?: readonly EarlierReply[]
   /** Present only on the latest waiting failed Pi turn eligible to hand off to Antigravity CLI. */
   antigravityHandoff?: HobkinAntigravityHandoff
+}
+
+/** A completed assistant reply emitted earlier in a multi-response turn, with when it appeared. */
+export interface EarlierReply {
+  text: string
+  at: number
 }
 
 /**

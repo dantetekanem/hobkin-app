@@ -203,10 +203,67 @@ function addedDelivery(turn: ShownTurn, note: PageNote): Delivery {
   return note.noteId && ended ? 'unconfirmed' : 'waiting'
 }
 
-/** The steps of a turn that has its answer, less the words it ended on: the answer shows them. */
-function beforeAnswer(items: readonly ExchangeItem[]): readonly ExchangeItem[] {
+const EXTENSION_ERRORS = '\n\n---\n\n**Extension errors during this run:**\n'
+const normalizeText = (text: string) => text.replace(/\r\n?/g, '\n').trim()
+
+/** Whether `parts`, joined as Pi or Antigravity joins one reply's text blocks, are the words `reply` shows. */
+function matchesAnswer(parts: readonly string[], reply: string): boolean {
+  const answer = normalizeText(reply)
+  if (!answer || !parts.length) return false
+  const trimmed = parts.map(normalizeText).filter(Boolean)
+  if (!trimmed.length) return false
+  const candidates = new Set<string>([
+    normalizeText(parts.join('\n')),
+    normalizeText(parts.join('\n\n')),
+    trimmed.join('\n'),
+    trimmed.join('\n\n'),
+    trimmed.join(''),
+  ])
+  for (const joined of candidates) {
+    if (answer === joined || answer.startsWith(`${joined}${EXTENSION_ERRORS}`)) return true
+  }
+  return false
+}
+
+/**
+ * The steps of a turn that has its answer, less only the trailing `says` steps whose words the answer shows.
+ * Earlier `says` steps after the last action (such as a completed reply emitted before a queued note started a second
+ * response) stay in the conversation instead of disappearing when the turn finishes.
+ */
+function beforeAnswer(items: readonly ExchangeItem[], reply: string): readonly ExchangeItem[] {
   const lastAction = items.findLastIndex(item => item.kind !== 'says' && item.kind !== 'notice')
-  return items.filter((item, index) => index <= lastAction || item.kind !== 'says')
+  const trailing: { index: number; text: string }[] = []
+  for (let index = lastAction + 1; index < items.length; index++) {
+    const item = items[index]!
+    if (item.kind === 'says') trailing.push({ index, text: item.text })
+  }
+  if (!trailing.length) return items
+
+  let dropFrom = -1
+  for (let start = trailing.length - 1; start >= 0; start--) {
+    if (matchesAnswer(trailing.slice(start).map((item) => item.text), reply)) {
+      dropFrom = start
+      break
+    }
+  }
+  if (dropFrom === -1) return items
+  const dropped = new Set(trailing.slice(dropFrom).map((item) => item.index))
+  return items.filter((_, index) => !dropped.has(index))
+}
+
+/** Synthetic activity entries for earlier completed replies persisted on a turn when live/saved steps are unavailable. */
+function earlierReplySteps(turn: ShownTurn): TurnActivity | null {
+  if (turn.live || !turn.earlierReplies?.length) return null
+  return {
+    entries: turn.earlierReplies.map((reply, index) => ({
+      id: `earlier:${index}`,
+      kind: 'assistant' as const,
+      text: reply.text,
+      state: 'completed' as const,
+      at: reply.at,
+    })),
+    seenAt: () => undefined,
+  }
 }
 
 interface RowsFrom {
@@ -282,7 +339,7 @@ export function pageRows(turns: readonly ShownTurn[], { sending, activity, finis
     const options = { seenAt: steps.seenAt, ended, cwd: steps.cwd, tasksOnLine: true }
     const items = exchangeOf(steps.entries, notes.map((note) => ({ ...note, id: saidKey(note.at) })), options)
     const answered = !turn.live && Boolean(turn.reply)
-    for (const item of answered ? beforeAnswer(items) : items) {
+    for (const item of answered ? beforeAnswer(items, turn.reply!) : items) {
       if (item.kind !== 'note') {
         rows.push({ kind: 'step', key: `${turn.run}:${item.key}`, step: item, ended, run: turn.run })
         continue
@@ -307,7 +364,8 @@ export function pageRows(turns: readonly ShownTurn[], { sending, activity, finis
     const notes: readonly PageNote[] = turn === into && pending ? [...turn.notes, pending] : turn.notes
     const steps = turn.live ? activity : (finished[turn.run] ?? null)
     const ended = !turn.live || turn.ending
-    if (steps) exchange(turn, notes, steps, ended)
+    const shownSteps = steps?.entries.length ? steps : earlierReplySteps(turn)
+    if (shownSteps) exchange(turn, notes, shownSteps, ended)
     else rows.push(...notes.map((note) => saidIn(turn, note)))
     if (!turn.live) rows.push({ kind: 'answer', key: `${turn.run}:answer`, turn, at: timeOf(turn.endedAt), run: turn.run })
   }

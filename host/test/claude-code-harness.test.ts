@@ -414,7 +414,11 @@ test('a result while Claude is still working leaves the conversation open for st
   run.fake.print(state('idle'))
   await until(() => run.fake.inputClosed)
   run.fake.exit(0)
-  assert.equal((await run.finished).text, 'Changed the description.')
+  const ended = await run.finished
+  assert.equal(ended.text, 'Changed the description.')
+  assert.equal(ended.earlierReplies?.length, 1)
+  assert.equal(ended.earlierReplies?.[0]?.text, 'Waiting for a helper.')
+  assert.equal(typeof ended.earlierReplies?.[0]?.at, 'number')
 })
 
 test('an interrupting message Claude never takes does not hold the run open for good', async (t) => {

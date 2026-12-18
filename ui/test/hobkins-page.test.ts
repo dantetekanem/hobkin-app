@@ -334,3 +334,91 @@ test('a page shows whole once what it draws first is there, and at once when the
   assert.equal(pageReady({ ...ready, read: false, settled: false, fresh: true }), true, 'no turn yet')
   assert.equal(pageReady({ ...ready, read: false, settled: false, state: 'ended' }), true, 'ended')
 })
+
+test('a finished turn keeps an earlier reply when a mid-turn note triggered a second reply, live and after reload', () => {
+  const says = (id: string, text: string, at: number): ActivityEntry => ({ id, kind: 'assistant', text, state: 'completed', at })
+  const bash = (id: string, command: string, at: number): ActivityEntry => ({ id: `tool:${id}`, kind: 'tool', name: 'bash', state: 'completed', input: JSON.stringify({ command }), output: 'ok', at })
+  const steps = (entries: ActivityEntry[]) => ({ entries, seenAt: () => undefined })
+  const resting: HobkinSummary = { ...summary, state: 'waiting', turns: 1, run: null }
+  const firstReply = 'This was a kernel panic, not a power failure.'
+  const secondReply = 'Good. The update fixes the crash if it was a macOS bug.'
+  const noteId = '4941ba64-e3a6-4ff6-ab3e-c885543ccb67'
+  const finishedTurn: HobkinTurn = {
+    ...turn(1, 'completed', secondReply),
+    asked: 'done is in downloads',
+    notes: [{ noteId, text: 'im updating that mac to 26.7.4 tahoe', at: 5000, queue: 'steer', receivedAt: 5500 }],
+    earlierReplies: [{ text: firstReply, at: 5300 }],
+  }
+  const conversation: HobkinConversation = { hobkin: resting, turns: [finishedTurn] }
+  const sent = withKept([], conversation.turns)
+  const turns = pageTurns(conversation, resting, sent)
+  const describe = (rows: readonly PageRow[]) =>
+    rows.map((row) => {
+      if (row.kind === 'said') return `said:${row.text}@${row.at}`
+      if (row.kind === 'step') return row.step.kind === 'says' ? `says:${row.step.text}` : `step:${row.step.kind}`
+      if (row.kind === 'answer') return `answer:${row.turn.reply}`
+      return row.kind
+    })
+
+  // With the live feed still held, Reply #1 stays visible before the received note and only Reply #2 deduplicates into the answer row.
+  const withSteps = pageRows(turns, {
+    sending: null,
+    activity: null,
+    finished: {
+      [finishedTurn.run]: steps([bash('a', 'textutil crash.rtf', 1800), says('message:1:0', firstReply, 5300), says('message:4:0', secondReply, 5700)]),
+    },
+  })
+  assert.deepEqual(describe(withSteps), [
+    `said:done is in downloads@${Date.parse(finishedTurn.askedAt)}`,
+    'step:shell',
+    `says:${firstReply}`,
+    'said:im updating that mac to 26.7.4 tahoe@5000',
+    `answer:${secondReply}`,
+  ])
+
+  // Even if both replies land after the last action (for instance without a receipt), only the trailing reply matching the answer is dropped.
+  const withoutReceipt = pageTurns(
+    { hobkin: resting, turns: [{ ...finishedTurn, notes: [{ noteId, text: 'im updating that mac to 26.7.4 tahoe', at: 5000, queue: 'steer' }] }] },
+    resting,
+    withKept([], [{ ...finishedTurn, notes: [{ noteId, text: 'im updating that mac to 26.7.4 tahoe', at: 5000, queue: 'steer' }] }]),
+  )
+  const bothAfterNote = pageRows(withoutReceipt, {
+    sending: null,
+    activity: null,
+    finished: {
+      [finishedTurn.run]: steps([bash('a', 'textutil crash.rtf', 1800), says('message:1:0', firstReply, 5300), says('message:4:0', secondReply, 5700)]),
+    },
+  })
+  assert.deepEqual(describe(bothAfterNote), [
+    `said:done is in downloads@${Date.parse(finishedTurn.askedAt)}`,
+    'step:shell',
+    'said:im updating that mac to 26.7.4 tahoe@5000',
+    `says:${firstReply}`,
+    `answer:${secondReply}`,
+  ])
+
+  // After restart / activity eviction (no finished steps), persisted earlierReplies still restores Reply #1 in order before the note.
+  const afterReload = pageRows(turns, { sending: null, activity: null, finished: {} })
+  assert.deepEqual(describe(afterReload), [
+    `said:done is in downloads@${Date.parse(finishedTurn.askedAt)}`,
+    `says:${firstReply}`,
+    'said:im updating that mac to 26.7.4 tahoe@5000',
+    `answer:${secondReply}`,
+  ])
+
+  // Multi-part single replies and Pi extension-error suffixes still deduplicate cleanly without showing twice.
+  const multiPart = pageTurns({ hobkin: resting, turns: [turn(1, 'completed', 'Part one.\nPart two.')] }, resting, [])
+  assert.deepEqual(
+    describe(pageRows(multiPart, { sending: null, activity: null, finished: { [finishedTurn.run]: steps([bash('a', 'ls', 1), says('message:1:0', 'Part one.', 2), says('message:1:1', 'Part two.', 3)]) } })),
+    [`said:message 1@${Date.parse(finishedTurn.askedAt)}`, 'step:shell', 'answer:Part one.\nPart two.'],
+  )
+  const withErrors = pageTurns(
+    { hobkin: resting, turns: [turn(1, 'completed', 'Done.\n\n---\n\n**Extension errors during this run:**\nhook failed')] },
+    resting,
+    [],
+  )
+  assert.deepEqual(
+    describe(pageRows(withErrors, { sending: null, activity: null, finished: { [finishedTurn.run]: steps([bash('a', 'ls', 1), says('message:1:0', 'Done.', 2)]) } })),
+    [`said:message 1@${Date.parse(finishedTurn.askedAt)}`, 'step:shell', 'answer:Done.\n\n---\n\n**Extension errors during this run:**\nhook failed'],
+  )
+})

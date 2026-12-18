@@ -22,7 +22,7 @@ import { travel } from './location.ts'
 import { inMenu, walkScreens, type ScreenId } from './screens.ts'
 import { useView } from './view-store.ts'
 import { agentInputOf, focusInput, messageInput, requestCanvasFocus } from './focus.ts'
-import { separateShown, shownGridNow, useShownGrid } from './grid-store.ts'
+import { separateShown, shownGridNow, useGrids, useShownGrid } from './grid-store.ts'
 export { focusCanvas, focusInput } from './focus.ts'
 
 /**
@@ -241,7 +241,7 @@ function perform(action: KeyAction, event?: KeyboardEvent): boolean {
       saveCanvas(action.owner)
       return true
     case 'switch-agent': {
-      const next = besideAgent(agentGroups(runningAgents()).walk.map((agent) => agent.id), view.openAgent, action.step)
+      const next = besideAgent(agentGroups(runningAgents(), useGrids.getState().grids).walk.map((agent) => agent.id), view.openAgent, action.step)
       if (next === null) return false
       view.openAgentCanvas(next)
       // Its own talk box: an agent sharing the screen has the others' beside it.

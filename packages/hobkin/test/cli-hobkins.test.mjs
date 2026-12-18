@@ -1914,3 +1914,20 @@ test('multi-turn Antigravity handoff carries prior Pi conversation context and i
   assert.equal(autoRead.turns[0].antigravityHandoff, undefined);
   await assert.rejects(() => app.hobkins.handoffToAntigravity(auto.id, { fromRun: auto.run }), /no longer waiting for handoff/);
 });
+
+test('a completed turn preserves earlierReplies recorded by Claude Code across restarts', async t => {
+  const h = fixture(t);
+  const turns = fakeTurns();
+  let app = await h.openApp({ runHarness: turns.runHarness });
+  t.after(() => app.close());
+  const { id } = await app.hobkins.start({ text: 'done is in downloads', cwd: h.folder, engine: { kind: 'claude' } });
+  const first = await turns.nth(0);
+  const earlierReplies = [{ text: 'This was a kernel panic.', at: 1_797_603_353_000 }];
+  answer(first, 'Good. The update fixes the crash.', { earlierReplies });
+  await waitingNow(app, id);
+
+  assert.deepEqual((await app.hobkins.read(id)).turns[0].earlierReplies, earlierReplies);
+  await app.close();
+  app = await h.openApp({ runHarness: fakeTurns().runHarness });
+  assert.deepEqual((await app.hobkins.read(id)).turns[0].earlierReplies, earlierReplies);
+});

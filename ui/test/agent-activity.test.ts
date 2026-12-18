@@ -337,6 +337,29 @@ test('the user\'s messages sit where they were sent, and split a run of steps ar
   const timed = entries.map((entry, index) => ({ ...entry, at: 1000 + index * 100 }))
   const late = exchangeOf(timed, [{ id: 'n1', text: 'Skip the lint.', at: 1150 }], { seenAt: () => 5000 })
   assert.deepEqual(late.map((item) => (item.kind === 'note' ? 'note' : item.kind === 'shell' ? item.commands.length : item.kind)), [2, 'note', 1])
+
+  // A queued note read in after a reply finishes lands where the turn took it in, not above the reply it waited for.
+  const queued = [
+    { ...bash('1', 'cat crash.rtf'), at: 1000 },
+    { ...said('1:0', 'This was a kernel panic.'), at: 1300 },
+    { ...said('2:0', 'Good. The update fixes it.'), at: 1700 },
+  ]
+  const ordered = exchangeOf(
+    queued,
+    [{ id: 'n1', text: 'im updating to 26.7.4', at: 1200, queue: 'steer', receivedAt: 1500 }],
+    { seenAt: () => undefined },
+  )
+  assert.deepEqual(
+    ordered.map((item) => (item.kind === 'note' ? `note:${item.note.text}@${item.note.at}` : item.kind === 'says' ? `says:${item.text}` : item.kind)),
+    ['shell', 'says:This was a kernel panic.', 'note:im updating to 26.7.4@1200', 'says:Good. The update fixes it.'],
+  )
+  // An unreceived queued note or a non-queued interrupt stays where the user pressed Enter.
+  const unreceived = exchangeOf(
+    queued.slice(0, 2),
+    [{ id: 'n1', text: 'never read', at: 1200, queue: 'steer' }],
+    { seenAt: () => undefined },
+  )
+  assert.deepEqual(unreceived.map((item) => item.kind), ['shell', 'note', 'says'])
 })
 
 test('Hobkin Browser calls stay out of Fetch and summarize their actions clearly', () => {

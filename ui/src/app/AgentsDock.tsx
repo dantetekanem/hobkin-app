@@ -67,7 +67,10 @@ export function AgentsDock() {
   const still = useStill()
   const running = useRunningAgents()
   const { snapshot: pool } = usePoolVisibility()
-  const { durable, others, walk: agents } = useMemo(() => agentGroups(running), [running])
+  // Agents sharing the screen (`091-agents-in-a-grid`): combined screens cluster together in their group, each is
+  // marked with how their pages stand, its own lit, and while they show, all their rows are lit.
+  const grids = useGrids((state) => state.grids)
+  const { durable, others, walk: agents } = useMemo(() => agentGroups(running, grids), [running, grids])
   const previewAgent = useView((view) => view.previewAgent)
   const endAgentPreview = useView((view) => view.endAgentPreview)
   const openAgentCanvas = useView((view) => view.openAgentCanvas)
@@ -88,9 +91,6 @@ export function AgentsDock() {
   const helpers = helpersNow(useMainChildren())
   // With No Pet, hobkin's own face is not drawn, so its row starts at the words.
   const drawsPet = usePetChoice() !== 'none'
-  // Agents sharing the screen (`091-agents-in-a-grid`): each is marked with how their pages stand, its own lit, and
-  // while they show, all their rows are lit.
-  const grids = useGrids((state) => state.grids)
   const partners = useMemo(() => partnersIn(menuItems(agents.map((agent) => agent.id), grids)), [agents, grids])
   const shownGrid = onAgent ? gridOf(grids, openAgent) : null
 
@@ -253,6 +253,12 @@ export function AgentsDock() {
                     const agent = agents[index]!
                     const partner = partners.get(agent.id)
                     const partnerTitles = partner ? namesOf(partner.map((other) => agents.find((each) => each.id === other)?.title ?? 'another agent')) : null
+                    const grid = partner ? gridOf(grids, agent.id) : null
+                    const above = index > 0 ? agents[index - 1]! : null
+                    const below = index + 1 < agents.length ? agents[index + 1]! : null
+                    const sameGroup = (other: RunningAgent | null) => other !== null && Boolean(other.durable) === Boolean(agent.durable)
+                    const gridAbove = grid !== null && sameGroup(above) && inGrid(grid, above!.id)
+                    const gridBelow = grid !== null && sameGroup(below) && inGrid(grid, below!.id)
                     return (
                       <AgentRow
                         key={agent.id}
@@ -261,7 +267,9 @@ export function AgentsDock() {
                         known={known}
                         selected={index === at}
                         beside={index !== at && shownGrid !== null && inGrid(shownGrid, agent.id)}
-                        grid={partner ? gridOf(grids, agent.id) : null}
+                        grid={grid}
+                        gridAbove={gridAbove}
+                        gridBelow={gridBelow}
                         partnerTitles={partnerTitles}
                         still={still}
                         listId={id}
@@ -293,6 +301,9 @@ interface AgentRowProps {
   beside?: boolean
   /** The agents it shares the screen with, how their pages stand, and their names. Null for an agent alone. */
   grid?: Grid | null
+  /** Adjacent row above or below shares this same combined grid, so the rows visibly link together. */
+  gridAbove?: boolean
+  gridBelow?: boolean
   partnerTitles?: string | null
   still: boolean
   listId: string
@@ -306,7 +317,7 @@ interface AgentRowProps {
  * One agent's row. It draws again only when its own agent, or whether it is selected, changes: every row with a
  * layout prop reads the page's layout for each draw, and the list draws for every agent's latest words.
  */
-const AgentRow = memo(function AgentRow({ agent, top, known, selected, beside = false, grid = null, partnerTitles = null, still, listId: id, list, faceBeside, openAgentCanvas }: AgentRowProps) {
+const AgentRow = memo(function AgentRow({ agent, top, known, selected, beside = false, grid = null, gridAbove = false, gridBelow = false, partnerTitles = null, still, listId: id, list, faceBeside, openAgentCanvas }: AgentRowProps) {
   const asks = agent.asks
   // Dragged onto an agent's page, it joins it there (`091-agents-in-a-grid`).
   const drag = useAgentDrag(agent.id, 'list')
@@ -367,6 +378,38 @@ const AgentRow = memo(function AgentRow({ agent, top, known, selected, beside = 
       // The question mark on the face is the only sign that an agent waits. The row itself stays as any other.
       className="group/agent absolute inset-x-0 flex cursor-default items-center"
     >
+      {faceBeside && gridAbove ? (
+        <span
+          aria-hidden="true"
+          data-grid-link="above"
+          className={cn(
+            'pointer-events-none absolute top-0 left-[14.5px] h-2 w-px transition-colors duration-150',
+            selected || beside ? 'bg-foreground/30' : 'bg-border-strong/70',
+          )}
+        />
+      ) : null}
+      {faceBeside && gridBelow ? (
+        <span
+          aria-hidden="true"
+          data-grid-link="below"
+          className={cn(
+            'pointer-events-none absolute bottom-0 left-[14.5px] h-2 w-px transition-colors duration-150',
+            selected || beside ? 'bg-foreground/30' : 'bg-border-strong/70',
+          )}
+        />
+      ) : null}
+      {!faceBeside && (gridAbove || gridBelow) ? (
+        <span
+          aria-hidden="true"
+          data-grid-link={gridAbove && gridBelow ? 'both' : gridAbove ? 'above' : 'below'}
+          className={cn(
+            'pointer-events-none absolute left-0 w-[2px] transition-colors duration-150',
+            gridAbove ? 'top-0' : 'top-2.5 rounded-t-full',
+            gridBelow ? 'bottom-0' : 'bottom-2.5 rounded-b-full',
+            selected || beside ? 'bg-foreground/35' : 'bg-border-strong/70',
+          )}
+        />
+      ) : null}
       {faceBeside ? (
         <span className="flex shrink-0 items-center gap-0.5 pl-px">
           {faceCell}
@@ -378,6 +421,8 @@ const AgentRow = memo(function AgentRow({ agent, top, known, selected, beside = 
         {faceBeside ? null : pal}
         <span className={cn(
           'min-w-0 flex-1 rounded-lg px-2 py-1 transition-colors duration-150',
+          gridAbove && 'rounded-t-[4px]',
+          gridBelow && 'rounded-b-[4px]',
           selected
             ? 'bg-foreground/[0.08] group-focus-visible/dock:outline-2 group-focus-visible/dock:-outline-offset-2 group-focus-visible/dock:outline-ring'
             : beside

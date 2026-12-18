@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { hobkinOfAgent, type HobkinSummary } from '#shared/protocol/hobkins.ts'
 import type { WireSnapshot } from '#shared/protocol/snapshot.ts'
+import type { Grid } from '../src/app/grids.ts'
 import { agentsFrom } from '../src/lib/host/frame.ts'
 import { agentGroups, durableAgents, listedAgents, listedAgent } from '../src/features/hobkins/list.ts'
 
@@ -122,4 +123,69 @@ test('the durable hobkins are a group of their own, above the agents that come a
   // A group with nothing in it is empty, so it draws no header and no line.
   assert.deepEqual(ids(agentGroups(listedAgents({ runs: [agent] })).durable), [])
   assert.deepEqual(ids(agentGroups(listedAgents({ hobkins: [waiting] })).others), [])
+})
+
+test('combined screens sit adjacent in their group, in on-screen order at the first member slot', () => {
+  const durableOf = (id: string, title = id): HobkinSummary => ({ ...working, id, title, run: `hobkin:${id}:1` })
+  const runOf = (id: string) => ({ ...agent, id, title: id })
+  const one = (id: string) => ({ size: 1, cells: [{ agent: id, size: 1 }] })
+  const sideBySide = (...agents: string[]): Grid => ({ axis: 'row', lines: agents.map(one), joined: agents })
+  const ids = (agents: readonly { id: string }[]) => agents.map(({ id }) => id)
+
+  // Two grids scattered through the durable list pull together at their topmost member's slot, left-to-right.
+  const scattered = listedAgents({
+    hobkins: [
+      durableOf('airpods'),
+      durableOf('claude'),
+      durableOf('redundant'),
+      durableOf('mand'),
+      durableOf('codecon'),
+      durableOf('marketplace'),
+    ],
+  })
+  const grids: Grid[] = [
+    sideBySide('hobkin:marketplace', 'hobkin:airpods'),
+    sideBySide('hobkin:redundant', 'hobkin:claude'),
+  ]
+  const grouped = agentGroups(scattered, grids)
+  assert.deepEqual(ids(grouped.durable), [
+    'hobkin:marketplace',
+    'hobkin:airpods',
+    'hobkin:redundant',
+    'hobkin:claude',
+    'hobkin:mand',
+    'hobkin:codecon',
+  ])
+  assert.deepEqual(ids(grouped.walk), ids(grouped.durable))
+
+  // A 3-pane grid clusters at its first member in the list, ordered line by line as on screen.
+  const six = listedAgents({
+    hobkins: ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => durableOf(id)),
+  })
+  const threePane: Grid = {
+    axis: 'row',
+    lines: [one('hobkin:d'), { size: 1, cells: [{ agent: 'hobkin:b', size: 1 }, { agent: 'hobkin:f', size: 1 }] }],
+    joined: ['hobkin:d', 'hobkin:b', 'hobkin:f'],
+  }
+  assert.deepEqual(ids(agentGroups(six, [threePane]).durable), [
+    'hobkin:a',
+    'hobkin:d',
+    'hobkin:b',
+    'hobkin:f',
+    'hobkin:c',
+    'hobkin:e',
+  ])
+
+  // Combined agents in `others` group together too, while cross-group grids keep durable hobkins above others.
+  const mixed = listedAgents({
+    hobkins: [durableOf('d1'), durableOf('d2')],
+    runs: [runOf('r1'), runOf('r2'), runOf('r3')],
+  })
+  const mixedGroups = agentGroups(mixed, [
+    sideBySide('r3', 'r1'),
+    sideBySide('hobkin:d1', 'r2'),
+  ])
+  assert.deepEqual(ids(mixedGroups.durable), ['hobkin:d1', 'hobkin:d2'])
+  assert.deepEqual(ids(mixedGroups.others), ['r3', 'r1', 'r2'])
+  assert.deepEqual(ids(mixedGroups.walk), ['hobkin:d1', 'hobkin:d2', 'r3', 'r1', 'r2'])
 })

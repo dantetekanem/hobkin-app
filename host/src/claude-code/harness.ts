@@ -10,6 +10,7 @@ import { recordEvent } from 'hobkin/src/cli/events.mjs'
 import { atUtilityPriority } from 'hobkin/src/cli/priority.mjs'
 import { PERMISSION_MODE, type ClaudeCodeSettings } from '#shared/protocol/claude-code.ts'
 import type { AgentContext } from '#shared/protocol/context.ts'
+import type { EarlierReply } from '#shared/protocol/hobkins.ts'
 import { claudeMcpConfig, type AntigravityMcpBridge } from '../antigravity/mcp-bridge.ts'
 import type { Ask } from '../questions.ts'
 import { answerToolRequest, type AskingSetup, type ToolRequest } from './asking.ts'
@@ -125,6 +126,8 @@ export interface ClaudeHarnessResult {
   harness: 'claude'
   status: 'completed' | 'failed' | 'interrupted'
   text: string
+  /** Completed replies from earlier `result` records in this run before a queued note produced a later result. */
+  earlierReplies?: EarlierReply[]
   cost: { usd: number; kind: 'estimate'; cumulative: true; sessionId: string } | null
   model?: string
   effort: string | undefined
@@ -751,11 +754,21 @@ async function runClaudeProcess(
     result.cost = { usd, kind: 'estimate', cumulative: true, sessionId: costSession }
   }
 
+  const earlier = stream.earlierReplies
+    .map((entry) => ({ text: clean(entry.text), at: entry.at }))
+    .filter((entry) => entry.text.trim())
+
   if (stopping || forced) {
+    if (last && last.subtype === 'success' && last.is_error !== true && typeof last.result === 'string') {
+      const kept = clean(last.result)
+      if (kept.trim()) earlier.push({ text: kept, at: stream.resultAt ?? Date.now() })
+    }
+    if (earlier.length) result.earlierReplies = earlier
     result.status = 'interrupted'
     result.error = 'Claude Code was stopped before it finished.'
     return result
   }
+  if (earlier.length) result.earlierReplies = earlier
   const ending = last ? outcome(last) : { error: exitedEarly(ended, stderr) }
   if ('text' in ending) {
     result.status = 'completed'

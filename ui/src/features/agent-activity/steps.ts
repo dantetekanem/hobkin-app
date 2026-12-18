@@ -120,6 +120,9 @@ export interface Note {
   id: string
   text: string
   at: number
+  /** When the turn read a queued note in, so it lands where the turn took it in rather than above steps that finished first. */
+  receivedAt?: number
+  queue?: 'steer' | 'follow-up'
 }
 
 export type ExchangeItem = Step | { kind: 'note'; key: string; note: Note }
@@ -660,14 +663,17 @@ export function stepsOf(entries: readonly ActivityEntry[], options: ReadOptions 
   return groupsOf(entries, options).map((group) => stepOf(group, ended, options))
 }
 
+/** Where a note sits among steps: once a queued note has been read in, at its receipt time so it does not jump above replies it waited for. */
+const notePlace = (note: Note): number => (note.queue !== undefined && note.receivedAt !== undefined ? note.receivedAt : note.at)
+
 /**
- * The agent's steps with the user's messages where they were sent. Each entry is placed by when hobkin first saw it,
- * the time its row shows, and one from a runtime that kept no times by when this window first saw it. Both clocks are
- * this Mac's. A message splits a run of steps around it, but not a codemode script's block: the calls the script made
- * after the message stay in it, and the message goes after it.
+ * The agent's steps with the user's messages where they were sent (or where a queued note was read in). Each entry is
+ * placed by when hobkin first saw it, the time its row shows, and one from a runtime that kept no times by when this
+ * window first saw it. Both clocks are this Mac's. A message splits a run of steps around it, but not a codemode
+ * script's block: the calls the script made after the message stay in it, and the message goes after it.
  */
 export function exchangeOf(entries: readonly ActivityEntry[], notes: readonly Note[], options: ReadOptions & { seenAt: (id: string) => number | undefined }): ExchangeItem[] {
-  const waiting = [...notes].sort((left, right) => left.at - right.at)
+  const waiting = [...notes].sort((left, right) => notePlace(left) - notePlace(right) || left.at - right.at)
   const scripts = scriptsOf(entries)
   const runOfScript = new Map<string, ActivityEntry[]>()
   let run: ActivityEntry[] = []
@@ -682,7 +688,7 @@ export function exchangeOf(entries: readonly ActivityEntry[], notes: readonly No
     }
 
     const seen = entry.at ?? options.seenAt(entry.id) ?? -Infinity
-    while (waiting.length && waiting[0]!.at < seen) {
+    while (waiting.length && notePlace(waiting[0]!) < seen) {
       parts.push(waiting.shift()!)
       run = []
       parts.push(run)
