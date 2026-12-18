@@ -3,11 +3,12 @@ import { Check, ChevronDown } from 'lucide-react'
 import { memo, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type RefObject } from 'react'
 import { inOverlay } from '@/app/key-page.ts'
 import { holdStill, useStill } from '@/app/still.ts'
+import { useView } from '@/app/view-store.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import './agent-activity.css'
-import { useDrop, useDropOutside } from './drop.ts'
+import { isDropOpen, useDrop, useDropOutside } from './drop.ts'
 import { glowIn, liveIf, tasksGlow } from './glow.ts'
 import { taskListKey, type TaskKeyPress } from './task-keys.ts'
 import { progressOf, taskCount, titleOf, type AgentTask, type TaskProgress, type TaskState } from './tasks.ts'
@@ -33,18 +34,24 @@ const pressOf = (event: { key: string; code: string; ctrlKey: boolean; altKey: b
   shift: event.shiftKey,
 })
 
-/** This agent's screen is the one shown, and these are not the pieces of an agent on its way out. */
-function shownNow(element: Element): boolean {
+/** This agent's screen (and grid pane, when split) is the one shown, not a leaving page or an inactive pane. */
+function shownNow(element: Element, target?: EventTarget | null): boolean {
   if (element.closest('[inert]')) return false
   const section = element.closest<HTMLElement>('[data-canvas-screen]')
-  return section?.dataset.canvasScreen === document.querySelector<HTMLElement>('[data-active-canvas-screen]')?.dataset.activeCanvasScreen
+  if (section?.dataset.canvasScreen !== document.querySelector<HTMLElement>('[data-active-canvas-screen]')?.dataset.activeCanvasScreen) return false
+  const pane = element.closest<HTMLElement>('[data-agent-pane]')
+  if (!pane) return true
+  const focusNode = target instanceof Element ? target : document.activeElement instanceof Element ? document.activeElement : null
+  const focusPane = focusNode?.closest<HTMLElement>('[data-agent-pane]')
+  if (focusPane) return focusPane === pane
+  return pane.dataset.agentPane === useView.getState().openAgent
 }
 
 /** Opens the list, or closes it. The keyboard inside the list as it closes goes back to its bar. */
-function toggleList(root: HTMLElement | null, bar: HTMLButtonElement | null): void {
-  const open = useDrop.getState().open === 'tasks'
+function toggleList(root: HTMLElement | null, bar: HTMLButtonElement | null, owner: string): void {
+  const open = isDropOpen(useDrop.getState(), 'tasks', owner)
   if (open && root?.querySelector('[data-task-panel]')?.contains(document.activeElement)) bar?.focus({ preventScroll: true })
-  useDrop.getState().setOpen('tasks', !open)
+  useDrop.getState().setOpen('tasks', !open, owner)
 }
 
 /**
@@ -61,23 +68,25 @@ function toggleList(root: HTMLElement | null, bar: HTMLButtonElement | null): vo
  */
 export const Tasks = memo(TaskBar)
 
-function TaskBar({ tasks, hue }: { tasks: readonly AgentTask[]; hue: number }) {
+function TaskBar({ owner, tasks, hue }: { owner?: string; tasks: readonly AgentTask[]; hue: number }) {
   const still = useStill()
+  const fallbackOwner = useId()
+  const dropOwner = owner ?? fallbackOwner
   const progress = useMemo(() => progressOf(tasks), [tasks])
   const count = taskCount(progress)
   // Its border breathes while a task is in progress (glow.ts), as the position of that task does.
   const live = tasksGlow(tasks)
   const any = tasks.length > 0
-  const open = useDrop((state) => state.open === 'tasks') && any
+  const open = useDrop((state) => isDropOpen(state, 'tasks', dropOwner)) && any
   const root = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLButtonElement>(null)
   const panelId = useId()
   // Tasks there when the screen opens are simply there. Ones that come later rise in.
   const arrivedLater = useRef(!any)
 
-  useDropOutside('tasks', open, root)
+  useDropOutside('tasks', dropOwner, open, root)
 
-  const toggle = () => toggleList(root.current, bar.current)
+  const toggle = () => toggleList(root.current, bar.current, dropOwner)
 
   // Control+Option+T reaches the list from anywhere on the screen, so it is heard on the window.
   useEffect(() => {
@@ -86,13 +95,13 @@ function TaskBar({ tasks, hue }: { tasks: readonly AgentTask[]; hue: number }) {
       if (event.defaultPrevented || event.isComposing) return
       if (taskListKey(pressOf(event), { open: false, inList: false }) !== 'toggle') return
       const element = root.current
-      if (!element || !shownNow(element) || inOverlay(event.target, document)) return
+      if (!element || !shownNow(element, event.target) || inOverlay(event.target, document)) return
       event.preventDefault()
-      toggleList(element, bar.current)
+      toggleList(element, bar.current, dropOwner)
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
-  }, [any])
+  }, [any, dropOwner])
 
   if (!any) return null
 
@@ -188,7 +197,8 @@ export function useRoom(outer: RefObject<HTMLElement | null>): number | undefine
   useLayoutEffect(() => {
     const element = outer.current
     if (!element) return
-    const transcript = element.closest('[data-canvas-screen]')?.querySelector('[data-agent-exchange]')?.parentElement ?? null
+    const scope = element.closest('[data-agent-pane]') ?? element.closest('[data-canvas-screen]')
+    const transcript = scope?.querySelector('[data-agent-exchange]')?.parentElement ?? null
     const measure = () => {
       const bottom = transcript?.getBoundingClientRect().bottom ?? innerHeight
       setRoom(Math.max(LEAST_ROOM, Math.round(bottom - LEAVE - element.getBoundingClientRect().top)))

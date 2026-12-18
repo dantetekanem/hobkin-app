@@ -21,7 +21,7 @@ export function AgentLines({ agentId, hue, className }: { agentId: string; hue: 
   const jobs = useAgentJobs(agentId)
   return (
     <div className={cn('relative z-10 flex min-w-0 shrink-0 gap-3', className)}>
-      <TasksLine jobs={jobs} hue={hue} />
+      <TasksLine owner={agentId} jobs={jobs} hue={hue} />
       <SchedulesLine agentId={agentId} hue={hue} />
       {/* Last, so it only adds at the row's end. */}
       <SkillsOf jobs={jobs} hue={hue} />
@@ -29,8 +29,8 @@ export function AgentLines({ agentId, hue, className }: { agentId: string; hue: 
   )
 }
 
-function TasksLine({ jobs, hue }: { jobs: readonly string[]; hue: number }) {
-  return <Tasks tasks={useJobsTasks(jobs)} hue={hue} />
+function TasksLine({ owner, jobs, hue }: { owner: string; jobs: readonly string[]; hue: number }) {
+  return <Tasks owner={owner} tasks={useJobsTasks(jobs)} hue={hue} />
 }
 
 function SkillsOf({ jobs, hue }: { jobs: readonly string[]; hue: number }) {

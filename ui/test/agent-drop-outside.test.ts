@@ -70,9 +70,20 @@ async function mountWithPointer(tree: () => ReactNode, taskLayout?: { listHeight
     observe() {}
     disconnect() {}
   }
+  const windowKeyListeners = new Set<(event: unknown) => void>()
   Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: FakeResizeObserver })
-  Object.defineProperty(globalThis, 'addEventListener', { configurable: true, value: () => {} })
-  Object.defineProperty(globalThis, 'removeEventListener', { configurable: true, value: () => {} })
+  Object.defineProperty(globalThis, 'addEventListener', {
+    configurable: true,
+    value: (type: string, fn: (event: unknown) => void) => {
+      if (type === 'keydown') windowKeyListeners.add(fn)
+    },
+  })
+  Object.defineProperty(globalThis, 'removeEventListener', {
+    configurable: true,
+    value: (type: string, fn: (event: unknown) => void) => {
+      if (type === 'keydown') windowKeyListeners.delete(fn)
+    },
+  })
   Object.defineProperty(globalThis, 'innerHeight', { configurable: true, value: 800 })
   Object.defineProperty(globalThis, 'matchMedia', {
     configurable: true,
@@ -122,14 +133,22 @@ async function mountWithPointer(tree: () => ReactNode, taskLayout?: { listHeight
           captureListeners.get(type)?.delete(fn)
         },
         querySelector: () => null,
+        querySelectorAll: () => [],
       })
     }
     return tree()
   }, true)
 
-  const doc = globalThis.document as unknown as { getElementById: (id: string) => FakeNode | null; activeElement?: FakeNode | null }
+  const doc = globalThis.document as unknown as {
+    getElementById: (id: string) => FakeNode | null
+    querySelector: (selector: string) => FakeNode | null
+    querySelectorAll: (selector: string) => FakeNode[]
+    activeElement?: FakeNode | null
+  }
   const container = view.container as unknown as FakeNode
   doc.getElementById = (id: string) => container.querySelector(`[id="${id}"]`)
+  doc.querySelector = (selector: string) => container.querySelector(selector)
+  doc.querySelectorAll = (selector: string) => container.querySelectorAll(selector)
 
   const pointerDown = async (target: FakeNode) => {
     await view.change(() => {
@@ -144,11 +163,19 @@ async function mountWithPointer(tree: () => ReactNode, taskLayout?: { listHeight
     await view.change(() => target.click())
   }
 
+  const keyDown = async (event: Record<string, unknown>) => {
+    await view.change(() => {
+      const dispatched = { defaultPrevented: false, isComposing: false, preventDefault() { this.defaultPrevented = true }, ...event }
+      for (const listener of [...windowKeyListeners]) listener(dispatched)
+    })
+  }
+
   return {
     container,
     doc,
     pointerDown,
     pressAndClick,
+    keyDown,
     change: view.change,
     pointerListenerCount: () => captureListeners.get('pointerdown')?.size ?? 0,
     async unmount() {
@@ -167,9 +194,10 @@ async function mountWithPointer(tree: () => ReactNode, taskLayout?: { listHeight
   }
 }
 
-function SchedulesFixture() {
+function SchedulesFixture({ owner }: { owner?: string }) {
   return createElement(FoldLine, {
     drop: 'schedules',
+    owner,
     faces: [{ key: 'dot', face: createElement('span', null, '•') }],
     count: '1 schedule',
     summary: '1 schedule',
@@ -334,42 +362,85 @@ test('FoldLine (Schedules) closes on clicking outside, stays open for row contro
   }
 })
 
-test('with several agents sharing the screen, clicking inside one open Tasks panel keeps it open while clicking outside both closes it', async () => {
+test('with several agents sharing the screen, opening Tasks or Schedules in one pane only opens that pane', async () => {
   useDrop.setState({ open: null })
   const view = await mountWithPointer(() =>
     createElement(
       'div',
-      null,
+      { 'data-active-canvas-screen': 'agent:hobkin:b' },
       createElement('div', { 'data-outside': '' }, 'Chat'),
-      createElement('section', { 'data-pane': 'a' }, createElement(Tasks, { tasks: TASKS, hue: 42 })),
-      createElement('section', { 'data-pane': 'b' }, createElement(Tasks, { tasks: TASKS, hue: 180 })),
+      createElement(
+        'div',
+        { 'data-canvas-screen': 'agent:hobkin:b' },
+        createElement(
+          'section',
+          { 'data-agent-pane': 'hobkin:a' },
+          createElement('button', { type: 'button', 'data-pane-focus': 'a' }, 'Focus A'),
+          createElement(Tasks, { owner: 'hobkin:a', tasks: TASKS, hue: 42 }),
+          createElement(SchedulesFixture, { owner: 'hobkin:a' }),
+        ),
+        createElement(
+          'section',
+          { 'data-agent-pane': 'hobkin:b' },
+          createElement('button', { type: 'button', 'data-pane-focus': 'b' }, 'Focus B'),
+          createElement(Tasks, { owner: 'hobkin:b', tasks: TASKS, hue: 180 }),
+          createElement(SchedulesFixture, { owner: 'hobkin:b' }),
+        ),
+      ),
     ),
   )
   try {
     const outside = view.container.querySelector('[data-outside]')!
-    const paneA = view.container.querySelector('[data-pane="a"]')!
-    const paneB = view.container.querySelector('[data-pane="b"]')!
-    const triggerA = paneA.querySelector('button[aria-expanded]')!
+    const paneA = view.container.querySelector('[data-agent-pane="hobkin:a"]')!
+    const paneB = view.container.querySelector('[data-agent-pane="hobkin:b"]')!
+    const tasksTriggerA = paneA.querySelectorAll('button[aria-expanded]').find((node) => node.getAttribute('data-agent-fold') === null)!
+    const tasksTriggerB = paneB.querySelectorAll('button[aria-expanded]').find((node) => node.getAttribute('data-agent-fold') === null)!
+    const schedulesTriggerA = paneA.querySelector('button[data-agent-fold="schedules"]')!
+    const schedulesTriggerB = paneB.querySelector('button[data-agent-fold="schedules"]')!
 
-    await view.pressAndClick(triggerA)
+    // Opening pane A's Tasks opens ONLY pane A's panel, leaving pane B closed.
+    await view.pressAndClick(tasksTriggerA)
     assert.equal(useDrop.getState().open, 'tasks')
-    // Only one shared capture listener on the document regardless of how many panes mount the drop.
+    assert.equal(expanded(tasksTriggerA), 'true')
+    assert.equal(expanded(tasksTriggerB), 'false')
+    assert.ok(paneA.querySelector('[data-task-panel]'))
+    assert.equal(paneB.querySelector('[data-task-panel]'), null)
     assert.equal(view.pointerListenerCount(), 1)
 
-    // Clicking inside pane A's panel must NOT be closed by pane B.
+    // Clicking inside pane A's panel keeps it open.
     const itemA = paneA.querySelector('[data-task-panel] li')!
     await view.pointerDown(itemA)
-    assert.equal(useDrop.getState().open, 'tasks')
+    assert.equal(expanded(tasksTriggerA), 'true')
+    assert.equal(expanded(tasksTriggerB), 'false')
 
-    // Clicking inside pane B's panel also keeps it open.
-    const itemB = paneB.querySelector('[data-task-panel] li')!
-    await view.pointerDown(itemB)
-    assert.equal(useDrop.getState().open, 'tasks')
+    // Clicking pane B's Tasks pill closes pane A and opens ONLY pane B.
+    await view.pressAndClick(tasksTriggerB)
+    assert.equal(expanded(tasksTriggerA), 'false')
+    assert.equal(expanded(tasksTriggerB), 'true')
+    assert.equal(paneA.querySelector('[data-task-panel]'), null)
+    assert.ok(paneB.querySelector('[data-task-panel]'))
 
-    // Clicking outside both panes closes it.
+    // Opening pane A's Schedules closes pane B's Tasks and opens ONLY pane A's Schedules.
+    await view.pressAndClick(schedulesTriggerA)
+    assert.equal(useDrop.getState().open, 'schedules')
+    assert.equal(expanded(schedulesTriggerA), 'true')
+    assert.equal(expanded(schedulesTriggerB), 'false')
+    assert.equal(expanded(tasksTriggerB), 'false')
+
+    // Clicking outside closes the open panel and removes the listener.
     await view.pointerDown(outside)
     assert.equal(useDrop.getState().open, null)
+    assert.equal(expanded(schedulesTriggerA), 'false')
     assert.equal(view.pointerListenerCount(), 0)
+
+    // Control+Option+T while focused in pane B opens ONLY pane B's Tasks panel.
+    const focusB = paneB.querySelector('[data-pane-focus="b"]')!
+    view.doc.activeElement = focusB
+    await view.keyDown({ key: 't', code: 'KeyT', ctrlKey: true, altKey: true, metaKey: false, shiftKey: false, target: focusB })
+    assert.equal(expanded(tasksTriggerA), 'false')
+    assert.equal(expanded(tasksTriggerB), 'true')
+    assert.equal(paneA.querySelector('[data-task-panel]'), null)
+    assert.ok(paneB.querySelector('[data-task-panel]'))
   } finally {
     await view.unmount()
   }

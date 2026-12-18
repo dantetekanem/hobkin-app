@@ -5,7 +5,7 @@ import { holdStill, useStill } from '@/app/still.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 // The line's glow is the tasks line's own (`aa-glow`).
 import '@/features/agent-activity/agent-activity.css'
-import { useDrop, useDropOutside, type DropName } from '@/features/agent-activity/drop.ts'
+import { isDropOpen, useDrop, useDropOutside, type DropName } from '@/features/agent-activity/drop.ts'
 import { glowIn, liveIf } from '@/features/agent-activity/glow.ts'
 import { useRoom } from '@/features/agent-activity/TaskList.tsx'
 import { spring, tween } from '@/lib/motion.ts'
@@ -29,6 +29,8 @@ export interface FoldList {
 interface FoldLineProps {
   /** Which list it opens, one of those that share the place under the header (drop.ts). */
   drop: Exclude<DropName, 'tasks'>
+  /** Which agent or pane owns this line, so split panes open their own lists independently. */
+  owner?: string
   /** Every one's face, the first drawn first; the line stacks the first few. */
   faces: readonly { key: string; face: ReactNode }[]
   /** How many, such as "2 schedules". */
@@ -52,21 +54,23 @@ interface FoldLineProps {
  *
  * Mount it in a positioned row: the open list hangs from that row, under the line.
  */
-export function FoldLine({ drop, faces, count, summary, live, hue, list, children, className }: FoldLineProps) {
+export function FoldLine({ drop, owner, faces, count, summary, live, hue, list, children, className }: FoldLineProps) {
   const still = useStill()
-  const open = useDrop((state) => state.open === drop)
+  const fallbackOwner = useId()
+  const dropOwner = owner ?? fallbackOwner
+  const open = useDrop((state) => isDropOpen(state, drop, dropOwner))
   const root = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLButtonElement>(null)
   const panelId = useId()
 
-  useDropOutside(drop, open, root)
+  useDropOutside(drop, dropOwner, open, root)
 
   const toggle = () => {
     // The keyboard inside the list as it closes goes back to the line.
-    const isOpen = useDrop.getState().open === drop
+    const isOpen = isDropOpen(useDrop.getState(), drop, dropOwner)
     const keyboardInList = document.getElementById(panelId)?.contains(document.activeElement)
     if (isOpen && keyboardInList) bar.current?.focus({ preventScroll: true })
-    useDrop.getState().setOpen(drop, !isOpen)
+    useDrop.getState().setOpen(drop, !isOpen, dropOwner)
   }
 
   return (

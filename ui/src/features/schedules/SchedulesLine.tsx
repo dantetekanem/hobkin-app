@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, type RefObject } from 'react'
+import { useEffect, useId, useMemo, useRef, type RefObject } from 'react'
 import type { AgentSchedule } from '#shared/protocol/schedules.ts'
 import { inOverlay } from '@/app/key-page.ts'
 import { useStill } from '@/app/still.ts'
-import { useDrop } from '@/features/agent-activity/drop.ts'
+import { isDropOpen, useDrop } from '@/features/agent-activity/drop.ts'
 import { useWakeAt } from '@/features/chat/use-now.ts'
 import { FoldLine, type FoldList } from '@/features/teams/FoldLine.tsx'
 import { cn } from '@/lib/utils.ts'
@@ -23,12 +23,14 @@ import { sendSchedule, useSchedules } from './use-schedules.ts'
  */
 export function SchedulesLine({ agentId, hue, className }: { agentId: string; hue: number; className?: string }) {
   const place = useMemo(() => placeOfAgent(agentId), [agentId])
-  return <SchedulesLineView schedules={useSchedules(place)} hue={hue} main={place.kind === 'main'} className={className} />
+  return <SchedulesLineView owner={agentId} schedules={useSchedules(place)} hue={hue} main={place.kind === 'main'} className={className} />
 }
 
 /** The line for given schedules, with no host: what `SchedulesLine` draws, and what a still render draws. */
-export function SchedulesLineView({ schedules, hue, main, className, send = sendSchedule }: { schedules: readonly AgentSchedule[]; hue: number; main: boolean; className?: string; send?: ScheduleSend }) {
+export function SchedulesLineView({ owner, schedules, hue, main, className, send = sendSchedule }: { owner?: string; schedules: readonly AgentSchedule[]; hue: number; main: boolean; className?: string; send?: ScheduleSend }) {
   const still = useStill()
+  const fallbackOwner = useId()
+  const dropOwner = owner ?? fallbackOwner
   const root = useRef<HTMLDivElement>(null)
   const ordered = useMemo(() => orderSchedules(schedules), [schedules])
   const now = Date.now()
@@ -36,7 +38,7 @@ export function SchedulesLineView({ schedules, hue, main, className, send = send
   const count = schedulesCount(ordered)
   // It draws again when the soonest comes due, to glow, and ticks for nothing else.
   useWakeAt(nextDueAt(ordered, now))
-  useScheduleKey(root, line !== null)
+  useScheduleKey(root, line !== null, dropOwner)
 
   if (line === null || count === null) return null
 
@@ -52,6 +54,7 @@ export function SchedulesLineView({ schedules, hue, main, className, send = send
     <div ref={root} data-schedule-line className={cn('flex min-w-0', className)}>
       <FoldLine
         drop="schedules"
+        owner={dropOwner}
         faces={[{ key: 'dot', face: <Dot lead={line.lead} /> }]}
         count={count}
         summary={`${count}: ${line.text}`}
@@ -79,7 +82,7 @@ function Dot({ lead }: { lead: ScheduleLineWords['lead'] }) {
  * page's talk box included. Opened by the key, the list takes the keyboard, so Tab walks its controls and Escape gives
  * it back to the line.
  */
-function useScheduleKey(root: RefObject<HTMLDivElement | null>, any: boolean) {
+function useScheduleKey(root: RefObject<HTMLDivElement | null>, any: boolean, owner: string) {
   useEffect(() => {
     if (!any) return
     const onKey = (event: KeyboardEvent) => {
@@ -97,30 +100,32 @@ function useScheduleKey(root: RefObject<HTMLDivElement | null>, any: boolean) {
       if (!element || !onShownPage(element) || inOverlay(event.target, document)) return
 
       event.preventDefault()
-      toggleByKey(element)
+      toggleByKey(element, owner)
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
-  }, [root, any])
+  }, [root, any, owner])
 }
 
 /** Opens the list with the keyboard in it, or closes it with the keyboard back on the line when it was inside. */
-function toggleByKey(line: HTMLElement) {
+function toggleByKey(line: HTMLElement, owner: string) {
   const drop = useDrop.getState()
-  if (drop.open === 'schedules') {
+  if (isDropOpen(drop, 'schedules', owner)) {
     if (line.contains(document.activeElement)) line.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
-    drop.setOpen('schedules', false)
+    drop.setOpen('schedules', false, owner)
     return
   }
-  drop.setOpen('schedules', true)
+  drop.setOpen('schedules', true, owner)
   requestAnimationFrame(() => line.querySelector<HTMLElement>('[role="region"]')?.focus({ preventScroll: true }))
 }
 
-/** The line is on the page shown, not one on its way out, and the keyboard is on that page. */
+/** The line is on the page (and grid pane, when split) shown, not one on its way out, and the keyboard is on that page. */
 function onShownPage(element: HTMLElement): boolean {
   if (element.closest('[inert]')) return false
   const page = element.closest<HTMLElement>('[data-canvas-screen]')
   const active = document.activeElement instanceof Element ? document.activeElement : null
   if (!page || active?.closest('[data-canvas-screen]') !== page) return false
-  return page.dataset.canvasScreen === document.querySelector<HTMLElement>('[data-active-canvas-screen]')?.dataset.activeCanvasScreen
+  if (page.dataset.canvasScreen !== document.querySelector<HTMLElement>('[data-active-canvas-screen]')?.dataset.activeCanvasScreen) return false
+  const pane = element.closest<HTMLElement>('[data-agent-pane]')
+  return !pane || active?.closest('[data-agent-pane]') === pane
 }
