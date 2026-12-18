@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.12 — 2026-12-17
+
+- Long agent replies keep their first line in view as the text arrives. Choose Newest message to jump to the end and follow the rest of the reply.
+
 ## 0.6.11 — 2026-12-17
 
 - Report edits send only the changed span to compatible windows instead of the full report history. Words due to appear in a streaming reply no longer wait for an extra timer.

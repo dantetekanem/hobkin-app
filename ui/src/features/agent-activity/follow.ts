@@ -1,8 +1,8 @@
 import { scrollsInside } from './boxes.ts'
 
 /**
- * Keeps an agent's transcript at its newest step while it grows, unless the user scrolled up to read, the way the
- * conversation does. Only the user reading moves it off the end: a wheel or a drag upward, or a key that reads up. Layout,
+ * Follows the newest step until a new reply would scroll its own opening away, or the user starts reading
+ * with a wheel, a drag upward, or a key that reads up. Layout,
  * focus and scroll anchoring also move the scroll, and they never do: while it follows, whatever else moved the view off
  * the end, by a page or by a line, takes it straight back. A box the user opens or closes is read where it is: the view
  * holds still while it changes height, and follows again, from the end, only if the end is still in view.
@@ -22,6 +22,8 @@ import { scrollsInside } from './boxes.ts'
 
 /** How close to the end still counts as being at the end, in pixels. */
 const SLACK = 48
+/** Keep the first line below the transcript's 20px fade. */
+const REPLY_INSET = 20
 /** Sent from a box the user opens or closes, so the transcript around it holds still. */
 export const UNFOLD = 'hb-unfold'
 /** How long the view holds still once a box opened or closed, before it follows again if the end is still in view. */
@@ -71,9 +73,18 @@ export interface FollowControl {
   dispose(): void
 }
 
+/** Both live prose and the finished answer are direct li children of the positioned scroller's list. */
+function newestReply(list: HTMLElement): HTMLElement | null {
+  const row = list.lastElementChild as HTMLElement | null
+  return row?.dataset.step === 'says' ? row : null
+}
+
 /** Starts following the end of `element`, the box that scrolls, as `list`, the steps inside it, grows. */
 export function followEnd(element: HTMLElement, list: HTMLElement, { page, Observer, onPinned, start }: FollowOptions): FollowControl {
   let following = start?.following ?? true
+  // Existing history opens as before. Only a reply arriving while following can claim the view.
+  let reply = newestReply(list)
+  let keepOpening = false
   let lastTop = 0
   let dragging = false
   let held: ReturnType<typeof setTimeout> | undefined
@@ -89,6 +100,7 @@ export function followEnd(element: HTMLElement, list: HTMLElement, { page, Obser
     return Boolean(active && list.contains(active) && active.closest('[data-step]'))
   }
   const pin = (value: boolean) => {
+    keepOpening = false
     following = value
     onPinned(value)
   }
@@ -96,12 +108,30 @@ export function followEnd(element: HTMLElement, list: HTMLElement, { page, Obser
   const unscrollSideways = () => {
     if (element.scrollLeft !== 0) element.scrollLeft = 0
   }
-  const toEnd = () => {
-    const end = element.scrollHeight - element.clientHeight
+  const moveTo = (top: number) => {
     unscrollSideways()
-    if (Math.abs(element.scrollTop - end) >= 1) element.scrollTo({ top: end, behavior: 'auto' })
+    if (Math.abs(element.scrollTop - top) >= 1) element.scrollTo({ top, behavior: 'auto' })
     lastTop = element.scrollTop
     gap = gapNow()
+  }
+  const toEnd = () => moveTo(element.scrollHeight - element.clientHeight)
+  const followLayout = () => {
+    const next = newestReply(list)
+    if (next !== reply) {
+      // The saved Answer replaces the live StepItem. Keep the reader's choice across that swap.
+      const saved = next?.dataset.agentAnswerRun
+      if (!saved || saved !== reply?.dataset.stepRun) keepOpening = following && next !== null
+      reply = next
+    }
+    if (!following && !keepOpening) return
+    const end = element.scrollHeight - element.clientHeight
+    const top = keepOpening && reply ? Math.max(0, reply.offsetTop - REPLY_INSET) : end
+    const atBottom = top >= end
+    if (following !== atBottom) {
+      following = atBottom
+      onPinned(following)
+    }
+    moveTo(Math.min(top, end))
   }
 
   // A wheel that only scrolls a box inside the transcript leaves the view following.
@@ -125,6 +155,7 @@ export function followEnd(element: HTMLElement, list: HTMLElement, { page, Obser
     dragging = false
   }
   const unfold = (event: Event) => {
+    keepOpening = false
     following = false
     clearTimeout(held)
     held = setTimeout(() => {
@@ -144,8 +175,8 @@ export function followEnd(element: HTMLElement, list: HTMLElement, { page, Obser
   // was at the end follows again unless what changed was new steps below it: they leave a view the user moved up where
   // it is. A box the user opened holds it, and a press.
   const sizes = new Observer(() => {
-    if (!following && gap <= SLACK && element.scrollHeight <= height && held === undefined && !dragging) pin(true)
-    if (following) toEnd()
+    if (!following && !keepOpening && gap <= SLACK && element.scrollHeight <= height && held === undefined && !dragging) pin(true)
+    followLayout()
     gap = gapNow()
     height = element.scrollHeight
   })
@@ -182,10 +213,14 @@ export function followEnd(element: HTMLElement, list: HTMLElement, { page, Obser
       // key stopped the following before their scroll comes. A step the keyboard moved onto stays in view.
       const reachedEnd = atEnd()
       unscrollSideways()
+      if (!following && element.scrollTop !== lastTop) keepOpening = false
       if (reachedEnd && element.scrollTop > lastTop) following = true
-      else if (dragging && element.scrollTop < lastTop) following = false
+      else if (dragging && element.scrollTop < lastTop) {
+        following = false
+        keepOpening = false
+      }
       lastTop = element.scrollTop
-      if (following && !dragging && gapNow() >= 1 && !onStep()) toEnd()
+      if (following && !dragging && gapNow() >= 1 && !onStep()) followLayout()
       gap = gapNow()
       onPinned(following)
     },

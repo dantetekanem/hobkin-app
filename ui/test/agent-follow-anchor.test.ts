@@ -21,8 +21,10 @@ class Sizes {
 }
 const resized = (target: object) => Sizes.all.forEach((sizes) => sizes.watched.has(target) && sizes.callback())
 
+type Row = { dataset: Record<string, string>; offsetTop: number }
+
 /** A transcript: the element that scrolls, the list of steps inside it, and how far down it is. Its scrolls are recorded with how they were asked for. */
-function transcript(height: number, client: number, start?: FollowStart) {
+function transcript(height: number, client: number, start?: FollowStart, lastElementChild: Row | null = null) {
   const asked: string[] = []
   const box = Object.assign(new EventTarget(), {
     scrollTop: 0,
@@ -39,7 +41,7 @@ function transcript(height: number, client: number, start?: FollowStart) {
     getBoundingClientRect: () => ({ top: 0 }),
     closest: () => null,
   })
-  const list = Object.assign(new EventTarget(), { getBoundingClientRect: () => ({ top: 0 }) })
+  const list = Object.assign(new EventTarget(), { lastElementChild, getBoundingClientRect: () => ({ top: 0 }) })
   const pins: boolean[] = []
   const follow: FollowControl = followEnd(box as unknown as HTMLElement, list as unknown as HTMLElement, {
     page: new EventTarget(),
@@ -58,6 +60,85 @@ test('it opens at the newest step and follows the steps as they arrive', () => {
   resized(list)
   assert.equal(box.scrollTop, end())
   assert.equal(follow.following, true)
+  follow.dispose()
+})
+
+const writing = () => ({ dataset: { step: 'says', stepRun: 'run1', stepKey: 'message' }, offsetTop: 2000 })
+const answer = (run = 'run1') => ({ dataset: { step: 'says', agentAnswerRun: run }, offsetTop: 2000 })
+
+test('a long conclusion delivered at once opens below the top fade, not at its last paragraph', () => {
+  const { box, list, follow, pins, asked } = transcript(2000, 600)
+  list.lastElementChild = answer()
+  box.scrollHeight = 3400
+  asked.length = 0
+  resized(list)
+  assert.equal(box.scrollTop, 1980)
+  assert.deepEqual(asked, ['auto'])
+  assert.equal(pins.at(-1), false, 'Newest message is available')
+  follow.dispose()
+})
+
+test('streaming follows short text, then keeps its opening through layout and the saved answer', () => {
+  const { box, list, follow, end } = transcript(2000, 600)
+  list.lastElementChild = writing()
+  box.scrollHeight = 2300
+  resized(list)
+  assert.equal(box.scrollTop, end())
+  assert.equal(follow.following, true)
+  box.scrollHeight = 2600
+  resized(list)
+  follow.onScroll()
+  resized(box) // Still within the normal 48px rejoin distance.
+  assert.equal(box.scrollTop, 1980)
+  assert.equal(follow.following, false)
+  box.scrollHeight = 3500
+  resized(list)
+  assert.equal(box.scrollTop, 1980)
+  list.lastElementChild = { ...answer(), offsetTop: 2100 }
+  box.scrollHeight += 100
+  resized(list)
+  assert.equal(box.scrollTop, 2080, 'earlier steps changed height at completion')
+  box.scrollBy({ top: 150 })
+  follow.onScroll()
+  box.scrollHeight += 90
+  resized(list)
+  assert.equal(box.scrollTop, 2230, 'reading further down takes precedence')
+  follow.dispose()
+})
+
+test('Newest message follows the rest of this reply, but the next long answer starts at the top', () => {
+  const { box, list, follow, end } = transcript(2000, 600)
+  list.lastElementChild = writing()
+  box.scrollHeight = 3100
+  resized(list)
+  follow.jumpToLatest()
+  assert.equal(box.scrollTop, end())
+  list.lastElementChild = answer()
+  box.scrollHeight += 200
+  resized(list)
+  assert.equal(box.scrollTop, end())
+  list.lastElementChild = { ...answer('run2'), offsetTop: 3500 }
+  box.scrollHeight = 4700
+  resized(list)
+  assert.equal(box.scrollTop, 3480)
+  follow.dispose()
+})
+
+test('history, tall tool output and a reader already up the page are not new reply targets', () => {
+  const { box, list, follow, end } = transcript(3500, 600, undefined, answer())
+  resized(list)
+  assert.equal(box.scrollTop, end())
+  list.lastElementChild = { dataset: { step: 'shell' }, offsetTop: 3500 }
+  box.scrollHeight += 1400
+  resized(list)
+  assert.equal(box.scrollTop, end())
+  follow.holdReading()
+  box.scrollTop = 900
+  follow.onScroll()
+  list.lastElementChild = { ...answer('run2'), offsetTop: 4900 }
+  box.scrollHeight += 1500
+  resized(list)
+  assert.equal(box.scrollTop, 900)
   follow.dispose()
 })
 
