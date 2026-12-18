@@ -92,7 +92,7 @@ import { useNewHobkin } from './store.ts'
 import { useShownGrid } from '@/app/grid-store.ts'
 import { GridPages } from './GridPages.tsx'
 import { usePane } from './pane.ts'
-import { DictationButton, DictationStatus, ScreenCaptureToggle, useDictating } from '@/features/voice/DictationButton.tsx'
+import { DictationButton, DictationStatus, useDictating } from '@/features/voice/DictationButton.tsx'
 import { ScreenCaptureChips } from '@/features/voice/ScreenCaptureChips.tsx'
 import { confirmSentScreenCaptures, restoreScreenCaptures, screenCapturesOf, takeScreenCaptures, useScreenCaptures } from '@/features/voice/screen-capture.ts'
 import { localVoiceAgent } from '@/features/voice/store.ts'
@@ -1140,7 +1140,6 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
               narrow && 'placeholder:truncate',
             )}
           />
-          {single && <ScreenCaptureToggle target={agent} disabled={!canDictate} className="size-9" />}
           {single && <DictationButton target={agent} disabled={!canDictate} className="size-9" />}
           <SendButton
             turnRunning={controls.working}

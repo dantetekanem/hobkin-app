@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type RefObject } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useView } from '@/app/view-store.ts'
-import { DictationButton, DictationStatus, ScreenCaptureToggle, useDictating } from '@/features/voice/DictationButton.tsx'
+import { DictationButton, DictationStatus, useDictating } from '@/features/voice/DictationButton.tsx'
 import { ScreenCaptureChips } from '@/features/voice/ScreenCaptureChips.tsx'
 import { screenCapturesOf, useScreenCaptures } from '@/features/voice/screen-capture.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
@@ -330,7 +330,6 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
                   )}
                   style={{ maxHeight: MAX_INPUT_HEIGHT }}
                 />
-                <ScreenCaptureToggle target="main" disabled={!ready} />
                 <DictationButton target="main" disabled={!ready} />
                 <SendButton turnRunning={turnRunning && !illustration} canSend={canSend} stopping={stopping} onStop={() => stop()} onSendKey={runSendKey}
                   {...(illustration ? { sendLabel: 'Start Antigravity illustration', onDirectSend: (event: React.MouseEvent<HTMLButtonElement>) => startIllustration(event.nativeEvent) } : {})} />

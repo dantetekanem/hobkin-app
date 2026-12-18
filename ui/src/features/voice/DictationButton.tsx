@@ -147,74 +147,77 @@ export function DictationStatus({ target }: { target: string }) {
   )
 }
 
-/**
- * Visible screen-capture toggle right in the composer input.
- * Defaults to off for normal Ctrl+Cmd+V; turns on when toggled or started with Shift+Ctrl+Cmd+V.
- */
-export function ScreenCaptureToggle({ target, disabled, className }: { target: string; disabled: boolean; className?: string }) {
-  const state = useDictation()
-  const ours = state.target === target
-  const active = isScreenCaptureArmed(state, target)
-  const blocked = state.phase === 'idle'
-    ? disabled
-    : !ours || state.phase !== 'recording'
-  const label = state.phase === 'recording' && ours
-    ? (active ? 'Turn off screen capture' : 'Turn on screen capture')
-    : (active ? 'Screen capture on for next dictation' : 'Screen capture off for dictation')
-  return (
-    <Tooltip>
-      <TooltipTrigger render={
-        <button
-          type="button"
-          data-dictation-screen-toggle={target}
-          aria-label={label}
-          aria-pressed={active}
-          aria-keyshortcuts="Shift+Control+Meta+V"
-          disabled={blocked}
-          onMouseDown={event => event.preventDefault()}
-          onClick={event => toggleDictationScreenCapture(target, event.nativeEvent)}
-          className={cn(
-            'grid size-8 shrink-0 place-items-center rounded-full outline-offset-2 transition-colors active:scale-[0.97] disabled:opacity-50',
-            active
-              ? 'bg-primary/15 text-primary hover:bg-primary/20'
-              : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
-            className,
-          )}
-        />
-      }>
-        {active ? <Monitor className="size-4" aria-hidden="true" /> : <MonitorOff className="size-4" aria-hidden="true" />}
-      </TooltipTrigger>
-      <TooltipContent>{label} <Kbd>⇧⌃⌘V</Kbd></TooltipContent>
-    </Tooltip>
-  )
-}
-
-/** A button, never a submit control. Keep the textarea selection when pressed with the mouse. */
+/** A button, never a submit control. Keep the textarea selection when pressed with the mouse.
+ * Hovering shows the dictation shortcut and the screen-capture toggle (default off for Ctrl+Cmd+V; Shift+Ctrl+Cmd+V toggles screen capture). */
 export function DictationButton({ target, disabled, className }: { target: string; disabled: boolean; className?: string }) {
   const state = useDictation()
   const ours = state.target === target
   const recording = ours && state.phase === 'recording'
   const pending = ours && (state.phase === 'starting' || state.phase === 'transcribing')
+  const screenActive = isScreenCaptureArmed(state, target)
+  const screenBlocked = state.phase === 'idle' ? disabled : !ours || state.phase !== 'recording'
   const label = recording ? 'Stop dictation' : pending ? (state.phase === 'starting' ? 'Cancel dictation' : 'Transcribing…') : 'Dictate with Hex'
+  const screenLabel = recording
+    ? (screenActive ? 'Turn off screen capture' : 'Turn on screen capture')
+    : (screenActive ? 'Screen capture on for next dictation' : 'Screen capture off for dictation')
   return (
     <Tooltip>
-      <TooltipTrigger render={
-        <button
-          type="button"
-          aria-label={label}
-          aria-pressed={recording}
-          aria-keyshortcuts="Control+Meta+V"
-          disabled={state.phase === 'idle' ? disabled : !ours || state.phase === 'transcribing' || state.phase === 'retry'}
-          onMouseDown={event => event.preventDefault()}
-          onClick={event => toggleDictation(target, event.nativeEvent)}
-          className={cn('grid size-8 shrink-0 place-items-center rounded-full outline-offset-2 transition-colors active:scale-[0.97] disabled:opacity-50',
-            recording ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground', className)}
-        />
-      }>
+      <TooltipTrigger
+        closeDelay={120}
+        render={
+          <button
+            type="button"
+            aria-label={label}
+            aria-pressed={recording}
+            aria-keyshortcuts="Control+Meta+V"
+            disabled={state.phase === 'idle' ? disabled : !ours || state.phase === 'transcribing' || state.phase === 'retry'}
+            onMouseDown={event => event.preventDefault()}
+            onClick={event => toggleDictation(target, event.nativeEvent)}
+            className={cn(
+              'relative grid size-8 shrink-0 place-items-center rounded-full outline-offset-2 transition-colors active:scale-[0.97] disabled:opacity-50',
+              recording ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
+              className,
+            )}
+          />
+        }
+      >
         {pending ? <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden="true" /> : recording
           ? <RecordingIcon target={target} recording className="size-4" /> : <Mic className="size-4" aria-hidden="true" />}
+        {screenActive && !recording && !pending ? (
+          <span aria-hidden="true" data-dictation-screen-armed className="pointer-events-none absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary" />
+        ) : null}
       </TooltipTrigger>
-      <TooltipContent>{label} <Kbd>⌃⌘V</Kbd></TooltipContent>
+      <TooltipContent align="end" sideOffset={6} className="flex-col items-stretch gap-1.5 px-2.5 py-2 has-data-[slot=kbd]:pr-2.5">
+        <span className="flex items-center justify-between gap-3">
+          <span>{label}</span>
+          <Kbd>⌃⌘V</Kbd>
+        </span>
+        <button
+          type="button"
+          data-dictation-screen-toggle={target}
+          aria-label={screenLabel}
+          aria-pressed={screenActive}
+          aria-keyshortcuts="Shift+Control+Meta+V"
+          disabled={screenBlocked}
+          onMouseDown={event => event.preventDefault()}
+          onClick={event => {
+            event.stopPropagation()
+            toggleDictationScreenCapture(target, event.nativeEvent)
+          }}
+          className={cn(
+            '-mx-1 flex items-center justify-between gap-3 rounded px-1.5 py-1 text-left transition-colors outline-offset-2 disabled:opacity-50',
+            screenActive
+              ? 'bg-primary/15 text-primary hover:bg-primary/20'
+              : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
+          )}
+        >
+          <span className="flex items-center gap-1.5 font-medium">
+            {screenActive ? <Monitor className="size-3.5 shrink-0" aria-hidden="true" /> : <MonitorOff className="size-3.5 shrink-0" aria-hidden="true" />}
+            <span>{screenActive ? 'Screen on' : 'Screen off'}</span>
+          </span>
+          <Kbd>⇧⌃⌘V</Kbd>
+        </button>
+      </TooltipContent>
     </Tooltip>
   )
 }
