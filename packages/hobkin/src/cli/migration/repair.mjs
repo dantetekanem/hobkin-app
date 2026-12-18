@@ -10,7 +10,7 @@ import { importStates } from './state.mjs';
 const clone = value => JSON.parse(JSON.stringify(value));
 const repairable = new Set(['invalid_json', 'invalid_state', 'broken_reference']);
 function sourceEntry(journal, path) {
-  if (journal.record.phase !== 'staged') throw Error('Repairs require staged originals, before fencing.');
+  if ((journal.phase ?? journal.record.phase) !== 'staged') throw Error('Repairs require staged originals, before fencing.');
   journal.verifyArchive();
   const entry = journal.record.manifest.files.find(file => file.path === path && file.category === 'state');
   if (!entry) throw Error('Only a known state source is repairable; ownership and schedules need human decisions.');

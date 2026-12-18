@@ -9,16 +9,47 @@ import type { EntryAbove, WalkStop } from './entries.ts'
 import { isTestPath } from './triage.ts'
 import type { Origin, OriginStep, RunsFrom, Scan, ScanAnchor, ScanEdge, ScanEntry } from './types.ts'
 
-/** A changed definition of the pack that is not a test: one that calls another is a caller of it. */
-const isChangedCode = (scan: Scan, id: string) => scan.anchors.some((anchor) => anchor.id === id && anchor.kind !== 'test' && !isTestPath(anchor.path))
+export interface ScanOriginIndex {
+  changedCodeIds: ReadonlySet<string>
+  calledByTo: ReadonlyMap<string, ScanEdge[]>
+  changedCallsTo: ReadonlyMap<string, ScanEdge[]>
+}
+
+/** Pre-indexes scan anchors and incoming edges once so origin walks and changed-caller lookups run in O(1). */
+export function indexScanOrigins(scan: Scan): ScanOriginIndex {
+  const changedCodeIds = new Set<string>()
+  for (const anchor of scan.anchors) {
+    if (anchor.kind !== 'test' && !isTestPath(anchor.path)) changedCodeIds.add(anchor.id)
+  }
+  const calledByTo = new Map<string, ScanEdge[]>()
+  const changedCallsTo = new Map<string, ScanEdge[]>()
+  for (const edge of scan.edges) {
+    if (!edge.to) continue
+    if (edge.relationship === 'called_by' && edge.note !== 'test') {
+      const list = calledByTo.get(edge.to)
+      if (list) list.push(edge)
+      else calledByTo.set(edge.to, [edge])
+    } else if (edge.relationship === 'calls' && edge.from !== edge.to && edge.resolution !== 'unresolved' && changedCodeIds.has(edge.from)) {
+      const list = changedCallsTo.get(edge.to)
+      if (list) list.push(edge)
+      else changedCallsTo.set(edge.to, [edge])
+    }
+  }
+  return { changedCodeIds, calledByTo, changedCallsTo }
+}
 
 /**
  * The calls other changed definitions make to `id`, from the pack's own resolved `calls` edges: a changed definition is a
  * caller of what it calls, though the pack may list no `called_by` edge for that call. A test is no caller, and a call
  * nothing resolved names no definition.
  */
-export function callsFromChanged(scan: Scan, id: string): ScanEdge[] {
-  return scan.edges.filter((edge) => edge.relationship === 'calls' && edge.to === id && edge.from !== id && edge.resolution !== 'unresolved' && isChangedCode(scan, edge.from))
+export function callsFromChanged(scan: Scan, id: string, index?: ScanOriginIndex): ScanEdge[] {
+  if (index) return [...(index.changedCallsTo.get(id) ?? [])]
+  const changedCodeIds = new Set<string>()
+  for (const anchor of scan.anchors) {
+    if (anchor.kind !== 'test' && !isTestPath(anchor.path)) changedCodeIds.add(anchor.id)
+  }
+  return scan.edges.filter((edge) => edge.relationship === 'calls' && edge.to === id && edge.from !== id && edge.resolution !== 'unresolved' && changedCodeIds.has(edge.from))
 }
 
 /**
@@ -111,16 +142,19 @@ function entryCallerOrigins(scan: Scan, anchor: ScanAnchor): Origin[] {
  * The origins the pack's `called_by` edges, and the calls other changed definitions make, reach within `maxHops` calls,
  * and how many calls out they had callers.
  */
-function edgeOrigins(scan: Scan, anchor: ScanAnchor, entryKind: EntryKindOf, maxHops: number): { origins: Origin[]; hops: number } {
+function edgeOrigins(scan: Scan, anchor: ScanAnchor, entryKind: EntryKindOf, maxHops: number, index?: ScanOriginIndex): { origins: Origin[]; hops: number } {
   const origins: Origin[] = []
   let hops = 0
   let frontier: { id: string; below: OriginStep[] }[] = [{ id: anchor.id, below: [] }]
   const seen = new Set([anchor.id])
-  const into = (id: string) => [...scan.edges.filter((edge) => edge.relationship === 'called_by' && edge.to === id && edge.note !== 'test'), ...callsFromChanged(scan, id)]
+  const originIndex = index ?? indexScanOrigins(scan)
   for (let hop = 1; hop <= maxHops && frontier.length; hop += 1) {
     const next: typeof frontier = []
     for (const way of frontier) {
-      for (const edge of into(way.id)) {
+      const calledBy = originIndex.calledByTo.get(way.id)
+      const changedCalls = originIndex.changedCallsTo.get(way.id)
+      const edges = calledBy && changedCalls ? [...calledBy, ...changedCalls] : (calledBy ?? changedCalls ?? [])
+      for (const edge of edges) {
         if (seen.has(edge.from)) continue
         seen.add(edge.from)
         const caller = scan.nodes[edge.from]
@@ -153,9 +187,9 @@ function edgeOrigins(scan: Scan, anchor: ScanAnchor, entryKind: EntryKindOf, max
  * names as entries, and the callers its `called_by` edges reach within a few calls. `hops` is how many calls out the
  * pack had callers to look at.
  */
-export function packOrigins(scan: Scan, anchor: ScanAnchor, entryKind: EntryKindOf, maxHops = PACK_HOPS): { origins: Origin[]; hops: number } {
+export function packOrigins(scan: Scan, anchor: ScanAnchor, entryKind: EntryKindOf, maxHops = PACK_HOPS, index?: ScanOriginIndex): { origins: Origin[]; hops: number } {
   const self = selfOrigin(anchor, entryKind)
-  const fromEdges = edgeOrigins(scan, anchor, entryKind, maxHops)
+  const fromEdges = edgeOrigins(scan, anchor, entryKind, maxHops, index)
   const listsCallers = (anchor.callSites ?? []).length > 0
   return {
     origins: once([...(self ? [self] : []), ...entryCallerOrigins(scan, anchor), ...fromEdges.origins]),

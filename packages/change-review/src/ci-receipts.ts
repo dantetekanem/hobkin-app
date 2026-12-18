@@ -88,10 +88,11 @@ function commandsOf(lines: readonly string[]): string[] {
 function wholeSuites(commands: readonly string[]): Set<Runner> {
   const whole = new Set<Runner>()
   for (const command of commands) {
-    const words = command.split(/\s+/)
-    const named = (from: number) => words.slice(from).some((word) => !word.startsWith('-') && !/^\d+$/.test(word))
-    if (/^bun\s+test\b/.test(command) && !named(2)) whole.add('script')
-    else if (/^(?:bundle\s+exec\s+)?(?:bin\/)?rails\s+test$/.test(command)) whole.add('minitest')
+    if (/^bun\s+test\b/.test(command)) {
+      const words = command.split(/\s+/)
+      const named = words.slice(2).some((word) => !word.startsWith('-') && !/^\d+$/.test(word))
+      if (!named) whole.add('script')
+    } else if (/^(?:bundle\s+exec\s+)?(?:bin\/)?rails\s+test$/.test(command)) whole.add('minitest')
     else if (/^(?:bundle\s+exec\s+)?(?:bin\/)?rspec$/.test(command)) whole.add('rspec')
   }
   return whole
@@ -100,21 +101,26 @@ function wholeSuites(commands: readonly string[]): Set<Runner> {
 /** A path in GitHub's runner workspace, `…/work/<repository>/<repository>/<path>`, or `_work` on a runner of one's own. */
 const IN_WORKSPACE = /^(?:[A-Za-z]:)?.*?[\\/]_?work[\\/]([^\\/]+)[\\/]\1[\\/](.+)$/
 
+/** Normalizes a test path written by a CI runner log into its repository-relative path. */
+export function normalizeCiPath(written: string): string {
+  const raw = written.replace(/[:,]$/, '')
+  const inWorkspace = IN_WORKSPACE.exec(raw)
+  return (inWorkspace ? inWorkspace[2]!.replace(/\\/g, '/') : raw).replace(/^\.\//, '')
+}
+
 /**
  * The review's test file a path in a log names: the same path from the repository's top, written as it is or within the
  * runner's workspace. A path that only ends the same, such as one in a package, is another file. With no files given,
  * the path as the log writes it, from the top where it can be told.
  */
-function fileNamed(written: string, files: readonly string[] | null): string | undefined {
-  const raw = written.replace(/[:,]$/, '')
-  const inWorkspace = IN_WORKSPACE.exec(raw)
-  const path = (inWorkspace ? inWorkspace[2]!.replace(/\\/g, '/') : raw).replace(/^\.\//, '')
+function fileNamed(written: string, files: ReadonlySet<string> | null): string | undefined {
+  const path = normalizeCiPath(written)
   if (files === null) return path
-  return files.find((file) => path === file)
+  return files.has(path) ? path : undefined
 }
 
 /** What a log says of each file it names: failed wins over passed. */
-function namedOutcomes(lines: readonly string[], files: readonly string[] | null): Map<string, 'passed' | 'failed'> {
+function namedOutcomes(lines: readonly string[], files: ReadonlySet<string> | null): Map<string, 'passed' | 'failed'> {
   const outcomes = new Map<string, 'passed' | 'failed'>()
   const say = (file: string | undefined, outcome: 'passed' | 'failed') => {
     if (!file || outcomes.get(file) === 'failed') return
@@ -136,8 +142,10 @@ function namedOutcomes(lines: readonly string[], files: readonly string[] | null
       continue
     }
     // Bun's cases under their file's heading: (pass) and (fail), or ✓ and ✗ in its older output.
-    if (heading && /^(?:\(pass\)|✓ )/.test(text)) say(heading, 'passed')
-    if (heading && /^(?:\(fail\)|✗ )/.test(text)) say(heading, 'failed')
+    if (heading) {
+      if (/^(?:\(pass\)|✓ )/.test(text)) say(heading, 'passed')
+      else if (/^(?:\(fail\)|✗ )/.test(text)) say(heading, 'failed')
+    }
     // Node's TAP, with each file a test of its own.
     const tap = /^(not ok|ok)\s+\d+\s+-\s+(\S+)/.exec(text)
     if (tap) say(fileNamed(tap[2]!, files), tap[1] === 'ok' ? 'passed' : 'failed')
@@ -156,17 +164,38 @@ const CHECKED_OUT = /^\[command\]\S*git(?:\.exe)?"? log -1 --format=%H$/
 
 /** The commit the job's first checkout ended on, as the line after its `git log -1 --format=%H` says, or undefined. */
 function checkedOutIn(lines: readonly string[]): string | undefined {
-  const at = lines.findIndex((line) => CHECKED_OUT.test(line.trim()))
-  const sha = at < 0 ? undefined : lines.slice(at + 1).map((line) => line.trim()).find((line) => line !== '')
-  return sha && /^[0-9a-f]{40}$/.test(sha) ? sha : undefined
+  let at = -1
+  for (let i = 0; i < lines.length; i += 1) {
+    if (CHECKED_OUT.test(lines[i]!.trim())) {
+      at = i
+      break
+    }
+  }
+  if (at < 0) return undefined
+  for (let i = at + 1; i < lines.length; i += 1) {
+    const trimmed = lines[i]!.trim()
+    if (trimmed !== '') return /^[0-9a-f]{40}$/.test(trimmed) ? trimmed : undefined
+  }
+  return undefined
 }
 
 /** A job's log read once: the test files it names with how each went, the runners it ran whole, and what it checked out. */
 export function readCiJob(job: CiJobLog): CiJob {
   const lines = linesOf(job.log)
   const files = [...namedOutcomes(lines, null)].slice(0, MOST_FILES).map(([path, outcome]) => ({ path, outcome }))
-  const subject = lines.map((line) => MERGE_SUBJECT.exec(line)).find((found) => found !== null)
-  const merge = subject !== undefined || lines.some((line) => MERGE_REF.test(line))
+  let subject: RegExpExecArray | null = null
+  let hasMergeRef = false
+  for (const line of lines) {
+    if (subject === null) {
+      const found = MERGE_SUBJECT.exec(line)
+      if (found !== null) {
+        subject = found
+        break
+      }
+    }
+    if (!hasMergeRef && MERGE_REF.test(line)) hasMergeRef = true
+  }
+  const merge = subject !== null || hasMergeRef
   const checkedOut = checkedOutIn(lines)
   return {
     name: job.name,
@@ -185,12 +214,13 @@ export function readCiJob(job: CiJobLog): CiJob {
  * `wholeSuites` off, only the files a log names: a whole suite's pass names none.
  */
 export function receiptsOf(jobs: readonly CiJob[], files: readonly string[], { wholeSuites = true }: { wholeSuites?: boolean } = {}): CiReceipt[] {
+  const fileSet = new Set(files)
   const receipts = new Map<string, CiReceipt>()
   for (const job of jobs) {
     if (job.conclusion == null) continue
     const outcomes = new Map<string, 'passed' | 'failed'>()
     for (const named of job.files) {
-      const file = fileNamed(named.path, files)
+      const file = fileNamed(named.path, fileSet)
       if (file && outcomes.get(file) !== 'failed') outcomes.set(file, named.outcome)
     }
     if (wholeSuites && job.conclusion === 'success') {

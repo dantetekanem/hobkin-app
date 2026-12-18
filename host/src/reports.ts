@@ -31,7 +31,8 @@ const listedReports = (current: ReportApp): ReportRow[] =>
   Array.isArray(current.snapshot.reports) ? current.snapshot.reports.filter(isReportRow) : []
 
 const isListed = (current: ReportApp, id: string) =>
-  listedReports(current).some(report => report.id === id)
+  Array.isArray(current.snapshot.reports) &&
+  current.snapshot.reports.some(report => isReportRow(report) && report.id === id)
 
 export function reportHandlers({ app }: { app: () => ReportApp }): HostHandlers {
   return {
@@ -51,13 +52,24 @@ export function reportHandlers({ app }: { app: () => ReportApp }): HostHandlers 
     'reports.readAll': ({ ids }) => {
       const current = app()
       const listed = listedReports(current)
-      const byId = new Map(listed.map(report => [report.id, report]))
-      const candidates = ids === undefined
-        ? listed.filter(report => !isSnapshotReportRead(report)).map(report => report.id)
-        : [...new Set(ids)].filter(id => {
-            const row = byId.get(id)
-            return row !== undefined && row.readState !== 'read'
-          })
+      let candidates: string[]
+      if (ids === undefined) {
+        candidates = []
+        for (const report of listed) {
+          if (!isSnapshotReportRead(report)) candidates.push(report.id)
+        }
+      } else {
+        const byId = new Map<string, ReportRow>()
+        for (const report of listed) byId.set(report.id, report)
+        candidates = []
+        const seen = new Set<string>()
+        for (const id of ids) {
+          if (seen.has(id)) continue
+          seen.add(id)
+          const row = byId.get(id)
+          if (row !== undefined && row.readState !== 'read') candidates.push(id)
+        }
+      }
       if (!candidates.length) return { marked: 0 }
       if (current.recordReportsRead) return { marked: current.recordReportsRead(candidates, READ_MS) }
       for (const id of candidates) current.recordReportRead({ id, dwellMs: READ_MS })

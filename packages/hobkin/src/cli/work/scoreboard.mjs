@@ -71,36 +71,96 @@ function settledLine({ settled: { recalled, nothingNew, watchesClosed, harnessFi
  * Only sums over what was recorded, so anything it has no record of gets no line. A decision answered on screen counts its seconds there, and one in the tab how long it was open.
  */
 export function scoreboard(events, landed) {
-  const ofType = (...types) => events.filter(({ type }) => types.includes(type));
-  const count = type => ofType(type).length;
-  const notTheCard = type => ofType(type).filter(({ source }) => source !== CARD).length;
-  const asking = ofType('run_finished').filter(({ next }) => next);
-  const requests = ofType('notice_posted').filter(({ source }) => REQUEST_SOURCES.includes(source));
-  const reportsOpened = new Set(ofType('report_read', 'report_messaged').map(({ id }) => id));
-  const timed = [...ofType('question_ended').filter(({ how }) => how === 'answered'), ...ofType('decision_read')];
+  let decisions = 0;
+  let answered = 0;
+  let requests = 0;
+  let declined = 0;
+  let sentBack = 0;
+  let recalled = 0;
+  let nothingNew = 0;
+  let watchesClosed = 0;
+  let harnessFixes = 0;
+  let timedTotal = 0;
+  let timedUnder3s = 0;
+  const askingIds = [];
+  const reportsOpened = new Set();
+
+  for (const event of events) {
+    switch (event.type) {
+      case 'decision_filed':
+        if (event.source !== CARD) decisions += 1;
+        break;
+      case 'decision_answered':
+        if (event.source !== CARD) answered += 1;
+        break;
+      case 'run_finished':
+        if (event.next) askingIds.push(event.id);
+        if (event.triage === 'nothing') nothingNew += 1;
+        break;
+      case 'notice_posted':
+        if (REQUEST_SOURCES.includes(event.source)) requests += 1;
+        break;
+      case 'report_read':
+      case 'report_messaged':
+        reportsOpened.add(event.id);
+        break;
+      case 'question_ended':
+        if (event.how === 'answered') {
+          timedTotal += 1;
+          if (event.ms < QUICK_MS) timedUnder3s += 1;
+        }
+        break;
+      case 'decision_read':
+        timedTotal += 1;
+        if (event.ms < QUICK_MS) timedUnder3s += 1;
+        break;
+      case 'done_declined':
+        declined += 1;
+        break;
+      case 'done_sent_back':
+        sentBack += 1;
+        break;
+      case 'decision_recalled':
+        recalled += 1;
+        break;
+      case 'launch_closed':
+        if (CLEAN_OUTCOMES.includes(event.outcome)) watchesClosed += 1;
+        break;
+      case 'harness_filed':
+        harnessFixes += 1;
+        break;
+      default:
+        break;
+    }
+  }
+
+  let opened = 0;
+  for (const id of askingIds) {
+    if (reportsOpened.has(id)) opened += 1;
+  }
   const merges = mergeTotals(landed);
 
   const board = {
     events: events.length,
     brought: {
-      decisions: notTheCard('decision_filed'),
-      reports: asking.length,
-      requests: requests.length,
+      decisions,
+      reports: askingIds.length,
+      requests,
     },
     acted: {
-      answered: notTheCard('decision_answered'),
-      opened: asking.filter(({ id }) => reportsOpened.has(id)).length,
+      answered,
+      opened,
       merged: merges.total,
-      declined: count('done_declined'),
-      sentBack: count('done_sent_back'),
+      declined,
+      sentBack,
     },
-    answers: { total: timed.length, under3s: timed.filter(({ ms }) => ms < QUICK_MS).length },
+    answers: { total: timedTotal, under3s: timedUnder3s },
     merges,
     settled: {
-      recalled: count('decision_recalled'),
-      nothingNew: ofType('run_finished').filter(({ triage }) => triage === 'nothing').length,
-      watchesClosed: ofType('launch_closed').filter(({ outcome }) => CLEAN_OUTCOMES.includes(outcome)).length,
-      harnessFixes: count('harness_filed'),
+      recalled,
+      nothingNew,
+      watchesClosed,
+      harnessFixes,
     },
   };
   const lines = events.length ? [broughtLine(board), attentionLine(board), settledLine(board)].filter(Boolean) : [NO_EVENTS];

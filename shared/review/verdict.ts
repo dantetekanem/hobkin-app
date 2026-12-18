@@ -4,7 +4,7 @@
  * pull request gets is the user's own words, as they wrote them: nothing automated goes with it.
  * See _specs/009-review-notes.
  */
-import { whereInWords, type Note } from './notes.ts'
+import { indexReviewForWords, whereInWordsWith, type Note, type ReviewWordIndex } from './notes.ts'
 import type { PlacedComment } from './placement.ts'
 import type { Review } from './types.ts'
 
@@ -55,16 +55,14 @@ const comments = (notes: readonly Note[]) => notes.filter((note) => note.intent 
 export const postedComments = (notes: readonly Note[]) => comments(notes)
 
 /** In the order of the story, as the reviewer met them. */
-function inStoryOrder(review: Review, notes: readonly Note[]): Note[] {
-  const at = (note: Note) => {
-    const index = review.story.findIndex((step) => step.id === note.step)
-    return index < 0 ? review.story.length : index
-  }
+function inStoryOrder(index: ReviewWordIndex, notes: readonly Note[]): Note[] {
+  const fallback = index.review.story.length
+  const at = (note: Note) => index.stepIndex.get(note.step) ?? fallback
   return [...notes].sort((a, b) => at(a) - at(b) || a.at - b.at)
 }
 
 /** What a note is about, without the step: for a line in a pull request's body. */
-const aboutOnly = (review: Review, note: Note) => whereInWords(review, note).replace(/^(?:Step \d+ of \d+, "[^"]*"\.|A step that is no longer in the story\.)\s*/, '')
+const aboutOnly = (index: ReviewWordIndex, note: Note) => whereInWordsWith(index, note).replace(/^(?:Step \d+ of \d+, "[^"]*"\.|A step that is no longer in the story\.)\s*/, '')
 
 /**
  * A pull request review of the review's comments: each on the line `placed` gives it (`placement.ts`), with the words
@@ -73,9 +71,10 @@ const aboutOnly = (review: Review, note: Note) => whereInWords(review, note).rep
  * adds nothing: no line saying who wrote it and no filler.
  */
 export function pullReviewPost(review: Review, notes: readonly Note[], verdict: PullVerdict, summary: string, detached: ReadonlySet<string> = new Set(), placed?: ReadonlyMap<string, PlacedComment>): PullReviewPost {
+  const index = indexReviewForWords(review)
   const lines: PullReviewPost['comments'] = []
   const loose: string[] = []
-  for (const note of inStoryOrder(review, postedComments(notes))) {
+  for (const note of inStoryOrder(index, postedComments(notes))) {
     const at = placed?.get(note.id)
     if (at) {
       const { path, side, line, start_line } = at.place
@@ -84,12 +83,12 @@ export function pullReviewPost(review: Review, notes: readonly Note[], verdict: 
     }
     const { target } = note
     if (!placed && target.kind === 'lines' && !detached.has(note.id)) {
-      const path = review.files.find((file) => file.id === target.fileId)?.path ?? target.fileId
+      const path = index.filePathById.get(target.fileId) ?? target.fileId
       const side = target.side === 'added' ? 'RIGHT' : 'LEFT'
       lines.push({ path, side, ...(target.startLine < target.endLine ? { start_line: target.startLine, start_side: side } : {}), line: target.endLine, body: note.text })
       continue
     }
-    const about = aboutOnly(review, note)
+    const about = aboutOnly(index, note)
     loose.push(`${about ? `${about.replace(/\.$/, '')}: ` : ''}${note.text}`)
   }
   const said = [summary.trim(), ...loose].filter(Boolean).join('\n\n')
@@ -115,10 +114,14 @@ const DISCUSS_HEADING = 'To discuss: answer these in words, and change no code f
  * numbered through, so the agent can answer one by its number. Null when there is nothing to send.
  */
 export function askForChanges(review: Review, notes: readonly Note[], summary: string): string | null {
-  const asked = inStoryOrder(review, comments(notes))
-  const discussed = inStoryOrder(review, questionsToDiscuss(notes))
+  const rawAsked = comments(notes)
+  const rawDiscussed = questionsToDiscuss(notes)
   const said = summary.trim()
-  if (asked.length === 0 && discussed.length === 0 && !said) return null
+  if (rawAsked.length === 0 && rawDiscussed.length === 0 && !said) return null
+
+  const index = indexReviewForWords(review)
+  const asked = inStoryOrder(index, rawAsked)
+  const discussed = inStoryOrder(index, rawDiscussed)
 
   const parts: string[] = said ? [said] : []
   /** Adds lines as a block of their own, a blank line after whatever came before. */
@@ -130,7 +133,7 @@ export function askForChanges(review: Review, notes: readonly Note[], summary: s
   const list = (items: readonly Note[]) => {
     for (const note of items) {
       number += 1
-      block(`${number}. ${whereInWords(review, note)}`, ...note.text.split('\n').map((line) => `   ${line}`))
+      block(`${number}. ${whereInWordsWith(index, note)}`, ...note.text.split('\n').map((line) => `   ${line}`))
     }
   }
 

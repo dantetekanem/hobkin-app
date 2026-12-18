@@ -78,6 +78,16 @@ export function poolMachines(root) {
   }));
 }
 
+/** One paired machine as placement reads it, computing only its own pairingId. */
+export function poolMachine(root, name) {
+  if (typeof name !== 'string') return null;
+  const machines = readMachines(root);
+  if (!Object.hasOwn(machines, name)) return null;
+  const machine = machines[name];
+  const seen = readContact(root)[name];
+  return { ...machine, pairingId: pairingGeneration(tokenHash(machine.token)), tools: seen?.facts?.tools ?? machine.tools ?? [], ...(seen ? { contact: seen } : {}) };
+}
+
 /** A machine as the user reads it, with no token. Jobs waiting in its line are counted apart from the slots in use. */
 export function machineView(machine, { contact, jobs = [] } = {}) {
   // A machine paired before any machine could take any project kept a project list; nothing reads it now.
@@ -99,11 +109,18 @@ export function machineView(machine, { contact, jobs = [] } = {}) {
 }
 
 /** Every machine as the user reads it. */
-export function listMachines(root) {
+export function listMachines(root, { jobs } = {}) {
   const machines = readMachines(root);
   const contact = readContact(root);
-  const jobs = storedJobs(root);
-  return Object.values(machines).sort((a, b) => a.name.localeCompare(b.name)).map(machine => machineView(machine, { contact: contact[machine.name], jobs }));
+  const jobsByMachine = new Map();
+  for (const job of jobs ?? storedJobs(root)) {
+    if (!job.machine || !HOLDS_SLOT.includes(job.state)) continue;
+    const list = jobsByMachine.get(job.machine);
+    if (list) list.push(job);
+    else jobsByMachine.set(job.machine, [job]);
+  }
+  return Object.values(machines).sort((a, b) => a.name.localeCompare(b.name))
+    .map(machine => machineView(machine, { contact: contact[machine.name], jobs: jobsByMachine.get(machine.name) ?? [] }));
 }
 
 const answerOf = (answer, machine) => {

@@ -87,21 +87,7 @@ async function dispatchGeneratedAnswer(root, card, value, runtime) {
   throw Error(`Unsupported Action Item group "${card.group}".`);
 }
 
-async function answerSingleItem(root, id, { value, typed, always = false }, runtime) {
-  const reminders = listPendingReminders(runtime);
-  const reminder = findPendingReminder(reminders, id);
-  if (reminder) {
-    if (typed !== undefined) throw Error('A reminder takes "done" or "dismissed", not typed words.');
-    if (always) throw Error('A reminder cannot be saved as a standing rule.');
-    const normalized = normalize(value);
-    const status = normalized === 'done' ? 'done' : normalized === 'dismiss' || normalized === 'dismissed' ? 'dismissed' : null;
-    if (!status) throw Error('A reminder takes "done" or "dismissed".');
-    return resolveReminderStatus(runtime, reminder, status);
-  }
-
-  const listed = listActionItems(root).items;
-  const card = listed.find(item => item.id === id);
-
+async function answerResolvedCard(root, id, card, { value, typed, always = false }, runtime) {
   if (card?.group === 'project' || card?.group === 'learning') {
     if (typed !== undefined) {
       throw Error(card.group === 'project' ? 'A project proposal takes "take" or "skip", not typed words.' : 'A learning proposal takes "yes", "later", or "no", not typed words.');
@@ -160,6 +146,22 @@ async function answerSingleItem(root, id, { value, typed, always = false }, runt
   };
 }
 
+async function answerSingleItem(root, id, { value, typed, always = false }, runtime) {
+  const reminders = listPendingReminders(runtime);
+  const reminder = findPendingReminder(reminders, id);
+  if (reminder) {
+    if (typed !== undefined) throw Error('A reminder takes "done" or "dismissed", not typed words.');
+    if (always) throw Error('A reminder cannot be saved as a standing rule.');
+    const normalized = normalize(value);
+    const status = normalized === 'done' ? 'done' : normalized === 'dismiss' || normalized === 'dismissed' ? 'dismissed' : null;
+    if (!status) throw Error('A reminder takes "done" or "dismissed".');
+    return resolveReminderStatus(runtime, reminder, status);
+  }
+
+  const card = listActionItems(root).items.find(item => item.id === id);
+  return answerResolvedCard(root, id, card, { value, typed, always }, runtime);
+}
+
 async function markItemsDone(root, ids, evidence, runtime) {
   const results = [];
   for (const id of ids) {
@@ -169,8 +171,7 @@ async function markItemsDone(root, ids, evidence, runtime) {
       continue;
     }
 
-    const listed = listActionItems(root).items;
-    const card = listed.find(item => item.id === id);
+    const card = listActionItems(root).items.find(item => item.id === id);
     if (card) {
       const doneChoice = resolveChoiceValue(card.choices, 'done');
       if (!doneChoice) {
@@ -179,7 +180,7 @@ async function markItemsDone(root, ids, evidence, runtime) {
           : `Use action "answer" with one of its choices (${formatChoices(card.choices)}), or "dismiss" to hide it.`;
         throw Error(`Action Item "${card.title}" does not have a "done" choice. ${hint}`);
       }
-      results.push(await answerSingleItem(root, id, { value: doneChoice.value }, runtime));
+      results.push(await answerResolvedCard(root, id, card, { value: doneChoice.value }, runtime));
       continue;
     }
 
@@ -220,7 +221,7 @@ async function dropItems(root, ids, runtime) {
     if (!dropChoice) {
       throw Error(`Action Item "${card.title}" does not have a "drop" ("Not doing it") choice. Available choices: ${formatChoices(card.choices)}. Use "answer" or "dismiss".`);
     }
-    results.push(await answerSingleItem(root, id, { value: dropChoice.value }, runtime));
+    results.push(await answerResolvedCard(root, id, card, { value: dropChoice.value }, runtime));
   }
   const remaining = listActionItems(root).total;
   const ok = results.every(entry => entry.ok !== false);

@@ -29,7 +29,8 @@ export function agentChildHttp(token: string, capture: () => ChildSeat | null, c
   const expected = Buffer.from(`Bearer ${token}`), pending = new Set<string>()
   return (req: IncomingMessage, res: ServerResponse) => {
     if (req.url !== '/agents/child') return false
-    const reply = (status: number, body: object) => { if (!res.destroyed && !res.writableEnded) res.writeHead(status, {'content-type':'application/json','cache-control':'no-store','connection':'close'}).end(JSON.stringify(body)); return true }
+    const replyJson = (status: number, json: string) => { if (!res.destroyed && !res.writableEnded) res.writeHead(status, {'content-type':'application/json','cache-control':'no-store','connection':'close'}).end(json); return true }
+    const reply = (status: number, body: object) => replyJson(status, JSON.stringify(body))
     const refuse = (status: number, code: string) => reply(status, {ok:false,code})
     const { remoteAddress, localPort } = req.socket
     if (req.headers.origin !== undefined || !['127.0.0.1','::ffff:127.0.0.1'].includes(remoteAddress ?? '') || ![`127.0.0.1:${localPort}`,`localhost:${localPort}`].includes(req.headers.host ?? '')) return refuse(403,'forbidden')
@@ -55,7 +56,8 @@ export function agentChildHttp(token: string, capture: () => ChildSeat | null, c
       const initial = targetOf(seat, body)
       if (!initial) { refuse(409,'stale'); return }
       const key = `${seat.epoch}:${initial.run}:${initial.lifecycle}`
-      const guard = () => { const now = capture(); return !controller.signal.aborted && !!now && now.home === seat.home && now.dataRoot === seat.dataRoot && now.epoch === seat.epoch && JSON.stringify(targetOf(now, body)) === JSON.stringify(initial) }
+      const initialJson = JSON.stringify(initial)
+      const guard = () => { const now = capture(); return !controller.signal.aborted && !!now && now.home === seat.home && now.dataRoot === seat.dataRoot && now.epoch === seat.epoch && JSON.stringify(targetOf(now, body)) === initialJson }
       const apply = async () => {
         if (!guard()) return refuse(409,'stale')
         if (pending.has(key)) return refuse(409,'busy')
@@ -65,8 +67,8 @@ export function agentChildHttp(token: string, capture: () => ChildSeat | null, c
           if (!await confirm(prompt, controller.signal)) return refuse(409,'declined')
           if (!guard()) return refuse(409,'stale')
           await seat.send(initial.id, initial.run, { action: body.action, lifecycle: initial.lifecycle!, name: initial.name, ...(body.action === 'message' ? {text:body.text} : {}) }, guard)
-          const receipt = {ok:true,home:seat.home,owner:body.owner,child:body.child,lifecycle:body.lifecycle,status:'requested',action:body.action}
-          return JSON.stringify(receipt).includes(token) ? refuse(503,'indeterminate') : reply(200,receipt)
+          const json = JSON.stringify({ok:true,home:seat.home,owner:body.owner,child:body.child,lifecycle:body.lifecycle,status:'requested',action:body.action})
+          return json.includes(token) ? refuse(503,'indeterminate') : replyJson(200,json)
         } finally { pending.delete(key) }
       }
       void apply().catch(() => refuse(503,'indeterminate'))

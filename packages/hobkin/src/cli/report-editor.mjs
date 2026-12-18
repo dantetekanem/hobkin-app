@@ -31,8 +31,10 @@ const cardsKept = (draft, edited) => {
 };
 
 function changesNoFact(draft, edited) {
-  return triageLevel(edited) === triageLevel(draft)
-    && triageOf(edited)?.next === triageOf(draft)?.next
+  const draftTriage = triageOf(draft);
+  const editedTriage = triageOf(edited);
+  return editedTriage?.level === draftTriage?.level
+    && editedTriage?.next === draftTriage?.next
     && allKept(draft, edited)
     && allKept(edited, draft)
     && cardsKept(draft, edited);

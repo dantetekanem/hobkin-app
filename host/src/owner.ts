@@ -130,6 +130,23 @@ export class HomeOwner {
   private execution: { app: HobkinApplication; home: string; epoch: string } | null = null
   /** hobkin's stop controls as the window last got them, kept while hobkin's and the execution stay the same. */
   private stops: { source: unknown; execution: object; wired: NonNullable<WireSnapshot['stopControls']> } | null = null
+  private wiredSnapshot: { snapshot: HobkinSnapshot; stops: NonNullable<WireSnapshot['stopControls']> | null; wired: HobkinSnapshot & Pick<WireSnapshot, 'stopControls'> } | null = null
+  private wiredOwnerState: {
+    state: OwnerState
+    slot: StartupSlot
+    removed: boolean
+    closed: boolean
+    epoch: string
+    token: string
+    sessionId: string | null
+    receipt: StartupForceReceipt | null
+    closure: boolean
+    opening: boolean
+    cleanup: boolean
+    persistenceStatus: string | undefined
+    persistenceSessionId: string | null | undefined
+    wired: OwnerState
+  } | null = null
   /** Another process holds the home's lock, and this looks again until it lets go. */
   held = false
 
@@ -183,38 +200,87 @@ export class HomeOwner {
     }
   }
 
+  private canForceMain(): boolean {
+    if (!this.snapshot) return false
+    const captured = this.captureExecution()
+    if (!captured || this.snapshot !== captured.app.snapshot || this.snapshot.connection !== 'connected' || !this.snapshot.stopControls) return false
+    return this.snapshot.stopControls.targets.some(target => target.kind === 'main' && target.canForce)
+  }
+
   private startupInstalled(slot: StartupSlot): boolean {
     return Boolean(slot.cleanupSettled && slot.runtime?.installed && !slot.fenced && this.app && this.main === this.app.runtime.main
       && this.main?.sessionId === (slot.target.sessionId ?? slot.runtime.persistence.sessionId)
-      && this.wireSnapshot()?.stopControls?.targets.some(target => target.kind === 'main' && target.canForce))
+      && this.canForceMain())
   }
 
   wireState(): OwnerState {
     const slot = this.startup
     const runtime = slot.runtime
     const installed = this.startupInstalled(slot)
-    const removed =
+    const removed = Boolean(
       installed ||
       runtime?.closed ||
-      (slot.fenced && slot.cleanupSettled && !slot.child)
-    const target = {
-      ...slot.target,
-      sessionId: runtime?.persistence.sessionId ?? slot.target.sessionId,
+      (slot.fenced && slot.cleanupSettled && !slot.child),
+    )
+    const sessionId = runtime?.persistence.sessionId ?? slot.target.sessionId
+    const receipt = slot.receipt
+    const closure = Boolean(slot.child && runtime?.closed)
+    const opening = Boolean(runtime?.done || (!runtime && slot.cleanupSettled))
+    const cleanup = slot.cleanupSettled
+    const persistenceStatus = runtime?.persistence.status
+    const persistenceSessionId = runtime?.persistence.sessionId
+    const cached = this.wiredOwnerState
+    if (
+      cached &&
+      cached.state === this.state &&
+      cached.slot === slot &&
+      cached.removed === removed &&
+      cached.closed === this.closed &&
+      cached.epoch === slot.target.epoch &&
+      cached.token === slot.target.token &&
+      cached.sessionId === sessionId &&
+      cached.receipt === receipt &&
+      (!receipt || (
+        cached.closure === closure &&
+        cached.opening === opening &&
+        cached.cleanup === cleanup &&
+        cached.persistenceStatus === persistenceStatus &&
+        cached.persistenceSessionId === persistenceSessionId
+      ))
+    ) {
+      return cached.wired
     }
 
-    return {
+    const wired: OwnerState = {
       ...this.state,
       startup: {
-        target: removed || this.closed ? null : target,
-        receipt: slot.receipt ? this.startupReceipt(slot, slot.receipt) : null,
+        target: removed || this.closed ? null : { ...slot.target, sessionId },
+        receipt: receipt ? this.startupReceipt(slot, receipt) : null,
       },
     }
+    this.wiredOwnerState = {
+      state: this.state,
+      slot,
+      removed,
+      closed: this.closed,
+      epoch: slot.target.epoch,
+      token: slot.target.token,
+      sessionId,
+      receipt,
+      closure,
+      opening,
+      cleanup,
+      persistenceStatus,
+      persistenceSessionId,
+      wired,
+    }
+    return wired
   }
 
-  reconnectStartup(): void {
+  reconnectStartup({ notify = true }: { notify?: boolean } = {}): void {
     this.startup.target.epoch = randomUUID()
     this.startup.receipt = null
-    this.options.onChange()
+    if (notify) this.options.onChange()
   }
 
   private retainStartup(runtime: MainStartup, lifecycle: object): void {
@@ -373,14 +439,23 @@ export class HomeOwner {
 
   wireSnapshot(): (HobkinSnapshot & Pick<WireSnapshot, 'stopControls'>) | null {
     if (!this.snapshot) return null
-    const { stopControls, ...snapshot } = this.snapshot
     const captured = this.captureExecution()
-    if (!captured || this.snapshot !== captured.app.snapshot || snapshot.connection !== 'connected' || !stopControls) return snapshot
-    // An activity publish keeps hobkin's stop controls, so they keep their object and are not encoded again.
-    if (this.stops?.source !== stopControls || this.stops.execution !== captured) {
-      this.stops = { source: stopControls, execution: captured, wired: { home: captured.home, epoch: captured.epoch, targets: stopControls.targets } }
+    const stopControls = this.snapshot.stopControls
+    const includeStops = Boolean(captured && this.snapshot === captured.app.snapshot && this.snapshot.connection === 'connected' && stopControls)
+    let wiredStops: NonNullable<WireSnapshot['stopControls']> | null = null
+    if (includeStops && captured && stopControls) {
+      // An activity publish keeps hobkin's stop controls, so they keep their object and are not encoded again.
+      if (this.stops?.source !== stopControls || this.stops.execution !== captured) {
+        this.stops = { source: stopControls, execution: captured, wired: { home: captured.home, epoch: captured.epoch, targets: stopControls.targets } }
+      }
+      wiredStops = this.stops.wired
     }
-    return { ...snapshot, stopControls: this.stops.wired }
+    const cached = this.wiredSnapshot
+    if (cached && cached.snapshot === this.snapshot && cached.stops === wiredStops) return cached.wired
+    const { stopControls: _source, ...snapshot } = this.snapshot
+    const wired = wiredStops ? { ...snapshot, stopControls: wiredStops } : snapshot
+    this.wiredSnapshot = { snapshot: this.snapshot, stops: wiredStops, wired }
+    return wired
   }
 
   /**
@@ -493,7 +568,7 @@ export class HomeOwner {
       const client = tools.find(tool => tool.name === CLIENT_TOOL)
       const clientBridge = client ? { tool: client, extensionPath: fileURLToPath(new URL('./client-bridge-extension.ts', import.meta.url)) } : undefined
       const folders = await usersFolders(real)
-      return { createMain: this.tapped(options => openPiSession(options, { isolatedMain: true, recoverScriptedHistory: true, clientBridge })), memoryIndex: {}, ...offline, ...folders, ...(await this.agentHarness()) }
+      return { createMain: this.tapped(options => openPiSession(options, { isolatedMain: true, recoverScriptedHistory: true, clientBridge })), memoryIndex: {}, ...offline, ...folders, ...(await this.agentHarness(folders)) }
     }
     const model = await createScriptedModel(root, { ...scripted, tools: [...(scripted?.tools ?? []), ...tools] })
     return {
@@ -509,10 +584,10 @@ export class HomeOwner {
    * The harness hobkin starts its other agents with: its own, except where the Claude Code settings send them to
    * Claude Code. Should that fail to come together, hobkin builds its own as it always has, and every agent runs on Pi.
    */
-  private async agentHarness(): Promise<Pick<OpenOptions, 'runHarness' | 'harnessWarms' | 'claudeSessionPins' | 'sessionEnginePins' | 'resolveKeptEngine'>> {
+  private async agentHarness(folders?: Pick<OpenOptions, 'teamsHome' | 'piAgentDir'>): Promise<Pick<OpenOptions, 'runHarness' | 'harnessWarms' | 'claudeSessionPins' | 'sessionEnginePins' | 'resolveKeptEngine'>> {
     if (!this.options.claudeCode) return {}
     try {
-      const { piAgentDir } = await usersFolders(this.options.real)
+      const { piAgentDir } = folders ?? await usersFolders(this.options.real)
       // Pi's own rules reach a run on Claude Code once: through the user's Claude Code memory, or else from here.
       const sharedPi = () => {
         try {

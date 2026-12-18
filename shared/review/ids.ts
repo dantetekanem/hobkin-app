@@ -18,17 +18,30 @@ export interface NamedCodeHost {
   web: string
 }
 
-let named: readonly NamedCodeHost[] = []
+let named: readonly { host: NamedCodeHost; pattern: RegExp }[] = []
+let namedByName = new Map<string, NamedCodeHost>()
+
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+const CHANGE_ID = /^change:([^:]+):([^:]+)$/
+const PR_ID = /^pr:(?:([^:/]+):)?([^/]+)\/([^/]+)\/(\d{1,9})$/
+const GITHUB_PULL_URL = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d{1,9})(?:[/?#].*)?$/
 
 /** The code hosts the home names now, so their pull request pages read as reviews here. The host and the window each learn them. */
 export function learnCodeHosts(hosts: readonly NamedCodeHost[]): void {
-  named = hosts.filter((host) => HOST_NAME.test(host.name)).map((host) => ({ name: host.name, web: host.web.replace(/\/+$/, '') }))
+  const entries: { host: NamedCodeHost; pattern: RegExp }[] = []
+  const byName = new Map<string, NamedCodeHost>()
+  for (const raw of hosts) {
+    if (!HOST_NAME.test(raw.name)) continue
+    const host: NamedCodeHost = { name: raw.name, web: raw.web.replace(/\/+$/, '') }
+    entries.push({ host, pattern: new RegExp(`^${escaped(host.web)}\\/([^/]+)\\/([^/]+)\\/pull\\/(\\d{1,9})(?:[/?#].*)?$`, 'i') })
+    if (!byName.has(host.name)) byName.set(host.name, host)
+  }
+  named = entries
+  namedByName = byName
 }
 
 /** A named code host by its short name, or undefined when this side does not know it. */
-export const codeHostOf = (name: string): NamedCodeHost | undefined => named.find((host) => host.name === name)
-
-const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+export const codeHostOf = (name: string): NamedCodeHost | undefined => namedByName.get(name)
 
 export function reviewIdOf(target: ReviewTarget): string {
   if (target.kind === 'change') return `change:${target.slug}:${target.item}`
@@ -41,19 +54,21 @@ export function reviewIdOf(target: ReviewTarget): string {
  * host is learned.
  */
 export function targetOfReviewId(id: string): ReviewTarget | null {
-  const change = /^change:([^:]+):([^:]+)$/.exec(id)
+  const change = CHANGE_ID.exec(id)
   if (change) return SLUG.test(change[1]!) && ITEM.test(change[2]!) ? { kind: 'change', slug: change[1]!, item: change[2]! } : null
   let host: string | undefined
-  let pull = /^pr:(?:([^:/]+):)?([^/]+)\/([^/]+)\/(\d{1,9})$/.exec(id)?.slice(1) ?? null
+  let pull = PR_ID.exec(id)?.slice(1) ?? null
   if (pull) host = pull[0]
   else {
-    pull = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d{1,9})(?:[/?#].*)?$/.exec(id)?.slice(0) ?? null
-    for (const known of pull ? [] : named) {
-      const page = new RegExp(`^${escaped(known.web)}\\/([^/]+)\\/([^/]+)\\/pull\\/(\\d{1,9})(?:[/?#].*)?$`, 'i').exec(id)
-      if (page) {
-        pull = page
-        host = known.name
-        break
+    pull = GITHUB_PULL_URL.exec(id)
+    if (!pull) {
+      for (const entry of named) {
+        const page = entry.pattern.exec(id)
+        if (page) {
+          pull = page
+          host = entry.host.name
+          break
+        }
       }
     }
   }

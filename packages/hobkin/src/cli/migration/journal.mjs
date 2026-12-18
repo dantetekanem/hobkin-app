@@ -124,12 +124,32 @@ export class MigrationJournal {
       }
       journal.stageRoot = join(journal.directory, journal._record.id);
       journal.dataRoot = join(journal.stageRoot, 'data');
+      journal._indexManifest();
       privateDirectory(journal.dataRoot);
       return journal;
     } catch (error) {
       await journal.release();
       throw error;
     }
+  }
+
+  _indexManifest() {
+    const index = new Map();
+    for (const file of this._record?.manifest?.files ?? []) {
+      const prev = index.get(file.path);
+      if (prev === undefined) index.set(file.path, file.sha256);
+      else if (prev instanceof Set) prev.add(file.sha256);
+      else if (prev !== file.sha256) index.set(file.path, new Set([prev, file.sha256]));
+    }
+    this._manifestFiles = index;
+  }
+
+  get phase() {
+    return this._record.phase;
+  }
+
+  get createdAt() {
+    return this._record.createdAt;
   }
 
   get record() {
@@ -145,7 +165,9 @@ export class MigrationJournal {
     this.check();
     atomicJson(this.file, next);
     syncDirectory(this.directory);
+    const sameManifest = next.manifest === this._record?.manifest;
     this._record = clone(next);
+    if (!sameManifest) this._indexManifest();
     this.failpoint(next.phase);
   }
   dataPath(path) {
@@ -158,7 +180,9 @@ export class MigrationJournal {
     return join(this.dataRoot, path);
   }
   sourcePath(entry) {
-    if (!this._record.manifest.files.some(file => file.path === entry.path && file.sha256 === entry.sha256)) throw Error('Source is outside this migration manifest.');
+    const match = this._manifestFiles?.get(entry.path);
+    const found = match !== undefined && (match instanceof Set ? match.has(entry.sha256) : match === entry.sha256);
+    if (!found) throw Error('Source is outside this migration manifest.');
     return join(this.stageRoot, 'originals', sha256(entry.path));
   }
   async stage() {
@@ -230,8 +254,9 @@ export class MigrationJournal {
     if (this._record.phase !== 'fencing' || receipt.validationId !== this._record.validation.id
       || receipt.shutdownReceipt !== this._record.validation.ownership.shutdownReceipt
       || !Array.isArray(receipt.tasks) || !sameIds(receipt.tasks.map(item => item.taskId), this._record.validation.scheduleIds)) throw Error('Incomplete or mismatched schedule fence receipts.');
+    const intentStrings = new Set(this._record.intents.map(intent => JSON.stringify(intent)));
     for (const task of receipt.tasks) {
-      if (!this._record.intents.some(intent => JSON.stringify(intent) === JSON.stringify(task))) throw Error('Fence receipt has no matching durable intent.');
+      if (!intentStrings.has(JSON.stringify(task))) throw Error('Fence receipt has no matching durable intent.');
     }
     this.save({ ...this._record, phase: 'fenced', fence: clone(receipt) });
   }

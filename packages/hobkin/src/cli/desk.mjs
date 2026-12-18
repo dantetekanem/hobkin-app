@@ -45,22 +45,33 @@ const formatterFor = timeZone => {
 
 /** The wall clock in `timeZone` at `time`: its date, its hour and its minute of the day. */
 function wallClock(time, timeZone) {
-  const parts = Object.fromEntries(formatterFor(timeZone).formatToParts(time).map(({ type, value }) => [type, value]));
-  const hour = Number(parts.hour);
-  return { date: `${parts.year}-${parts.month}-${parts.day}`, hour, minute: hour * 60 + Number(parts.minute) };
+  let year = '';
+  let month = '';
+  let day = '';
+  let hour = 0;
+  let minute = 0;
+  for (const part of formatterFor(timeZone).formatToParts(time)) {
+    if (part.type === 'year') year = part.value;
+    else if (part.type === 'month') month = part.value;
+    else if (part.type === 'day') day = part.value;
+    else if (part.type === 'hour') hour = Number(part.value);
+    else if (part.type === 'minute') minute = Number(part.value);
+  }
+  return { date: `${year}-${month}-${day}`, hour, minute: hour * 60 + minute };
 }
 
 const dateBefore = date => new Date(Date.parse(`${date}T12:00:00Z`) - DAY_MS).toISOString().slice(0, 10);
+
+const userDayFromWall = ({ date, minute }) => (minute >= DAY_TURNS_MINUTES
+  ? { date, minute: minute - DAY_TURNS_MINUTES }
+  : { date: dateBefore(date), minute: minute + DAY_MINUTES - DAY_TURNS_MINUTES });
 
 /**
  * The user's day at `time` in `timeZone` and its minute counted from when that day turns. It turns at 04:00 on the clock, so it is
  * read from the clock time and not from four real hours before, which a day the clocks change would put an hour off.
  */
 export function userDay(time, timeZone = machineZone()) {
-  const { date, minute } = wallClock(time, timeZone);
-  return minute >= DAY_TURNS_MINUTES
-    ? { date, minute: minute - DAY_TURNS_MINUTES }
-    : { date: dateBefore(date), minute: minute + DAY_MINUTES - DAY_TURNS_MINUTES };
+  return userDayFromWall(wallClock(time, timeZone));
 }
 
 const fromUserMinute = minute => (minute + DAY_TURNS_MINUTES) % DAY_MINUTES;
@@ -81,13 +92,17 @@ const median = values => {
 /** The presence events inside the last `days` before `now`, oldest first, and whether they reach back a week. */
 function presenceWithin(events, { now, days }) {
   const since = now - days * DAY_MS;
-  const kept = events
-    .filter(event => event?.type === 'presence' && Date.parse(event.at) >= since && Date.parse(event.at) <= now)
-    .toSorted((left, right) => Date.parse(left.at) - Date.parse(right.at));
-  return { kept, enough: kept.length > 0 && Date.parse(kept[0].at) <= now - WEEK_MS };
+  const kept = [];
+  for (const event of events) {
+    if (event?.type !== 'presence') continue;
+    const atMs = Date.parse(event.at);
+    if (atMs >= since && atMs <= now) kept.push({ event, atMs });
+  }
+  kept.sort((left, right) => left.atMs - right.atMs);
+  return { kept, enough: kept.length > 0 && kept[0].atMs <= now - WEEK_MS };
 }
 
-const leftAt = event => (Number.isFinite(event?.awayMs) ? Date.parse(event.at) - event.awayMs : null);
+const leftAtMs = ({ event, atMs }) => (Number.isFinite(event?.awayMs) ? atMs - event.awayMs : null);
 
 /**
  * About three digest moments a day, from when the user is usually on: when they first come on, when they come back from the day's main
@@ -102,12 +117,13 @@ export function learnMoments(presenceEvents, { now, days = 14, timeZone = machin
   const today = userDay(now, timeZone).date;
   const byDay = new Map();
   const dayOf = date => byDay.get(date) ?? byDay.set(date, { first: Infinity, stop: -Infinity, back: null, longest: 0 }).get(date);
-  for (const event of kept) {
-    const seen = userDay(Date.parse(event.at), timeZone);
+  for (const item of kept) {
+    const { event, atMs } = item;
+    const seen = userDay(atMs, timeZone);
     const day = dayOf(seen.date);
     day.first = Math.min(day.first, seen.minute);
     day.stop = Math.max(day.stop, seen.minute);
-    const left = leftAt(event);
+    const left = leftAtMs(item);
     if (left === null) continue;
     const gone = userDay(left, timeZone);
     const dayLeft = dayOf(gone.date);
@@ -158,18 +174,20 @@ export function learnQuietHours(presenceEvents, { now, days = 14, timeZone = mac
   const daysOn = new Set();
   const hoursOn = Array.from({ length: 24 }, () => new Set());
   const mark = time => {
-    const { date } = userDay(time, timeZone);
+    const wall = wallClock(time, timeZone);
+    const { date } = userDayFromWall(wall);
     if (date >= today) return;
     daysOn.add(date);
-    hoursOn[wallClock(time, timeZone).hour].add(date);
+    hoursOn[wall.hour].add(date);
   };
-  kept.forEach((event, index) => {
-    const start = Date.parse(event.at);
-    const end = Math.max(start, leftAt(kept[index + 1]) ?? start);
+  for (let index = 0; index < kept.length; index += 1) {
+    const start = kept[index].atMs;
+    const next = kept[index + 1];
+    const end = Math.max(start, (next ? leftAtMs(next) : null) ?? start);
     // Half-hour steps reach every hour the span crosses, and the span ends just before the user left.
     for (let time = start; time < end; time += HOUR_MS / 2) mark(time);
     mark(end > start ? end - 1 : start);
-  });
+  }
   const dayCount = daysOn.size;
   if (dayCount < QUIET_DAYS) {
     return { hours: [], enough: false, days: dayCount, reason: `Only ${dayCount} days of presence, so no hour is quiet yet.` };
@@ -187,27 +205,32 @@ export function learnQuietHours(presenceEvents, { now, days = 14, timeZone = mac
   return { hours, enough: true, days: dayCount, reason: `Learned from ${dayCount} days of presence.` };
 }
 
+function nextDigestAtWall(moments, now, wall) {
+  if (!moments?.length) return null;
+  const { minute } = wall;
+  // Counted in wall minutes, so a day the clocks change can be off by that hour.
+  const minutesUntil = ({ at }) => ((clockMinute(at) - minute - 1 + DAY_MINUTES) % DAY_MINUTES) + 1;
+  return startOfMinute(now) + Math.min(...moments.map(minutesUntil)) * MINUTE_MS;
+}
+
 /**
  * When the next learned digest comes after `now`, tomorrow's first once today's have passed, or null with none learned. A digest whose
  * minute `now` is in has come, so the next one is from 1 to 1440 minutes on.
  */
 export function nextDigestAt(moments, now, timeZone = machineZone()) {
   if (!moments?.length) return null;
-  const { minute } = wallClock(now, timeZone);
-  // Counted in wall minutes, so a day the clocks change can be off by that hour.
-  const minutesUntil = ({ at }) => ((clockMinute(at) - minute - 1 + DAY_MINUTES) % DAY_MINUTES) + 1;
-  return startOfMinute(now) + Math.min(...moments.map(minutesUntil)) * MINUTE_MS;
+  return nextDigestAtWall(moments, now, wallClock(now, timeZone));
 }
 
 /** Whether a learned digest moment is still to come in the user's day at `now`. */
-function digestLeftToday(moments, now, timeZone) {
-  const { minute } = wallClock(now, timeZone);
-  return moments.some(({ at }) => toUserMinute(clockMinute(at)) > toUserMinute(minute));
+function digestLeftTodayWall(moments, wall) {
+  const userMin = toUserMinute(wall.minute);
+  return moments.some(({ at }) => toUserMinute(clockMinute(at)) > userMin);
 }
 
 /** When the latest learned digest moment came, at or before `now`. */
-function lastMomentAt(moments, now, timeZone) {
-  const { minute } = wallClock(now, timeZone);
+function lastMomentAtWall(moments, now, wall) {
+  const { minute } = wall;
   const minutesSince = ({ at }) => (minute - clockMinute(at) + DAY_MINUTES) % DAY_MINUTES;
   return startOfMinute(now) - Math.min(...moments.map(minutesSince)) * MINUTE_MS;
 }
@@ -241,14 +264,16 @@ export function itemLevel(item, { now, nextDigest } = {}) {
  * What holds deliveries back at `now`: an event in the day file or quiet hours, and when that hold ends. Quiet hours never hold back a user
  * who is on.
  */
-function holdAt(now, { day, quiet = [], present = false, timeZone }) {
+function holdAt(now, { day, quiet = [], present = false, getWall }) {
   const event = day?.events?.find(({ start, end }) => Date.parse(start) <= now && now < Date.parse(end));
-  const { hour, minute } = wallClock(now, timeZone);
   let quietEnd = null;
-  if (!present && quiet.includes(hour)) {
-    let quietHours = 1;
-    while (quietHours < 24 && quiet.includes((hour + quietHours) % 24)) quietHours += 1;
-    quietEnd = quietHours === 24 ? Infinity : now + (quietHours * 60 - minute % 60) * MINUTE_MS;
+  if (!present && quiet.length) {
+    const { hour, minute } = getWall();
+    if (quiet.includes(hour)) {
+      let quietHours = 1;
+      while (quietHours < 24 && quiet.includes((hour + quietHours) % 24)) quietHours += 1;
+      quietEnd = quietHours === 24 ? Infinity : now + (quietHours * 60 - minute % 60) * MINUTE_MS;
+    }
   }
   if (!event && quietEnd === null) return null;
   const eventEnd = event ? Date.parse(event.end) : -Infinity;
@@ -264,16 +289,18 @@ function holdAt(now, { day, quiet = [], present = false, timeZone }) {
  * P0 waits five minutes at most for a pause.
  */
 export function deliveryFor(item, { now, level, moments = [], quiet = [], day, present = false, timeZone = machineZone() }) {
-  const chosen = level ?? itemLevel(item, { now, nextDigest: nextDigestAt(moments, now, timeZone) });
+  let wall = null;
+  const getWall = () => (wall ??= wallClock(now, timeZone));
+  const chosen = level ?? itemLevel(item, { now, nextDigest: moments.length ? nextDigestAtWall(moments, now, getWall()) : null });
   const answer = (delivery, reason) => ({ delivery, level: chosen, reason });
   if (chosen === 'P3') return answer('log', 'P3 is logged only.');
   if (chosen === 'P2') return answer('digest', 'P2 waits for the next digest.');
 
-  const hold = holdAt(now, { day, quiet, present, timeZone });
+  const hold = holdAt(now, { day, quiet, present, getWall });
   if (chosen === 'P1') {
     if (hold) return answer('digest', `P1 waits for the digest during ${hold.what}.`);
     if (!moments.length) return answer('digest', 'P1 waits for the digest when the user is back from a break.');
-    return digestLeftToday(moments, now, timeZone)
+    return digestLeftTodayWall(moments, getWall())
       ? answer('digest', 'P1 lands in the next digest today.')
       : answer('breakpoint', 'No digest is left today, so P1 goes at the next pause.');
   }
@@ -299,19 +326,20 @@ export function deliveryFor(item, { now, level, moments = [], quiet = [], day, p
  * Why what is `held` (`[{ level, heldAt }]`) can wait for no digest time any more, or null. Nothing waits much more than a day. P1 is for
  * today, so it waits no longer than its day: past the day's last digest time, past the day itself, or, with none learned yet, four hours.
  */
-function waitedTooLong(held, { now, moments, timeZone }) {
+function waitedTooLong(held, { now, moments, timeZone, getWall }) {
   const waitedMs = ({ heldAt }) => now - instant(heldAt);
   if (held.some(entry => waitedMs(entry) >= MOST_WAIT_MS)) return 'Something has waited a day for a digest';
 
   const forToday = held.filter(({ level }) => level === 'P1');
   if (!forToday.length) return null;
 
-  const today = userDay(now, timeZone).date;
+  const wall = getWall();
+  const today = userDayFromWall(wall).date;
   const fromADayThatIsOver = forToday.some(({ heldAt }) => userDay(instant(heldAt), timeZone).date < today);
   if (fromADayThatIsOver) return 'P1 from a day that is over is waiting';
 
   if (moments.length) {
-    return digestLeftToday(moments, now, timeZone) ? null : 'No digest time is left today, and P1 is for today';
+    return digestLeftTodayWall(moments, wall) ? null : 'No digest time is left today, and P1 is for today';
   }
   const waitedForAReturn = forToday.some(entry => waitedMs(entry) >= P1_MOST_WAIT_MS);
   return waitedForAReturn ? 'P1 has waited four hours with no digest time learned' : null;
@@ -339,10 +367,12 @@ export function digestDue({
   timeZone = machineZone(),
 }) {
   if (!present) return { due: false, reason: 'The user is not on.' };
-  const hold = holdAt(now, { day, quiet, present, timeZone });
+  let wall = null;
+  const getWall = () => (wall ??= wallClock(now, timeZone));
+  const hold = holdAt(now, { day, quiet, present, getWall });
   if (hold) return { due: false, reason: `No digest during ${hold.what}.` };
 
-  const late = waitedTooLong(held, { now, moments, timeZone });
+  const late = waitedTooLong(held, { now, moments, timeZone, getWall });
   if (late) {
     return atPause
       ? { due: true, why: 'late', reason: `${late}, so the digest comes at this pause.` }
@@ -354,7 +384,7 @@ export function digestDue({
       ? { due: true, why: 'return', reason: 'The user is back after a gap, and no digest time is learned yet.' }
       : { due: false, reason: 'No digest time is learned yet, so the digest waits for the user to return after a gap.' };
   }
-  return lastMomentAt(moments, now, timeZone) > lastDigest
+  return lastMomentAtWall(moments, now, getWall()) > lastDigest
     ? { due: true, why: 'moment', reason: 'A digest time has come since the last digest.' }
     : { due: false, reason: 'No digest time has come since the last digest.' };
 }

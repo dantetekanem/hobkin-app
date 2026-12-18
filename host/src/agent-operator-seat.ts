@@ -49,6 +49,7 @@ export function agentOperatorSeat(options: OperatorOptions, testConfirmation?: A
   const { owner, root, dataRoot } = options
   const confirm = testConfirmation ?? (options.native ? options.confirm : undefined)
   const chatConfirm = testChatConfirmation ?? (options.native ? (options.chatConfirm ?? options.confirm) : undefined)
+  const poolOverview = poolHandlers(() => dataRoot)['pool.overview']!
   const execution = () => {
     try {
       const directories = options.operatorHome.current(options.home(), dataRoot)
@@ -69,13 +70,17 @@ export function agentOperatorSeat(options: OperatorOptions, testConfirmation?: A
       if (!seat) return null
       const { app, binding } = seat
       const agents = [...(app.lifecycleAgents?.() ?? [])]
+      const seenIds = new Set(agents.map(agent => agent.id))
       // Older/sleeping job rows can still be shown, but this observation is never a native mutation generation.
       for (const run of (owner.snapshot?.runs ?? []) as RunSummary[]) {
-        if (!run.id || run.kind === 'main' || isHobkinTurn(run) || (run.state !== 'running' && run.state !== 'waiting') || agents.some(agent => agent.id === `job:${run.id}`)) continue
-        agents.push({ id: `job:${run.id}`, kind: 'job', name: run.title, generation: `observed:${binding.epoch}:${run.startedAt ?? ''}`, state: run.state === 'running' && run.idle ? 'idle' : run.state, run: run.id, ...(run.model ? { model: run.model } : {}), ...(run.effort ? { effort: run.effort } : {}) })
+        if (!run.id || run.kind === 'main' || isHobkinTurn(run) || (run.state !== 'running' && run.state !== 'waiting')) continue
+        const jobId = `job:${run.id}`
+        if (seenIds.has(jobId)) continue
+        seenIds.add(jobId)
+        agents.push({ id: jobId, kind: 'job', name: run.title, generation: `observed:${binding.epoch}:${run.startedAt ?? ''}`, state: run.state === 'running' && run.idle ? 'idle' : run.state, run: run.id, ...(run.model ? { model: run.model } : {}), ...(run.effort ? { effort: run.effort } : {}) })
       }
       // Older runtimes may still supply a read-only observation of the main conversation.
-      if (!agents.some(agent => agent.id === 'main:main')) {
+      if (!seenIds.has('main:main')) {
         const main = owner.snapshot?.main as { model?: string; effort?: string } | undefined
         agents.push({ id: 'main:main', kind: 'main', name: 'the main hobkin', state: typeof owner.snapshot?.busy !== 'boolean' ? 'unknown' : owner.snapshot.busy ? 'working' : 'waiting', generation: `observed:${binding.epoch}`, ...(main?.model ? { model: main.model } : {}), ...(main?.effort ? { effort: main.effort } : {}) })
       }
@@ -154,7 +159,7 @@ export function agentOperatorSeat(options: OperatorOptions, testConfirmation?: A
     capture: () => execution()?.binding ?? null,
     pool: () => {
       if (!execution()) throw Error('The active home is unavailable.')
-      return poolHandlers(() => dataRoot)['pool.overview']!({})
+      return poolOverview({})
     },
     resolveEngine: async (engine, remote) => {
       const seat = execution()

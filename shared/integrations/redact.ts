@@ -18,7 +18,8 @@ const SECRET_NAME = /(?:secret|token|passw(?:or)?d|pwd|api[-_]?key|apikey|creden
 /** `name=value` or `name: value` in text, where the name says it holds a credential. */
 const NAMED_VALUE = new RegExp(`(?<name>\\b[\\w-]*${SECRET_NAME.source}[\\w-]*)(?<separator>\\s*[=:]\\s*)(?!\\[hidden\\])[^\\s&,;"']+`, 'gi')
 
-const NAME = /^[A-Za-z_][A-Za-z0-9_]*/
+const FULL_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
+const NAME_AT = /[A-Za-z_][A-Za-z0-9_]*/y
 
 interface Template {
   /** The variables it reads from the environment. */
@@ -47,7 +48,7 @@ function template(value: string): Template {
     if (next === '{') {
       const end = value.indexOf('}', dollar + 2)
       const name = end === -1 ? '' : value.slice(dollar + 2, end)
-      if (end !== -1 && NAME.test(name) && NAME.exec(name)![0] === name) {
+      if (end !== -1 && FULL_NAME.test(name)) {
         names.push(name)
         at = end + 1
         continue
@@ -56,7 +57,8 @@ function template(value: string): Template {
       at = dollar + 1
       continue
     }
-    const name = NAME.exec(value.slice(dollar + 1))?.[0]
+    NAME_AT.lastIndex = dollar + 1
+    const name = NAME_AT.exec(value)?.[0]
     if (name) {
       names.push(name)
       at = dollar + 1 + name.length
@@ -113,7 +115,7 @@ const looksOpaque = (run: string) => /[A-Za-z]/.test(run) && /[0-9]/.test(run)
  */
 export function scrubText(text: string, known: readonly string[] = []): string {
   let safe = text
-  for (const value of known) if (value.length >= 4) safe = safe.split(value).join(HIDDEN)
+  for (const value of known) if (value.length >= 4) safe = safe.replaceAll(value, HIDDEN)
   for (const shape of SHAPES) safe = safe.replace(shape, HIDDEN)
   safe = safe.replace(/\b(Bearer|Basic)\s+(?!\[hidden\])\S+/gi, `$1 ${HIDDEN}`)
   safe = safe.replace(NAMED_VALUE, (...match: unknown[]) => {
@@ -127,8 +129,8 @@ export function scrubText(text: string, known: readonly string[] = []): string {
 
 /** An address with its password and its secret query values hidden. An address that does not parse is treated as text. */
 function scrubAddress(text: string): string {
-  if (!URL.canParse(text)) return scrubText(text)
-  const url = new URL(text)
+  const url = URL.parse(text)
+  if (!url) return scrubText(text)
   let changed = false
   if (url.password) {
     url.password = 'hidden'
@@ -194,8 +196,8 @@ export function writtenSecrets(entry: PiServerEntry): string[] {
     const option = typeof arg === 'string' ? /^(-{1,2}[\w-]+)=(.*)$/.exec(arg) : null
     if (option && SECRET_NAME.test(option[1]!)) add(option[2])
   })
-  if (typeof record.url === 'string' && URL.canParse(record.url)) {
-    const url = new URL(record.url)
+  const url = typeof record.url === 'string' ? URL.parse(record.url) : null
+  if (url) {
     if (url.password) add(decodeURIComponent(url.password))
     for (const [key, value] of url.searchParams) if (SECRET_NAME.test(key) || /^(key|sig|signature|code|auth)$/i.test(key)) add(value)
   }

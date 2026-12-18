@@ -6,20 +6,36 @@ import { createOwnedAgentTool } from './owned-agent-tool.mjs';
 /** Host bindings and joins around the tree; no process ownership or persisted replay. */
 export function createOwnedLifecycle({ maxRunning = 4, maxDepth = 3, startProcess, stopMs, onEvent = () => {}, onStats, onChange = () => {}, onPerformance = () => {} } = {}) {
   const scopes = new Map(), roots = new Set(), partial = new Map();
-  const themeCapabilities = new Map();
-  let closing = false, changed = Promise.withResolvers();
+  const themeCapabilities = new Map(), rootOrder = new Map(), unpublishedByRoot = new Map();
+  let nextRootOrder = 0, closing = false, changed = Promise.withResolvers();
   const notify = () => {
-    for (const root of roots) for (const { id, parentId, rootId, depth, status } of tree.list(root)) {
-      const child = scopes.get(id);
-      if (!child || child.performancePublished || !['completed', 'failed', 'cancelled'].includes(status)) continue;
-      child.performancePublished = true;
-      try {
-        const attempt = onPerformance({
-          id, parentId, rootId, depth, status,
-          performance: child.handle?.snapshot().performance ?? null,
-        });
-        Promise.resolve(attempt).catch(() => {});
-      } catch { /* A best-effort observer cannot change execution or retry publication. */ }
+    if (unpublishedByRoot.size > 0) {
+      const orderedRoots = unpublishedByRoot.size === 1
+        ? [...unpublishedByRoot.keys()]
+        : [...unpublishedByRoot.keys()].sort((a, b) => rootOrder.get(a) - rootOrder.get(b));
+      for (const root of orderedRoots) {
+        const pending = unpublishedByRoot.get(root);
+        if (!pending) continue;
+        for (const id of [...pending]) {
+          const child = scopes.get(id);
+          if (!child || child.performancePublished) {
+            pending.delete(id);
+            continue;
+          }
+          const { parentId, rootId, depth, status } = tree.status(root, id);
+          if (!['completed', 'failed', 'cancelled'].includes(status)) continue;
+          child.performancePublished = true;
+          pending.delete(id);
+          try {
+            const attempt = onPerformance({
+              id, parentId, rootId, depth, status,
+              performance: child.handle?.snapshot().performance ?? null,
+            });
+            Promise.resolve(attempt).catch(() => {});
+          } catch { /* A best-effort observer cannot change execution or retry publication. */ }
+        }
+        if (pending.size === 0) unpublishedByRoot.delete(root);
+      }
     }
     changed.resolve();
     changed = Promise.withResolvers();
@@ -86,9 +102,8 @@ export function createOwnedLifecycle({ maxRunning = 4, maxDepth = 3, startProces
           const decision = policy === undefined ? true : policy({ rootId, parentId: id });
           if (decision instanceof Promise) decision.catch(() => {});
           if (decision !== true) throw Error('Owned admission denied');
-          const occupied = [...roots].flatMap(root => tree.list(root)).filter(node => ['running', 'cancelling', 'unknown'].includes(node.status));
           // A waiting child holds a slot: queuing its descendant can deadlock the entire pool.
-          if (rootId !== id && occupied.length >= maxRunning) throw Error('No running slot for a nested helper');
+          if (rootId !== id && tree.occupiedCount() >= maxRunning) throw Error('No running slot for a nested helper');
         }
         if (request?.action === 'cancel') {
           if (Object.keys(request).some(key => !['action', 'id'].includes(key))) throw Error('Invalid owned-agent request');
@@ -134,7 +149,16 @@ export function createOwnedLifecycle({ maxRunning = 4, maxDepth = 3, startProces
         return cancellation;
       },
     };
-    scopes.set(id, value); return value;
+    scopes.set(id, value);
+    if (id !== rootId) {
+      let pending = unpublishedByRoot.get(rootId);
+      if (!pending) {
+        pending = new Set();
+        unpublishedByRoot.set(rootId, pending);
+      }
+      pending.add(id);
+    }
+    return value;
   }
   return {
     register({ id, binding, allowHelpers = false, beforeSpawn, customStyle, external }) {
@@ -149,13 +173,13 @@ export function createOwnedLifecycle({ maxRunning = 4, maxDepth = 3, startProces
         || Buffer.byteLength(binding.prompt) > 524288 || (!theme && (!['read', 'write'].includes(binding.role)
         || !['read', 'write'].includes(binding.parentRole) || (binding.parentRole === 'read' && binding.role !== 'read')))
         || !/^[^/\s]+\/\S+$/.test(binding.model ?? '') || !['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(binding.effort))) throw Error('Invalid owned host authority');
-      tree.registerRoot({ id, allowHelpers }); roots.add(id);
+      tree.registerRoot({ id, allowHelpers }); roots.add(id); rootOrder.set(id, nextRootOrder++);
       if (theme) themeCapabilities.set(id, customStyle);
       return Object.assign(scope(id, external ? { model: binding.model, effort: binding.effort } : { ...binding, allowHelpers }), { beforeSpawn, external });
     },
     snapshot(rootId) {
       if (rootId !== undefined && !roots.has(rootId)) return null;
-      return (rootId === undefined ? [...roots].flatMap(id => tree.list(id)) : tree.list(rootId))
+      return (rootId === undefined ? tree.listAll() : tree.list(rootId))
         .map(({ id, parentId, rootId, depth, name, status }) => ({ id, parentId, rootId, depth, name, status,
           ...(scopes.get(id)?.handle?.snapshot() ?? { usage: null, lastActivityAt: null, performance: null }) }));
     },
@@ -164,7 +188,7 @@ export function createOwnedLifecycle({ maxRunning = 4, maxDepth = 3, startProces
      * thinking level its binding starts it on: all a display needs.
      */
     rows() {
-      const helpers = [...roots].flatMap(id => tree.list(id));
+      const helpers = tree.listAll();
       return helpers.map(({ id, parentId, rootId, depth, name, status }) => {
         const binding = scopes.get(id)?.binding;
         return {
@@ -175,7 +199,7 @@ export function createOwnedLifecycle({ maxRunning = 4, maxDepth = 3, startProces
       });
     },
     targets() {
-      return [...roots].flatMap(runId => tree.list(runId)).filter(node => ['running', 'queued', 'cancelling', 'unknown'].includes(node.status))
+      return tree.listActive()
         .map(node => ({ kind: 'agent', runId: node.rootId, agentId: node.id, parentId: node.parentId, rootId: node.rootId, label: node.name, canStop: true, canForce: true }));
     },
     stop(scopeId, id) {

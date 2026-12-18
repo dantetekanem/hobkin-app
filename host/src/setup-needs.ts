@@ -177,9 +177,9 @@ const atLeast = (version: string, least: string) => version.localeCompare(least,
 
 /** What a line to copy can count on in Terminal: Homebrew, and the words that start npm. */
 interface Lines {
-  homebrew: boolean
+  readonly homebrew: boolean
   /** `npm`, hobkin's own npm with its folder first on the PATH, or null when this Mac has no npm. */
-  npm: string | null
+  readonly npm: string | null
 }
 
 /** A path as a line names it: `~` for the home, so no line holds the user's folder name, and quoted where it must be. */
@@ -202,15 +202,23 @@ function npmWords(npm: string | null, ownNode: string | undefined, home: string)
 }
 
 function linesOn(find: (name: string) => string | null, ownNode: string | undefined, home: string): Lines {
+  let homebrew: boolean | undefined
+  let npm: string | null | undefined
   return {
-    homebrew: find('brew') !== null,
-    npm: npmWords(find('npm'), ownNode, home),
+    get homebrew() {
+      if (homebrew === undefined) homebrew = find('brew') !== null
+      return homebrew
+    },
+    get npm() {
+      if (npm === undefined) npm = npmWords(find('npm'), ownNode, home)
+      return npm
+    },
   }
 }
 
 /** Without Homebrew, the official installers, which need nothing else. */
-const nodeByHand = ({ homebrew }: Lines) => command(homebrew ? 'brew install node' : 'https://nodejs.org/en/download')
-const ghByHand = ({ homebrew }: Lines) => (homebrew ? 'brew install gh' : 'https://cli.github.com')
+const nodeByHand = (lines: Lines) => command(lines.homebrew ? 'brew install node' : 'https://nodejs.org/en/download')
+const ghByHand = (lines: Lines) => (lines.homebrew ? 'brew install gh' : 'https://cli.github.com')
 
 /** The setup's own install that brings Pi: Pi itself with npm, or first a Node of hobkin's own. Null when neither can run. */
 function piInstall(pi: PiSetup | null): SetupFix | null {
@@ -223,7 +231,8 @@ function piInstall(pi: PiSetup | null): SetupFix | null {
 function qmdInstall(pi: PiSetup | null, lines: Lines, presses: Presses): SetupFix {
   const line = (npm: string) => `${npm} install -g --ignore-scripts @tobilu/qmd@${QMD_VERSION}`
   if (pi?.bunVersion) return installOr(presses, 'qmd', SAYS.qmd, line('bun'))
-  if (lines.npm) return installOr(presses, 'qmd', SAYS.qmd, line(lines.npm))
+  const npm = lines.npm
+  if (npm) return installOr(presses, 'qmd', SAYS.qmd, line(npm))
   if (pi?.canInstallNode) return { kind: 'install', what: 'node' }
   return command(line('npm'))
 }
@@ -237,12 +246,12 @@ function nodeNeed(pi: PiSetup | null, lines: Lines): SetupNeed {
   if (!pi || !node) return missing(NODE, NO_ANSWER, command('node --version'))
 
   // hobkin's own Node comes with npm, so it stands in for a Node or an npm that is missing. It does not replace an old one.
-  const ownNode: SetupFix = pi.canInstallNode ? { kind: 'install', what: 'node' } : nodeByHand(lines)
+  const ownNode = (): SetupFix => (pi.canInstallNode ? { kind: 'install', what: 'node' } : nodeByHand(lines))
   const tooOld = !node.version || !atLeast(node.version, PI_NODE)
 
-  if (!node.found) return missing(NODE, 'Not found', ownNode)
+  if (!node.found) return missing(NODE, 'Not found', ownNode())
   if (tooOld) return missing(NODE, `Needs ${PI_NODE} or newer`, nodeByHand(lines), node.version)
-  if (!pi.canInstall) return missing(NODE, 'No npm beside it', ownNode, node.version)
+  if (!pi.canInstall) return missing(NODE, 'No npm beside it', ownNode(), node.version)
   return found(NODE, node.version)
 }
 
@@ -315,8 +324,8 @@ function tlaNeed(tools: ProofTools | null): SetupNeed {
 }
 
 /** A program that was asked its version: found when it answered, and otherwise fixed by `fix`. */
-function programNeed(need: Need, said: Asked, fix: SetupFix): SetupNeed {
-  if (said.failed) return missing(need, said.absent ? 'Not installed' : 'Did not run', fix)
+function programNeed(need: Need, said: Asked, fix: SetupFix | (() => SetupFix)): SetupNeed {
+  if (said.failed) return missing(need, said.absent ? 'Not installed' : 'Did not run', typeof fix === 'function' ? fix() : fix)
   return found(need, versionOf(said))
 }
 
@@ -380,7 +389,7 @@ export async function readSetupNeeds({
     programNeed(SEARCH, search, packageFix(pi, 'pi-agentic-search')),
     ...claudeNeeds(claude, presses),
     ...antigravityNeeds(antigravity),
-    programNeed(QMD, qmd, qmdInstall(pi, lines, presses)),
+    programNeed(QMD, qmd, () => qmdInstall(pi, lines, presses)),
   ]
   return { needs }
 }

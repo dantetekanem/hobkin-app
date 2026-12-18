@@ -1,7 +1,9 @@
 import { staleChat } from './chat-send-native.mjs';
 import { chmodSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { copyJson, readVersioned } from './file-version.mjs';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { createModels } from '@earendil-works/pi-ai';
 import { createRegistry, defineDoc, Harness } from '@earendil-works/pi-durable';
@@ -94,11 +96,22 @@ const costOf = session => {
     ? { usd: stats.cost, kind: 'estimate', cumulative: true, sessionId: session.sessionId } : null;
 };
 
+const compactionPromptCache = new Map();
+const compactionPrompt = () => {
+  const file = fileURLToPath(new URL('../prompts/compaction.md', import.meta.url));
+  return readVersioned(compactionPromptCache, file, () => readFileSync(file, 'utf8'), 4);
+};
+
+function findCardAction(root, actions, id) {
+  if (actions instanceof Map) return actions.get(id);
+  return (actions ?? allCardActions(root)).find(action => action.id === id);
+}
+
 function recordUserStop(root, run, actions) {
   // A durable hobkin's turn is stopped on its own page, so neither Chat nor the main agent hears of it.
   if (run.hobkin || run.userStop?.source !== 'user' || run.status !== 'interrupted' || run.result?.status !== 'interrupted') return;
   const id = `user-stop:${run.id}`;
-  const existing = (actions ?? allCardActions(root)).find(action => action.id === id);
+  const existing = findCardAction(root, actions, id);
   if (existing?.userStop && existing.did && existing.line) return;
   const did = `The user stopped run ${run.id} (${run.title}). ${run.userStop.reason} Do not retry or restart this stopped work unless the user explicitly asks. Partial results are retained.`;
   recordCardAction(root, { id, at: existing?.at ?? run.finishedAt, userStop: { runId: run.id, ...run.userStop }, title: run.title, did, line: stoppedLine(root, run) });
@@ -107,7 +120,7 @@ function recordUserStop(root, run, actions) {
 function recordMainStop(root, run, actions) {
   if (run.mainStop?.source !== 'main' || run.status !== 'interrupted' || run.result?.status !== 'interrupted' || !run.work?.planKey) return;
   const id = `main-stop:${run.id}`;
-  const existing = (actions ?? allCardActions(root)).find(action => action.id === id);
+  const existing = findCardAction(root, actions, id);
   if (existing?.mainStop && existing.did && existing.line) return;
   // Only a confirmed interruption gains a hold. No speculative skip or rollback can overwrite another queue edit.
   skipInQueue(root, run.work.planKey);
@@ -188,10 +201,13 @@ export class HobkinRuntime {
         // A job of a session ends that session, so the chat hears of it as of any end (072-jobs-live-until-done).
         if (run.session) endSessionJob(root, run.session, run);
       }
-      const actions = allCardActions(root);
-      for (const run of Object.values((await runtime.state()).runs)) {
-        recordUserStop(root, run, actions);
-        recordMainStop(root, run, actions);
+      const actionsById = new Map();
+      for (const action of allCardActions(root)) {
+        if (!actionsById.has(action.id)) actionsById.set(action.id, action);
+      }
+      for (const run of Object.values((await runtime.document()).runs)) {
+        recordUserStop(root, run, actionsById);
+        recordMainStop(root, run, actionsById);
       }
       return runtime;
     } catch (error) {
@@ -205,7 +221,7 @@ export class HobkinRuntime {
   /** Steering a crash left running whose words the session file does not hold was never read, so its words are kept for the window (014-continuity A11). */
   async keepAbandonedSteering() {
     try {
-      const words = steeringNeverRead(await this.state());
+      const words = steeringNeverRead(await this.document());
       if (words.length) keepUnread(this.directory, words);
     } catch {
       // The open goes on as it did before, without them.
@@ -277,6 +293,7 @@ export class HobkinRuntime {
    * reads, or keeps it, takes `state()` or copies what it keeps.
    */
   document() {
+    if (!this.root || !this.harness?.snapshot) return this.state();
     return this.harness.snapshot(RuntimeDoc, this.root.id, context);
   }
 
@@ -290,15 +307,25 @@ export class HobkinRuntime {
   async runIndex() {
     const document = await this.harness.snapshot(RuntimeDoc, this.root.id, context);
     if (document !== this.indexedDocument) {
-      const runs = Object.entries(document.runs ?? {}).map(([id, { kind, status, scheduleId, scheduledAt, harnessId, work, hobkin }]) =>
-        [id, Object.freeze({ id, kind, status, scheduleId, scheduledAt, harnessId, work: Boolean(work), hobkin: Boolean(hobkin) })]);
-      const records = Object.values(document.runs ?? {});
+      const runs = {};
       const receipts = document.evidenceReceipts ?? {};
+      let evidenceDue = false;
+      let finished = 0;
+      for (const [id, run] of Object.entries(document.runs ?? {})) {
+        const { kind, status, scheduleId, scheduledAt, harnessId, work, hobkin } = run;
+        runs[id] = Object.freeze({ id, kind, status, scheduleId, scheduledAt, harnessId, work: Boolean(work), hobkin: Boolean(hobkin) });
+        if (!evidenceDue && status !== 'running' && status !== WAITING && !receipts[run.id]) evidenceDue = true;
+        if (run.finishedAt) finished += 1;
+      }
+      let toTitle = false;
+      for (const record of Object.values(document.hobkins ?? {})) {
+        if (record.state !== 'ended' && record.titleBy === 'message') { toTitle = true; break; }
+      }
       this.indexed = Object.freeze({
-        runs: Object.freeze(Object.fromEntries(runs)),
-        evidenceDue: records.some(run => run.status !== 'running' && run.status !== WAITING && !receipts[run.id]),
-        finished: records.filter(run => run.finishedAt).length,
-        toTitle: Object.values(document.hobkins ?? {}).some(record => record.state !== 'ended' && record.titleBy === 'message'),
+        runs: Object.freeze(runs),
+        evidenceDue,
+        finished,
+        toTitle,
       });
       this.indexedDocument = document;
     }
@@ -375,9 +402,9 @@ export class HobkinRuntime {
 
   async #connectMain(fresh, startup) {
     startup.signal.throwIfAborted();
-    const currentState = await startup.wait(this.state());
+    const currentState = await startup.wait(this.document());
     startup.signal.throwIfAborted();
-    const saved = fresh ? null : currentState.main;
+    const saved = fresh ? null : copyJson(currentState.main);
     let main;
     main = await this.createMain({
       startup: this.onMainStartup ? startup : undefined,
@@ -579,7 +606,7 @@ export class HobkinRuntime {
     const compaction = { early, session: this.main, yielded: false };
     this.ownCompaction = compaction;
     try {
-      await this.main.compact(readFileSync(new URL('../prompts/compaction.md', import.meta.url), 'utf8'));
+      await this.main.compact(compactionPrompt());
       return true;
     } catch (error) {
       this.lastCompaction = {
@@ -1148,7 +1175,7 @@ export class HobkinRuntime {
       try {
         if (bound) bound();
         if (!await this.admit(request)) {
-          const existing = (await this.state()).runs[id];
+          const existing = (await this.document()).runs[id];
           if (existing?.status === 'running' && existing.parentRunId === turn.id && existing.prompt === text) {
             // The message taken before has its own sender to tell when it is read. This repeat never reached Pi.
             hear(onRead, false);
@@ -1184,7 +1211,7 @@ export class HobkinRuntime {
         if (!watched || (disposition === 'handled' && turn.unreadSteered?.delete(id))) hear(onRead, true);
         return { id, queued: true };
       } catch (error) {
-        const existing = (await this.state()).runs[id];
+        const existing = (await this.document()).runs[id];
         if (admitted && existing?.status === 'running' && existing.parentRunId === turn.id) {
           await this.finish(id, {
             status: interruptedByReset || this.resetting || turn.stopping ? 'interrupted' : 'failed',
@@ -1406,11 +1433,11 @@ export class HobkinRuntime {
           return outcome = { status: 'completed', cost: costOf(session), text: '' };
         }
         if (disposition === 'queued') await session.waitForIdle();
-        const earlier = session.messages.filter(message => message.role === 'assistant').at(-1);
+        const earlier = session.messages.findLast(message => message.role === 'assistant');
         const facts = earlier?.stopReason === 'stop' ? await turn.owned?.join() : undefined;
         signal.throwIfAborted();
         if (facts) await withPiCancellation(session, signal, () => session.prompt(facts));
-        const last = session.messages.filter(message => message.role === 'assistant').at(-1);
+        const last = session.messages.findLast(message => message.role === 'assistant');
         if (facts && last === earlier) throw Error('Owned descendants require a later parent response');
         // Only the settled error from this chat turn counts. Pi can emit several errors and then succeed.
         const quota = origin.chat && last?.stopReason === 'error' && !signal.aborted && !session.isRetrying
@@ -1428,7 +1455,7 @@ export class HobkinRuntime {
         return outcome = {
           status: signal.aborted || preflight === true ? 'interrupted' : 'failed',
           noModel: preflight === false,
-          text: session.messages.filter(message => message.role === 'assistant').at(-1)?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n') ?? '',
+          text: session.messages.findLast(message => message.role === 'assistant')?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n') ?? '',
           cost: preflight === false ? null : costOf(session),
           error: String(error.message ?? error),
         };
@@ -1511,7 +1538,7 @@ export class HobkinRuntime {
     const completed = await active.completion;
     if (run.kind === 'main') await this.mainWork;
     if (bound) return completed?.id === id && completed.status === 'interrupted';
-    const ended = completed ?? (await this.state()).runs[id];
+    const ended = completed ?? (await this.document()).runs[id];
     if (ended.status !== 'interrupted') return false;
     return true;
   }

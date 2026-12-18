@@ -91,6 +91,18 @@ function fileVersion(path: string): string | null {
   }
 }
 const observedConfigId = (config: PiServerEntry) => createHash('sha256').update(JSON.stringify(config)).digest('hex')
+const operatorReadSnapshots = new WeakMap<object, { file: string | null; configs: Map<string, { config: PiServerEntry; configId?: string }> }>()
+
+/** Internal helper: generation digest captured atomically by `operatorRead()` for the same file snapshot, or undefined when not produced by `operatorRead()`. */
+export function operatorReadGeneration(result: object, name: string): string | null | undefined {
+  const snap = operatorReadSnapshots.get(result)
+  if (!snap) return undefined
+  if (!snap.file) return null
+  const entry = snap.configs.get(name)
+  if (!entry) return null
+  entry.configId ??= observedConfigId(entry.config)
+  return createHash('sha256').update(`${snap.file}:${name}:${entry.configId}`).digest('hex')
+}
 const OBSERVED: Record<PiMcpCheck['state'], McpObservedState> = {
   connecting: 'checking', connected: 'connected', 'needs-auth': 'login-required', failed: 'failed', disconnected: 'disconnected', closed: 'disconnected',
 }
@@ -172,18 +184,33 @@ export class Integrations {
     const names = new Map<string, number>()
     for (const { name } of loaded.servers) names.set(name, (names.get(name) ?? 0) + 1)
     const sensitive = loaded.servers.flatMap(({ config }) => secretsOf(config))
+    const configs = new Map<string, { config: PiServerEntry; configId?: string }>()
     const servers = loaded.servers.flatMap(({ name, config }): McpOperatorObservation[] => {
       // A name is a closed identifier, never free-form text or a scrubbed alias that might target another server.
       if (!/^(?!-)[A-Za-z0-9_-]{1,120}$/.test(name) || names.get(name) !== 1 || scrubText(name, sensitive) !== name) return []
-      if (config.enabled === false) return [{ name, state: 'disabled', freshness: 'not-checked', checkedAt: null }]
+      if (config.enabled === false) {
+        configs.set(name, { config })
+        return [{ name, state: 'disabled', freshness: 'not-checked', checkedAt: null }]
+      }
       const observed = this.observations.get(name)
-      if (!observed) return [{ name, state: 'unknown', freshness: 'not-checked', checkedAt: null }]
-      if (!after || observed.file !== after || observed.config !== observedConfigId(config)) {
+      if (!observed) {
+        configs.set(name, { config })
+        return [{ name, state: 'unknown', freshness: 'not-checked', checkedAt: null }]
+      }
+      if (!after || observed.file !== after) {
+        configs.set(name, { config })
+        return [{ name, state: 'unknown', freshness: 'stale', checkedAt: null }]
+      }
+      const configId = observedConfigId(config)
+      configs.set(name, { config, configId })
+      if (observed.config !== configId) {
         return [{ name, state: 'unknown', freshness: 'stale', checkedAt: null }]
       }
       return [{ name, state: observed.state, freshness: Date.now() - observed.at > 60_000 ? 'stale' : 'cached', checkedAt: new Date(observed.at).toISOString() }]
     })
-    return { servers, omitted: !!loaded.problems.length || servers.length !== loaded.servers.length }
+    const result = { servers, omitted: !!loaded.problems.length || servers.length !== loaded.servers.length }
+    operatorReadSnapshots.set(result, { file: after, configs })
+    return result
   }
 
   private safeEntry(loaded: { servers: PiMcpServer[]; problems: string[] }, name: string) {
@@ -260,9 +287,9 @@ export class Integrations {
         this.write(() => source.setEnabled(name, action === 'enable'))
       }
       this.observations.delete(name)
-      this.read(source)
-      const verified = source.load()
-      const { entry, omitted } = this.safeEntry(verified, name)
+      const reread = this.read(source)
+      if (!reread.ok) throw reread.error
+      const { entry, omitted } = this.safeEntry(reread.loaded, name)
       if (action === 'remove') {
         if (entry) return { ok: false, code: 'unconfirmed' }
         return { ok: true, server: null, omitted }
@@ -322,7 +349,7 @@ export class Integrations {
     const source = await this.source().catch(() => null)
     if (!source || this.closed) return this.current
     this.change({ checking: true })
-    if (!this.read(source)) {
+    if (!this.read(source).ok) {
       this.change({ checking: false })
       return this.current
     }
@@ -364,7 +391,7 @@ export class Integrations {
    * Reads the file again. A server that is turned off is off. One that is on keeps what was last seen of it while its
    * entry is the same, and is connecting otherwise, until it is looked at. False when the file could not be read.
    */
-  private read(source: McpSource): boolean {
+  private read(source: McpSource): { ok: true; loaded: ReturnType<McpSource['load']> } | { ok: false; error: unknown } {
     let loaded: ReturnType<McpSource['load']>
     const version = () => { try { return fileVersion(source.path) } catch { return null } }
     const beforeVersion = version()
@@ -376,18 +403,22 @@ export class Integrations {
       const message = `Could not read Pi's configuration: ${scrubText(messageOf(error))}`
       this.options.log?.(message)
       this.change({ path: shownPath(source.path), error: message })
-      return false
+      return { ok: false, error }
     }
     const before = this.configs
     this.configs = new Map(loaded.servers.map(({ name, config }) => [name, config]))
+    const seenByName = new Map<string, ConfiguredServer>()
+    for (const server of this.current.servers) {
+      if (!seenByName.has(server.name)) seenByName.set(server.name, server)
+    }
     const servers = loaded.servers.map(({ name, config }) => {
       if (config.enabled === false) return this.listed(name, config, 'off')
-      const seen = this.current.servers.find((server) => server.name === name)
+      const seen = seenByName.get(name)
       const same = seen && seen.state !== 'off' && JSON.stringify(before.get(name)) === JSON.stringify(config)
-      return same ? { ...seen, entry: redactEntry(config) } : this.listed(name, config, 'connecting')
+      return same ? seen : this.listed(name, config, 'connecting')
     })
     this.change({ path: shownPath(source.path), servers, problems: loaded.problems.map((problem) => scrubText(problem)), error: null })
-    return true
+    return { ok: true, loaded }
   }
 
   /** A server the way it leaves the host: its entry and its message with their secrets hidden, its tools marked. */
@@ -410,8 +441,15 @@ export class Integrations {
     const file = this.configFileVersion
     const content = observedConfigId(config)
     this.observations.delete(name)
+    let lastShown: PiMcpCheck | null = null
+    let lastShownKey: string | null = null
     const show = (check: PiMcpCheck) => {
       if (stop.signal.aborted || this.closed || this.configs.get(name) !== config) return
+      if (lastShown === check) return
+      const key = `${check.state}\0${check.error ?? ''}\0${check.tools.length}`
+      if (lastShown && key === lastShownKey && JSON.stringify(check.tools) === JSON.stringify(lastShown.tools)) return
+      lastShown = check
+      lastShownKey = key
       if (file && version() === file) this.observations.set(name, { file, config: content, state: OBSERVED[check.state], at: Date.now() })
       else this.observations.delete(name)
       this.replace(this.listed(name, config, STATES[check.state], check))

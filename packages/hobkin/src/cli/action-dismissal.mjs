@@ -1,57 +1,78 @@
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { readVersioned } from './file-version.mjs';
+import { deepFreeze, readVersioned } from './file-version.mjs';
 
 export const DISMISSALS_FILE = 'action-item-dismissals.jsonl';
 const pathOf = root => join(root, 'runtime', DISMISSALS_FILE);
 const cached = new Map();
 
-function readReceipts(root) {
+const reasons = {
+  handler: 'No action handler was available; nothing was attempted.',
+  target: 'The action target was no longer available; nothing was carried out.',
+};
+
+function readFoldedState(root) {
   const file = pathOf(root);
   return readVersioned(cached, file, () => {
+    const empty = { hiddenList: [], restorableList: [], selectedMap: new Map(), incompleteNotices: [] };
     let text;
     try {
       text = readFileSync(file, 'utf8');
     } catch (error) {
-      if (error.code === 'ENOENT') return [];
+      if (error.code === 'ENOENT') return empty;
       throw error;
     }
-    return text.split('\n').filter(Boolean).flatMap(line => {
+    const hidden = new Set();
+    const selectedIds = new Set();
+    const selectedMap = new Map();
+    for (const line of text.split('\n')) {
+      if (!line) continue;
+      let receipt;
       try {
-        const receipt = JSON.parse(line);
-        return Array.isArray(receipt?.ids) || Array.isArray(receipt?.restoreIds) || receipt?.selection ? [receipt] : [];
+        receipt = JSON.parse(line);
       } catch {
         // A torn append cannot invalidate the other receipts.
-        return [];
+        continue;
       }
-    });
+      if (receipt?.selection) {
+        const { selection } = receipt;
+        selectedIds.add(selection.id);
+        hidden.add(selection.id);
+        selectedMap.set(selection.id, { ...selectedMap.get(selection.id), ...selection });
+      } else if (Array.isArray(receipt?.ids)) {
+        for (const id of receipt.ids) hidden.add(id);
+      } else if (Array.isArray(receipt?.restoreIds)) {
+        for (const id of receipt.restoreIds) {
+          if (!selectedIds.has(id)) hidden.delete(id);
+        }
+      }
+    }
+    const hiddenList = [...hidden];
+    const restorableList = hiddenList.filter(id => !selectedIds.has(id));
+    const incompleteNotices = [];
+    for (const selection of selectedMap.values()) {
+      deepFreeze(selection);
+      if (selection.outcome !== 'completed') {
+        const { id, title, choice, at, outcome } = selection;
+        incompleteNotices.push({
+          selectionId: id,
+          notice: {
+            id: `notice:action-answer:${id}`,
+            role: 'notice',
+            tone: 'blocked',
+            content: `Action item “${title}” — you chose “${choice}”. ${reasons[outcome] ?? 'The action did not confirm completion; its outcome is unknown.'} The choice was saved and the card was removed. Nothing was retried.`,
+            at,
+          },
+        });
+      }
+    }
+    return { hiddenList, restorableList, selectedMap, incompleteNotices };
   }, 16);
 }
 
-function dismissalState(root) {
-  const hidden = new Set();
-  const selected = new Set();
-  for (const receipt of readReceipts(root)) {
-    if (receipt.selection) {
-      selected.add(receipt.selection.id);
-      hidden.add(receipt.selection.id);
-    } else if (Array.isArray(receipt.ids)) {
-      for (const id of receipt.ids) hidden.add(id);
-    } else if (Array.isArray(receipt.restoreIds)) {
-      for (const id of receipt.restoreIds) {
-        if (!selected.has(id)) hidden.delete(id);
-      }
-    }
-  }
-  return { hidden, selected };
-}
+export const readDismissedActionIds = root => [...readFoldedState(root).hiddenList];
 
-export const readDismissedActionIds = root => [...dismissalState(root).hidden];
-
-export const readRestorableDismissedActionIds = root => {
-  const { hidden, selected } = dismissalState(root);
-  return [...hidden].filter(id => !selected.has(id));
-};
+export const readRestorableDismissedActionIds = root => [...readFoldedState(root).restorableList];
 
 function appendReceipt(root, receipt) {
   const file = pathOf(root);
@@ -69,15 +90,10 @@ export function recordActionRestorations(root, ids, now) {
   appendReceipt(root, { at: new Date(now).toISOString(), disposition: 'restored at user request', restoreIds: ids });
 }
 
-function selections(root) {
-  const selected = new Map();
-  for (const { selection } of readReceipts(root)) {
-    if (selection) selected.set(selection.id, { ...selected.get(selection.id), ...selection });
-  }
-  return selected;
-}
-
-export const actionSelection = (root, id) => selections(root).get(id);
+export const actionSelection = (root, id) => {
+  const entry = readFoldedState(root).selectedMap.get(id);
+  return entry ? { ...entry } : undefined;
+};
 
 // Save the choice before dispatch. An interrupted attempt becomes an unknown outcome, never a retry.
 export function beginActionSelection(root, { id, title, choice }, now) {
@@ -94,17 +110,10 @@ export function acceptedActionDelivery(accepted) {
   return { recipient: 'main', message: accepted.id, status: accepted.queued ? 'queued' : 'accepted' };
 }
 
-const reasons = {
-  handler: 'No action handler was available; nothing was attempted.',
-  target: 'The action target was no longer available; nothing was carried out.',
-};
-
 export function actionSelectionNotices(root, active = new Set()) {
-  return [...selections(root).values()].filter(({ id, outcome }) => !active.has(id) && outcome !== 'completed').map(({ id, title, choice, at, outcome }) => ({
-    id: `notice:action-answer:${id}`,
-    role: 'notice',
-    tone: 'blocked',
-    content: `Action item “${title}” — you chose “${choice}”. ${reasons[outcome] ?? 'The action did not confirm completion; its outcome is unknown.'} The choice was saved and the card was removed. Nothing was retried.`,
-    at,
-  }));
+  const { incompleteNotices } = readFoldedState(root);
+  if (!incompleteNotices.length) return [];
+  return active.size
+    ? incompleteNotices.filter(({ selectionId }) => !active.has(selectionId)).map(({ notice }) => ({ ...notice }))
+    : incompleteNotices.map(({ notice }) => ({ ...notice }));
 }

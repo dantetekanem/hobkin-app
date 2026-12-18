@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { atomicJson } from '../config.mjs';
+import { copyJson } from '../file-version.mjs';
 import { triggerRow } from './controls.mjs';
 import { readMachines } from './machines.mjs';
 import { nameOf } from './names.mjs';
@@ -10,7 +11,7 @@ import { mainFacts, readRuns, specName } from './proofs.mjs';
 import { chosenProjects, fileItem, isGoal, ownerView, paths, pickNow, putBackInQueue, readItems, readJson, readKeptJson, readMode, runnableStates, skipInQueue, updateItem, workName, writeMode } from './store.mjs';
 import { BRANCH_PREFIX } from './tree.mjs';
 import { readUnmerged } from './unmerged.mjs';
-import { everyProjectPatch, HIGHEST_RATE, isRate, LOWEST_RATE, overridesOf, rulesOf, USUAL_RATE } from './yolo-rules.mjs';
+import { everyProjectPatch, HIGHEST_RATE, isRate, LOWEST_RATE, overridesOf, projectRulesOf, rulesOf, USUAL_RATE } from './yolo-rules.mjs';
 import { fileParts, needOf, PARTS, partOf, partsOf, partWords, READY_KEY, RECORDED, WAITS_FOR_A_YES } from './yolo-parts.mjs';
 
 /**
@@ -42,8 +43,8 @@ const READY_BRIEF = 'With YOLO mode on, hobkin merges and deploys small changes 
 const goalMerges = 'A goal has nothing to merge, so YOLO mode does nothing there.';
 
 /** The switch as it stands. A home that never set it has it off. */
-export function readYolo(root) {
-  const { on, rate } = readMode(root).yolo ?? {};
+export function readYolo(root, mode = readMode(root)) {
+  const { on, rate } = mode.yolo ?? {};
   return { on: on === true, rate: isRate(rate) ? rate : USUAL_RATE };
 }
 
@@ -277,7 +278,11 @@ function needsOf(record, parts, rules) {
  * on the default branch yet, so it counts once that branch lands.
  */
 export function readinessOf(root, slug) {
-  return oneRead(() => readReadiness(root, slug));
+  return copyJson(oneRead(() => readReadinessCached(root, slug)));
+}
+
+function readReadinessCached(root, slug) {
+  return readOnce(`readiness:${root}:${slug}`, () => readReadiness(root, slug));
 }
 
 function readReadiness(root, slug) {
@@ -314,6 +319,33 @@ function workOf(item, running) {
   return LANDED.includes(item.state) ? 'landed' : 'closed';
 }
 
+/** Single-project slice of `yoloView`, reusing preloaded mode, global rules and running runs when provided. */
+export function yoloProjectView(root, project, { mode = readMode(root), runs = null, allRules = null } = {}) {
+  const { ready, needs, parts, at, item: itemId } = readReadinessCached(root, project.slug);
+  const activeRuns = runs ?? ownerView(root).running.filter(run => run.slug === project.slug);
+  const item = itemId ? (readItems(root, project.slug).find(({ id }) => id === itemId) ?? null) : null;
+  const work = workOf(item, activeRuns);
+  const models = mainModels(root, project.slug);
+  const each = PARTS.map(name => ({ name, label: partWords[name], ...parts[name] }));
+  const on = yoloOnProject(root, project.slug, mode);
+  const baseRules = allRules ?? rulesOf(root, null, mode);
+  const ownRules = projectRulesOf(mode, project.slug);
+  return {
+    slug: project.slug,
+    name: nameOf(project),
+    on,
+    rules: { ...baseRules, ...ownRules },
+    overrides: Object.keys(ownRules),
+    ready,
+    needs,
+    parts: each,
+    work,
+    item: item?.id ?? null,
+    checkedAt: at,
+    ...(models.length ? { models } : {}),
+  };
+}
+
 /**
  * YOLO mode as the window and Home read it: the switch, the rate, how many projects are ready, what holds each of the others back, every part of
  * each project as it stands with its PR or action item, where each project's readiness work stands and its item, so the window can offer the yes
@@ -325,18 +357,13 @@ export function yoloView(root) {
 
 function readYoloView(root) {
   const { running } = ownerView(root);
+  const runningBySlug = Map.groupBy(running, run => run.slug);
   const mode = readMode(root);
-  const projects = chosenProjects(root).filter(project => !isGoal(project)).map(project => {
-    const { ready, needs, parts, at } = readinessOf(root, project.slug);
-    const runs = running.filter(run => run.slug === project.slug);
-    const item = readinessItem(root, project.slug);
-    const work = workOf(item, runs);
-    const models = mainModels(root, project.slug);
-    const each = PARTS.map(name => ({ name, label: partWords[name], ...parts[name] }));
-    const on = yoloOnProject(root, project.slug, mode);
-    return { slug: project.slug, name: nameOf(project), on, rules: rulesOf(root, project.slug, mode), overrides: overridesOf(root, project.slug, mode), ready, needs, parts: each, work, item: item?.id ?? null, checkedAt: at, ...(models.length ? { models } : {}) };
-  });
-  return { ...readYolo(root), rules: rulesOf(root, null, mode), lowest: LOWEST_RATE, highest: HIGHEST_RATE, ready: projects.filter(({ ready }) => ready).length, projects };
+  const allRules = rulesOf(root, null, mode);
+  const projects = chosenProjects(root)
+    .filter(project => !isGoal(project))
+    .map(project => yoloProjectView(root, project, { mode, runs: runningBySlug.get(project.slug) ?? [], allRules }));
+  return { ...readYolo(root, mode), rules: allRules, lowest: LOWEST_RATE, highest: HIGHEST_RATE, ready: projects.filter(({ ready }) => ready).length, projects };
 }
 
 export { setYoloRules } from './yolo-rules.mjs';

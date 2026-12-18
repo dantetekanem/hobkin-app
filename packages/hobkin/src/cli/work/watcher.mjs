@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { atomicJson } from '../config.mjs';
 import { shortPath } from './chat.mjs';
-import { proposeProject, readDiscovery, readJson, readProjects, readState, recordDiscovery, slugOf, writeState } from './store.mjs';
+import { proposeProject, readDiscovery, readKeptJson, readProjects, readState, recordDiscovery, slugOf, writeState } from './store.mjs';
 
 const DAY_MS = 86400000;
 const RECENT_DAYS = 90;
@@ -22,7 +22,7 @@ const askGit = (cwd, ...args) => run('git', ['-C', cwd, ...args], { env: { ...pr
 const watchPath = root => join(root, 'work', 'watch.json');
 const typeOf = path => lstatSync(path, { throwIfNoEntry: false });
 
-export const readWatch = root => readJson(watchPath(root), null);
+export const readWatch = root => readKeptJson(watchPath(root), null);
 
 function foldersIn(folder) {
   try {
@@ -68,13 +68,13 @@ function shallowList(folder, ruledOut) {
 
 async function factsOf(path, now) {
   const since = new Date(now - RECENT_DAYS * DAY_MS).toISOString();
-  const [head, lastCommit, recent, remote, branch] = await Promise.all([
-    askGit(path, 'rev-parse', 'HEAD'),
-    askGit(path, 'log', '-1', '--format=%cI'),
+  const [headInfo, recent, remote, branch] = await Promise.all([
+    askGit(path, 'log', '-1', '--format=%H%x00%cI'),
     askGit(path, 'rev-list', '--count', `--since=${since}`, 'HEAD'),
     askGit(path, 'remote', 'get-url', 'origin'),
     askGit(path, 'branch', '--show-current'),
   ]);
+  const [head = '', lastCommit = ''] = headInfo.split('\0');
   return { repository: true, head, lastCommit: lastCommit || null, recent: Number(recent) || 0, remote: remote || null, branch };
 }
 
@@ -153,6 +153,12 @@ export async function watchFolder(root, { folder, now = Date.now() }) {
   const first = !last || last.folder !== folder;
   const ruledOut = ruledOutBy(readDirections(root));
   const projects = readProjects(root);
+  const byPath = new Map();
+  const bySlug = new Map();
+  for (const project of projects) {
+    if (project.path && !byPath.has(project.path)) byPath.set(project.path, project);
+    if (project.slug && !bySlug.has(project.slug)) bySlug.set(project.slug, project);
+  }
   const watch = { offered: first ? [] : last.offered ?? [], noted: { added: [], removed: [], changed: [], proposed: [] } };
   const seen = {};
 
@@ -171,7 +177,7 @@ export async function watchFolder(root, { folder, now = Date.now() }) {
     }
     seen[path] = facts;
     if (first) continue;
-    const known = projects.find(project => project.path === path) ?? projects.find(project => project.slug === slugOf(basename(path)));
+    const known = byPath.get(path) ?? bySlug.get(slugOf(basename(path)));
     await compare(root, { path, facts, before, known, now, watch });
   }
   if (!first) watch.noted.removed = Object.keys(last.seen).filter(path => !seen[path] && !ruledOut(path, folder)).map(path => basename(path));

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileDecision } from './decisions.mjs';
+import { readVersioned } from './file-version.mjs';
 import { scheduleDate } from './schedules.mjs';
 import { addMemory, MOST_DESCRIPTION, memoryNameFrom, RUN_MARKER, secretKind, secretRefusal } from './memories.mjs';
 
@@ -35,24 +36,34 @@ const iso = now => new Date(now).toISOString();
 const wordsOf = text => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const nameOf = from => from?.trim().slice(0, LONGEST_NAME) || UNNAMED;
 
-function append(root, event) {
+const cachedLogs = new Map();
+
+function appendMany(root, events) {
+  if (!events.length) return;
   mkdirSync(folderOf(root), { recursive: true, mode: 0o700 });
-  appendFileSync(join(folderOf(root), LOG), `${JSON.stringify(event)}\n`, { mode: 0o600 });
+  appendFileSync(join(folderOf(root), LOG), events.map(event => `${JSON.stringify(event)}\n`).join(''), { mode: 0o600 });
+}
+
+function append(root, event) {
+  appendMany(root, [event]);
 }
 
 function readLog(root) {
   const file = join(folderOf(root), LOG);
-  if (!existsSync(file)) return [];
-  const entries = new Map();
-  for (const line of readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
-    try {
-      const event = JSON.parse(line);
-      entries.set(event.id, { ...entries.get(event.id), ...event });
-    } catch {
-      // A line cut short by a crash costs that line and nothing else.
+  return readVersioned(cachedLogs, file, () => {
+    if (!existsSync(file)) return [];
+    const entries = new Map();
+    for (const line of readFileSync(file, 'utf8').split('\n')) {
+      if (!line) continue;
+      try {
+        const event = JSON.parse(line);
+        entries.set(event.id, { ...entries.get(event.id), ...event });
+      } catch {
+        // A line cut short by a crash costs that line and nothing else.
+      }
     }
-  }
-  return [...entries.values()];
+    return [...entries.values()];
+  }, 32);
 }
 
 /** A reminder is for a day on this machine's calendar. */
@@ -67,7 +78,7 @@ function dayName(on) {
   return `${MONTHS[month - 1]} ${day}`;
 }
 
-const isDue = (entry, now) => entry.kind !== 'reminder' || entry.on <= localDay(now);
+const isDueOn = (entry, today) => entry.kind !== 'reminder' || entry.on <= today;
 
 function plainText(words, usage) {
   const text = words.join(' ').trim();
@@ -210,7 +221,10 @@ const reminderLine = ({ on, from, text }) => `Reminder for ${dayName(on)}, from 
 
 /** What Chat has yet to say: each reminder whose day has come and each fact. An answer gets no line, because the user just gave it. */
 export function inboxToPost(root, now) {
-  return readLog(root).filter(entry => SAID_IN_CHAT.includes(entry.kind) && !entry.posted && isDue(entry, now));
+  const entries = readLog(root);
+  if (!entries.length) return [];
+  const today = localDay(now);
+  return entries.filter(entry => SAID_IN_CHAT.includes(entry.kind) && !entry.posted && isDueOn(entry, today));
 }
 
 /** A reminder stands out as a system line. A fact gets a quiet one, because the main agent says what it did with it. */
@@ -235,7 +249,7 @@ export function inboxNotice(entry, now) {
 }
 
 /** Marked only once the view holding the line is saved, so a crash in between posts it again rather than never. Its id stops a second copy. */
-export const markInboxPosted = (root, entries) => entries.forEach(({ id }) => append(root, { id, posted: true }));
+export const markInboxPosted = (root, entries) => appendMany(root, entries.map(({ id }) => ({ id, posted: true })));
 
 const reminderQuestion = reminder => ({
   key: `reminder:${reminder.id}`,
@@ -248,7 +262,10 @@ const reminderQuestion = reminder => ({
 
 /** A reminder whose day has come asks once in Decisions, where Done ends it and Remind me tomorrow brings it back. Nothing waits for the answer. */
 export function askReminders(root, now) {
-  const due = readLog(root).filter(entry => entry.kind === 'reminder' && !entry.asked && isDue(entry, now));
+  const entries = readLog(root);
+  if (!entries.length) return 0;
+  const today = localDay(now);
+  const due = entries.filter(entry => entry.kind === 'reminder' && !entry.asked && isDueOn(entry, today));
   for (const reminder of due) {
     fileDecision(root, reminderQuestion(reminder), now);
     append(root, { id: reminder.id, asked: true });
@@ -265,8 +282,17 @@ export function remindTomorrow(root, id, now = Date.now()) {
 
 /** What the main agent has yet to hear, oldest first. */
 export function inboxToTell(root, now) {
-  const unheard = readLog(root).filter(entry => Object.hasOwn(NOTE_LISTS, entry.kind) && !entry.heard && isDue(entry, now));
-  return unheard.slice(0, MOST_IN_A_NOTE);
+  const entries = readLog(root);
+  if (!entries.length) return [];
+  const today = localDay(now);
+  const unheard = [];
+  for (const entry of entries) {
+    if (Object.hasOwn(NOTE_LISTS, entry.kind) && !entry.heard && isDueOn(entry, today)) {
+      unheard.push(entry);
+      if (unheard.length >= MOST_IN_A_NOTE) break;
+    }
+  }
+  return unheard;
 }
 
 export function inboxNews(entries) {
@@ -279,7 +305,7 @@ export function inboxNews(entries) {
   return news;
 }
 
-export const markInboxHeard = (root, entries) => entries.forEach(({ id }) => append(root, { id, heard: true }));
+export const markInboxHeard = (root, entries) => appendMany(root, entries.map(({ id }) => ({ id, heard: true })));
 
 /**
  * A memory an agent the user does not talk to suggests (057-shared-memory): a routine, a Work run or a session run,
@@ -287,8 +313,9 @@ export const markInboxHeard = (root, entries) => entries.forEach(({ id }) => app
  * by the caller. The same description from the same run, not heard yet, is the same suggestion.
  */
 export function suggestMemory(root, { memory, from, runId }, now = Date.now()) {
+  const targetWords = wordsOf(memory.description);
   const known = readLog(root).find(entry => entry.kind === 'suggestion' && !entry.heard && entry.runId === runId
-    && wordsOf(entry.memory?.description ?? '') === wordsOf(memory.description));
+    && wordsOf(entry.memory?.description ?? '') === targetWords);
   if (known) return { ok: true, id: known.id, message: 'Already suggested, and the main hobkin has not heard it yet.' };
   const id = randomUUID();
   append(root, { id, kind: 'suggestion', memory, from: nameOf(from), ...(runId ? { runId } : {}), at: iso(now) });

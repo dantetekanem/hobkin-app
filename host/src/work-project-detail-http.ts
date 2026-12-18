@@ -13,8 +13,8 @@ export function workProjectDetailHttp(token: string, capture: () => WorkInspectS
   return (request: IncomingMessage, response: ServerResponse): boolean => {
     const url = request.url ?? ''
     if (url !== '/work/project/show' && !url.startsWith('/work/project/show?')) return false
-    const reply = (status: number, body: object) => { response.writeHead(status, {'content-type':'application/json','cache-control':'no-store',connection:'close'}).end(JSON.stringify(body)); return true }
-    const refuse = (status:number) => reply(status,{ok:false})
+    const writeJson = (status: number, encoded: string) => { response.writeHead(status, {'content-type':'application/json','cache-control':'no-store',connection:'close'}).end(encoded); return true }
+    const refuse = (status:number) => writeJson(status,'{"ok":false}')
     const {localPort,remoteAddress}=request.socket
     if (request.headers.origin !== undefined || !['127.0.0.1','::ffff:127.0.0.1'].includes(remoteAddress ?? '') || ![`127.0.0.1:${localPort}`,`localhost:${localPort}`].includes(request.headers.host ?? '')) return refuse(403)
     if (request.method !== 'GET') return refuse(405)
@@ -37,22 +37,23 @@ export function workProjectDetailHttp(token: string, capture: () => WorkInspectS
       if (rows.length!==1) return refuse(503)
       const row=rows[0]!
       const chosen=row.state==='chosen'
+      const queue=chosen?work.queue.filter(item=>item.slug===slug):[]
       const runs=((Array.isArray(snapshot.runs) ? snapshot.runs : []) as RunSummary[]).filter(run=>run.id && run.work?.slug===slug && run.state==='running' && run.kind!=='main').map(run=>({id:run.id,startedAt:run.startedAt??null}))
       const finished=work.finished.flatMap(group=>group.changes).filter(change=>change.slug===slug)
       const readiness=work.yolo?.projects.find(project=>project.slug===slug)
       const safePR=(url: string|null|undefined)=>typeof url==='string'&&/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/.test(url)?url:null
       const body={ok:true,home:seat.home,epoch:seat.epoch,enabled:work.enabled,
         project:{slug:row.slug,name:row.name,state:row.state,priority:row.priority,paused:row.paused,repo:chosen?row.repo??null:null},
-        sections:chosen?{queue:work.queue.filter(item=>item.slug===slug).length,working:runs,waiting:finished.length,merged:row.merged??null,models:row.models?.length??null,goals:row.goals?.length??null,readiness:readiness!==undefined}:null,
-        routes:chosen?{queue:row.paused?[]:work.queue.filter(item=>item.slug===slug).map(item=>item.key),waiting:finished.map(change=>{const id=reviewIdOf({kind:'change',slug:change.slug,item:change.item});return {key:change.key,review:targetOfReviewId(id)?id:null,pr:safePR(change.pr)}}),
+        sections:chosen?{queue:queue.length,working:runs,waiting:finished.length,merged:row.merged??null,models:row.models?.length??null,goals:row.goals?.length??null,readiness:readiness!==undefined}:null,
+        routes:chosen?{queue:row.paused?[]:queue.map(item=>item.key),waiting:finished.map(change=>{const id=reviewIdOf({kind:'change',slug:change.slug,item:change.item});return {key:change.key,review:targetOfReviewId(id)?id:null,pr:safePR(change.pr)}}),
           models:(row.models??[]).map(model=>({spec:model.spec,run:model.run??null})),goals:(row.goals??[]).map(goal=>({id:goal.id,planner:goal.hobkin})),
           readiness:(!readiness || !readiness.checkedAt && readiness.work!=='running' && readiness.work!=='queued' ? [] : readiness.parts??[]).filter(part=>part.state!=='done'&&part.state!=='todo').map(part=>({name:part.name,action:part.state==='user'?part.action??null:null,pr:part.state==='user'&&part.action?null:safePR(part.pr),item:part.state==='pr'&&!part.pr&&part.item?`${slug}:${part.item}`:null}))}:null}
 
       const after=capture()
       if (!after || after.home!==seat.home || after.epoch!==seat.epoch || after.app!==seat.app || after.dataRoot!==seat.dataRoot || app.snapshot!==snapshot) return refuse(409)
       const encoded=JSON.stringify(body)
-      if (encoded.length>256*1024 || encoded.includes(token)) return refuse(503)
-      return reply(200,body)
+      if (Buffer.byteLength(encoded)>256*1024 || encoded.includes(token)) return refuse(503)
+      return writeJson(200,encoded)
     } catch { return refuse(503) }
   }
 }

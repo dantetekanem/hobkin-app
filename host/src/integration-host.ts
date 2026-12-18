@@ -259,6 +259,17 @@ function askWithin(ask: NonNullable<IntegrationHostOptions['ask']>, { system, pr
 
 const plain = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 
+function deepFreeze<T>(value: T): T {
+  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value
+  Object.freeze(value)
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) deepFreeze(value[i])
+  } else {
+    for (const v of Object.values(value as Record<string, unknown>)) deepFreeze(v)
+  }
+  return value
+}
+
 /** The tools of a part by their names for agents, or the first thing wrong with them. */
 function toolsOf(id: string, part: HostPart, taken: ReadonlySet<string>): Map<string, AgentTool<any>> {
   const tools = new Map<string, AgentTool<any>>()
@@ -270,7 +281,9 @@ function toolsOf(id: string, part: HostPart, taken: ReadonlySet<string>): Map<st
     if (!plain(tool.parameters) || tool.parameters.type !== 'object') throw Error(`the tool ${tool.name} has no object schema for its parameters`)
     if (typeof tool.execute !== 'function') throw Error(`the tool ${tool.name} has no execute`)
     if (tool.agents !== undefined && (!Array.isArray(tool.agents) || tool.agents.some((agent) => !TOOL_AGENTS.includes(agent)))) throw Error(`the tool ${tool.name} names agents that are not main, runs or durable`)
-    tools.set(full, tool)
+    const frozenParameters = deepFreeze(JSON.parse(JSON.stringify(tool.parameters)) as Record<string, unknown>)
+    const frozenAgents = tool.agents ? Object.freeze([...tool.agents]) : undefined
+    tools.set(full, { ...tool, parameters: frozenParameters, ...(frozenAgents ? { agents: frozenAgents } : {}) })
   }
   return tools
 }
@@ -294,6 +307,16 @@ export class IntegrationHost {
   private serving = false
   private closed = false
   private transition: Promise<void> = Promise.resolve()
+  private runningCache: Running[] = []
+  private readonly runningById = new Map<string, Running>()
+  private readonly toolIndex = new Map<string, { running: Running; tool: AgentTool<any> }>()
+  private readonly windowByPath = new Map<string, Running>()
+  private hasToolCallListener = false
+  private cachedCatalog: { id: string; name: string; line: string; running: boolean }[] | null = null
+  private cachedReviewedScreens: { port: number; value: (IntegrationScreen & { integration: string; url: string })[] } | null = null
+  private cachedHandlers: Record<string, (args: never) => unknown> | null = null
+  private cachedRepliesFacts: { version: string | null } = { version: null }
+  private cachedPulls: { parts: { part: HostPart; mine: readonly PullRequest[]; waiting: readonly PullRequest[]; sample: boolean }[]; value: KnownPulls | null } | null = null
 
   private constructor(options: IntegrationHostOptions, reviewed: ReviewedFolder[]) {
     this.reviewed = reviewed
@@ -302,7 +325,30 @@ export class IntegrationHost {
   }
 
   private get running(): Running[] {
-    return [...this.installed.values()].flatMap(({ active }) => active ? [active] : [])
+    return this.runningCache
+  }
+
+  private rebuildIndexes(): void {
+    const running: Running[] = []
+    this.runningById.clear()
+    this.toolIndex.clear()
+    this.windowByPath.clear()
+    let hearsTools = false
+    for (const entry of this.installed.values()) {
+      const active = entry.active
+      if (!active) continue
+      running.push(active)
+      this.runningById.set(active.manifest.id, active)
+      for (const [name, tool] of active.tools) this.toolIndex.set(name, { running: active, tool })
+      if (active.window) this.windowByPath.set(active.window.path, active)
+      if (active.part.onToolCall !== undefined) hearsTools = true
+    }
+    this.runningCache = running
+    this.hasToolCallListener = hearsTools
+    this.cachedCatalog = null
+    this.cachedReviewedScreens = null
+    this.cachedHandlers = null
+    this.cachedPulls = null
   }
 
   /** Loads every accepted manifest; runs its host code only if this home has not paused it. */
@@ -336,24 +382,35 @@ export class IntegrationHost {
           declaredCommands: Object.entries(manifest.commands).map(([id, { runs, args }]) => ({ id, runs, args: describeCommandArgs(args) })),
         }
         const paused = host.pauses.has(folder)
-        if (options.shouldStart ? options.shouldStart(folder, paused) : !paused) await host.activate(entry, false)
         host.installed.set(folder, entry)
+        try {
+          if (options.shouldStart ? options.shouldStart(folder, paused) : !paused) await host.activate(entry, false)
+        } catch (error) {
+          host.installed.delete(folder)
+          host.rebuildIndexes()
+          throw error
+        }
         for (const { id } of declared) screens.add(id)
       } catch (error) {
         log(`The integration ${folder} is left out: ${message(error)}`)
       }
     }
+    host.rebuildIndexes()
     return host
   }
 
   catalog(): { id: string; name: string; line: string; running: boolean }[] {
-    return [...this.installed.values()].map(({ manifest: { id, name, line }, active }) => ({ id, name, line, running: !!active }))
+    if (this.cachedCatalog) return this.cachedCatalog
+    const catalog = [...this.installed.values()].map(({ manifest: { id, name, line }, active }) => ({ id, name, line, running: !!active }))
+    this.cachedCatalog = catalog
+    return catalog
   }
 
   /** Installed declarations, the saved pause, and only this host's active handlers. A view handler is unknown here. */
   inventoryDetails() {
+    const pausedSet = this.pauses.snapshot()
     return [...this.installed].map(([id, { active, external, declaredScreens, declaredCommands, workflows }]) => ({
-      id, paused: this.pauses.has(id), external: !!external,
+      id, paused: pausedSet.has(id), external: !!external,
       declaredScreens: [...declaredScreens],
       commands: declaredCommands.map(({ id, runs, args }) => ({
         id, runs, available: !active ? false : runs === 'view' ? null : Object.hasOwn(active.handlers, id),
@@ -386,6 +443,7 @@ export class IntegrationHost {
         this.pauses.set(id, true)
         const { part, log, lifetime } = entry.active
         delete entry.active
+        this.rebuildIndexes()
         unregisterIntegration(entry.manifest)
         lifetime.abort()
         // A guard checks the previous state: publish its commit now, not to a different owner after async teardown.
@@ -450,7 +508,7 @@ export class IntegrationHost {
       if (badHooks) throw Error(badHooks)
       const replies = part.replies
       if (replies !== undefined && (!replies || typeof replies.version !== 'function' || typeof replies.dress !== 'function' || (replies.say !== undefined && typeof replies.say !== 'function'))) throw Error('its replies hooks need version and dress, and say only as a function')
-      const tools = toolsOf(id, part, new Set(this.running.flatMap((other) => [...other.tools.keys()])))
+      const tools = toolsOf(id, part, new Set(this.toolIndex.keys()))
       const collections = entry.external ? new Map<string, OperatorCollection['read']>() : operatorCollections(id, part.operatorCollections)
       // A command may have captured its handlers before awaiting a hook; never invoke a since-closed part.
       const handlers = Object.fromEntries(Object.entries(part.handlers ?? {}).map(([name, handler]) => [name, (args: never) => { checkRunning(); return handler(args) }]))
@@ -462,6 +520,7 @@ export class IntegrationHost {
       registerIntegration(manifest)
       try { if (resume) this.pauses.set(id, false) } catch (error) { unregisterIntegration(manifest); throw error }
       entry.active = { manifest, part, log, tools, workflows, window, reviewedScreens: entry.reviewedScreens, handlers, lifetime, operatorCollections: collections }
+      this.rebuildIndexes()
     } catch (error) {
       lifetime.abort()
       if (part) await this.closePart(part, log)
@@ -531,13 +590,16 @@ export class IntegrationHost {
   }
 
   reviewedScreens(port: number) {
-    return this.running.flatMap(({ manifest, window, reviewedScreens }) => !window ? [] : reviewedScreens.map(screen => ({
+    if (this.cachedReviewedScreens && this.cachedReviewedScreens.port === port) return this.cachedReviewedScreens.value
+    const value = this.running.flatMap(({ manifest, window, reviewedScreens }) => !window ? [] : reviewedScreens.map(screen => ({
       ...screen, integration: manifest.id, url: `http://127.0.0.1:${port}${window.path}#${encodeURIComponent(screen.id)}`,
     })))
+    this.cachedReviewedScreens = { port, value }
+    return value
   }
 
   serveWindow(request: IncomingMessage, response: ServerResponse, run: (name: string, args: unknown) => Promise<CommandOutcome>): boolean {
-    const match = this.running.find(({ window }) => window && window.path === request.url)
+    const match = request.url ? this.windowByPath.get(request.url) : undefined
     if (!match?.window) return false
     // Reading a POST body may finish after this part has already been closed.
     const check = () => { if (match.lifetime.signal.aborted) throw new Unavailable(`${match.manifest.id} is not running.`) }
@@ -547,12 +609,28 @@ export class IntegrationHost {
 
   /** Whether any part wants to hear tool calls, so the host looks for them only then. */
   hearsToolCalls(): boolean {
-    return this.running.some(({ part }) => part.onToolCall !== undefined)
+    return this.hasToolCallListener
   }
 
   /** The parts' handlers, merged. */
   handlers(): Record<string, (args: never) => unknown> {
-    return Object.assign({}, ...this.running.map(({ handlers }) => handlers))
+    if (this.cachedHandlers) return this.cachedHandlers
+    const merged: Record<string, (args: never) => unknown> = {}
+    for (const { handlers } of this.running) Object.assign(merged, handlers)
+    this.cachedHandlers = merged
+    return merged
+  }
+
+  /** A single part's state by its id, without reading unrelated parts. */
+  slice(id: string): unknown {
+    const running = this.runningById.get(id)
+    if (!running?.part.state) return undefined
+    try {
+      return running.part.state()
+    } catch (error) {
+      running.log(`Its state could not be read: ${message(error)}`)
+      return undefined
+    }
   }
 
   /** Each part's state by its id. A part with none, or whose state cannot be read, is left out. */
@@ -627,8 +705,8 @@ export class IntegrationHost {
       tools: () => this.running.flatMap(({ tools }) => [...tools].map(([name, tool]) => ({
         name,
         description: tool.description,
-        parameters: JSON.parse(JSON.stringify(tool.parameters)) as Record<string, unknown>,
-        ...(tool.agents ? { agents: [...tool.agents] } : {}),
+        parameters: tool.parameters,
+        ...(tool.agents ? { agents: tool.agents } : {}),
       }))),
       callTool: (name, args, call, signal) => this.callTool(name, args, call, signal),
       hookedTools: () => this.hookedTools(),
@@ -651,8 +729,9 @@ export class IntegrationHost {
   }
 
   private async callTool(name: string, args: unknown, call: { agent: string; id: string }, signal?: AbortSignal): Promise<{ text: string; failed?: boolean }> {
-    const running = this.running.find(({ tools }) => tools.has(name))
-    const tool = running?.tools.get(name)
+    const found = this.toolIndex.get(name)
+    const running = found?.running
+    const tool = found?.tool
     if (!running || !tool) return { text: `There is no tool named ${name}.`, failed: true }
     if (!Check(tool.parameters, args)) {
       const why = Errors(tool.parameters, args)[0]
@@ -685,12 +764,20 @@ export class IntegrationHost {
     return versions.length ? versions.join(' ') : null
   }
 
-  /**
-   * A finished reply as the parts show it: each part's glosses in folder order, with words an earlier part glossed
+  repliesFacts(): { version: string | null } {
+    const version = this.repliesVersion()
+    if (this.cachedRepliesFacts.version !== version) {
+      this.cachedRepliesFacts = { version }
+    }
+    return this.cachedRepliesFacts
+  }
+
+  /** A finished reply as the parts show it: each part's glosses in folder order, with words an earlier part glossed
    * left to that part. A part that fails or is slow is logged and leaves the reply as written.
    */
   async dress(reply: Reply): Promise<Dressing> {
     const glosses: Gloss[] = []
+    const taken = new Set<string>()
     for (const { manifest, part, log, lifetime } of this.running) {
       const hooks = part.replies
       if (lifetime.signal.aborted || !hooks) continue
@@ -702,15 +789,19 @@ export class IntegrationHost {
         log(`It could not change a reply: ${answer.why}`)
         continue
       }
-      const taken = new Set(glosses.map(({ text }) => text))
-      for (const gloss of cleanGlosses(answer.value, { by: manifest.id, from: manifest.name, speaks: typeof hooks.say === 'function' })) if (!taken.has(gloss.text)) glosses.push(gloss)
+      for (const gloss of cleanGlosses(answer.value, { by: manifest.id, from: manifest.name, speaks: typeof hooks.say === 'function' })) {
+        if (!taken.has(gloss.text)) {
+          taken.add(gloss.text)
+          glosses.push(gloss)
+        }
+      }
     }
     return { glosses: glosses.slice(0, MOST_GLOSSES) }
   }
 
   /** A gloss's shown words as speech, from the part that gave the gloss. Refused with that part's reason when it cannot. */
   async say(by: string, text: string, lang: string | null): Promise<Spoken> {
-    const running = this.running.find(({ manifest }) => manifest.id === by)
+    const running = this.runningById.get(by)
     const hooks = running?.part.replies
     if (!running || !hooks?.say) throw new Unavailable(`${by} does not speak words of replies.`)
     const stop = new AbortController()
@@ -807,20 +898,40 @@ export class IntegrationHost {
    * when no part has real ones, so a sample is never reviewed beside the real.
    */
   pulls(): KnownPulls | null {
-    const known: KnownPulls[] = []
+    const known: { part: HostPart; mine: readonly PullRequest[]; waiting: readonly PullRequest[]; sample: boolean }[] = []
     for (const { part, log } of this.running) {
       if (!part.pulls) continue
       try {
         const pulls = part.pulls()
-        if (pulls) known.push({ mine: pulls.mine, waiting: pulls.waiting, sample: pulls.sample })
+        if (pulls) known.push({ part, mine: pulls.mine, waiting: pulls.waiting, sample: pulls.sample })
       } catch (error) {
         log(`Its pull requests could not be read: ${message(error)}`)
       }
     }
-    if (!known.length) return null
-    const real = known.filter(({ sample }) => !sample)
-    const used = real.length ? real : known
-    return { mine: used.flatMap(({ mine }) => mine), waiting: used.flatMap(({ waiting }) => waiting), sample: real.length === 0 }
+    const prev = this.cachedPulls
+    if (
+      prev &&
+      prev.parts.length === known.length &&
+      prev.parts.every((p, i) => {
+        const k = known[i]!
+        return p.part === k.part && p.mine === k.mine && p.waiting === k.waiting && p.sample === k.sample
+      })
+    ) {
+      return prev.value
+    }
+    let value: KnownPulls | null
+    if (!known.length) {
+      value = null
+    } else if (known.length === 1) {
+      const only = known[0]!
+      value = { mine: only.mine, waiting: only.waiting, sample: only.sample }
+    } else {
+      const real = known.filter(({ sample }) => !sample)
+      const used = real.length ? real : known
+      value = { mine: used.flatMap(({ mine }) => mine), waiting: used.flatMap(({ waiting }) => waiting), sample: real.length === 0 }
+    }
+    this.cachedPulls = { parts: known, value }
+    return value
   }
 
   /** Once the host is serving. */
@@ -843,6 +954,7 @@ export class IntegrationHost {
       void this.closePart(running.part, running.log)
     }
     this.installed.clear()
+    this.rebuildIndexes()
     for (const folder of this.reviewed.splice(0)) folder.close()
   }
 

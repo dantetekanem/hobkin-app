@@ -88,8 +88,23 @@ export const storedJobs = root => oldestFirst(jobsIn(jobsFolder(root)));
 export function readJobs(root) {
   const active = storedJobs(root);
   const seen = new Set(active.map(job => job.id));
-  return oldestFirst([...active, ...jobsIn(doneFolder(root)).filter(job => !seen.has(job.id))]).map(job => readJob(root, job.id) ?? job);
+  const cancels = askedCancels(root);
+  return oldestFirst([...active, ...jobsIn(doneFolder(root)).filter(job => !seen.has(job.id))])
+    .map(job => (!job.cancel && cancels[job.id]
+      ? { ...job, cancel: { state: 'pending', requestedAt: cancels[job.id].requestedAt } }
+      : job));
 }
+
+function hasJobFiles(folder) {
+  if (!existsSync(folder)) return false;
+  for (const file of readdirSync(folder)) {
+    if (file.endsWith('.json') && JOB_ID.test(file.slice(0, -5))) return true;
+  }
+  return false;
+}
+
+/** Whether `jobs/` or `cancel/` currently holds any job file for the tick to inspect. */
+export const hasPendingPoolWork = root => hasJobFiles(jobsFolder(root)) || hasJobFiles(cancelFolder(root));
 
 /** Asks for a job to stop. Only the tick acts on it, so this never races the tick that may be sending the same job. */
 export function askCancel(root, id, now) {

@@ -13,6 +13,15 @@ type Jobs = Record<string, unknown>
  */
 function withoutSteps(rows: unknown): unknown {
   if (!Array.isArray(rows)) return rows
+  let hasSteps = false
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]
+    if (row && typeof row === 'object' && 'activity' in row) {
+      hasSteps = true
+      break
+    }
+  }
+  if (!hasSteps) return rows
   return rows.map((row) => {
     if (!row || typeof row !== 'object' || !('activity' in row)) return row
     const { activity: _steps, ...rest } = row as Record<string, unknown>
@@ -59,6 +68,13 @@ export class ActivityKeeper {
   /** The main chat's helper rows and every job's, as last given, so the same rows are given as the same objects. */
   private mainChildren: unknown = undefined
   private jobChildren: Jobs = {}
+  private jobActivity: Jobs = {}
+  private lastInput: { has: boolean; activity: unknown; jobChildren: unknown; mainChildren: unknown } = {
+    has: false,
+    activity: undefined,
+    jobChildren: undefined,
+    mainChildren: undefined,
+  }
 
   constructor({ most = 20 }: { most?: number } = {}) {
     this.most = most
@@ -71,44 +87,81 @@ export class ActivityKeeper {
    */
   keep<Snapshot extends object>(snapshot: Snapshot): Snapshot & { jobActivity: Jobs; jobChildren: Jobs } {
     const { jobActivity: now, jobChildren, mainChildren } = snapshot as { jobActivity?: unknown; jobChildren?: unknown; mainChildren?: unknown }
+    if (
+      this.lastInput.has &&
+      this.lastInput.activity === now &&
+      this.lastInput.jobChildren === jobChildren &&
+      this.lastInput.mainChildren === mainChildren
+    ) {
+      return {
+        ...snapshot,
+        ...(Array.isArray(mainChildren) ? { mainChildren: this.mainChildren } : {}),
+        jobActivity: this.jobActivity,
+        jobChildren: this.jobChildren,
+      }
+    }
+    this.lastInput = { has: true, activity: now, jobChildren, mainChildren }
     // Saved views with neither key change nothing kept. Children can outlive their parent's feed.
     const activity = now && typeof now === 'object' ? now as Jobs : undefined
-    const given = (id: string) => (this.running[id] ?? this.ended.get(id))?.children
-    const children = jobChildren && typeof jobChildren === 'object'
-      ? Object.fromEntries(Object.entries(jobChildren).map(([id, rows]) => [id, sameRowsAs(given(id), withoutSteps(rows))]))
-      : undefined
+    let children: Jobs | undefined
+    if (jobChildren && typeof jobChildren === 'object') {
+      children = {}
+      for (const [id, rows] of Object.entries(jobChildren)) {
+        const given = (this.running[id] ?? this.ended.get(id))?.children
+        children[id] = sameRowsAs(given, withoutSteps(rows))
+      }
+    }
     if (activity || children) this.follow(activity ?? {}, children ?? {})
     if (Array.isArray(mainChildren)) this.mainChildren = sameRowsAs(this.mainChildren, withoutSteps(mainChildren))
 
-    const jobs = [...this.ended, ...Object.entries(this.running)]
-    // hobkin lists only the jobs that spawned agents, and so does this.
-    const kept = Object.fromEntries(jobs.filter(([, job]) => job.children !== undefined).map(([id, job]) => [id, job.children]))
-    this.jobChildren = sameFields(this.jobChildren, kept) ? this.jobChildren : kept
+    const keptChildren: Jobs = {}
+    const keptActivity: Jobs = {}
+    for (const [id, job] of this.ended) {
+      if (job.children !== undefined) keptChildren[id] = job.children
+      if (job.activity !== undefined) keptActivity[id] = job.activity
+    }
+    for (const [id, job] of Object.entries(this.running)) {
+      if (job.children !== undefined) keptChildren[id] = job.children
+      if (job.activity !== undefined) keptActivity[id] = job.activity
+    }
+    this.jobChildren = sameFields(this.jobChildren, keptChildren) ? this.jobChildren : keptChildren
+    this.jobActivity = sameFields(this.jobActivity, keptActivity) ? this.jobActivity : keptActivity
     return {
       ...snapshot,
       ...(Array.isArray(mainChildren) ? { mainChildren: this.mainChildren } : {}),
-      jobActivity: Object.fromEntries(jobs.filter(([, job]) => job.activity !== undefined).map(([id, job]) => [id, job.activity])),
+      jobActivity: this.jobActivity,
       jobChildren: this.jobChildren,
     }
   }
 
   /** A job hobkin sent last time and not now has ended: what it last sent moves to the ended ones. */
   private follow(activity: Jobs, children: Jobs): void {
-    const roots = new Set([...Object.keys(activity), ...Object.keys(children)])
-    const current = Object.fromEntries([...roots].map((id) => {
+    const current: Record<string, Job> = {}
+    for (const id in activity) {
+      if (!Object.hasOwn(activity, id)) continue
       const previous = this.running[id] ?? this.ended.get(id)
-      return [id, {
+      current[id] = {
         activity: activity[id] ?? previous?.activity,
         children: children[id] ?? lastKnown(previous?.children),
-      }]
-    }))
+      }
+    }
+    for (const id in children) {
+      if (!Object.hasOwn(children, id) || Object.hasOwn(current, id)) continue
+      const previous = this.running[id] ?? this.ended.get(id)
+      current[id] = {
+        activity: previous?.activity,
+        children: children[id] ?? lastKnown(previous?.children),
+      }
+    }
     for (const [id, job] of Object.entries(this.running)) {
-      if (roots.has(id)) continue
+      if (Object.hasOwn(current, id)) continue
       // Delete first, so the one that ended last is at the end.
       this.ended.delete(id)
       this.ended.set(id, { ...job, children: lastKnown(job.children) })
     }
-    for (const id of roots) this.ended.delete(id)
+    for (const id in current) {
+      if (Object.hasOwn(current, id)) this.ended.delete(id)
+    }
 
     for (const oldest of this.ended.keys()) {
       if (this.ended.size <= this.most) break

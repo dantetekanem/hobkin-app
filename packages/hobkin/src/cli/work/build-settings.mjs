@@ -15,10 +15,10 @@ export const BUILD_ARMS = Object.freeze(['classic', 'pulse', 'split']);
 export const CHECK_MODES = Object.freeze(['again', 'once', 'hosted']);
 export const SAFETY_MODES = Object.freeze(['off', 'on']);
 
-function chosen(root, slug, key, allowed) {
-  const own = slug ? readProject(root, slug)?.[key] : null;
+function chosen(root, slug, key, allowed, { project, mode } = {}) {
+  const own = slug ? (project !== undefined ? project?.[key] : readProject(root, slug)?.[key]) : null;
   if (allowed.includes(own)) return own;
-  const all = readMode(root)[key];
+  const all = (mode !== undefined ? mode : readMode(root))[key];
   return allowed.includes(all) ? all : allowed[0];
 }
 
@@ -54,7 +54,7 @@ export const checksMode = (root, slug) => chosen(root, slug, 'checks', CHECK_MOD
 export const setChecks = (root, value, { slug = null } = {}) => choose(root, 'checks', CHECK_MODES, value, slug);
 
 /** Whether a project that is not ready gets safety work: the project's own choice, else Work's, else `off`. */
-export const safetyOn = (root, slug) => chosen(root, slug, 'safety', SAFETY_MODES) === 'on';
+export const safetyOn = (root, slug, preloaded) => chosen(root, slug, 'safety', SAFETY_MODES, preloaded) === 'on';
 
 /** `value` null puts a project back on what all of Work does. */
 export const setSafety = (root, value, { slug = null } = {}) => choose(root, 'safety', SAFETY_MODES, value, slug);

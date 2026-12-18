@@ -6,7 +6,7 @@
  * are read from the diff's test hunks, by text: the pack does not list them.
  */
 import type { NodeProof, TestCandidate } from './proof.ts'
-import { caseOutcome } from './test-case.ts'
+import { caseNameOf, caseOutcomeIndexed, indexRunCases } from './test-case.ts'
 import { isTestPath } from './triage.ts'
 import type { FileDiff, FileStatus, Finding, NodeTest, RemovedTest, ReviewNode, TestDefinition, TestRun } from './types.ts'
 
@@ -79,13 +79,21 @@ function testsKept(lines: readonly string[]): Set<string> {
  */
 export function removedTestsOf(diffs: readonly FileDiff[], symbols: readonly string[]): RemovedTest[] {
   const removed: RemovedTest[] = []
-  for (const diff of diffs.filter((file) => isTestPath(file.path))) {
+  const symbolMatchers = symbols.map((symbol) => ({
+    symbol,
+    pattern: new RegExp(`(?<![\\w$])${escape(shortName(symbol))}(?![\\w$])`),
+  }))
+  for (const diff of diffs) {
+    if (!isTestPath(diff.path)) continue
     const kept = testsKept(diff.hunks.flatMap((hunk) => hunk.lines))
     for (const hunk of diff.hunks) {
       for (const block of removedBlocks(hunk.lines, hunk.oldStart)) {
         if (kept.has(block.name)) continue
         const text = block.body.join('\n')
-        const names = symbols.filter((symbol) => new RegExp(`(?<![\\w$])${escape(shortName(symbol))}(?![\\w$])`).test(text))
+        const names: string[] = []
+        for (const matcher of symbolMatchers) {
+          if (matcher.pattern.test(text)) names.push(matcher.symbol)
+        }
         removed.push({ path: diff.path, symbol: block.name, base_line: block.line, names })
       }
     }
@@ -93,36 +101,57 @@ export function removedTestsOf(diffs: readonly FileDiff[], symbols: readonly str
   return removed
 }
 
-/**
- * Whether the diff takes assertions out of a test whose lines at head are within `ranges`: more assertion lines
- * removed there than added. Says how many fewer, and the base lines of every assertion line removed.
- */
-export function weakenedIn(diff: FileDiff, ranges: readonly (readonly [number, number])[]): NodeTest['weakened'] | undefined {
-  const inside = (line: number) => ranges.some(([start, end]) => start <= line && line <= end)
+interface WeakDiffIndex {
+  removedAsserts: { before: number; after: number }[]
+  addedAsserts: number[]
+}
+
+function indexWeakDiff(diff: FileDiff): WeakDiffIndex {
   // The lines of a test removed whole are that test's, wherever the diff puts them beside another.
   const kept = testsKept(diff.hunks.flatMap((hunk) => hunk.lines))
   const gone = diff.hunks.flatMap((hunk) => removedBlocks(hunk.lines, hunk.oldStart)).filter((block) => !kept.has(block.name))
   const ofRemovedTest = (line: number) => gone.some((block) => block.line <= line && line < block.line + block.body.length)
-  let removed = 0
-  let added = 0
-  const lines: number[] = []
+  const removedAsserts: { before: number; after: number }[] = []
+  const addedAsserts: number[] = []
   for (const hunk of diff.hunks) {
     let before = hunk.oldStart
     let after = hunk.newStart
     for (const raw of hunk.lines) {
       const side = raw[0]
-      const asserts = ASSERTION.test(raw.slice(1))
-      // A removed line sits where the next line at head would be.
-      if (side === '-' && asserts && inside(after) && !ofRemovedTest(before)) {
-        removed += 1
-        lines.push(before)
+      if ((side === '-' || side === '+') && ASSERTION.test(raw.slice(1))) {
+        if (side === '-' && !ofRemovedTest(before)) removedAsserts.push({ before, after })
+        else if (side === '+') addedAsserts.push(after)
       }
-      if (side === '+' && asserts && inside(after)) added += 1
       if (side !== '+') before += 1
       if (side !== '-') after += 1
     }
   }
+  return { removedAsserts, addedAsserts }
+}
+
+function weakenedFromIndex(indexed: WeakDiffIndex, ranges: readonly (readonly [number, number])[]): NodeTest['weakened'] | undefined {
+  const inside = (line: number) => ranges.some(([start, end]) => start <= line && line <= end)
+  let removed = 0
+  let added = 0
+  const lines: number[] = []
+  for (const entry of indexed.removedAsserts) {
+    if (inside(entry.after)) {
+      removed += 1
+      lines.push(entry.before)
+    }
+  }
+  for (const after of indexed.addedAsserts) {
+    if (inside(after)) added += 1
+  }
   return removed > added ? { assertions_removed: removed - added, lines } : undefined
+}
+
+/**
+ * Whether the diff takes assertions out of a test whose lines at head are within `ranges`: more assertion lines
+ * removed there than added. Says how many fewer, and the base lines of every assertion line removed.
+ */
+export function weakenedIn(diff: FileDiff, ranges: readonly (readonly [number, number])[]): NodeTest['weakened'] | undefined {
+  return weakenedFromIndex(indexWeakDiff(diff), ranges)
 }
 
 export interface NodeTestsInput {
@@ -146,11 +175,30 @@ export interface NodeTestsInput {
   isLifecycleTest: (path: string) => boolean
 }
 
+interface NodeTestsIndex {
+  diffByPath: Map<string, FileDiff>
+  anchorStatusById: Map<string, 'added' | 'modified' | undefined>
+  defNameCounts: Map<string, number>
+  baselinesByPath: Map<string, TestRun[]>
+  timeoutFindings: Finding[]
+  nodeMutationRuns: TestRun[]
+  nodeReachRuns: TestRun[]
+  runCasesByRun: Map<TestRun, Map<string, NonNullable<TestRun['cases']>[number][]>>
+}
+
+function runCasesIndexOf(run: TestRun, cache: NodeTestsIndex['runCasesByRun']) {
+  let indexed = cache.get(run)
+  if (!indexed) {
+    indexed = indexRunCases(run.cases ?? [])
+    cache.set(run, indexed)
+  }
+  return indexed
+}
+
 /** How a test file did at the change's commit: its first run with nothing changed. */
-function atHeadOf(path: string, runs: readonly TestRun[], findings: readonly Finding[]): NonNullable<NodeTest['at_head']> {
-  if (findings.some((finding) => finding.rule === 'test-timeout' && finding.text.startsWith(`${path} `))) return 'timed-out'
-  const baseline = runs.filter((run) => run.kind === 'baseline' && !run.node && run.tests.includes(path))
-  const ran = baseline.find((run) => run.tests.length === 1) ?? baseline[0]
+function atHeadOf(path: string, baselines: readonly TestRun[], timeoutFindings: readonly Finding[]): NonNullable<NodeTest['at_head']> {
+  if (timeoutFindings.some((finding) => finding.text.startsWith(`${path} `))) return 'timed-out'
+  const ran = baselines.find((run) => run.tests.length === 1) ?? baselines[0]
   if (!ran) return 'not-run'
   if (ran.outcome === 'skipped') return 'skipped'
   if (ran.not_run) return 'not-run'
@@ -177,10 +225,9 @@ function fileRelation(status: FileStatus | undefined): NodeTest['relation'] | un
 }
 
 /** A covering test's own relation in a changed file: unchanged is before; changed is added when it is new, else edited. */
-function definitionRelation(definition: TestDefinition, input: NodeTestsInput): NodeTest['relation'] {
+function definitionRelation(definition: TestDefinition, anchorStatusById: ReadonlyMap<string, 'added' | 'modified' | undefined>): NodeTest['relation'] {
   if (!definition.changed) return 'before'
-  const isNew = input.testAnchors.find((anchor) => anchor.id === definition.id)?.status === 'added'
-  return isNew ? 'added' : 'edited'
+  return anchorStatusById.get(definition.id) === 'added' ? 'added' : 'edited'
 }
 
 /** The reason a candidate gets when this diff changed its file and the file names the definition (proof.ts). */
@@ -216,14 +263,15 @@ interface Found {
  * own relation to the change, plus the file's aggregate result. Named cases use only local failure receipts;
  * a green file cannot establish that any particular case ran.
  */
-function fileTests(path: string, how: Found, definitions: readonly TestDefinition[], input: NodeTestsInput): NodeTest[] {
+function fileTests(path: string, how: Found, definitions: readonly TestDefinition[], input: NodeTestsInput, index: NodeTestsIndex): NodeTest[] {
   const byFile = fileRelation(input.status(path))
-  const diff = input.diffs.find((file) => file.path === path)
+  const diff = index.diffByPath.get(path)
+  const baselines = index.baselinesByPath.get(path) ?? []
   const shows = how.picked ? showsOf(path, input.proof) : undefined
   const shared = {
     found: how.found,
     lifecycle: how.lifecycle,
-    at_head: atHeadOf(path, input.runs, input.findings),
+    at_head: atHeadOf(path, baselines, index.timeoutFindings),
     ...(shows ? { shows } : {}),
   }
   const reasons = how.why ? how.why.split('; ') : []
@@ -233,23 +281,44 @@ function fileTests(path: string, how: Found, definitions: readonly TestDefinitio
     return [{ path, relation: byFile ?? 'edited', ...shared, ...(why ? { why } : {}) }]
   }
   const file: NodeTest = { path, relation: byFile ?? 'edited', ...shared, ...(how.why ? { why: how.why } : {}) }
+  let weakDiff: WeakDiffIndex | undefined
   return [file, ...definitions.map((definition): NodeTest => {
-    const relation = byFile ?? definitionRelation(definition, input)
+    const relation = byFile ?? definitionRelation(definition, index.anchorStatusById)
     // In a file the diff did not touch or that it added whole, the file's reasons are each test's.
     const why = byFile === undefined && reasons.length ? definitionWhy(reasons, relation) : how.why
-    const weakened = relation === 'edited' && diff ? weakenedIn(diff, [[definition.startLine, definition.endLine]]) : undefined
-    const uniqueName = input.definitions.filter((item) => item.path === path && item.symbol === definition.symbol).length === 1
-    const receipt = (run: TestRun) => caseOutcome(run, path, uniqueName ? definition.symbol : undefined, [definition.startLine, definition.endLine])
+    let weakened: NodeTest['weakened'] | undefined
+    if (relation === 'edited' && diff) {
+      weakDiff ??= indexWeakDiff(diff)
+      weakened = weakenedFromIndex(weakDiff, [[definition.startLine, definition.endLine]])
+    }
+    const uniqueName = index.defNameCounts.get(`${path}\0${definition.symbol}`) === 1
+    const caseName = uniqueName ? caseNameOf(definition.symbol) : undefined
+    const defLines: readonly [number, number] = [definition.startLine, definition.endLine]
+    const receipt = (run: TestRun) =>
+      caseName === undefined || !run.cases?.length
+        ? undefined
+        : caseOutcomeIndexed(run, path, caseName, defLines, runCasesIndexOf(run, index.runCasesByRun))
+    const failedAtLine = (run: TestRun) =>
+      !run.not_run && run.failed.includes(path) && Boolean(run.failed_at?.some((at) => at.path === path && definition.startLine <= at.line && at.line <= definition.endLine))
     const failedHere = (run: TestRun) => {
       const outcome = receipt(run)
-      if (outcome) return outcome === 'failed'
-      return !run.not_run && run.failed.includes(path) && run.failed_at?.some((at) => at.path === path && definition.startLine <= at.line && at.line <= definition.endLine)
+      return outcome ? outcome === 'failed' : failedAtLine(run)
     }
-    const baselines = input.runs.filter((run) => run.kind === 'baseline' && !run.node && run.tests.includes(path))
-    const failed = baselines.some(failedHere)
-    const atHead = failed ? 'failed' : baselines.some((run) => receipt(run) === 'passed') ? 'passed' : baselines.some((run) => receipt(run) === 'skipped') ? 'skipped' : 'not-run'
-    const mutation = how.picked && input.runs.some((run) => run.node === input.node.id && ['revert', 'probe'].includes(run.kind) && failedHere(run))
-    const reach = how.picked && input.runs.some((run) => run.node === input.node.id && run.kind === 'reach' && failedHere(run))
+    let sawFailed = false
+    let sawPassed = false
+    let sawSkipped = false
+    for (const run of baselines) {
+      const outcome = receipt(run)
+      if (outcome === 'failed' || (!outcome && failedAtLine(run))) {
+        sawFailed = true
+        break
+      }
+      if (outcome === 'passed') sawPassed = true
+      else if (outcome === 'skipped') sawSkipped = true
+    }
+    const atHead = sawFailed ? 'failed' : sawPassed ? 'passed' : sawSkipped ? 'skipped' : 'not-run'
+    const mutation = how.picked && index.nodeMutationRuns.some(failedHere)
+    const reach = how.picked && index.nodeReachRuns.some(failedHere)
     const caseShows = mutation && (shows === 'proves' || shows === 'mocks') ? shows : reach ? 'reaches' as const : undefined
     return { path, symbol: definition.symbol, line: definition.startLine, relation, found: how.found, lifecycle: how.lifecycle, at_head: atHead, ...(caseShows ? { shows: caseShows } : {}), ...(why ? { why } : {}), ...(weakened ? { weakened } : {}) }
   })]
@@ -262,16 +331,65 @@ function fileTests(path: string, how: Found, definitions: readonly TestDefinitio
 export function nodeTestsOf(input: NodeTestsInput): NodeTest[] {
   const { node, candidates } = input
   if (node.kind === 'test') return []
-  const covering = input.definitions.filter((definition) => definition.anchors.some((anchor) => anchor.id === node.id))
-  const inFile = (path: string) => covering.filter((definition) => definition.path === path)
+
+  const diffByPath = new Map<string, FileDiff>()
+  for (const diff of input.diffs) if (!diffByPath.has(diff.path)) diffByPath.set(diff.path, diff)
+
+  const anchorStatusById = new Map<string, 'added' | 'modified' | undefined>()
+  for (const anchor of input.testAnchors) if (!anchorStatusById.has(anchor.id)) anchorStatusById.set(anchor.id, anchor.status)
+
+  const defNameCounts = new Map<string, number>()
+  const coveringByPath = new Map<string, TestDefinition[]>()
+  const coveringPaths: string[] = []
+  for (const definition of input.definitions) {
+    const nameKey = `${definition.path}\0${definition.symbol}`
+    defNameCounts.set(nameKey, (defNameCounts.get(nameKey) ?? 0) + 1)
+    if (definition.anchors.some((anchor) => anchor.id === node.id)) {
+      const list = coveringByPath.get(definition.path)
+      if (list) list.push(definition)
+      else {
+        coveringByPath.set(definition.path, [definition])
+        coveringPaths.push(definition.path)
+      }
+    }
+  }
+
+  const baselinesByPath = new Map<string, TestRun[]>()
+  const nodeMutationRuns: TestRun[] = []
+  const nodeReachRuns: TestRun[] = []
+  for (const run of input.runs) {
+    if (run.kind === 'baseline' && !run.node) {
+      for (const testPath of new Set(run.tests)) {
+        const list = baselinesByPath.get(testPath)
+        if (list) list.push(run)
+        else baselinesByPath.set(testPath, [run])
+      }
+    } else if (run.node === node.id) {
+      if (run.kind === 'revert' || run.kind === 'probe') nodeMutationRuns.push(run)
+      else if (run.kind === 'reach') nodeReachRuns.push(run)
+    }
+  }
+
+  const index: NodeTestsIndex = {
+    diffByPath,
+    anchorStatusById,
+    defNameCounts,
+    baselinesByPath,
+    timeoutFindings: input.findings.filter((finding) => finding.rule === 'test-timeout'),
+    nodeMutationRuns,
+    nodeReachRuns,
+    runCasesByRun: new Map(),
+  }
+
+  const inFile = (path: string) => coveringByPath.get(path) ?? []
 
   const picked = candidates.flatMap((candidate) =>
-    fileTests(candidate.path, { found: candidate.found ?? 'scan', lifecycle: candidate.lifecycle, why: candidate.why, picked: true }, inFile(candidate.path), input),
+    fileTests(candidate.path, { found: candidate.found ?? 'scan', lifecycle: candidate.lifecycle, why: candidate.why, picked: true }, inFile(candidate.path), input, index),
   )
   const pickedPaths = new Set(candidates.map((candidate) => candidate.path))
-  const unpicked = [...new Set(covering.map((definition) => definition.path))]
+  const unpicked = coveringPaths
     .filter((path) => !pickedPaths.has(path) && path !== node.path)
-    .flatMap((path) => fileTests(path, { found: 'scan', lifecycle: input.isLifecycleTest(path), why: 'the scan links it; it was not among the tests run', picked: false }, inFile(path), input))
+    .flatMap((path) => fileTests(path, { found: 'scan', lifecycle: input.isLifecycleTest(path), why: 'the scan links it; it was not among the tests run', picked: false }, inFile(path), input, index))
   const removed = input.removed
     .filter((entry) => entry.names.includes(node.symbol))
     .map((gone): NodeTest => ({ path: gone.path, symbol: gone.symbol, line: gone.base_line, relation: 'removed', found: 'diff', lifecycle: input.isLifecycleTest(gone.path) }))

@@ -9,10 +9,13 @@
  * run's word that nothing worth a test is left, and the user's no to an area, end it on that project.
  */
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { readVersioned } from '../file-version.mjs';
 import { SAFETY_MODES, safetyOn, setSafety } from './build-settings.mjs';
 import { reply } from './controls.mjs';
 import { findProject, nameOf } from './names.mjs';
-import { chosenProjects, fileItem, isGoal, readItems } from './store.mjs';
+import { oneRead } from './one-read.mjs';
+import { chosenProjects, fileItem, isGoal, readItems, readMode } from './store.mjs';
 import { readinessOf } from './yolo.mjs';
 
 const KEY = 'safety:tests:';
@@ -22,7 +25,9 @@ const AT_WORK = ['open', 'doing', 'stuck', 'waiting', 'branch', 'pr'];
 // Only an area that landed lets the next come. Done, declined, dropped or anything else ends safety work on that project.
 const LANDED = 'merged';
 
-const brief = () => readFileSync(new URL('../../prompts/safety-brief.md', import.meta.url), 'utf8').trim();
+const BRIEF_PATH = fileURLToPath(new URL('../../prompts/safety-brief.md', import.meta.url));
+const briefCache = new Map();
+const brief = () => readVersioned(briefCache, BRIEF_PATH, () => readFileSync(BRIEF_PATH, 'utf8').trim(), 4);
 
 /** Whether a project gets its next area now: there is none yet, or none is at work and the last one landed and was filed a day or more ago. */
 function nextAreaDue(items, now) {
@@ -47,14 +52,22 @@ function readyOrUnread(root, slug) {
  * and answers the items filed, each with its project's slug and name. Readiness is read last, since it is the dearest to read.
  */
 export function fileSafetyWork(root, { now = Date.now() } = {}) {
-  const filed = [];
-  for (const project of chosenProjects(root)) {
-    if (isGoal(project) || project.paused === true || !safetyOn(root, project.slug)) continue;
-    const items = readItems(root, project.slug);
-    if (!nextAreaDue(items, now)) continue;
-    if (readyOrUnread(root, project.slug)) continue;
+  const toFile = oneRead(() => {
+    const mode = readMode(root);
     const key = `${KEY}${new Date(now).toISOString().slice(0, 10)}`;
-    if (items.some(item => item.key === key)) continue;
+    const candidates = [];
+    for (const project of chosenProjects(root)) {
+      if (isGoal(project) || project.paused === true || !safetyOn(root, project.slug, { project, mode })) continue;
+      const items = readItems(root, project.slug);
+      if (!nextAreaDue(items, now)) continue;
+      if (readyOrUnread(root, project.slug)) continue;
+      if (items.some(item => item.key === key)) continue;
+      candidates.push({ project, key });
+    }
+    return candidates;
+  });
+  const filed = [];
+  for (const { project, key } of toFile) {
     const item = fileItem(root, project.slug, {
       key, kind: 'chore', impact: 'low', effort: 'large', title: `Pin one area of ${nameOf(project)} with tests`, brief: brief(),
     }, now);

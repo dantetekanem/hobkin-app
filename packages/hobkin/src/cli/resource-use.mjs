@@ -21,13 +21,17 @@ const CHOOSABLE_BUILT_INS = ['builtin:mcp', 'builtin:llama.cpp'];
 export const usePath = root => join(root, 'resources', 'use.jsonl');
 
 const synthetic = path => path.startsWith('builtin:') || path.startsWith('<');
-function pathKey(path) {
-  if (synthetic(path)) return path;
-  try {
-    return realpathSync(path);
-  } catch {
-    return resolve(path);
-  }
+function createPathKey() {
+  const cache = new Map();
+  return path => {
+    if (synthetic(path)) return path;
+    let resolved = cache.get(path);
+    if (resolved === undefined) {
+      try { resolved = realpathSync(path); } catch { resolved = resolve(path); }
+      cache.set(path, resolved);
+    }
+    return resolved;
+  };
 }
 
 function readable(path) {
@@ -45,11 +49,12 @@ function readable(path) {
  * chosen context file counts as loaded when it is readable as the run begins.
  */
 export function loadedFacts(record, { chosen = [], ownPaths = [], managedExtensions = false } = {}) {
+  const keyOf = createPathKey();
   const owners = new Map();
-  for (const item of chosen) for (const path of [...item.extensions, ...item.skills, ...item.context]) owners.set(pathKey(path), item.id);
-  const own = new Set(ownPaths.map(pathKey));
+  for (const item of chosen) for (const path of [...item.extensions, ...item.skills, ...item.context]) owners.set(keyOf(path), item.id);
+  const own = new Set(ownPaths.map(keyOf));
   const mark = (entry, launcherOwned) => {
-    const key = pathKey(entry.path);
+    const key = keyOf(entry.path);
     const id = owners.get(key);
     if (id) return { ...entry, origin: 'chosen', id };
     if (entry.path.startsWith('builtin:') && !CHOOSABLE_BUILT_INS.includes(entry.path)) return { ...entry, origin: 'pi' };
@@ -57,10 +62,10 @@ export function loadedFacts(record, { chosen = [], ownPaths = [], managedExtensi
     return { ...entry, origin: 'unchosen', ...(launcherOwned && managedExtensions ? { reason: 'launcher' } : {}) };
   };
   const contextFiles = record.contextFiles.map(({ path }) => mark({ path }, false));
-  const found = new Set(contextFiles.map(file => pathKey(file.path)));
+  const found = new Set(contextFiles.map(file => keyOf(file.path)));
   for (const item of chosen) {
     for (const path of item.context) {
-      if (!found.has(pathKey(path))) contextFiles.push({ path, origin: readable(path) ? 'chosen' : 'unreadable', id: item.id });
+      if (!found.has(keyOf(path))) contextFiles.push({ path, origin: readable(path) ? 'chosen' : 'unreadable', id: item.id });
     }
   }
   return {
@@ -83,16 +88,17 @@ function readPath(path, cwd, home) {
  * (Pi gives a nested call its own `tool_execution_start`, with `parentToolCallId`), and a `read` of a chosen skill's file.
  */
 export function usesFromEvents(events, { loaded, chosen = [], cwd, home = homedir() }) {
+  const keyOf = createPathKey();
   const toolIds = new Map(loaded.tools.filter(tool => tool.origin === 'chosen').map(tool => [tool.name, tool.id]));
-  const skillIds = new Map(chosen.flatMap(item => item.skills.map(path => [pathKey(path), item.id])));
+  const skillIds = new Map(chosen.flatMap(item => item.skills.map(path => [keyOf(path), item.id])));
   const seen = new Set(), uses = [];
   for (const event of events) {
     if (event?.type !== 'tool_execution_start' || typeof event.toolCallId !== 'string' || seen.has(event.toolCallId)) continue;
     seen.add(event.toolCallId);
     const call = event.toolCallId;
     if (toolIds.has(event.toolName)) uses.push({ call, id: toolIds.get(event.toolName), by: 'tool', name: event.toolName });
-    if (event.toolName === 'read' && typeof event.args?.path === 'string') {
-      const id = skillIds.get(pathKey(readPath(event.args.path, cwd, home)));
+    if (event.toolName === 'read' && typeof event.args?.path === 'string' && skillIds.size > 0) {
+      const id = skillIds.get(keyOf(readPath(event.args.path, cwd, home)));
       if (id) uses.push({ call, id, by: 'skill', name: event.toolName });
     }
   }
@@ -118,10 +124,13 @@ function useLine({ kind, run, at, loaded, used }) {
   return line;
 }
 
-const parsed = line => {
+const parsedWithTime = line => {
+  if (!line) return undefined;
   try {
     const entry = JSON.parse(line);
-    return entry?.version === 1 && SELECTION_KINDS.includes(entry.kind) && Number.isFinite(Date.parse(entry.at)) ? entry : undefined;
+    if (entry?.version !== 1 || !SELECTION_KINDS.includes(entry.kind)) return undefined;
+    const atMs = Date.parse(entry.at);
+    return Number.isFinite(atMs) ? { entry, atMs } : undefined;
   } catch {
     return undefined;
   }
@@ -156,15 +165,24 @@ function rewrite(file, text) {
 // Kept to the last 30 days, and to a bound, oldest first out. It is checked on each write, cheaply, from the oldest line.
 function prune(file, now) {
   const cutoff = now - USE_DAYS * DAY_MS;
-  const oldest = parsed(firstLine(file));
-  if (oldest && Date.parse(oldest.at) >= cutoff && statSync(file).size <= MOST_USE_BYTES) return;
-  const lines = readFileSync(file, 'utf8').split('\n').filter(line => {
-    const entry = parsed(line);
-    return entry && Date.parse(entry.at) >= cutoff;
-  });
-  let bytes = lines.reduce((sum, line) => sum + Buffer.byteLength(line) + 1, 0);
-  while (bytes > MOST_USE_BYTES && lines.length) bytes -= Buffer.byteLength(lines.shift()) + 1;
-  rewrite(file, lines.map(line => `${line}\n`).join(''));
+  const oldest = parsedWithTime(firstLine(file));
+  if (oldest && oldest.atMs >= cutoff && statSync(file).size <= MOST_USE_BYTES) return;
+  const lines = [];
+  let bytes = 0;
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    const item = parsedWithTime(line);
+    if (item && item.atMs >= cutoff) {
+      lines.push(line);
+      bytes += Buffer.byteLength(line) + 1;
+    }
+  }
+  let drop = 0;
+  while (bytes > MOST_USE_BYTES && drop < lines.length) {
+    bytes -= Buffer.byteLength(lines[drop]) + 1;
+    drop += 1;
+  }
+  const kept = drop > 0 ? lines.slice(drop) : lines;
+  rewrite(file, kept.map(line => `${line}\n`).join(''));
 }
 
 /** Appends one line: what a run of one kind loaded, what it used, or both. */
@@ -183,17 +201,25 @@ export function readUse(root, { now = Date.now() } = {}) {
   const stat = lstatSync(file, { throwIfNoEntry: false });
   if (!stat?.isFile() || stat.size > 2 * MOST_USE_BYTES) return result;
   const cutoff = now - USE_DAYS * DAY_MS;
+  const loadedAtMs = Object.fromEntries(SELECTION_KINDS.map(kind => [kind, -Infinity]));
+  const lastUseMs = Object.fromEntries(SELECTION_KINDS.map(kind => [kind, new Map()]));
   for (const line of readFileSync(file, 'utf8').split('\n')) {
-    const entry = parsed(line);
-    if (!entry || Date.parse(entry.at) < cutoff) continue;
+    const item = parsedWithTime(line);
+    if (!item || item.atMs < cutoff) continue;
+    const { entry, atMs } = item;
     const kind = result[entry.kind];
-    if (plainObject(entry.loaded) && (!kind.loaded || Date.parse(entry.at) >= Date.parse(kind.loaded.at))) {
+    if (plainObject(entry.loaded) && (!kind.loaded || atMs >= loadedAtMs[entry.kind])) {
       kind.loaded = { at: entry.at, run: entry.run, ...entry.loaded };
+      loadedAtMs[entry.kind] = atMs;
     }
+    const kindLastMs = lastUseMs[entry.kind];
     for (const use of Array.isArray(entry.used) ? entry.used : []) {
       if (!isResourceId(use?.id) || !Number.isInteger(use.count)) continue;
       const seen = kind.uses[use.id];
-      kind.uses[use.id] = { count: (seen?.count ?? 0) + use.count, last: !seen || Date.parse(entry.at) > Date.parse(seen.last) ? entry.at : seen.last };
+      const prevMs = kindLastMs.get(use.id) ?? -Infinity;
+      const newer = !seen || atMs > prevMs;
+      if (newer) kindLastMs.set(use.id, atMs);
+      kind.uses[use.id] = { count: (seen?.count ?? 0) + use.count, last: newer ? entry.at : seen.last };
     }
   }
   return result;

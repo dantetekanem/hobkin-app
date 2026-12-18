@@ -4,13 +4,23 @@ const SHOWN_SHUT = 5
 
 /** The Work page and CLI preview share the same selection. Callers leave out paused projects first. */
 export function queueInSight(queue: readonly QueueRow[], open: boolean, most = SHOWN_SHUT): { rows: QueueRow[]; hidden: number } {
-  const ready = queue.filter(({ skipped, waiting }) => !skipped && waiting === null)
-  const blocked = queue.filter(({ skipped, waiting }) => !skipped && waiting !== null)
-  const ordered = [...ready, ...blocked, ...queue.filter(({ skipped }) => skipped)]
+  const ready: QueueRow[] = []
+  const blocked: QueueRow[] = []
+  const skipped: QueueRow[] = []
+  for (const row of queue) {
+    if (row.skipped) skipped.push(row)
+    else if (row.waiting === null) ready.push(row)
+    else blocked.push(row)
+  }
+  const ordered = [...ready, ...blocked, ...skipped]
   if (open) return { rows: ordered, hidden: 0 }
 
   // Never displace an earlier turn to make room for a later P0. Only ready P0s can extend the preview.
-  const rows = ordered.filter((row, i) => i < most || (i < ready.length && row.grade === 'P0'))
+  const rows = ordered.slice(0, most)
+  for (let i = Math.max(most, 0); i < ready.length; i++) {
+    const row = ready[i]!
+    if (row.grade === 'P0') rows.push(row)
+  }
   return { rows, hidden: ordered.length - rows.length }
 }
 

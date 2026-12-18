@@ -29,30 +29,67 @@ export function pullStacks(pulls: readonly PullRequest[]): Map<string, StackPlac
   for (const pull of listed) {
     if (!pull.headBranch) continue
     const key = branchKey(pull.repo, pull.headBranch)
-    onBranch.set(key, [...(onBranch.get(key) ?? []), pull])
+    let bucket = onBranch.get(key)
+    if (!bucket) {
+      bucket = []
+      onBranch.set(key, bucket)
+    }
+    bucket.push(pull)
   }
 
   /** The one it sits on: the only other pull request whose head is its base. */
   const under = new Map<PullRequest, PullRequest>()
   for (const pull of listed) {
     if (!pull.baseBranch) continue
-    const found = (onBranch.get(branchKey(pull.repo, pull.baseBranch)) ?? []).filter((other) => other !== pull)
-    if (found.length === 1) under.set(pull, found[0]!)
+    const candidates = onBranch.get(branchKey(pull.repo, pull.baseBranch))
+    if (!candidates) continue
+    let match: PullRequest | undefined
+    let count = 0
+    for (const other of candidates) {
+      if (other !== pull) {
+        match = other
+        count += 1
+        if (count > 1) break
+      }
+    }
+    if (count === 1) under.set(pull, match!)
   }
 
   /** Walking down from it reaches a bottom, and does not come round to where it has been. */
+  const groundedMemo = new Map<PullRequest, boolean>()
   const grounded = (pull: PullRequest): boolean => {
+    const known = groundedMemo.get(pull)
+    if (known !== undefined) return known
     const seen = new Set<PullRequest>()
+    const path: PullRequest[] = []
+    let verdict = true
     for (let at: PullRequest | undefined = pull; at; at = under.get(at)) {
-      if (seen.has(at)) return false
+      const cached = groundedMemo.get(at)
+      if (cached !== undefined) {
+        verdict = cached
+        break
+      }
+      if (seen.has(at)) {
+        verdict = false
+        break
+      }
       seen.add(at)
+      path.push(at)
     }
-    return true
+    for (const node of path) groundedMemo.set(node, verdict)
+    return verdict
   }
 
   const over = new Map<PullRequest, PullRequest[]>()
   for (const [pull, below] of under) {
-    if (grounded(pull)) over.set(below, [...(over.get(below) ?? []), pull])
+    if (grounded(pull)) {
+      let children = over.get(below)
+      if (!children) {
+        children = []
+        over.set(below, children)
+      }
+      children.push(pull)
+    }
   }
 
   const places = new Map<string, StackPlace>()

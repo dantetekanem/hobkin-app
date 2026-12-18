@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { budgetFor, costHistory, dayEndsAt, dayLine, estimateRun, fitsDay, fitsHour, hourFreesAt, hourLine, outOfStarts, startBudgets } from './budget.mjs';
+import { budgetFor, costHistory, dayEndsAt, dayLine, estimateRun, fitsDay, fitsHour, hourFreesAt, hourLine, lastRunBySlug, outOfStarts, startBudgets } from './budget.mjs';
 import { lookTime } from './chat.mjs';
 import { watchSchedule } from './launches.mjs';
 import { toolsHere } from './machines.mjs';
@@ -100,10 +100,10 @@ export function startBudgetWait({ mode, spent }, row) {
 }
 
 /** A project as the plan grades it, with how much of its finished work is waiting on a merge and whether it sees less than it wants to. */
-export const withPending = (root, project) => ({
+export const withPending = (root, project, signals = readSignals(root, project.slug)) => ({
   ...project,
   pending: pendingMerges(root, project.slug).length,
-  underSignal: belowWanted(readSignals(root, project.slug)),
+  underSignal: belowWanted(signals),
 });
 
 const canStepDown = item => newWorkKinds.includes(item.kind) && !item.grade && !item.urgent && !item.max;
@@ -252,10 +252,10 @@ export function machinesEntry(project, state, now, triggered, { tools = false } 
   };
 }
 
-export function ideasEntry(project, state, { root, now, budget }) {
+export function ideasEntry(project, state, { root, now, budget, wanted = null }) {
   const { slug, level } = project;
   const every = lookEveryHours(project) * LOOKS_PER_IDEAS * HOUR_MS;
-  if (elapsedSince(state.lastIdeasAt, now) < every || !ideasWanted(root, slug, budget)) return null;
+  if (elapsedSince(state.lastIdeasAt, now) < every || !(wanted ?? ideasWanted(root, slug, budget))) return null;
   return {
     ...ofProject(project),
     key: `ideas:${slug}`,
@@ -274,9 +274,9 @@ export function ideasEntry(project, state, { root, now, budget }) {
  * One look however many changes a project has out, and none under signal 2, because there would be nothing for it to read.
  * It starts nothing with the mode off, and what is due then goes ahead when the mode comes back. A trigger makes it due while anything is open.
  */
-export function watchRule(project, state, root, triggered = false) {
+export function watchRule(project, state, root, triggered = false, signals = readSignals(root, project.slug)) {
   const { slug, level } = project;
-  if (!canWatch(readSignals(root, slug))) return () => null;
+  if (!canWatch(signals)) return () => null;
   const { at, suspected } = watchSchedule(readLaunches(root, slug), state.lastWatchAt, triggered);
   return now => now < at ? null : {
     ...ofProject(project),
@@ -294,9 +294,8 @@ export function watchRule(project, state, root, triggered = false) {
 }
 
 /** Once on a studied project and again each month, because what a project shows changes as it does. A trigger makes it due. */
-export function signalsEntry(project, state, { root, now }, triggered) {
+export function signalsEntry(project, state, { root, now, signals = readSignals(root, project.slug) }, triggered) {
   const { slug, level } = project;
-  const signals = readSignals(root, slug);
   if (!triggered && !signalsDue(signals, state.lastSignalsAt, now)) return null;
   return {
     ...ofProject(project),
@@ -334,12 +333,11 @@ function guideEntry(project) {
 
 /** A project has one look due at most: its study until that is done, then its weekly state-machines look, then a lens, then ideas. A trigger makes a look due, and nothing else about it changes. */
 function lookEntry(context, project, state, studied, items) {
-  const triggered = kind => context.mode.queueNext.includes(`${kind}:${project.slug}`);
+  const triggered = kind => context.queueNextSet.has(`${kind}:${project.slug}`);
   if (triggered('study')) return studyEntry(project, items);
   // A goal has no code to look at: its study, then one look of its own.
   if (isGoal(project) && studied) return goalLookEntry(project, state, context.now, triggered('look'));
-  const tools = toolsHere(context.root);
-  const machines = context.mode.machinesLook === false ? null : machinesEntry(project, state, context.now, triggered('machines'), { tools });
+  const machines = context.mode.machinesLook === false ? null : machinesEntry(project, state, context.now, triggered('machines'), { tools: context.tools });
   if (studied) return machines ?? lensEntry(project, state, context.now, triggered('look')) ?? ideasEntry(project, state, context);
   if (elapsedSince(state.lastLookAt, context.now) < STUDY_RETRY_MS) return null;
   // Once a study has been tried the items run without it, so trying again unlocks nothing.
@@ -352,27 +350,28 @@ export function machinesLookDue(root, project, now = Date.now()) {
   return Boolean(machinesEntry(project, readState(root, project.slug), now, false, { tools: toolsHere(root) }));
 }
 
-function projectEntries(context, project) {
-  const { root, running } = context;
+function projectEntries(context, project, signals) {
+  const { root, runningKeys, unmergedProjects, queueNextSet } = context;
   const { slug, paused } = project;
   const state = readState(root, slug);
   const studied = existsSync(paths(root, slug).project);
   // A paused goal's tasks wait in the queue, and a removed goal's never start again (080-project-goals).
   const goals = heldGoals(root, slug);
+  const openUnits = unmergedProjects[slug]?.open ?? [];
   const items = readItems(root, slug)
     .filter(item => runnableStates.includes(item.state) && doableKinds.includes(item.kind))
     .filter(item => !(item.explicitMergeHead && queuedReviewOnly(item)
-      && readUnmerged(root).projects[slug]?.open.some(unit => unit.branch === item.branch && unit.sha === item.explicitMergeHead)))
-    .filter(item => !running.some(run => run.slug === slug && run.item === item.id))
+      && openUnits.some(unit => unit.branch === item.branch && unit.sha === item.explicitMergeHead)))
+    .filter(item => !runningKeys.has(`${slug}\0${item.id}`))
     .filter(item => goals.get(item.goal) !== 'removed')
     .map(item => itemEntry(project, item));
-  const triggered = kind => context.mode.queueNext.includes(`${kind}:${slug}`);
+  const triggered = kind => queueNextSet.has(`${kind}:${slug}`);
   const look = lookEntry(context, project, state, studied, items);
   const code = !isGoal(project);
-  const watch = code ? watchRule(project, state, context.root, triggered('watch'))(context.now) : null;
-  const signals = studied && code ? signalsEntry(project, state, context, triggered('signals')) : null;
+  const watch = code ? watchRule(project, state, context.root, triggered('watch'), signals)(context.now) : null;
+  const signalsRow = studied && code ? signalsEntry(project, state, { ...context, signals }, triggered('signals')) : null;
   const guide = code && triggered('guide') ? guideEntry(project) : null;
-  const entries = [...items, ...[look, watch, signals, guide].filter(Boolean)];
+  const entries = [...items, ...[look, watch, signalsRow, guide].filter(Boolean)];
   // A study that keeps failing must never hold a project's items, so they wait for its first try and no longer.
   const unstudied = !studied && !state.lastLookAt;
   return entries.map(entry => ({
@@ -382,13 +381,14 @@ function projectEntries(context, project) {
   }));
 }
 
-export function discoveryEntry({ root, mode, now, running }) {
+export function discoveryEntry({ root, mode, now, running, discovery = null, hasWork = null }) {
   if (!mode.folder || running.some(run => run.lane === 'discover')) return [];
+  const disc = discovery ?? readDiscovery(root);
+  const { status, folder } = disc;
   // A trigger is the user's own word, so it can still look again at a folder that is done.
-  if (folderSearched(root, mode.folder) && !mode.queueNext.includes('discover')) return [];
-  const { status, folder } = readDiscovery(root);
+  if (folder === mode.folder && status === 'finished' && !mode.queueNext.includes('discover')) return [];
   const looked = folder === mode.folder && lookOutcomes.includes(status);
-  const first = !looked && !hasWorkToShow(root);
+  const first = !looked && !(hasWork ?? hasWorkToShow(root));
   if (!first && elapsedSince(mode.lastDiscoveryAt, now) < DISCOVERY_EVERY_MS) return [];
   const grade = first ? 'P0' : 'P3';
   return [{
@@ -500,9 +500,9 @@ function workloadWait(entry, { workload, hours, budget, now }) {
 }
 
 /** Why this entry cannot start now, leaving out what stops the whole plan and the budget. */
-function ownWait(entry, entries, context) {
-  const { mode, running, now } = context;
-  const here = running.filter(run => run.slug === entry.slug);
+function ownWait(entry, waitIndex, context) {
+  const { now } = context;
+  const here = waitIndex.runningBySlug.get(entry.slug) ?? EMPTY_LIST;
   if (entry.skipped) return 'skipped';
   if (entry.item?.workCheckpoint?.blockedOn) return entry.item.workCheckpoint.blockedOn.condition;
   if (entry.paused) return 'paused';
@@ -513,19 +513,21 @@ function ownWait(entry, entries, context) {
   if (paced) return paced;
   const retry = retryWait(entry, now);
   if (retry) return retry;
-  if (needsItsStudy(context, entry, entries)) return 'needs its study';
+  if (entry.unstudied && !entry.picked && waitIndex.startableStudySlugs.has(entry.slug)) return 'needs its study';
   const busy = waitsOnItsProject(entry, here);
   if (busy) return busy;
-  if (behindItsStartedItem(mode, entry, entries)) return 'after its started item';
+  if (entry.kind === 'item' && entry.item.state !== 'doing' && waitIndex.startableDoingSlugs.has(entry.slug)) return 'after its started item';
   return entry.level === 'max' ? maxWait(context) : null;
 }
 
+const EMPTY_LIST = Object.freeze([]);
+
 /** When each project last ran. Every run leaves its mark in the token log, a run going now counts as now, and a project never in the log never ran. */
 function lastRuns({ root, now, running }) {
-  const last = new Map();
-  for (const { slug, at } of tokenEvents(root)) last.set(slug, Math.max(last.get(slug) ?? -Infinity, Date.parse(at)));
-  for (const { slug } of running) last.set(slug, now);
-  return slug => last.get(slug) ?? -Infinity;
+  const cached = lastRunBySlug(root);
+  if (!running.length) return slug => cached.get(slug) ?? -Infinity;
+  const runningSlugs = new Set(running.map(({ slug }) => slug));
+  return slug => (runningSlugs.has(slug) ? now : cached.get(slug) ?? -Infinity);
 }
 
 /** Projects with no run for a day and none going now. */
@@ -639,7 +641,19 @@ function planOf(root, { mode = readMode(root), now = Date.now(), running = [], c
   // The user's workload, and whether its hours let work start now.
   const workload = workloadOf(mode);
   const hours = workHoursAt(workload.hours, now);
-  const context = { root, mode, now, running, budget, reading, workload, hours, spent: outOfStarts(mode.countedStarts, now) };
+  const queueNextSet = new Set(mode.queueNext);
+  const queueSkippedSet = new Set(mode.queueSkipped);
+  const queueByHobkinSet = new Set(mode.queueByHobkin ?? []);
+  const queueNowSet = new Set(mode.queueNow);
+  const runningKeys = new Set(running.map(run => `${run.slug}\0${run.item}`));
+  const runningBySlug = Map.groupBy(running, run => run.slug);
+  const unmergedProjects = readUnmerged(root).projects;
+  const tools = toolsHere(root);
+  const context = {
+    root, mode, now, running, budget, reading, workload, hours,
+    spent: outOfStarts(mode.countedStarts, now),
+    queueNextSet, runningKeys, unmergedProjects, tools,
+  };
   const history = costHistory(root);
   // Every row of one kind and level gets the same estimate from the same history, so each is worked out once.
   const estimates = new Map();
@@ -648,19 +662,23 @@ function planOf(root, { mode = readMode(root), now = Date.now(), running = [], c
     if (!estimates.has(key)) estimates.set(key, estimateRun(history, { kind, level }));
     return estimates.get(key);
   };
-  const projects = chosenProjects(root).map(project => withPending(root, project));
+  const chosen = chosenProjects(root);
+  const projectData = chosen.map(project => {
+    const signals = readSignals(root, project.slug);
+    return { project: withPending(root, project, signals), signals };
+  });
   const shipping = shipFirst(readyItems(root, Infinity), mode, now);
-  const sorted = [...discoveryEntry(context), ...projects.flatMap(project => projectEntries(context, project))]
+  const sorted = [...discoveryEntry(context), ...projectData.flatMap(({ project, signals }) => projectEntries(context, project, signals))]
     .map(entry => {
-      const picked = mode.queueNext.includes(entry.key);
+      const picked = queueNextSet.has(entry.key);
       const row = {
         ...entry,
-        skipped: mode.queueSkipped.includes(entry.key),
+        skipped: queueSkippedSet.has(entry.key),
         picked,
         // A pick the user made, as against one hobkin made itself (`queueByHobkin`). Only the user's passes their hours and their cap.
-        userPick: picked && !(mode.queueByHobkin ?? []).includes(entry.key),
+        userPick: picked && !queueByHobkinSet.has(entry.key),
         // A mark to start now goes with its pick, so it never starts anything by itself.
-        pickedNow: picked && mode.queueNow.includes(entry.key),
+        pickedNow: picked && queueNowSet.has(entry.key),
         estimate: estimateOf(entry.lane === 'do' ? 'do' : entry.kind, entry.level),
       };
       return { ...row, held: holdsProject(shipping, row.slug) && startsNewWork(row) };
@@ -668,10 +686,18 @@ function planOf(root, { mode = readMode(root), now = Date.now(), running = [], c
     .toSorted(byGrade);
   const lastRun = lastRuns(context);
   const order = rows => inQueueOrder(mode, rows, lastRun, leftAlone(context, lastRun));
+  const startableStudySlugs = new Set();
+  const startableDoingSlugs = new Set();
+  for (const other of sorted) {
+    if (!canStart(mode, other)) continue;
+    if (other.kind === 'study' && !startBudgetWait(context, other)) startableStudySlugs.add(other.slug);
+    if (other.item?.state === 'doing') startableDoingSlugs.add(other.slug);
+  }
+  const waitIndex = { runningBySlug, startableStudySlugs, startableDoingSlugs };
   // Compute waits before assigning turns. A blocked pick or a whole held project cannot
   // crowd the runnable prefix or consume service in another project's rotation.
   const rows = sorted.map(entry => {
-    const own = ownWait(entry, sorted, context);
+    const own = ownWait(entry, waitIndex, context);
     return { ...entry, ownWait: own, waiting: own ?? budgetWait(entry, budget), needsPick: !mayStart(mode, entry) };
   });
   const subscription = { known: Boolean(reading), windows: usageWindows(reading, now), ahead: aheadOfPace(reading, now) };

@@ -76,7 +76,7 @@ export function contextFileIn(folder) {
   for (const name of CONTEXT_NAMES) {
     const file = join(folder, name);
     try {
-      if (existsSync(file) && statSync(file).isFile()) return file;
+      if (statSync(file, { throwIfNoEntry: false })?.isFile()) return file;
     } catch {}
   }
   return undefined;
@@ -134,14 +134,38 @@ export async function buildCatalog({ agentDir, root, cwd } = {}) {
     ...settingsManager.drainErrors().map(({ path, error }) => ({ path, message: oneLine(error?.message) })),
     ...(resolved.installFailures ?? []).map(({ source, message }) => ({ path: source, message: oneLine(message) })),
   ];
+  const realCache = new Map();
+  const realPath = path => {
+    let resolved = realCache.get(path);
+    if (resolved === undefined) {
+      try { resolved = realpathSync(path); } catch { resolved = resolve(path); }
+      realCache.set(path, resolved);
+    }
+    return resolved;
+  };
+  const realAgentDir = realPath(agentDir);
   const on = list => list.filter(found => found.enabled && found.metadata?.scope === 'user');
   // Pi also finds skills in $HOME/.agents. They are not Pi's folder or its settings, so they are not offered.
-  const inPiFolder = found => found.metadata.origin === 'package' || found.metadata.source !== 'auto' || samePlace(found.metadata.baseDir ?? '', agentDir);
+  const inPiFolder = found => found.metadata.origin === 'package' || found.metadata.source !== 'auto' || realPath(found.metadata.baseDir ?? '') === realAgentDir;
   const extensions = on(resolved.extensions);
   const skills = on(resolved.skills).filter(inPiFolder);
   const loaded = loadSkills({ cwd: agentDir, agentDir, skillPaths: skills.map(found => found.path), includeDefaults: false });
   const skillByPath = new Map(loaded.skills.map(found => [found.filePath, found]));
-  const skillWarnings = paths => loaded.diagnostics.filter(item => paths.includes(item.path)).map(({ type, message }) => ({ type, message: oneLine(message) }));
+  const diagnosticsByPath = new Map();
+  for (const item of loaded.diagnostics) {
+    let list = diagnosticsByPath.get(item.path);
+    if (!list) { list = []; diagnosticsByPath.set(item.path, list); }
+    list.push({ type: item.type, message: oneLine(item.message) });
+  }
+  const skillWarnings = paths => {
+    if (paths.length === 1) return (diagnosticsByPath.get(paths[0]) ?? []).map(item => ({ ...item }));
+    const wanted = new Set(paths);
+    const out = [];
+    for (const item of loaded.diagnostics) {
+      if (wanted.has(item.path)) out.push({ type: item.type, message: oneLine(item.message) });
+    }
+    return out;
+  };
   const skillName = path => skillByPath.get(path)?.name ?? basename(dirname(path));
   const blank = () => ({ extensions: [], skills: [], context: [] });
 
@@ -187,9 +211,9 @@ export async function buildCatalog({ agentDir, root, cwd } = {}) {
   const contextItems = [];
   const piFile = contextFileIn(agentDir);
   if (piFile) contextItems.push({ id: 'context:pi', type: 'context', name: basename(piFile), line: firstLine(piFile), from: piFile, paths: { ...blank(), context: [piFile] } });
-  const leftOut = [agentDir, ...(root ? [root] : [])];
+  const leftOut = new Set([realAgentDir, ...(root ? [realPath(root)] : [])]);
   const folderFiles = cwd
-    ? loadProjectContextFiles({ cwd, agentDir }).map(file => file.path).filter(path => !leftOut.some(folder => samePlace(dirname(path), folder)))
+    ? loadProjectContextFiles({ cwd, agentDir }).map(file => file.path).filter(path => !leftOut.has(realPath(dirname(path))))
     : [];
   contextItems.push({ id: 'context:folder', type: 'context', name: 'AGENTS.md and CLAUDE.md', line: 'From the folder a run works in and the folders above it',
     from: cwd ?? '', paths: { ...blank(), context: folderFiles } });

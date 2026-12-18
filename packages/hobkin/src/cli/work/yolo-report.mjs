@@ -124,8 +124,7 @@ function changesBlock(project, { waits, changes }) {
 }
 
 // The latest reading of the monitoring after the merge's deploy says how it went, and with none yet, where its deploy stands.
-function deployedWords(merge, readings) {
-  const reading = readings.findLast(line => line.item === merge.item);
+function deployedWords(merge, reading) {
   if (!reading) return deployWords[merge.deploy];
   const saw = names => names.map(name => reading.after[name].saw).filter(Boolean).join(' ');
   if (reading.regressed.length) return `Problem after its deploy: ${saw(reading.regressed)}`;
@@ -133,19 +132,31 @@ function deployedWords(merge, readings) {
   return `It deployed and held for ${reading.after.minutes} minutes: ${saw(READINGS)}`;
 }
 
-function mergeLine(merge, readings) {
+function mergeLine(merge, readingByItem) {
   const what = `${kindWords[merge.kind]} rated ${merge.rate}, at ${merge.head.slice(0, SHORT_SHA)}`;
-  return `"${merge.title}": ${what}. ${deployedWords(merge, readings)}`;
+  return `"${merge.title}": ${what}. ${deployedWords(merge, readingByItem.get(merge.item))}`;
+}
+
+function lastReadingByItem(ledger) {
+  const map = new Map();
+  for (const line of ledger) {
+    if (line.after) map.set(line.item, line);
+  }
+  return map;
 }
 
 // Newest day first, and the newest merge first within it.
 function mergedBlock(name, ledger) {
-  const merges = ledger.filter(line => line.target).toReversed();
+  const merges = [];
+  const readingByItem = new Map();
+  for (const line of ledger) {
+    if (line.target) merges.push(line);
+    if (line.after) readingByItem.set(line.item, line);
+  }
   if (!merges.length) return `## Merged and deployed\n\nNothing has merged by itself on ${name} yet.`;
-
-  const readings = ledger.filter(line => line.after);
+  merges.reverse();
   const days = [...Map.groupBy(merges, merge => dayOf(merge.at))].map(([day, onDay]) => {
-    const lines = onDay.map(merge => mergeLine(merge, readings));
+    const lines = onDay.map(merge => mergeLine(merge, readingByItem));
     return `### ${day}\n\n${listed(lines)}`;
   });
   return `## Merged and deployed\n\n${days.join('\n\n')}`;
@@ -205,11 +216,11 @@ function changeFact({ item, models, why, setting, reviewHead, readiness }) {
 }
 
 // `held` is what the latest reading after its deploy showed: true when it held, false on a regression, null with no reading yet.
-function mergeFact(merge, readings) {
-  const reading = readings.findLast(line => line.item === merge.item);
+function mergeFact(merge, readingByItem) {
+  const reading = readingByItem.get(merge.item);
   const held = reading ? !reading.regressed.length : null;
   const { at, item, title, kind, rate, head } = merge;
-  return { at, item, title, kind: kindWords[kind], rate, head: head.slice(0, SHORT_SHA), deploy: deployedWords(merge, readings), held };
+  return { at, item, title, kind: kindWords[kind], rate, head: head.slice(0, SHORT_SHA), deploy: deployedWords(merge, reading), held };
 }
 
 /**
@@ -218,19 +229,31 @@ function mergeFact(merge, readings) {
  * `waits` says why nothing merges by itself anywhere while work mode is off or paused.
  */
 export function yoloStatus(root, now = Date.now()) {
-  const { view, changes } = oneRead(() => {
+  const { view, changes, mode } = oneRead(() => {
+    const mode = readMode(root);
     const view = yoloView(root);
-    return { view, changes: waitingChanges(root, view, now) };
+    return { view, changes: waitingChanges(root, view, now), mode };
   });
   const ledger = readLedger(root);
-  const readings = ledger.filter(line => line.after);
+  const readingByItem = lastReadingByItem(ledger);
+  const mergesBySlug = new Map();
+  for (const line of ledger) {
+    if (!line.target) continue;
+    let list = mergesBySlug.get(line.slug);
+    if (!list) {
+      list = [];
+      mergesBySlug.set(line.slug, list);
+    }
+    list.push(line);
+  }
+  const changesBySlug = Map.groupBy(changes, ({ slug }) => slug);
   const projects = view.projects.map(project => ({
     ...project,
-    changes: changes.filter(({ slug }) => slug === project.slug).map(changeFact),
-    merged: ledger.filter(line => line.slug === project.slug && line.target).toReversed().map(merge => mergeFact(merge, readings)),
+    changes: (changesBySlug.get(project.slug) ?? []).map(changeFact),
+    merged: (mergesBySlug.get(project.slug) ?? []).toReversed().map(merge => mergeFact(merge, readingByItem)),
   }));
   // Whether YOLO mode takes a change waiting on its pull request at all (`yolo-pulls.mjs`), so the window says what it does.
-  return { ...view, waits: whyWorkModeWaits(readMode(root), now), pullRequests: projects.some(({ rules }) => rules.mergePulls), projects };
+  return { ...view, waits: whyWorkModeWaits(mode, now), pullRequests: projects.some(({ rules }) => rules.mergePulls), projects };
 }
 
 /**
@@ -238,8 +261,9 @@ export function yoloStatus(root, now = Date.now()) {
  * switch being turned off; a project never turned on gets none. Called after the owner's pass and after a deploy's reading.
  */
 export function writeYoloReports(root, { slug = null, now = Date.now() } = {}) {
-  if (readMode(root).automaticYoloReports === false) return [];
-  const yolo = readYolo(root);
+  const mode = readMode(root);
+  if (mode.automaticYoloReports === false) return [];
+  const yolo = readYolo(root, mode);
   const before = readIndex(root);
   // The same survey and proof results serve every project and change. End the read before saving any report.
   const { projects, changes } = oneRead(() => {
@@ -251,7 +275,9 @@ export function writeYoloReports(root, { slug = null, now = Date.now() } = {}) {
   });
   if (!projects.length) return [];
   const ledger = readLedger(root);
-  const waits = whyWorkModeWaits(readMode(root), now);
+  const ledgerBySlug = Map.groupBy(ledger, line => line.slug);
+  const changesBySlug = Map.groupBy(changes, change => change.slug);
+  const waits = whyWorkModeWaits(mode, now);
   const handed = new Set(openDecisions(root).filter(decision => decision.handedAt).map(decision => decision.id));
   const at = new Date(now).toISOString();
   const written = [];
@@ -262,8 +288,8 @@ export function writeYoloReports(root, { slug = null, now = Date.now() } = {}) {
       yolo,
       waits: hold,
       handed,
-      changes: changes.filter(change => change.slug === project.slug),
-      ledger: ledger.filter(line => line.slug === project.slug),
+      changes: changesBySlug.get(project.slug) ?? [],
+      ledger: ledgerBySlug.get(project.slug) ?? [],
     };
     const body = reportText({ ...project, active }, facts);
     const digest = digestOf(body);

@@ -35,6 +35,28 @@ const bare = (line: string) => line.replace(/(?:\r\n|\r|\n)$/, '')
  * in order, as in pi-coder's `buildStructuredDiff`; what is left over is a plain delete or insert.
  */
 export function alignRows(base: string, head: string): AlignedRow[] {
+  if (base === '') {
+    const lines = terminatedLines(head)
+    const rows: AlignedRow[] = new Array(lines.length)
+    for (let i = 0; i < lines.length; i += 1) rows[i] = { kind: 'insert', newLine: i + 1, oldText: '', newText: bare(lines[i]!) }
+    return rows
+  }
+  if (head === '') {
+    const lines = terminatedLines(base)
+    const rows: AlignedRow[] = new Array(lines.length)
+    for (let i = 0; i < lines.length; i += 1) rows[i] = { kind: 'delete', oldLine: i + 1, oldText: bare(lines[i]!), newText: '' }
+    return rows
+  }
+  if (base === head) {
+    const lines = terminatedLines(base)
+    const rows: AlignedRow[] = new Array(lines.length)
+    for (let i = 0; i < lines.length; i += 1) {
+      const text = bare(lines[i]!)
+      rows[i] = { kind: 'equal', oldLine: i + 1, newLine: i + 1, oldText: text, newText: text }
+    }
+    return rows
+  }
+
   const rows: AlignedRow[] = []
   let oldLine = 1
   let newLine = 1
@@ -66,6 +88,20 @@ export function alignRows(base: string, head: string): AlignedRow[] {
     }
   }
   flush()
+  return rows
+}
+
+const alignedRowsByFile = new WeakMap<object, { base: string; head: string; rows: readonly AlignedRow[] }>()
+
+/**
+ * Memoized `alignRows` keyed by a file object (such as `CapturedFile`), validated against exact `base`/`head`
+ * string identity so callers sharing the same captured file avoid repeating Myers `diffArrays`.
+ */
+export function cachedAlignRows(file: object, base: string, head: string): readonly AlignedRow[] {
+  const cached = alignedRowsByFile.get(file)
+  if (cached && cached.base === base && cached.head === head) return cached.rows
+  const rows = alignRows(base, head)
+  alignedRowsByFile.set(file, { base, head, rows })
   return rows
 }
 

@@ -23,10 +23,11 @@ const trails = area => `_specs/ludicrous/trails/${area}`;
 
 class Refused extends Error {}
 
-const git = async (args, env = {}) => (await exec('git', args, {
+const gitRaw = async (args, env = {}) => (await exec('git', args, {
   env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env },
   maxBuffer: 64 * 1024 * 1024,
-})).stdout.trim();
+})).stdout;
+const git = async (args, env = {}) => (await gitRaw(args, env)).trim();
 const short = commit => commit.slice(0, 12);
 const literal = path => `:(literal)${path}`;
 const pause = () => new Promise(done => setTimeout(done, 5 + Math.random() * 40));
@@ -70,11 +71,25 @@ async function authorEnv() {
 
 /** The paths that are in the folder or at the head, since `git add` refuses one that is in neither. */
 async function present(paths, head) {
-  const kept = [];
+  const onDisk = new Set();
+  const missing = [];
   for (const path of paths) {
-    if (existsSync(path) || await git(['ls-tree', '-r', '--name-only', head, '--', literal(path)])) kept.push(path);
+    if (existsSync(path)) onDisk.add(path);
+    else missing.push(path);
   }
-  return kept;
+  if (!missing.length) return [...paths];
+  const listed = await gitRaw(['ls-tree', '-r', '--name-only', '-z', head, '--', ...missing.map(literal)]);
+  const tracked = listed ? listed.split('\0').filter(Boolean) : [];
+  const trackedSet = new Set(tracked);
+  const trackedDirs = new Set();
+  for (const file of tracked) {
+    let slash = file.indexOf('/');
+    while (slash !== -1) {
+      trackedDirs.add(file.slice(0, slash));
+      slash = file.indexOf('/', slash + 1);
+    }
+  }
+  return paths.filter(path => onDisk.has(path) || (path === '.' ? tracked.length > 0 : trackedSet.has(path) || trackedDirs.has(path)));
 }
 
 /** Puts the shared index right for what landed, so `git status` there shows only what is still not committed. Another agent may hold it. */
@@ -95,7 +110,8 @@ export async function land({ id, message, read, branch, area }) {
   const scratch = mkdtempSync(join(tmpdir(), 'ludicrous-land-'));
   try {
     for (let tries = 0; tries < MOST_TRIES; tries += 1) {
-      const head = await git(['rev-parse', '--verify', `refs/heads/${branch}^{commit}`]);
+      const [head, headTree] = (await git(['rev-parse', `refs/heads/${branch}^{commit}`, `refs/heads/${branch}^{tree}`])).split('\n');
+      if (!head || !headTree) throw Error(`Could not resolve branch ${branch}.`);
       const changed = head === read ? [] : (await git(['diff', '--name-only', read, head, '--', ...owned.map(literal)])).split('\n').filter(Boolean);
       if (changed.length) throw new Refused(changed.join(', '), { cause: { read, head, changed } });
 
@@ -104,7 +120,7 @@ export async function land({ id, message, read, branch, area }) {
       const paths = await present(owned, head);
       if (paths.length) await git(['add', '-A', '--', ...paths.map(literal)], index);
       const tree = await git(['write-tree'], index);
-      if (tree === await git(['rev-parse', `${head}^{tree}`])) return { landed: null, head };
+      if (tree === headTree) return { landed: null, head };
 
       const commit = await git(['commit-tree', tree, '-p', head, '-m', `${message.trim()}\n\nPacket: ${id === LEADER ? `${area} leader` : id}`], author);
       // The compare-and-swap: it moves only from the head this commit was made on.

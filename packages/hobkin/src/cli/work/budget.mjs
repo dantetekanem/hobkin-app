@@ -1,5 +1,5 @@
 import { lookTime } from './chat.mjs';
-import { dailyLimit, readItems, readProjects, tokenEvents, tokenLabel } from './store.mjs';
+import { dailyLimit, readItems, readProjects, tokenEventsFrozen, tokenLabel } from './store.mjs';
 
 const HOUR_MS = 3600000;
 // Any rolling hour may use a 12th of the day. A heavy real hour is 12 starts at about 550k each, or 6.6m, so at 100m a day
@@ -32,12 +32,45 @@ export const firstGuess = {
   do: { fresh: 1000000, cached: 2500000 },
 };
 
+// Derived per-version summaries for frozen `tokens.jsonl` arrays, built once per file version.
+const tokenSummaries = new WeakMap();
+
+function summaryOf(events) {
+  let summary = tokenSummaries.get(events);
+  if (summary) return summary;
+  const lastBySlug = new Map();
+  const firstDoByKey = new Map();
+  const realEvents = [];
+  const holdEvents = [];
+  for (const event of events) {
+    const atMs = timeOf(event);
+    const prev = lastBySlug.get(event.slug);
+    if (prev === undefined || atMs > prev) lastBySlug.set(event.slug, atMs);
+    if (event.lane === 'do') {
+      const key = event.item ? itemKey(event) : event;
+      const began = startOf(event);
+      const prevStart = firstDoByKey.get(key);
+      if (prevStart === undefined || began < prevStart) firstDoByKey.set(key, began);
+    }
+    if (!event.estimated && !event.usageIncomplete && event.tokens > 0) realEvents.push(event);
+    if (event.cleanupUnknown || event.childAdmissionHold || event.incompleteEvents || event.usageIncomplete) holdEvents.push(event);
+  }
+  summary = { lastBySlug, firstDoByKey, realEvents, holdEvents };
+  tokenSummaries.set(events, summary);
+  return summary;
+}
+
+/** Cached last-run timestamp by project slug from the frozen token log. */
+export function lastRunBySlug(root) {
+  return summaryOf(tokenEventsFrozen(root)).lastBySlug;
+}
+
 /** Real runs only. A guess for a pane nobody could measure must not teach the plan its own guess. */
 export function costHistory(root) {
+  const { realEvents } = summaryOf(tokenEventsFrozen(root));
+  if (!realEvents.length) return [];
   const levelOf = new Map(readProjects(root).map(({ slug, level }) => [slug, level]));
-  return tokenEvents(root)
-    .filter(event => !event.estimated && !event.usageIncomplete && event.tokens > 0)
-    .map(({ kind, lane, level, slug, tokens, cached }) => ({ kind: kind ?? lane, level: level ?? levelOf.get(slug), tokens, cached }));
+  return realEvents.map(({ kind, lane, level, slug, tokens, cached }) => ({ kind: kind ?? lane, level: level ?? levelOf.get(slug), tokens, cached }));
 }
 
 const upperQuartile = values => values.toSorted((left, right) => left - right)[Math.floor(values.length * 0.75)];
@@ -88,15 +121,16 @@ const itemKey = ({ slug, item }) => `${slug}:${item}`;
  * When each item's first run began, ended or running, keyed by `slug:item`, so the keys are the items that ever ran. A record from before runs
  * named their item is keyed by the record itself, a run of its own. A run going now leaves its record only as it ends, so nothing is counted twice.
  */
-function firstRuns(events, running, now) {
-  const first = new Map();
-  const keyOf = run => (run.item ? itemKey(run) : run);
-  const begin = (key, time) => first.set(key, Math.min(first.get(key) ?? Infinity, time));
-  for (const event of events) {
-    if (event.lane === 'do') begin(keyOf(event), startOf(event));
-  }
+function firstRuns(firstDoByKey, running, now) {
+  const hasRunningDo = running.some(run => run.lane === 'do');
+  if (!hasRunningDo) return firstDoByKey;
+  const first = new Map(firstDoByKey);
   for (const run of running) {
-    if (run.lane === 'do') begin(keyOf(run), Date.parse(run.startedAt) || now);
+    if (run.lane !== 'do') continue;
+    const key = run.item ? itemKey(run) : run;
+    const began = Date.parse(run.startedAt) || now;
+    const prev = first.get(key);
+    if (prev === undefined || began < prev) first.set(key, began);
   }
   return first;
 }
@@ -112,9 +146,30 @@ function changesOn(root, first, isToday) {
     if (!kinds.has(slug)) kinds.set(slug, new Map(readItems(root, slug).map(item => [item.id, item.kind])));
     return kinds.get(slug).get(id);
   };
-  // A run that names no item counts as a change of its own.
-  const isNewChange = key => typeof key !== 'string' || kindOf(key) !== 'pr-fix';
-  return [...first].filter(([key, time]) => isToday(time) && isNewChange(key)).length;
+  let count = 0;
+  for (const [key, time] of first) {
+    if (!isToday(time)) continue;
+    // A run that names no item counts as a change of its own.
+    if (typeof key !== 'string' || kindOf(key) !== 'pr-fix') count += 1;
+  }
+  return count;
+}
+
+function hasHelperHold(list, now, isToday) {
+  for (const event of list) {
+    if (event.cleanupUnknown || event.childAdmissionHold) return true;
+    const incomplete = event.incompleteEvents;
+    if (incomplete) {
+      for (const at of Object.values(incomplete)) {
+        const ms = Date.parse(at);
+        if (isToday(ms) || now - ms < HOUR_MS) return true;
+      }
+    } else if (event.usageIncomplete) {
+      const ms = timeOf(event);
+      if (isToday(ms) || now - ms < HOUR_MS) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -124,29 +179,51 @@ function changesOn(root, first, isToday) {
  */
 export function budgetFor(root, mode, now, running = []) {
   const limit = dailyLimit(mode, now);
-  const events = tokenEvents(root);
+  const events = tokenEventsFrozen(root);
+  const { firstDoByKey, holdEvents } = summaryOf(events);
   const isToday = onDayOf(now);
-  const today = events.filter(event => isToday(timeOf(event)));
-  const hour = events.filter(event => now - timeOf(event) < HOUR_MS);
-  const spending = totalOf(running, 'tokens');
-  const firstRunAt = firstRuns(events, running, now);
-  const reserved = running.reduce((sum, run) => sum
-    + Math.max(0, (run.estimate?.fresh ?? 0) - (run.meter?.tokens ?? run.tokens ?? 0))
-    + (run.childReserved ?? 0), 0);
+  let todayTokens = 0;
+  let todayCached = 0;
+  let maxRuns = 0;
+  let hourTokens = 0;
+  const hour = [];
+  for (const event of events) {
+    const atMs = timeOf(event);
+    if (isToday(atMs)) {
+      todayTokens += event.tokens ?? 0;
+      todayCached += event.cached ?? 0;
+      if (event.level === 'max') maxRuns += 1;
+    }
+    if (now - atMs < HOUR_MS) {
+      hour.push(event);
+      hourTokens += event.tokens ?? 0;
+    }
+  }
+  let spending = 0;
+  let runningCached = 0;
+  let reserved = 0;
+  for (const run of running) {
+    spending += run.tokens ?? 0;
+    runningCached += run.cached ?? 0;
+    reserved += Math.max(0, (run.estimate?.fresh ?? 0) - (run.meter?.tokens ?? run.tokens ?? 0)) + (run.childReserved ?? 0);
+  }
+  const firstRunAt = firstRuns(firstDoByKey, running, now);
+  const ran = new Set();
+  for (const key of firstRunAt.keys()) {
+    if (typeof key === 'string') ran.add(key);
+  }
   return {
     limit,
-    used: totalOf(today, 'tokens') + spending,
-    cached: totalOf(today, 'cached') + totalOf(running, 'cached'),
-    maxRuns: today.filter(event => event.level === 'max').length,
+    used: todayTokens + spending,
+    cached: todayCached + runningCached,
+    maxRuns,
     changes: changesOn(root, firstRunAt, isToday),
-    ran: new Set([...firstRunAt.keys()].filter(key => typeof key === 'string')),
+    ran,
     hourShare: limit / HOURS_OF_WORK,
-    hourUsed: totalOf(hour, 'tokens') + spending,
+    hourUsed: hourTokens + spending,
     hourEvents: hour,
     reserved,
-    helperHold: [...running, ...events].some(event => event.cleanupUnknown || event.childAdmissionHold
-      || Object.values(event.incompleteEvents ?? (event.usageIncomplete ? { parent: event.at } : {}))
-        .some(at => sameDay(at, now) || now - Date.parse(at) < HOUR_MS)),
+    helperHold: hasHelperHold(running, now, isToday) || hasHelperHold(holdEvents, now, isToday),
   };
 }
 
@@ -172,9 +249,10 @@ export const dayLine = ({ used, limit }) => `Paused for today: ${tokenLabel(used
 export const hourShareOf = limit => limit / HOURS_OF_WORK;
 
 /** A start counts while it is inside its priority's window. One for a priority with no budget never counts. */
-const stillCounts = now => ({ at, priority }) => {
-  const withinMs = startBudgets[priority]?.withinMs ?? 0;
-  return now - Date.parse(at) < withinMs;
+const startTimeOf = start => (typeof start.atMs === 'number' ? start.atMs : Date.parse(start.at));
+const stillCounts = now => start => {
+  const withinMs = startBudgets[start.priority]?.withinMs ?? 0;
+  return now - startTimeOf(start) < withinMs;
 };
 
 function spentWords(priority, { runs, period }) {
@@ -184,10 +262,12 @@ function spentWords(priority, { runs, period }) {
 
 /** The priorities that have had all their runs inside their window at `now`, each with the words a row of theirs waits on. */
 export function outOfStarts(starts, now) {
-  const counting = starts.filter(stillCounts(now));
   const spent = {};
   for (const [priority, budget] of Object.entries(startBudgets)) {
-    const had = counting.filter(start => start.priority === priority).length;
+    let had = 0;
+    for (const start of starts) {
+      if (start.priority === priority && now - startTimeOf(start) < budget.withinMs) had += 1;
+    }
     if (had >= budget.runs) spent[priority] = spentWords(priority, budget);
   }
   return spent;

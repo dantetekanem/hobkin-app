@@ -1,5 +1,5 @@
 import { detailOrder } from './attention.ts'
-import { alignRows, changedRanges, countChanges, type ChangeRange } from './diff.ts'
+import { cachedAlignRows, changedRanges, countChanges, type ChangeRange } from './diff.ts'
 import { sha256 } from './sha256.ts'
 import { SIZE_LIMIT, type FileStatus } from './types.ts'
 
@@ -102,7 +102,7 @@ export async function captureChange(reader: ChangeReader, base: string, head: st
 
   for (const file of files) {
     if (file.binary || file.skipped) continue
-    const rows = alignRows(file.base ?? '', file.head ?? '')
+    const rows = cachedAlignRows(file, file.base ?? '', file.head ?? '')
     Object.assign(file, countChanges(rows))
     changes.push(...changedRanges(file.id, rows))
   }

@@ -376,15 +376,14 @@ function scoringOf(entry: ReadyRow): HobkinScoring | null {
  * The layer a stacked change waits for, in words: hobkin lands a stack bottom first and refuses a layer while the one
  * under it has not landed (060-make-it-a-stack). Null for a change that waits for no layer.
  */
-function layerItWaitsFor(entry: ReadyRow): string | null {
+function layerItWaitsFor(entry: ReadyRow, place?: StackPlace): string | null {
   if (entry.gap !== 'stacked') return null
 
-  const place = stackOf(entry.stack)
-  return place ? `layer ${place.layer - 1} of its stack` : 'the layer under it'
+  const resolved = place !== undefined ? place : stackOf(entry.stack)
+  return resolved ? `layer ${resolved.layer - 1} of its stack` : 'the layer under it'
 }
 
-function mergeLine(entry: ReadyRow): string {
-  const waitsFor = layerItWaitsFor(entry)
+function mergeLine(entry: ReadyRow, waitsFor: string | null): string {
   if (waitsFor) return `It cannot merge until ${waitsFor} has landed.`
 
   const { branch, size, pr, conflict, behind } = entry
@@ -402,16 +401,16 @@ function mergeWords(entry: ReadyRow): string {
 }
 
 /** Merge first, its review first when a review rated this commit risky, and an agent to rebase it instead of a merge when it conflicts. */
-function choicesOf(entry: ReadyRow): FinishedChange['choices'] {
+function choicesOf(entry: ReadyRow, landing: ChangeChoice, waitsFor: string | null): FinishedChange['choices'] {
   const choice = (value: ChangeChoice, label: string) => ({ value, label })
   const diff = choice('diff', 'Show the diff')
-  const merge = choice(landingWay(entry), mergeWords(entry))
   const opens = entry.pr ? [choice('open', 'Open the PR in the browser')] : []
   const review = choice('review', rated(entry) ? 'Review it again' : 'Get it reviewed')
   const cancel = choice('decline', 'Cancel it')
   // A layer that waits for the one under it can be read, reviewed and cancelled, and has no yes of its own yet.
-  if (layerItWaitsFor(entry)) return [diff, ...opens, review, cancel]
+  if (waitsFor) return [diff, ...opens, review, cancel]
   if (entry.conflict) return [choice('rebase', 'Have an agent rebase it'), diff, ...opens, review, cancel]
+  const merge = choice(landing, mergeWords(entry))
   return risky(entry) ? [review, diff, ...opens, merge, cancel] : [merge, diff, ...opens, review, cancel]
 }
 
@@ -419,8 +418,7 @@ function choicesOf(entry: ReadyRow): FinishedChange['choices'] {
  * Why a change is in its group. For one that needs the user, the first thing that stands in the way of one yes,
  * in the order hobkin checks them (`oneYesCarries` in `src/cli/work/groups.mjs`), in its own words where it has them.
  */
-function reasonOf(entry: ReadyRow, group: GroupName): string {
-  const waitsFor = layerItWaitsFor(entry)
+function reasonOf(entry: ReadyRow, group: GroupName, waitsFor: string | null): string {
   if (waitsFor) return sentence(`${waitsFor} lands first`)
   if (group === 'merge') return groupWords.merge.why(1)
   if (group === 'refresh') return `${count(entry.behind ?? 0, 'commit')} behind its base, so an agent brings it up to date first.`
@@ -459,6 +457,8 @@ function stackOf(value: unknown): StackPlace | undefined {
 
 export function changeOf(entry: ReadyRow, group: GroupName): FinishedChange {
   const stack = stackOf(entry.stack)
+  const waitsFor = layerItWaitsFor(entry, stack)
+  const landing = landingWay(entry)
   const size = entry.size ? { lines: entry.size.additions + entry.size.deletions, files: entry.size.files } : null
   return {
     key: `${entry.slug}:${entry.item}`,
@@ -474,8 +474,8 @@ export function changeOf(entry: ReadyRow, group: GroupName): FinishedChange {
     about: cardLine(entry.about ?? entry.summary),
     proof: cardLine(entry.proof, LONGEST_PROOF),
     review: reviewLine(entry),
-    yes: mergeLine(entry),
-    reason: reasonOf(entry, group),
+    yes: mergeLine(entry, waitsFor),
+    reason: reasonOf(entry, group, waitsFor),
     safety: entry.safety ? { grade: entry.safety.grade, rating: entry.safety.rating, stale: Boolean(entry.safety.stale) } : null,
     scores: scoreLine(entry),
     scoring: scoringOf(entry),
@@ -487,15 +487,16 @@ export function changeOf(entry: ReadyRow, group: GroupName): FinishedChange {
     size,
     behind: entry.behind ?? 0,
     conflict: entry.conflict ?? null,
-    landing: landingWay(entry),
-    choices: choicesOf(entry),
+    landing,
+    choices: choicesOf(entry, landing, waitsFor),
   }
 }
 
 /** The kinds of finished work that ask for a yes. */
-const asksForAYes = ({ gap = 'land' }: ReadyRow) => !['unlanded', 'elsewhere', 'yours'].includes(gap)
+const asksForAYes = ({ gap = 'land' }: ReadyRow) => gap !== 'unlanded' && gap !== 'elsewhere' && gap !== 'yours'
+const GRADE_ORDER = new Map<string, number>(grades.map((grade, index) => [grade, index]))
 /** The most urgent first. The sort is stable, so rows of one grade keep the order that puts the easiest yes first. */
-const urgency = ({ grade }: ReadyRow) => (grades.includes(grade ?? '') ? grades.indexOf(grade!) : grades.length)
+const urgency = ({ grade }: ReadyRow) => (grade ? (GRADE_ORDER.get(grade) ?? grades.length) : grades.length)
 
 /** Finished work in hobkin's groups: what merges as it is, what refreshes first, and what needs the user. */
 function finishedFrom(rows: readonly ReadyRow[]): FinishedGroup[] {
@@ -620,13 +621,24 @@ const projectOf = (project: ProjectStatus): WorkProject => ({
  * proposals in the order the look ranked them, then the ones left alone. Each sort keeps the order of equals.
  */
 function projectsFrom(projects: readonly ProjectStatus[]): WorkProject[] {
-  const inState = (state: ProjectState) => projects.filter((project) => project.state === state)
-  return [
-    ...inState('chosen').toSorted(byPriority),
-    ...inState('proposed').toSorted(byRank),
-    ...inState('skipped'),
-    ...inState('dropped'),
-  ].map(projectOf)
+  const chosen: ProjectStatus[] = []
+  const proposed: ProjectStatus[] = []
+  const skipped: ProjectStatus[] = []
+  const dropped: ProjectStatus[] = []
+  for (let i = 0; i < projects.length; i++) {
+    const project = projects[i]!
+    if (project.state === 'chosen') chosen.push(project)
+    else if (project.state === 'proposed') proposed.push(project)
+    else if (project.state === 'skipped') skipped.push(project)
+    else if (project.state === 'dropped') dropped.push(project)
+  }
+  chosen.sort(byPriority)
+  proposed.sort(byRank)
+  const out: WorkProject[] = []
+  for (const list of [chosen, proposed, skipped, dropped]) {
+    for (let i = 0; i < list.length; i++) out.push(projectOf(list[i]!))
+  }
+  return out
 }
 
 /**

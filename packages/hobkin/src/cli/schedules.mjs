@@ -334,8 +334,9 @@ function parseRoutine(path, cadence) {
 export function loadSchedules(root) {
   const schedules = [];
   const errors = [];
+  const base = routinesFolder(root);
   for (const cadence of [...cadences, 'compatibility']) {
-    const directory = join(routinesFolder(root), cadence);
+    const directory = join(base, cadence);
     let entries;
     try {
       if (!lstatSync(directory).isDirectory()) throw Error('recurrence path must be a real directory');
@@ -362,13 +363,17 @@ export function loadSchedules(root) {
     errors.push({ path: schedule.path, message: `duplicate routine id: ${schedule.id}` });
     return false;
   });
-  const groups = valid.some(item => item.cadence === 'compatibility') ? [...cadences, 'compatibility'] : cadences;
+  const tally = { daily: 0, weekly: 0, monthly: 0, once: 0, annual: 0, compatibility: 0 };
+  for (const item of valid) tally[item.cadence] += 1;
+  const counts = {};
+  for (const cadence of cadences) {
+    if (cadence === 'annual' && tally.annual === 0) continue;
+    counts[cadence] = tally[cadence];
+  }
+  if (tally.compatibility > 0) counts.compatibility = tally.compatibility;
   return {
     schedules: valid,
     errors,
-    counts: Object.fromEntries(groups.filter(key => key !== 'annual' || valid.some(item => item.cadence === key)).map(cadence => [
-      cadence,
-      valid.filter(item => item.cadence === cadence).length,
-    ])),
+    counts,
   };
 }

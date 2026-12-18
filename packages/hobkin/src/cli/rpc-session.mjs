@@ -150,9 +150,9 @@ export class PiRpcSession {
   }
 
   /** One serialized pass so a slow reply can never overwrite a newer one. */
-  pull() {
+  pull({ state: initialState } = {}) {
     const run = (this.syncing ?? Promise.resolve()).then(async () => {
-      const state = await this.child.request('get_state');
+      const state = initialState ?? await this.child.request('get_state');
       this.absorb(state);
       if (!state.isStreaming) this.messages = (await this.child.request('get_messages')).messages;
       this.stats = await this.child.request('get_session_stats').catch(unavailable);
@@ -345,8 +345,13 @@ export class PiRpcSession {
   async modelCatalog() {
     if (this.child.metadata) await this.child.metadata(true);
     const { models } = await this.child.request('get_available_models');
+    const byKey = new Map();
+    for (const model of models) {
+      const key = `${model.provider}\0${model.id}`;
+      if (!byKey.has(key)) byKey.set(key, model);
+    }
     return {
-      getModel: (provider, id) => models.find(model => model.provider === provider && model.id === id),
+      getModel: (provider, id) => byKey.get(`${provider}\0${id}`),
       getAvailable: () => models,
     };
   }
@@ -544,7 +549,7 @@ export async function openRpcSession(
       throw Error('The Hobkin client extension did not activate.');
     }
     session.absorb(state);
-    await wait(session.pull());
+    await wait(session.pull({ state }));
     startup?.signal.throwIfAborted();
     session.captureBrowserGuidance(bootstrapped);
     return session;

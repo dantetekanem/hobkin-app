@@ -2,6 +2,8 @@ import { FEED_STEPS, type ActivityEntry, type JobActivity } from '#shared/protoc
 import type { WireSnapshot } from '#shared/protocol/snapshot.ts'
 import { tasksOf, isTaskTool, titleOf } from '../../ui/src/features/agent-activity/tasks.ts'
 
+const HOBKIN_TURN_KEY = /^hobkin:([a-f0-9]{8}):(\d+)$/
+
 /** Same retained activity and oldest-to-newest turn order as TaskList. Never asks a process for more history. */
 export function agentTaskRows(snapshot: Pick<WireSnapshot, 'hobkins'> & Partial<Pick<WireSnapshot, 'mainActivity' | 'jobActivity'>>, id: string) {
   const lists: (readonly ActivityEntry[])[] = []
@@ -11,11 +13,12 @@ export function agentTaskRows(snapshot: Pick<WireSnapshot, 'hobkins'> & Partial<
     lists.push(snapshot.mainActivity)
   } else if (id.startsWith('durable:')) {
     const durable = snapshot.hobkins?.find(row => `durable:${row.id}` === id)
+    if (!durable) return null
     const turns = Object.entries(jobs ?? {}).flatMap(([job, entries]) => {
-      const match = /^hobkin:([a-f0-9]{8}):(\d+)$/.exec(job)
-      return match?.[1] === durable?.id ? [{ job, n: Number(match![2]), entries }] : []
+      const match = HOBKIN_TURN_KEY.exec(job)
+      return match?.[1] === durable.id ? [{ job, n: Number(match[2]), entries }] : []
     }).sort((a, b) => a.n - b.n)
-    if (!turns.length || !durable || durable.run && turns.at(-1)?.job !== durable.run) return null
+    if (!turns.length || durable.run && turns.at(-1)?.job !== durable.run) return null
     // A durable board spans turns. When prior turns are known but no longer retained, do not call the suffix a board.
     if (typeof durable.turns === 'number' && (turns.length !== durable.turns || turns.some((turn, index) => turn.n !== index + 1))) return null
     for (const turn of turns) lists.push(turn.entries)

@@ -21,7 +21,22 @@ export async function loadHostAppearance(root: string, onChange: () => void, log
   return appearance
 }
 
+const requestCache = new WeakMap<
+  Appearance,
+  { state: AppearanceRequest; border: string | undefined; borderStrong: string | undefined; value: AppearanceRequest }
+>()
+
 /** The file's validated optional colors join the existing appearance receipt, never raw CSS. */
 export function appearanceRequest(appearance: Appearance): AppearanceRequest | null {
-  return appearance.state && { ...appearance.state, border: appearance.style?.border, borderStrong: appearance.style?.borderStrong }
+  const state = appearance.state
+  if (!state) return null
+  const border = appearance.style?.border
+  const borderStrong = appearance.style?.borderStrong
+  const cached = requestCache.get(appearance)
+  if (cached && cached.state === state && cached.border === border && cached.borderStrong === borderStrong) {
+    return cached.value
+  }
+  const value: AppearanceRequest = { ...state, border, borderStrong }
+  requestCache.set(appearance, { state, border, borderStrong, value })
+  return value
 }

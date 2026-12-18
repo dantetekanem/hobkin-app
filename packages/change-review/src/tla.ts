@@ -7,31 +7,45 @@ import type { ModelCheck } from './types.ts'
 
 const fileOf = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path
 
+const hasPath = (collection: readonly string[] | ReadonlySet<string>, target: string): boolean =>
+  collection instanceof Set ? collection.has(target) : (collection as readonly string[]).includes(target)
+
 /** A TLA+ model, or a model's config: a `.tla` file, or a `.cfg` beside a `.tla` of its name or under a `tla/` folder. */
-export function isModelFile(path: string, paths: readonly string[]): boolean {
+export function isModelFile(path: string, paths: readonly string[] | ReadonlySet<string>): boolean {
   if (path.endsWith('.tla')) return true
   if (!path.endsWith('.cfg')) return false
-  return paths.includes(path.replace(/\.cfg$/, '.tla')) || /(^|\/)tla\//.test(path)
+  return hasPath(paths, path.replace(/\.cfg$/, '.tla')) || /(^|\/)tla\//.test(path)
 }
 
 /** The change is TLA+ models and their configs, and nothing else. */
 export function changesOnlyModels(paths: readonly string[], specs: readonly string[] = []): boolean {
-  const known = [...paths, ...specs]
-  return paths.some((path) => isModelFile(path, known)) && paths.every((path) =>
-    isModelFile(path, known) || /\.mdx?$/i.test(path) || isModelCompanion(path, known))
+  const known = new Set<string>(paths)
+  for (const spec of specs) known.add(spec)
+  let hasModel = false
+  for (const path of paths) {
+    if (isModelFile(path, known)) {
+      hasModel = true
+      continue
+    }
+    if (!/\.mdx?$/i.test(path) && !isModelCompanion(path, known)) return false
+  }
+  return hasModel
 }
 
-export function isModelCompanion(path: string, known: readonly string[]): boolean {
-  return path.endsWith('.checks') && known.includes(path.replace(/\.checks$/, '.tla'))
+export function isModelCompanion(path: string, known: readonly string[] | ReadonlySet<string>): boolean {
+  return path.endsWith('.checks') && hasPath(known, path.replace(/\.checks$/, '.tla'))
 }
 
 export async function modelPairs(paths: readonly string[], exists: (path: string) => Promise<boolean>) {
-  const pairs: { spec: string; cfg: string }[] = []
-  for (const spec of modelsOf(paths)) {
-    const cfg = spec.replace(/\.tla$/, '.cfg')
-    if (await exists(spec) && await exists(cfg)) pairs.push({ spec, cfg })
-  }
-  return pairs
+  const specs = modelsOf(paths)
+  const checked = await Promise.all(
+    specs.map(async (spec) => {
+      if (!(await exists(spec))) return null
+      const cfg = spec.replace(/\.tla$/, '.cfg')
+      return (await exists(cfg)) ? { spec, cfg } : null
+    }),
+  )
+  return checked.filter((pair): pair is { spec: string; cfg: string } => pair !== null)
 }
 
 /** Where a model's check stands at this commit, in a sentence: it holds, it fails and must pass, or it was not run. */

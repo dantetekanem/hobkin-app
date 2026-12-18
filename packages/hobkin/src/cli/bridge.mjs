@@ -13,11 +13,9 @@ export async function callBridge(ctx, request, signal) {
   return reply.result;
 }
 
-/** Host side. A request can only run a tool the host registered, under that tool's own validation. */
-export async function serveBridge(placeholder, { tools, memory, memories = () => '', directions, decided, persona = () => 'Normal' }, signal) {
+/** Host side on an already-parsed bridge payload. */
+export async function serveBridgeParsed(request, { tools, memory, memories = () => '', directions, decided, persona = () => 'Normal' }, signal) {
   try {
-    if (typeof placeholder !== 'string' || Buffer.byteLength(placeholder) > MAX_REQUEST_BYTES) throw Error('Invalid bridge request.');
-    const request = JSON.parse(placeholder);
     if (request?.op === 'persona') return { ok: true, result: persona() };
     if (request?.op === 'memory') return { ok: true, result: memory() };
     // hobkin's memories as an index for the prompt (057-shared-memory), empty when there are none.
@@ -30,6 +28,16 @@ export async function serveBridge(placeholder, { tools, memory, memories = () =>
       throw Error('Invalid bridge request.');
     }
     return { ok: true, result: await tools[request.name].execute(request.id, request.params, signal) };
+  } catch (error) {
+    return { ok: false, error: String(error?.message ?? error) };
+  }
+}
+
+/** Host side. A request can only run a tool the host registered, under that tool's own validation. */
+export async function serveBridge(placeholder, deps, signal) {
+  try {
+    if (typeof placeholder !== 'string' || Buffer.byteLength(placeholder) > MAX_REQUEST_BYTES) throw Error('Invalid bridge request.');
+    return await serveBridgeParsed(JSON.parse(placeholder), deps, signal);
   } catch (error) {
     return { ok: false, error: String(error?.message ?? error) };
   }

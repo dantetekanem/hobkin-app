@@ -28,14 +28,17 @@ export function sanitizeCommandOutput(text, { maxLines = 12, maxChars = 1200 } =
   return joined.length > maxChars ? `${joined.slice(0, maxChars - 1)}…` : joined;
 }
 
+const isMacConsoleUnlocked = consoleText => {
+  const text = String(consoleText ?? '');
+  return /"kCGSSessionOnConsoleKey"\s*=\s*Yes\b/.test(text) && !/"CGSSessionScreenIsLocked"\s*=\s*Yes\b/.test(text);
+};
+
 /**
  * Pure parser for macOS `ioreg -n Root -d1` (console/screen-lock state) and `ioreg -c IOHIDSystem` (HID idle time).
  * Returns true only when the session is on console, unlocked, and had input within `idleLimitMs`.
  */
 export function parseMacUserActivity(consoleText, hidText, idleLimitMs = PRESENT_MS) {
-  const onConsole = /"kCGSSessionOnConsoleKey"\s*=\s*Yes\b/.test(String(consoleText ?? ''));
-  const locked = /"CGSSessionScreenIsLocked"\s*=\s*Yes\b/.test(String(consoleText ?? ''));
-  if (!onConsole || locked) return false;
+  if (!isMacConsoleUnlocked(consoleText)) return false;
   const match = String(hidText ?? '').match(/"HIDIdleTime"\s*=\s*(\d+)/);
   if (!match) return false;
   const idleMs = Number(match[1]) / 1e6;
@@ -55,6 +58,10 @@ function createMacActivityProbe() {
         timeout: 2000,
         stdio: ['ignore', 'pipe', 'ignore'],
       });
+      if (!isMacConsoleUnlocked(consoleText)) {
+        lastActive = false;
+        return lastActive;
+      }
       const hidText = execFileSync('/usr/sbin/ioreg', ['-c', 'IOHIDSystem'], {
         encoding: 'utf8',
         timeout: 2000,

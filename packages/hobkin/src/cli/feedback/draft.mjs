@@ -49,11 +49,22 @@ const KIND_WITH_COLON = /^(bug|crash|template|idea):\s*([\s\S]*)$/i;
  * credentials in a URL, and absolute paths under a home folder, which name the person. It is best effort, so the
  * preview says so and the user reads the exact bytes before they go.
  */
+let cachedHome = null;
+let cachedHomePattern = null;
+
+function homePattern(home) {
+  if (home !== cachedHome) {
+    cachedHome = home;
+    cachedHomePattern = new RegExp(`${escaped(home)}(?=/|\\b|$)`, 'g');
+  }
+  return cachedHomePattern;
+}
+
 export function redact(text, { home = homedir() } = {}) {
   let result = String(text);
   for (const [pattern, replacement] of SECRET_PATTERNS) result = result.replace(pattern, replacement);
 
-  if (home && home !== '/') result = result.replace(new RegExp(`${escaped(home)}(?=/|\\b|$)`, 'g'), '~');
+  if (home && home !== '/') result = result.replace(homePattern(home), '~');
   return result.replace(ANY_HOME, '~');
 }
 

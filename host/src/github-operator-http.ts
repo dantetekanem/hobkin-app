@@ -87,9 +87,15 @@ export function githubOperatorHttp(token: string, capture: () => GitHubOperatorS
         throw Error('Stale GitHub seat')
       }
     }
+    const githubSlice = () => (typeof seat.integrations.slice === 'function' ? seat.integrations.slice('github') : seat.integrations.slices().github)
     const loginOf = () => {
-      const slice = seat.integrations.slices().github as { login?: string | null; connection?: string } | undefined
-      return { login: slice?.login ?? null, connection: slice?.connection ?? 'unknown' }
+      const slice = githubSlice() as { login?: string | null } | undefined
+      return slice?.login ?? null
+    }
+    const accountSwitched = (beforeLogin: string | null) => {
+      if (!beforeLogin) return false
+      const afterLogin = loginOf()
+      return Boolean(afterLogin && beforeLogin !== afterLogin)
     }
     const githubRunning = () => seat.integrations.catalog().some(item => item.id === 'github' && item.running)
 
@@ -117,13 +123,13 @@ export function githubOperatorHttp(token: string, capture: () => GitHubOperatorS
         try {
           guard()
           if (!githubRunning()) { refuse('unavailable'); return }
-          const beforeAccount = loginOf()
+          const beforeLogin = parsed.action === 'issue' && (parsed.op === 'open' || parsed.preview) ? null : loginOf()
           if (parsed.action === 'refresh') {
             const res = await runCommand(seat.integrations.handlers(), 'github.refresh', {}, seat.integrations.hooks('window'))
             guard()
             if (!res.ok) { refuse('unavailable'); return }
-            const after = seat.integrations.slices().github as { connection?: string; refreshedAt?: string | null; login?: string | null; error?: string | null } | undefined
-            if (beforeAccount.login && after?.login && beforeAccount.login !== after.login) { refuse('stale'); return }
+            const after = githubSlice() as { connection?: string; refreshedAt?: string | null; login?: string | null; error?: string | null } | undefined
+            if (beforeLogin && after?.login && beforeLogin !== after.login) { refuse('stale'); return }
             reply(200, { ok: true, home: seat.home, action: 'refresh', connection: after?.connection ?? 'unknown', refreshedAt: after?.refreshedAt ?? null, error: after?.error ?? null })
             return
           }
@@ -134,7 +140,7 @@ export function githubOperatorHttp(token: string, capture: () => GitHubOperatorS
             const data = read.data as { connection: string; pull?: { repo: string; number: number; head: string; url: string | null; reviewId: string | null; ai: string; aiOnly: boolean; reviewHead: string | null } }
             const pull = data.pull
             if (data.connection !== 'connected' || !pull || pull.head !== parsed.head || pull.repo.toLowerCase() !== parsed.repo.toLowerCase() || pull.number !== parsed.number) { refuse('not-found'); return }
-            if (beforeAccount.login && loginOf().login && beforeAccount.login !== loginOf().login) { refuse('stale'); return }
+            if (accountSwitched(beforeLogin)) { refuse('stale'); return }
             if (parsed.op === 'open') {
               if (!pull.url) { refuse('unavailable'); return }
               reply(200, { ok: true, home: seat.home, action: 'pull', op: 'open', status: 'handoff', repo: pull.repo, number: pull.number, head: pull.head, url: pull.url })
@@ -190,7 +196,7 @@ export function githubOperatorHttp(token: string, capture: () => GitHubOperatorS
             const approved = await confirm(`Queue GitHub issue ${issue.repo}#${issue.number} in Work?`, stop.signal)
             guard()
             if (!approved) { refuse('cancelled'); return }
-            if (beforeAccount.login && loginOf().login && beforeAccount.login !== loginOf().login) { refuse('stale'); return }
+            if (accountSwitched(beforeLogin)) { refuse('stale'); return }
             const againCheck = await readIssue()
             if (!againCheck.ok || !againCheck.issue.actions.includes('add')) { refuse('stale'); return }
             const added = await runCommand(seat.integrations.handlers(), 'github.issue.add', { repo: issue.repo, number: issue.number }, seat.integrations.hooks('window'))
@@ -210,7 +216,7 @@ export function githubOperatorHttp(token: string, capture: () => GitHubOperatorS
             const approved = await confirm(`Queue a follow-up Work item for ${issue.repo}#${issue.number}?`, stop.signal)
             guard()
             if (!approved) { refuse('cancelled'); return }
-            if (beforeAccount.login && loginOf().login && beforeAccount.login !== loginOf().login) { refuse('stale'); return }
+            if (accountSwitched(beforeLogin)) { refuse('stale'); return }
             const againCheck = await readIssue()
             if (!againCheck.ok || !againCheck.issue.actions.includes('again')) { refuse('stale'); return }
             const added = await runCommand(seat.integrations.handlers(), 'github.issue.add', { repo: issue.repo, number: issue.number, again: true }, seat.integrations.hooks('window'))
@@ -233,7 +239,7 @@ export function githubOperatorHttp(token: string, capture: () => GitHubOperatorS
           const approved = await confirm(prompt, stop.signal)
           guard()
           if (!approved) { refuse('cancelled'); return }
-          if (beforeAccount.login && loginOf().login && beforeAccount.login !== loginOf().login) { refuse('stale'); return }
+          if (accountSwitched(beforeLogin)) { refuse('stale'); return }
           const recheck = await readIssue()
           if (!recheck.ok) { refuse('stale'); return }
           const closed = await runCommand(seat.integrations.handlers(), 'github.issue.close', { repo: issue.repo, number: issue.number, reason: closeReason }, seat.integrations.hooks('window'))

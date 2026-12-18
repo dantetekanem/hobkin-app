@@ -2,6 +2,7 @@ import { appendFileSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, 
 import { join } from 'node:path';
 import { runEstimate, runTokenCount } from './usage.mjs';
 import { userDay } from './desk.mjs';
+import { readVersioned } from './file-version.mjs';
 import { reportTriage } from './reports.mjs';
 import { usageLimitIn } from './work/usage.mjs';
 
@@ -21,13 +22,20 @@ function keepNewestMonths(folder) {
  * Facts only: ids, counts, durations, statuses, tones, moods, routine ids, project slugs and item ids. Nothing an agent or a person wrote.
  */
 export function recordEvent(root, type, facts = {}, now = Date.now()) {
+  recordEvents(root, [[type, facts]], now);
+}
+
+/** Appends a batch of telemetry events in one directory check and one appendFileSync syscall. */
+export function recordEvents(root, entries, now = Date.now()) {
+  if (!entries?.length) return;
   try {
     const at = new Date(now).toISOString();
     const folder = eventsFolder(root);
     const file = join(folder, `${monthOf(now)}.jsonl`);
     const newMonth = !existsSync(file);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
-    appendFileSync(file, `${JSON.stringify({ at, type, ...facts })}\n`, { mode: 0o600 });
+    const lines = entries.map(([type, facts = {}]) => `${JSON.stringify({ at, type, ...facts })}\n`).join('');
+    appendFileSync(file, lines, { mode: 0o600 });
     if (newMonth) keepNewestMonths(folder);
   } catch {
     // Telemetry watches the product, so a write problem can never break it.
@@ -108,27 +116,51 @@ export function recordRunFinished(root, run) {
   });
 }
 
+const parsedMonths = new Map();
+
 function parseMonth(file) {
-  if (!lstatSync(file).isFile()) return [];
-  return readFileSync(file, 'utf8').split('\n').flatMap(line => {
-    try {
-      const event = JSON.parse(line);
-      return event?.type && Number.isFinite(Date.parse(event.at)) ? [event] : [];
-    } catch {
-      return [];
+  return readVersioned(parsedMonths, file, () => {
+    if (!lstatSync(file).isFile()) return [];
+    const entries = [];
+    for (const line of readFileSync(file, 'utf8').split('\n')) {
+      if (!line) continue;
+      try {
+        const event = JSON.parse(line);
+        const time = event?.type ? Date.parse(event.at) : NaN;
+        if (Number.isFinite(time)) entries.push({ event, time });
+      } catch {
+        // Ignore truncated or malformed JSONL line.
+      }
     }
-  });
+    entries.sort((left, right) => left.time - right.time);
+    return entries;
+  }, 64);
 }
 
 /** Oldest first. */
 export function readEvents(root, { since = 0 } = {}) {
   const folder = eventsFolder(root);
   if (!lstatSync(folder, { throwIfNoEntry: false })?.isDirectory()) return [];
-  return monthFiles(folder)
-    .filter(name => name >= monthOf(since))
-    .flatMap(name => parseMonth(join(folder, name)))
-    .filter(({ at }) => Date.parse(at) >= since)
-    .toSorted((left, right) => Date.parse(left.at) - Date.parse(right.at));
+  const minMonth = monthOf(since);
+  const files = monthFiles(folder).filter(name => name >= minMonth);
+  if (!files.length) return [];
+  if (files.length === 1) {
+    const entries = parseMonth(join(folder, files[0]));
+    if (since <= 0) return entries.map(({ event }) => event);
+    const out = [];
+    for (const { event, time } of entries) {
+      if (time >= since) out.push(event);
+    }
+    return out;
+  }
+  const matched = [];
+  for (const name of files) {
+    for (const entry of parseMonth(join(folder, name))) {
+      if (entry.time >= since) matched.push(entry);
+    }
+  }
+  matched.sort((left, right) => left.time - right.time);
+  return matched.map(({ event }) => event);
 }
 
 const performanceCache = new Map();
@@ -210,31 +242,63 @@ function runTotals(runs, nameOf) {
 
 /** Nothing here but sums, so anything that holds events can be asked about them. */
 export function eventRollup(events, ledger = null, history = events) {
-  const ofType = (...types) => events.filter(({ type }) => types.includes(type));
-  const count = (...types) => ofType(...types).length;
+  const dayFormatter = new Intl.DateTimeFormat('en-CA');
+  const grouped = new Map();
+  const byType = {};
+  const byDayGroups = new Map();
+  for (const event of events) {
+    const type = event.type;
+    let bucket = grouped.get(type);
+    if (!bucket) {
+      bucket = [];
+      grouped.set(type, bucket);
+    }
+    bucket.push(event);
+    byType[type] = (byType[type] ?? 0) + 1;
+    const day = dayFormatter.format(new Date(event.at));
+    let dayCounts = byDayGroups.get(day);
+    if (!dayCounts) {
+      dayCounts = {};
+      byDayGroups.set(day, dayCounts);
+    }
+    dayCounts[type] = (dayCounts[type] ?? 0) + 1;
+  }
+  const ofType = type => grouped.get(type) ?? [];
+  const count = type => byType[type] ?? 0;
   // A run in a pane is counted after it has ended, so its figure arrives as an event of its own.
   const counted = new Map(ofType('run_tokens').map(({ id, tokens }) => [id, tokens]));
   // Old rows stored the whole session total. Recover the run's delta by receipt ID, even if its baseline precedes this window.
-  const finishes = new Map(history.filter(event => event.type === 'run_finished').map(event => [event.id, event]));
+  const historyFinishes = history === events ? ofType('run_finished') : history.filter(event => event.type === 'run_finished');
+  const finishes = new Map(historyFinishes.map(event => [event.id, event]));
   const runs = ofType('run_finished').map(run => {
     const cost = run.costBasis === 'run' && Number.isFinite(run.usd) ? run : ledger?.runCost(run.id);
     const tokens = run.tokenBasis === 'run' ? run.tokens : ledger?.legacyTokens(run, finishes);
     return { ...run, tokens: counted.get(run.id) || tokens, usd: cost?.usd, partialCost: cost?.partial === true };
   });
-  const answered = ofType('question_ended').filter(({ how }) => how === 'answered');
+  const routineRuns = [];
+  const projectRuns = [];
+  for (const run of runs) {
+    if (run.project) projectRuns.push(run);
+    else routineRuns.push(run);
+  }
+  const questionEnded = ofType('question_ended');
+  const answered = questionEnded.filter(({ how }) => how === 'answered');
+  const actedReports = new Set();
+  for (const { id } of ofType('report_read')) actedReports.add(id);
+  for (const { id } of ofType('report_messaged')) actedReports.add(id);
 
   return {
     events: events.length,
     from: events[0]?.at ?? null,
     to: events.at(-1)?.at ?? null,
-    byType: countsOf(events.map(({ type }) => type)),
-    byDay: Object.fromEntries([...Map.groupBy(events, dayOf)].map(([day, own]) => [day, countsOf(own.map(({ type }) => type))])),
-    routines: runTotals(runs.filter(({ project }) => !project), ({ routine }) => routine),
-    projects: runTotals(runs.filter(({ project }) => project), ({ project }) => project),
+    byType,
+    byDay: Object.fromEntries(byDayGroups),
+    routines: runTotals(routineRuns, ({ routine }) => routine),
+    projects: runTotals(projectRuns, ({ project }) => project),
     meanMs: {
       turn: meanMs(ofType('turn_finished')),
       run: meanMs(runs),
-      question: meanMs(ofType('question_ended')),
+      question: meanMs(questionEnded),
       decision: meanMs(ofType('decision_answered')),
       report: meanMs(ofType('report_read')),
       donePage: meanMs(ofType('done_page')),
@@ -246,7 +310,7 @@ export function eventRollup(events, ledger = null, history = events) {
       donePages: count('done_page'),
     },
     acted: {
-      reports: new Set(ofType('report_read', 'report_messaged').map(({ id }) => id)).size,
+      reports: actedReports.size,
       questions: answered.length,
       decisions: count('decision_answered'),
       merged: count('done_merged'),

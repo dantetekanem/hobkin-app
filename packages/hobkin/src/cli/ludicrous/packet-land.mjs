@@ -74,11 +74,22 @@ export function recoveryPatch(spec, patch) {
 }
 
 // Git's case-sensitive tree may otherwise select a different spelling on the Mac. Also refuse symlinks and hard links in the checkout.
-function checkDisk(folder, path) {
+function checkDisk(folder, path, dirCache) {
   let dir = folder;
   const names = path.split('/');
   for (const [i, name] of names.entries()) {
-    const aliases = readdirSync(dir).filter(each => each.toLowerCase() === name.toLowerCase());
+    let byLower = dirCache?.get(dir);
+    if (!byLower) {
+      byLower = new Map();
+      for (const each of readdirSync(dir)) {
+        const key = each.toLowerCase();
+        const list = byLower.get(key);
+        if (list) list.push(each);
+        else byLower.set(key, [each]);
+      }
+      dirCache?.set(dir, byLower);
+    }
+    const aliases = byLower.get(name.toLowerCase()) ?? [];
     if (!aliases.length) {
       check(!lstatSync(join(dir, name), { throwIfNoEntry: false }), `Ambiguous checkout spelling for ${path}.`);
       return;
@@ -130,8 +141,11 @@ async function advance(folder, branch, parent, commit, updateCheckout) {
 
 function journalCommit({ folder, attempt }, receipt) {
   if (!receipt) return null;
-  check(REVISION.test(receipt.commit) && REVISION.test(receipt.parent) && gitAt(folder, ['show', '-s', '--format=%P', receipt.commit]).trim() === receipt.parent
-    && gitAt(folder, ['show', '-s', '--format=%B', receipt.commit]).split('\n').includes(`Packet-Attempt: ${attempt}`), 'Invalid packet landing journal.');
+  check(REVISION.test(receipt.commit) && REVISION.test(receipt.parent), 'Invalid packet landing journal.');
+  const shown = gitAt(folder, ['show', '-s', '--format=%P%x00%B', receipt.commit]);
+  const nul = shown.indexOf('\0');
+  check(nul >= 0 && shown.slice(0, nul).trim() === receipt.parent
+    && shown.slice(nul + 1).split('\n').includes(`Packet-Attempt: ${attempt}`), 'Invalid packet landing journal.');
   return receipt.commit;
 }
 
@@ -158,7 +172,8 @@ export async function abandonLanding({ receipt, patch, ...spec }) {
 }
 
 function checkedCheckoutPaths(folder, changed) {
-  changed.forEach(path => checkDisk(folder, path));
+  const dirCache = new Map();
+  changed.forEach(path => checkDisk(folder, path, dirCache));
   for (const flags of [[], ['--cached']]) {
     const attrs = parts(gitAt(folder, ['check-attr', '-z', ...flags, 'filter', '--', ...changed]));
     check(attrs.every((item, i) => i % 3 !== 2 || ['unspecified', 'unset'].includes(item)), 'A packet cannot run a checkout filter.');
@@ -183,8 +198,11 @@ export async function landPacket({ patch, remember, receipt, authorize, ...spec 
       gitAt(folder, ['read-tree', parent], { env });
       gitAt(folder, ['apply', '--cached', '--whitespace=nowarn', '-'], { env, input: canonical });
       const tree = gitAt(folder, ['write-tree'], { env }).trim();
-      const recovering = receipt?.parent === parent && REVISION.test(stored ?? '') && gitAt(folder, ['rev-parse', `${stored}^{tree}`]).trim() === tree
-        && gitAt(folder, ['rev-parse', `${stored}^`]).trim() === parent;
+      let recovering = false;
+      if (receipt?.parent === parent && REVISION.test(stored ?? '')) {
+        const [storedTree, storedParent] = gitAt(folder, ['rev-parse', `${stored}^{tree}`, `${stored}^`]).trim().split('\n');
+        recovering = storedTree === tree && storedParent === parent;
+      }
       const who = 'hobkin Ludicrous', email = 'ludicrous@hobkin.invalid';
       const commit = recovering ? stored : gitAt(folder, ['commit-tree', tree, '-p', parent, '-m', `Land ${packet}\n\nPacket: ${packet}\nPacket-Attempt: ${attempt}`], {
         env: { GIT_AUTHOR_NAME: who, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: who, GIT_COMMITTER_EMAIL: email },

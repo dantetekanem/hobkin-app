@@ -21,9 +21,7 @@ function metadataPath(home: string): string | null {
   return join(directory, 'reminder-occurrences.json')
 }
 
-/** Reads only the explicit occurrence metadata, independently of report retention/read/delivery state. */
-export function reminderState(home: string): ReminderState {
-  const path = metadataPath(home)
+function readReminderStateAt(home: string, path: string | null): ReminderState {
   if (!path) return { home, entries: [] }
   let fd: number
   try { fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK) }
@@ -46,6 +44,22 @@ export function reminderState(home: string): ReminderState {
   } finally { closeSync(fd) }
 }
 
+export interface VerifiedReminderState {
+  readonly state: ReminderState
+  readonly path: string | null
+}
+
+/** Reads occurrence metadata together with its validated path for synchronous reuse. */
+export function readVerifiedReminderState(home: string): VerifiedReminderState {
+  const path = metadataPath(home)
+  return { state: readReminderStateAt(home, path), path }
+}
+
+/** Reads only the explicit occurrence metadata, independently of report retention/read/delivery state. */
+export function reminderState(home: string): ReminderState {
+  return readReminderStateAt(home, metadataPath(home))
+}
+
 /**
  * The reminders as each publish reads them: the file again only when its stat changed, and otherwise what was read
  * last, the same object, so the host does not encode it again either. A resolve reads the file itself.
@@ -65,7 +79,7 @@ export class ReminderReader {
       }
     }
     if (this.last?.home === home && this.last.stamp === stamp) return this.last.state
-    const state = reminderState(home)
+    const state = readReminderStateAt(home, path)
     this.last = { home, stamp, state }
     return state
   }
@@ -78,8 +92,8 @@ export function sameReminderOccurrence(a: ReminderOccurrence, b: ReminderOccurre
     a.timezone === b.timezone && a.deliveredAt === b.deliveredAt && a.title === b.title && a.next === b.next
 }
 
-export function resolveReminder(home: string, id: string, status: 'done' | 'dismissed', expected?: ReminderOccurrence): ReminderOccurrence {
-  const state = reminderState(home)
+export function resolveReminder(home: string, id: string, status: 'done' | 'dismissed', expected?: ReminderOccurrence, verified?: VerifiedReminderState): ReminderOccurrence {
+  const { state, path } = verified && verified.state.home === home ? verified : readVerifiedReminderState(home)
   const entry = state.entries.find(row => row.id === id)
   if (!entry) throw new Unavailable('That reminder is not in this home.')
   if (expected && !sameReminderOccurrence(entry, expected)) throw new Unavailable('The reminder occurrence changed.')
@@ -88,7 +102,6 @@ export function resolveReminder(home: string, id: string, status: 'done' | 'dism
   entry.resolvedAt = new Date().toISOString()
   const content = `${JSON.stringify({ version: 1, entries: state.entries }, null, 2)}\n`
   if (Buffer.byteLength(content) > MAX_BYTES) throw Error('Reminder metadata is too large.')
-  const path = metadataPath(home)
   if (!path) throw new Unavailable('The reminder directory is gone.')
   const temporary = join(home, 'client', `.reminder-${randomUUID()}.tmp`)
   const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)

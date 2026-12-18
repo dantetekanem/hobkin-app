@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { eventsFolder } from '../events.mjs';
 import { isRunId, proofsFolder, runFolder } from '../proof/record.mjs';
@@ -339,6 +339,48 @@ function foldLedger(root, tally, gaps) {
   }
 }
 
+const MAX_PROOF_METRIC_CACHE = 2048;
+const proofMetricCache = new Map();
+const INVALID_PROOF = Symbol('invalid-proof');
+
+function readProofSummary(file, label, gaps) {
+  let stat;
+  try {
+    stat = statSync(file, { bigint: true });
+  } catch (error) {
+    proofMetricCache.delete(file);
+    if (error.code !== 'ENOENT') gaps.push(unreadFile(label));
+    return null;
+  }
+  const stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+  const cached = proofMetricCache.get(file);
+  if (cached?.stamp === stamp) {
+    if (cached.summary === INVALID_PROOF) {
+      gaps.push(`${capital(label)} could not be read, so it is not counted.`);
+      return null;
+    }
+    return cached.summary;
+  }
+  const text = readText(file, label, gaps);
+  if (text === null) {
+    proofMetricCache.delete(file);
+    return null;
+  }
+  const run = parsed(text);
+  if (!run) {
+    proofMetricCache.delete(file);
+    proofMetricCache.set(file, { stamp, summary: INVALID_PROOF });
+    if (proofMetricCache.size > MAX_PROOF_METRIC_CACHE) proofMetricCache.delete(proofMetricCache.keys().next().value);
+    gaps.push(`${capital(label)} could not be read, so it is not counted.`);
+    return null;
+  }
+  const summary = { outcome: run.outcome, finished: run.finished, started: run.started, project: run.project };
+  proofMetricCache.delete(file);
+  proofMetricCache.set(file, { stamp, summary });
+  if (proofMetricCache.size > MAX_PROOF_METRIC_CACHE) proofMetricCache.delete(proofMetricCache.keys().next().value);
+  return summary;
+}
+
 /** Proof runs that ended holding or broken. A run's id starts with when it began, in UTC, so one begun well before the period is not read. */
 function foldProofs(root, since, tally, gaps) {
   const earliestDay = new Date(since - DAY_MS).toISOString().slice(0, 10).replaceAll('-', '');
@@ -346,13 +388,8 @@ function foldProofs(root, since, tally, gaps) {
     if (!isRunId(id) || id.slice(0, 8) < earliestDay) continue;
     const label = `the proof run ${id} (proofs/${id}/result.json)`;
     // A run still going has no result yet.
-    const text = readText(join(runFolder(root, id), 'result.json'), label, gaps);
-    if (text === null) continue;
-    const run = parsed(text);
-    if (!run) {
-      gaps.push(`${capital(label)} could not be read, so it is not counted.`);
-      continue;
-    }
+    const run = readProofSummary(join(runFolder(root, id), 'result.json'), label, gaps);
+    if (!run) continue;
     const count = PROOF_COUNTS[run.outcome];
     if (count) tally.count(count, run.finished ?? run.started, run.project);
   }

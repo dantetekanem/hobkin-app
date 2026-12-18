@@ -8,7 +8,7 @@ import { validateLauncher } from './launcher.mjs';
 import { validateLauncherExcludeTools } from './launcher-profile.mjs';
 import { validateProviderExtensions } from './provider-extensions.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
-import { readVersioned } from './file-version.mjs';
+import { copyJson, readVersioned } from './file-version.mjs';
 import { enrollment } from './remote/credentials.mjs';
 import { validatePersona } from './persona.mjs';
 import { validateReview, validateSlots, validateTiers } from './tiers.mjs';
@@ -69,31 +69,39 @@ export function updateConfig(root, edit) {
   }
 }
 
+const cachedConfigs = new Map();
+
+function readCachedConfig(home) {
+  const file = join(home, 'config.json');
+  return readVersioned(cachedConfigs, file, () => {
+    const stat = lstatSync(file);
+    if (!stat.isFile() || stat.size > 65536) throw Error('Hobkin configuration must be a bounded regular file.');
+    return validateConfig(JSON.parse(readFileSync(file, 'utf8')), { allowLegacyHarness: true });
+  }, 32);
+}
+
 export function loadConfig(root) {
-  root = resolveDataRoot(root);
-  const file = join(root, 'config.json');
-  const stat = lstatSync(file);
-  if (!stat.isFile() || stat.size > 65536) throw Error('Hobkin configuration must be a bounded regular file.');
-  return validateConfig(JSON.parse(readFileSync(file, 'utf8')), { allowLegacyHarness: true });
+  return copyJson(readCachedConfig(resolveDataRoot(root)));
 }
 
 // The settings as saved, read again whenever the file's version changes, so `hobkin learning` in another terminal reaches a running
 // dashboard on its next look. Null when the file cannot be read, which is not worth failing a refresh. Only the switches below read this.
-const savedSettings = new Map();
-function savedConfig(root) {
+function savedConfigWithHome(root) {
   let home;
   try {
     home = resolveDataRoot(root);
   } catch {
-    return null;
+    return { home: null, config: null };
   }
-  return readVersioned(savedSettings, join(home, 'config.json'), () => {
-    try {
-      return loadConfig(home);
-    } catch {
-      return null;
-    }
-  }, 16);
+  try {
+    return { home, config: readCachedConfig(home) };
+  } catch {
+    return { home, config: null };
+  }
+}
+
+function savedConfig(root) {
+  return savedConfigWithHome(root).config;
 }
 
 function settingOn(root, name) {
@@ -134,21 +142,21 @@ export const setFeedback = (root, enabled) => setSetting(root, 'feedback', enabl
  * keeps sending, as it did, until the user says no. A configuration hobkin cannot read sends nothing.
  */
 export function telemetryUploadEnabled(root) {
-  const config = savedConfig(root);
+  const { home, config } = savedConfigWithHome(root);
   if (!config) return false;
   const said = config.telemetryUpload?.enabled;
   if (typeof said === 'boolean') return said;
-  return enrollment(resolveDataRoot(root)).enrolled;
+  return enrollment(home).enrolled;
 }
 
 export const setTelemetryUpload = (root, enabled) => setSetting(root, 'telemetryUpload', enabled);
 
 export function readPersona(root) {
-  root = resolveDataRoot(root);
+  const home = resolveDataRoot(root);
   try {
-    return validatePersona(loadConfig(root).persona);
+    return validatePersona(readCachedConfig(home).persona);
   } catch (error) {
-    if (error.code === 'ENOENT' && error.path === join(root, 'config.json')) return 'Normal';
+    if (error.code === 'ENOENT' && error.path === join(home, 'config.json')) return 'Normal';
     throw error;
   }
 }
@@ -160,9 +168,9 @@ export function setPersona(root, persona) {
 }
 
 export function readResourceSelection(root, candidates) {
-  const selection = validateResourceSelection(loadConfig(root).resourceSelection);
+  const selection = validateResourceSelection(readCachedConfig(resolveDataRoot(root)).resourceSelection);
   resolveResourcePolicy(selection, 'main', candidates);
-  return selection;
+  return copyJson(selection);
 }
 
 export function setResourceSelection(root, selection, candidates) {
@@ -177,7 +185,7 @@ export function setResourceSelection(root, selection, candidates) {
 }
 
 /** What each kind of agent loads of Pi's, as version 2 (`_specs/038-resources`). Version 1 or none reads as nothing chosen. */
-export const readSelection = root => normalizeSelection(loadConfig(root).resourceSelection);
+export const readSelection = root => normalizeSelection(readCachedConfig(resolveDataRoot(root)).resourceSelection);
 
 /** Turns ids on or off for one kind, checked against a catalog, and keeps the result in config.json within its bound. */
 export function applySelection(root, change, catalog) {

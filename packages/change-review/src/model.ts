@@ -4,7 +4,7 @@
  * reads what it answers, trusting none of it. It applies nothing: `applyRiskEvents` in risk.ts applies the events and
  * reshape.ts the map's operations, each keeping its own refusals.
  */
-import { readFileSync } from 'node:fs'
+import { loadPrompt } from './config.ts'
 import { floor } from './floor.ts'
 import { isTestPath } from './triage.ts'
 import type { MapOp } from './reshape.ts'
@@ -221,23 +221,51 @@ const SKIPPED_DIFFS_CHARS = 24_000
 /** A diff as unified-diff text: each hunk's header, then its lines. */
 const diffText = (diff: FileDiff) => diff.hunks.map((hunk) => [`@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`, ...hunk.lines].join('\n')).join('\n')
 
+interface RequestContext {
+  linesOf: (path: string, side: 'base' | 'head') => string[] | null
+  diffByPath: ReadonlyMap<string, FileDiff>
+  fileByPath: ReadonlyMap<string, ChangedFile>
+  treatmentByPath: ReadonlyMap<string, string>
+}
+
+function makeRequestContext(input: ReviewInput): RequestContext {
+  const lineCache = new Map<string, string[] | null>()
+  const linesOf = (path: string, side: 'base' | 'head'): string[] | null => {
+    if (!input.source) return null
+    const key = `${side}\0${path}`
+    if (lineCache.has(key)) return lineCache.get(key)!
+    const text = input.source(path, side)
+    const lines = text == null ? null : text.split('\n')
+    lineCache.set(key, lines)
+    return lines
+  }
+  const diffByPath = new Map<string, FileDiff>()
+  for (const diff of input.diffs ?? []) if (!diffByPath.has(diff.path)) diffByPath.set(diff.path, diff)
+  const fileByPath = new Map<string, ChangedFile>()
+  for (const file of input.files ?? []) if (!fileByPath.has(file.path)) fileByPath.set(file.path, file)
+  const treatmentByPath = new Map<string, string>()
+  for (const bucket of input.triage?.buckets ?? []) {
+    for (const path of bucket.paths ?? []) if (!treatmentByPath.has(path)) treatmentByPath.set(path, bucket.treatment)
+  }
+  return { linesOf, diffByPath, fileByPath, treatmentByPath }
+}
+
 /**
  * Every changed file by name, status, size and treatment, so a skipped file is still named. When every file of the
  * change is skipped there is nothing to scan, and the Reviewer gets their diffs, each capped and all together capped.
  */
-function filesSent(input: ReviewInput, cut: string[]): Pick<RequestData, 'files' | 'skipped_diffs'> {
+function filesSent(input: ReviewInput, ctx: RequestContext, cut: string[]): Pick<RequestData, 'files' | 'skipped_diffs'> {
   const files = input.files ?? []
   if (!files.length) return {}
   const buckets = input.triage.buckets ?? []
-  const treatmentOf = (path: string) => buckets.find((bucket) => bucket.paths.includes(path))?.treatment ?? 'unknown'
   if (files.length > MAX_FILES) cut.push(`${files.length - MAX_FILES} changed files not named: the first ${MAX_FILES} sent`)
-  const named = files.slice(0, MAX_FILES).map((file) => ({ path: file.path, ...(file.oldPath ? { oldPath: file.oldPath } : {}), status: file.status, added: file.added, deleted: file.deleted, treatment: treatmentOf(file.path) }))
+  const named = files.slice(0, MAX_FILES).map((file) => ({ path: file.path, ...(file.oldPath ? { oldPath: file.oldPath } : {}), status: file.status, added: file.added, deleted: file.deleted, treatment: ctx.treatmentByPath.get(file.path) ?? 'unknown' }))
   const nothingToScan = buckets.length > 0 && buckets.every((bucket) => bucket.treatment === 'skip')
   if (!nothingToScan || !input.diffs?.length) return { files: named }
   let room = SKIPPED_DIFFS_CHARS
   const skipped: { path: string; diff: string }[] = []
   for (const file of named) {
-    const diff = input.diffs.find((entry) => entry.path === file.path)
+    const diff = ctx.diffByPath.get(file.path)
     if (!diff?.hunks.length) continue
     const text = diffText(diff)
     const limit = Math.min(SKIPPED_DIFF_CHARS, room)
@@ -327,8 +355,7 @@ function excerpt(id: string, text: string | undefined, cut: string[]): string | 
 }
 
 /** Keep both ends and contract/changed-line windows, not just the beginning of a long definition. */
-function numberedCode(text: string, from: number, to: number, focus: number[], label: string, cut: string[]) {
-  const lines = text.split('\n')
+function numberedCodeLines(lines: readonly string[], from: number, to: number, focus: number[], label: string, cut: string[]) {
   const start = Math.max(1, from)
   const end = Math.min(lines.length, to)
   const picks = new Set<number>()
@@ -339,37 +366,43 @@ function numberedCode(text: string, from: number, to: number, focus: number[], l
   return kept.map((line) => ({ line, text: lines[line - 1]!.slice(0, CODE_LINE_CHARS) }))
 }
 
-function contextSent(entry: ContextEntry, input: ReviewInput, cut: string[]): ContextEntry {
-  const text = input.source?.(entry.path, 'head')
-  if (text == null || !entry.direct) return entry
-  const focus = text.split('\n').flatMap((line, index) => /\b(return|throw|resolve|reject)\b/.test(line) && index + 1 >= entry.lines[0] && index + 1 <= entry.lines[1] ? [index + 1] : [])
-  return { ...entry, code: numberedCode(text, ...entry.lines, focus, `callee ${entry.symbol}`, cut) }
+function contextSent(entry: ContextEntry, ctx: RequestContext, cut: string[]): ContextEntry {
+  if (!entry.direct) return entry
+  const lines = ctx.linesOf(entry.path, 'head')
+  if (lines == null) return entry
+  const focus: number[] = []
+  const from = Math.max(1, entry.lines[0])
+  const to = Math.min(lines.length, entry.lines[1])
+  for (let lineNum = from; lineNum <= to; lineNum += 1) {
+    if (/\b(return|throw|resolve|reject)\b/.test(lines[lineNum - 1]!)) focus.push(lineNum)
+  }
+  return { ...entry, code: numberedCodeLines(lines, entry.lines[0], entry.lines[1], focus, `callee ${entry.symbol}`, cut) }
 }
 
-function changedTestCode(input: ReviewInput, cut: string[]): NonNullable<RequestData['test_code']> {
+function changedTestCode(input: ReviewInput, ctx: RequestContext, cut: string[]): NonNullable<RequestData['test_code']> {
   const files = (input.diffs ?? []).filter((file) => isTestPath(file.path))
   if (files.length > MAX_TESTS) cut.push(`changed test source: ${files.length - MAX_TESTS} files omitted`)
   return files.slice(0, MAX_TESTS).flatMap((file) => {
-    const side = input.files?.find((entry) => entry.path === file.path)?.status === 'deleted' ? 'base' : 'head'
+    const side = ctx.fileByPath.get(file.path)?.status === 'deleted' ? 'base' : 'head'
     const path = side === 'base' ? file.oldPath ?? file.path : file.path
-    const text = input.source?.(path, side)
-    if (text == null) return []
+    const lines = ctx.linesOf(path, side)
+    if (lines == null) return []
     const focus = file.hunks.flatMap((hunk) => Array.from({ length: side === 'base' ? hunk.oldLines : hunk.newLines }, (_, index) => (side === 'base' ? hunk.oldStart : hunk.newStart) + index))
-    return [{ path, side, code: numberedCode(text, 1, text.split('\n').length, focus, `test ${path}`, cut) }]
+    return [{ path, side, code: numberedCodeLines(lines, 1, lines.length, focus, `test ${path}`, cut) }]
   })
 }
 
-function sourceExcerpts(node: ReviewNode, input: ReviewInput, cut: string[]) {
+function sourceExcerpts(node: ReviewNode, input: ReviewInput, ctx: RequestContext, cut: string[]) {
   if (!input.source) return undefined
-  const file = input.diffs?.find((file) => file.path === node.path)
+  const file = ctx.diffByPath.get(node.path)
   const at = node.changed_lines[0] ?? node.lines[0]
   const hunk = file?.hunks.find((hunk) => at >= hunk.newStart && at < hunk.newStart + hunk.newLines)
   return Object.fromEntries((['base', 'head'] as const).flatMap((side) => {
     const path = side === 'base' ? file?.oldPath ?? node.path : node.path
-    const text = input.source!(path, side)
-    if (text === null) return []
+    const lines = ctx.linesOf(path, side)
+    if (lines === null) return []
     const line = Math.max(1, side === 'base' ? hunk?.oldStart ?? node.lines[0] : Math.max(node.lines[0], at - 3))
-    return [[side, { path, line, text: excerpt(`${node.id} at ${side}`, text.split('\n').slice(line - 1, line + CODE_LINES).join('\n'), cut) }]]
+    return [[side, { path, line, text: excerpt(`${node.id} at ${side}`, lines.slice(line - 1, line + CODE_LINES).join('\n'), cut) }]]
   }))
 }
 
@@ -391,14 +424,13 @@ const SCOUT_FILES = 12
 const AROUND = 5
 
 /** The lines around one line of a file, numbered, each cut short. */
-function around(text: string, at: number): { line: number; text: string }[] {
-  const lines = text.split('\n')
+function aroundLines(lines: readonly string[], at: number): { line: number; text: string }[] {
   const [from, to] = [Math.max(1, at - AROUND), Math.min(lines.length, at + AROUND)]
   return Array.from({ length: Math.max(0, to - from + 1) }, (_, index) => ({ line: from + index, text: lines[from + index - 1]!.slice(0, CODE_LINE_CHARS) }))
 }
 
 /** What the scouts said of each area of a large change, with the code at head around each place they say breaks. */
-function scoutsSent(input: ReviewInput): ScoutSent[] {
+function scoutsSent(input: ReviewInput, ctx: RequestContext): ScoutSent[] {
   return (input.scouts ?? []).map((report) => {
     const { area } = report
     const unnamed = area.paths.length - SCOUT_FILES
@@ -406,8 +438,8 @@ function scoutsSent(input: ReviewInput): ScoutSent[] {
     if (!report.read) return { ...head, not_read: report.why }
 
     const breaks = report.breaks.map(({ path, line, what, evidence }) => {
-      const text = input.source?.(path, 'head')
-      const code = text == null ? [] : around(text, line)
+      const lines = ctx.linesOf(path, 'head')
+      const code = lines == null ? [] : aroundLines(lines, line)
       return { at: `${path}:${line}`, what, evidence, ...(code.length ? { code } : {}) }
     })
     return { ...head, does: report.does, breaks, safe: report.safe, unsettled: report.unsettled }
@@ -430,7 +462,7 @@ function quietParts({ scouts = [], nodes }: ReviewInput): Set<string> {
   return quiet
 }
 
-function nodeData(node: ReviewNode, code: string | undefined, cut: string[], input: ReviewInput): NodeData {
+function nodeData(node: ReviewNode, code: string | undefined, cut: string[], input: ReviewInput, ctx: RequestContext): NodeData {
   const level = levelOf(node)
   return {
     id: node.id,
@@ -461,7 +493,7 @@ function nodeData(node: ReviewNode, code: string | undefined, cut: string[], inp
     ...(node.questions.length ? { questions: node.questions.map((question) => question.text) } : {}),
     ...(node.unverified ? { unverified: node.unverified } : {}),
     ...(code === undefined ? {} : { code }),
-    ...(input.source ? { source_excerpts: sourceExcerpts(node, input, cut) } : {}),
+    ...(input.source ? { source_excerpts: sourceExcerpts(node, input, ctx, cut) } : {}),
   }
 }
 
@@ -475,63 +507,93 @@ const promptOf = (data: RequestData) => `${DATA_LINE}\n${JSON.stringify(data)}`
  * the scouts read and found no break in, then where the least severe nodes run from and their tests, then their code,
  * then the nodes that need only words, and last the code around the places the scouts flagged. Nodes to assess are
  * never dropped; when they alone are too long, the prompt stays long and says so.
+ *
+ * Tracks the exact UTF-16 length of `promptOf(data)` incrementally so trimming never re-serializes the full payload.
  */
-function fit(data: RequestData, limit: number, quiet: ReadonlySet<string>) {
-  const fits = () => promptOf(data).length <= limit
+function fit(data: RequestData, limit: number, quiet: ReadonlySet<string>, initialLength: number) {
+  let len = initialLength
+  const fits = () => len <= limit
+  const dropProp = <T extends object, K extends keyof T>(obj: T, key: K) => {
+    const val = obj[key]
+    if (val === undefined) return
+    const serialized = JSON.stringify(val)
+    delete obj[key]
+    if (serialized !== undefined) len -= JSON.stringify(String(key)).length + 2 + serialized.length
+  }
+  const pushCut = (msg: string) => {
+    const had = data.cut.length > 0
+    data.cut.push(msg)
+    len += JSON.stringify(msg).length + (had ? 1 : 0)
+  }
   if (data.context && !fits()) {
-    delete data.context
-    data.cut.push('the unchanged definitions near the change left out to fit the size limit')
+    dropProp(data, 'context')
+    pushCut('the unchanged definitions near the change left out to fit the size limit')
   }
   if (data.test_code && !fits()) {
-    delete data.test_code
-    data.cut.push('changed test source left out to fit the size limit')
+    dropProp(data, 'test_code')
+    pushCut('changed test source left out to fit the size limit')
   }
   if (data.skipped_diffs && !fits()) {
-    delete data.skipped_diffs
-    data.cut.push('the diffs of skipped files left out to fit the size limit')
+    dropProp(data, 'skipped_diffs')
+    pushCut('the diffs of skipped files left out to fit the size limit')
   }
+  if (fits()) return
   // One line says how many, counted as they go, so the line itself is measured with the rest.
   let quietCut = -1
   let dropped = 0
-  for (const node of data.nodes.toReversed()) {
-    if (fits()) return
+  for (let i = data.nodes.length - 1; i >= 0; i -= 1) {
+    const node = data.nodes[i]!
     const shown = node.runs_from !== undefined || node.tests !== undefined || node.code !== undefined || node.source_excerpts !== undefined
     if (!quiet.has(node.id) || !shown) continue
-    delete node.runs_from
-    delete node.tests
-    delete node.code
-    delete node.source_excerpts
+    dropProp(node, 'runs_from')
+    dropProp(node, 'tests')
+    dropProp(node, 'code')
+    dropProp(node, 'source_excerpts')
     dropped += 1
     const said = `the code, tests and ways in of ${dropped} ${dropped === 1 ? 'part' : 'parts'} the scouts read and found nothing in left out to fit the size limit: their answers stand for them`
-    if (quietCut < 0) quietCut = data.cut.push(said) - 1
-    else data.cut[quietCut] = said
-  }
-  for (const node of data.nodes.toReversed()) {
+    if (quietCut < 0) {
+      quietCut = data.cut.length
+      pushCut(said)
+    } else {
+      const prev = data.cut[quietCut]!
+      data.cut[quietCut] = said
+      len += JSON.stringify(said).length - JSON.stringify(prev).length
+    }
     if (fits()) return
+  }
+  for (let i = data.nodes.length - 1; i >= 0; i -= 1) {
+    const node = data.nodes[i]!
     if (node.runs_from === undefined && node.tests === undefined) continue
-    delete node.runs_from
-    delete node.tests
-    data.cut.push(`tests and where ${node.id} runs from left out to fit the size limit`)
-  }
-  for (const node of data.nodes.toReversed()) {
+    dropProp(node, 'runs_from')
+    dropProp(node, 'tests')
+    pushCut(`tests and where ${node.id} runs from left out to fit the size limit`)
     if (fits()) return
+  }
+  for (let i = data.nodes.length - 1; i >= 0; i -= 1) {
+    const node = data.nodes[i]!
     if (node.code === undefined && node.source_excerpts === undefined) continue
-    delete node.code
-    delete node.source_excerpts
-    data.cut.push(`code of ${node.id} left out to fit the size limit`)
-  }
-  for (const node of data.nodes.toReversed().filter((candidate) => candidate.task === 'words')) {
+    dropProp(node, 'code')
+    dropProp(node, 'source_excerpts')
+    pushCut(`code of ${node.id} left out to fit the size limit`)
     if (fits()) return
-    data.nodes.splice(data.nodes.indexOf(node), 1)
-    data.cut.push(`node ${node.id} (safe, words only) left out to fit the size limit`)
   }
-  for (const scout of (data.scouts ?? []).toReversed()) {
+  for (let i = data.nodes.length - 1; i >= 0; i -= 1) {
+    const node = data.nodes[i]!
+    if (node.task !== 'words') continue
+    data.nodes.splice(i, 1)
+    len -= JSON.stringify(node).length + (data.nodes.length > 0 ? 1 : 0)
+    pushCut(`node ${node.id} (safe, words only) left out to fit the size limit`)
     if (fits()) return
+  }
+  const scouts = data.scouts ?? []
+  for (let i = scouts.length - 1; i >= 0; i -= 1) {
+    const scout = scouts[i]!
     if (!scout.breaks?.some((entry) => entry.code)) continue
-    for (const entry of scout.breaks) delete entry.code
-    data.cut.push(`the code around the places the scout of ${scout.area} flagged left out to fit the size limit`)
+    for (const entry of scout.breaks) dropProp(entry, 'code')
+    pushCut(`the code around the places the scout of ${scout.area} flagged left out to fit the size limit`)
+    if (fits()) return
   }
-  if (!fits()) data.cut.push(`the data is still longer than the limit of ${limit} characters: every node to assess is kept`)
+  if (!fits()) pushCut(`the data is still longer than the limit of ${limit} characters: every node to assess is kept`)
 }
 
 /**
@@ -541,6 +603,7 @@ function fit(data: RequestData, limit: number, quiet: ReadonlySet<string>) {
 export function reviewRequest(input: ReviewInput): ReviewRequest {
   const { triage } = input
   const cut: string[] = []
+  const ctx = makeRequestContext(input)
   if (triage.claims.length > MAX_CLAIMS) cut.push(`${triage.claims.length - MAX_CLAIMS} claims left out: the first ${MAX_CLAIMS} sent`)
   const directives = triage.directives ?? []
   if (directives.length > MAX_DIRECTIVES) cut.push(`${directives.length - MAX_DIRECTIVES} directives left out: the first ${MAX_DIRECTIVES} sent`)
@@ -561,29 +624,35 @@ export function reviewRequest(input: ReviewInput): ReviewRequest {
     },
     claims: triage.claims.slice(0, MAX_CLAIMS).map(({ text, source }) => ({ text, source })),
     directives: directives.slice(0, MAX_DIRECTIVES),
-    nodes: input.nodes.map((node) => nodeData(node, excerpt(node.id, input.code[node.id], cut), cut, input)).sort(worstFirst),
+    nodes: input.nodes.map((node) => nodeData(node, excerpt(node.id, input.code[node.id], cut), cut, input, ctx)).sort(worstFirst),
     units: input.units.map(({ id, nodes, grouping, level, title, where, what }) => ({ id, nodes, grouping, level, title, where, what })),
     ...(input.zones?.length ? { zones: input.zones.map(({ id, label }) => ({ id, label })) } : {}),
-    ...(input.scouts?.length ? { scouts: scoutsSent(input) } : {}),
-    ...(context.length ? { context: context.slice(0, MAX_CONTEXT).map((entry) => contextSent(entry, input, cut)) } : {}),
+    ...(input.scouts?.length ? { scouts: scoutsSent(input, ctx) } : {}),
+    ...(context.length ? { context: context.slice(0, MAX_CONTEXT).map((entry) => contextSent(entry, ctx, cut)) } : {}),
     ...(input.modelChecks?.length
       ? { model_checks: input.modelChecks.map(({ spec, run, result, states, rules, unfired, models, broken, steps, message }) => ({ spec, run, result, states, rules, unfired, models, broken, steps, message })) }
       : {}),
     ...(input.propertyChecks?.length
       ? { property_checks: input.propertyChecks.map(({ id, state, durationMs }) => ({ id, state, ...(durationMs == null ? {} : { durationMs }) })) }
       : {}),
-    ...(input.source ? { test_code: changedTestCode(input, cut) } : {}),
+    ...(input.source ? { test_code: changedTestCode(input, ctx, cut) } : {}),
     ...(input.hostedChecks ? { hosted_checks: input.hostedChecks } : {}),
     ...(input.ratingEvidence ? { rating_evidence: input.ratingEvidence } : {}),
     monitoring: monitoring.length ? monitoring.slice(0, MAX_MONITORING) : 'unknown',
-    ...filesSent(input, cut),
+    ...filesSent(input, ctx, cut),
     cut,
   }
-  fit(data, input.limit ?? PROMPT_LIMIT, quietParts(input))
+  const limit = input.limit ?? PROMPT_LIMIT
+  const initial = promptOf(data)
+  let prompt = initial
+  if (initial.length > limit) {
+    fit(data, limit, quietParts(input), initial.length)
+    prompt = promptOf(data)
+  }
   // How to write each score's path to 10 is its own file, read only by this code, so `review.md` stays as it was (spec 088).
-  const system = `${readFileSync(new URL('../prompts/review.md', import.meta.url), 'utf8')}\n${readFileSync(new URL('../prompts/to-ten.md', import.meta.url), 'utf8')}`
+  const system = `${loadPrompt('review.md')}\n${loadPrompt('to-ten.md')}`
   // A large change is read differently, and only a large change is told so: prompts/review-large.md.
-  return { system: input.large ? `${system}\n${readFileSync(new URL('../prompts/review-large.md', import.meta.url), 'utf8')}` : system, prompt: promptOf(data), cut }
+  return { system: input.large ? `${system}\n${loadPrompt('review-large.md')}` : system, prompt, cut }
 }
 
 // ───────────────────────── Reading the answer ─────────────────────────
@@ -1044,6 +1113,7 @@ function claimsOf(value: unknown, known: readonly Claim[], problems: Problems): 
   }
   const byKey = new Map(known.map((claim) => [claimKey(claim.text), claim]))
   const settled: Claim[] = []
+  const settledTexts = new Set<string>()
   for (const [index, raw] of value.entries()) {
     const at = `claims[${index}]`
     const claim = isRecord(raw) && typeof raw.text === 'string' ? byKey.get(claimKey(raw.text)) : undefined
@@ -1051,8 +1121,11 @@ function claimsOf(value: unknown, known: readonly Claim[], problems: Problems): 
     else if (!claim) problems.drop(at, `unknown claim: ${plainText(raw.text, 80)}`)
     else if (!oneOf(STATUSES, raw.status)) problems.drop(at, `bad status: ${shown(raw.status)}`)
     else if (!filled(raw.evidence)) problems.drop(at, 'no evidence')
-    else if (settled.some((have) => have.text === claim.text)) problems.drop(at, 'the claim was answered already')
-    else settled.push({ ...claim, status: raw.status, evidence: problems.capped(raw.evidence, LIMITS.claim, `${at}.evidence`) })
+    else if (settledTexts.has(claim.text)) problems.drop(at, 'the claim was answered already')
+    else {
+      settledTexts.add(claim.text)
+      settled.push({ ...claim, status: raw.status, evidence: problems.capped(raw.evidence, LIMITS.claim, `${at}.evidence`) })
+    }
   }
   return settled
 }

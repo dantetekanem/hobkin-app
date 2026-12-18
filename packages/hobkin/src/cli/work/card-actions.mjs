@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readVersioned } from '../file-version.mjs';
 
 const LOG = 'card-actions.jsonl';
 // Well under what a message can carry, and the rest go with the next one.
@@ -18,21 +19,25 @@ function append(root, event) {
   appendFileSync(join(folderOf(root), LOG), `${JSON.stringify(event)}\n`, { mode: 0o600 });
 }
 
+const cardActionsCache = new Map();
+
 function readLog(root) {
   const file = join(folderOf(root), LOG);
-  if (!existsSync(file)) return [];
-  const actions = new Map();
-  for (const line of readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
-    try {
-      const event = JSON.parse(line);
-      const action = { ...actions.get(event.id), ...event };
-      if (forChatAlone(event)) action.chatOnly = true;
-      actions.set(event.id, action);
-    } catch {
-      // A line cut short by a crash costs that line and nothing else.
+  return readVersioned(cardActionsCache, file, () => {
+    if (!existsSync(file)) return [];
+    const actions = new Map();
+    for (const line of readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
+      try {
+        const event = JSON.parse(line);
+        const action = { ...actions.get(event.id), ...event };
+        if (forChatAlone(event)) action.chatOnly = true;
+        actions.set(event.id, action);
+      } catch {
+        // A line cut short by a crash costs that line and nothing else.
+      }
     }
-  }
-  return [...actions.values()];
+    return [...actions.values()];
+  }, 64);
 }
 
 /** What the user did from a card. Chat says it once and the main agent hears it once, and both marks outlive a restart. */

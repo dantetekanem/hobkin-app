@@ -17,8 +17,9 @@ const file = (root, head, rel, extension) => {
   const path = join(root, rel);
   if (!lstatSync(path).isFile() || realpathSync(path) !== path) throw Error('Model file is missing or changed.');
   const committed = execFileSync('git', ['-C', root, 'cat-file', 'blob', `${head}:${rel}`], { stdio: ['ignore', 'pipe', 'ignore'] });
-  if (!committed.equals(readFileSync(path))) throw Error('Model file does not match the pinned checkout.');
-  return path;
+  const bytes = readFileSync(path);
+  if (!committed.equals(bytes)) throw Error('Model file does not match the pinned checkout.');
+  return { path, bytes };
 };
 
 /** No workspace resolution by name/prefix or fallback to the cwd, old result head, or a sibling model. */
@@ -33,7 +34,9 @@ async function pin(home, id) {
   const registered = readProject(home, project);
   if (registered?.state !== 'chosen' || typeof registered.path !== 'string') throw new MissingTarget('Recorded project is not registered.');
   const registeredRoot = realpathSync(registered.path);
-  if (realpathSync(root) !== root || git(root, 'rev-parse', '--show-toplevel') !== root) throw Error('Recorded checkout is no longer the registered project checkout.');
+  if (realpathSync(root) !== root) throw Error('Recorded checkout is no longer the registered project checkout.');
+  const [toplevel, head, symRef] = execFileSync('git', ['-C', root, 'rev-parse', '--show-toplevel', 'HEAD', '--symbolic-full-name', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trimEnd().split('\n');
+  if (toplevel !== root || !head) throw Error('Recorded checkout is no longer the registered project checkout.');
   if (root !== registeredRoot) {
     // A surviving worktree is valid only if Git still registers it under this exact project's repository.
     const common = folder => realpathSync(git(folder, 'rev-parse', '--path-format=absolute', '--git-common-dir'));
@@ -43,13 +46,25 @@ async function pin(home, id) {
   if (item !== undefined) {
     const row = readItems(home, project).find(candidate => candidate.id === item);
     if (!row || ['dropped', 'declined'].includes(row.state)) throw new MissingTarget('Recorded work item is not registered.');
-    if (row.branch && git(root, 'symbolic-ref', '--short', 'HEAD') !== row.branch) throw Error('Recorded work item is not at this checkout.');
+    const branch = symRef?.startsWith('refs/heads/') ? symRef.slice('refs/heads/'.length) : undefined;
+    if (row.branch && branch !== row.branch) throw Error('Recorded work item is not at this checkout.');
   }
-  const head = git(root, 'rev-parse', 'HEAD');
-  file(root, head, spec, '.tla');
-  if (cfg !== undefined) file(root, head, cfg, '.cfg');
+  const specFile = file(root, head, spec, '.tla');
+  const cfgFile = cfg !== undefined ? file(root, head, cfg, '.cfg') : null;
   if (git(root, 'status', '--porcelain', '--untracked-files=all')) throw Error('The recorded checkout has uncommitted changes.');
-  return { root, spec, cfg, project, item, head };
+  return {
+    target: { root, spec, cfg, project, item, head },
+    verified: {
+      root,
+      spec: specFile.path,
+      cfg: cfgFile?.path ?? null,
+      specRel: spec,
+      cfgRel: cfg,
+      head,
+      specBytes: specFile.bytes,
+      cfgBytes: cfgFile?.bytes ?? null,
+    },
+  };
 }
 
 /** Returns the actual new recorded id, never an id allotted to a failed admission. No implicit setup. */
@@ -59,7 +74,7 @@ export async function runAgainCommand(home, args, output, { signals = process } 
   let target;
   try { home = resolveDataRoot(realpathSync(home)); }
   catch { return say({ status: 'missing', message: 'The proof home is not available.' }, 1); }
-  try { target = await pin(home, args[0]); }
+  try { ({ target } = await pin(home, args[0])); }
   catch (error) {
     return say(error instanceof MissingTarget ? { status: 'missing', message: error.message }
       : { status: 'changed', message: 'The recorded clean checkout, item or model is not available at its current head.' }, 1);
@@ -77,7 +92,8 @@ export async function runAgainCommand(home, args, output, { signals = process } 
   try {
     const revalidate = async () => {
       const current = await pin(home, args[0]);
-      if (JSON.stringify(current) !== JSON.stringify(target)) throw Error('Repeat target changed.');
+      if (JSON.stringify(current.target) !== JSON.stringify(target)) throw Error('Repeat target changed.');
+      return current;
     };
     const run = await runCheck({ ...target, home, id, signal: controller.signal, repeatGuard: revalidate,
       onAdmission: started => {

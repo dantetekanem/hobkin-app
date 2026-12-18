@@ -45,16 +45,36 @@ export function readToolbox(text) {
 
 const STATUS = { proved: 'proved', trivial: 'proved', failed: 'failed', interrupted: 'failed', 'to be proved': 'pending', 'being proved': 'pending' };
 
-/** The step a line of the source belongs to: its `<n>label`, or the theorem it is in when it has no steps. */
-function stepAt(lines, line) {
-  for (let at = line - 1; at >= 0; at--) {
-    const text = lines[at] ?? '';
-    const step = text.match(/^\s*(<(\d+)>[A-Za-z0-9_]*)\.?\s*(.*)$/);
-    if (step) return { id: step[1], depth: Number(step[2]), label: toUnicode(step[3].trim()) || step[1] };
-    const theorem = text.match(/^(?:THEOREM|LEMMA|PROPOSITION|COROLLARY)\s+(?:([A-Za-z_]\w*)\s*==\s*)?(.*)$/);
-    if (theorem) return { id: theorem[1] ?? `line ${at + 1}`, depth: 0, label: toUnicode(theorem[2].trim()) };
+const STEP_LINE = /^\s*(<(\d+)>[A-Za-z0-9_]*)\.?\s*(.*)$/;
+const THEOREM_LINE = /^(?:THEOREM|LEMMA|PROPOSITION|COROLLARY)\s+(?:([A-Za-z_]\w*)\s*==\s*)?(.*)$/;
+
+/** Precomputes enclosing step/theorem headers in one O(L) pass, converting each referenced header to Unicode at most once. */
+function stepLookup(lines) {
+  const headerLine = new Int32Array(lines.length);
+  let current = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const text = lines[i];
+    if (STEP_LINE.test(text) || THEOREM_LINE.test(text)) current = i;
+    headerLine[i] = current;
   }
-  return { id: `line ${line}`, depth: 0, label: '' };
+  const cache = new Map();
+  return line => {
+    const at = line - 1;
+    const hit = at >= 0 ? (at < headerLine.length ? headerLine[at] : current) : -1;
+    if (hit < 0) return { id: `line ${line}`, depth: 0, label: '' };
+    let info = cache.get(hit);
+    if (!info) {
+      const text = lines[hit];
+      const step = text.match(STEP_LINE);
+      if (step) info = { id: step[1], depth: Number(step[2]), label: toUnicode(step[3].trim()) || step[1] };
+      else {
+        const theorem = text.match(THEOREM_LINE);
+        info = { id: theorem[1] ?? `line ${hit + 1}`, depth: 0, label: toUnicode(theorem[2].trim()) };
+      }
+      cache.set(hit, info);
+    }
+    return info;
+  };
 }
 
 /** Splits at the commas between hypotheses, not those inside brackets. */
@@ -96,12 +116,13 @@ const seconds = meth => {
  */
 export function proofFrom(blocks, { source, exitCode, strict }) {
   const lines = source.split('\n');
+  const stepOf = stepLookup(lines);
   const latest = new Map();
   for (const block of blocks) if (block.type === 'obligation' && block.id) latest.set(block.id, block);
 
   const steps = [...latest.values()].map(block => {
     const [line, column] = (block.loc ?? '').split(':').map(Number);
-    const step = stepAt(lines, line);
+    const step = stepOf(line);
     const status = STATUS[block.status] ?? 'pending';
     const entry = { id: step.id, label: step.label, status, depth: step.depth };
     if (block.prover) entry.backend = block.prover;
@@ -110,8 +131,9 @@ export function proofFrom(blocks, { source, exitCode, strict }) {
     if (status === 'failed' && block.obl) Object.assign(entry, sequent(block.obl));
     return { line, column: column || 0, entry };
   });
-  for (const block of blocks.filter(({ type }) => type === 'missing' || type === 'omitted')) {
-    const step = stepAt(lines, block.line);
+  for (const block of blocks) {
+    if (block.type !== 'missing' && block.type !== 'omitted') continue;
+    const step = stepOf(block.line);
     steps.push({ line: block.line, column: 0, entry: { id: step.id, label: step.label, status: block.type, depth: step.depth } });
   }
 

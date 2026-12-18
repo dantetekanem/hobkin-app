@@ -6,7 +6,7 @@
  * owns every code range. Units come from line patterns, not a parser, and loose lines join the nearest unit.
  */
 import { sideText, type Capture, type CapturedFile } from './capture.ts'
-import { alignRows, type AlignedRow, type ChangeRange } from './diff.ts'
+import { cachedAlignRows, type AlignedRow, type ChangeRange } from './diff.ts'
 import { indexLines, splitLines, type LineSlice } from './lines.ts'
 import { fileRole, fileStem, namesCodeShebang, type FileRole } from './paths.ts'
 import type { AnchorSide, EdgeKind } from './types.ts'
@@ -176,6 +176,15 @@ export function unitSources(capture: Capture) {
 
 export type UnitSources = ReturnType<typeof unitSources>
 
+function findIntroducedDeclaration(source: readonly string[], symbol: string): { startLine: number; endLine: number } | undefined {
+  if (!/^[\w$]+[!?]?$/.test(symbol)) return undefined
+  const introduced = new RegExp(
+    `^\\s*(?:(?:export|default|declare|abstract|public|private|protected|static|readonly)\\s+)*(?:(?:const|let|var|class|module|interface|type|enum|struct|trait|fn|func)\\s+)?${symbol.replace(/[$?!]/g, '\\$&')}(?![\\w$])\\s*(?:[=:({<]|extends\\b|implements\\b|$)`,
+  )
+  const start = source.findIndex((line) => introduced.test(line))
+  return start < 0 ? undefined : { startLine: start + 1, endLine: declarationEnd(source, start) + 1 }
+}
+
 /**
  * Where a name is declared in a file, as 1-based first and last line. Functions, methods and tests are found by
  * the same patterns as units. Classes, constants and types are found by the word that introduces them.
@@ -189,17 +198,13 @@ export function findDeclaration(text: string | UnitSource, symbol: string, testC
   for (const [key, [start, end]] of spans) {
     if (nameOf(key) === symbol && (!testCase || cases.has(key))) return { startLine: start + 1, endLine: end + 1 }
   }
-  if (testCase || !/^[\w$]+[!?]?$/.test(symbol)) return undefined
-  const introduced = new RegExp(
-    `^\\s*(?:(?:export|default|declare|abstract|public|private|protected|static|readonly)\\s+)*(?:(?:const|let|var|class|module|interface|type|enum|struct|trait|fn|func)\\s+)?${symbol.replace(/[$?!]/g, '\\$&')}(?![\\w$])\\s*(?:[=:({<]|extends\\b|implements\\b|$)`,
-  )
-  const start = source.findIndex((line) => introduced.test(line))
-  return start < 0 ? undefined : { startLine: start + 1, endLine: declarationEnd(source, start) + 1 }
+  if (testCase) return undefined
+  return findIntroducedDeclaration(source, symbol)
 }
 
 /** The test case of a name in a file nearest a line, as 1-based first and last line. Undefined when the file has none. */
-export function testCaseNear(text: string, name: string, line: number): { startLine: number; endLine: number } | undefined {
-  const { cases, spans } = functionOwners(splitLines(text))
+export function testCaseNear(text: string | UnitSource, name: string, line: number): { startLine: number; endLine: number } | undefined {
+  const { cases, spans } = typeof text === 'string' ? functionOwners(splitLines(text)) : text.owners
   let nearest: { startLine: number; endLine: number } | undefined
   for (const [key, [start, end]] of spans) {
     if (!cases.has(key) || nameOf(key) !== name) continue
@@ -209,16 +214,20 @@ export function testCaseNear(text: string, name: string, line: number): { startL
 }
 
 /** Every place a name is declared in a file, as 1-based first and last line, by the same patterns as `findDeclaration`. */
-export function declarationsOf(text: string, symbol: string): { startLine: number; endLine: number }[] {
-  const found = [...functionOwners(splitLines(text)).spans].filter(([key]) => nameOf(key) === symbol).map(([, [start, end]]) => ({ startLine: start + 1, endLine: end + 1 }))
+export function declarationsOf(text: string | UnitSource, symbol: string): { startLine: number; endLine: number }[] {
+  const parsed = typeof text === 'string' ? unitSource(text) : text
+  const found: { startLine: number; endLine: number }[] = []
+  for (const [key, [start, end]] of parsed.owners.spans) {
+    if (nameOf(key) === symbol) found.push({ startLine: start + 1, endLine: end + 1 })
+  }
   if (found.length > 0) return found
-  const single = findDeclaration(text, symbol)
+  const single = findIntroducedDeclaration(parsed.lines, symbol)
   return single ? [single] : []
 }
 
 /** The lines of the statement or declaration that starts on `line`, 1-based, by the rule units end by. */
-export function blockAt(text: string, line: number): { startLine: number; endLine: number } | undefined {
-  const source = splitLines(text)
+export function blockAt(text: string | UnitSource, line: number): { startLine: number; endLine: number } | undefined {
+  const source = typeof text === 'string' ? splitLines(text) : text.lines
   return line >= 1 && line <= source.length ? { startLine: line, endLine: declarationEnd(source, line - 1) + 1 } : undefined
 }
 
@@ -256,18 +265,24 @@ function changedLines(rows: readonly AlignedRow[]): Record<AnchorSide, Map<numbe
 }
 
 function unitsOfFile(file: CapturedFile): Unit[] {
-  const rows = alignRows(file.base ?? '', file.head ?? '')
-  const source = { added: splitLines(sideText(file, 'added')), deleted: splitLines(sideText(file, 'deleted')) }
+  const rows = cachedAlignRows(file, file.base ?? '', file.head ?? '')
   const changed = changedLines(rows)
 
   if (file.summarized) {
     const unit = createUnit(file, '', { role: 'file', loose: true, summarized: true })
     for (const side of ['added', 'deleted'] as const) {
-      const touched = [...changed[side].keys()]
-      if (touched.length > 0) unit.ranges.push({ fileId: file.id, side, startLine: Math.min(...touched) + 1, endLine: Math.max(...touched) + 1 })
+      let min = Infinity
+      let max = -Infinity
+      for (const line of changed[side].keys()) {
+        if (line < min) min = line
+        if (line > max) max = line
+      }
+      if (min <= max) unit.ranges.push({ fileId: file.id, side, startLine: min + 1, endLine: max + 1 })
     }
     return unit.ranges.length > 0 ? [nameLoose(unit)] : []
   }
+
+  const source = { added: splitLines(sideText(file, 'added')), deleted: splitLines(sideText(file, 'deleted')) }
 
   // Prose and data have no declarations: the whole file's changes are one unit.
   const none = { owners: [] as Array<string | undefined>, cases: new Set<string>() }
@@ -329,9 +344,21 @@ function foldLooseChanges(drafts: readonly Draft[], rows: readonly AlignedRow[],
     if (row.oldLine != null) rowOf.deleted.set(row.oldLine, index)
   })
   const span = (range: UnitRange) => [rowOf[range.side].get(range.startLine) ?? 0, rowOf[range.side].get(range.endLine) ?? 0] as const
+  const startRow = (range: UnitRange) => rowOf[range.side].get(range.startLine) ?? 0
   const declared = drafts.filter((draft) => !draft.unit.loose).map((draft) => draft.unit)
   const loose = drafts.filter((draft) => draft.unit.loose).map((draft) => draft.unit)
-  const ownSpans = new Map(declared.map((unit) => [unit, unit.ranges.map(span)]))
+  const ownSpans = new Map<Unit, Array<readonly [number, number]>>()
+  const sideSpans = new Map<Unit, Record<AnchorSide, Array<readonly [number, number]>>>()
+  for (const unit of declared) {
+    const own: Array<readonly [number, number]> = []
+    const bySide: Record<AnchorSide, Array<readonly [number, number]>> = { added: [], deleted: [] }
+    for (const r of unit.ranges) {
+      own.push(span(r))
+      bySide[r.side].push([r.startLine, r.endLine])
+    }
+    ownSpans.set(unit, own)
+    sideSpans.set(unit, bySide)
+  }
   const kept = declared.length > 0 ? declared : loose.slice(0, 1)
 
   for (const unit of declared.length > 0 ? loose : loose.slice(1)) {
@@ -342,9 +369,11 @@ function foldLooseChanges(drafts: readonly Draft[], rows: readonly AlignedRow[],
       for (const candidate of declared) {
         // Distance is counted in lines of the same side when the declaration has lines there. Rows of the diff pair
         // a removed line with whatever replaced it, which can put a declaration's old line next to an unrelated new one.
-        const sameSide = candidate.ranges.filter((own) => own.side === range.side).map((own) => [own.startLine, own.endLine] as const)
+        const sameSide = sideSpans.get(candidate)![range.side]
         const [from, to] = sameSide.length > 0 ? [range.startLine, range.endLine] : [start, end]
-        for (const [first, last] of sameSide.length > 0 ? sameSide : ownSpans.get(candidate)!) {
+        const spans = sameSide.length > 0 ? sameSide : ownSpans.get(candidate)!
+        for (let i = 0; i < spans.length; i += 1) {
+          const [first, last] = spans[i]!
           const distance = first > to ? first - to : Math.max(0, from - last)
           // On a tie the declaration below wins: a comment or a constant usually introduces what follows.
           const score = distance * 2 + (first > to ? 0 : 1)
@@ -355,16 +384,25 @@ function foldLooseChanges(drafts: readonly Draft[], rows: readonly AlignedRow[],
         }
       }
       target.ranges.push(range)
+      sideSpans.get(target)?.[range.side].push([range.startLine, range.endLine])
       target.code += `${source[range.side].slice(range.startLine - 1, range.endLine).join('\n')}\n`
     }
   }
 
   for (const unit of kept) {
-    unit.ranges.sort((a, b) => span(a)[0] - span(b)[0] || Number(a.side === 'deleted') - Number(b.side === 'deleted'))
+    if (unit.ranges.length > 1) {
+      const decorated = unit.ranges.map((range) => ({ range, row: startRow(range) }))
+      decorated.sort((a, b) => a.row - b.row || Number(a.range.side === 'deleted') - Number(b.range.side === 'deleted'))
+      for (let i = 0; i < decorated.length; i += 1) unit.ranges[i] = decorated[i]!.range
+    }
     joinTouching(unit.ranges)
     if (unit.loose) nameLoose(unit)
   }
-  return kept.sort((a, b) => span(a.ranges[0]!)[0] - span(b.ranges[0]!)[0])
+  if (kept.length <= 1) return kept
+  return kept
+    .map((unit) => ({ unit, row: startRow(unit.ranges[0]!) }))
+    .sort((a, b) => a.row - b.row)
+    .map((entry) => entry.unit)
 }
 
 /** Ranges of one side that touch become one range, so a helper and the constant above it read as one block. */
@@ -401,12 +439,12 @@ export function prepareUnits(capture: Capture): Unit[] {
   return units
 }
 
-function filenameScore(testStem: string, path: string): number {
-  const sourceStem = fileStem(path)
+const STEM_SEPARATORS = ['_', '-', '.'] as const
+
+function filenameScoreFromStem(testStem: string, sourceStem: string): number {
   if (sourceStem === testStem) return 2
-  const separators = ['_', '-', '.']
   // `belongs_to_associations_test` goes with `belongs_to`, and `cli-doing.test` with `cli/doing`.
-  return separators.some((separator) => testStem.startsWith(`${sourceStem}${separator}`) || testStem.endsWith(`${separator}${sourceStem}`)) ? 1 : 0
+  return STEM_SEPARATORS.some((separator) => testStem.startsWith(`${sourceStem}${separator}`) || testStem.endsWith(`${separator}${sourceStem}`)) ? 1 : 0
 }
 
 /** The names code mentions. Quoted strings (test names, URLs, hash keys) and `key:` labels are data, not references. */
@@ -419,15 +457,101 @@ export function codeIdentifiers(code: string): Set<string> {
   )
 }
 
+function cachedCodeIdentifiers(code: string, cache: Map<string, Set<string>>): Set<string> {
+  let set = cache.get(code)
+  if (!set) {
+    set = codeIdentifiers(code)
+    cache.set(code, set)
+  }
+  return set
+}
+
+function groupHelpersByPath(units: readonly Unit[]): Map<string, Unit[]> {
+  const byPath = new Map<string, Unit[]>()
+  for (const other of units) {
+    if (!other.helper) continue
+    let list = byPath.get(other.path)
+    if (!list) {
+      list = []
+      byPath.set(other.path, list)
+    }
+    list.push(other)
+  }
+  return byPath
+}
+
+function unitIdentifiersWith(unit: Unit, helpersByPath: ReadonlyMap<string, readonly Unit[]>, codeCache: Map<string, Set<string>>): Set<string> {
+  const base = cachedCodeIdentifiers(unit.code, codeCache)
+  if (unit.role !== 'test') return new Set(base)
+  const fileHelpers = helpersByPath.get(unit.path)
+  if (!fileHelpers || fileHelpers.length === 0) return new Set(base)
+  const identifiers = new Set(base)
+  const visited = new Set<Unit>()
+  let added = true
+  while (added) {
+    added = false
+    for (const helper of fileHelpers) {
+      if (helper.id === unit.id || visited.has(helper)) continue
+      if (!identifiers.has(helper.symbol)) continue
+      visited.add(helper)
+      added = true
+      for (const name of cachedCodeIdentifiers(helper.code, codeCache)) identifiers.add(name)
+    }
+  }
+  return identifiers
+}
+
+/** Precomputed index over a unit list so repeated `unitReferences` / `unitIdentifiers` calls stay linear. */
+export interface UnitIndex {
+  helpersByPath: Map<string, Unit[]>
+  codeBySymbol: Map<string, { unit: Unit; order: number; stem: string }[]>
+  codeCache: Map<string, Set<string>>
+  unitIdCache: Map<Unit, Set<string>>
+  symbolRegexes: Map<string, { render: RegExp; call: RegExp }>
+}
+
+export function indexUnits(units: readonly Unit[]): UnitIndex {
+  const helpersByPath = groupHelpersByPath(units)
+  const codeBySymbol = new Map<string, { unit: Unit; order: number; stem: string }[]>()
+  for (let order = 0; order < units.length; order += 1) {
+    const candidate = units[order]!
+    if (!isCode(candidate) || candidate.loose) continue
+    let bucket = codeBySymbol.get(candidate.symbol)
+    if (!bucket) {
+      bucket = []
+      codeBySymbol.set(candidate.symbol, bucket)
+    }
+    bucket.push({ unit: candidate, order, stem: fileStem(candidate.path) })
+  }
+  return {
+    helpersByPath,
+    codeBySymbol,
+    codeCache: new Map(),
+    unitIdCache: new Map(),
+    symbolRegexes: new Map(),
+  }
+}
+
 /** The names a unit mentions. A test also reads the helpers in its file that it calls, directly or through other helpers. */
 export function unitIdentifiers(unit: Unit, units: readonly Unit[]): Set<string> {
+  if (unit.role !== 'test') return codeIdentifiers(unit.code)
+  const fileHelpers: Unit[] = []
+  for (const other of units) {
+    if (other.helper && other.id !== unit.id && other.path === unit.path) fileHelpers.push(other)
+  }
   const identifiers = codeIdentifiers(unit.code)
-  let pending = unit.role === 'test' ? units.filter((other) => other.helper && other.id !== unit.id && other.path === unit.path) : []
-  let reached = pending.filter((helper) => identifiers.has(helper.symbol))
-  while (reached.length > 0) {
-    pending = pending.filter((helper) => !reached.includes(helper))
-    for (const helper of reached) for (const name of codeIdentifiers(helper.code)) identifiers.add(name)
-    reached = pending.filter((helper) => identifiers.has(helper.symbol))
+  if (fileHelpers.length === 0) return identifiers
+  const visited = new Set<Unit>()
+  const codeCache = new Map<string, Set<string>>()
+  let added = true
+  while (added) {
+    added = false
+    for (const helper of fileHelpers) {
+      if (visited.has(helper) || !identifiers.has(helper.symbol)) continue
+      visited.add(helper)
+      added = true
+      for (const name of cachedCodeIdentifiers(helper.code, codeCache)) identifiers.add(name)
+    }
   }
   return identifiers
 }
@@ -441,16 +565,47 @@ const isCode = (unit: Unit) => unit.role === 'code'
  */
 export function pairTests(units: readonly Unit[]): Map<string, string> {
   const pairs = new Map<string, string>()
-  const implementation = units.filter(isCode)
-  for (const test of units.filter(isTestCase)) {
-    const identifiers = unitIdentifiers(test, units)
+  const implementation = units.filter(isCode).map((unit) => ({ unit, stem: fileStem(unit.path) }))
+  if (implementation.length === 0) return pairs
+  const helpersByPath = groupHelpersByPath(units)
+  const codeCache = new Map<string, Set<string>>()
+  for (const test of units) {
+    if (!isTestCase(test)) continue
+    const identifiers = unitIdentifiersWith(test, helpersByPath, codeCache)
     const testStem = fileStem(test.path)
-    const named = implementation.filter((unit) => filenameScore(testStem, unit.path) > 0)
-    const matches = (named.length > 0 ? named : implementation)
-      .map((unit) => ({ unit, score: filenameScore(testStem, unit.path) + (!unit.loose && identifiers.has(unit.symbol) ? 3 : 0) }))
-      .filter(({ score }) => score > 0)
-      .sort((a, b) => b.score - a.score)
-    if (matches[0] && matches[0].score > (matches[1]?.score ?? 0)) pairs.set(test.id, matches[0].unit.id)
+    const named: { unit: Unit; baseScore: number }[] = []
+    for (const entry of implementation) {
+      const score = filenameScoreFromStem(testStem, entry.stem)
+      if (score > 0) named.push({ unit: entry.unit, baseScore: score })
+    }
+    let bestUnit: Unit | undefined
+    let bestScore = 0
+    let secondScore = 0
+    if (named.length > 0) {
+      for (const { unit, baseScore } of named) {
+        const score = baseScore + (!unit.loose && identifiers.has(unit.symbol) ? 3 : 0)
+        if (score > bestScore) {
+          secondScore = bestScore
+          bestScore = score
+          bestUnit = unit
+        } else if (score > secondScore) {
+          secondScore = score
+        }
+      }
+    } else {
+      for (const { unit } of implementation) {
+        if (unit.loose || !identifiers.has(unit.symbol)) continue
+        const score = 3
+        if (score > bestScore) {
+          secondScore = bestScore
+          bestScore = score
+          bestUnit = unit
+        } else if (score > secondScore) {
+          secondScore = score
+        }
+      }
+    }
+    if (bestUnit && bestScore > secondScore) pairs.set(test.id, bestUnit.id)
   }
   return pairs
 }
@@ -463,18 +618,47 @@ export function pairTests(units: readonly Unit[]): Map<string, string> {
 export function mergeTestSupport(units: readonly Unit[]): Unit[] {
   const merged = units.map((unit) => ({ ...unit, ranges: [...unit.ranges] }))
   for (const unit of merged) Object.defineProperty(unit, 'anchors', { value: unit.ranges, enumerable: true })
+  const helpersByPath = groupHelpersByPath(units)
+  const testCasesByPath = new Map<string, Unit[]>()
+  for (const unit of merged) {
+    if (!isTestCase(unit)) continue
+    let list = testCasesByPath.get(unit.path)
+    if (!list) {
+      list = []
+      testCasesByPath.set(unit.path, list)
+    }
+    list.push(unit)
+  }
+  const codeCache = new Map<string, Set<string>>()
+  const testIdsCache = new Map<Unit, Set<string>>()
+  const idsOfTest = (test: Unit): Set<string> => {
+    let set = testIdsCache.get(test)
+    if (!set) {
+      set = unitIdentifiersWith(test, helpersByPath, codeCache)
+      testIdsCache.set(test, set)
+    }
+    return set
+  }
+
   const gone = new Set<Unit>()
-  for (const helper of merged.filter((unit) => unit.helper)) {
-    const callers = merged.filter((unit) => isTestCase(unit) && unit.path === helper.path && unitIdentifiers(unit, units).has(helper.symbol))
+  for (const helper of merged) {
+    if (!helper.helper) continue
+    const pathTests = testCasesByPath.get(helper.path) ?? []
+    const callers: Unit[] = []
+    for (const unit of pathTests) {
+      if (idsOfTest(unit).has(helper.symbol)) callers.push(unit)
+    }
     if (callers.length !== 1) {
       helper.supports = callers.map((caller) => caller.id)
       continue
     }
-    const [target] = callers
-    target!.ranges.push(...helper.ranges)
-    target!.code += helper.code
-    target!.ranges.sort((a, b) => Number(a.side === 'deleted') - Number(b.side === 'deleted') || a.startLine - b.startLine)
-    joinTouching(target!.ranges)
+    const target = callers[0]!
+    target.ranges.push(...helper.ranges)
+    target.code += helper.code
+    // Target code changed, so recompute its identifier closure if another helper checks it later.
+    testIdsCache.delete(target)
+    target.ranges.sort((a, b) => Number(a.side === 'deleted') - Number(b.side === 'deleted') || a.startLine - b.startLine)
+    joinTouching(target.ranges)
     gone.add(helper)
   }
   return merged.filter((unit) => !gone.has(unit))
@@ -580,51 +764,128 @@ export function resolveImport(from: string, specifier: string, known: (path: str
 }
 
 /** The test cases of a file at head that call a name, as their names say them. */
-export function testsThatUse(text: string, name: string): string[] {
-  const source = splitLines(text)
-  const { cases, spans } = functionOwners(source)
+export function testsThatUse(text: string | UnitSource, name: string): string[] {
+  const parsed = typeof text === 'string' ? unitSource(text) : text
+  const source = parsed.lines
+  const { cases, spans } = parsed.owners
   const uses = new RegExp(`(?<![\\w$])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`)
-  return [...spans]
-    .filter(([key, [start, end]]) => cases.has(key) && source.slice(start, end + 1).some((line) => uses.test(line.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, ' '))))
-    .map(([key]) => nameOf(key))
+  const matches: string[] = []
+  for (const [key, [start, end]] of spans) {
+    if (!cases.has(key)) continue
+    for (let i = start; i <= end; i += 1) {
+      if (uses.test(source[i]!.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, ' '))) {
+        matches.push(nameOf(key))
+        break
+      }
+    }
+  }
+  return matches
+}
+
+function symbolPatterns(symbol: string, cache?: Map<string, { render: RegExp; call: RegExp }>): { render: RegExp; call: RegExp } {
+  const cached = cache?.get(symbol)
+  if (cached) return cached
+  const name = symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const compiled = { render: new RegExp(`<${name}[\\s/>]`), call: new RegExp(`(?<![\\w$])${name}\\s*\\(`) }
+  cache?.set(symbol, compiled)
+  return compiled
 }
 
 /**
  * The changed code a unit mentions by name. Ported from the references pi-coder sends its model, with one
  * addition for a graph: whether the name is certain to mean that unit, which decides if the host draws the wire itself.
  */
-export function unitReferences(unit: Unit, units: readonly Unit[], capture: Capture | UnitSources): UnitReference[] {
-  const identifiers = unitIdentifiers(unit, units)
+export function unitReferences(unit: Unit, units: readonly Unit[], capture: Capture | UnitSources, index?: UnitIndex): UnitReference[] {
   const source = typeof capture === 'function' ? capture : unitSources(capture)
   const imports = source(unit.fileId).imports
-  const escaped = (symbol: string) => symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return units
-    .filter((candidate) => candidate.id !== unit.id && isCode(candidate) && !candidate.loose && identifiers.has(candidate.symbol))
-    .map((candidate) => {
-      const name = escaped(candidate.symbol)
-      const kind = new RegExp(`<${name}[\\s/>]`).test(unit.code) ? 'renders' : new RegExp(`(?<![\\w$])${name}\\s*\\(`).test(unit.code) ? 'calls' : 'uses'
-      const certain = candidate.fileId === unit.fileId || imports.get(candidate.symbol) === fileStem(candidate.path)
+  if (index) {
+    let identifiers = index.unitIdCache.get(unit)
+    if (!identifiers) {
+      identifiers = unitIdentifiersWith(unit, index.helpersByPath, index.codeCache)
+      index.unitIdCache.set(unit, identifiers)
+    }
+    const hits: { unit: Unit; order: number; stem: string }[] = []
+    for (const id of identifiers) {
+      const candidates = index.codeBySymbol.get(id)
+      if (!candidates) continue
+      for (const entry of candidates) {
+        if (entry.unit.id !== unit.id) hits.push(entry)
+      }
+    }
+    if (hits.length === 0) return []
+    if (hits.length > 1) hits.sort((a, b) => a.order - b.order)
+    return hits.map(({ unit: candidate, stem }) => {
+      const { render, call } = symbolPatterns(candidate.symbol, index.symbolRegexes)
+      const kind = render.test(unit.code) ? 'renders' : call.test(unit.code) ? 'calls' : 'uses'
+      const certain = candidate.fileId === unit.fileId || imports.get(candidate.symbol) === stem
       return { to: candidate.id, kind, certain }
     })
+  }
+
+  const identifiers = unitIdentifiers(unit, units)
+  const results: UnitReference[] = []
+  for (const candidate of units) {
+    if (candidate.id === unit.id || !isCode(candidate) || candidate.loose || !identifiers.has(candidate.symbol)) continue
+    const { render, call } = symbolPatterns(candidate.symbol)
+    const kind = render.test(unit.code) ? 'renders' : call.test(unit.code) ? 'calls' : 'uses'
+    const certain = candidate.fileId === unit.fileId || imports.get(candidate.symbol) === fileStem(candidate.path)
+    results.push({ to: candidate.id, kind, certain })
+  }
+  return results
 }
 
 /** The changed lines no range covers. Ported from pi-coder's `uncoveredStoryChanges`. Empty means full coverage. */
 export function uncoveredChanges(changes: readonly ChangeRange[], ranges: readonly UnitRange[]): ChangeRange[] {
-  const uncovered: ChangeRange[] = []
-  for (const change of changes) {
-    const covering = ranges.filter((range) => range.fileId === change.fileId && range.side === change.side && range.startLine <= change.endLine && change.startLine <= range.endLine)
-    let startLine: number | undefined
-    for (let line = change.startLine; line <= change.endLine; line += 1) {
-      if (!covering.some((range) => range.startLine <= line && line <= range.endLine)) {
-        startLine ??= line
-        continue
-      }
-      if (startLine != null) {
-        uncovered.push({ ...change, startLine, endLine: line - 1 })
-        startLine = undefined
+  if (changes.length === 0) return []
+  const byKey = new Map<string, Array<[number, number]>>()
+  for (const range of ranges) {
+    const key = `${range.side}\0${range.fileId}`
+    let list = byKey.get(key)
+    if (!list) {
+      list = []
+      byKey.set(key, list)
+    }
+    list.push([range.startLine, range.endLine])
+  }
+  const mergedByKey = new Map<string, Array<[number, number]>>()
+  for (const [key, list] of byKey) {
+    if (list.length > 1) list.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+    const merged: Array<[number, number]> = []
+    for (const [start, end] of list) {
+      const last = merged[merged.length - 1]
+      if (last && start <= last[1] + 1) {
+        if (end > last[1]) last[1] = end
+      } else {
+        merged.push([start, end])
       }
     }
-    if (startLine != null) uncovered.push({ ...change, startLine, endLine: change.endLine })
+    mergedByKey.set(key, merged)
+  }
+
+  const uncovered: ChangeRange[] = []
+  for (const change of changes) {
+    if (change.startLine > change.endLine) continue
+    const covered = mergedByKey.get(`${change.side}\0${change.fileId}`)
+    if (!covered || covered.length === 0) {
+      uncovered.push({ ...change })
+      continue
+    }
+    // Binary search for the first merged interval whose endLine >= change.startLine.
+    let lo = 0
+    let hi = covered.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (covered[mid]![1] < change.startLine) lo = mid + 1
+      else hi = mid
+    }
+    let cursor = change.startLine
+    for (let i = lo; i < covered.length && cursor <= change.endLine; i += 1) {
+      const [start, end] = covered[i]!
+      if (start > change.endLine) break
+      if (start > cursor) uncovered.push({ ...change, startLine: cursor, endLine: start - 1 })
+      if (end + 1 > cursor) cursor = end + 1
+    }
+    if (cursor <= change.endLine) uncovered.push({ ...change, startLine: cursor, endLine: change.endLine })
   }
   return uncovered
 }

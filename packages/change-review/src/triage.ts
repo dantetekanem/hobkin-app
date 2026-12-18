@@ -51,7 +51,8 @@ export function classify(file: ChangedFile): Kinded {
   if (GENERATED.test(path)) return { kind: 'generated', treatment: 'skip', why: 'generated files are counted' }
   if (isPureRename(file)) return { kind: kindOfPath(path), treatment: 'skip', why: 'pure renames: old to new listed, references to the old path checked' }
   if (localeOf(path)) return { kind: 'translation', treatment: 'sample', why: 'one locale read in full, every other checked for every key' }
-  return { kind: kindOfPath(path), treatment: treatmentOf(kindOfPath(path)), why: whyOf(kindOfPath(path)) }
+  const kind = kindOfPath(path)
+  return { kind, treatment: treatmentOf(kind), why: whyOf(kind) }
 }
 
 function kindOfPath(path: string): BucketKind {
@@ -158,7 +159,9 @@ function removalGroups(files: readonly ChangedFile[]): Map<string, string> {
   const byFolder = new Map<string, ChangedFile[]>()
   for (const file of files) {
     for (let folder = dirOf(file.path); ; folder = dirOf(folder)) {
-      byFolder.set(folder, [...(byFolder.get(folder) ?? []), file])
+      const list = byFolder.get(folder)
+      if (list) list.push(file)
+      else byFolder.set(folder, [file])
       if (folder === '.') break
     }
   }
@@ -183,19 +186,28 @@ const stemOf = (path: string) => path.split('/').at(-1)!.replace(/(_test|_spec|\
 
 /** One language's tree deleted while another's is added with matching names: a port, checked by test parity first. */
 function portedPaths(files: readonly ChangedFile[]): Set<string> {
-  const deleted = files.filter((file) => file.status === 'deleted')
-  const added = files.filter((file) => file.status === 'added')
+  const deletedByLang = new Map<string, { file: ChangedFile; stem: string }[]>()
+  const addedByLang = new Map<string, { file: ChangedFile; stem: string }[]>()
+  for (const file of files) {
+    if (file.status !== 'deleted' && file.status !== 'added') continue
+    const lang = languageOf(file.path)
+    if (!lang) continue
+    const target = file.status === 'deleted' ? deletedByLang : addedByLang
+    const list = target.get(lang)
+    const entry = { file, stem: stemOf(file.path) }
+    if (list) list.push(entry)
+    else target.set(lang, [entry])
+  }
   const ported = new Set<string>()
-  for (const from of new Set(deleted.map((file) => languageOf(file.path)))) {
-    for (const to of new Set(added.map((file) => languageOf(file.path)))) {
-      if (!from || !to || from === to) continue
-      const old = deleted.filter((file) => languageOf(file.path) === from)
-      const fresh = added.filter((file) => languageOf(file.path) === to)
-      const names = new Set(fresh.map((file) => stemOf(file.path)))
-      const matched = old.filter((file) => names.has(stemOf(file.path)))
+  for (const [from, old] of deletedByLang) {
+    for (const [to, fresh] of addedByLang) {
+      if (from === to) continue
+      const names = new Set(fresh.map((entry) => entry.stem))
+      const matched = old.filter((entry) => names.has(entry.stem))
       if (matched.length < PORT_MIN_MATCHES || matched.length * 2 < old.length) continue
-      const stems = new Set(matched.map((file) => stemOf(file.path)))
-      for (const file of [...old, ...fresh]) if (stems.has(stemOf(file.path))) ported.add(file.path)
+      const stems = new Set(matched.map((entry) => entry.stem))
+      for (const entry of old) if (stems.has(entry.stem)) ported.add(entry.file.path)
+      for (const entry of fresh) if (stems.has(entry.stem)) ported.add(entry.file.path)
     }
   }
   return ported
@@ -219,8 +231,9 @@ function normalizedHunk(lines: readonly string[]): string | null {
   const gone = [...before].filter((name) => !after.has(name))
   const came = [...after].filter((name) => !before.has(name))
   if (gone.length !== 1 || came.length !== 1) return null
-  const swap = (text: string, name: string, mark: string) => text.replace(new RegExp(`(?<![\\w$])${escapeRegex(name)}(?![\\w$])`, 'g'), mark)
-  return [...removed.map((text) => `-${swap(text, gone[0]!, '⟨old⟩')}`), ...added.map((text) => `+${swap(text, came[0]!, '⟨new⟩')}`)].join('\n')
+  const gonePattern = new RegExp(`(?<![\\w$])${escapeRegex(gone[0]!)}(?![\\w$])`, 'g')
+  const camePattern = new RegExp(`(?<![\\w$])${escapeRegex(came[0]!)}(?![\\w$])`, 'g')
+  return [...removed.map((text) => `-${text.replace(gonePattern, '⟨old⟩')}`), ...added.map((text) => `+${text.replace(camePattern, '⟨new⟩')}`)].join('\n')
 }
 
 /** Files whose every hunk is the same edit after normalizing the changed name, three or more to a group. */
@@ -231,7 +244,9 @@ function mechanicalGroups(diffs: readonly FileDiff[], eligible: ReadonlySet<stri
     const shapes = new Set(diff.hunks.map((hunk) => normalizedHunk(hunk.lines)))
     if (shapes.size !== 1 || shapes.has(null)) continue
     const signature = [...shapes][0]!
-    bySignature.set(signature, [...(bySignature.get(signature) ?? []), diff.path])
+    const list = bySignature.get(signature)
+    if (list) list.push(diff.path)
+    else bySignature.set(signature, [diff.path])
   }
   return [...bySignature.values()].filter((paths) => paths.length >= MECHANICAL_MIN_FILES).map((paths) => paths.toSorted())
 }
@@ -340,9 +355,10 @@ const changeOf = (files: readonly ChangedFile[]): BucketChange => {
  */
 export function triage(meta: ChangeMeta, { diffs = [] }: { diffs?: readonly FileDiff[] } = {}): Triage {
   const ported = portedPaths(meta.files)
-  const removed = removalGroups(meta.files.filter((file) => !ported.has(file.path) && classify(file).treatment !== 'skip'))
-  const placed: Placed[] = meta.files.map((file) => {
-    const kinded = classify(file)
+  const classified = meta.files.map((file) => ({ file, kinded: classify(file) }))
+  const removed = removalGroups(classified.filter(({ file, kinded }) => !ported.has(file.path) && kinded.treatment !== 'skip').map(({ file }) => file))
+  const localeByPath = new Map<string, { locale: string; set: string }>()
+  const placed: Placed[] = classified.map(({ file, kinded }) => {
     if (ported.has(file.path)) {
       const side = file.status === 'deleted' ? 'old' : 'new'
       const ported: Kinded = {
@@ -358,27 +374,43 @@ export function triage(meta: ChangeMeta, { diffs = [] }: { diffs?: readonly File
       return { file, kinded: gone, key: `removal:${folder}`, folder }
     }
     const locale = kinded.kind === 'translation' ? localeOf(file.path) : null
-    if (locale) return { file, kinded, key: `translation:${locale.set}`, folder: '' }
+    if (locale) {
+      localeByPath.set(file.path, locale)
+      return { file, kinded, key: `translation:${locale.set}`, folder: '' }
+    }
     return { file, kinded, key: `${kinded.kind}:${kinded.treatment}:${dirOf(file.path)}`, folder: dirOf(file.path) }
   })
 
   // Identical edits across files: read three, count the rest.
-  const eligible = new Set(placed.filter((entry) => entry.kinded.treatment === 'scan' && entry.kinded.kind === 'code').map((entry) => entry.file.path))
+  const eligible = new Set<string>()
+  const placedByPath = new Map<string, Placed[]>()
+  for (const entry of placed) {
+    if (entry.kinded.treatment === 'scan' && entry.kinded.kind === 'code') eligible.add(entry.file.path)
+    const list = placedByPath.get(entry.file.path)
+    if (list) list.push(entry)
+    else placedByPath.set(entry.file.path, [entry])
+  }
   for (const [index, paths] of mechanicalGroups(diffs, eligible).entries()) {
     const read = sitesToRead(paths)
-    for (const entry of placed.filter((candidate) => paths.includes(candidate.file.path))) {
-      entry.kinded = {
-        kind: 'code',
-        treatment: 'sample',
-        why: `${paths.length} files with the same edit once the changed name is normalized: ${read.length} read, the rest counted`,
+    for (const path of paths) {
+      for (const entry of placedByPath.get(path) ?? []) {
+        entry.kinded = {
+          kind: 'code',
+          treatment: 'sample',
+          why: `${paths.length} files with the same edit once the changed name is normalized: ${read.length} read, the rest counted`,
+        }
+        entry.key = `mechanical:${index}`
+        entry.sample = { read, trusted: paths.length - read.length }
       }
-      entry.key = `mechanical:${index}`
-      entry.sample = { read, trusted: paths.length - read.length }
     }
   }
 
   const groups = new Map<string, Placed[]>()
-  for (const entry of placed) groups.set(entry.key, [...(groups.get(entry.key) ?? []), entry])
+  for (const entry of placed) {
+    const list = groups.get(entry.key)
+    if (list) list.push(entry)
+    else groups.set(entry.key, [entry])
+  }
   const buckets = [...groups.values()]
     .map((entries): Omit<Bucket, 'id'> => {
       const files = entries.map((entry) => entry.file)
@@ -386,7 +418,7 @@ export function triage(meta: ChangeMeta, { diffs = [] }: { diffs?: readonly File
       const { kind, treatment, why } = entries[0]!.kinded
       let sample = entries[0]!.sample
       if (kind === 'translation' && treatment === 'sample') {
-        const read = paths.find((path) => isEnglish(localeOf(path)?.locale ?? '')) ?? paths[0]!
+        const read = paths.find((path) => isEnglish((localeByPath.get(path) ?? localeOf(path))?.locale ?? '')) ?? paths[0]!
         sample = { read: [read], trusted: paths.length - 1, parity_check: `key set and interpolation variables against ${read}` }
       }
       return {
@@ -455,15 +487,27 @@ function modeOf(buckets: readonly Bucket[], flagged: boolean): Mode {
  * with the same interpolation variables; nothing that remains refers to what was removed or renamed away. A check
  * that cannot run says so with `passed: null`, and the worse case is assumed.
  */
+interface BatchReader extends RepoReader {
+  texts?(specs: readonly { rev: string; path: string }[]): Promise<(string | null)[]>
+}
+
+function readTexts(reader: RepoReader, specs: readonly { rev: string; path: string }[]): Promise<(string | null)[]> {
+  if (specs.length === 0) return Promise.resolve([])
+  const batch = (reader as BatchReader).texts
+  if (batch) return batch(specs)
+  return Promise.all(specs.map(({ rev, path }) => reader.text(rev, path)))
+}
+
 export async function checkBuckets(result: Triage, reader: RepoReader, meta: Pick<ChangeMeta, 'base' | 'head' | 'files'>): Promise<Triage> {
-  const buckets: Bucket[] = []
-  for (const bucket of result.buckets) {
-    let checks: BucketCheck[] | undefined
-    if (bucket.kind === 'translation' && bucket.treatment === 'sample') checks = await localeChecks(bucket, reader, meta)
-    else if (bucket.treatment === 'removal') checks = await removalChecks(bucket, reader, meta)
-    else if (bucket.change === 'renamed' && bucket.treatment === 'skip') checks = await renameChecks(bucket, reader, meta)
-    buckets.push(checks ? { ...bucket, checks } : bucket)
-  }
+  const buckets = await Promise.all(
+    result.buckets.map(async (bucket) => {
+      let checks: BucketCheck[] | undefined
+      if (bucket.kind === 'translation' && bucket.treatment === 'sample') checks = await localeChecks(bucket, reader, meta)
+      else if (bucket.treatment === 'removal') checks = await removalChecks(bucket, reader, meta)
+      else if (bucket.change === 'renamed' && bucket.treatment === 'skip') checks = await renameChecks(bucket, reader, meta)
+      return checks ? { ...bucket, checks } : bucket
+    }),
+  )
   return { ...result, buckets }
 }
 
@@ -476,34 +520,47 @@ async function localeChecks(bucket: Bucket, reader: RepoReader, { base, head }: 
   if (!set) return [{ name: 'locales', passed: null, detail: `could not tell the locale of ${readPath}` }]
   const inSet = (path: string) => localeOf(path)?.set === set.set
   const folder = set.set.split('/*')[0]!.replace(/\/[^/]*\*.*$/, '').replace(/\/$/, '') || dirOf(readPath)
-  const atHead = (await reader.list(head, folder)).filter(inSet)
-  const atBase = (await reader.list(base, folder)).filter(inSet)
-  const readKeys = keysOf(readPath, await reader.text(head, readPath))
+  const [headList, baseList, headText] = await Promise.all([
+    reader.list(head, folder),
+    reader.list(base, folder),
+    reader.text(head, readPath),
+  ])
+  const atHead = headList.filter(inSet)
+  const atHeadSet = new Set(atHead)
+  const atBase = baseList.filter(inSet)
+  const readKeys = keysOf(readPath, headText)
   if (!readKeys) return [{ name: 'locales', passed: null, detail: `could not read the keys of ${readPath}` }]
   const before = keysOf(readPath, await reader.text(base, readPath)) ?? new Map<string, string>()
   const gained = [...readKeys.keys()].filter((key) => !before.has(key))
+  const wantByKey = new Map(gained.map((key) => [key, variablesOf(readKeys.get(key)!)]))
   const checks: BucketCheck[] = []
-  for (const path of atBase.filter((path) => !atHead.includes(path))) {
-    checks.push({ name: 'locale present', passed: false, breaks: true, detail: `${path} is gone at head` })
+  for (const path of atBase) {
+    if (!atHeadSet.has(path)) checks.push({ name: 'locale present', passed: false, breaks: true, detail: `${path} is gone at head` })
   }
-  for (const path of [...new Set([...atHead, ...bucket.paths.filter(inSet)])].filter((path) => path !== readPath).toSorted()) {
-    const keys = keysOf(path, await reader.text(head, path))
+  const otherPaths = [...new Set([...atHead, ...bucket.paths.filter(inSet)])].filter((path) => path !== readPath).toSorted()
+  const otherTexts = await readTexts(reader, otherPaths.map((path) => ({ rev: head, path })))
+  for (let i = 0; i < otherPaths.length; i += 1) {
+    const path = otherPaths[i]!
+    const localeLabel = localeOf(path)?.locale ?? path
+    const keys = keysOf(path, otherTexts[i]!)
     if (!keys) {
-      checks.push({ name: `locale ${localeOf(path)?.locale ?? path}`, passed: null, detail: `could not read the keys of ${path}` })
+      checks.push({ name: `locale ${localeLabel}`, passed: null, detail: `could not read the keys of ${path}` })
       continue
     }
     const problems: string[] = []
     const missing = gained.filter((key) => !keys.has(key))
     if (missing.length) problems.push(`${path} lacks ${missing.join(', ')}`)
-    for (const key of gained.filter((key) => keys.has(key))) {
-      const want = variablesOf(readKeys.get(key)!)
-      const have = variablesOf(keys.get(key)!)
+    for (const key of gained) {
+      const value = keys.get(key)
+      if (value === undefined) continue
+      const want = wantByKey.get(key)!
+      const have = variablesOf(value)
       if (want.join() !== have.join()) {
         problems.push(`${path}: ${key} has ${have.join(' ') || 'no variables'} where ${readPath} has ${want.join(' ') || 'none'}`)
       }
     }
     checks.push({
-      name: `locale ${localeOf(path)?.locale ?? path}`,
+      name: `locale ${localeLabel}`,
       passed: problems.length === 0,
       ...(problems.length ? { breaks: true } : {}),
       detail: problems.join('; ') || `${path} has all ${gained.length} keys ${readPath} gained`,
@@ -607,10 +664,15 @@ function namesDefined(path: string, text: string): string[] {
   return []
 }
 
+const NAMED_REMOVAL_FILE = /\.rb$|\.[cm]?[jt]sx?$/
+const IMPORT_ROOT_DIRS = new Set(['app', 'lib', 'src', 'models', 'services', 'controllers', 'jobs'])
+
 /** A removed or moved file's path without its extension and source folder, as an import or require would name it. */
 function importPathOf(path: string): string {
   const stem = path.replace(/\.[^./]+$/, '').replace(/\/index$/, '')
-  const parts = stem.split('/').filter((part) => !['app', 'lib', 'src', 'models', 'services', 'controllers', 'jobs'].includes(part) || part === stem.split('/').at(-1))
+  const segments = stem.split('/')
+  const last = segments.at(-1)
+  const parts = segments.filter((part) => !IMPORT_ROOT_DIRS.has(part) || part === last)
   return parts.slice(-2).join('/')
 }
 
@@ -658,11 +720,16 @@ async function nothingRefersTo(
 }
 
 async function removalChecks(bucket: Bucket, reader: RepoReader, { base, head, files }: Pick<ChangeMeta, 'base' | 'head' | 'files'>): Promise<BucketCheck[]> {
-  const deleted = files.filter((file) => bucket.paths.includes(file.path) && file.status === 'deleted')
+  const bucketPaths = new Set(bucket.paths)
+  const deleted = files.filter((file) => bucketPaths.has(file.path) && file.status === 'deleted')
+  const namedFiles = deleted.filter((file) => NAMED_REMOVAL_FILE.test(file.path))
+  const namedTexts = await readTexts(reader, namedFiles.map((file) => ({ rev: base, path: file.path })))
+  const baseTextByPath = new Map<string, string | null>()
+  for (let i = 0; i < namedFiles.length; i += 1) baseTextByPath.set(namedFiles[i]!.path, namedTexts[i]!)
   const terms = new Set<string>()
   for (const file of deleted) {
     terms.add(importPathOf(file.path))
-    const text = await reader.text(base, file.path)
+    const text = baseTextByPath.get(file.path)
     if (text) for (const name of namesDefined(file.path, text)) terms.add(name)
   }
   const checks: BucketCheck[] = [
@@ -670,16 +737,32 @@ async function removalChecks(bucket: Bucket, reader: RepoReader, { base, head, f
       head,
       terms: [...terms],
       paths: deleted.map((file) => file.path),
-      skip: new Set(bucket.paths),
+      skip: bucketPaths,
       cleanDetail: `no file at head refers to the ${deleted.length} removed files (${terms.size} names searched)`,
     }),
   ]
   // A test deleted while its subject stays is a finding, not a break.
-  const orphans: string[] = []
-  for (const file of deleted.filter((entry) => TEST.test(entry.path))) {
+  const subjectPairs: { filePath: string; subject: string }[] = []
+  const uniqueSubjects: string[] = []
+  const seenSubjects = new Set<string>()
+  for (const file of deleted) {
+    if (!TEST.test(file.path)) continue
     for (const subject of subjectsOf(file.path)) {
-      if ((await reader.text(head, subject)) != null) orphans.push(`${file.path} was deleted while ${subject} remains`)
+      subjectPairs.push({ filePath: file.path, subject })
+      if (!seenSubjects.has(subject)) {
+        seenSubjects.add(subject)
+        uniqueSubjects.push(subject)
+      }
     }
+  }
+  const subjectTexts = await readTexts(reader, uniqueSubjects.map((path) => ({ rev: head, path })))
+  const subjectPresent = new Set<string>()
+  for (let i = 0; i < uniqueSubjects.length; i += 1) {
+    if (subjectTexts[i] != null) subjectPresent.add(uniqueSubjects[i]!)
+  }
+  const orphans: string[] = []
+  for (const { filePath, subject } of subjectPairs) {
+    if (subjectPresent.has(subject)) orphans.push(`${filePath} was deleted while ${subject} remains`)
   }
   if (orphans.length) checks.push({ name: 'tests deleted whose subject remains', passed: false, detail: orphans.join('\n') })
   return checks
@@ -695,15 +778,24 @@ function subjectsOf(testPath: string): string[] {
 }
 
 async function renameChecks(bucket: Bucket, reader: RepoReader, { head, files }: Pick<ChangeMeta, 'head' | 'files'>): Promise<BucketCheck[]> {
-  const moved = files.filter((file) => bucket.paths.includes(file.path) && file.oldPath)
-  const oldTerms = moved.map((file) => importPathOf(file.oldPath!))
-  const terms = oldTerms.filter((term, index) => oldTerms.indexOf(term) === index && !moved.some((file) => importPathOf(file.path) === term))
+  const bucketPaths = new Set(bucket.paths)
+  const moved = files.filter((file) => bucketPaths.has(file.path) && file.oldPath)
+  const newImportPaths = new Set(moved.map((file) => importPathOf(file.path)))
+  const seenTerms = new Set<string>()
+  const terms: string[] = []
+  for (const file of moved) {
+    const term = importPathOf(file.oldPath!)
+    if (!seenTerms.has(term) && !newImportPaths.has(term)) {
+      seenTerms.add(term)
+      terms.push(term)
+    }
+  }
   return [
     await nothingRefersTo('nothing refers to the old paths', reader, {
       head,
       terms,
       paths: moved.flatMap((file) => [file.oldPath!, file.path]),
-      skip: new Set(bucket.paths),
+      skip: bucketPaths,
       cleanDetail: moved.map((file) => `${file.oldPath} → ${file.path}`).join('\n') || 'no renames',
     }),
   ]

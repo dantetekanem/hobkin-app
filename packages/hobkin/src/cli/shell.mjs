@@ -67,9 +67,11 @@ export async function executeShell({ command, cwd, signal, env }, { spawnProcess
   };
   for (const channel of ['stdout', 'stderr']) {
     child[channel].on('data', data => {
-      const chunk = Buffer.from(data);
+      const chunk = Buffer.isBuffer(data) ? data : Buffer.from(data);
       const available = Math.max(0, maxOutputBytes - bytes);
-      if (available) chunks[channel].push(Buffer.from(chunk.subarray(0, available)));
+      if (available > 0) {
+        chunks[channel].push(available >= chunk.length ? chunk : Buffer.from(chunk.subarray(0, available)));
+      }
       bytes += chunk.length;
       if (bytes > maxOutputBytes) {
         result.truncated = true;

@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { mkdirSync, readFileSync, watch, type FSWatcher } from 'node:fs'
+import { lstatSync, mkdirSync, readFileSync, watch, type FSWatcher } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import type { CanvasEntry } from 'hobkin/src/cli/canvas.mjs'
@@ -75,6 +75,8 @@ function wrapHtmlDocument(rawHtml: string, title?: string): string {
 export class Canvases {
   private readonly options: CanvasesOptions
   private published: Published
+  private publishedJson: string
+  private lastStateStamp: string | null = null
   private watcher: FSWatcher | null = null
   /** The folder the watcher follows, and the one it followed when the store was last read. */
   private attached: string | null = null
@@ -86,6 +88,8 @@ export class Canvases {
   constructor(options: CanvasesOptions) {
     this.options = options
     this.published = this.compute()
+    this.publishedJson = JSON.stringify(this.published)
+    this.lastStateStamp = this.stateStamp()
   }
 
   /** The main hobkin's canvas, as last published. */
@@ -166,13 +170,27 @@ export class Canvases {
   }
 
   /** Reads the store again and tells the window when what it shows changed. The host may call this any time. */
-  refresh(): void {
+  refresh({ notify = true }: { notify?: boolean } = {}): boolean {
     if (this.watching) this.attach()
+    const stamp = this.stateStamp()
+    if (stamp !== null && stamp === this.lastStateStamp && this.readFollowing === this.attached) return false
     const next = this.compute()
     this.readFollowing = this.attached
-    if (JSON.stringify(next) === JSON.stringify(this.published)) return
+    this.lastStateStamp = this.stateStamp()
+    const nextJson = JSON.stringify(next)
+    if (nextJson === this.publishedJson) return false
     this.published = next
-    this.options.onChange()
+    this.publishedJson = nextJson
+    if (notify) this.options.onChange()
+    return true
+  }
+
+  private stateStamp(): string | null {
+    const folder = this.folder()
+    if (!folder) return null
+    const stat = lstatSync(join(folder, 'state.json'), { bigint: true, throwIfNoEntry: false })
+    if (!stat) return null
+    return `${folder}:${this.options.port()}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
   }
 
   /**

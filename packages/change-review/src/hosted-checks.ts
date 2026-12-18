@@ -4,7 +4,7 @@
  * ran, not what they reach. Only strict per-file job receipts from `receiptsAtHead` grant `ci-passed`, and reapplying
  * checks that no longer pass revokes `ci-passed` back to its prior proof.
  */
-import { type CiReceipt, receiptsOf } from './ci-receipts.ts'
+import { type CiReceipt, normalizeCiPath } from './ci-receipts.ts'
 import { floor } from './floor.ts'
 import type { Fact, Finding, Floor, HostedChecks, Level, Proof, ReviewNode, Unit } from './types.ts'
 
@@ -47,11 +47,15 @@ export function checksPending(checks: HostedChecks): boolean {
   return ci.length === 0 || ci.some((check) => check.status !== 'completed')
 }
 
+function hasBadConclusionFrom(checks: HostedChecks, ci: readonly Check[]): boolean {
+  if (ci.some((check) => check.conclusion !== null && ENDED_BADLY.has(check.conclusion))) return true
+  return (checks.ci ?? []).some((job) => (job.conclusion !== null && ENDED_BADLY.has(job.conclusion)) || job.files.some((file) => file.outcome === 'failed'))
+}
+
 /** Whether hosted checks at `head` hold any CI check or job that ended badly or reported a failed test file. */
 export function hasBadConclusion(checks: HostedChecks | undefined, head: string): boolean {
   if (!checks || checks.status !== 'available' || checks.headSha !== head) return false
-  if (ciChecks(checks).some((check) => check.conclusion !== null && ENDED_BADLY.has(check.conclusion))) return true
-  return (checks.ci ?? []).some((job) => (job.conclusion !== null && ENDED_BADLY.has(job.conclusion)) || job.files.some((file) => file.outcome === 'failed'))
+  return hasBadConclusionFrom(checks, ciChecks(checks))
 }
 
 function maxJobStamp(checks: HostedChecks): [number, number] | null {
@@ -72,14 +76,15 @@ const stampGreater = (a: [number, number], b: [number, number]) => a[0] > b[0] |
  * conclusion at `head`, a non-failing incoming snapshot is rejected unless it shows a strictly newer completed run.
  */
 export function isStaleSuccessOverFailure(prev: HostedChecks | undefined, fresh: HostedChecks, head: string): boolean {
-  if (!hasBadConclusion(prev, head)) return false
-  if (hasBadConclusion(fresh, head)) return false
+  if (!prev || prev.status !== 'available' || prev.headSha !== head) return false
+  const prevCi = ciChecks(prev)
+  if (!hasBadConclusionFrom(prev, prevCi)) return false
   if (fresh.status !== 'available' || fresh.headSha !== head) return true
-  if (checksPending(fresh)) return true
-  const prevCi = ciChecks(prev!)
   const freshCi = ciChecks(fresh)
+  if (hasBadConclusionFrom(fresh, freshCi)) return false
+  if (freshCi.length === 0 || freshCi.some((check) => check.status !== 'completed')) return true
   if (freshCi.length < prevCi.length) return true
-  const prevStamp = maxJobStamp(prev!)
+  const prevStamp = maxJobStamp(prev)
   const freshStamp = maxJobStamp(fresh)
   if (prevStamp && freshStamp) return !stampGreater(freshStamp, prevStamp)
   if (prevStamp && !freshStamp) return true
@@ -100,19 +105,32 @@ export function isStaleSuccessOverFailure(prev: HostedChecks | undefined, fresh:
  * failed or ran out of time. Nothing from results that are not complete results of that commit. Pure.
  */
 export function receiptsAtHead(checks: HostedChecks, head: string, files: readonly string[], held: ReadonlySet<string> = new Set()): CiReceipt[] {
-  if (!completeAt(checks, head)) return []
-  const named = { wholeSuites: false }
-  const jobs = checks.ci ?? []
-  // A job ran on the commit's own content when its checkout ended on it, or on a pull request's merge of it with a base it holds.
-  const ofHead = jobs.filter((job) => job.checkedOut === head || (job.merge === true && job.mergeHead === head && job.mergeBase !== undefined && held.has(job.mergeBase)))
-  // Any job's word that a file failed stands against a pass of it, whatever became of that job, whatever it checked out, and before it ends.
-  const anyJob = jobs.map((job) => ({ ...job, conclusion: job.conclusion ?? 'in_progress' }))
-  const failedSomewhere = new Set(receiptsOf(anyJob, files, named).flatMap((receipt) => (receipt.outcome === 'failed' ? [receipt.path] : [])))
+  if (!files.length || !completeAt(checks, head)) return []
+  const fileSet = new Set(files)
   const allWell = ciChecks(checks).every((check) => check.status === 'completed' && !(check.conclusion !== null && ENDED_BADLY.has(check.conclusion)))
-  const passed = allWell ? receiptsOf(ofHead.filter((job) => job.conclusion === 'success'), files, named).filter((receipt) => receipt.outcome === 'passed' && !failedSomewhere.has(receipt.path)) : []
-  const failed = receiptsOf(ofHead.filter((job) => job.conclusion !== null && JOB_FAILED.has(job.conclusion)), files, named).filter((receipt) => receipt.outcome === 'failed')
-  const said = new Map([...passed, ...failed].map((receipt) => [receipt.path, receipt]))
-  return files.flatMap((file) => said.get(file) ?? [])
+  const failedSomewhere = new Set<string>()
+  const firstPass = new Map<string, CiReceipt>()
+  const firstFail = new Map<string, CiReceipt>()
+  for (const job of checks.ci ?? []) {
+    // A job ran on the commit's own content when its checkout ended on it, or on a pull request's merge of it with a base it holds.
+    const isOfHead = job.checkedOut === head || (job.merge === true && job.mergeHead === head && job.mergeBase !== undefined && held.has(job.mergeBase))
+    const canPass = allWell && isOfHead && job.conclusion === 'success'
+    const canFail = isOfHead && job.conclusion !== null && JOB_FAILED.has(job.conclusion)
+    const outcomes = new Map<string, 'passed' | 'failed'>()
+    for (const named of job.files) {
+      const file = normalizeCiPath(named.path)
+      if (fileSet.has(file) && outcomes.get(file) !== 'failed') outcomes.set(file, named.outcome)
+    }
+    for (const [path, outcome] of outcomes) {
+      if (outcome === 'failed') {
+        failedSomewhere.add(path)
+        if (canFail && !firstFail.has(path)) firstFail.set(path, { path, outcome: 'failed', job: job.name, url: job.url })
+      } else if (canPass && !firstPass.has(path)) {
+        firstPass.set(path, { path, outcome: 'passed', job: job.name, url: job.url })
+      }
+    }
+  }
+  return files.flatMap((file) => firstFail.get(file) ?? (!failedSomewhere.has(file) ? firstPass.get(file) : undefined) ?? [])
 }
 
 /** The test files of `files` CI ran and passed on `head`'s own content, each with the job that ran it (`receiptsAtHead`). */
@@ -188,13 +206,29 @@ export function applyCiPassed({ nodes, units, checks, head, held = new Set() }: 
   const lines: Record<string, CiPassedLine[]> = {}
   /** Each upgraded or revoked part's proof, before and after. */
   const proofs = new Map<string, { before: Fact<Proof>; after: Fact<Proof> }>()
+  const unionPaths = new Set<string>()
+  for (const node of nodes) {
+    if (!node.tests) continue
+    for (const test of node.tests) unionPaths.add(test.path)
+  }
+  const receiptByPath = new Map(
+    (unionPaths.size ? receiptsAtHead(checks, head, [...unionPaths], held) : []).map((receipt) => [receipt.path, receipt] as const),
+  )
   const next = nodes.map((node) => {
     const allPaths = [...new Set((node.tests ?? []).map((test) => test.path))]
-    const unrunPaths = [...new Set((node.tests ?? []).filter(notRunHere).map((test) => test.path))]
-    const allReceipts = allPaths.length ? receiptsAtHead(checks, head, allPaths, held) : []
-    const unrunSet = new Set(unrunPaths)
-    const unrunReceipts = allReceipts.filter((receipt) => unrunSet.has(receipt.path))
-    const byFile = new Map(unrunReceipts.map((receipt) => [receipt.path, receipt]))
+    const unrunSet = new Set((node.tests ?? []).filter(notRunHere).map((test) => test.path))
+    const allReceipts: CiReceipt[] = []
+    const unrunReceipts: CiReceipt[] = []
+    const byFile = new Map<string, CiReceipt>()
+    for (const path of allPaths) {
+      const receipt = receiptByPath.get(path)
+      if (!receipt) continue
+      allReceipts.push(receipt)
+      if (unrunSet.has(path)) {
+        unrunReceipts.push(receipt)
+        byFile.set(path, receipt)
+      }
+    }
 
     let testsChanged = false
     const marked = node.tests?.map((test) => {

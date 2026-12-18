@@ -62,18 +62,44 @@ export function experimentCall(name: ExperimentTool, args: Record<string, unknow
 const linesOf = (output: string): string[] => output.split('\n')
 const dimLines = (output: string): Line[] => linesOf(output).map((line) => [span('dim', line)])
 
+/** Finds the index of the `limit`-th newline from the end, or -1 if fewer than `limit` newlines exist. */
+function tailCutIndex(output: string, limit: number): number {
+  let pos = output.length - 1
+  for (let count = 0; count < limit; count++) {
+    if (pos < 0) return -1
+    const nl = output.lastIndexOf('\n', pos)
+    if (nl === -1) return -1
+    if (count === limit - 1) return nl
+    pos = nl - 1
+  }
+  return -1
+}
+
+function countNewlinesBefore(output: string, endExclusive: number): number {
+  let count = 0
+  let pos = 0
+  while (pos < endExclusive) {
+    const nl = output.indexOf('\n', pos)
+    if (nl === -1 || nl >= endExclusive) break
+    count += 1
+    pos = nl + 1
+  }
+  return count
+}
+
 /** What a run printed, as pi-autoresearch appends it: its last lines and how many more there are, or its end once opened. */
 function printed(output: string | undefined, opened: boolean): Result {
   if (!output) return NOTHING
   if (opened) return { lines: dimLines(output.slice(-OPENED_CHARS)), opens: false }
 
-  const all = linesOf(output)
-  const tail = all.slice(-PREVIEW_LINES).join('\n')
-  if (!tail.trim()) return NOTHING
+  const cut = tailCutIndex(output, PREVIEW_LINES)
+  const tailLines = (cut === -1 ? output : output.slice(cut + 1)).split('\n')
+  if (!tailLines.some((line) => line.trim().length > 0)) return NOTHING
 
-  const hidden = all.length - PREVIEW_LINES
-  const more: Line[] = hidden > 0 ? [[span('muted', `… ${hidden} more lines`)]] : []
-  return { lines: [...more, ...dimLines(tail)], opens: hidden > 0 }
+  const hidden = cut === -1 ? 0 : 1 + countNewlinesBefore(output, cut)
+  const lines: Line[] = hidden > 0 ? [[span('muted', `… ${hidden} more lines`)]] : []
+  for (const line of tailLines) lines.push([span('dim', line)])
+  return { lines, opens: hidden > 0 }
 }
 
 const ICON: Record<string, string> = { keep: '✓', crash: '✗', checks_failed: '⚠' }
@@ -161,12 +187,17 @@ function logResult(facts: ExperimentFacts): Line[] {
 
 /** A run_experiment still running: how long so far, and the last lines it printed, more of them once opened. */
 function runningResult(facts: ExperimentFacts | undefined, state: RowState): Result {
-  const all = linesOf(state.output)
-  const tail = all.slice(-(state.opened ? RUNNING_LINES : PREVIEW_LINES)).join('\n')
+  const limit = state.opened ? RUNNING_LINES : PREVIEW_LINES
+  const cut = tailCutIndex(state.output, limit)
+  const tailLines = (cut === -1 ? state.output : state.output.slice(cut + 1)).split('\n')
   const elapsed = facts?.elapsed ? ` ${facts.elapsed}` : ''
+  const lines: Line[] = [[span('warning', `⏳ Running${elapsed}…`)]]
+  if (tailLines.some((line) => line.trim().length > 0)) {
+    for (const line of tailLines) lines.push([span('dim', line)])
+  }
   return {
-    lines: [[span('warning', `⏳ Running${elapsed}…`)], ...(tail.trim() ? dimLines(tail) : [])],
-    opens: !state.opened && all.length > PREVIEW_LINES,
+    lines,
+    opens: !state.opened && cut !== -1,
   }
 }
 

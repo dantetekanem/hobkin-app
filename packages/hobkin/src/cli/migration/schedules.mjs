@@ -44,12 +44,13 @@ function validateTask(task) {
 }
 function loadSessionPins(sessions, ownership, origins) {
   requireValue(Array.isArray(sessions), 'Explicit saved-session pins are required.', 'session_mapping');
+  const ownerSet = new Set(ownership.owners);
   const paths = new Map();
   const mapped = new Set();
   for (const session of sessions) {
     const header = parse(readSource({ ...session, path: session.sessionFile }).toString('utf8').split('\n', 1)[0]);
     requireValue(header.type === 'session' && header.id === session.sessionId && header.cwd === session.cwd
-      && ownership.owners.includes(header.id) && session.origin === `session:${sha256(header.id)}` && !paths.has(session.sessionFile) && !mapped.has(session.origin), 'Saved-session pin or owner mapping changed.', 'session_mapping');
+      && ownerSet.has(header.id) && session.origin === `session:${sha256(header.id)}` && !paths.has(session.sessionFile) && !mapped.has(session.origin), 'Saved-session pin or owner mapping changed.', 'session_mapping');
     paths.set(session.sessionFile, session);
     mapped.add(session.origin);
   }
@@ -87,9 +88,16 @@ export async function importSchedules(journal, { ownership, states, sessions, de
     requireValue(Array.isArray(raw) || (raw.version === 2 && Array.isArray(raw.tasks)), 'Unsupported scheduler container.', 'invalid_scheduler');
     const tasks = Array.isArray(raw) ? raw : raw.tasks;
     const byId = new Map();
+    const tasksByOrigin = new Map();
     for (const task of tasks) {
       requireValue(object(task) && typeof task.id === 'string' && !byId.has(task.id), 'Malformed or duplicate raw scheduler record; no records were normalized.', 'invalid_scheduler');
       byId.set(task.id, task);
+      const taskOrigin = mapped.get(task.sessionFile)?.origin;
+      if (taskOrigin) {
+        let list = tasksByOrigin.get(taskOrigin);
+        if (!list) tasksByOrigin.set(taskOrigin, list = []);
+        list.push(task);
+      }
     }
     const selections = new Map();
     for (const decision of decisions) {
@@ -100,10 +108,18 @@ export async function importSchedules(journal, { ownership, states, sessions, de
     }
     const linked = new Map();
     const skippedWakes = [];
+    const originIndexes = new Map();
     for (const [origin, state] of origins) {
+      const stoppingIds = new Set();
+      const pausedById = new Map();
       for (const receipt of state.stopping ?? []) {
+        stoppingIds.add(receipt.id);
         error(receipt.id, { code: 'stop_incomplete', message: `An unfinished stop in ${origin} must be reconciled before migration.` });
       }
+      for (const receipt of state.paused) {
+        if (!pausedById.has(receipt.id)) pausedById.set(receipt.id, receipt);
+      }
+      originIndexes.set(origin, { stoppingIds, pausedById });
       for (const receipt of [...state.paused, ...(state.stopping ?? [])]) {
         const task = byId.get(receipt.id);
         if (!task) {
@@ -123,8 +139,8 @@ export async function importSchedules(journal, { ownership, states, sessions, de
         skippedWakes.push({ origin, schedule: wake.schedule ?? null });
         continue;
       }
-      const candidates = tasks.filter(task => mapped.get(task.sessionFile)?.origin === origin
-        && (wake.schedulerId ? task.id === wake.schedulerId : task.prompt === `hobkin-daily:${wake.token}`));
+      const originTasks = tasksByOrigin.get(origin) ?? [];
+      const candidates = originTasks.filter(task => (wake.schedulerId ? task.id === wake.schedulerId : task.prompt === `hobkin-daily:${wake.token}`));
       if (candidates.length !== 1) {
         error(wake.schedulerId ?? null, Object.assign(Error('Daily-wake identity is missing or ambiguous.'), { code: 'missing_schedule' }));
         continue;
@@ -132,6 +148,7 @@ export async function importSchedules(journal, { ownership, states, sessions, de
       linked.set(candidates[0].id, { origin, role: 'daily-wake', wake });
     }
     const unrelatedIds = [];
+    const validTimezones = new Set();
     for (const task of tasks) {
       const session = mapped.get(task.sessionFile);
       const link = linked.get(task.id);
@@ -153,14 +170,18 @@ export async function importSchedules(journal, { ownership, states, sessions, de
           && task.scope === 'session', 'Selected task does not match a pinned owner session.', 'session_mapping');
         const state = origins.get(session.origin);
         requireValue(state, 'Selected task has no preserved state origin.', 'session_mapping');
-        requireValue(!(state.stopping ?? []).some(item => item.id === task.id), 'An unfinished stop must be reconciled before migration.', 'stop_incomplete');
-        const pause = state.paused.find(item => item.id === task.id);
+        const originIndex = originIndexes.get(session.origin);
+        requireValue(!originIndex.stoppingIds.has(task.id), 'An unfinished stop must be reconciled before migration.', 'stop_incomplete');
+        const pause = originIndex.pausedById.get(task.id);
         requireValue(!pause || (pause.signature === scheduleSignature(task) && task.enabled === false && pause.disabledAt === task.disabledAt), 'Pause receipt no longer matches the exact task.', 'changed_receipt');
         if (link?.wake) requireValue(task.action === 'prompt' && task.type === 'interval' && task.schedule === link.wake.schedule
           && task.prompt === `hobkin-daily:${link.wake.token}`, 'Daily-wake configuration changed.', 'changed_receipt');
         validateTask(task);
         requireValue(nonempty(decision.timezone), 'Original scheduler timezone must be explicitly supplied.', 'timezone_required');
-        new Intl.DateTimeFormat('en', { timeZone: decision.timezone }).format();
+        if (!validTimezones.has(decision.timezone)) {
+          new Intl.DateTimeFormat('en', { timeZone: decision.timezone }).format();
+          validTimezones.add(decision.timezone);
+        }
         let compatibility;
         try {
           requireValue(typeof engine?.validate === 'function', 'A pinned compatibility engine is required.');

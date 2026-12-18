@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { fileActionItem, latestAnswer, openDecisions } from '../decisions.mjs';
+import { fileActionItem, latestAnswer, openDecisions, readAllDecisions } from '../decisions.mjs';
 import { publishItem } from './controls.mjs';
 import { workActionContext } from './action-context.mjs';
 import { readUnmerged } from './unmerged.mjs';
@@ -156,10 +156,11 @@ function changeOn(item) {
 }
 
 /** Where a step only the user can take stands: open, done and waiting for the next check to confirm, or not something they will do. */
-function stepOn(root, user, open) {
+function stepOn(root, user, open, answersByKey) {
   if (!user?.action) return null;
   if (open.has(user.action)) return { state: 'user' };
-  if (latestAnswer(root, user.key)?.answer === 'drop') return { state: 'todo', said: 'You are not taking its step.' };
+  const answer = answersByKey ? answersByKey.get(user.key) : latestAnswer(root, user.key);
+  if (answer?.answer === 'drop') return { state: 'todo', said: 'You are not taking its step.' };
   return { state: 'doing', said: `You took its step, "${user.title}", and the next check confirms it.` };
 }
 
@@ -168,12 +169,12 @@ function stepOn(root, user, open) {
  * branch, as readiness used to record it, so it counts once that branch lands. A record from before this has parts that are only missing, and
  * those are still to do.
  */
-function recordedPart(root, part, { items, own, open }) {
+function recordedPart(root, part, { itemsById, own, open, answersByKey }) {
   if (part.notApplicable) return { state: 'done', line: part.notApplicable };
   if (part.ready === false) return { state: 'todo', line: part.missing };
-  const holder = part.item ? items.find(({ id }) => id === part.item) : part.ready && WAITS_FOR_A_YES.includes(own?.state) && own;
+  const holder = part.item ? itemsById.get(part.item) : part.ready && WAITS_FOR_A_YES.includes(own?.state) && own;
   const change = holder ? changeOn(holder) : null;
-  const asked = stepOn(root, part.user, open);
+  const asked = stepOn(root, part.user, open, answersByKey);
   const { said, state, ...where } = change ?? {};
   const action = asked ? { action: part.user.action } : {};
 
@@ -190,9 +191,30 @@ function recordedPart(root, part, { items, own, open }) {
 export function partsOf(root, { record, items, own, models }) {
   const asks = RECORDED.some(name => record?.parts?.[name]?.user);
   const open = new Set(asks ? openDecisions(root).map(({ id }) => id) : []);
+  let answersByKey = null;
+  if (asks) {
+    const neededKeys = new Set();
+    for (const name of RECORDED) {
+      const part = record?.parts?.[name];
+      if (!part || part.notApplicable || part.ready === false) continue;
+      if (part.user?.action && !open.has(part.user.action)) neededKeys.add(part.user.key);
+    }
+    if (neededKeys.size > 0) {
+      answersByKey = new Map();
+      for (const decision of readAllDecisions(root)) {
+        if (!decision.answeredAt || !neededKeys.has(decision.key)) continue;
+        const prev = answersByKey.get(decision.key);
+        if (!prev || decision.answeredAt.localeCompare(prev.answeredAt) >= 0) answersByKey.set(decision.key, decision);
+      }
+    }
+  }
+  const itemsById = new Map();
+  for (const item of items) {
+    if (!itemsById.has(item.id)) itemsById.set(item.id, item);
+  }
   const underWay = runnableStates.includes(own?.state);
   const before = underWay ? { state: 'doing', line: 'Its readiness run sets this up.' } : { state: 'todo', line: 'Not checked yet.' };
-  const recorded = name => (record?.parts?.[name] ? recordedPart(root, record.parts[name], { items, own, open }) : before);
+  const recorded = name => (record?.parts?.[name] ? recordedPart(root, record.parts[name], { itemsById, own, open, answersByKey }) : before);
   return Object.fromEntries(PARTS.map(name => {
     const { blocks, ...part } = name === 'models' ? models : recorded(name);
     const needed = NEEDED.includes(name);

@@ -1,12 +1,13 @@
 import { existsSync } from 'node:fs';
-import { costHistory, estimateRun, fitsDay, fitsHour, hourShareOf, outOfStarts, withStart } from './budget.mjs';
+import { costHistory, estimateRun, fitsDay, fitsHour, hourShareOf, outOfStarts, startBudgets } from './budget.mjs';
 import { lookTime } from './chat.mjs';
 import {
-  beginsAChange, canStart, countsAgainst, discoveryEntry, goalLookEntry, ideasEntry, lensEntry, MAX_RUNS_A_DAY, MAX_RUNS_AT_ONCE, newWorkByItself, retryAt, signalsEntry, skipsTheHour,
+  beginsAChange, canStart, countsAgainst, discoveryEntry, goalLookEntry, ideasEntry, ideasWanted, lensEntry, MAX_RUNS_A_DAY, MAX_RUNS_AT_ONCE, newWorkByItself, retryAt, signalsEntry, skipsTheHour,
   startBudgetWait, startGap, startsNewWork, waitsOnItsProject, watchRule, workOf,
 } from './plan.mjs';
+import { readSignals } from './signals.mjs';
 import { holdsProject } from './ship.mjs';
-import { chosenProjects, dailyLimit, grades, isGoal, lookEveryHours, paths, readState, tokenEvents, workHoursAt } from './store.mjs';
+import { chosenProjects, dailyLimit, grades, hasWorkToShow, isGoal, isWorkHourOpen, lookEveryHours, paths, readDiscovery, readState, tokenEventsFrozen } from './store.mjs';
 
 export const FORECAST_HOURS = 8;
 const MINUTE_MS = 60000;
@@ -28,14 +29,29 @@ const counted = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
  * The runtime's own records hold both times too, but only an open owner can read them, and the event log is too big to read on every tick.
  */
 function runLengths(root) {
-  const timed = tokenEvents(root).filter(({ startedAt }) => startedAt);
+  const byKind = new Map();
+  for (const run of tokenEventsFrozen(root)) {
+    if (!run.startedAt) continue;
+    let list = byKind.get(run.kind);
+    if (!list) {
+      list = [];
+      byKind.set(run.kind, list);
+    }
+    list.push(run);
+  }
+  const cache = new Map();
   return kind => {
-    const recent = timed
-      .filter(run => run.kind === kind)
-      .slice(-RECENT_RUNS)
-      .map(({ at, startedAt }) => Date.parse(at) - Date.parse(startedAt));
-    if (recent.length >= ENOUGH_RUNS) return middleOf(recent);
-    return firstGuessMs[kind] ?? firstGuessMs.look;
+    if (cache.has(kind)) return cache.get(kind);
+    const list = byKind.get(kind);
+    let length;
+    if (list && list.length >= ENOUGH_RUNS) {
+      const recent = list.slice(-RECENT_RUNS).map(({ at, startedAt }) => Date.parse(at) - Date.parse(startedAt));
+      length = middleOf(recent);
+    } else {
+      length = firstGuessMs[kind] ?? firstGuessMs.look;
+    }
+    cache.set(kind, length);
+    return length;
   };
 }
 
@@ -56,22 +72,25 @@ function firstDue(rule, from, to) {
 
 /** The looks that come due later in the window, by the plan's own rules. One due now is in the plan already, and the look after it comes from the playing. */
 function lookRules(root, { mode, budget }, projects, running) {
-  const rules = [now => discoveryEntry({ root, mode, now, running })[0]];
+  const discovery = mode.folder ? readDiscovery(root) : null;
+  const hasWork = mode.folder ? hasWorkToShow(root) : false;
+  const rules = [now => discoveryEntry({ root, mode, now, running, discovery, hasWork })[0]];
   for (const project of projects) {
     const state = readState(root, project.slug);
+    const studied = existsSync(paths(root, project.slug).project);
     // A goal has the one look of its own, once its study is done.
     if (isGoal(project)) {
-      if (existsSync(paths(root, project.slug).project)) rules.push(now => goalLookEntry(project, state, now, false));
+      if (studied) rules.push(now => goalLookEntry(project, state, now, false));
       continue;
     }
-    rules.push(watchRule(project, state, root));
-    if (!existsSync(paths(root, project.slug).project)) continue;
+    const signals = readSignals(root, project.slug);
+    rules.push(watchRule(project, state, root, false, signals));
+    if (!studied) continue;
 
-    rules.push(
-      now => lensEntry(project, state, now, false),
-      now => ideasEntry(project, state, { root, now, budget }),
-      now => signalsEntry(project, state, { root, now }, false),
-    );
+    const wanted = ideasWanted(root, project.slug, budget);
+    rules.push(now => lensEntry(project, state, now, false));
+    if (wanted) rules.push(now => ideasEntry(project, state, { root, now, budget, wanted }));
+    rules.push(now => signalsEntry(project, state, { root, now, signals }, false));
   }
 
   return rules;
@@ -114,7 +133,7 @@ const mostHeld = held => ['pace', 'hour', 'priority', 'hours', 'cap'].reduce((mo
  * A minute at a time, as the owner's ticks go: the top row that can start does, while an agent is free, the gap between starts has passed and the budget allows it.
  * A row that starts by itself spends its priority's runs, and a run had long enough ago gives its place back, inside the window too.
  */
-function play({ plan: { mode, budget, agents, workload }, queue, from, start, end, running, lengthOf, nextLook }) {
+function play({ plan: { mode, budget, agents, workload }, queue, from, start, end, snapshotAt = null, running, lengthOf, nextLook }) {
   const active = running.map(run => ({
     ...run,
     until: Math.max(start + MINUTE_MS, (Date.parse(run.startedAt) || start) + lengthOf(run.kind ?? run.lane)),
@@ -139,12 +158,21 @@ function play({ plan: { mode, budget, agents, workload }, queue, from, start, en
   // The budget is today's, so a stop that ends after midnight starts the next day with all of it.
   let midnight = nextMidnight(from);
   let lastStart = -Infinity;
-  let counted = mode.countedStarts;
+  let counted = mode.countedStarts.map(({ at, priority }) => ({ atMs: Date.parse(at), priority }));
   let why = null;
   const held = { hour: 0, pace: 0, priority: 0, hours: 0, cap: 0 };
   const started = [];
+  let earlySnapshot = null;
+  const takeSnapshot = boundary => {
+    const left = queue.some(row => row.at <= boundary - HOUR_MS);
+    const limit = !left ? null : (why === 'day' ? 'day' : mostHeld(held));
+    return { started: started.slice(), limit };
+  };
 
   for (let at = start; at < end; at += MINUTE_MS) {
+    if (snapshotAt !== null && earlySnapshot === null && at >= snapshotAt) {
+      earlySnapshot = takeSnapshot(snapshotAt);
+    }
     if (at >= midnight) {
       day = { limit: dailyLimit(mode, at), used: 0, reserved: 0, maxRuns: 0, changes: 0 };
       midnight = nextMidnight(at);
@@ -154,11 +182,22 @@ function play({ plan: { mode, budget, agents, workload }, queue, from, start, en
 
     const busy = active.filter(run => run.until > at);
     const hour = { hourShare: hourShareOf(day.limit), hourUsed: spentInTheHourTo(spends, at), reserved: 0 };
-    const limits = { mode, busy, day, hour, spent: outOfStarts(counted, at), open: workHoursAt(hours, at).open, cap, ran };
+    const limits = { mode, busy, day, hour, spent: outOfStarts(counted, at), open: isWorkHourOpen(hours, at), cap, ran };
     const paced = busy.length >= agents || at - lastStart < startGap(mode, busy);
-    const next = paced ? null : due.find(row => !refused(row, limits));
+    let next = null;
+    let firstRefusal = null;
+    if (!paced) {
+      for (let i = 0; i < due.length; i += 1) {
+        const reason = refused(due[i], limits);
+        if (!reason) {
+          next = due[i];
+          break;
+        }
+        if (i === 0) firstRefusal = reason;
+      }
+    }
     if (!next) {
-      why = paced ? 'pace' : refused(due[0], limits);
+      why = paced ? 'pace' : firstRefusal;
       held[why] = (held[why] ?? 0) + 1;
       continue;
     }
@@ -169,7 +208,10 @@ function play({ plan: { mode, budget, agents, workload }, queue, from, start, en
     if (next.lane === 'do' && next.item) ran.add(`${next.slug}:${next.item.id}`);
     lastStart = at;
     const priority = countsAgainst(next);
-    if (priority) counted = withStart(counted, priority, at);
+    if (priority) {
+      counted.push({ atMs: at, priority });
+      counted = counted.filter(entry => at - entry.atMs < (startBudgets[entry.priority]?.withinMs ?? 0));
+    }
     day.used += next.estimate.fresh;
     if (next.level === 'max') day.maxRuns += 1;
     if (change) day.changes += 1;
@@ -183,11 +225,10 @@ function play({ plan: { mode, budget, agents, workload }, queue, from, start, en
     }
   }
 
-  // What came due in the last hour and has not come round yet holds nothing down.
-  const left = queue.some(row => row.at <= end - HOUR_MS);
-  if (!left) return { started, limit: null };
-  if (why === 'day') return { started, limit: 'day' };
-  return { started, limit: mostHeld(held) };
+  const finalSnapshot = takeSnapshot(end);
+  return snapshotAt !== null
+    ? { atBoundary: earlySnapshot ?? finalSnapshot, started }
+    : { atBoundary: finalSnapshot, started };
 }
 
 // Turning work mode on ends a pause by hand, so with it off only a limit that ends by itself holds anything.
@@ -254,47 +295,59 @@ export function forecastAndOutlook(root, plan, { now = Date.now(), running = [] 
   const ready = entries.filter(row => canStart(mode, row) && !row.paused);
   const heldAtStart = shipping.holding && entries.some(row => row.held && !row.paused && canStart(mode, { ...row, held: false }));
   const history = costHistory(root);
+  const estimates = new Map();
+  const estimateOf = (kind, level) => {
+    const key = `${kind}\0${level}`;
+    if (!estimates.has(key)) estimates.set(key, estimateRun(history, { kind, level }));
+    return estimates.get(key);
+  };
   const projects = new Map(chosenProjects(root).filter(({ paused }) => !paused).map(project => [project.slug, project]));
+  const skippedSet = new Set(mode.queueSkipped);
   // What comes due later goes behind the user's picks and what is ready at its grade, the first due first.
   const rankOf = grade => ready.findLastIndex(row => row.picked || gradeRank(row.grade) <= gradeRank(grade)) + 0.5;
   const job = (entry, at) => ({
     ...entry,
     at,
     rank: rankOf(entry.grade),
-    estimate: estimateRun(history, { kind: runKind(entry), level: entry.level }),
+    estimate: estimateOf(runKind(entry), entry.level),
   });
   const lengthOf = runLengths(root);
-  let rules; // Both windows probe the same project state; a stopped forecast needs no rules.
-  // What starts from now to `to`: the queue is built for that window, and played through it.
-  const playTo = to => {
-    const start = firstStart(stop, until, from, to);
-    let shippingHolds = heldAtStart;
-    const wanted = entry => {
-      if (!mode.autoPick || mode.queueSkipped.includes(entry.key)) return false;
-      if (!holdsProject(shipping, entry.slug) || !startsNewWork(entry)) return true;
-      shippingHolds = true;
-      return false;
-    };
-    // A look stamps its time as it starts, so the next on its project comes due a full pace later. A first study has a look straight after it.
-    const nextLook = ({ slug, kind }, at) => {
-      const project = projects.get(slug);
-      if (!project || !['study', 'look'].includes(kind)) return null;
-      const due = at + (kind === 'look' ? lookEveryHours(project) * HOUR_MS : 0);
-      const entry = lensEntry(project, {}, due, false);
-      return due < to && wanted(entry) ? job(entry, due) : null;
-    };
-    const nothingStarts = start >= to;
-    const readyJobs = nothingStarts ? [] : ready.map((row, rank) => ({ ...row, rank, at: Math.max(start, retryAt(row) ?? start) }));
-    const comingJobs = nothingStarts ? [] : laterLooks(rules ??= lookRules(root, plan, projects.values(), running), entries, start, to)
-      .filter(({ entry }) => wanted(entry))
-      .map(({ entry, at }) => job(entry, at));
-    const queue = [...readyJobs, ...comingJobs].toSorted(byRank);
-    const result = play({ plan, queue, from, start, end: to, running, lengthOf, nextLook });
-    return { ...result, shippingHolds };
+  const horizon = Math.max(end, midnight);
+  const start = firstStart(stop, until, from, horizon);
+  let shippingHolds = heldAtStart;
+  const wanted = (entry, due) => {
+    if (!mode.autoPick || skippedSet.has(entry.key)) return false;
+    if (!holdsProject(shipping, entry.slug) || !startsNewWork(entry)) return true;
+    if (due < end) shippingHolds = true;
+    return false;
   };
-  const { started, limit, shippingHolds } = playTo(end);
-  // The rest of today: the same play, to midnight, unless the window already reaches past it.
-  const toMidnight = midnight <= end ? started : playTo(midnight).started;
+  // A look stamps its time as it starts, so the next on its project comes due a full pace later. A first study has a look straight after it.
+  const nextLook = ({ slug, kind }, at) => {
+    const project = projects.get(slug);
+    if (!project || !['study', 'look'].includes(kind)) return null;
+    const due = at + (kind === 'look' ? lookEveryHours(project) * HOUR_MS : 0);
+    const entry = lensEntry(project, {}, due, false);
+    return due < horizon && wanted(entry, due) ? job(entry, due) : null;
+  };
+  const nothingStarts = start >= horizon;
+  const readyJobs = nothingStarts ? [] : ready.map((row, rank) => ({ ...row, rank, at: Math.max(start, retryAt(row) ?? start) }));
+  const comingJobs = nothingStarts ? [] : laterLooks(lookRules(root, plan, projects.values(), running), entries, start, horizon)
+    .filter(({ entry, at }) => wanted(entry, at))
+    .map(({ entry, at }) => job(entry, at));
+  const queue = [...readyJobs, ...comingJobs].toSorted(byRank);
+  const played = play({
+    plan,
+    queue,
+    from,
+    start,
+    end: horizon,
+    snapshotAt: midnight > end ? end : null,
+    running,
+    lengthOf,
+    nextLook,
+  });
+  const { started, limit } = start >= end ? { started: [], limit: null } : played.atBoundary;
+  const toMidnight = midnight <= end ? started : played.started;
   const changes = toMidnight.filter(row => row.change);
 
   const forecast = {

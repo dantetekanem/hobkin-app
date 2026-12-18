@@ -27,9 +27,20 @@ const isReportFile = (record, name) => record?.version === 1
   && name === `${record.id}.json`
   && typeof record.body === 'string';
 
+function readRecord(folder, id) {
+  if (typeof id !== 'string' || !ID.test(id)) return null;
+  const name = `${id}.json`;
+  try {
+    const record = JSON.parse(readFileSync(join(folder, name), 'utf8'));
+    return isReportFile(record, name) ? record : null;
+  } catch {
+    return null;
+  }
+}
+
 function readRecords(folder) {
   if (!lstatSync(folder, { throwIfNoEntry: false })?.isDirectory()) return [];
-  return readdirSync(folder).filter(name => name.endsWith('.json')).flatMap(name => {
+  return readdirSync(folder).filter(name => name.endsWith('.json') && ID.test(name.slice(0, -5))).flatMap(name => {
     try {
       const record = JSON.parse(readFileSync(join(folder, name), 'utf8'));
       return isReportFile(record, name) ? [record] : [];
@@ -156,7 +167,7 @@ export async function sendApproved(root, { id, body, sha256 }, options = {}) {
   if (!transport) return outcome('not_enrolled', { id });
 
   const approvedAt = now();
-  const kept = readRecords(outboxFolder(root)).find(record => record.id === id);
+  const kept = readRecord(outboxFolder(root), id);
   const record = outboxRecord({
     id,
     kind: report.kind,
@@ -180,12 +191,18 @@ export async function deliverFeedback(root, options = {}) {
   const transport = due.length ? transportFor(root, options) : null;
   if (!transport) return [];
   const results = [];
+  let checked = true;
   for (const record of due) {
-    if (!feedbackEnabled(root)) break;
+    if (!checked && !feedbackEnabled(root)) break;
+    checked = false;
 
     const expired = now() - Date.parse(record.approvedAt) > GIVE_UP_MS;
-    if (expired) results.push(markRefused(root, record, { status: 0, code: 'expired', message: 'it waited seven days without reaching the server' }));
-    else results.push(await deliver(root, record, transport, now));
+    if (expired) {
+      results.push(markRefused(root, record, { status: 0, code: 'expired', message: 'it waited seven days without reaching the server' }));
+      checked = true;
+    } else {
+      results.push(await deliver(root, record, transport, now));
+    }
   }
   return results;
 }
@@ -223,8 +240,9 @@ export function listFeedback(root) {
 
 /** Off the server first, with a signed request, then off this machine. A server that cannot be reached keeps both copies. */
 export async function deleteFeedback(root, id, options = {}) {
-  const local = readRecords(outboxFolder(root)).find(record => record.id === id);
-  const sent = readRecords(sentFolder(root)).find(record => record.id === id || record.receipt?.id === id);
+  const local = readRecord(outboxFolder(root), id);
+  const sent = readRecord(sentFolder(root), id)
+    ?? readRecords(sentFolder(root)).find(record => record.receipt?.id === id);
   if (!local && !sent) throw Error(`No feedback has the ID ${String(id).slice(0, 64)}. Run hobkin feedback list to see them.`);
   if (!sent) {
     rmSync(fileIn(outboxFolder(root), local.id), { force: true });

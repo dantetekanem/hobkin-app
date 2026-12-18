@@ -28,6 +28,16 @@ const WORDS = {
   Nat: 'ℕ', Int: 'ℤ', Real: 'ℝ',
 };
 
+const SYMBOLS_BY_CHAR = new Map();
+for (const entry of SYMBOLS) {
+  const ch = entry[0][0];
+  let bucket = SYMBOLS_BY_CHAR.get(ch);
+  if (!bucket) SYMBOLS_BY_CHAR.set(ch, bucket = []);
+  bucket.push(entry);
+}
+const STRING_TOKEN = /"(?:[^"\\]|\\.)*"?/y;
+const WORD_TOKEN = /\\?[A-Za-z0-9_]+/y;
+
 /** One line in Unicode, and where each of its source columns lands, so the lines under it can keep their alignment. */
 function convert(line) {
   const columns = new Map();
@@ -39,38 +49,59 @@ function convert(line) {
   };
   while (at < line.length) {
     columns.set(at, out.length);
-    const rest = line.slice(at);
-    if (rest.startsWith('\\*')) {
-      copy(rest.length);
+    const ch = line[at];
+    if (ch === ' ' || ch === '\t') {
+      out += ch;
+      at++;
+      continue;
+    }
+    if (ch === '\\' && line[at + 1] === '*') {
+      copy(line.length - at);
       break;
     }
-    if (rest[0] === '"') {
-      const string = rest.match(/^"(?:[^"\\]|\\.)*"?/)[0];
-      copy(string.length);
+    if (ch === '"') {
+      STRING_TOKEN.lastIndex = at;
+      copy(STRING_TOKEN.exec(line)[0].length);
       continue;
     }
-    if (rest.startsWith('(*')) {
-      const end = rest.indexOf('*)');
-      copy(end === -1 ? rest.length : end + 2);
+    if (ch === '(' && line[at + 1] === '*') {
+      const end = line.indexOf('*)', at);
+      copy(end === -1 ? line.length - at : end - at + 2);
       continue;
     }
-    const word = rest.match(/^\\?[A-Za-z0-9_]+/)?.[0];
-    const unicode = word && Object.hasOwn(WORDS, word) ? WORDS[word] : null;
-    if (unicode) {
-      out += unicode;
-      at += word.length;
-      continue;
-    }
-    if (word && word[0] !== '\\') {
-      copy(word.length);
-      continue;
+    WORD_TOKEN.lastIndex = at;
+    const word = WORD_TOKEN.exec(line)?.[0];
+    if (word) {
+      const unicode = Object.hasOwn(WORDS, word) ? WORDS[word] : null;
+      if (unicode) {
+        out += unicode;
+        at += word.length;
+        continue;
+      }
+      if (word[0] !== '\\') {
+        copy(word.length);
+        continue;
+      }
     }
     // `=<<` is `=` before a tuple, never `=<` before `<`.
-    const symbol = SYMBOLS.find(([ascii]) => rest.startsWith(ascii) && !(ascii === '=<' && rest[2] === '<'));
+    const bucket = SYMBOLS_BY_CHAR.get(ch);
+    let symbol = null;
+    if (bucket) {
+      for (const entry of bucket) {
+        const ascii = entry[0];
+        if (line.startsWith(ascii, at) && !(ascii === '=<' && line[at + 2] === '<')) {
+          symbol = entry;
+          break;
+        }
+      }
+    }
     if (symbol) {
       out += symbol[1];
       at += symbol[0].length;
-    } else copy(1);
+    } else {
+      out += ch;
+      at++;
+    }
   }
   columns.set(at, out.length);
   return { text: out, columns };

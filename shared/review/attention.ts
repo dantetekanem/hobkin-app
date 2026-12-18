@@ -12,7 +12,7 @@
 import { classify, isLockfile } from '../../packages/change-review/src/triage.ts'
 import type { Effect, Exposure, Proof } from '../../packages/change-review/src/types.ts'
 import type { RatedNode } from './assessment.ts'
-import { alignRows } from './diff.ts'
+import { cachedAlignRows } from './diff.ts'
 import { fileRole } from './paths.ts'
 import { cleanProse, listed } from './prose.ts'
 import { PROSE_LIMIT, type AttentionTier, type ChangeKind, type FileStatus, type NodeBucket, type NodeKind, type NodeStatus } from './types.ts'
@@ -31,6 +31,8 @@ export interface AttentionInput {
   status?: NodeStatus
   /** Why a test did not run, when the change review says. */
   notRun?: string
+  /** A suite that ran but reported errors has no case verdict, not a missing run. */
+  suiteError?: string
   /** Why an acceptance line needs a second look. */
   warning?: string
   /** Every definition the change review rated in its lines. Empty for a node it did not rate. */
@@ -179,7 +181,7 @@ const UNRATED_BUCKETS: Record<NodeBucket, string> = {
 }
 
 /** What is known of a node the change review did not rate: a test's run, an acceptance line's proof, a file's kind. */
-function unratedReasons({ kind, bucket, change, status, notRun, warning, wayIn }: AttentionInput): Reason[] {
+function unratedReasons({ kind, bucket, change, status, notRun, suiteError, warning, wayIn }: AttentionInput): Reason[] {
   // Context asks nothing of the reviewer, but on the way in it says where it stands, so it is not taken for safe code.
   if (kind === 'context') return wayIn ? [note(5, cleanProse(`On the way in to ${wayIn}: a request passes here first.`, PROSE_LIMIT.summary))] : []
   if (change === 'unchanged' && kind !== 'criterion') return []
@@ -192,9 +194,9 @@ function unratedReasons({ kind, bucket, change, status, notRun, warning, wayIn }
     if (status !== 'not-run') return []
     // A test the change adds or edits that never ran shows nothing of the change it came with.
     if (change === 'added' || change === 'modified') {
-      return [needs(70, cleanProse(sentence(notRun ? `This test of the change did not run: ${notRun}` : 'This test of the change did not run'), PROSE_LIMIT.summary))]
+      return [needs(70, cleanProse(suiteError ?? sentence(notRun ? `This test of the change did not run: ${notRun}` : 'This test of the change did not run'), PROSE_LIMIT.summary))]
     }
-    return [look(15, 'This test did not run.')]
+    return [look(15, suiteError ?? 'This test did not run.')]
   }
   const safe = SAFE_BUCKETS[bucket]
   return safe ? [note(1, safe)] : [look(10, UNRATED_BUCKETS[bucket])]
@@ -369,7 +371,7 @@ function blocksOf(file: BucketFile): FileBlocks | null {
     gone = []
     come = []
   }
-  for (const row of alignRows(file.base ?? '', file.head ?? '')) {
+  for (const row of cachedAlignRows(file, file.base ?? '', file.head ?? '')) {
     if (row.kind === 'equal') {
       if (row.oldText.trim()) close()
       continue

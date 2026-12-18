@@ -1,4 +1,4 @@
-import { asBackground, channels, contrast, mix, readableInk, type Palette } from './appearance.ts'
+import { asBackground, channels, contrastLum, luminance, luminanceRgb, mix, readableInk, type Palette } from './appearance.ts'
 import { BUTTON, THEME_ROOT, partCss } from './theme-parts.ts'
 import type { DEPTHS, PATTERNS, ThemeStyle } from './theme-style.ts'
 import { READABLE, fontStack } from './theme-values.ts'
@@ -18,7 +18,7 @@ const IMAGE_URL = /^(blob:[a-z0-9:/.\-]+|data:image\/(png|jpeg|gif|webp|avif);ba
 
 const cssNumber = (value: number) => String(Math.round(value * 1000) / 1000)
 const rgba = (hex: string, alpha: number) => `rgb(${channels(hex).join(' ')} / ${cssNumber(Math.min(1, Math.max(0, alpha)))})`
-const hexOf = (channel: number) => Math.min(255, Math.max(0, Math.round(channel))).toString(16).padStart(2, '0')
+const clampByte = (channel: number) => Math.min(255, Math.max(0, Math.round(channel)))
 
 type Section<Name extends keyof ThemeStyle> = NonNullable<ThemeStyle[Name]>
 
@@ -31,21 +31,59 @@ type Section<Name extends keyof ThemeStyle> = NonNullable<ThemeStyle[Name]>
  */
 export function imageVeil(pixels: Iterable<readonly [number, number, number]>, palette: Palette, asked = 0): number {
   // Near colors read alike: the first of each eighth of a channel stands for the rest.
-  const colors = new Map<string, string>()
+  const seen = new Set<number>()
+  let seenOther: Set<string> | null = null
+  const rs: number[] = []
+  const gs: number[] = []
+  const bs: number[] = []
   for (const [r, g, b] of pixels) {
-    const near = `${r >> 3},${g >> 3},${b >> 3}`
-    if (!colors.has(near)) colors.set(near, `#${hexOf(r)}${hexOf(g)}${hexOf(b)}`)
+    const qr = r >> 3
+    const qg = g >> 3
+    const qb = b >> 3
+    if ((qr | qg | qb) >= 0 && qr < 32 && qg < 32 && qb < 32) {
+      const key = (qr << 10) | (qg << 5) | qb
+      if (seen.has(key)) continue
+      seen.add(key)
+    } else {
+      const key = `${qr},${qg},${qb}`
+      seenOther ??= new Set()
+      if (seenOther.has(key)) continue
+      seenOther.add(key)
+    }
+    rs.push(clampByte(r))
+    gs.push(clampByte(g))
+    bs.push(clampByte(b))
   }
 
-  const inks = [palette.text, palette.muted]
-  const readsWith = (share: number) =>
-    [...colors.values()].every((pixel) => {
-      const shown = mix(pixel, palette.background, share)
-      return inks.every((ink) => contrast(ink, shown) >= READABLE)
-    })
+  const count = rs.length
+  const startStep = Math.max(0, Math.ceil(asked * 100))
+  if (count === 0) return startStep <= 100 ? startStep / 100 : 1
 
-  for (let step = Math.max(0, Math.ceil(asked * 100)); step <= 100; step++) {
-    if (readsWith(step / 100)) return step / 100
+  const [bgR, bgG, bgB] = channels(palette.background)
+  const lumText = luminance(palette.text)
+  const lumMuted = luminance(palette.muted)
+
+  const pixelPasses = (index: number, share: number): boolean => {
+    const r = clampByte(rs[index]! + (bgR - rs[index]!) * share)
+    const g = clampByte(gs[index]! + (bgG - gs[index]!) * share)
+    const b = clampByte(bs[index]! + (bgB - bs[index]!) * share)
+    const lum = luminanceRgb(r, g, b)
+    return contrastLum(lumText, lum) >= READABLE && contrastLum(lumMuted, lum) >= READABLE
+  }
+
+  let blocker = 0
+  for (let step = startStep; step <= 100; step++) {
+    const share = step / 100
+    if (!pixelPasses(blocker, share)) continue
+    let ok = true
+    for (let i = 0; i < count; i++) {
+      if (i !== blocker && !pixelPasses(i, share)) {
+        blocker = i
+        ok = false
+        break
+      }
+    }
+    if (ok) return share
   }
   return 1
 }

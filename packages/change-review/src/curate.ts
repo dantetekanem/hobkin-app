@@ -91,7 +91,10 @@ export function checkMap(graph: Graph, triage: Triage, scannedFiles: readonly st
 export function markUnverified(graph: Graph, problems: readonly MapProblem[]): Graph {
   const reasons = new Map<string, string[]>()
   for (const problem of problems) {
-    if (problem.node) reasons.set(problem.node, [...(reasons.get(problem.node) ?? []), problem.text])
+    if (!problem.node) continue
+    const list = reasons.get(problem.node)
+    if (list) list.push(problem.text)
+    else reasons.set(problem.node, [problem.text])
   }
   return { ...graph, nodes: graph.nodes.map((node) => (reasons.has(node.id) ? { ...node, unverified: reasons.get(node.id)!.join('; ') } : node)) }
 }
@@ -137,8 +140,8 @@ function excerptOf(file: FileDiff | undefined, start: number, end: number, side:
   return { lines: shown.map((line) => line.text), range: numbers.length ? [Math.min(...numbers), Math.max(...numbers)] : undefined, cut: kept.length - shown.length }
 }
 
-const nodeExcerpt = (diffs: readonly FileDiff[], node: ReviewNode, budget: number) =>
-  excerptOf(diffs.find((file) => file.path === node.path), node.lines[0], node.lines[1], node.change === 'removed' ? 'old' : 'new', budget)
+const nodeExcerptFromDiff = (file: FileDiff | undefined, node: ReviewNode, budget: number) =>
+  excerptOf(file, node.lines[0], node.lines[1], node.change === 'removed' ? 'old' : 'new', budget)
 
 /** Lines of a file's text as unchanged context. */
 function plainLines(text: string, from: number, to: number): Excerpt {
@@ -158,8 +161,14 @@ const walks = (edge: GraphEdge) => edge.relationship === 'calls' || edge.relatio
  * `called_by` edge that way too (its `to` is the definition whose callers were looked for), often beside the `calls`
  * edge for the same call.
  */
-function callPairs(graph: Graph): { from: string; to: string; line?: number }[] {
-  const pairs = new Map<string, { from: string; to: string; line?: number }>()
+interface CallPair {
+  from: string
+  to: string
+  line?: number
+}
+
+function callPairs(graph: Graph): CallPair[] {
+  const pairs = new Map<string, CallPair>()
   for (const edge of graph.edges) {
     if (edge.from === edge.to || !(walks(edge) || edge.relationship === 'called_by')) continue
     const key = `${edge.from}>${edge.to}`
@@ -174,19 +183,21 @@ export function isOnPath(graph: Graph, node: ReviewNode): boolean {
 }
 
 /** Distance from the nearest node nothing calls: entry first. */
-function depths(graph: Graph): Map<string, number> {
-  const pairs = callPairs(graph)
+function depths(graph: Graph, pairs: readonly CallPair[]): Map<string, number> {
   const calls = new Map<string, string[]>()
   const called = new Set<string>()
   for (const pair of pairs) {
-    calls.set(pair.from, [...(calls.get(pair.from) ?? []), pair.to])
+    const list = calls.get(pair.from)
+    if (list) list.push(pair.to)
+    else calls.set(pair.from, [pair.to])
     called.add(pair.to)
   }
   const depth = new Map<string, number>()
   const walk = (root: string) => {
     const queue: [string, number][] = [[root, 0]]
-    while (queue.length) {
-      const [id, d] = queue.shift()!
+    let head = 0
+    while (head < queue.length) {
+      const [id, d] = queue[head++]!
       if (depth.has(id)) continue
       depth.set(id, d)
       for (const next of calls.get(id) ?? []) queue.push([next, d + 1])
@@ -372,8 +383,18 @@ function normalizedFacts(node: ReviewNode): Facts {
   }
 }
 
-const bucketOfNode = (triage: Triage, node: ReviewNode): Bucket | undefined =>
-  triage.buckets.find((bucket) => bucket.id === node.bucket) ?? triage.buckets.find((bucket) => bucket.paths.includes(node.path))
+function indexBuckets(triage: Triage): { byId: Map<string, Bucket>; byPath: Map<string, Bucket> } {
+  const byId = new Map<string, Bucket>()
+  const byPath = new Map<string, Bucket>()
+  for (const bucket of triage.buckets) {
+    if (!byId.has(bucket.id)) byId.set(bucket.id, bucket)
+    for (const path of bucket.paths) if (!byPath.has(path)) byPath.set(path, bucket)
+  }
+  return { byId, byPath }
+}
+
+const bucketOfNodeIndexed = (buckets: { byId: ReadonlyMap<string, Bucket>; byPath: ReadonlyMap<string, Bucket> }, node: ReviewNode): Bucket | undefined =>
+  (node.bucket !== undefined ? buckets.byId.get(node.bucket) : undefined) ?? buckets.byPath.get(node.path)
 
 const isSchema = (node: ReviewNode) => node.extras?.additiveSchema !== undefined
 
@@ -486,9 +507,10 @@ export function unitKey(unit: Pick<Unit, 'nodes' | 'buckets'>): string {
 export function standsAloneIn(input: Pick<CurateInput, 'graph' | 'triage' | 'scannedFiles'>): (id: string) => boolean {
   const graph = markUnverified(input.graph, checkMap(input.graph, input.triage, input.scannedFiles ?? []))
   const byId = new Map(graph.nodes.map((node) => [node.id, node]))
+  const buckets = indexBuckets(input.triage)
   return (id) => {
     const node = byId.get(id)
-    return Boolean(node && standsAlone(node, bucketOfNode(input.triage, node)))
+    return Boolean(node && standsAlone(node, bucketOfNodeIndexed(buckets, node)))
   }
 }
 
@@ -512,29 +534,34 @@ const shown = (path: string, why: string, excerpt: Excerpt): CodeShown => ({
 })
 
 /** The caller the level rests on: the one with the weakest proof; else the first callee. Never a test, never in the same unit. */
-function neighbourOf(graph: Graph, node: ReviewNode, inside: Set<string>) {
-  const byId = new Map(graph.nodes.map((item) => [item.id, item]))
-  const pairs = callPairs(graph)
+function neighbourOf(context: Context, node: ReviewNode, inside: Set<string>) {
   const weak = (item: ReviewNode) => PROOFS.indexOf(item.facts?.proof?.value ?? 'unknown')
   const usable = (id: string) => {
-    const item = byId.get(id)
+    const item = context.byId.get(id)
     return item && item.kind !== 'test' && !inside.has(id) ? item : undefined
   }
-  const callers = pairs
-    .filter((pair) => pair.to === node.id && usable(pair.from))
-    .map((pair) => ({ node: usable(pair.from)!, line: pair.line, role: 'caller' as const }))
-    .sort((a, b) => weak(a.node) - weak(b.node) || a.node.id.localeCompare(b.node.id))
-  if (callers[0]) return callers[0]
-  const callee = pairs.find((pair) => pair.from === node.id && usable(pair.to))
-  return callee ? { node: usable(callee.to)!, line: callee.line, role: 'callee' as const } : undefined
+  const callers: { node: ReviewNode; line: number | undefined; role: 'caller' }[] = []
+  for (const pair of context.callersByNode.get(node.id) ?? []) {
+    const item = usable(pair.from)
+    if (item) callers.push({ node: item, line: pair.line, role: 'caller' })
+  }
+  if (callers.length) {
+    callers.sort((a, b) => weak(a.node) - weak(b.node) || a.node.id.localeCompare(b.node.id))
+    return callers[0]
+  }
+  for (const pair of context.calleesByNode.get(node.id) ?? []) {
+    const item = usable(pair.to)
+    if (item) return { node: item, line: pair.line, role: 'callee' as const }
+  }
+  return undefined
 }
 
-function neighbourCode(input: CurateInput, owner: ReviewNode, inside: Set<string>): CodeShown | undefined {
-  const found = neighbourOf(input.graph, owner, inside)
+function neighbourCode(input: CurateInput, owner: ReviewNode, inside: Set<string>, context: Context): CodeShown | undefined {
+  const found = neighbourOf(context, owner, inside)
   if (!found) return undefined
   const { node, line, role } = found
   const why = `the ${role} \`${nameOf(node)}\``
-  const changed = nodeExcerpt(input.diffs, node, SIDE_BUDGET)
+  const changed = nodeExcerptFromDiff(context.diffByPath.get(node.path), node, SIDE_BUDGET)
   if (changed.lines.length) return shown(node.path, why, changed)
   const text = input.source?.(node.path, node.change === 'removed' ? 'base' : 'head')
   if (!text) return undefined
@@ -546,14 +573,14 @@ function neighbourCode(input: CurateInput, owner: ReviewNode, inside: Set<string
 }
 
 /** The node's own changed lines; when the diff has none for it, the lines around its first changed line from the source. */
-function ownCode(input: CurateInput, node: ReviewNode, budget: number, why: string): CodeShown {
+function ownCode(input: CurateInput, node: ReviewNode, budget: number, why: string, context: Context, precomputed?: Excerpt): CodeShown {
   if (node.extras?.context) {
     // Unchanged code has no diff: its first lines are shown as they are at head.
     const text = input.source?.(node.path, 'head')
     const lines = text ? plainLines(text, node.lines[0], Math.min(node.lines[1], node.lines[0] + budget - 1)) : { lines: [], cut: 0 }
     return lines.lines.length ? shown(node.path, `${why}, unchanged and shown for context`, lines) : { path: node.path, why: `${why}: no source was available`, diff: '' }
   }
-  const found = nodeExcerpt(input.diffs, node, budget)
+  const found = precomputed ?? nodeExcerptFromDiff(context.diffByPath.get(node.path), node, budget)
   if (found.lines.length) return shown(node.path, why, found)
   const first = node.changed_lines[0] ?? node.lines[0]
   const text = input.source?.(node.path, node.change === 'removed' ? 'base' : 'head')
@@ -600,9 +627,10 @@ function nodeDraft(input: CurateInput, nodes: ReviewNode[], grouping: Unit['grou
   const owner = (grouping === 'regrouped' ? nodes.find((node) => levelOf(node) === level) : undefined) ?? nodes[0]!
   const names = new Set(nodes.map((node) => node.id))
   const critical = level === 'high' && nodes.some((node) => node.critical)
+  const own = nodeExcerptFromDiff(context.diffByPath.get(owner.path), owner, CODE_BUDGET)
   const memberWhat = (node: ReviewNode) => {
     if (node.told?.what) return node.told.what
-    if (grouping === 'regrouped') return whatOf(node, nodeExcerpt(input.diffs, node, CODE_BUDGET))
+    if (grouping === 'regrouped') return whatOf(node, node === owner ? own : nodeExcerptFromDiff(context.diffByPath.get(node.path), node, CODE_BUDGET))
     if (node === owner && grouping === 'definition-with-helpers') return 'the definition'
     if (grouping === 'new-file-setup') return 'runs as the file loads'
     return grouping === 'mechanical' ? 'the same change as the others' : 'a helper changed with it'
@@ -614,46 +642,44 @@ function nodeDraft(input: CurateInput, nodes: ReviewNode[], grouping: Unit['grou
   let title = ownerTitle
   let what: string
   let why = whyOf([owner])
-  const own = nodeExcerpt(input.diffs, owner, CODE_BUDGET)
   if (grouping === 'mechanical') {
     const sites = nodes.slice(0, SITES_SHOWN)
-    code = sites.map((node) => ownCode(input, node, 8, `site \`${nameOf(node)}\``))
+    code = sites.map((node) => ownCode(input, node, 8, `site \`${nameOf(node)}\``, context))
     const list = nodes.slice(0, 2).map((node) => `\`${nameOf(node)}\``).join(', ')
     title = `${nodes.length} sites change the same way: ${list} and ${nodes.length - 2} more`
     what = `The same change is repeated at ${nodes.length} sites. ${sites.length} are shown; the others differ only in the name.`
-    why = [...whyOf([owner]), `Every site has the same hunk once its own name is set aside.`]
+    why = [...why, `Every site has the same hunk once its own name is set aside.`]
   } else if (grouping === 'new-file-setup') {
     // One excerpt from the first of them to the last: in a new file they sit together at the top.
     const span: ReviewNode = { ...owner, lines: [owner.lines[0], nodes.at(-1)!.lines[1]] }
-    code = [ownCode(input, span, CODE_BUDGET, 'the lines that run as the file loads')]
+    code = [ownCode(input, span, CODE_BUDGET, 'the lines that run as the file loads', context)]
     const lines = nodes.reduce((sum, node) => sum + Math.max(node.changed_lines.length, 1), 0)
     title = `\`${owner.path}\` is new: ${plural(lines, 'line')} run as it loads`
     const named = nodes.slice(0, 6).map((node) => `\`${nameOf(node)}\``)
     what = `New file. These run once, when it loads: ${listed(named)}${nodes.length > 6 ? ` and ${nodes.length - 6} more` : ''}.`
   } else if (grouping === 'definition-with-helpers') {
     const helpers = nodes.slice(1)
-    code = [shown(owner.path, 'the changed lines', own.lines.length ? own : { lines: [], cut: 0 })]
-    if (!own.lines.length) code = [ownCode(input, owner, CODE_BUDGET, 'the changed lines')]
+    code = [ownCode(input, owner, CODE_BUDGET, 'the changed lines', context, own)]
     const budget = Math.max(6, Math.floor(CODE_BUDGET / (helpers.length + 1)))
-    for (const helper of helpers.slice(0, 3)) code.push(ownCode(input, helper, budget, `the helper \`${nameOf(helper)}\``))
-    const neighbour = neighbourCode(input, owner, names)
+    for (const helper of helpers.slice(0, 3)) code.push(ownCode(input, helper, budget, `the helper \`${nameOf(helper)}\``, context))
+    const neighbour = neighbourCode(input, owner, names, context)
     if (neighbour) code.push(neighbour)
     title = `${ownerTitle}, with ${plural(helpers.length, 'helper')} changed alongside`
     what = `${owner.told?.what ?? whatOf(owner, own)} Changed with it, and reached only through it: ${helpers.map((helper) => `\`${nameOf(helper)}\``).join(', ')}.`
   } else if (grouping === 'regrouped') {
     const others = nodes.filter((node) => node !== owner)
     const budget = Math.max(6, Math.floor(CODE_BUDGET / Math.min(nodes.length, SITES_SHOWN)))
-    code = [ownCode(input, owner, budget, 'the changed lines'), ...others.slice(0, SITES_SHOWN - 1).map((node) => ownCode(input, node, budget, `\`${nameOf(node)}\`, put with it by the Reviewer`))]
+    code = [ownCode(input, owner, budget, 'the changed lines', context, budget === CODE_BUDGET ? own : undefined), ...others.slice(0, SITES_SHOWN - 1).map((node) => ownCode(input, node, budget, `\`${nameOf(node)}\`, put with it by the Reviewer`, context))]
     title = `${ownerTitle}, with ${plural(others.length, 'other part')} the Reviewer put with it`
     what = `${owner.told?.what ?? whatOf(owner, own)} With it: ${others.map((node) => `\`${nameOf(node)}\``).join(', ')}.`
   } else {
-    code = [ownCode(input, owner, CODE_BUDGET, 'the changed lines')]
-    const neighbour = neighbourCode(input, owner, names)
+    code = [ownCode(input, owner, CODE_BUDGET, 'the changed lines', context, own)]
+    const neighbour = neighbourCode(input, owner, names, context)
     if (neighbour) code.push(neighbour)
     what = owner.told?.what ?? whatOf(owner, own)
   }
-  const onPath = isOnPath(input.graph, owner)
-  const calledByChanged = callPairs(input.graph).some((pair) => pair.to === owner.id)
+  const onPath = owner.entries.length > 0 || context.onPathIds.has(owner.id)
+  const calledByChanged = (context.callersByNode.get(owner.id)?.length ?? 0) > 0
   const unverifiedNode = nodes.find((node) => node.unverified)
   const depth = context.depth.get(owner.id) ?? 0
   const unit: Omit<Unit, 'id'> = {
@@ -692,6 +718,12 @@ const BUCKET_STOP = 2_000_000
 
 interface Context {
   depth: Map<string, number>
+  byId: Map<string, ReviewNode>
+  callersByNode: Map<string, CallPair[]>
+  calleesByNode: Map<string, CallPair[]>
+  onPathIds: Set<string>
+  diffByPath: Map<string, FileDiff>
+  buckets: { byId: Map<string, Bucket>; byPath: Map<string, Bucket> }
 }
 
 const KIND_EFFECT: Partial<Record<Bucket['kind'], Effect>> = {
@@ -706,7 +738,16 @@ const KIND_EFFECT: Partial<Record<Bucket['kind'], Effect>> = {
 /** A mechanical bucket's verdict: the worst level of the sites that were read, with their reasons. */
 function sitesVerdict(bucket: Bucket, sites: readonly ReviewNode[], level: Level): BucketVerdict {
   const read = bucket.sample?.read.length ?? sites.length
-  const would = sites.flatMap((node) => node.level?.if ?? []).filter((item, index, all) => all.findIndex((other) => other.text === item.text) === index)
+  const seenText = new Set<string>()
+  const would: { text: string; level: Level }[] = []
+  for (const node of sites) {
+    for (const item of node.level?.if ?? []) {
+      if (!seenText.has(item.text)) {
+        seenText.add(item.text)
+        would.push(item)
+      }
+    }
+  }
   const worstSites = sites.filter((node) => levelOf(node) === level)
   return {
     level,
@@ -720,8 +761,8 @@ function sitesVerdict(bucket: Bucket, sites: readonly ReviewNode[], level: Level
   }
 }
 
-function bucketDraft(input: CurateInput, bucket: Bucket, absorbed: ReviewNode[], sitesLevel?: Level): Draft {
-  const verdict = sitesLevel ? sitesVerdict(bucket, absorbed, sitesLevel) : judgeBucket(bucket)
+function bucketDraft(diffByPath: ReadonlyMap<string, FileDiff>, bucket: Bucket, absorbed: ReviewNode[], sitesLevel?: Level, precomputedVerdict?: BucketVerdict): Draft {
+  const verdict = sitesLevel ? sitesVerdict(bucket, absorbed, sitesLevel) : (precomputedVerdict ?? judgeBucket(bucket))
   const lead = sitesLevel ? absorbed.find((node) => levelOf(node) === sitesLevel) : undefined
   const removal = bucket.treatment === 'removal' || bucket.change === 'deleted' || bucket.change === 'renamed'
   const effect: Effect = removal ? 'interface' : (KIND_EFFECT[bucket.kind] ?? 'behaviour')
@@ -738,7 +779,7 @@ function bucketDraft(input: CurateInput, bucket: Bucket, absorbed: ReviewNode[],
   const sample = (bucket.sample?.read.length ? bucket.sample.read : bucket.paths).slice(0, 2)
   const code: CodeShown[] = []
   for (const path of sample) {
-    const file = input.diffs.find((item) => item.path === path)
+    const file = diffByPath.get(path)
     const hunk: Hunk | undefined = file?.hunks[0]
     if (hunk) {
       const why = bucket.sample?.read.includes(path) ? 'a file that was read' : 'the first hunk'
@@ -800,12 +841,27 @@ function bucketDraft(input: CurateInput, bucket: Bucket, absorbed: ReviewNode[],
 
 /** Whether a file's diff changes a line that runs: one added at head or removed at base that is not blank or only a comment. A line that cannot be read counts as one that runs. */
 export function changesCode(input: Pick<CurateInput, 'source'>, file: FileDiff): boolean {
-  const kindsAt = (side: 'head' | 'base') => {
-    const text = input.source?.(side === 'base' ? (file.oldPath ?? file.path) : file.path, side)
-    return text == null ? null : lineKinds(file.path, text)
+  let headLoaded = false
+  let head: ReturnType<typeof lineKinds> | null = null
+  let baseLoaded = false
+  let base: ReturnType<typeof lineKinds> | null = null
+  const headKinds = () => {
+    if (!headLoaded) {
+      headLoaded = true
+      const text = input.source?.(file.path, 'head')
+      head = text == null ? null : lineKinds(file.path, text)
+    }
+    return head
   }
-  const [head, base] = [kindsAt('head'), kindsAt('base')]
-  const runs = (kinds: ReturnType<typeof kindsAt>, at: number) => {
+  const baseKinds = () => {
+    if (!baseLoaded) {
+      baseLoaded = true
+      const text = input.source?.(file.oldPath ?? file.path, 'base')
+      base = text == null ? null : lineKinds(file.path, text)
+    }
+    return base
+  }
+  const runs = (kinds: ReturnType<typeof lineKinds> | null, at: number) => {
     const kind = kinds?.[at - 1]
     return kind !== 'blank' && kind !== 'comment'
   }
@@ -813,10 +869,10 @@ export function changesCode(input: Pick<CurateInput, 'source'>, file: FileDiff):
     let [oldLine, newLine] = [hunk.oldLines === 0 ? hunk.oldStart + 1 : hunk.oldStart, hunk.newLines === 0 ? hunk.newStart + 1 : hunk.newStart]
     for (const line of hunk.lines) {
       if (line[0] === '+') {
-        if (runs(head, newLine)) return true
+        if (runs(headKinds(), newLine)) return true
         newLine += 1
       } else if (line[0] === '-') {
-        if (runs(base, oldLine)) return true
+        if (runs(baseKinds(), oldLine)) return true
         oldLine += 1
       } else {
         oldLine += 1
@@ -875,14 +931,20 @@ function unreadDraft(bucket: Bucket, file: FileDiff, runsInRequest: boolean): Dr
 // ───────────────────────── Grouping ─────────────────────────
 
 /** The sole caller of a node in the graph, or undefined when it has none or several. */
-function soleCaller(graph: Graph, node: ReviewNode): string | undefined {
+function soleCaller(context: Context, node: ReviewNode): string | undefined {
   if (node.callers && (!node.callers.complete || node.callers.total > 1)) return undefined
-  const callers = new Set(callPairs(graph).filter((pair) => pair.to === node.id).map((pair) => pair.from))
-  return callers.size === 1 ? [...callers][0] : undefined
+  const pairs = context.callersByNode.get(node.id)
+  if (!pairs?.length) return undefined
+  let sole: string | undefined
+  for (const pair of pairs) {
+    if (sole === undefined) sole = pair.from
+    else if (sole !== pair.from) return undefined
+  }
+  return sole
 }
 
 /** Helpers by owner: same file, only caller is the owner, same level, nothing that stands alone. Chains collapse into the root. */
-function helpersByOwner(input: CurateInput, nodes: ReviewNode[]): Map<string, ReviewNode[]> {
+function helpersByOwner(nodes: ReviewNode[], context: Context): Map<string, ReviewNode[]> {
   const byId = new Map(nodes.map((node) => [node.id, node]))
   const parent = new Map<string, string>()
   /** Whether `id` is already above `from`: two definitions that call each other have no owner between them. */
@@ -891,10 +953,10 @@ function helpersByOwner(input: CurateInput, nodes: ReviewNode[]): Map<string, Re
     return false
   }
   for (const node of nodes) {
-    const caller = soleCaller(input.graph, node)
+    const caller = soleCaller(context, node)
     const owner = caller ? byId.get(caller) : undefined
     if (!owner || owner.id === node.id || owner.path !== node.path || node.kind !== 'function' || owner.kind !== 'function') continue
-    if (standsAlone(node, bucketOfNode(input.triage, node)) || levelOf(owner) !== levelOf(node)) continue
+    if (standsAlone(node, bucketOfNodeIndexed(context.buckets, node)) || levelOf(owner) !== levelOf(node)) continue
     if (above(node.id, owner.id)) continue
     parent.set(node.id, owner.id)
   }
@@ -905,16 +967,21 @@ function helpersByOwner(input: CurateInput, nodes: ReviewNode[]): Map<string, Re
   const groups = new Map<string, ReviewNode[]>()
   for (const node of nodes) {
     const top = root(node.id)
-    if (top !== node.id) groups.set(top, [...(groups.get(top) ?? []), node])
+    if (top === node.id) continue
+    const list = groups.get(top)
+    if (list) list.push(node)
+    else groups.set(top, [node])
   }
   return groups
 }
 
 /** A node's changed lines with its own name set aside, to tell whether sites changed the same way. */
-function signature(input: CurateInput, node: ReviewNode): string {
-  const lines = nodeExcerpt(input.diffs, node, 200).lines.filter((line) => line[0] === '+' || line[0] === '-')
+function signature(diffByPath: ReadonlyMap<string, FileDiff>, node: ReviewNode): string {
+  const lines = nodeExcerptFromDiff(diffByPath.get(node.path), node, 200).lines.filter((line) => line[0] === '+' || line[0] === '-')
+  if (!lines.length) return ''
   const name = short(node.symbol).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return lines.map((line) => line.replace(new RegExp(`(?<![A-Za-z0-9])${name}(?![A-Za-z0-9])`, 'g'), '$S')).join('\n')
+  const pattern = new RegExp(`(?<![A-Za-z0-9])${name}(?![A-Za-z0-9])`, 'g')
+  return lines.map((line) => line.replace(pattern, '$S')).join('\n')
 }
 
 const byPosition = (a: ReviewNode, b: ReviewNode) => a.path.localeCompare(b.path) || a.lines[0] - b.lines[0]
@@ -929,21 +996,28 @@ const byPosition = (a: ReviewNode, b: ReviewNode) => a.path.localeCompare(b.path
 export function curate(input: CurateInput): Units {
   const graph = markUnverified(input.graph, checkMap(input.graph, input.triage, input.scannedFiles ?? []))
   const work: CurateInput = { ...input, graph }
+  const diffByPath = new Map<string, FileDiff>()
+  for (const file of input.diffs) if (!diffByPath.has(file.path)) diffByPath.set(file.path, file)
   // A node the Reviewer took out is still mapped, so its file is never said to be unread, and it is in no unit.
   const mappedCode = graph.nodes.filter((node) => node.kind !== 'test')
   const code = mappedCode.filter((node) => !node.hidden)
   if (!mappedCode.length) {
     // A file with no diff to read is taken as code that runs, as a line that cannot be read is.
     const runs = (path: string) => {
-      const file = input.diffs.find((item) => item.path === path)
+      const file = diffByPath.get(path)
       return !file || (file.hunks.length > 0 && changesCode(input, file))
     }
     const scanned = input.triage.buckets.filter((bucket) => bucket.kind === 'code' && (bucket.treatment === 'scan' || bucket.treatment === 'parity'))
     const running = scanned.flatMap((bucket) => bucket.paths).filter(runs)
     const named = (paths: readonly string[]) => `${paths.slice(0, 3).map((path) => `\`${path}\``).join(', ')}${paths.length > 3 ? ` and ${paths.length - 3} more` : ''}`
     if (running.length && input.scanFailed) throw new Error(`scan failure: the scan could not run (${input.scanFailed.replace(/\.$/, '')}), so ${named(running)} could not be mapped`)
-    const unread = running.filter((path) => input.unparsed?.includes(path))
-    const missed = running.filter((path) => !unread.includes(path))
+    const unparsedSet = new Set(input.unparsed ?? [])
+    const unread: string[] = []
+    const missed: string[] = []
+    for (const path of running) {
+      if (unparsedSet.has(path)) unread.push(path)
+      else missed.push(path)
+    }
     const reasons = [
       unread.length ? `agentic-search has no parser for ${named(unread)}, so what changed in ${unread.length === 1 ? 'it' : 'them'} could not be mapped` : '',
       missed.length ? `lines that run changed in ${named(missed)}, and the scan found no definition holding them` : '',
@@ -951,29 +1025,61 @@ export function curate(input: CurateInput): Units {
     if (reasons.length) throw new Error(`scan failure: ${reasons.join('; ')}`)
   }
 
-  const context: Context = { depth: depths(graph) }
+  const pairs = callPairs(graph)
+  const callersByNode = new Map<string, CallPair[]>()
+  const calleesByNode = new Map<string, CallPair[]>()
+  const onPathIds = new Set<string>()
+  for (const pair of pairs) {
+    onPathIds.add(pair.from)
+    onPathIds.add(pair.to)
+    const callers = callersByNode.get(pair.to)
+    if (callers) callers.push(pair)
+    else callersByNode.set(pair.to, [pair])
+    const callees = calleesByNode.get(pair.from)
+    if (callees) callees.push(pair)
+    else calleesByNode.set(pair.from, [pair])
+  }
+  const buckets = indexBuckets(input.triage)
+  const context: Context = {
+    depth: depths(graph, pairs),
+    byId: new Map(graph.nodes.map((node) => [node.id, node])),
+    callersByNode,
+    calleesByNode,
+    onPathIds,
+    diffByPath,
+    buckets,
+  }
   const drafts: Draft[] = []
   const claimed = new Set<string>()
 
   // Buckets that are units of their own take the nodes that sit in them at the bucket's level.
   const covered = new Set(mappedCode.map((node) => node.path))
+  const codeByBucketId = new Map<string, ReviewNode[]>()
+  for (const node of code) {
+    const bucket = bucketOfNodeIndexed(buckets, node)
+    if (!bucket) continue
+    const list = codeByBucketId.get(bucket.id)
+    if (list) list.push(node)
+    else codeByBucketId.set(bucket.id, [node])
+  }
   for (const bucket of input.triage.buckets) {
     const fallback = bucket.treatment === 'scan' && bucket.kind !== 'code' && bucket.kind !== 'test' && !bucket.paths.some((path) => covered.has(path))
     if (bucket.treatment === 'tests' || bucket.kind === 'test') continue
     if (!(bucketIsUnit(bucket) || fallback)) continue
-    const inside = code.filter((node) => bucketOfNode(input.triage, node)?.id === bucket.id && !standsAlone(node, bucket))
+    const inside = (codeByBucketId.get(bucket.id) ?? []).filter((node) => !standsAlone(node, bucket))
     // Identical edits are judged by the sites that were read: the unit takes their worst level and all of them.
     const sitesRead = bucket.treatment === 'sample' && bucket.kind === 'code' && inside.length > 0
-    const level = sitesRead ? worst(inside.map(levelOf)) : judgeBucket(bucket).level
+    const bucketVerdict = sitesRead ? undefined : judgeBucket(bucket)
+    const level = sitesRead ? worst(inside.map(levelOf)) : bucketVerdict!.level
     const absorbed = sitesRead ? inside : inside.filter((node) => levelOf(node) === level)
     for (const node of absorbed) claimed.add(node.id)
-    drafts.push(bucketDraft(work, bucket, absorbed, sitesRead ? level : undefined))
+    drafts.push(bucketDraft(diffByPath, bucket, absorbed, sitesRead ? level : undefined, bucketVerdict))
   }
   // A code file with no node, and lines that run changed in it: said, never left out.
   const mapped = new Set(graph.nodes.map((node) => node.path))
   for (const path of input.scannedFiles ?? []) {
-    const bucket = input.triage.buckets.find((item) => item.paths.includes(path))
-    const file = input.diffs.find((item) => item.path === path)
+    const bucket = buckets.byPath.get(path)
+    const file = diffByPath.get(path)
     if (mapped.has(path) || bucket?.kind !== 'code' || bucket.treatment !== 'scan' || !file?.hunks.length) continue
     if (changesCode(input, file)) drafts.push(unreadDraft(bucket, file, input.runsInRequest?.(path) ?? true))
   }
@@ -993,14 +1099,22 @@ export function curate(input: CurateInput): Units {
 
   // The lines of a new file that run as it loads are told once: a require and a constant of a file that did not exist
   // change nothing that loads today, and one unit for each would bury the definitions beside them.
+  const newFileCache = new Map<string, boolean>()
   const isNewFile = (path: string) => {
-    const file = input.diffs.find((item) => item.path === path)
-    return Boolean(file?.hunks.length) && file!.hunks.every((hunk) => hunk.oldLines === 0 && hunk.lines.every((line) => line[0] !== '-'))
+    const cached = newFileCache.get(path)
+    if (cached !== undefined) return cached
+    const file = diffByPath.get(path)
+    const result = Boolean(file?.hunks.length) && file!.hunks.every((hunk) => hunk.oldLines === 0 && hunk.lines.every((line) => line[0] !== '-'))
+    newFileCache.set(path, result)
+    return result
   }
   const setup = new Map<string, ReviewNode[]>()
-  for (const node of code.filter((item) => !claimed.has(item.id) && item.kind === 'general' && item.change === 'added')) {
-    if (standsAlone(node, bucketOfNode(input.triage, node)) || !isNewFile(node.path)) continue
-    setup.set(node.path, [...(setup.get(node.path) ?? []), node])
+  for (const node of code) {
+    if (claimed.has(node.id) || node.kind !== 'general' || node.change !== 'added') continue
+    if (standsAlone(node, bucketOfNodeIndexed(buckets, node)) || !isNewFile(node.path)) continue
+    const list = setup.get(node.path)
+    if (list) list.push(node)
+    else setup.set(node.path, [node])
   }
   for (const list of setup.values()) {
     if (list.length < 2) continue
@@ -1010,27 +1124,34 @@ export function curate(input: CurateInput): Units {
 
   // Helpers fold into their owner; then identical sites fold into a mechanical unit; the rest stand alone.
   const open = code.filter((node) => !claimed.has(node.id))
-  const helpers = helpersByOwner(work, open)
-  const helperIds = new Set([...helpers.values()].flat().map((node) => node.id))
+  const helpers = helpersByOwner(open, context)
+  const helperIds = new Set<string>()
+  for (const list of helpers.values()) for (const node of list) helperIds.add(node.id)
   for (const [ownerId, list] of helpers) {
-    const owner = open.find((node) => node.id === ownerId)!
+    const owner = byId.get(ownerId)!
     drafts.push(nodeDraft(work, [owner, ...list.sort(byPosition)], 'definition-with-helpers', context))
     for (const node of [owner, ...list]) claimed.add(node.id)
   }
   const sites = new Map<string, ReviewNode[]>()
-  for (const node of open.filter((item) => !claimed.has(item.id) && !helperIds.has(item.id))) {
-    if (standsAlone(node, bucketOfNode(input.triage, node))) continue
-    const key = signature(work, node)
+  for (const node of open) {
+    if (claimed.has(node.id) || helperIds.has(node.id)) continue
+    const bucket = bucketOfNodeIndexed(buckets, node)
+    if (standsAlone(node, bucket)) continue
+    const key = signature(diffByPath, node)
     if (!key) continue
-    const id = `${bucketOfNode(input.triage, node)?.id ?? ''}|${levelOf(node)}|${key}`
-    sites.set(id, [...(sites.get(id) ?? []), node])
+    const id = `${bucket?.id ?? ''}|${levelOf(node)}|${key}`
+    const list = sites.get(id)
+    if (list) list.push(node)
+    else sites.set(id, [node])
   }
   for (const list of sites.values()) {
     if (list.length < MECHANICAL_MIN) continue
     drafts.push(nodeDraft(work, list.sort(byPosition), 'mechanical', context))
     for (const node of list) claimed.add(node.id)
   }
-  for (const node of open.filter((item) => !claimed.has(item.id))) drafts.push(nodeDraft(work, [node], 'single', context))
+  for (const node of open) {
+    if (!claimed.has(node.id)) drafts.push(nodeDraft(work, [node], 'single', context))
+  }
 
   const ranks = new Map((input.layout?.order ?? []).map((key, index) => [key, index]))
   for (const draft of drafts) {
@@ -1049,7 +1170,8 @@ function finish(drafts: Draft[], triage: Triage, hasNodeUnits: boolean): Units {
   ranked.forEach((draft, index) => (draft.unit.story_order = index + 1))
   const rest = drafts.filter((draft) => draft.rank === undefined)
   const stops = [...new Set(rest.map((draft) => draft.stop))].sort((a, b) => a - b)
-  for (const draft of rest) draft.unit.story_order = ranked.length + stops.indexOf(draft.stop) + 1
+  const stopRank = new Map(stops.map((stop, index) => [stop, index]))
+  for (const draft of rest) draft.unit.story_order = ranked.length + stopRank.get(draft.stop)! + 1
 
   const inLevel = (a: Draft, b: Draft) =>
     RANK[b.unit.level] - RANK[a.unit.level] ||
@@ -1099,7 +1221,9 @@ function finish(drafts: Draft[], triage: Triage, hasNodeUnits: boolean): Units {
 function splitByEntry(drafts: Draft[]): Map<Draft, number> {
   const groups = new Map<string, Draft[]>()
   for (const draft of [...drafts].sort((a, b) => a.unit.story_order - b.unit.story_order || a.path.localeCompare(b.path))) {
-    groups.set(draft.entry, [...(groups.get(draft.entry) ?? []), draft])
+    const list = groups.get(draft.entry)
+    if (list) list.push(draft)
+    else groups.set(draft.entry, [draft])
   }
   const result = new Map<Draft, number>()
   let part = 1

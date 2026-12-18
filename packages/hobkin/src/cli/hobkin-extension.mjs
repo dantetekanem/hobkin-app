@@ -83,9 +83,11 @@ export default function hobkin(pi) {
   // Session start runs before Pi reads its input, so this one record is a status update, never a dialog.
   pi.on('session_start', (_event, ctx) => {
     const names = tools.map(tool => tool.name);
-    const missing = names.filter(name => !pi.getActiveTools().includes(name));
-    if (missing.length) pi.setActiveTools([...pi.getActiveTools(), ...missing]);
-    const active = pi.getActiveTools();
-    ctx.ui.setStatus(BRIDGE, JSON.stringify({ version: 1, tools: names.filter(name => active.includes(name)) }));
+    const current = pi.getActiveTools();
+    const currentSet = new Set(current);
+    const missing = names.filter(name => !currentSet.has(name));
+    if (missing.length) pi.setActiveTools([...current, ...missing]);
+    const active = missing.length ? new Set(pi.getActiveTools()) : currentSet;
+    ctx.ui.setStatus(BRIDGE, JSON.stringify({ version: 1, tools: names.filter(name => active.has(name)) }));
   });
 }

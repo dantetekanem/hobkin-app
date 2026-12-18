@@ -1,7 +1,7 @@
-import { answerDecision, fileDecision, openDecisions } from '../decisions.mjs';
+import { answerDecision, fileDecision, hasOpenDecisionKind, openDecisions } from '../decisions.mjs';
 import { reply } from './controls.mjs';
 import { finishesWork, planWork } from './plan.mjs';
-import { chooseAutoPick, ownerView, pickNext, readMode } from './store.mjs';
+import { chooseAutoPick, ownerView, pickNext, readMode, readModeFrozen } from './store.mjs';
 
 // What turning work mode on asks when auto-pick is off: the next few rows the queue would start, for the user to pick before anything runs.
 const KEY = 'pickup';
@@ -61,8 +61,9 @@ export function filePickUp(root, now = Date.now()) {
 
 /** A pick-up says nothing new starts by itself, so once auto-pick is on or the mode is off it no longer holds, and it closes as not now. */
 export function retirePickUp(root, now = Date.now()) {
-  const { enabled, autoPick } = readMode(root);
+  const { enabled, autoPick } = readModeFrozen(root);
   if (enabled && !autoPick) return;
+  if (!hasOpenDecisionKind(root, KEY)) return;
   for (const { id, answerTo } of openDecisions(root)) {
     if (answerTo?.kind === KEY) answerDecision(root, id, 'later', now);
   }

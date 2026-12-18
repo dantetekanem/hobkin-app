@@ -4,11 +4,16 @@ import { listFeedback } from './feedback/outbox.mjs';
 
 // Only local policy and local evidence. Never return credential problems (which
 // could contain paths), credential identifiers, destinations or report contents.
-export function projectPrivacyControl(data, key) {
-  const remote = enrollment(data);
+export function projectPrivacyControl(data, key, shared = null) {
+  const remote = shared ? (shared.remote ??= enrollment(data)) : enrollment(data);
   const enrolled = remote.enrolled ? 'enrolled' : remote.problem ? 'unknown' : 'not-enrolled';
   let config;
-  try { config = loadConfig(data); } catch { /* unavailable is not an observed opt-out */ }
+  if (shared?.hasConfig) {
+    config = shared.config;
+  } else {
+    try { config = loadConfig(data); } catch { /* unavailable is not an observed opt-out */ }
+    if (shared) { shared.config = config; shared.hasConfig = true; }
+  }
   const usage = key === 'usageEvents';
   if (!usage && key !== 'feedback') throw Error('Unknown privacy control.');
   const setting = config?.[usage ? 'telemetryUpload' : 'feedback']?.enabled;

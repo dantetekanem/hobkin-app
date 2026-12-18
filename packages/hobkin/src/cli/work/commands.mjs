@@ -305,7 +305,8 @@ function statusOf(root, outlook, planFor) {
   const unmerged = unmergedNow(root);
   const projects = readProjects(root).map(project => {
     const items = readItems(root, project.slug);
-    const { lookError = null, folderNote = null } = readState(root, project.slug);
+    const state = readState(root, project.slug);
+    const { lookError = null, folderNote = null } = state;
     // Its TLA+ models on the default branch and hobkin's latest run of each, so a model that breaks there can show in Home's Problems.
     const models = mainModels(root, project.slug);
     return {
@@ -317,7 +318,7 @@ function statusOf(root, outlook, planFor) {
       ...(isGoal(project) ? { done: items.filter(item => item.state === 'done').length } : {}),
       ...goalsOf(root, project.slug, items),
       unmerged: unmerged.perProject[project.slug] ?? 0,
-      nextLookAt: project.state === 'chosen' ? nextLookAt(root, project) : null,
+      nextLookAt: project.state === 'chosen' ? nextLookAt(root, project, state) : null,
       lookError,
       folderNote,
       signal: readSignals(root, project.slug)?.signal ?? null,
@@ -326,6 +327,8 @@ function statusOf(root, outlook, planFor) {
   });
   const { enabled, folder, autoPick } = mode;
   const visible = entries.filter(entry => !entry.skipped).slice(0, MAX_PLAN_SENT);
+  const discovery = readDiscovery(root);
+  const searched = discovery.folder === folder && discovery.status === 'finished';
   return {
     enabled,
     folder,
@@ -365,8 +368,8 @@ function statusOf(root, outlook, planFor) {
     queued: entries.filter(entry => !entry.skipped).length,
     plan: [...visible, ...entries.filter(entry => entry.skipped)].map(entry => planRow(entry, plan.free)),
     watch: watchSummary(root),
-    discovery: readDiscovery(root),
-    nextDiscoveryAt: folderSearched(root, folder) ? null : nextDiscoveryAt(mode),
+    discovery,
+    nextDiscoveryAt: searched ? null : nextDiscoveryAt(mode),
     projects,
     ready: readyItems(root),
     yolo: yoloStatus(root, outlook.now),

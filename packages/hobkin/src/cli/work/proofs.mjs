@@ -45,18 +45,45 @@ export const modeledMachines = text => [...String(text).matchAll(/^\s*\\\*\s*mac
  * without the graph, which work mode never reads.
  */
 const results = new Map();
+const runsSnapshots = new Map();
+const runIndexes = new WeakMap();
+const EMPTY_RUNS = Object.freeze([]);
+const MAX_BLOB_CACHE = 4096;
+const tlaBlobCache = new Map();
+const cfgBlobCache = new Map();
+
+function rememberBlob(cache, oid, value) {
+  if (cache.has(oid)) cache.delete(oid);
+  cache.set(oid, value);
+  if (cache.size > MAX_BLOB_CACHE) cache.delete(cache.keys().next().value);
+}
+
+function getBlob(cache, oid) {
+  if (!cache.has(oid)) return undefined;
+  const value = cache.get(oid);
+  cache.delete(oid);
+  cache.set(oid, value);
+  return value;
+}
+
+const statStamp = stat => `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
 
 /** A run's result, or null for a run still going, or one that never ended. */
-function readResult(folder, id) {
+function readResult(folder, id, stat = undefined) {
   const file = join(folder, id, 'result.json');
+  const resolved = stat === undefined ? statSync(file, { throwIfNoEntry: false, bigint: true }) : stat;
+  if (!resolved) {
+    results.delete(file);
+    return null;
+  }
+  const stamp = statStamp(resolved);
+  const held = results.get(file);
+  if (held?.stamp === stamp) return held.result;
   try {
-    const { mtimeMs, size } = statSync(file);
-    const held = results.get(file);
-    if (held?.mtimeMs === mtimeMs && held.size === size) return held.result;
     const parsed = JSON.parse(readFileSync(file, 'utf8'));
     const { graph, ...result } = parsed && typeof parsed === 'object' ? parsed : {};
     const kept = parsed && typeof parsed === 'object' ? { ...result, id: result.id ?? id } : null;
-    results.set(file, { mtimeMs, size, result: kept });
+    results.set(file, { stamp, result: kept });
     return kept;
   } catch {
     results.delete(file);
@@ -69,50 +96,210 @@ const endOf = ({ finished, started }) => String(finished ?? started ?? '');
 /** Every run that ended, newest first. */
 export const readRuns = root => readOnce(`runs:${root}`, () => {
   const folder = join(root, 'proofs');
-  if (!existsSync(folder)) return [];
+  if (!existsSync(folder)) {
+    runsSnapshots.delete(folder);
+    return EMPTY_RUNS;
+  }
 
   const ids = fs.readdirSync(folder, { withFileTypes: true })
     .filter(entry => entry.isDirectory())
     .map(entry => entry.name);
-  const runs = ids.map(id => readResult(folder, id)).filter(Boolean);
-  return runs.toSorted((first, second) => endOf(second).localeCompare(endOf(first)));
+  const prev = runsSnapshots.get(folder);
+  const stats = new Array(ids.length);
+  const stamps = new Array(ids.length);
+  let unchanged = Boolean(prev) && prev.ids.length === ids.length;
+  for (let i = 0; i < ids.length; i += 1) {
+    const id = ids[i];
+    const stat = statSync(join(folder, id, 'result.json'), { throwIfNoEntry: false, bigint: true });
+    const stamp = stat ? statStamp(stat) : null;
+    stats[i] = stat;
+    stamps[i] = stamp;
+    if (unchanged && (prev.ids[i] !== id || prev.stamps[i] !== stamp)) unchanged = false;
+  }
+  if (unchanged) return prev.runs;
+
+  const runs = [];
+  for (let i = 0; i < ids.length; i += 1) {
+    const result = readResult(folder, ids[i], stats[i]);
+    if (result) runs.push(result);
+  }
+  const sorted = Object.freeze(runs.toSorted((first, second) => endOf(second).localeCompare(endOf(first))));
+  runsSnapshots.set(folder, { ids, stamps, runs: sorted });
+  return sorted;
 });
 
-/** One spec as committed at `head`, read as bytes so its sha256 matches the file the check read. Null when git cannot show it. */
-async function readSpec(repo, head, spec, hasCfg) {
+const digest = data => createHash('sha256').update(data).digest('hex');
+
+function parseTlaBlob(bytes) {
+  const text = bytes.toString('utf8');
+  const module = moduleName(text);
+  const machines = modeledMachines(text);
+  return {
+    sha256: digest(bytes),
+    models: modeledFiles(text),
+    ...(module ? { module } : {}),
+    ...(machines.length ? { machines } : {}),
+  };
+}
+
+/** Lists committed blob OIDs under `_specs/tla` at `head` in one `git ls-tree -r -z` call. */
+async function listSpecEntries(repo, head) {
+  let stdout;
   try {
-    const read = async path => (await run('git', ['-C', repo, 'show', `${head}:${path}`], { encoding: 'buffer', maxBuffer: 16 * 1024 * 1024 })).stdout;
-    const bytes = await read(spec);
-    const text = bytes.toString('utf8');
-    const digest = data => createHash('sha256').update(data).digest('hex');
-    const cfgHash = hasCfg ? digest(await read(spec.replace(/\.tla$/, '.cfg'))) : undefined;
-    const module = moduleName(text);
-    const machines = modeledMachines(text);
-    return {
-      spec,
-      sha256: digest(bytes),
-      models: modeledFiles(text),
-      ...(module ? { module } : {}),
-      ...(machines.length ? { machines } : {}),
-      ...(cfgHash ? { cfgHash } : {}),
-    };
+    stdout = (await run('git', ['-C', repo, 'ls-tree', '-r', '-z', head, '--', SPECS_FOLDER], {
+      encoding: 'buffer',
+      maxBuffer: 16 * 1024 * 1024,
+    })).stdout;
   } catch {
     noteReadFailed();
     return null;
   }
+  const tlaEntries = [];
+  const cfgOids = new Map();
+  for (const entry of stdout.toString('utf8').split('\0')) {
+    if (!entry) continue;
+    const match = /^(\d+) (\w+) ([0-9a-f]+)\t([\s\S]+)$/.exec(entry);
+    if (!match) continue;
+    const [, , type, oid, path] = match;
+    if (type !== 'blob') continue;
+    if (path.endsWith('.tla')) tlaEntries.push({ spec: path, oid });
+    else if (path.endsWith('.cfg')) cfgOids.set(path, oid);
+  }
+  return { tlaEntries, cfgOids };
+}
+
+/** Streams all uncached blob OIDs through a single `git cat-file --batch` subprocess. */
+async function readBlobs(repo, oids) {
+  const unique = [...new Set(oids)];
+  const blobs = new Map();
+  if (!unique.length) return blobs;
+  const childPromise = run('git', ['-C', repo, 'cat-file', '--batch'], {
+    encoding: 'buffer',
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const stdin = childPromise.child.stdin;
+  stdin.on('error', () => {});
+  stdin.end(`${unique.join('\n')}\n`);
+  let bytes;
+  try {
+    bytes = (await childPromise).stdout;
+  } catch {
+    noteReadFailed();
+    return null;
+  }
+  let offset = 0;
+  for (const oid of unique) {
+    const end = bytes.indexOf(10, offset);
+    if (end < 0) {
+      noteReadFailed();
+      return null;
+    }
+    const header = bytes.toString('ascii', offset, end);
+    const prefix = `${oid} blob `;
+    if (!header.startsWith(prefix)) {
+      noteReadFailed();
+      blobs.set(oid, null);
+      offset = end + 1;
+      continue;
+    }
+    const size = Number(header.slice(prefix.length));
+    if (!Number.isInteger(size) || size < 0 || end + 1 + size >= bytes.length || bytes[end + 1 + size] !== 10) {
+      noteReadFailed();
+      return null;
+    }
+    blobs.set(oid, bytes.subarray(end + 1, end + 1 + size));
+    offset = end + size + 2;
+  }
+  return blobs;
+}
+
+async function resolveTlaMeta(repo, entries) {
+  const missing = [];
+  for (const { oid } of entries) {
+    if (getBlob(tlaBlobCache, oid) === undefined) missing.push(oid);
+  }
+  if (missing.length) {
+    const blobs = await readBlobs(repo, missing);
+    if (!blobs) return null;
+    for (const oid of missing) {
+      const data = blobs.get(oid);
+      if (data) rememberBlob(tlaBlobCache, oid, parseTlaBlob(data));
+    }
+  }
+  return entries.map(({ spec, oid }) => ({ spec, meta: getBlob(tlaBlobCache, oid) ?? null }));
+}
+
+async function resolveCfgHashes(repo, neededOids) {
+  const missing = [];
+  for (const oid of neededOids) {
+    if (getBlob(cfgBlobCache, oid) === undefined) missing.push(oid);
+  }
+  if (missing.length) {
+    const blobs = await readBlobs(repo, missing);
+    if (!blobs) return false;
+    for (const oid of missing) {
+      const data = blobs.get(oid);
+      if (data) rememberBlob(cfgBlobCache, oid, digest(data));
+    }
+  }
+  return true;
 }
 
 /** Each spec at a commit, with the sha256 of its committed bytes and the files it models. */
 export async function specsAt(repo, head) {
   if (!head) return [];
 
-  const listed = await gitOrNothing(repo, 'ls-tree', '-r', '--name-only', head, '--', SPECS_FOLDER);
-  const files = new Set(listed.split('\n'));
-  const specs = [...files].filter(path => path.endsWith('.tla'));
-  // One at a time, because a survey already reads two branches at once, and each reads every spec at its head.
+  const listed = await listSpecEntries(repo, head);
+  if (!listed || !listed.tlaEntries.length) return [];
+  const { tlaEntries, cfgOids } = listed;
+
+  const missingOids = [];
+  const neededTla = new Set();
+  const neededCfg = new Set();
+  for (const { spec, oid } of tlaEntries) {
+    if (getBlob(tlaBlobCache, oid) === undefined && !neededTla.has(oid)) {
+      neededTla.add(oid);
+      missingOids.push(oid);
+    }
+    const cfgOid = cfgOids.get(spec.replace(/\.tla$/, '.cfg'));
+    if (cfgOid && getBlob(cfgBlobCache, cfgOid) === undefined && !neededCfg.has(cfgOid)) {
+      neededCfg.add(cfgOid);
+      missingOids.push(cfgOid);
+    }
+  }
+  if (missingOids.length) {
+    const blobs = await readBlobs(repo, missingOids);
+    if (!blobs) return [];
+    for (const oid of neededTla) {
+      const data = blobs.get(oid);
+      if (data) rememberBlob(tlaBlobCache, oid, parseTlaBlob(data));
+    }
+    for (const oid of neededCfg) {
+      const data = blobs.get(oid);
+      if (data) rememberBlob(cfgBlobCache, oid, digest(data));
+    }
+  }
+
   const read = [];
-  for (const spec of specs) read.push(await readSpec(repo, head, spec, files.has(spec.replace(/\.tla$/, '.cfg'))));
-  return read.filter(Boolean);
+  for (const { spec, oid } of tlaEntries) {
+    const meta = getBlob(tlaBlobCache, oid);
+    if (!meta) continue;
+    const cfgOid = cfgOids.get(spec.replace(/\.tla$/, '.cfg'));
+    let cfgHash;
+    if (cfgOid) {
+      cfgHash = getBlob(cfgBlobCache, cfgOid);
+      if (!cfgHash) continue;
+    }
+    read.push({
+      spec,
+      sha256: meta.sha256,
+      models: meta.models,
+      ...(meta.module ? { module: meta.module } : {}),
+      ...(meta.machines ? { machines: meta.machines } : {}),
+      ...(cfgHash ? { cfgHash } : {}),
+    });
+  }
+  return read;
 }
 
 /**
@@ -120,19 +307,47 @@ export async function specsAt(repo, head) {
  * touches each one names in `\* models:`.
  */
 export async function modelsAt(repo, head, changed = []) {
+  if (!head) return [];
   const touched = new Set(changed);
+  if (!touched.size) return [];
+  const listed = await listSpecEntries(repo, head);
+  if (!listed || !listed.tlaEntries.length) return [];
+  const { tlaEntries, cfgOids } = listed;
+  const resolved = await resolveTlaMeta(repo, tlaEntries);
+  if (!resolved) return [];
+
   const edits = spec => touched.has(spec) || touched.has(spec.replace(/\.tla$/, '.cfg'));
-  return (await specsAt(repo, head))
-    .filter(({ spec, models }) => edits(spec) || models.some(file => touched.has(file)))
-    .map(({ spec, sha256, cfgHash, models, module, machines }) => ({
+  const matched = [];
+  const cfgOidsNeeded = [];
+  for (const { spec, meta } of resolved) {
+    if (!meta) continue;
+    const isEdited = edits(spec);
+    if (!isEdited && !meta.models.some(file => touched.has(file))) continue;
+    const cfgOid = cfgOids.get(spec.replace(/\.tla$/, '.cfg'));
+    if (cfgOid) cfgOidsNeeded.push(cfgOid);
+    matched.push({ spec, meta, isEdited, cfgOid });
+  }
+  if (!matched.length) return [];
+  if (cfgOidsNeeded.length && !await resolveCfgHashes(repo, cfgOidsNeeded)) return [];
+
+  const out = [];
+  for (const { spec, meta, isEdited, cfgOid } of matched) {
+    let cfgHash;
+    if (cfgOid) {
+      cfgHash = getBlob(cfgBlobCache, cfgOid);
+      if (!cfgHash) continue;
+    }
+    out.push({
       spec,
-      sha256,
+      sha256: meta.sha256,
       ...(cfgHash ? { cfgHash } : {}),
-      ...(module ? { module } : {}),
-      ...(machines?.length ? { machines } : {}),
-      changed: edits(spec),
-      covers: models.filter(file => touched.has(file)),
-    }));
+      ...(meta.module ? { module: meta.module } : {}),
+      ...(meta.machines?.length ? { machines: meta.machines } : {}),
+      changed: isEdited,
+      covers: meta.models.filter(file => touched.has(file)),
+    });
+  }
+  return out;
 }
 
 /**
@@ -232,9 +447,38 @@ export function whyNotVerified(run, { head, spec, cfgHash, proves }) {
 
 export const formalRun = (run, head, spec, cfgHash) => !whyNotVerified(run, { head, spec, cfgHash, proves: true });
 
+function indexFor(runs) {
+  let index = runIndexes.get(runs);
+  if (index) return index;
+  const byMain = new Map();
+  const byChange = new Map();
+  for (const run of runs) {
+    if (typeof run.project !== 'string' || typeof run.spec !== 'string' || typeof run[SPEC_HASH] !== 'string') continue;
+    if (!run.item) {
+      const mainKey = `${run.project}\0${run.spec}\0${run[SPEC_HASH]}`;
+      if (!byMain.has(mainKey)) byMain.set(mainKey, run);
+    }
+    if (typeof run.head === 'string') {
+      const changeKey = `${run.project}\0${run.head}\0${run.spec}\0${run[SPEC_HASH]}`;
+      let list = byChange.get(changeKey);
+      if (!list) {
+        list = [];
+        byChange.set(changeKey, list);
+      }
+      list.push(run);
+    }
+  }
+  index = { byMain, byChange };
+  runIndexes.set(runs, index);
+  return index;
+}
+
 export function modelFacts(runs, { slug, head, specs = [] }) {
+  const index = Object.isFrozen(runs) && typeof slug === 'string' && typeof head === 'string' ? indexFor(runs) : null;
   return specs.map(({ spec, sha256, cfgHash, changed = false }) => {
-    const here = runs.filter(run => run.project === slug && run.spec === spec && run.head === head && run[SPEC_HASH] === sha256);
+    const here = index && typeof spec === 'string' && typeof sha256 === 'string'
+      ? (index.byChange.get(`${slug}\0${head}\0${spec}\0${sha256}`) ?? [])
+      : runs.filter(run => run.project === slug && run.spec === spec && run.head === head && run[SPEC_HASH] === sha256);
     const broken = here.find(run => run.outcome === 'broken');
     const formal = !broken && here.find(run => formalRun(run, head, spec, cfgHash));
     const speaking = broken ?? formal ?? here.find(counts) ?? here[0];
@@ -249,8 +493,12 @@ export const changeModels = (root, slug, unit = {}) => (unit.models?.length ? mo
  * The latest run of one spec as the default branch has it: a run made for no item, at any commit of that same spec, such as hobkin's weekly
  * recheck or the look's own check. `runs` is newest first, as `readRuns` reads them.
  */
-export const latestMainRun = (runs, { slug, spec, sha256 }) => runs
-  .find(run => run.project === slug && !run.item && run.spec === spec && run[SPEC_HASH] === sha256) ?? null;
+export function latestMainRun(runs, { slug, spec, sha256 }) {
+  if (Object.isFrozen(runs) && typeof slug === 'string' && typeof spec === 'string' && typeof sha256 === 'string') {
+    return indexFor(runs).byMain.get(`${slug}\0${spec}\0${sha256}`) ?? null;
+  }
+  return runs.find(run => run.project === slug && !run.item && run.spec === spec && run[SPEC_HASH] === sha256) ?? null;
+}
 
 /** What the latest run on the default branch says of each spec there. */
 export const mainFacts = (runs, { slug, specs = [] }) => specs.map(({ spec, sha256 }) => factOf(spec, latestMainRun(runs, { slug, spec, sha256 })));

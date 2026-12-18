@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { liveHomeLock, supportsClaudeSessionPins, supportsSessionEffortOverrides, supportsSessionEnginePins } from './home-lock.mjs';
+import { readLiveHomeLock } from './home-lock.mjs';
 import { taskClassIn } from './autonomy.mjs';
 import { loadConfig } from './config.mjs';
 import { injectedLessons } from './learning/store.mjs';
@@ -151,12 +151,16 @@ async function assertTierEffortSupported(root, tier, effort, keep, supportedEffo
 /** Read-only discovery for the same home the command would dispatch to. */
 export function sessionHelp(root) {
   const runtimeDir = join(root, 'runtime');
-  const effortStatus = supportsSessionEffortOverrides(runtimeDir)
+  const holder = readLiveHomeLock(runtimeDir);
+  const effortStatus = holder?.sessionEffortOverrides === true
     ? 'This host supports per-job Pi effort overrides.'
-    : liveHomeLock(runtimeDir)
+    : holder
       ? EFFORT_HOST_NEEDED
       : 'Per-job Pi effort overrides require an updated host when dispatched.';
-  const enginePinStatus = supportsSessionEnginePins(runtimeDir)
+  const claudePinStatus = holder && (holder.claudeSessionPins === true || holder.sessionEnginePins === true)
+    ? 'This host supports pinned jobs. Claude Code installation and account access are not verified here.'
+    : PIN_HOST_NEEDED;
+  const enginePinStatus = holder?.sessionEnginePins === true
     ? 'This host supports Antigravity and durable (--keep) engine pins. CLI installation and account access are not verified here.'
     : ENGINE_PIN_HOST_NEEDED;
   return `Usage: hobkin session [--tier fast|mid|high|max] [--effort ${piLevels.join('|')}] [--home directory] [--title name] [--cwd directory] [--approved] < brief.md
@@ -169,7 +173,7 @@ export function sessionHelp(root) {
   --engine antigravity [--model default|slug] [--effort ${antigravityLevels.join('|')}] [--keep]
     Pin one local job or durable conversation to Antigravity CLI (model and effort default to settings; no --machine). Global tiers stay unchanged.
   ${effortStatus}
-  ${supportsClaudeSessionPins(runtimeDir) ? 'This host supports pinned jobs. Claude Code installation and account access are not verified here.' : PIN_HOST_NEEDED}
+  ${claudePinStatus}
   ${enginePinStatus}
 `;
 }
@@ -208,12 +212,13 @@ export async function startSession({ root, title = 'session', cwd = process.cwd(
   if (pin && pooled) throw Error('A per-job engine is for local jobs or durable conversations only; it cannot go with --machine.');
   if (effortOverride && pooled) throw Error('--effort overrides the tier\'s effort for local Pi jobs only; it cannot go with --machine.');
   const runtimeDir = join(root, 'runtime');
+  const holder = pin || effortOverride ? readLiveHomeLock(runtimeDir) : null;
   if (pin) {
     const needsEnginePins = pin.engine === 'antigravity' || keep;
-    if (needsEnginePins && !supportsSessionEnginePins(runtimeDir)) throw Error(ENGINE_PIN_HOST_NEEDED);
-    if (!needsEnginePins && !supportsClaudeSessionPins(runtimeDir)) throw Error(PIN_HOST_NEEDED);
+    if (needsEnginePins && holder?.sessionEnginePins !== true) throw Error(ENGINE_PIN_HOST_NEEDED);
+    if (!needsEnginePins && !(holder && (holder.claudeSessionPins === true || holder.sessionEnginePins === true))) throw Error(PIN_HOST_NEEDED);
   }
-  if (effortOverride && liveHomeLock(runtimeDir) && !supportsSessionEffortOverrides(runtimeDir)) throw Error(EFFORT_HOST_NEEDED);
+  if (effortOverride && holder && holder.sessionEffortOverrides !== true) throw Error(EFFORT_HOST_NEEDED);
   if (effortOverride) await assertTierEffortSupported(root, tier, effortOverride, keep, supportedEfforts);
   if (!approved) assertNotABurst(root, now);
   const taskClass = taskClassIn(brief);

@@ -860,20 +860,25 @@ export class UiDrive {
       if(seat.spotlightScreenOfferRevision!==view.revision){seat.spotlightScreenOffers=new Map();seat.spotlightScreenOfferRevision=view.revision}
       const screenOffers=seat.spotlightScreenOffers??=new Map()
       for (const control of view.controls) {
-        if(control.workflowId){
-          if(!offers.has(control.ref)){if(offers.size>=128)return fail('invalid');offers.set(control.ref,this.workflowOffer?.(control.workflowId,control.ref)??null)}
-          const offer=offers.get(control.ref)
-          if(!offer||!offer.guard()||offer.action.id!==control.workflowId){delete control.workflowId;control.disabled=true;control.gestures=[]}
-        }
-        if(control.integrationTarget){
-          const {id,screen}=control.integrationTarget
-          if(!screenOffers.has(control.ref)){
-            if(screenOffers.size>=128)return fail('invalid')
-            const lifetime=this.spotlightScreenLifetime?.(id,screen)
-            screenOffers.set(control.ref,lifetime&&!lifetime.aborted?{id,screen,lifetime}:null)
+        if (control.workflowId) {
+          const fresh = !offers.has(control.ref)
+          if (fresh) {
+            if (offers.size >= 128) return fail('invalid')
+            offers.set(control.ref, this.workflowOffer?.(control.workflowId, control.ref) ?? null)
           }
-          const offer=screenOffers.get(control.ref)
-          if(!offer||offer.id!==id||offer.screen!==screen||offer.lifetime.aborted||this.spotlightScreenLifetime?.(offer.id,offer.screen)!==offer.lifetime){delete control.integrationTarget;control.disabled=true;control.gestures=[]}
+          const offer = offers.get(control.ref)
+          if (!offer || (!fresh && !offer.guard()) || offer.action.id !== control.workflowId) { delete control.workflowId; control.disabled = true; control.gestures = [] }
+        }
+        if (control.integrationTarget) {
+          const { id, screen } = control.integrationTarget
+          const fresh = !screenOffers.has(control.ref)
+          if (fresh) {
+            if (screenOffers.size >= 128) return fail('invalid')
+            const lifetime = this.spotlightScreenLifetime?.(id, screen)
+            screenOffers.set(control.ref, lifetime && !lifetime.aborted ? { id, screen, lifetime } : null)
+          }
+          const offer = screenOffers.get(control.ref)
+          if (!offer || offer.id !== id || offer.screen !== screen || offer.lifetime.aborted || (!fresh && this.spotlightScreenLifetime?.(offer.id, offer.screen) !== offer.lifetime)) { delete control.integrationTarget; control.disabled = true; control.gestures = [] }
         }
       }
     }

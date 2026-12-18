@@ -173,10 +173,21 @@ function stalledStreak(attempts, definition) {
 
 /** Repeating a blocked check costs money and tells the user nothing new, so waits double from a day up to a week. */
 export function checkHold(schedule, runs, now) {
-  const attempts = runs
-    .filter(run => run.scheduleId === schedule.id && !inconclusive(run))
-    .toSorted((a, b) => b.finishedAt.localeCompare(a.finishedAt));
-  const streak = stalledStreak(attempts, scheduleDefinition(schedule));
+  const filtered = runs.filter(run => run.scheduleId === schedule.id && !inconclusive(run));
+  if (filtered.length < HOLD_AFTER_STALLED_RUNS) return null;
+  const attempts = filtered.toSorted((a, b) => b.finishedAt.localeCompare(a.finishedAt));
+  const definition = scheduleDefinition(schedule);
+  let latestTriage;
+  let streak = 0;
+  for (let i = 0; i < attempts.length; i += 1) {
+    const run = attempts[i];
+    if (run.definition && run.definition !== definition) break;
+    const failedStatus = run.status === 'failed' || run.status === 'incomplete';
+    const triage = failedStatus ? (i === 0 ? reportTriage(run) : undefined) : reportTriage(run);
+    if (i === 0) latestTriage = triage;
+    if (!failedStatus && triage?.level !== 'blocked') break;
+    streak += 1;
+  }
   if (streak < HOLD_AFTER_STALLED_RUNS) return null;
 
   const [latest] = attempts;
@@ -186,6 +197,6 @@ export function checkHold(schedule, runs, now) {
 
   return {
     until: new Date(until).toISOString(),
-    reason: reportTriage(latest)?.message ?? runSummary(latest),
+    reason: latestTriage?.message ?? runSummary(latest),
   };
 }

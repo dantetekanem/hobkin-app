@@ -18,7 +18,6 @@ const STATE_PRIORITY: Readonly<Record<PropertyEvidenceState, number>> = {
   pending: 2,
   passed: 1,
 }
-const INCOMPLETE_STATES: readonly PropertyEvidenceState[] = ['pending', 'running', 'stalled', 'interrupted', 'unavailable']
 const MAX_ROWS = 128
 const MAX_ID_CHARS = 120
 const MAX_NAMED = 4
@@ -80,14 +79,44 @@ export interface PropertyEvidenceSummary {
 }
 
 export function summarizePropertyEvidence(rows: readonly PropertyEvidence[]): PropertyEvidenceSummary {
-  const violated = rows.filter((row) => row.state === 'violated')
-  const passed = rows.filter((row) => row.state === 'passed')
-  const pending = rows.filter((row) => row.state === 'pending')
-  const running = rows.filter((row) => row.state === 'running')
-  const stalled = rows.filter((row) => row.state === 'stalled')
-  const interrupted = rows.filter((row) => row.state === 'interrupted')
-  const unavailable = rows.filter((row) => row.state === 'unavailable')
-  const incomplete = rows.filter((row) => INCOMPLETE_STATES.includes(row.state))
+  const violated: PropertyEvidence[] = []
+  const passed: PropertyEvidence[] = []
+  const pending: PropertyEvidence[] = []
+  const running: PropertyEvidence[] = []
+  const stalled: PropertyEvidence[] = []
+  const interrupted: PropertyEvidence[] = []
+  const unavailable: PropertyEvidence[] = []
+  const incomplete: PropertyEvidence[] = []
+  for (const row of rows) {
+    switch (row.state) {
+      case 'violated':
+        violated.push(row)
+        break
+      case 'passed':
+        passed.push(row)
+        break
+      case 'pending':
+        pending.push(row)
+        incomplete.push(row)
+        break
+      case 'running':
+        running.push(row)
+        incomplete.push(row)
+        break
+      case 'stalled':
+        stalled.push(row)
+        incomplete.push(row)
+        break
+      case 'interrupted':
+        interrupted.push(row)
+        incomplete.push(row)
+        break
+      case 'unavailable':
+        unavailable.push(row)
+        incomplete.push(row)
+        break
+    }
+  }
   return {
     total: rows.length,
     violated,
@@ -122,12 +151,15 @@ function incompleteParts(summary: PropertyEvidenceSummary, code: boolean): strin
   return groups.flatMap(([state, group]) => (group.length ? [`${group.length} ${state} (${namedIds(group, code)})`] : []))
 }
 
-/** One-line reason for confirmed property violation(s) at exact head; null when none are violated. */
-export function propertyViolationWhy(rows: readonly PropertyEvidence[]): string | null {
-  const summary = summarizePropertyEvidence(rows)
+function violationWhyFromSummary(summary: PropertyEvidenceSummary): string | null {
   if (!summary.hasViolation) return null
   const noun = summary.violated.length === 1 ? 'a confirmed violation' : `${summary.violated.length} confirmed violations`
   return `Property verification found ${noun} at this commit: ${namedIds(summary.violated, false)}.`
+}
+
+/** One-line reason for confirmed property violation(s) at exact head; null when none are violated. */
+export function propertyViolationWhy(rows: readonly PropertyEvidence[]): string | null {
+  return violationWhyFromSummary(summarizePropertyEvidence(rows))
 }
 
 /** Concise non-green status note for assessment summaries when checks are incomplete/unavailable (and no violation). */
@@ -139,9 +171,7 @@ export function propertySummaryNote(rows: readonly PropertyEvidence[]): string |
   return `Property verification at this commit: ${parts.join(', ')} — not passing.`
 }
 
-/** Markdown line body for `**Properties:** ...` in `story.md`; null when no evidence exists. */
-export function propertyStoryLine(rows: readonly PropertyEvidence[]): string | null {
-  const summary = summarizePropertyEvidence(rows)
+function storyLineFromSummary(summary: PropertyEvidenceSummary): string | null {
   if (summary.total === 0) return null
   const parts: string[] = []
   if (summary.hasViolation) {
@@ -157,6 +187,11 @@ export function propertyStoryLine(rows: readonly PropertyEvidence[]): string | n
       ? 'Incomplete or unavailable checks are not passing; separate from tests and TLA+ proofs.'
       : 'Separate from tests and TLA+ proofs.'
   return `${parts.join('; ')}. ${tail}`
+}
+
+/** Markdown line body for `**Properties:** ...` in `story.md`; null when no evidence exists. */
+export function propertyStoryLine(rows: readonly PropertyEvidence[]): string | null {
+  return storyLineFromSummary(summarizePropertyEvidence(rows))
 }
 
 /** Plain-text review notice line(s) for `review.notices`; empty when no evidence exists. */
@@ -190,8 +225,9 @@ const SAFE_VERDICT = /^\*\*Verdict: safe to deploy\*\*(.*)$/
  */
 export function applyPropertyEvidenceToStory(story: string, rows: readonly PropertyEvidence[], originalSafeReason?: string): string {
   if (!rows.length && !story.includes('**Properties:**')) return story
-  const line = propertyStoryLine(rows)
-  const violation = propertyViolationWhy(rows)
+  const summary = summarizePropertyEvidence(rows)
+  const line = storyLineFromSummary(summary)
+  const violation = violationWhyFromSummary(summary)
   const out: string[] = []
   let fence = ''
   let section = ''
@@ -241,9 +277,9 @@ export function applyPropertyEvidenceToStory(story: string, rows: readonly Prope
       out.push(`**No deployment verdict.** ${violation}`)
       continue
     }
-    if (violation && section === 'Conclusion' && SAFE_VERDICT.test(current)) {
-      const rest = SAFE_VERDICT.exec(current)?.[1] ?? ''
-      out.push(`**Verdict: no deployment verdict**${rest}`)
+    const verdictMatch = violation && section === 'Conclusion' ? SAFE_VERDICT.exec(current) : null
+    if (verdictMatch) {
+      out.push(`**Verdict: no deployment verdict**${verdictMatch[1] ?? ''}`)
       continue
     }
 

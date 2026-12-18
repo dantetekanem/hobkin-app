@@ -130,6 +130,8 @@ export async function collectShutdownReceipt(root, migration, { controlRoot, off
     if (JSON.stringify(readPrivate(join(directory, 'fence.json'))) !== JSON.stringify(expected)) throw Error('Migration fence scope changed.');
     const offlineValid = offline?.confirmed === true && offline.migrationId === migration.id && offline.fingerprint === migration.fingerprint
       && Number.isFinite(Date.parse(offline.confirmedAt)) && Array.isArray(offline.sessions);
+    const offlineDigest = offlineValid ? sha256(JSON.stringify(offline)) : null;
+    const offlineSessions = offlineValid ? new Set(offline.sessions.map(item => `${item.sessionId}\0${item.sessionFile}`)) : null;
     const sessions = [];
     for (const identity of migration.owners) {
       const path = ownerPath(directory, identity.sessionId);
@@ -137,8 +139,8 @@ export async function collectShutdownReceipt(root, migration, { controlRoot, off
       const record = existsSync(path) ? readPrivate(path) : null;
       if (record?.sessionId === identity.sessionId && record.sessionFile === identity.sessionFile && record.state === 'stopped' && record.drainedAt) {
         sessions.push({ ...identity, state: 'stopped', basis: 'extension-shutdown', token: record.token });
-      } else if (offlineValid && offline.sessions.some(item => item.sessionId === identity.sessionId && item.sessionFile === identity.sessionFile)) {
-        sessions.push({ ...identity, state: 'stopped', basis: 'operator-attested-offline', attestation: sha256(JSON.stringify(offline)) });
+      } else if (offlineSessions?.has(`${identity.sessionId}\0${identity.sessionFile}`)) {
+        sessions.push({ ...identity, state: 'stopped', basis: 'operator-attested-offline', attestation: offlineDigest });
       } else throw Error('Legacy shutdown is unproven; exact offline confirmation is required for this owner.');
     }
     check();

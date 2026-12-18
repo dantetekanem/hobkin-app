@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { curate, experienceContext } from '../reflection-core.mjs';
+import { copyJson } from './file-version.mjs';
 import { loadImportedHistory } from './history.mjs';
 import { importedBinding } from './pi-session.mjs';
 import { validateBinding } from './schedules.mjs';
@@ -25,17 +26,17 @@ export class DailyReflection {
   }
 
   async memory(origin) {
-    const state = await this.runtime.state();
-    if (state.reflections?.[origin]) return state.reflections[origin];
+    const state = await (typeof this.runtime.document === 'function' ? this.runtime.document() : this.runtime.state());
+    if (state.reflections?.[origin]) return copyJson(state.reflections[origin]);
     const source = loadImportedHistory(this.root).origins.find(item => item.origin === origin);
     if (!source) throw Error('No adopted origin for daily reflection.');
     const memory = JSON.parse(readFileSync(source.path, 'utf8')).legacy.experience;
     if (!memory) throw Error('No imported learning state for daily reflection.');
-    await this.runtime.change(next => {
+    return this.runtime.change(next => {
       next.reflections ??= {};
       next.reflections[origin] ??= memory;
+      return copyJson(next.reflections[origin]);
     });
-    return (await this.runtime.state()).reflections[origin];
   }
 
   async review({ session, origin, signal, onEvent }) {

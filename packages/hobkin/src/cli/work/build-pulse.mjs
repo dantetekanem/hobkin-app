@@ -104,8 +104,9 @@ export function observe(state, event, context) {
     if (language && language !== 'tla') {
       // Any skill that covers the language counts as knowing it: one the run read is the one named, so it is never asked for again.
       const read = Object.keys(next.facts).filter(fact => fact.startsWith('skill:')).map(fact => fact.slice('skill:'.length));
-      const skill = skillFor(language, context.skills, read);
-      const also = skillsFor(language, context.skills).filter(name => name !== skill).map(name => `skill:${name}`);
+      const matching = skillsFor(language, context.skills);
+      const skill = matching.find(name => read.includes(name)) ?? matching[0] ?? null;
+      const also = matching.filter(name => name !== skill).map(name => `skill:${name}`);
       if (skill && !next.languages[language]) next.languages[language] = { at, skill, had: Boolean(next.facts[`skill:${skill}`]) };
       if (skill) ask('know', `know:${language}`, { language: context.label?.(path, language) ?? language, skill, path }, `skill:${skill}`, also);
     }

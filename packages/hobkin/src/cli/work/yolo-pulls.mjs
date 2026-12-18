@@ -1,7 +1,7 @@
 import { postClientNotice } from '../client-notices.mjs';
 import { mergePullRequest } from './controls.mjs';
 import { nameOf } from './names.mjs';
-import { pullRequestRows } from './reads.mjs';
+import { pullRequestEntries } from './reads.mjs';
 import { paths, readItems, readProject, updateItem } from './store.mjs';
 import { BRANCH_PREFIX, defaultBranch, gitOrNothing } from './tree.mjs';
 import { closeMergedPull, ghWithin, pullNow, readUnmerged } from './unmerged.mjs';
@@ -41,13 +41,7 @@ const firstLine = text => String(text ?? '').trim().split('\n', 1)[0];
 
 /** Each item waiting on its open pull request, with its row and what the last survey read of that pull request, as the pass reads a branch. */
 export function pullCandidates(root) {
-  const { projects } = readUnmerged(root);
-  return pullRequestRows(root).flatMap(row => {
-    const item = readItems(root, row.slug).find(({ id }) => id === row.item);
-    if (!item) return [];
-    const unit = (projects[row.slug]?.open ?? []).find(open => open.kind === 'pr' && open.branch === item.branch) ?? {};
-    return [{ row, item, unit }];
-  });
+  return pullRequestEntries(root);
 }
 
 /** What the last survey read of the change's own pull request that keeps it asking, before anything is read again. */

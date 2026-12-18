@@ -53,7 +53,7 @@ export function frameNonce(prefix: Uint8Array, seq: bigint): Buffer {
 // provider restrictions and media policy must still be verified by the consuming endpoint.
 function validateControl(plaintext: Buffer, direction: Direction, expectedSeq: number) {
   const m = parseWireObject(plaintext)
-  const text = (s: unknown, max = Infinity) => typeof s === 'string' && s.length > 0 && [...s].length <= max
+  const text = (s: unknown, max = Infinity) => typeof s === 'string' && s.length > 0 && (max === Infinity || s.length <= max || [...s].length <= max)
   const uint = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
   const utc = (s: unknown) => typeof s === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00:00)$/.test(s) && Number.isFinite(Date.parse(s))
   const oneOf = (s: unknown, ...values: string[]) => typeof s === 'string' && values.includes(s)
@@ -97,7 +97,13 @@ export class EpochCipher {
   readonly #ids: EpochIdentity
   readonly #peer: string
   readonly #send: Direction
+  readonly #recv: Direction
   readonly #keys: Record<Direction, { key: Buffer; prefix: Buffer }>
+  readonly #peerBytes: Buffer
+  readonly #sessionBytes: Buffer
+  readonly #sendHeaderTemplate: Buffer
+  readonly #sendAadTemplate: Buffer
+  readonly #recvAadTemplate: Buffer
   #sent = 0n
   #received = 0n
   #sentCtrl = 0
@@ -107,10 +113,37 @@ export class EpochCipher {
   constructor(o: EpochIdentity & { role: PeerRole; keys: EpochKeys }) {
     check((o.role === 'client' || o.role === 'host') && o.hostDeviceId !== o.clientDeviceId)
     this.#ids = { hostDeviceId: uuid(o.hostDeviceId), clientDeviceId: uuid(o.clientDeviceId), sessionId: uuid(o.sessionId), epoch: epochNumber(o.epoch) }
-    this.#send = o.role === 'host' ? 'h2c' : 'c2h'; this.#peer = o.role === 'host' ? o.clientDeviceId : o.hostDeviceId
+    this.#send = o.role === 'host' ? 'h2c' : 'c2h'
+    this.#recv = this.#send === 'c2h' ? 'h2c' : 'c2h'
+    this.#peer = o.role === 'host' ? o.clientDeviceId : o.hostDeviceId
     const { c2hKey, h2cKey, c2hNoncePrefix, h2cNoncePrefix } = o.keys
     check(c2hKey.byteLength === 32 && h2cKey.byteLength === 32 && c2hNoncePrefix.byteLength === 4 && h2cNoncePrefix.byteLength === 4)
     this.#keys = { c2h: { key: Buffer.from(c2hKey), prefix: Buffer.from(c2hNoncePrefix) }, h2c: { key: Buffer.from(h2cKey), prefix: Buffer.from(h2cNoncePrefix) } }
+
+    const hostBytes = uuidBytes(this.#ids.hostDeviceId)
+    const clientBytes = uuidBytes(this.#ids.clientDeviceId)
+    this.#peerBytes = o.role === 'host' ? clientBytes : hostBytes
+    this.#sessionBytes = uuidBytes(this.#ids.sessionId)
+
+    this.#sendHeaderTemplate = Buffer.alloc(HEADER)
+    this.#sendHeaderTemplate[0] = 1
+    this.#peerBytes.copy(this.#sendHeaderTemplate, 2)
+    this.#sessionBytes.copy(this.#sendHeaderTemplate, 18)
+    this.#sendHeaderTemplate.writeUInt32BE(this.#ids.epoch, 34)
+
+    const makeAadTemplate = (direction: Direction): Buffer => {
+      const b = Buffer.alloc(83)
+      b.write('hobkin-e2ee-aad-v1', 0, 'ascii')
+      b[18] = 1
+      b[20] = direction === 'c2h' ? 1 : 2
+      hostBytes.copy(b, 21)
+      clientBytes.copy(b, 37)
+      this.#sessionBytes.copy(b, 53)
+      b.writeUInt32BE(this.#ids.epoch, 69)
+      return b
+    }
+    this.#sendAadTemplate = makeAadTemplate(this.#send)
+    this.#recvAadTemplate = makeAadTemplate(this.#recv)
   }
   get closed(): boolean { return this.#closed }
   close(): void {
@@ -124,8 +157,18 @@ export class EpochCipher {
   seal(kind: number, flags: number, plaintext: Uint8Array): Buffer {
     check(!this.closed && plaintext.byteLength <= MAX_FRAME - HEADER - TAG)
     const seq = this.#sent + 1n, direction = this.#send
-    const f = { ...this.#ids, direction, kind, seq, flags }
-    const aad = encodeAad(f), header = encodeHeader({ ...f, peerDeviceId: this.#peer }), { key, prefix } = this.#keys[direction]
+    checkFlags(kind, flags)
+    check(direction === ((flags & 1) ? 'h2c' : 'c2h'))
+    checkSeq(seq)
+    const aad = Buffer.from(this.#sendAadTemplate)
+    aad[19] = kind
+    aad.writeBigUInt64BE(seq, 73)
+    aad.writeUInt16BE(flags, 81)
+    const header = Buffer.from(this.#sendHeaderTemplate)
+    header[1] = kind
+    header.writeBigUInt64BE(seq, 38)
+    header.writeUInt16BE(flags, 46)
+    const { key, prefix } = this.#keys[direction]
     const body = Buffer.from(plaintext)
     try {
       if (kind === 2) validateControl(body, direction, this.#sentCtrl + 1)
@@ -140,19 +183,28 @@ export class EpochCipher {
   }
   open(bytes: Uint8Array): Header & { plaintext: Buffer } {
     check(!this.closed && bytes.byteLength >= HEADER + TAG && bytes.byteLength <= MAX_FRAME)
-    const wire = Buffer.from(bytes), h = decodeHeader(wire.subarray(0, HEADER))
-    check(h.peerDeviceId === this.#peer && h.sessionId === this.#ids.sessionId && h.epoch === this.#ids.epoch && h.seq > this.#received)
-    const direction = this.#send === 'c2h' ? 'h2c' : 'c2h', aad = encodeAad({ ...this.#ids, ...h, direction }), { key, prefix } = this.#keys[direction]
-    const decipher = createDecipheriv('aes-256-gcm', key, frameNonce(prefix, h.seq), { authTagLength: TAG })
+    const wire = Buffer.from(bytes)
+    const kind = wire.readUInt8(1), flags = wire.readUInt16BE(46), seq = wire.readBigUInt64BE(38)
+    check(wire[0] === 1); checkFlags(kind, flags); checkSeq(seq)
+    const epoch = epochNumber(wire.readUInt32BE(34))
+    check(wire.subarray(2, 18).equals(this.#peerBytes) && wire.subarray(18, 34).equals(this.#sessionBytes) && epoch === this.#ids.epoch && seq > this.#received)
+    const direction = this.#recv
+    check(direction === ((flags & 1) ? 'h2c' : 'c2h'))
+    const aad = Buffer.from(this.#recvAadTemplate)
+    aad[19] = kind
+    aad.writeBigUInt64BE(seq, 73)
+    aad.writeUInt16BE(flags, 81)
+    const { key, prefix } = this.#keys[direction]
+    const decipher = createDecipheriv('aes-256-gcm', key, frameNonce(prefix, seq), { authTagLength: TAG })
     decipher.setAAD(aad); decipher.setAuthTag(wire.subarray(-TAG))
     const tentative = decipher.update(wire.subarray(HEADER, -TAG))
     try { decipher.final() } catch { tentative.fill(0); throw new Error('Remote frame authentication failed') }
-    this.#received = h.seq
-    if (h.kind === 2) {
+    this.#received = seq
+    if (kind === 2) {
       try { validateControl(tentative, direction, this.#receivedCtrl + 1) }
       catch { tentative.fill(0); this.close(); throw new Error('Invalid authenticated remote control') }
       this.#receivedCtrl++
     }
-    return { ...h, plaintext: tentative }
+    return { kind, flags, seq, epoch, peerDeviceId: this.#peer, sessionId: this.#ids.sessionId, plaintext: tentative }
   }
 }

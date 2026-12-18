@@ -85,16 +85,27 @@ export function onDisk(path: string): { folder: boolean; git: boolean; spellings
 }
 
 /** The project work mode has for this very folder, by any spelling of its path, and the one under its name that lives elsewhere. */
-export function projectsAt(root: string, path: string, runtime: Pick<SetupWorkRuntime, 'readProjects'>) {
+export function projectsAt(
+  root: string,
+  path: string,
+  runtime: Pick<SetupWorkRuntime, 'readProjects'>,
+  preloadedProjects?: ReturnType<SetupWorkRuntime['readProjects']>,
+) {
   const disk = onDisk(path)
-  const projects = runtime.readProjects(root)
+  const projects = preloadedProjects ?? runtime.readProjects(root)
   const known = projects.find((project) => project.path !== undefined && disk.spellings.includes(project.path))
-  const named = known ? undefined : projects.find(({ slug }) => slug === slugOf(basename(path)))
+  const targetSlug = known ? undefined : slugOf(basename(path))
+  const named = known ? undefined : projects.find(({ slug }) => slug === targetSlug)
   return { disk, known, named }
 }
 
-function factsOf(root: string, path: string, runtime: SetupWorkRuntime): PickedFacts {
-  const { disk, known, named } = projectsAt(root, path, runtime)
+function factsOf(
+  root: string,
+  path: string,
+  runtime: SetupWorkRuntime,
+  preloadedProjects?: ReturnType<SetupWorkRuntime['readProjects']>,
+): PickedFacts {
+  const { disk, known, named } = projectsAt(root, path, runtime, preloadedProjects)
   return {
     known: known ? (known.state ?? 'known') : null,
     namesake: named ? (named.path ?? named.remote ?? named.slug) : null,
@@ -121,14 +132,23 @@ export async function putInWork(root: string, { folder, projects }: { folder: st
   const saved = saveFolder(root, folder, mode.folder ?? null, runtime)
 
   const done: SetupProjectDone[] = []
+  let cachedProjects: ReturnType<SetupWorkRuntime['readProjects']> | undefined
   for (const path of new Set(projects)) {
     const name = basename(path)
-    const fate = fateOf(factsOf(root, path, runtime), workMode)
+    cachedProjects ??= runtime.readProjects(root)
+    const fate = fateOf(factsOf(root, path, runtime, cachedProjects), workMode)
     try {
-      if (fate.outcome === 'taken') await runtime.take(root, path)
-      if (fate.outcome === 'proposed') runtime.propose(root, { name, path })
+      if (fate.outcome === 'taken') {
+        await runtime.take(root, path)
+        cachedProjects = undefined
+      }
+      if (fate.outcome === 'proposed') {
+        runtime.propose(root, { name, path })
+        cachedProjects = undefined
+      }
       done.push({ path, name, ...fate })
     } catch (error) {
+      cachedProjects = undefined
       done.push({ path, name, outcome: 'skipped', why: 'refused', reason: messageOf(error) })
     }
   }

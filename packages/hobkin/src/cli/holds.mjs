@@ -25,14 +25,47 @@ export function nextHoldTurn(holdId, runs) {
   return { id: ids[turns.length], resumed: turns.length > 0 };
 }
 
+/** Precomputes schedule-run and hold-turn indexes once across many `answeredUntil` calls. */
+export function indexHoldRuns(runs) {
+  const runsBySchedule = new Map();
+  const holdTurnMaxByRun = new Map();
+  for (const run of runs) {
+    if (run.scheduleId !== undefined) {
+      let list = runsBySchedule.get(run.scheduleId);
+      if (!list) runsBySchedule.set(run.scheduleId, list = []);
+      list.push(run);
+    }
+    const target = typeof run.id === 'string' ? run.id.match(TURN_ID)?.[1] : null;
+    if (target) {
+      const time = Date.parse(run.finishedAt ?? run.startedAt);
+      const prev = holdTurnMaxByRun.get(target);
+      if (prev === undefined) holdTurnMaxByRun.set(target, time);
+      else if (Number.isNaN(prev) || Number.isNaN(time)) holdTurnMaxByRun.set(target, NaN);
+      else if (time > prev) holdTurnMaxByRun.set(target, time);
+    }
+  }
+  return { runsBySchedule, holdTurnMaxByRun };
+}
+
 /**
  * How far a check's plan speaks for it: up to the last turn about it, and for as long as its streak stands, even once a
  * wait runs out. A hold asks once, so a second question about the same runs would go behind that answer.
  */
-export function answeredUntil(schedule, runs) {
+export function answeredUntil(schedule, runs, index = null) {
+  const ownRuns = index ? (index.runsBySchedule.get(schedule.id) ?? []) : null;
   // No wait has run out at time zero, so this asks only whether the streak stands.
-  if (checkHold(schedule, runs, 0)) return Infinity;
+  if (checkHold(schedule, ownRuns ?? runs, 0)) return Infinity;
 
+  if (index) {
+    let max = 0;
+    for (const run of ownRuns) {
+      const time = index.holdTurnMaxByRun.get(run.id);
+      if (time === undefined) continue;
+      if (Number.isNaN(time)) return NaN;
+      if (time > max) max = time;
+    }
+    return max;
+  }
   const own = new Set(runs.filter(run => run.scheduleId === schedule.id).map(run => run.id));
   const turns = runs.filter(run => own.has(run.id.match(TURN_ID)?.[1]));
   return Math.max(0, ...turns.map(run => Date.parse(run.finishedAt ?? run.startedAt)));

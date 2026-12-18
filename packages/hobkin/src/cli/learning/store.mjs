@@ -58,21 +58,45 @@ export function readActions(root) {
   } catch {
     // No answers can be read, so none are assumed.
   }
-  const events = text.split('\n').flatMap(entry => {
+  const clears = [];
+  const answers = [];
+  const covered = [];
+  const posted = [];
+  const rejected = new Set();
+  for (const entry of text.split('\n')) {
+    if (!entry) continue;
+    let event;
     try {
-      const event = JSON.parse(entry);
-      return event?.type && Number.isFinite(Date.parse(event.at)) ? [event] : [];
+      event = JSON.parse(entry);
     } catch {
-      return [];
+      continue;
     }
-  });
-  const ofType = type => events.filter(event => event.type === type);
-  return {
-    clears: ofType('clear'),
-    answers: ofType('answer'),
-    covered: ofType('covered').filter(({ id, evidence }) => typeof id === 'string' && typeof evidence === 'string' && evidence.trim()),
-    posted: ofType('posted'),
-    rejected: new Set(ofType('reply').map(({ id }) => id)),
+    if (!event?.type || !Number.isFinite(Date.parse(event.at))) continue;
+    if (event.type === 'clear') clears.push(event);
+    else if (event.type === 'answer') answers.push(event);
+    else if (event.type === 'covered') {
+      if (typeof event.id === 'string' && typeof event.evidence === 'string' && event.evidence.trim()) covered.push(event);
+    } else if (event.type === 'posted') posted.push(event);
+    else if (event.type === 'reply') rejected.add(event.id);
+  }
+  return { clears, answers, covered, posted, rejected };
+}
+
+export function clearedLookup(clears) {
+  let globalCleared = 0;
+  const byScope = new Map();
+  for (const clear of clears) {
+    const at = Date.parse(clear.at);
+    if (clear.all) {
+      if (at > globalCleared) globalCleared = at;
+    } else if (clear.scope !== undefined) {
+      const prev = byScope.get(clear.scope) ?? 0;
+      if (at > prev) byScope.set(clear.scope, at);
+    }
+  }
+  return scope => {
+    const scoped = byScope.get(scope) ?? 0;
+    return scoped > globalCleared ? scoped : globalCleared;
   };
 }
 
@@ -81,19 +105,40 @@ export const clearedAt = (clears, scope) => Math.max(0, ...clears
   .map(clear => Date.parse(clear.at)));
 
 /** A clear or an answer shows at once, even with no owner running to work everything out again. The proposal from Pi's AGENTS.md waits with the others. */
-export function learningState(root) {
+export function learningStateWithActions(root, preloadedActions = null) {
   const state = readState(root);
-  const { clears, answers, covered } = readActions(root);
-  const stands = ({ scope, latest }) => Date.parse(latest) > clearedAt(clears, scope);
+  const actions = preloadedActions ?? readActions(root);
+  const { clears, answers, covered } = actions;
+  const clearedFor = clearedLookup(clears);
+  const stands = ({ scope, latest }) => Date.parse(latest) > clearedFor(scope);
+  const permanentAnswered = new Set();
+  const latestLater = new Map();
+  for (const answer of answers) {
+    if (answer.answer !== 'later') {
+      permanentAnswered.add(answer.id);
+    } else {
+      const at = Date.parse(answer.at);
+      const prev = latestLater.get(answer.id) ?? -Infinity;
+      if (at > prev) latestLater.set(answer.id, at);
+    }
+  }
+  const coveredIds = new Set(covered.map(({ id }) => id));
   // A later hides a proposal only until the learner raises it again, which gives it a newer time.
-  const answered = ({ id, at }) => answers.some(answer => answer.id === id
-    && (answer.answer !== 'later' || Date.parse(answer.at) >= Date.parse(at)));
+  const answered = ({ id, at }) => permanentAnswered.has(id)
+    || (latestLater.has(id) && latestLater.get(id) >= Date.parse(at));
   return {
-    ...state,
-    lessons: state.lessons.filter(stands),
-    proposals: state.proposals
-      .filter(proposal => stands(proposal) && !answered(proposal) && !covered.some(({ id }) => id === proposal.id)),
+    state: {
+      ...state,
+      lessons: state.lessons.filter(stands),
+      proposals: state.proposals
+        .filter(proposal => stands(proposal) && !answered(proposal) && !coveredIds.has(proposal.id)),
+    },
+    actions,
   };
+}
+
+export function learningState(root) {
+  return learningStateWithActions(root).state;
 }
 
 /** What a session started now is given. Read each time, so turning learning off reaches the next session. */

@@ -37,8 +37,13 @@ function saidFor(deploy: Deploy, said: string | undefined): string | null {
  * the levels say. What it says is whether each model's check holds, fails and must pass, or was not run.
  */
 function modelsAnswer(models: readonly string[], checks: readonly ModelCheck[]): DeployAnswer {
-  const said = modelsOf(models).map((spec) => modelCheckWords(spec, checks.find((check) => check.spec === spec)))
-  for (const path of models.filter((path) => isModelCompanion(path, [...models, ...modelsOf(models)]))) said.push(`Nothing here ran ${path}.`)
+  const specs = modelsOf(models)
+  const checkBySpec = new Map<string, ModelCheck>()
+  for (const check of checks) if (!checkBySpec.has(check.spec)) checkBySpec.set(check.spec, check)
+  const known = new Set<string>(models)
+  for (const spec of specs) known.add(spec)
+  const said = specs.map((spec) => modelCheckWords(spec, checkBySpec.get(spec)))
+  for (const path of models) if (isModelCompanion(path, known)) said.push(`Nothing here ran ${path}.`)
   return { deploy: 'safe', why: ['It changes only TLA+ models, and nothing of it runs in production.', ...said].join(' ') }
 }
 

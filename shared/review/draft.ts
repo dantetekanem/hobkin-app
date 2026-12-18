@@ -8,13 +8,14 @@
 import { isTranslation } from '../../packages/change-review/src/triage.ts'
 import { diffSpecCriteria, parseSpec, type Spec, type SpecProof } from '../spec/parse.ts'
 import { sideText, type Capture, type CapturedFile } from './capture.ts'
-import { hashLines, splitLines, type LineSlice } from './lines.ts'
+import type { ChangeRange } from './diff.ts'
+import { hashLines, indexLines, splitLines, type LineSlice } from './lines.ts'
 import { testPaths } from './flow.ts'
 import { extensionOf, fileName, fileRole } from './paths.ts'
 import { cleanProse, count, listed } from './prose.ts'
 import { declaredSignature } from './signature.ts'
 import { HOST_TEXT_LIMIT, NO_SPEC_NOTICE, PROSE_LIMIT, SIZE_LIMIT, TITLE_LIMIT, type EdgeKind, type NodeIO, type NodeStatus, type ReviewAnchor, type ReviewEdge, type ReviewFile, type ReviewNode, type ReviewPath } from './types.ts'
-import { codeIdentifiers, findDeclaration, importCandidates, importPath, importSpecifiers, isTopStatement, mergeTestSupport, pairTests, prepareUnits, relativeImports, resolveImport, testCaseNear, testsThatUse, unitReferences, unitSources, type Unit, type UnitRange, type UnitSources } from './units.ts'
+import { codeIdentifiers, findDeclaration, importCandidates, importPath, importSpecifiers, indexUnits, isTopStatement, mergeTestSupport, pairTests, prepareUnits, relativeImports, resolveImport, testCaseNear, testsThatUse, unitReferences, unitSource, unitSources, type Unit, type UnitRange, type UnitSource, type UnitSources } from './units.ts'
 import { addVicinity, type Vicinity, type VicinityTest } from './vicinity.ts'
 
 export interface PrepareInput {
@@ -228,9 +229,10 @@ export async function draftReview(input: PrepareInput): Promise<Draft> {
 
   const merged = new Set(units.map((unit) => unit.id))
   for (const [test, code] of pairTests(extracted)) if (merged.has(test)) wire('exercises', test, code)
+  const extractedIndex = indexUnits(extracted)
   for (const unit of units) {
     if (unit.role === 'file') continue
-    for (const reference of unitReferences(unit, extracted, source)) {
+    for (const reference of unitReferences(unit, extracted, source, extractedIndex)) {
       // A test reaches what it names for certain as code does: by the same file, or by a name it imports from it.
       if (reference.certain) wire(unit.role === 'test' ? 'exercises' : reference.kind, unit.id, reference.to)
       else if (!wired.has(`${unit.id}>${reference.to}`)) candidates.push({ from: unit.id, to: reference.to, kind: unit.role === 'test' ? 'exercises' : reference.kind })
@@ -238,11 +240,11 @@ export async function draftReview(input: PrepareInput): Promise<Draft> {
   }
 
   if (input.vicinity) notices.push(...(await addVicinity(input.vicinity, { capture, nodes, files, headFiles, readHead: input.readHead, wire })))
-  await wireTests({ capture, nodes, readHead: input.readHead, vicinity: input.vicinity, wire, edges })
+  await wireTests({ capture, nodes, readHead: input.readHead, vicinity: input.vicinity, wire, wired })
   await addTestsFromBefore({ capture, nodes, files, headFiles, readHead: input.readHead, vicinity: input.vicinity, results: input.results, wire })
   wireDependencies({ capture, nodes, isChanged, wire })
   wireScriptRuns({ capture, nodes, units, wire })
-  wireThroughHelpers({ nodes, edges, units, wire })
+  wireThroughHelpers({ nodes, edges, units, wire, wired })
 
   const summarized = capture.files.filter((file) => file.summarized).length
   if (summarized > 0) {
@@ -252,6 +254,7 @@ export async function draftReview(input: PrepareInput): Promise<Draft> {
   }
 
   // Pass 3: the spec.
+  const parsedUnchangedTests = new Map<string, UnitSource>()
   let spec: Spec | null = null
   if (input.spec == null) notices.push(NO_SPEC_NOTICE)
   else {
@@ -275,10 +278,28 @@ export async function draftReview(input: PrepareInput): Promise<Draft> {
       }
     }
     const changedSpecLines = capture.changes.filter((change) => change.fileId === input.spec!.path && change.side === 'added')
+    const specSlice = indexLines(input.spec.text)
+    const proofById = new Map<string, SpecProof>()
+    for (const entry of spec.proof) if (!proofById.has(entry.id)) proofById.set(entry.id, entry)
+    const changedTestByKey = new Map<string, ReviewNode>()
+    for (let i = 0; i < units.length; i += 1) {
+      const unit = units[i]!
+      if (unit.role === 'test' && !unit.helper && !unit.loose && unit.ranges.some((range) => range.side === 'added')) {
+        const key = `${unit.path}\0${unit.symbol}`
+        if (!changedTestByKey.has(key)) changedTestByKey.set(key, nodes[i]!)
+      }
+    }
+    const unchangedTestByKey = new Map<string, ReviewNode>()
+    for (const entry of nodes) {
+      if (entry.kind === 'test' && entry.status !== undefined && entry.change === 'unchanged' && entry.subtitle != null) {
+        const key = `${entry.subtitle}\0${entry.title}`
+        if (!unchangedTestByKey.has(key)) unchangedTestByKey.set(key, entry)
+      }
+    }
 
     let unchangedTests = 0
     for (const line of spec.acceptance.filter((entry) => !entry.retired)) {
-      const proof = spec.proof.find((entry) => entry.id === line.id)
+      const proof = proofById.get(line.id)
       const node: ReviewNode = {
         id: line.id,
         kind: 'criterion',
@@ -288,7 +309,7 @@ export async function draftReview(input: PrepareInput): Promise<Draft> {
         summary: cleanProse(line.text, HOST_TEXT_LIMIT),
         status: 'unproven',
         ...(proof ? { proof: cleanProse(proof.text, HOST_TEXT_LIMIT) } : {}),
-        anchors: [anchorOf(input.spec.text, { fileId: input.spec.path, side: 'added', startLine: line.line, endLine: line.endLine })],
+        anchors: [anchorOf(specSlice, { fileId: input.spec.path, side: 'added', startLine: line.line, endLine: line.endLine })],
         position: { x: 0, y: 0 },
       }
       nodes.push(node)
@@ -297,8 +318,8 @@ export async function draftReview(input: PrepareInput): Promise<Draft> {
       if (!proof) {
         reason = 'This line has no Proof line.'
       } else if (proof.kind === 'test') {
-        const changed = units.findIndex((unit) => unit.role === 'test' && !unit.helper && !unit.loose && unit.path === proof.path && unit.symbol === proof.name && unit.ranges.some((range) => range.side === 'added'))
-        const known = changed >= 0 ? nodes[changed] : nodes.find((entry) => entry.kind === 'test' && entry.status !== undefined && entry.change === 'unchanged' && entry.subtitle === proof.path && entry.title === proof.name)
+        const key = `${proof.path}\0${proof.name}`
+        const known = changedTestByKey.get(key) ?? unchangedTestByKey.get(key)
         const test = known ?? (await unchangedTest(proof, `t${unchangedTests + 1}`))
         const named = `\`${proof.path}\` › "${proof.name}"`
         if (!test) {
@@ -307,6 +328,8 @@ export async function draftReview(input: PrepareInput): Promise<Draft> {
           if (!known) {
             unchangedTests += 1
             nodes.push(test)
+            const newKey = `${test.subtitle ?? ''}\0${test.title}`
+            if (!unchangedTestByKey.has(newKey)) unchangedTestByKey.set(newKey, test)
           }
           wire('proves', line.id, test.id)
           if (test.status === 'failed') reason = `The named test failed, contradicting this criterion's proof: ${named}.`
@@ -341,7 +364,12 @@ export async function draftReview(input: PrepareInput): Promise<Draft> {
     const captured = fileOf.get(proof.path)
     const text = captured ? captured.head : (headFiles.get(proof.path) ?? (await input.readHead(proof.path)))
     if (text == null) return undefined
-    const found = findDeclaration(text, proof.name, true)
+    let parsed = parsedUnchangedTests.get(proof.path)
+    if (!parsed) {
+      parsed = unitSource(text)
+      parsedUnchangedTests.set(proof.path, parsed)
+    }
+    const found = findDeclaration(parsed, proof.name, true)
     if (!found) return undefined
     if (!captured && !headFiles.has(proof.path)) {
       headFiles.set(proof.path, text)
@@ -356,7 +384,7 @@ export async function draftReview(input: PrepareInput): Promise<Draft> {
       stats: { additions: 0, deletions: 0 },
       summary: 'This test did not change. It is here because a Proof line names it.',
       status: input.results?.[`${proof.path} › ${proof.name}`] ?? 'not-run',
-      anchors: [anchorOf(text, { fileId: proof.path, side: 'added', ...found })],
+      anchors: [anchorOf(parsed.slice, { fileId: proof.path, side: 'added', ...found })],
       position: { x: 0, y: 0 },
     }
   }
@@ -373,9 +401,30 @@ export async function draftReview(input: PrepareInput): Promise<Draft> {
 
 type Wire = (kind: EdgeKind, from: string, to: string, label?: string) => void
 
-/** The node of a kind whose lines at head hold a line of a file. */
-function holderAt(nodes: readonly ReviewNode[], kinds: readonly ReviewNode['kind'][], path: string, line: number): ReviewNode | undefined {
-  return nodes.find((node) => kinds.includes(node.kind) && node.anchors.some((anchor) => anchor.fileId === path && anchor.side === 'added' && anchor.startLine <= line && line <= anchor.endLine))
+/** Groups nodes with an `added` anchor by `(kind, fileId)` so `holderAt` looks only at nodes in that file. */
+function indexHoldersByFile(nodes: readonly ReviewNode[], kind: ReviewNode['kind']): Map<string, ReviewNode[]> {
+  const byFile = new Map<string, ReviewNode[]>()
+  for (const node of nodes) {
+    if (node.kind !== kind) continue
+    const seen = new Set<string>()
+    for (const anchor of node.anchors) {
+      if (anchor.side !== 'added' || seen.has(anchor.fileId)) continue
+      seen.add(anchor.fileId)
+      let list = byFile.get(anchor.fileId)
+      if (!list) {
+        list = []
+        byFile.set(anchor.fileId, list)
+      }
+      list.push(node)
+    }
+  }
+  return byFile
+}
+
+function holderInIndex(byFile: ReadonlyMap<string, readonly ReviewNode[]>, path: string, line: number): ReviewNode | undefined {
+  const candidates = byFile.get(path)
+  if (!candidates) return undefined
+  return candidates.find((node) => node.anchors.some((anchor) => anchor.fileId === path && anchor.side === 'added' && anchor.startLine <= line && line <= anchor.endLine))
 }
 
 /** The most unchanged modules a review reads to follow what a test imports, so a large test suite stays quick. */
@@ -386,10 +435,28 @@ const MOST_MODULES = 40
  * unchanged module that loads it (a test importing `index.ts` reaches what `index.ts` loads), and through what the
  * call-graph scan says it uses.
  */
-async function wireTests({ capture, nodes, readHead, vicinity, wire, edges }: { capture: Capture; nodes: ReviewNode[]; readHead: (path: string) => Promise<string | null>; vicinity?: Vicinity; wire: Wire; edges: readonly ReviewEdge[] }) {
+async function wireTests({ capture, nodes, readHead, vicinity, wire, wired }: { capture: Capture; nodes: ReviewNode[]; readHead: (path: string) => Promise<string | null>; vicinity?: Vicinity; wire: Wire; wired: ReadonlySet<string> }) {
   const changed = new Set(capture.files.map((file) => file.path))
   const fileOf = new Map(capture.files.map((file) => [file.path, file]))
-  const subjectsIn = (path: string) => nodes.filter((node) => (node.kind === 'code' || node.kind === 'file') && node.subtitle === path)
+  const subjectsByPath = new Map<string, ReviewNode[]>()
+  const testsByPath = new Map<string, ReviewNode[]>()
+  for (const node of nodes) {
+    if ((node.kind === 'code' || node.kind === 'file') && node.subtitle) {
+      let list = subjectsByPath.get(node.subtitle)
+      if (!list) {
+        list = []
+        subjectsByPath.set(node.subtitle, list)
+      }
+      list.push(node)
+    } else if (node.kind === 'test' && node.change !== 'unchanged' && node.subtitle) {
+      let list = testsByPath.get(node.subtitle)
+      if (!list) {
+        list = []
+        testsByPath.set(node.subtitle, list)
+      }
+      list.push(node)
+    }
+  }
   const reads = new Map<string, Promise<string | null>>()
   const read = (path: string) => {
     if (!reads.has(path)) reads.set(path, reads.size < MOST_MODULES ? readHead(path) : Promise.resolve(null))
@@ -404,8 +471,7 @@ async function wireTests({ capture, nodes, readHead, vicinity, wire, edges }: { 
     return null
   }
 
-  const tests = nodes.filter((node) => node.kind === 'test' && node.change !== 'unchanged' && node.subtitle)
-  for (const path of new Set(tests.map((node) => node.subtitle!))) {
+  for (const [path, pathTests] of testsByPath) {
     const text = fileOf.get(path)?.head
     if (text == null) continue
     const reached = new Map<string, string>()
@@ -421,19 +487,25 @@ async function wireTests({ capture, nodes, readHead, vicinity, wire, edges }: { 
         if (target && !reached.has(target)) reached.set(target, `imports it through ${fileName(module!.path)}`)
       }
     }
-    for (const test of tests.filter((node) => node.subtitle === path)) {
+    for (const test of pathTests) {
       for (const [target, label] of reached) {
         if (fileRole(target) === 'test') continue
-        const subjects = subjectsIn(target)
-        if (subjects.some((subject) => edges.some((edge) => edge.from === test.id && edge.to === subject.id))) continue
-        for (const subject of subjects.slice(0, 3)) wire('exercises', test.id, subject.id, cleanProse(label, PROSE_LIMIT.label))
+        const subjects = subjectsByPath.get(target)
+        if (!subjects || subjects.length === 0) continue
+        if (subjects.some((subject) => wired.has(`${test.id}>${subject.id}`))) continue
+        const limit = Math.min(3, subjects.length)
+        for (let i = 0; i < limit; i += 1) wire('exercises', test.id, subjects[i]!.id, cleanProse(label, PROSE_LIMIT.label))
       }
     }
   }
-  for (const { test, changed: at } of vicinity?.tests ?? []) {
-    const from = holderAt(nodes, ['test'], test.path, test.line)
-    const to = holderAt(nodes, ['code'], at.path, at.line)
-    if (from && to) wire('exercises', from.id, to.id)
+  if (vicinity?.tests?.length) {
+    const testHolders = indexHoldersByFile(nodes, 'test')
+    const codeHolders = indexHoldersByFile(nodes, 'code')
+    for (const { test, changed: at } of vicinity.tests) {
+      const from = holderInIndex(testHolders, test.path, test.line)
+      const to = holderInIndex(codeHolders, at.path, at.line)
+      if (from && to) wire('exercises', from.id, to.id)
+    }
   }
 }
 
@@ -441,7 +513,7 @@ async function wireTests({ capture, nodes, readHead, vicinity, wire, edges }: { 
 export const TESTS_FROM_BEFORE = { perDefinition: 3, review: 12 } as const
 
 /** A test that was there before the change, as found at head: its lines in its file, and how it ran when that is known. */
-export function testFromBefore(id: string, test: Pick<VicinityTest['test'], 'path' | 'symbol'>, text: string, range: Omit<UnitRange, 'side'>, status: NodeStatus): ReviewNode {
+export function testFromBefore(id: string, test: Pick<VicinityTest['test'], 'path' | 'symbol'>, text: string | LineSlice, range: Omit<UnitRange, 'side'>, status: NodeStatus): ReviewNode {
   return {
     id,
     kind: 'test',
@@ -465,27 +537,64 @@ const LIFE_CYCLE_TEST = /(?:^|\/)(?:requests?|integration|e2e|system|acceptance)
  * that go through a request first. A test joins only where it is found by its name at head, untouched by the change.
  */
 async function addTestsFromBefore({ capture, nodes, files, headFiles, readHead, vicinity, results, wire }: { capture: Capture; nodes: ReviewNode[]; files: ReviewFile[]; headFiles: Map<string, string>; readHead: (path: string) => Promise<string | null>; vicinity?: Vicinity; results?: PrepareInput['results']; wire: Wire }) {
+  if (!vicinity?.tests?.length) return
   const fileOf = new Map(capture.files.map((file) => [file.path, file]))
-  const touched = (path: string, startLine: number, endLine: number) => capture.changes.some((change) => change.fileId === fileOf.get(path)?.id && change.side === 'added' && change.startLine <= endLine && startLine <= change.endLine)
+  const addedChangesByFileId = new Map<string, ChangeRange[]>()
+  for (const change of capture.changes) {
+    if (change.side !== 'added') continue
+    let list = addedChangesByFileId.get(change.fileId)
+    if (!list) {
+      list = []
+      addedChangesByFileId.set(change.fileId, list)
+    }
+    list.push(change)
+  }
+  const touched = (path: string, startLine: number, endLine: number) => {
+    const fileId = fileOf.get(path)?.id
+    const list = fileId ? addedChangesByFileId.get(fileId) : undefined
+    return list != null && list.some((change) => change.startLine <= endLine && startLine <= change.endLine)
+  }
+  const testHolders = indexHoldersByFile(nodes, 'test')
+  const codeHolders = indexHoldersByFile(nodes, 'code')
   // The tests of each changed definition, each once, in the scan's order.
   const wanted = new Map<string, VicinityTest['test'][]>()
-  for (const { test, changed: at } of vicinity?.tests ?? []) {
-    if (test.changed === true || holderAt(nodes, ['test'], test.path, test.line)) continue
-    const code = holderAt(nodes, ['code'], at.path, at.line)
+  const wantedKeys = new Map<string, Set<string>>()
+  for (const { test, changed: at } of vicinity.tests) {
+    if (test.changed === true || holderInIndex(testHolders, test.path, test.line)) continue
+    const code = holderInIndex(codeHolders, at.path, at.line)
     if (!code) continue
-    const tests = wanted.get(code.id) ?? []
-    if (!tests.some((entry) => entry.path === test.path && entry.symbol === test.symbol)) wanted.set(code.id, [...tests, test])
+    let seen = wantedKeys.get(code.id)
+    const testKey = `${test.path}\0${test.symbol}`
+    if (seen?.has(testKey)) continue
+    if (!seen) {
+      seen = new Set()
+      wantedKeys.set(code.id, seen)
+    }
+    seen.add(testKey)
+    let list = wanted.get(code.id)
+    if (!list) {
+      list = []
+      wanted.set(code.id, list)
+    }
+    list.push(test)
   }
   const made = new Map<string, ReviewNode>()
   const taken = new Map<string, number>()
   const covered = new Map<string, string[]>()
   const titleOf = new Map(nodes.map((node) => [node.id, node.title]))
+  const parsedTests = new Map<string, UnitSource>()
   /** The node of a test found at head, made the first time it joins, while the review has room for one more. */
   const nodeOf = async (test: VicinityTest['test']): Promise<ReviewNode | undefined> => {
     const captured = fileOf.get(test.path)
     const text = captured ? captured.head : (headFiles.get(test.path) ?? (await readHead(test.path)))
-    const span = text == null ? undefined : testCaseNear(text, test.symbol, test.line)
-    if (text == null || !span || touched(test.path, span.startLine, span.endLine)) return undefined
+    if (text == null) return undefined
+    let parsed = parsedTests.get(test.path)
+    if (!parsed) {
+      parsed = unitSource(text)
+      parsedTests.set(test.path, parsed)
+    }
+    const span = testCaseNear(parsed, test.symbol, test.line)
+    if (!span || touched(test.path, span.startLine, span.endLine)) return undefined
     const key = `${test.path}:${span.startLine}`
     const known = made.get(key)
     if (known || made.size >= TESTS_FROM_BEFORE.review) return known
@@ -493,7 +602,7 @@ async function addTestsFromBefore({ capture, nodes, files, headFiles, readHead, 
       headFiles.set(test.path, text)
       files.push(unchangedFile(test.path))
     }
-    const node = testFromBefore(`b${made.size + 1}`, test, text, { fileId: captured?.id ?? test.path, ...span }, results?.[`${test.path} › ${test.symbol}`] ?? 'not-run')
+    const node = testFromBefore(`b${made.size + 1}`, test, parsed.slice, { fileId: captured?.id ?? test.path, ...span }, results?.[`${test.path} › ${test.symbol}`] ?? 'not-run')
     made.set(key, node)
     nodes.push(node)
     return node
@@ -503,12 +612,18 @@ async function addTestsFromBefore({ capture, nodes, files, headFiles, readHead, 
     if (!node) return
     wire('exercises', node.id, codeId)
     taken.set(codeId, (taken.get(codeId) ?? 0) + 1)
-    covered.set(node.id, [...(covered.get(node.id) ?? []), titleOf.get(codeId) ?? codeId])
+    let list = covered.get(node.id)
+    if (!list) {
+      list = []
+      covered.set(node.id, list)
+    }
+    list.push(titleOf.get(codeId) ?? codeId)
   }
   // The tests that go through a request first, for every definition, then the rest, a few for each.
   for (const lifeCycle of [true, false]) {
     for (const [codeId, tests] of wanted) {
-      for (const test of tests.filter((entry) => LIFE_CYCLE_TEST.test(entry.path) === lifeCycle)) {
+      for (const test of tests) {
+        if (LIFE_CYCLE_TEST.test(test.path) !== lifeCycle) continue
         if ((taken.get(codeId) ?? 0) >= TESTS_FROM_BEFORE.perDefinition) break
         await join(codeId, test)
       }
@@ -520,10 +635,20 @@ async function addTestsFromBefore({ capture, nodes, files, headFiles, readHead, 
 /** Each test with the ids of the code it is wired to, so what covers a node, before the change or with it, is read off it. */
 export function withCovers(nodes: readonly ReviewNode[], edges: readonly ReviewEdge[]): ReviewNode[] {
   const kindOf = new Map(nodes.map((node) => [node.id, node.kind]))
+  const coversByTest = new Map<string, Set<string>>()
+  for (const edge of edges) {
+    if (edge.kind !== 'exercises' || kindOf.get(edge.to) !== 'code') continue
+    let set = coversByTest.get(edge.from)
+    if (!set) {
+      set = new Set()
+      coversByTest.set(edge.from, set)
+    }
+    set.add(edge.to)
+  }
   return nodes.map((node) => {
     if (node.kind !== 'test') return node
-    const covers = [...new Set(edges.filter((edge) => edge.kind === 'exercises' && edge.from === node.id && kindOf.get(edge.to) === 'code').map((edge) => edge.to))]
-    return { ...node, covers }
+    const set = coversByTest.get(node.id)
+    return { ...node, covers: set ? [...set] : [] }
   })
 }
 
@@ -532,21 +657,62 @@ export function withCovers(nodes: readonly ReviewNode[], edges: readonly ReviewE
  * it, is wired to the changed code the helper exercises, through it. `run_query` calls `ProductionErrors.run`, so every
  * test that runs a query does, and so does `assert_failure`, which calls `run_query`.
  */
-function wireThroughHelpers({ nodes, edges, units, wire }: { nodes: readonly ReviewNode[]; edges: readonly ReviewEdge[]; units: readonly Unit[]; wire: Wire }) {
+function wireThroughHelpers({ nodes, edges, units, wire, wired }: { nodes: readonly ReviewNode[]; edges: readonly ReviewEdge[]; units: readonly Unit[]; wire: Wire; wired: ReadonlySet<string> }) {
+  const helpers = nodes.filter((node) => node.kind === 'test' && node.supports)
+  if (helpers.length === 0) return
   const kindOf = new Map(nodes.map((node) => [node.id, node.kind]))
   const unitOf = new Map(units.map((unit) => [unit.id, unit]))
-  const helpers = nodes.filter((node) => node.kind === 'test' && node.supports)
+  const helperIds = new Map<string, Set<string>>()
+  const helpersBySubtitle = new Map<string, ReviewNode[]>()
+  for (const helper of helpers) {
+    helperIds.set(helper.id, codeIdentifiers(unitOf.get(helper.id)?.code ?? ''))
+    const key = helper.subtitle ?? ''
+    let list = helpersBySubtitle.get(key)
+    if (!list) {
+      list = []
+      helpersBySubtitle.set(key, list)
+    }
+    list.push(helper)
+  }
+  const callersByHelper = new Map<string, string[]>()
+  for (const helper of helpers) {
+    const sameFile = helpersBySubtitle.get(helper.subtitle ?? '') ?? []
+    const callers: string[] = [...(helper.supports ?? [])]
+    for (const other of sameFile) {
+      if (other.id !== helper.id && helperIds.get(other.id)!.has(helper.title)) callers.push(other.id)
+    }
+    callersByHelper.set(helper.id, callers)
+  }
+  const exercisesByFrom = new Map<string, string[]>()
+  for (const edge of edges) {
+    if (edge.kind !== 'exercises' || kindOf.get(edge.to) !== 'code') continue
+    let list = exercisesByFrom.get(edge.from)
+    if (!list) {
+      list = []
+      exercisesByFrom.set(edge.from, list)
+    }
+    list.push(edge.to)
+  }
   // A helper that calls a helper is wired once that one is, so a chain of them goes round until nothing new is wired.
   for (let round = 0, grew = true; grew && round < 4; round += 1) {
     grew = false
     for (const helper of helpers) {
-      const reached = edges.filter((edge) => edge.from === helper.id && edge.kind === 'exercises' && kindOf.get(edge.to) === 'code').map((edge) => edge.to)
-      if (reached.length === 0) continue
-      const callers = helpers.filter((other) => other.id !== helper.id && other.subtitle === helper.subtitle && codeIdentifiers(unitOf.get(other.id)?.code ?? '').has(helper.title))
-      for (const from of [...(helper.supports ?? []), ...callers.map((other) => other.id)]) {
+      const reached = exercisesByFrom.get(helper.id)
+      if (!reached || reached.length === 0) continue
+      const callers = callersByHelper.get(helper.id)!
+      const label = cleanProse(`through ${helper.title}`, PROSE_LIMIT.label)
+      for (const from of callers) {
         for (const target of reached) {
-          if (edges.some((edge) => edge.from === from && edge.to === target)) continue
-          wire('exercises', from, target, cleanProse(`through ${helper.title}`, PROSE_LIMIT.label))
+          if (wired.has(`${from}>${target}`)) continue
+          wire('exercises', from, target, label)
+          if (kindOf.get(target) === 'code') {
+            let list = exercisesByFrom.get(from)
+            if (!list) {
+              list = []
+              exercisesByFrom.set(from, list)
+            }
+            list.push(target)
+          }
           grew = true
         }
       }
@@ -611,24 +777,50 @@ export function changedPackages(base: string | null, head: string | null): Map<s
   return moved
 }
 
+interface ParsedFileImports {
+  lines: string[]
+  specifiers: Map<string, string>
+}
+
 /** The moved package a node's changed lines use: one they import from it, or a line that imports it. */
-function packageUsed(node: ReviewNode, packages: ReadonlyMap<string, unknown>, fileOf: ReadonlyMap<string, CapturedFile>, isChanged: ReturnType<typeof changedLookup>): string | null {
-  const own = (specifier: string) => [...packages.keys()].find((name) => specifier === name || specifier.startsWith(`${name}/`))
+function packageUsed(
+  node: ReviewNode,
+  packageNames: readonly string[],
+  fileOf: ReadonlyMap<string, CapturedFile>,
+  isChanged: ReturnType<typeof changedLookup>,
+  rawCache: Map<string, ParsedFileImports>,
+  ownedCache: Map<string, Map<string, string>>,
+): string | null {
+  const own = (specifier: string) => packageNames.find((name) => specifier === name || specifier.startsWith(`${name}/`))
   for (const anchor of node.anchors) {
     const file = fileOf.get(anchor.fileId)
     if (!file) continue
-    const text = sideText(file, anchor.side)
-    const from = new Map([...importSpecifiers(text)].flatMap(([name, specifier]) => {
-      const owner = own(specifier)
-      return owner ? [[name, owner] as const] : []
-    }))
-    const lines = splitLines(text)
+    const key = `${anchor.side}:${anchor.fileId}`
+    let parsed = rawCache.get(key)
+    if (!parsed) {
+      const text = sideText(file, anchor.side)
+      parsed = { lines: splitLines(text), specifiers: importSpecifiers(text) }
+      rawCache.set(key, parsed)
+    }
+    let from = ownedCache.get(key)
+    if (!from) {
+      from = new Map<string, string>()
+      for (const [name, specifier] of parsed.specifiers) {
+        const owner = own(specifier)
+        if (owner) from.set(name, owner)
+      }
+      ownedCache.set(key, from)
+    }
+    const { lines } = parsed
     for (let line = anchor.startLine; line <= anchor.endLine; line += 1) {
       if (!isChanged(anchor.fileId, anchor.side, line)) continue
       const said = lines[line - 1] ?? ''
       const loaded = /(?:from|require\(|import\()\s*['"]([^'"]+)['"]/.exec(said)?.[1]
-      if (loaded && own(loaded)) return own(loaded)!
-      for (const name of codeIdentifiers(said)) if (from.has(name)) return from.get(name)!
+      const loadedOwner = loaded ? own(loaded) : undefined
+      if (loadedOwner) return loadedOwner
+      if (from.size > 0) {
+        for (const name of codeIdentifiers(said)) if (from.has(name)) return from.get(name)!
+      }
     }
   }
   return null
@@ -640,14 +832,24 @@ function packageUsed(node: ReviewNode, packages: ReadonlyMap<string, unknown>, f
  */
 function wireDependencies({ capture, nodes, isChanged, wire }: { capture: Capture; nodes: ReviewNode[]; isChanged: ReturnType<typeof changedLookup>; wire: Wire }) {
   const fileOf = new Map(capture.files.map((file) => [file.id, file]))
-  const nodeOf = (path: string) => nodes.find((node) => (node.kind === 'file' || node.kind === 'code') && node.subtitle === path)
+  const nodeByPath = new Map<string, ReviewNode>()
+  const changedCodeOrTests: ReviewNode[] = []
+  for (const node of nodes) {
+    if ((node.kind === 'file' || node.kind === 'code') && node.subtitle && !nodeByPath.has(node.subtitle)) {
+      nodeByPath.set(node.subtitle, node)
+    }
+    if ((node.kind === 'code' || node.kind === 'test') && node.change !== 'unchanged') {
+      changedCodeOrTests.push(node)
+    }
+  }
+  const rawImportCache = new Map<string, ParsedFileImports>()
   for (const file of capture.files) {
     const name = fileName(file.path)
     const folder = file.path.slice(0, file.path.length - name.length)
-    const manifest = LOCKFILES[name] ? nodeOf(file.path) : undefined
+    const manifest = LOCKFILES[name] ? nodeByPath.get(file.path) : undefined
     if (!manifest) continue
     for (const lockfile of LOCKFILES[name]!) {
-      const lock = nodeOf(`${folder}${lockfile}`)
+      const lock = nodeByPath.get(`${folder}${lockfile}`)
       if (!lock) continue
       wire('configures', lock.id, manifest.id, 'lockfile for')
       lock.summary = `The lockfile for ${file.path}: it pins what that file asks for.`
@@ -656,8 +858,10 @@ function wireDependencies({ capture, nodes, isChanged, wire }: { capture: Captur
     const packages = changedPackages(file.base, file.head)
     if (packages.size === 0) continue
     manifest.summary = cleanProse(`Moves ${listed([...packages].slice(0, 3).map(([pkg, { from, to }]) => `${pkg} ${from ? `from ${from} ` : ''}to ${to ?? 'nothing'}`))}${packages.size > 3 ? `, and ${count(packages.size - 3, 'more package')}` : ''}.`, PROSE_LIMIT.summary)
-    for (const node of nodes.filter((entry) => (entry.kind === 'code' || entry.kind === 'test') && entry.change !== 'unchanged')) {
-      const pkg = packageUsed(node, packages, fileOf, isChanged)
+    const packageNames = [...packages.keys()]
+    const ownedCache = new Map<string, Map<string, string>>()
+    for (const node of changedCodeOrTests) {
+      const pkg = packageUsed(node, packageNames, fileOf, isChanged, rawImportCache, ownedCache)
       if (!pkg) continue
       const { from, to } = packages.get(pkg)!
       if (node.kind === 'code') wire('configures', manifest.id, node.id, cleanProse(`${pkg} ${from ?? 'new'} → ${to ?? 'gone'}`, PROSE_LIMIT.label))
@@ -674,10 +878,30 @@ function some(names: readonly string[], shown = 2): string {
 
 const RESULT_WORDS: Partial<Record<NodeStatus, string>> = { passed: 'It passed.', failed: 'It failed.', 'not-run': 'Not run yet.', 'proves-change': 'It proves the change.' }
 
+function formatRemovedTestWords(said: string, reaches: boolean): string {
+  return cleanProse(`Removed by this change.${reaches ? ` ${said.replace(/^Covers /, 'It covered ')}` : ''}`, PROSE_LIMIT.summary)
+}
+
 /** What a test the change removed says: that it is gone, and what it covered. */
 export function removedTestWords(nodes: readonly ReviewNode[], edges: readonly ReviewEdge[], test: ReviewNode): string {
   const { said, reaches } = testCovers(nodes, edges, test)
-  return cleanProse(`Removed by this change.${reaches ? ` ${said.replace(/^Covers /, 'It covered ')}` : ''}`, PROSE_LIMIT.summary)
+  return formatRemovedTestWords(said, reaches)
+}
+
+function testCoversIndexed(byId: ReadonlyMap<string, ReviewNode>, exercisesByFrom: ReadonlyMap<string, readonly ReviewEdge[]>, test: ReviewNode): { said: string; reaches: boolean } {
+  const out = exercisesByFrom.get(test.id) ?? []
+  const subjectSet = new Set<string>()
+  const packages: string[] = []
+  for (const edge of out) {
+    const target = byId.get(edge.to)
+    if (!target) continue
+    if (target.kind !== 'file') subjectSet.add(target.title)
+    else if (edge.label?.startsWith('uses ')) packages.push(edge.label.slice('uses '.length))
+  }
+  const subjects = [...subjectSet]
+  if (subjects.length) return { said: `Covers ${listed(subjects.slice(0, 3))}${subjects.length > 3 ? ` and ${count(subjects.length - 3, 'more')}` : ''}.`, reaches: true }
+  if (packages.length) return { said: `Changed with ${packages[0]}.`, reaches: true }
+  return { said: 'It reaches none of the code this change touched.', reaches: false }
 }
 
 /** What a test covers, in words, from its wires: the code it reaches by name, else the package it changed with. */
@@ -697,16 +921,55 @@ export function testCovers(nodes: readonly ReviewNode[], edges: readonly ReviewE
  */
 function describeTests({ nodes, edges, capture, helpers, vicinity }: { nodes: ReviewNode[]; edges: readonly ReviewEdge[]; capture: Capture; helpers: ReadonlySet<string>; vicinity?: Vicinity }) {
   const fileOf = new Map(capture.files.map((file) => [file.path, file]))
-  for (const node of nodes.filter((entry) => entry.kind === 'test' && entry.change !== 'unchanged')) {
-    const { said: covers, reaches } = testCovers(nodes, edges, node)
+  const byId = new Map(nodes.map((node) => [node.id, node]))
+  const exercisesByFrom = new Map<string, ReviewEdge[]>()
+  for (const edge of edges) {
+    if (edge.kind !== 'exercises') continue
+    let list = exercisesByFrom.get(edge.from)
+    if (!list) {
+      list = []
+      exercisesByFrom.set(edge.from, list)
+    }
+    list.push(edge)
+  }
+  const parsedByPath = new Map<string, UnitSource>()
+  const vicinityTestsByChangedPath = new Map<string, VicinityTest[]>()
+  for (const link of vicinity?.tests ?? []) {
+    let list = vicinityTestsByChangedPath.get(link.changed.path)
+    if (!list) {
+      list = []
+      vicinityTestsByChangedPath.set(link.changed.path, list)
+    }
+    list.push(link)
+  }
+  for (const node of nodes) {
+    if (node.kind !== 'test' || node.change === 'unchanged') continue
+    const { said: covers, reaches } = testCoversIndexed(byId, exercisesByFrom, node)
     if (!helpers.has(node.id)) {
-      node.summary = node.change === 'deleted' ? removedTestWords(nodes, edges, node) : cleanProse(`${covers} ${RESULT_WORDS[node.status ?? 'not-run'] ?? ''}`, PROSE_LIMIT.summary)
+      node.summary = node.change === 'deleted' ? formatRemovedTestWords(covers, reaches) : cleanProse(`${covers} ${RESULT_WORDS[node.status ?? 'not-run'] ?? ''}`, PROSE_LIMIT.summary)
       continue
     }
     // Who uses the helper: the tests in its own file that call it, and those elsewhere the scan saw use it.
-    const text = node.subtitle ? fileOf.get(node.subtitle)?.head : null
-    const own = text != null ? testsThatUse(text, node.title) : []
-    const elsewhere = (vicinity?.tests ?? []).filter((link) => link.test.path !== node.subtitle && node.anchors.some((anchor) => anchor.fileId === link.changed.path && anchor.side === 'added' && anchor.startLine <= link.changed.line && link.changed.line <= anchor.endLine)).map((link) => link.test.symbol)
+    let own: string[] = []
+    if (node.subtitle) {
+      const text = fileOf.get(node.subtitle)?.head
+      if (text != null) {
+        let parsed = parsedByPath.get(node.subtitle)
+        if (!parsed) {
+          parsed = unitSource(text)
+          parsedByPath.set(node.subtitle, parsed)
+        }
+        own = testsThatUse(parsed, node.title)
+      }
+    }
+    const elsewhere: string[] = []
+    if (vicinityTestsByChangedPath.size > 0) {
+      for (const link of vicinity?.tests ?? []) {
+        if (link.test.path !== node.subtitle && node.anchors.some((anchor) => anchor.fileId === link.changed.path && anchor.side === 'added' && anchor.startLine <= link.changed.line && link.changed.line <= anchor.endLine)) {
+          elsewhere.push(link.test.symbol)
+        }
+      }
+    }
     const users = [...new Set([...own, ...elsewhere])]
     const used = users.length ? `A test helper, used by ${count(users.length, 'test')}: ${some(users)}.` : 'A test helper no test calls by name.'
     node.summary = cleanProse(`${used} ${reaches ? `${covers} ` : ''}${node.summary}`, PROSE_LIMIT.summary)
@@ -765,17 +1028,34 @@ export function modelRequest(draft: Draft): ModelRequest {
   const sources = new Map<string, string[]>()
   const source = (fileId: string, side: 'added' | 'deleted') => {
     const key = `${side}:${fileId}`
-    const file = fileOf.get(fileId)
-    if (!sources.has(key)) sources.set(key, file ? splitLines(sideText(file, side)) : [])
-    return sources.get(key)!
+    let lines = sources.get(key)
+    if (!lines) {
+      const file = fileOf.get(fileId)
+      const text = file ? sideText(file, side) : side === 'added' ? draft.headFiles.get(fileId) : undefined
+      lines = text != null ? splitLines(text) : []
+      sources.set(key, lines)
+    }
+    return lines
+  }
+  const changesByFileSide = new Map<string, ChangeRange[]>()
+  for (const change of capture.changes) {
+    const key = `${change.side}:${change.fileId}`
+    let list = changesByFileSide.get(key)
+    if (!list) {
+      list = []
+      changesByFileSide.set(key, list)
+    }
+    list.push(change)
   }
   const changesOf = (node: ReviewNode) => {
     const rows: string[] = []
     for (const side of ['deleted', 'added'] as const) {
-      for (const anchor of node.anchors.filter((entry) => entry.side === side)) {
+      for (const anchor of node.anchors) {
+        if (anchor.side !== side) continue
+        const fileChanges = changesByFileSide.get(`${side}:${anchor.fileId}`)
+        if (!fileChanges) continue
         const text = source(anchor.fileId, side)
-        for (const change of capture.changes) {
-          if (change.fileId !== anchor.fileId || change.side !== side) continue
+        for (const change of fileChanges) {
           for (let line = Math.max(change.startLine, anchor.startLine); line <= Math.min(change.endLine, anchor.endLine); line += 1) {
             rows.push(`${side === 'added' ? '+' : '-'} ${(text[line - 1] ?? '').slice(0, 200)}`)
           }
@@ -812,9 +1092,10 @@ export function modelRequest(draft: Draft): ModelRequest {
 
   function contextCode(node: ReviewNode): string {
     const anchor = node.anchors[0]
-    const text = anchor && (fileOf.get(anchor.fileId)?.head ?? draft.headFiles.get(anchor.fileId))
-    if (!anchor || text == null) return ''
-    return splitLines(text)
+    if (!anchor) return ''
+    const hasHead = fileOf.get(anchor.fileId)?.head != null || draft.headFiles.has(anchor.fileId)
+    if (!hasHead) return ''
+    return source(anchor.fileId, 'added')
       .slice(anchor.startLine - 1, Math.min(anchor.endLine, anchor.startLine - 1 + CONTEXT_LINES))
       .map((line) => line.slice(0, 200))
       .join('\n')

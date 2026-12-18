@@ -9,7 +9,7 @@
  * is written from facts. A review its signal stops ends with an error, never with a result that looks finished.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { deployAnswer, type DeployAnswer } from './answer.ts'
 import { blindActions, runBlindCheck } from './blind.ts'
 import { DEFAULT_CONFIG, entryKindOf, isLifecycleTestPath, isNotRequestPath, rx, type ReviewConfig } from './config.ts'
@@ -27,13 +27,13 @@ import { verifyProofCoverage } from './proof-coverage.ts'
 import { changesOnlyUnread } from './unread.ts'
 import { DEFAULT_RATING_TRIES, needsFacts, rateNeeds, type AskRatings } from './needs.ts'
 import { nodeTestsOf, removedTestsOf } from './node-tests.ts'
-import { callsFromChanged, packOrigins, runsFromOf, walkOrigin } from './origins.ts'
+import { callsFromChanged, indexScanOrigins, packOrigins, runsFromOf, walkOrigin, type ScanOriginIndex } from './origins.ts'
 import { progressFiles, trackProgress } from './progress.ts'
 import { normalizePropertyEvidence } from './property-evidence.ts'
-import { candidateTests, detectRunbooks, runProof, scanLinkHolds, type ProofRequest, type ProofResult, type RunbookOverride, type TestCandidate } from './proof.ts'
+import { candidateTests, detectRunbooks, resolvedRelativeImports, runProof, scanLinkHolds, type CandidateIndex, type ProofRequest, type ProofResult, type RunbookOverride, type TestCandidate } from './proof.ts'
 import { addedParts, carryWords, reshapeMap } from './reshape.ts'
 import { applyRiskEvents, compatibleInternalCallShape, type RejectedEvent } from './risk.ts'
-import { runScan, type ScanOutcome, type ScanRequest } from './scan.ts'
+import { findAgenticSearch, runScan, type ScanOutcome, type ScanRequest } from './scan.ts'
 import { isLarge, notReadNotice, runScouts, SCOUT_READS, scoutAreas, scoutRequest, type ScoutArea, type ScoutReport } from './scouts.ts'
 import { renderStory } from './story.ts'
 import { changesOnlyModels, isModelFile, modelPairs } from './tla.ts'
@@ -55,6 +55,7 @@ import type {
   Origin,
   Progress,
   PropertyVerification,
+  Question,
   Answered,
   NotRated,
   ReviewNeeds,
@@ -65,6 +66,7 @@ import type {
   ScanAnchor,
   StepId,
   StoryWords,
+  TestDefinition,
   Triage,
   Units,
   Zone,
@@ -285,98 +287,152 @@ const failedScan = (): Scan => ({
   coverage: { truncated: true, truncatedBy: 'failed', skippedAnchors: 0, unresolved: 0, notes: [] },
 })
 
+function hunkSides(file: FileDiff): { hasPlus: boolean; hasMinus: boolean } {
+  let hasPlus = false
+  let hasMinus = false
+  for (const hunk of file.hunks) {
+    for (const line of hunk.lines) {
+      if (line[0] === '+') hasPlus = true
+      else if (line[0] === '-') hasMinus = true
+      if (hasPlus && hasMinus) return { hasPlus, hasMinus }
+    }
+  }
+  return { hasPlus, hasMinus }
+}
+
 /**
  * A part for each changed file the scan was given and holds nothing for, where more than comments or blank lines
  * changed: a language the search tool has no parser for, a file it found no definition in, or any file when the scan
  * could not run. It is built from the file's diff, so the Reviewer reads its changed lines like any other part's.
  * Nothing mapped it, so no test was looked for: it starts at worth a look, and an argument alone never lowers that.
  */
-async function diffParts({ triage, diffs, nodes, scan, scanned, linesAt, base, head, config, isModel }: {
+async function diffParts({ triage, diffByPath, nodes, unparsedScanPaths, scanned, textAt, prefetchTexts, base, head, config, isModel }: {
   isModel: (path: string) => boolean
   triage: Triage
-  diffs: readonly FileDiff[]
+  diffByPath: ReadonlyMap<string, FileDiff>
   nodes: readonly ReviewNode[]
-  scan: Scan
+  unparsedScanPaths: ReadonlySet<string>
   scanned: ScanOutcome
-  linesAt: (rev: string, path: string) => Promise<string[] | null>
+  textAt: (rev: string, path: string) => Promise<string | null>
+  prefetchTexts: (specs: readonly { rev: string; path: string }[]) => Promise<void>
   base: string
   head: string
   config: ReviewConfig
 }): Promise<ReviewNode[]> {
   const taken = new Set(nodes.map((node) => node.id))
   const has = new Set(nodes.map((node) => node.path))
-  const parts: ReviewNode[] = []
-  for (const bucket of triage.buckets.filter((entry) => entry.treatment === 'scan' && entry.kind !== 'test')) {
+  const candidates: { bucketId: string; path: string; file: FileDiff; before: string; hasPlus: boolean; hasMinus: boolean }[] = []
+  const headSpecs: { rev: string; path: string }[] = []
+  for (const bucket of triage.buckets) {
+    if (bucket.treatment !== 'scan' || bucket.kind === 'test') continue
     for (const path of bucket.paths) {
-      const file = diffs.find((entry) => entry.path === path)
+      const file = diffByPath.get(path)
       if (has.has(path) || !file?.hunks.length) continue
       const before = file.oldPath ?? path
-      const [atHead, atBase] = [(await linesAt(head, path))?.join('\n') ?? null, (await linesAt(base, before))?.join('\n') ?? null]
-      if (!changesCode({ source: (at, side) => (side === 'head' ? (at === path ? atHead : null) : at === before ? atBase : null) }, file)) continue
-      const added: number[] = []
-      for (const hunk of file.hunks) {
-        let at = hunk.newStart
-        for (const line of hunk.lines) {
-          if (line[0] === '+') added.push(at)
-          if (line[0] !== '-') at += 1
-        }
-      }
-      const isNew = file.hunks.every((hunk) => hunk.oldStart === 0 && hunk.oldLines === 0)
-      const isGone = file.hunks.every((hunk) => hunk.newStart === 0 && hunk.newLines === 0)
-      const why = !scanned.ok
-        ? `The scan could not run (${scanned.reason.replace(/\.$/, '')})`
-        : scan.files.some((entry) => entry.path === path && !entry.language)
-          ? 'The search tool has no parser for it'
-          : 'The search tool found no definition in it'
-      let id = `d${parts.length + 1}`
-      while (taken.has(id)) id = `${id}x`
-      taken.add(id)
-      // A TLA+ model or its config is a specification: TLC checks it, and nothing of it runs in production.
-      const model = isModel(path)
-      parts.push({
-        id,
-        kind: 'general',
-        symbol: path,
-        path,
-        // Every hunk, so the Reviewer is shown every one.
-        lines: [Math.min(...file.hunks.map((hunk) => hunk.newStart)), Math.max(...file.hunks.map((hunk) => hunk.newStart + Math.max(hunk.newLines, 1) - 1))],
-        change: isNew ? 'added' : isGone ? 'removed' : 'modified',
-        changed_lines: added,
-        entries: [],
-        facts: {
-          effect: { value: 'behaviour', evidence: 'what the changed lines do is read from the diff' },
-          proof: model ? { value: 'not-applicable', evidence: 'a TLA+ model: TLC checks it, not a test' } : { value: 'unknown', evidence: 'no definition was mapped, so no test was looked for' },
-          exposure: { value: 'everyone', evidence: 'no condition in front of it was looked for' },
-          undo: { value: 'rollback', evidence: 'a rollback undoes it' },
-        },
-        extras: model || isNotRequestPath(path, config) ? { runsInRequest: false } : {},
-        conditions: [],
-        hosts_condition: false,
-        runs: [],
-        bucket: bucket.id,
-        sensitive: [],
-        level: null,
-        critical: false,
-        findings: [
-          {
-            rule: NOT_MAPPED,
-            text: model
-              ? 'A TLA+ model: TLC checks it, not a test, and nothing of it runs in production, so what calls it was not looked for.'
-              : `${why}, so what calls it and what tests it were not looked for, and its change is judged from the diff alone.`,
-            by: 'search',
-          },
-        ],
-        watch: null,
-        questions: [],
-      })
+      const sides = hunkSides(file)
+      candidates.push({ bucketId: bucket.id, path, file, before, ...sides })
+      if (sides.hasPlus) headSpecs.push({ rev: head, path })
     }
+  }
+  if (!candidates.length) return []
+  await prefetchTexts(headSpecs)
+
+  const plusOnlyDiff = (file: FileDiff): FileDiff => ({
+    ...file,
+    hunks: file.hunks.map((hunk) => ({ ...hunk, lines: hunk.lines.filter((line) => line[0] !== '-') })),
+  })
+  const needsBase: typeof candidates = []
+  const headProven = new Set<string>()
+  for (const candidate of candidates) {
+    if (candidate.hasPlus) {
+      const atHead = await textAt(head, candidate.path)
+      const headOnly = candidate.hasMinus ? plusOnlyDiff(candidate.file) : candidate.file
+      if (changesCode({ source: (at, side) => (side === 'head' && at === candidate.path ? atHead : null) }, headOnly)) {
+        headProven.add(candidate.path)
+        continue
+      }
+    }
+    if (candidate.hasMinus) needsBase.push(candidate)
+  }
+  if (needsBase.length) {
+    await prefetchTexts(needsBase.map((candidate) => ({ rev: base, path: candidate.before })))
+  }
+
+  const parts: ReviewNode[] = []
+  for (const candidate of candidates) {
+    const { bucketId, path, file, before, hasMinus } = candidate
+    if (!headProven.has(path)) {
+      if (!hasMinus) continue
+      const atBase = await textAt(base, before)
+      const minusOnly: FileDiff = {
+        ...file,
+        hunks: file.hunks.map((hunk) => ({ ...hunk, lines: hunk.lines.filter((line) => line[0] !== '+') })),
+      }
+      if (!changesCode({ source: (at, side) => (side === 'base' && at === before ? atBase : null) }, minusOnly)) continue
+    }
+    const added: number[] = []
+    for (const hunk of file.hunks) {
+      let at = hunk.newStart
+      for (const line of hunk.lines) {
+        if (line[0] === '+') added.push(at)
+        if (line[0] !== '-') at += 1
+      }
+    }
+    const isNew = file.hunks.every((hunk) => hunk.oldStart === 0 && hunk.oldLines === 0)
+    const isGone = file.hunks.every((hunk) => hunk.newStart === 0 && hunk.newLines === 0)
+    const why = !scanned.ok
+      ? `The scan could not run (${scanned.reason.replace(/\.$/, '')})`
+      : unparsedScanPaths.has(path)
+        ? 'The search tool has no parser for it'
+        : 'The search tool found no definition in it'
+    let id = `d${parts.length + 1}`
+    while (taken.has(id)) id = `${id}x`
+    taken.add(id)
+    // A TLA+ model or its config is a specification: TLC checks it, and nothing of it runs in production.
+    const model = isModel(path)
+    parts.push({
+      id,
+      kind: 'general',
+      symbol: path,
+      path,
+      // Every hunk, so the Reviewer is shown every one.
+      lines: [Math.min(...file.hunks.map((hunk) => hunk.newStart)), Math.max(...file.hunks.map((hunk) => hunk.newStart + Math.max(hunk.newLines, 1) - 1))],
+      change: isNew ? 'added' : isGone ? 'removed' : 'modified',
+      changed_lines: added,
+      entries: [],
+      facts: {
+        effect: { value: 'behaviour', evidence: 'what the changed lines do is read from the diff' },
+        proof: model ? { value: 'not-applicable', evidence: 'a TLA+ model: TLC checks it, not a test' } : { value: 'unknown', evidence: 'no definition was mapped, so no test was looked for' },
+        exposure: { value: 'everyone', evidence: 'no condition in front of it was looked for' },
+        undo: { value: 'rollback', evidence: 'a rollback undoes it' },
+      },
+      extras: model || isNotRequestPath(path, config) ? { runsInRequest: false } : {},
+      conditions: [],
+      hosts_condition: false,
+      runs: [],
+      bucket: bucketId,
+      sensitive: [],
+      level: null,
+      critical: false,
+      findings: [
+        {
+          rule: NOT_MAPPED,
+          text: model
+            ? 'A TLA+ model: TLC checks it, not a test, and nothing of it runs in production, so what calls it was not looked for.'
+            : `${why}, so what calls it and what tests it were not looked for, and its change is judged from the diff alone.`,
+          by: 'search',
+        },
+      ],
+      watch: null,
+      questions: [],
+    })
   }
   return parts
 }
 
 /** The changed lines of one node, from the hunks that touch it, as a small diff. */
-function changedExcerpt(diffs: readonly FileDiff[], node: Pick<ReviewNode, 'path' | 'lines'>): string {
-  const file = diffs.find((diff) => diff.path === node.path)
+function changedExcerpt(diffByPath: ReadonlyMap<string, FileDiff>, node: Pick<ReviewNode, 'path' | 'lines'>): string {
+  const file = diffByPath.get(node.path)
   if (!file) return ''
   const [start, end] = node.lines
   return file.hunks
@@ -402,13 +458,12 @@ function notLookedFor(node: ReviewNode, isModel: (path: string) => boolean): Run
 }
 
 /** Each step of a way that is a changed part names that part's node, so the way can be followed on the graph. */
-function linkSteps(runsFrom: RunsFrom, nodes: readonly ReviewNode[]): RunsFrom {
+function linkSteps(runsFrom: RunsFrom, nodeByPlace: ReadonlyMap<string, string>): RunsFrom {
   if (runsFrom.found !== 'origins') return runsFrom
-  const at = new Map(nodes.map((node) => [`${node.path}:${node.lines[0]}`, node.id]))
   const origins = runsFrom.origins.map((origin) => ({
     ...origin,
     chain: origin.chain.map((step) => {
-      const node = at.get(`${step.path}:${step.line}`)
+      const node = nodeByPlace.get(`${step.path}:${step.line}`)
       return node ? { ...step, node } : step
     }),
   }))
@@ -416,10 +471,20 @@ function linkSteps(runsFrom: RunsFrom, nodes: readonly ReviewNode[]): RunsFrom {
 }
 
 /** The zones the nodes name, each once, in the order the nodes first name them, with the Reviewer's names. */
-function zonesOf(nodes: readonly ReviewNode[], told: ReadonlyMap<string, string>): Zone[] {
+function zonesOf(nodes: readonly ReviewNode[], told: ReadonlyMap<string, string>, zoneCache: Map<string, Zone>): Zone[] {
   const zones = new Map<string, Zone>()
+  const cachedZone = (path: string, isTest: boolean) => {
+    const key = `${isTest ? 't' : 'c'}\0${path}`
+    let zone = zoneCache.get(key)
+    if (!zone) {
+      zone = zoneOf(path, isTest ? 'test' : undefined)
+      zoneCache.set(key, zone)
+    }
+    return zone
+  }
   for (const node of nodes) {
-    const zone = zoneOf(node.path, node.kind === 'test' ? 'test' : undefined)
+    if (node.zone && zones.has(node.zone)) continue
+    const zone = cachedZone(node.path, node.kind === 'test')
     node.zone ??= zone.id
     if (zones.has(node.zone)) continue
     const name = told.get(node.zone)
@@ -444,14 +509,14 @@ function oncePerPlace<Place extends { path: string; line: number }>(places: read
  * the tool reports for the call. A pack with no `called_by` edge for the anchor but a call-site list is read from that.
  * The other changed definitions that call it are callers too, from the pack's `calls` edges; each call is counted once.
  */
-function callersOf(scan: Scan, anchor: ScanAnchor, config: ReviewConfig): CallerSite[] {
-  const edges = scan.edges.filter((edge) => edge.relationship === 'called_by' && edge.to === anchor.id && edge.note !== 'test')
+function callersOf(scan: Scan, anchor: ScanAnchor, config: ReviewConfig, index: ScanOriginIndex): CallerSite[] {
+  const edges = index.calledByTo.get(anchor.id) ?? []
   const fromEdges = edges.flatMap((edge) => {
     const caller = scan.nodes[edge.from]
     return caller ? [{ path: caller.path, line: edge.line ?? caller.startLine, guardedOn: guardsPutOn(edge.guards ?? [], config) }] : []
   })
   const listed = fromEdges.length || edges.length ? fromEdges : (anchor.callSites ?? []).map((site) => ({ path: site.path, line: site.line, guardedOn: guardsPutOn(site.guards, config) }))
-  const fromChanged = callsFromChanged(scan, anchor.id).flatMap((edge) => {
+  const fromChanged = callsFromChanged(scan, anchor.id, index).flatMap((edge) => {
     const caller = scan.nodes[edge.from]
     return caller ? [{ path: caller.path, line: edge.line ?? caller.startLine, guardedOn: guardsPutOn(edge.guards ?? [], config) }] : []
   })
@@ -502,18 +567,55 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   mkdirSync(out, { recursive: true, mode: 0o700 })
   const save = (name: string, value: unknown) => writeWhole(join(out, name), typeof value === 'string' ? value : json(value))
   const repo = gitRepo(cwd)
+  const rawTextCache = new Map<string, string | null>()
+  const linesCache = new Map<string, string[] | null>()
+  const prefetchTexts = async (specs: readonly { rev: string; path: string }[]): Promise<void> => {
+    const missing: { rev: string; path: string; key: string }[] = []
+    const seen = new Set<string>()
+    for (const spec of specs) {
+      const key = `${spec.rev}:${spec.path}`
+      if (rawTextCache.has(key) || seen.has(key)) continue
+      seen.add(key)
+      missing.push({ ...spec, key })
+    }
+    if (!missing.length) return
+    const fetched = repo.texts
+      ? await repo.texts(missing)
+      : await Promise.all(missing.map(({ rev, path }) => repo.text(rev, path)))
+    for (let i = 0; i < missing.length; i += 1) rawTextCache.set(missing[i]!.key, fetched[i]!)
+  }
+  const textAt = async (rev: string, path: string): Promise<string | null> => {
+    const key = `${rev}:${path}`
+    if (!rawTextCache.has(key)) rawTextCache.set(key, await repo.text(rev, path))
+    return rawTextCache.get(key)!
+  }
+  const linesAt = async (rev: string, path: string): Promise<string[] | null> => {
+    const key = `${rev}:${path}`
+    if (!linesCache.has(key)) {
+      const raw = await textAt(rev, path)
+      linesCache.set(key, raw === null ? null : raw.split('\n'))
+    }
+    return linesCache.get(key)!
+  }
+  let resolvedAgenticProgram: string | undefined
+  const getAgenticProgram = () => (resolvedAgenticProgram ??= findAgenticSearch() ?? '')
 
   // 1. Triage: metadata only.
-  const read = await repo.meta(base, head, options.range ?? `${base}..${head}`)
+  const [read, diffs] = await Promise.all([
+    repo.meta(base, head, options.range ?? `${base}..${head}`),
+    repo.diffs(base, head),
+  ])
   const meta = options.description ? { ...read, description: options.description } : read
-  const diffs = await repo.diffs(base, head)
+  const diffByPath = new Map<string, FileDiff>()
+  for (const diff of diffs) if (!diffByPath.has(diff.path)) diffByPath.set(diff.path, diff)
   let triage = triageOf(meta, { diffs })
   // TLA+ models and their configs are specifications: never high or critical, and a change of only them is never risky.
   const changedPaths = meta.files.map((file) => file.path)
-  const pairs = await modelPairs(meta.files.filter((file) => file.status !== 'deleted').map((file) => file.path), async (path) => await repo.text(head, path) !== null)
+  const pairs = await modelPairs(meta.files.filter((file) => file.status !== 'deleted').map((file) => file.path), async (path) => (await textAt(head, path)) !== null)
   const modelChecks = [...(options.modelChecks ?? [])]
   const modelPaths = [...changedPaths, ...pairs.map(({ spec }) => spec), ...(options.modelChecks ?? []).map((check) => check.spec)]
-  const isModel = (path: string) => isModelFile(path, modelPaths)
+  const modelPathSet = new Set(modelPaths)
+  const isModel = (path: string) => isModelFile(path, modelPathSet)
   const onlyUnread = await changesOnlyUnread(meta.files, repo, head).catch(() => false)
   const files = progressFiles(out)
   const tracker = trackProgress({
@@ -541,7 +643,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   halt('map-search')
   const mapped = filesToMap(triage)
   tracker.start('map-search', 1, `map-search: finding every changed function in ${mapped.size} files, and what calls it`)
-  const scanned = await (options.scan ?? runScan)({ cwd, base, head, signal })
+  const scanned = await (options.scan ? options.scan({ cwd, base, head, signal }) : runScan({ cwd, base, head, program: getAgenticProgram(), signal }))
   halt('map-search')
   const scan: Scan = scanned.ok ? scanned.scan : failedScan()
   if (scanned.ok) {
@@ -553,36 +655,53 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     tracker.fail('map-search', scanned.reason)
   }
 
-  const lines = new Map<string, string[] | null>()
-  const linesAt = async (rev: string, path: string) => {
-    const key = `${rev}:${path}`
-    if (!lines.has(key)) lines.set(key, (await repo.text(rev, path))?.split('\n') ?? null)
-    return lines.get(key)!
+  const bucketIdByPath = new Map<string, string>()
+  const testFiles = new Set<string>()
+  for (const bucket of triage.buckets) {
+    for (const path of bucket.paths) {
+      if (!bucketIdByPath.has(path)) bucketIdByPath.set(path, bucket.id)
+      if (bucket.kind === 'test') testFiles.add(path)
+    }
   }
-  const bucketOf = (path: string) => triage.buckets.find((bucket) => bucket.paths.includes(path))?.id
-  const testFiles = new Set(triage.buckets.filter((bucket) => bucket.kind === 'test').flatMap((bucket) => bucket.paths))
+  const unparsedScanPaths = new Set<string>()
+  for (const file of scan.files) if (!file.language) unparsedScanPaths.add(file.path)
+  const scanOriginIndex = indexScanOrigins(scan)
+  const anchorById = new Map<string, ScanAnchor>()
+  const anchorByPathSymbol = new Map<string, ScanAnchor>()
+  for (const anchor of scan.anchors) {
+    if (!anchorById.has(anchor.id)) anchorById.set(anchor.id, anchor)
+    const pathSym = `${anchor.path}\0${anchor.symbol}`
+    if (!anchorByPathSymbol.has(pathSym)) anchorByPathSymbol.set(pathSym, anchor)
+  }
+
+  const mappedAnchors = scan.anchors.filter((item) => mapped.has(item.path))
+  await prefetchTexts(mappedAnchors.flatMap((anchor) => [{ rev: head, path: anchor.path }, { rev: base, path: anchor.path }]))
   const nodes: ReviewNode[] = []
   const entryKind = (path: string) => entryKindOf(path, config)
   /** What the diff's own pack shows of where each definition runs from. */
   const inPack = new Map<string, ReturnType<typeof packOrigins>>()
-  for (const anchor of scan.anchors.filter((item) => mapped.has(item.path))) {
-    inPack.set(anchor.id, packOrigins(scan, anchor, entryKind))
+  const callersByAnchorId = new Map<string, CallerSite[]>()
+  for (const anchor of mappedAnchors) {
+    inPack.set(anchor.id, packOrigins(scan, anchor, entryKind, undefined, scanOriginIndex))
     const atHead = await linesAt(head, anchor.path)
+    const callers = callersOf(scan, anchor, config, scanOriginIndex)
+    callersByAnchorId.set(anchor.id, callers)
     const derived = deriveFacts({
       anchor,
       path: anchor.path,
       head: atHead,
       base: await linesAt(base, anchor.path),
       config,
-      callers: callersOf(scan, anchor, config),
+      callers,
       callersComplete: anchor.callers?.complete ?? false,
     })
     if (derived.facts.effect.value === 'interface' && !derived.effects.includes('data') && !scan.coverage.truncated) {
-      for (const site of anchor.callSites ?? []) await linesAt(head, site.path)
-      const compatible = compatibleInternalCallShape(anchor, atHead?.join('\n') ?? null, (path) => lines.get(`${head}:${path}`)?.join('\n') ?? null)
+      const sites = anchor.callSites ?? []
+      if (sites.length) await prefetchTexts(sites.map((site) => ({ rev: head, path: site.path })))
+      const compatible = compatibleInternalCallShape(anchor, rawTextCache.get(`${head}:${anchor.path}`) ?? null, (path) => rawTextCache.get(`${head}:${path}`) ?? null)
       if (compatible) derived.extras.compatibleInternalCallShape = compatible
     }
-    const bucket = bucketOf(anchor.path)
+    const bucket = bucketIdByPath.get(anchor.path)
     const change = changeOf(anchor, atHead)
     const kind = kindOf(anchor, testFiles.has(anchor.path))
     // A test is proof for the code it runs: what it writes or serializes is no change to rate (floor rule 2).
@@ -614,6 +733,9 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     })
   }
   // A definition removed while something that remains still refers to it: broken, whatever else is true.
+  if (scan.dangling.length) {
+    await prefetchTexts(scan.dangling.flatMap((dangling) => dangling.references.slice(0, 3).map(({ path }) => ({ rev: head, path }))))
+  }
   for (const [index, dangling] of scan.dangling.entries()) {
     const node = brokenReferenceNode(dangling, `x${index + 1}`)
     node.reference_sites = await Promise.all(dangling.references.slice(0, 3).map(async ({ path, line, resolution }) => {
@@ -642,6 +764,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   let tested: Pick<Graph, 'runs' | 'not_run' | 'passed_in_ci' | 'removed_tests'> = {}
   /** The Reviewer's names for zones, by id. */
   const zoneNames = new Map<string, string>()
+  const zoneCache = new Map<string, Zone>()
   /** The user's questions answered, once the Reviewer answered and the levels are final. */
   let needs: ReviewNeeds | undefined
   let notRated: NotRated | undefined
@@ -662,7 +785,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     test_evidence_version: 1,
     ...(checksMode === 'again' ? {} : { checks: checksMode }),
     ...tested,
-    zones: zonesOf(list, zoneNames),
+    zones: zonesOf(list, zoneNames, zoneCache),
     ...(needs ? { needs } : {}),
     ...(notRated ? { notRated } : {}),
   })
@@ -684,14 +807,68 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     if (!referred && !scan.coverage.truncated) node.extras.unreferencedRemoval = true
   }
   // What the scan was given and holds nothing for is read from its diff, never left out or only counted.
-  const unmapped = await diffParts({ triage, diffs, nodes, scan, scanned, linesAt, base, head, config, isModel })
+  const unmapped = await diffParts({ triage, diffByPath, nodes, unparsedScanPaths, scanned, textAt, prefetchTexts, base, head, config, isModel })
   nodes.push(...unmapped)
   const readFromDiff = unmapped.filter((node) => !isModel(node.path))
   if (readFromDiff.length) problems.push(`Read from the diff alone, with no map: ${readFromDiff.map((node) => `\`${node.path}\``).join(', ')}.`)
   const provable = nodes.filter((node) => node.kind === 'function' && node.change !== 'removed' && node.facts.effect.value !== 'text')
   tracker.start('map-proof', provable.length + pairs.length, provable.length ? 'map-proof: finding how this repository runs its tests' : pairs.length ? `map-proof: checking ${pairs.length} TLA+ models with TLC` : 'map-proof: nothing that runs needs proof')
   const runbook = detectRunbooks(cwd, options.runbook)
-  const changedTests = triage.buckets.filter((bucket) => bucket.kind === 'test').flatMap((bucket) => bucket.paths).filter((path) => existsSync(join(cwd, path)))
+
+  // Read-only pre-proof checkout cache: valid strictly until `runProof` executes, then discarded.
+  const preProofExistsCache = new Map<string, boolean>()
+  const existsCached = (path: string): boolean => {
+    let cached = preProofExistsCache.get(path)
+    if (cached === undefined) {
+      cached = existsSync(join(cwd, path))
+      preProofExistsCache.set(path, cached)
+    }
+    return cached
+  }
+  const preProofReadCache = new Map<string, string | null>()
+  const readCached = (path: string): string | null => {
+    if (!preProofReadCache.has(path)) preProofReadCache.set(path, readOr(join(cwd, path)))
+    return preProofReadCache.get(path)!
+  }
+  const lifecycleCache = new Map<string, boolean>()
+  const isLifecycleCached = (path: string): boolean => {
+    let cached = lifecycleCache.get(path)
+    if (cached === undefined) {
+      cached = isLifecycleTestPath(path, config)
+      lifecycleCache.set(path, cached)
+    }
+    return cached
+  }
+  const preProofLinkCache = new Map<string, boolean>()
+  const linkHoldsCached = async (testPath: string, lifecycle: boolean, targetPath: string): Promise<boolean> => {
+    const key = `${lifecycle ? '1' : '0'}\0${testPath}\0${targetPath}`
+    const cached = preProofLinkCache.get(key)
+    if (cached !== undefined) return cached
+    const holds = await scanLinkHolds({ path: testPath, lifecycle, text: () => readCached(testPath) }, targetPath)
+    preProofLinkCache.set(key, holds)
+    return holds
+  }
+  const preProofRelImportsCache = new Map<string, ReadonlySet<string>>()
+  const relativeImportsCached = (testPath: string, text: string | null): ReadonlySet<string> => {
+    let cached = preProofRelImportsCache.get(testPath)
+    if (!cached) {
+      cached = resolvedRelativeImports(text, testPath)
+      preProofRelImportsCache.set(testPath, cached)
+    }
+    return cached
+  }
+  const preProofNormSourceCache = new Map<string, string>()
+  const normalizedSourceCached = (sourcePath: string): string => {
+    let cached = preProofNormSourceCache.get(sourcePath)
+    if (cached === undefined) {
+      cached = resolve('/', sourcePath).replace(/\.[cm]?[jt]sx?$/, '').replace(/\/index$/, '')
+      preProofNormSourceCache.set(sourcePath, cached)
+    }
+    return cached
+  }
+
+  const changedTests = triage.buckets.filter((bucket) => bucket.kind === 'test').flatMap((bucket) => bucket.paths).filter(existsCached)
+  const changedTestSet = new Set(changedTests)
   const candidates: Record<string, TestCandidate[]> = {}
   // One search per entry point for the whole review: many nodes can sit under the same one.
   const searched = new Map<string, Promise<EntryTestsOutcome>>()
@@ -700,7 +877,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
       searched.set(
         symbol,
         (async (): Promise<EntryTestsOutcome> => {
-          const asked = await attempt(() => (options.entryTests ?? searchEntryTests)({ cwd, symbol, signal }))
+          const asked = await attempt(() => (options.entryTests ? options.entryTests({ cwd, symbol, signal }) : searchEntryTests({ cwd, symbol, program: getAgenticProgram(), signal })))
           const outcome: EntryTestsOutcome = 'value' in asked ? asked.value : { ok: false, reason: asked.failed }
           if (!outcome.ok) problems.push(`The search for life-cycle tests of ${symbol} failed: ${outcome.reason} Its tests are not among the candidates.`)
           return outcome
@@ -719,11 +896,11 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   // A caller the scan names as an entry is an origin already; the others are where the walk starts, the other changed
   // definitions that call it among them.
   const starts = provable.flatMap((node) => {
-    const anchor = scan.anchors.find((item) => item.id === node.id)
+    const anchor = anchorById.get(node.id)
     const listed = (anchor?.callSites ?? [])
       .filter((site) => !site.entry && !scan.nodes[site.id]?.entry)
       .map(({ path, line, enqueue, guards }) => ({ path, line, ...(enqueue ? { enqueue } : {}), ...(guards.length ? { guard: guards.at(-1)!.text } : {}) }))
-    const changed = (anchor ? callsFromChanged(scan, anchor.id) : []).flatMap((edge) => {
+    const changed = (anchor ? callsFromChanged(scan, anchor.id, scanOriginIndex) : []).flatMap((edge) => {
       const caller = scan.nodes[edge.from]
       const guard = edge.guards?.at(-1)?.text
       return caller && !caller.entry ? [{ path: caller.path, line: edge.line ?? caller.startLine, ...(edge.note === 'enqueue' ? { enqueue: true } : {}), ...(guard ? { guard } : {}) }] : []
@@ -734,7 +911,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   const walkedFrom = new Set<string>()
   if (walk && starts.length) {
     tracker.tick('map-proof', 0, `map-proof: following the callers of ${starts.length} changed ${starts.length === 1 ? 'definition' : 'definitions'} up to where a request enters`)
-    const walked = await attempt(() => walk({ cwd, starts, isEntry: entryKind, signal }))
+    const walked = await attempt(() => walk({ cwd, starts, isEntry: entryKind, signal, ...(walk === searchEntriesAbove ? { program: getAgenticProgram() } : {}) }))
     halt('map-proof')
     if ('failed' in walked) problems.push(`The search for entry points failed: ${walked.failed}. Request tests above the changed definitions are not among the candidates.`)
     else {
@@ -746,20 +923,31 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     }
   }
   // A test the scan links to a part only by name must hold as a candidate's link does to be said to cover it.
+  const testDefsByAnchorId = new Map<string, TestDefinition[]>()
+  for (const definition of scan.testDefinitions ?? []) {
+    const seenAnchors = new Set<string>()
+    for (const anchor of definition.anchors) {
+      if (seenAnchors.has(anchor.id)) continue
+      seenAnchors.add(anchor.id)
+      const list = testDefsByAnchorId.get(anchor.id)
+      if (list) list.push(definition)
+      else testDefsByAnchorId.set(anchor.id, [definition])
+    }
+  }
   const holding = new Map<string, Scan['testDefinitions']>()
   for (const node of nodes) {
     const kept: NonNullable<Scan['testDefinitions']> = []
-    for (const definition of scan.testDefinitions ?? []) {
-      if (!definition.anchors.some((anchor) => anchor.id === node.id)) continue
-      if (await scanLinkHolds({ path: definition.path, lifecycle: isLifecycleTestPath(definition.path, config), text: () => readOr(join(cwd, definition.path)) }, node.path)) kept.push(definition)
+    for (const definition of testDefsByAnchorId.get(node.id) ?? []) {
+      if (await linkHoldsCached(definition.path, isLifecycleCached(definition.path), node.path)) kept.push(definition)
     }
     holding.set(node.id, kept)
   }
   // Where each part runs from: the origins the pack and the walk found, or why there are none. A scan that stopped on
   // its time may not have looked for the callers of a part it lists none for.
   const outOfTime = scan.coverage.truncated && ['budget', 'rg_timeout'].includes(scan.coverage.truncatedBy)
+  const nodeByPlace = new Map(nodes.map((node) => [`${node.path}:${node.lines[0]}`, node.id]))
   for (const node of nodes) {
-    const anchor = scan.anchors.find((item) => item.id === node.id)
+    const anchor = anchorById.get(node.id)
     const pack = inPack.get(node.id)
     const walkedOrigins = (above[node.id] ?? []).map(walkOrigin)
     const origins = [...(pack?.origins ?? []), ...walkedOrigins.sort((a, b) => a.hops - b.hops)]
@@ -772,7 +960,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
       runsFromOf({
         origins,
         looked: pack?.hops ?? 0,
-        callers: anchor ? callersOf(scan, anchor, config).length : 0,
+        callers: anchor ? (callersByAnchorId.get(anchor.id)?.length ?? callersOf(scan, anchor, config, scanOriginIndex).length) : 0,
         testCallers: anchor?.testCallers ?? 0,
         testRefs: holding.get(node.id)?.length ?? 0,
         listed: Boolean(anchor?.callers || anchor?.callSites),
@@ -780,31 +968,46 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
         truncated: outOfTime,
         ...(anchor?.callers ? { callersComplete: anchor.callers.complete } : {}),
       })
-    node.runs_from = linkSteps(runsFrom, nodes)
+    node.runs_from = linkSteps(runsFrom, nodeByPlace)
+  }
+  const candidateIndex: CandidateIndex = {
+    anchorById,
+    anchorByPathSymbol,
+    changedTestSet,
+    linkHolds: linkHoldsCached,
+    relativeImportsOf: relativeImportsCached,
+    normalizedSourcePath: normalizedSourceCached,
   }
   for (const node of provable) {
     const found = [...(above[node.id] ?? [])].sort((a, b) => a.hops - b.hops).map((entry) => entry.symbol)
-    candidates[node.id] = await candidateTests({
+    const nodeCandidates = await candidateTests({
       node,
       scan,
       changedTestPaths: changedTests,
-      isLifecycleTest: (path) => isLifecycleTestPath(path, config),
-      exists: (path) => existsSync(join(cwd, path)),
-      read: (path) => readOr(join(cwd, path)),
+      isLifecycleTest: isLifecycleCached,
+      exists: existsCached,
+      read: readCached,
+      index: candidateIndex,
     })
-    const anchor = scan.anchors.find((item) => item.id === node.id)
+    candidates[node.id] = nodeCandidates
+    const candidateByPath = new Map(nodeCandidates.map((candidate) => [candidate.path, candidate]))
+    const anchor = anchorById.get(node.id)
     for (const symbol of new Set([...(anchor ? entrySymbolsOf(anchor) : []), ...found.slice(0, MOST_ENTRIES)])) {
       const outcome = await testsOfEntry(symbol)
       halt('map-proof')
       if (!outcome.ok) continue
       for (const hit of outcome.tests) {
-        if (hit.path === node.path || !existsSync(join(cwd, hit.path))) continue
+        if (hit.path === node.path || !existsCached(hit.path)) continue
         const why = `life-cycle test of ${symbol}: ${hit.found}${hit.detail ? `: ${hit.detail}` : ''}`
-        const have = candidates[node.id]!.find((candidate) => candidate.path === hit.path)
+        const have = candidateByPath.get(hit.path)
         if (have) {
           have.lifecycle = true
           if (!have.why.includes(why)) have.why = `${have.why}; ${why}`
-        } else candidates[node.id]!.push({ path: hit.path, why, lifecycle: true, changed: changedTests.includes(hit.path), found: 'entry' })
+        } else {
+          const added: TestCandidate = { path: hit.path, why, lifecycle: true, changed: changedTestSet.has(hit.path), found: 'entry' }
+          nodeCandidates.push(added)
+          candidateByPath.set(hit.path, added)
+        }
       }
     }
     // The tests of the definitions on its ways in, nearest to the part first: what covered it before, through a caller.
@@ -815,23 +1018,27 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
       .sort((a, b) => a.distance - b.distance)
     for (const { step, origin } of steps) {
       for (const hit of walkTests[`${step.path}:${step.line}`] ?? []) {
-        if (hit.path === node.path || !existsSync(join(cwd, hit.path))) continue
-        const lifecycle = isLifecycleTestPath(hit.path, config)
-        if (!(await scanLinkHolds({ path: hit.path, lifecycle, text: () => readOr(join(cwd, hit.path)) }, step.path))) continue
+        if (hit.path === node.path || !existsCached(hit.path)) continue
+        const lifecycle = isLifecycleCached(hit.path)
+        if (!(await linkHoldsCached(hit.path, lifecycle, step.path))) continue
         const why = `a test of ${step.symbol}, on the way in from ${origin.label}`
-        const have = candidates[node.id]!.find((candidate) => candidate.path === hit.path)
+        const have = candidateByPath.get(hit.path)
         if (have) {
           have.through ??= step.symbol
           if (!have.why.includes(why)) have.why = `${have.why}; ${why}`
-        } else candidates[node.id]!.push({ path: hit.path, why, lifecycle, changed: changedTests.includes(hit.path), found: 'entry', through: step.symbol })
+        } else {
+          const added: TestCandidate = { path: hit.path, why, lifecycle, changed: changedTestSet.has(hit.path), found: 'entry', through: step.symbol }
+          nodeCandidates.push(added)
+          candidateByPath.set(hit.path, added)
+        }
       }
     }
     // Each life-cycle test file, and each test of a caller on the way in, is a slow run of its own: the ones this diff
     // changed first, then as found.
-    const flows = candidates[node.id]!.filter((candidate) => candidate.lifecycle || candidate.through).sort((a, b) => Number(b.changed) - Number(a.changed))
+    const flows = nodeCandidates.filter((candidate) => candidate.lifecycle || candidate.through).sort((a, b) => Number(b.changed) - Number(a.changed))
     if (flows.length > MOST_FLOW_FILES) {
       const left = new Set(flows.slice(MOST_FLOW_FILES))
-      candidates[node.id] = candidates[node.id]!.filter((candidate) => !left.has(candidate))
+      candidates[node.id] = nodeCandidates.filter((candidate) => !left.has(candidate))
       const kinds = flows.some((candidate) => !candidate.lifecycle) ? 'life-cycle and caller' : 'life-cycle'
       problems.push(`${left.size} of the ${flows.length} ${kinds} test files found for ${node.symbol} were not run: ${MOST_FLOW_FILES} are run for one definition.`)
     }
@@ -845,6 +1052,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     const asked = [...new Set([...Object.values(candidates).flatMap((found) => found.map((candidate) => candidate.path)), ...changedTests, ...referenceTests])]
     return { checks: checksMode, ciPassed: passedAtHead(hostedChecks, head, asked, held) }
   }
+  const nodeById = new Map(nodes.map((node) => [node.id, node]))
   const proved = new Set<string>()
   const proof = await (options.proof ?? runProof)({
     cwd,
@@ -861,7 +1069,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     signal,
     onRun: (run) => {
       if (run.node) proved.add(run.node)
-      const who = run.node ? (nodes.find((node) => node.id === run.node)?.symbol ?? run.node) : 'every candidate test'
+      const who = run.node ? (nodeById.get(run.node)?.symbol ?? run.node) : 'every candidate test'
       const testFileWord = run.tests.length === 1 ? 'file' : 'files'
       tracker.tick('map-proof', proved.size, `map-proof: ${run.kind} run for ${who}: ${run.tests.length} test ${testFileWord} requested; ${run.outcome ?? 'inconclusive'}${run.not_run ? `: ${run.not_run}` : ''}`)
     },
@@ -873,6 +1081,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   const testAnchors = scan.anchors.filter((anchor) => anchor.kind === 'test' || testFiles.has(anchor.path)).map(({ id, status }) => ({ id, ...(status ? { status } : {}) }))
   if (proof.refused) problems.push(`Tests did not run: ${proof.refused}`)
   else if (!proof.clean) problems.push('The checkout was not clean after the test runs.')
+  const postProofText = new Map<string, string>()
   for (const node of nodes) {
     if (node.kind === 'test') node.facts.proof = { value: 'not-applicable', evidence: 'a test itself' }
     else if (node.kind === 'function' && node.facts.effect.value === 'text') {
@@ -891,15 +1100,18 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
       status: (path) => statusOf.get(path),
       diffs,
       removed: removedTests,
-      isLifecycleTest: (path) => isLifecycleTestPath(path, config),
+      isLifecycleTest: isLifecycleCached,
     })
-    if (answer?.observedBy.some((path) => changedTests.includes(path))) node.extras.testChangedWithIt = true
+    if (answer?.observedBy.some((path) => changedTestSet.has(path))) node.extras.testChangedWithIt = true
     const mine = new Set((candidates[node.id] ?? []).map((candidate) => candidate.path))
     for (const site of node.reference_sites ?? []) if (referenceTests.has(site.path)) mine.add(site.path)
     node.runs = proof.runs.filter((run) => run.node === node.id || (!run.node && run.kind === 'baseline' && run.tests.some((test) => mine.has(test))))
     // A test that fails with the change in place is said on the node. It is a break, and high, only when the proof
     // showed the change is why: the test passes once the definition is put back.
-    for (const finding of proof.findings.filter((item) => [...mine].some((path) => item.text.startsWith(`${path} `)))) node.findings.push(finding)
+    const minePaths = [...mine]
+    for (const finding of proof.findings) {
+      if (minePaths.some((path) => finding.text.startsWith(`${path} `))) node.findings.push(finding)
+    }
     if (answer?.brokenTests?.length) {
       const files = answer.brokenTests.map((path) => `\`${path}\``).join(', ')
       node.extras.broken = `It breaks ${files}: ${answer.brokenTests.length === 1 ? 'that test passes' : 'those tests pass'} without this change and ${answer.brokenTests.length === 1 ? 'fails' : 'fail'} with it`
@@ -908,11 +1120,20 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     // Rule 10 needs the condition on in a test that observes it, and the off path held by an unchanged life-cycle test
     // that ran and still passed with the change undone: one never run, failing or cut short holds nothing.
     if (node.facts.exposure.value === 'nobody-yet' && answer) {
-      const flags = node.conditions.map((condition) => condition.name)
-      const turnsOn = (path: string) =>
-        config.flags.testOn.some((pattern) =>
-          flags.some((flag) => (readOr(join(cwd, path)) ?? '').match(rx(pattern))?.groups?.flag === flag),
-        )
+      const flagSet = new Set(node.conditions.map((condition) => condition.name))
+      const turnsOn = (path: string) => {
+        if (flagSet.size === 0) return false
+        let text = postProofText.get(path)
+        if (text === undefined) {
+          text = readOr(join(cwd, path)) ?? ''
+          postProofText.set(path, text)
+        }
+        for (const pattern of config.flags.testOn) {
+          const matched = text.match(rx(pattern))?.groups?.flag
+          if (matched !== undefined && flagSet.has(matched)) return true
+        }
+        return false
+      }
       node.extras.conditionOnProven = answer.observedBy.some(turnsOn)
       node.extras.offPathProven = (candidates[node.id] ?? []).some((candidate) => candidate.lifecycle && !candidate.changed && answer.stillPass.includes(candidate.path))
     }
@@ -939,13 +1160,15 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   const texts = new Map<string, string | null>()
   // Every file mapped is read too, with no node in it, so a change of only comments or blank lines can be told apart.
   const mappedPaths = diffs.filter((file) => mapped.has(file.path)).flatMap((file) => [file.path, ...(file.oldPath ? [file.oldPath] : [])])
-  for (const path of new Set([...nodes.map((node) => node.path), ...nodes.flatMap((node) => node.callSites?.map((site) => site.path) ?? []), ...Object.values(scan.nodes).map((node) => node.path), ...mappedPaths])) {
-    texts.set(`head:${path}`, (await linesAt(head, path))?.join('\n') ?? null)
-    texts.set(`base:${path}`, (await linesAt(base, path))?.join('\n') ?? null)
+  const allTextPaths = [...new Set([...nodes.map((node) => node.path), ...nodes.flatMap((node) => node.callSites?.map((site) => site.path) ?? []), ...Object.values(scan.nodes).map((node) => node.path), ...mappedPaths])]
+  await prefetchTexts(allTextPaths.flatMap((path) => [{ rev: head, path }, { rev: base, path }]))
+  for (const path of allTextPaths) {
+    texts.set(`head:${path}`, rawTextCache.get(`${head}:${path}`) ?? null)
+    texts.set(`base:${path}`, rawTextCache.get(`${base}:${path}`) ?? null)
   }
   const source = (path: string, side: 'head' | 'base') => texts.get(`${side}:${path}`) ?? null
   // A file the scan listed with no language is one it has no parser for; a file it did not list is not said to be.
-  const unparsed = [...mapped].filter((path) => scanned.ok && scan.files.some((file) => file.path === path && !file.language))
+  const unparsed = [...mapped].filter((path) => scanned.ok && unparsedScanPaths.has(path))
   const shape = (list: ReviewNode[], layout?: Layout | null) => curate({ graph: graphOf(list), triage, diffs, source, scannedFiles: [...mapped], unparsed, ...(scanned.ok ? {} : { scanFailed: scanned.reason }), runsInRequest: (path) => !isNotRequestPath(path, config), ...(layout ? { layout } : {}) })
   let units = shape(applied.nodes)
 
@@ -971,7 +1194,7 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   const measuredNeeds = () => needsFacts({ nodes: applied.nodes, runs: proof.runs, files: meta.files, checks: modelChecks, monitoring: Boolean(options.monitoring?.length), specs: pairs.map(({ spec }) => spec), onlyUnread, ...(proof.passedInCi?.length ? { passedInCi: proof.passedInCi } : {}), ...(proofOnly && proofCoverage ? { proofCoverage } : {}) })
   if (!model) tracker.skip('risk-model', 'no model to ask: levels stay at their floors and the story is written from the facts')
   else {
-    const code = Object.fromEntries(nodes.map((node) => [node.id, changedExcerpt(diffs, node)]))
+    const code = Object.fromEntries(nodes.map((node) => [node.id, changedExcerpt(diffByPath, node)]))
     const mappedIds = new Set(nodes.map((node) => node.id))
     const directCallees = new Set(scan.edges.filter((edge) => mappedIds.has(edge.from) && edge.relationship === 'calls').map((edge) => edge.to))
     const context: ContextEntry[] = Object.values(scan.nodes)
@@ -988,7 +1211,8 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     if (areas.length) {
       const who = areas.length === 1 ? 'a scout is' : `${areas.length} scouts are`
       tracker.tick('risk-model', 0, `risk-model: ${who} reading the riskiest areas of this large change side by side, before the Reviewer`)
-      const ask = (area: ScoutArea) => model({ pass: 'scout', ...scoutRequest(area, { nodes: applied.nodes, code }), signal, cwd, reads: SCOUT_READS })
+      const appliedById = new Map(applied.nodes.map((node) => [node.id, node]))
+      const ask = (area: ScoutArea) => model({ pass: 'scout', ...scoutRequest(area, { nodes: applied.nodes, code, byId: appliedById }), signal, cwd, reads: SCOUT_READS })
       scouts = await runScouts(areas, ask)
       halt('risk-model')
       if (!scouts) tracker.tick('risk-model', 0, 'risk-model: no model could be asked to scout this large change, so the Reviewer reads it alone')
@@ -997,8 +1221,10 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
         const notice = notReadNotice(scouts)
         if (notice) problems.push(notice)
         // The files where a scout says the change breaks are read at head, so the Reviewer is shown the code there.
-        for (const { path } of scouts.flatMap((report) => (report.read ? report.breaks : []))) {
-          if (!texts.has(`head:${path}`)) texts.set(`head:${path}`, (await linesAt(head, path))?.join('\n') ?? null)
+        const scoutBreakPaths = scouts.flatMap((report) => (report.read ? report.breaks.map(({ path }) => path) : []))
+        await prefetchTexts(scoutBreakPaths.map((path) => ({ rev: head, path })))
+        for (const path of scoutBreakPaths) {
+          if (!texts.has(`head:${path}`)) texts.set(`head:${path}`, rawTextCache.get(`${head}:${path}`) ?? null)
         }
       }
     }
@@ -1022,7 +1248,14 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
       const settled = new Map(answer.claims.map((claim) => [claim.text, claim]))
       // A part the Reviewer adds is checked against the diff and the scan, then rated by its floor and the events, as every part is.
       const adds = answer.map.flatMap((op) => (op.op === 'add' ? [op] : []))
-      for (const op of adds) if (!texts.has(`${op.side}:${op.path}`)) texts.set(`${op.side}:${op.path}`, (await linesAt(op.side === 'base' ? base : head, op.path))?.join('\n') ?? null)
+      if (adds.length) {
+        await prefetchTexts(adds.map((op) => ({ rev: op.side === 'base' ? base : head, path: op.path })))
+        for (const op of adds) {
+          if (!texts.has(`${op.side}:${op.path}`)) {
+            texts.set(`${op.side}:${op.path}`, rawTextCache.get(`${op.side === 'base' ? base : head}:${op.path}`) ?? null)
+          }
+        }
+      }
       const added = adds.length
         ? addedParts(answer.map, {
             nodes,
@@ -1121,10 +1354,9 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
       tracker.skip('blind-check', blind.note)
     } else {
       blind.ran = true
-      const outcome = blindActions(checked.check, units.units)
-      blind.openQuestions = outcome.openQuestions
-      blind.actions = outcome.actions
-      units = withBlindQuestions(units, outcome)
+      blind.openQuestions = checked.openQuestions
+      blind.actions = checked.actions
+      units = withBlindQuestions(units, checked)
       story = renderStory({ triage, graph: graphOf(applied.nodes), units, words, blind: checked.check, actions: blind.actions })
       save('units.json', units)
       save('story.md', story)
@@ -1181,10 +1413,18 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
 }
 
 /** What the blind check leaves on the units: its questions, each on the unit it was asked of. It changes no level. */
-function withBlindQuestions(units: Units, outcome: ReturnType<typeof blindActions>): Units {
+function withBlindQuestions(units: Units, outcome: Pick<ReturnType<typeof blindActions>, 'questions'>): Units {
+  const byUnit = new Map<string, Question[]>()
+  for (const entry of outcome.questions) {
+    const list = byUnit.get(entry.unit)
+    if (list) list.push(entry.question)
+    else byUnit.set(entry.unit, [entry.question])
+  }
   const next = units.units.map((unit) => {
-    const asked = outcome.questions.filter((entry) => entry.unit === unit.id).map((entry) => entry.question)
-    return { ...unit, questions: [...unit.questions, ...asked.filter((question) => !unit.questions.some((have) => have.text === question.text))] }
+    const asked = byUnit.get(unit.id)
+    if (!asked?.length) return unit
+    const existing = new Set(unit.questions.map((have) => have.text))
+    return { ...unit, questions: [...unit.questions, ...asked.filter((question) => !existing.has(question.text))] }
   })
   return { ...units, units: next }
 }

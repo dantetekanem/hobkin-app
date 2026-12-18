@@ -42,7 +42,13 @@ function admission(seat: ReportOutlineSeat, state: Awaited<ReturnType<JobSession
   const row = object(listed[0])
   if (row?.at !== meta.finishedAt || row?.outcome !== meta.status) return reject('unavailable')
   if (mappings.length && (object(mappings[0]?.[1])?.at !== meta.finishedAt || object(mappings[0]?.[1])?.outcome !== meta.status)) return reject('unavailable')
-  if (Object.entries(state.runs).some(([key, other]) => key !== id && (other.harnessId?.toLowerCase() === run.harnessId!.toLowerCase() || other.result?.sessionId === run.result?.sessionId))) return reject('unavailable')
+  const targetHarness = run.harnessId.toLowerCase()
+  const targetSession = run.result.sessionId
+  for (const key in state.runs) {
+    if (!Object.hasOwn(state.runs, key) || key === id) continue
+    const other = state.runs[key]
+    if (other?.harnessId?.toLowerCase() === targetHarness || other?.result?.sessionId === targetSession) return reject('unavailable')
+  }
   return { identity: JSON.stringify([id, Boolean(mappings.length), run.harnessId, run.result.sessionId, meta.status, meta.startedAt, meta.finishedAt]), id, run: { kind: run.kind, harness: run.harness, harnessId: run.harnessId, result: { sessionId: run.result.sessionId } } satisfies Run }
 }
 
@@ -107,7 +113,6 @@ async function outline(capture: () => ReportOutlineSeat | null, pinned: ReportOu
     if (error instanceof Error && error.message === `The saved run exceeds the ${limit.toLocaleString('en-US')}-byte read limit; no partial branch was opened.`) return reject('too-large')
     return reject('unavailable')
   }
-  current()
   const finalSeat = current()
   const finalState = await finalSeat.state()
   let final
@@ -121,10 +126,11 @@ export function reportOutlineHttp(token: string, capture: () => ReportOutlineSea
   const expected = Buffer.from(`Bearer ${token}`)
   return (request: IncomingMessage, response: ServerResponse): boolean => {
     if (request.url !== '/reports/saved-run') return false
-    const reply = (status: number, body: object) => {
-      if (!response.destroyed && !response.writableEnded) response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' }).end(JSON.stringify(body))
+    const sendJson = (status: number, encoded: string) => {
+      if (!response.destroyed && !response.writableEnded) response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' }).end(encoded)
       return true
     }
+    const reply = (status: number, body: object) => sendJson(status, JSON.stringify(body))
     const refuse = (status: number, code: keyof typeof statuses = 'invalid') => reply(status, { ok: false, code })
     const { localPort, remoteAddress } = request.socket
     if (request.headers.origin !== undefined || (remoteAddress !== '127.0.0.1' && remoteAddress !== '::ffff:127.0.0.1') || (request.headers.host !== `127.0.0.1:${localPort}` && request.headers.host !== `localhost:${localPort}`)) return refuse(403)
@@ -156,7 +162,10 @@ export function reportOutlineHttp(token: string, capture: () => ReportOutlineSea
       let body: Record<string, unknown> | null
       try { body = object(JSON.parse(Buffer.concat(chunks, bytes).toString('utf8'))) } catch { return refuse(400) }
       if (!body || Object.keys(body).length !== 1 || typeof body.report !== 'string' || !ID.test(body.report)) return refuse(400)
-      if (!response.destroyed) void outline(capture, seat, disk, body.report).then(result => JSON.stringify(result).includes(token) ? refuse(503, 'unavailable') : reply(200, result), error => {
+      if (!response.destroyed) void outline(capture, seat, disk, body.report).then(result => {
+        const encoded = JSON.stringify(result)
+        return encoded.includes(token) ? refuse(503, 'unavailable') : sendJson(200, encoded)
+      }, error => {
         const code = error instanceof Refusal ? error.code : 'unavailable'
         return refuse(statuses[code], code)
       })

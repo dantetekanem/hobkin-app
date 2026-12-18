@@ -1,4 +1,5 @@
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpus } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { atomicJson } from '../config.mjs';
@@ -115,13 +116,18 @@ export function refusalsOf(directory) {
 
 /** The area with the most ready packets for each worker it has running, so each open area gets a share by its ready packets. */
 function byShare(areas, running) {
-  const share = area => {
-    const workers = running.filter(agent => agent.role === 'worker' && agent.area === area.id).length;
-    return area.ready.length / (workers + 1);
-  };
+  const workersByArea = new Map();
+  for (const agent of running) {
+    if (agent.role === 'worker' && agent.area) workersByArea.set(agent.area, (workersByArea.get(agent.area) ?? 0) + 1);
+  }
   let furthestBehind = null;
+  let bestShare = -1;
   for (const area of areas) {
-    if (!furthestBehind || share(area) > share(furthestBehind)) furthestBehind = area;
+    const currentShare = area.ready.length / ((workersByArea.get(area.id) ?? 0) + 1);
+    if (!furthestBehind || currentShare > bestShare) {
+      furthestBehind = area;
+      bestShare = currentShare;
+    }
   }
   return furthestBehind;
 }
@@ -180,9 +186,9 @@ export class LudicrousConductor {
     return runDirectory(this.root, run.id);
   }
 
-  machine() {
-    const run = this.run;
-    const { mcp } = this.mcpFor(run ? planIn(run.folder) : null);
+  machine(run = this.run, plan = undefined) {
+    const resolvedPlan = plan !== undefined ? plan : (run ? planIn(run.folder) : null);
+    const { mcp } = this.mcpFor(resolvedPlan);
     return machineTiers(this.measure({ mcp, agentDir: this.piAgentDir }));
   }
 
@@ -382,8 +388,11 @@ export class LudicrousConductor {
    * What an agent's process is given: Pi's own environment, the run's mark, the shell file its bash commands start from (a worker's puts
    * the stand-ins first), and where its branch and check worktrees are.
    */
-  environmentFor(run, { id, role, area, read, launcher }) {
+  environmentFor(run, { id, role, area, read, launcher, plan }) {
     const directory = this.directory(run);
+    const checks = this.measure === measureComputer
+      ? machineTiers({ cores: cpus().length, memoryMb: 0, stdioMcp: 0 }).checks
+      : this.machine(run, plan).checks;
     return {
       ...piEnvironment(launcher),
       BASH_ENV: join(directory, 'shells', role === 'worker' ? 'worker.sh' : 'leader.sh'),
@@ -394,12 +403,12 @@ export class LudicrousConductor {
       LUDICROUS_BASE: run.baseCommit,
       LUDICROUS_READ: read,
       LUDICROUS_CHECKS: paths(this.root, run.slug).trees,
-      LUDICROUS_CHECK_SLOTS: String(this.machine().checks),
+      LUDICROUS_CHECK_SLOTS: String(checks),
       ...(area ? { LUDICROUS_AREA: area } : {}),
     };
   }
 
-  async startAgent(given, { role, tier, area = null, packet = null, lens = null, key = null, prompt }) {
+  async startAgent(given, { role, tier, area = null, packet = null, lens = null, key = null, prompt, plan: preloadedPlan }) {
     const { system, skill: own, tier: roleTier } = ROLES[role];
     const run = readRun(this.root, given.id);
     const directory = this.directory(run);
@@ -410,18 +419,21 @@ export class LudicrousConductor {
     const session = join(directory, 'sessions', `${id}.jsonl`);
     const log = join(directory, 'logs', `${id}.log`);
 
-    const { launcher, ...config } = this.settings();
-    const { model, effort } = controlBinding(run, { ...config, launcher }, tier ?? roleTier);
-    const { mcp, hideMcp } = this.mcpFor(planIn(run.folder));
+    const settings = this.settings();
+    const { launcher } = settings;
+    const { model, effort } = controlBinding(run, settings, tier ?? roleTier);
+    const plan = preloadedPlan !== undefined ? preloadedPlan : planIn(run.folder);
+    const { mcp, hideMcp } = this.mcpFor(plan);
     const invocation = ludicrousInvocation({ prompt, system: systemPrompt(system), model, effort, sessionFile: session, root: this.root, skills: [skill(own)], mcp, hideMcp, launcher });
     // What the agent reads first is the branch as it is now: `land` refuses to write over anything that changed after it.
     const read = (await branchHead(run)) || run.baseCommit;
-    const env = this.environmentFor(run, { id, role, area, read, launcher });
+    const env = this.environmentFor(run, { id, role, area, read, launcher, plan });
+    let latest = null;
     if (run.control) {
-      const current = this.run;
-      need(current?.id === run.id && current.control?.generation === run.control.generation && current.phase === run.phase && !current.stopPending);
-      assertControlRun(this.root, current);
-      controlBinding(current, this.settings(), tier ?? roleTier);
+      latest = this.run;
+      need(latest?.id === run.id && latest.control?.generation === run.control.generation && latest.phase === run.phase && !latest.stopPending);
+      assertControlRun(this.root, latest);
+      controlBinding(latest, this.settings(), tier ?? roleTier);
     }
     const child = this.start({ ...invocation, cwd: run.folder, env, log });
 
@@ -441,7 +453,7 @@ export class LudicrousConductor {
     };
     this.live.set(id, { record, child });
     this.lastStartAt = this.now();
-    changeRun(this.root, readRun(this.root, run.id), { spawned: run.spawned + 1 });
+    changeRun(this.root, latest ?? readRun(this.root, run.id), { spawned: run.spawned + 1 });
     this.writeAgents(run);
     if (packet) this.takePacket(directory, packet, { area, agent: id });
     this.watch(id, child);
@@ -488,20 +500,32 @@ export class LudicrousConductor {
   }
 
   async runTick() {
-    if (!this.run) return;
+    const current = this.run;
+    if (!current) return;
     try {
-      const current = this.run;
       if (current.stopPending) return; // stopRun or native restart recovery owns all following effects
       assertControlRun(this.root, current);
-      await this.settleEnded(current);
-      await this.followPackets(this.run);
-      const run = this.run;
+      const hadEnded = this.ended.length > 0;
+      if (hadEnded) await this.settleEnded(current);
+      let run = hadEnded ? this.run : current;
+      const settled = await this.followPackets(run);
+      run = settled?.run ?? this.run;
+      let remotes = settled?.workers;
       if (run.workerGrant && ['planning', 'building'].includes(run.phase)) assertPacketCheckout(this.root, run);
-      if (run.phase === 'planning') await this.planning(run);
-      else if (run.phase === 'building') await this.building(run);
-      else if (run.phase === 'waiting') this.waiting(run);
-      else if (run.phase === 'compiling') await this.compiling(run);
-      this.count(this.run);
+      let phaseMutated = false;
+      if (run.phase === 'planning') {
+        await this.planning(run);
+        phaseMutated = true;
+      } else if (run.phase === 'building') {
+        phaseMutated = await this.building(run, remotes);
+        if (phaseMutated) remotes = undefined;
+      } else if (run.phase === 'waiting') {
+        phaseMutated = Boolean(this.waiting(run));
+      } else if (run.phase === 'compiling') {
+        await this.compiling(run);
+        phaseMutated = true;
+      }
+      this.count(phaseMutated ? this.run : run, remotes);
     } catch (error) {
       const run = this.run;
       changeRun(this.root, run, { lines: [...(run.lines ?? []).slice(-4), error.message] });
@@ -607,7 +631,7 @@ export class LudicrousConductor {
   }
 
   /** Building: a leader for each open area first, then a worker from the area whose share is furthest behind, one start each spacing. */
-  async building(run) {
+  async building(run, preloadedRemotes) {
     const plan = readPlan(run.folder);
     if (!plan) throw Error('The run has no plan to build from.');
     const directory = this.directory(run);
@@ -617,34 +641,40 @@ export class LudicrousConductor {
     }
     this.holdAwake();
 
-    const areas = areasNow(run.folder, plan, readJson(packetsFile(directory), {}));
-    if (areas.every(area => area.done)) return this.allDone(run);
+    const packets = readJson(packetsFile(directory), {});
+    const areas = areasNow(run.folder, plan, packets);
+    if (areas.every(area => area.done)) {
+      await this.allDone(run, preloadedRemotes);
+      return true;
+    }
 
     // Queued packets reserve tier capacity but are not counted as running until the worker says so.
-    const running = [...this.running(), ...packetWorkers(this.root, run)];
+    const remotes = preloadedRemotes ?? packetWorkers(this.root, run);
+    const running = [...this.running(), ...remotes];
     const full = running.length >= run.tier;
     // With no reset known, one new agent tries first, and the rest wait until it has run a while (`count`).
     const tryingFirst = run.probing && run.probe;
-    if (full || !this.spaced() || tryingFirst) return;
+    if (full || !this.spaced() || tryingFirst) return false;
 
     const leaderless = areas.find(area => area.open && !this.leaderResting(area) && !running.some(agent => agent.role === 'leader' && agent.area === area.id));
-    const started = leaderless ? await this.startLeader(run, leaderless) : await this.startNextWorker(run, areas, running);
+    const started = leaderless ? await this.startLeader(run, leaderless, '', plan) : await this.startNextWorker(run, areas, running, packets, plan);
     if (started && run.probing) changeRun(this.root, readRun(this.root, run.id), { probe: { id: started.id, at: started.startedAt } });
+    return Boolean(started);
   }
 
-  startNextWorker(run, areas, running) {
+  startNextWorker(run, areas, running, packets, plan) {
     const area = byShare(areas.filter(each => each.open && each.ready.length), running);
-    return area ? this.startWorker(run, area, area.ready[0]) : null;
+    return area ? this.startWorker(run, area, area.ready[0], packets, plan) : null;
   }
 
-  startLeader(run, area, finalFailures = '') {
+  startLeader(run, area, finalFailures = '', plan = undefined) {
     const depends = area.depends.length ? area.depends.join(', ') : 'nothing: it is the foundation';
     const prompt = taskPrompt('ludicrous-tasks', 'leader', { name: run.name, idea: run.idea, area: area.id, areaName: area.name, depends, finalFailures });
-    return this.startAgent(run, { role: 'leader', area: area.id, prompt });
+    return this.startAgent(run, { role: 'leader', area: area.id, prompt, plan });
   }
 
-  startWorker(run, area, packet) {
-    const patch = readJson(packetsFile(this.directory(run)), {})[packet.id]?.patch;
+  startWorker(run, area, packet, preloadedPackets, plan = undefined) {
+    const patch = (preloadedPackets ?? readJson(packetsFile(this.directory(run)), {}))[packet.id]?.patch;
     const prompt = taskPrompt('ludicrous-tasks', 'worker', {
       name: run.name,
       area: area.id,
@@ -663,7 +693,7 @@ export class LudicrousConductor {
       this.lastStartAt = this.now();
       return record;
     }
-    return this.startAgent(run, { role: 'worker', tier, area: area.id, packet, prompt });
+    return this.startAgent(run, { role: 'worker', tier, area: area.id, packet, prompt, plan });
   }
 
   /** The compile, a step a tick: the unfinished work saved and taken out, the compile agent, then the report, the push and the pull request. */
@@ -774,7 +804,7 @@ export class LudicrousConductor {
    * (A12). It passing compiles the run as done. A failure goes to the leaders of the areas that own it, and the final check runs again once
    * they are done again, on a new head.
    */
-  async allDone(run) {
+  async allDone(run, preloadedRemotes) {
     const head = (await branchHead(run)) || run.baseCommit;
     const final = run.final?.head === head ? run.final : null;
     // A leader whose area is done has nothing left to lead. One started for a failure of the final check on this head is fixing its area.
@@ -782,7 +812,7 @@ export class LudicrousConductor {
     for (const agent of this.running('leader')) {
       if (!fixing.has(agent.area)) this.kill(agent.pid);
     }
-    if (this.running().some(agent => !fixing.has(agent.area)) || packetWorkers(this.root, run).length) return;
+    if (this.running().some(agent => !fixing.has(agent.area)) || (preloadedRemotes ?? packetWorkers(this.root, run)).length) return;
 
     if (final?.state === 'passed') {
       const compile = { reason: 'done', step: 'save', killed: [], saved: [] };
@@ -858,22 +888,23 @@ export class LudicrousConductor {
 
   /** At the reset, building again: the whole tier at once with a known reset, one agent first without one, until it runs. */
   waiting(run) {
-    if (this.now() < Date.parse(run.waitingUntil)) return;
+    if (this.now() < Date.parse(run.waitingUntil)) return false;
     changeRun(this.root, run, { phase: 'building', buildingSince: iso(this.now()), waitingUntil: null, probing: !run.waitingKnown, probe: null });
+    return true;
   }
 
   /** One line a minute: the most agents that ran in it, the spawned total and each area's agents, plus the tokens read since. */
-  count(run) {
+  count(run, preloadedRemotes) {
     if (!run || !['planning', 'building', 'waiting', 'compiling'].includes(run.phase)) return;
     const now = this.now();
     const minute = Math.floor(now / MINUTE_MS);
-    const remotes = packetWorkers(this.root, run).filter(each => each.status === 'running');
+    const remotes = (preloadedRemotes ?? packetWorkers(this.root, run)).filter(each => each.status === 'running');
     const running = [...this.running(), ...remotes];
 
     // The agent that tried has run two minutes without the limit: the subscription is back, and the tier fills again.
     const probing = run.probing && run.probe && running.find(agent => agent.id === run.probe.id);
     const tryHeld = probing && now - Date.parse(probing.status ? run.probe.confirmedAt : run.probe.at) > PROBE_HOLDS_MS;
-    if (tryHeld) changeRun(this.root, run, { probing: false, probe: null });
+    if (tryHeld) run = changeRun(this.root, run, { probing: false, probe: null });
 
     if (this.minute && this.minute.at !== minute) {
       this.writeMinute(run, this.minute, running);
@@ -883,12 +914,25 @@ export class LudicrousConductor {
   }
 
   writeMinute(run, { at, most }, running) {
-    for (const record of running) if (record.session) this.addTokens(run, record);
+    let added = 0;
+    for (const record of running) {
+      if (!record.session) continue;
+      const { tokens, offset } = tokensSince(record.session, this.offsets.get(record.id) ?? 0);
+      this.offsets.set(record.id, offset);
+      added += tokens;
+    }
+    let latest;
+    if (added > 0) {
+      const current = readRun(this.root, run.id);
+      latest = changeRun(this.root, current, { tokens: (current.tokens ?? 0) + added });
+    } else {
+      latest = readRun(this.root, run.id);
+    }
     const areas = {};
     for (const agent of running) {
       if (agent.area) areas[agent.area] = (areas[agent.area] ?? 0) + 1;
     }
-    const { spawned, tokens = 0 } = this.run;
+    const { spawned, tokens = 0 } = latest;
     const line = { at: iso(at * MINUTE_MS), running: most, spawned, tokens, areas };
     appendFileSync(countsFile(this.directory(run)), `${JSON.stringify(line)}\n`);
   }
@@ -901,13 +945,20 @@ export class LudicrousConductor {
   }
 
   /** Each area of the plan with its agents now, whether its leader runs, and its steps. A plan still being written shows none. */
-  areasView(run, running) {
+  areasView(run, running, preloadedPlan = undefined) {
     let areas = [];
     try {
-      const plan = readPlan(run.folder);
+      const plan = preloadedPlan !== undefined ? preloadedPlan : readPlan(run.folder);
       if (plan) areas = areasNow(run.folder, plan, readJson(packetsFile(this.directory(run)), {}));
     } catch {
       return [];
+    }
+    const agentsByArea = new Map();
+    const leadersByArea = new Set();
+    for (const agent of running) {
+      if (!agent.area) continue;
+      agentsByArea.set(agent.area, (agentsByArea.get(agent.area) ?? 0) + 1);
+      if (agent.role === 'leader') leadersByArea.add(agent.area);
     }
     return areas.map(area => ({
       id: area.id,
@@ -916,8 +967,8 @@ export class LudicrousConductor {
       open: area.open,
       done: area.done,
       steps: area.steps,
-      agents: running.filter(agent => agent.area === area.id).length,
-      leader: running.some(agent => agent.role === 'leader' && agent.area === area.id),
+      agents: agentsByArea.get(area.id) ?? 0,
+      leader: leadersByArea.has(area.id),
     }));
   }
 
@@ -927,11 +978,18 @@ export class LudicrousConductor {
    */
   view() {
     const run = this.run;
-    const machine = this.machine();
+    const plan = run ? planIn(run.folder) : null;
+    const machine = this.machine(run, plan);
     if (!run) return { run: null, machine };
 
     const remote = packetWorkers(this.root, run);
-    const running = [...this.running(), ...remote.filter(each => each.status === 'running')];
+    const remoteCounts = { queued: 0, running: 0, unknown: 0 };
+    const remoteRunning = [];
+    for (const each of remote) {
+      if (each.status in remoteCounts) remoteCounts[each.status] += 1;
+      if (each.status === 'running') remoteRunning.push(each);
+    }
+    const running = [...this.running(), ...remoteRunning];
     const showsPlan = run.phase === 'plan-ready' || (run.phase === 'stopped' && run.planned);
     return {
       run: {
@@ -946,7 +1004,7 @@ export class LudicrousConductor {
         round: run.round ?? null,
         planned: run.planned,
         ...(run.workerGrant ? { workerMachine: { name: run.workerGrant.name, workerId: run.workerGrant.workerId, pairedAt: run.workerGrant.pairedAt, pairingId: run.workerGrant.pairingId },
-          packetWorkers: Object.fromEntries(['queued', 'running', 'unknown'].map(status => [status, remote.filter(each => each.status === status).length])) } : {}),
+          packetWorkers: remoteCounts } : {}),
         compiling: run.compile?.reason ?? null,
         waitingUntil: run.waitingUntil,
         pr: run.pr,
@@ -955,8 +1013,8 @@ export class LudicrousConductor {
         spawned: run.spawned,
         tokens: run.tokens ?? 0,
         buildingMs: buildingMs(run, this.now()),
-        areas: this.areasView(run, running),
-        plan: showsPlan ? planView(run.folder) : null,
+        areas: this.areasView(run, running, plan),
+        plan: showsPlan ? planView(run.folder, plan) : null,
         history: this.history(run).map(({ at, running: most, spawned }) => ({ at, running: most, spawned })),
       },
       machine,

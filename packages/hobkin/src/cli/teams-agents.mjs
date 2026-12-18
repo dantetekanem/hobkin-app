@@ -366,7 +366,8 @@ export class TeamsAgents {
 
   /** A row teams still lists as running, which is read on after its run ends. */
   stillListed(run, row) {
-    return OUT.has(this.project(run, row).state) && Boolean(this.factsOf(row)?.member);
+    const facts = this.factsOf(row);
+    return Boolean(facts?.member) && OUT.has(this.standing(run, row, facts).state);
   }
 
   /** Reads every session a live run named, and once more each one whose run just ended. True when a row changed. */
@@ -380,7 +381,10 @@ export class TeamsAgents {
       run.lastRead = false;
       if (!reading) continue;
       for (const row of run.rows) {
-        if (row.team) wanted.set(row.team, [...wanted.get(row.team) ?? [], row]);
+        if (!row.team) continue;
+        let list = wanted.get(row.team);
+        if (!list) { list = []; wanted.set(row.team, list); }
+        list.push(row);
       }
     }
 
@@ -436,16 +440,40 @@ export class TeamsAgents {
       return { valid: false, readAt, facts: new Map() };
     }
     const records = recordsOf(config.members, await this.json(join(dir, 'reports.json')));
+    const recordsByName = new Map();
+    for (const record of records) {
+      let group = recordsByName.get(record.name);
+      if (!group) { group = []; recordsByName.set(record.name, group); }
+      group.push(record);
+    }
     const inboxes = new Map();
     const inbox = async name => {
       if (!inboxes.has(name)) inboxes.set(name, await this.json(join(dir, 'inboxes', `${name}.json`)));
       return inboxes.get(name);
     };
+    let leadInboxBySender = null;
+    const leadMessagesFrom = async sender => {
+      if (!leadInboxBySender) {
+        leadInboxBySender = new Map();
+        const leadInbox = await inbox('team-lead');
+        if (Array.isArray(leadInbox)) {
+          for (const message of leadInbox) {
+            if (!message?.from) continue;
+            let group = leadInboxBySender.get(message.from);
+            if (!group) { group = []; leadInboxBySender.set(message.from, group); }
+            group.push(message);
+          }
+        }
+      }
+      return leadInboxBySender.get(sender);
+    };
 
     const facts = new Map();
     for (const row of rows) {
       // The earliest run of its name that began with or after its own spawn call, with every record of that run.
-      const after = records.filter(record => record.name === row.name && record.at >= row.callAt - SLACK_MS
+      const ownRecords = recordsByName.get(row.name);
+      if (!ownRecords) continue;
+      const after = ownRecords.filter(record => record.at >= row.callAt - SLACK_MS
         && (!row.lifecycle || record.runId === row.lifecycle));
       if (!after.length) continue;
       const first = after.reduce((earliest, record) => (record.at < earliest.at ? record : earliest));
@@ -503,7 +531,7 @@ export class TeamsAgents {
           lastHeartbeatAt: runtime.lastHeartbeatAt,
         }) : undefined,
         ...session,
-        messages: messagesOf(row.name, runId, first.at, await inbox(row.name), await inbox('team-lead')),
+        messages: messagesOf(row.name, runId, first.at, await inbox(row.name), await leadMessagesFrom(row.name)),
       });
     }
 
@@ -613,10 +641,11 @@ function flagValue(args, flag) {
 }
 
 /** A JSON file teams wrote, with when it was last written. Missing, too big or broken is nothing. */
-async function jsonFile(path) {
+async function jsonFile(path, acceptMtime) {
   try {
     const { size, mtimeMs } = await stat(path);
-    return size > MOST_JSON_BYTES ? undefined : { mtimeMs, value: JSON.parse(await readFile(path, 'utf8')) };
+    if (size > MOST_JSON_BYTES || (acceptMtime && !acceptMtime(mtimeMs))) return undefined;
+    return { mtimeMs, value: JSON.parse(await readFile(path, 'utf8')) };
   } catch {
     return undefined;
   }
@@ -641,17 +670,20 @@ export async function agentsOut(sessionId, { teamsDir = defaultTeamsDir(), now =
   for (const member of config.members) {
     const listed = member?.agentType === 'teammate' && member.isActive !== false;
     const name = listed ? nameOf(member.name) : undefined;
-    if (!name) continue;
+    if (!name || out.has(name)) continue;
+    if (fresh(timeOf(member.joinedAt))) {
+      out.add(name);
+      continue;
+    }
     const runtime = (await jsonFile(join(dir, 'runtime', `${name}.json`)))?.value;
     const ownRuntime = runtime && (!member.lifecycleRunId || runtime.lifecycleRunId === member.lifecycleRunId);
-    const beating = ownRuntime && fresh(timeOf(runtime.lastHeartbeatAt));
-    if (beating || fresh(timeOf(member.joinedAt))) out.add(name);
+    if (ownRuntime && fresh(timeOf(runtime.lastHeartbeatAt))) out.add(name);
   }
 
   const groupsDir = join(dir, 'completion-groups');
   for (const file of await readdir(groupsDir).catch(() => [])) {
-    const group = file.endsWith('.json') ? await jsonFile(join(groupsDir, file)) : undefined;
-    if (!fresh(group?.mtimeMs) || group.value?.sessionId !== sessionId) continue;
+    const group = file.endsWith('.json') ? await jsonFile(join(groupsDir, file), fresh) : undefined;
+    if (!group || group.value?.sessionId !== sessionId) continue;
     for (const [name, status] of slotsOf(group.value)) {
       if (UNSETTLED.has(status)) out.add(name);
     }

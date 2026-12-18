@@ -28,10 +28,12 @@ export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
 /** Native JSON grammar and fatal UTF-8 decoding, with duplicate (including escaped) member names rejected. */
 export function parseWireObject(bytes: Uint8Array): Record<string, unknown> {
   try {
-    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+    const text = UTF8_FATAL.decode(bytes)
     const parsed: unknown = JSON.parse(text)
     check(isObject(parsed))
     // JSON.parse accepts the last duplicate silently. On valid JSON, a quoted token
@@ -41,7 +43,8 @@ export function parseWireObject(bytes: Uint8Array): Record<string, unknown> {
       if (token === '{') objects.push(new Set())
       else if (token === '}') objects.pop()
       else if (name && token.endsWith(':')) {
-        const members = objects.at(-1), key: string = JSON.parse(name)
+        const members = objects.at(-1)
+        const key: string = name.includes('\\') ? JSON.parse(name) : name.slice(1, -1)
         check(members && !members.has(key))
         members.add(key)
       }

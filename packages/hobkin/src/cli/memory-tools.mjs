@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { Type } from 'typebox';
+import { readVersioned } from './file-version.mjs';
 import { defineTool } from '@earendil-works/pi-coding-agent';
 import {
   addMemory, changeMemory, forgetMemory, keepMemory, MEMORY_KINDS, MOST_DESCRIPTION, MOST_TEXT, recallMemories, restoreMemory, memorySecretKind, secretRefusal,
@@ -21,7 +23,11 @@ export const REMEMBER_TOOL = 'hobkin_remember';
 export const SUGGEST_TOOL = 'hobkin_suggest_memory';
 export const MEMORY_TOOLS = Object.freeze([RECALL_TOOL, REMEMBER_TOOL, SUGGEST_TOOL]);
 
-const words = name => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), 'utf8').trim();
+const promptWordsCache = new Map();
+const words = name => {
+  const file = fileURLToPath(new URL(`../prompts/${name}.md`, import.meta.url));
+  return readVersioned(promptWordsCache, file, () => readFileSync(file, 'utf8').trim(), 16);
+};
 const oneOf = values => Type.Union(values.map(value => Type.Literal(value)));
 const NOT_HERE = 'Memories are not available here.';
 const RUNS_SUGGEST = 'Only the agents the user talks to save memories. Report work results normally. Use hobkin_suggest_memory only if asked to pass on a lasting fact about the user.';
@@ -154,9 +160,9 @@ function saved(root, params, { by, now }) {
     };
     return { ...addMemory(root, fields, { ...asked, now }), did: 'added', by: asked.by };
   }
-  // Only the main chat keeps one another session handed over, and only once it heard of it with the user's message.
-  const mayKeep = by.kind === 'main' && rememberHeard(root, name);
   if (action === 'change') {
+    // Only the main chat keeps one another session handed over, and only once it heard of it with the user's message.
+    const mayKeep = by.kind === 'main' && rememberHeard(root, name);
     const given = CHANGEABLE.filter(key => params[key] !== undefined);
     const fields = Object.fromEntries(given.map(key => [key, params[key]]));
     const keeping = mayKeep && recallMemories(root, { name }, { private: true, now })[0]?.unconfirmed === true;
@@ -164,6 +170,7 @@ function saved(root, params, { by, now }) {
   }
   if (action === 'keep') {
     if (by.kind !== 'main') throw Error('Only the user or the main hobkin keeps a memory another session handed over.');
+    const mayKeep = rememberHeard(root, name);
     if (!mayKeep) throw Error(`"${name}" can be kept once the main hobkin hears of it with the user's next message, or by the user on the Memory page.`);
     return { ...keepMemory(root, name, { by, now }), did: 'changed', by, kept: true, words: `Kept "${name}". Every agent hobkin runs reads it from now on.` };
   }

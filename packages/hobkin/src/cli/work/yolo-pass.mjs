@@ -1,11 +1,13 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { postClientNotice } from '../client-notices.mjs';
+import { readVersioned } from '../file-version.mjs';
 import { CRITERIA, scoresOf } from './classified.mjs';
 import { mergeItem, whyWorkModeWaits } from './controls.mjs';
 import { AFTER_DEPLOY_MINUTES, deployHeld, READINGS, readingFrom, sawIn } from './deploys.mjs';
 import { userTrouble } from './launches.mjs';
 import { readMachines, unmodeledIn } from './machines.mjs';
+import { readOnce } from './one-read.mjs';
 import { askRecheck } from './proof-checks.mjs';
 import { proofWaitOf } from './proof-lane.mjs';
 import { GRADED_BY, gradesMatch } from './review-grades.mjs';
@@ -17,7 +19,7 @@ import { readMode, readProject, retryItem, updateItem } from './store.mjs';
 import { readUnmerged } from './unmerged.mjs';
 import { fullHead, readVerification } from './verification/evidence.mjs';
 import { holdProject, isReadinessWork, prepareProjects, readinessOf, readYolo, settleSwitches, yoloOnProject } from './yolo.mjs';
-import { FLOOR_RULES, floorsOf, RULE_DEFAULTS, rulesOf } from './yolo-rules.mjs';
+import { FLOOR_RULES, floorsOf, projectRulesOf, RULE_DEFAULTS, rulesOf } from './yolo-rules.mjs';
 import { defaultPullGh, mergeOwnPull, pullCandidates, PULLS_OFF, pullSurveyHolds, signedInUser } from './yolo-pulls.mjs';
 
 /**
@@ -56,16 +58,20 @@ const modelWords = {
   unchecked: ({ spec }) => `its model ${specName(spec)} has not been checked at this commit yet`,
 };
 
+const ledgerCache = new Map();
+
 function readJsonLines(file) {
-  if (!existsSync(file)) return [];
-  return readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap(line => {
-    try {
-      return [JSON.parse(line)];
-    } catch {
-      // A line cut short by a crash costs that line and nothing else.
-      return [];
-    }
-  });
+  return readVersioned(ledgerCache, file, () => {
+    if (!existsSync(file)) return [];
+    return readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap(line => {
+      try {
+        return [JSON.parse(line)];
+      } catch {
+        // A line cut short by a crash costs that line and nothing else.
+        return [];
+      }
+    });
+  }, 64);
 }
 
 const asks = (why, setting = null) => ({ why, setting });
@@ -395,25 +401,40 @@ export function landingReasons(root) {
   return new Map([...landable.map(({ slug, item }) => [`${slug}:${item}`, null]), ...leftOut.map(({ slug, item, why }) => [`${slug}:${item}`, why])]);
 }
 
+function askedProjectContext(root, slug) {
+  return readOnce(`askedProject:${root}:${slug}`, () => {
+    const mode = readMode(root);
+    const allRules = readOnce(`yoloAllRules:${root}`, () => rulesOf(root, null, mode));
+    return {
+      on: yoloOnProject(root, slug, mode),
+      project: readProject(root, slug),
+      readiness: readinessOf(root, slug),
+      machines: readMachines(root, slug)?.machines,
+      rules: { ...allRules, ...projectRulesOf(mode, slug) },
+    };
+  });
+}
+
 /** What `whyItAsks` reads of one waiting row, with the models covering it apart, as the pass and YOLO mode's report read it. */
 export function askedOf(root, { yolo, landing, row, item, unit, now = Date.now(), readProperties = readVerification }) {
   const key = `${row.slug}:${row.item}`;
   const properties = fullHead(unit?.sha) ? { head: unit.sha, rows: readProperties(root, row.slug, unit.sha) } : { head: null, rows: [] };
+  const ctx = askedProjectContext(root, row.slug);
   const asked = {
     yolo,
-    on: yoloOnProject(root, row.slug),
-    project: readProject(root, row.slug),
-    readiness: readinessOf(root, row.slug),
+    on: ctx.on,
+    project: ctx.project,
+    readiness: ctx.readiness,
     landable: landing.get(key) === null,
     leftOut: landing.get(key) ?? null,
     row,
     item,
     unit,
-    unmodeled: unmodeledIn(readMachines(root, row.slug)?.machines, unit),
+    unmodeled: unmodeledIn(ctx.machines, unit),
     properties,
     proof: proofWaitOf(root, row.slug, item, unit),
     ownReadiness: isReadinessWork(root, row.slug, item),
-    rules: rulesOf(root, row.slug),
+    rules: ctx.rules,
     now,
   };
   return { asked, models: changeModels(root, row.slug, unit) };

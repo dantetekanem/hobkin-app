@@ -6,7 +6,7 @@ import { turnRunId, turnSchedule } from '../hobkin-ids.mjs';
 import { requestCancel, submitJob } from './coordinator.mjs';
 import { isEnded, poolFolder, readJob, storedJob, writePrivate } from './jobs.mjs';
 import { launchProjectSource } from './launch-placement.mjs';
-import { coordinatorIdentity, pairedCoordinatorId, poolMachines } from './machines.mjs';
+import { coordinatorIdentity, pairedCoordinatorId, poolMachine } from './machines.mjs';
 import { BOUND_CHAT_CALLER, advertises, chatTurnJobId, emptyScope, namedWorkspace } from './placement.mjs';
 import { fingerprint, projectIdentity, wireJob } from './profile-wire.mjs';
 import { CHAT, CHILD, MACHINE_NAME, SHA256, TEST_CHAT, UUID, WORKSPACE_CHAT, tokenHash, validModel, validWorkspaceName } from './protocol.mjs';
@@ -32,7 +32,7 @@ export function checkProjectCheckout(root, home, cwd, revision) {
 
 function checkTarget(root, target, project, capability, bindProject = false) {
   if (!MACHINE_NAME.test(target?.name ?? '') || !UUID.test(target?.workerId ?? '') || !SHA256.test(target?.pairingId ?? '') || typeof target.pairedAt !== 'string') throw Error('Choose the paired worker again.');
-  const machine = poolMachines(root)[target.name];
+  const machine = poolMachine(root, target.name);
   if (!machine || machine.workerId !== target.workerId || machine.pairedAt !== target.pairedAt || machine.pairingId !== target.pairingId || machine.revokedAt) throw Error('That worker pairing changed or was revoked.');
   const named = namedWorkspace({ kind: capability });
   if (!advertises(machine.contact?.facts, capability)) throw Error(`The selected worker does not support ${capability}.`);
@@ -72,11 +72,11 @@ export function chatGrant(root, { cwd, machine, subagentMachine, mode, images, w
     ...(subagentMachine ? { subagentMachine: checkTarget(root, subagentMachine, source.project, CHILD, seal) } : {}) };
 }
 
-export function checkChatGrant(root, { cwd, compute, workspaceGrant }) {
+export function checkChatGrant(root, { cwd, compute, workspaceGrant }, { grantVerified = false } = {}) {
   const { project, revision, machine, subagentMachine, relativeCwd, workspace, thread } = compute;
   if (!compute.coordinator || pairedCoordinatorId(root) !== compute.coordinator) throw Error('The coordinator for this compute grant changed.');
   const kind = workspaceKind(workspace);
-  if ((workspace || workspaceGrant || boundPlainChat(compute)) && (!machine || subagentMachine || workspaceGrant !== workspaceGrantOf(root, cwd, compute))) throw Error('The original worker workspace grant changed. Start a new conversation.');
+  if ((workspace || workspaceGrant || boundPlainChat(compute)) && (!machine || subagentMachine || (!grantVerified && workspaceGrant !== workspaceGrantOf(root, cwd, compute)))) throw Error('The original worker workspace grant changed. Start a new conversation.');
   if (workspace?.source === 'empty') {
     if (!UUID.test(thread) || project !== emptyScope(thread) || revision !== null || relativeCwd !== '.') throw Error('The empty workspace scope changed.');
     checkTarget(root, machine, project, kind);
@@ -124,11 +124,11 @@ const workspaceSpecs = new WeakMap(); // An ordinary pool submission cannot requ
 export const windowWorkspaceSpec = (root, spec) => workspaceSpecs.get(spec) === root;
 const briefFor = (root, { thread, turn }) => join(poolFolder(root), 'chat', thread, `${turn}.txt`);
 
-function checkWorkspaceTurn(root, record, run) {
+function checkWorkspaceTurn(root, record, run, { grantVerified = false } = {}) {
   const move = record?.compute?.move;
   if (move && (record.handoff?.run !== turnRunId(record.id, move.afterTurn + 1) || record.handoff.intent !== move.intent
     || (run?.hobkin?.turn === move.afterTurn + 1 && fingerprint(run.hobkin.asked) !== move.taskHash))) throw Error('The window project approval or its task changed. Nothing was sent.');
-  if ((!record?.compute?.workspace && !boundPlainChat(record?.compute)) || !record.workspaceGrant || run?.workspaceGrant !== record.workspaceGrant || workspaceGrantOf(root, record.cwd, record.compute) !== record.workspaceGrant
+  if ((!record?.compute?.workspace && !boundPlainChat(record?.compute)) || !record.workspaceGrant || run?.workspaceGrant !== record.workspaceGrant || (!grantVerified && workspaceGrantOf(root, record.cwd, record.compute) !== record.workspaceGrant)
     || run.model !== record.compute.binding.model || run.effort !== record.compute.binding.effort || run.harness !== 'pi'
     || !record.compute.machine || record.compute.subagentMachine || run.hobkin?.from || run.hobkin?.id !== record.id || run.hobkin.turn !== record.turns
     || run.id !== turnRunId(record.id, record.turns) || run.id !== record.run || run.poolChatJob !== chatTurnJobId(record.compute.thread, threadTurn(record.compute, record.turns))) {
@@ -168,7 +168,7 @@ export function checkEmptyChatSource(root, record, run) {
 export function checkWorkspaceDispatch(root, job, state) {
   const run = state.runs[job.caller?.run], record = state.hobkins?.[run?.hobkin?.id];
   checkWorkspaceTurn(root, record, run);
-  checkChatGrant(root, record);
+  checkChatGrant(root, record, { grantVerified: true });
   checkChatCheckout(record, run);
   if (record.state !== 'working' || run.status !== 'running' || run.poolChatStopping) throw Error('This window turn is no longer accepting dispatch.');
   if (record.handoff?.run === run.id && resolveRevision(record.cwd, 'HEAD') !== record.compute.revision) throw Error('The approved project revision changed before transfer.');
@@ -211,7 +211,7 @@ export function checkChatStop(root, record, run) {
     || run.harness !== 'pi' || run.poolChatStopping) throw Error('That external turn is no longer working.');
   const profile = profileOf(record.compute, record.turns);
   if (run.poolChatJob !== chatTurnJobId(profile.thread, profile.turn)) throw Error('That external turn changed its pool job.');
-  if (record.workspaceGrant || run.workspaceGrant || record.compute.workspace || boundPlainChat(record.compute)) checkWorkspaceTurn(root, record, run);
+  if (record.workspaceGrant || run.workspaceGrant || record.compute.workspace || boundPlainChat(record.compute)) checkWorkspaceTurn(root, record, run, { grantVerified: Boolean(record.workspaceGrant) });
   const job = readJob(root, run.poolChatJob);
   if (job) {
     checkPrior(root, record, run, profile, job);

@@ -1,5 +1,6 @@
 import { answerDecision, fileDecision, openDecisions } from '../decisions.mjs';
 import { mergeItem, reply, requestReview } from './controls.mjs';
+import { oneRead } from './one-read.mjs';
 import { heldByItsGrade, ratingWords, readyItems, weakEarlierWork } from './reads.mjs';
 import { holdsProject, pileOf, shipFirst } from './ship.mjs';
 import { localDay, readItems, readMode, readProject, retryItem, runnableStates, updateItem, writeMode } from './store.mjs';
@@ -24,11 +25,13 @@ const rowKey = ({ slug, item }) => `${slug}:${item}`;
 const triedKey = ({ slug, item, step, head }) => `${slug}:${item}:${step}:${head}`;
 
 /** Merging a branch brings what it was built on, so earlier work a review held back takes the row's place, for its review, before a yes can land it. */
-function rowToMove(row, rows, units) {
-  if (heldByItsGrade(row)) return row;
+function rowToMove(row, rowsBySlugBranch, units) {
+  if (heldByItsGrade(row)) return { row, weakChecked: false, weak: null };
   const weak = weakEarlierWork(row, units);
-  if (!weak) return row;
-  return rows.find(other => other.slug === row.slug && other.branch === weak.branch) ?? row;
+  if (!weak) return { row, weakChecked: true, weak: null };
+  const earlier = rowsBySlugBranch.get(`${row.slug}\0${weak.branch}`);
+  if (!earlier) return { row, weakChecked: true, weak };
+  return { row: earlier, weakChecked: false, weak: null };
 }
 
 /**
@@ -36,28 +39,48 @@ function rowToMove(row, rows, units) {
  * commit, or brings with it, takes a review, because a review run fixes what it finds and grades the result. Work with no proof, or no commit the
  * survey read, has nothing for a yes to stand on, so no pair brings it.
  */
-function stepOf(row, units) {
+function stepOf(row, units, weakChecked = false, knownWeak = null) {
   if (row.conflict) return 'rebase';
-  if (heldByItsGrade(row) || weakEarlierWork(row, units)) return 'review';
+  if (heldByItsGrade(row) || (weakChecked ? knownWeak : weakEarlierWork(row, units))) return 'review';
   if (!row.head || row.proved === false) return null;
   return 'land';
 }
 
-const moveFrom = (row, units) => ({ row, slug: row.slug, item: row.item, head: row.head, step: stepOf(row, units) });
+const moveFrom = ({ row, weakChecked, weak }, units) => ({
+  row,
+  slug: row.slug,
+  item: row.item,
+  head: row.head,
+  step: stepOf(row, units, weakChecked, weak),
+});
 
 /** The top two from held projects that yes can move. A row a yes already took at this commit stays out, so a review that changed nothing is not paid for twice. */
-function nextMoves(root, rows, pile, { ship = {} }) {
+function nextMoves(root, rows, pile, { ship = {} }, open = openDecisions(root)) {
   const { projects } = readUnmerged(root);
   const unitsOf = ({ slug }) => projects[slug]?.open ?? [];
-  const offered = new Set(openDecisions(root).map(({ key }) => key));
+  const offered = new Set(open.map(({ key }) => key));
   const tried = new Set(ship.tried ?? []);
-  const moves = pile.filter(row => !offered.has(`offer:${rowKey(row)}`))
-    .map(row => rowToMove(row, rows, unitsOf(row)))
-    .map(row => moveFrom(row, unitsOf(row)))
-    .filter(({ step }) => step)
-    .filter(move => !tried.has(triedKey(move)))
-    .filter((move, index, all) => all.findIndex(other => rowKey(other) === rowKey(move)) === index);
-  return moves.slice(0, PAIR_SIZE);
+  const rowsBySlugBranch = new Map();
+  for (const row of rows) {
+    if (row.branch) {
+      const key = `${row.slug}\0${row.branch}`;
+      if (!rowsBySlugBranch.has(key)) rowsBySlugBranch.set(key, row);
+    }
+  }
+  const seen = new Set();
+  const moves = [];
+  for (const candidate of pile) {
+    if (offered.has(`offer:${rowKey(candidate)}`)) continue;
+    const picked = rowToMove(candidate, rowsBySlugBranch, unitsOf(candidate));
+    const move = moveFrom(picked, unitsOf(picked.row));
+    if (!move.step || tried.has(triedKey(move))) continue;
+    const key = rowKey(move);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    moves.push(move);
+    if (moves.length >= PAIR_SIZE) break;
+  }
+  return moves;
 }
 
 function moveLine({ row, step }) {
@@ -98,25 +121,29 @@ function pairDue(root, { pairsAfter, last }, now) {
 }
 
 /** Brings the next two, one decision at a time, and only once the last two have moved. */
-export function bringPair(root, now = Date.now()) {
-  const mode = readMode(root);
-  if (openPair(root) || !pairDue(root, mode.ship ?? {}, now)) return false;
-  const rows = allRows(root);
-  const shipping = shipFirst(rows, mode, now);
-  if (!shipping.holding) return false;
-  const pile = pileOf(rows).filter(({ slug }) => holdsProject(shipping, slug));
-  const moves = nextMoves(root, rows, pile, mode);
-  if (!moves.length) return false;
-  fileDecision(root, pairDecision(moves, Math.max(0, pile.length - moves.length)), now);
-  return true;
+export function bringPair(root, now = Date.now(), { rows: precomputedRows = null } = {}) {
+  return oneRead(() => {
+    const mode = readMode(root);
+    const open = openDecisions(root);
+    if (open.some(({ key }) => key === KEY) || !pairDue(root, mode.ship ?? {}, now)) return false;
+    const rows = precomputedRows ?? allRows(root);
+    const shipping = shipFirst(rows, mode, now);
+    if (!shipping.holding) return false;
+    const pile = pileOf(rows).filter(({ slug }) => holdsProject(shipping, slug));
+    const moves = nextMoves(root, rows, pile, mode, open);
+    if (!moves.length) return false;
+    fileDecision(root, pairDecision(moves, Math.max(0, pile.length - moves.length)), now);
+    return true;
+  });
 }
 
 /** Turning the mode on over the bar is said by whoever turned it on, so only the pair is left to do here. */
 export function fileFirstPair(root, now = Date.now()) {
-  const { holding, line, heldProjects } = shipFirst(allRows(root), readMode(root), now);
+  const { rows, mode } = oneRead(() => ({ rows: allRows(root), mode: readMode(root) }));
+  const { holding, line, heldProjects } = shipFirst(rows, mode, now);
   if (!holding) return null;
   writeShip(root, { said: timeAt(now), saidProjects: heldProjects });
-  bringPair(root, now);
+  bringPair(root, now, { rows });
   return line;
 }
 

@@ -30,10 +30,11 @@ export function agentScheduleCancelHttp(token: string, capture: () => ScheduleCa
     if (!route) return false
     const action = route[1] as ScheduleControlAction
     const status = action === 'cancel' ? 'cancelled' : `${action}-requested`
-    const reply = (status: number, result: object) => {
-      if (!response.writableEnded && !response.destroyed) response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'connection': 'close' }).end(JSON.stringify(result))
+    const replyJson = (status: number, json: string) => {
+      if (!response.writableEnded && !response.destroyed) response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'connection': 'close' }).end(json)
       return true
     }
+    const reply = (status: number, result: object) => replyJson(status, JSON.stringify(result))
     const refuse = (status: number, code: string) => reply(status, { ok: false, code })
     const { localPort, remoteAddress } = request.socket
     if (request.headers.origin !== undefined || (remoteAddress !== '127.0.0.1' && remoteAddress !== '::ffff:127.0.0.1') || (request.headers.host !== `127.0.0.1:${localPort}` && request.headers.host !== `localhost:${localPort}`)) return refuse(403, 'forbidden')
@@ -81,9 +82,9 @@ export function agentScheduleCancelHttp(token: string, capture: () => ScheduleCa
           if (!current()) return refuse(409, 'stale')
           const result = target.cancel(current)
           if (result !== status) return refuse(result === 'stale' ? 409 : 503, result === 'stale' ? 'stale' : 'indeterminate')
-          const receipt = { ok: true, status, owner, id, home: seat.home }
-          if (JSON.stringify(receipt).includes(token)) return refuse(503, 'indeterminate')
-          return reply(200, receipt)
+          const json = JSON.stringify({ ok: true, status, owner, id, home: seat.home })
+          if (json.includes(token)) return refuse(503, 'indeterminate')
+          return replyJson(200, json)
         } finally { busy.delete(key) }
       }
       void apply().catch(() => refuse(503, 'indeterminate'))

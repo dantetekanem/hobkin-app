@@ -1,4 +1,4 @@
-import type { McpAdmittedTool, McpObservationFreshness, McpObservedState, McpOperatorCheckResult, McpOperatorObservation } from './integrations.ts'
+import { operatorReadGeneration, type McpAdmittedTool, type McpObservationFreshness, type McpObservedState, type McpOperatorCheckResult, type McpOperatorObservation } from './integrations.ts'
 
 export interface McpOperatorSeat { home: string; root: string; epoch: string }
 export type McpOperatorRequest =
@@ -93,7 +93,8 @@ export class McpOperator {
       if ('name' in request && rows.length !== 1) return mcpFailure('not-found')
       if (request.action === 'enable' || request.action === 'disable' || request.action === 'remove') {
         if (!this.options.mutate) return mcpFailure('unavailable', 'Pi’s current writer cannot verify exact concurrent changes. Use Pi’s own MCP manager and refresh here.')
-        const gen = await this.options.mutate.generation(request.name)
+        const attached = operatorReadGeneration(observed, request.name)
+        const gen = attached !== undefined ? attached : await this.options.mutate.generation(request.name)
         if (!gen) return mcpFailure('stale')
         if (request.preview) {
           return {

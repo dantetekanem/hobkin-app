@@ -10,7 +10,7 @@
  * in the project's folder. Exit 0: passed, 1: failed, 3: this area's check is running already.
  */
 import { execFile, spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -109,22 +109,32 @@ async function moveTo(tree, head) {
 /** Runs one command in the worktree, its output to the log, and answers its exit code. */
 function runCommand(command, tree, log) {
   return new Promise(resolve => {
-    appendFileSync(log, `$ ${command}\n`);
+    const fd = openSync(log, 'a');
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      closeSync(fd);
+    };
+    writeSync(fd, `$ ${command}\n`);
     const child = spawn('/bin/sh', ['-c', command], { cwd: tree, env: { ...env, CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
     const timer = setTimeout(() => child.kill('SIGKILL'), COMMAND_MS);
-    for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => appendFileSync(log, chunk));
-    child.on('close', code => {
+    for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { if (!closed) writeSync(fd, chunk); });
+    const done = code => {
       clearTimeout(timer);
+      close();
       resolve(code ?? 1);
-    });
+    };
+    child.on('error', () => done(1));
+    child.on('close', done);
   });
 }
 
 const tailOf = log => readFileSync(log, 'utf8').trimEnd().split('\n').slice(-TAIL_LINES).join('\n');
 
 /** The area's commits since `since`, newest first: those whose Packet trailer is one of its packets, or its leader. */
-async function areaCommits(area, since, head) {
-  const ids = new Set(queueOf(area).map(packet => packet.id));
+async function areaCommits(area, since, head, queue = queueOf(area)) {
+  const ids = new Set(queue.map(packet => packet.id));
   const listed = await git(['log', '--format=%H%x1f%(trailers:key=Packet,valueonly,separator=%x1e)', `${since}..${head}`]);
   return listed.split('\n').filter(Boolean).map(line => {
     const [commit, packet] = line.split('\x1f');
@@ -133,11 +143,17 @@ async function areaCommits(area, since, head) {
 }
 
 /** The fix packet a failure files: the newest packet that landed since the last pass is the likeliest to have brought it. */
-function fileFix(area, command, head, brought) {
-  const queue = queueOf(area);
-  const packets = brought.map(({ packet }) => queue.filter(each => each.id === packet).at(-1)).filter(Boolean);
-  const newest = brought.find(({ packet }) => queue.some(each => each.id === packet));
-  const number = queue.filter(each => each.id.startsWith(`${area}-fix-`)).length + 1;
+function fileFix(area, command, head, brought, queue = queueOf(area)) {
+  const latestById = new Map();
+  let fixCount = 0;
+  const fixPrefix = `${area}-fix-`;
+  for (const each of queue) {
+    latestById.set(each.id, each);
+    if (each.id.startsWith(fixPrefix)) fixCount += 1;
+  }
+  const packets = brought.map(({ packet }) => latestById.get(packet)).filter(Boolean);
+  const newest = brought.find(({ packet }) => latestById.has(packet));
+  const number = fixCount + 1;
   const fix = {
     id: `${area}-fix-${number}`,
     step: packets[0]?.step ?? null,
@@ -174,9 +190,15 @@ async function main() {
   try {
     const head = await git(['rev-parse', '--verify', `refs/heads/${branch}^{commit}`]);
     const last = readJson(`${trails(area)}/status.json`, {}).checked;
-    if (last?.head && !(await areaCommits(area, last.head, head)).length) {
-      process.stdout.write(`Nothing new in ${area} since ${short(last.head)}, which ${last.passed ? 'passed' : 'failed'}.\n`);
-      return last.passed ? 0 : 1;
+    let queue = null;
+    let recentCommits = null;
+    if (last?.head) {
+      queue = queueOf(area);
+      recentCommits = await areaCommits(area, last.head, head, queue);
+      if (!recentCommits.length) {
+        process.stdout.write(`Nothing new in ${area} since ${short(last.head)}, which ${last.passed ? 'passed' : 'failed'}.\n`);
+        return last.passed ? 0 : 1;
+      }
     }
     if (!commands.length) {
       process.stdout.write(`The plan names no checks for ${area}, so nothing ran.\n`);
@@ -210,7 +232,9 @@ async function main() {
         process.stdout.write(`${area} passed on ${short(head)}: ${commands.join('; ')}.\n`);
         return 0;
       }
-      const fix = fileFix(area, failed.command, head, await areaCommits(area, last?.head ?? base, head));
+      const activeQueue = queue ?? queueOf(area);
+      const brought = recentCommits ?? await areaCommits(area, base, head, activeQueue);
+      const fix = fileFix(area, failed.command, head, brought, activeQueue);
       process.stdout.write(`${area} failed at ${failed.command} on ${short(head)}. Filed ${fix.id} in the queue. The log is ${log}, and it ends:\n${failed.tail}\n`);
       return 1;
     } finally {

@@ -305,6 +305,7 @@ export function openPulse(file, { now = Date.now } = {}) {
   let kept = '';
   const tops = new Map();
   const labels = new Map();
+  const versionsByDir = new Map();
   const defaults = new Map();
   let models = null;
   let machines = {};
@@ -423,8 +424,17 @@ export function openPulse(file, { now = Date.now } = {}) {
 
   /** A language as the project's own files name it, read once for each language in each folder. */
   const labelIn = top => (path, language) => {
-    const key = `${top}\0${language}\0${dirname(path)}`;
-    if (!labels.has(key)) labels.set(key, languageLabel(language, versionsFor(path, named => textOf(join(top, named)))));
+    const dir = dirname(path);
+    const key = `${top}\0${language}\0${dir}`;
+    if (!labels.has(key)) {
+      const dirKey = `${top}\0${dir}`;
+      let versions = versionsByDir.get(dirKey);
+      if (!versions) {
+        versions = versionsFor(path, named => textOf(join(top, named)));
+        versionsByDir.set(dirKey, versions);
+      }
+      labels.set(key, languageLabel(language, versions));
+    }
     return labels.get(key);
   };
 

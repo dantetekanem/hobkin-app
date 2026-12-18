@@ -119,31 +119,20 @@ function keptDecision(decision, head) {
   };
 }
 
-/** Refuses a review hobkin could not stand behind, saying which part is wrong. */
-export function assertReview(review) {
+function normalizeReview(review) {
   const { kind, scores, head, missing, decision, rate } = review ?? {};
   if (!KINDS.includes(kind)) throw Error(`A review's kind must be one of: ${KINDS.join(', ')}`);
   if (!COMMIT.test(head ?? '')) throw Error('A review needs head, the full commit it read, as git rev-parse HEAD prints it.');
   if (rate !== undefined) throw Error('A review sends no rate: hobkin works it out from the scores.');
+  const kept = {};
   for (const criterion of CRITERIA) {
     const { score, evidence, facts } = scores?.[criterion] ?? {};
     if (!isScore(score)) throw Error(`${criterion} needs a whole score from 1 to 10.`);
     if (!isOneLine(evidence)) throw Error(`${criterion} needs one line of evidence, at most ${LONGEST_LINE} characters.`);
-    if (facts !== undefined) keptLineList(facts, `${criterion} facts`, MAX_FACTS);
+    const keptFacts = facts !== undefined ? keptLineList(facts, `${criterion} facts`, MAX_FACTS) : [];
+    kept[criterion] = { score, evidence: evidence.trim(), ...(keptFacts.length ? { facts: keptFacts } : {}) };
   }
   if (missing !== undefined && !isOneLine(missing)) throw Error('missing is one line saying what proof is still wanted, or left out.');
-  if (decision !== undefined) keptDecision(decision, head);
-}
-
-/** A review as hobkin keeps it: only what it asked for, checked. */
-export function keptReview(review) {
-  assertReview(review);
-  const { kind, scores, head, missing, decision } = review;
-  const kept = Object.fromEntries(CRITERIA.map(criterion => {
-    const { score, evidence, facts } = scores[criterion];
-    const keptFacts = facts !== undefined ? keptLineList(facts, `${criterion} facts`, MAX_FACTS) : [];
-    return [criterion, { score, evidence: evidence.trim(), ...(keptFacts.length ? { facts: keptFacts } : {}) }];
-  }));
   const keptDec = decision !== undefined ? keptDecision(decision, head) : null;
   return {
     kind,
@@ -152,6 +141,16 @@ export function keptReview(review) {
     ...(missing ? { missing: missing.trim() } : {}),
     ...(keptDec ? { decision: keptDec } : {}),
   };
+}
+
+/** Refuses a review hobkin could not stand behind, saying which part is wrong. */
+export function assertReview(review) {
+  normalizeReview(review);
+}
+
+/** A review as hobkin keeps it: only what it asked for, checked. */
+export function keptReview(review) {
+  return normalizeReview(review);
 }
 
 /** The average of the five, cut to one decimal and never rounded up. */

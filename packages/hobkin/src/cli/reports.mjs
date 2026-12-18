@@ -1,7 +1,7 @@
 import fs, { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { copyJson, deepFreeze } from './file-version.mjs';
+import { copyJson, deepFreeze, readVersioned } from './file-version.mjs';
 import { crashedInCodeTool } from './code-tool-crash.mjs';
 import { routineFailureLine } from './routine-failure.mjs';
 
@@ -360,18 +360,22 @@ export function dropReport(root, id) {
 }
 
 const deletedPath = root => join(root, 'runtime', 'deleted-reports.json');
+const deletedCache = new Map();
 
 /** Deleted report IDs hide reports from every inventory source; run receipts stay to prevent replays. */
 export function deletedReportIds(root) {
   const file = deletedPath(root);
-  const stat = statOrMissing(file);
-  if (!stat) return new Set();
-  if (!stat.isFile() || (stat.mode & 0o077) || stat.size > 16777216) throw Error('Deleted reports must be a private bounded regular file.');
-  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (saved?.version !== 1 || !Array.isArray(saved.ids) || saved.ids.some(id => typeof id !== 'string' || !id)) {
-    throw Error('Invalid deleted report list.');
-  }
-  return new Set(saved.ids);
+  const ids = readVersioned(deletedCache, file, () => {
+    const stat = statOrMissing(file);
+    if (!stat) return [];
+    if (!stat.isFile() || (stat.mode & 0o077) || stat.size > 16777216) throw Error('Deleted reports must be a private bounded regular file.');
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (saved?.version !== 1 || !Array.isArray(saved.ids) || saved.ids.some(id => typeof id !== 'string' || !id)) {
+      throw Error('Invalid deleted report list.');
+    }
+    return saved.ids;
+  }, 64);
+  return new Set(ids);
 }
 
 export function deleteReports(root, ids) {

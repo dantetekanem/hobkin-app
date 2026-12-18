@@ -43,15 +43,16 @@ function formatRoutine(row, now) {
 
 function upcoming(rows, days, now) {
   const end = now + days * DAY_MS;
-  const dates = row => Date.parse(row.nextOccurrence ?? '');
-  return rows.filter(row => {
-    const at = dates(row);
+  const matched = [];
+  for (const row of rows) {
+    const at = Date.parse(row.nextOccurrence ?? '');
     // The store's canonical next occurrence can be due or overdue; don't hide it.
-    return row.state !== 'scheduled' || !Number.isFinite(at) || at <= end;
-  }).toSorted((a, b) => {
-    const at = row => row.state === 'scheduled' && Number.isFinite(dates(row)) ? dates(row) : Infinity;
-    return at(a) - at(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-  });
+    if (row.state !== 'scheduled' || !Number.isFinite(at) || at <= end) {
+      matched.push({ row, sortKey: row.state === 'scheduled' && Number.isFinite(at) ? at : Infinity });
+    }
+  }
+  matched.sort((a, b) => a.sortKey - b.sortKey || (a.row.id < b.row.id ? -1 : a.row.id > b.row.id ? 1 : 0));
+  return matched.map(entry => entry.row);
 }
 
 /** Read the public projection only; do not start a routine or ask for a report to be generated. */

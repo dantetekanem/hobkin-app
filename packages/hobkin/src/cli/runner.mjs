@@ -3,6 +3,7 @@ import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { copyJson } from './file-version.mjs';
 import { hobkinCommand } from './work/chat.mjs';
 import { changeSchedule, loadSchedules, scheduleDate, scheduleTimes } from './schedules.mjs';
 import { runHarness as defaultRunHarness } from './harnesses.mjs';
@@ -135,10 +136,11 @@ export function dueOccurrence(schedule, now = new Date(), { notBefore = null, ru
   if (!matchesDate(schedule, today)) return null;
   const localTime = `${String(today.hour).padStart(2, '0')}:${String(today.minute).padStart(2, '0')}`;
   if (!once && schedule.window && localTime > schedule.window.end) return null;
+  const notBeforeMs = notBefore == null ? null : Date.parse(notBefore);
   for (const at of scheduleTimes(schedule).reverse()) {
     const occurrence = occurrenceAt(schedule, formatter, today, at);
     if (!occurrence || Date.parse(occurrence.scheduledAt) > instant) continue;
-    return notBefore != null && Date.parse(occurrence.scheduledAt) <= Date.parse(notBefore) ? null : occurrence;
+    return notBeforeMs != null && Date.parse(occurrence.scheduledAt) <= notBeforeMs ? null : occurrence;
   }
   return null;
 }
@@ -146,8 +148,13 @@ export function dueOccurrence(schedule, now = new Date(), { notBefore = null, ru
 export function nextOccurrence(schedule, now = new Date(), { runs = [], notBefore = null } = {}) {
   if (!schedule.enabled) return null;
   if (schedule.cadence === 'annual') return occasions(schedule, new Date(now).getTime(), runs, notBefore, 10)[0] ?? null;
-  const admitted = occurrence => runs.some(run => run.id === occurrence.id
-    || (run.scheduleId === schedule.id && run.scheduledAt === occurrence.scheduledAt));
+  const admittedIds = new Set();
+  const admittedTimes = new Set();
+  for (const run of runs) {
+    admittedIds.add(run.id);
+    if (run.scheduleId === schedule.id) admittedTimes.add(run.scheduledAt);
+  }
+  const admitted = occurrence => admittedIds.has(occurrence.id) || admittedTimes.has(occurrence.scheduledAt);
   const due = dueOccurrence(schedule, now, { notBefore });
   if (due && !admitted(due)) return due;
   const boundary = Math.max(new Date(now).getTime(), notBefore == null ? 0 : Date.parse(notBefore));
@@ -155,13 +162,15 @@ export function nextOccurrence(schedule, now = new Date(), { runs = [], notBefor
   const today = clockAt(schedule.timezone, formatter, boundary);
   const midnight = Date.UTC(today.year, today.month - 1, today.day);
   const once = schedule.cadence === 'once';
+  const onceDate = once ? scheduleDate(schedule.date) : null;
+  const times = scheduleTimes(schedule);
   // Two months cover the longest gap between valid monthly dates (for example, the 31st).
   for (let offset = 0; offset <= (once ? 0 : 62); offset++) {
     const day = new Date(midnight + offset * 86400000);
-    const date = once ? scheduleDate(schedule.date)
+    const date = once ? onceDate
       : { year: day.getUTCFullYear(), month: day.getUTCMonth() + 1, day: day.getUTCDate() };
     if (!matchesDate(schedule, date)) continue;
-    for (const at of scheduleTimes(schedule)) {
+    for (const at of times) {
       const occurrence = occurrenceAt(schedule, formatter, date, at);
       if (occurrence && Date.parse(occurrence.scheduledAt) > boundary && !admitted(occurrence)) return occurrence;
     }
@@ -311,7 +320,7 @@ export class HobkinRunner {
     // Every run whole, results and all, is read only for a routine that is due and has not run: its hold and its start
     // weigh them. Read once a tick, as before, so every routine in it sees the same runs.
     let whole = null;
-    const wholeState = async () => (whole ??= await this.runtime.state());
+    const wholeState = async () => (whole ??= await this.readDoc());
     for (const schedule of this.loaded.schedules) {
       if (this.stopped) break;
       if (schedule.cadence === 'compatibility') {
@@ -370,9 +379,14 @@ export class HobkinRunner {
     }
   }
 
+  /** The committed runtime document when available (read-only), falling back to state() on mock runtimes. */
+  readDoc() {
+    return typeof this.runtime.document === 'function' ? this.runtime.document() : this.runtime.state();
+  }
+
   /** Every run, to count and match them: the runtime's index, or the whole state from a runtime without one. */
   runIndex() {
-    return typeof this.runtime.runIndex === 'function' ? this.runtime.runIndex() : this.runtime.state();
+    return typeof this.runtime.runIndex === 'function' ? this.runtime.runIndex() : this.readDoc();
   }
 
   /**
@@ -442,7 +456,7 @@ export class HobkinRunner {
       const schedule = native.find(item => item.id === scheduleId);
       if (!schedule) throw Error('Unknown exact native routine ID; list candidates first.');
       const id = `once:${createHash('sha256').update(requestId).digest('hex')}`;
-      const state = await this.runtime.state();
+      const state = await this.readDoc();
       if (state.runs[id]) {
         if (state.runs[id].scheduleId !== scheduleId) throw Error('Request ID already belongs to another routine.');
         return { id, status: state.runs[id].status, replay: true };
@@ -473,7 +487,7 @@ export class HobkinRunner {
     return this.serialize(async () => {
       if (this.stopped) throw Error('Runner has stopped');
       if (Object.hasOwn(change, 'delete')) {
-        const state = await this.runtime.state();
+        const state = await this.readDoc();
         if (Object.values(state.runs).some(run => run.scheduleId === scheduleId && run.status === 'running')
           || [...this.jobs.keys()].some(id => state.runs[id]?.scheduleId === scheduleId)) throw Error('Routine is already running.');
       }
@@ -501,7 +515,7 @@ export class HobkinRunner {
       const workflow = this.loaded.schedules.find(item => item.integration && item.id === id);
       if (!workflow) throw Error('Unknown workflow.');
       if (!workflow.enabled) throw Error('That workflow is turned off.');
-      const state = await this.runtime.state();
+      const state = await this.readDoc();
       if (this.scheduledJobCount(state) >= this.config.concurrency) throw Error('Background capacity is full.');
       if (verify && !verify(workflow)) throw Error('Workflow handoff is stale.');
       const run = `once:${createHash('sha256').update(randomUUID()).digest('hex')}`;
@@ -533,7 +547,7 @@ export class HobkinRunner {
   startConfirmed(schedule, occurrence, options = {}) {
     return this.serialize(async () => {
       if (this.stopped) throw Error('Runner has stopped');
-      const state = await this.runtime.state();
+      const state = await this.readDoc();
       if (state.runs[occurrence.id] || this.jobs.has(occurrence.id)) return null;
       return this.startNative(schedule, occurrence, state, undefined, undefined, options);
     });
@@ -708,36 +722,57 @@ export class HobkinRunner {
 
   /** `given` is a copy of the state the caller just read, which this reads and never changes. Without one it reads its own. */
   async snapshot(given = null) {
-    const state = given ?? await this.runtime.state();
+    const state = given ?? await this.readDoc();
     const runs = Object.values(state.runs);
-    const reports = runs
-      .filter(run => run.kind === 'background' && run.result?.text && !isQuietRun(run) && run.status !== 'no_change')
-      .map(run => ({
-        id: run.id,
-        title: run.title,
-        status: run.status,
-        text: run.result.text,
-        scheduledAt: run.scheduledAt,
-        finishedAt: run.finishedAt,
-      }));
+    const reports = [];
+    const byRoutine = new Map();
+    for (const run of runs) {
+      let list = byRoutine.get(run.scheduleId);
+      if (!list) { list = []; byRoutine.set(run.scheduleId, list); }
+      list.push(run);
+      if (run.kind === 'background' && run.result?.text && !isQuietRun(run) && run.status !== 'no_change') {
+        reports.push({
+          id: run.id,
+          title: run.title,
+          status: run.status,
+          text: run.result.text,
+          scheduledAt: run.scheduledAt,
+          finishedAt: run.finishedAt,
+        });
+      }
+    }
     const now = new Date(this.now());
-    // Each routine's runs, in one pass over every run, in the order they were listed.
-    const byRoutine = runsOfRoutines({ runs: state.runs });
-    const runsOf = schedule => [...(byRoutine.get(schedule.id) ?? [])];
-    const stillToCome = schedule => !isFinishedOnce(schedule, runsOf(schedule), now, notBeforeFor(schedule, this.config));
-    const schedules = this.loaded.schedules.filter(stillToCome).map(schedule => {
-      const related = runsOf(schedule);
+    const nowMs = now.getTime();
+    const errorPaths = new Set(this.loaded.errors.map(error => error.path));
+    const emptyRuns = [];
+    const schedules = [];
+    let onceCount = 0;
+    for (const schedule of this.loaded.schedules) {
+      const related = byRoutine.get(schedule.id) ?? emptyRuns;
+      const notBefore = notBeforeFor(schedule, this.config);
+      const isRunning = related.some(run => run.status === 'running');
+      let hasOnceNext = false;
+      let onceNext = null;
+      if (schedule.cadence === 'once' && schedule.enabled && !isRunning) {
+        onceNext = nextOccurrence(schedule, now, { runs: related, notBefore });
+        hasOnceNext = true;
+        if (!onceNext) {
+          const latest = dueOccurrence(schedule, now, { notBefore });
+          if (latest && related.some(run => run.scheduledAt === latest.scheduledAt)) continue;
+        }
+      }
+      if (schedule.cadence === 'once') onceCount += 1;
       let nextRun = { state: 'paused', at: null };
       if (schedule.enabled) {
-        if (this.loaded.errors.some(error => error.path === schedule.path)) {
+        if (errorPaths.has(schedule.path)) {
           nextRun = { state: 'blocked', at: null };
         } else if (schedule.integration && !hasSchedule(schedule)) {
           // A workflow with no schedule runs only when its integration starts it.
-          nextRun = { state: related.some(run => run.status === 'running') ? 'running' : 'unscheduled', at: null };
-        } else if (related.some(run => run.status === 'running')) {
+          nextRun = { state: isRunning ? 'running' : 'unscheduled', at: null };
+        } else if (isRunning) {
           // A recurring check's next slot still counts as upcoming work while this run finishes.
           const next = schedule.cadence === 'compatibility' ? null
-            : nextOccurrence(schedule, now, { runs: related, notBefore: notBeforeFor(schedule, this.config) });
+            : nextOccurrence(schedule, now, { runs: related, notBefore });
           nextRun = { state: 'running', at: next?.scheduledAt ?? null, ...(next?.occasion ? { occasion: next.occasion } : {}) };
         } else if (schedule.cadence === 'compatibility') {
           const last = related.toSorted((a, b) => (b.finishedAt ?? '').localeCompare(a.finishedAt ?? ''))[0];
@@ -747,7 +782,7 @@ export class HobkinRunner {
             nextRun = { state: 'blocked', at: null, reason: 'interrupted_attempt' };
           } else if (related.some(run => !run.result?.compatibilityTask)) {
             nextRun = { state: 'blocked', at: null, reason: 'missing_final_receipt' };
-          } else if (task.expiresAt && Date.parse(task.expiresAt) <= now.getTime()) {
+          } else if (task.expiresAt && Date.parse(task.expiresAt) <= nowMs) {
             nextRun = { state: 'expired', at: null };
           } else if (['completed', 'failed', 'cancelled'].includes(task.status)) {
             nextRun = { state: task.status, at: null };
@@ -759,8 +794,12 @@ export class HobkinRunner {
             nextRun = { state: 'pending', at: null, reason: 'awaiting_scheduler' };
           }
         } else {
-          const hold = checkHold(schedule, related, now.getTime());
-          const next = nextOccurrence(schedule, hold?.until ?? now, { runs: related, notBefore: notBeforeFor(schedule, this.config) });
+          const hold = checkHold(schedule, related, nowMs);
+          const next = hold
+            ? nextOccurrence(schedule, hold.until, { runs: related, notBefore })
+            : hasOnceNext
+            ? onceNext
+            : nextOccurrence(schedule, now, { runs: related, notBefore });
           if (hold) {
             const resumesAt = next && Date.parse(next.scheduledAt) > Date.parse(hold.until) ? next.scheduledAt : hold.until;
             nextRun = { state: 'held', at: resumesAt, reason: hold.reason, holdId: holdStart(schedule, related).id, ...(schedule.cadence === 'annual' ? { until: hold.until, occasion: next?.occasion } : {}) };
@@ -775,11 +814,11 @@ export class HobkinRunner {
       }
       if (schedule.cadence === 'annual' && schedule.enabled) {
         // The detail shows the next two months. A full year of notice may put a January occasion two year numbers ahead.
-        const end = now.getTime() + 64 * 86400000;
-        const slots = occasions(schedule, now.getTime(), related, notBeforeFor(schedule, this.config), 2);
+        const end = nowMs + 64 * 86400000;
+        const slots = occasions(schedule, nowMs, related, notBefore, 2);
         nextRun.calendar = slots.filter(slot => {
           const at = Date.parse(slot.scheduledAt);
-          return at > now.getTime() && at <= end;
+          return at > nowMs && at <= end;
         });
       }
       const latestFinished = related
@@ -798,16 +837,17 @@ export class HobkinRunner {
           || (isQuietRun(latestFinished) ? 'Nothing new.' : ''),
         ).trim().slice(0, 200),
       } : null;
-      return { ...structuredClone(schedule), nextRun, ...(lastRun ? { lastRun } : {}) };
-    });
-    const counts = { ...this.loaded.counts, once: schedules.filter(schedule => schedule.cadence === 'once').length };
-    return { ...structuredClone(this.loaded), counts, schedules, runs, reports, lastTick: this.lastTick ?? state.lastTick, error: this.lastError };
+      schedules.push({ ...structuredClone(schedule), nextRun, ...(lastRun ? { lastRun } : {}) });
+    }
+    const counts = { ...this.loaded.counts, once: onceCount };
+    const { schedules: _schedules, counts: _counts, ...restLoaded } = this.loaded;
+    return { ...structuredClone(restLoaded), counts, schedules, runs, reports, lastTick: this.lastTick ?? state.lastTick, error: this.lastError };
   }
 
   /** Stops one running scheduled job this runner owns; its schedule file stays unchanged. */
   async kill(runId, stop = {}) {
     if (!this.jobs.has(runId)) return false;
-    const run = (await this.runtime.state()).runs[runId];
+    const run = (await this.readDoc()).runs[runId];
     if (run?.status !== 'running') return false;
     // A cancelled compatibility attempt finishes interrupted, so it still requires explicit reconciliation.
     return (await this.runtime.cancel(runId, stop)) !== false;
@@ -855,7 +895,7 @@ export class HobkinRunner {
     const inbox = this.inboxes.get(run.id);
     if (bound && inbox !== bound.inbox) throw staleChat();
     const send = await inbox.promise;
-    const current = (await this.runtime.state()).runs[run.id];
+    const current = (await this.readDoc()).runs[run.id];
     if (bound) {
       bound.check();
       if (current?.harnessId !== bound.harnessId || current?.status !== 'running' || (bound.durableId ? current.hobkin?.id !== bound.durableId : current.hobkin)) throw staleChat();
@@ -953,7 +993,7 @@ export class HobkinRunner {
 
   /** What the user added to a run while it worked, as its record keeps it, for the run's page. None for a run hobkin does not know. */
   async notesOf(runId) {
-    return (await this.runtime.state()).runs[runId]?.notes ?? [];
+    return copyJson((await this.readDoc()).runs[runId]?.notes ?? []);
   }
 
   /** A note's receipt goes on its run's record as well, so it still reads as read once hobkin has let its own go. Nothing waits for it. */
@@ -969,7 +1009,7 @@ export class HobkinRunner {
    * (`hobkins.mjs`), never the main agent's tool.
    */
   async reachableRuns(durable) {
-    const runs = Object.values((await this.runtime.state()).runs);
+    const runs = Object.values((await this.readDoc()).runs);
     return runs.filter(run => run.status === 'running' && this.inboxes.has(run.id) && (durable || !run.hobkin));
   }
 

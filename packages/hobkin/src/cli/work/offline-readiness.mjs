@@ -3,7 +3,7 @@ import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveDataRoot } from '../migration/admission.mjs';
 import { READY_KEY } from './yolo-parts.mjs';
-import { chosenProjects, paths, readItems, readJson, readMode } from './store.mjs';
+import { chosenProjects, paths, readItems, readKeptJson, readMode } from './store.mjs';
 
 // Only a live owner process holds a receipt. A file or a worker's module instance grants nothing.
 const receipts = new Map();
@@ -17,15 +17,16 @@ function binding(checkout, owner, slug) {
   if (!project || realpathSync(project.path) !== checkout) throw Error('Not the running development checkout.');
   const item = readItems(root, slug).find(item => item.key === READY_KEY);
   if (item?.state !== 'open') throw Error('An open readiness item is required.');
-  if (readJson(join(paths(root, slug).directory, 'yolo.json'), null)?.held) throw Error('A regression holds this project.');
+  if (readKeptJson(join(paths(root, slug).directory, 'yolo.json'), null)?.held) throw Error('A regression holds this project.');
   const git = (...args) => execFileSync('/usr/bin/git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', ...args], {
     cwd: checkout, encoding: 'utf8', timeout: 10000, env: { PATH: '/usr/bin:/bin', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
   }).trim();
   const branch = git('symbolic-ref', '--short', 'HEAD');
   if (git('symbolic-ref', 'refs/remotes/origin/HEAD') !== `refs/remotes/origin/${branch}`
-      || realpathSync(git('rev-parse', '--show-toplevel')) !== checkout
       || git('status', '--porcelain=v1', '--untracked-files=normal')) throw Error('A clean default branch is required.');
-  return { seat, root, projectPath: checkout, slug, item: item.id, branch, head: git('rev-parse', 'HEAD'), fallback: git('rev-parse', '@{upstream}') };
+  const [top, head, fallback] = git('rev-parse', '--show-toplevel', 'HEAD', '@{upstream}').split('\n');
+  if (!top || !head || !fallback || realpathSync(top) !== checkout) throw Error('A clean default branch is required.');
+  return { seat, root, projectPath: checkout, slug, item: item.id, branch, head, fallback };
 }
 
 /** Constructed by the window's owner seat, never from a worker report. The verifier receives no home or credentials. */

@@ -30,13 +30,18 @@ function running(pid) {
   }
 }
 
-/** The current live lock identity, for retained observations of a particular process. */
-export function liveHomeLock(directory) {
+/** The verified live lock-holder record, or null when no live process owns the current lock. */
+export function readLiveHomeLock(directory) {
   try {
     const holder = JSON.parse(readFileSync(holderPath(directory), 'utf8'));
-    return typeof holder.lock === 'string' && holder.lock === lockNow(directory)
-      && Number.isSafeInteger(holder.pid) && holder.pid > 0 && running(holder.pid) ? holder.lock : null;
+    return holder && typeof holder.lock === 'string' && holder.lock === lockNow(directory)
+      && Number.isSafeInteger(holder.pid) && holder.pid > 0 && running(holder.pid) ? holder : null;
   } catch { return null; }
+}
+
+/** The current live lock identity, for retained observations of a particular process. */
+export function liveHomeLock(directory) {
+  return readLiveHomeLock(directory)?.lock ?? null;
 }
 
 /** The lock is there, and the process that wrote it down as its own no longer runs. */
@@ -53,36 +58,18 @@ export function lockHolderGone(directory) {
 
 /** Only the host holding this home's current lock can advertise support. A stale receipt after close is not enough. */
 export function supportsClaudeSessionPins(directory) {
-  try {
-    const holder = JSON.parse(readFileSync(holderPath(directory), 'utf8'));
-    return (holder.claudeSessionPins === true || holder.sessionEnginePins === true)
-      && typeof holder.lock === 'string' && holder.lock === lockNow(directory)
-      && Number.isSafeInteger(holder.pid) && holder.pid > 0 && running(holder.pid);
-  } catch {
-    return false;
-  }
+  const holder = readLiveHomeLock(directory);
+  return Boolean(holder && (holder.claudeSessionPins === true || holder.sessionEnginePins === true));
 }
 
 /** Only a host holding this home's current lock with Antigravity & durable engine pin support advertises this capability. */
 export function supportsSessionEnginePins(directory) {
-  try {
-    const holder = JSON.parse(readFileSync(holderPath(directory), 'utf8'));
-    return holder.sessionEnginePins === true && typeof holder.lock === 'string' && holder.lock === lockNow(directory)
-      && Number.isSafeInteger(holder.pid) && holder.pid > 0 && running(holder.pid);
-  } catch {
-    return false;
-  }
+  return readLiveHomeLock(directory)?.sessionEnginePins === true;
 }
 
 /** Only a host holding this home's current lock with per-job Pi effort override support advertises this capability. */
 export function supportsSessionEffortOverrides(directory) {
-  try {
-    const holder = JSON.parse(readFileSync(holderPath(directory), 'utf8'));
-    return holder.sessionEffortOverrides === true && typeof holder.lock === 'string' && holder.lock === lockNow(directory)
-      && Number.isSafeInteger(holder.pid) && holder.pid > 0 && running(holder.pid);
-  } catch {
-    return false;
-  }
+  return readLiveHomeLock(directory)?.sessionEffortOverrides === true;
 }
 
 /** Takes the lock on `directory` and returns its release, or fails with `LOCKED` while another process holds it. */

@@ -144,11 +144,15 @@ export function decodeThemeHistory(text: string): ThemeHistory {
     throw Error('Not a kept themes file of version 1.')
   }
   const themes: KeptTheme[] = []
+  const seen = new Set<string>()
   for (const value of file.themes) {
+    if (themes.length >= KEPT_THEMES_MAX) break
     const theme = decodeTheme(value)
-    if (theme && !themes.some(({ id }) => id === theme.id)) themes.push(theme)
+    if (theme && !seen.has(theme.id)) {
+      seen.add(theme.id)
+      themes.push(theme)
+    }
   }
-  const kept = themes.slice(0, KEPT_THEMES_MAX)
-  const worn = typeof file.worn === 'string' && kept.some(({ id }) => id === file.worn) ? file.worn : null
-  return { worn, themes: kept }
+  const worn = typeof file.worn === 'string' && seen.has(file.worn) ? file.worn : null
+  return { worn, themes }
 }

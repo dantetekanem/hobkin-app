@@ -4,7 +4,7 @@ import { PREFERENCE_SCHEMA, PREFERENCE_SCHEMA_VERSION, PREFERENCE_UNSUPPORTED, g
 import { loadConfig } from './config.mjs';
 import { projectPrivacyControl } from './privacy-controls-projection.mjs';
 import { fileVersion } from './file-version.mjs';
-import { dailyLimit, MAX_AGENTS, readMode, readKeptJson } from './work/store.mjs';
+import { dailyLimit, MAX_AGENTS, modeFromSaved, readKeptJson } from './work/store.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
 import { readUiSettingsFile } from './ui-settings-reader.mjs';
 import { projectLaunchDefault } from './launch-defaults-projection.mjs';
@@ -54,18 +54,25 @@ const workKey = key => key === 'agents' || key === 'dailyTokens';
 const positive = value => Number.isSafeInteger(value) && value > 0;
 const agentCount = value => positive(value) && value <= MAX_AGENTS;
 const modePath = data => join(data, 'work', 'mode.json');
-function canonicalStatus(data, key) {
+function readWorkModeSnapshot(data) {
+  const path = modePath(data);
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat && !stat.isFile()) return { unknown: true };
+  const before = fileVersion(path);
+  const raw = readKeptJson(path, null);
+  const mode = modeFromSaved(raw);
+  if ((stat && !record(raw)) || before !== fileVersion(path)) return { unknown: true };
+  return { unknown: false, raw, mode };
+}
+
+function canonicalStatus(data, key, shared = null) {
   try {
     if (workKey(key)) {
       const source = key === 'agents' ? 'work mode configured limit' : 'work mode configured budget';
       const command = key === 'agents' ? 'hobkin work agents' : 'hobkin work tokens';
-      const path = modePath(data);
-      const stat = lstatSync(path, { throwIfNoEntry: false });
-      if (stat && !stat.isFile()) return { source, status: 'unknown', command };
-      const before = fileVersion(path);
-      const raw = readKeptJson(path, null);
-      const mode = readMode(data);
-      if ((stat && !record(raw)) || before !== fileVersion(path)) return { source, status: 'unknown', command };
+      const snapshot = shared ? (shared.workMode ??= readWorkModeSnapshot(data)) : readWorkModeSnapshot(data);
+      if (snapshot.unknown) return { source, status: 'unknown', command };
+      const { raw, mode } = snapshot;
       const value = mode[key];
       const valid = (key === 'agents' ? agentCount : positive)(value);
       const today = key === 'dailyTokens' ? dailyLimit(mode) : null;
@@ -74,7 +81,7 @@ function canonicalStatus(data, key) {
         note: 'Recorded configuration (including any current-day raise), not running-host observation.' }
         : { source, status: 'unknown', command };
     }
-    if (key === 'usageEvents' || key === 'feedback') return projectPrivacyControl(data, key);
+    if (key === 'usageEvents' || key === 'feedback') return projectPrivacyControl(data, key, shared?.privacy);
   } catch { return { status: 'not observed' }; }
 }
 
@@ -124,9 +131,9 @@ function readSettings(root) {
   } catch { throw Error('Cannot verify the saved window settings in this Hobkin home.'); }
 }
 
-function projectSetting(key, schema, saved) {
+function projectSetting(key, schema, saved, shared = null) {
   const state = savedValue(saved.values, key, schema.path);
-  const canonical = canonicalStatus(saved.data, key);
+  const canonical = canonicalStatus(saved.data, key, shared);
   return {
     key, supported: true, writable: isWritablePreference(key), schema, ...state,
     configured: state.status === 'saved' ? { source: schema.source, value: state.value }
@@ -158,9 +165,9 @@ function admitted(root) {
   try {
     const canonical = realpathSync(root);
     const data = realpathSync(resolveDataRoot(canonical));
-    loadConfig(canonical);
+    const config = loadConfig(canonical);
     const home = basename(canonical) === 'data' && basename(dirname(dirname(canonical))) === 'migration' ? dirname(dirname(dirname(canonical))) : canonical;
-    return { home, data };
+    return { home, data, config };
   } catch { throw Error('Cannot verify the saved window settings in this Hobkin home.'); }
 }
 
@@ -286,7 +293,8 @@ export async function runWindowPreferences(root, args) {
   }
   if (words.length === 1 && words[0] === 'list') {
     const saved = readSettings(root);
-    const settings = Object.entries(PREFERENCE_SCHEMA).map(([key, schema]) => projectSetting(key, schema, saved));
+    const shared = { workMode: null, privacy: { remote: undefined, config: saved.config, hasConfig: true } };
+    const settings = Object.entries(PREFERENCE_SCHEMA).map(([key, schema]) => projectSetting(key, schema, saved, shared));
     for (const key of WINDOW_SETTINGS_KEYS) {
       if (!getPreferenceSchema(key) && !settings.some(item => item.key.startsWith(`${key}.`))) {
         settings.push(projectLaunchDefault(key, saved.values) ?? { key, supported: false, status: 'unsupported', reason: PREFERENCE_UNSUPPORTED[key] });
@@ -301,7 +309,8 @@ export async function runWindowPreferences(root, args) {
   const schema = getPreferenceSchema(key);
   if (!schema && !WINDOW_SETTINGS_KEYS.includes(key)) throw Error('Unknown durable window setting. Use hobkin settings list.');
   const saved = readSettings(root);
-  const setting = schema ? projectSetting(key, schema, saved) : projectLaunchDefault(key, saved.values);
+  const shared = { workMode: null, privacy: { remote: undefined, config: saved.config, hasConfig: true } };
+  const setting = schema ? projectSetting(key, schema, saved, shared) : projectLaunchDefault(key, saved.values);
   let window;
   if (live) {
     const launch = setting?.source === 'launch-default';

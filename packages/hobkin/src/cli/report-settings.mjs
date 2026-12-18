@@ -3,7 +3,7 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { resolveDataRoot } from './migration/admission.mjs';
 import { loadConfig } from './config.mjs';
-import { readShortReports, setShortReports } from './short-reports.mjs';
+import { readShortReports, setShortReports, shortReportsFrom } from './short-reports.mjs';
 import { readCatchUp, keptCatchUp, effectiveCatchUp, setCatchUp } from './catch-up.mjs';
 
 export const REPORT_SETTINGS_HELP = `reports settings get | set --short-reports on|off --if-version VERSION
@@ -56,8 +56,8 @@ function versionOf(root) {
 }
 export function inspectReportSettings(root, kind) {
   const fileRoot = resolveDataRoot(root), version = versionOf(fileRoot);
-  loadConfig(fileRoot); // Native validation, not silently defaulting on a bad config.
-  const settings = kind === 'short' ? readShortReports(fileRoot) : { ...readCatchUp(fileRoot), kept: keptCatchUp(fileRoot) };
+  const config = loadConfig(fileRoot); // Native validation, not silently defaulting on a bad config.
+  const settings = kind === 'short' ? shortReportsFrom(config) : { ...readCatchUp(fileRoot, config), kept: keptCatchUp(fileRoot, config) };
   const active = kind === 'catch-up' ? effectiveCatchUp(fileRoot) : null;
   const effective = kind === 'short' ? { status: 'read-on-next-report', shortFirst: 'when-saved' }
     : { status: active && active.daily === settings.daily && active.pileUp === settings.pileUp ? 'applied' : 'pending-next-tick', triggers: active };

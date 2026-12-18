@@ -3,6 +3,7 @@ import { appendFileSync, closeSync, fsyncSync, linkSync, lstatSync, mkdirSync, o
 import { join } from 'node:path';
 import { writePrivate } from './reports.mjs';
 import { SECRET_SHAPES } from './feedback/draft.mjs';
+import { copyJson, readVersioned } from './file-version.mjs';
 import { readMemoryUse, recordMemoryUse } from './memory-use.mjs';
 
 /**
@@ -42,6 +43,7 @@ const TEXT_CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
 const KEPT = /^([a-z0-9][a-z0-9-]{1,59})-(\d{10,})(?:-\d+)?\.md$/;
 // The index reads in this order: who the user is first, the projects last.
 const INDEX_ORDER = ['user', 'preference', 'date', 'decision', 'pointer', 'project'];
+const INDEX_RANK = new Map(INDEX_ORDER.map((kind, index) => [kind, index]));
 const KIND_TITLES = {
   user: 'About the user',
   preference: 'How they like things',
@@ -148,8 +150,8 @@ function frontOf(source) {
   }
 }
 
-/** One memory as every door reads it, or null when the file is not one. Its place, not its words, says it is private. */
-function parse(name, source, { isPrivate, now }) {
+/** One memory as every door reads it (without dynamic `past`), or null when the file is not one. */
+function parseBase(name, source, isPrivate) {
   const front = NAME.test(name) ? frontOf(source) : null;
   if (!front || !MEMORY_KINDS.includes(front.meta.kind)) return null;
   const description = typeof front.meta.description === 'string' ? front.meta.description.replace(/\s+/g, ' ').trim().slice(0, MOST_DESCRIPTION) : '';
@@ -175,13 +177,29 @@ function parse(name, source, { isPrivate, now }) {
     ...(changed ? { changed } : {}),
     ...(from ? { source: from } : {}),
     ...(links.length ? { links } : {}),
-    ...(until && until < today(now) ? { past: true } : {}),
     ...(front.meta.unconfirmed === true ? { unconfirmed: true } : {}),
     version: fingerprint(source),
   };
 }
 
-/** The file of a memory as it is on disk: its source, or `unreadable` when a file of that name is not a memory. */
+function withPast(base, todayStr) {
+  if (!base) return null;
+  const copy = copyJson(base);
+  if (copy.until && copy.until < todayStr) copy.past = true;
+  return copy;
+}
+
+/** One memory as every door reads it, or null when the file is not one. Its place, not its words, says it is private. */
+function parse(name, source, { isPrivate, now }) {
+  const base = parseBase(name, source, isPrivate);
+  if (!base) return null;
+  if (base.until && base.until < today(now)) base.past = true;
+  return base;
+}
+
+const cachedMemoryFiles = new Map();
+
+/** The file of a memory as it is on disk: its source and base parsed memory, cached per file version. */
 function readFile(file) {
   const stat = lstatSync(file, { throwIfNoEntry: false });
   if (!stat) return null;
@@ -189,18 +207,33 @@ function readFile(file) {
   return { source: readFileSync(file, 'utf8') };
 }
 
-function locate(root, name, now) {
+function readCachedEntry(file, name, isPrivate) {
+  return readVersioned(cachedMemoryFiles, file, () => {
+    const found = readFile(file);
+    if (!found) return null;
+    if (found.unreadable) return { unreadable: true, source: undefined, base: null };
+    return { unreadable: false, source: found.source, base: parseBase(name, found.source, isPrivate) };
+  }, 512);
+}
+
+function locateRaw(root, name) {
   for (const isPrivate of [false, true]) {
     const file = fileOf(root, name, isPrivate);
-    const found = readFile(file);
+    const found = readCachedEntry(file, name, isPrivate);
     if (!found) continue;
-    const memory = found.source === undefined ? null : parse(name, found.source, { isPrivate, now });
-    return { file, isPrivate, source: found.source, memory };
+    return { file, isPrivate, source: found.source, base: found.base };
   }
   return null;
 }
 
+function locate(root, name, now) {
+  const found = locateRaw(root, name);
+  if (!found) return null;
+  return { file: found.file, isPrivate: found.isPrivate, source: found.source, memory: withPast(found.base, today(now)) };
+}
+
 function scan(root, { includePrivate, now }) {
+  const todayStr = today(now);
   const memories = [];
   const unreadable = [];
   const seen = new Set();
@@ -220,8 +253,8 @@ function scan(root, { includePrivate, now }) {
       const name = entry.name.slice(0, -3);
       let memory = null;
       try {
-        const found = entry.isFile() && !seen.has(name) ? readFile(join(folder, entry.name)) : null;
-        memory = found?.source === undefined ? null : parse(name, found.source, { isPrivate, now });
+        const found = entry.isFile() && !seen.has(name) ? readCachedEntry(join(folder, entry.name), name, isPrivate) : null;
+        memory = found?.base ? withPast(found.base, todayStr) : null;
       } catch {
         memory = null;
       }
@@ -235,8 +268,12 @@ function scan(root, { includePrivate, now }) {
   if (includePrivate) return { memories, unreadable, ...(blocked ? { folderUnreadable: true } : {}) };
   // One nobody has kept yet, as another session handed it over, is read only where private ones are (057-shared-memory),
   // and a reader of shared ones never meets a link to, or the name of, one it may not read.
-  const shown = memories.filter(memory => !memory.unconfirmed);
-  const hidden = new Set([...privateNames(root), ...memories.filter(memory => memory.unconfirmed).map(memory => memory.name)]);
+  const shown = [];
+  const hidden = new Set(privateNames(root));
+  for (const memory of memories) {
+    if (memory.unconfirmed) hidden.add(memory.name);
+    else shown.push(memory);
+  }
   return { memories: hidden.size ? shown.map(memory => withoutHiddenLinks(memory, hidden)) : shown, unreadable };
 }
 
@@ -372,6 +409,7 @@ const SECRET_WORDS = [
   ['an account number', 'id', /\b(?:account|acct|chequing|checking|savings|transit|institution|routing|sort\s+code)\b/i],
 ];
 const NUMBER_WORD = '(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)';
+const NUMBER_WORDS_RE = new RegExp(`\\b${NUMBER_WORD}(?:[\\s-]+${NUMBER_WORD}){2,}\\b`, 'gi');
 // A value right after one of these is where or what something is, not the secret: "in 1Password", "room 1204".
 const PLACE_BEFORE = new Set(['in', 'on', 'at', 'inside', 'under', 'behind', 'from', 'via', 'by', 'through', 'into', 'room', 'apartment',
   'apt', 'unit', 'suite', 'floor', 'seat', 'row', 'street', 'flight', 'order', 'booking', 'reference', 'ticket', 'tracking', 'phone', 'mobile',
@@ -401,7 +439,7 @@ function valuesIn(sentence) {
     found('quoted', match[1], match.index + match[0].indexOf(match[1]));
   }
   for (const match of sentence.matchAll(/(?<![\w.:/])\d(?:[ \-/]?\d){2,}#?(?![\w:])/g)) found('digits', match[0], match.index);
-  for (const match of sentence.matchAll(new RegExp(`\\b${NUMBER_WORD}(?:[\\s-]+${NUMBER_WORD}){2,}\\b`, 'gi'))) {
+  for (const match of sentence.matchAll(NUMBER_WORDS_RE)) {
     found('digits', match[0], match.index, match[0].split(/[\s-]+/).length);
   }
   for (const match of sentence.matchAll(/(?<![\w-])[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*(?![\w-])/g)) {
@@ -579,23 +617,35 @@ function ensureFolder(root, isPrivate) {
   if (isPrivate) mkdirSync(privateFolder(root), { recursive: true, mode: 0o700 });
 }
 
-function readChanges(root) {
-  let source;
-  try {
-    source = readFileSync(changesFile(root), 'utf8');
-  } catch {
-    return [];
-  }
-  const changes = [];
-  for (const line of source.split('\n')) {
-    if (!line) continue;
+const cachedChanges = new Map();
+
+function readChangesIndex(root) {
+  const file = changesFile(root);
+  return readVersioned(cachedChanges, file, () => {
+    let source;
     try {
-      changes.push(JSON.parse(line));
+      source = readFileSync(file, 'utf8');
     } catch {
-      // A line cut short costs that change's undo and nothing else.
+      return { changes: [], latestByName: new Map() };
     }
-  }
-  return changes;
+    const changes = [];
+    const latestByName = new Map();
+    for (const line of source.split('\n')) {
+      if (!line) continue;
+      try {
+        const record = JSON.parse(line);
+        changes.push(record);
+        if (typeof record?.name === 'string' && NAME.test(record.name)) latestByName.set(record.name, record);
+      } catch {
+        // A line cut short costs that change's undo and nothing else.
+      }
+    }
+    return { changes, latestByName };
+  }, 16);
+}
+
+function readChanges(root) {
+  return readChangesIndex(root).changes;
 }
 
 const SCRUBBED = '[removed: it looked like a secret]';
@@ -686,10 +736,13 @@ function logChange(root, given) {
     const lines = readFileSync(changesFile(root), 'utf8').split('\n').filter(Boolean);
     const kept = [];
     let total = 0;
-    for (let index = lines.length - 1; index >= 0 && total + bytes(lines[index]) + 1 <= KEPT_CHANGES_BYTES; index -= 1) {
-      kept.unshift(lines[index]);
-      total += bytes(lines[index]) + 1;
+    for (let index = lines.length - 1; index >= 0; index -= 1) {
+      const lineBytes = bytes(lines[index]) + 1;
+      if (total + lineBytes > KEPT_CHANGES_BYTES) break;
+      kept.push(lines[index]);
+      total += lineBytes;
     }
+    kept.reverse();
     writePrivate(changesFile(root), `${kept.join('\n')}\n`);
   }
   return id;
@@ -810,10 +863,10 @@ function addingMemory(root, fields = {}, actor = {}) {
  * `until: null` clears its day, and `private` moves the file. `actor.keep` keeps one nobody had kept yet; any other
  * change leaves it as unconfirmed as it was.
  */
-function changingMemory(root, name, fields = {}, actor = {}) {
+function changingMemory(root, name, fields = {}, actor = {}, prelocated = undefined) {
   const now = actor.now ?? Date.now();
   const by = checkedAuthor(actor.by);
-  const found = locate(root, checkedName(name), now);
+  const found = prelocated === undefined ? locate(root, checkedName(name), now) : prelocated;
   if (!found) notFound(name);
   if (!found.memory) refuse(`"${name}" could not be read as a memory. Fix its file or forget it from the window first.`);
   if (actor.version !== undefined && actor.version !== found.memory.version) stale();
@@ -850,9 +903,10 @@ function changingMemory(root, name, fields = {}, actor = {}) {
  * keep one is the door's to say: the user, or the main chat once it heard of it.
  */
 export function keepMemory(root, name, actor = {}) {
-  const found = locate(root, checkedName(name), actor.now ?? Date.now());
+  const now = actor.now ?? Date.now();
+  const found = locate(root, checkedName(name), now);
   if (found?.memory && !found.memory.unconfirmed) refuse(`"${name}" is kept already.`);
-  return changeMemory(root, name, {}, { ...actor, keep: true });
+  return inFolder('saved', () => changingMemory(root, name, {}, { ...actor, now, keep: true }, found));
 }
 
 /**
@@ -974,18 +1028,23 @@ function keptFileOf(root, record) {
  */
 export function publicMemoryLineOffers(root, messages, stamp, now = Date.now()) {
   if (!stamp || !messages.some(message => message.memory)) return messages;
-  const latest = new Map(readChanges(root).filter(record => typeof record?.name === 'string' && NAME.test(record.name)).map(record => [record.name, record]));
+  const { latestByName: latest } = readChangesIndex(root);
+  const locatedByName = new Map();
+  const getLocated = name => {
+    if (!locatedByName.has(name)) locatedByName.set(name, locateRaw(root, name));
+    return locatedByName.get(name);
+  };
   return messages.map(message => {
     if (!message.memory) return message;
     const { windowOffer: _old, ...note } = message.memory;
     const record = latest.get(note.name);
     try {
       if (record?.id === note.change && record.did === note.did && record.windowPublic === true && !record.scrubbed && ['added', 'changed', 'forgot', 'restored'].includes(record.did)) {
-        const found = locate(root, note.name, now);
+        const found = getLocated(note.name);
         const kept = record.did === 'forgot' ? keptFileOf(root, record) : null;
         const current = record.did === 'forgot'
           ? !found && !!kept && typeof record.before === 'string' && readFile(kept)?.source === record.before
-          : !!found?.memory && !found.isPrivate && !found.memory.unconfirmed && found.source === record.after;
+          : !!found?.base && !found.isPrivate && !found.base.unconfirmed && found.source === record.after;
         if (current) return { ...message, memory: { ...note, windowOffer: stamp } };
       }
     } catch {
@@ -1085,16 +1144,20 @@ export function memoryActivation(memory, useByName, now) {
   return (Math.log1p(recalls) * 2.5 + decay) * trust;
 }
 
-function rankIndexOrder(useByName, now) {
-  if (!useByName.size) return inIndexOrder;
-  return (a, b) => {
-    const byKind = INDEX_ORDER.indexOf(a.kind) - INDEX_ORDER.indexOf(b.kind);
-    if (byKind !== 0) return byKind;
-    const scoreA = memoryActivation(a, useByName, now);
-    const scoreB = memoryActivation(b, useByName, now);
-    if (scoreA !== scoreB) return scoreB - scoreA;
-    return newest(b).localeCompare(newest(a)) || a.name.localeCompare(b.name);
-  };
+function sortMemoriesForIndex(memories, useByName, now) {
+  const hasUse = useByName.size > 0;
+  return memories
+    .map(memory => ({
+      memory,
+      kindRank: INDEX_RANK.get(memory.kind) ?? -1,
+      activation: hasUse ? memoryActivation(memory, useByName, now) : 0,
+      newestAt: newest(memory),
+    }))
+    .sort((a, b) => a.kindRank - b.kindRank
+      || (hasUse ? b.activation - a.activation : 0)
+      || b.newestAt.localeCompare(a.newestAt)
+      || a.memory.name.localeCompare(b.memory.name))
+    .map(({ memory }) => memory);
 }
 
 /**
@@ -1148,9 +1211,11 @@ export function memorySnapshot(root, {
   try {
     const use = readMemoryUse(root, { days: 30, now });
     const useByName = new Map(use.filter(entry => entry.recalls > 0).map(entry => [entry.name, entry]));
-    shown = scan(root, { includePrivate, now }).memories
-      .filter(memory => !memory.past && !memory.superseded)
-      .sort(rankIndexOrder(useByName, now));
+    shown = sortMemoriesForIndex(
+      scan(root, { includePrivate, now }).memories.filter(memory => !memory.past && !memory.superseded),
+      useByName,
+      now,
+    );
   } catch {
     return { index: '', entries: [] };
   }
@@ -1209,14 +1274,62 @@ function score(memory, terms) {
  * the description, then the text; the newest change breaks a tie. A past one is found and says so. Private ones only
  * for a reader that may have them.
  */
+function directRecallByName(root, target, { includePrivate, now }) {
+  if (!NAME.test(target)) return [];
+  const todayStr = today(now);
+  let memory = null;
+  try {
+    const pub = readCachedEntry(fileOf(root, target, false), target, false);
+    if (pub?.base) memory = withPast(pub.base, todayStr);
+  } catch {
+    memory = null;
+  }
+  if (!memory && includePrivate) {
+    try {
+      const priv = readCachedEntry(fileOf(root, target, true), target, true);
+      if (priv?.base) memory = withPast(priv.base, todayStr);
+    } catch {
+      memory = null;
+    }
+  }
+  if (!memory) return [];
+  if (includePrivate) return [memory];
+  if (memory.unconfirmed) return [];
+  const combined = `${memory.description}\n${memory.text ?? ''}`;
+  const referenced = new Set();
+  for (const match of combined.matchAll(LINK)) referenced.add(match[1]);
+  if (!referenced.size) return [memory];
+  const hidden = new Set();
+  for (const ref of referenced) {
+    try {
+      if (lstatSync(fileOf(root, ref, true), { throwIfNoEntry: false })) {
+        hidden.add(ref);
+        continue;
+      }
+    } catch {
+      // Unreadable private folder leaves private check empty, matching privateNames().
+    }
+    try {
+      const pubRef = readCachedEntry(fileOf(root, ref, false), ref, false);
+      if (pubRef?.base?.unconfirmed) hidden.add(ref);
+    } catch {
+      // Ignore unreadable referenced file.
+    }
+  }
+  return [hidden.size ? withoutHiddenLinks(memory, hidden) : memory];
+}
+
 export function recallMemories(root, { name, kind, words, limit } = {}, { private: includePrivate = false, now = Date.now() } = {}) {
   let memories;
   try {
-    memories = scan(root, { includePrivate, now }).memories;
+    if (typeof name === 'string' && name) {
+      memories = directRecallByName(root, name.trim().toLowerCase(), { includePrivate, now });
+    } else {
+      memories = scan(root, { includePrivate, now }).memories;
+    }
   } catch {
     return [];
   }
-  if (typeof name === 'string' && name) memories = memories.filter(memory => memory.name === name.trim().toLowerCase());
   if (typeof kind === 'string' && kind) memories = memories.filter(memory => memory.kind === kind);
   const terms = wordsOf(words);
   const most = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), MOST_RECALLED) : 5;

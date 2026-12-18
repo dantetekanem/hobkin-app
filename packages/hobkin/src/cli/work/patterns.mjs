@@ -161,12 +161,35 @@ const tierOf = record => {
 
 const hasHistory = record => Boolean(record?.merged || record?.troubleAt);
 
+const travellingIndex = new WeakMap();
+
+function travellingTopByKindArea(records) {
+  let index = travellingIndex.get(records);
+  if (index) return index;
+  index = new Map();
+  for (const record of records.values()) {
+    if (!record.merged || record.off || !TRAVELLING_AREAS.includes(record.area)) continue;
+    const key = `${record.kind}\0${record.area}`;
+    const pair = index.get(key);
+    if (!pair) {
+      index.set(key, [record]);
+    } else if (record.weight > pair[0].weight) {
+      pair[1] = pair[0];
+      pair[0] = record;
+    } else if (!pair[1] || record.weight > pair[1].weight) {
+      pair[1] = record;
+    }
+  }
+  travellingIndex.set(records, index);
+  return index;
+}
+
 /** A project's own record speaks first, and any trouble there stands: a clean record elsewhere cannot wash it out. */
 function precedentFor(records, own, { slug, kind, area }) {
   if (hasHistory(own) || !TRAVELLING_AREAS.includes(area)) return own;
-  const sameChangeElsewhere = record => record.slug !== slug && record.kind === kind && record.area === area;
-  const others = [...records.values()].filter(record => sameChangeElsewhere(record) && record.merged && !record.off);
-  return others.toSorted((first, second) => second.weight - first.weight)[0] ?? own;
+  const top = travellingTopByKindArea(records).get(`${kind}\0${area}`);
+  if (!top) return own;
+  return (top[0].slug !== slug ? top[0] : top[1]) ?? own;
 }
 
 const isSafeA = ({ safety, onlyDocs }) => onlyDocs || (safety?.grade === 'safe' && safety.rating === 'A' && !safety.stale);

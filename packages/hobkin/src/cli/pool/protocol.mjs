@@ -256,14 +256,18 @@ export async function readRequest(input) {
   let header = null;
   let headerEnd = -1;
   for await (const piece of input) {
-    const chunk = Buffer.from(piece);
+    const chunk = Buffer.isBuffer(piece) ? piece : Buffer.from(piece);
+    const prevSize = size;
     chunks.push(chunk);
     size += chunk.length;
     if (headerEnd < 0) {
-      const joined = Buffer.concat(chunks);
-      headerEnd = joined.indexOf(10);
-      if (headerEnd >= MOST_HEADER_BYTES || (headerEnd < 0 && joined.length > MOST_HEADER_BYTES)) return { refused: refusal('bad-request', 'The request header is too large.') };
-      if (headerEnd >= 0) {
+      const nl = chunk.indexOf(10);
+      if (nl < 0) {
+        if (size > MOST_HEADER_BYTES) return { refused: refusal('bad-request', 'The request header is too large.') };
+      } else {
+        headerEnd = prevSize + nl;
+        if (headerEnd >= MOST_HEADER_BYTES) return { refused: refusal('bad-request', 'The request header is too large.') };
+        const joined = chunks.length === 1 ? chunk : Buffer.concat(chunks);
         try {
           header = JSON.parse(joined.subarray(0, headerEnd).toString('utf8'));
         } catch {
@@ -278,8 +282,8 @@ export async function readRequest(input) {
     if (expected !== null && size > expected) return { refused: refusal('bad-source', 'More bytes came than the request announced.') };
   }
   if (headerEnd < 0) return { refused: refusal('bad-request', 'The request ended before its header did.') };
-  const joined = Buffer.concat(chunks);
   if (!header.source) return { header, source: null };
+  const joined = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
   const source = joined.subarray(headerEnd + 1);
   if (source.length !== header.source.bytes || sha256(source) !== header.source.sha256) return { refused: refusal('bad-source') };
   return { header, source };

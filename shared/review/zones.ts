@@ -28,8 +28,9 @@ const byKey = (a: readonly number[], b: readonly number[]) => a.reduce((order, v
 /** Whether a zone leads, a step at a time, to any of `targets`. */
 function leadsTo(start: string, targets: ReadonlySet<string>, steps: ReadonlyMap<string, ReadonlySet<string>>): boolean {
   const seen = new Set([start])
-  for (const queue = [start]; queue.length > 0; ) {
-    for (const next of steps.get(queue.shift()!) ?? []) {
+  const queue = [start]
+  for (let head = 0; head < queue.length; head += 1) {
+    for (const next of steps.get(queue[head]!) ?? []) {
       if (targets.has(next)) return true
       if (!seen.has(next)) {
         seen.add(next)
@@ -55,9 +56,11 @@ function alongSteps(ids: readonly string[], steps: ReadonlyMap<string, ReadonlyS
   const wanted = new Set<string>()
   let last: string | undefined
   while (waiting.size > 0) {
-    const free = [...waiting.keys()].filter((id) => waiting.get(id) === 0)
-    const onward = free.filter((id) => last != null && steps.get(last)?.has(id))
-    const unblocking = free.filter((id) => leadsTo(id, wanted, steps))
+    const free: string[] = []
+    for (const [id, deg] of waiting) if (deg === 0) free.push(id)
+    const lastSteps = last != null ? steps.get(last) : undefined
+    const onward = lastSteps ? free.filter((id) => lastSteps.has(id)) : []
+    const unblocking = onward.length === 0 && wanted.size > 0 ? free.filter((id) => leadsTo(id, wanted, steps)) : []
     const chosen = smallest(onward.length ? onward : unblocking.length ? unblocking : free.length ? free : [...waiting.keys()])
     waiting.delete(chosen)
     wanted.delete(chosen)
@@ -116,16 +119,34 @@ export function withZones(nodes: readonly ReviewNode[], edges: readonly ReviewEd
   const after = new Map<string, string[]>()
   const loose: string[] = []
   const zoneIdOf = (id: string) => zoneOfNode.get(id)?.id
-  for (const zone of [...zones.values()].filter(isTestZone)) {
+  const maxCoveredByTestZone = new Map<string, { zone: string; rank: number }>()
+  for (const edge of edges) {
+    if (edge.kind !== 'exercises') continue
+    const fromZone = zoneOfNode.get(edge.from)
+    if (!fromZone || !isTestZone(fromZone)) continue
+    const toZoneId = zoneIdOf(edge.to)
+    if (!toZoneId) continue
+    const rank = rankOf.get(toZoneId)
+    if (rank === undefined) continue
+    const prev = maxCoveredByTestZone.get(fromZone.id)
+    if (!prev || rank > prev.rank) maxCoveredByTestZone.set(fromZone.id, { zone: toZoneId, rank })
+  }
+  for (const zone of zones.values()) {
+    if (!isTestZone(zone)) continue
     const mirror = `${zone.component ?? '-'}/${zone.layer.slice('test:'.length)}/${zone.subject}`
-    const members = new Set(nodes.filter((node) => zoneIdOf(node.id) === zone.id).map((node) => node.id))
-    const covered = edges.filter((edge) => edge.kind === 'exercises' && members.has(edge.from)).flatMap((edge) => (rankOf.has(zoneIdOf(edge.to) ?? '') ? [zoneIdOf(edge.to)!] : []))
-    const target = rankOf.has(mirror) ? mirror : covered.sort((a, b) => rankOf.get(b)! - rankOf.get(a)!)[0]
-    if (target) after.set(target, [...(after.get(target) ?? []), zone.id])
-    else loose.push(zone.id)
+    const target = rankOf.has(mirror) ? mirror : maxCoveredByTestZone.get(zone.id)?.zone
+    if (target) {
+      let list = after.get(target)
+      if (!list) {
+        list = []
+        after.set(target, list)
+      }
+      list.push(zone.id)
+    } else loose.push(zone.id)
   }
   const order = [...code.flatMap((id) => [id, ...(after.get(id) ?? [])]), ...loose]
-  const rest = [...zones.keys()].filter((id) => !order.includes(id))
+  const ordered = new Set(order)
+  const rest = [...zones.keys()].filter((id) => !ordered.has(id))
   return {
     nodes: nodes.map((node) => {
       const zone = zoneIdOf(node.id)

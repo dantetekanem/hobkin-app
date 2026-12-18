@@ -67,19 +67,38 @@ export function borderColors(value: BorderColors): BorderColors | null {
   return result
 }
 
+const SRGB_LINEAR = Float64Array.from({ length: 256 }, (_, channel) => {
+  const value = channel / 255
+  return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+})
+
+const rgbHex = (r: number, g: number, b: number): string =>
+  `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`
+
+/** Relative WCAG luminance from integer 0-255 sRGB channels. */
+export function luminanceRgb(r: number, g: number, b: number): number {
+  return 0.2126 * SRGB_LINEAR[r]! + 0.7152 * SRGB_LINEAR[g]! + 0.0722 * SRGB_LINEAR[b]!
+}
+
+/** WCAG contrast ratio from two precomputed luminances. */
+export function contrastLum(a: number, b: number): number {
+  return a >= b ? (a + 0.05) / (b + 0.05) : (b + 0.05) / (a + 0.05)
+}
+
 export function luminance(hex: string): number {
   const int = Number.parseInt(hex.slice(1), 16)
-  const [r, g, b] = [int >> 16, (int >> 8) & 255, int & 255].map((channel) => {
-    const value = channel / 255
-    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
-  }) as [number, number, number]
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  const r = int >> 16
+  const g = (int >> 8) & 255
+  const b = int & 255
+  if ((r & 255) === r) return luminanceRgb(r, g, b)
+  const value = r / 255
+  const rl = value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+  return 0.2126 * rl + 0.7152 * SRGB_LINEAR[g]! + 0.0722 * SRGB_LINEAR[b]!
 }
 
 /** WCAG contrast between two #rrggbb colors, from 1 to 21. */
 export function contrast(a: string, b: string): number {
-  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number]
-  return (light + 0.05) / (dark + 0.05)
+  return contrastLum(luminance(a), luminance(b))
 }
 
 /** The palette as five lowercase #rrggbb colors and nothing else, or null when it is not one. */
@@ -90,14 +109,23 @@ export function asPalette(value: unknown): Palette | null {
   return Object.fromEntries(PALETTE_KEYS.map((key, index) => [key, (colors[index] as string).toLowerCase()])) as Palette
 }
 
-/** Why a palette would leave text unreadable, in words. Empty when both text colors read on both backgrounds. */
-export function paletteProblems(value: unknown): string[] {
-  const palette = asPalette(value)
-  if (!palette) return ['Each color must be a hex color such as #1a2b3c.']
+function problemsForPalette(palette: Palette): string[] {
   const problems: string[] = []
-  for (const [fore, label] of [['text', 'Text'], ['muted', 'Muted text']] as const) {
-    for (const [back, where] of [['background', 'the background'], ['surface', 'cards']] as const) {
-      const ratio = contrast(palette[fore], palette[back])
+  const textLum = luminance(palette.text)
+  const mutedLum = luminance(palette.muted)
+  const bgLum = luminance(palette.background)
+  const surfaceLum = luminance(palette.surface)
+  const foreChecks = [
+    [textLum, 'Text'],
+    [mutedLum, 'Muted text'],
+  ] as const
+  const backChecks = [
+    [bgLum, 'the background'],
+    [surfaceLum, 'cards'],
+  ] as const
+  for (const [foreLum, label] of foreChecks) {
+    for (const [backLum, where] of backChecks) {
+      const ratio = contrastLum(foreLum, backLum)
       // Rounded down, so 4.48 never reads as a passing 4.5.
       if (ratio < READABLE) problems.push(`${label} on ${where} is ${Math.floor(ratio * 10) / 10} to 1. Reading needs ${READABLE}.`)
     }
@@ -105,10 +133,17 @@ export function paletteProblems(value: unknown): string[] {
   return problems
 }
 
+/** Why a palette would leave text unreadable, in words. Empty when both text colors read on both backgrounds. */
+export function paletteProblems(value: unknown): string[] {
+  const palette = asPalette(value)
+  if (!palette) return ['Each color must be a hex color such as #1a2b3c.']
+  return problemsForPalette(palette)
+}
+
 /** The palette when every text color in it reads, otherwise null. */
 export function readablePalette(value: unknown): Palette | null {
   const palette = asPalette(value)
-  return palette && paletteProblems(palette).length === 0 ? palette : null
+  return palette && problemsForPalette(palette).length === 0 ? palette : null
 }
 
 /** A #rrggbb color as its three 0–255 channels. */
@@ -135,24 +170,71 @@ export function mix(from: string, to: string, share: number): string {
  * change. If nothing reaches it (a background between the two), the blend that comes closest wins, so text never vanishes.
  */
 export function readableInk(fore: string, backs: string[]): string {
-  const lowest = (color: string) => Math.min(...backs.map((back) => contrast(color, back)))
-  if (lowest(fore) >= READABLE) return fore
-  let best = { color: fore, score: lowest(fore) }
-  const passes: { color: string; share: number }[] = []
-  for (const target of ['#ffffff', '#000000']) {
-    for (let step = 1; step <= 100; step++) {
-      const share = step / 100
-      const color = mix(fore, target, share)
-      const score = lowest(color)
-      if (score > best.score) best = { color, score }
-      if (score >= READABLE) {
-        passes.push({ color, share })
-        break
-      }
+  const backLums = backs.map(luminance)
+  const lowestLum = (foreLum: number): number => {
+    let min = Infinity
+    for (let i = 0; i < backLums.length; i++) {
+      const c = contrastLum(foreLum, backLums[i]!)
+      if (c < min) min = c
+    }
+    return min
+  }
+  const initialScore = lowestLum(luminance(fore))
+  if (initialScore >= READABLE) return fore
+
+  const [fr, fg, fb] = channels(fore)
+  let bestScore = initialScore
+  let bestR = fr
+  let bestG = fg
+  let bestB = fb
+  let bestChanged = false
+
+  let whitePass: { step: number; r: number; g: number; b: number } | null = null
+  for (let step = 1; step <= 100; step++) {
+    const share = step / 100
+    const mr = Math.min(255, Math.max(0, Math.round(fr + (255 - fr) * share)))
+    const mg = Math.min(255, Math.max(0, Math.round(fg + (255 - fg) * share)))
+    const mb = Math.min(255, Math.max(0, Math.round(fb + (255 - fb) * share)))
+    const score = lowestLum(luminanceRgb(mr, mg, mb))
+    if (score > bestScore) {
+      bestScore = score
+      bestR = mr
+      bestG = mg
+      bestB = mb
+      bestChanged = true
+    }
+    if (score >= READABLE) {
+      whitePass = { step, r: mr, g: mg, b: mb }
+      break
     }
   }
+
+  // White already breaks ties on equal share, so black only needs to check strictly smaller steps when white passed.
+  const blackLimit = whitePass ? whitePass.step - 1 : 100
+  let blackPass: { r: number; g: number; b: number } | null = null
+  for (let step = 1; step <= blackLimit; step++) {
+    const share = step / 100
+    const mr = Math.min(255, Math.max(0, Math.round(fr - fr * share)))
+    const mg = Math.min(255, Math.max(0, Math.round(fg - fg * share)))
+    const mb = Math.min(255, Math.max(0, Math.round(fb - fb * share)))
+    const score = lowestLum(luminanceRgb(mr, mg, mb))
+    if (score > bestScore) {
+      bestScore = score
+      bestR = mr
+      bestG = mg
+      bestB = mb
+      bestChanged = true
+    }
+    if (score >= READABLE) {
+      blackPass = { r: mr, g: mg, b: mb }
+      break
+    }
+  }
+
   // The smallest blend that passes keeps the hue closest; fall back to the best effort when none does.
-  return passes.sort((a, b) => a.share - b.share)[0]?.color ?? best.color
+  if (blackPass) return rgbHex(blackPass.r, blackPass.g, blackPass.b)
+  if (whitePass) return rgbHex(whitePass.r, whitePass.g, whitePass.b)
+  return bestChanged ? rgbHex(bestR, bestG, bestB) : fore
 }
 
 /**
@@ -210,17 +292,30 @@ export function asBackground(value: unknown): Background | null {
 /** The validated backdrop as a CSS `<image>` ready for `background-image`. Safe because `asBackground` vetted it. */
 export function backgroundImageCss(background: Background, palette?: Palette): string {
   if (background.kind === 'photo') {
-    if (!palette || !readablePalette(palette)) return 'none'
+    const valid = palette ? readablePalette(palette) : null
+    if (!valid) return 'none'
     // Bound every photo pixel between black and white. Increase the solid scrim until both inks read over either.
+    const [bgR, bgG, bgB] = channels(valid.background)
+    const lumText = luminance(valid.text)
+    const lumMuted = luminance(valid.muted)
     let opacity = 1
     for (let percent = 65; percent <= 100; percent++) {
-      const backs = ['#000000', '#ffffff'].map(pixel => mix(pixel, palette.background, percent / 100))
-      if (backs.every(back => contrast(palette.text, back) >= READABLE && contrast(palette.muted, back) >= READABLE)) {
-        opacity = percent / 100
+      const share = percent / 100
+      const r0 = Math.min(255, Math.max(0, Math.round(bgR * share)))
+      const g0 = Math.min(255, Math.max(0, Math.round(bgG * share)))
+      const b0 = Math.min(255, Math.max(0, Math.round(bgB * share)))
+      const lum0 = luminanceRgb(r0, g0, b0)
+      if (contrastLum(lumText, lum0) < READABLE || contrastLum(lumMuted, lum0) < READABLE) continue
+      const r1 = Math.min(255, Math.max(0, Math.round(255 + (bgR - 255) * share)))
+      const g1 = Math.min(255, Math.max(0, Math.round(255 + (bgG - 255) * share)))
+      const b1 = Math.min(255, Math.max(0, Math.round(255 + (bgB - 255) * share)))
+      const lum1 = luminanceRgb(r1, g1, b1)
+      if (contrastLum(lumText, lum1) >= READABLE && contrastLum(lumMuted, lum1) >= READABLE) {
+        opacity = share
         break
       }
     }
-    const color = `rgb(${channels(palette.background).join(' ')} / ${opacity})`
+    const color = `rgb(${bgR} ${bgG} ${bgB} / ${opacity})`
     return `linear-gradient(${color}, ${color}), url("${MILKY_WAY_PHOTO.url}")`
   }
   return background.kind === 'gradient' ? background.value : `url("${background.url}")`

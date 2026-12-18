@@ -54,21 +54,25 @@ export type ItemOf = (slug: string, id: string) => Item | undefined
 
 /** One read of each project's items, only for the projects asked about. A home that cannot be read has none to give. */
 export function itemsReader(root: () => string): ItemOf {
-  const read = new Map<string, Item[]>()
-  const itemsOf = (slug: string): Item[] => {
+  const read = new Map<string, Map<string, Item>>()
+  const itemsOf = (slug: string): Map<string, Item> => {
     const known = read.get(slug)
     if (known) return known
 
-    let items: Item[] = []
+    const byId = new Map<string, Item>()
     try {
-      items = readItems(root(), slug)
+      const items = readItems(root(), slug)
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i]!
+        if (!byId.has(item.id)) byId.set(item.id, item)
+      }
     } catch {
       // A home that cannot be read now has no items to add, and the work goes as the snapshot has it.
     }
-    read.set(slug, items)
-    return items
+    read.set(slug, byId)
+    return byId
   }
-  return (slug, id) => itemsOf(slug).find((item) => item.id === id)
+  return (slug, id) => itemsOf(slug).get(id)
 }
 
 /** A folder's origin, as `git remote get-url origin` prints it, or null when it has none. */
@@ -298,13 +302,26 @@ function withItems(snapshot: HobkinSnapshot, root: () => string, reposOf: Return
   const left = leftGroup(waiting?.yours, shown, itemOf)
 
   const queue = queueWithItems(work.queue, itemOf)
-  const storedProjects = (() => { try { return dataRoot ? readProjects(dataRoot) : [] } catch { return [] } })()
-  const projected = withUnlistedLayers(stacksTogether(left ? [...finished, left] : finished), itemOf, doingByKey(closing))
-  const exactFinished = projected.map(group => ({ ...group, changes: group.changes.map(change => {
-    const projects = storedProjects.filter(project => project.slug === change.slug)
-    const item = itemOf(change.slug, change.item)
-    if (projects.length !== 1 || !item) return change
-    const nativeIdentity = createHash('sha256').update(JSON.stringify([projects[0], item])).digest('hex')
+  const stacked = left ? stacksTogether([...finished, left]) : finished
+  const projected = withUnlistedLayers(stacked, itemOf, doingByKey(closing))
+  const hasFinished = projected.some((group) => group.changes.length > 0)
+  const projectBySlug = new Map<string, { count: number; project: ReturnType<typeof readProjects>[number] }>()
+  if (hasFinished && dataRoot) {
+    try {
+      for (const project of readProjects(dataRoot)) {
+        const existing = projectBySlug.get(project.slug)
+        if (existing) existing.count += 1
+        else projectBySlug.set(project.slug, { count: 1, project })
+      }
+    } catch {
+      // Home unavailable: leave nativeIdentity unset.
+    }
+  }
+  const exactFinished = !hasFinished ? projected : projected.map(group => ({ ...group, changes: group.changes.map(change => {
+    const found = projectBySlug.get(change.slug)
+    const item = found?.count === 1 ? itemOf(change.slug, change.item) : undefined
+    if (!found || found.count !== 1 || !item) return change
+    const nativeIdentity = createHash('sha256').update(JSON.stringify([found.project, item])).digest('hex')
     return { ...change, nativeIdentity }
   }) }))
 

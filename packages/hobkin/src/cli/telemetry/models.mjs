@@ -43,7 +43,8 @@ export function taskActivities(events) {
     if (runs.has(run)) byTask.get(runs.get(run)).push(event);
   }
   return ({ project, item, filedAt }) => {
-    const rows = (byTask.get(JSON.stringify([project, item])) ?? []).filter(row => Date.parse(row.at) >= Date.parse(filedAt));
+    const filedMs = Date.parse(filedAt);
+    const rows = (byTask.get(JSON.stringify([project, item])) ?? []).filter(row => Date.parse(row.at) >= filedMs);
     return { runs: new Set(rows.filter(row => ['run_started', 'run_finished'].includes(row.type)).map(row => row.id)).size,
       windowMessages: rows.filter(row => row.type === 'user_message_sent').length, models: modelRows(rows) };
   };

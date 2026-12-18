@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { atomicJson } from '../../config.mjs';
+import { readOnce } from '../one-read.mjs';
 import { paths, readKeptJson } from '../store.mjs';
 import { readApprovals } from './catalog.mjs';
 
@@ -44,5 +45,10 @@ export function inspectBatch({ root, slug, head, approvals = () => readApprovals
 
 /** Cheap and read-only: Review and YOLO never invoke the engine, read an adapter or receive its trace. */
 export function readVerification(root, slug, head) {
-  return inspectBatch({ root, slug, head }).rows.map(({ id, state, durationMs }) => ({ id, state, ...(durationMs == null ? {} : { durationMs }) }));
+  return inspectBatch({
+    root,
+    slug,
+    head,
+    approvals: () => readOnce(`verificationApprovals:${root}:${slug}`, () => readApprovals(root, slug)),
+  }).rows.map(({ id, state, durationMs }) => ({ id, state, ...(durationMs == null ? {} : { durationMs }) }));
 }

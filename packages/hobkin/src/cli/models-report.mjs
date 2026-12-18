@@ -14,14 +14,21 @@ const median = values => {
 export function modelsReport(root, { days = 30, now = Date.now() } = {}) {
   days = Math.min(days, DAYS_MAX);
   const since = now - days * dayMs;
-  const history = readEvents(root).filter(event => Date.parse(event.at) <= now);
-  const inWindow = event => Date.parse(event.at) >= since;
   // A performance runId names a dispatch, not a finished work run. Only a finished receipt can establish this population.
-  const runs = new Map(history.filter(event => event.type === 'run_finished' && event.id)
-    .map(event => [event.id, { event, active: inWindow(event), outcomes: new Set() }]));
+  const runs = new Map();
+  const windowEvents = [];
+  for (const event of readEvents(root)) {
+    const atMs = Date.parse(event.at);
+    if (!(atMs <= now)) continue;
+    const active = atMs >= since;
+    if (event.type === 'run_finished' && event.id) {
+      runs.set(event.id, { event, active, outcomes: new Set() });
+    }
+    if (active) windowEvents.push(event);
+  }
   const uncredited = [];
   let named = 0;
-  for (const event of history.filter(inWindow)) {
+  for (const event of windowEvents) {
     const outcome = decisions[event.type];
     if (!outcome) continue;
     const id = event.type === 'turn_abandoned' ? event.id : event.runId;

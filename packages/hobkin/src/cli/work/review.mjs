@@ -1,8 +1,9 @@
 import { readEvents } from '../events.mjs';
 import { nameOf } from './names.mjs';
+import { oneRead } from './one-read.mjs';
 import { landedRecords, scoreboard } from './scoreboard.mjs';
-import { byPriority, chosenProjects, priorityOf, readItems, readMode, runnableStates, tokenEvents, tokenLabel } from './store.mjs';
-import { pendingMerges, readUnmerged } from './unmerged.mjs';
+import { byPriority, chosenProjects, priorityOf, readItems, readMode, runnableStates, tokenEventsFrozen, tokenLabel } from './store.mjs';
+import { finishedOnBranch, readUnmerged, SHIP_KIND } from './unmerged.mjs';
 
 const DAY_MS = 86400000;
 export const REVIEW_EVERY_MS = 7 * DAY_MS;
@@ -34,13 +35,21 @@ function oldestInDays(units, now) {
   return Math.floor((now - oldestAt) / DAY_MS);
 }
 
-function reviewRow(root, project, { on, now, since, inWeek, events, surveyed }) {
+function reviewRow(root, project, { on, now, since, inWeek, eventsBySlug, surveyed }) {
   const { slug, level, paused } = project;
   const items = readItems(root, slug);
-  const ran = events.filter(event => event.slug === slug);
+  const ran = eventsBySlug.get(slug) ?? [];
   const finished = inStates(items, finishedStates).filter(item => inWeek(item.updatedAt));
   const merged = inWeek(surveyed[slug]?.lastMergeAt) || finished.some(item => item.state === 'merged');
-  const waiting = pendingMerges(root, slug);
+  const openUnits = surveyed[slug]?.open ?? [];
+  let waiting = [];
+  if (openUnits.length) {
+    const waitingBranches = new Set();
+    for (const item of items) {
+      if (item.branch && item.kind !== SHIP_KIND && finishedOnBranch.includes(item.state)) waitingBranches.add(item.branch);
+    }
+    waiting = openUnits.filter(unit => waitingBranches.has(unit.branch));
+  }
   const row = {
     project: nameOf(project),
     slug,
@@ -74,33 +83,39 @@ function verdictOf({ on, runs, finished }) {
  * `runs` and `tokens` are every run, because a look for projects or a project dropped since still spent them.
  */
 export function reviewView(root, now = Date.now()) {
-  const since = now - REVIEW_EVERY_MS;
-  // Reviews a week apart share an edge, so what lands exactly on it counts once, in the review that ends there.
-  const inWeek = at => Date.parse(at) > since && Date.parse(at) <= now;
-  const events = tokenEvents(root).filter(event => inWeek(event.at));
-  const surveyed = readUnmerged(root).projects;
-  const on = Boolean(readMode(root).enabled);
-  const projects = chosenProjects(root)
-    .map(project => reviewRow(root, project, { on, now, since, inWeek, events, surveyed }))
-    .toSorted(inPriorityOrder);
-  const runs = events.length;
-  const finished = sumOf(projects, 'finished');
-  const waiting = sumOf(projects, 'waiting');
-  return {
-    since: new Date(since).toISOString(),
-    until: new Date(now).toISOString(),
-    on,
-    verdict: verdictOf({ on, runs, finished }),
-    runs,
-    tokens: sumOf(events, 'tokens'),
-    finished,
-    merged: projects.filter(row => row.merged).length,
-    waiting,
-    oldestDays: waiting ? Math.max(...projects.map(row => row.oldestDays ?? 0)) : null,
-    projects,
-    stale: projects.filter(row => row.stale).map(row => row.slug),
-    scoreboard: scoreboard(readEvents(root, { since }).filter(({ at }) => inWeek(at)), landedRecords(root).filter(({ at }) => inWeek(at))),
-  };
+  return oneRead(() => {
+    const since = now - REVIEW_EVERY_MS;
+    // Reviews a week apart share an edge, so what lands exactly on it counts once, in the review that ends there.
+    const inWeek = at => {
+      const time = Date.parse(at);
+      return time > since && time <= now;
+    };
+    const events = tokenEventsFrozen(root).filter(event => inWeek(event.at));
+    const eventsBySlug = Map.groupBy(events, event => event.slug);
+    const surveyed = readUnmerged(root).projects;
+    const on = Boolean(readMode(root).enabled);
+    const projects = chosenProjects(root)
+      .map(project => reviewRow(root, project, { on, now, since, inWeek, eventsBySlug, surveyed }))
+      .toSorted(inPriorityOrder);
+    const runs = events.length;
+    const finished = sumOf(projects, 'finished');
+    const waiting = sumOf(projects, 'waiting');
+    return {
+      since: new Date(since).toISOString(),
+      until: new Date(now).toISOString(),
+      on,
+      verdict: verdictOf({ on, runs, finished }),
+      runs,
+      tokens: sumOf(events, 'tokens'),
+      finished,
+      merged: projects.filter(row => row.merged).length,
+      waiting,
+      oldestDays: waiting ? Math.max(...projects.map(row => row.oldestDays ?? 0)) : null,
+      projects,
+      stale: projects.filter(row => row.stale).map(row => row.slug),
+      scoreboard: scoreboard(readEvents(root, { since }).filter(({ at }) => inWeek(at)), landedRecords(root).filter(({ at }) => inWeek(at))),
+    };
+  });
 }
 
 const staleLine = ({ project, slug, why }) => `- **${project}**: ${why} \`hobkin work drop ${slug}\``;

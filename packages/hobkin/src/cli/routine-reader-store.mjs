@@ -57,10 +57,10 @@ function readReceipts(root) {
   } finally { db.close(); }
 }
 
-function nativeState(schedule, runs, config, now) {
+function nativeState(schedule, runsBySchedule, config, now) {
   if (!schedule.enabled) return { state: 'disabled', nextOccurrence: null };
-  if (!runs || schedule.cadence === 'compatibility') return { state: 'unavailable', nextOccurrence: null };
-  const related = runs.filter(run => run?.scheduleId === schedule.id);
+  if (!runsBySchedule || schedule.cadence === 'compatibility') return { state: 'unavailable', nextOccurrence: null };
+  const related = runsBySchedule.get(schedule.id) ?? [];
   const notBefore = [config.initializedAt, schedule.enabledAt].filter(Boolean)
     .reduce((latest, value) => Date.parse(value) > Date.parse(latest) ? value : latest);
   const hold = related.some(run => run.status === 'running') ? null : checkHold(schedule, related, now.getTime());
@@ -76,7 +76,7 @@ function brokenRow(error, folder) {
 }
 
 /** Read only user routines in the selected, admitted home. No scheduler or job is started, and no private content leaves this projection. */
-export async function readRoutineInventory(requestedRoot, { now = new Date() } = {}) {
+export async function readRoutineInventory(requestedRoot, { now = new Date(), id: targetId = undefined, includeReports = true } = {}) {
   try {
     const root = assertRuntimeAdmission(requestedRoot);
     const config = loadConfig(root);
@@ -89,22 +89,56 @@ export async function readRoutineInventory(requestedRoot, { now = new Date() } =
     if (loaded.errors.some(error => dirname(error.path) === folder)) return unavailable();
     let runs = null;
     try { runs = readReceipts(root); } catch { /* unavailable, not a guessed empty admission ledger */ }
+    let runsBySchedule = null;
+    if (runs !== null) {
+      runsBySchedule = new Map();
+      for (const run of runs) {
+        const sid = run?.scheduleId;
+        if (!sid) continue;
+        if (targetId !== undefined && sid !== targetId) continue;
+        let list = runsBySchedule.get(sid);
+        if (!list) { list = []; runsBySchedule.set(sid, list); }
+        list.push(run);
+      }
+    }
     let reports = null;
-    try { reports = readLocalReportInventory(root); } catch { /* keep metadata-only routine list available */ }
-    const reportsFor = id => reports?.filter(row => row?.scheduleId === id && validOutlineReportId(row.id) && validDate(row.at))
-      .map(row => ({ id: row.id, title: title(row.title, row.id), date: row.at, showCommand: `reports show ${row.id}` }))
-      .sort((a, b) => Date.parse(b.date) - Date.parse(a.date) || compare(a.id, b.id)) ?? [];
-    const routines = loaded.schedules.map(schedule => {
+    let reportsBySchedule = null;
+    if (includeReports) {
+      try { reports = readLocalReportInventory(root); } catch { /* keep metadata-only routine list available */ }
+      if (reports !== null) {
+        reportsBySchedule = new Map();
+        for (const row of reports) {
+          if (!row?.scheduleId || (targetId !== undefined && row.scheduleId !== targetId)) continue;
+          if (!validOutlineReportId(row.id)) continue;
+          const atMs = typeof row.at === 'string' ? Date.parse(row.at) : NaN;
+          if (!Number.isFinite(atMs)) continue;
+          let list = reportsBySchedule.get(row.scheduleId);
+          if (!list) { list = []; reportsBySchedule.set(row.scheduleId, list); }
+          list.push({ atMs, entry: { id: row.id, title: title(row.title, row.id), date: row.at, showCommand: `reports show ${row.id}` } });
+        }
+      }
+    }
+    const reportsFor = id => {
+      const list = reportsBySchedule?.get(id);
+      if (!list?.length) return [];
+      list.sort((a, b) => b.atMs - a.atMs || compare(a.entry.id, b.entry.id));
+      return list.map(item => item.entry);
+    };
+    const schedules = targetId === undefined ? loaded.schedules : loaded.schedules.filter(schedule => schedule.id === targetId);
+    const routines = schedules.map(schedule => {
       let state;
-      try { state = nativeState(schedule, runs, config, now); }
+      try { state = nativeState(schedule, runsBySchedule, config, now); }
       catch { state = { state: 'unavailable', nextOccurrence: null }; }
-      return { id: schedule.id, title: title(schedule.title, schedule.id), enabled: Boolean(schedule.enabled), cadence: schedule.cadence, ...state, reports: reportsFor(schedule.id), ...(reports === null ? { reportsAvailable: false } : {}) };
+      return { id: schedule.id, title: title(schedule.title, schedule.id), enabled: Boolean(schedule.enabled), cadence: schedule.cadence, ...state, reports: reportsFor(schedule.id), ...(includeReports && reports === null ? { reportsAvailable: false } : {}) };
     });
     const duplicates = new Set();
     for (const error of loaded.errors) {
       const duplicate = /^duplicate routine id: ([a-z0-9][a-z0-9._-]{0,79})$/.exec(error.message);
-      if (duplicate) duplicates.add(duplicate[1]);
-      else routines.push(brokenRow(error, folder));
+      if (duplicate) {
+        if (targetId === undefined || duplicate[1] === targetId) duplicates.add(duplicate[1]);
+      } else if (targetId === undefined) {
+        routines.push(brokenRow(error, folder));
+      }
     }
     for (const id of duplicates) routines.push({ id, title: 'Ambiguous routine ID', state: 'ambiguous', nextOccurrence: null, reports: [] });
     return { status: 'available', routines: routines.sort((a, b) => compare(a.id, b.id)) };

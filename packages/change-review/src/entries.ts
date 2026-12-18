@@ -6,9 +6,9 @@
  * nothing more. A scan that fails, or a way cut short, is a note, never a crash.
  */
 import { originWords, routedWay } from './origins.ts'
-import { scanAnchors } from './scan.ts'
+import { findAgenticSearch, scanAnchors } from './scan.ts'
 import type { ScanOutcome } from './scan.ts'
-import type { Origin, OriginStep } from './types.ts'
+import type { Origin, OriginStep, Scan, ScanAnchor } from './types.ts'
 
 /**
  * An entry point found above a changed definition, and how many calls away it is. Since spec 055 it keeps what kind of
@@ -84,7 +84,7 @@ export interface EntriesOutcome {
 }
 
 /** Asks for the entry points above changed definitions. The pipeline takes this as an option, so tests hand in a fake. */
-export type EntriesSearch = (request: Omit<EntriesRequest, 'scan'> & { cwd: string }) => Promise<EntriesOutcome>
+export type EntriesSearch = (request: Omit<EntriesRequest, 'scan'> & { cwd: string; program?: string }) => Promise<EntriesOutcome>
 
 export const ENTRY_HOPS = 6
 export const ENTRIES_BUDGET_MS = 90_000
@@ -122,6 +122,8 @@ export async function entriesAbove({ starts, isEntry, scan, maxHops = ENTRY_HOPS
   /** Per changed definition: the places already asked for, and the definitions already followed. */
   const asked = new Map(starts.map((start) => [start.id, new Set<string>()]))
   const followed = new Map(starts.map((start) => [start.id, new Set<string>()]))
+  /** Cross-hop cache of already-scanned caller places within this walk so converging graphs avoid duplicate scans. */
+  const resolved = new Map<string, { anchor: ScanAnchor | undefined; nodes: Scan['nodes'] }>()
   const queue = (step: Step, into: Step[]) => {
     const place = `${step.path}:${step.line}`
     if (asked.get(step.root)!.has(place)) return
@@ -161,20 +163,38 @@ export async function entriesAbove({ starts, isEntry, scan, maxHops = ENTRY_HOPS
       cut(frontier, 'time', hop - 1)
       break
     }
-    const places = [...new Set(frontier.map((step) => `${step.path}:${step.line}`))]
+    const places: string[] = []
+    const placeCoords = new Map<string, { path: string; line: number }>()
+    for (const step of frontier) {
+      const place = `${step.path}:${step.line}`
+      if (!placeCoords.has(place)) {
+        placeCoords.set(place, { path: step.path, line: step.line })
+        places.push(place)
+      }
+    }
     if (places.length > MOST_PER_SCAN) notes.push(`${places.length - MOST_PER_SCAN} callers ${calls(hop)} out were not followed: one scan follows ${MOST_PER_SCAN}.`)
     const wanted = new Set(places.slice(0, MOST_PER_SCAN))
     cut(frontier.filter((step) => !wanted.has(`${step.path}:${step.line}`)), 'limit', hop - 1)
-    const outcome = await scan([...wanted], { timeoutMs: time })
-    if (!outcome.ok) {
-      notes.push(`The search for entry points stopped: ${outcome.reason}`)
-      cut(frontier, 'failed', hop - 1, outcome.reason)
-      break
+    const missing = [...wanted].filter((place) => !resolved.has(place))
+    if (missing.length > 0) {
+      const outcome = await scan(missing, { timeoutMs: time })
+      if (!outcome.ok) {
+        notes.push(`The search for entry points stopped: ${outcome.reason}`)
+        cut(frontier, 'failed', hop - 1, outcome.reason)
+        break
+      }
+      for (const place of missing) {
+        const coords = placeCoords.get(place)!
+        const definition = outcome.scan.anchors.find((anchor) => anchor.path === coords.path && anchor.startLine <= coords.line && coords.line <= anchor.endLine)
+        resolved.set(place, { anchor: definition, nodes: outcome.scan.nodes })
+      }
     }
     const next: Step[] = []
     for (const step of frontier) {
-      if (!wanted.has(`${step.path}:${step.line}`)) continue
-      const definition = outcome.scan.anchors.find((anchor) => anchor.path === step.path && anchor.startLine <= step.line && step.line <= anchor.endLine)
+      const place = `${step.path}:${step.line}`
+      if (!wanted.has(place)) continue
+      const cached = resolved.get(place)
+      const definition = cached?.anchor
       if (!definition) continue
       reached(step.root, step.hops)
       const key = `${definition.path}:${definition.startLine}`
@@ -219,13 +239,13 @@ export async function entriesAbove({ starts, isEntry, scan, maxHops = ENTRY_HOPS
           continue
         }
         // The scan names this call a way in (a route, a handler under its key, a listener): the way ends at it.
-        const place = `${site.path}:${site.line}`
-        if (asked.get(step.root)!.has(place)) continue
-        asked.get(step.root)!.add(place)
+        const sitePlace = `${site.path}:${site.line}`
+        if (asked.get(step.root)!.has(sitePlace)) continue
+        asked.get(step.root)!.add(sitePlace)
         const top: OriginStep = {
           symbol: site.symbol,
           path: site.path,
-          line: outcome.scan.nodes[site.id]?.startLine ?? site.line,
+          line: cached!.nodes[site.id]?.startLine ?? site.line,
           call_line: site.line,
           ...(site.enqueue ? { enqueues: true } : {}),
           ...(guard ? { guard } : {}),
@@ -251,5 +271,14 @@ export async function entriesAbove({ starts, isEntry, scan, maxHops = ENTRY_HOPS
 }
 
 /** The default search: agentic-search in the checkout, one scan for each call further out. */
-export const searchEntriesAbove: EntriesSearch = ({ cwd, signal, ...request }) =>
-  entriesAbove({ ...request, signal, scan: (anchors, { timeoutMs }) => scanAnchors({ cwd, anchors, timeoutMs, signal }) })
+export const searchEntriesAbove: EntriesSearch = ({ cwd, program, signal, ...request }) => {
+  let resolvedProgram: string | undefined = program
+  return entriesAbove({
+    ...request,
+    signal,
+    scan: (anchors, { timeoutMs }) => {
+      resolvedProgram ??= findAgenticSearch() ?? ''
+      return scanAnchors({ cwd, anchors, program: resolvedProgram, timeoutMs, signal })
+    },
+  })
+}

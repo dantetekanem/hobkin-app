@@ -1,6 +1,6 @@
 import { reply } from './controls.mjs';
 import { findProject, nameOf } from './names.mjs';
-import { chosenProjects, fileItem, issueMode, pickNext, readItems, readProjects, readState, runnableStates, writeState } from './store.mjs';
+import { chosenProjects, fileItem, fileManyItems, issueMode, pickNext, readItems, readProjects, readState, runnableStates, writeState } from './store.mjs';
 import { gitOrNothing } from './tree.mjs';
 import { ghWithin } from './unmerged.mjs';
 
@@ -102,17 +102,21 @@ function followUpLine(issue, latest) {
   return `Follow-up on ${named(issue)}. The earlier work on it, ${latest.id}, is ${latest.state}${where}.`;
 }
 
-/** `earlier` is the work on the issue before this, its items in the order they were filed. With any, this is a follow-up. */
-function fileIssue(root, slug, issue, now, earlier = []) {
+function issueDraft(issue, earlier = []) {
   const { repo, number, title, body, url, labels } = issue;
   const latest = earlier.at(-1);
-  return fileItem(root, slug, {
+  return {
     key: latest ? againKey(issue, earlier.length + 1) : issueKey(issue),
     kind: kindOf(labels),
     title: latest ? `Follow-up: ${title}` : title,
     brief: [latest && followUpLine(issue, latest), title, body, url].filter(Boolean).join('\n\n'),
     issue: { repo, number, url },
-  }, now);
+  };
+}
+
+/** `earlier` is the work on the issue before this, its items in the order they were filed. With any, this is a follow-up. */
+function fileIssue(root, slug, issue, now, earlier = []) {
+  return fileItem(root, slug, issueDraft(issue, earlier), now);
 }
 
 /**
@@ -173,10 +177,14 @@ export async function fileOpenIssues(root, { now = Date.now(), gh = defaultGh } 
     if (!repo) continue;
 
     const known = new Set(readItems(root, project.slug).map(({ key }) => key));
+    const toFile = [];
     for (const issue of (await openIssues(gh, project, repo, mode)).map(row => issueOf({ ...row, repo }))) {
       if (!issue || known.has(issueKey(issue))) continue;
       known.add(issueKey(issue));
-      filed.push({ slug: project.slug, ...fileIssue(root, project.slug, issue, now) });
+      toFile.push(issueDraft(issue));
+    }
+    if (toFile.length) {
+      for (const item of fileManyItems(root, project.slug, toFile, now)) filed.push({ slug: project.slug, ...item });
     }
   }
   return filed;

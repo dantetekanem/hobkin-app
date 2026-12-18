@@ -79,14 +79,48 @@ export function takes(commentable: Commentable, place: HostPlace): boolean {
 const CLOSENESS = ['changed', 'shown'] as const
 type Closeness = (typeof CLOSENESS)[number]
 
-/** Where a part goes at one closeness, at head first: its first such line the host shows. Null when it has none. */
-function partPlace(node: ReviewNode, closeness: Closeness, pathOf: (fileId: string) => string | undefined, commentable: Commentable): HostPlace | null {
-  const anchors = node.anchors.flatMap((anchor) => {
-    const path = pathOf(anchor.fileId)
+interface PlacementIndex {
+  filePathById: Map<string, string>
+  nodeById: Map<string, ReviewNode>
+  edgeById: Map<string, Review['edges'][number]>
+  stepById: Map<string, Review['story'][number]>
+}
+
+function indexReviewForPlacement(review: Review): PlacementIndex {
+  const filePathById = new Map<string, string>()
+  for (const file of review.files) if (!filePathById.has(file.id)) filePathById.set(file.id, file.path)
+  const nodeById = new Map<string, ReviewNode>()
+  for (const node of review.nodes) if (!nodeById.has(node.id)) nodeById.set(node.id, node)
+  const edgeById = new Map<string, Review['edges'][number]>()
+  for (const edge of review.edges) if (!edgeById.has(edge.id)) edgeById.set(edge.id, edge)
+  const stepById = new Map<string, Review['story'][number]>()
+  for (const step of review.story) if (!stepById.has(step.id)) stepById.set(step.id, step)
+  return { filePathById, nodeById, edgeById, stepById }
+}
+
+interface PreparedAnchor {
+  path: string
+  shown: ShownLines
+  side: HostSide
+  startLine: number
+  endLine: number
+}
+
+function prepareAnchors(node: ReviewNode, filePathById: ReadonlyMap<string, string>, commentable: Commentable): PreparedAnchor[] {
+  const right: PreparedAnchor[] = []
+  const left: PreparedAnchor[] = []
+  for (const anchor of node.anchors) {
+    const path = filePathById.get(anchor.fileId)
     const shown = path ? commentable.get(path) : undefined
-    return path && shown ? [{ ...anchor, path, shown, side: (anchor.side === 'added' ? 'RIGHT' : 'LEFT') as HostSide }] : []
-  })
-  const ordered = [...anchors.filter((anchor) => anchor.side === 'RIGHT'), ...anchors.filter((anchor) => anchor.side === 'LEFT')]
+    if (!path || !shown) continue
+    if (anchor.side === 'added') right.push({ path, shown, side: 'RIGHT', startLine: anchor.startLine, endLine: anchor.endLine })
+    else left.push({ path, shown, side: 'LEFT', startLine: anchor.startLine, endLine: anchor.endLine })
+  }
+  return right.length === 0 ? left : left.length === 0 ? right : [...right, ...left]
+}
+
+/** Where a part goes at one closeness, at head first: its first such line the host shows. Null when it has none. */
+function partPlacePrepared(ordered: readonly PreparedAnchor[], closeness: Closeness): HostPlace | null {
   for (const anchor of ordered) {
     const lines = closeness === 'shown' ? anchor.shown[anchor.side] : anchor.side === 'RIGHT' ? anchor.shown.added : anchor.shown.removed
     for (let line = anchor.startLine; line <= anchor.endLine; line += 1) if (lines.has(line)) return { path: anchor.path, side: anchor.side, line }
@@ -95,11 +129,16 @@ function partPlace(node: ReviewNode, closeness: Closeness, pathOf: (fileId: stri
 }
 
 /** Where comments about several parts go: the first part with a changed line the host shows, else the first with any line shown. */
-function partsPlace(ids: readonly (string | undefined)[], review: Review, pathOf: (fileId: string) => string | undefined, commentable: Commentable): HostPlace | null {
-  const nodes = ids.flatMap((id) => review.nodes.find((node) => node.id === id) ?? [])
+function partsPlace(ids: readonly (string | undefined)[], index: PlacementIndex, commentable: Commentable): HostPlace | null {
+  const prepared: PreparedAnchor[][] = []
+  for (const id of ids) {
+    if (id === undefined) continue
+    const node = index.nodeById.get(id)
+    if (node) prepared.push(prepareAnchors(node, index.filePathById, commentable))
+  }
   for (const closeness of CLOSENESS) {
-    for (const node of nodes) {
-      const place = partPlace(node, closeness, pathOf, commentable)
+    for (const anchors of prepared) {
+      const place = partPlacePrepared(anchors, closeness)
       if (place) return place
     }
   }
@@ -107,13 +146,12 @@ function partsPlace(ids: readonly (string | undefined)[], review: Review, pathOf
 }
 
 /** The rule's place for a note: its own lines kept when the host shows them, else what it is about, else nothing. */
-function ruleOf(review: Review, note: Note, commentable: Commentable, detached: boolean): PlacedComment | null {
-  const pathOf = (fileId: string) => review.files.find((file) => file.id === fileId)?.path
-  const parts = (...ids: (string | undefined)[]) => partsPlace(ids, review, pathOf, commentable)
+function ruleOf(index: PlacementIndex, note: Note, commentable: Commentable, detached: boolean): PlacedComment | null {
+  const parts = (...ids: (string | undefined)[]) => partsPlace(ids, index, commentable)
   const moved = (place: HostPlace | null): PlacedComment | null => (place ? { place, by: 'rule' } : null)
   const { target } = note
   if (target.kind === 'lines') {
-    const path = pathOf(target.fileId) ?? target.fileId
+    const path = index.filePathById.get(target.fileId) ?? target.fileId
     const side: HostSide = target.side === 'added' ? 'RIGHT' : 'LEFT'
     const own: HostPlace = { path, side, line: target.endLine, ...(target.startLine < target.endLine ? { start_line: target.startLine } : {}) }
     // Lines that no longer hold what the comment was written on are never guessed at: only the agent places it then.
@@ -124,28 +162,31 @@ function ruleOf(review: Review, note: Note, commentable: Commentable, detached: 
   }
   if (target.kind === 'node') return moved(parts(target.node))
   if (target.kind === 'wire') {
-    const edge = review.edges.find((entry) => entry.id === target.wire)
+    const edge = index.edgeById.get(target.wire)
     // The line that reaches the other part is in the caller: the part a wire of who calls is drawn to.
     return moved(edge?.kind === 'called-by' ? parts(edge.to, edge.from) : parts(edge?.from, edge?.to))
   }
-  return moved(parts(...(review.story.find((entry) => entry.id === note.step)?.focus ?? [])))
+  return moved(parts(...(index.stepById.get(note.step)?.focus ?? [])))
 }
 
 /**
  * Where each comment goes on the code host, by note id: the agent's place when the host shows it, else the rule's. A
  * comment with no place the host shows is left out, and goes in the review's words.
  */
-export function placeComments({ review, notes, commentable, detached = new Set(), agent = new Map() }: {
+export function placeComments({ review, notes, commentable, detached = new Set(), agent = new Map(), rules }: {
   review: Review
   notes: readonly Note[]
   commentable: Commentable
   detached?: ReadonlySet<string>
   /** Where the placing agent put comments, with their words. A place the host does not show is not taken. */
   agent?: ReadonlyMap<string, { place: HostPlace; body: string }>
+  /** Optional precomputed rule placements to avoid recomputing `ruleOf` after `toPlace`. */
+  rules?: ReadonlyMap<string, PlacedComment | null>
 }): Map<string, PlacedComment> {
+  const index = rules ? null : indexReviewForPlacement(review)
   const placed = new Map<string, PlacedComment>()
   for (const note of notes) {
-    const rule = ruleOf(review, note, commentable, detached.has(note.id))
+    const rule = rules && rules.has(note.id) ? rules.get(note.id)! : ruleOf(index ?? indexReviewForPlacement(review), note, commentable, detached.has(note.id))
     const kept = rule && rule.by == null
     const fromAgent = agent.get(note.id)
     if (!kept && fromAgent && takes(commentable, fromAgent.place)) placed.set(note.id, { place: fromAgent.place, body: fromAgent.body, by: 'agent' })
@@ -154,12 +195,25 @@ export function placeComments({ review, notes, commentable, detached = new Set()
   return placed
 }
 
+/** Precomputes rule-based placements and the notes needing agent placement in a single pass. */
+export function planPlacement(review: Review, notes: readonly Note[], commentable: Commentable, detached: ReadonlySet<string> = new Set()): {
+  rules: Map<string, PlacedComment | null>
+  pending: Note[]
+} {
+  const index = indexReviewForPlacement(review)
+  const rules = new Map<string, PlacedComment | null>()
+  const pending: Note[] = []
+  for (const note of notes) {
+    const rule = ruleOf(index, note, commentable, detached.has(note.id))
+    rules.set(note.id, rule)
+    if (rule == null || rule.by === 'rule') pending.push(note)
+  }
+  return { rules, pending }
+}
+
 /** The comments the rule could not keep on their own lines: what the placing agent is asked to place. */
 export function toPlace(review: Review, notes: readonly Note[], commentable: Commentable, detached: ReadonlySet<string> = new Set()): Note[] {
-  return notes.filter((note) => {
-    const rule = ruleOf(review, note, commentable, detached.has(note.id))
-    return rule == null || rule.by === 'rule'
-  })
+  return planPlacement(review, notes, commentable, detached).pending
 }
 
 /**
@@ -168,17 +222,23 @@ export function toPlace(review: Review, notes: readonly Note[], commentable: Com
  * is known here.
  */
 export function partLines(review: Review): Commentable {
-  const pathOf = (fileId: string) => review.files.find((file) => file.id === fileId)?.path ?? fileId
+  const filePathById = new Map<string, string>()
+  for (const file of review.files) if (!filePathById.has(file.id)) filePathById.set(file.id, file.path)
   const shown = new Map<string, ShownLines>()
-  for (const anchor of review.nodes.flatMap((node) => node.anchors)) {
-    const path = pathOf(anchor.fileId)
-    const lines = shown.get(path) ?? { RIGHT: new Set<number>(), LEFT: new Set<number>(), added: new Set<number>(), removed: new Set<number>() }
-    const [side, changed] = anchor.side === 'added' ? [lines.RIGHT, lines.added] : [lines.LEFT, lines.removed]
-    for (let line = anchor.startLine; line <= anchor.endLine; line += 1) {
-      side.add(line)
-      changed.add(line)
+  for (const node of review.nodes) {
+    for (const anchor of node.anchors) {
+      const path = filePathById.get(anchor.fileId) ?? anchor.fileId
+      let lines = shown.get(path)
+      if (!lines) {
+        lines = { RIGHT: new Set<number>(), LEFT: new Set<number>(), added: new Set<number>(), removed: new Set<number>() }
+        shown.set(path, lines)
+      }
+      const [side, changed] = anchor.side === 'added' ? [lines.RIGHT, lines.added] : [lines.LEFT, lines.removed]
+      for (let line = anchor.startLine; line <= anchor.endLine; line += 1) {
+        side.add(line)
+        changed.add(line)
+      }
     }
-    shown.set(path, lines)
   }
   return shown
 }

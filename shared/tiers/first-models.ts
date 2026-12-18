@@ -79,20 +79,34 @@ function byPreference(a: Usable, b: Usable): number {
 
 /** The connected provider the first models come from. Null when Pi can use none. */
 function preferred({ providers, models }: ModelsState): Usable | null {
-  const usable = providers
-    .map((provider, piPlace) => ({ provider, piPlace, own: models.filter((model) => model.provider === provider.id) }))
-    .filter(isUsable)
-
+  const byProvider = new Map<string, PiModel[]>()
+  for (const model of models) {
+    let list = byProvider.get(model.provider)
+    if (!list) {
+      list = []
+      byProvider.set(model.provider, list)
+    }
+    list.push(model)
+  }
+  const usable: Usable[] = []
+  for (let piPlace = 0; piPlace < providers.length; piPlace++) {
+    const provider = providers[piPlace]!
+    if (!provider.connected) continue
+    const own = byProvider.get(provider.id)
+    if (own && own.length > 0) usable.push({ provider, piPlace, own: own as [PiModel, ...PiModel[]] })
+  }
   return usable.sort(byPreference)[0] ?? null
 }
 
 /** Pi lists `off` for a model that cannot think, so thinking means a level above it. */
 const thinks = (model: PiModel): boolean => effortsOf(model.thinking).some((effort) => effort !== 'off')
 
+const EFFORTS_DESC = [...EFFORTS].reverse()
+
 /** The most the model allows. One that lists no level Pi knows is asked for off, which Pi runs every model at. */
 function strongest(model: PiModel): Effort {
   const offered = effortsOf(model.thinking)
-  return EFFORTS.toReversed().find((effort) => offered.includes(effort)) ?? 'off'
+  return EFFORTS_DESC.find((effort) => offered.includes(effort)) ?? 'off'
 }
 
 /** A model's kind: its id's first word, such as `gpt`, `claude` or `moonshotai`. */
@@ -102,12 +116,13 @@ const kindOf = ({ id }: PiModel): string => id.split(/[-/]/)[0] ?? id
 const priceOf = ({ cost }: PiModel): number | null => (cost ? cost.input + cost.output : null)
 
 /** The cheapest model of the default's kind that thinks as hard as the default can and costs less. Null when none does. */
-function cheaperOfKind(own: readonly PiModel[], anchor: PiModel): PiModel | null {
+function cheaperOfKind(own: readonly PiModel[], anchor: PiModel, anchorStrongest: Effort): PiModel | null {
   const ceiling = priceOf(anchor)
   if (ceiling === null) return null
 
-  const reach = EFFORTS.indexOf(strongest(anchor))
-  const isCandidate = (model: PiModel): boolean => thinks(model) && kindOf(model) === kindOf(anchor) && EFFORTS.indexOf(strongest(model)) >= reach
+  const reach = EFFORTS.indexOf(anchorStrongest)
+  const anchorKind = kindOf(anchor)
+  const isCandidate = (model: PiModel): boolean => thinks(model) && kindOf(model) === anchorKind && EFFORTS.indexOf(strongest(model)) >= reach
 
   let cheapest: { model: PiModel; price: number } | null = null
   for (const model of own) {
@@ -138,18 +153,19 @@ export function pickFirstModels(state: ModelsState): FirstPick | null {
 
   const { provider, own } = found
   const anchor = defaultOf(found)
-  const fast = cheaperOfKind(own, anchor) ?? anchor
+  const anchorStrongest = strongest(anchor)
+  const fast = cheaperOfKind(own, anchor, anchorStrongest) ?? anchor
   const mid = pickedAt(anchor, 'medium')
 
   return {
     provider: { id: provider.id, name: provider.name },
-    lead: pickedAt(anchor, 'medium'),
+    lead: { ...mid },
     checks: mid,
     tiers: {
       fast: pickedAt(fast, 'low'),
       mid,
       high: pickedAt(anchor, 'high'),
-      max: pickedAt(anchor, strongest(anchor)),
+      max: pickedAt(anchor, anchorStrongest),
     },
   }
 }
@@ -167,11 +183,12 @@ export function pickPiDefault({ providers, models }: ModelsState, providerId: st
 
   const anchor = defaultOf(entry)
   const kept = (tier: TierId): Picked => pickedAt(anchor, now.tiers[tier].effort)
+  const fast = kept('fast')
 
   return {
     provider: { id: provider.id, name: provider.name },
     lead: pickedAt(anchor, now.lead.effort),
-    checks: kept('fast'),
-    tiers: { fast: kept('fast'), mid: kept('mid'), high: kept('high'), max: kept('max') },
+    checks: { ...fast },
+    tiers: { fast, mid: kept('mid'), high: kept('high'), max: kept('max') },
   }
 }

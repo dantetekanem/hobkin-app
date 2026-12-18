@@ -41,8 +41,23 @@ const hasWords = machine => (toolsOf(machine).length ? `it has ${toolsOf(machine
 
 /** A job holds its machine's slot from sending until it ends, also while contact is lost: it may be running there. */
 export function occupied(name, jobs) {
-  return jobs.filter(job => job.machine === name && HOLDS_SLOT.includes(job.state)).length;
+  let count = 0;
+  for (const job of jobs) if (job.machine === name && HOLDS_SLOT.includes(job.state)) count += 1;
+  return count;
 }
+
+/** Precomputed count of slot-holding jobs per machine name. */
+export function occupiedCountsOf(jobs) {
+  const counts = new Map();
+  for (const job of jobs) {
+    if (job.machine && HOLDS_SLOT.includes(job.state)) {
+      counts.set(job.machine, (counts.get(job.machine) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+const heldOf = (name, jobs, counts) => (counts ? (counts.get(name) ?? 0) : occupied(name, jobs));
 
 function offlineWords(machine) {
   const since = at(machine.contact?.since);
@@ -55,11 +70,11 @@ const lineSet = machine => (Number.isSafeInteger(machine.line) && machine.line >
 const holdsLine = machine => machine.contact?.facts?.line === true;
 // Only an ordinary job waits in a line, and only on a worker that said it holds one.
 const lineFor = (machine, job) => (job.profile || !holdsLine(machine) ? 0 : lineSet(machine));
-const full = (machine, job, jobs) => occupied(machine.name, jobs) >= limitOf(machine) + lineFor(machine, job);
+const full = (machine, job, jobs, counts) => heldOf(machine.name, jobs, counts) >= limitOf(machine) + lineFor(machine, job);
 
 /** Why a full machine takes no more, after "every slot is busy": its slots, then its line, or why its line goes unused. */
-function slotWords(machine, jobs, job) {
-  const held = occupied(machine.name, jobs);
+function slotWords(machine, jobs, job, counts) {
+  const held = heldOf(machine.name, jobs, counts);
   const slots = limitOf(machine);
   const line = lineFor(machine, job);
   if (line) return `(${Math.min(held, slots)}/${slots}) and its line is full (${Math.max(0, held - slots)}/${line})`;
@@ -69,7 +84,7 @@ function slotWords(machine, jobs, job) {
   return `${busySlots}; its worker cannot hold waiting jobs yet, so update hobkin on ${machine.name} to use its line of ${lineSet(machine)}`;
 }
 
-function placePinned(job, machines, jobs) {
+function placePinned(job, machines, jobs, counts) {
   const machine = Object.hasOwn(machines, job.pin) ? machines[job.pin] : null;
   if (!machine) return { kind: 'refuse', reason: `No machine named ${job.pin} is paired with this hobkin.` };
   if (machine.revokedAt) return { kind: 'refuse', reason: `${machine.name} was revoked on ${at(machine.revokedAt)} and takes no new jobs.` };
@@ -78,43 +93,59 @@ function placePinned(job, machines, jobs) {
   if (!online(machine)) why.push(offlineWords(machine));
   const missing = missingOn(machine, job);
   if (missing.length) why.push(`it lacks ${missing.join(', ')} (${hasWords(machine)})`);
-  if (full(machine, job, jobs)) why.push(`every slot is busy ${slotWords(machine, jobs, job)}`);
+  if (full(machine, job, jobs, counts)) why.push(`every slot is busy ${slotWords(machine, jobs, job, counts)}`);
   return why.length ? { kind: 'wait', reason: `Waiting for ${machine.name}: ${why.join('; ')}.` } : { kind: 'send', machine: machine.name };
 }
 
-function placeAnywhere(job, machines, jobs) {
-  const byName = Object.values(machines).sort((a, b) => a.name.localeCompare(b.name));
+function placeAnywhere(job, machines, jobs, counts, sortedMachines) {
+  const byName = sortedMachines ?? Object.values(machines).sort((a, b) => a.name.localeCompare(b.name));
   const candidates = byName.filter(machine => !machine.revokedAt && allowedProject(machine, job));
   if (!candidates.length) {
     return { kind: 'refuse', reason: 'No paired machine takes new jobs. Pair one with hobkin pool pair --ssh <address>.' };
   }
-  const equipped = candidates.filter(machine => !missingOn(machine, job).length);
+  const equipped = [];
+  const missingByCandidate = [];
+  for (const machine of candidates) {
+    const missing = missingOn(machine, job);
+    if (!missing.length) equipped.push(machine);
+    else missingByCandidate.push([machine, missing]);
+  }
   if (!equipped.length) {
-    const each = candidates.map(machine => `${machine.name} lacks ${missingOn(machine, job).join(', ')} (${hasWords(machine)})`);
+    const each = missingByCandidate.map(([machine, missing]) => `${machine.name} lacks ${missing.join(', ')} (${hasWords(machine)})`);
     return { kind: 'wait', reason: `Waiting: no machine has ${job.tools.join(', ')}. ${each.join('; ')}.` };
   }
-  const free = equipped.filter(machine => online(machine) && !full(machine, job, jobs));
+  const free = equipped.filter(machine => online(machine) && !full(machine, job, jobs, counts));
   if (!free.length) {
-    const each = equipped.map(machine => (online(machine) ? `${machine.name} has every slot busy ${slotWords(machine, jobs, job)}`
+    const each = equipped.map(machine => (online(machine) ? `${machine.name} has every slot busy ${slotWords(machine, jobs, job, counts)}`
       : `${machine.name} is ${offlineWords(machine)}`));
     return { kind: 'wait', reason: `Waiting for a free machine: ${each.join('; ')}.` };
   }
   // A free slot comes before a place in a line. Then the least busy, or the shortest line. Sorted by name already, so the
   // first of those is the tie's winner.
-  const open = free.filter(machine => occupied(machine.name, jobs) < limitOf(machine));
-  const load = machine => occupied(machine.name, jobs) - (open.length ? 0 : limitOf(machine));
+  const open = free.filter(machine => heldOf(machine.name, jobs, counts) < limitOf(machine));
   const choices = open.length ? open : free;
-  const least = Math.min(...choices.map(load));
-  return { kind: 'send', machine: choices.find(machine => load(machine) === least).name };
+  const usingLine = !open.length;
+  let winner = choices[0];
+  let least = heldOf(winner.name, jobs, counts) - (usingLine ? limitOf(winner) : 0);
+  for (let i = 1; i < choices.length; i += 1) {
+    const machine = choices[i];
+    const current = heldOf(machine.name, jobs, counts) - (usingLine ? limitOf(machine) : 0);
+    if (current < least) {
+      least = current;
+      winner = machine;
+    }
+  }
+  return { kind: 'send', machine: winner.name };
 }
 
 /**
  * `{ kind: 'send', machine }` with the machine's name, `{ kind: 'wait', reason }` or `{ kind: 'refuse', reason }` for a
  * job, given the machines by name and every job, whose occupied slots count against their machines.
  */
-export function place(job, machines, jobs) {
+export function place(job, machines, jobs, options) {
   if (namedWorkspace(job.profile) && (!job.pin || !advertises(machines[job.pin]?.contact?.facts, job.profile.kind))) {
     return { kind: 'refuse', reason: `The selected worker must advertise ${job.profile.kind} for this workspace.` };
   }
-  return job.pin ? placePinned(job, machines, jobs) : placeAnywhere(job, machines, jobs);
+  const counts = options?.occupiedCounts ?? occupiedCountsOf(jobs);
+  return job.pin ? placePinned(job, machines, jobs, counts) : placeAnywhere(job, machines, jobs, counts, options?.sortedMachines);
 }

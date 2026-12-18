@@ -52,8 +52,13 @@ const shortLink = ({ label, url }) => {
   return { label: String(label ?? '').replace(CONTROLS, ' ').trim().slice(0, LONGEST_LABEL) || hostname, url: href };
 };
 
+function appendMany(root, events) {
+  if (!events.length) return;
+  appendFileSync(logPath(root), events.map(event => `${JSON.stringify(event)}\n`).join(''), { mode: 0o600 });
+}
+
 function append(root, event) {
-  appendFileSync(logPath(root), `${JSON.stringify(event)}\n`, { mode: 0o600 });
+  appendMany(root, [event]);
 }
 
 function assertCard({ sure, reversible, deadline, kind, learn, rule, recommended }, now) {
@@ -127,12 +132,15 @@ function topicsOf(decision) {
 
 // Every tick asks for the log many times over, so it is folded once per version of the file (`file-version.mjs`).
 const folded = new Map();
-const readAll = root => [...readVersioned(folded, logPath(root), () => foldLog(root), 64)];
+const readFolded = root => readVersioned(folded, logPath(root), () => foldLog(root), 64);
+const readAll = root => readFolded(root).all;
 
 function foldLog(root) {
-  if (!existsSync(logPath(root))) return [];
+  const file = logPath(root);
+  if (!existsSync(file)) return { all: [], openUnretired: [], needsRetirement: [] };
   const byId = new Map();
-  for (const line of readFileSync(logPath(root), 'utf8').split('\n').filter(Boolean)) {
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    if (!line) continue;
     try {
       const event = JSON.parse(line);
       byId.set(event.id, { ...byId.get(event.id), ...event });
@@ -140,7 +148,22 @@ function foldLog(root) {
       // A line cut short by a crash costs that line and nothing else.
     }
   }
-  return [...byId.values()];
+  const all = [...byId.values()];
+  const openUnretired = [];
+  const needsRetirement = [];
+  for (const decision of all) {
+    if (decision.answer !== undefined || decision.retiredAt) continue;
+    const evidence = retirementReason(decision);
+    if (evidence) {
+      needsRetirement.push({ id: decision.id, evidence });
+    } else {
+      openUnretired.push({
+        ...decision,
+        defaultsAt: !decision.handedAt && isDueAt(Infinity)(decision) ? decision.deadline : null,
+      });
+    }
+  }
+  return { all, openUnretired, needsRetirement };
 }
 
 // Retire old offers by their source, never by words that might also occur in a real action.
@@ -155,16 +178,20 @@ function retirementReason(decision) {
   return null;
 }
 
+/** Fast read-only probe against the versioned cache: whether any open decision carries one of `kinds`. */
+export function hasOpenDecisionKind(root, ...kinds) {
+  const { openUnretired } = readFolded(root);
+  return openUnretired.some(({ answerTo }) => kinds.includes(answerTo?.kind));
+}
+
 /** Retired offers stay in history without a user answer. Only open questions can take a default or receive a reply. */
 export function openDecisions(root) {
-  const open = readAll(root).filter(decision => {
-    if (decision.answer !== undefined || decision.retiredAt) return false;
-    const evidence = retirementReason(decision);
-    if (!evidence) return true;
-    append(root, { id: decision.id, retiredAt: new Date().toISOString(), evidence });
-    return false;
-  });
-  return open.map(decision => ({ ...decision, defaultsAt: !decision.handedAt && isDueAt(Infinity)(decision) ? decision.deadline : null }));
+  const { openUnretired, needsRetirement } = readFolded(root);
+  if (needsRetirement.length) {
+    const retiredAt = new Date().toISOString();
+    appendMany(root, needsRetirement.map(({ id, evidence }) => ({ id, retiredAt, evidence })));
+  }
+  return openUnretired.map(decision => ({ ...decision }));
 }
 
 /** What waits on the user: open, less what they handed to the main agent, which closes it once it is done. */
@@ -180,8 +207,9 @@ export function lastFiledAt(root, kind) {
  * What the user answered since `since`. hobkin closes a question itself once it no longer holds, and that is no answer of theirs. Only the
  * user's own answer goes on record as `decision_answered`, which is also how the day's wins count them, and events go back six months.
  */
-export function answeredByUser(root, since = 0) {
-  const answeredIds = new Set(readEvents(root, { since })
+export function answeredByUser(root, since = 0, preloadedEvents = null) {
+  const events = Array.isArray(preloadedEvents) ? preloadedEvents : readEvents(root, { since });
+  const answeredIds = new Set(events
     .filter(({ type }) => type === 'decision_answered')
     .map(({ id }) => id));
 
@@ -282,14 +310,32 @@ export function markAlways(root, [id, value] = []) {
   return ['answer', id, choice];
 }
 
+/** Every recorded decision (open and answered), frozen from the versioned log cache. */
+export const readAllDecisions = root => readAll(root);
+
 /** The newest answer matching `predicate`, from the user or from evidence, however old. */
-export const latestAnswerMatching = (root, predicate) => readAll(root)
-  .filter(decision => decision.answeredAt && predicate(decision))
-  .toSorted((first, second) => first.answeredAt.localeCompare(second.answeredAt))
-  .at(-1) ?? null;
+export function latestAnswerMatching(root, predicate) {
+  let best = null;
+  for (const decision of readAll(root)) {
+    if (!decision.answeredAt || !predicate(decision)) continue;
+    if (!best || decision.answeredAt.localeCompare(best.answeredAt) >= 0) best = decision;
+  }
+  return best;
+}
 
 /** The newest answer under a key, from the user or from evidence, however old. */
 export const latestAnswer = (root, key) => latestAnswerMatching(root, decision => decision.key === key);
+
+/** Single-pass map of the newest answer for every key starting with `prefix`. */
+export function latestAnswersByPrefix(root, prefix) {
+  const bestByKey = new Map();
+  for (const decision of readAll(root)) {
+    if (!decision.answeredAt || typeof decision.key !== 'string' || !decision.key.startsWith(prefix)) continue;
+    const prev = bestByKey.get(decision.key);
+    if (!prev || decision.answeredAt.localeCompare(prev.answeredAt) >= 0) bestByKey.set(decision.key, decision);
+  }
+  return bestByKey;
+}
 
 /** Report calls explicitly represented by actions, open or settled. Unknown answers do not settle a call. */
 export const actionReportIds = root => new Set(readAll(root)

@@ -4,10 +4,10 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import lockfile from 'proper-lockfile';
 import { HOLDS_SLOT, MACHINE_NAME, MOST_BRIEF_BYTES, MOST_PATCH_BYTES, MOST_RESULT_CHARS, PROTOCOL, REVISION, TOOL, WORKER_ENDED, UUID, newJobId, sha256, validProfile } from './protocol.mjs';
-import { allowedProject, emptyScope, emptyWorkspace, place, windowChatJob } from './placement.mjs';
+import { allowedProject, emptyScope, emptyWorkspace, occupiedCountsOf, place, windowChatJob } from './placement.mjs';
 import { windowWorkspaceSpec } from './chat.mjs';
 import { makeBundle, projectOf } from './source.mjs';
-import { askCancel, askedCancel, askedCancels, forgetCancel, isEnded, patchFile, poolFolder, readJob, stamp, storedJob, storedJobs, writeJob, writePrivate } from './jobs.mjs';
+import { askCancel, askedCancel, askedCancels, forgetCancel, hasPendingPoolWork, isEnded, patchFile, poolFolder, readJob, stamp, storedJob, storedJobs, writeJob, writePrivate } from './jobs.mjs';
 import { coordinatorIdentity, factsOf, poolMachines, readContact, readMachines, writeContact } from './machines.mjs';
 import { createLink, linkWords } from './link.mjs';
 
@@ -95,6 +95,9 @@ export function requestCancel(root, id, { now = Date.now() } = {}) {
 export async function tickPool({ root, link = createLink(), now = Date.now(), onEnd, pollMs = POLL_MS } = {}) {
   const folder = poolFolder(root);
   if (!existsSync(join(folder, 'jobs')) || ticking.has(folder)) return null;
+  if (!existsSync(join(folder, 'tick.lock')) && !hasPendingPoolWork(root)) {
+    return { visited: [], sent: [], ended: [] };
+  }
   ticking.add(folder);
   let release = null;
   try {
@@ -169,9 +172,12 @@ function tell(tick, job) {
 }
 
 function takeCancels(tick) {
-  for (const [id, asked] of Object.entries(askedCancels(tick.root))) {
+  const entries = Object.entries(askedCancels(tick.root));
+  if (!entries.length) return;
+  const jobsById = new Map(tick.jobs.map(each => [each.id, each]));
+  for (const [id, asked] of entries) {
     // A job that ended and was told is no longer among the tick's, and its cancel came too late.
-    const job = tick.jobs.find(each => each.id === id) ?? storedJob(tick.root, id);
+    const job = jobsById.get(id) ?? storedJob(tick.root, id);
     if (job && !job.cancel) {
       if (isEnded(job)) job.cancel = { state: 'too-late', requestedAt: asked.requestedAt, settledAt: stamp(tick.now) };
       else if (job.state === 'queued') stopUnsent(tick, job, asked.requestedAt, 'Cancelled before it was sent. Nothing left this Mac.');
@@ -195,10 +201,19 @@ const due = (tick, name) => {
 
 /** Machines with a job to follow, or that a queued job may go to, whose last answer is old enough to ask again. */
 function machinesToVisit(tick) {
-  const queued = tick.jobs.filter(job => job.state === 'queued');
+  const followingMachines = new Set();
+  const pinnedQueued = new Set();
+  let hasUnpinnedQueued = false;
+  for (const job of tick.jobs) {
+    if (job.machine && holdsSlot(job)) followingMachines.add(job.machine);
+    if (job.state === 'queued') {
+      if (job.pin) pinnedQueued.add(job.pin);
+      else hasUnpinnedQueued = true;
+    }
+  }
   return Object.values(tick.settings).filter(machine => {
-    const following = tick.jobs.some(job => job.machine === machine.name && holdsSlot(job));
-    const wanted = !machine.revokedAt && queued.some(job => !job.pin || job.pin === machine.name);
+    const following = followingMachines.has(machine.name);
+    const wanted = !machine.revokedAt && (hasUnpinnedQueued || pinnedQueued.has(machine.name));
     return (following || wanted) && due(tick, machine.name);
   }).map(machine => machine.name);
 }
@@ -253,8 +268,8 @@ async function check(tick, machine) {
  * One request about a job, with this hobkin's token: the worker's reply, or null when the machine was not reached or did
  * not answer as the paired worker, which is recorded on the machine and its jobs.
  */
-async function workerCall(tick, machine, body, source = null, job = null) {
-  if (job?.profile) return profileCall(tick, machine, job, { ...body, op: body.op === 'profile-probe' ? body.op : `${body.op}-profile` }, source, message => noContact(tick, machine, message) || null);
+async function workerCall(tick, machine, body, source = null, job = null, prechecked = null) {
+  if (job?.profile) return profileCall(tick, machine, job, { ...body, op: body.op === 'profile-probe' ? body.op : `${body.op}-profile` }, source, message => noContact(tick, machine, message) || null, prechecked);
   const answer = await ask(tick, machine, { ...body, coordinator: { id: tick.coordinator.id, token: machine.token } }, source);
   if (!answer.ok) return noContact(tick, machine, answer.message) || null;
   const { reply } = answer;
@@ -304,7 +319,7 @@ async function follow(tick, machine, job) {
   if (takeBack && reply.job?.state === 'cancelled' && reply.job.executions === 0) return takenBack(tick, job, reply.job, takeBack);
   adopt(tick, machine, job, reply.job ?? {});
   if (!WORKER_ENDED.includes(reply.job?.state)) return true;
-  const problem = currentProfileProblem(tick, job);
+  const problem = currentProfileProblem(tick, job, tick._lastProfileSnapshot);
   // Status and stop on the original pairing remain possible after revocation. Do not fetch content from a revoked role.
   if (problem) return withhold(tick, job, reply.job, problem);
   return collect(tick, machine, job);
@@ -352,21 +367,40 @@ function takenBack(tick, job, record, reason) {
 
 /** What the worker's record says, kept on the Mac's job, short of its end, which `collect` records with the result. */
 function adopt(tick, machine, job, record) {
-  const before = JSON.stringify(job);
-  job.workerId ??= machine.workerId;
-  job.acceptedAt = record.acceptedAt ?? job.acceptedAt ?? null;
-  job.startedAt = record.startedAt ?? job.startedAt ?? null;
-  if (Number.isSafeInteger(record.executions)) job.executions = record.executions;
-  if (!WORKER_ENDED.includes(record.state)) job.state = record.state === 'running' ? 'running' : 'accepted';
-  else if (job.state === 'sending') job.state = 'accepted';
-  job.contact = null;
+  let changed = false;
+  const nextWorkerId = job.workerId ?? machine.workerId;
+  if (job.workerId !== nextWorkerId) { job.workerId = nextWorkerId; changed = true; }
+  const nextAcceptedAt = record.acceptedAt ?? job.acceptedAt ?? null;
+  if (job.acceptedAt !== nextAcceptedAt) { job.acceptedAt = nextAcceptedAt; changed = true; }
+  const nextStartedAt = record.startedAt ?? job.startedAt ?? null;
+  if (job.startedAt !== nextStartedAt) { job.startedAt = nextStartedAt; changed = true; }
+  if (Number.isSafeInteger(record.executions) && job.executions !== record.executions) {
+    job.executions = record.executions;
+    changed = true;
+  }
+  const nextState = !WORKER_ENDED.includes(record.state)
+    ? (record.state === 'running' ? 'running' : 'accepted')
+    : (job.state === 'sending' ? 'accepted' : job.state);
+  if (job.state !== nextState) { job.state = nextState; changed = true; }
+  if (job.contact !== null) { job.contact = null; changed = true; }
+  const prevLine = job.line;
+  const prevReason = job.reason;
   job.reason = null;
   markLine(job, machine, record);
-  if (job.cancel?.state === 'pending') {
-    if (record.cancel?.stoppedAt) job.cancel = { ...job.cancel, state: 'confirmed', settledAt: record.cancel.stoppedAt };
-    else if (record.cancel?.outcome === 'already-ended') job.cancel = { ...job.cancel, state: 'too-late', settledAt: stamp(tick.now) };
+  if (job.reason !== prevReason) changed = true;
+  if (prevLine !== undefined || job.line !== undefined) {
+    if (!prevLine || !job.line || prevLine.ahead !== job.line.ahead || Object.keys(prevLine).length !== 1) changed = true;
   }
-  if (JSON.stringify(job) !== before) save(tick, job);
+  if (job.cancel?.state === 'pending') {
+    if (record.cancel?.stoppedAt) {
+      job.cancel = { ...job.cancel, state: 'confirmed', settledAt: record.cancel.stoppedAt };
+      changed = true;
+    } else if (record.cancel?.outcome === 'already-ended') {
+      job.cancel = { ...job.cancel, state: 'too-late', settledAt: stamp(tick.now) };
+      changed = true;
+    }
+  }
+  if (changed) save(tick, job);
 }
 
 const text = (value, most) => (typeof value === 'string' ? value.slice(0, most) : '');
@@ -383,8 +417,11 @@ function keepPatch(tick, job, patch) {
   return { file, base: job.revision, files, bytes: Buffer.byteLength(body), ...(job.profile ? { sha256: sha256(body) } : {}), ...(cut ? { cut: true } : {}) };
 }
 
-function currentProfileProblem(tick, job) {
-  return job.profile && profileProblem(job, readMachines(tick.root)[job.pin], tick.contact[job.pin]?.facts, coordinatorIdentity(tick.root).id);
+function currentProfileProblem(tick, job, snapshot = null) {
+  if (!job.profile) return false;
+  const machine = snapshot?.pin === job.pin ? snapshot.machine : readMachines(tick.root)[job.pin];
+  const coordinatorId = snapshot?.pin === job.pin ? snapshot.coordinatorId : coordinatorIdentity(tick.root).id;
+  return profileProblem(job, machine, tick.contact[job.pin]?.facts, coordinatorId);
 }
 
 function withhold(tick, job, record, problem) {
@@ -406,7 +443,7 @@ async function collect(tick, machine, job) {
   const { result } = reply;
   const record = reply.job ?? {};
   if (job.profile) {
-    const problem = currentProfileProblem(tick, job);
+    const problem = currentProfileProblem(tick, job, tick._lastProfileSnapshot);
     if (record.state !== result.outcome || (result.outcome === 'finished' && !UUID.test(record.sessionId))) {
       noContact(tick, machine, 'The protected result did not match its job state or session.');
       return false;
@@ -451,13 +488,16 @@ function placeQueued(tick) {
     const seen = tick.contact[name];
     return [name, { ...machine, tools: seen?.facts?.tools ?? machine.tools ?? [], ...(seen ? { contact: seen } : {}) }];
   }));
+  const sortedMachines = Object.values(machines).sort((a, b) => a.name.localeCompare(b.name));
+  const occupiedCounts = occupiedCountsOf(tick.jobs);
+  const placeOptions = { occupiedCounts, sortedMachines };
   const sends = [];
   for (const job of tick.jobs.filter(each => each.state === 'queued')) {
     if (job.notBefore > tick.now) continue;
     const machine = machines[job.pin];
     const problem = job.profile && profileProblem(job, machine, machine?.contact?.facts, tick.coordinator.id);
     const decision = problem ? { kind: 'refuse', reason: problem } : waitingForParent(tick.root, job)
-      ? { kind: 'wait', reason: 'Waiting for the parent session to authorize this child.' } : place(job, machines, tick.jobs);
+      ? { kind: 'wait', reason: 'Waiting for the parent session to authorize this child.' } : place(job, machines, tick.jobs, placeOptions);
     if (decision.kind === 'refuse') {
       Object.assign(job, { state: 'refused', reason: decision.reason, endedAt: stamp(tick.now) });
       tick.ended.push(job.id);
@@ -469,6 +509,7 @@ function placeQueued(tick) {
       }
     } else {
       Object.assign(job, { state: 'sending', machine: decision.machine, reason: null, sentAt: stamp(tick.now), notBefore: null });
+      occupiedCounts.set(decision.machine, (occupiedCounts.get(decision.machine) ?? 0) + 1);
       save(tick, job);
       sends.push(job);
     }
@@ -530,19 +571,24 @@ async function ownerAllows(tick, job) {
 
 /** No task bytes have left yet, even when a profile/model probe is lost. Revalidate after both bundle and asynchronous consent. */
 async function transferFence(tick, machine, job, sent) {
-  if (fingerprint(sent) !== job.fingerprint) { fail(tick, job, 'The immutable input changed. Nothing was sent.'); return 'skip'; }
-  const before = currentProfileProblem(tick, job);
-  if (before) { refuse(tick, job, before); return 'skip'; }
-  const probe = await workerCall(tick, machine, { op: 'profile-probe', kind: job.profile.kind, model: job.model, effort: job.effort }, null, job);
-  if (!probe) { requeue(tick, job, job.contact?.message); return 'offline'; }
-  if (!probe.ok) { refuse(tick, job, probe.message); return 'skip'; }
+  if (fingerprint(sent) !== job.fingerprint) { fail(tick, job, 'The immutable input changed. Nothing was sent.'); return { status: 'skip' }; }
+  const beforeMachine = readMachines(tick.root)[job.pin];
+  const beforeCoordinatorId = coordinatorIdentity(tick.root).id;
+  const before = profileProblem(job, beforeMachine, tick.contact[job.pin]?.facts, beforeCoordinatorId);
+  if (before) { refuse(tick, job, before); return { status: 'skip' }; }
+  const probe = await workerCall(tick, machine, { op: 'profile-probe', kind: job.profile.kind, model: job.model, effort: job.effort }, null, job,
+    { current: beforeMachine, coordinatorId: beforeCoordinatorId });
+  if (!probe) { requeue(tick, job, job.contact?.message); return { status: 'offline' }; }
+  if (!probe.ok) { refuse(tick, job, probe.message); return { status: 'skip' }; }
   try {
     if (!emptyWorkspace(job.profile) && projectOf(job.cwd).key !== job.project) throw Error('The authorized checkout changed before transfer.');
-  } catch (error) { refuse(tick, job, error.message); return 'skip'; }
-  if (!await ownerAllows(tick, job)) return 'skip';
-  const after = currentProfileProblem(tick, job);
-  if (after) { refuse(tick, job, after); return 'skip'; }
-  return stoppedBeforeTransfer(tick, job) ? 'skip' : 'send';
+  } catch (error) { refuse(tick, job, error.message); return { status: 'skip' }; }
+  if (!await ownerAllows(tick, job)) return { status: 'skip' };
+  const afterMachine = readMachines(tick.root)[job.pin];
+  const afterCoordinatorId = coordinatorIdentity(tick.root).id;
+  const after = profileProblem(job, afterMachine, tick.contact[job.pin]?.facts, afterCoordinatorId);
+  if (after) { refuse(tick, job, after); return { status: 'skip' }; }
+  return stoppedBeforeTransfer(tick, job) ? { status: 'skip' } : { status: 'send', prechecked: { current: afterMachine, coordinatorId: afterCoordinatorId } };
 }
 
 /**
@@ -551,8 +597,9 @@ async function transferFence(tick, machine, job, sent) {
  * its slot, with its outcome unknown until the machine answers again.
  */
 async function send(tick, machine, job) {
-  const current = readMachines(tick.root)[machine.name];
-  const roleProblem = currentProfileProblem(tick, job);
+  const machines = readMachines(tick.root);
+  const current = machines[machine.name];
+  const roleProblem = job.profile && profileProblem(job, machines[job.pin], tick.contact[job.pin]?.facts, coordinatorIdentity(tick.root).id);
   if (roleProblem) { refuse(tick, job, roleProblem); return true; }
   if (!current || current.revokedAt || current.workerId !== machine.workerId || !allowedProject(current, job)) {
     requeue(tick, job, null);
@@ -575,16 +622,18 @@ async function send(tick, machine, job) {
   }
   try {
     const sent = job.profile ? wireJob(job, brief) : { id: job.id, title: job.title, brief, tools: job.tools, revision: job.revision ?? null, ...(job.model ? { model: job.model } : {}), ...(job.effort ? { effort: job.effort } : {}) };
-    const source = bundle ? readFileSync(bundle.file) : null;
+    const source = bundle ? (bundle.buffer ?? readFileSync(bundle.file)) : null;
+    let prechecked = null;
     if (job.profile) {
       const fence = await transferFence(tick, machine, job, sent);
-      if (fence !== 'send') return fence !== 'offline';
+      if (fence.status !== 'send') return fence.status !== 'offline';
+      prechecked = fence.prechecked;
     }
     // A machine with a line may hold this job beyond its slots (086-work-while-asleep), once its worker said it can.
     const workerHoldsLine = tick.contact[machine.name]?.facts?.line === true;
     const mayWaitThere = !job.profile && current.line > 0 && workerHoldsLine;
     const line = mayWaitThere ? { slots: current.slots, limit: current.line } : null;
-    const reply = await workerCall(tick, machine, { op: 'accept', job: sent, ...(bundle ? { source: { bytes: bundle.bytes, sha256: bundle.sha256 } } : {}), ...(line ? { line } : {}) }, source, job);
+    const reply = await workerCall(tick, machine, { op: 'accept', job: sent, ...(bundle ? { source: { bytes: bundle.bytes, sha256: bundle.sha256 } } : {}), ...(line ? { line } : {}) }, source, job, prechecked);
     if (!reply) return false;
     if (!reply.ok) {
       if (job.profile && reply.code === 'unsent-cancel') { stopUnsent(tick, job, reply.requestedAt, 'Cancelled before transfer. Nothing was sent.'); save(tick, job); return true; }

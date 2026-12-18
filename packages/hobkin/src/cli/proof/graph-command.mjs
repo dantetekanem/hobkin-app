@@ -30,10 +30,13 @@ const query = text => {
   if (!parsed || !parsed[5]) throw Error('Write the state search as variable = value (or variable[key] = value).');
   const [, variable, bracket, dot, operator, sought] = parsed;
   const key = bracket ?? dot;
+  const wantedKey = key != null ? normalize(key) : null;
+  const wantedValue = normalize(sought);
+  const equal = operator === '=';
   return state => {
     let value = state.vars?.find(entry => entry?.name === variable)?.value;
-    if (key != null) value = value?.pairs?.find(pair => pair && normalize(pair.key) === normalize(key))?.value;
-    return value != null && (normalize(format(value)) === normalize(sought)) === (operator === '=');
+    if (wantedKey != null) value = value?.pairs?.find(pair => pair && normalize(pair.key) === wantedKey)?.value;
+    return value != null && (normalize(format(value)) === wantedValue) === equal;
   };
 };
 
@@ -41,17 +44,39 @@ const query = text => {
 export async function runGraphCommand(home, command, args, output) {
   const options = parseGraphArgs(command, args);
   const record = await readProofRecord(home, options.id);
-  const graph = projectProofRecord(record, 'graph');
-  const trace = projectProofRecord(record, 'trace');
+  const graph = command === 'states' ? projectProofRecord(record, 'graph') : null;
+  const dumped = Boolean(graph?.graph?.nodes?.length);
+  const trace = command === 'trace' || (record.status === 'saved' && !dumped) ? projectProofRecord(record, 'trace') : null;
+  const header = trace ?? graph;
   const model = typeof record.result?.model === 'string' ? ` · ${safe(record.result.model.slice(0, 512))}` : '';
-  const lines = [`Run ${safe(options.id)} · ${safe(trace.spec)} · ${safe(trace.outcome ?? trace.status)}${model}`];
+  const lines = [`Run ${safe(options.id)} · ${safe(header.spec)} · ${safe(header.outcome ?? header.status)}${model}`];
   const finish = code => { output.write(`${lines.join('\n')}\n`); return code; };
   if (record.status !== 'saved') { lines.push('No complete saved result is available.'); return finish(1); }
-  if (trace.outcome === 'error' && typeof record.result.message === 'string') lines.push(`Saved run error: ${safe(record.result.message.slice(0, 512))}`);
+  if (header.outcome === 'error' && typeof record.result.message === 'string') lines.push(`Saved run error: ${safe(record.result.message.slice(0, 512))}`);
   if (command === 'trace') {
     if (!trace.trace?.length) { lines.push('No saved counterexample trace to inspect.'); return finish(options.step === undefined ? 0 : 1); }
     const indices = options.step === undefined ? trace.trace.map((_, index) => index) : [options.step - 1];
     const raw = record.result.trace;
+    let actionCodes = null;
+    let defCodes = null;
+    const codeFor = action => {
+      if (action == null) return null;
+      if (actionCodes === null && Array.isArray(record.result.actions)) {
+        actionCodes = new Map();
+        for (const entry of record.result.actions) {
+          if (entry && !actionCodes.has(entry.name)) actionCodes.set(entry.name, entry.code);
+        }
+      }
+      const fromAction = actionCodes?.get(action);
+      if (fromAction != null) return fromAction;
+      if (defCodes === null && Array.isArray(record.result.definitions)) {
+        defCodes = new Map();
+        for (const entry of record.result.definitions) {
+          if (entry && !defCodes.has(entry.name)) defCodes.set(entry.name, entry.code);
+        }
+      }
+      return defCodes?.get(action) ?? null;
+    };
     for (const index of indices) {
       // For an exact jump, project only the requested state and its predecessor. A
       // distant saved state is not unavailable merely because a list is bounded.
@@ -60,7 +85,7 @@ export async function runGraphCommand(home, command, args, output) {
       if (!state) { lines.push(`Step ${index + 1} is unavailable in the saved trace.`); return finish(1); }
       lines.push(`Step ${index + 1} of ${trace.traceLength ?? trace.trace.length}: ${state.action}`);
       const action = typeof raw[index]?.action === 'string' ? raw[index].action.replace(/\(.*$/s, '').trim() : null;
-      const source = raw[index]?.code ?? (Array.isArray(record.result.actions) ? record.result.actions.find(entry => entry?.name === action)?.code : null) ?? (Array.isArray(record.result.definitions) ? record.result.definitions.find(entry => entry?.name === action)?.code : null);
+      const source = raw[index]?.code ?? codeFor(action);
       if (typeof source === 'string') lines.push(`  Source: ${safe(source.slice(0, 512))}`);
       const previous = options.step !== undefined && index > 0 ? projectProofRecord({ ...record, result: { ...record.result, trace: raw.slice(index - 1, index) } }, 'trace').trace?.[0] : trace.trace[index - 1];
       const prior = vars(previous);
@@ -71,7 +96,6 @@ export async function runGraphCommand(home, command, args, output) {
     if (options.step === undefined && trace.truncated) lines.push('Saved trace details truncated by the inspection limit.');
     return finish(0);
   }
-  const dumped = Boolean(graph.graph?.nodes?.length);
   const rows = dumped ? graph.graph.nodes.filter(Boolean).map(state => ({ ...state, address: `${options.id}/${state.id}` })) : (trace.trace ?? []).filter(Boolean).map(state => ({ ...state, address: `${options.id}/trace:${state.n}` }));
   const total = graph.graphTotal ?? graph.stats?.distinct;
   const saved = dumped ? graph.graphNodes : trace.trace?.length ?? 0;

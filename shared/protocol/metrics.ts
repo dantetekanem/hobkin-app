@@ -156,19 +156,36 @@ export interface MetricsRates {
 const share = (part: number, whole: number): number | null => (whole > 0 ? part / whole : null)
 
 export function ratesOf(days: readonly MetricsDay[]): MetricsRates {
-  const sum = (pick: (day: MetricsDay) => number) => days.reduce((total, day) => total + pick(day), 0)
-  const byItself = sum((day) => day.mergedByItself)
-  const merged = byItself + sum((day) => day.mergedByYou)
-  const decided = merged + sum((day) => day.declined)
-  const answered = sum((day) => day.reviewsSafe + day.reviewsRisky)
+  let byItself = 0
+  let mergedByYou = 0
+  let declined = 0
+  let answered = 0
+  let firstPass = 0
+  let sentBack = 0
+  let reviewsRisky = 0
+  let regressed = 0
+  let tokens = 0
+  for (const day of days) {
+    byItself += day.mergedByItself
+    mergedByYou += day.mergedByYou
+    declined += day.declined
+    answered += day.reviewsSafe + day.reviewsRisky
+    firstPass += day.firstPass
+    sentBack += day.sentBack
+    reviewsRisky += day.reviewsRisky
+    regressed += day.regressed
+    tokens += day.tokens
+  }
+  const merged = byItself + mergedByYou
+  const decided = merged + declined
 
   return {
     merged,
     byItselfShare: share(byItself, merged),
-    firstPassRate: share(sum((day) => day.firstPass), decided),
-    sentBackPerMerged: share(sum((day) => day.sentBack), merged),
-    riskyShare: share(sum((day) => day.reviewsRisky), answered),
-    regressedShare: share(sum((day) => day.regressed), byItself),
-    tokensPerMerged: share(sum((day) => day.tokens), merged),
+    firstPassRate: share(firstPass, decided),
+    sentBackPerMerged: share(sentBack, merged),
+    riskyShare: share(reviewsRisky, answered),
+    regressedShare: share(regressed, byItself),
+    tokensPerMerged: share(tokens, merged),
   }
 }

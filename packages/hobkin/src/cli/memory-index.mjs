@@ -108,7 +108,7 @@ async function isBlank(path, { size }) {
 /** What the index covers as it stands now. qmd holds on to the last text of a file that went empty, so those come back to be hidden from it. */
 async function readCoverage(root) {
   const seen = [];
-  const blank = {};
+  const smallCandidates = [];
 
   for (const { name, folder, pattern } of KEPT) {
     const cwd = join(root, folder);
@@ -118,7 +118,7 @@ async function readCoverage(root) {
       if (!stat?.isFile()) continue;
 
       seen.push(`${name}/${file} ${stat.mtimeMs} ${stat.size}`);
-      if (await isBlank(path, stat)) blank[name] = [...(blank[name] ?? []), file];
+      if (stat.size < BLANK_BELOW_BYTES) smallCandidates.push({ name, file, path, stat });
     }
   }
 
@@ -127,7 +127,15 @@ async function readCoverage(root) {
     if (stat) seen.push(`${file} ${stat.mtimeMs} ${stat.size}`);
   }
 
-  return { signature: seen.toSorted().join('\n'), blank };
+  return { signature: seen.toSorted().join('\n'), smallCandidates };
+}
+
+async function blankFiles(candidates) {
+  const blank = {};
+  for (const { name, file, path, stat } of candidates) {
+    if (await isBlank(path, stat)) blank[name] = [...(blank[name] ?? []), file];
+  }
+  return blank;
 }
 
 function readCounts(status) {
@@ -199,7 +207,7 @@ export class MemoryIndex {
 
     this.busy = true;
     try {
-      const { signature, blank } = await readCoverage(this.root);
+      const { signature, smallCandidates } = await readCoverage(this.root);
       if (signature !== this.seen) {
         this.seen = signature;
         this.changedAt = Date.now();
@@ -208,6 +216,7 @@ export class MemoryIndex {
       const quiet = Date.now() - this.changedAt >= this.quietMs;
       if (this.stopped || !quiet || signature === this.indexed || Date.now() < this.retryAt) return;
 
+      const blank = await blankFiles(smallCandidates);
       await this.pass(blank);
       this.indexed = signature;
     } catch (error) {

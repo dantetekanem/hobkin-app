@@ -49,7 +49,7 @@ import { appStateHandlers } from './app-state.ts'
 import { createClientTool } from './client-tool.ts'
 import { KeptAcpSessions } from './antigravity/acp-client.ts'
 import { AntigravityCommands } from './antigravity/commands.ts'
-import { antigravityStatus, findAgy } from './antigravity/install.ts'
+import { antigravityModels, antigravityStatus, findAgy } from './antigravity/install.ts'
 import { AntigravityMcpBridge } from './antigravity/mcp-bridge.ts'
 import { AntigravityRuns } from './antigravity/runs.ts'
 import { AntigravitySettingsFile } from './antigravity/settings.ts'
@@ -399,6 +399,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   const sourceUpdater = new SourceUpdaterRecord(versions.repo)
 
   const token = createToken()
+  const expectedBrowserBearer = Buffer.from(`Bearer ${token}`)
   const turns = new TurnRelay()
   // Each tool call of the main conversation and of the runs, given to the integrations once as it starts and once as it ends.
   const toolCalls = new ToolCallWatcher((call) => integrationHost?.toolCall(call), { skipFirstLook: true })
@@ -419,6 +420,9 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   let integrationHost: IntegrationHost | null = null
   let voiceBridge: VoiceBridge | null = null
   let syncRemoteOwner: (()=>void) | undefined
+  let lastWatchedWork: unknown = undefined
+  let lastWatchedPulls: unknown = undefined
+  let watchedOnce = false
   const publish = () => {
     // A part may notify from its factory. The first full state collects that change once startup is complete.
     if (!server) return
@@ -428,7 +432,13 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     // The runs' tool calls are in their feeds, which move with the snapshot.
     if (integrationHost?.hearsToolCalls()) toolCalls.activity(jobActivityOf(owner.snapshot))
     // Observe finished work; only YOLO candidates and opted-in pull requests enter the review queue.
-    reviews.watch(toPrepare(now.work, integrationHost?.pulls() ?? null, { pulls: pullsOf(now.work?.yolo?.rules, now.work?.workload?.reviewPulls) }))
+    const pulls = integrationHost?.pulls() ?? null
+    if (!watchedOnce || now.work !== lastWatchedWork || pulls !== lastWatchedPulls) {
+      watchedOnce = true
+      lastWatchedWork = now.work
+      lastWatchedPulls = pulls
+      reviews.watch(toPrepare(now.work, pulls, { pulls: pullsOf(now.work?.yolo?.rules, now.work?.workload?.reviewPulls) }))
+    }
     // Push background agent completions & questions into an active voice session (zero overhead when voice is closed).
     if (voiceBridge?.isActive) voiceBridge.observeHostState(owner.snapshot as ObservedHostSnapshot)
   }
@@ -498,24 +508,37 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   const agentSchedules = new AgentScheduleReader()
   // CLI provider reads may reuse a recent native observation, but must never start
   // a provider process to obtain one. Tie the observation to the executable identity.
-  const executableIdentity = (find:()=>string|null) => {
+  const fileIdentity = (file: string | null) => {
+    if (!real || !live || !file) return null
+    try { const stat = statSync(file, { bigint: true }); return `${file}:${stat.dev}:${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}` } catch { return null }
+  }
+  const executableIdentity = (find: () => string | null) => {
     if (!real || !live) return null
-    try { const file=find(); if(!file)return null; const stat=statSync(file,{bigint:true}); return `${file}:${stat.dev}:${stat.ino}:${stat.mtimeNs}:${stat.ctimeNs}` } catch { return null }
+    return fileIdentity(find())
   }
   let claudeObserved: { identity:string; at:number; signedIn:boolean|null } | null = null
   let agyObserved: { identity:string; at:number; signedIn:boolean|null; models:AntigravityStatus['models'] } | null = null
   const lookUpClaude = async () => {
-    const identity=executableIdentity(findClaude), status=await (options.claudeStatus ?? (()=>claudeStatus({find:findClaude})))()
-    if(identity&&identity===executableIdentity(findClaude)&&status.installed)claudeObserved={identity,at:Date.now(),signedIn:status.signedIn}
-    else claudeObserved=null
+    const file = options.claudeStatus ? null : findClaude()
+    const identity = options.claudeStatus ? executableIdentity(findClaude) : fileIdentity(file)
+    const status = await (options.claudeStatus ?? (() => claudeStatus({ find: () => file })))()
+    const after = options.claudeStatus ? executableIdentity(findClaude) : fileIdentity(file)
+    if (identity && identity === after && status.installed) claudeObserved = { identity, at: Date.now(), signedIn: status.signedIn }
+    else claudeObserved = null
     return status
   }
   const lookUpAntigravity = async () => {
-    const identity=executableIdentity(findAgy), status=await (options.antigravityStatus ?? (()=>antigravityStatus({find:findAgy})))()
-    if(identity&&identity===executableIdentity(findAgy)&&status.installed)agyObserved={identity,at:Date.now(),signedIn:status.signedIn,models:status.models}
-    else agyObserved=null
+    const file = options.antigravityStatus ? null : findAgy()
+    const identity = options.antigravityStatus ? executableIdentity(findAgy) : fileIdentity(file)
+    const status = await (options.antigravityStatus ?? (() => antigravityStatus({ find: () => file })))()
+    const after = options.antigravityStatus ? executableIdentity(findAgy) : fileIdentity(file)
+    if (identity && identity === after && status.installed) agyObserved = { identity, at: Date.now(), signedIn: status.signedIn, models: status.models }
+    else agyObserved = null
     return status
   }
+  const lookUpAntigravityModels = async () => (
+    options.antigravityStatus ? (await lookUpAntigravity()).models : antigravityModels({ find: findAgy })
+  )
   // What the setup's review installs and signs in on a press. GitHub builds gh for a Mac's chips, and Apple's installer is a Mac's.
   const programs = programSetup({
     live,
@@ -740,7 +763,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     integrationOptions: options.integrationOptions,
     log,
     changed: () => {
-      canvases.refresh()
+      canvases.refresh({ notify: false })
       publish()
     },
     connected,
@@ -772,7 +795,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     integrationCatalog: loadedIntegrations.catalog(),
     reviewedScreens: server ? loadedIntegrations.reviewedScreens(server.port) : [],
     slices: loadedIntegrations.slices(),
-    replies: { version: loadedIntegrations.repliesVersion() },
+    replies: loadedIntegrations.repliesFacts(),
     proofs: proofs.state,
     ludicrous: ludicrous.state,
     widgets: homeWidgets.state,
@@ -1211,7 +1234,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       snapshot: () => ({ reports: execution.app.snapshot.reports, completedJobReports: execution.app.snapshot.completedJobReports }),
       state: () => runtimeDocument(execution.app.runtime) }
   })
-  const lookAgain = () => void signIn.refresh().catch((error: unknown) => log(`Could not ask Pi about models: ${error instanceof Error ? error.message : String(error)}`))
+  const lookAgain = (opts?: { freshWithinMs?: number }) => void signIn.refresh(opts).catch((error: unknown) => log(`Could not ask Pi about models: ${error instanceof Error ? error.message : String(error)}`))
 
   const limits = () => {
     if (owner.state.state !== 'live') throw new Unavailable(whyNotLive(owner.state))
@@ -1301,9 +1324,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   const voiceSettings = new VoiceSettingsFile(() => owner.app?.runtime.directory ?? resolveDataRoot(root))
   const voiceTranscripts = new VoiceTranscriptStore(() => owner.app?.runtime.directory ?? resolveDataRoot(root), { log })
   const voiceKeys = new GeminiKeyStore({
-    readStoredKey: () => voiceSettings.readRaw().apiKey ?? null,
-    readStoredProxy: () => voiceSettings.readRaw().proxy ?? null,
-    readStoredOpRef: () => voiceSettings.readRaw().opRef ?? null,
+    readStored: () => voiceSettings.readRaw(),
   })
   const readPi = options.piSetup ?? (() => bundledPiSetup(live ? { launcher: () => configLauncher(root) } : {}))
   // The images attached to an agent's or a durable hobkin's message go with it as Pi takes them.
@@ -1313,7 +1334,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     tierOverrides: () => ({ claude: claudeCode.read().tiers, antigravity: antigravity.read().tiers }),
     claudeMissing: async () => (findClaude() ? null : 'Claude Code is not installed on this Mac, so a hobkin cannot run on it. Install it, or pick a tier.'),
     antigravityMissing: async () => (findAgy() ? null : 'Antigravity CLI is not installed on this Mac, so a hobkin cannot run on it. Install it, or pick a tier.'),
-    antigravityModels: async () => (await lookUpAntigravity()).models,
+    antigravityModels: lookUpAntigravityModels,
     onEnd: (sessionFile) => keptAcp.close(sessionFile),
     modelProblem: async (model, effort) => {
       await signIn.refresh()
@@ -1350,7 +1371,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   })
   const serveReviewVerdict = reviewVerdictHttp(token,{capture:()=>{const seat=operatorExecution();return seat?{...seat.directories,epoch:seat.execution.epoch}:null},read:r=>reviews.operatorVerdictPreview(r),remove:(r,guard,fingerprint)=>reviews.operatorRemove(r,guard,fingerprint),confirm:confirmSheet?.promptFor('Change Review', { approveLabel: 'Confirm' })})
   const handlers: HostHandlers = {
-    ...appStateHandlers({ root, owner, revision: () => sync.full().rev }),
+    ...appStateHandlers({ root, owner, revision: () => sync.revision() }),
     'conversation.send': async ({ text, images = [], screenCaptures = [], report, review, item, during, sentAt }) => {
       const app = hobkin()
       const pictures = attachments.handles(images)
@@ -1595,10 +1616,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       return { ...file.read(args), path: file.path }
     },
     'settings.save': args => new UiSettingsFile(owner.app?.runtime.directory ?? resolveDataRoot(root)).save(args),
-    'voice.read': () => voiceSettings.readView(voiceKeys.detectSource()),
+    'voice.read': () => voiceSettings.readViewWithSource((raw) => voiceKeys.detectSource(raw)),
     'voice.save': (change) => {
       voiceKeys.clear()
-      return voiceSettings.save(change, () => voiceKeys.detectSource())
+      return voiceSettings.save(change, (raw) => voiceKeys.detectSource(raw))
     },
     'voice.transcripts': async ({ limit }) => { await voiceTranscripts.flush(); return voiceTranscripts.list(limit) },
     'voice.transcript': async ({ id }) => { await voiceTranscripts.flush(); return voiceTranscripts.read(id) },
@@ -1817,7 +1838,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       schedules: () => agentSchedules.read(owner.snapshot),
       onClaudeCode: (run) => claudeRuns.has(run as { harnessId?: unknown }),
       onAntigravity: (run) => antigravityRuns.has(run as { harnessId?: unknown }),
-      antigravityModels: async () => (await lookUpAntigravity()).models,
+      antigravityModels: lookUpAntigravityModels,
     }),
     // An agent's schedules, cancelled, paused or run now from the window's list, through hobkin's own methods (056).
     ...newProjectHandlers({ root: () => hobkin().runtime.directory, refresh: () => hobkin().refresh() }),
@@ -1898,12 +1919,40 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   const remoteUnavailable = async (): Promise<never> => {
     throw Error('Unavailable to remote voice')
   }
-  const nativeTarget = (id: string, durable?: unknown[]) => {
-    const binding = preferenceBinding()
+  const indexRecordsById = (rows: unknown[]): Map<string, Record<string, unknown>[]> => {
+    const index = new Map<string, Record<string, unknown>[]>()
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]
+      if (!remoteRecord(row) || typeof row.id !== 'string') continue
+      let list = index.get(row.id)
+      if (!list) {
+        list = []
+        index.set(row.id, list)
+      }
+      list.push(row)
+    }
+    return index
+  }
+  const nativeTarget = (
+    id: string,
+    precomputed?: {
+      binding: ReturnType<typeof preferenceBinding>
+      durableById: Map<string, Record<string, unknown>[]>
+      visibleById: Map<string, Record<string, unknown>[]>
+    },
+  ) => {
+    const binding = precomputed ? precomputed.binding : preferenceBinding()
     if (!binding || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) return null
-    const visible: unknown = owner.snapshot?.decisions, visibleRows: unknown[] = Array.isArray(visible) ? visible : []
-    const rows = (durable ?? readActionDecisions(dataRootPath)).filter(remoteRecord).filter((r) => r.id === id),
-      current = visibleRows.filter(remoteRecord).filter((r) => r.id === id)
+    let rows: Record<string, unknown>[]
+    let current: Record<string, unknown>[]
+    if (precomputed) {
+      rows = precomputed.durableById.get(id) ?? []
+      current = precomputed.visibleById.get(id) ?? []
+    } else {
+      const visible: unknown = owner.snapshot?.decisions, visibleRows: unknown[] = Array.isArray(visible) ? visible : []
+      rows = readActionDecisions(dataRootPath).filter((r): r is Record<string, unknown> => remoteRecord(r) && r.id === id)
+      current = visibleRows.filter((r): r is Record<string, unknown> => remoteRecord(r) && r.id === id)
+    }
     if (rows.length !== 1 || current.length !== 1) return null
     const r = rows[0]!, to = r.answerTo
     if (
@@ -2000,8 +2049,13 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       throw Error('Unavailable to remote voice')
     },
     listActionItems: async () => {
-      const durable = readActionDecisions(dataRootPath)
-      const items = listActionItems(dataRootPath).items.slice(0, 128).filter((row) => nativeTarget(row.id, durable))
+      const binding = preferenceBinding()
+      if (!binding) return { items: [], total: 0 }
+      const durableById = indexRecordsById(readActionDecisions(dataRootPath))
+      const visible: unknown = owner.snapshot?.decisions
+      const visibleById = indexRecordsById(Array.isArray(visible) ? visible : [])
+      const precomputed = { binding, durableById, visibleById }
+      const items = listActionItems(dataRootPath).items.slice(0, 128).filter((row) => nativeTarget(row.id, precomputed))
         .map((row) => ({
           ...row,
           title: 'Local Action Item',
@@ -2522,9 +2576,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     if (pathname !== '/browser/run') return false
 
     const auth = request.headers.authorization ?? ''
-    const expected = Buffer.from(`Bearer ${token}`)
     const provided = Buffer.from(auth)
-    if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
+    if (provided.length !== expectedBrowserBearer.length || !timingSafeEqual(provided, expectedBrowserBearer)) {
       response.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'Unauthorized.' }))
       return true
     }
@@ -2667,10 +2720,10 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
         voiceBridgeInstance.handleConnection(socket, windowId && /^[a-f0-9-]{36}$/.test(windowId) ? windowId : crypto.randomUUID())
         return
       }
-      owner.reconnectStartup()
+      owner.reconnectStartup({ notify: false })
       send(socket, hello())
       // A reset must not replay a positive observation that aged while the host slept.
-      windows.publish(facts())
+      publish()
       send(socket, windows.open(socket, readsOf(request.url)))
       startEvidence()
       for (const turn of turns.catchUp()) send(socket, turn)

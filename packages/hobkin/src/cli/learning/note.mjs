@@ -20,6 +20,11 @@ export const NO_LEARNING = learningNote({ lines: [] });
 
 /** The last note the agent can still see. A compaction removes it from here, so it is sent again. */
 export function noteInContext(messages) {
-  const latest = messages.findLast(message => message.role === 'user' && BLOCK.test(withoutWorkNote(textOf(message))));
-  return latest ? withoutWorkNote(textOf(latest)).match(BLOCK)[0] : '';
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (message.role !== 'user') continue;
+    const match = withoutWorkNote(textOf(message)).match(BLOCK);
+    if (match) return match[0];
+  }
+  return '';
 }

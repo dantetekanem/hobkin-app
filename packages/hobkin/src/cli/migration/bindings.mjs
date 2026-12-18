@@ -8,7 +8,8 @@ import { readSource } from './inventory.mjs';
 export async function importBindings(journal, { config, sessions, schedules, reviewSettings }) {
   const result = { ...config, main: { ...config.main }, legacySessions: {}, legacyReviews: {} };
   for (const review of Object.values(config.legacyReviews ?? {})) validateBinding({ harness: 'pi', ...review });
-  const references = journal.record.manifest.references.filter(item => item.kind === 'review-settings');
+  const record = journal.record;
+  const references = record.manifest.references.filter(item => item.kind === 'review-settings');
   let originalReview;
   if (reviewSettings) {
     if (!references.some(reference => reference.path === reviewSettings.path)) throw Error('Review binding source was not explicitly inventoried.');
@@ -23,21 +24,31 @@ export async function importBindings(journal, { config, sessions, schedules, rev
     originalReview = { model: value?.model, effort: value?.thinking };
   } else if (references.length) throw Error('The original review binding needs an exact settings pin.');
   const pins = new Map(sessions.map(session => [session.sessionId, session]));
-  const main = pins.get(journal.record.selection.sessionId);
+  const selectedMainId = record.selection.sessionId;
+  const main = pins.get(selectedMainId);
   if (!main) throw Error('Selected main binding has no pinned session.');
-  const mainBinding = await bindingFromSession(
-    readSource({ ...main, path: main.sessionFile }),
-    config.main.model ? config.main : config.legacySessions?.[main.sessionId],
-  );
+  const mainFallback = config.main.model ? config.main : config.legacySessions?.[main.sessionId];
+  const mainBytes = readSource({ ...main, path: main.sessionFile });
+  const mainBinding = await bindingFromSession(mainBytes, mainFallback);
   Object.assign(result.main, mainBinding);
   for (const artifact of schedules.artifacts.filter(item => item.kind === 'schedule')) {
     const wrapper = JSON.parse(readFileSync(journal.dataPath(artifact.path), 'utf8'));
     const id = wrapper.session.sessionId;
     const pin = pins.get(id);
     if (!pin) throw Error('Schedule delivery binding has no pinned session.');
-    const binding = result.legacySessions[id] ?? await bindingFromSession(readSource({ ...pin, path: pin.sessionFile }), config.legacySessions?.[id]);
-    result.legacySessions[id] = binding;
-    if (id === journal.record.selection.sessionId) {
+    let binding = result.legacySessions[id];
+    if (!binding) {
+      const fallback = config.legacySessions?.[id];
+      if (id === main.sessionId) {
+        binding = isDeepStrictEqual(mainFallback, fallback)
+          ? { ...mainBinding }
+          : await bindingFromSession(mainBytes, fallback);
+      } else {
+        binding = await bindingFromSession(readSource({ ...pin, path: pin.sessionFile }), fallback);
+      }
+      result.legacySessions[id] = binding;
+    }
+    if (id === selectedMainId) {
       if (result.main.model !== binding.model || result.main.effort !== binding.effort) throw Error('Main and migrated delivery bindings conflict.');
       Object.assign(result.main, binding);
     }

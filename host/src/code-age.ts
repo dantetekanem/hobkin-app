@@ -1,4 +1,4 @@
-import { readdirSync, statSync } from 'node:fs'
+import { readdirSync, statSync, type Dirent } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -33,38 +33,65 @@ export function ownRoots(repo: string = REPO): string[] {
   ]
 }
 
+let cachedRoots: string[] | null = null
+
 /** Where the code a host runs lives: the repository's own, and hobkin itself. */
 function roots(): string[] {
+  if (cachedRoots) return cachedRoots
   const own = ownRoots()
   try {
-    return [...own, dirname(dirname(fileURLToPath(import.meta.resolve('hobkin/src/cli/work/store.mjs'))))]
+    cachedRoots = [...own, dirname(dirname(fileURLToPath(import.meta.resolve('hobkin/src/cli/work/store.mjs'))))]
   } catch {
-    return own
+    cachedRoots = own
   }
+  return cachedRoots
 }
 
-function newerIn(folder: string, since: number, found: number[]): void {
-  let names: string[]
+function newerIn(folder: string, since: number, tally: { changed: number; newest: number }): void {
+  let entries: Dirent[]
   try {
-    names = readdirSync(folder)
+    entries = readdirSync(folder, { withFileTypes: true })
   } catch {
     return
   }
-  for (const name of names) {
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]!
+    const name = String(entry.name)
     if (SKIPPED.has(name)) continue
+    if (entry.isDirectory()) {
+      newerIn(join(folder, name), since, tally)
+      continue
+    }
+    if (entry.isFile()) {
+      if (!CODE.test(name)) continue
+      const stat = statSync(join(folder, name), { throwIfNoEntry: false })
+      if (stat && stat.mtimeMs > since) {
+        tally.changed += 1
+        if (stat.mtimeMs > tally.newest) tally.newest = stat.mtimeMs
+      }
+      continue
+    }
+    // Symlinks or unknown Dirent types: follow statSync to preserve exact directory/file semantics.
     const path = join(folder, name)
     const stat = statSync(path, { throwIfNoEntry: false })
     if (!stat) continue
-    if (stat.isDirectory()) newerIn(path, since, found)
-    else if (CODE.test(name) && stat.mtimeMs > since) found.push(stat.mtimeMs)
+    if (stat.isDirectory()) newerIn(path, since, tally)
+    else if (CODE.test(name) && stat.mtimeMs > since) {
+      tally.changed += 1
+      if (stat.mtimeMs > tally.newest) tally.newest = stat.mtimeMs
+    }
   }
 }
 
 /** How the code on disk stands against the code a host that started at `startedAt` is running. */
 export function hostCode(startedAt: number, folders: readonly string[] = roots()): HostCode {
-  const found: number[] = []
-  for (const folder of folders) newerIn(folder, startedAt, found)
-  return { startedAt: new Date(startedAt).toISOString(), changed: found.length, newestAt: found.length ? new Date(Math.max(...found)).toISOString() : null }
+  const tally = { changed: 0, newest: -Infinity }
+  for (let i = 0; i < folders.length; i++) newerIn(folders[i]!, startedAt, tally)
+  return {
+    startedAt: new Date(startedAt).toISOString(),
+    changed: tally.changed,
+    newestAt: tally.changed ? new Date(tally.newest).toISOString() : null,
+  }
 }
 
 /** How long the code on disk must have been left alone before a host restarts for it: a change is often one of several. */

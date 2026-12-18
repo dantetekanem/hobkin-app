@@ -1,10 +1,10 @@
 import { Type, type Static, type TSchema } from 'typebox'
-import { Check, Errors } from 'typebox/value'
+import { Compile } from 'typebox/compile'
 import { BACKUP_CADENCES, BACKUP_LIMIT_MAX, type BackupState } from '../backup/types.ts'
 import type { IntegrationsState } from '../integrations/wire.ts'
 import type { ExtensionsState, SkillFile, SkillsState } from '../pi-resources/wire.ts'
 import { BUILT_IN_THEMES, paletteProblems, type Palette } from '../protocol/appearance.ts'
-import { THEME_IMAGE_ID, THEME_STYLE, themeStyleProblems } from '../protocol/theme-style.ts'
+import { THEME_IMAGE_ID, THEME_STYLE, themeStyleSemanticProblems, type ThemeStyle } from '../protocol/theme-style.ts'
 import type { CatchUpState } from '../protocol/reports.ts'
 import { DREAM_MODES, DREAM_SCHEDULES, DREAM_TIERS, type DreamRunResult, type DreamStatus, type DreamUndoResult } from '../protocol/dream.ts'
 import type { RoutineDetailWire } from '../protocol/routines.ts'
@@ -1231,7 +1231,7 @@ export const COMMANDS = {
       { additionalProperties: false },
     ),
     rule: ({ palette, style }) =>
-      paletteProblems(palette).join(' ') || (style === undefined ? null : themeStyleProblems(style, palette as Palette).join(' ') || null),
+      paletteProblems(palette).join(' ') || (style === undefined ? null : themeStyleSemanticProblems(style as ThemeStyle, palette as Palette).join(' ') || null),
     hobkin: true,
   },
   'appearance.image': {
@@ -2704,13 +2704,25 @@ export const commandDefinition = (name: string): CommandDefinition | undefined =
 /** Every command the app has: its own, then each integration's. */
 export const allCommands = (): [string, CommandDefinition][] => [...Object.entries(COMMANDS as Record<string, CommandDefinition>), ...addedCommands()]
 
+const compiledCommandValidators = new WeakMap<TSchema, ReturnType<typeof Compile>>()
+
+function validatorFor(schema: TSchema): ReturnType<typeof Compile> {
+  let validator = compiledCommandValidators.get(schema)
+  if (!validator) {
+    validator = Compile(schema)
+    compiledCommandValidators.set(schema, validator)
+  }
+  return validator
+}
+
 /** Whether `args` fit the command, with the first reason they do not. */
 export function checkArguments(name: string, args: unknown): ArgumentCheck {
   const definition = commandDefinition(name)
   if (!definition) return { ok: false, code: 'unknown-command', message: `There is no command named "${name}".` }
 
   const { args: schema, rule } = definition
-  if (Check(schema, args)) {
+  const validator = validatorFor(schema)
+  if (validator.Check(args)) {
     const broken = rule?.(args as Record<string, unknown>)
     return broken ? { ok: false, code: 'invalid-arguments', message: `${name}: arguments ${broken}.` } : { ok: true }
   }
@@ -2719,7 +2731,7 @@ export function checkArguments(name: string, args: unknown): ArgumentCheck {
   if (name === 'pool.pair') return { ok: false, code: 'invalid-arguments', message: 'Enter the machine’s SSH address, such as hobkin@box or an ssh config alias, never root, and optionally a lowercase name.' }
 
   // The most specific error names the argument. An extra property is reported on the object that holds it.
-  const errors = Errors(schema, args)
+  const errors = validator.Errors(args)
   const error = errors.find(({ keyword }) => keyword === 'additionalProperties') ?? errors.find(({ instancePath }) => instancePath) ?? errors[0]
   const extra = (error?.params as { additionalProperties?: string[] } | undefined)?.additionalProperties
   const where = error?.instancePath ? error.instancePath.slice(1).replaceAll('/', '.') : 'arguments'

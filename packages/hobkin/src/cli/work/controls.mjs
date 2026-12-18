@@ -5,6 +5,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { codeBranchClass, noteOutcome } from '../autonomy.mjs';
+import { learningEnabled } from '../config.mjs';
 import { fileActionItem, latestAnswer, openDecisions, retireDecision } from '../decisions.mjs';
 import { followsUp } from './after-merge.mjs';
 import { workActionContext } from './action-context.mjs';
@@ -21,7 +22,7 @@ import { riskComparison } from './risk-check.mjs';
 import { layerUnder } from './stacks.mjs';
 import {
   answerAllowance, assertLevel, chooseProject, doableKinds, dropProject, fileItem, holdForLudicrous, isGoal, itemTree, lookEveryHours, movesFinishedWork, ownerView, paths, pickNext, pickNow, prFile, putBackInQueue, readItems, readMode, readProject, realFolder,
-  requestCancel, retryItem, runnableStates, setProjectLevel, setProjectPaused, setProjectPrMode, setProjectPriority, setTrust, skipInQueue, skipProject, slugOf, startWork, tokenLabel, updateItem, writeDirections, writeMode,
+  requestCancel, retryItem, runnableStates, setProjectLevel, setProjectPaused, setProjectPrMode, setProjectPriority, setTrust, skipInQueue, skipProject, slugOf, startWork, tokenLabel, updateItem, updateManyItems, writeDirections, writeMode,
 } from './store.mjs';
 import { BRANCH_PREFIX, branchComparison, currentBranch, defaultBranch, gitOrNothing, gitWithin, isMerged, landBranch, realPlace, retireTree, startRepository, worktreeOn } from './tree.mjs';
 import { AFTER_MERGE, changeFacts, closeMergedPull, ghWithin, landedRecord, landingTip, pullNow, readUnmerged, SHIP_KIND } from './unmerged.mjs';
@@ -349,8 +350,8 @@ function whenItStartsNow({ mode, pause, entries, next, free }, key, owner) {
  */
 export function triggerRow(root, reference, target, { now = false } = {}) {
   const view = ownerView(root);
-  const { entries } = planWork(root, view);
   const nextOnProject = ({ slug }) => {
+    const { entries } = planWork(root, view);
     const top = entries.find(entry => entry.slug === slug && !entry.skipped);
     return top?.item?.id ?? top?.kind ?? 'look';
   };
@@ -519,21 +520,35 @@ const whyNoMerge = (error, base, title) => {
  */
 async function closeWhatLanded({ root, repo, slug, merged, target, landing, now, part = false }) {
   const finished = readItems(root, slug).filter(item => item.id === merged.id || (item.state === 'branch' && item.branch));
-  const held = await Promise.all(finished.map(item => isMerged(repo, item.branch, target)));
+  if (!finished.length) return 0;
+  let mergedBranches = null;
+  if (finished.length > 1) {
+    const listed = await gitOrNothing(repo, 'branch', '--merged', target, '--format=%(refname:short)');
+    if (listed) mergedBranches = new Set(listed.split('\n').filter(Boolean));
+  }
+  const plainBranch = name => typeof name === 'string' && !name.startsWith('refs/') && !/[\^~:@{\s]/.test(name);
+  const held = await Promise.all(finished.map(item => (mergedBranches && plainBranch(item.branch)
+    ? mergedBranches.has(item.branch)
+    : isMerged(repo, item.branch, target))));
   const closing = finished.filter((_item, index) => held[index]);
+  if (!closing.length) return 0;
   const units = readUnmerged(root).projects[slug]?.open ?? [];
+  const unitByBranch = new Map();
+  for (const unit of units) {
+    if (!unitByBranch.has(unit.branch)) unitByBranch.set(unit.branch, unit);
+  }
   const at = new Date(now).toISOString();
-  for (const item of closing) {
+  const updates = closing.map(item => {
     if (part && item.id === merged.id) {
       const landedParts = [...(item.landedParts ?? []), { at, sha: target, route: landing.route }];
-      updateItem(root, slug, item.id, { branch: null, attempts: 0, lastError: null, landedParts }, now);
-      continue;
+      return { id: item.id, change: { branch: null, attempts: 0, lastError: null, landedParts } };
     }
-    const unit = units.find(({ branch }) => branch === item.branch);
+    const unit = unitByBranch.get(item.branch);
     const { size = null, area = null } = item.id === merged.id ? landing : unit ?? {};
     const landed = landedRecord(item, { ...landing, sha: target, at, safety: unit?.safety, size, area, spot: item.id === merged.id && landing.spot });
-    updateItem(root, slug, item.id, { state: 'merged', mergedAt: at, ...AFTER_MERGE, ...(item.kind === SHIP_KIND ? {} : { landed }) }, now);
-  }
+    return { id: item.id, change: { state: 'merged', mergedAt: at, ...AFTER_MERGE, ...(item.kind === SHIP_KIND ? {} : { landed }) } };
+  });
+  updateManyItems(root, slug, updates, now);
   return closing.length;
 }
 
@@ -573,7 +588,9 @@ export async function mergeItem(root, reference, id, { route = 'chat', read = 'n
   if (checked && checked.tip !== tip) throw Error(`${base} moved while "${title}" was checked, so nothing merged.`);
 
   const facts = await changeFacts(repo, base, branch);
-  const { offer } = weighedRows(root, now).find(({ row }) => row.slug === project.slug && row.item === item.id) ?? {};
+  const { offer } = learningEnabled(root)
+    ? (weighedRows(root, now).find(({ row }) => row.slug === project.slug && row.item === item.id) ?? {})
+    : {};
   const target = await landBranch({ repo, base, branch, tip, expectedHead: head, expectedBase: localBase, message: `Merge: ${title}`, checked: checked?.target ?? null })
     .catch(error => { throw Error(whyNoMerge(error, base, title)); });
   const landing = { ...facts, base: tip, route, read, readMs, spot: Boolean(offer?.spot) };
@@ -1060,13 +1077,14 @@ async function treeLeftOn(root, slug, item, tips) {
 async function whatDeletingTakes(root, project, item) {
   const { slug } = project;
   const { title, branch } = item;
-  const runs = id => ownerView(root).running.some(run => run.slug === slug && run.item === id);
-  if (runs(item.id)) throw Error(`"${title}" is running, so its branch cannot be deleted now.`);
+  const initialRunning = ownerView(root).running;
+  if (initialRunning.some(run => run.slug === slug && run.item === item.id)) throw Error(`"${title}" is running, so its branch cannot be deleted now.`);
   if (!branch) throw Error(`"${title}" has no branch of its own, so there is nothing to delete.`);
   const repo = project.path ?? paths(root, slug).clone;
   if (!isOwnBranch(item, branch) || branch === await defaultBranch(repo)) throw Error(`${branch} is not the branch "${title}" made for itself, so it is not deleted.`);
   const sharing = readItems(root, slug).filter(other => other.id !== item.id && other.branch === branch && !overStates.includes(other.state));
-  const busy = sharing.find(other => runs(other.id));
+  const runningNow = sharing.length ? new Set(ownerView(root).running.filter(run => run.slug === slug).map(run => run.item)) : null;
+  const busy = runningNow ? sharing.find(other => runningNow.has(other.id)) : null;
   if (busy) throw Error(`"${busy.title}" is running on ${branch}, so it is not deleted now.`);
 
   const here = await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`) || null;
@@ -1316,7 +1334,8 @@ export async function answerOffer(root, offered, value, now = Date.now()) {
     return reply('Said no. The branches stay, and hobkin learns from this.');
   }
 
-  for (const { item } of rows) updateItem(root, slug, item, { offerHeldUntil: new Date(now + OFFER_HOLD_MS).toISOString() }, now);
+  const until = new Date(now + OFFER_HOLD_MS).toISOString();
+  updateManyItems(root, slug, rows.map(({ item }) => ({ id: item, change: { offerHeldUntil: until } })), now);
   return reply('Held for a day.');
 }
 

@@ -192,6 +192,8 @@ function scriptKinds(text: string, jsx: boolean): LineKind[] {
 /** Words after which a `/`, `%`, `?` or `<<` starts a literal rather than an operator. */
 const RUBY_KEYWORDS = new Set(['if', 'unless', 'while', 'until', 'when', 'and', 'or', 'not', 'return', 'then', 'do', 'else', 'elsif', 'case', 'in', 'yield', 'begin', 'rescue', 'ensure'])
 const PAIRS: Record<string, string> = { '(': ')', '[': ']', '{': '}', '<': '>' }
+const RUBY_HEREDOC = /<<([~-]?)(["'`]?)([A-Za-z_]\w*)\2/y
+const RUBY_PERCENT = /%([qQwWiIrsx]?)([^\w\s=])/y
 
 /** A string, symbol, percent literal or command the reading is inside: what ends it, and what nests in it. */
 interface Literal {
@@ -262,9 +264,16 @@ function rubyKinds(text: string): LineKind[] {
         break
       }
       kind = 'code'
-      const rest = line.slice(at)
-      const heredoc = /^<<([~-]?)(["'`]?)([A-Za-z_]\w*)\2/.exec(rest)
-      const percent = /^%([qQwWiIrsx]?)([^\w\s=])/.exec(rest)
+      let heredoc: RegExpExecArray | null = null
+      if (char === '<') {
+        RUBY_HEREDOC.lastIndex = at
+        heredoc = RUBY_HEREDOC.exec(line)
+      }
+      let percent: RegExpExecArray | null = null
+      if (char === '%') {
+        RUBY_PERCENT.lastIndex = at
+        percent = RUBY_PERCENT.exec(line)
+      }
       const regex = char === '/' && (expression() || call(line, at)) ? regexEnd(line, at) : -1
       if (char === '"' || char === "'" || char === '`') literal = { open: '', close: char, nest: 0, interpolates: char !== "'" }
       else if (heredoc && (heredoc[1] || heredoc[2] || expression() || call(line, at))) {

@@ -34,11 +34,11 @@ export function workInspectHttp(token: string, capture: () => WorkInspectSeat | 
     const workload = url === '/work/workload'
     const discovery = url === '/work/discovery'
     if (!queue && !workload && !discovery) return false
-    const reply = (status: number, body: object) => {
-      response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' }).end(JSON.stringify(body))
+    const writeJson = (status: number, encoded: string) => {
+      response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' }).end(encoded)
       return true
     }
-    const refuse = (status: number) => reply(status, { ok: false })
+    const refuse = (status: number) => writeJson(status, '{"ok":false}')
     const { localPort, remoteAddress } = request.socket
     if (request.headers.origin !== undefined || (remoteAddress !== '127.0.0.1' && remoteAddress !== '::ffff:127.0.0.1')
       || (request.headers.host !== `127.0.0.1:${localPort}` && request.headers.host !== `localhost:${localPort}`)) return refuse(403)
@@ -70,7 +70,7 @@ export function workInspectHttp(token: string, capture: () => WorkInspectSeat | 
         const encoded=JSON.stringify(body)
         if(Buffer.byteLength(encoded)>MAX_RESPONSE_BYTES) return refuse(413)
         if(encoded.includes(token)) return refuse(503)
-        return reply(200,body)
+        return writeJson(200,encoded)
       }
       const director = (seat.app as { director?: { outlook?: () => Record<string, unknown> } }).director
       // Never plan with fictitious idle workers in place of the active owner.
@@ -88,16 +88,21 @@ export function workInspectHttp(token: string, capture: () => WorkInspectSeat | 
         if (new Set(projects.map(row => row.slug)).size !== projects.length) return refuse(503)
         if (project !== null && !projects.some(row => row.slug === project)) return refuse(404)
         const paused = new Set(projects.filter(row => row.paused).map(row => row.slug))
-        const whole = wholeQueue(plan, itemsReader(() => seat.dataRoot))
-        if (new Set(whole.rows.map(row => row.key)).size !== whole.rows.length) return refuse(503)
-        const rows = whole.rows.filter(row => project === null || row.slug === project).map(row => ({
+        const seenKeys = new Set<string>()
+        for (const entry of plan.entries) {
+          if (seenKeys.has(entry.key)) return refuse(503)
+          seenKeys.add(entry.key)
+        }
+        const entries = project === null ? plan.entries : plan.entries.filter(entry => (entry.slug ?? null) === project)
+        const whole = wholeQueue(project === null ? plan : { ...plan, entries }, itemsReader(() => seat.dataRoot))
+        const rows = whole.rows.map(row => ({
           ...row, paused: row.slug !== null && paused.has(row.slug),
           actions: row.skipped ? ['back'] : ['now', 'run', 'skip'],
         }))
         // Preview exactly what the page can see in status, not the uncapped rows available in the sheet and CLI.
         const active = outsidePaused(state.queue.filter(row => project === null || row.slug === project), paused).rows
         const previewKeys = queueInSight(active, false).rows.map(({ key }) => key)
-        body = { ...envelope, project, rows, queued: rows.filter(row => !row.skipped).length, previewKeys, projects, response: null }
+        body = { ...envelope, project, rows, queued: whole.queued, previewKeys, projects, response: null }
       } else {
         const { workload, dailyTokens, tokensToday, agents, agentsAllowed, agentsHeld, maxAgents, held, holding, forecast, outlook, allowance } = state
         body = { ...envelope, ...(requestedRoot !== undefined && { dataRoot: seat.dataRoot }), workload, dailyTokens, tokensToday, agents, agentsAllowed, agentsHeld, maxAgents, held, holding, forecast, outlook, allowance }
@@ -109,7 +114,7 @@ export function workInspectHttp(token: string, capture: () => WorkInspectSeat | 
       const encoded = JSON.stringify(body)
       if (Buffer.byteLength(encoded) > MAX_RESPONSE_BYTES) return refuse(413)
       if (encoded.includes(token)) return refuse(503)
-      return reply(200, body)
+      return writeJson(200, encoded)
     } catch { return refuse(503) }
   }
 }

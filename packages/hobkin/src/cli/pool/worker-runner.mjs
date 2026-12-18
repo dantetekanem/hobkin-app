@@ -258,9 +258,8 @@ async function checkWork(home, job, env, stop, runCheck) {
       return nothing(`The check's code could not be checked out at ${job.revision}: ${error.message}`);
     }
     if (stop.requested) return { stopped: true };
-    const commit = (await git(workspace, ['rev-parse', '--verify', 'HEAD^{commit}'], env)).trim();
+    const [commit = '', tree = ''] = (await git(workspace, ['rev-parse', 'HEAD^{commit}', 'HEAD^{tree}'], env)).trim().split('\n');
     if (commit !== job.revision) return nothing(`The check's code was checked out at ${commit}, not at ${job.revision}.`);
-    const tree = (await git(workspace, ['rev-parse', '--verify', 'HEAD^{tree}'], env)).trim();
     let ran;
     try {
       ran = await runCheck({ workspace: realpathSync(workspace), image: config.testImage, proof: config.testImageProof, argv: check.command, cwd: check.cwd, signal: stop.signal },

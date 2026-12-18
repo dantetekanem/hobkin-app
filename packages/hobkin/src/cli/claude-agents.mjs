@@ -143,8 +143,8 @@ export class ClaudeAgents {
    */
   snapshot(active) {
     try {
-      if (active) this.settle(active);
-      if (!this.dirty && !active) return this.published;
+      if (active && this.settle(active)) this.dirty = true;
+      if (!this.dirty) return this.published;
       this.dirty = false;
 
       const withRows = [...this.runs].filter(([, run]) => run.rows.size);
@@ -161,15 +161,29 @@ export class ClaudeAgents {
   }
 
   settle(active) {
+    if (!this.runs.size) return false;
     const now = this.now();
+    let changed = false;
+    let endedCount = 0;
     for (const [id, run] of this.runs) {
-      if (active.has(id)) run.seenActive = true;
-      else if (run.endedAt === undefined && (run.seenActive || now - run.createdAt > UNSEEN_MS)) run.endedAt = now;
+      if (active.has(id)) {
+        run.seenActive = true;
+      } else if (run.endedAt === undefined && (run.seenActive || now - run.createdAt > UNSEEN_MS)) {
+        run.endedAt = now;
+        changed = true;
+      }
+      if (run.endedAt !== undefined) endedCount += 1;
     }
-    const ended = [...this.runs]
-      .filter(([, run]) => run.endedAt !== undefined)
-      .sort(([, a], [, b]) => a.endedAt - b.endedAt);
-    for (const [id] of ended.slice(0, Math.max(0, ended.length - MOST_ENDED_RUNS))) this.runs.delete(id);
+    if (endedCount > MOST_ENDED_RUNS) {
+      const ended = [...this.runs]
+        .filter(([, run]) => run.endedAt !== undefined)
+        .sort(([, a], [, b]) => a.endedAt - b.endedAt);
+      for (const [id] of ended.slice(0, ended.length - MOST_ENDED_RUNS)) {
+        this.runs.delete(id);
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   /** Running first, then those whose end hobkin never saw, then failures, then the rest, each in the order they started. */

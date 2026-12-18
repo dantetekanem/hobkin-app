@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decisionRow } from './decisions.mjs';
+import { copyJson, readVersioned } from './file-version.mjs';
 import { reportTriage, saysNothingNew, writePrivate } from './reports.mjs';
 
 const MINUTE_MS = 60000;
@@ -32,13 +33,19 @@ export const WRITING_GUIDE = join(dirname(fileURLToPath(import.meta.url)), '..',
 const statePath = root => join(root, 'runtime', 'brief.json');
 const EMPTY = { lastSeenAt: null, offer: null, briefedAt: null };
 
+const cachedBriefStates = new Map();
+
 /** When the user was last here, the offer standing in Chat and their last brief. A file that cannot be read is a fresh start. */
 export function readBriefState(root) {
-  try {
-    return { ...EMPTY, ...JSON.parse(readFileSync(statePath(root), 'utf8')) };
-  } catch {
-    return { ...EMPTY };
-  }
+  const file = statePath(root);
+  const saved = readVersioned(cachedBriefStates, file, () => {
+    try {
+      return { ...EMPTY, ...JSON.parse(readFileSync(file, 'utf8')) };
+    } catch {
+      return { ...EMPTY };
+    }
+  }, 16);
+  return copyJson(saved);
 }
 
 export function writeBriefState(root, patch) {
@@ -62,22 +69,38 @@ export function seenMoved({ lastSeenAt }, seenAt) {
 
 const triageOf = ({ outcome, body }) => reportTriage({ status: outcome, result: { text: body } });
 const isMetaReport = ({ scheduleId }) => scheduleId === 'catch-up' || scheduleId === 'dream';
-const hasNews = report => !isMetaReport(report) && !saysNothingNew(report) && triageOf(report)?.level !== 'nothing';
-const after = (at, since) => Date.parse(at ?? '') > Date.parse(since);
+const newsTriage = report => {
+  if (isMetaReport(report) || saysNothingNew(report)) return { hasNews: false, triage: null };
+  const triage = triageOf(report);
+  return { hasNews: triage?.level !== 'nothing', triage };
+};
+const afterMs = (at, sinceMs) => Date.parse(at ?? '') > sinceMs;
 const isWorkRun = ({ id }) => /^work:[^:]+:do:/.test(String(id));
 // A session's report reached the main agent when it ended, and work mode's runs are counted on their own.
 const isRoutineReport = ({ id }) => !/^(?:work|session):/.test(String(id));
 
 /** What came in since `since` that the user has not seen: open questions, routine reports with news, and what work mode finished. */
 export function arrivedSince({ decisions = [], reports = [], read = new Set(), readStates = null, since }) {
+  const sinceMs = Date.parse(since);
   const seen = id => read.has(id) || Boolean(readStates?.has(id));
-  const fresh = reports.filter(report => after(report.at, since) && !seen(report.id) && hasNews(report));
-  const routine = fresh.filter(isRoutineReport);
+  let routineCount = 0;
+  let calls = 0;
+  let work = 0;
+  for (const report of reports) {
+    if (!afterMs(report.at, sinceMs) || seen(report.id)) continue;
+    const { hasNews: news, triage } = newsTriage(report);
+    if (!news) continue;
+    if (isRoutineReport(report)) {
+      routineCount += 1;
+      if (triage?.next) calls += 1;
+    }
+    if (isWorkRun(report)) work += 1;
+  }
   return {
-    decisions: decisions.filter(({ at }) => after(at, since)).length,
-    reports: routine.length,
-    calls: routine.filter(report => triageOf(report)?.next).length,
-    work: fresh.filter(isWorkRun).length,
+    decisions: decisions.filter(({ at }) => afterMs(at, sinceMs)).length,
+    reports: routineCount,
+    calls,
+    work,
   };
 }
 
@@ -114,8 +137,7 @@ const linesOf = ({ size }) => (size?.additions ?? 0) + (size?.deletions ?? 0);
 // As `hobkin decisions` lists it, on one line, so a long question cannot crowd out the rest.
 const decisionFor = decision => ({ ...decisionRow(decision), question: flat(decision.question, LONGEST_QUESTION) });
 
-function reportFor(report, read, reportPath) {
-  const triage = triageOf(report);
+function reportFor(report, read, reportPath, triage = triageOf(report)) {
   return {
     id: report.id,
     title: flat(report.title ?? report.id, LONGEST_TITLE),
@@ -201,12 +223,16 @@ export function briefMaterial({
 }) {
   // What came in since, and what is older but still makes a call, as Decisions lists it, where each routine's newest report speaks for it.
   // A session's report already reached the main agent.
+  const sinceMs = Date.parse(since);
   const calling = new Set((rows.reports ?? []).map(({ id }) => id));
-  const belongs = report => hasNews(report) && !String(report.id).startsWith('session:');
-  const news = reports
-    .filter(belongs)
-    .filter(report => after(report.at, since) || calling.has(report.id))
-    .toSorted(newestFirst);
+  const news = [];
+  for (const report of reports) {
+    if (String(report.id).startsWith('session:')) continue;
+    if (!afterMs(report.at, sinceMs) && !calling.has(report.id)) continue;
+    const { hasNews: kept, triage } = newsTriage(report);
+    if (kept) news.push({ report, triage });
+  }
+  news.sort((left, right) => newestFirst(left.report, right.report));
 
   const workLists = [rows.branches, rows.yours, rows.wrong, rows.asks, rows.proposals].filter(Array.isArray);
   const groups = (waiting?.groups ?? []).map(waitingRowFor);
@@ -218,7 +244,7 @@ export function briefMaterial({
     guide,
     waiting: { total: waiting?.total ?? 0, groups },
     decisions: decisions.slice(0, 2 * MOST_EACH).map(decisionFor),
-    reports: news.slice(0, MOST_EACH).map(report => reportFor(report, read, reportPath)),
+    reports: news.slice(0, MOST_EACH).map(({ report, triage }) => reportFor(report, read, reportPath, triage)),
     work: workFor(rows),
     ...(recalibration ? { recalibration } : {}),
     ...(cut ? { trimmed: true } : {}),

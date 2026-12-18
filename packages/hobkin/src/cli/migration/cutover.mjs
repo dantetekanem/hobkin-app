@@ -18,17 +18,18 @@ import { assertRuntimeAdmission } from './admission.mjs';
 function blocked(kind, diagnostics) {
   throw Object.assign(Error(`Migration ${kind} validation failed; no partial activation is permitted.`), { code: 'MIGRATION_BLOCKED', diagnostics });
 }
-function configFor(journal, input, options) {
-  return validateConfig({ ...input, version: 2, initializedAt: journal.record.createdAt }, options);
+function configFor(journal, input, options, createdAt = journal.createdAt ?? journal.record.createdAt) {
+  return validateConfig({ ...input, version: 2, initializedAt: createdAt }, options);
 }
-function assertPlan(journal, options) {
-  const plan = journal.record.validation.plan;
+function assertPlan(journal, options, record = journal.record) {
+  const plan = record.validation.plan;
   for (const key of ['sessions', 'decisions', 'overrides', 'reviewSettings']) if (options[key] !== undefined && !isDeepStrictEqual(options[key], plan[key])) throw Error('Validated migration plan changed after fencing.');
-  if (options.config && !isDeepStrictEqual(configFor(journal, options.config, { allowLegacyHarness: true }), plan.requestedConfig ?? plan.config)) throw Error('Validated migration configuration changed after fencing.');
+  if (options.config && !isDeepStrictEqual(configFor(journal, options.config, { allowLegacyHarness: true }, record.createdAt), plan.requestedConfig ?? plan.config)) throw Error('Validated migration configuration changed after fencing.');
   return plan;
 }
 function verifyRemainingSources(journal) {
-  const original = journal.record.manifest;
+  const record = journal.record;
+  const original = record.manifest;
   const current = inventoryLegacy(original.spec);
   const comparable = manifest => ({
     spec: manifest.spec,
@@ -39,8 +40,8 @@ function verifyRemainingSources(journal) {
   });
   if (!isDeepStrictEqual(comparable(current), comparable(original))
     || current.files.some(file => file.category === 'scheduler') !== original.files.some(file => file.category === 'scheduler')) throw Error('Non-scheduler sources changed after staging; cutover is blocked.');
-  for (const session of journal.record.validation.plan.sessions) readSource({ path: session.sessionFile, size: session.size, sha256: session.sha256 });
-  if (journal.record.validation.plan.reviewSettings) readSource(journal.record.validation.plan.reviewSettings);
+  for (const session of record.validation.plan.sessions) readSource({ path: session.sessionFile, size: session.size, sha256: session.sha256 });
+  if (record.validation.plan.reviewSettings) readSource(record.validation.plan.reviewSettings);
 }
 async function stageUpgrade(journal, options) {
   const record = journal.record;
@@ -124,23 +125,25 @@ function completed(journal) {
 /** Called only for an explicitly authorized upgrade. It never starts a provider or service on its own. */
 export async function runUpgrade(journal, options = {}) {
   journal.check();
-  if (journal.record.phase === 'verified') return completed(journal);
-  if (['inventory', 'staged'].includes(journal.record.phase)) {
+  const phaseOf = () => journal.phase ?? journal.record.phase;
+  if (phaseOf() === 'verified') return completed(journal);
+  if (['inventory', 'staged'].includes(phaseOf())) {
     const pending = await stageUpgrade(journal, options);
     if (pending) return pending;
     journal.beginFence();
   }
-  assertPlan(journal, options);
-  const legacyFence = journal.record.validation.legacyFence;
-  if (journal.record.phase === 'fencing') {
+  const validated = journal.record;
+  assertPlan(journal, options, validated);
+  const legacyFence = validated.validation.legacyFence;
+  if (phaseOf() === 'fencing') {
     const receipt = await fenceSchedules(journal, { ...legacyFence, failpoint: options.failpoint });
     verifyRemainingSources(journal);
     journal.fenced(receipt);
   }
-  if (['fenced', 'committed'].includes(journal.record.phase)) {
+  if (['fenced', 'committed'].includes(phaseOf())) {
     verifyRemainingSources(journal);
     await verifyScheduleFence(journal, legacyFence);
-    if (journal.record.phase === 'fenced') journal.activate();
+    if (phaseOf() === 'fenced') journal.activate();
     return completed(journal);
   }
   throw Error('Unsupported migration phase; no automatic restart was attempted.');

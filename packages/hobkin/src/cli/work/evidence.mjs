@@ -15,6 +15,7 @@ import { execFileSync } from 'node:child_process';
 import { closeSync, copyFileSync, fstatSync, mkdtempSync, openSync, readSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { readVersioned } from '../file-version.mjs';
 import { appendEvent, paths } from './store.mjs';
 
 export const CLEAN_SOURCES = Object.freeze(['ci', 'pool', 'lane', 'review']);
@@ -147,33 +148,38 @@ export function recordEvidence(root, slug, { check, tree, outcome, source, scope
   return record;
 }
 
+const ledgerCache = new Map();
+
 /** The ledger's records, oldest first, from the end of the file. */
 function readLedger(root, slug) {
-  let file;
-  try {
-    file = openSync(evidencePath(root, slug), 'r');
-  } catch {
-    return [];
-  }
-  try {
-    const { size } = fstatSync(file);
-    const from = Math.max(0, size - MOST_READ_BYTES);
-    const bytes = Buffer.alloc(size - from);
-    readSync(file, bytes, 0, bytes.length, from);
-    const lines = bytes.toString('utf8').split('\n');
-    // A read that starts inside a line drops that line.
-    if (from > 0) lines.shift();
-    return lines.flatMap(line => {
-      try {
-        const record = JSON.parse(line);
-        return record && TREE.test(record.tree ?? '') && typeof record.check === 'string' && SOURCES.includes(record.source) ? [record] : [];
-      } catch {
-        return [];
-      }
-    });
-  } finally {
-    closeSync(file);
-  }
+  const path = evidencePath(root, slug);
+  return readVersioned(ledgerCache, path, () => {
+    let file;
+    try {
+      file = openSync(path, 'r');
+    } catch {
+      return [];
+    }
+    try {
+      const { size } = fstatSync(file);
+      const from = Math.max(0, size - MOST_READ_BYTES);
+      const bytes = Buffer.alloc(size - from);
+      readSync(file, bytes, 0, bytes.length, from);
+      const lines = bytes.toString('utf8').split('\n');
+      // A read that starts inside a line drops that line.
+      if (from > 0) lines.shift();
+      return lines.flatMap(line => {
+        try {
+          const record = JSON.parse(line);
+          return record && TREE.test(record.tree ?? '') && typeof record.check === 'string' && SOURCES.includes(record.source) ? [record] : [];
+        } catch {
+          return [];
+        }
+      });
+    } finally {
+      closeSync(file);
+    }
+  }, 64);
 }
 
 /** Everything known for a tree: the newest result of each source for each check, by timestamp, then check and source. */
@@ -305,10 +311,22 @@ function placeOf(run, flows) {
  * was read whole. A run that says nothing of the commit, such as one unfinished or one of a pull request's merge, is
  * listed under `unknown` with why.
  */
+function commitAndTreeOf(cwd, revision) {
+  if (typeof revision !== 'string' || !revision || revision.startsWith('-')) return null;
+  try {
+    const lines = gitText(cwd, ['rev-parse', '--quiet', `${revision}^{commit}`, `${revision}^{tree}`]).split('\n');
+    if (lines.length !== 2) return null;
+    const [commit, tree] = lines;
+    return TREE.test(commit) && TREE.test(tree) ? { commit, tree } : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function evidenceView(root, { slug, repo, revision, gh, now = Date.now() }) {
-  const commit = commitOf(repo, revision);
-  if (!commit) throw Error(`No such commit in ${slug}: ${revision}.`);
-  const tree = treeOf(repo, commit);
+  const resolved = commitAndTreeOf(repo, revision);
+  if (!resolved) throw Error(`No such commit in ${slug}: ${revision}.`);
+  const { commit, tree } = resolved;
   const read = gh ? await checkRunsAt(repo, commit, gh) : null;
   const runs = read?.runs ?? [];
   const flows = runs.some(isActions) ? await workflowRunsAt(repo, commit, gh) : null;

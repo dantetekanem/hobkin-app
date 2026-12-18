@@ -77,8 +77,15 @@ export function routineHandlers({ app, home }: { app: () => RoutinesApp; home: (
     },
     'routine.enable': async ({ id, enabled }) => {
       const hobkin = app()
-      const rows = hobkin.snapshot?.schedules?.filter(row => (row as {id?:unknown}|null)?.id === id) ?? []
-      const before = rows.length === 1 ? rows[0] as Record<string,unknown> : undefined
+      let before: Record<string, unknown> | undefined
+      const schedules = hobkin.snapshot?.schedules
+      if (schedules) {
+        for (const row of schedules) {
+          if ((row as { id?: unknown } | null)?.id !== id) continue
+          if (before !== undefined) { before = undefined; break }
+          before = row as Record<string, unknown>
+        }
+      }
       const expectedDefinition = before ? scheduleDefinition(before) : undefined
       if (!expectedDefinition || !/^[a-f0-9]{64}$/.test(expectedDefinition) || before?.enabled === enabled) return change(id, { enabled })
       const result = await runnerOf(hobkin).change(id, { enabled }, expectedDefinition) as {id?:unknown;enabled?:unknown;previousEnabled?:unknown;previousDefinition?:unknown;definition?:unknown}|null
@@ -97,11 +104,18 @@ export function routineHandlers({ app, home }: { app: () => RoutinesApp; home: (
       const schedules = Array.isArray(hobkin.snapshot?.schedules) ? hobkin.snapshot!.schedules : []
       const schedule = schedules.find((row): row is Record<string, unknown> => row !== null && typeof row === 'object' && (row as { id?: unknown }).id === id)
       const detail = readCheckDetail(root, schedule ?? id)
-      const reports = Array.isArray(hobkin.snapshot?.reports)
-        ? hobkin.snapshot!.reports.filter((row): row is { id: string; title: string; at?: string; body: string; short?: string; outcome: string; scheduleId?: string } =>
-          row !== null && typeof row === 'object' && (row as { scheduleId?: unknown }).scheduleId === id)
-        : []
-      const latest = reports[0]
+      type DetailReport = { id: string; title: string; at?: string; body: string; short?: string; outcome: string; scheduleId?: string }
+      let latest: DetailReport | undefined
+      let reportCount = 0
+      const reports = hobkin.snapshot?.reports
+      if (Array.isArray(reports)) {
+        for (const row of reports) {
+          if (row !== null && typeof row === 'object' && (row as { scheduleId?: unknown }).scheduleId === id) {
+            if (!latest) latest = row as DetailReport
+            reportCount++
+          }
+        }
+      }
       return {
         id: detail.id,
         log: detail.log,
@@ -119,7 +133,7 @@ export function routineHandlers({ app, home }: { app: () => RoutinesApp; home: (
           ...(latest.short ? { short: latest.short } : {}),
           outcome: latest.outcome,
         } : null,
-        reportCount: reports.length,
+        reportCount,
       }
     },
   }

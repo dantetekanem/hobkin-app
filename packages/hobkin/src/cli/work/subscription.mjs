@@ -1,4 +1,4 @@
-import { answerDecision, answeredByUser, fileDecision, openDecisions } from '../decisions.mjs';
+import { answerDecision, answeredByUser, fileDecision, hasOpenDecisionKind, openDecisions } from '../decisions.mjs';
 import { lookTime } from './chat.mjs';
 import { reply } from './controls.mjs';
 import { readMode, writeMode } from './store.mjs';
@@ -57,7 +57,7 @@ export function offerSubscriptionPause(root, ahead, now = Date.now()) {
 
 /** Once the window has caught up, asking to pause for it no longer holds, so the question closes as keep working. */
 export function retireSubscriptionPause(root, ahead, now = Date.now()) {
-  if (ahead) return;
+  if (ahead || !hasOpenDecisionKind(root, KEY)) return;
   for (const { id, answerTo } of openDecisions(root)) {
     if (answerTo?.kind === KEY) answerDecision(root, id, 'keep', now);
   }

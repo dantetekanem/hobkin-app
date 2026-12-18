@@ -15,7 +15,7 @@ import { offerRiskChecks } from './risk-check.mjs';
 import { readOnce } from './one-read.mjs';
 import { modelsAt, sameCodeAs, specsAt } from './proofs.mjs';
 import { BRANCH_PREFIX, branchComparison, changesOnlyDocs, currentBranch, knownDefaultBranch, gitOrNothing, gitWithin, isMerged, readsNoting, realPlace } from './tree.mjs';
-import { chosenProjects, fileItem, isGoal, paths, readItems, readKeptJson, readProject, reopenedCompletionHead, runnableStates, updateItem } from './store.mjs';
+import { chosenProjects, fileItem, isGoal, paths, readFrozenJson, readItems, readKeptJson, readProject, reopenedCompletionHead, runnableStates, updateItem } from './store.mjs';
 
 export const SHIP_KIND = 'pr-fix';
 const SHORT_SHA = 7;
@@ -73,6 +73,7 @@ const defaultGh = ghWithin(GH_TIMEOUT_MS);
 const surveyPath = root => join(root, 'work', 'unmerged.json');
 
 export const readUnmerged = root => readOnce(`unmerged:${root}`, () => readKeptJson(surveyPath(root), { at: null, projects: {} }));
+export const readUnmergedAt = root => readFrozenJson(surveyPath(root), null)?.at ?? null;
 
 const latest = times => times.filter(Boolean).toSorted().at(-1) ?? null;
 
@@ -82,18 +83,39 @@ const makersOf = ({ branch }, items) => items.filter(item => item.branch === bra
 /** Only an item says its branch is finished. One still being worked on or given up on waits for no merge, and neither does a branch with no item, such as one a reset forgot. */
 const waitsOnMerge = (unit, items) => makersOf(unit, items).some(item => finishedOnBranch.includes(item.state));
 
+/** Branches that have at least one finished non-ship item waiting on a merge. */
+function finishedBranchesOf(items) {
+  const set = new Set();
+  for (const item of items) {
+    if (item.branch && item.kind !== SHIP_KIND && finishedOnBranch.includes(item.state)) set.add(item.branch);
+  }
+  return set;
+}
+
+function pendingIn(open, items) {
+  if (!open?.length) return [];
+  const waiting = finishedBranchesOf(items);
+  return open.filter(unit => waiting.has(unit.branch));
+}
+
 /** What is finished and waiting for the user's merge on one project, as of the last survey. This only ever reorders work: nothing waits on it. */
 export function pendingMerges(root, slug) {
-  const items = readItems(root, slug);
-  return (readUnmerged(root).projects[slug]?.open ?? []).filter(unit => waitsOnMerge(unit, items));
+  const open = readUnmerged(root).projects[slug]?.open;
+  if (!open?.length) return [];
+  return pendingIn(open, readItems(root, slug));
 }
 
 /** How much is open, as of the last survey, and how much of that is `pending`, waiting on a merge. Only counts: nothing waits on them. */
 export function unmergedNow(root) {
   const { at, projects } = readUnmerged(root);
-  const perProject = Object.fromEntries(Object.entries(projects).map(([slug, project]) => [slug, project.open.length]));
-  const pending = Object.fromEntries(Object.keys(projects).map(slug => [slug, pendingMerges(root, slug).length]));
-  const open = Object.values(perProject).reduce((sum, count) => sum + count, 0);
+  const perProject = {};
+  const pending = {};
+  let open = 0;
+  for (const [slug, project] of Object.entries(projects)) {
+    perProject[slug] = project.open.length;
+    open += project.open.length;
+    pending[slug] = project.open.length ? pendingIn(project.open, readItems(root, slug)).length : 0;
+  }
   return { at, open, perProject, pending };
 }
 
@@ -220,11 +242,11 @@ async function commitsBehind(repo, tip, name) {
  * `merge-tree` writes the merge it works out, so its objects go to a folder of our own and the repository is only read. `--quiet` is no answer:
  * it promises to skip only most objects, and git 2.50.1 crashes on it when two branches have two merge bases.
  */
-async function conflictsWith(repo, tip, name) {
+async function conflictsWith(repo, tip, name, objects = null) {
   if (!tip) return null;
-  const objects = await gitOrNothing(repo, 'rev-parse', '--path-format=absolute', '--git-path', 'objects');
+  const objectsDir = objects ?? await gitOrNothing(repo, 'rev-parse', '--path-format=absolute', '--git-path', 'objects');
   const scratch = await mkdtemp(join(tmpdir(), 'hobkin-merge-'));
-  const env = { ...process.env, GIT_OBJECT_DIRECTORY: scratch, GIT_ALTERNATE_OBJECT_DIRECTORIES: objects };
+  const env = { ...process.env, GIT_OBJECT_DIRECTORY: scratch, GIT_ALTERNATE_OBJECT_DIRECTORIES: objectsDir };
   try {
     await run('git', ['-C', repo, 'merge-tree', '--write-tree', tip, name], { env, maxBuffer: 16 * 1024 * 1024 });
     return false;
@@ -282,6 +304,7 @@ async function changeOf(repo, start, name) {
 }
 
 async function nearestGrade(repo, name, grades) {
+  if (!grades.size) return undefined;
   const history = lines(await gitOrNothing(repo, 'rev-list', `--max-count=${MOST_COMMITS_BACK}`, name));
   return history.map(sha => grades.get(sha)).find(Boolean);
 }
@@ -380,7 +403,7 @@ export async function changeFacts(repo, base, name) {
 }
 
 /** What git says of a branch. What it holds is measured from where it left its default branch. How far behind it is, and whether it conflicts, from where it lands. */
-async function branchFacts({ repo, copies, tip, name, sha }) {
+async function branchFacts({ repo, copies, tip, name, sha, objectsDir }) {
   const start = await startOfChange(repo, copies, sha);
   const touched = await pathsOf(repo, start, sha);
   // The TLA+ models at its head that cover what it touches, whose runs at that head speak for it (`proofs.mjs`).
@@ -396,14 +419,14 @@ async function branchFacts({ repo, copies, tip, name, sha }) {
     ...(sameCode.length ? { sameCode } : {}),
     behind: await commitsBehind(repo, tip, sha),
     // Not knowing is an answer, so nothing here can cost a project its survey.
-    conflict: await conflictsWith(repo, tip, name).catch(() => null),
+    conflict: await conflictsWith(repo, tip, name, tip ? await objectsDir() : null).catch(() => null),
     onlyDocs: await changesOnlyDocs(repo, start, name),
     change: await changeOf(repo, start, name),
   };
 }
 
 /** The facts of `branchFacts` as the last survey wrote them, with a conflict git could not answer then asked again. */
-async function factsKept(repo, tip, name, kept) {
+async function factsKept(repo, tip, name, kept, objectsDir) {
   const { title, size, area, paths, deletedTests, models, sameCode, behind, conflict, onlyDocs, change, diffBase } = kept;
   return {
     title,
@@ -415,7 +438,7 @@ async function factsKept(repo, tip, name, kept) {
     ...(models ? { models } : {}),
     ...(sameCode ? { sameCode } : {}),
     behind,
-    conflict: conflict ?? await conflictsWith(repo, tip, name).catch(() => null),
+    conflict: conflict ?? await conflictsWith(repo, tip, name, tip ? await objectsDir() : null).catch(() => null),
     onlyDocs,
     change,
   };
@@ -433,12 +456,12 @@ async function sameTree(repo, head, tip) {
   return Boolean(headTree && headTree === tipTree);
 }
 
-async function branchUnit({ repo, copies, tip, branch: { name, at, sha }, grades, others, previous, sameDefaults, pullsUnknown }) {
-  const before = (previous.open ?? []).find(unit => unit.branch === name);
+async function branchUnit({ repo, copies, tip, branch: { name, at, sha }, grades, others, previousByBranch, sameDefaults, pullsUnknown, objectsDir }) {
+  const before = previousByBranch.get(name);
   const kept = before?.kind === 'branch' && before.sha === sha ? before : null;
   // With the branch at the same head, read in full last time, and the default branch where it was (`sameDefaults`), what git said of it still holds.
   const readBefore = Boolean(kept) && !kept.readFailed && sameDefaults;
-  const { title, ...facts } = readBefore ? await factsKept(repo, tip, name, kept) : await freshFacts({ repo, copies, tip, name, sha });
+  const { title, ...facts } = readBefore ? await factsKept(repo, tip, name, kept, objectsDir) : await freshFacts({ repo, copies, tip, name, sha, objectsDir });
 
   return {
     kind: 'branch',
@@ -459,12 +482,12 @@ async function branchUnit({ repo, copies, tip, branch: { name, at, sha }, grades
  * can still match a review of it, but there is nothing to compare with an older grade or to stack, so it gets no more than that. A PR ships on its
  * host, so a local branch of the user's that holds its head, such as one preparing a release on top of it, is not where it went.
  */
-async function pullHead({ repo, start, pr, grades, previous }) {
+async function pullHead({ repo, start, pr, grades, previousByBranch, headHere }) {
   const sha = pr.headRefOid ?? null;
   if (!sha) return { sha, safety: null };
-  const here = Boolean(await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `${sha}^{commit}`));
+  const here = headHere !== undefined ? headHere : Boolean(await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `${sha}^{commit}`));
   const change = here && start ? await changeOf(repo, start, sha) : null;
-  const before = (previous.open ?? []).find(unit => unit.branch === pr.headRefName);
+  const before = previousByBranch.get(pr.headRefName);
   return {
     sha,
     change,
@@ -488,13 +511,44 @@ async function treesHeld(repo, trees) {
   return listed.filter(line => line.startsWith(inside)).length;
 }
 
+function indexUnitsByBranch(units = []) {
+  const map = new Map();
+  for (const unit of units) {
+    if (!map.has(unit.branch)) map.set(unit.branch, unit);
+  }
+  return map;
+}
+
 /** Read-only `git` and `gh`, and no model. A PR and its branch are one piece of work, and so is a worktree holding that branch. */
 async function surveyProject({ repo, trees, previous = {}, now, gh, grades, finished, adoptedPulls, settling }) {
   // `gitOrNothing` hears a missing folder as an empty repository, which would pass for a project with nothing open.
   if (!await gitOrNothing(repo, 'rev-parse', '--git-dir')) throw Error(`Cannot read ${repo}.`);
   const knownBase = await knownDefaultBranch(repo);
   const base = knownBase || await currentBranch(repo);
-  const tip = await landingTip(repo, base);
+  let localRef = '';
+  let remoteRef = '';
+  if (base) {
+    const localRefName = `refs/heads/${base}`;
+    const remoteRefName = `refs/remotes/origin/${base}`;
+    for (const line of lines(await gitOrNothing(repo, 'for-each-ref', '--format=%(refname)%09%(objectname)', localRefName, remoteRefName))) {
+      const [refName, sha] = line.split('\t');
+      if (refName === localRefName) localRef = sha;
+      else if (refName === remoteRefName) remoteRef = sha;
+    }
+  }
+  let tip = null;
+  if (base && !base.startsWith(BRANCH_PREFIX)) {
+    if (localRef && remoteRef && localRef !== remoteRef && !await isMerged(repo, localRef, remoteRef)) tip = localRef;
+    else tip = remoteRef || localRef || null;
+  }
+  const copies = base && remoteRef ? [base, `refs/remotes/origin/${base}`] : [base];
+  const copyShas = localRef
+    ? [localRef, ...(remoteRef ? [remoteRef] : [])]
+    : lines(await gitOrNothing(repo, 'rev-parse', ...copies));
+  const previousByBranch = indexUnitsByBranch(previous.open);
+  let objectsPromise = null;
+  const objectsDir = () => (objectsPromise ??= gitOrNothing(repo, 'rev-parse', '--path-format=absolute', '--git-path', 'objects'));
+
   const listed = await localBranches(repo, base, finished);
   // A branch whose change landed by another commit has landed as surely as one merged, so it is no open work either.
   const samePatch = await patchLandings({ repo, tip, branches: listed, settling });
@@ -507,11 +561,10 @@ async function surveyProject({ repo, trees, previous = {}, now, gh, grades, fini
   const withPull = new Set(ownPulls.filter(pr => pr.state !== 'CLOSED').map(pr => pr.headRefName));
   const bare = branches.filter(branch => !branch.merged && !withPull.has(branch.name) && !BACKUP_BRANCH.test(branch.name));
   const others = await usersBranches(repo, base, finished);
-  const copies = await defaultCopies(repo, base);
   // Where the default branch was when its branches were read, so the next survey reads again only a branch that moved, or all of them once this does.
-  const readAt = { version: READ_VERSION, tip, copies: lines(await gitOrNothing(repo, 'rev-parse', ...copies)) };
+  const readAt = { version: READ_VERSION, tip, copies: copyShas };
   const sameDefaults = JSON.stringify(previous.readAt) === JSON.stringify(readAt);
-  const units = await inTurns(bare, branch => branchUnit({ repo, copies, tip, branch, grades, others, previous, sameDefaults, pullsUnknown }));
+  const units = await inTurns(bare, branch => branchUnit({ repo, copies, tip, branch, grades, others, previousByBranch, sameDefaults, pullsUnknown, objectsDir }));
   const landed = await mergedHere({ repo, base, units, previous });
   // Git keeps no date for a local merge, so one seen now is dated now.
   const merges = [previous.lastMergeAt, landed.length ? new Date(now).toISOString() : null, ...ownPulls.map(pr => pr.mergedAt)];
@@ -540,7 +593,7 @@ async function surveyProject({ repo, trees, previous = {}, now, gh, grades, fini
       headHere,
       homeActionable: await needsReview(pr, head, headHere),
       ...(headHere ? { models: await modelsAt(repo, head, read.paths) } : {}),
-      ...await pullHead({ repo, start, pr, grades, previous }),
+      ...await pullHead({ repo, start, pr, grades, previousByBranch, headHere }),
     };
   };
   const openPulls = await inTurns(ownPulls.filter(pr => pr.state === 'OPEN'), surveyPull);
@@ -559,6 +612,7 @@ async function surveyProject({ repo, trees, previous = {}, now, gh, grades, fini
     tips: new Map(branches.map(branch => [branch.name, branch.sha])),
     samePatch,
     before: previous.open ?? [],
+    beforeByBranch: previousByBranch,
     base,
     tip,
   };
@@ -603,9 +657,9 @@ function sameChangeOf(item, { samePatch, tips, before }, items) {
 /** A merge on the remote, so all hobkin can say of it is what its host and the last survey know. A fix on a branch is no change of its own. */
 function landedElsewhere(item, pull, found, at, items) {
   if (item.kind === SHIP_KIND) return {};
-  const { tips, before } = found;
+  const { tips, before, beforeByBranch } = found;
   const branch = pull?.headRefName ?? item.branch;
-  const unit = before.find(known => known.branch === branch);
+  const unit = beforeByBranch ? beforeByBranch.get(branch) : before.find(known => known.branch === branch);
   const same = pull?.state === 'MERGED' ? null : sameChangeOf(item, found, items);
   const landed = landedRecord(item, {
     sha: pull?.mergeCommit?.oid ?? same?.sha ?? tips.get(branch) ?? unit?.sha ?? null,
@@ -725,37 +779,75 @@ const fixedToday = ({ branch }, items, now) => items.some(item => item.kind === 
  */
 function fileShipWork(root, slug, { survey, base, tip }, now) {
   if (!tip) return [];
-  return survey.open.flatMap(unit => {
+  let items = null;
+  let waitingBranches = null;
+  let workingBranches = null;
+  let fixedTodayBranches = null;
+  let itemKeys = null;
+  const loadIndex = () => {
+    items = readItems(root, slug);
+    waitingBranches = new Map();
+    workingBranches = new Set();
+    fixedTodayBranches = new Set();
+    itemKeys = new Set();
+    for (const item of items) {
+      if (item.key) itemKeys.add(item.key);
+      if (!item.branch) continue;
+      if (item.kind !== SHIP_KIND && finishedOnBranch.includes(item.state) && !waitingBranches.has(item.branch)) {
+        waitingBranches.set(item.branch, item);
+      }
+      if (runnableStates.includes(item.state)) workingBranches.add(item.branch);
+      if (item.kind === SHIP_KIND && now - Date.parse(item.at) < DAY_MS) fixedTodayBranches.add(item.branch);
+    }
+  };
+  const filed = [];
+  for (const unit of survey.open) {
     const work = shipWork(unit, base);
-    const items = readItems(root, slug);
-    if (!work || !waitsOnMerge(unit, items) || beingWorkedOn(unit, items) || fixedToday(unit, items, now)) return [];
+    if (!work) continue;
+    if (!items) loadIndex();
+    const shipped = waitingBranches.get(unit.branch);
+    if (!shipped || workingBranches.has(unit.branch) || fixedTodayBranches.has(unit.branch)) continue;
     const key = `ship:${work.need}:${unit.branch}:${tip.slice(0, SHORT_SHA)}`;
-    if (items.some(item => item.key === key)) return [];
+    if (itemKeys.has(key)) continue;
 
     const { id } = fileItem(root, slug, { ...work, key, kind: SHIP_KIND, impact: 'high', effort: 'small' }, now);
-    const shipped = makersOf(unit, items).find(item => finishedOnBranch.includes(item.state));
     updateItem(root, slug, id, { branch: unit.branch, ships: shipped.id }, now);
-    return [{ slug, id, title: work.title, branch: unit.branch }];
-  });
-}
-
-async function baseFileChanged(repo, path, head, tip) {
-  if (head === tip || await gitOrNothing(repo, 'merge-base', head, tip) !== head) return false;
-  return Boolean(await gitOrNothing(repo, '--literal-pathspecs', 'diff', '--name-only', '--no-renames', head, tip, '--', path));
+    // Invalidate index since we added an open SHIP_KIND item for this branch.
+    items = null;
+    filed.push({ slug, id, title: work.title, branch: unit.branch });
+  }
+  return filed;
 }
 
 // The existing survey checks dependencies without starting an agent or fetching anything. Only
 // a change to the reported file on a newer base is evidence to try that check again.
 async function releaseBaseBlockers(root, slug, repo, tip, now) {
   if (!tip) return;
+  const ancestorCache = new Map();
+  const diffCache = new Map();
+  const isAncestor = async head => {
+    if (head === tip) return false;
+    if (ancestorCache.has(head)) return ancestorCache.get(head);
+    const same = await gitOrNothing(repo, 'merge-base', head, tip) === head;
+    ancestorCache.set(head, same);
+    return same;
+  };
+  const changedSince = async (path, head) => {
+    const key = `${head}\0${path}`;
+    if (diffCache.has(key)) return diffCache.get(key);
+    const changed = await isAncestor(head)
+      && Boolean(await gitOrNothing(repo, '--literal-pathspecs', 'diff', '--name-only', '--no-renames', head, tip, '--', path));
+    diffCache.set(key, changed);
+    return changed;
+  };
   for (const item of readItems(root, slug)) {
     const checkpoint = item.workCheckpoint;
     const blocker = checkpoint?.blockedOn;
     if (item.state !== 'open' || !blocker?.path) continue;
     const { path, baseHead } = blocker;
-    if (!await baseFileChanged(repo, path, baseHead, tip)) continue;
+    if (!await changedSince(path, baseHead)) continue;
     const last = checkpoint.lastBaseCheck;
-    if (last?.path === path && last.head !== baseHead && !await baseFileChanged(repo, path, last.head, tip)) continue;
+    if (last?.path === path && last.head !== baseHead && !await changedSince(path, last.head)) continue;
     // A note, cancellation or new report during the git reads wins.
     const current = readItems(root, slug).find(row => row.id === item.id);
     if (current?.state !== 'open' || current.updatedAt !== item.updatedAt || current.workCheckpoint?.blockedOn?.baseHead !== baseHead) continue;
@@ -770,7 +862,8 @@ const strayBrief = branch => `${branch} holds work no item names, so the survey 
 /** Nothing waiting stays out of sight, so a hobkin branch no item names gets one, once. An item keeps its branch whatever becomes of it. */
 function adoptStrayBranches(root, slug, { survey }, now) {
   const items = readItems(root, slug);
-  const strays = survey.open.filter(({ kind, branch }) => kind === 'branch' && !KEPT_BRANCH.test(branch) && !items.some(item => item.branch === branch));
+  const knownBranches = new Set(items.map(item => item.branch).filter(Boolean));
+  const strays = survey.open.filter(({ kind, branch }) => kind === 'branch' && !KEPT_BRANCH.test(branch) && !knownBranches.has(branch));
   return strays.map(({ branch, title }) => {
     const { id } = fileItem(root, slug, { key: `branch:${branch}`, kind: 'chore', title: title || branch, brief: strayBrief(branch) }, now);
     updateItem(root, slug, id, { state: 'branch', branch }, now);

@@ -30,38 +30,61 @@ const mostBuilt = (first, second) => second.ancestors.length - first.ancestors.l
 
 function placesOf(items, units) {
   const layers = itemsByBranch(items);
-  const unitOf = branch => units.find(unit => unit.branch === branch);
+  const unitByBranch = new Map();
+  const heldBySetByBranch = new Map();
+  for (const unit of units) {
+    if (!unitByBranch.has(unit.branch)) {
+      unitByBranch.set(unit.branch, unit);
+      if (unit.heldBy?.length) heldBySetByBranch.set(unit.branch, new Set(unit.heldBy));
+    }
+  }
   // A branch whose work is already on another branch is not waiting to land, so nothing is built on it that waits for it.
-  const members = [...layers.keys()].filter(branch => !unitOf(branch)?.landedOn);
-  const holds = (above, under) => Boolean(unitOf(under)?.heldBy?.includes(above));
-  const beneath = branch => members.filter(other => other !== branch && holds(branch, other));
-  const above = branch => members.filter(other => other !== branch && holds(other, branch));
-  const lines = members.map(branch => ({ branch, ancestors: beneath(branch), over: above(branch) }));
-  const lineOf = branch => lines.find(line => line.branch === branch);
+  const members = [...layers.keys()].filter(branch => !unitByBranch.get(branch)?.landedOn);
+  const holds = (above, under) => Boolean(heldBySetByBranch.get(under)?.has(above));
+  const lines = members.map(branch => {
+    const ancestors = [];
+    const over = [];
+    for (const other of members) {
+      if (other === branch) continue;
+      if (holds(branch, other)) ancestors.push(other);
+      if (holds(other, branch)) over.push(other);
+    }
+    return { branch, ancestors, over };
+  });
+  const lineByBranch = new Map(lines.map(line => [line.branch, line]));
 
-  const rootOf = ({ branch, ancestors }) => {
-    const bottom = ancestors.find(other => lineOf(other).ancestors.length === 0);
-    return bottom ?? branch;
-  };
-  const rootOfEach = new Map(lines.map(line => [line.branch, rootOf(line)]));
-  const stackOf = root => lines.filter(({ branch }) => rootOfEach.get(branch) === root);
-
+  const rootOfEach = new Map();
+  for (const line of lines) {
+    const bottom = line.ancestors.find(other => lineByBranch.get(other).ancestors.length === 0);
+    rootOfEach.set(line.branch, bottom ?? line.branch);
+  }
+  const stackByRoot = Map.groupBy(lines, ({ branch }) => rootOfEach.get(branch));
+  const nameByRoot = new Map();
   const named = root => {
-    const bottomFirst = stackOf(root).toSorted((first, second) => first.ancestors.length - second.ancestors.length);
-    return bottomFirst.map(({ branch }) => stackNameOf(layers.get(branch).stack)).find(Boolean) ?? null;
+    if (nameByRoot.has(root)) return nameByRoot.get(root);
+    const bottomFirst = (stackByRoot.get(root) ?? []).toSorted((first, second) => first.ancestors.length - second.ancestors.length);
+    const name = bottomFirst.map(({ branch }) => stackNameOf(layers.get(branch).stack)).find(Boolean) ?? null;
+    nameByRoot.set(root, name);
+    return name;
   };
 
   const places = new Map();
-  for (const line of lines.filter(({ ancestors, over }) => ancestors.length || over.length)) {
+  for (const line of lines) {
+    if (!line.ancestors.length && !line.over.length) continue;
     const root = rootOfEach.get(line.branch);
-    const under = line.ancestors.map(lineOf).toSorted(mostBuilt)[0]?.branch ?? null;
+    let underLine = null;
+    for (const ancestor of line.ancestors) {
+      const candidate = lineByBranch.get(ancestor);
+      if (!underLine || candidate.ancestors.length > underLine.ancestors.length) underLine = candidate;
+    }
+    const under = underLine?.branch ?? null;
     places.set(line.branch, {
       id: layers.get(root).id,
       layer: line.ancestors.length + 1,
-      of: stackOf(root).length,
+      of: stackByRoot.get(root).length,
       name: named(root),
       below: under ? layers.get(under).id : null,
-      base: under ? unitOf(under).sha ?? null : null,
+      base: under ? unitByBranch.get(under)?.sha ?? null : null,
     });
   }
   return places;

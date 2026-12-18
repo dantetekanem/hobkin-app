@@ -21,11 +21,29 @@ const literal = path => `:(literal)${path}`;
 
 // `git add` refuses every path when one is neither in the folder nor at the head, such as a trail nobody wrote yet.
 async function present(folder, head, paths) {
-  const kept = [];
+  const kept = new Set();
+  const missing = [];
   for (const path of paths) {
-    if (path === '.' || existsSync(join(folder, path)) || (await git(folder, ['ls-tree', '-r', '--name-only', head, '--', literal(path)])).trim()) kept.push(path);
+    if (path === '.' || existsSync(join(folder, path))) kept.add(path);
+    else missing.push(path);
   }
-  return kept;
+  if (!missing.length) return [...paths];
+  const listed = await git(folder, ['ls-tree', '-r', '--name-only', '-z', head, '--', ...missing.map(literal)]);
+  const tracked = listed ? listed.split('\0').filter(Boolean) : [];
+  const trackedSet = new Set(tracked);
+  const trackedDirs = new Set();
+  for (const file of tracked) {
+    let slash = file.indexOf('/');
+    while (slash !== -1) {
+      trackedDirs.add(file.slice(0, slash));
+      slash = file.indexOf('/', slash + 1);
+    }
+  }
+  return paths.filter(path => {
+    if (kept.has(path)) return true;
+    const clean = path.replace(/\/+$/, '');
+    return trackedSet.has(clean) || trackedDirs.has(clean);
+  });
 }
 
 /** The paths' edits as a patch from `head`, new files included, or '' when they hold nothing the head does not. */
@@ -57,9 +75,15 @@ export async function saveUnfinished(run, { directory, packets, leadersOnly = fa
   const scratch = mkdtempSync(join(tmpdir(), 'ludicrous-stop-'));
   const unfinished = join(directory, 'unfinished');
   mkdirSync(unfinished, { recursive: true, mode: 0o700 });
+  const queuesByArea = new Map();
   try {
     for (const { packet, area } of packets) {
-      const own = queueOf(run.folder, area).find(each => each.id === packet);
+      let byId = queuesByArea.get(area);
+      if (!byId) {
+        byId = new Map(queueOf(run.folder, area).map(each => [each.id, each]));
+        queuesByArea.set(area, byId);
+      }
+      const own = byId.get(packet);
       if (!own) continue;
       const paths = [...own.paths, `_specs/ludicrous/trails/${area}/${packet}.md`];
       const patch = await patchOf(run.folder, head, paths, scratch);

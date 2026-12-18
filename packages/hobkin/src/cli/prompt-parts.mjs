@@ -89,10 +89,13 @@ export function keptPrompt({ memory = () => [], decided = () => [], memories, di
       } catch {
         return null;
       }
+      const toldDecided = new Set(told.decided);
+      const toldMemory = new Set(told.memory);
+      const nowMemory = new Set(now.memory);
       const fresh = {
-        decided: now.decided.filter(entry => !told.decided.includes(entry)),
-        added: now.memory.filter(item => !told.memory.includes(item)),
-        gone: told.memory.filter(item => !now.memory.includes(item)),
+        decided: now.decided.filter(entry => !toldDecided.has(entry)),
+        added: now.memory.filter(item => !toldMemory.has(item)),
+        gone: told.memory.filter(item => !nowMemory.has(item)),
         ...memoryNews(told.memories, now.memories),
       };
       const directionsNow = now.directions === told.directions ? null : now.directions;

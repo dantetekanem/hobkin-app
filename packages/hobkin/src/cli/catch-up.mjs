@@ -70,13 +70,18 @@ function savedSetting(value, isValid, fallback) {
   return isValid(value) ? value : fallback;
 }
 
-/** The two triggers as saved. One left out has its default, and one set to null is off. */
-function settings(home) {
-  const saved = loadConfig(home).catchUp ?? {};
+/** The two triggers as saved on `config`. One left out has its default, and one set to null is off. */
+function settingsFrom(config) {
+  const saved = config?.catchUp ?? {};
   return {
     daily: savedSetting(saved.daily, isClockTime, DEFAULTS.daily),
     pileUp: savedSetting(saved.pileUp, isCount, DEFAULTS.pileUp),
   };
+}
+
+/** The two triggers as saved. One left out has its default, and one set to null is off. */
+function settings(home) {
+  return settingsFrom(loadConfig(home));
 }
 
 /** What hobkin keeps between starts: the local day the daily catch-up last came due, and when the last one finished. */
@@ -115,10 +120,10 @@ export function uncoveredReports(home, reports) {
 }
 
 /** The catch-up as the window shows it: both triggers, whether one is being written, when the last finished, and how many reports wait. */
-export function readCatchUp(root) {
+export function readCatchUp(root, preloadedConfig) {
   const home = resolveDataRoot(root);
   return {
-    ...settings(home),
+    ...(preloadedConfig ? settingsFrom(preloadedConfig) : settings(home)),
     running: writing.has(home),
     lastAt: readState(home).lastAt ?? null,
     uncovered: uncoveredReports(home, readLocalView(home).reports).length,
@@ -140,8 +145,7 @@ function triageLine(report) {
   return `${label}: ${triage.message}`;
 }
 
-function excerpt(body) {
-  const text = reportText(body);
+function excerptFromText(text) {
   if (text.length <= EXCERPT_CHARACTERS) return text;
   return `${text.slice(0, EXCERPT_CHARACTERS).trimEnd()}…`;
 }
@@ -152,6 +156,9 @@ function coveredEntry(report, { schedulesById, dreamHints } = {}) {
   const schedule = routine && schedulesById?.get(routine);
   const category = schedule ? reportCategory(report, schedulesById) : undefined;
   const dreamHint = routine ? dreamHints?.get(routine) : undefined;
+  const needsBodyText = !report.startupFailure || (report.outcome === 'failed' ? !report.startupFailure?.line : !report.short);
+  const bodyText = needsBodyText ? reportText(report.body) : '';
+  const opening = needsBodyText ? bodyText.split('\n', 1)[0] : '';
   return {
     id: report.id,
     title: report.title,
@@ -160,17 +167,16 @@ function coveredEntry(report, { schedulesById, dreamHints } = {}) {
     outcome: report.outcome,
     triage: triageLine(report),
     // A short version may have misinterpreted a failed worker's partial reply. Use its saved failure opening instead.
-    ...((report.startupFailure || isStartupOpening(reportText(report.body).split('\n', 1)[0])) && { startup: true }),
+    ...((report.startupFailure || isStartupOpening(opening)) && { startup: true }),
     ...(category ? { category } : {}),
     ...(dreamHint ? { dreamHint } : {}),
-    text: report.outcome === 'failed' ? report.startupFailure?.line ?? failureOpening(report.body) : report.short ?? excerpt(report.body),
+    text: report.outcome === 'failed' ? report.startupFailure?.line ?? failureOpeningFromLine(opening) : report.short ?? excerptFromText(bodyText),
   };
 }
 
 const isStartupOpening = line => line.includes(' could not start. ') && line.includes('Next step for the Work owner:');
 
-function failureOpening(body) {
-  const opening = reportText(body).split('\n', 1)[0];
+function failureOpeningFromLine(opening) {
   return /^(?:The run failed:|Pi crashed in its code tool, and hobkin restarted it\. The restarted run failed:)/.test(opening)
     || isStartupOpening(opening)
     ? opening : 'The worker did not complete.';
@@ -188,6 +194,7 @@ function catchUpMaterial(home, uncovered, now, trigger) {
   const recent = recentReports(uncovered, now);
   const historical = !recent.length && trigger === 'manual' && uncovered.length > 0;
   const eligible = historical ? uncovered : recent;
+  if (!eligible.length) return { reports: [], coveredIds: [], historical };
   let schedulesById = new Map();
   try {
     schedulesById = new Map(loadSchedules(home).schedules.map(schedule => [schedule.id, schedule]));
@@ -195,7 +202,11 @@ function catchUpMaterial(home, uncovered, now, trigger) {
     // Missing or unreadable schedules folder leaves entries unenriched.
   }
   const dreamHints = new Map();
-  for (const routineId of schedulesById.keys()) {
+  const eligibleRoutines = new Set();
+  for (const report of eligible) {
+    if (report.scheduleId && schedulesById.has(report.scheduleId)) eligibleRoutines.add(report.scheduleId);
+  }
+  for (const routineId of eligibleRoutines) {
     const compile = readDreamCompile(home, routineId);
     if (compile?.text) {
       const compact = compile.text.replace(/\s+/g, ' ').trim();
@@ -391,7 +402,7 @@ export function setCatchUp(root, { daily, pileUp } = {}, guard) {
   const home = resolveDataRoot(root);
   updateConfig(home, config => {
     guard?.();
-    const current = settings(home);
+    const current = settingsFrom(config);
     const catchUp = {
       daily: daily === undefined ? current.daily : daily,
       pileUp: pileUp === undefined ? current.pileUp : pileUp,
@@ -408,10 +419,11 @@ export function setCatchUp(root, { daily, pileUp } = {}, guard) {
 }
 
 /** Native trigger values to restore; the previous enabled value is retained even across a restart. */
-export function keptCatchUp(root) {
+export function keptCatchUp(root, preloadedConfig) {
   const home = resolveDataRoot(root);
-  const current = settings(home);
-  const kept = loadConfig(home).catchUp?.kept ?? {};
+  const config = preloadedConfig ?? loadConfig(home);
+  const current = settingsFrom(config);
+  const kept = config.catchUp?.kept ?? {};
   return {
     daily: current.daily ?? (isClockTime(kept.daily) ? kept.daily : DEFAULTS.daily),
     pileUp: current.pileUp ?? (isCount(kept.pileUp) ? kept.pileUp : DEFAULTS.pileUp),
@@ -432,9 +444,19 @@ export function requestCatchUp(root) {
 
 /** Whether `hobkin reports catch-up` left an ask since the last look. Taking it removes it, so it is answered once. */
 function takeAsk(home) {
-  if (!lstatSync(askedPath(home), { throwIfNoEntry: false })) return false;
-  const request = readRequestFile(askedPath(home));
-  rmSync(askedPath(home), { force: true });
+  const file = askedPath(home);
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return false;
+  let request = null;
+  if (stat.isFile() && stat.size <= 4096) {
+    try {
+      const value = JSON.parse(readFileSync(file, 'utf8'));
+      if (value?.version === 1 && typeof value.at === 'string' && Number.isFinite(Date.parse(value.at))) request = value;
+    } catch {
+      request = null;
+    }
+  }
+  rmSync(file, { force: true });
   return request;
 }
 
@@ -453,8 +475,6 @@ const localDay = clock => `${clock.getFullYear()}-${twoDigits(clock.getMonth() +
 function tickDaily(home, app, daily, seen) {
   if (daily === null) return;
   const now = app.now();
-  if (isInQuietWindow(home, now)) return;
-
   const clock = new Date(now);
   const [hours, minutes] = daily.split(':').map(Number);
   const minuteNow = clock.getHours() * 60 + clock.getMinutes();
@@ -463,6 +483,7 @@ function tickDaily(home, app, daily, seen) {
   const today = localDay(clock);
   seen.dailyOn ??= readState(home).dailyOn ?? null;
   if (seen.dailyOn === today) return;
+  if (isInQuietWindow(home, now)) return;
   seen.dailyOn = today;
   atomicJson(statePath(home), { ...readState(home), version: 1, dailyOn: today });
   if (!writing.has(home)) startCatchUp(home, app, { trigger: 'scheduled' });
@@ -478,16 +499,22 @@ function tickPileUp(home, app, pileUp, seen) {
 
   const before = seen.ids;
   seen.reports = reports;
-  seen.ids = new Set(reports.map(report => report.id));
-  if (!before || pileUp === null || writing.has(home)) return;
+  const ids = new Set();
+  let finished = false;
+  for (const report of reports) {
+    ids.add(report.id);
+    if (before && !finished && !before.has(report.id) && report.scheduleId !== CATCH_UP && report.scheduleId !== DREAM) {
+      finished = true;
+    }
+  }
+  seen.ids = ids;
+  if (!before || pileUp === null || writing.has(home) || !finished) return;
 
   const now = app.now();
   if (isInQuietWindow(home, now)) return;
   const lastAt = Date.parse(readState(home).lastAt ?? '');
   if (Number.isFinite(lastAt) && now - lastAt < MIN_PILEUP_GAP_MS) return;
 
-  const finished = reports.some(report => !before.has(report.id) && report.scheduleId !== CATCH_UP && report.scheduleId !== DREAM);
-  if (!finished) return;
   if (recentReports(uncoveredReports(home, reports), now).length >= pileUp) startCatchUp(home, app, { trigger: 'scheduled' });
 }
 

@@ -90,9 +90,18 @@ export async function openDreamDestination(root, args) {
   const saved = JSON.parse(readFileSync(file, 'utf8'));
   if (saved.version !== 1 || !Array.isArray(saved.reports)) throw Error('Saved Dream report inventory unavailable.');
   const deleted = deletedReportIds(data);
-  const reports = saved.reports.filter(report => report?.scheduleId === 'dream' && !deleted.has(report.id));
-  if (reports.some(report => !isReportWindowId(report.id) || !Number.isFinite(Date.parse(report.at)) || saved.reports.filter(item => item?.id === report.id).length !== 1)) throw Error('Saved Dream report identity unavailable.');
-  reports.sort((a,b) => Date.parse(b.at) - Date.parse(a.at));
-  if (!reports.length || (reports.length > 1 && Date.parse(reports[0].at) === Date.parse(reports[1].at))) throw Error('No unambiguous existing Dream report is available.');
-  return runUiDrive(root, parseUiDrive('open', ['report', reports[0].id, ...rest]));
+  const idCounts = new Map();
+  const reports = [];
+  for (const report of saved.reports) {
+    if (report && report.id !== undefined) idCounts.set(report.id, (idCounts.get(report.id) ?? 0) + 1);
+    if (report?.scheduleId === 'dream' && !deleted.has(report.id)) {
+      reports.push({ report, atMs: Date.parse(report.at) });
+    }
+  }
+  if (reports.some(({ report, atMs }) => !isReportWindowId(report.id) || !Number.isFinite(atMs) || idCounts.get(report.id) !== 1)) {
+    throw Error('Saved Dream report identity unavailable.');
+  }
+  reports.sort((a, b) => b.atMs - a.atMs);
+  if (!reports.length || (reports.length > 1 && reports[0].atMs === reports[1].atMs)) throw Error('No unambiguous existing Dream report is available.');
+  return runUiDrive(root, parseUiDrive('open', ['report', reports[0].report.id, ...rest]));
 }

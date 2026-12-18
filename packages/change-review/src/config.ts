@@ -3,6 +3,8 @@
  * so the config can be written as JSON. A pattern that names a flag puts its name in a group called `flag`.
  */
 
+import { readFileSync } from 'node:fs'
+
 export interface ReviewConfig {
   flags: {
     /** A feature flag is read here. The group `flag` is its name. */
@@ -94,16 +96,25 @@ export function rx(pattern: string): RegExp {
   return found
 }
 
-const anyMatch = (patterns: Iterable<string>, text: string): boolean => [...patterns].some((p) => rx(p).test(text))
+function anyMatch(patterns: Iterable<string>, text: string): boolean {
+  for (const pattern of patterns) if (rx(pattern).test(text)) return true
+  return false
+}
 
 /** The path is where a request, job, consumer or command enters. */
 export function isEntryPath(path: string, config: ReviewConfig = DEFAULT_CONFIG): boolean {
-  return anyMatch(Object.values(config.entry), path)
+  for (const key in config.entry) {
+    if (Object.hasOwn(config.entry, key) && rx(config.entry[key]!).test(path)) return true
+  }
+  return false
 }
 
 /** The name of the first entry rule the path matches, such as `controller` or `handler`: what kind of entry its path makes it. */
 export function entryKindOf(path: string, config: ReviewConfig = DEFAULT_CONFIG): string | undefined {
-  return Object.entries(config.entry).find(([, pattern]) => rx(pattern).test(path))?.[0]
+  for (const key in config.entry) {
+    if (Object.hasOwn(config.entry, key) && rx(config.entry[key]!).test(path)) return key
+  }
+  return undefined
 }
 
 /** The path is a test that goes through the request life cycle, not a unit test. */
@@ -120,4 +131,16 @@ export function isNotRequestPath(path: string, config: ReviewConfig = DEFAULT_CO
 export function sensitiveOf(symbol: string, path: string, config: ReviewConfig = DEFAULT_CONFIG): string[] {
   const text = `${symbol} ${path}`.toLowerCase()
   return config.sensitive.filter((word) => text.includes(word)).sort()
+}
+
+const bundledPrompts = new Map<string, string>()
+
+/** Lazily loads and caches a bundled prompt markdown asset from `packages/change-review/prompts/`. */
+export function loadPrompt(name: string): string {
+  let content = bundledPrompts.get(name)
+  if (content === undefined) {
+    content = readFileSync(new URL(`../prompts/${name}`, import.meta.url), 'utf8')
+    bundledPrompts.set(name, content)
+  }
+  return content
 }

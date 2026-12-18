@@ -1,5 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readVersioned } from './file-version.mjs';
 
 // Lines the client app posts in Chat by itself, such as a review that became ready. Each says its news once, in
 // the app's own words. Nothing asks a model and the main agent does not hear them: they are for the user to read.
@@ -12,24 +13,34 @@ const TONES = new Set(['critical', 'blocked', 'useful', 'quiet']);
 const folderOf = root => join(root, 'runtime');
 const plain = (value, longest) => String(value ?? '').replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, longest);
 
-function append(root, event) {
+const cachedLogs = new Map();
+
+function appendMany(root, events) {
+  if (!events.length) return;
   mkdirSync(folderOf(root), { recursive: true, mode: 0o700 });
-  appendFileSync(join(folderOf(root), LOG), `${JSON.stringify(event)}\n`, { mode: 0o600 });
+  appendFileSync(join(folderOf(root), LOG), events.map(event => `${JSON.stringify(event)}\n`).join(''), { mode: 0o600 });
+}
+
+function append(root, event) {
+  appendMany(root, [event]);
 }
 
 function readLog(root) {
   const file = join(folderOf(root), LOG);
-  if (!existsSync(file)) return [];
-  const notices = new Map();
-  for (const line of readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
-    try {
-      const event = JSON.parse(line);
-      notices.set(event.key, { ...notices.get(event.key), ...event });
-    } catch {
-      // A line cut short by a crash costs that line and nothing else.
+  return readVersioned(cachedLogs, file, () => {
+    if (!existsSync(file)) return [];
+    const notices = new Map();
+    for (const line of readFileSync(file, 'utf8').split('\n')) {
+      if (!line) continue;
+      try {
+        const event = JSON.parse(line);
+        notices.set(event.key, { ...notices.get(event.key), ...event });
+      } catch {
+        // A line cut short by a crash costs that line and nothing else.
+      }
     }
-  }
-  return [...notices.values()];
+    return [...notices.values()];
+  }, 32);
 }
 
 /**
@@ -63,7 +74,7 @@ export const readyReviewNoticeIds = root => [...new Set(readLog(root).filter(ent
 /** The caller has confirmed this review merged. Update every existing ready notice for it, never create one. */
 export function markReviewNoticesMerged(root, review) {
   const matches = readLog(root).filter(entry => readyReview(entry) && entry.review === review && !entry.reviewMerged);
-  for (const { key } of matches) append(root, { key, reviewMerged: true });
+  appendMany(root, matches.map(({ key }) => ({ key, reviewMerged: true })));
   return matches.length > 0;
 }
 
@@ -86,4 +97,4 @@ export const clientNotice = ({ key, line, tone, review, reviewMerged, asked, at 
 });
 
 /** Marked only once the view holding the line is saved, so a crash in between posts it again rather than never. Its id stops a second copy. */
-export const markClientNoticesPosted = (root, notices) => notices.forEach(({ key }) => append(root, { key, posted: true }));
+export const markClientNoticesPosted = (root, notices) => appendMany(root, notices.map(({ key }) => ({ key, posted: true })));

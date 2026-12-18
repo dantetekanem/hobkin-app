@@ -111,7 +111,8 @@ export class Skills {
     const source = await this.source()
     const list = await this.relist(source)
     if (list.error) throw new Unavailable('The current skills list is unavailable.')
-    const { skill } = await this.known(path)
+    const skill = this.listed.get(path)
+    if (!skill) throw new Unavailable(`That file is not one of Pi's skills: ${shownPath(path)}.`)
     let start: { text: string; cut: boolean }
     try {
       start = source.read(path, SKILL_READ_LIMIT, skill.file)
@@ -171,15 +172,6 @@ export class Skills {
       throw new Unavailable(message)
     })
     return this.opened
-  }
-
-  /** The source and the skill at this path, reading Pi's list again when the last one does not have it. */
-  private async known(path: string): Promise<{ source: SkillSource; skill: PiSkill }> {
-    const source = await this.source()
-    if (!this.listed.has(path)) await this.relist(source)
-    const skill = this.listed.get(path)
-    if (!skill) throw new Unavailable(`That file is not one of Pi's skills: ${shownPath(path)}.`)
-    return { source, skill }
   }
 
   private async relist(source: SkillSource): Promise<SkillsState> {

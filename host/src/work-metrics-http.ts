@@ -5,6 +5,11 @@ import { STATISTICS_CHARTS, validDay } from 'hobkin/src/cli/work/statistics-cont
 
 type Seat = { home: string; dataRoot: string; epoch: string; app: object }
 type Query = { days: number; project?: string; chart?: string; from?: string; to?: string }
+const DAY_FORMAT = new Intl.DateTimeFormat('en-CA')
+const localDayOf = (at: string) => {
+  const date = new Date(at)
+  return Number.isNaN(date.getTime()) ? 'Invalid Date' : DAY_FORMAT.format(date)
+}
 const listed = ['merged','first-pass','waiting','start-to-merge']
 export function projectStatistics(metrics: WorkMetrics, {days, ...selection}: Query) {
   const {project, chart, from, to} = selection
@@ -15,7 +20,14 @@ export function projectStatistics(metrics: WorkMetrics, {days, ...selection}: Qu
   const rates = ratesOf(buckets)
   const sum = (pick: (d: typeof buckets[number])=>number) => buckets.reduce((n,d)=>n+pick(d),0)
   const denominator = { merged: rates.merged, decided: rates.merged + sum(d=>d.declined), answered: sum(d=>d.reviewsSafe+d.reviewsRisky), byItself: sum(d=>d.mergedByItself) }
-  const rows = chart && listed.includes(chart) && metrics.decided ? metrics.decided.filter(row => (!project || row.slug === project) && (!from || new Date(row.at).toLocaleDateString('en-CA') >= from && new Date(row.at).toLocaleDateString('en-CA') <= to!) && (chart !== 'waiting' || row.outcome !== 'merged-by-itself') && (chart !== 'start-to-merge' || row.outcome !== 'declined')) : null
+  const rows = chart && listed.includes(chart) && metrics.decided ? metrics.decided.filter(row => {
+    if (project && row.slug !== project) return false
+    if (chart === 'waiting' && row.outcome === 'merged-by-itself') return false
+    if (chart === 'start-to-merge' && row.outcome === 'declined') return false
+    if (!from) return true
+    const day = localDayOf(row.at)
+    return day >= from && day <= to!
+  }) : null
   const expected = chart === 'waiting' ? sum(d=>d.mergedByYou+d.declined) : chart === 'start-to-merge' ? rates.merged : denominator.decided
   return {days, selection, window:{from:metrics.from,to:metrics.to,at:metrics.at}, state: metrics.gaps.length ? 'partial' : 'ready', gaps:metrics.gaps, buckets, rates, denominator, spans:from ? null : selected.spans, projects:metrics.projects.map(p=>({slug:p.slug,name:p.name,rates:ratesOf(p.days),spans:p.spans})), drilldown:chart && listed.includes(chart) ? {state:rows === null ? 'unavailable' : rows.length === expected ? 'complete' : 'partial', expected, rows} : null}
 }
@@ -24,7 +36,8 @@ export function workMetricsHttp(token: string, capture: ()=>Seat|null, read: (da
   return (request:IncomingMessage,response:ServerResponse):boolean => {
     const url=request.url ?? ''
     if (url !== '/work/metrics' && !url.startsWith('/work/metrics?')) return false
-    const reply=(status:number,body:object={ok:false})=>{response.writeHead(status,{'content-type':'application/json','cache-control':'no-store',connection:'close'}).end(JSON.stringify(body));return true}
+    const writeJson=(status:number,encoded:string)=>{response.writeHead(status,{'content-type':'application/json','cache-control':'no-store',connection:'close'}).end(encoded);return true}
+    const reply=(status:number,body:object={ok:false})=>writeJson(status,JSON.stringify(body))
     const {localPort,remoteAddress}=request.socket
     if (request.headers.origin !== undefined || !['127.0.0.1','::ffff:127.0.0.1'].includes(remoteAddress ?? '') || ![`127.0.0.1:${localPort}`,`localhost:${localPort}`].includes(request.headers.host ?? '')) return reply(403)
     if (request.method!=='GET') return reply(405)
@@ -48,9 +61,9 @@ export function workMetricsHttp(token: string, capture: ()=>Seat|null, read: (da
         const statistics=projectStatistics(metrics,q)
         if (!statistics) return reply(404)
         const body={ok:true,home:seat.home,epoch:seat.epoch,statistics}; const encoded=JSON.stringify(body)
-        if (Buffer.byteLength(encoded)>2*1024*1024) return reply(413)
+        if (Buffer.byteLength(encoded)>2_097_152) return reply(413)
         if (encoded.includes(token)) return reply(503)
-        return reply(200,body)
+        return writeJson(200,encoded)
       } catch {return reply(503)}
     })()
     return true

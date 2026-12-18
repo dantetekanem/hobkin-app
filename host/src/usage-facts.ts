@@ -27,13 +27,28 @@ export function parseDu(output: string): number | null {
   return Number.isFinite(kilobytes) ? kilobytes * 1024 : null
 }
 
+const inFlightUsage = new Map<string, Promise<UsageFacts>>()
+
 /** Read from hobkin's own files and never written: `initializedAt` in its config, and its main conversation files. */
-export async function usageFacts(root: string, backups: string): Promise<UsageFacts> {
+export function usageFacts(root: string, backups: string): Promise<UsageFacts> {
   const data = resolve(resolveDataRoot(root))
-  const config = await readFile(join(data, 'config.json'), 'utf8').then((text) => JSON.parse(text) as { initializedAt?: unknown }, () => ({}) as { initializedAt?: unknown })
-  const at = typeof config.initializedAt === 'string' && Number.isFinite(Date.parse(config.initializedAt)) ? config.initializedAt : null
-  const files = await readdir(join(data, 'sessions')).catch(() => [])
+  const key = `${data}\0${backups}`
+  const active = inFlightUsage.get(key)
+  if (active) return active
   const size = (path: string) => run('du', ['-sk', path], { timeout: 15_000 }).then(({ stdout }) => parseDu(stdout), () => null)
-  const [homeBytes, backupsBytes] = await Promise.all([size(data), size(backups)])
-  return { firstLoginAt: at, conversations: files.filter((name) => MAIN.test(name)).length, homeBytes, backupsBytes }
+  const work = Promise.all([
+    readFile(join(data, 'config.json'), 'utf8').then((text) => JSON.parse(text) as { initializedAt?: unknown }, () => ({}) as { initializedAt?: unknown }),
+    readdir(join(data, 'sessions')).catch(() => [] as string[]),
+    size(data),
+    size(backups),
+  ]).then(([config, files, homeBytes, backupsBytes]): UsageFacts => {
+    const at = typeof config.initializedAt === 'string' && Number.isFinite(Date.parse(config.initializedAt)) ? config.initializedAt : null
+    let conversations = 0
+    for (let i = 0; i < files.length; i++) if (MAIN.test(files[i]!)) conversations += 1
+    return { firstLoginAt: at, conversations, homeBytes, backupsBytes }
+  }).finally(() => {
+    if (inFlightUsage.get(key) === work) inFlightUsage.delete(key)
+  })
+  inFlightUsage.set(key, work)
+  return work
 }

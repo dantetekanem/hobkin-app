@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { VoiceKeySource } from '#shared/protocol/voice.ts'
-import type { StoredVoiceProxyConfig } from './settings.ts'
+import type { StoredVoiceConfig, StoredVoiceProxyConfig } from './settings.ts'
 
 const execFileAsync = promisify(execFileCallback)
 
@@ -30,6 +30,7 @@ export interface CredentialDeps {
   fileExists?: (path: string) => boolean
   runOp?: (bin: string, args: readonly string[], timeoutMs: number) => Promise<string>
   runTokenCommand?: (bin: string, args: readonly string[], timeoutMs: number) => Promise<string>
+  readStored?: () => StoredVoiceConfig | null
   readStoredProxy?: () => StoredVoiceProxyConfig | null
   readStoredKey?: () => string | null
   readStoredOpRef?: () => string | null
@@ -174,7 +175,9 @@ function parseTokenCommand(raw?: string): string[] | undefined {
 /** Prefer personal credentials; use the private proxy only when none are configured. */
 export class GeminiKeyStore {
   private cached: { cacheKey: string; resolved: ResolvedGeminiKey } | null = null
-  private readonly deps: Required<CredentialDeps>
+  private readonly inFlight = new Map<string, Promise<ResolvedGeminiKey>>()
+  private cacheGen = 0
+  private readonly deps: Required<Omit<CredentialDeps, 'readStored'>> & Pick<CredentialDeps, 'readStored'>
 
   constructor(deps: CredentialDeps = {}) {
     this.deps = {
@@ -185,6 +188,7 @@ export class GeminiKeyStore {
       fileExists: deps.fileExists ?? existsSync,
       runOp: deps.runOp ?? runDirect,
       runTokenCommand: deps.runTokenCommand ?? runDirect,
+      readStored: deps.readStored,
       readStoredProxy: deps.readStoredProxy ?? (() => null),
       readStoredKey: deps.readStoredKey ?? (() => null),
       readStoredOpRef: deps.readStoredOpRef ?? (() => null),
@@ -193,15 +197,21 @@ export class GeminiKeyStore {
 
   clear(): void {
     this.cached = null
+    this.cacheGen += 1
+    this.inFlight.clear()
   }
 
   clearProxyCache(): void {
     if (this.cached?.resolved.source === 'proxy') this.cached = null
+    this.cacheGen += 1
+    for (const key of this.inFlight.keys()) {
+      if (key.startsWith('proxy:')) this.inFlight.delete(key)
+    }
   }
 
-  private proxyConfig() {
+  private proxyConfig(storedProxy?: StoredVoiceProxyConfig | null) {
     const { env } = this.deps
-    const stored = this.deps.readStoredProxy()
+    const stored = storedProxy !== undefined ? storedProxy : this.deps.readStoredProxy()
     const wsUrl = stored?.wsUrl || env.HOBKIN_VOICE_PROXY_URL?.trim()
     if (!wsUrl) return null
     try {
@@ -222,9 +232,12 @@ export class GeminiKeyStore {
   }
 
   /** Fast non-interactive check of which key source is configured (never invokes `op` or Touch ID). */
-  detectSource(): VoiceKeySource | null {
-    if (this.deps.readStoredOpRef()?.trim()) return '1password'
-    if (this.deps.readStoredKey()?.trim()) return 'settings'
+  detectSource(preloaded?: StoredVoiceConfig): VoiceKeySource | null {
+    const stored = preloaded ?? this.deps.readStored?.() ?? undefined
+    const storedOpRef = stored !== undefined ? (stored.opRef ?? null) : this.deps.readStoredOpRef()
+    if (storedOpRef?.trim()) return '1password'
+    const storedKey = stored !== undefined ? (stored.apiKey ?? null) : this.deps.readStoredKey()
+    if (storedKey?.trim()) return 'settings'
     for (const name of ENV_KEY_NAMES) {
       const value = this.deps.env[name]?.trim()
       if (value) return value.startsWith('op://') ? '1password' : 'env'
@@ -240,26 +253,43 @@ export class GeminiKeyStore {
       }
     }
     if (this.deps.env.HOBKIN_GEMINI_OP_REF?.trim()) return '1password'
-    return this.proxyConfig() ? 'proxy' : null
+    return this.proxyConfig(stored !== undefined ? (stored.proxy ?? null) : undefined) ? 'proxy' : null
   }
 
   async resolve(opRef?: string, { forceRefresh = false }: { forceRefresh?: boolean } = {}): Promise<ResolvedGeminiKey> {
     const resolveOp = async (ref: string): Promise<ResolvedGeminiKey> => {
       if (!forceRefresh && this.cached?.resolved.source === '1password' && this.cached.cacheKey === ref) return this.cached.resolved
-      try {
-        const apiKey = await readFromOnePassword(ref, this.deps.env, this.deps.fileExists, this.deps.runOp)
-        const resolved: ResolvedGeminiKey = { apiKey, source: '1password' }
-        this.cached = { cacheKey: ref, resolved }
-        return resolved
-      } catch (error) {
-        if (error instanceof MissingGeminiKeyError) throw error
-        throw new MissingGeminiKeyError('Could not read Gemini key from 1Password. Check Touch ID approval or item name.')
+      const flightKey = `op:${ref}`
+      if (!forceRefresh) {
+        const active = this.inFlight.get(flightKey)
+        if (active) return active
       }
+      const gen = this.cacheGen
+      const work = (async () => {
+        try {
+          const apiKey = await readFromOnePassword(ref, this.deps.env, this.deps.fileExists, this.deps.runOp)
+          const resolved: ResolvedGeminiKey = { apiKey, source: '1password' }
+          if (this.cacheGen === gen) this.cached = { cacheKey: ref, resolved }
+          return resolved
+        } catch (error) {
+          if (error instanceof MissingGeminiKeyError) throw error
+          throw new MissingGeminiKeyError('Could not read Gemini key from 1Password. Check Touch ID approval or item name.')
+        }
+      })()
+      if (!forceRefresh) {
+        this.inFlight.set(flightKey, work)
+        const cleanup = () => {
+          if (this.inFlight.get(flightKey) === work) this.inFlight.delete(flightKey)
+        }
+        work.then(cleanup, cleanup)
+      }
+      return work
     }
 
-    const ref = opRef?.trim() || this.deps.readStoredOpRef()?.trim()
+    const storedAll = this.deps.readStored?.() ?? undefined
+    const ref = opRef?.trim() || (storedAll !== undefined ? storedAll.opRef : this.deps.readStoredOpRef())?.trim()
     if (ref) return resolveOp(ref)
-    const stored = this.deps.readStoredKey()?.trim()
+    const stored = (storedAll !== undefined ? storedAll.apiKey : this.deps.readStoredKey())?.trim()
     if (stored) return { apiKey: stored, source: 'settings' }
     for (const name of ENV_KEY_NAMES) {
       const value = this.deps.env[name]?.trim()
@@ -279,27 +309,43 @@ export class GeminiKeyStore {
     const envRef = this.deps.env.HOBKIN_GEMINI_OP_REF?.trim()
     if (envRef) return resolveOp(envRef)
 
-    const proxy = this.proxyConfig()
+    const proxy = this.proxyConfig(storedAll !== undefined ? (storedAll.proxy ?? null) : undefined)
     if (proxy) {
       const cacheKey = JSON.stringify(proxy)
       if (!forceRefresh && this.cached?.resolved.source === 'proxy' && this.cached.cacheKey === cacheKey) return this.cached.resolved
-      let token = proxy.envToken
-      if ((!token || forceRefresh) && proxy.tokenCommand?.length) {
-        const [bin, ...args] = proxy.tokenCommand
-        try {
-          token = (await this.deps.runTokenCommand(bin!, args, 15_000)).trim()
-        } catch {
-          // A command error can contain its argv, stdout and stderr. Never propagate it.
-          throw new MissingGeminiKeyError('Could not fetch the configured voice proxy token.')
+      const flightKey = `proxy:${cacheKey}`
+      if (!forceRefresh) {
+        const active = this.inFlight.get(flightKey)
+        if (active) return active
+      }
+      const gen = this.cacheGen
+      const work = (async () => {
+        let token = proxy.envToken
+        if ((!token || forceRefresh) && proxy.tokenCommand?.length) {
+          const [bin, ...args] = proxy.tokenCommand
+          try {
+            token = (await this.deps.runTokenCommand(bin!, args, 15_000)).trim()
+          } catch {
+            // A command error can contain its argv, stdout and stderr. Never propagate it.
+            throw new MissingGeminiKeyError('Could not fetch the configured voice proxy token.')
+          }
         }
+        if (!token || /[\r\n]/.test(token)) throw new MissingGeminiKeyError('No usable voice proxy token was available.')
+        const resolved: ResolvedGeminiKey = {
+          apiKey: token, source: 'proxy', authMode: 'bearer', wsUrl: proxy.wsUrl,
+          ...(proxy.model ? { model: proxy.model } : {}), ...(proxy.headers ? { headers: proxy.headers } : {}),
+        }
+        if (this.cacheGen === gen) this.cached = { cacheKey, resolved }
+        return resolved
+      })()
+      if (!forceRefresh) {
+        this.inFlight.set(flightKey, work)
+        const cleanup = () => {
+          if (this.inFlight.get(flightKey) === work) this.inFlight.delete(flightKey)
+        }
+        work.then(cleanup, cleanup)
       }
-      if (!token || /[\r\n]/.test(token)) throw new MissingGeminiKeyError('No usable voice proxy token was available.')
-      const resolved: ResolvedGeminiKey = {
-        apiKey: token, source: 'proxy', authMode: 'bearer', wsUrl: proxy.wsUrl,
-        ...(proxy.model ? { model: proxy.model } : {}), ...(proxy.headers ? { headers: proxy.headers } : {}),
-      }
-      this.cached = { cacheKey, resolved }
-      return resolved
+      return work
     }
 
     throw new MissingGeminiKeyError(

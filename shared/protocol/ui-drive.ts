@@ -346,6 +346,32 @@ function isReviewedControlView(v: unknown, navigation: boolean): boolean {
   return true
 }
 const surfaces = ['menu', 'spotlight', 'shortcuts', 'context-menu'] as const
+const VIEW_REQUIRED_FIELDS = ['screen', 'revision', 'visible', 'focus', 'overlay', 'selection'] as const
+const VIEW_ALLOWED_KEYS: ReadonlySet<string> = new Set([
+  ...VIEW_REQUIRED_FIELDS,
+  'controls', 'surface', 'menu', 'menus', 'trail', 'effect', 'overlayStack', 'selectedTab', 'selectedEntity',
+  'focusedControl', 'controlStates', 'integrationRoute', 'integrationMenu', 'integrationCapabilities', 'agentDetail', 'autoresearch',
+])
+const AGENT_DETAIL_KINDS: ReadonlySet<string> = new Set([
+  'step', 'step-open', 'step-fold', 'saved-step', 'saved-open', 'entry-detail', 'entry-more', 'skills', 'schedules',
+  'expand-all', 'collapse-all', 'newest', 'earlier', 'child', 'files-open', 'files-fold',
+  'autoresearch-dashboard', 'autoresearch-all', 'autoresearch-fewer', 'autoresearch-resume',
+])
+const CONTROL_STATE_KEYS: ReadonlySet<string> = new Set(['id', 'enabled', 'checked', 'expanded', 'selected'])
+const CONTROL_REQUIRED_KEYS = ['ref', 'role', 'label', 'disabled'] as const
+const CONTROL_ALLOWED_KEYS: ReadonlySet<string> = new Set([
+  ...CONTROL_REQUIRED_KEYS,
+  'gestures', 'workflowId', 'integrationTarget', 'selected',
+])
+const OVERLAYS_SET: ReadonlySet<string> = new Set(UI_DRIVE_OVERLAYS)
+const TABS_SET: ReadonlySet<string> = new Set(UI_DRIVE_TABS)
+const ENTITY_KINDS_SET: ReadonlySet<string> = new Set(UI_DRIVE_ENTITY_KINDS)
+const OBSERVED_CONTROLS_SET: ReadonlySet<string> = new Set(UI_DRIVE_OBSERVED_CONTROLS)
+const EFFECTS_SET: ReadonlySet<string> = new Set(UI_DRIVE_EFFECTS)
+const SURFACES_SET: ReadonlySet<string> = new Set(surfaces)
+const MENUS_SET: ReadonlySet<string> = new Set(UI_DRIVE_MENUS)
+const GESTURES_SET: ReadonlySet<string> = new Set(UI_DRIVE_GESTURES)
+const inSet = (set: ReadonlySet<string>, v: unknown): boolean => typeof v === 'string' && set.has(v)
 
 function isUiDriveShellAction(v: Record<string, unknown>): boolean {
   const only = (...fields: string[]) => keys(v, 'kind', 'op', ...fields)
@@ -502,43 +528,43 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   const menu = value.integrationMenu
   if (Object.hasOwn(value, 'integrationMenu') && (!record(menu) || !keys(menu, 'id', 'screen', 'visible') || !integrationId(menu.id) || !identifier(menu.screen) || typeof menu.visible !== 'boolean')) return false
   if (Object.hasOwn(value, 'integrationCapabilities') && !isIntegrationCapabilities(value.integrationCapabilities, value)) return false
-  const fields = ['screen', 'revision', 'visible', 'focus', 'overlay', 'selection']
-  if (!fields.every(field => Object.hasOwn(value, field)) || Object.keys(value).some(key => ![...fields, 'controls', 'surface', 'menu', 'menus', 'trail', 'effect', 'overlayStack', 'selectedTab', 'selectedEntity', 'focusedControl', 'controlStates', 'integrationRoute', 'integrationMenu', 'integrationCapabilities', 'agentDetail', 'autoresearch'].includes(key)) || !identifier(value.screen)
+  if (!VIEW_REQUIRED_FIELDS.every(field => Object.hasOwn(value, field)) || Object.keys(value).some(key => !VIEW_ALLOWED_KEYS.has(key)) || !identifier(value.screen)
       || !Number.isSafeInteger(value.revision) || (value.revision as number) < 0 || typeof value.visible !== 'boolean'
       || !identifierOrNull(value.focus) || !identifierOrNull(value.overlay) || (!identifierOrNull(value.selection) && !namedSelection)) return false
-  if (Object.hasOwn(value, 'overlayStack') && (!Array.isArray(value.overlayStack) || value.overlayStack.length > 16 || !value.overlayStack.every(kind => oneOf(UI_DRIVE_OVERLAYS, kind)))) return false
+  if (Object.hasOwn(value, 'overlayStack') && (!Array.isArray(value.overlayStack) || value.overlayStack.length > 16 || !value.overlayStack.every(kind => inSet(OVERLAYS_SET, kind)))) return false
   const stack = Array.isArray(value.overlayStack) ? value.overlayStack : []
   if (value.surface === 'context-menu') {
     if (value.overlay !== 'menu' || stack[0] !== 'menu' || !stack.slice(1).every(layer => layer === 'submenu')) return false
   } else if (stack.length && value.surface !== undefined && (stack.length !== 1 || stack[0] !== value.surface)) return false
   if (Object.hasOwn(value, 'autoresearch') && (!isAutoresearchReceipt(value.autoresearch) || !record(value.agentDetail) || !isAutoresearchDetail({kind:value.agentDetail.kind,id:value.agentDetail.id}))) return false
-  if (Object.hasOwn(value, 'agentDetail') && (!record(value.agentDetail) || !keys(value.agentDetail,'owner','kind','id') || !detailId(value.agentDetail.owner) || !oneOf(['step','step-open','step-fold','saved-step','saved-open','entry-detail','entry-more','skills','schedules','expand-all','collapse-all','newest','earlier','child','files-open','files-fold','autoresearch-dashboard','autoresearch-all','autoresearch-fewer','autoresearch-resume'],value.agentDetail.kind) || !detailId(value.agentDetail.id))) return false
-  if (Object.hasOwn(value, 'selectedTab') && !oneOf(UI_DRIVE_TABS, value.selectedTab)) return false
-  if (Object.hasOwn(value, 'selectedEntity') && (!record(value.selectedEntity) || !keys(value.selectedEntity, 'kind', 'id') || !oneOf(UI_DRIVE_ENTITY_KINDS, value.selectedEntity.kind) || !identifier(value.selectedEntity.id))) return false
+  if (Object.hasOwn(value, 'agentDetail') && (!record(value.agentDetail) || !keys(value.agentDetail,'owner','kind','id') || !detailId(value.agentDetail.owner) || !inSet(AGENT_DETAIL_KINDS, value.agentDetail.kind) || !detailId(value.agentDetail.id))) return false
+  if (Object.hasOwn(value, 'selectedTab') && !inSet(TABS_SET, value.selectedTab)) return false
+  if (Object.hasOwn(value, 'selectedEntity') && (!record(value.selectedEntity) || !keys(value.selectedEntity, 'kind', 'id') || !inSet(ENTITY_KINDS_SET, value.selectedEntity.kind) || !identifier(value.selectedEntity.id))) return false
   if (Object.hasOwn(value, 'controlStates')) {
     if (!Array.isArray(value.controlStates) || value.controlStates.length > UI_DRIVE_OBSERVED_CONTROLS.length) return false
     const ids = new Set<unknown>()
     for (const state of value.controlStates) {
-      if (!record(state) || !Object.hasOwn(state, 'id') || !Object.hasOwn(state, 'enabled') || !oneOf(UI_DRIVE_OBSERVED_CONTROLS, state.id) || ids.has(state.id) || typeof state.enabled !== 'boolean' || Object.keys(state).some(key => !['id', 'enabled', 'checked', 'expanded', 'selected'].includes(key))) return false
+      if (!record(state) || !Object.hasOwn(state, 'id') || !Object.hasOwn(state, 'enabled') || !inSet(OBSERVED_CONTROLS_SET, state.id) || ids.has(state.id) || typeof state.enabled !== 'boolean' || Object.keys(state).some(key => !CONTROL_STATE_KEYS.has(key))) return false
       if (Object.hasOwn(state, 'checked') && typeof state.checked !== 'boolean' && state.checked !== 'mixed') return false
-      for (const key of ['expanded', 'selected']) if (Object.hasOwn(state, key) && typeof state[key] !== 'boolean') return false
+      if (Object.hasOwn(state, 'expanded') && typeof state.expanded !== 'boolean') return false
+      if (Object.hasOwn(state, 'selected') && typeof state.selected !== 'boolean') return false
       ids.add(state.id)
     }
   }
-  if (Object.hasOwn(value, 'focusedControl') && (!oneOf(UI_DRIVE_OBSERVED_CONTROLS, value.focusedControl) || !Array.isArray(value.controlStates) || !value.controlStates.some(state => state.id === value.focusedControl))) return false
-  if (Object.hasOwn(value, 'effect') && !oneOf(UI_DRIVE_EFFECTS, value.effect)) return false
+  if (Object.hasOwn(value, 'focusedControl') && (!inSet(OBSERVED_CONTROLS_SET, value.focusedControl) || !Array.isArray(value.controlStates) || !value.controlStates.some(state => state.id === value.focusedControl))) return false
+  if (Object.hasOwn(value, 'effect') && !inSet(EFFECTS_SET, value.effect)) return false
   if (value.effect === 'text-select' && (!value.visible || value.screen !== 'reports' || value.overlay !== null || stack.length || value.surface !== undefined || value.selection === null)) return false
   if (Object.hasOwn(value, 'surface')) {
-    if (!oneOf(surfaces, value.surface) || (value.surface !== value.overlay && !(value.surface === 'menu' && value.overlay === null) && value.surface !== 'context-menu')) return false
+    if (!inSet(SURFACES_SET, value.surface) || (value.surface !== value.overlay && !(value.surface === 'menu' && value.overlay === null) && value.surface !== 'context-menu')) return false
   }
-  if (value.surface === 'menu') { if (!oneOf(UI_DRIVE_MENUS, value.menu)) return false }
+  if (value.surface === 'menu') { if (!inSet(MENUS_SET, value.menu)) return false }
   else if (value.surface === 'context-menu') { if (value.menu !== 'context') return false }
   else if (Object.hasOwn(value, 'menu')) return false
   if (Object.hasOwn(value, 'menus')) {
     if (value.overlay !== null || !Array.isArray(value.menus) || value.menus.length > UI_DRIVE_MENUS.length) return false
     const ids = new Set<string>()
     if (!value.menus.every((menu: unknown) => {
-      if (!record(menu) || !keys(menu, 'id', 'label') || !identifier(menu.id) || !oneOf(UI_DRIVE_MENUS, menu.id) || !printable(menu.label, 1, 128) || !menu.label.trim() || ids.has(menu.id)) return false
+      if (!record(menu) || !keys(menu, 'id', 'label') || !identifier(menu.id) || !inSet(MENUS_SET, menu.id) || !printable(menu.label, 1, 128) || !menu.label.trim() || ids.has(menu.id)) return false
       ids.add(menu.id)
       return true
     })) return false
@@ -553,13 +579,13 @@ export function isUiDriveView(value: unknown): value is UiDriveView {
   const refs = new Set<string>()
   let selected = false
   return value.controls.every((control: unknown) => {
-    if (!record(control) || (!['ref','role','label','disabled'].every(key => Object.hasOwn(control,key)) || Object.keys(control).some(key => !['ref','role','label','disabled','gestures','workflowId','integrationTarget','selected'].includes(key))) || !isUiDriveRef(control.ref) || refs.has(control.ref)
+    if (!record(control) || (!CONTROL_REQUIRED_KEYS.every(key => Object.hasOwn(control,key)) || Object.keys(control).some(key => !CONTROL_ALLOWED_KEYS.has(key))) || !isUiDriveRef(control.ref) || refs.has(control.ref)
         || !identifier(control.role) || typeof control.disabled !== 'boolean' || !printable(control.label, 1, 128) || !control.label.trim()) return false
     if (Object.hasOwn(control,'selected')) {
       if (value.surface !== 'spotlight' || control.role !== 'option' || typeof control.selected !== 'boolean' || control.selected && selected) return false
       if (control.selected) selected = true
     }
-    if (Object.hasOwn(control, 'gestures') && (!Array.isArray(control.gestures) || control.gestures.length > UI_DRIVE_GESTURES.length || new Set(control.gestures).size !== control.gestures.length || !control.gestures.every((gesture: unknown) => oneOf(UI_DRIVE_GESTURES, gesture)))) return false
+    if (Object.hasOwn(control, 'gestures') && (!Array.isArray(control.gestures) || control.gestures.length > UI_DRIVE_GESTURES.length || new Set(control.gestures).size !== control.gestures.length || !control.gestures.every((gesture: unknown) => inSet(GESTURES_SET, gesture)))) return false
     if (Object.hasOwn(control,'workflowId') && (value.surface !== 'spotlight' || value.overlay !== 'spotlight' || stack.length !== 1 || stack[0] !== 'spotlight' || control.role !== 'option' || control.disabled || typeof control.workflowId !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a-z0-9._-]{0,79}$/.test(control.workflowId) || !Array.isArray(control.gestures) || !control.gestures.includes('choose'))) return false
     if (Object.hasOwn(control,'integrationTarget') && (Object.hasOwn(control,'workflowId') || value.surface !== 'spotlight' || value.overlay !== 'spotlight' || stack.length !== 1 || stack[0] !== 'spotlight' || control.role !== 'option' || control.disabled || !record(control.integrationTarget) || !keys(control.integrationTarget,'id','screen') || !integrationId(control.integrationTarget.id) || !identifier(control.integrationTarget.screen) || !Array.isArray(control.gestures) || !control.gestures.includes('choose'))) return false
     refs.add(control.ref)

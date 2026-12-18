@@ -35,8 +35,10 @@ function localReports(root) {
 }
 
 function visibleHistory(history, reports, limit, fullReports) {
-  reports.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.id.localeCompare(b.id));
-  history.reports = reports.slice(0, limit).map(report => ({
+  const ordered = reports
+    .map(report => ({ report, atMs: Date.parse(report.at) }))
+    .sort((a, b) => b.atMs - a.atMs || a.report.id.localeCompare(b.report.id));
+  history.reports = ordered.slice(0, limit).map(({ report }) => ({
     ...report,
     title: fullReports ? report.title : report.title.slice(0, 512),
     body: fullReports ? report.body : report.body.slice(0, 32768),
@@ -100,19 +102,26 @@ export function loadImportedHistory(requestedRoot, { limit = 10000, fullReports 
         checks: item.checks,
       });
     }
-    for (const question of legacy.experience?.questions ?? []) {
-      const evidence = legacy.experience.evidence.find(item => item.id === question.id && item.kind === 'question');
-      reports.push({
-        id: identity(origin, 'question', question.id),
-        sourceId: question.id,
-        origin,
-        path,
-        title: `Question · ${question.status}`,
-        body: question.text,
-        at: question.at,
-        outcome: 'imported',
-        provider: evidence?.provider ?? null,
-      });
+    const questions = legacy.experience?.questions ?? [];
+    if (questions.length) {
+      const questionEvidence = new Map();
+      for (const item of legacy.experience?.evidence ?? []) {
+        if (item.kind === 'question' && !questionEvidence.has(item.id)) questionEvidence.set(item.id, item);
+      }
+      for (const question of questions) {
+        const evidence = questionEvidence.get(question.id);
+        reports.push({
+          id: identity(origin, 'question', question.id),
+          sourceId: question.id,
+          origin,
+          path,
+          title: `Question · ${question.status}`,
+          body: question.text,
+          at: question.at,
+          outcome: 'imported',
+          provider: evidence?.provider ?? null,
+        });
+      }
     }
     for (const review of legacy.experience?.reviews ?? []) {
       const usd = estimate(review.cost) ? review.cost : null;

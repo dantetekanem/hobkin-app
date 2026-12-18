@@ -79,14 +79,16 @@ function keeper(limit: number) {
 
 /** macOS's program for starting another at a lower priority. */
 const TASKPOLICY = '/usr/sbin/taskpolicy'
+const HAS_TASKPOLICY = process.platform === 'darwin' && existsSync(TASKPOLICY)
 
 /** Whether `program` is a file that can run where spawn would find it: a path from `cwd`, or a name on the PATH. */
 function runnable(program: string, cwd: string, env: NodeJS.ProcessEnv): boolean {
   const places = program.includes('/') ? [program] : (env.PATH ?? '').split(delimiter).filter(Boolean).map((folder) => join(folder, program))
   return places.some((place) => {
     try {
-      accessSync(resolve(cwd, place), files.X_OK)
-      return statSync(resolve(cwd, place)).isFile()
+      const full = resolve(cwd, place)
+      accessSync(full, files.X_OK)
+      return statSync(full).isFile()
     } catch {
       return false
     }
@@ -102,7 +104,7 @@ function runnable(program: string, cwd: string, env: NodeJS.ProcessEnv): boolean
  */
 function atUtilityPriority(program: string, args: readonly string[], { cwd, env, group }: { cwd: string; env: NodeJS.ProcessEnv; group: boolean }) {
   const asItIs = { program, args: [...args] }
-  if (!group || process.platform !== 'darwin' || !existsSync(TASKPOLICY)) return asItIs
+  if (!group || !HAS_TASKPOLICY) return asItIs
   if (!runnable(program, cwd, env)) return asItIs
   return { program: TASKPOLICY, args: ['-c', 'utility', program, ...args] }
 }
@@ -246,6 +248,8 @@ export interface GitRepo extends RepoReader {
   meta(base: string, head: string, range?: string): Promise<ChangeMeta>
   /** The unified diffs, three lines of context, renames found. Limited to paths at either side when given. */
   diffs(base: string, head: string, paths?: readonly string[]): Promise<FileDiff[]>
+  /** Reads several repository blobs via batched `git cat-file --batch`, returning null for missing, non-blob, or binary entries. */
+  texts?(specs: readonly { rev: string; path: string }[]): Promise<(string | null)[]>
   /** The best common ancestor, or null when the histories share no commit. */
   mergeBase(a: string, b: string): Promise<string | null>
   /** The commit a name points at, as a full id, or null when it names no commit. */
@@ -259,6 +263,10 @@ export interface GitRepo extends RepoReader {
 }
 
 class GitError extends Error {}
+
+const FULL_HEX_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
+const BATCH_OBJECT = /^[0-9a-f]{40}(?:[0-9a-f]{24})? (blob|tree|commit|tag) (\d+)$/
+const CAT_FILE_BATCH_CHUNK = 64
 
 /** A revision or name handed to git is never read as an option. */
 function revision(value: string): string {
@@ -294,14 +302,142 @@ export function gitRepo(
   const git = async (args: readonly string[], ok?: readonly number[], limitMs?: number) => run(await top(), args, ok, limitMs)
   const out = async (args: readonly string[]) => (await git(args)).stdout.toString('utf8')
 
+  /** Verified full-hex commit SHAs are immutable in Git; mutable refs (HEAD, branches) are never cached. */
+  const verifiedShas = new Set<string>()
+  const resolvingShas = new Map<string, Promise<string | null>>()
   const resolve = async (ref: string) => {
-    const result = await git(['rev-parse', '--verify', '--quiet', `${revision(ref)}^{commit}`], [0, 1])
-    return result.code === 0 ? result.stdout.toString('utf8').trim() : null
+    const rev = revision(ref)
+    if (verifiedShas.has(rev)) return rev
+    const isFullSha = FULL_HEX_SHA.test(rev)
+    if (isFullSha) {
+      const inflight = resolvingShas.get(rev)
+      if (inflight) return inflight
+    }
+    const lookup = (async () => {
+      const result = await git(['rev-parse', '--verify', '--quiet', `${rev}^{commit}`], [0, 1])
+      if (result.code !== 0) return null
+      const sha = result.stdout.toString('utf8').trim()
+      if (FULL_HEX_SHA.test(sha)) verifiedShas.add(sha)
+      return sha
+    })()
+    if (isFullSha) {
+      resolvingShas.set(rev, lookup)
+      const cleanup = () => {
+        if (resolvingShas.get(rev) === lookup) resolvingShas.delete(rev)
+      }
+      lookup.then(cleanup, cleanup)
+    }
+    return lookup
   }
   const mustResolve = async (ref: string) => {
     const sha = await resolve(ref)
     if (!sha) throw new GitError(`"${ref}" is not a commit in this repository.`)
     return sha
+  }
+
+  const text = async (rev: string, path: string): Promise<string | null> => {
+    const result = await git(['cat-file', 'blob', `${revision(rev)}:${path}`], [0, 128])
+    if (result.code !== 0) {
+      // A missing path, or a folder, is null; a revision that does not exist is the caller's mistake.
+      await mustResolve(rev)
+      return null
+    }
+    return isBinary(result.stdout) ? null : result.stdout.toString('utf8')
+  }
+
+  const texts = async (specs: readonly { rev: string; path: string }[]): Promise<(string | null)[]> => {
+    if (specs.length === 0) return []
+    for (const spec of specs) revision(spec.rev)
+    const results: (string | null)[] = new Array(specs.length).fill(null)
+    const unique: { rev: string; path: string; indices: number[] }[] = []
+    const byKey = new Map<string, number>()
+    const singleIndices: number[] = []
+    for (let i = 0; i < specs.length; i += 1) {
+      const spec = specs[i]!
+      if (spec.rev.includes('\n') || spec.rev.includes('\r') || spec.path.includes('\n') || spec.path.includes('\r')) {
+        singleIndices.push(i)
+        continue
+      }
+      const key = `${spec.rev}\0${spec.path}`
+      const existing = byKey.get(key)
+      if (existing !== undefined) {
+        unique[existing]!.indices.push(i)
+      } else {
+        byKey.set(key, unique.length)
+        unique.push({ rev: spec.rev, path: spec.path, indices: [i] })
+      }
+    }
+
+    const revsToVerify = new Set<string>()
+    for (let start = 0; start < unique.length; start += CAT_FILE_BATCH_CHUNK) {
+      const chunk = unique.slice(start, start + CAT_FILE_BATCH_CHUNK)
+      const input = chunk.map((item) => `${item.rev}:${item.path}\n`).join('')
+      const result = await runProgram('git', [...GIT_CONFIG, 'cat-file', '--batch'], {
+        cwd: await top(),
+        env,
+        timeoutMs,
+        maxBytes: GIT_MAX_BYTES,
+        input,
+      })
+      if (!result.started) throw new GitError(`git could not start: ${result.reason}`)
+      if (result.timedOut) throw new GitError(`git cat-file took longer than ${Math.round(timeoutMs / 1000)} seconds.`)
+      const fallbackSingle = async () => {
+        for (const item of chunk) {
+          const value = await text(item.rev, item.path)
+          for (const index of item.indices) results[index] = value
+        }
+      }
+      if (result.overflow || result.code !== 0) {
+        await fallbackSingle()
+        continue
+      }
+      const buf = result.stdout
+      let offset = 0
+      let parsedAll = true
+      const chunkValues: (string | null)[] = new Array(chunk.length).fill(null)
+      for (let idx = 0; idx < chunk.length; idx += 1) {
+        const nl = buf.indexOf(0x0a, offset)
+        if (nl < 0) {
+          parsedAll = false
+          break
+        }
+        const header = buf.subarray(offset, nl).toString('utf8')
+        offset = nl + 1
+        const match = BATCH_OBJECT.exec(header)
+        if (match) {
+          const type = match[1]!
+          const size = Number(match[2]!)
+          if (offset + size > buf.length) {
+            parsedAll = false
+            break
+          }
+          const body = buf.subarray(offset, offset + size)
+          offset += size + 1
+          if (type === 'blob') {
+            chunkValues[idx] = isBinary(body) ? null : body.toString('utf8')
+          } else {
+            revsToVerify.add(chunk[idx]!.rev)
+          }
+        } else {
+          revsToVerify.add(chunk[idx]!.rev)
+        }
+      }
+      if (!parsedAll) {
+        await fallbackSingle()
+        continue
+      }
+      for (let idx = 0; idx < chunk.length; idx += 1) {
+        const value = chunkValues[idx]!
+        for (const index of chunk[idx]!.indices) results[index] = value
+      }
+    }
+
+    for (const rev of revsToVerify) await mustResolve(rev)
+    for (const index of singleIndices) {
+      const spec = specs[index]!
+      results[index] = await text(spec.rev, spec.path)
+    }
+    return results
   }
 
   return {
@@ -319,15 +455,8 @@ export function gitRepo(
       return status.length === 0
     },
 
-    async text(rev, path) {
-      const result = await git(['cat-file', 'blob', `${revision(rev)}:${path}`], [0, 128])
-      if (result.code !== 0) {
-        // A missing path, or a folder, is null; a revision that does not exist is the caller's mistake.
-        await mustResolve(rev)
-        return null
-      }
-      return isBinary(result.stdout) ? null : result.stdout.toString('utf8')
-    },
+    text,
+    texts,
 
     async list(rev, folder) {
       const path = folder.replace(/^\.\/+/, '').replace(/\/+$/, '')
@@ -353,9 +482,8 @@ export function gitRepo(
 
     async meta(base, head, range) {
       const [baseSha, headSha] = await Promise.all([mustResolve(base), mustResolve(head)])
-      const [numstat, status, log] = await Promise.all([
-        out(['diff', '--numstat', '-M', '-z', '--no-ext-diff', '--no-textconv', baseSha, headSha]),
-        out(['diff', '--name-status', '-M', '-z', '--no-ext-diff', baseSha, headSha]),
+      const [combined, log] = await Promise.all([
+        out(['diff', '--raw', '--numstat', '-M', '-z', '--no-ext-diff', '--no-textconv', baseSha, headSha]),
         out(['log', '-z', '--no-color', '--no-show-signature', '--encoding=UTF-8', '--reverse', '--date=short', '--format=%H%x1f%ad%x1f%an%x1f%s%x1f%b', `${baseSha}..${headSha}`]),
       ])
       const commits = commitsOf(log)
@@ -363,7 +491,7 @@ export function gitRepo(
         range: range ?? `${base}..${head}`,
         base: baseSha,
         head: headSha,
-        files: changedFiles(status, numstat),
+        files: changedFilesFromCombined(combined),
         commits,
         description: { source: commits.length ? 'commits' : 'none' },
       }
@@ -436,7 +564,11 @@ function nameStatus(output: string): NameStatus[] {
 /** For each side of a rename or copy, the path at its other side. */
 function renameSides(output: string): Map<string, string[]> {
   const sides = new Map<string, string[]>()
-  const pair = (one: string, other: string) => sides.set(one, [...(sides.get(one) ?? []), other])
+  const pair = (one: string, other: string) => {
+    const list = sides.get(one)
+    if (list) list.push(other)
+    else sides.set(one, [other])
+  }
   for (const { path, oldPath } of nameStatus(output)) {
     if (oldPath === undefined) continue
     pair(path, oldPath)
@@ -445,11 +577,34 @@ function renameSides(output: string): Map<string, string[]> {
   return sides
 }
 
-/** `git diff --numstat -z`: `added\tdeleted\tpath\0`, or `added\tdeleted\t\0old\0new\0`; binary files count `-`. */
-function lineCounts(output: string): Map<string, { added: number; deleted: number; binary: boolean }> {
+const RAW_HEADER = /^:\d{6} \d{6} [0-9a-f]+ [0-9a-f]+ ([A-Z]\d*)$/
+
+/** `git diff --raw --numstat -M -z`: `--raw` entries followed by `--numstat` entries in one git invocation. */
+function changedFilesFromCombined(output: string): ChangedFile[] {
   const parts = output.split('\0')
+  const entries: NameStatus[] = []
+  let at = 0
+  while (at < parts.length) {
+    const part = parts[at]
+    if (!part) {
+      at += 1
+      continue
+    }
+    const raw = RAW_HEADER.exec(part)
+    if (!raw) break
+    at += 1
+    const code = raw[1]!
+    const status = STATUS[code[0]!] ?? 'modified'
+    if (status === 'renamed' || status === 'copied') {
+      const oldPath = parts[at++] ?? ''
+      const path = parts[at++] ?? ''
+      entries.push({ path, oldPath, status, similarity: Number(code.slice(1)) })
+    } else {
+      entries.push({ path: parts[at++] ?? '', status })
+    }
+  }
   const counts = new Map<string, { added: number; deleted: number; binary: boolean }>()
-  for (let at = 0; at < parts.length; ) {
+  while (at < parts.length) {
     const entry = parts[at++]
     if (!entry) continue
     const [added = '', deleted = '', ...rest] = entry.split('\t')
@@ -461,12 +616,7 @@ function lineCounts(output: string): Map<string, { added: number; deleted: numbe
     const binary = added === '-' && deleted === '-'
     counts.set(path, { added: binary ? 0 : Number(added), deleted: binary ? 0 : Number(deleted), binary })
   }
-  return counts
-}
-
-function changedFiles(status: string, numstat: string): ChangedFile[] {
-  const counts = lineCounts(numstat)
-  return nameStatus(status).map(({ path, oldPath, status: fileStatus, similarity }) => {
+  return entries.map(({ path, oldPath, status: fileStatus, similarity }) => {
     const { added, deleted, binary } = counts.get(path) ?? { added: 0, deleted: 0, binary: false }
     return {
       path,

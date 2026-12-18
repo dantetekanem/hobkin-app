@@ -1,4 +1,5 @@
 import { postClientNotice } from '../client-notices.mjs';
+import { withVersions } from '../file-version.mjs';
 import { cardActionFor, followCardAction } from './card-actions.mjs';
 import { askToDeploy, awaitDeploy, handDeploys } from './deploys.mjs';
 import { nameOf } from './names.mjs';
@@ -117,10 +118,11 @@ function tellFollowUp(root, { project, item, closing, deploy, now }) {
  * Closes the issue of each change a deploy carried once that deploy held, as its reading said (`deploys.mjs`), saying in Chat that it is live.
  * Like a close at merge, each is tried once, and what came of it is kept with its deploy.
  */
-async function closeLiveIssues(root, { gh, now }) {
+async function closeLiveIssues(root, { gh, now, prefetched = null }) {
   const closed = [];
-  for (const project of readProjects(root)) {
-    const items = readItems(root, project.slug);
+  const projects = prefetched?.projects ?? readProjects(root);
+  for (const project of projects) {
+    const items = prefetched?.bySlug.get(project.slug)?.value ?? readItems(root, project.slug);
     for (const item of items.filter(({ issue, deploy }) => issue && deploy?.state === 'live' && !deploy.issue)) {
       const closing = await closeIssue(item, items, gh, item.deploy);
       const line = `"${flat(item.title)}" is live on ${nameOf(project)}. ${closing.said}`;
@@ -139,10 +141,21 @@ async function closeLiveIssues(root, { gh, now }) {
  * with no issue to close needs none, so it is followed first, at once: an issue gh is slow to answer holds back no other merge's line.
  */
 export async function afterMerges(root, { now = Date.now(), gh = defaultGh, handOff = null } = {}) {
-  const due = readProjects(root).flatMap(project => {
-    const items = readItems(root, project.slug);
-    return items.filter(isDue).map(item => ({ project, item, items, deploy: awaitDeploy(root, project, item, now) }));
-  });
+  const projects = readProjects(root);
+  const bySlug = new Map();
+  const due = [];
+  for (const project of projects) {
+    const snap = withVersions(() => readItems(root, project.slug));
+    bySlug.set(project.slug, snap);
+    const items = snap.value;
+    for (const item of items) {
+      if (!isDue(item)) continue;
+      const hadDeploy = Boolean(item.deploy);
+      const deploy = awaitDeploy(root, project, item, now);
+      if (!hadDeploy && deploy) bySlug.delete(project.slug);
+      due.push({ project, item, items, deploy });
+    }
+  }
   const needsGh = ({ item, deploy }) => Boolean(item.issue) && !deploy;
   const inTurn = [...due.filter(entry => !needsGh(entry)), ...due.filter(needsGh)];
 
@@ -153,9 +166,11 @@ export async function afterMerges(root, { now = Date.now(), gh = defaultGh, hand
 
     const came = closing ? { issue: closing.issue } : {};
     updateItem(root, project.slug, item.id, { afterMerge: { at: new Date(now).toISOString(), ...came } }, now);
+    bySlug.delete(project.slug);
     followed.push({ slug: project.slug, id: item.id, title: item.title, ...came, ...(deploy ? { deploy: deploy.state } : {}) });
   }
-  await askToDeploy(root, now);
-  if (handOff) await handDeploys(root, handOff, now);
-  return [...followed, ...await closeLiveIssues(root, { gh, now })];
+  const prefetched = { projects, bySlug };
+  await askToDeploy(root, now, { prefetched });
+  if (handOff) await handDeploys(root, handOff, now, { prefetched });
+  return [...followed, ...await closeLiveIssues(root, { gh, now, prefetched })];
 }

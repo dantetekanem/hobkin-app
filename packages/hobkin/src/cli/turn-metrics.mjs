@@ -96,6 +96,13 @@ export function createTurnMetrics({ runId, sessionId, now = () => performance.no
   let incomplete = false;
   let final = null;
   let recorded = false;
+  let hasCachedKey = false;
+  let lastProvider;
+  let lastModel;
+  let lastTimestamp;
+  let lastResponseId;
+  let lastRequestKey = null;
+  let lastKeyInPending = false;
   const owns = identity => identity?.runId === runId && identity?.sessionId === sessionId;
   const elapsed = () => {
     const value = now() - started;
@@ -121,10 +128,33 @@ export function createTurnMetrics({ runId, sessionId, now = () => performance.no
     if (!owns(identity) || final) return;
     if (event?.type === 'agent_start') { reach('started', sinceBegan()); return; }
     if (event?.message?.role !== 'assistant') return;
-    const requestKey = responseKey(event.message, true);
+    const message = event.message;
     if (event.type === 'message_start' || event.type === 'message_update') {
-      if (requestKey && (pending.has(requestKey) || pending.size < 1024)) pending.add(requestKey);
-      else incomplete = true;
+      let requestKey;
+      if (hasCachedKey
+        && message.provider === lastProvider
+        && message.model === lastModel
+        && message.timestamp === lastTimestamp
+        && message.responseId === lastResponseId) {
+        requestKey = lastRequestKey;
+      } else {
+        requestKey = responseKey(message, true);
+        hasCachedKey = true;
+        lastProvider = message.provider;
+        lastModel = message.model;
+        lastTimestamp = message.timestamp;
+        lastResponseId = message.responseId;
+        lastRequestKey = requestKey;
+        lastKeyInPending = false;
+      }
+      if (!lastKeyInPending) {
+        if (requestKey && (pending.has(requestKey) || pending.size < 1024)) {
+          pending.add(requestKey);
+          lastKeyInPending = true;
+        } else {
+          incomplete = true;
+        }
+      }
     }
     if (event.type === 'message_start') {
       const at = sinceBegan();
@@ -149,7 +179,15 @@ export function createTurnMetrics({ runId, sessionId, now = () => performance.no
       return;
     }
     if (event.type !== 'message_end') return;
-    const message = event.message;
+    const requestKey = hasCachedKey
+      && message.provider === lastProvider
+      && message.model === lastModel
+      && message.timestamp === lastTimestamp
+      && message.responseId === lastResponseId
+      ? lastRequestKey
+      : responseKey(message, true);
+    hasCachedKey = false;
+    lastKeyInPending = false;
     // Provider IDs are scoped to model/provider; timestamp is the SDK's request-start fallback.
     // Missing/oversize identity and overflow stay explicitly incomplete rather than guessing.
     const key = responseKey(message);

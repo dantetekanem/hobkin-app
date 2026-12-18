@@ -3,7 +3,7 @@ import { atomicJson } from '../config.mjs';
 import { readEvents } from '../events.mjs';
 import { allCardActions } from './card-actions.mjs';
 import { landedRecords } from './scoreboard.mjs';
-import { readJson } from './store.mjs';
+import { readKeptJson } from './store.mjs';
 
 // A streak looks this far back, which is longer than anyone keeps one going without a break.
 const LOOK_BACK_DAYS = 60;
@@ -116,7 +116,7 @@ const toldPath = root => join(root, 'runtime', 'wins-told.json');
  */
 export function yesterdayLine(root, now = Date.now()) {
   const today = dayKey(now);
-  const told = readJson(toldPath(root), null)?.day ?? null;
+  const told = readKeptJson(toldPath(root), null)?.day ?? null;
   if (told === today) return null;
 
   atomicJson(toldPath(root), { version: 1, day: today });

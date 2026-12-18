@@ -62,11 +62,23 @@ const realOr = (path: string) => {
   }
 }
 
-/** Whether the report's file, absolute or from `cwd`, is the test file: the same path, or the same file once links are followed. */
-function isFile(reported: string, path: string, cwd: string): boolean {
-  const named = resolve(cwd, reported)
+/** Per-parse file matcher memoizing `realpathSync` across repeated testcase paths for the same report. */
+function makeFileMatcher(path: string, cwd: string): (reported: string) => boolean {
   const file = resolve(cwd, path)
-  return named === file || realOr(named) === realOr(file)
+  let realFile: string | undefined
+  const seen = new Map<string, boolean>()
+  return (reported: string) => {
+    const cached = seen.get(reported)
+    if (cached !== undefined) return cached
+    const named = resolve(cwd, reported)
+    let matched = named === file
+    if (!matched) {
+      realFile ??= realOr(file)
+      matched = realOr(named) === realFile
+    }
+    seen.set(reported, matched)
+    return matched
+  }
 }
 
 // ───────────────────────── JUnit: node and Bun ─────────────────────────
@@ -105,11 +117,11 @@ interface OpenCase {
 const statusOf = (open: OpenCase): Receipt['status'] => (open.skipped ? 'skipped' : open.failed ? 'failed' : 'passed')
 
 /** This file's case that a `testcase` names, inside the suites around it; null for another file's, or one that names no file. */
-function caseOf(said: ReadonlyMap<string, string>, suites: readonly (string | null)[], path: string, cwd: string): OpenCase['item'] {
+function caseOf(said: ReadonlyMap<string, string>, activeSuites: readonly string[], path: string, matchesFile: (reported: string) => boolean): OpenCase['item'] {
   const name = said.get('name')
   const file = said.get('file')
-  if (name === undefined || file === undefined || !isFile(file, path, cwd)) return null
-  const named = [...suites.filter((suite) => suite !== null), name].join(' > ')
+  if (name === undefined || file === undefined || !matchesFile(file)) return null
+  const named = activeSuites.length ? `${activeSuites.join(' > ')} > ${name}` : name
   return { path, name: named, ...lineOf(Number(said.get('line'))) }
 }
 
@@ -122,16 +134,24 @@ export function junitCases(xml: string, path: string, cwd: string): Receipt[] {
   if (!/<testsuites\b/.test(xml) || !/<\/testsuites>\s*$/.test(xml)) return []
 
   const found: Receipt[] = []
+  const matchesFile = makeFileMatcher(path, cwd)
   // The suites around the case; null for the suite that is the file itself.
   const suites: (string | null)[] = []
+  const activeSuites: string[] = []
   let open: OpenCase | null = null
 
   for (const [, closing, tag, text, selfClosing] of xml.matchAll(TAG)) {
-    const said = attributes(text ?? '')
     if (tag === 'testsuite') {
-      const name = said.get('name') ?? ''
-      if (closing) suites.pop()
-      else if (!selfClosing) suites.push(name === said.get('file') ? null : name)
+      if (closing) {
+        const popped = suites.pop()
+        if (popped !== null && popped !== undefined) activeSuites.pop()
+      } else if (!selfClosing) {
+        const said = attributes(text ?? '')
+        const name = said.get('name') ?? ''
+        const entry = name === said.get('file') ? null : name
+        suites.push(entry)
+        if (entry !== null) activeSuites.push(entry)
+      }
       continue
     }
     if (tag !== 'testcase') {
@@ -142,7 +162,10 @@ export function junitCases(xml: string, path: string, cwd: string): Receipt[] {
       }
       continue
     }
-    if (!closing) open = { item: caseOf(said, suites, path, cwd), skipped: false, failed: said.has('failure') }
+    if (!closing) {
+      const said = attributes(text ?? '')
+      open = { item: caseOf(said, activeSuites, path, matchesFile), skipped: false, failed: said.has('failure') }
+    }
     if (closing || selfClosing) {
       if (open?.item) found.push({ ...open.item, status: statusOf(open) })
       open = null
@@ -182,7 +205,8 @@ function vitestCase({ ancestorTitles: suites, title, status, location }: Record<
 /** The cases of Vitest's JSON report for the file: each one's suites, title, status, and line when it gives one. */
 export function vitestJsonCases(json: string, path: string, cwd: string): Receipt[] {
   const files = record(parsed(json)).testResults
-  const own = Array.isArray(files) ? files.map(record).filter((file) => typeof file.name === 'string' && isFile(file.name, path, cwd)) : []
+  const matchesFile = makeFileMatcher(path, cwd)
+  const own = Array.isArray(files) ? files.map(record).filter((file) => typeof file.name === 'string' && matchesFile(file.name)) : []
   const [file, ...others] = own
   if (!file || others.length > 0 || !Array.isArray(file.assertionResults)) return []
   return receipts(file.assertionResults.flatMap((result) => vitestCase(record(result), path)))

@@ -32,6 +32,7 @@ export class LudicrousKeeper {
   /** The run and the tiers as last read, or undefined before a running hobkin was read. */
   state: LudicrousState | undefined = undefined
   private json = ''
+  private lastView: LudicrousState | undefined = undefined
   private producer: LudicrousConductor | undefined
   private last = -Infinity
   private timer: NodeJS.Timeout | null = null
@@ -75,7 +76,11 @@ export class LudicrousKeeper {
     } catch {
       return this.state
     }
+    if (view === this.lastView && conductor === this.producer) {
+      return this.state
+    }
     const json = JSON.stringify(view)
+    this.lastView = view
     this.producer = conductor
     if (json !== this.json) {
       this.json = json

@@ -7,7 +7,7 @@
  * that fails, runs out of time or gives nothing that can be read leaves its area not read, never safe. A small change
  * has no scouts.
  */
-import { readFileSync } from 'node:fs'
+import { loadPrompt } from './config.ts'
 import { isRecord, jsonObjectIn, plainText } from './model.ts'
 import { zoneOf } from './zones.ts'
 import type { Level, ReviewNode, Triage } from './types.ts'
@@ -76,8 +76,6 @@ function toRead(node: ReviewNode): boolean {
 
 const worstFirst = (a: ReviewNode, b: ReviewNode) => RANK[levelOf(b)] - RANK[levelOf(a)] || Number(b.critical) - Number(a.critical)
 const worstOf = (parts: readonly ReviewNode[]): Level => parts.reduce<Level>((worst, node) => (RANK[levelOf(node)] > RANK[worst] ? levelOf(node) : worst), 'safe')
-const counted = (parts: readonly ReviewNode[], holds: (node: ReviewNode) => boolean) => parts.filter(holds).length
-const changedLines = (parts: readonly ReviewNode[]) => parts.reduce((sum, node) => sum + node.changed_lines.length, 0)
 const once = <T>(values: readonly T[]) => [...new Set(values)]
 
 /** "a, b and c", and "a, b, c and 2 more" past three. */
@@ -87,27 +85,43 @@ function named(labels: readonly string[]): string {
   return shown.length < 2 ? shown.join('') : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`
 }
 
-/** A zone and its parts to read, before it is an area. */
+/** A zone and its parts to read, with precomputed sort metrics so sorting never rescans `parts`. */
 interface Zoned {
   label: string
   parts: ReviewNode[]
+  worst: Level
+  worstRank: number
+  criticalCount: number
+  highCount: number
+  changedLineCount: number
+}
+
+function summarizeZone(label: string, parts: ReviewNode[]): Zoned {
+  const worst = worstOf(parts)
+  let criticalCount = 0
+  let highCount = 0
+  let changedLineCount = 0
+  for (const node of parts) {
+    if (node.critical) criticalCount += 1
+    if (levelOf(node) === 'high') highCount += 1
+    changedLineCount += node.changed_lines.length
+  }
+  return { label, parts, worst, worstRank: RANK[worst], criticalCount, highCount, changedLineCount }
 }
 
 /** The riskier zone first: its worst level, then its critical parts, its high parts, how many parts it holds and how many lines changed in them. */
 const riskier = (a: Zoned, b: Zoned) =>
-  RANK[worstOf(b.parts)] - RANK[worstOf(a.parts)] ||
-  counted(b.parts, (node) => node.critical) - counted(a.parts, (node) => node.critical) ||
-  counted(b.parts, (node) => levelOf(node) === 'high') - counted(a.parts, (node) => levelOf(node) === 'high') ||
+  b.worstRank - a.worstRank ||
+  b.criticalCount - a.criticalCount ||
+  b.highCount - a.highCount ||
   b.parts.length - a.parts.length ||
-  changedLines(b.parts) - changedLines(a.parts) ||
+  b.changedLineCount - a.changedLineCount ||
   a.label.localeCompare(b.label)
 
 /** The zones past the fifth, read as one area that names them. */
 function restOf(zones: readonly Zoned[]): Zoned {
-  return {
-    label: `The rest: ${named(zones.map((zone) => zone.label))}`,
-    parts: zones.flatMap((zone) => zone.parts).sort(worstFirst),
-  }
+  const parts = zones.flatMap((zone) => zone.parts).sort(worstFirst)
+  return summarizeZone(`The rest: ${named(zones.map((zone) => zone.label))}`, parts)
 }
 
 /** The test files that cover some of the parts and are still there at head, at most twelve. */
@@ -122,20 +136,23 @@ function testsOf(parts: readonly ReviewNode[]): string[] {
  * still there at head. Safe parts and tests are in no area: the floor already showed them working, or they are proof.
  */
 export function scoutAreas(nodes: readonly ReviewNode[]): ScoutArea[] {
-  const zones = new Map<string, Zoned>()
+  const zones = new Map<string, { label: string; parts: ReviewNode[] }>()
   for (const node of nodes.filter(toRead).sort(worstFirst)) {
     const zone = zoneOf(node.path)
-    const held = zones.get(zone.id) ?? { label: zone.label, parts: [] }
+    let held = zones.get(zone.id)
+    if (!held) {
+      held = { label: zone.label, parts: [] }
+      zones.set(zone.id, held)
+    }
     held.parts.push(node)
-    zones.set(zone.id, held)
   }
 
-  const ranked = [...zones.values()].sort(riskier)
+  const ranked = [...zones.values()].map(({ label, parts }) => summarizeZone(label, parts)).sort(riskier)
   const kept = ranked.length > MAX_AREAS ? [...ranked.slice(0, MAX_AREAS - 1), restOf(ranked.slice(MAX_AREAS - 1))] : ranked
-  return kept.map(({ label, parts }, index) => ({
+  return kept.map(({ label, parts, worst }, index) => ({
     id: `a${index + 1}`,
     label,
-    level: worstOf(parts),
+    level: worst,
     nodes: parts.map((node) => node.id),
     paths: once(parts.map((node) => node.path)),
     tests: testsOf(parts),
@@ -157,8 +174,11 @@ function excerpt(text: string | undefined): string | undefined {
  * parts the worst first (at most 20, each with its level, why, where it runs from and its changed lines), the tests that
  * cover them, and how many files it may read.
  */
-export function scoutRequest(area: ScoutArea, { nodes, code }: { nodes: readonly ReviewNode[]; code: Readonly<Record<string, string>> }): { system: string; prompt: string } {
-  const byId = new Map(nodes.map((node) => [node.id, node]))
+export function scoutRequest(
+  area: ScoutArea,
+  { nodes, code, byId: prebuiltById }: { nodes: readonly ReviewNode[]; code: Readonly<Record<string, string>>; byId?: ReadonlyMap<string, ReviewNode> },
+): { system: string; prompt: string } {
+  const byId = prebuiltById ?? new Map(nodes.map((node) => [node.id, node]))
   const parts = area.nodes.flatMap((id) => byId.get(id) ?? [])
   const shown = parts.slice(0, MAX_PARTS)
   const data = {
@@ -182,7 +202,7 @@ export function scoutRequest(area: ScoutArea, { nodes, code }: { nodes: readonly
     ...(parts.length > shown.length ? { more_parts: parts.length - shown.length } : {}),
     tests: area.tests,
   }
-  return { system: readFileSync(new URL('../prompts/scout.md', import.meta.url), 'utf8'), prompt: `${DATA_LINE}\n${JSON.stringify(data)}` }
+  return { system: loadPrompt('scout.md'), prompt: `${DATA_LINE}\n${JSON.stringify(data)}` }
 }
 
 /** Model text as one clean line, or empty when it is not text. */

@@ -1,7 +1,7 @@
 import { learningEnabled } from '../config.mjs';
-import { answerDecision, lastFiledAt, openDecisions } from '../decisions.mjs';
+import { answerDecision, hasOpenDecisionKind, lastFiledAt, openDecisions } from '../decisions.mjs';
 import { offerCandidates, weighedRows } from './reads.mjs';
-import { paths, readItems, readJson } from './store.mjs';
+import { paths, readItems, readKeptJson } from './store.mjs';
 
 const QUIET_HOURS_MS = 2 * 3600000;
 const MOST_ALIKE = 5;
@@ -126,7 +126,7 @@ export function firstOfferAt(root) {
   return first;
 }
 
-const signalOf = (root, slug) => readJson(paths(root, slug).signals, {}).signal ?? 0;
+const signalOf = (root, slug) => readKeptJson(paths(root, slug).signals, {}).signal ?? 0;
 
 /** What could be offered now, best first, leaving out what is already asked or held. With learning off nothing is judged, so only the plain question goes. */
 export function offerDecisions(root, now = Date.now()) {
@@ -143,6 +143,7 @@ export function offerDecisions(root, now = Date.now()) {
  * points at finished branches, which Action Items lists one by one, so once it has had its moment on screen it goes too.
  */
 export function retireOffers(root, now = Date.now()) {
+  if (!hasOpenDecisionKind(root, 'land', 'merge')) return;
   for (const { id, answerTo, shown } of openDecisions(root)) {
     if (answerTo?.kind === 'land' && shown) answerDecision(root, id, 'later', now);
     if (answerTo?.kind !== 'merge') continue;

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { postClientNotice } from '../client-notices.mjs';
 import { atomicJson } from '../config.mjs';
+import { readVersioned } from '../file-version.mjs';
 import { newRunId, readRun } from '../proof/record.mjs';
 import { hasProof, readCfg } from '../proof/spec.mjs';
 import { checksMode, safetyOn } from './build-settings.mjs';
@@ -114,18 +115,23 @@ export function proofWaitOf(root, slug, item, unit = {}) {
   return proofWaits(root, slug, item.branch) ?? NEXT_PASS;
 }
 
-function readLedger(root) {
-  if (!existsSync(ledgerPath(root))) return [];
+const proofLaneLedgerCache = new Map();
 
-  const lines = readFileSync(ledgerPath(root), 'utf8').split('\n').filter(Boolean);
-  return lines.flatMap(line => {
-    try {
-      return [JSON.parse(line)];
-    } catch {
-      // A line cut short by a crash costs that line and nothing else.
-      return [];
-    }
-  });
+function readLedger(root) {
+  const file = ledgerPath(root);
+  return readVersioned(proofLaneLedgerCache, file, () => {
+    if (!existsSync(file)) return [];
+
+    const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
+    return lines.flatMap(line => {
+      try {
+        return [JSON.parse(line)];
+      } catch {
+        // A line cut short by a crash costs that line and nothing else.
+        return [];
+      }
+    });
+  }, 32);
 }
 
 /** Each branch that holds proof work, with the item whose work it is and what the last survey read of it. One branch is one change. */
@@ -461,14 +467,14 @@ async function runWith({ runner, repo, tree, folder, path, bun }) {
  * that a clean checkout already passed for this very content is read from the ledger, and what runs here is kept there (098-check-evidence).
  * `bun` names the Bun to run, for a test of a machine without one.
  */
-export async function runTestFile({ root, slug, repo, tree, path, head, bun = null }) {
+export async function runTestFile({ root, slug, repo, tree, path, head, bun = null, treeSha = undefined }) {
   const folder = packageOf(tree, path);
   const manifest = folder === null ? null : readJson(join(tree, folder, 'package.json'), null);
   const script = bunScript(manifest);
   const runner = runsOnNode(manifest) ? { name: 'node' } : script ? { name: 'bun', script } : null;
   if (!runner) return `hobkin cannot run its test ${path} itself, since its package runs neither Node's test runner nor Bun's`;
 
-  const at = root && slug ? treeOf(repo, head) : null;
+  const at = treeSha !== undefined ? treeSha : (root && slug ? treeOf(repo, head) : null);
   const ledger = { root, slug, at, mode: at ? checksMode(root, slug) : 'again' };
   const name = `test:${path}`;
   // Only the file's own result answers: a whole suite that passed names no file, and can leave a folder out (098).
@@ -522,8 +528,9 @@ async function verify({ root, project, item, repo, candidate, changed, check, te
     runs.push({ spec: model.spec, run: found.id, line: lineOf(found) });
   }
 
+  const treeSha = tests.length && root && project.slug ? treeOf(repo, candidate) : null;
   for (const path of tests) {
-    const why = await test({ root, slug: project.slug, repo, tree, path, head: candidate });
+    const why = await test({ root, slug: project.slug, repo, tree, path, head: candidate, treeSha });
     if (why) return { why, failed: true };
   }
   return { runs, tests };

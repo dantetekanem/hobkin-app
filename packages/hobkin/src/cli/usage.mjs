@@ -5,9 +5,115 @@ import { atomicJson } from './config.mjs';
 import { WAITING } from './run-waits.mjs';
 
 const validCost = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
-const keyFor = (harness, sessionId) => createHash('sha256').update(JSON.stringify([harness, sessionId])).digest('hex');
-const clone = value => JSON.parse(JSON.stringify(value));
+const KEY_CACHE_MAX = 8192;
+const keyCache = new Map();
+const keyFor = (harness, sessionId) => {
+  const cacheable = (typeof harness === 'string' || harness == null)
+    && (typeof sessionId === 'string' || sessionId == null);
+  if (cacheable) {
+    const cacheKey = `${typeof harness}:${String(harness)}\0${typeof sessionId}:${String(sessionId)}`;
+    const cached = keyCache.get(cacheKey);
+    if (cached !== undefined) return cached;
+    const digest = createHash('sha256').update(JSON.stringify([harness, sessionId])).digest('hex');
+    if (keyCache.size >= KEY_CACHE_MAX) keyCache.clear();
+    keyCache.set(cacheKey, digest);
+    return digest;
+  }
+  return createHash('sha256').update(JSON.stringify([harness, sessionId])).digest('hex');
+};
 const totalCost = segments => Object.values(segments).reduce((sum, segment) => sum + segment.usd, 0);
+
+const parsedSignatures = new WeakMap();
+function parsedSignatureOf(saved) {
+  let entry = parsedSignatures.get(saved);
+  if (entry && entry.signature === saved.signature) return entry;
+  const parsed = JSON.parse(saved.signature);
+  entry = { signature: saved.signature, parsed, canonical: JSON.stringify(parsed) === saved.signature };
+  parsedSignatures.set(saved, entry);
+  return entry;
+}
+
+function matchesJsonValue(parsed, candidate) {
+  if (parsed === null) return candidate === null;
+  const type = typeof parsed;
+  if (type === 'string' || type === 'boolean') return candidate === parsed;
+  if (type === 'number') return typeof candidate === 'number' && candidate === parsed;
+  if (Array.isArray(parsed)) return false;
+  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate) || typeof candidate.toJSON === 'function') return false;
+  const parsedKeys = Object.keys(parsed);
+  let index = 0;
+  for (const key of Object.keys(candidate)) {
+    const value = candidate[key];
+    if (value === undefined || typeof value === 'function' || typeof value === 'symbol') continue;
+    if (index >= parsedKeys.length || parsedKeys[index] !== key) return false;
+    if (!matchesJsonValue(parsed[key], value)) return false;
+    index += 1;
+  }
+  return index === parsedKeys.length;
+}
+
+function receiptMatchesExisting(existing, receipt) {
+  try {
+    const entry = parsedSignatureOf(existing);
+    if (entry.canonical && matchesJsonValue(entry.parsed, receipt)) return true;
+  } catch {
+    // Fall back to exact string comparison below.
+  }
+  return existing.signature === JSON.stringify(receipt);
+}
+
+function createDraft(data) {
+  let next = null;
+  let segmentsCloned = false;
+  let receiptsCloned = false;
+  const clonedSegments = new Set();
+  const clonedReceipts = new Set();
+  const ensureNext = () => {
+    if (!next) next = { ...data };
+    return next;
+  };
+  return {
+    get dirty() { return next !== null; },
+    get result() { return next ?? data; },
+    segment(key) { return (next ?? data).segments[key]; },
+    receipt(key) { return (next ?? data).receipts[key]; },
+    setSegment(key, value) {
+      const target = ensureNext();
+      if (!segmentsCloned) { target.segments = { ...data.segments }; segmentsCloned = true; }
+      target.segments[key] = value;
+      clonedSegments.add(key);
+    },
+    mutateSegment(key) {
+      const target = ensureNext();
+      if (!segmentsCloned) { target.segments = { ...data.segments }; segmentsCloned = true; }
+      if (!clonedSegments.has(key)) {
+        target.segments[key] = { ...target.segments[key] };
+        clonedSegments.add(key);
+      }
+      return target.segments[key];
+    },
+    setReceipt(key, value) {
+      const target = ensureNext();
+      if (!receiptsCloned) { target.receipts = { ...data.receipts }; receiptsCloned = true; }
+      target.receipts[key] = value;
+      clonedReceipts.add(key);
+    },
+    mutateReceipt(key) {
+      const target = ensureNext();
+      if (!receiptsCloned) { target.receipts = { ...data.receipts }; receiptsCloned = true; }
+      if (!clonedReceipts.has(key)) {
+        target.receipts[key] = { ...target.receipts[key] };
+        clonedReceipts.add(key);
+      }
+      return target.receipts[key];
+    },
+    setField(key, value) {
+      const current = next ?? data;
+      if (Object.hasOwn(current, key) && current[key] === value) return;
+      ensureNext()[key] = value;
+    },
+  };
+}
 
 const validTokens = value => Number.isSafeInteger(value) && value >= 0;
 
@@ -56,31 +162,32 @@ function hasLegacyNotRunReport(result) {
     && result.rawText === undefined;
 }
 
-function setBaseline(data, harness, sessionId, usd) {
+function setBaseline(draft, harness, sessionId, usd) {
   if (!['pi', 'claude', 'antigravity'].includes(harness) || typeof sessionId !== 'string' || !sessionId) throw Error('Invalid accounting identity.');
   const key = keyFor(harness, sessionId);
   const baseline = validCost(usd) ? usd : null;
-  if (data.segments[key]) {
-    if (data.segments[key].baseline !== baseline) throw Error('A session baseline cannot change after accounting begins.');
+  const existing = draft.segment(key);
+  if (existing) {
+    if (existing.baseline !== baseline) throw Error('A session baseline cannot change after accounting begins.');
     return;
   }
-  data.segments[key] = { harness, sessionId, baseline, last: baseline, usd: 0 };
+  draft.setSegment(key, { harness, sessionId, baseline, last: baseline, usd: 0 });
 }
 
-function addReceipt(data, receipt, executionCompleted = false) {
+function addReceipt(draft, receipt, executionCompleted = false) {
   if (typeof receipt.id !== 'string' || !receipt.id) throw Error('A cost receipt needs a stable ID.');
   const key = keyFor('receipt', receipt.id);
-  const signature = JSON.stringify(receipt);
-  const existing = data.receipts[key];
+  const existing = draft.receipt(key);
   if (existing) {
-    if (existing.signature !== signature) throw Error('A conflicting cost receipt cannot replace a saved observation.');
+    if (!receiptMatchesExisting(existing, receipt)) throw Error('A conflicting cost receipt cannot replace a saved observation.');
     if (existing.reason === 'incomplete_coverage'
       && receipt.status === 'incomplete'
       && executionCompleted) {
-      existing.reason = null;
+      draft.mutateReceipt(key).reason = null;
     }
     return;
   }
+  const signature = JSON.stringify(receipt);
   const { harness, sessionId, cost } = receipt;
   let reason = null;
   let delta = 0;
@@ -94,27 +201,50 @@ function addReceipt(data, receipt, executionCompleted = false) {
     || cost.sessionId !== sessionId) {
     reason = 'missing_or_mismatched_cost';
   } else {
-    if (!data.segments[segmentKey]) setBaseline(data, harness, sessionId, receipt.freshSession === true ? 0 : null);
-    const segment = data.segments[segmentKey];
+    if (!draft.segment(segmentKey)) setBaseline(draft, harness, sessionId, receipt.freshSession === true ? 0 : null);
+    const segment = draft.segment(segmentKey);
     if (segment.last === null) reason = 'unknown_session_baseline';
     else if (cost.usd < segment.last) reason = 'cumulative_cost_decreased';
     else {
       delta = cost.usd - segment.last;
-      segment.usd += delta;
-      segment.last = cost.usd;
+      const target = draft.mutateSegment(segmentKey);
+      target.usd += delta;
+      target.last = cost.usd;
     }
   }
   if (receipt.status === 'interrupted'
     || (receipt.status === 'incomplete' && !executionCompleted)) reason ??= 'incomplete_coverage';
-  data.receipts[key] = { id: receipt.id, signature, delta, reason };
+  const entry = { id: receipt.id, signature, delta, reason };
+  draft.setReceipt(key, entry);
+  try {
+    const parsed = JSON.parse(signature);
+    parsedSignatures.set(entry, { signature, parsed, canonical: true });
+  } catch { /* ignore */ }
+}
+
+function receiptFromRun(run) {
+  const cost = run.result?.cost ?? run.cost ?? null;
+  const executionCompleted = run.result?.executionCompleted === true
+    || hasLegacyNotRunReport(run.result);
+  return {
+    receipt: {
+      id: run.id,
+      harness: run.harness,
+      sessionId: run.result?.sessionId ?? run.sessionId ?? cost?.sessionId ?? null,
+      status: run.status,
+      freshSession: run.result?.freshSession === true,
+      cost,
+    },
+    executionCompleted,
+  };
 }
 
 /** Single-writer projection of persisted final receipts, never of streaming token events. */
 export class UsageLedger {
   static read(root) {
     const file = join(root, 'runtime', 'usage.json');
-    if (!existsSync(file)) return null;
-    const stat = lstatSync(file);
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (!stat || (stat.isSymbolicLink() && !existsSync(file))) return null;
     if (!stat.isFile() || stat.size > 16777216) throw Error('Usage ledger must be a bounded regular file.');
     const data = JSON.parse(readFileSync(file, 'utf8'));
     if (data.version !== 1 || !data.segments || !data.receipts) throw Error('Usage ledger schema or initialization epoch changed.');
@@ -135,7 +265,7 @@ export class UsageLedger {
     if (!validTokens(run.tokens)) return undefined;
     const receiptFor = id => {
       const saved = this.data.receipts[keyFor('receipt', id)];
-      return saved && JSON.parse(saved.signature);
+      return saved && parsedSignatureOf(saved).parsed;
     };
     const receipt = receiptFor(run.id);
     if (receipt?.harness !== 'pi' || !receipt.sessionId) return undefined;
@@ -158,56 +288,78 @@ export class UsageLedger {
   }
 
   commit(update) {
-    const next = clone(this.data);
-    update(next);
-    if (JSON.stringify(next) === JSON.stringify(this.data)) return;
+    const draft = createDraft(this.data);
+    update(draft);
+    if (!draft.dirty) return;
+    const next = draft.result;
     atomicJson(this.file, next);
     this.data = next;
   }
 
   baseline(harness, sessionId, usd) {
-    this.commit(data => setBaseline(data, harness, sessionId, usd));
+    this.commit(draft => setBaseline(draft, harness, sessionId, usd));
   }
 
   resetEstimate() {
-    this.commit(data => { data.estimateBaselineUsd = totalCost(data.segments); });
+    this.commit(draft => { draft.setField('estimateBaselineUsd', totalCost(draft.result.segments)); });
     return this.snapshot();
   }
 
   record(receipt) {
-    this.commit(data => addReceipt(data, receipt));
+    this.commit(draft => addReceipt(draft, receipt));
   }
 
   sync(state) {
-    this.commit(data => {
-      if (state.main) setBaseline(data, 'pi', state.main.sessionId, state.main.baseline?.usd);
+    this.commit(draft => {
+      if (state.main) setBaseline(draft, 'pi', state.main.sessionId, state.main.baseline?.usd);
       for (const [sessionId, observation] of Object.entries(state.sessionBaselines ?? {})) {
-        setBaseline(data, 'pi', sessionId, observation.baseline?.usd);
+        setBaseline(draft, 'pi', sessionId, observation.baseline?.usd);
       }
-      const runs = Object.values(state.runs).sort((a, b) =>
-        (a.finishedAt ?? '').localeCompare(b.finishedAt ?? '') || a.id.localeCompare(b.id));
+      const rawRuns = Object.values(state.runs);
       // A run that waits has not ended, and its cost so far would be a receipt its end could not replace (053-run-waits).
       const open = run => run.status === 'running' || run.status === WAITING;
-      data.pending = runs.filter(open).length;
+      let pending = 0;
+      let needsSortedPass = false;
+      for (const run of rawRuns) {
+        if (open(run)) { pending += 1; continue; }
+        if (run.imported || run.result?.noModel === true) continue;
+        if (typeof run.id !== 'string' || !run.id || !draft.receipt(keyFor('receipt', run.id))) {
+          needsSortedPass = true;
+          break;
+        }
+      }
+      if (!needsSortedPass) {
+        draft.setField('pending', pending);
+        try {
+          for (const run of rawRuns) {
+            if (open(run) || run.imported || run.result?.noModel === true) continue;
+            const { receipt, executionCompleted } = receiptFromRun(run);
+            addReceipt(draft, receipt, executionCompleted);
+          }
+          return;
+        } catch {
+          // Fall through to canonical sorted order so error precedence matches sorted execution.
+          needsSortedPass = true;
+        }
+      }
+      const runs = rawRuns.toSorted((a, b) =>
+        (a.finishedAt ?? '').localeCompare(b.finishedAt ?? '') || a.id.localeCompare(b.id));
+      let sortedPending = 0;
+      for (const run of runs) if (open(run)) sortedPending += 1;
+      draft.setField('pending', sortedPending);
       for (const run of runs) {
         if (open(run) || run.imported || run.result?.noModel === true) continue;
-        const cost = run.result?.cost ?? run.cost ?? null;
-        const executionCompleted = run.result?.executionCompleted === true
-          || hasLegacyNotRunReport(run.result);
-        addReceipt(data, {
-          id: run.id,
-          harness: run.harness,
-          sessionId: run.result?.sessionId ?? run.sessionId ?? cost?.sessionId ?? null,
-          status: run.status,
-          freshSession: run.result?.freshSession === true,
-          cost,
-        }, executionCompleted);
+        const { receipt, executionCompleted } = receiptFromRun(run);
+        addReceipt(draft, receipt, executionCompleted);
       }
     });
     return this.snapshot();
   }
 
   snapshot() {
+    if (this._snapshotData === this.data) {
+      return { ...this._snapshotValue, issues: { ...this._snapshotValue.issues } };
+    }
     const issues = {};
     for (const receipt of Object.values(this.data.receipts)) {
       if (!receipt.reason) continue;
@@ -216,7 +368,7 @@ export class UsageLedger {
       issues[reason] = (issues[reason] ?? 0) + 1;
     }
     const coverage = Object.entries(issues).map(([reason, count]) => `${count} ${reason.replaceAll('_', ' ')}`);
-    return {
+    const value = {
       usd: Math.max(0, totalCost(this.data.segments) - (this.data.estimateBaselineUsd ?? 0)),
       initializedAt: this.data.initializedAt,
       issues,
@@ -224,5 +376,8 @@ export class UsageLedger {
       kind: 'estimate',
       coverage: `${coverage.join(', ') || 'recorded receipts'}${this.data.pending ? `, ${this.data.pending} pending` : ''}; not an invoice or subscription bill`,
     };
+    this._snapshotData = this.data;
+    this._snapshotValue = value;
+    return { ...value, issues: { ...issues } };
   }
 }

@@ -4,7 +4,7 @@ import { fileVersion } from '../file-version.mjs';
 import { chosenProjects, isGoal, paths, readItems, readMode } from './store.mjs';
 import * as yolo from './yolo.mjs';
 import { READY_KEY } from './yolo-parts.mjs';
-import { ALL_PROJECTS_ONLY, HIGHEST_RATE, LOWEST_RATE, RULE_DEFAULTS, everyProjectPatch, overridesOf, projectPatch, rulesOf } from './yolo-rules.mjs';
+import { ALL_PROJECTS_ONLY, HIGHEST_RATE, LOWEST_RATE, RULE_DEFAULTS, everyProjectPatch, projectPatch, projectRulesOf, rulesOf } from './yolo-rules.mjs';
 
 const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const keyOf = v => typeof v === 'string' && Object.hasOwn(RULE_DEFAULTS, v);
@@ -27,13 +27,12 @@ const folderIdentity = p => {
   if (!p.path) return null;
   try { const path = realpathSync(p.path), s = statSync(path); return s.isDirectory() ? {path,dev:s.dev,ino:s.ino} : null; } catch { return null; }
 };
-function scope(root, mode, globalOn, project) {
-  const all = rulesOf(root, null, mode);
-  const global = {project:null,on:globalOn,effectiveOn:globalOn,rules:all,overrides:[]};
-  if (!project) return global;
+function scope(root, mode, globalOn, project, allRules) {
+  if (!project) return {project:null,on:globalOn,effectiveOn:globalOn,rules:allRules,overrides:[]};
   if (isGoal(project)) return {project:projectView(project),eligible:false};
   const on = yolo.yoloOnProject(root, project.slug, mode);
-  return {project:projectView(project),eligible:true,on,effectiveOn:globalOn && on,rules:rulesOf(root, project.slug, mode),overrides:overridesOf(root, project.slug, mode)};
+  const own = projectRulesOf(mode, project.slug);
+  return {project:projectView(project),eligible:true,on,effectiveOn:globalOn && on,rules:{...allRules,...own},overrides:Object.keys(own)};
 }
 
 /** Use the same pure validation and patch as the native setter; no file or queue writes in inspection. */
@@ -46,9 +45,10 @@ export function inspectYoloSettings(root, request) {
     const legacy = typeof yolo.readYolo === 'function' ? yolo.readYolo(root) : null;
     return {status:'unsupported',legacy,reason:'This host has no current per-project switches and typed gates. Open its native YOLO page for the controls it offers.'};
   }
-  const {on:globalOn,rate} = yolo.readYolo(root);
-  const current = scope(root,mode,globalOn,project);
-  const peers = project ? [] : projects.map(p=>scope(root,mode,globalOn,p));
+  const {on:globalOn,rate} = yolo.readYolo(root, mode);
+  const allRules = rulesOf(root, null, mode);
+  const current = scope(root,mode,globalOn,project,allRules);
+  const peers = project ? [] : projects.map(p=>scope(root,mode,globalOn,p,allRules));
   const shown = {current,peers,globalOn,workEnabled:mode.enabled === true,rate,rateRange:{lowest:LOWEST_RATE,highest:HIGHEST_RATE},globalOnly:ALL_PROJECTS_ONLY,legacySwitches: !mode.yoloProjects || typeof mode.yoloProjects !== 'object' || Array.isArray(mode.yoloProjects)};
   if (request.action === 'show') return {status:'read',shown};
   if (project && isGoal(project)) return {status:'unsupported',reason:'A goal has nothing to merge, so YOLO mode does nothing there.'};
@@ -75,7 +75,8 @@ export function inspectYoloSettings(root, request) {
     if (field === 'switch') return [{project:before.project,before:{on:before.on,effectiveOn:before.effectiveOn},after:{on:after.on,effectiveOn:after.effectiveOn}}];
     return [{project:before.project,before:{value:before.rules[field],override:before.overrides.includes(field)},after:{value:after.rules[field],override:after.overrides.includes(field)}}];
   };
-  const diff = [...toChange(current,scope(root,nextMode,nextOn,project)), ...peers.flatMap((p,i)=>toChange(p,scope(root,nextMode,nextOn,projects[i])))];
+  const nextAllRules = rulesOf(root, null, nextMode);
+  const diff = [...toChange(current,scope(root,nextMode,nextOn,project,nextAllRules)), ...peers.flatMap((p,i)=>toChange(p,scope(root,nextMode,nextOn,projects[i],nextAllRules)))];
   // A version includes the underlying chosen projects, mode and each readiness item file. No repository contents are read.
   const targets = project && request.action !== 'switch' ? [project] : projects;
   const files = [join(root,'work','mode.json'),join(root,'work','projects.jsonl'), ...targets.map(p=>paths(root,p.slug).items)];

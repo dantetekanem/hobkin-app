@@ -43,14 +43,14 @@ function planOrWhy(folder) {
 const writerOf = (area, index) => (LENSES.some(lens => lens.id === area.writer) ? area.writer : LENSES[index % PLANNERS].id);
 export const specsOf = (plan, lens) => plan.areas.filter((area, index) => writerOf(area, index) === lens).map(area => `_specs/${area.id}/spec.md`);
 
-function owed(folder, step) {
+function owed(folder, step, planState) {
   const all = path => LENSES.map(lens => ({ lens: lens.id, writes: [path(lens.id)] }));
   switch (step) {
     case 'drafts': return all(lens => draft(1, lens));
     case 'critiques': return all(lens => draft(2, lens));
     case 'plan': return [{ lens: 'delivery', writes: [PLAN_FILE, '_specs/ludicrous/plan.md', '_specs/ludicrous/questions.md'] }];
     case 'specs': {
-      const { plan } = planOrWhy(folder);
+      const { plan } = planState ?? planOrWhy(folder);
       return plan ? LENSES.map(lens => ({ lens: lens.id, writes: specsOf(plan, lens.id) })).filter(task => task.writes.length) : [];
     }
     case 'checks': return all(lens => draft(4, lens));
@@ -67,9 +67,9 @@ const answersText = (plan, answers) => (plan?.questions ?? []).map(question => {
 }).join('\n');
 
 /** The prompt one planner gets for one step: the idea, its lens, and exactly which files to read and to write. */
-function promptFor(folder, run, step, { lens, writes }) {
+function promptFor(folder, run, step, { lens, writes }, planState) {
   const { looks } = LENSES.find(each => each.id === lens);
-  const { plan, why } = planOrWhy(folder);
+  const { plan, why } = planState ?? (step === 'plan' || step === 'answers' ? planOrWhy(folder) : { plan: null, why: null });
   return taskPrompt('ludicrous-rounds', step, {
     idea: run.idea, name: run.name, lens, looks, writes: writes.map(path => `- ${path}`).join('\n'),
     planning: PLANNING, tier: run.tier,
@@ -84,14 +84,15 @@ function promptFor(folder, run, step, { lens, writes }) {
  */
 export function planningTasks(folder, run) {
   const step = run.step ?? 'drafts';
+  const planState = step === 'plan' || step === 'specs' || step === 'answers' ? planOrWhy(folder) : { plan: null, why: null };
   // A plan that breaks a rule is owed again, by the delivery planner, with what is wrong.
-  const planToRedo = step === 'plan' && planOrWhy(folder).why !== null;
+  const planToRedo = step === 'plan' && planState.why !== null;
   const stillOwed = task => planToRedo || task.writes.some(path => !filled(folder, path));
-  const tasks = owed(folder, step).filter(stillOwed).map(task => ({
+  const tasks = owed(folder, step, planState).filter(stillOwed).map(task => ({
     key: `${step}:${task.lens}`,
     step,
     ...task,
-    prompt: promptFor(folder, run, step, task),
+    prompt: promptFor(folder, run, step, task, planState),
   }));
   return { step, round: ROUND_OF[step], tasks, next: stepAfter(step) };
 }
@@ -110,8 +111,8 @@ export function answersChangePlan(folder, answers = {}) {
 }
 
 /** The areas and questions the page shows with a plan that is ready. */
-export function planView(folder) {
-  const { plan } = planOrWhy(folder);
+export function planView(folder, preloadedPlan) {
+  const plan = preloadedPlan !== undefined ? preloadedPlan : planOrWhy(folder).plan;
   if (!plan) return null;
   return {
     areas: plan.areas.map(({ id, name, depends = [], summary = null }) => ({ id, name, depends, summary })),

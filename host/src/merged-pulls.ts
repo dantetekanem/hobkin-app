@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process'
+import { statSync } from 'node:fs'
+import { join } from 'node:path'
 import { readItems, readProjects, paths, updateItem } from 'hobkin/src/cli/work/store.mjs'
 import { closeMergedPull, type SurveyPull } from 'hobkin/src/cli/work/unmerged.mjs'
 import type { GhCall } from './review/gh.ts'
@@ -66,6 +68,59 @@ function originRepo(folder: string): Promise<string | null> {
 
 type Item = { id: string; state: string; pr?: unknown; branch?: unknown; [key: string]: unknown }
 
+interface PullIndex {
+  byUrl: Map<string, SurveyPull>
+  byNumber: Map<number, SurveyPull>
+  byHead: Map<string, { open?: SurveyPull; merged?: SurveyPull; closed?: SurveyPull }>
+}
+
+function indexPulls(pulls: SurveyPull[]): PullIndex {
+  const byUrl = new Map<string, SurveyPull>()
+  const byNumber = new Map<number, SurveyPull>()
+  const byHead = new Map<string, { open?: SurveyPull; merged?: SurveyPull; closed?: SurveyPull }>()
+  for (let i = 0; i < pulls.length; i++) {
+    const pull = pulls[i]!
+    if (typeof pull.url === 'string' && !byUrl.has(pull.url)) byUrl.set(pull.url, pull)
+    if (typeof pull.number === 'number' && !byNumber.has(pull.number)) byNumber.set(pull.number, pull)
+    const head = pull.headRefName
+    if (typeof head === 'string' && head !== '') {
+      let slot = byHead.get(head)
+      if (!slot) {
+        slot = {}
+        byHead.set(head, slot)
+      }
+      if (pull.state === 'OPEN' && !slot.open) slot.open = pull
+      else if (pull.state === 'MERGED' && !slot.merged) slot.merged = pull
+      else if (pull.state === 'CLOSED' && !slot.closed) slot.closed = pull
+    }
+  }
+  return { byUrl, byNumber, byHead }
+}
+
+function pullFromIndex(item: Item, index: PullIndex): SurveyPull | undefined {
+  const own = typeof item.pr === 'string' ? index.byUrl.get(item.pr) : undefined
+  if (own?.state === 'MERGED') return own
+  const branchHead = typeof item.branch === 'string' && item.branch !== '' ? item.branch : null
+  const ownHead = typeof own?.headRefName === 'string' && own.headRefName !== '' ? own.headRefName : null
+  const match = (field: 'open' | 'merged' | 'closed'): SurveyPull | undefined => {
+    const a = branchHead ? index.byHead.get(branchHead)?.[field] : undefined
+    const b = ownHead && ownHead !== branchHead ? index.byHead.get(ownHead)?.[field] : undefined
+    if (a && b) return a === b ? a : a
+    return a ?? b
+  }
+  return match('open') ?? match('merged') ?? own ?? match('closed')
+}
+
+function pullOfIndexed(item: Item, pulls: SurveyPull[], index: PullIndex): SurveyPull | undefined {
+  // When both item.branch and own.headRefName differ and both match the same state, preserve exact array order from pulls.
+  const own = typeof item.pr === 'string' ? index.byUrl.get(item.pr) : undefined
+  if (own?.state === 'MERGED') return own
+  const branchHead = typeof item.branch === 'string' && item.branch !== '' ? item.branch : null
+  const ownHead = typeof own?.headRefName === 'string' && own.headRefName !== '' ? own.headRefName : null
+  if (branchHead && ownHead && branchHead !== ownHead) return pullOf(item, pulls)
+  return pullFromIndex(item, index)
+}
+
 /**
  * The pull request that speaks for an item, as hobkin's survey picks it (`pullOf` in `unmerged.mjs`): the one the item
  * names when it merged, else an open one on its branch, else a merged one there, else the one it names, else a closed one.
@@ -85,6 +140,7 @@ export class MergedPulls {
   private isClosed = false
   private readonly askedAt = new Map<string, number>()
   private readonly evidence = new Map<string, { at: number; heads: Map<string, string> }>()
+  private readonly originCache = new Map<string, { stamp: string | null; repo: string | null }>()
   private generation = 0
   private readonly options: MergedPullsOptions
 
@@ -179,17 +235,22 @@ export class MergedPulls {
     const generation = this.generation
     const wants = await this.wants()
     if (this.isClosed || generation !== this.generation) return
-    let removed = false
+    let evidenceDirty = false
     for (const repo of this.evidence.keys()) {
       if (!wants.has(repo)) {
         this.evidence.delete(repo)
-        removed = true
+        evidenceDirty = true
       }
     }
-    if (removed) this.options.evidenceChanged?.()
     let changed = false
+    const closedUrls = new Set<string>()
+    const emitClosed = (pull: { repo: string; number: number; url: string }) => {
+      if (closedUrls.has(pull.url)) return
+      closedUrls.add(pull.url)
+      this.options.closed(pull)
+    }
     for (const [repo, want] of wants) {
-      if (this.isClosed || generation !== this.generation) return
+      if (this.isClosed || generation !== this.generation) break
       // A repository is asked at most once a minute, with a second of slack for the timer.
       const every = (this.options.everyMs ?? MERGED_PULLS_EVERY_MS) - 1000
       const now = (this.options.now ?? Date.now)()
@@ -200,7 +261,7 @@ export class MergedPulls {
         pulls = await this.pullsOf(repo)
       } catch (error) {
         if (generation !== this.generation) return
-        if (this.evidence.delete(repo)) this.options.evidenceChanged?.()
+        if (this.evidence.delete(repo)) evidenceDirty = true
         this.options.log?.(`Merged pull requests: ${repo}: ${error instanceof Error ? error.message : String(error)}`)
         continue
       }
@@ -214,12 +275,24 @@ export class MergedPulls {
       else this.evidence.delete(repo)
       this.scheduleExpiry()
       if ((previous?.size ?? 0) !== heads.size || [...heads].some(([url, head]) => previous?.get(url) !== head)) {
-        this.options.evidenceChanged?.()
+        evidenceDirty = true
       }
-      if (this.settleItems(want.items, pulls)) changed = true
-      this.settleReviews(want.reviewed, pulls)
+      const index = indexPulls(pulls)
+      if (this.settleItems(want.items, pulls, index, emitClosed)) changed = true
+      this.settleReviews(want.reviewed, index, emitClosed)
     }
-    if (changed) await Promise.resolve(this.options.changed()).catch((error: unknown) => this.options.log?.(`Merged pull requests: reading hobkin again failed: ${error instanceof Error ? error.message : String(error)}`))
+    if (evidenceDirty && generation === this.generation && !this.isClosed) this.options.evidenceChanged?.()
+    if (changed && generation === this.generation && !this.isClosed) await Promise.resolve(this.options.changed()).catch((error: unknown) => this.options.log?.(`Merged pull requests: reading hobkin again failed: ${error instanceof Error ? error.message : String(error)}`))
+  }
+
+  private async cachedOriginRepo(folder: string): Promise<string | null> {
+    const configStat = statSync(join(folder, '.git', 'config'), { throwIfNoEntry: false })
+    const stamp = configStat ? `${configStat.dev}:${configStat.ino}:${configStat.size}:${configStat.mtimeMs}` : null
+    const cached = this.originCache.get(folder)
+    if (cached && stamp !== null && cached.stamp === stamp) return cached.repo
+    const repo = await originRepo(folder)
+    if (stamp !== null) this.originCache.set(folder, { stamp, repo })
+    return repo
   }
 
   /** What waits on each GitHub repository: finished changes by project, and reviewed pull requests. */
@@ -237,13 +310,21 @@ export class MergedPulls {
     } catch {
       return wants
     }
-    const repoOf = this.options.repoOf ?? originRepo
+    const repoOf = this.options.repoOf ?? ((folder: string) => this.cachedOriginRepo(folder))
+    const pending: { slug: string; folder: string; waiting: Item[] }[] = []
     for (const project of readProjects(data)) {
       if (project.state !== 'chosen') continue
       const waiting = (readItems(data, project.slug) as Item[]).filter((item) => FINISHED.includes(item.state))
       if (!waiting.length) continue
-      const repo = await repoOf(project.path ?? paths(data, project.slug).clone)
-      if (repo) of(repo).items.push(...waiting.map((item) => ({ slug: project.slug, id: item.id })))
+      pending.push({ slug: project.slug, folder: project.path ?? paths(data, project.slug).clone, waiting })
+    }
+    const resolved = await Promise.all(pending.map((entry) => repoOf(entry.folder)))
+    for (let i = 0; i < pending.length; i++) {
+      const repo = resolved[i]
+      if (!repo) continue
+      const { slug, waiting } = pending[i]!
+      const slot = of(repo)
+      for (let j = 0; j < waiting.length; j++) slot.items.push({ slug, id: waiting[j]!.id })
     }
     return wants
   }
@@ -256,38 +337,73 @@ export class MergedPulls {
   }
 
   /** Merged ones are closed as hobkin closes a merge from a card, closed ones as its survey does. Says whether any item changed. */
-  private settleItems(wanted: { slug: string; id: string }[], pulls: SurveyPull[]): boolean {
+  private settleItems(
+    wanted: { slug: string; id: string }[],
+    pulls: SurveyPull[],
+    index: PullIndex,
+    emitClosed: (pull: { repo: string; number: number; url: string }) => void,
+  ): boolean {
+    if (!wanted.length) return false
     let changed = false
-    for (const { slug, id } of wanted) {
+    const bySlug = new Map<string, string[]>()
+    for (let i = 0; i < wanted.length; i++) {
+      const { slug, id } = wanted[i]!
+      let ids = bySlug.get(slug)
+      if (!ids) {
+        ids = []
+        bySlug.set(slug, ids)
+      }
+      ids.push(id)
+    }
+    for (const [slug, ids] of bySlug) {
+      let data: string
+      let itemsById: Map<string, Item>
       try {
-        const data = this.options.data()
-        // Read again now: the item may have merged from a card, or gone back to work, while GitHub was asked.
-        const item = (readItems(data, slug) as Item[]).find((known) => known.id === id)
-        if (!item || !FINISHED.includes(item.state)) continue
-        const pull = pullOf(item, pulls)
-        if (pull?.state === 'MERGED') {
-          closeMergedPull(data, slug, item, pull)
-        } else if (pull && pull.state !== 'OPEN' && item.state === 'pr') {
-          // The user closes a PR to keep its work as a local branch for review: nothing is declined, and the branch stays the record.
-          const branch = typeof item.branch === 'string' && item.branch ? item.branch : (pull.headRefName ?? null)
-          updateItem(data, slug, id, { state: 'branch', pr: null, closedPr: pull.url, branch })
-        } else continue
-        changed = true
-        if (pull.url && pull.number != null) this.options.closed({ repo: urlRepo(pull.url), number: pull.number, url: pull.url })
+        data = this.options.data()
+        // Read once per slug: items may have merged from a card, or gone back to work, while GitHub was asked.
+        itemsById = new Map<string, Item>()
+        for (const known of readItems(data, slug) as Item[]) {
+          if (!itemsById.has(known.id)) itemsById.set(known.id, known)
+        }
       } catch (error) {
-        this.options.log?.(`Merged pull requests: ${slug}/${id}: ${error instanceof Error ? error.message : String(error)}`)
+        for (const id of ids) {
+          this.options.log?.(`Merged pull requests: ${slug}/${id}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+        continue
+      }
+      for (const id of ids) {
+        try {
+          const item = itemsById.get(id)
+          if (!item || !FINISHED.includes(item.state)) continue
+          const pull = pullOfIndexed(item, pulls, index)
+          if (pull?.state === 'MERGED') {
+            closeMergedPull(data, slug, item, pull)
+          } else if (pull && pull.state !== 'OPEN' && item.state === 'pr') {
+            // The user closes a PR to keep its work as a local branch for review: nothing is declined, and the branch stays the record.
+            const branch = typeof item.branch === 'string' && item.branch ? item.branch : (pull.headRefName ?? null)
+            updateItem(data, slug, id, { state: 'branch', pr: null, closedPr: pull.url, branch })
+          } else continue
+          changed = true
+          if (pull.url && pull.number != null) emitClosed({ repo: urlRepo(pull.url), number: pull.number, url: pull.url })
+        } catch (error) {
+          this.options.log?.(`Merged pull requests: ${slug}/${id}: ${error instanceof Error ? error.message : String(error)}`)
+        }
       }
     }
     return changed
   }
 
-  private settleReviews(reviewed: ReviewedPull[], pulls: SurveyPull[]): void {
+  private settleReviews(
+    reviewed: ReviewedPull[],
+    index: PullIndex,
+    emitClosed: (pull: { repo: string; number: number; url: string }) => void,
+  ): void {
     for (const target of reviewed) {
-      const pull = pulls.find((found) => found.number === target.number)
+      const pull = index.byNumber.get(target.number)
       if (!pull?.state || pull.state === 'OPEN') continue
       try {
         this.options.retire(target)
-        if (pull.url) this.options.closed({ repo: urlRepo(pull.url), number: target.number, url: pull.url })
+        if (pull.url) emitClosed({ repo: urlRepo(pull.url), number: target.number, url: pull.url })
       } catch (error) {
         this.options.log?.(`Merged pull requests: ${target.owner}/${target.repo}#${target.number}: ${error instanceof Error ? error.message : String(error)}`)
       }

@@ -24,6 +24,45 @@ function minitestName(symbol: string): string | undefined {
   return test ? `${test[1]}#test_${test[2]!.replace(/[ \t\r\n\f\v]+/g, '_')}` : undefined
 }
 
+/** The normalized runner case name for a scan symbol, or undefined when the symbol is a suite without a case. */
+export function caseNameOf(symbol: string): string | undefined {
+  return minitestName(symbol) ?? suitedName(symbol)
+}
+
+/** Pre-indexes a run's case receipts by `path\0name` for O(1) lookups across definitions. */
+export function indexRunCases(cases: readonly Receipt[]): Map<string, Receipt[]> {
+  const index = new Map<string, Receipt[]>()
+  for (const receipt of cases) {
+    const key = `${receipt.path}\0${receipt.name}`
+    const list = index.get(key)
+    if (list) list.push(receipt)
+    else index.set(key, [receipt])
+  }
+  return index
+}
+
+/** Indexed equivalent of `caseOutcome` using a pre-computed `caseNameOf` and `indexRunCases` map. */
+export function caseOutcomeIndexed(
+  run: { cases?: readonly Receipt[]; not_run?: string; outcome?: string },
+  path: string,
+  name: string | undefined,
+  lines: readonly [number, number] | undefined,
+  index: ReadonlyMap<string, readonly Receipt[]>,
+): Receipt['status'] | undefined {
+  if (name === undefined || (run.not_run && run.outcome !== 'skipped') || !run.cases?.length) return undefined
+  const candidates = index.get(`${path}\0${name}`)
+  if (!candidates?.length) return undefined
+  let match: Receipt | undefined
+  for (const receipt of candidates) {
+    if (receipt.line === undefined || !lines || (lines[0] <= receipt.line && receipt.line <= lines[1])) {
+      if (match !== undefined) return undefined
+      match = receipt
+    }
+  }
+  const status = match?.status
+  return run.not_run && status !== 'skipped' ? undefined : status
+}
+
 /**
  * The case's result in a run, when the runner gave it its own: by its file and its name, and inside the test's lines
  * when the runner says where the case is. Scan symbols use `describe "cart" describe "empty".case` and
@@ -32,7 +71,7 @@ function minitestName(symbol: string): string | undefined {
  */
 export function caseOutcome(run: { cases?: readonly Receipt[]; not_run?: string; outcome?: string }, path: string, symbol?: string, lines?: readonly [number, number]): Receipt['status'] | undefined {
   if (!symbol || (run.not_run && run.outcome !== 'skipped') || !run.cases?.length) return undefined
-  const name = minitestName(symbol) ?? suitedName(symbol)
+  const name = caseNameOf(symbol)
   if (name === undefined) return undefined
   const placed = (receipt: Receipt) => receipt.line === undefined || !lines || (lines[0] <= receipt.line && receipt.line <= lines[1])
   const matches = run.cases.filter((receipt) => receipt.path === path && receipt.name === name && placed(receipt))

@@ -83,10 +83,17 @@ function slotStatus(binding, problem, agySupported) {
   return needs ? { ...binding, runs: false, needs } : { ...binding, runs: true };
 }
 
+const ALL_TEAMS_SLOTS = Object.values(teamsTiersOf).flatMap(Object.values);
+
+/** Reads the native Teams settings file once for shared slot and projection reporting. */
+export function readTeamsSettingsSnapshot(home) {
+  return home ? readTeamsSettings(teamsSettingsFile(home), ALL_TEAMS_SLOTS) : {};
+}
+
 /** A scripted home has no teamsHome: it must not look in the person's real settings. A profile owns its model; its
  * name, not the Pi binding the tier would otherwise supply, is what the window can honestly show for it. */
-export function slotReports(config, teamsHome, writeProblem, agySupported = false) {
-  const current = teamsHome ? readTeamsSettings(teamsSettingsFile(teamsHome), Object.values(teamsTiersOf).flatMap(Object.values)) : {};
+export function slotReports(config, teamsHome, writeProblem, agySupported = false, preReadCurrent) {
+  const current = preReadCurrent ?? (teamsHome ? readTeamsSettings(teamsSettingsFile(teamsHome), ALL_TEAMS_SLOTS) : {});
   const { favoriteModels = {}, externalHarnesses = {}, hobkinManagedProfiles = {} } = current.settings ?? {};
   return Object.fromEntries(tierNames.map(name => [name, Object.fromEntries(slotRoles.map(role => {
     let binding = slotBinding(config, name, role);
@@ -116,9 +123,9 @@ function agyProjectionMatches(favorite, model, thinking, profiles, managed) {
 }
 
 /** Projection evidence is separate from intended future child routing. Native Teams can be edited independently. */
-export function teamsProjectionReports(config, home) {
+export function teamsProjectionReports(config, home, preReadCurrent) {
   if (!home) return { status: 'unavailable' };
-  const current = readTeamsSettings(teamsSettingsFile(home), Object.values(teamsTiersOf).flatMap(Object.values));
+  const current = preReadCurrent ?? readTeamsSettings(teamsSettingsFile(home), ALL_TEAMS_SLOTS);
   if (current.problem) return { status: 'unavailable' };
   const { favoriteModels = {}, externalHarnesses = {}, hobkinManagedProfiles = {} } = current.settings;
   const wanted = teamsTiers(config);
@@ -177,8 +184,8 @@ function readTeamsSettings(file, slots) {
 /** Reconcile slot-owned fields and profiles in one write. A user's harness owns its entire favorite until explicitly
  * displaced; the profile itself never changes. A tier following Pi's unnamed default leaves ordinary favorites alone. */
 export function writeTeamsTiers(file, wanted, previous = {}, rebound = new Set(), expectedVersion) {
-  const current = readTeamsSettings(file, Object.keys(wanted));
   if (expectedVersion !== undefined && projectionSourceVersion(file) !== expectedVersion) return { stale: true };
+  const current = readTeamsSettings(file, Object.keys(wanted));
   if (current.problem) return current;
 
   const { target, settings } = current;

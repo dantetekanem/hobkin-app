@@ -69,6 +69,22 @@ export function modelChoiceOf(model: PiModel, thinking: string[], nativePi = fal
   }
 }
 
+type ProviderCredential = { providerId: string; type: string }
+type ProviderAuthStatus = ReturnType<PiModelRuntime['getProviderAuthStatus']>
+
+function connectedByFromStatus(
+  status: ProviderAuthStatus,
+  credential: ProviderCredential | undefined,
+  provider: string,
+): ProviderAccess['connectedBy'] {
+  if (!status.configured) return undefined
+  if (status.source === 'environment') return CLOUD_ROUTES[provider] ? 'cloud' : 'environment'
+  if (status.source === 'models_json_key' || status.source === 'models_json_command') return 'key'
+  if (status.source !== 'stored') return undefined
+  const kind = credential?.type
+  return kind === 'oauth' ? 'sign-in' : kind === 'api_key' ? 'key' : undefined
+}
+
 /**
  * How Pi reaches a connected provider, from where its status says the credential comes from. Pi's `source` is one of
  * stored, runtime, environment, fallback, models_json_key and models_json_command. A stored credential reads as a
@@ -76,16 +92,14 @@ export function modelChoiceOf(model: PiModel, thinking: string[], nativePi = fal
  */
 export function connectedByOf(
   runtime: Pick<PiModelRuntime, 'getProviderAuthStatus'>,
-  credentials: readonly { providerId: string; type: string }[],
+  credentials: readonly ProviderCredential[],
   provider: string,
 ): ProviderAccess['connectedBy'] {
-  const { configured, source } = runtime.getProviderAuthStatus(provider)
-  if (!configured) return undefined
-  if (source === 'environment') return CLOUD_ROUTES[provider] ? 'cloud' : 'environment'
-  if (source === 'models_json_key' || source === 'models_json_command') return 'key'
-  if (source !== 'stored') return undefined
-  const kind = credentials.find(({ providerId }) => providerId === provider)?.type
-  return kind === 'oauth' ? 'sign-in' : kind === 'api_key' ? 'key' : undefined
+  const status = runtime.getProviderAuthStatus(provider)
+  const credential = status.configured && status.source === 'stored'
+    ? credentials.find(({ providerId }) => providerId === provider)
+    : undefined
+  return connectedByFromStatus(status, credential, provider)
 }
 
 /** A provider Pi's catalog has no way in for: no sign-in, no key and no cloud route. It is not listed. */
@@ -199,11 +213,16 @@ export async function piModelAccess(options: Record<string, unknown> = {}, provi
     await runtime.refresh({ allowNetwork: false }).catch(() => {})
     // How each one connects is a detail. A credential store Pi cannot list must not take the providers with it.
     const credentials = await Promise.resolve(runtime.listCredentials()).catch(() => [])
+    const credentialMap = new Map<string, ProviderCredential>()
+    for (const credential of credentials) {
+      if (!credentialMap.has(credential.providerId)) credentialMap.set(credential.providerId, credential)
+    }
     const providers = runtime
       .getProviders()
       .map((provider) => {
-        const access = providerAccessOf(provider, keyVariables(provider.id), runtime.getProviderAuthStatus(provider.id).configured, defaultModelOf(defaults, runtime, provider.id))
-        const connectedBy = access.connected ? connectedByOf(runtime, credentials, provider.id) : undefined
+        const status = runtime.getProviderAuthStatus(provider.id)
+        const access = providerAccessOf(provider, keyVariables(provider.id), status.configured, defaultModelOf(defaults, runtime, provider.id))
+        const connectedBy = access.connected ? connectedByFromStatus(status, credentialMap.get(provider.id), provider.id) : undefined
         return connectedBy ? { ...access, connectedBy } : access
       })
       .filter(reachable)

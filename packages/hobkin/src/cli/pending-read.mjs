@@ -18,12 +18,18 @@ const FIX_OVER = ['merged', 'done', 'dropped', 'declined'];
 
 function launchesOf(root, project) {
   const { slug } = project;
-  const fixes = readItems(root, slug).filter(({ causedBy, state }) => causedBy && FIX_OVER.includes(state));
-  return readLaunches(root, slug).map(launch => ({
+  const launches = readLaunches(root, slug);
+  if (!launches.length) return [];
+  const fixedItems = new Set();
+  for (const { causedBy, state } of readItems(root, slug)) {
+    if (causedBy && FIX_OVER.includes(state)) fixedItems.add(causedBy);
+  }
+  const projectName = nameOf(project);
+  return launches.map(launch => ({
     ...launch,
     slug,
-    project: nameOf(project),
-    fixed: fixes.some(({ causedBy }) => causedBy === launch.item),
+    project: projectName,
+    fixed: fixedItems.has(launch.item),
   }));
 }
 
@@ -69,22 +75,44 @@ function pendingInputs(root, now) {
 /** Native pending retains the broader Work queue but omits the same dismissed cards. */
 export const readPending = (requestedRoot, { now = Date.now() } = {}) => pendingCard(oneRead(() => pendingInputs(resolveDataRoot(requestedRoot), now)));
 
+/** Both the pending card and waiting rows from a single shared Work/decisions read pass. */
+export function readPendingAndWaiting(requestedRoot, { now = Date.now() } = {}) {
+  const inputs = oneRead(() => pendingInputs(resolveDataRoot(requestedRoot), now));
+  return { waiting: pendingCard(inputs), rows: waitingRows(inputs) };
+}
+
 const visibleDecisions = (root, hidden) => waitingDecisions(root).filter(({ id }) => !hidden.has(id));
 
 export function readActionDecisions(requestedRoot) {
   const root = resolveDataRoot(requestedRoot);
-  return visibleDecisions(root, new Set(readDismissedActionIds(root))).map(decision => {
-    if (decision.workContext) return decision;
-    // Old Work cards have explicit identities. Read only that persisted item, not the currently checked-out branch.
-    const to = decision.answerTo;
-    const reference = to?.kind === 'action' ? to.risk ?? (to.yolo ? { slug: to.yolo } : null) : to?.kind === 'work' ? to : null;
-    if (!reference?.slug) return decision;
-    const project = readProject(root, reference.slug);
-    const item = project && reference.item ? readItems(root, project.slug).find(({ id }) => id === reference.item) : undefined;
-    // If a new reviewed revision is recorded for this item, an old review's branch/PR cannot be inferred from it.
-    const current = reference.head && item?.reviewedRisk?.head && item.reviewedRisk.head !== reference.head ? undefined : item;
-    const workContext = workActionContext(project ?? { slug: reference.slug }, current, readUnmerged(root).projects[reference.slug]?.open);
-    return { ...decision, workContext };
+  return oneRead(() => {
+    let unmergedProjects = null;
+    const itemsBySlug = new Map();
+    const itemMapOf = slug => {
+      let byId = itemsBySlug.get(slug);
+      if (!byId) {
+        byId = new Map();
+        for (const item of readItems(root, slug)) {
+          if (!byId.has(item.id)) byId.set(item.id, item);
+        }
+        itemsBySlug.set(slug, byId);
+      }
+      return byId;
+    };
+    return visibleDecisions(root, new Set(readDismissedActionIds(root))).map(decision => {
+      if (decision.workContext) return decision;
+      // Old Work cards have explicit identities. Read only that persisted item, not the currently checked-out branch.
+      const to = decision.answerTo;
+      const reference = to?.kind === 'action' ? to.risk ?? (to.yolo ? { slug: to.yolo } : null) : to?.kind === 'work' ? to : null;
+      if (!reference?.slug) return decision;
+      const project = readProject(root, reference.slug);
+      const item = project && reference.item ? itemMapOf(project.slug).get(reference.item) : undefined;
+      // If a new reviewed revision is recorded for this item, an old review's branch/PR cannot be inferred from it.
+      const current = reference.head && item?.reviewedRisk?.head && item.reviewedRisk.head !== reference.head ? undefined : item;
+      unmergedProjects ??= readUnmerged(root).projects;
+      const workContext = workActionContext(project ?? { slug: reference.slug }, current, unmergedProjects[reference.slug]?.open);
+      return { ...decision, workContext };
+    });
   });
 }
 
@@ -173,12 +201,40 @@ function collectActionItems(root, includeId) {
 
 export function listActionItems(requestedRoot, { includeDismissed = false } = {}) {
   const root = resolveDataRoot(requestedRoot);
-  const hidden = new Set(readDismissedActionIds(root));
-  const items = collectActionItems(root, id => !hidden.has(id));
-  if (!includeDismissed) return { items, total: items.length };
-  const restorable = new Set(readRestorableDismissedActionIds(root));
-  const dismissed = restorable.size ? collectActionItems(root, id => restorable.has(id)) : [];
-  return { items, total: items.length, dismissed };
+  return oneRead(() => {
+    const hidden = new Set(readDismissedActionIds(root));
+    if (!includeDismissed) {
+      const items = collectActionItems(root, id => !hidden.has(id));
+      return { items, total: items.length };
+    }
+    const restorable = new Set(readRestorableDismissedActionIds(root));
+    if (!restorable.size) {
+      const items = collectActionItems(root, id => !hidden.has(id));
+      return { items, total: items.length, dismissed: [] };
+    }
+    const items = [];
+    const dismissed = [];
+    const push = (id, make) => {
+      const isVisible = !hidden.has(id);
+      const isDismissed = restorable.has(id);
+      if (!isVisible && !isDismissed) return;
+      const entry = make();
+      if (isVisible) items.push(entry);
+      if (isDismissed) dismissed.push(isVisible ? { ...entry } : entry);
+    };
+    for (const decision of waitingDecisions(root)) {
+      push(decision.id, () => listedDecision(decision));
+    }
+    for (const row of attentionView(root)) {
+      const id = projectOfferId(row);
+      if (id) push(id, () => listedProjectOffer(row, id));
+    }
+    for (const row of proposalsIn(root)) {
+      const id = learningOfferId(row);
+      if (id) push(id, () => listedLearningOffer(row, id));
+    }
+    return { items, total: items.length, dismissed };
+  });
 }
 
 function parseActionSelector(selector) {

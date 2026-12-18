@@ -61,8 +61,12 @@ function projectHelpers(rootId, live, events, saved) {
   const hasAncestry = row => row.depth === 1 ? row.parentId === rootId
     : candidates.get(row.parentId)?.depth === row.depth - 1 && hasAncestry(candidates.get(row.parentId));
   const retained = [];
+  const retainedIds = new Set();
   for (const row of [...candidates.values()].sort((a, b) => a.depth - b.depth)) {
-    if (hasAncestry(row) && (row.depth === 1 || retained.some(parent => parent.id === row.parentId))) retained.push(row);
+    if (hasAncestry(row) && (row.depth === 1 || retainedIds.has(row.parentId))) {
+      retained.push(row);
+      retainedIds.add(row.id);
+    }
     if (retained.length === 32) break;
   }
   return retained;
@@ -73,8 +77,41 @@ export function projectPerformance(root, runs, { connection = 'connected', asOf 
   const tail = recentPerformanceEvents(root);
   const events = new Map(tail.events.map(event => [JSON.stringify([event.runId, event.sessionId]), event]));
   const parents = runs.filter(run => metricId(run.id) && !run.parentRunId);
-  let helperEvents;
   const selected = [...parents.filter(run => run.status === 'running'), ...parents.filter(run => run.status !== 'running')].slice(0, 100);
+  const savedByKey = new Map();
+  if (Array.isArray(savedTelemetry?.runs)) {
+    const limit = Math.min(savedTelemetry.runs.length, 100);
+    for (let i = 0; i < limit; i += 1) {
+      const row = savedTelemetry.runs[i];
+      if (!row) continue;
+      const key = JSON.stringify([row.runId, row.sessionId]);
+      if (!savedByKey.has(key)) savedByKey.set(key, row);
+    }
+  }
+  const liveByRoot = new Map();
+  if (connection !== 'offline' && Array.isArray(liveHelpers)) {
+    for (const row of liveHelpers) {
+      if (!row?.rootId) continue;
+      let group = liveByRoot.get(row.rootId);
+      if (!group) { group = []; liveByRoot.set(row.rootId, group); }
+      group.push(row);
+    }
+  }
+  let helperEventsByRoot;
+  const helperEventsFor = rootId => {
+    if (!helperEventsByRoot) {
+      helperEventsByRoot = new Map();
+      for (const item of tail.events) {
+        if (item.ownedHelper?.id !== item.runId || !terminalHelper(item.ownedHelper.status)) continue;
+        const helper = { ...item.ownedHelper, sessionId: item.sessionId, performance: item.schemaVersion === 1 ? item : null };
+        if (!helper.rootId) continue;
+        let group = helperEventsByRoot.get(helper.rootId);
+        if (!group) { group = []; helperEventsByRoot.set(helper.rootId, group); }
+        group.push(helper);
+      }
+    }
+    return helperEventsByRoot.get(rootId) ?? [];
+  };
   return { schemaVersion: 1, connection, stale: connection !== 'connected', asOf: metricTime(asOf),
     scope: 'own-parent-and-helpers', helpers: 'owned',
     retention: { maxRuns: 100, maxHelpersPerRun: 32, maxEventKeys: 100, eventMonthFiles: 2, eventTailBytesPerFile: PERFORMANCE_TAIL_BYTES,
@@ -88,17 +125,13 @@ export function projectPerformance(root, runs, { connection = 'connected', asOf 
         : null;
       const matchingEvent = events.get(JSON.stringify([metricRunId, sessionId]));
       const event = validIdentity && !matchingEvent?.ownedHelper ? safePerformance(matchingEvent, metricRunId, sessionId) : null;
-      const previous = Array.isArray(savedTelemetry?.runs)
-        ? savedTelemetry.runs.slice(0, 100).find(row => row?.runId === run.id && row.sessionId === sessionId)
-        : null;
-      helperEvents ??= tail.events.filter(item => item.ownedHelper?.id === item.runId && terminalHelper(item.ownedHelper.status))
-        .map(item => ({ ...item.ownedHelper, sessionId: item.sessionId, performance: item.schemaVersion === 1 ? item : null }));
+      const previous = savedByKey.get(JSON.stringify([run.id, sessionId])) ?? null;
       return { runId: run.id, sessionId: metricId(sessionId) ? sessionId : null,
         kind: ['main', 'background'].includes(run.kind) ? run.kind : 'unknown',
         status: ['running', 'completed', 'failed', 'interrupted', 'no_change', 'incomplete'].includes(run.status) ? run.status : 'unknown',
         startedAt: metricTime(run.startedAt), finishedAt: metricTime(run.finishedAt),
         source: receipt ? (connection === 'offline' ? 'saved' : 'receipt') : event ? 'event' : 'unavailable', performance: receipt ?? event,
-        helpers: projectHelpers(run.id, connection === 'offline' ? [] : liveHelpers, helperEvents, previous?.helpers),
+        helpers: projectHelpers(run.id, connection === 'offline' ? [] : (liveByRoot.get(run.id) ?? []), helperEventsFor(run.id), previous?.helpers),
       };
     }),
   };
@@ -155,10 +188,20 @@ function savedDashboard(root) {
 
 function reportInventory(root, saved, history, withBodies = false) {
   const deleted = deletedReportIds(root);
-  return [...new Map([...(saved.reports ?? []), ...history.reports]
-    .filter(report => report.id !== 'patterns-offer' && !deleted.has(report.id))
-    .map(report => [report.id, withBodies ? { ...report, body: readReport(root, report.id, report.body) } : report])).values()]
-    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const unique = new Map();
+  for (const report of saved.reports ?? []) {
+    if (report.id !== 'patterns-offer' && !deleted.has(report.id)) unique.set(report.id, report);
+  }
+  for (const report of history.reports) {
+    if (report.id !== 'patterns-offer' && !deleted.has(report.id)) unique.set(report.id, report);
+  }
+  const dated = [];
+  for (const report of unique.values()) {
+    const resolved = withBodies ? { ...report, body: readReport(root, report.id, report.body) } : report;
+    dated.push([resolved, Date.parse(resolved.at)]);
+  }
+  dated.sort((a, b) => b[1] - a[1]);
+  return dated.map(entry => entry[0]);
 }
 
 /** The retained conversation for digest lookup, excluding presentation-cleared messages. Keep other roles for duplicate identity checks. */
@@ -187,6 +230,10 @@ export function readLocalView(requestedRoot) {
   const reports = reportInventory(root, saved, history, true);
   const presentation = readPresentationState(root);
   const performanceRuns = Array.isArray(saved.telemetry?.runs) ? saved.telemetry.runs : saved.runs ?? [];
+  const savedRunsById = new Map();
+  for (const metadata of saved.runs ?? []) {
+    if (!savedRunsById.has(metadata.id)) savedRunsById.set(metadata.id, metadata);
+  }
   return {
     ...saved,
     // Current saved selection overrides the cached dashboard, not any running turn.
@@ -200,7 +247,7 @@ export function readLocalView(requestedRoot) {
     runs: saved.runs ?? [],
     connection: 'offline',
     telemetry: projectPerformance(root, performanceRuns.slice(0, 100).filter(run => run && typeof run === 'object')
-      .map(run => ({ ...(saved.runs ?? []).find(metadata => metadata.id === (run.runId ?? run.id)),
+      .map(run => ({ ...savedRunsById.get(run.runId ?? run.id),
         ...run, id: run.runId ?? run.id, status: run.status ?? run.state })),
     { connection: 'offline', asOf: saved.savedAt, savedTelemetry: saved.telemetry }),
     usage: UsageLedger.open(root, config.initializedAt).snapshot(),

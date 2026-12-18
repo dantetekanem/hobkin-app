@@ -280,10 +280,11 @@ export function probeAcpCapabilities(file: string, timeoutMs = 8000): Promise<Ac
 
     child.stdout?.on('data', (chunk: Buffer) => {
       buf += chunk.toString('utf8')
+      let start = 0
       let newline: number
-      while ((newline = buf.indexOf('\n')) !== -1) {
-        const line = buf.slice(0, newline).trim()
-        buf = buf.slice(newline + 1)
+      while ((newline = buf.indexOf('\n', start)) !== -1) {
+        const line = buf.slice(start, newline).trim()
+        start = newline + 1
         if (!line) continue
         let msg: unknown
         try {
@@ -329,6 +330,7 @@ export function probeAcpCapabilities(file: string, timeoutMs = 8000): Promise<Ac
           finish(result)
         }
       }
+      if (start > 0) buf = buf.slice(start)
     })
 
     initId = send('initialize', {
@@ -359,6 +361,19 @@ function cachedProbe(file: string, probe: (file: string, timeoutMs: number) => P
 /** Clears cached ACP probe results (for tests or after sign-in changes). */
 export function clearAntigravityStatusCache(): void {
   acpCache.clear()
+}
+
+/** Live account models alone, without spawning `agy --version` or `agy usage --json`. */
+export async function antigravityModels({
+  find = findAgy,
+  probeAcp = probeAcpCapabilities,
+  timeoutMs = 8000,
+  fresh = false,
+}: Pick<AntigravityStatusOptions, 'find' | 'probeAcp' | 'timeoutMs' | 'fresh'> = {}): Promise<AntigravityStatus['models']> {
+  const file = find()
+  if (!file) return []
+  const acp = await cachedProbe(file, probeAcp, timeoutMs, fresh)
+  return acp?.signedIn === false ? [] : (acp?.models ?? [])
 }
 
 /** Whether Antigravity CLI is installed, signed in, its plan tier, live account models, and rolling quota. */

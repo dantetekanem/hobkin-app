@@ -97,31 +97,33 @@ function nextAction({ mode, next, pause, waitingOn, entries, free, nextStartAt, 
 }
 
 export function statusView(root) {
-  const view = ownerView(root);
-  const plan = planWork(root, view);
-  const { mode, budget, entries } = plan;
-  const pause = mode.enabled ? plan.pause : null;
-  return {
-    on: mode.enabled,
-    owner: view.owner,
-    folder: mode.folder,
-    autoPick: mode.autoPick,
-    paused: Boolean(pause),
-    pausedBy: pause?.kind ?? null,
-    pauseWhy: pause?.line ?? null,
-    pausedProjects: pausedProjects(readProjects(root)).map(({ slug }) => slug),
-    running: view.running.length,
-    queued: entries.filter(entry => !entry.skipped).length,
-    tokens: { today: budget.used, cached: budget.cached, thisHour: budget.hourUsed },
-    limits: {
-      agents: plan.agents,
-      agentsAllowed: mode.agents,
-      dailyTokens: budget.limit,
-      hourShare: Math.round(budget.hourShare),
-    },
-    next: nextAction(plan, view.owner),
-    forecast: forecastWork(root, plan, view),
-  };
+  return oneRead(() => {
+    const view = ownerView(root);
+    const plan = planWork(root, view);
+    const { mode, budget, entries } = plan;
+    const pause = mode.enabled ? plan.pause : null;
+    return {
+      on: mode.enabled,
+      owner: view.owner,
+      folder: mode.folder,
+      autoPick: mode.autoPick,
+      paused: Boolean(pause),
+      pausedBy: pause?.kind ?? null,
+      pauseWhy: pause?.line ?? null,
+      pausedProjects: pausedProjects(readProjects(root)).map(({ slug }) => slug),
+      running: view.running.length,
+      queued: entries.filter(entry => !entry.skipped).length,
+      tokens: { today: budget.used, cached: budget.cached, thisHour: budget.hourUsed },
+      limits: {
+        agents: plan.agents,
+        agentsAllowed: mode.agents,
+        dailyTokens: budget.limit,
+        hourShare: Math.round(budget.hourShare),
+      },
+      next: nextAction(plan, view.owner),
+      forecast: forecastWork(root, plan, view),
+    };
+  });
 }
 
 const projectRow = (root, project) => {
@@ -217,19 +219,61 @@ const withMainAgent = item => Date.parse(item.withMainAgent?.until ?? '') > Date
 const closingNow = item => withMainAgent(item)
   || (runnableStates.includes(item.state) && (item.kind === SHIP_KIND || item.reviewAsked || item.workNote));
 
-function gapOf(item, unit, items, stack) {
+function gapOf(item, unit, items, stack, closingBranches = null) {
   if (item.kind === 'yours') return 'yours';
   if (unit.landedOn) return 'elsewhere';
   // A stack lands bottom first, so a layer with one under it that has not landed waits for it.
   if (stack?.below) return 'stacked';
   // The branch first: the clock is read only for the items on it.
-  if (items.some(other => other.branch === item.branch && closingNow(other))) return 'closing';
+  if (closingBranches ? closingBranches.has(item.branch) : items.some(other => other.branch === item.branch && closingNow(other))) return 'closing';
   if (item.state === 'done') return 'unlanded';
   return unit.conflict ? 'rebase' : 'land';
 }
 
 /** Everything a branch would bring with it, because merging it merges them too. A grade on the branch says nothing about these. */
 const stackedBeneath = ({ branch }, units) => units.filter(unit => unit.heldBy?.includes(branch));
+
+function indexProjectRows(items, openUnits) {
+  const unitByBranch = new Map();
+  const beneathByBranch = new Map();
+  const doneWaitUnitsByBranch = new Map();
+  for (const unit of openUnits) {
+    if (!unitByBranch.has(unit.branch)) unitByBranch.set(unit.branch, unit);
+    if (unit.heldBy?.length) {
+      for (const holder of new Set(unit.heldBy)) {
+        let list = beneathByBranch.get(holder);
+        if (!list) {
+          list = [];
+          beneathByBranch.set(holder, list);
+        }
+        list.push(unit);
+      }
+    }
+    if (unit.kind === 'branch' && unit.sha && unit.diffBase && unit.homeActionable === true) {
+      let list = doneWaitUnitsByBranch.get(unit.branch);
+      if (!list) {
+        list = [];
+        doneWaitUnitsByBranch.set(unit.branch, list);
+      }
+      list.push(unit);
+    }
+  }
+  const closingBranches = new Set();
+  const finishedBranches = new Set();
+  for (const other of items) {
+    if (!other.branch) continue;
+    if (closingNow(other)) closingBranches.add(other.branch);
+    if (finishedOnBranch.includes(other.state)) finishedBranches.add(other.branch);
+  }
+  return {
+    unitByBranch,
+    beneathByBranch,
+    doneWaitUnitsByBranch,
+    closingBranches,
+    finishedBranches,
+    stacks: stackPlaces(items, openUnits),
+  };
+}
 
 // A card says what the work did in a few lines, so this is enough of a description to read at a glance. A proof is what the user decides on, so a
 // card shows a few lines of it and the rest on asking, and only a proof longer than this is cut.
@@ -250,45 +294,45 @@ function oneLine(text, most) {
 // Every look at what is ready reads each finished branch's description, so each is read once per version of its file, or of its absence.
 const describedAs = new Map();
 
-/** The first paragraph of a description past its title, the issue line and headings, or null when there is none. */
-function describedBody(file) {
+/** The first paragraph of a description past its title, the issue line and headings, plus whether the file exists. */
+function describedEntry(file) {
   try {
     const paragraphs = readFileSync(file, 'utf8')
       .slice(0, MOST_DESCRIPTION_READ)
       .split(/\n\s*\n/)
       .map(part => part.trim())
       .filter(Boolean);
-    return paragraphs.slice(1).find(part => !/^(#|issue id:)/i.test(part)) ?? null;
-  } catch {
+    return { exists: true, body: paragraphs.slice(1).find(part => !/^(#|issue id:)/i.test(part)) ?? null };
+  } catch (error) {
     // An item that wrote no description still has its summary.
-    return null;
+    return { exists: error?.code !== 'ENOENT' && existsSync(file), body: null };
   }
 }
 
-/** What the work did, in its own words: the first paragraph of its description past the title, the issue line and headings, or else its summary. */
-function aboutOf(file, summary) {
-  const body = readVersioned(describedAs, file, () => describedBody(file), 1024);
-  if (body) return oneLine(body, LONGEST_ABOUT);
-  return summary ? oneLine(summary, LONGEST_ABOUT) : null;
+function descriptionOf(file) {
+  return readVersioned(describedAs, file, () => describedEntry(file), 1024);
 }
 
-function readyRow(root, project, item, items, openUnits = [], { offersOnly = false } = {}) {
+function readyRow(root, project, item, items, openUnits = [], { offersOnly = false, index = null } = {}) {
   const { id, title, branch = null, summary = null, left = null, proof = null, updatedAt = null, quality = null, notices = null, launch = null } = item;
-  const unit = openUnits.find(({ branch: name }) => name === branch) ?? {};
+  const unit = (index ? index.unitByBranch.get(branch) : openUnits.find(({ branch: name }) => name === branch)) ?? {};
   const { behind = null, conflict = null, size = null, safety = null, onlyDocs = false, landedOn = null, sha = null } = unit;
-  const stack = stackPlaces(items, openUnits).get(branch) ?? null;
+  const stack = (index ? index.stacks : stackPlaces(items, openUnits)).get(branch) ?? null;
   // Offers use the same ordering and stack rules as Work, but never display a review, description or model results.
   const ranked = {
     slug: project.slug, project: nameOf(project), item: id, title,
     at: updatedAt, conflict, size, safety,
     quality: quality && { rating: quality.rating, reason: quality.reason, stale: !scoresHoldAt(quality.head, unit) },
-    gap: gapOf(item, unit, items, stack),
+    gap: gapOf(item, unit, items, stack, index?.closingBranches ?? null),
   };
   if (offersOnly) return ranked;
 
   const models = changeModels(root, project.slug, unit);
   const localChange = unit.kind === 'branch' && unit.sha && !unit.landedOn
     && !unit.pullsUnknown && !unit.readFailed && unit.homeActionable !== false;
+  const desc = descriptionOf(prFile(root, project.slug, id));
+  const about = desc.body ? oneLine(desc.body, LONGEST_ABOUT) : (summary ? oneLine(summary, LONGEST_ABOUT) : null);
+  const beneath = index ? (unit.branch ? index.beneathByBranch.get(unit.branch) ?? [] : []) : stackedBeneath(unit, openUnits);
   return {
     ...ranked,
     // How much the work matters, as the queue ranks it, without what earlier tries took off.
@@ -297,7 +341,7 @@ function readyRow(root, project, item, items, openUnits = [], { offersOnly = fal
     branch,
     head: sha,
     summary,
-    about: aboutOf(prFile(root, project.slug, id), summary),
+    about,
     proof: proof ? oneLine(proof, LONGEST_PROOF) : null,
     left: leftForTheUser(item) ? left : null,
     attentionKind: attentionKind(item),
@@ -315,8 +359,8 @@ function readyRow(root, project, item, items, openUnits = [], { offersOnly = fal
     landedOn,
     homeActionable: !item.closedPr && !item.closedByUser && (item.kind === 'yours' || Boolean(localChange)),
     stack,
-    holds: stackedBeneath(unit, openUnits).length,
-    described: existsSync(prFile(root, project.slug, id)),
+    holds: beneath.length,
+    described: desc.exists,
     proved: Boolean(proof),
   };
 }
@@ -325,9 +369,14 @@ function readyRow(root, project, item, items, openUnits = [], { offersOnly = fal
  * Older agents called finished branches `done`. Only a surveyed pending diff counts, not the branch name or an already verified completion.
  * A fix's work is its maker's, and a branch another item stands for is already on the list.
  */
-export function saysDoneButWaits(item, items, units) {
+export function saysDoneButWaits(item, items, units, index = null) {
   const { state, kind, branch, closedByUser } = item;
   if (state !== 'done' || !branch || closedByUser || [SHIP_KIND, 'yours'].includes(kind)) return false;
+  if (index) {
+    if (index.finishedBranches.has(branch)) return false;
+    const candidates = index.doneWaitUnitsByBranch.get(branch);
+    return Boolean(candidates?.some(unit => unit.sha !== item.completedHead));
+  }
   const surveyed = units.some(unit => unit.kind === 'branch' && unit.branch === branch
     && unit.sha && unit.sha !== item.completedHead
     && unit.diffBase && unit.homeActionable === true);
@@ -336,7 +385,7 @@ export function saysDoneButWaits(item, items, units) {
 
 const isOpenStep = ({ kind, state }) => kind === 'yours' && runnableStates.includes(state);
 
-const isWaiting = (item, items, units) => item.state === 'branch' || isOpenStep(item) || saysDoneButWaits(item, items, units);
+const isWaiting = (item, items, units, index = null) => item.state === 'branch' || isOpenStep(item) || saysDoneButWaits(item, items, units, index);
 
 /** What has landed on every project and what came of it, by pattern. With learning off nothing is judged, so nothing should ask for this. */
 export function readTrackRecords(root, now = Date.now()) {
@@ -350,11 +399,11 @@ const likeOf = ({ precedent }, slug) => precedent && {
   ...(precedent.slug === slug ? {} : { from: precedent.slug }),
 };
 
-function weighedRow({ root, project, item, items, units, records, offersOnly }) {
+function weighedRow({ root, project, item, items, units, index, records, offersOnly }) {
   const { slug } = project;
-  const row = readyRow(root, project, item, items, units, { offersOnly });
-  const unit = units.find(({ branch }) => branch === item.branch);
-  const beneath = unit ? stackedBeneath(unit, units) : [];
+  const row = readyRow(root, project, item, items, units, { offersOnly, index });
+  const unit = index.unitByBranch.get(item.branch);
+  const beneath = unit ? (index.beneathByBranch.get(unit.branch) ?? []) : [];
   const offer = records && offerFor({ slug, item, unit, gap: row.gap, records, beneath });
   return { row: { ...row, like: offer ? likeOf(offer, slug) : null }, item, unit, offer };
 }
@@ -377,9 +426,10 @@ function weighRows(root, now, { offersOnly = false } = {}) {
     .flatMap(project => {
       const items = readItems(root, project.slug);
       const units = surveyed[project.slug]?.open ?? [];
+      const index = indexProjectRows(items, units);
       return items
-        .filter(item => isWaiting(item, items, units))
-        .map(item => weighedRow({ root, project, item, items, units, records, offersOnly }));
+        .filter(item => isWaiting(item, items, units, index))
+        .map(item => weighedRow({ root, project, item, items, units, index, records, offersOnly }));
     })
     .toSorted((first, second) => nextToMerge(first.row, second.row));
 }
@@ -447,13 +497,16 @@ function unreadPr({ branch }, open) {
 }
 
 /** An item recorded as a PR, read against the PR the survey found open on its branch. Without its head there is nothing to grade, whatever its branch holds. */
-function prRow(root, project, item, items, units) {
-  const open = units.find(unit => unit.kind === 'pr' && unit.branch === item.branch
-    && (item.branch?.startsWith(BRANCH_PREFIX) || unit.url === item.pr));
+function prRow(root, project, item, items, units, index = null, openPrByBranch = null) {
+  const byBranch = openPrByBranch ? openPrByBranch.get(item.branch) : null;
+  const open = byBranch
+    ? byBranch.find(unit => item.branch?.startsWith(BRANCH_PREFIX) || unit.url === item.pr)
+    : units.find(unit => unit.kind === 'pr' && unit.branch === item.branch
+      && (item.branch?.startsWith(BRANCH_PREFIX) || unit.url === item.pr));
   const unread = unreadPr(item, open);
   if (!open) return { ...readyRow(root, project, item, items), pr: item.pr ?? null, unread, homeActionable: false };
   return {
-    ...readyRow(root, project, item, items, units), pr: open.url, unread,
+    ...readyRow(root, project, item, items, units, { index }), pr: open.url, unread,
     homeActionable: !item.closedByUser && !unread && open.url === item.pr && open.homeActionable === true,
   };
 }
@@ -469,34 +522,81 @@ function oncePerBranch(rows) {
   });
 }
 
-/** Every item recorded as a PR, read against what the last survey found open. Each row carries its `pr`, or `unread` when there is nothing to grade. */
-export function pullRequestRows(root) {
-  return oneRead(() => readOnce(`pulls:${root}`, () => readPullRows(root)));
+function indexOpenPrs(units) {
+  const byBranch = new Map();
+  for (const unit of units) {
+    if (unit.kind !== 'pr') continue;
+    let list = byBranch.get(unit.branch);
+    if (!list) {
+      list = [];
+      byBranch.set(unit.branch, list);
+    }
+    list.push(unit);
+  }
+  return byBranch;
 }
 
-function readPullRows(root) {
+/** Every item recorded as a PR, beside its item and matching surveyed PR unit, shared by `pullRequestRows` and `pullCandidates`. */
+export function pullRequestEntries(root) {
+  return oneRead(() => readOnce(`pullEntries:${root}`, () => readPullEntries(root)));
+}
+
+function readPullEntries(root) {
   const { projects: surveyed } = readUnmerged(root);
   return chosenProjects(root).flatMap(project => {
     const items = readItems(root, project.slug);
+    const prItems = items.filter(({ state }) => state === 'pr');
+    if (!prItems.length) return [];
     const units = surveyed[project.slug]?.open ?? [];
-    return items.filter(({ state }) => state === 'pr').map(item => prRow(root, project, item, items, units));
+    const index = indexProjectRows(items, units);
+    const openPrByBranch = indexOpenPrs(units);
+    return prItems.map(item => ({
+      row: prRow(root, project, item, items, units, index, openPrByBranch),
+      item,
+      unit: openPrByBranch.get(item.branch)?.[0] ?? {},
+    }));
   });
+}
+
+/** Every item recorded as a PR, read against what the last survey found open. Each row carries its `pr`, or `unread` when there is nothing to grade. */
+export function pullRequestRows(root) {
+  return oneRead(() => readOnce(`pulls:${root}`, () => pullRequestEntries(root).map(({ row }) => row)));
+}
+
+/** Single-project finished rows (local waiting + PR rows) for exact item inspection without cross-project scans or learning track records. */
+export function projectChangeRows(root, project, items = readItems(root, project.slug), units = readUnmerged(root).projects[project.slug]?.open ?? []) {
+  const index = indexProjectRows(items, units);
+  const openPrByBranch = indexOpenPrs(units);
+  const waiting = items
+    .filter(item => isWaiting(item, items, units, index))
+    .map(item => readyRow(root, project, item, items, units, { index }));
+  const prs = items
+    .filter(({ state }) => state === 'pr')
+    .map(item => prRow(root, project, item, items, units, index, openPrByBranch));
+  return [...waiting, ...prs];
 }
 
 /** Everything waiting to land, uncut. A PR merges on its host, so it stays out of the walk, but bulk landing has to see it. An open PR speaks for its branch. */
 function landingRows(root, explicit = false) {
   const prs = pullRequestRows(root);
   const waiting = weighedRows(root).map(({ row }) => row);
-  const queue = explicit ? chosenProjects(root).flatMap(project => {
-    const items = readItems(root, project.slug);
-    const units = readUnmerged(root).projects[project.slug]?.open ?? [];
+  let queue = [];
+  if (explicit) {
+    const { projects: surveyed } = readUnmerged(root);
     const running = ownerView(root).running;
-    return items.filter(item => queuedReviewOnly(item) && !running.some(run => run.slug === project.slug && run.item === item.id)).map(item => {
-      const ready = { ...item, reviewAsked: false, state: item.pr ? 'pr' : 'branch' };
-      const rest = items.map(other => other.id === item.id ? ready : other);
-      return ready.pr ? prRow(root, project, ready, rest, units) : readyRow(root, project, ready, rest, units);
+    const runningKeys = new Set(running.map(run => `${run.slug}\0${run.item}`));
+    queue = chosenProjects(root).flatMap(project => {
+      const items = readItems(root, project.slug);
+      const units = surveyed[project.slug]?.open ?? [];
+      return items
+        .filter(item => queuedReviewOnly(item) && !runningKeys.has(`${project.slug}\0${item.id}`))
+        .map(item => {
+          const ready = { ...item, reviewAsked: false, state: item.pr ? 'pr' : 'branch' };
+          const rest = items.map(other => other.id === item.id ? ready : other);
+          return ready.pr ? prRow(root, project, ready, rest, units) : readyRow(root, project, ready, rest, units);
+        });
     });
-  }) : [];
+  }
   const ordered = [...queue, ...prs.filter(({ unread }) => !unread), ...waiting, ...prs.filter(({ unread }) => unread)];
   return oncePerBranch(ordered).toSorted(nextToMerge);
 }
@@ -537,12 +637,14 @@ export function closingItems(root) {
 /** What landed and is still being watched: how far it got, since when, and what is known so far. */
 export function watchingView(root) {
   return chosenProjects(root).flatMap(project => {
-    const items = readItems(root, project.slug);
-    return openLaunches(readLaunches(root, project.slug)).map(launch => ({
+    const open = openLaunches(readLaunches(root, project.slug));
+    if (!open.length) return [];
+    const itemsById = new Map(readItems(root, project.slug).map(item => [item.id, item]));
+    return open.map(launch => ({
       slug: project.slug,
       project: nameOf(project),
       item: launch.item,
-      title: items.find(({ id }) => id === launch.item)?.title ?? null,
+      title: itemsById.get(launch.item)?.title ?? null,
       sha: launch.sha?.slice(0, SHORT_SHA) ?? null,
       stage: launch.stage,
       since: launchSince(launch),
@@ -578,13 +680,15 @@ export function searchView(root, text) {
     const searched = fields.filter(Boolean).join(' ').toLowerCase();
     return words.every(word => searched.includes(word));
   };
-  const projects = readProjects(root).map(project => withPending(root, project));
-  return [
-    ...projects.filter(({ name, slug, path }) => fits(name, slug, path)).map(project => ({ type: 'project', ...projectRow(root, project) })),
-    ...projects.flatMap(project => readItems(root, project.slug)
-      .filter(({ id, title, summary, left, lastError }) => fits(id, title, summary, left, lastError))
-      .map(item => ({ type: 'item', ...itemRow(root, project, item) }))),
-  ];
+  return oneRead(() => {
+    const projects = readProjects(root).map(project => withPending(root, project));
+    return [
+      ...projects.filter(({ name, slug, path }) => fits(name, slug, path)).map(project => ({ type: 'project', ...projectRow(root, project) })),
+      ...projects.flatMap(project => readItems(root, project.slug)
+        .filter(({ id, title, summary, left, lastError }) => fits(id, title, summary, left, lastError))
+        .map(item => ({ type: 'item', ...itemRow(root, project, item) }))),
+    ];
+  });
 }
 
 /** What the mode itself is holding for the user. A mode that is off holds nothing. */

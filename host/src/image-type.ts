@@ -4,9 +4,15 @@ import type { ImageType } from '#shared/protocol/files.ts'
  * Which image a file is, from its first bytes, never from its name (_specs/027-links-and-files). Null for anything
  * else, text included. The head need only be the first few thousand bytes.
  */
+const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const
+const JPEG_MAGIC = [0xff, 0xd8, 0xff] as const
+const ZERO_4 = [0, 0, 0, 0] as const
+const ICO_MAGIC = [0, 0, 1, 0] as const
+const UTF8_DECODER = new TextDecoder()
+
 export function imageTypeOf(head: Uint8Array): ImageType | null {
-  if (bytesAt(head, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png'
-  if (bytesAt(head, 0, [0xff, 0xd8, 0xff])) return 'image/jpeg'
+  if (bytesAt(head, 0, PNG_MAGIC)) return 'image/png'
+  if (bytesAt(head, 0, JPEG_MAGIC)) return 'image/jpeg'
   if (textAt(head, 0, 'GIF87a') || textAt(head, 0, 'GIF89a')) return 'image/gif'
   if (textAt(head, 0, 'RIFF') && textAt(head, 8, 'WEBP')) return 'image/webp'
   if (isAvif(head)) return 'image/avif'
@@ -18,12 +24,18 @@ export function imageTypeOf(head: Uint8Array): ImageType | null {
 
 function bytesAt(head: Uint8Array, at: number, wanted: readonly number[]): boolean {
   if (head.length < at + wanted.length) return false
-  return wanted.every((byte, index) => head[at + index] === byte)
+  for (let i = 0; i < wanted.length; i++) {
+    if (head[at + i] !== wanted[i]) return false
+  }
+  return true
 }
 
 function textAt(head: Uint8Array, at: number, wanted: string): boolean {
-  const codes = [...wanted].map((char) => char.charCodeAt(0))
-  return bytesAt(head, at, codes)
+  if (head.length < at + wanted.length) return false
+  for (let i = 0; i < wanted.length; i++) {
+    if (head[at + i] !== wanted.charCodeAt(i)) return false
+  }
+  return true
 }
 
 const view = (head: Uint8Array) => new DataView(head.buffer, head.byteOffset, head.byteLength)
@@ -47,18 +59,18 @@ const BITMAP_HEADERS = new Set([12, 40, 52, 56, 64, 108, 124])
 
 function isBitmap(head: Uint8Array): boolean {
   if (head.length < 18 || !textAt(head, 0, 'BM')) return false
-  const reservedAreZero = bytesAt(head, 6, [0, 0, 0, 0])
+  const reservedAreZero = bytesAt(head, 6, ZERO_4)
   return reservedAreZero && BITMAP_HEADERS.has(view(head).getUint32(14, true))
 }
 
 /** An icon file: reserved zero, type 1, and at least one picture. */
 function isIcon(head: Uint8Array): boolean {
-  return head.length >= 6 && bytesAt(head, 0, [0, 0, 1, 0]) && view(head).getUint16(4, true) > 0
+  return head.length >= 6 && bytesAt(head, 0, ICO_MAGIC) && view(head).getUint16(4, true) > 0
 }
 
 /** An `<svg>` root, after what may come before it in XML: a byte-order mark, a prolog, comments, a doctype, space. */
 const SVG_ROOT = /^﻿?(?:\s|<\?xml[^>]*\?>|<!--[\s\S]*?-->|<!DOCTYPE[^[>]*(?:\[[\s\S]*?\])?\s*>)*<svg[\s/>]/i
 
 function isSvg(head: Uint8Array): boolean {
-  return !head.includes(0) && SVG_ROOT.test(new TextDecoder().decode(head))
+  return !head.includes(0) && SVG_ROOT.test(UTF8_DECODER.decode(head))
 }

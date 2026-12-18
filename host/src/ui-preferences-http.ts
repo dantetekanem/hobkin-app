@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { lstatSync, realpathSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { resolveDataRoot } from 'hobkin/src/cli/migration/admission.mjs'
+import { readUiSettingsFile } from 'hobkin/src/cli/ui-settings-reader.mjs'
 import { isPreferenceChange, UiSettingsFile } from './ui-settings-file.ts'
 import { isStructuredChange } from 'hobkin/src/cli/structured-preferences.mjs'
 
@@ -30,11 +31,13 @@ function identity(directory: string) {
 }
 
 function directories(home: string, dataRoot: string) {
+  const sameInput = dataRoot === home
   home = realpathSync(home)
-  dataRoot = realpathSync(dataRoot)
+  dataRoot = sameInput ? home : realpathSync(dataRoot)
   // An upgraded home uses only its verified active data directory, never the outer settings file.
   if (dataRoot !== resolveDataRoot(home)) throw Error('Unverified settings directory.')
-  return { home, dataRoot, homeId: identity(home), dataId: identity(dataRoot) }
+  const homeId = identity(home)
+  return { home, dataRoot, homeId, dataId: dataRoot === home ? homeId : identity(dataRoot) }
 }
 
 /** Fixed set/reset routes, never an arbitrary RPC target or path. */
@@ -121,7 +124,7 @@ export function uiPreferencesHttp(token: string, binding: () => Binding | null, 
       if (!onSaved) { reply(200, result); return }
       let window = await observeWindow(onSaved, { home, dataRoot, epoch, key: value.key, version: result.version }, windowTimeoutMs)
       // The commit succeeded even if a renderer went away. Its observation cannot speak for a later revision/owner.
-      try { if (!stillPinned() || file.read({}).version !== result.version) window = 'stale' }
+      try { if (!stillPinned() || readUiSettingsFile(dataRoot).version !== result.version) window = 'stale' }
       catch { window = 'unavailable' }
       reply(200, { ...result, window })
     })

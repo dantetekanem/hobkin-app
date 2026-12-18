@@ -121,7 +121,8 @@ export const TRANSPORT_TYPES = Object.keys(FACTS);
 
 /** One stable id for one local thing, as a UUID only this data folder's own salt can link back to it. */
 export function transportId(salt, namespace, value) {
-  const bytes = createHmac('sha256', Buffer.from(salt, 'hex')).update(`${namespace}\n${value}`).digest().subarray(0, 16);
+  const key = Buffer.isBuffer(salt) ? salt : Buffer.from(salt, 'hex');
+  const bytes = createHmac('sha256', key).update(`${namespace}\n${value}`).digest().subarray(0, 16);
   bytes[6] = (bytes[6] & 0x0f) | 0x40;
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
   const hex = bytes.toString('hex');

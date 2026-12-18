@@ -1,15 +1,42 @@
 import { listMachines, pairByAddress, pairMachine, removeMachine, setLine, type PoolLink } from 'hobkin/src/cli/pool/machines.mjs'
-import { readJob, storedJobs } from 'hobkin/src/cli/pool/jobs.mjs'
+import * as poolJobs from 'hobkin/src/cli/pool/jobs.mjs'
 import { updateWorker } from 'hobkin/src/cli/pool/worker-install.mjs'
 import { POOL_CAPABILITIES, type PoolOverview, type PoolJobState } from '#shared/protocol/pool.ts'
 import { Unavailable, type HostHandlers } from './commands.ts'
+
+interface StoredPoolJob {
+  id: string
+  title: string
+  state: string
+  machine?: string | null
+  pin?: string | null
+  contact?: { lost: boolean }
+  cancel?: { state: string }
+  line?: { ahead: number }
+}
+
+const listMachinesWithOptions = listMachines as unknown as (
+  root: string,
+  options?: { jobs?: readonly StoredPoolJob[] },
+) => ReturnType<typeof listMachines>
+
+const readStoredJobs = poolJobs.storedJobs as unknown as (root: string) => StoredPoolJob[]
+const readAskedCancels = (poolJobs as unknown as {
+  askedCancels: (root: string) => Record<string, { requestedAt?: string }>
+}).askedCancels
 
 const isActive = (state: string): state is PoolJobState =>
   state === 'queued' || state === 'sending' || state === 'accepted' || state === 'running'
 
 /** Only the last known facts the window needs. Reading this never contacts a worker. Any machine not revoked takes any project. */
 function overview(root: string): PoolOverview {
-  const machines = registeredMachines(root).map(({ name, workerId, pairedAt, pairingId, facts, revokedAt, reachable, occupied, slots, free }) => ({
+  let stored: StoredPoolJob[]
+  try {
+    stored = readStoredJobs(root)
+  } catch {
+    throw new Unavailable('Could not read the paired workers.')
+  }
+  const machines = registeredMachines(root, stored).map(({ name, workerId, pairedAt, pairingId, facts, revokedAt, reachable, occupied, slots, free }) => ({
     name,
     ...(workerId && pairedAt && pairingId ? { workerId, pairedAt, pairingId } : {}),
     ...(Array.isArray(facts?.capabilities) ? { capabilities: POOL_CAPABILITIES.filter(cap => (facts.capabilities as unknown[]).includes(cap)) } : {}),
@@ -20,36 +47,40 @@ function overview(root: string): PoolOverview {
     slots,
     free,
   }))
-  const jobs = storedJobs(root).flatMap(({ id }) => {
-    const job = readJob(root, id)
-    if (!job || !isActive(job.state)) return []
+  let cancels: Record<string, { requestedAt?: string }> | null = null
+  const jobs: PoolOverview['jobs'] = []
+  for (const job of stored) {
+    if (!isActive(job.state)) continue
     const ahead = job.state === 'accepted' ? job.line?.ahead : undefined
-    return [{
-      id,
+    const cancelPending = job.cancel
+      ? job.cancel.state === 'pending'
+      : Object.hasOwn((cancels ??= readAskedCancels(root)), job.id) && Boolean(cancels[job.id])
+    jobs.push({
+      id: job.id,
       title: job.title,
       state: job.state,
       machine: job.machine ?? null,
       pin: job.pin ?? null,
       contactLost: job.contact?.lost === true,
-      cancelPending: job.cancel?.state === 'pending',
+      cancelPending,
       // In its machine's line (086): accepted there, not started.
       ...(Number.isSafeInteger(ahead) ? { ahead } : {}),
-    }]
-  })
+    })
+  }
   return { machines, jobs }
 }
 
 // Parse errors from the CLI's private registry may contain file contents. Only return public facts or a fixed error.
-function registeredMachines(root: string) {
+function registeredMachines(root: string, jobs?: readonly StoredPoolJob[]) {
   try {
-    return listMachines(root)
+    return jobs ? listMachinesWithOptions(root, { jobs }) : listMachines(root)
   } catch {
     throw new Unavailable('Could not read the paired workers.')
   }
 }
 
 function destinations(root: string) {
-  return registeredMachines(root).map(({ name, pairingId, link, slots, line, revokedAt, reachable, facts }) => ({
+  return registeredMachines(root, []).map(({ name, pairingId, link, slots, line, revokedAt, reachable, facts }) => ({
     name,
     ...(pairingId ? { pairingId } : {}),
     destination: link?.kind === 'ssh' ? link.destination : null,

@@ -37,6 +37,14 @@ export class ChatImages {
         if (!count) return [];
         offset += count;
       }
+      const after = fstatSync(fd);
+      if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs) return [];
+      // A JSON string equal to "image" must be literal or contain a Unicode escape. Only skip definite misses.
+      if (!bytes.includes('"image"') && !bytes.includes('\\u')) {
+        this.saved = [];
+        this.key = key;
+        return this.saved;
+      }
       const [header, ...lines] = bytes.toString('utf8').split('\n');
       const session = JSON.parse(header);
       if (session.type !== 'session' || session.id !== main.sessionId) return [];
@@ -62,8 +70,6 @@ export class ChatImages {
         leaf = entries.get(leaf.parentId);
         if (!leaf) return [];
       }
-      const after = fstatSync(fd);
-      if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs) return [];
       // Do not keep tool outputs or unrelated image bytes in this cache.
       this.saved = imageMessages(branch.reverse(), visible);
       this.key = key;
@@ -77,14 +83,33 @@ export class ChatImages {
   }
 
   restore(main, messages, visible) {
+    const originals = this.originals(main, visible);
     const restored = [...messages];
-    for (const original of this.originals(main, visible)) {
-      const matches = restored.flatMap((message, index) => identity(message) === identity(original) ? [index] : []);
-      if (matches.length === 1) restored[matches[0]] = original;
-      else if (!matches.length) {
+    if (!originals.length) return restored;
+    const indicesById = new Map();
+    const rebuildIndex = () => {
+      indicesById.clear();
+      for (let i = 0; i < restored.length; i += 1) {
+        const key = identity(restored[i]);
+        let list = indicesById.get(key);
+        if (!list) {
+          list = [];
+          indicesById.set(key, list);
+        }
+        list.push(i);
+      }
+    };
+    rebuildIndex();
+    for (const original of originals) {
+      const key = identity(original);
+      const matches = indicesById.get(key);
+      if (matches?.length === 1) {
+        restored[matches[0]] = original;
+      } else if (!matches?.length) {
         // A model compaction or an omission may have removed the whole message from its context.
         const next = restored.findIndex(message => Number(message.timestamp ?? message.at) > Number(original.timestamp));
         restored.splice(next < 0 ? restored.length : next, 0, original);
+        rebuildIndex();
       }
     }
     return restored;

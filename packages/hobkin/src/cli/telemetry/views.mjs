@@ -54,11 +54,36 @@ function sightings(events) {
  * unknown outside them, since a gap still open has no sighting yet.
  */
 function whereWasTheUser(seen) {
-  const gaps = seen.filter(({ awayMs }) => Number.isFinite(awayMs)).map(event => [timeOf(event) - event.awayMs, timeOf(event)]);
+  const rawGaps = [];
+  for (const event of seen) {
+    if (Number.isFinite(event.awayMs)) {
+      const back = timeOf(event);
+      const left = back - event.awayMs;
+      if (left < back) rawGaps.push([left, back]);
+    }
+  }
+  rawGaps.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const gaps = [];
+  for (const [left, back] of rawGaps) {
+    const last = gaps[gaps.length - 1];
+    if (last && left <= last[1]) {
+      if (back > last[1]) last[1] = back;
+    } else {
+      gaps.push([left, back]);
+    }
+  }
   const from = seen.length ? timeOf(seen[0]) - (seen[0].awayMs ?? 0) : Infinity;
   const to = seen.length ? timeOf(seen.at(-1)) : -Infinity;
   return time => {
-    if (gaps.some(([left, back]) => time >= left && time < back)) return 'away';
+    let lo = 0;
+    let hi = gaps.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const [left, back] = gaps[mid];
+      if (time < left) hi = mid - 1;
+      else if (time >= back) lo = mid + 1;
+      else return 'away';
+    }
     return time >= from && time <= to ? 'on' : 'unknown';
   };
 }
@@ -101,12 +126,41 @@ function firstAnswers(events) {
 }
 
 function questions(events) {
-  const where = whereWasTheUser(sightings(events));
-  const answered = new Map(ofType(events, 'decision_answered').map(event => [event.id, event]));
+  const byType = new Map();
+  for (const event of events) {
+    let list = byType.get(event.type);
+    if (!list) byType.set(event.type, list = []);
+    list.push(event);
+  }
+  const typeOf = type => byType.get(type) ?? [];
+  const presenceEvents = typeOf('presence');
+  const daysWithFirst = new Set();
+  const seen = presenceEvents.filter(event => {
+    const day = presenceDay(timeOf(event));
+    const daysFirst = event.kind === 'first' && !daysWithFirst.has(day);
+    if (daysFirst) daysWithFirst.add(day);
+    return daysFirst || event.awayMs >= AWAY_GAP_MS;
+  });
+  const where = whereWasTheUser(seen);
+  const decisionAnswered = typeOf('decision_answered');
+  const decisionDefaulted = typeOf('decision_defaulted');
+  const decisionFiled = typeOf('decision_filed');
+  const answered = new Map(decisionAnswered.map(event => [event.id, event]));
   // Settled without the user's word: by evidence of it done, or by its pick at its deadline.
-  const settled = new Set(ofType(events, 'action_settled', 'decision_defaulted').map(({ id }) => id));
-  const handed = new Set(ofType(events, 'action_handed').map(({ id }) => id));
-  const answeredFirst = firstAnswers(events);
+  const settled = new Set();
+  for (const event of typeOf('action_settled')) settled.add(event.id);
+  for (const event of decisionDefaulted) settled.add(event.id);
+  const handed = new Set(typeOf('action_handed').map(({ id }) => id));
+  const topicsById = new Map(decisionFiled.map(event => [event.id, topicsOf(event)]));
+  const answeredFirst = new Map();
+  for (const list of [decisionAnswered, decisionDefaulted]) {
+    for (const event of list) {
+      const answeredAt = timeOf(event);
+      for (const topic of topicsById.get(event.id) ?? []) {
+        answeredFirst.set(topic, Math.min(answeredFirst.get(topic) ?? Infinity, answeredAt));
+      }
+    }
+  }
   // A question the main agent asked in Chat is filed only when the user puts it off, so one still open is waiting for later.
   const endOf = ({ id, source }) => {
     if (answered.has(id)) return 'answered';
@@ -114,14 +168,17 @@ function questions(events) {
     if (handed.has(id)) return 'handed';
     return source === 'chat' ? 'later' : 'open';
   };
-  const asked = ofType(events, 'decision_filed').map(event => ({
-    day: localDay(event.at),
-    source: event.source ?? 'unknown',
-    ended: endOf(event),
-    where: where(timeOf(event)),
-    ms: answered.get(event.id)?.ms,
-    repeat: topicsOf(event).some(topic => answeredFirst.get(topic) < timeOf(event)),
-  }));
+  const asked = decisionFiled.map(event => {
+    const atMs = timeOf(event);
+    return {
+      day: localDay(event.at),
+      source: event.source ?? 'unknown',
+      ended: endOf(event),
+      where: where(atMs),
+      ms: answered.get(event.id)?.ms,
+      repeat: topicsOf(event).some(topic => answeredFirst.get(topic) < atMs),
+    };
+  });
   const summary = own => ({
     asked: own.length,
     bySource: tally(own.map(({ source }) => source)),
@@ -129,9 +186,9 @@ function questions(events) {
     whileAway: { ...zeros(WHERE), ...tally(own.map(({ where }) => where)) },
     repeats: own.filter(({ repeat }) => repeat).length,
   });
-  const sheetEnds = ofType(events, 'question_ended');
+  const sheetEnds = typeOf('question_ended');
   // Answered with nothing filed: from an answer of the last 30 days, or by a standing rule (decisions.mjs).
-  const recalled = ofType(events, 'decision_recalled');
+  const recalled = typeOf('decision_recalled');
   const byRule = recalled.filter(({ by }) => by === 'rule').length;
 
   return {
@@ -140,7 +197,7 @@ function questions(events) {
     notAsked: { earlierAnswer: recalled.length - byRule, standingRule: byRule },
     byDay: byDay(asked, summary),
     sheet: {
-      shown: ofType(events, 'question_shown').length,
+      shown: typeOf('question_shown').length,
       ended: { ...zeros(Object.values(SHEET_ENDS)), ...tally(sheetEnds.flatMap(({ how }) => (Object.hasOwn(SHEET_ENDS, how) ? [SHEET_ENDS[how]] : []))) },
       medianAnswerMs: median(sheetEnds.filter(({ how }) => how === 'answered').map(({ ms }) => ms)),
     },
@@ -154,26 +211,49 @@ const DESK_LEVELS = ['P0', 'P1', 'P2', 'P3'];
  * its interruptions, and the digests with the items they carried.
  */
 function desk(events) {
-  const held = ofType(events, 'desk_held');
-  const letThrough = ofType(events, 'desk_posted');
-  const digests = ofType(events, 'digest_posted');
-  const levels = own => ({ ...zeros(DESK_LEVELS), ...tally(own.map(({ level }) => level)) });
-  const digested = own => own.reduce((sum, { items }) => sum + (Number.isFinite(items) ? items : 0), 0);
-  const days = [...new Set([...held, ...letThrough, ...digests].map(({ at }) => localDay(at)))].toSorted();
-  const onDay = (own, day) => own.filter(({ at }) => localDay(at) === day);
+  let held = 0;
+  let interruptionsCount = 0;
+  let digestsCount = 0;
+  let digestedCount = 0;
+  const heldByLevel = zeros(DESK_LEVELS);
+  const interruptionsByLevel = zeros(DESK_LEVELS);
+  const days = new Map();
+  const bucketOf = at => {
+    const day = localDay(at);
+    let bucket = days.get(day);
+    if (!bucket) {
+      bucket = { held: 0, interruptions: 0, digests: 0, digested: 0 };
+      days.set(day, bucket);
+    }
+    return bucket;
+  };
+  for (const event of events) {
+    if (event.type === 'desk_held') {
+      held += 1;
+      heldByLevel[event.level] = (heldByLevel[event.level] ?? 0) + 1;
+      bucketOf(event.at).held += 1;
+    } else if (event.type === 'desk_posted') {
+      interruptionsCount += 1;
+      interruptionsByLevel[event.level] = (interruptionsByLevel[event.level] ?? 0) + 1;
+      bucketOf(event.at).interruptions += 1;
+    } else if (event.type === 'digest_posted') {
+      const items = Number.isFinite(event.items) ? event.items : 0;
+      digestsCount += 1;
+      digestedCount += items;
+      const bucket = bucketOf(event.at);
+      bucket.digests += 1;
+      bucket.digested += items;
+    }
+  }
+  const sortedDays = [...days.keys()].toSorted();
   return {
-    held: held.length,
-    heldByLevel: levels(held),
-    interruptions: letThrough.length,
-    interruptionsByLevel: levels(letThrough),
-    digests: digests.length,
-    digested: digested(digests),
-    byDay: Object.fromEntries(days.map(day => [day, {
-      held: onDay(held, day).length,
-      interruptions: onDay(letThrough, day).length,
-      digests: onDay(digests, day).length,
-      digested: digested(onDay(digests, day)),
-    }])),
+    held,
+    heldByLevel,
+    interruptions: interruptionsCount,
+    interruptionsByLevel,
+    digests: digestsCount,
+    digested: digestedCount,
+    byDay: Object.fromEntries(sortedDays.map(day => [day, days.get(day)])),
   };
 }
 
@@ -223,8 +303,8 @@ function presence(events) {
  * used in that time, leaving out one past its day. A private memory is left out, as everywhere outside the main chat and
  * durable hobkins (057).
  */
-function memory(events, { root, since, now }) {
-  const { memories: shared } = readMemories(root, { private: false, now });
+function memory(_events, { root, since, now, sharedMemories }) {
+  const shared = Array.isArray(sharedMemories) ? sharedMemories : readMemories(root, { private: false, now }).memories;
   const names = new Set(shared.map(({ name }) => name));
   const days = Math.max(1, Math.round((now - since) / DAY_MS));
   const used = readMemoryUse(root, { days, now }).filter(({ name }) => names.has(name));
@@ -264,8 +344,8 @@ export const TELEMETRY_VIEWS = {
   questions: { line: 'questions filed per day by source, how each ended, the median time to answer, whether the user was away when each came, repeats, and those answered without asking', view: questions },
   interruptions: { line: 'Chat notices per day by source and tone, how many were digests and how many came outside them, how many came in each local hour, and what the desk held, let through and digested by level', view: interruptions },
   presence: { line: 'when the user was first on each day, each return after 15 minutes or more away, and the minutes on in each local hour', view: presence },
-  memory: { line: 'which shared memories agents recalled or had in their index, and the ones nobody used', view: memory },
-  autonomy: { line: 'each task class\'s level, clean streak, overrides, undos, and median review minutes, from the local ledger', view: (_events, { root }) => autonomyView(root) },
+  memory: { line: 'which shared memories agents recalled or had in their index, and the ones nobody used', view: memory, needsEvents: false },
+  autonomy: { line: 'each task class\'s level, clean streak, overrides, undos, and median review minutes, from the local ledger', view: (_events, { root }) => autonomyView(root), needsEvents: false },
   outward: { line: 'outward calls agents made per day by kind, verdict and run, and the kinds a guard would have blocked. Nothing is blocked yet', view: outward },
 };
 
@@ -279,11 +359,14 @@ export function telemetryHelp(defaultDays) {
   return `${usage}\n${lines.map(([name, line]) => `  ${name.padEnd(width)}${line}`).join('\n')}\n`;
 }
 
-export function telemetryView(root, name, { days, now = Date.now() }) {
+export function telemetryView(root, name, { days, now = Date.now(), events: preloadedEvents, sharedMemories } = {}) {
   if (!Object.hasOwn(TELEMETRY_VIEWS, name)) throw Error(VIEW_USAGE);
+  const spec = TELEMETRY_VIEWS[name];
   const since = now - days * DAY_MS;
   // A task updated this week can have runs in earlier months.
-  const events = readEvents(root, { since: name === 'tasks' ? 0 : since });
-  const facts = TELEMETRY_VIEWS[name].view(events, { root, since, now });
+  const events = spec.needsEvents === false
+    ? []
+    : (Array.isArray(preloadedEvents) ? preloadedEvents : readEvents(root, { since: name === 'tasks' ? 0 : since }));
+  const facts = spec.view(events, { root, since, now, sharedMemories });
   return { view: name, days, since: new Date(since).toISOString(), ...facts };
 }

@@ -90,7 +90,40 @@ export interface AddedPartsInput {
 export function addedParts(ops: readonly MapOp[], input: AddedPartsInput): { nodes: ReviewNode[]; problems: string[] } {
   const problems: string[] = []
   const nodes: ReviewNode[] = []
+  const hasAddOp = ops.some((op) => op.op === 'add')
+  if (!hasAddOp) return { nodes, problems }
   const taken = new Set(input.nodes.map((node) => node.id))
+  const diffByHeadPath = new Map<string, FileDiff>()
+  const diffByBasePath = new Map<string, FileDiff>()
+  for (const entry of input.diffs) {
+    if (!diffByHeadPath.has(entry.path)) diffByHeadPath.set(entry.path, entry)
+    const basePath = entry.oldPath ?? entry.path
+    if (!diffByBasePath.has(basePath)) diffByBasePath.set(basePath, entry)
+  }
+  const scannedPaths = new Set<string>()
+  const scannedExact = new Map<string, string>()
+  for (const entry of input.scanned) {
+    scannedPaths.add(entry.path)
+    const exactKey = `${entry.path}\0${entry.lines[0]}\0${entry.lines[1]}`
+    if (!scannedExact.has(exactKey)) scannedExact.set(exactKey, entry.symbol)
+  }
+  const nodesByPath = new Map<string, ReviewNode[]>()
+  const trackNode = (node: ReviewNode) => {
+    const list = nodesByPath.get(node.path)
+    if (list) list.push(node)
+    else nodesByPath.set(node.path, [node])
+  }
+  for (const node of input.nodes) trackNode(node)
+  const changedLinesCache = new Map<string, Set<number>>()
+  const changedLinesOf = (file: FileDiff | undefined, path: string, side: 'head' | 'base') => {
+    const key = `${side}\0${path}`
+    let cached = changedLinesCache.get(key)
+    if (!cached) {
+      cached = changedOn(file, side)
+      changedLinesCache.set(key, cached)
+    }
+    return cached
+  }
   for (const [index, op] of ops.entries()) {
     if (op.op !== 'add') continue
     const refuse = (reason: string) => problems.push(refusal(index, op, reason))
@@ -98,15 +131,15 @@ export function addedParts(ops: readonly MapOp[], input: AddedPartsInput): { nod
       refuse(`the id ${op.id} is taken`)
       continue
     }
-    const file = input.diffs.find((entry) => (op.side === 'base' ? (entry.oldPath ?? entry.path) : entry.path) === op.path)
-    const listed = input.scanned.find((entry) => entry.path === op.path && op.side === 'head')
+    const file = op.side === 'base' ? diffByBasePath.get(op.path) : diffByHeadPath.get(op.path)
+    const listed = op.side === 'head' && scannedPaths.has(op.path)
     if (!file && !listed) {
       refuse(`${op.path} is not a file of the change or of the scan`)
       continue
     }
     const [start, end] = op.lines
     const onSide = (node: ReviewNode) => !node.extras.broken && (op.side === 'base' ? node.change === 'removed' : node.change !== 'removed')
-    const inside = [...input.nodes, ...nodes].find((node) => node.path === op.path && onSide(node) && node.lines[0] <= end && start <= node.lines[1])
+    const inside = (nodesByPath.get(op.path) ?? []).find((node) => onSide(node) && node.lines[0] <= end && start <= node.lines[1])
     if (inside) {
       refuse(`its lines are already in the map as \`${inside.id}\``)
       continue
@@ -125,18 +158,18 @@ export function addedParts(ops: readonly MapOp[], input: AddedPartsInput): { nod
       refuse(`a part spans at most ${MOST_ADDED_LINES} lines`)
       continue
     }
-    const changed = [...changedOn(file, op.side)].filter((line) => line >= start && line <= end).sort((a, b) => a - b)
+    const changed = [...changedLinesOf(file, op.path, op.side)].filter((line) => line >= start && line <= end).sort((a, b) => a - b)
     if (!changed.length && op.side === 'base') {
       refuse('nothing in those lines at base was removed: unchanged code is added at head')
       continue
     }
-    const exact = input.scanned.find((entry) => entry.path === op.path && entry.lines[0] === start && entry.lines[1] === end)
-    const symbol = op.symbol ?? exact?.symbol ?? `${op.path}:${start}`
+    const exactSymbol = scannedExact.get(`${op.path}\0${start}\0${end}`)
+    const symbol = op.symbol ?? exactSymbol ?? `${op.path}:${start}`
     const told = op.title || op.what ? { told: { ...(op.title ? { title: op.title } : {}), ...(op.what ? { what: op.what } : {}) } } : {}
     const common = { id: op.id, kind: 'general' as const, symbol, path: op.path, lines: [start, end] as [number, number], entries: [], conditions: [], hosts_condition: false, runs: [], sensitive: [], level: null, critical: false, watch: null, questions: [], ...told }
     taken.add(op.id)
     if (!changed.length) {
-      nodes.push({
+      const addedNode: ReviewNode = {
         ...common,
         change: 'none',
         changed_lines: [],
@@ -148,11 +181,13 @@ export function addedParts(ops: readonly MapOp[], input: AddedPartsInput): { nod
         },
         extras: { context: true },
         findings: [{ rule: 'context', text: `The Reviewer added it for context: ${op.why}.`, by: 'model' }],
-      })
+      }
+      nodes.push(addedNode)
+      trackNode(addedNode)
       continue
     }
     const span = end - start + 1
-    nodes.push({
+    const addedNode: ReviewNode = {
       ...common,
       change: op.side === 'base' ? 'removed' : changed.length >= span ? 'added' : 'modified',
       changed_lines: op.side === 'base' ? [] : changed,
@@ -164,7 +199,9 @@ export function addedParts(ops: readonly MapOp[], input: AddedPartsInput): { nod
       },
       extras: input.runsInRequest(op.path) ? {} : { runsInRequest: false },
       findings: [{ rule: ADDED_BY_REVIEWER, text: `The Reviewer added it to the map: ${op.why}. What calls it and what tests it were not looked for.`, by: 'model' }],
-    })
+    }
+    nodes.push(addedNode)
+    trackNode(addedNode)
   }
   return { nodes, problems }
 }
@@ -229,12 +266,19 @@ export function reshapeMap(input: ReshapeInput): Reshaped {
   const problems: string[] = []
   const nodes = new Map(input.nodes.map((node) => [node.id, structuredClone(node)]))
   const groups: Group[] = input.units.map((unit) => ({ id: unit.id, nodes: [...unit.nodes], ...(unit.buckets ? { buckets: unit.buckets } : {}), fixed: unit.grouping === 'bucket', touched: false }))
+  const groupById = new Map<string, Group>()
+  const groupByNode = new Map<string, Group>()
+  for (const group of groups) {
+    if (!groupById.has(group.id)) groupById.set(group.id, group)
+    for (const id of group.nodes) if (!groupByNode.has(id)) groupByNode.set(id, group)
+  }
+  const zoneIds = new Set((input.zones ?? []).map((zone) => zone.id))
   const words: Reshaped['words'] = {}
   const zones: Reshaped['zones'] = {}
   let order: string[] | null = null
 
-  const groupOf = (id: string) => groups.find((group) => group.nodes.includes(id))
-  const unitById = (id: string) => groups.find((group) => group.id === id)
+  const groupOf = (id: string) => groupByNode.get(id)
+  const unitById = (id: string) => groupById.get(id)
   const visible = (id: string) => {
     const node = nodes.get(id)
     return node && !node.hidden ? node : undefined
@@ -263,6 +307,7 @@ export function reshapeMap(input: ReshapeInput): Reshaped {
       const from = groupOf(id)
       if (from) from.nodes = from.nodes.filter((other) => other !== id)
       target.nodes.push(id)
+      groupByNode.set(id, target)
     }
     target.touched = true
   }
@@ -278,12 +323,15 @@ export function reshapeMap(input: ReshapeInput): Reshaped {
       }
       case 'remove': {
         const node = visible(op.node)
-        const reason = node ? removalRefused(node, groupOf(node.id), input) : `no part ${op.node} in the map`
+        const from = node ? groupOf(node.id) : undefined
+        const reason = node ? removalRefused(node, from, input) : `no part ${op.node} in the map`
         if (reason) refuse(reason)
         else {
           node!.hidden = op.why
-          const from = groupOf(node!.id)
-          if (from) from.nodes = from.nodes.filter((id) => id !== node!.id)
+          if (from) {
+            from.nodes = from.nodes.filter((id) => id !== node!.id)
+            groupByNode.delete(node!.id)
+          }
         }
         break
       }
@@ -304,6 +352,7 @@ export function reshapeMap(input: ReshapeInput): Reshaped {
         else {
           const made: Group = { id: op.id, nodes: [], fixed: false, touched: true }
           groups.push(made)
+          groupById.set(made.id, made)
           place(members, made)
           wordsFor(op.id, op)
         }
@@ -324,14 +373,19 @@ export function reshapeMap(input: ReshapeInput): Reshaped {
         break
       }
       case 'zone': {
-        if (!input.zones?.some((zone) => zone.id === op.zone)) refuse(`no zone ${op.zone} in the map`)
+        if (!zoneIds.has(op.zone)) refuse(`no zone ${op.zone} in the map`)
         else zones[op.zone] = op.name
         break
       }
       case 'order': {
         if ('units' in op) {
-          const known = op.units.filter((id) => unitById(id))
-          if (known.length < op.units.length) refuse(`no unit ${op.units.find((id) => !unitById(id))}; the others are ordered`)
+          const known: string[] = []
+          let missingUnit: string | undefined
+          for (const id of op.units) {
+            if (unitById(id)) known.push(id)
+            else missingUnit ??= id
+          }
+          if (missingUnit !== undefined) refuse(`no unit ${missingUnit}; the others are ordered`)
           order = [...new Set(known)]
           break
         }
@@ -340,9 +394,17 @@ export function reshapeMap(input: ReshapeInput): Reshaped {
           refuse(target ? `${op.unit} is a bucket of files` : `no unit ${op.unit}`)
           break
         }
-        const first = [...new Set(op.nodes)].filter((id) => target.nodes.includes(id))
-        if (first.length < new Set(op.nodes).size) refuse(`${op.unit} does not hold ${op.nodes.find((id) => !target.nodes.includes(id))}; its other parts are ordered`)
-        target.nodes = [...first, ...target.nodes.filter((id) => !first.includes(id))]
+        const targetSet = new Set(target.nodes)
+        const requested = [...new Set(op.nodes)]
+        const first: string[] = []
+        let missingNode: string | undefined
+        for (const id of requested) {
+          if (targetSet.has(id)) first.push(id)
+          else missingNode ??= id
+        }
+        if (missingNode !== undefined) refuse(`${op.unit} does not hold ${missingNode}; its other parts are ordered`)
+        const firstSet = new Set(first)
+        target.nodes = [...first, ...target.nodes.filter((id) => !firstSet.has(id))]
         target.touched = true
         break
       }
@@ -350,8 +412,9 @@ export function reshapeMap(input: ReshapeInput): Reshaped {
   }
 
   const shown = groups.map((group) => ({ ...group, nodes: group.nodes.filter((id) => visible(id)) }))
+  const shownById = new Map(shown.map((group) => [group.id, group]))
   const touched = shown.filter((group) => group.touched && group.nodes.length)
-  const walk = (order ?? []).map((id) => shown.find((group) => group.id === id)!).filter((group) => group.nodes.length || group.buckets?.length)
+  const walk = (order ?? []).map((id) => shownById.get(id)!).filter((group) => group.nodes.length || group.buckets?.length)
   return {
     nodes: input.nodes.map((node) => nodes.get(node.id)!),
     layout: touched.length || walk.length ? { groups: touched.map((group) => group.nodes), order: walk.map(unitKey) } : null,

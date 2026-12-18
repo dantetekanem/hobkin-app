@@ -75,21 +75,49 @@ const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`)
  * Changes the nodes in place.
  */
 export function applyModelChecks(nodes: ReviewNode[], checks: readonly ModelCheck[], known: readonly string[] = []): void {
-  const paths = [...known, ...nodes.map((node) => node.path), ...checks.map((check) => check.spec)]
+  const pathSet = new Set<string>(known)
+  for (const node of nodes) pathSet.add(node.path)
+  const ownByPath = new Map<string, ModelCheck>()
+  const checksByModeledPath = new Map<string, ModelCheck[]>()
+  for (const check of checks) {
+    pathSet.add(check.spec)
+    if (!ownByPath.has(check.spec)) ownByPath.set(check.spec, check)
+    const cfg = check.spec.replace(/\.tla$/, '.cfg')
+    if (!ownByPath.has(cfg)) ownByPath.set(cfg, check)
+    for (const modelPath of new Set(check.models)) {
+      const list = checksByModeledPath.get(modelPath)
+      if (list) list.push(check)
+      else checksByModeledPath.set(modelPath, [check])
+    }
+  }
+  const modeledSentenceByCheck = new Map<ModelCheck, string>()
+  const modeledSentence = (check: ModelCheck): string => {
+    let cached = modeledSentenceByCheck.get(check)
+    if (cached === undefined) {
+      cached = sentence(modeledWords(check))
+      modeledSentenceByCheck.set(check, cached)
+    }
+    return cached
+  }
   for (const node of nodes) {
-    const own = checks.find((check) => node.path === check.spec || node.path === check.spec.replace(/\.tla$/, '.cfg'))
+    const own = ownByPath.get(node.path)
     // A model or its config with no check at this commit, as for a pull request: it needs one that passes.
-    if (!own && isModelFile(node.path, paths)) node.extras.model = { result: 'unchecked', said: 'Its model check was not run at this commit, and it needs to pass' }
+    if (!own && isModelFile(node.path, pathSet)) node.extras.model = { result: 'unchecked', said: 'Its model check was not run at this commit, and it needs to pass' }
     if (own) {
       node.extras.model = modelOf(own)
       // TLC, not a test, decides a model: a check that holds or breaks is its proof.
       if (own.result === 'violated' || holdsAsEvidence(own)) node.facts.proof = { value: 'not-applicable', evidence: `a TLA+ model, checked by TLC at this commit in hobkin's run ${own.run}` }
     }
-    const modeling = checks.filter((check) => check !== own && check.models.includes(node.path))
+    const candidates = checksByModeledPath.get(node.path)
+    if (!candidates) continue
+    const modeling = own ? candidates.filter((check) => check !== own) : candidates
     if (!modeling.length) continue
-    node.extras.modeledBy = modeling.map((check) => sentence(modeledWords(check))).join(' ').replace(/\.$/, '')
-    for (const check of modeling.filter((entry) => entry.result === 'violated')) {
-      node.findings.push({ rule: 'model-violated', text: sentence(modeledWords(check)), by: 'proof' })
+    const sentences = modeling.map(modeledSentence)
+    node.extras.modeledBy = sentences.join(' ').replace(/\.$/, '')
+    for (let i = 0; i < modeling.length; i += 1) {
+      if (modeling[i]!.result === 'violated') {
+        node.findings.push({ rule: 'model-violated', text: sentences[i]!, by: 'proof' })
+      }
     }
   }
 }

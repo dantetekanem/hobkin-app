@@ -137,27 +137,66 @@ interface Named {
   title?: unknown
 }
 
+function titleIndex(rows: unknown): Map<string, string | undefined> | null {
+  if (!Array.isArray(rows) || !rows.length) return null
+  const map = new Map<string, string | undefined>()
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i] as Named | null | undefined
+    if (typeof row?.id === 'string' && !map.has(row.id)) {
+      const title = typeof row.title === 'string' && row.title.trim() ? row.title.slice(0, OWNER_TITLE_MAX) : undefined
+      map.set(row.id, title)
+    }
+  }
+  return map
+}
+
 /** An owner's name as the window shows it: "hobkin" for the main chat, a durable hobkin's name, a run's title. */
-function ownerTitleOf(schedule: AgentSchedule, runs: unknown, hobkins: unknown): string | undefined {
+function ownerTitleOf(
+  schedule: AgentSchedule,
+  runsIndex: Map<string, string | undefined> | null,
+  hobkinsIndex: Map<string, string | undefined> | null,
+): string | undefined {
   const owner = schedule.owner
   if (!owner) return undefined
   if (owner.kind === 'main') return 'hobkin'
-
-  const rows = owner.kind === 'hobkin' ? hobkins : runs
-  if (!Array.isArray(rows) || !owner.id) return undefined
-
-  const title = (rows as Named[]).find((row) => row?.id === owner.id)?.title
-  if (typeof title !== 'string' || !title.trim()) return undefined
-  return title.slice(0, OWNER_TITLE_MAX)
+  if (!owner.id) return undefined
+  return (owner.kind === 'hobkin' ? hobkinsIndex : runsIndex)?.get(owner.id)
 }
 
 /** The rows with an owner's name where the runtime gave none. */
-function withOwnerTitles(list: AgentSchedule[], runs: unknown, hobkins: unknown): AgentSchedule[] {
-  return list.map((schedule) => {
+function withOwnerTitles(
+  list: AgentSchedule[],
+  runs: unknown,
+  hobkins: unknown,
+): { list: AgentSchedule[]; needsRuns: boolean; needsHobkins: boolean } {
+  let needsRuns = false
+  let needsHobkins = false
+  let needsMain = false
+  for (let i = 0; i < list.length; i++) {
+    const schedule = list[i]!
+    if (schedule.ownerTitle !== undefined || !schedule.owner) continue
+    if (schedule.owner.kind === 'main') needsMain = true
+    else if (schedule.owner.kind === 'hobkin') needsHobkins = true
+    else needsRuns = true
+  }
+  if (!needsMain && !needsRuns && !needsHobkins) return { list, needsRuns: false, needsHobkins: false }
+  const runsIndex = needsRuns ? titleIndex(runs) : null
+  const hobkinsIndex = needsHobkins ? titleIndex(hobkins) : null
+  const wired = list.map((schedule) => {
     if (schedule.ownerTitle !== undefined) return schedule
-    const ownerTitle = ownerTitleOf(schedule, runs, hobkins)
+    const ownerTitle = ownerTitleOf(schedule, runsIndex, hobkinsIndex)
     return ownerTitle ? { ...schedule, ownerTitle } : schedule
   })
+  return { list: wired, needsRuns, needsHobkins }
+}
+
+function sameOwnerTitles(left: AgentSchedule[] | undefined, right: AgentSchedule[] | undefined): boolean {
+  if (left === right) return true
+  if (!left || !right || left.length !== right.length) return false
+  for (let i = 0; i < left.length; i++) {
+    if (left[i]!.ownerTitle !== right[i]!.ownerTitle) return false
+  }
+  return true
 }
 
 /** Every key of a snapshot but its schedules, without reading them. */
@@ -172,7 +211,15 @@ function withoutSchedules<Snapshot extends object>(snapshot: Snapshot): Snapshot
  * the window is not sent it again.
  */
 export class AgentScheduleReader {
-  private made: { from: unknown; runs: unknown; hobkins: unknown; list: AgentSchedule[] | undefined } | null = null
+  private made: {
+    from: unknown
+    runs: unknown
+    hobkins: unknown
+    base: AgentSchedule[] | undefined
+    list: AgentSchedule[] | undefined
+    needsRuns: boolean
+    needsHobkins: boolean
+  } | null = null
 
   /** The schedules of this snapshot, or nothing when it has none or they cannot be read. */
   read(snapshot: object | null | undefined): AgentSchedule[] | undefined {
@@ -180,12 +227,36 @@ export class AgentScheduleReader {
     try {
       const { agentSchedules: from, runs, hobkins } = snapshot as { agentSchedules?: unknown; runs?: unknown; hobkins?: unknown }
       const made = this.made
-      if (made && made.from === from && made.runs === runs && made.hobkins === hobkins) return made.list
+      if (made && made.from === from) {
+        const runsSame = !made.needsRuns || made.runs === runs
+        const hobkinsSame = !made.needsHobkins || made.hobkins === hobkins
+        if (runsSame && hobkinsSame) return made.list
+        const resolved = made.base ? withOwnerTitles(made.base, runs, hobkins) : undefined
+        const list = resolved ? (sameOwnerTitles(made.list, resolved.list) ? made.list : resolved.list) : undefined
+        this.made = {
+          from,
+          runs,
+          hobkins,
+          base: made.base,
+          list,
+          needsRuns: resolved?.needsRuns ?? false,
+          needsHobkins: resolved?.needsHobkins ?? false,
+        }
+        return list
+      }
 
       const read = readAgentSchedules(from)
-      const list = read && withOwnerTitles(read, runs, hobkins)
-      this.made = { from, runs, hobkins, list }
-      return list
+      const resolved = read ? withOwnerTitles(read, runs, hobkins) : undefined
+      this.made = {
+        from,
+        runs,
+        hobkins,
+        base: read,
+        list: resolved?.list,
+        needsRuns: resolved?.needsRuns ?? false,
+        needsHobkins: resolved?.needsHobkins ?? false,
+      }
+      return resolved?.list
     } catch {
       return undefined
     }

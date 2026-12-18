@@ -1,7 +1,7 @@
 import { learningEnabled, setLearning } from '../config.mjs';
 import { resolveDataRoot } from '../migration/admission.mjs';
 import { evidenceText, lessonLine, MAX_TOKENS, renderLessons, requestTokens } from './lessons.mjs';
-import { appendAction, learningState, readActions, readState } from './store.mjs';
+import { appendAction, learningState, learningStateWithActions, readActions, readState } from './store.mjs';
 
 const USAGE = 'Usage: hobkin learning [on | off | clear <id> | clear all | answer <id> yes|later|no | cover <id> "evidence"]';
 const ANSWERS = ['yes', 'later', 'no'];
@@ -28,9 +28,9 @@ function standing(root, injected, judged) {
 
 /** For a person. Every lesson shows the line agents get, what it rests on and the ID that removes it. */
 export function learningView(root) {
-  const { lessons, proposals } = learningState(root);
+  const { judged, lessons, proposals } = learningState(root);
   const injected = renderLessons(lessons);
-  const lines = [standing(root, injected, readState(root).judged)];
+  const lines = [standing(root, injected, judged)];
   if (lessons.length) lines.push('', ...lessonRows(lessons, injected));
   if (proposals.length) {
     lines.push('', 'Proposals, told in Chat one a day:', '');
@@ -57,10 +57,11 @@ function clear(root, target) {
 /** A yes or a no is the last word. Later only puts the question off, so the answer given when it comes back counts. */
 function answer(root, id, choice, now) {
   if (!ANSWERS.includes(choice)) throw Error(USAGE);
-  const earlier = readActions(root).answers.find(item => item.id === id && item.answer !== 'later');
+  const actions = readActions(root);
+  const earlier = actions.answers.find(item => item.id === id && item.answer !== 'later');
   if (earlier) return { id, answer: earlier.answer };
 
-  const proposal = learningState(root).proposals.find(item => item.id === id);
+  const proposal = learningStateWithActions(root, actions).state.proposals.find(item => item.id === id);
   if (!proposal) throw Error(`No proposal has the ID ${id}. Run hobkin learning to see them.`);
   const { scope, kind, definition } = proposal;
   const repo = choice === 'no' ? repoOf(scope) : null;

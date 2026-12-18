@@ -99,8 +99,7 @@ export class VoiceSettingsFile {
     }
   }
 
-  readView(detectedSource: VoiceKeySource | null): VoiceConfigView {
-    const raw = this.readRaw()
+  viewOf(raw: StoredVoiceConfig, detectedSource: VoiceKeySource | null): VoiceConfigView {
     // Default ON if the user already has a key configured (e.g. ~/.zshrc or env), OFF on a brand-new setup until enabled.
     const enabled = raw.enabled ?? detectedSource !== null
     return {
@@ -116,7 +115,16 @@ export class VoiceSettingsFile {
     }
   }
 
-  save(change: VoiceConfigChange, detectSource: () => VoiceKeySource | null): VoiceConfigView {
+  readView(detectedSource: VoiceKeySource | null): VoiceConfigView {
+    return this.viewOf(this.readRaw(), detectedSource)
+  }
+
+  readViewWithSource(detectSource: (raw: StoredVoiceConfig) => VoiceKeySource | null): VoiceConfigView {
+    const raw = this.readRaw()
+    return this.viewOf(raw, detectSource(raw))
+  }
+
+  save(change: VoiceConfigChange, detectSource: (raw?: StoredVoiceConfig) => VoiceKeySource | null): VoiceConfigView {
     const current = this.readRaw()
     const next: StoredVoiceConfig = { ...current }
 
@@ -160,6 +168,6 @@ export class VoiceSettingsFile {
     }
     renameSync(temp, file)
 
-    return this.readView(detectSource())
+    return this.viewOf(next, detectSource(next))
   }
 }

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadConfig, updateConfig } from './config.mjs';
+import { readVersioned } from './file-version.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
 import { fixedParts } from './report-editor.mjs';
 import { deletedReportIds, readerText, readShortReport, saveShortReport } from './reports.mjs';
@@ -33,11 +34,20 @@ const longerThan = (text, words) => {
   return false;
 };
 
+const shortReportsCache = new Map();
+
+export function shortReportsFrom(config) {
+  const { enabled, since } = config?.shortReports ?? {};
+  if (enabled === true && typeof since === 'string' && Number.isFinite(Date.parse(since))) return { on: true, since };
+  return { on: false, since: null };
+}
+
 /** The switch as it stands, read each time from config.json. A home that never set it, or a config that cannot be read, has it off. */
 export function readShortReports(root) {
   try {
-    const { enabled, since } = loadConfig(root).shortReports ?? {};
-    if (enabled === true && typeof since === 'string' && Number.isFinite(Date.parse(since))) return { on: true, since };
+    const file = join(resolveDataRoot(root), 'config.json');
+    const cached = readVersioned(shortReportsCache, file, () => shortReportsFrom(loadConfig(root)), 64);
+    return { on: cached.on, since: cached.since };
   } catch {
     // Unreadable just now: off, and the next pass reads it again.
   }
@@ -49,7 +59,7 @@ export function setShortReports(root, on, now = Date.now(), guard) {
   if (typeof on !== 'boolean') throw Error('Short reports are on or off.');
   updateConfig(root, config => {
     guard?.();
-    const before = readShortReports(root);
+    const before = shortReportsFrom(config);
     const shortReports = on ? { enabled: true, since: before.on ? before.since : new Date(now).toISOString() } : { enabled: false };
     return { ...config, shortReports };
   });

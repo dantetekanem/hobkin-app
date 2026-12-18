@@ -114,7 +114,7 @@ export async function runHostRoutineTiming(requestedRoot, args, { now = new Date
       status = 'saved';
     }
   }
-  const inventory = await readRoutineInventory(root, { now });
+  const inventory = await readRoutineInventory(root, { now, id: parsed.id, includeReports: false });
   const row = inventory.routines.find(row => row.id === parsed.id);
   // Preview calendar slots without admitting or dispatching anything, even for a disabled definition.
   const forecast = [];

@@ -83,6 +83,7 @@ export async function piMcpSource({ agentDir, cwd }: { agentDir: string; cwd: st
       const { runtime, credentials } = await connectionRuntime()
       if (signal.aborted) return { state: 'disconnected', tools: [], error: null }
       let done = false
+      const latest: { snapshot: PiMcpCheck | null; tools: PiMcpTool[] | null } = { snapshot: null, tools: null }
       const connection = new runtime.McpServerConnection({
         entry: { name: server.name, config: server.config, source: path, scope: 'global' },
         cwd,
@@ -91,20 +92,33 @@ export async function piMcpSource({ agentDir, cwd }: { agentDir: string; cwd: st
         onTools: () => {},
         // Closing says "closed", which is not where the server got to, so nothing is passed on once the check is done.
         onChange: (changed) => {
-          if (!done) progress(snapshot(changed))
+          if (done) return
+          latest.tools = changed.tools
+          latest.snapshot = snapshot(changed)
+          progress(latest.snapshot)
         },
       })
-      const stop = () => void connection.close()
+      let closing: Promise<void> | undefined
+      const close = () => (closing ??= connection.close())
+      const stop = () => {
+        close().catch(() => {})
+      }
       signal.addEventListener('abort', stop, { once: true })
       try {
         await connection.getClient()
       } catch {
         // The connection keeps its state and Pi's message.
       }
-      const found = snapshot(connection)
       done = true
+      const found =
+        latest.snapshot &&
+        latest.snapshot.state === connection.state &&
+        latest.snapshot.error === (connection.state === 'connected' ? null : (connection.error ?? null)) &&
+        latest.tools === connection.tools
+          ? latest.snapshot
+          : snapshot(connection)
       signal.removeEventListener('abort', stop)
-      await connection.close()
+      await close()
       return found
     },
     setEnabled: (name, on) => config.updateMcpServerConfig(path, name, { enabled: on }),

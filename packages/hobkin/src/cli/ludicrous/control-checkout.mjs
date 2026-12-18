@@ -26,15 +26,24 @@ export const controlGit = (folder, ...args) => gitAt(folder, ['-c', 'core.untrac
   env: { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
 }).trimEnd();
 
-export function projectCheckout(root, slug) {
-  const project = readProject(root, slug);
+export function projectCheckout(root, slug, { project: preloadedProject, withTip = false } = {}) {
+  const project = preloadedProject ?? readProject(root, slug);
   need(project?.state === 'chosen' && !isGoal(project) && typeof project.path === 'string' && isAbsolute(project.path), 'unavailable');
   const folder = realpathSync(project.path), data = realpathSync(root);
   need(resolveDataRoot(data) === data && !contains(data, folder) && !contains(folder, data) && !contains(folder, homedir()), 'unavailable');
-  const [inside, top, gitDir, common] = controlGit(folder, 'rev-parse', '--is-inside-work-tree', '--path-format=absolute', '--show-toplevel', '--absolute-git-dir', '--git-common-dir').split('\n');
+  const args = ['rev-parse', '--is-inside-work-tree', '--path-format=absolute', '--show-toplevel', '--absolute-git-dir', '--git-common-dir'];
+  if (withTip) args.push('HEAD^{commit}', '--symbolic-full-name', 'HEAD');
+  const lines = controlGit(folder, ...args).split('\n');
+  const [inside, top, gitDir, common] = lines;
   need(inside === 'true' && realpathSync(top) === folder && gitDir && common, 'unavailable');
+  let tip;
+  if (withTip) {
+    const [head = '', branch = ''] = lines.slice(4);
+    need(branch.startsWith('refs/heads/') && REVISION.test(head), 'unavailable');
+    tip = { branch: branch.slice(11), head };
+  }
   const identity = fingerprint([dir(data), project.slug, project.at, project.path, dir(folder), dir(gitDir), dir(common)]);
-  return { project, folder, gitDir, identity };
+  return withTip ? { project, folder, gitDir, identity, tip } : { project, folder, gitDir, identity };
 }
 
 /** Verification must fail closed: an unreadable/replaced repository, hidden index changes or failed Git command is not a clean tree. */
@@ -48,8 +57,7 @@ export function requireClean({ folder, gitDir }) {
 }
 
 export function checkoutTip(folder) {
-  const branch = controlGit(folder, 'symbolic-ref', '-q', 'HEAD');
-  const head = controlGit(folder, 'rev-parse', '--verify', 'HEAD^{commit}');
+  const [head = '', branch = ''] = controlGit(folder, 'rev-parse', 'HEAD^{commit}', '--symbolic-full-name', 'HEAD').split('\n');
   need(branch.startsWith('refs/heads/') && REVISION.test(head), 'unavailable');
   return { branch: branch.slice(11), head };
 }
@@ -84,18 +92,20 @@ export function runFields(run) {
 }
 
 /** A durable stage grant is not the host's ticket. Recovery uses this exact worktree/branch lineage, run and worker; never another runner. */
-export function assertControlRun(root, run, { retryPlan = false } = {}) {
+export function assertControlRun(root, run, { retryPlan = false, observed } = {}) {
   const grant = run.control;
   if (grant === undefined) return;
   try {
     need(grant?.version === 1 && grant.fields === runFields(run) && REVISION.test(grant.revision));
     need(grant.stage === 'plan' ? run.approved === false && !run.workerGrant && ['planning', 'plan-ready', 'stopped'].includes(run.phase) && run.step !== 'answers'
       : grant.stage === 'build' && run.planned === true && run.approved === true && (run.phase !== 'planning' || run.step === 'answers'));
-    const { project, folder, identity } = projectCheckout(root, run.slug);
+    const source = observed?.source ?? projectCheckout(root, run.slug, { withTip: true });
+    const { project, folder, identity } = source;
     const held = project.ludicrous?.run;
     need((held === run.id || !held && retryPlan && run.phase === 'stopped' && run.planned === false) && realpathSync(run.folder) === folder && identity === grant.source);
-    const tip = checkoutTip(folder);
-    need(tip.branch === run.branch && originOf(folder).destination === grant.destination);
+    const tip = observed?.tip ?? source.tip ?? checkoutTip(folder);
+    const origin = observed?.origin ?? originOf(folder);
+    need(tip.branch === run.branch && origin.destination === grant.destination);
     if (tip.head !== grant.revision) controlGit(folder, 'merge-base', '--is-ancestor', grant.revision, tip.head);
   } catch { refuse(); }
 }

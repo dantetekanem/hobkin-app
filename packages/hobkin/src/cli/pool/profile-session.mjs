@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, openSync, readSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { clampThinkingLevel } from '@earendil-works/pi-ai';
@@ -44,12 +44,35 @@ async function setupOf(workspace, job) {
   return { system, writable: null };
 }
 
+function readFirstLine(file) {
+  const fd = openSync(file, 'r');
+  try {
+    const chunks = [];
+    const chunkSize = 64 * 1024;
+    for (;;) {
+      const buf = Buffer.allocUnsafe(chunkSize);
+      const read = readSync(fd, buf, 0, chunkSize, null);
+      if (read <= 0) break;
+      const slice = buf.subarray(0, read);
+      const nl = slice.indexOf(10);
+      if (nl >= 0) {
+        chunks.push(slice.subarray(0, nl));
+        break;
+      }
+      chunks.push(slice);
+    }
+    return (chunks.length === 1 ? chunks[0] : Buffer.concat(chunks)).toString('utf8');
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function sessionFor(file, cwd, continuation, previousId) {
   if (continuation) {
     const info = lstatSync(file, { throwIfNoEntry: false });
     if (!previousId || !info?.isFile() || !info.size || info.nlink !== 1) throw Error('The preceding worker session is unavailable; no replacement was started.');
     // Pi can initialize a new session at a missing/empty file or override a header cwd; refuse before opening instead.
-    const first = readFileSync(file, 'utf8').split('\n', 1)[0];
+    const first = readFirstLine(file);
     const header = JSON.parse(first);
     if (header.type !== 'session' || header.id !== previousId || header.cwd !== cwd) throw Error('The worker session identity or working directory has changed.');
   } else if (existsSync(file)) throw Error('A new worker session cannot overwrite an existing one.');

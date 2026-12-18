@@ -7,7 +7,7 @@ import { loadConfig, updateConfig } from './config.mjs';
 import { cadences, efforts, loadSchedules, routinesFolder } from './schedules.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
 import { assertTier, reviewTiers, tierBinding, tierNames, validateReview, validateSlots } from './tiers.mjs';
-import { reconcileTeamsTiers, slotReports, teamsProjectionReports, teamsProjectionVersion, teamsSettingsFile, teamsTiers, teamsTiersOf } from './teams-tiers.mjs';
+import { readTeamsSettingsSnapshot, reconcileTeamsTiers, slotReports, teamsProjectionReports, teamsProjectionVersion, teamsSettingsFile, teamsTiers, teamsTiersOf } from './teams-tiers.mjs';
 
 // A tier is a scope of its own, by its name. `all` is the chat, the checks and the routines, as it always was.
 const scopes = ['main', 'background', 'routines', 'all', ...tierNames];
@@ -27,7 +27,8 @@ function inspect(root, scope, scheduleId) {
   let schedules = [];
   if (targets.routines) {
     const loaded = loadSchedules(root);
-    const dirs = cadences.map(cadence => join(routinesFolder(root), cadence));
+    const base = routinesFolder(root);
+    const dirs = cadences.map(cadence => join(base, cadence));
     const errors = loaded.errors.filter(item => dirs.some(dir => item.path === dir || item.path.startsWith(`${dir}${sep}`)));
     if (errors.length) throw Error(`Cannot update routines with invalid native bindings: ${errors.map(item => item.path).join(', ')}`);
     schedules = loaded.schedules.filter(item => item.cadence !== 'compatibility'
@@ -185,8 +186,8 @@ export async function updateSettings(root, request, { modelRuntime, applyCurrent
   return { scope, persisted: { status: 'complete', settings: safeSnapshot(root, scope, scheduleId), completed }, activeRuntime, unchangedScopes: scopesFor(state.targets) };
 }
 /** The tiers as a settings window shows them: the chat's own model, every tier as it runs now, and the tier of each review role. */
-function tierSettings(config, teamsHome, writeProblem, agySupported) {
-  return { main: { model: config.main.model, effort: config.main.effort }, tiers: tiersOf(config), review: reviewTiers(config), slots: slotReports(config, teamsHome, writeProblem, agySupported) };
+function tierSettings(config, teamsHome, writeProblem, agySupported, currentTeams) {
+  return { main: { model: config.main.model, effort: config.main.effort }, tiers: tiersOf(config), review: reviewTiers(config), slots: slotReports(config, teamsHome, writeProblem, agySupported, currentTeams) };
 }
 
 export function readTiers(root, teamsHome, writeProblem, agySupported) {
@@ -199,8 +200,9 @@ export function readGuardedTiers(root, teamsHome, writeProblem, agySupported) {
   const beforeConfig = fileVersion(join(root, 'config.json'));
   const beforeTeams = teamsProjectionVersion(teamsHome);
   const config = loadConfig(root);
-  const tiers = tierSettings(config, teamsHome, writeProblem, agySupported);
-  const projection = teamsProjectionReports(config, teamsHome);
+  const currentTeams = teamsHome ? readTeamsSettingsSnapshot(teamsHome) : undefined;
+  const tiers = tierSettings(config, teamsHome, writeProblem, agySupported, currentTeams);
+  const projection = teamsProjectionReports(config, teamsHome, currentTeams);
   const afterConfig = fileVersion(join(root, 'config.json'));
   const afterTeams = teamsProjectionVersion(teamsHome);
   if (!beforeConfig || beforeConfig !== afterConfig || beforeTeams !== afterTeams) throw Error('stale-teams-routing');

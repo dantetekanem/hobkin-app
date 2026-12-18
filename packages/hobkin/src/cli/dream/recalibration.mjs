@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { fileActionItem, openDecisions } from '../decisions.mjs';
 import { learnQuietHours, userDay } from '../desk.mjs';
 import { readEvents } from '../events.mjs';
+import { readVersioned } from '../file-version.mjs';
 import { secretKind } from '../memories.mjs';
 import { isPresent } from '../pending.mjs';
 import { writePrivate } from '../reports.mjs';
@@ -33,19 +34,23 @@ function clockMinutes(value) {
   return match ? Number(match[1]) * 60 + Number(match[2]) : null;
 }
 
+const quietHoursCache = new Map();
+
 /** Reads optional `soundQuietHours` from `<home>/ui-settings.json` so recalibration respects user quiet hours. */
 export function readConfiguredQuietHours(root) {
   try {
     const file = join(root, 'ui-settings.json');
-    const stat = lstatSync(file, { throwIfNoEntry: false });
-    if (!stat?.isFile() || stat.size > 65536) return null;
-    const raw = JSON.parse(readFileSync(file, 'utf8'));
-    const qh = raw?.soundQuietHours;
-    if (!qh || qh.enabled !== true) return null;
-    const start = clockMinutes(qh.start);
-    const end = clockMinutes(qh.end);
-    if (start === null || end === null || start === end) return null;
-    return { start, end };
+    return readVersioned(quietHoursCache, file, () => {
+      const stat = lstatSync(file, { throwIfNoEntry: false });
+      if (!stat?.isFile() || stat.size > 65536) return null;
+      const raw = JSON.parse(readFileSync(file, 'utf8'));
+      const qh = raw?.soundQuietHours;
+      if (!qh || qh.enabled !== true) return null;
+      const start = clockMinutes(qh.start);
+      const end = clockMinutes(qh.end);
+      if (start === null || end === null || start === end) return null;
+      return { start, end };
+    }, 16);
   } catch {
     return null;
   }
@@ -199,10 +204,11 @@ export function canDeliverRecalibration(root, app, pending, { now = Date.now(), 
     if (configured && inClockWindow(now, configured)) return false;
     return true;
   }
-  if (isInQuietWindow(root, now)) return false;
   // Without explicit presence data, avoid waking before 07:00 or after 21:00 local time.
   const hour = new Date(now).getHours();
-  return hour >= 7 && hour < 21;
+  if (hour < 7 || hour >= 21) return false;
+  if (isInQuietWindow(root, now)) return false;
+  return true;
 }
 
 /**

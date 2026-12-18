@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicJson } from './config.mjs';
+import { copyJson } from './file-version.mjs';
 import { executeShell } from './shell.mjs';
 import { TURN_TOKEN } from './hobkin-tell.mjs';
 import { forgetRuns, keepRun, runsOf, scheduleRunsView } from './agent-schedule-runs.mjs';
@@ -29,7 +30,8 @@ const NO_SUCH = 'There is no schedule with that id.';
 const NOT_YOURS = 'There is no schedule of yours with that id. List yours with action list.';
 const ENDED = 'That schedule has already ended.';
 
-const copy = value => JSON.parse(JSON.stringify(value));
+const copy = value => copyJson(value);
+const ownerKey = owner => `${owner?.kind ?? ''}:${owner?.id ?? ''}`;
 const iso = time => new Date(time).toISOString();
 
 /** The store as the home holds it. A missing or unreadable one is empty, so a home that never scheduled reads as none. */
@@ -100,10 +102,14 @@ export class AgentScheduleRunner {
   save() {
     const now = this.now();
     // An ended schedule shows for an hour and leaves the store a day after it ended, its runs with it.
-    const stays = schedule => isLive(schedule) || now - Date.parse(schedule.endedAt) < KEPT_AFTER_END_MS;
-    const gone = this.schedules.filter(schedule => !stays(schedule));
-    if (gone.length) forgetRuns(this.root, gone.map(schedule => schedule.id));
-    this.schedules = this.schedules.filter(stays);
+    const kept = [];
+    const goneIds = [];
+    for (const schedule of this.schedules) {
+      if (isLive(schedule) || now - Date.parse(schedule.endedAt) < KEPT_AFTER_END_MS) kept.push(schedule);
+      else goneIds.push(schedule.id);
+    }
+    if (goneIds.length) forgetRuns(this.root, goneIds);
+    this.schedules = kept;
     try {
       if (this.schedules.length || this.pending.length || existsSync(join(this.root, STORE))) {
         atomicJson(join(this.root, STORE), { version: 1, schedules: this.schedules, wakes: this.pending });
@@ -138,7 +144,14 @@ export class AgentScheduleRunner {
   }
 
   /** The wakes waiting for one owner, oldest first. */
-  wakesFor(owner) { return this.wakes().filter(wake => sameOwner(wake.owner, owner)); }
+  wakesFor(owner) {
+    if (!this.pending.length) return [];
+    const matched = [];
+    for (const wake of this.pending) {
+      if (sameOwner(wake.owner, owner)) matched.push(copy(wake));
+    }
+    return matched;
+  }
 
   /** Makes one for `owner`, its command run in `cwd`. Answers it as the agent reads it, or throws the refusal. */
   make(owner, cwd, asked) {
@@ -225,7 +238,7 @@ export class AgentScheduleRunner {
   }
 
   /** Every live schedule of an owner that ended ends with it, quietly: nobody is left to tell. */
-  endOwner(owner, why) {
+  endOwnerQuiet(owner, why) {
     const theirs = this.schedules.filter(schedule => isLive(schedule) && sameOwner(schedule.owner, owner));
     for (const schedule of theirs) {
       this.end(schedule, 'cancelled', why, 'owner');
@@ -233,7 +246,12 @@ export class AgentScheduleRunner {
     }
     const before = this.pending.length;
     this.pending = this.pending.filter(wake => !sameOwner(wake.owner, owner));
-    if (theirs.length || before !== this.pending.length) this.save();
+    return theirs.length > 0 || before !== this.pending.length;
+  }
+
+  /** Every live schedule of an owner that ended ends with it, quietly: nobody is left to tell. */
+  endOwner(owner, why) {
+    if (this.endOwnerQuiet(owner, why)) this.save();
   }
 
   /**
@@ -287,17 +305,28 @@ export class AgentScheduleRunner {
     if (this.closed) return;
     const now = this.now();
     let changed = false;
+    const aliveCache = alive ? new Map() : null;
+    const isOwnerAlive = owner => {
+      const key = ownerKey(owner);
+      if (aliveCache.has(key)) return aliveCache.get(key);
+      const result = alive(owner) !== false;
+      aliveCache.set(key, result);
+      return result;
+    };
+    const deadOwners = new Set();
     for (const schedule of this.schedules.filter(isLive)) {
-      if (alive && alive(schedule.owner) === false) {
-        this.endOwner(schedule.owner, 'its agent ended');
-        changed = true;
+      const key = ownerKey(schedule.owner);
+      if (deadOwners.has(key)) continue;
+      if (aliveCache && !isOwnerAlive(schedule.owner)) {
+        deadOwners.add(key);
+        if (this.endOwnerQuiet(schedule.owner, 'its agent ended')) changed = true;
       } else if (isExpired(schedule, now)) {
         this.end(schedule, 'expired', expiredWhy(schedule), 'hobkin');
         changed = true;
       }
     }
     // A wake whose agent has gone has nobody to reach.
-    const kept = alive ? this.pending.filter(wake => alive(wake.owner) !== false) : this.pending;
+    const kept = aliveCache ? this.pending.filter(wake => isOwnerAlive(wake.owner)) : this.pending;
     if (kept.length !== this.pending.length) {
       this.pending = kept;
       changed = true;

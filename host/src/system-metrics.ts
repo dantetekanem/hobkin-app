@@ -5,20 +5,35 @@ import type { Battery, Pool, SystemMetrics } from '#shared/protocol/system.ts'
 
 const run = promisify(execFile)
 
+const VM_PAGE_SIZE = /page size of (\d+) bytes/
+const VM_ACTIVE = /Pages active:\s+(\d+)/
+const VM_WIRED = /Pages wired down:\s+(\d+)/
+const VM_COMPRESSED = /Pages occupied by compressor:\s+(\d+)/
+const BATT_PERCENT = /(\d+)%;\s*([^;]+)/
+const BATT_NOT_CHARGING = /discharging|not charging/i
+const SWAP_TOTAL = /total = ([\d.]+)([KMG])/
+const SWAP_USED = /used = ([\d.]+)([KMG])/
+const SWAP_UNITS: Record<'K' | 'M' | 'G', number> = { K: 1024, M: 1024 ** 2, G: 1024 ** 3 }
+
 /** Milliseconds a core has spent idle and in total, as `os.cpus()` counts them since boot. */
 export interface CpuTimes {
   idle: number
   total: number
 }
 
-export function sampleCpu(): CpuTimes {
+function summarizeCpu(list = cpus()): CpuTimes {
   let idle = 0
   let total = 0
-  for (const { times } of cpus()) {
+  for (let i = 0; i < list.length; i++) {
+    const times = list[i]!.times
     idle += times.idle
     total += times.user + times.nice + times.sys + times.idle + times.irq
   }
   return { idle, total }
+}
+
+export function sampleCpu(): CpuTimes {
+  return summarizeCpu()
 }
 
 /** Busy share of all cores between two samples, 0 to 100. Null when no time passed between them. */
@@ -44,29 +59,31 @@ export function parseDf(output: string): Pool | null {
  * the free pages, which counts the file cache as used.
  */
 export function parseVmStat(output: string): number | null {
-  const size = /page size of (\d+) bytes/.exec(output)?.[1]
+  const size = VM_PAGE_SIZE.exec(output)?.[1]
   if (!size) return null
-  const pages = (label: string): number => Number(new RegExp(`${label}:\\s+(\\d+)`).exec(output)?.[1] ?? NaN)
-  const used = pages('Pages active') + pages('Pages wired down') + pages('Pages occupied by compressor')
+  const active = Number(VM_ACTIVE.exec(output)?.[1] ?? NaN)
+  const wired = Number(VM_WIRED.exec(output)?.[1] ?? NaN)
+  const compressed = Number(VM_COMPRESSED.exec(output)?.[1] ?? NaN)
+  const used = active + wired + compressed
   return Number.isFinite(used) ? used * Number(size) : null
 }
 
 /** `pmset -g batt`: " -InternalBattery-0 (id=1)  87%; charging; 1:02 remaining". Null without a battery. */
 export function parseBattery(output: string): Battery | null {
-  const percent = /(\d+)%;\s*([^;]+)/.exec(output)
+  const percent = BATT_PERCENT.exec(output)
   if (!percent) return null
-  return { percent: Number(percent[1]), charging: !/discharging|not charging/i.test(percent[2] ?? '') }
+  return { percent: Number(percent[1]), charging: !BATT_NOT_CHARGING.test(percent[2] ?? '') }
 }
 
 /** `sysctl vm.swapusage`: "vm.swapusage: total = 2048.00M  used = 1024.50M  free = 1023.50M  (encrypted)". */
 export function parseSwap(output: string): Pool | null {
-  const read = (label: string): number | null => {
-    const found = new RegExp(`${label} = ([\\d.]+)([KMG])`).exec(output)
-    return found ? Number(found[1]) * 1024 ** ({ K: 1, M: 2, G: 3 }[found[2] as 'K' | 'M' | 'G']) : null
-  }
-  const total = read('total')
-  const used = read('used')
-  return total === null || used === null ? null : { usedBytes: Math.round(used), totalBytes: Math.round(total) }
+  const totalMatch = SWAP_TOTAL.exec(output)
+  if (!totalMatch) return null
+  const usedMatch = SWAP_USED.exec(output)
+  if (!usedMatch) return null
+  const total = Number(totalMatch[1]) * SWAP_UNITS[totalMatch[2] as 'K' | 'M' | 'G']
+  const used = Number(usedMatch[1]) * SWAP_UNITS[usedMatch[2] as 'K' | 'M' | 'G']
+  return { usedBytes: Math.round(used), totalBytes: Math.round(total) }
 }
 
 async function memoryUsed(): Promise<number> {
@@ -81,36 +98,57 @@ async function memoryUsed(): Promise<number> {
 let previous: { at: number; times: CpuTimes } | null = null
 const FRESH_MS = 10_000
 const WAIT_MS = 250
+let cachedMacVersion: Promise<string> | null = null
+const inFlightMetrics = new Map<string, Promise<SystemMetrics>>()
 
-async function cpuNow(): Promise<number | null> {
+function macProductVersion(): Promise<string> {
+  return (cachedMacVersion ??= run('sw_vers', ['-productVersion']).then(({ stdout }) => stdout.trim(), () => ''))
+}
+
+async function cpuNow(): Promise<{ percent: number | null; model: string; cores: number }> {
   const now = Date.now()
   let before = previous && now - previous.at < FRESH_MS && now - previous.at >= WAIT_MS ? previous : null
   if (!before) {
-    before = { at: now, times: sampleCpu() }
+    before = { at: now, times: summarizeCpu() }
     await new Promise((resolve) => setTimeout(resolve, WAIT_MS))
   }
-  const after = { at: Date.now(), times: sampleCpu() }
+  const list = cpus()
+  const after = { at: Date.now(), times: summarizeCpu(list) }
   previous = after
-  return cpuPercent(before.times, after.times)
+  return {
+    percent: cpuPercent(before.times, after.times),
+    model: list[0]?.model ?? 'unknown',
+    cores: list.length,
+  }
 }
 
 /** Current CPU, memory and disk use of the machine the host runs on. `path` picks the volume to measure. */
-export async function systemMetrics(path: string): Promise<SystemMetrics> {
+export function systemMetrics(path: string): Promise<SystemMetrics> {
+  const active = inFlightMetrics.get(path)
+  if (active) return active
+  const work = measureSystemMetrics(path).finally(() => {
+    if (inFlightMetrics.get(path) === work) inFlightMetrics.delete(path)
+  })
+  inFlightMetrics.set(path, work)
+  return work
+}
+
+async function measureSystemMetrics(path: string): Promise<SystemMetrics> {
   const mac = process.platform === 'darwin'
   const out = (command: string, args: string[]) => run(command, args).then(({ stdout }) => stdout, () => '')
-  const [cpu, used, disk, swap, battery, version] = await Promise.all([
+  const [cpuInfo, used, disk, swap, battery, version] = await Promise.all([
     cpuNow(),
     memoryUsed(),
     run('df', ['-k', path]).then(({ stdout }) => parseDf(stdout), () => null),
     mac ? out('sysctl', ['vm.swapusage']).then(parseSwap) : null,
     mac ? out('pmset', ['-g', 'batt']).then(parseBattery) : null,
-    mac ? out('sw_vers', ['-productVersion']) : '',
+    mac ? macProductVersion() : '',
   ])
   const [first, second, third] = loadavg()
   return {
-    cpuPercent: cpu,
-    cpu: { model: cpus()[0]?.model ?? 'unknown', cores: cpus().length, arch: arch() },
-    os: version.trim() ? `macOS ${version.trim()} (${type()} ${release()})` : `${type()} ${release()}`,
+    cpuPercent: cpuInfo.percent,
+    cpu: { model: cpuInfo.model, cores: cpuInfo.cores, arch: arch() },
+    os: version ? `macOS ${version} (${type()} ${release()})` : `${type()} ${release()}`,
     uptimeSeconds: Math.round(uptime()),
     loadAverage: [first ?? 0, second ?? 0, third ?? 0],
     memory: { usedBytes: used, totalBytes: totalmem() },

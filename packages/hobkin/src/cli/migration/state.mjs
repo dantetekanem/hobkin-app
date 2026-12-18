@@ -47,11 +47,21 @@ function validateExperience(value) {
       return source;
     });
   }
+  const deliveries = new Map();
+  for (const source of value.evidence) {
+    if (source.kind !== 'delivery') continue;
+    if (Number.isNaN(source.provider) || Number.isNaN(source.taskId) || Number.isNaN(source.runId)) continue;
+    let byTask = deliveries.get(source.provider);
+    if (!byTask) deliveries.set(source.provider, byTask = new Map());
+    let byRun = byTask.get(source.taskId);
+    if (!byRun) byTask.set(source.taskId, byRun = new Set());
+    byRun.add(source.runId);
+  }
   value.evidence.forEach((item, index) => {
     const path = `experience.evidence[${index}]`;
     requireValue(typeof item.provider === 'string' && item.provider.length > 0 && date(item.at) && typeof item.text === 'string', path, 'provider, timestamp and text');
     if (item.refs !== undefined) links(item.refs, `${path}.refs`, { provider: item.provider });
-    if (['outcome', 'publication'].includes(item.kind) && !value.evidence.some(source => source.kind === 'delivery' && source.runId === item.runId && source.taskId === item.taskId && source.provider === item.provider)) {
+    if (['outcome', 'publication'].includes(item.kind) && !deliveries.get(item.provider)?.get(item.taskId)?.has(item.runId)) {
       invalid(`${path}: no delivery for provider ${item.provider}, task ${item.taskId}, run ${item.runId}`, 'broken_reference');
     }
     if (['answer', 'applied'].includes(item.kind)) {
@@ -122,9 +132,11 @@ export function importStates(journal, { overrides = [] } = {}) {
     source: { ...entry, archivePath: journal.sourcePath(entry) },
   }));
   const errors = [];
+  const entriesByPath = new Map();
+  for (const item of entries) if (!entriesByPath.has(item.path)) entriesByPath.set(item.path, item);
   const repairs = new Map();
   for (const override of overrides) {
-    const entry = entries.find(item => item.path === override?.path);
+    const entry = entriesByPath.get(override?.path);
     if (!entry || entry.sha256 !== override.sha256 || repairs.has(override.path) || !object(override.provenance) || !Object.keys(override.provenance).length || !Object.hasOwn(override, 'value')) {
       errors.push({
         code: 'invalid_override',

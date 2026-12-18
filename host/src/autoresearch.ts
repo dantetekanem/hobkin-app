@@ -43,9 +43,9 @@ function usesAutoFolder(dir: string): boolean {
 }
 
 /** Where pi-autoresearch keeps one of its files in `dir`: under `.auto/`, or a legacy file that is there. */
-function sessionPath(dir: string, kind: SessionFile): string {
+function sessionPath(dir: string, kind: SessionFile, usesAuto?: boolean): string {
   const current = join(dir, AUTO, SESSION_FILES[kind].current)
-  if (usesAutoFolder(dir)) return current
+  if (usesAuto ?? usesAutoFolder(dir)) return current
 
   const legacy = join(dir, SESSION_FILES[kind].legacy)
   return existsSync(legacy) ? legacy : current
@@ -66,10 +66,10 @@ function withTilde(path: string, home: string): string {
 }
 
 /** The folder pi-autoresearch works in for `cwd`: `.auto/config.json`'s `workingDir`, absolute or from `cwd`, or `cwd`. */
-function workDirOf(cwd: string): string {
+function workDirOf(cwd: string, usesAuto?: boolean): string {
   let config: unknown
   try {
-    config = JSON.parse(readFileSync(sessionPath(cwd, 'config'), 'utf8'))
+    config = JSON.parse(readFileSync(sessionPath(cwd, 'config', usesAuto), 'utf8'))
   } catch {
     // No config, or one pi-autoresearch would not read either.
     return cwd
@@ -109,23 +109,28 @@ function activationOf(line: string): { workDir: string; activation: Activation }
  */
 interface ReadSoFar {
   size: number
+  mtimeMs: number
   inode: string
   carry: string
   decoder: StringDecoder
   byFolder: Map<string, Activation>
 }
 
+const MAX_RECORDED = 64
+const MAX_LOGS = 32
+
 /**
  * What pi-autoresearch last recorded in each conversation, by the folder it worked in, read as the conversation grows: a
- * conversation file only grows, so each read takes only what was added since, and a shorter one is read again.
+ * conversation file only grows, so each read takes only what was added since, and a shorter or rewritten one is read again.
  */
 const recorded = new Map<string, ReadSoFar>()
+const cachedLogs = new Map<string, { stamp: string; value: Pick<AutoresearchView, 'log' | 'problem'> }>()
 
 /** The bytes added to a file since `from`, up to `size`. */
 function addedBytes(file: string, from: number, size: number): Buffer {
   const descriptor = openSync(file, 'r')
   try {
-    const bytes = Buffer.alloc(size - from)
+    const bytes = Buffer.allocUnsafe(size - from)
     const read = readSync(descriptor, bytes, 0, bytes.length, from)
     return bytes.subarray(0, read)
   } finally {
@@ -133,32 +138,52 @@ function addedBytes(file: string, from: number, size: number): Buffer {
   }
 }
 
-function recordsOf(conversation: string, fresh = false): Map<string, Activation> {
-  let size: number, inode: string
+function recordsOf(conversation: string): Map<string, Activation> {
+  let size: number, mtimeMs: number, inode: string
   try {
     const stat = statSync(conversation)
     size = stat.size
+    mtimeMs = stat.mtimeMs
     inode = `${stat.dev}:${stat.ino}:${stat.birthtimeMs}`
   } catch {
     recorded.delete(conversation)
     return new Map()
   }
 
-  let seen = fresh ? undefined : recorded.get(conversation)
-  if (!seen || inode !== seen.inode || size < seen.size) {
-    seen = { inode, size: Math.max(0, size - MOST_FIRST_READ), carry: '', decoder: new StringDecoder('utf8'), byFolder: new Map() }
-    if (!fresh) recorded.set(conversation, seen)
+  let seen = recorded.get(conversation)
+  if (!seen || inode !== seen.inode || size < seen.size || (size === seen.size && mtimeMs !== seen.mtimeMs)) {
+    seen = {
+      inode,
+      size: Math.max(0, size - MOST_FIRST_READ),
+      mtimeMs,
+      carry: '',
+      decoder: new StringDecoder('utf8'),
+      byFolder: new Map(),
+    }
+    recorded.delete(conversation)
+    recorded.set(conversation, seen)
+    if (recorded.size > MAX_RECORDED) recorded.delete(recorded.keys().next().value!)
+  } else if (size === seen.size) {
+    return seen.byFolder
   }
-  if (size === seen.size) return seen.byFolder
 
   const added = addedBytes(conversation, seen.size, size)
   seen.size += added.length
+  seen.mtimeMs = mtimeMs
   const lines = (seen.carry + seen.decoder.write(added)).split('\n')
   // The last line may still be being written. It is read with what comes next.
   seen.carry = lines.pop() ?? ''
+  const canonicalWorkDirs = new Map<string, string>()
   for (const line of lines) {
-    const record = line.includes(ACTIVATION) ? activationOf(line) : null
-    if (record) seen.byFolder.set(canonical(record.workDir), record.activation)
+    if (!line.includes(ACTIVATION)) continue
+    const record = activationOf(line)
+    if (!record) continue
+    let canon = canonicalWorkDirs.get(record.workDir)
+    if (canon === undefined) {
+      canon = canonical(record.workDir)
+      canonicalWorkDirs.set(record.workDir, canon)
+    }
+    seen.byFolder.set(canon, record.activation)
   }
   return seen.byFolder
 }
@@ -173,12 +198,22 @@ function phaseOf(last: Activation | undefined, ownFolder: boolean): Autoresearch
 /** The session's log, or why it was not read. */
 function logOf(file: string): Pick<AutoresearchView, 'log' | 'problem'> {
   try {
-    const size = statSync(file).size
+    const stat = statSync(file)
+    const size = stat.size
     if (size > MOST_LOG_BYTES) {
+      cachedLogs.delete(file)
       return { log: null, problem: `The session log is ${Math.round(size / 1048576)} MB, more than hobkin reads.` }
     }
-    return { log: parseLog(readFileSync(file, 'utf8')), problem: null }
+    const stamp = `${stat.dev}:${stat.ino}:${size}:${stat.mtimeMs}:${stat.ctimeMs}`
+    const cached = cachedLogs.get(file)
+    if (cached && cached.stamp === stamp) return cached.value
+    const value: Pick<AutoresearchView, 'log' | 'problem'> = { log: parseLog(readFileSync(file, 'utf8')), problem: null }
+    cachedLogs.delete(file)
+    cachedLogs.set(file, { stamp, value })
+    if (cachedLogs.size > MAX_LOGS) cachedLogs.delete(cachedLogs.keys().next().value!)
+    return value
   } catch (error) {
+    cachedLogs.delete(file)
     return { log: null, problem: `hobkin could not read the session log: ${messageOf(error)}` }
   }
 }
@@ -191,9 +226,16 @@ function logOf(file: string): Pick<AutoresearchView, 'log' | 'problem'> {
 export async function readAutoresearch(
   cwd: string,
   conversation: string,
-  { home = homedir(), fresh = false }: { home?: string; fresh?: boolean } = {},
+  {
+    home = homedir(),
+    fresh = false,
+    resolvedWorkDir,
+    usesAuto,
+    canonCwd,
+  }: { home?: string; fresh?: boolean; resolvedWorkDir?: string; usesAuto?: boolean; canonCwd?: string } = {},
 ): Promise<AutoresearchView | null> {
-  const workDir = workDirOf(cwd)
+  const cwdUsesAuto = usesAuto ?? usesAutoFolder(cwd)
+  const workDir = resolvedWorkDir ?? workDirOf(cwd, cwdUsesAuto)
   const shown = withTilde(workDir, home)
   if (workDir !== cwd && !existsSync(workDir)) {
     return {
@@ -205,13 +247,16 @@ export async function readAutoresearch(
     }
   }
 
-  const logFile = sessionPath(workDir, 'log')
+  const workUsesAuto = workDir === cwd ? cwdUsesAuto : usesAutoFolder(workDir)
+  const logFile = sessionPath(workDir, 'log', workUsesAuto)
   const hasLog = existsSync(logFile)
-  const playbook = existsSync(sessionPath(workDir, 'prompt'))
+  const playbook = existsSync(sessionPath(workDir, 'prompt', workUsesAuto))
   if (!hasLog && !playbook) return null
 
-  const lastRecord = recordsOf(conversation, fresh).get(canonical(workDir))
-  const phase = phaseOf(lastRecord, canonical(workDir) === canonical(cwd))
+  const resolvedCwd = canonCwd ?? canonical(cwd)
+  const resolvedWork = workDir === cwd ? resolvedCwd : canonical(workDir)
+  const lastRecord = recordsOf(conversation).get(resolvedWork)
+  const phase = phaseOf(lastRecord, resolvedWork === resolvedCwd)
   const read = hasLog ? logOf(logFile) : { log: null, problem: null }
   return { workDir: shown, phase, playbook, ...read, ...(fresh ? { activationRecorded: lastRecord !== undefined } : {}) }
 }
@@ -224,13 +269,13 @@ export interface AutoresearchSeat {
   home?: string
 }
 
-function inside(parent: string, child: string): boolean {
+function inside(parent: string, child: string, canonParent?: string): boolean {
   if (!existsSync(child)) return true
-  const rel = relative(canonical(parent), canonical(child))
+  const rel = relative(canonParent ?? canonical(parent), canonical(child))
   return rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel)
 }
-function checkoutIdentity(cwd: string): string {
-  try { const st = statSync(cwd); return st.isDirectory() ? `${canonical(cwd)}:${st.dev}:${st.ino}:${st.birthtimeMs}` : '' }
+function checkoutIdentity(cwd: string, canonCwd?: string): string {
+  try { const st = statSync(cwd); return st.isDirectory() ? `${canonCwd ?? canonical(cwd)}:${st.dev}:${st.ino}:${st.birthtimeMs}` : '' }
   catch { return '' }
 }
 
@@ -256,23 +301,34 @@ export function autoresearchHandlers({ app, data, home }: AutoresearchSeat): Pic
       const hobkin = await summaryOf(hobkins, id)
       if (scope !== undefined && (scope !== autoresearchScope(hobkin) || !eligibleAutoresearch(hobkin))) throw new Unavailable('The experiment conversation changed or is not eligible.')
       if (hobkin.machine || hobkin.engine.kind === 'claude' || hobkin.engine.kind === 'antigravity') return null
-      if (hobkin.mode === 'autoresearch' && canonical(hobkin.cwd) === canonical(home ?? homedir())) {
+      const canonCwd = canonical(hobkin.cwd)
+      if (hobkin.mode === 'autoresearch' && canonCwd === canonical(home ?? homedir())) {
         return { workDir: '~', phase: 'off', homeDiscussion: true, playbook: false, log: null, problem: null }
       }
 
       const name = hobkinSessionName(id, hobkin.projectSessionTurn)
       if (!name) throw new Unavailable('This chat has no valid local project session.')
-      const sharedCheckout = () => app().snapshot?.hobkins?.some(other => other.id !== id && eligibleAutoresearch(other) && canonical(other.cwd) === canonical(hobkin.cwd))
+      const sharedCheckout = () => app().snapshot?.hobkins?.some(other => other.id !== id && eligibleAutoresearch(other) && canonical(other.cwd) === canonCwd)
       if (scope !== undefined && sharedCheckout()) throw new Unavailable('More than one Autoresearch conversation shares this checkout. The log cannot be attributed safely.')
       const directory = data()
       const conversation = join(directory, 'hobkins', name)
+      const usesAuto = usesAutoFolder(hobkin.cwd)
       // A scoped operator read is confined to this checkout. The legacy native widget may follow configured workingDir.
-      const checkout = scope === undefined ? null : checkoutIdentity(hobkin.cwd)
-      if (scope !== undefined && (!checkout || !inside(hobkin.cwd, sessionPath(hobkin.cwd, 'config')) || canonical(workDirOf(hobkin.cwd)) !== canonical(hobkin.cwd))) {
-        throw new Unavailable('The experiment workingDir differs from this conversation’s checkout or is unavailable.')
+      const checkout = scope === undefined ? null : checkoutIdentity(hobkin.cwd, canonCwd)
+      let resolvedWorkDir: string | undefined
+      if (scope !== undefined) {
+        if (!checkout || !inside(hobkin.cwd, sessionPath(hobkin.cwd, 'config', usesAuto), canonCwd)) {
+          throw new Unavailable('The experiment workingDir differs from this conversation’s checkout or is unavailable.')
+        }
+        resolvedWorkDir = workDirOf(hobkin.cwd, usesAuto)
+        if ((resolvedWorkDir !== hobkin.cwd && canonical(resolvedWorkDir) !== canonCwd)) {
+          throw new Unavailable('The experiment workingDir differs from this conversation’s checkout or is unavailable.')
+        }
+        if (!inside(hobkin.cwd, sessionPath(hobkin.cwd, 'log', usesAuto), canonCwd) || !inside(hobkin.cwd, sessionPath(hobkin.cwd, 'prompt', usesAuto), canonCwd) || !inside(join(directory, 'hobkins'), conversation)) {
+          throw new Unavailable('The experiment source is outside the bound checkout or conversation directory.')
+        }
       }
-      if (scope !== undefined && (!inside(hobkin.cwd, sessionPath(hobkin.cwd, 'log')) || !inside(hobkin.cwd, sessionPath(hobkin.cwd, 'prompt')) || !inside(join(directory, 'hobkins'), conversation))) throw new Unavailable('The experiment source is outside the bound checkout or conversation directory.')
-      const view = await readAutoresearch(hobkin.cwd, conversation, { home, fresh: scope !== undefined })
+      const view = await readAutoresearch(hobkin.cwd, conversation, { home, fresh: scope !== undefined, resolvedWorkDir, usesAuto, canonCwd })
       if (scope !== undefined) {
         const after = await summaryOf(hobkins, id)
         if (app().hobkins !== hobkins || data() !== directory || checkoutIdentity(hobkin.cwd) !== checkout || sharedCheckout() || scope !== autoresearchScope(after)) throw new Unavailable('The experiment conversation changed while reading.')

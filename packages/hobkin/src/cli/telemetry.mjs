@@ -2,6 +2,7 @@ import { appendFileSync, lstatSync, mkdirSync, readFileSync, statSync } from 'no
 import { dirname, join } from 'node:path';
 import { runEstimate } from './usage.mjs';
 import { atomicJson } from './config.mjs';
+import { readVersioned } from './file-version.mjs';
 import { reportTriage, writePrivate } from './reports.mjs';
 
 const MAX_LOG_BYTES = 1048576;
@@ -16,17 +17,23 @@ const logPath = root => join(root, 'runtime', 'telemetry.jsonl');
 const receiptsPath = root => join(root, 'runtime', 'report-receipts.json');
 const attentionPath = root => join(root, 'runtime', 'report-attention.json');
 
+const eventsCache = new Map();
 function parseEvents(file) {
-  const stat = lstatSync(file, { throwIfNoEntry: false });
-  if (!stat?.isFile()) return [];
-  return readFileSync(file, 'utf8').split('\n').flatMap(entry => {
-    try {
-      const event = JSON.parse(entry);
-      return event?.type ? [event] : [];
-    } catch {
-      return [];
+  return readVersioned(eventsCache, file, () => {
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (!stat?.isFile()) return [];
+    const events = [];
+    for (const entry of readFileSync(file, 'utf8').split('\n')) {
+      if (!entry) continue;
+      try {
+        const event = JSON.parse(entry);
+        if (event?.type) events.push(event);
+      } catch {
+        // Ignore corrupt or truncated lines.
+      }
     }
-  });
+    return events;
+  }, 64);
 }
 
 function writeEvent(file, event) {
@@ -69,16 +76,23 @@ function scheduleAttention(scheduleId, reports, readTimes, trackedLongEnough, le
   };
 }
 
+const receiptsCache = new Map();
+function savedReceiptEntries(file) {
+  return readVersioned(receiptsCache, file, () => {
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (!stat) return [];
+    if (!stat.isFile() || (stat.mode & 0o077)) throw Error('Expected a private report receipt file.');
+    const { version, states } = JSON.parse(readFileSync(file, 'utf8'));
+    if (version !== 1 || !states || typeof states !== 'object' || Array.isArray(states)) throw Error('Invalid report receipts.');
+    const entries = Object.entries(states);
+    if (entries.some(([id, state]) => !id || (state !== 'read' && state !== 'caught-up'))) throw Error('Invalid report receipt.');
+    return entries;
+  }, 64);
+}
+
 /** Only report IDs and their status outlive log rotation. Never overwrite an unreadable checkpoint. */
 function savedReceipts(file) {
-  const stat = lstatSync(file, { throwIfNoEntry: false });
-  if (!stat) return new Map();
-  if (!stat.isFile() || (stat.mode & 0o077)) throw Error('Expected a private report receipt file.');
-  const { version, states } = JSON.parse(readFileSync(file, 'utf8'));
-  if (version !== 1 || !states || typeof states !== 'object' || Array.isArray(states)) throw Error('Invalid report receipts.');
-  const entries = Object.entries(states);
-  if (entries.some(([id, state]) => !id || (state !== 'read' && state !== 'caught-up'))) throw Error('Invalid report receipt.');
-  return new Map(entries);
+  return new Map(savedReceiptEntries(file));
 }
 
 function applyReceipts(states, events) {
@@ -90,24 +104,40 @@ function applyReceipts(states, events) {
   return states;
 }
 
+const readStatesCache = new Map();
+function reportReadStateEntries(root) {
+  const events = parseEvents(logPath(root));
+  let entries;
+  let cacheable = true;
+  try {
+    entries = savedReceiptEntries(receiptsPath(root));
+  } catch {
+    // A damaged checkpoint must not hide the receipts still in the log.
+    entries = [];
+    cacheable = false;
+  }
+  if (cacheable) {
+    const hit = readStatesCache.get(root);
+    if (hit && hit.events === events && hit.entries === entries) return hit.states;
+  }
+  const states = [...applyReceipts(new Map(entries), events).entries()];
+  if (cacheable) {
+    if (readStatesCache.size >= 64) readStatesCache.clear();
+    readStatesCache.set(root, { events, entries, states });
+  }
+  return states;
+}
+
 /** Which reports someone opened or asked about, never those only covered by a catch-up. */
 export function readReportIds(root) {
   const read = new Set();
-  for (const [id, state] of reportReadStates(root)) if (state === 'read') read.add(id);
+  for (const [id, state] of reportReadStateEntries(root)) if (state === 'read') read.add(id);
   return read;
 }
 
 /** Read the log first: a concurrent rotation can then duplicate a receipt, but cannot leave a gap. */
 export function reportReadStates(root) {
-  const events = parseEvents(logPath(root));
-  let states;
-  try {
-    states = savedReceipts(receiptsPath(root));
-  } catch {
-    // A damaged checkpoint must not hide the receipts still in the log.
-    states = new Map();
-  }
-  return applyReceipts(states, events);
+  return new Map(reportReadStateEntries(root));
 }
 
 /** When hobkin began to watch which reports get read, in milliseconds, or null before it ever did. */
@@ -122,12 +152,26 @@ export class Telemetry {
     this.file = logPath(root);
     this.receiptsFile = receiptsPath(root);
     this.attentionFile = attentionPath(root);
-    this.events = parseEvents(this.file);
+    this.events = [...parseEvents(this.file)];
+    this._rebuildIndexes();
+  }
+
+  _rebuildIndexes() {
+    this.since = null;
+    this.readTimes = new Map();
+    this.askedIds = new Set();
+    for (const event of this.events) this._indexEvent(event);
+  }
+
+  _indexEvent(event) {
+    if (this.since === null && isStart(event)) this.since = Date.parse(event.at);
+    if (isRealRead(event)) this.readTimes.set(event.id, event.at);
+    if (event.type === 'report_discussed') this.askedIds.add(event.id);
   }
 
   static open(root, now = Date.now()) {
     const telemetry = new Telemetry(root);
-    if (!telemetry.events.some(isStart)) {
+    if (telemetry.since === null) {
       telemetry.record({ type: 'tracking_started', at: new Date(now).toISOString() });
     }
     return telemetry;
@@ -136,6 +180,7 @@ export class Telemetry {
   // Telemetry observes the product, so a write problem can never reach the dashboard.
   record(event) {
     this.events.push(event);
+    this._indexEvent(event);
     try {
       writeEvent(this.file, event);
       if (statSync(this.file).size > MAX_LOG_BYTES) this.keepNewestEvents();
@@ -157,6 +202,7 @@ export class Telemetry {
     const kept = [start, ...rest.slice(cut)];
     writePrivate(this.file, kept.map(event => `${JSON.stringify(event)}\n`).join(''));
     this.events = kept;
+    this._rebuildIndexes();
   }
 
   recordReportRead({ id, dwellMs }, now = Date.now()) {
@@ -169,28 +215,40 @@ export class Telemetry {
 
   /** The reports catch-up `by` covered. None of them counts as read. */
   recordCaughtUp(ids, by, now = Date.now()) {
+    if (!ids.length) return;
     const at = new Date(now).toISOString();
-    for (const id of ids) this.record({ type: 'report_caught_up', at, id, by });
+    const batch = ids.map(id => ({ type: 'report_caught_up', at, id, by }));
+    for (const event of batch) {
+      this.events.push(event);
+      this._indexEvent(event);
+    }
+    try {
+      mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
+      appendFileSync(this.file, batch.map(event => `${JSON.stringify(event)}\n`).join(''), { mode: 0o600 });
+      if (statSync(this.file).size > MAX_LOG_BYTES) this.keepNewestEvents();
+    } catch {
+      /* The events still count for this process. */
+    }
   }
 
   /** Which reports were used and since when anyone was watching. Learning reads this, and it holds no report text. */
   signals() {
+    const since = this.since ?? Date.parse(this.events.find(isStart).at);
     return {
-      since: Date.parse(this.events.find(isStart).at),
-      read: new Set(this.events.filter(isRealRead).map(event => event.id)),
-      asked: new Set(this.events.filter(event => event.type === 'report_discussed').map(event => event.id)),
+      since,
+      read: new Set(this.readTimes.keys()),
+      asked: new Set(this.askedIds),
     };
   }
 
   /** Per-check rollup of its latest reports. `ignored` is a prompt to revisit a check, never a reason to change it. */
   attention(runs, now = Date.now(), ledger = null) {
-    const since = Date.parse(this.events.find(isStart).at);
+    const since = this.since ?? Date.parse(this.events.find(isStart).at);
     const trackedLongEnough = now - since >= MIN_TRACKED_DAYS * DAY_MS;
-    const readTimes = new Map(this.events.filter(isRealRead).map(event => [event.id, event.at]));
     const tracked = runs.filter(run => isTrackedReport(run, since));
 
     const schedules = [...Map.groupBy(tracked, run => run.scheduleId)].map(([scheduleId, reports]) =>
-      scheduleAttention(scheduleId, reports, readTimes, trackedLongEnough, ledger));
+      scheduleAttention(scheduleId, reports, this.readTimes, trackedLongEnough, ledger));
 
     this.save(schedules, since);
     return schedules;

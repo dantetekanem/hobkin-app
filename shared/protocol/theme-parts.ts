@@ -548,8 +548,6 @@ export interface PartCss {
   problems: Problem[]
 }
 
-const lineAt = (text: string, offset: number) => text.slice(0, offset).split('\n').length
-
 /**
  * A theme's part CSS, checked and written out again. Every selector becomes a part as the page has it, every value is
  * read by its property's grammar, and a rule that puts something behind text must set a text color that reads on it.
@@ -568,16 +566,25 @@ export function partCss(css: string, palette: Palette, colors: ThemeColors = {})
   const problems: Problem[] = []
 
   let at = 0
+  let lineCursor = 0
+  let lineNumber = 1
+  const lineAtOffset = (offset: number): number => {
+    while (lineCursor < offset) {
+      if (text.charCodeAt(lineCursor) === 10) lineNumber += 1
+      lineCursor += 1
+    }
+    return lineNumber
+  }
   while (at < text.length) {
     const open = text.indexOf('{', at)
     if (open < 0) {
       const stray = text.slice(at).trim()
-      if (stray) problems.push(`Line ${lineAt(text, at)}: "${stray.slice(0, 40)}" is not inside a rule.`)
+      if (stray) problems.push(`Line ${lineAtOffset(at)}: "${stray.slice(0, 40)}" is not inside a rule.`)
       break
     }
 
     const head = text.slice(at, open)
-    const where = `Line ${lineAt(text, at + head.length - head.trimStart().length)}`
+    const where = `Line ${lineAtOffset(at + head.length - head.trimStart().length)}`
     const close = text.indexOf('}', open)
     if (close < 0) {
       problems.push(`${where}: a rule is not closed with }.`)

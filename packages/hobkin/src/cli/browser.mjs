@@ -105,12 +105,16 @@ export function tokenizeCommand(line) {
   return tokens;
 }
 
+const READ_VALUE_FLAGS = new Set(['within', 'xy', 'mod', 'modifiers', 'on', 'repeat', 'delay', 'hold', 'by', 'dx', 'to', 'from', 'url', 'ms', 'item', 'button', 'clicks']);
+const VALUE_FLAGS = new Set([...READ_VALUE_FLAGS, 'text']);
+
 /** Parses one subcommand's tokens (without global flags) into a single BrowserStep object. */
 export function parseStepTokens(tokens) {
   if (!tokens.length) throw Error('Empty browser command.');
   const [verb, ...rest] = tokens;
   const pos = [];
   const flags = {};
+  const takesValue = verb === 'read' ? READ_VALUE_FLAGS : VALUE_FLAGS;
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
     if (arg === '--') {
@@ -123,8 +127,6 @@ export function parseStepTokens(tokens) {
     }
     const eq = arg.indexOf('=');
     const key = eq >= 0 ? arg.slice(2, eq) : arg.slice(2);
-    const takesValue = new Set(['within', 'xy', 'mod', 'modifiers', 'on', 'repeat', 'delay', 'hold', 'by', 'dx', 'to', 'from', 'url', 'ms', 'item', 'button', 'clicks']);
-    if (verb !== 'read') takesValue.add('text');
     if (eq >= 0) {
       flags[key] = arg.slice(eq + 1);
     } else if (takesValue.has(key)) {

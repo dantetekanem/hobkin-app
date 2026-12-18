@@ -42,8 +42,9 @@ function requestOf(asked) {
 function choices(folder, head, previous, supplied = {}) {
   need(controlGit(folder, 'ls-tree', head, '--', PLAN_FILE).startsWith('100644 blob '), 'unavailable');
   const committed = JSON.parse(controlGit(folder, 'show', `${head}:${PLAN_FILE}`));
-  need(fingerprint(committed) === fingerprint(readPlan(folder)), 'unavailable');
-  const plan = planView(folder);
+  const rawPlan = readPlan(folder);
+  need(fingerprint(committed) === fingerprint(rawPlan), 'unavailable');
+  const plan = planView(folder, rawPlan);
   need(plan && plan.questions.length <= 128, 'unavailable');
   const offered = new Map();
   for (const question of plan.questions) {
@@ -61,7 +62,7 @@ function choices(folder, head, previous, supplied = {}) {
   need(previous && Object.getPrototypeOf(previous) === Object.prototype, 'unavailable');
   const answers = { ...previous, ...supplied };
   for (const [id, answer] of Object.entries(answers)) need(offered.get(id)?.has(answer), 'invalid');
-  return { plan, answers };
+  return { plan, rawPlan, answers };
 }
 
 const modelBindings = (settings, tiers) => Object.fromEntries(tiers.map(tier => {
@@ -87,21 +88,22 @@ function observe(conductor, asked) {
   const slug = planning ? asked.slug : current.slug;
   const retry = planning && current?.slug === slug && current.phase === 'stopped' && current.planned === false;
   const run = planning && !retry ? null : current;
-  const source = projectCheckout(root, slug), { folder, project } = source;
+  const source = projectCheckout(root, slug, { withTip: true }), { folder, project, tip } = source;
   const held = project.ludicrous?.run;
   need(run ? held === run.id || retry && !held : !held, 'unavailable');
-  const tip = checkoutTip(folder), origin = originOf(folder);
+  const origin = originOf(folder);
+  const observed = { source, tip, origin };
   const idea = planning ? asked.idea.trim() : run.idea, tier = planning ? asked.tier : run.tier;
   need(words(idea, 16384) && TIERS.includes(tier), 'unavailable');
   if (run) {
     need(realpathSync(run.folder) === folder && run.branch === tip.branch && run.remote === origin.remote && REVISION.test(run.baseCommit)
       && typeof run.planned === 'boolean' && typeof run.approved === 'boolean' && typeof run.base === 'string');
     controlGit(folder, 'merge-base', '--is-ancestor', run.baseCommit, tip.head);
-    assertControlRun(root, run, { retryPlan: retry });
-    if (run.workerGrant) assertGrant(root, run);
+    assertControlRun(root, run, { retryPlan: retry, observed });
+    if (run.workerGrant) assertGrant(root, run, { observed });
   }
   if (action !== 'stop') requireClean(source);
-  let answers = {}, plan = null, destination = null;
+  let answers = {}, plan = null, rawPlan = null, destination = null;
   const build = action === 'go' || action === 'resume';
   if (planning) {
     if (retry) need(!run.approved && !run.workerGrant && idea === run.idea && tier === run.tier);
@@ -111,14 +113,14 @@ function observe(conductor, asked) {
     need(run.planned && (action === 'go' ? run.phase === 'plan-ready' && !run.approved && !run.workerGrant : run.phase === 'stopped'));
     need(!packetWorkers(root, run).length, 'busy');
     if (!run.approved) need(!Object.keys(run.answers ?? {}).length && !run.workerGrant);
-    ({ plan, answers } = choices(folder, tip.head, run.answers, asked.answers));
+    ({ plan, rawPlan, answers } = choices(folder, tip.head, run.answers, asked.answers));
     const previous = run.workerGrant, name = asked.machine ?? previous?.name;
     // Recovery is not an invitation to retarget a previously approved build. A lost pairing can never turn it local.
     if (action === 'resume' && run.approved) need((name ?? null) === (previous?.name ?? null));
     if (name) {
       destination = packetDestination(root, name);
       if (previous) need(fingerprint(targetOf(previous)) === fingerprint(destination.target) && previous.endpointId === destination.endpointId);
-      inspectPacketGrant(root, run.id, destination.target);
+      inspectPacketGrant(root, run.id, destination.target, { run, plan: rawPlan, project: folder, endpointId: destination.endpointId, activeChecked: true });
     }
   } else {
     need(['planning', 'plan-ready', 'building', 'waiting'].includes(run.phase));

@@ -111,11 +111,11 @@ export function machineTiers({ cores, memoryMb, stdioMcp = 0 }) {
 const DIRTY = 'This folder has uncommitted changes. Ludicrous works in it on its own branch, so commit them or put them away first.';
 
 /** Whether Let's plan this can run on a project's folder now, and why not. */
-export async function folderState(root, slug) {
-  const project = readProject(root, slug);
+export async function folderState(root, slug, preloadedProject) {
+  const project = preloadedProject ?? readProject(root, slug);
   if (!project?.path || !existsSync(project.path)) return { clean: false, reason: `${project ? nameOf(project) : slug} has no folder on this computer.` };
   try {
-    requireClean(projectCheckout(root, slug));
+    requireClean(projectCheckout(root, slug, { project }));
     return { clean: true, reason: null };
   } catch (error) {
     return { clean: false, reason: error.code === 'dirty' ? DIRTY : 'Git could not verify a clean working tree in the registered project folder.' };
@@ -124,9 +124,11 @@ export async function folderState(root, slug) {
 
 // A branch an earlier run left keeps its name, so a new run takes the next free one.
 async function freeBranch(folder, wanted) {
+  const listed = await gitOrNothing(folder, 'for-each-ref', '--format=%(refname:short)', `refs/heads/${wanted}`, `refs/heads/${wanted}-*`);
+  const taken = new Set(listed ? listed.split('\n').filter(Boolean) : []);
   for (let n = 1; ; n += 1) {
     const name = n === 1 ? wanted : `${wanted}-${n}`;
-    if (!await gitOrNothing(folder, 'rev-parse', '--verify', '--quiet', `refs/heads/${name}`)) return name;
+    if (!taken.has(name)) return name;
   }
 }
 
@@ -160,7 +162,7 @@ export async function planRun(root, { slug, idea, tier }, { now = Date.now(), me
   if (!words) throw Error('Write what you want first.');
   if (!TIERS.includes(tier)) throw Error(`The machine tier is ${TIERS.join(', ')} agents.`);
   if (!authorize) {
-    const { clean, reason } = await folderState(root, slug);
+    const { clean, reason } = await folderState(root, slug, project);
     if (!clean) throw Error(reason);
   }
   checkPlanDisk(measure({ folder: project.path }));

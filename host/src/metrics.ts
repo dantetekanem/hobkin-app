@@ -3,7 +3,7 @@
  * in hobkin), and the host adds what only it keeps, the AI reviews, then keeps each period's answer for a minute.
  * Neither reads the other's files. Read with `work.metrics`.
  */
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { METRICS_DAYS_DEFAULT, METRICS_OLDER_RUNTIME, type MetricsDay, type MetricsSeries, type WorkMetrics } from '#shared/protocol/metrics.ts'
 import { deployOf, type AssessmentSummary } from '#shared/review/assessment.ts'
@@ -28,16 +28,24 @@ export type MetricsRuntime = Partial<Pick<MetricsModule, 'workMetrics' | 'dayOf'
 const METRICS_MODULE = 'hobkin/src/cli/work/metrics.mjs'
 const FUNCTIONS = ['workMetrics', 'dayOf', 'spanOf'] as const
 
+const runtimeCache = new Map<string, Promise<MetricsRuntime>>()
+
 /** hobkin's metrics functions through a dynamic import, so a hobkin without them leaves the host working. */
-export async function loadMetricsRuntime(specifier: string = METRICS_MODULE): Promise<MetricsRuntime> {
-  let module: Record<string, unknown>
-  try {
-    module = (await import(/* @vite-ignore */ specifier)) as Record<string, unknown>
-  } catch {
-    return {}
-  }
-  const present = FUNCTIONS.filter((name) => typeof module[name] === 'function')
-  return Object.fromEntries(present.map((name) => [name, module[name]])) as MetricsRuntime
+export function loadMetricsRuntime(specifier: string = METRICS_MODULE): Promise<MetricsRuntime> {
+  const cached = runtimeCache.get(specifier)
+  if (cached) return cached
+  const work = (async (): Promise<MetricsRuntime> => {
+    let module: Record<string, unknown>
+    try {
+      module = (await import(/* @vite-ignore */ specifier)) as Record<string, unknown>
+    } catch {
+      return {}
+    }
+    const present = FUNCTIONS.filter((name) => typeof module[name] === 'function')
+    return Object.fromEntries(present.map((name) => [name, module[name]])) as MetricsRuntime
+  })()
+  runtimeCache.set(specifier, work)
+  return work
 }
 
 export interface MetricsSeat {
@@ -103,24 +111,57 @@ function underWayIn(reviews: MetricsSeat['reviews']): Set<string> {
   }
 }
 
+interface CachedHeadMetrics {
+  stamp: string
+  usage: ReturnType<typeof readUsage>
+  summary: AssessmentSummary | undefined | typeof UNREADABLE
+  progress: ReviewProgress | undefined | typeof UNREADABLE
+}
+
+function fileStamp(path: string): string {
+  const stat = statSync(path, { bigint: true, throwIfNoEntry: false })
+  return stat ? `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}` : '-'
+}
+
+function readHeadMetrics(headFolder: string, cache: Map<string, CachedHeadMetrics>): CachedHeadMetrics {
+  const summaryPath = join(headFolder, 'summary.json')
+  const progressPath = join(headFolder, 'progress.json')
+  const usagePath = join(headFolder, 'usage.jsonl')
+  const stamp = `${fileStamp(summaryPath)}|${fileStamp(progressPath)}|${fileStamp(usagePath)}`
+  const cached = cache.get(headFolder)
+  if (cached && cached.stamp === stamp) return cached
+  const entry: CachedHeadMetrics = {
+    stamp,
+    usage: readUsage(headFolder),
+    summary: readKept<AssessmentSummary>(summaryPath),
+    progress: readKept<ReviewProgress>(progressPath),
+  }
+  cache.set(headFolder, entry)
+  return entry
+}
+
 /**
  * The AI reviews laid onto hobkin's fold, in place: each answer on the local day it came, each review that stopped
  * before one and that nothing runs now on the day it last moved, and, for each answer, how long it took from its start.
  * A finished change counts for its project, and a pull request only for all projects together.
  */
-function addReviews(metrics: WorkMetrics, root: string, store: ReviewStore, underWay: Set<string>, { dayOf, spanOf }: Rules): WorkMetrics {
+function addReviews(
+  metrics: WorkMetrics,
+  root: string,
+  store: ReviewStore,
+  underWay: Set<string>,
+  { dayOf, spanOf }: Rules,
+  headCache: Map<string, CachedHeadMetrics>,
+): WorkMetrics {
   const dayIndex = new Map(metrics.all.days.map(({ day }, index) => [day, index]))
   const projects = new Map(metrics.projects.map((project) => [project.slug, project]))
   const took = new Map([metrics.all, ...metrics.projects].map((series): [MetricsSeries, number[]] => [series, []]))
-  const seriesOf = (target: ReviewTarget): MetricsSeries[] => {
-    const project = target.kind === 'change' ? projects.get(target.slug) : undefined
-    return project ? [metrics.all, project] : [metrics.all]
-  }
-  const count = (target: ReviewTarget, time: string | undefined, name: ReviewCount, ms?: number) => {
+  const count = (seriesList: readonly MetricsSeries[], time: string | undefined, name: ReviewCount, ms?: number) => {
     const index = time ? dayIndex.get(dayOf(time)) : undefined
     if (index === undefined) return
-    for (const series of seriesOf(target)) {
-      series.days[index][name] += 1
+    for (let i = 0; i < seriesList.length; i++) {
+      const series = seriesList[i]!
+      series.days[index]![name] += 1
       if (ms !== undefined && ms >= 0) took.get(series)!.push(ms)
     }
   }
@@ -135,6 +176,8 @@ function addReviews(metrics: WorkMetrics, root: string, store: ReviewStore, unde
   }
   for (const target of targets) {
     const id = reviewIdOf(target)
+    const project = target.kind === 'change' ? projects.get(target.slug) : undefined
+    const seriesList: readonly MetricsSeries[] = project ? [metrics.all, project] : [metrics.all]
     // The folder that holds one AI review for each reviewed commit.
     const folder = dirname(assessmentFolder(root, target, '0'.repeat(40)))
     let heads: string[]
@@ -145,17 +188,17 @@ function addReviews(metrics: WorkMetrics, root: string, store: ReviewStore, unde
       continue
     }
     for (const head of heads) {
+      const { usage, summary, progress } = readHeadMetrics(join(folder, head), headCache)
       // Each model call's fresh tokens on the day it answered.
-      for (const call of readUsage(join(folder, head))) {
+      for (let i = 0; i < usage.length; i++) {
+        const call = usage[i]!
         const index = typeof call.tokens === 'number' ? dayIndex.get(dayOf(call.at)) : undefined
         if (index === undefined) continue
-        for (const series of seriesOf(target)) {
-          const day = series.days[index] as ReviewTokensDay
+        for (let s = 0; s < seriesList.length; s++) {
+          const day = seriesList[s]!.days[index] as ReviewTokensDay
           day.reviewTokens = (day.reviewTokens ?? 0) + call.tokens!
         }
       }
-      const summary = readKept<AssessmentSummary>(join(folder, head, 'summary.json'))
-      const progress = readKept<ReviewProgress>(join(folder, head, 'progress.json'))
       if (summary === UNREADABLE || progress === UNREADABLE) {
         metrics.gaps.push(`The review of ${id} at ${head.slice(0, 7)} could not be read, so it is not counted.`)
         continue
@@ -164,9 +207,9 @@ function addReviews(metrics: WorkMetrics, root: string, store: ReviewStore, unde
         const startedAt = Date.parse(progress?.started_at ?? '')
         const tookMs = Number.isFinite(startedAt) ? Date.parse(summary.at) - startedAt : undefined
         const deploy = deployOf(summary)
-        if (deploy) count(target, summary.at, deploy === 'risky' ? 'reviewsRisky' : 'reviewsSafe', tookMs)
+        if (deploy) count(seriesList, summary.at, deploy === 'risky' ? 'reviewsRisky' : 'reviewsSafe', tookMs)
       } else if (progress && !underWay.has(`${id}@${head}`)) {
-        count(target, progress.updated_at ?? progress.started_at, 'reviewsFailed')
+        count(seriesList, progress.updated_at ?? progress.started_at, 'reviewsFailed')
       }
     }
   }
@@ -184,9 +227,11 @@ export function metricsReader(seat: MetricsSeat): (days?: number) => Promise<Wor
   const now = seat.now ?? Date.now
   const runtime = seat.runtime ?? loadMetricsRuntime
   const kept = new Map<string, { at: number; value: WorkMetrics }>()
+  const inFlight = new Map<string, Promise<WorkMetrics>>()
+  const headCache = new Map<string, CachedHeadMetrics>()
   // One store for every read, so a review file read once is not parsed again until it changes.
   const store = reviewStore(seat.root)
-  return async (days = METRICS_DAYS_DEFAULT) => {
+  return (days = METRICS_DAYS_DEFAULT) => {
     const home = seat.data()
     const key = `${home}\0${days}`
     const time = now()
@@ -194,14 +239,22 @@ export function metricsReader(seat: MetricsSeat): (days?: number) => Promise<Wor
       if (time - at >= METRICS_KEPT_MS) kept.delete(old)
     }
     const known = kept.get(key)
-    if (known) return known.value
+    if (known) return Promise.resolve(known.value)
+    const active = inFlight.get(key)
+    if (active) return active
 
-    const { workMetrics, dayOf, spanOf } = await runtime()
-    if (!workMetrics || !dayOf || !spanOf) throw new Unavailable(OLDER_RUNTIME)
-    const folded = workMetrics(home, { days, now: time })
-    const value = addReviews(folded, seat.root, store, underWayIn(seat.reviews), { dayOf, spanOf })
-    kept.set(key, { at: time, value })
-    return value
+    const work = (async () => {
+      const { workMetrics, dayOf, spanOf } = await runtime()
+      if (!workMetrics || !dayOf || !spanOf) throw new Unavailable(OLDER_RUNTIME)
+      const folded = workMetrics(home, { days, now: time })
+      const value = addReviews(folded, seat.root, store, underWayIn(seat.reviews), { dayOf, spanOf }, headCache)
+      kept.set(key, { at: time, value })
+      return value
+    })().finally(() => {
+      if (inFlight.get(key) === work) inFlight.delete(key)
+    })
+    inFlight.set(key, work)
+    return work
   }
 }
 

@@ -78,6 +78,9 @@ export function foldEvents(id: string, events: Json[]): ProofRun {
     log: [],
   }
   let startedAt = NaN
+  const stepById = new Map<string, ProofStep>(run.steps.map((s) => [s.id, s]))
+  const ruleIndex = new Map<string, number>()
+  const actionIndex = new Map<string, number>()
   for (const event of events) {
     const at = typeof event.at === 'string' ? event.at : undefined
     switch (event.type) {
@@ -89,7 +92,7 @@ export function foldEvents(id: string, events: Json[]): ProofRun {
         break
       }
       case 'step': {
-        const step = run.steps.find((candidate) => candidate.id === event.step)
+        const step = typeof event.step === 'string' ? stepById.get(event.step) : undefined
         if (step) {
           if (typeof event.state === 'string') step.state = event.state as ProofStep['state']
           if (typeof event.note === 'string') step.note = event.note
@@ -112,17 +115,25 @@ export function foldEvents(id: string, events: Json[]): ProofRun {
       case 'rule': {
         if (typeof event.name !== 'string') break
         const rule = { name: event.name, kind: event.kind, status: event.status, ...(typeof event.words === 'string' ? { words: event.words } : {}) } as ProofRun['rules'][number]
-        const at = run.rules.findIndex((held) => held.name === rule.name)
-        if (at === -1) run.rules.push(rule)
-        else run.rules[at] = { ...run.rules[at], ...rule }
+        const idx = ruleIndex.get(rule.name)
+        if (idx === undefined) {
+          ruleIndex.set(rule.name, run.rules.length)
+          run.rules.push(rule)
+        } else {
+          run.rules[idx] = { ...run.rules[idx], ...rule }
+        }
         break
       }
       case 'action': {
         if (typeof event.name !== 'string') break
         const action = { name: event.name, count: asNumber(event.count), ...(typeof event.code === 'string' ? { code: event.code } : {}) }
-        const held = run.actions.findIndex((candidate) => candidate.name === action.name)
-        if (held === -1) run.actions.push(action)
-        else run.actions[held] = { ...run.actions[held], ...action }
+        const idx = actionIndex.get(action.name)
+        if (idx === undefined) {
+          actionIndex.set(action.name, run.actions.length)
+          run.actions.push(action)
+        } else {
+          run.actions[idx] = { ...run.actions[idx], ...action }
+        }
         break
       }
       case 'definitions':
@@ -186,9 +197,30 @@ export interface ReadOptions {
   stopped?: ReadonlySet<string>
 }
 
+function resultComplete(result: Json): boolean {
+  return (
+    typeof result.spec === 'string' &&
+    typeof result.tool === 'string' &&
+    typeof result.workers === 'number' &&
+    typeof result.started === 'string' &&
+    result.stats !== undefined &&
+    Array.isArray(result.steps) &&
+    Array.isArray(result.rules) &&
+    Array.isArray(result.actions) &&
+    Array.isArray(result.samples) &&
+    Array.isArray(result.definitions) &&
+    Array.isArray(result.log)
+  )
+}
+
 /** One run from its folder: `result.json` over what the events say, or the events alone while it runs. Null when the folder holds neither. */
 export function readRun(folder: string, id: string, { alive = pidAlive, now = Date.now, stopped }: ReadOptions = {}): ProofRun | null {
   const result = readJson(join(folder, 'result.json'))
+  if (result && resultComplete(result)) {
+    const run = { ...result, id } as ProofRun
+    if (!FINAL.includes(run.outcome)) run.outcome = 'error'
+    return run
+  }
   const eventsPath = join(folder, 'events.jsonl')
   const events = existsSync(eventsPath) ? readEvents(eventsPath) : []
   if (!result && !events.length) return null
@@ -252,10 +284,11 @@ export interface KeeperOptions {
 /** Keeps the `proofs` slice: reads the folder when it changes and now and then, each run at most twice a second. */
 export class ProofsKeeper {
   state: ProofsState = { runs: [] }
+  private stateJson = JSON.stringify({ runs: [] })
   /** Runs the host ended itself because the runtime could not record it. */
   readonly stopped = new Set<string>()
   private readonly options: KeeperOptions
-  private readonly cache = new Map<string, { at: number; signature: string; run: ProofRunSummary }>()
+  private readonly cache = new Map<string, { at: number; signature: string; run: ProofRunSummary; startedMs: number }>()
   private watcher: FSWatcher | null = null
   private watching: string | null = null
   /** The home whose folder, or the home itself while it has no folder, the watch follows. */
@@ -363,62 +396,80 @@ export class ProofsKeeper {
     const ids = exists ? readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name) : []
     if (home && folder) this.watchFolder(home, folder, exists)
 
-    const runs: ProofRunSummary[] = []
+    const idSet = new Set(ids)
+    const entries: { run: ProofRunSummary; startedMs: number }[] = []
     for (const id of ids) {
-      const run = this.summary(join(folder!, id), id)
-      if (run) runs.push(run)
+      const entry = this.summary(join(folder!, id), id)
+      if (entry) entries.push(entry)
     }
-    for (const id of [...this.cache.keys()]) if (!ids.includes(id)) this.cache.delete(id)
-    runs.sort((a, b) => Date.parse(b.started || '') - Date.parse(a.started || '') || b.id.localeCompare(a.id))
-    const running = runs.filter((run) => run.outcome === 'checking')
-    const ended = runs.filter((run) => run.outcome !== 'checking').slice(0, RECENT_RUNS)
-    const owed = this.owed(runs, ended)
-    const kept = [...running, ...ended, ...owed].sort((a, b) => runs.indexOf(a) - runs.indexOf(b))
+    for (const id of this.cache.keys()) if (!idSet.has(id)) this.cache.delete(id)
+    entries.sort((a, b) => (b.startedMs - a.startedMs) || b.run.id.localeCompare(a.run.id))
+    const runs = entries.map((e) => e.run)
+    const keepSet = new Set<ProofRunSummary>()
+    const endedSet = new Set<ProofRunSummary>()
+    let endedCount = 0
+    for (let i = 0; i < runs.length; i++) {
+      const run = runs[i]!
+      if (run.outcome === 'checking') {
+        keepSet.add(run)
+      } else if (endedCount < RECENT_RUNS) {
+        endedCount += 1
+        endedSet.add(run)
+        keepSet.add(run)
+      }
+    }
+    for (const run of this.owed(runs, endedSet)) keepSet.add(run)
+    const kept = runs.filter((run) => keepSet.has(run))
 
     const next: ProofsState = { runs: kept, ...(this.tools ? { tools: this.tools } : {}) }
-    if (JSON.stringify(next) === JSON.stringify(this.state)) return
+    const nextJson = JSON.stringify(next)
+    if (nextJson === this.stateJson) return
     this.state = next
+    this.stateJson = nextJson
     this.options.onChange()
   }
 
   /** The newest ended run of each model of each waiting change that the newest runs left out. `runs` is newest first. */
-  private owed(runs: ProofRunSummary[], ended: ProofRunSummary[]): ProofRunSummary[] {
+  private owed(runs: ProofRunSummary[], ended: ReadonlySet<ProofRunSummary>): ProofRunSummary[] {
     if (!this.options.waiting) return []
     let waiting: Set<string>
     try {
-      waiting = new Set([...this.options.waiting()].map(({ project, item }) => `${project}\u0000${item}`))
+      waiting = new Set<string>()
+      for (const { project, item } of this.options.waiting()) waiting.add(`${project}\u0000${item}`)
     } catch {
       return []
     }
     if (!waiting.size) return []
     const seen = new Set<string>()
-    return runs.filter((run) => {
-      if (run.outcome === 'checking' || !run.project || !run.item || !waiting.has(`${run.project}\u0000${run.item}`)) return false
+    const result: ProofRunSummary[] = []
+    for (let i = 0; i < runs.length; i++) {
+      const run = runs[i]!
+      if (run.outcome === 'checking' || !run.project || !run.item || !waiting.has(`${run.project}\u0000${run.item}`)) continue
       const model = `${run.project}\u0000${run.item}\u0000${run.spec}`
-      if (seen.has(model)) return false
+      if (seen.has(model)) continue
       seen.add(model)
-      return !ended.includes(run)
-    })
+      if (!ended.has(run)) result.push(run)
+    }
+    return result
   }
 
   /** A run's summary, kept while its files are unchanged and, while it runs, for at least the gap. */
-  private summary(folder: string, id: string): ProofRunSummary | null {
+  private summary(folder: string, id: string): { run: ProofRunSummary; startedMs: number } | null {
     const held = this.cache.get(id)
-    const signature = ['result.json', 'events.jsonl', 'pid'].map((name) => {
-      try {
-        const stat = statSync(join(folder, name))
-        return `${stat.mtimeMs}:${stat.size}`
-      } catch {
-        return '-'
-      }
-    }).join('|')
+    let signature = ''
+    for (let i = 0; i < 3; i++) {
+      const name = i === 0 ? 'result.json' : i === 1 ? 'events.jsonl' : 'pid'
+      const stat = statSync(join(folder, name), { throwIfNoEntry: false })
+      signature += (i ? '|' : '') + (stat ? `${stat.mtimeMs}:${stat.size}` : '-')
+    }
     const finished = held?.run.outcome !== undefined && held.run.outcome !== 'checking'
-    if (held && held.signature === signature && (finished || this.now() - held.at < MIN_GAP_MS)) return held.run
+    if (held && held.signature === signature && (finished || this.now() - held.at < MIN_GAP_MS)) return held
     const run = readRun(folder, id, this.readOptions())
     if (!run) return null
     const summary = summaryOf(run)
-    this.cache.set(id, { at: this.now(), signature, run: summary })
-    return summary
+    const entry = { at: this.now(), signature, run: summary, startedMs: Date.parse(summary.started || '') }
+    this.cache.set(id, entry)
+    return entry
   }
 }
 
@@ -442,22 +493,30 @@ const FUNCTIONS: { key: keyof ProofRuntime; names: string[] }[] = [
 ]
 const MODULES = ['check', 'again-command', 'record', 'setup', 'tools']
 
+let cachedProofRuntime: Promise<ProofRuntime> | null = null
+
 /** The runtime's proof functions through dynamic imports, so a runtime without them leaves the host working. */
 export async function loadProofRuntime(): Promise<ProofRuntime> {
-  const runtime: ProofRuntime = {}
-  for (const file of MODULES) {
-    let module: Record<string, unknown>
-    try {
-      module = (await import(/* @vite-ignore */ `hobkin/src/cli/proof/${file}.mjs`)) as Record<string, unknown>
-    } catch {
-      continue
+  return (cachedProofRuntime ??= (async () => {
+    const loaded = await Promise.all(
+      MODULES.map((file) =>
+        import(/* @vite-ignore */ `hobkin/src/cli/proof/${file}.mjs`).then(
+          (mod) => mod as Record<string, unknown>,
+          () => null,
+        ),
+      ),
+    )
+    const runtime: ProofRuntime = {}
+    for (const module of loaded) {
+      if (!module) continue
+      for (const { key, names } of FUNCTIONS) {
+        if (runtime[key]) continue
+        const name = names.find((candidate) => typeof module[candidate] === 'function')
+        if (name) runtime[key] = module[name] as never
+      }
     }
-    for (const { key, names } of FUNCTIONS) {
-      const name = names.find((candidate) => typeof module[candidate] === 'function')
-      if (name && !runtime[key]) runtime[key] = module[name] as never
-    }
-  }
-  return runtime
+    return runtime
+  })())
 }
 
 export interface ProofSeat {

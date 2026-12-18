@@ -80,7 +80,8 @@ export function parseCheckArgs(args) {
   return options;
 }
 
-const sha256 = path => createHash('sha256').update(readFileSync(path)).digest('hex');
+const sha256Bytes = bytes => createHash('sha256').update(bytes).digest('hex');
+const sha256 = path => sha256Bytes(readFileSync(path));
 
 /** The fields that have a value, so an event or the record carries no empty ones. */
 const defined = fields => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
@@ -124,17 +125,20 @@ function locate({ spec, cfg, root, cwd, exactCfg = false }) {
 }
 
 /** A formal run must actually check the clean, committed checkout it names, including the sibling cfg. */
-function checkedCheckout(place, requestedHead) {
-  if (!place.cfg || place.cfgRel !== place.specRel.replace(/\.tla$/, '.cfg')) return undefined;
+function inspectCheckout(place, requestedHead, { specHash, cfgHash, needHead = false } = {}) {
+  const hasSiblingCfg = Boolean(place.cfg && place.cfgRel === place.specRel.replace(/\.tla$/, '.cfg'));
+  if (!hasSiblingCfg) {
+    return { checkedHead: undefined, head: needHead ? git(place.root, ['rev-parse', 'HEAD']) : undefined };
+  }
+  const actual = git(place.root, ['rev-parse', 'HEAD']);
   try {
-    const actual = git(place.root, ['rev-parse', 'HEAD']);
-    if (!actual || (requestedHead !== undefined && requestedHead !== actual)) return undefined;
+    if (!actual || (requestedHead !== undefined && requestedHead !== actual)) return { checkedHead: undefined, head: actual };
     const readGit = (...args) => execFileSync('git', ['-C', place.root, ...args], { stdio: ['ignore', 'pipe', 'ignore'] });
-    if (readGit('status', '--porcelain', '--untracked-files=all').length) return undefined;
-    const matches = (rel, path) => createHash('sha256').update(readGit('show', `${actual}:${rel}`)).digest('hex') === sha256(path);
-    return matches(place.specRel, place.spec) && matches(place.cfgRel, place.cfg) ? actual : undefined;
+    if (readGit('status', '--porcelain', '--untracked-files=all').length) return { checkedHead: undefined, head: actual };
+    const matches = (rel, path, hash) => sha256Bytes(readGit('show', `${actual}:${rel}`)) === (hash ?? sha256(path));
+    return { checkedHead: matches(place.specRel, place.spec, specHash) && matches(place.cfgRel, place.cfg, cfgHash) ? actual : undefined, head: actual };
   } catch {
-    return undefined;
+    return { checkedHead: undefined, head: actual };
   }
 }
 
@@ -342,19 +346,50 @@ export async function runCheck({
 }) {
   let place = repeatGuard ? null : locate({ spec, cfg, root, cwd });
   const found = tools ?? await toolsOnMachine(home, env);
+  let verifiedRepeat = null;
   if (repeatGuard) {
-    await repeatGuard();
-    place = locate({ spec, cfg, root, cwd, exactCfg: true });
+    const guarded = await repeatGuard();
+    if (guarded && typeof guarded === 'object' && guarded.verified) {
+      verifiedRepeat = guarded.verified;
+      place = {
+        spec: verifiedRepeat.spec,
+        cfg: verifiedRepeat.cfg,
+        root: verifiedRepeat.root,
+        specRel: verifiedRepeat.specRel,
+        cfgRel: verifiedRepeat.cfgRel,
+      };
+    } else {
+      place = locate({ spec, cfg, root, cwd, exactCfg: true });
+    }
   }
-  if (repeatGuard && (place.root !== root || place.specRel !== spec || place.cfgRel !== cfg || git(root, ['rev-parse', 'HEAD']) !== head)) {
-    throw Error('Repeat checkout changed before admission.');
+  if (repeatGuard) {
+    const currentHead = verifiedRepeat ? verifiedRepeat.head : git(root, ['rev-parse', 'HEAD']);
+    if (place.root !== root || place.specRel !== spec || place.cfgRel !== cfg || currentHead !== head) {
+      throw Error('Repeat checkout changed before admission.');
+    }
   }
   // A spec with a proof EXTENDS TLAPS, whose module only tlapm brings.
   const library = tlapsLibrary(found.tlapm);
-  const checkedHead = checkedCheckout(place, head);
-  const source = readFileSync(place.spec, 'utf8');
+  const specBytes = verifiedRepeat ? verifiedRepeat.specBytes : readFileSync(place.spec);
+  const cfgBytes = verifiedRepeat ? verifiedRepeat.cfgBytes : (place.cfg ? readFileSync(place.cfg) : null);
+  let checkedHead;
+  let inspectedHead;
+  if (verifiedRepeat) {
+    checkedHead = place.cfg && place.cfgRel === place.specRel.replace(/\.tla$/, '.cfg') ? verifiedRepeat.head : undefined;
+    inspectedHead = verifiedRepeat.head;
+  } else {
+    const hasSiblingCfg = Boolean(place.cfg && place.cfgRel === place.specRel.replace(/\.tla$/, '.cfg'));
+    const checkout = inspectCheckout(place, head, {
+      specHash: hasSiblingCfg ? sha256Bytes(specBytes) : undefined,
+      cfgHash: hasSiblingCfg && cfgBytes ? sha256Bytes(cfgBytes) : undefined,
+      needHead: head === undefined,
+    });
+    checkedHead = checkout.checkedHead;
+    inspectedHead = checkout.head;
+  }
+  const source = specBytes.toString('utf8');
   const parts = readSpec(source);
-  const cfgInfo = place.cfg ? readCfg(readFileSync(place.cfg, 'utf8')) : null;
+  const cfgInfo = cfgBytes ? readCfg(cfgBytes.toString('utf8')) : null;
   const words = byName(parts.definitions, 'words');
   const codes = byName(parts.definitions, 'code');
   const workerCount = workers ?? defaultWorkers();
@@ -364,7 +399,7 @@ export async function runCheck({
     cfg: place.cfgRel,
     project,
     item,
-    head: head ?? git(place.root, ['rev-parse', 'HEAD']),
+    head: head ?? inspectedHead,
     tool: found.jar === jarPath(home) ? `TLC ${TLA2TOOLS.version}` : 'TLC',
     workers: workerCount,
     model: cfgInfo ? modelLine(cfgInfo) : undefined,
@@ -648,12 +683,13 @@ export async function runCheck({
     emit(defined({ type: 'end', outcome: ending.outcome, message: ending.message, broken: ending.broken }));
 
     const specHash = sha256(place.spec);
+    const cfgHash = place.cfg ? sha256(place.cfg) : undefined;
     record.finish(defined({
       ...extra,
       stopRequest,
-      checkedHead: checkedHead && checkedCheckout(place, head) === checkedHead ? checkedHead : undefined,
+      checkedHead: checkedHead && inspectCheckout(place, head, { specHash, cfgHash }).checkedHead === checkedHead ? checkedHead : undefined,
       specHash,
-      cfgHash: place.cfg ? sha256(place.cfg) : undefined,
+      cfgHash,
       counts: runCounts({ ...run, specHash }, { head: run.head, specHash }),
     }));
     rmSync(join(folder, 'stop-owner.json'), { force: true });

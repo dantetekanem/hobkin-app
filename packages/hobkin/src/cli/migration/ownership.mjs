@@ -27,7 +27,7 @@ export function readSessionHeader(path) {
   }
 }
 
-export function pinSession(path) {
+export function pinSessionWithBytes(path) {
   if (!isAbsolute(path ?? '')) throw Error('Select an absolute saved Pi session path.');
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
@@ -41,7 +41,8 @@ export function pinSession(path) {
     }
     const after = fstatSync(fd);
     if (size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.size !== stat.size) throw Error('Selected Pi session changed while reading.');
-    const lines = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, size)).split('\n');
+    const slice = bytes.subarray(0, size);
+    const lines = new TextDecoder('utf-8', { fatal: true }).decode(slice).split('\n');
     let header;
     try {
       header = JSON.parse(lines.shift());
@@ -56,17 +57,24 @@ export function pinSession(path) {
     if (header.type !== 'session' || ![1, 2, 3].includes(header.version) || typeof header.id !== 'string' || !header.id
       || !isAbsolute(header.cwd ?? '')) throw Error('Selected Pi session identity or format is unsupported.');
     return {
-      sessionId: header.id,
-      sessionFile: path,
-      cwd: header.cwd,
-      version: header.version,
-      size,
-      sha256: sha256(bytes.subarray(0, size)),
-      origin: `session:${sha256(header.id)}`,
+      pin: {
+        sessionId: header.id,
+        sessionFile: path,
+        cwd: header.cwd,
+        version: header.version,
+        size,
+        sha256: sha256(slice),
+        origin: `session:${sha256(header.id)}`,
+      },
+      bytes: slice,
     };
   } finally {
     closeSync(fd);
   }
+}
+
+export function pinSession(path) {
+  return pinSessionWithBytes(path).pin;
 }
 
 /** Validate a trusted host's shutdown receipt; this function does not stop or probe processes. */

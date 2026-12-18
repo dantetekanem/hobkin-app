@@ -1,5 +1,6 @@
 import { assertLandsFirst, handOff, isFinished, mergeItem, mergePullRequest, reply, toldOf, whyProjectWaits } from './controls.mjs';
 import { findItem, findProject, nameOf } from './names.mjs';
+import { oneRead } from './one-read.mjs';
 import { ownerView, readItems, readProject, readProjects, retryItem, updateItem } from './store.mjs';
 
 const REFRESH_NOTE = 'Bring this branch up to date with the default branch: rebase it onto the latest one so both sides\' intent survives, then run its proof again and record it. Add nothing else.';
@@ -75,11 +76,18 @@ async function mergeNow(root, slug, item, { now, gh }) {
  * user's word, so a branch whose run is still going waits for a tick after the run has gone.
  */
 export async function mergeRefreshed(root, { now = Date.now(), gh = null } = {}) {
+  const ready = oneRead(() => {
+    const { running } = ownerView(root, now);
+    const runningKeys = new Set(running.map(run => `${run.slug}\0${run.item}`));
+    const found = [];
+    for (const { slug } of readProjects(root)) {
+      const due = readItems(root, slug).filter(item => item.mergeWhenFresh && refreshedWell(item) && !runningKeys.has(`${slug}\0${item.id}`));
+      if (due.length) found.push({ slug, due });
+    }
+    return found;
+  });
   const results = [];
-  const { running } = ownerView(root, now);
-  const runGoing = (slug, item) => running.some(run => run.slug === slug && run.item === item.id);
-  for (const { slug } of readProjects(root)) {
-    const due = readItems(root, slug).filter(item => item.mergeWhenFresh && refreshedWell(item) && !runGoing(slug, item));
+  for (const { slug, due } of ready) {
     for (const item of due) results.push(await mergeNow(root, slug, item, { now, gh }));
   }
   return results;

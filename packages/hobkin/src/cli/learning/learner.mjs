@@ -3,10 +3,10 @@ import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { learningEnabled } from '../config.mjs';
 import { readItems, readProjects } from '../work/store.mjs';
-import { gatherEvidence, rejectsReport, stillOpen } from './judge.mjs';
+import { gatherEvidence, indexStillOpen, rejectsReport, stillOpen } from './judge.mjs';
 import { conclude, proposalLine, proposalQuestion, proposing, renderLessons } from './lessons.mjs';
 import { learningNote, NO_LEARNING, noteInContext } from './note.mjs';
-import { appendAction, learningState, readActions, readState, saveState } from './store.mjs';
+import { appendAction, learningState, learningStateWithActions, readActions, readState, saveState } from './store.mjs';
 
 const HOUR_MS = 3600000;
 const SETTLE_EVERY_MS = HOUR_MS / 6;
@@ -23,12 +23,19 @@ const shell = promisify(execFile);
 const askGitHubFor = async url => JSON.parse((await shell('gh', ['pr', 'view', url, '--json', 'state'], { timeout: GH_TIMEOUT_MS })).stdout).state;
 
 const iso = time => new Date(time).toISOString();
-const sameDay = (at, now) => new Date(at).toDateString() === new Date(now).toDateString();
 const proposalId = ({ scope, conclusion, definition }) => createHash('sha256').update(`${scope}:${conclusion}:${definition ?? ''}`).digest('hex').slice(0, 6);
-// When the user last asked to hear about a proposal later, or never.
-const putOffAt = (answers, id) => answers
-  .filter(answer => answer.id === id && answer.answer === 'later')
-  .reduce((last, answer) => Math.max(last, Date.parse(answer.at)), -Infinity);
+// Map from proposal id to when the user last asked to hear about it later.
+function putOffIndex(answers) {
+  const map = new Map();
+  for (const answer of answers) {
+    if (answer.answer !== 'later') continue;
+    const at = Date.parse(answer.at);
+    const prev = map.get(answer.id) ?? -Infinity;
+    if (Number.isNaN(prev) || Number.isNaN(at)) map.set(answer.id, NaN);
+    else if (at > prev) map.set(answer.id, at);
+  }
+  return map;
+}
 
 export const proposalMessage = proposal => `**Learning:** ${proposalQuestion(proposal)} Say yes for a plan, later to be asked again in a week, or ${proposal.scope?.startsWith('work.') ? 'no and this will not come up again' : '“Let it continue, don’t ask me again” to keep the routine as it is and stop this suggestion'}.`;
 
@@ -86,22 +93,35 @@ export class Learner {
     const actions = readActions(this.root);
     const saved = readState(this.root);
     const projects = readProjects(this.root);
+    const itemsBySlug = new Map();
+    const itemsOf = slug => {
+      let items = itemsBySlug.get(slug);
+      if (!items) {
+        items = readItems(this.root, slug);
+        itemsBySlug.set(slug, items);
+      }
+      return items;
+    };
     const subjects = gatherEvidence({
       runs,
       schedules,
       projects,
       attention,
       now,
-      itemsOf: slug => readItems(this.root, slug),
+      itemsOf,
       signals: { ...this.telemetry.signals(), rejected: actions.rejected },
       pullRequests: saved.pullRequests,
       clears: actions.clears,
     });
     const concluded = subjects.map(conclude);
-    const unanswered = subjects.map(subject => conclude(stillOpen(subject, schedules, runs)));
+    const openIndex = indexStillOpen(schedules, runs);
+    const unanswered = subjects.map((subject, index) => {
+      const open = stillOpen(subject, schedules, runs, openIndex);
+      return open === subject ? concluded[index] : conclude(open);
+    });
     const proposals = this.proposalsFrom(unanswered.filter(item => item.code), saved, actions);
 
-    this.asking ??= this.askGitHub(projects).finally(() => { this.asking = null; });
+    this.asking ??= this.askGitHub(projects, { savedPullRequests: saved.pullRequests, itemsBySlug }).finally(() => { this.asking = null; });
     this.post ??= this.nextPost(proposals, actions);
 
     const next = {
@@ -124,17 +144,38 @@ export class Learner {
    * question. Later puts a question off for a week, after which it comes back to be answered.
    */
   proposalsFrom(learned, saved, { answers, covered = [] }) {
-    const holds = (answer, { scope, conclusion, definition }) => {
-      if (answer.answer === 'no' && answer.repo) return scope.startsWith(`${answer.repo}.`);
-      if (answer.scope !== scope || answer.kind !== conclusion) return false;
-      if (answer.answer === 'later') return this.now() < Date.parse(answer.at) + LATER_MS;
+    const now = this.now();
+    const nowIso = iso(now);
+    const noRepos = [];
+    const answersByScopeKind = new Map();
+    for (const answer of answers) {
+      if (answer.answer === 'no' && answer.repo) {
+        noRepos.push(`${answer.repo}.`);
+        continue;
+      }
+      const key = `${answer.scope}\0${answer.kind}`;
+      let list = answersByScopeKind.get(key);
+      if (!list) answersByScopeKind.set(key, list = []);
+      list.push(answer);
+    }
+    const holdsAnswer = (answer, definition) => {
+      if (answer.answer === 'later') return now < Date.parse(answer.at) + LATER_MS;
       return answer.answer === 'no' || answer.definition === definition;
     };
-    const answered = item => answers.some(answer => holds(answer, item));
+    const answered = ({ scope, conclusion, definition }) => {
+      for (const prefix of noRepos) if (scope.startsWith(prefix)) return true;
+      const list = answersByScopeKind.get(`${scope}\0${conclusion}`);
+      return list ? list.some(answer => holdsAnswer(answer, definition)) : false;
+    };
+    const savedById = new Map();
+    for (const item of saved.proposals) if (!savedById.has(item.id)) savedById.set(item.id, item.at);
+    const putOffById = putOffIndex(answers);
+    const coveredIds = new Set(covered.map(({ id }) => id));
     // Back from a later, a proposal is raised anew, so the later stops hiding it.
     const raisedAt = id => {
-      const known = saved.proposals.find(item => item.id === id)?.at;
-      return known && Date.parse(known) > putOffAt(answers, id) ? known : iso(this.now());
+      const known = savedById.get(id);
+      const putOff = putOffById.get(id) ?? -Infinity;
+      return known && Date.parse(known) > putOff ? known : nowIso;
     };
 
     return learned
@@ -143,7 +184,7 @@ export class Learner {
         const id = proposalId(item);
         return { ...keptLesson(item), id, kind: item.conclusion, definition: item.definition, at: raisedAt(id) };
       })
-      .filter(proposal => !covered.some(({ id }) => id === proposal.id))
+      .filter(proposal => !coveredIds.has(proposal.id))
       .toSorted(proposalOrder);
   }
 
@@ -152,13 +193,33 @@ export class Learner {
    * again, under a new notice so Chat does not take it for the first one.
    */
   nextPost(proposals, { posted, answers }) {
+    if (!proposals.length) return null;
     const now = this.now();
-    const told = ({ id }) => posted.some(post => post.id === id && Date.parse(post.at) > putOffAt(answers, id));
-    const next = proposals.find(proposal => !told(proposal));
-    const waiting = proposals.filter(told).length;
-    if (!next || waiting >= MAX_WAITING_PROPOSALS || posted.some(({ at }) => sameDay(at, now))) return null;
+    const today = new Date(now).toDateString();
+    const latestPostedAt = new Map();
+    for (const post of posted) {
+      if (new Date(post.at).toDateString() === today) return null;
+      const at = Date.parse(post.at);
+      const prev = latestPostedAt.get(post.id) ?? -Infinity;
+      if (at > prev) latestPostedAt.set(post.id, at);
+    }
+    const putOffById = putOffIndex(answers);
+    let next = null;
+    let waiting = 0;
+    for (const proposal of proposals) {
+      const putOff = putOffById.get(proposal.id) ?? -Infinity;
+      const postAt = latestPostedAt.get(proposal.id);
+      const isTold = postAt !== undefined && postAt > putOff;
+      if (isTold) {
+        waiting += 1;
+        if (waiting >= MAX_WAITING_PROPOSALS) return null;
+      } else if (!next) {
+        next = proposal;
+      }
+    }
+    if (!next) return null;
 
-    const again = putOffAt(answers, next.id) > -Infinity;
+    const again = (putOffById.get(next.id) ?? -Infinity) > -Infinity;
     const id = again ? `notice:learning:${next.id}:${now}` : `notice:learning:${next.id}`;
     return { proposal: next.id, id, role: 'assistant', content: proposalMessage(next), at: iso(now) };
   }
@@ -182,12 +243,12 @@ export class Learner {
   }
 
   /** Asks only about PRs still open, a few at a time. Without `gh` it simply never hears, and judges nothing from that. */
-  async askGitHub(projects) {
+  async askGitHub(projects, { savedPullRequests = null, itemsBySlug = null } = {}) {
     try {
       const now = this.now();
-      const known = { ...readState(this.root).pullRequests };
+      const known = { ...(savedPullRequests ?? readState(this.root).pullRequests) };
       const urls = projects.filter(({ state }) => state === 'chosen')
-        .flatMap(({ slug }) => readItems(this.root, slug))
+        .flatMap(({ slug }) => itemsBySlug?.get(slug) ?? readItems(this.root, slug))
         .filter(({ state, pr }) => state === 'pr' && PULL_REQUEST.test(pr ?? ''))
         .map(({ pr }) => pr)
         .filter(url => !FINISHED_STATES.includes(known[url]?.state) && now - (known[url]?.checkedAt ?? -Infinity) >= PULL_REQUEST_EVERY_MS)
@@ -217,8 +278,8 @@ export class Learner {
   // Chat holds the evidence, so the agent gets only what lets it record an answer. Those few lines always fit, and lessons share what is left.
   currentNote() {
     if (!this.enabled()) return '';
-    const { lessons, proposals } = learningState(this.root);
-    const told = new Set(readActions(this.root).posted.map(({ id }) => id));
+    const { state: { lessons, proposals }, actions } = learningStateWithActions(this.root);
+    const told = new Set(actions.posted.map(({ id }) => id));
     const waiting = proposals.filter(({ id }) => told.has(id)).slice(0, MAX_WAITING_PROPOSALS).map(proposalLine);
     const lines = renderLessons(lessons, '', kept => learningNote({ lines: kept, proposals: waiting }));
     if (!lines.length && !waiting.length) return '';

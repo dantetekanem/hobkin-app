@@ -47,16 +47,16 @@ export function routineTimingHttp(token: string, capture: () => RoutineTimingSea
       clearTimeout(timer)
       if (controller.signal.aborted) return
       let args: string[]
+      let parsed: ReturnType<typeof parseRoutineTiming>
       try {
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
         if (!body || Object.keys(body).length !== 1 || !Array.isArray(body.args) || body.args.length > 650 || body.args.some((arg: unknown) => typeof arg !== 'string')) throw Error()
         args = body.args
-        parseRoutineTiming(args)
+        parsed = parseRoutineTiming(args)
       } catch { reject(400); return }
       let seat: RoutineTimingSeat | null
       try { seat = capture() } catch { reply(503, refused('unavailable')); return }
       if (!seat || req.headers['x-hobkin-home'] !== encodeURIComponent(seat.home) || req.headers['x-hobkin-data-root'] !== encodeURIComponent(seat.dataRoot)) { reply(409, refused('stale')); return }
-      const parsed = parseRoutineTiming(args)
       const key = `${seat.epoch}:${parsed.id}`
       const latest = () => !controller.signal.aborted && sameSeat(seat, capture())
       const guard = () => { if (!latest()) throw Error('The selected Hobkin home changed.') }

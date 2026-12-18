@@ -3,10 +3,11 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { atomicJson } from '../config.mjs';
+import { readVersioned } from '../file-version.mjs';
 import { gradesMatch } from './review-grades.mjs';
 import { stackPlaces } from './stacks.mjs';
 import { latestMainRun, modelFacts, readRuns } from './proofs.mjs';
-import { chosenProjects, paths, readItems, readJson, readMode, readProject } from './store.mjs';
+import { chosenProjects, paths, readItems, readKeptJson, readMode, readProject } from './store.mjs';
 import { gitOrNothing, gitWithin } from './tree.mjs';
 
 /**
@@ -25,15 +26,20 @@ const git = gitWithin(GIT_TIMEOUT_MS);
 const mainScript = fileURLToPath(new URL('../main.mjs', import.meta.url));
 const checksPath = root => join(root, 'work', 'proof-checks.jsonl');
 
+const checksCache = new Map();
+
 function readChecks(root) {
-  if (!existsSync(checksPath(root))) return [];
-  return readFileSync(checksPath(root), 'utf8').split('\n').filter(Boolean).flatMap(line => {
-    try {
-      return [JSON.parse(line)];
-    } catch {
-      return [];
-    }
-  });
+  const file = checksPath(root);
+  return readVersioned(checksCache, file, () => {
+    if (!existsSync(file)) return [];
+    return readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap(line => {
+      try {
+        return [JSON.parse(line)];
+      } catch {
+        return [];
+      }
+    });
+  }, 32);
 }
 
 function alive(pid) {
@@ -117,11 +123,16 @@ function uncheckedModels(root, slug, units, runs) {
  */
 export async function checkChangeModels(root, { now = Date.now(), survey = {}, spawn } = {}) {
   if (!readMode(root).enabled) return null;
+  let tried = readChecks(root);
+  if (tried.some(earlier => isGoing(earlier, now))) return null;
   const runs = readRuns(root);
   for (const { slug } of chosenProjects(root)) {
     for (const check of uncheckedModels(root, slug, survey[slug]?.open ?? [], runs)) {
+      if (tried.some(earlier => triedLately(earlier, check, now))) continue;
       const started = await startCheck(root, check, { now, ...(spawn ? { spawn } : {}) });
       if (started) return started;
+      tried = readChecks(root);
+      if (tried.some(earlier => isGoing(earlier, now))) return null;
     }
   }
   return null;
@@ -129,7 +140,7 @@ export async function checkChangeModels(root, { now = Date.now(), survey = {}, s
 
 const rechecksPath = root => join(root, 'work', 'model-rechecks.json');
 const readRechecks = root => {
-  const asked = readJson(rechecksPath(root), []);
+  const asked = readKeptJson(rechecksPath(root), []);
   return Array.isArray(asked) ? asked : [];
 };
 
@@ -151,10 +162,14 @@ const forgetRecheck = (root, slug, spec) => atomicJson(rechecksPath(root), readR
  */
 export async function recheckModels(root, { now = Date.now(), survey = {}, spawn } = {}) {
   if (!readMode(root).enabled) return null;
+  let tried = readChecks(root);
+  if (tried.some(earlier => isGoing(earlier, now))) return null;
   const runs = readRuns(root);
+  const rechecksBySlug = Map.groupBy(readRechecks(root), each => each.slug);
   for (const { slug } of chosenProjects(root)) {
     const { head, specs = [] } = survey[slug]?.models ?? {};
-    const asked = readRechecks(root).filter(each => each.slug === slug);
+    if (!specs.length) continue;
+    const asked = rechecksBySlug.get(slug) ?? [];
     for (const { spec, sha256 } of specs) {
       const last = latestMainRun(runs, { slug, spec, sha256 });
       const checkedThisWeek = last && now - Date.parse(last.finished ?? last.started) < CHECK_EVERY_MS;
@@ -162,11 +177,15 @@ export async function recheckModels(root, { now = Date.now(), survey = {}, spawn
       const movedOn = asked.some(each => each.spec === spec && head && head !== each.from);
       if (checkedThisWeek && !movedOn) continue;
 
-      const started = await startCheck(root, { slug, spec, head }, { now, ...(spawn ? { spawn } : {}) });
+      const candidate = { slug, spec, head };
+      if (tried.some(earlier => triedLately(earlier, candidate, now))) continue;
+      const started = await startCheck(root, candidate, { now, ...(spawn ? { spawn } : {}) });
       if (started) {
         if (movedOn) forgetRecheck(root, slug, spec);
         return started;
       }
+      tried = readChecks(root);
+      if (tried.some(earlier => isGoing(earlier, now))) return null;
     }
   }
   return null;

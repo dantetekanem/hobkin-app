@@ -293,7 +293,15 @@ function waysOf(nodes: readonly WayNode[], edges: readonly LayoutEdge[]): WayNod
   }
   for (const edge of edges) if (root.has(edge.from) && root.has(edge.to)) root.set(find(edge.from), find(edge.to))
   const ways = new Map<string, WayNode[]>()
-  for (const node of nodes) ways.set(find(node.id), [...(ways.get(find(node.id)) ?? []), node])
+  for (const node of nodes) {
+    const r = find(node.id)
+    let list = ways.get(r)
+    if (!list) {
+      list = []
+      ways.set(r, list)
+    }
+    list.push(node)
+  }
   return [...ways.values()]
 }
 
@@ -323,7 +331,8 @@ export function layoutRequest(nodes: readonly WayNode[], edges: readonly LayoutE
   const depth = bandDepths(way.map((node) => node.id), wayEdges, MAX_WAY_COLUMNS)
   const ways = waysOf(way, wayEdges)
   const entered = ways.filter((nodes) => nodes.some((node) => node.entry != null))
-  const loose = ways.filter((nodes) => !entered.includes(nodes)).flat()
+  const enteredSet = new Set(entered)
+  const loose = ways.filter((nodes) => !enteredSet.has(nodes)).flat()
   const ofEntered = entered.flat()
   const changed = ofEntered.filter((node) => node.kind !== 'context' && node.change !== 'unchanged')
   // Ways nothing enters start where the change starts on the ways a request does, or a column in from where it enters.
@@ -343,7 +352,8 @@ export function layoutRequest(nodes: readonly WayNode[], edges: readonly LayoutE
 
   if (lane.length > 0) {
     const bottom = way.length > 0 ? Math.max(...way.map((node) => positions[node.id]!.y + NODE_SIZE[node.kind].height)) : -LANE_GAP
-    const leaving = (id: string) => edges.filter((edge) => edge.from === id && edge.to !== id).map((edge) => edge.to)
+    const outgoing = indexOutgoing(edges)
+    const leaving = (id: string) => outgoing.get(id) ?? []
     // Each wants to stand just left of the leftmost thing it covers: a test, of its code; a line, of its test or code.
     const wanted = new Map<string, number>()
     const leftOf = (ids: readonly (number | undefined)[]) => {
@@ -461,7 +471,12 @@ export function zoneRects(nodes: readonly ZoneNode[], positions: Positions): Map
   for (const node of nodes) {
     const at = positions[node.id]
     if (!at || node.zone == null) continue
-    members.set(node.zone, [...(members.get(node.zone) ?? []), nodeRect(node.kind, at)])
+    let list = members.get(node.zone)
+    if (!list) {
+      list = []
+      members.set(node.zone, list)
+    }
+    list.push(nodeRect(node.kind, at))
   }
   return new Map([...members].map(([zone, rects]) => [zone, zoneRect(rects)]))
 }
@@ -561,19 +576,43 @@ function codeBlock(members: readonly ZoneNode[], edges: readonly LayoutEdge[], r
   return positions
 }
 
+function indexOutgoing(edges: readonly LayoutEdge[]): Map<string, string[]> {
+  const outgoing = new Map<string, string[]>()
+  for (const edge of edges) {
+    if (edge.from === edge.to) continue
+    let list = outgoing.get(edge.from)
+    if (!list) {
+      list = []
+      outgoing.set(edge.from, list)
+    }
+    list.push(edge.to)
+  }
+  return outgoing
+}
+
 /** What a test covers among placed nodes: the ends of the wires that leave it there. */
-const coveredBy = (test: string, edges: readonly LayoutEdge[], placed: Positions): string[] =>
-  edges.filter((edge) => edge.from === test && edge.to !== test && placed[edge.to]).map((edge) => edge.to)
+const coveredBy = (test: string, outgoing: ReadonlyMap<string, readonly string[]>, placed: Positions): string[] => {
+  const targets = outgoing.get(test)
+  if (!targets) return []
+  const found: string[] = []
+  for (const to of targets) if (placed[to]) found.push(to)
+  return found
+}
 
 /**
  * Where a test wants to stand under the code above it: just left of the leftmost thing it covers there, so its wire
  * rises to it from a right pin into a left one (the user, 2026-11-26: "it's left -> right"). A test of code in the
  * zone's first column stands left of the zone. A test that covers nothing above stands at the left of the code.
  */
-function wantedLeft(test: string, edges: readonly LayoutEdge[], above: Positions, room: Room): number {
-  const covered = coveredBy(test, edges, above).map((id) => above[id]!.x)
+function wantedLeft(test: string, outgoing: ReadonlyMap<string, readonly string[]>, above: Positions, room: Room): number {
+  const covered = coveredBy(test, outgoing, above)
   if (covered.length === 0) return 0
-  return Math.min(...covered) - room.cell.width - LANE.lead
+  let minX = Infinity
+  for (const id of covered) {
+    const x = above[id]!.x
+    if (x < minX) minX = x
+  }
+  return minX - room.cell.width - LANE.lead
 }
 
 /**
@@ -581,13 +620,15 @@ function wantedLeft(test: string, edges: readonly LayoutEdge[], above: Positions
  * column at the left, so its wire runs straight from a right pin into a left one. A test that covers nothing there
  * comes after the rest.
  */
-function besideBlock(members: readonly ZoneNode[], edges: readonly LayoutEdge[], code: Positions, kind: (id: string) => NodeKind, top: number, room: Room): Positions {
+function besideBlock(members: readonly ZoneNode[], outgoing: ReadonlyMap<string, readonly string[]>, code: Positions, kind: (id: string) => NodeKind, top: number, room: Room): Positions {
   const middle = (id: string) => code[id]!.y + room.size[kind(id)].height / 2
   /** The top that puts a test's middle level with the middle of what it covers; none for a test that covers nothing here. */
   const levelTop = (node: ZoneNode) => {
-    const covered = coveredBy(node.id, edges, code).map(middle)
+    const covered = coveredBy(node.id, outgoing, code)
     if (covered.length === 0) return Number.POSITIVE_INFINITY
-    const average = covered.reduce((sum, value) => sum + value, 0) / covered.length
+    let sum = 0
+    for (const id of covered) sum += middle(id)
+    const average = sum / covered.length
     return average - room.size[node.kind].height / 2
   }
   const order = members
@@ -610,24 +651,34 @@ function besideBlock(members: readonly ZoneNode[], edges: readonly LayoutEdge[],
  * True when a stack's zones of tests stand left of its code, beside it: nothing outside the stack wires into that code,
  * so no wire would run behind them, and each test covers code in the zone's first column, so its wire passes no card.
  */
-function testsBeside(code: Positions, tests: readonly ZoneNode[], stack: readonly string[], zoneOf: ReadonlyMap<string, string>, edges: readonly LayoutEdge[]): boolean {
+function testsBeside(code: Positions, tests: readonly ZoneNode[], stack: readonly string[], zoneOf: ReadonlyMap<string, string>, edges: readonly LayoutEdge[], outgoing: ReadonlyMap<string, readonly string[]>): boolean {
   const xs = Object.values(code).map((point) => point.x)
   if (xs.length === 0 || tests.length === 0) return false
 
-  const fromOutside = (edge: LayoutEdge) => zoneOf.has(edge.from) && !stack.includes(zoneOf.get(edge.from)!)
-  const reached = edges.some((edge) => edge.from !== edge.to && code[edge.to] && fromOutside(edge))
-  if (reached) return false
+  const stackSet = new Set(stack)
+  for (const edge of edges) {
+    if (edge.from === edge.to || !code[edge.to]) continue
+    const fromZone = zoneOf.get(edge.from)
+    if (fromZone != null && !stackSet.has(fromZone)) return false
+  }
 
-  const first = Math.min(...xs)
+  let first = Infinity
+  for (const x of xs) if (x < first) first = x
   return tests.every((test) => {
-    const covered = coveredBy(test.id, edges, code)
-    return covered.length === 0 || Math.min(...covered.map((id) => code[id]!.x)) === first
+    const covered = coveredBy(test.id, outgoing, code)
+    if (covered.length === 0) return true
+    let minX = Infinity
+    for (const id of covered) {
+      const x = code[id]!.x
+      if (x < minX) minX = x
+    }
+    return minX === first
   })
 }
 
 /** A zone of tests under the code it mirrors, from a top: each test where it wants to stand, in the first row with room. */
-function testBlock(members: readonly ZoneNode[], edges: readonly LayoutEdge[], above: Positions, top: number, room: Room): Positions {
-  const wanted = new Map(members.map((node) => [node.id, wantedLeft(node.id, edges, above, room)]))
+function testBlock(members: readonly ZoneNode[], outgoing: ReadonlyMap<string, readonly string[]>, above: Positions, top: number, room: Room): Positions {
+  const wanted = new Map(members.map((node) => [node.id, wantedLeft(node.id, outgoing, above, room)]))
   const order = members
     .map((node, index) => ({ node, index }))
     .sort((a, b) => wanted.get(a.node.id)! - wanted.get(b.node.id)! || a.index - b.index)
@@ -646,23 +697,62 @@ function testBlock(members: readonly ZoneNode[], edges: readonly LayoutEdge[], a
   return positions
 }
 
-/** The code zone a zone of tests stands with: the one most of its wires lead to, the nearest before it on a tie, else the code zone before it. */
-function hostOf(tests: string, order: readonly string[], isTests: (zone: string) => boolean, zoneOfNode: ReadonlyMap<string, string>, edges: readonly LayoutEdge[]): string | null {
-  const at = order.indexOf(tests)
-  const wiresTo = new Map<string, number>()
-  for (const edge of edges) {
-    const [from, to] = [zoneOfNode.get(edge.from), zoneOfNode.get(edge.to)]
-    if (from === tests && to != null && !isTests(to)) wiresTo.set(to, (wiresTo.get(to) ?? 0) + 1)
-  }
+interface HostIndex {
+  orderLength: number
+  orderIndex: Map<string, number>
+  wiresFromTestZone: Map<string, Map<string, number>>
+  prevCodeZone: Map<string, string>
+}
 
-  // A zone before this one is nearer the closer it is; any zone after it is farther than every zone before it.
-  const distance = (zone: string) => {
-    const place = order.indexOf(zone)
-    return place < at ? at - place : order.length + place
+function buildHostIndex(order: readonly string[], isTests: (zone: string) => boolean, zoneOfNode: ReadonlyMap<string, string>, edges: readonly LayoutEdge[]): HostIndex {
+  const orderIndex = new Map<string, number>()
+  const prevCodeZone = new Map<string, string>()
+  let lastCode: string | null = null
+  for (let i = 0; i < order.length; i += 1) {
+    const zone = order[i]!
+    if (!orderIndex.has(zone)) orderIndex.set(zone, i)
+    if (isTests(zone)) {
+      if (lastCode != null) prevCodeZone.set(zone, lastCode)
+    } else {
+      lastCode = zone
+    }
   }
-  const [most] = [...wiresTo].sort(([a, one], [b, two]) => two - one || distance(a) - distance(b))
-  if (most) return most[0]
-  return [...order.slice(0, at)].reverse().find((zone) => !isTests(zone)) ?? null
+  const wiresFromTestZone = new Map<string, Map<string, number>>()
+  for (const edge of edges) {
+    const from = zoneOfNode.get(edge.from)
+    if (from == null || !isTests(from)) continue
+    const to = zoneOfNode.get(edge.to)
+    if (to == null || isTests(to)) continue
+    let counts = wiresFromTestZone.get(from)
+    if (!counts) {
+      counts = new Map()
+      wiresFromTestZone.set(from, counts)
+    }
+    counts.set(to, (counts.get(to) ?? 0) + 1)
+  }
+  return { orderLength: order.length, orderIndex, wiresFromTestZone, prevCodeZone }
+}
+
+/** The code zone a zone of tests stands with: the one most of its wires lead to, the nearest before it on a tie, else the code zone before it. */
+function hostOf(tests: string, index: HostIndex): string | null {
+  const at = index.orderIndex.get(tests) ?? -1
+  const wiresTo = index.wiresFromTestZone.get(tests)
+  if (wiresTo && wiresTo.size > 0) {
+    let bestZone: string | null = null
+    let bestCount = -1
+    let bestDist = Infinity
+    for (const [zone, count] of wiresTo) {
+      const place = index.orderIndex.get(zone) ?? -1
+      const dist = place < at ? at - place : index.orderLength + place
+      if (count > bestCount || (count === bestCount && dist < bestDist)) {
+        bestZone = zone
+        bestCount = count
+        bestDist = dist
+      }
+    }
+    if (bestZone != null) return bestZone
+  }
+  return index.prevCodeZone.get(tests) ?? null
 }
 
 /** The code zone each zone of tests stands with, worked out from the whole graph: most of its wires lead there. */
@@ -672,10 +762,12 @@ export function zoneDocks(nodes: readonly ZoneNode[], edges: readonly LayoutEdge
   const present = new Set(zoneOfNode.values())
   const order = zones.map((zone) => zone.id).filter((zone) => present.has(zone))
   const isTests = (zone: string) => listed.get(zone)?.layer.startsWith('test:') ?? false
+  const hostIndex = buildHostIndex(order, isTests, zoneOfNode, edges)
 
   const docks: Record<string, string> = {}
-  for (const zone of order.filter(isTests)) {
-    const host = hostOf(zone, order, isTests, zoneOfNode, edges)
+  for (const zone of order) {
+    if (!isTests(zone)) continue
+    const host = hostOf(zone, hostIndex)
     if (host != null) docks[zone] = host
   }
   return docks
@@ -685,15 +777,21 @@ export function zoneDocks(nodes: readonly ZoneNode[], edges: readonly LayoutEdge
 type Stack = string[]
 
 /** The stacks, the acceptance lines first: each zone of tests with the code it is docked to, any other zone on its own. */
-function stacksOf(order: readonly string[], lead: readonly string[], isTests: (zone: string) => boolean, hostFor: (tests: string) => string | null): Stack[] {
+function stacksOf(order: readonly string[], lead: readonly string[], leadSet: ReadonlySet<string>, isTests: (zone: string) => boolean, hostFor: (tests: string) => string | null): Stack[] {
   const docked = new Map<string, string[]>()
   const alone: string[] = []
   for (const zone of order) {
     const host = isTests(zone) ? hostFor(zone) : null
-    if (host != null && !lead.includes(host)) docked.set(host, [...(docked.get(host) ?? []), zone])
-    else alone.push(zone)
+    if (host != null && !leadSet.has(host)) {
+      let list = docked.get(host)
+      if (!list) {
+        list = []
+        docked.set(host, list)
+      }
+      list.push(zone)
+    } else alone.push(zone)
   }
-  return [...lead, ...alone.filter((zone) => !lead.includes(zone))].map((zone) => [zone, ...(docked.get(zone) ?? [])])
+  return [...lead, ...alone.filter((zone) => !leadSet.has(zone))].map((zone) => [zone, ...(docked.get(zone) ?? [])])
 }
 
 /** A stack laid out on its own, from its top left corner, with the box its regions take. */
@@ -759,22 +857,44 @@ export function layoutZones(
 
   // Members of open groups are placed after the rest, so opening a group never moves what stood before it opened.
   const opening = blocks.filter((block) => zoneOfNode.has(block.at))
-  const opened = new Set(opening.flatMap((block) => block.ids).filter((id) => kindOf.has(id) && !opening.some((block) => block.at === id)))
+  const openingAt = new Set(opening.map((block) => block.at))
+  const opened = new Set<string>()
+  const openedZones = new Set<string>()
+  for (const block of opening) {
+    for (const id of block.ids) {
+      if (kindOf.has(id) && !openingAt.has(id)) {
+        opened.add(id)
+        openedZones.add(zoneOfNode.get(id)!)
+      }
+    }
+  }
   const membersOf = new Map<string, ZoneNode[]>()
   for (const node of nodes) {
     if (opened.has(node.id)) continue
     const zone = zoneOfNode.get(node.id)!
-    membersOf.set(zone, [...(membersOf.get(zone) ?? []), node])
+    let list = membersOf.get(zone)
+    if (!list) {
+      list = []
+      membersOf.set(zone, list)
+    }
+    list.push(node)
   }
-  const order = [...zones.map((zone) => zone.id), OTHER].filter((zone) => membersOf.has(zone) || [...opened].some((id) => zoneOfNode.get(id) === zone))
-  const lead = order.filter((zone) => (membersOf.get(zone) ?? []).length > 0 && membersOf.get(zone)!.every((node) => node.kind === 'criterion'))
+  const order = [...zones.map((zone) => zone.id), OTHER].filter((zone) => membersOf.has(zone) || openedZones.has(zone))
+  const orderSet = new Set(order)
+  const lead = order.filter((zone) => {
+    const list = membersOf.get(zone)
+    return list != null && list.length > 0 && list.every((node) => node.kind === 'criterion')
+  })
+  const leadSet = new Set(lead)
+  const hostIndex = buildHostIndex(order, isTests, zoneOfNode, edges)
+  const outgoing = indexOutgoing(edges)
 
   const hostFor = (tests: string) => {
     const given = docks[tests]
-    if (given != null && order.includes(given) && !isTests(given)) return given
-    return hostOf(tests, order, isTests, zoneOfNode, edges)
+    if (given != null && orderSet.has(given) && !isTests(given)) return given
+    return hostOf(tests, hostIndex)
   }
-  const stacks = stacksOf(order, lead, isTests, hostFor)
+  const stacks = stacksOf(order, lead, leadSet, isTests, hostFor)
 
   /** A block opened in place, then the members of other zones' open groups after what stands in it. */
   const finish = (zone: string, standing: Positions): Positions => {
@@ -802,12 +922,12 @@ export function layoutZones(
     const code = finish(head!, isTests(head!) ? gridOf(members, room) : codeBlock(members, edges, room))
     const tested = under.flatMap((zone) => membersOf.get(zone) ?? [])
     let placed = code
-    if (testsBeside(code, tested, [head!, ...under], zoneOfNode, edges)) {
+    if (testsBeside(code, tested, [head!, ...under], zoneOfNode, edges, outgoing)) {
       // The zones of tests one under the other at the left, each test on its code's row.
       let tests: Positions = {}
       let top = Number.NEGATIVE_INFINITY
       for (const zone of under) {
-        const block = finish(zone, besideBlock(membersOf.get(zone) ?? [], edges, code, kind, top, room))
+        const block = finish(zone, besideBlock(membersOf.get(zone) ?? [], outgoing, code, kind, top, room))
         if (Object.keys(block).length === 0) continue
         tests = { ...tests, ...block }
         const { y, height } = boxOf(block)
@@ -824,14 +944,25 @@ export function layoutZones(
       for (const zone of under) {
         // Under the regions above, each test just left of what it covers.
         const top = extent(placed, kind, room.size).bottom + between
-        placed = { ...placed, ...finish(zone, testBlock(membersOf.get(zone) ?? [], edges, code, top, room)) }
+        placed = { ...placed, ...finish(zone, testBlock(membersOf.get(zone) ?? [], outgoing, code, top, room)) }
       }
     }
-    const regionOf = (zone: string) => framed(Object.keys(placed).filter((id) => zoneOfNode.get(id) === zone).map(rectIn(placed)), room.frame)
+    const rectsByZone = new Map<string, Rect[]>()
+    for (const id of Object.keys(placed)) {
+      const z = zoneOfNode.get(id)
+      if (z == null) continue
+      let list = rectsByZone.get(z)
+      if (!list) {
+        list = []
+        rectsByZone.set(z, list)
+      }
+      list.push({ ...placed[id]!, ...room.size[kind(id)] })
+    }
+    const regionOf = (zone: string) => framed(rectsByZone.get(zone) ?? [], room.frame)
     return { head: head!, placed, box: boundsOf([head!, ...under].map(regionOf)) }
   })
 
-  const columnOf = columnsOfStacks(stacks, lead, zoneOfNode, isTests, nodes, edges)
+  const columnOf = columnsOfStacks(stacks, leadSet, zoneOfNode, isTests, nodes, edges)
   const placed = placeInColumns(built, columnOf)
   return room === TURNED ? turnedBack(placed) : placed
 }
@@ -841,31 +972,44 @@ export function layoutZones(
  * it through other zones, the zones it enters by first. A zone no wire joins to another stands in the column of the
  * first zone the change touched, under the zones there.
  */
-function columnsOfStacks(stacks: readonly Stack[], lead: readonly string[], zoneOfNode: ReadonlyMap<string, string>, isTests: (zone: string) => boolean, nodes: readonly ZoneNode[], edges: readonly LayoutEdge[]): Map<string, number> {
+function columnsOfStacks(stacks: readonly Stack[], leadSet: ReadonlySet<string>, zoneOfNode: ReadonlyMap<string, string>, isTests: (zone: string) => boolean, nodes: readonly ZoneNode[], edges: readonly LayoutEdge[]): Map<string, number> {
   const heads = stacks.map(([head]) => head!)
   const headOf = new Map(stacks.flatMap(([head, ...under]) => [head!, ...under].map((zone) => [zone, head!] as const)))
-  const code = heads.filter((head) => !lead.includes(head))
+  const code = heads.filter((head) => !leadSet.has(head))
 
   // The way a request goes from zone to zone: the wires between the code of two stacks, each pair once.
   const between: LayoutEdge[] = []
+  const seenBetween = new Set<string>()
   for (const edge of edges) {
     const [from, to] = [zoneOfNode.get(edge.from), zoneOfNode.get(edge.to)]
-    if (from == null || to == null || isTests(from) || isTests(to) || lead.includes(from) || lead.includes(to)) continue
+    if (from == null || to == null || isTests(from) || isTests(to) || leadSet.has(from) || leadSet.has(to)) continue
     const [one, two] = [headOf.get(from), headOf.get(to)]
-    const known = between.some((each) => each.from === one && each.to === two)
-    if (one != null && two != null && one !== two && !known) between.push({ from: one, to: two })
+    if (one == null || two == null || one === two) continue
+    const pairKey = `${one}\0${two}`
+    if (!seenBetween.has(pairKey)) {
+      seenBetween.add(pairKey)
+      between.push({ from: one, to: two })
+    }
   }
   const depth = bandDepths(code, between, code.length + 1)
-  const wired = new Set(between.flatMap((edge) => [edge.from, edge.to]))
+  const wired = new Set<string>()
+  for (const edge of between) {
+    wired.add(edge.from)
+    wired.add(edge.to)
+  }
 
-  const isChange = (node: ZoneNode) => node.kind !== 'context' && node.change != null && node.change !== 'unchanged'
-  const touched = (head: string) => nodes.some((node) => headOf.get(zoneOfNode.get(node.id)!) === head && isChange(node))
-  const changed = code.find((head) => wired.has(head) && touched(head))
+  const touchedHeads = new Set<string>()
+  for (const node of nodes) {
+    if (node.kind === 'context' || node.change == null || node.change === 'unchanged') continue
+    const head = headOf.get(zoneOfNode.get(node.id)!)
+    if (head != null) touchedHeads.add(head)
+  }
+  const changed = code.find((head) => wired.has(head) && touchedHeads.has(head))
   const loose = changed != null ? depth.get(changed)! : 0
 
   const columns = new Map<string, number>()
   for (const head of heads) {
-    if (lead.includes(head)) columns.set(head, -1)
+    if (leadSet.has(head)) columns.set(head, -1)
     else columns.set(head, wired.has(head) ? depth.get(head)! : loose)
   }
   return columns

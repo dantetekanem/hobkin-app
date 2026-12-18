@@ -1,6 +1,7 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicJson } from './config.mjs';
+import { readVersioned } from './file-version.mjs';
 
 export const SETUP_FACTS_MAX = 12;
 export const SETUP_TEXT_MAX = 300;
@@ -10,6 +11,7 @@ const MAX_FILE_BYTES = 65536;
 const CONTROL_CHARACTER = /[\x00-\x1f\x7f-\x9f\p{Zl}\p{Zp}]/u;
 
 const setupPath = root => join(root, 'setup.json');
+const setupFactsCache = new Map();
 
 const line = text => {
   if (typeof text !== 'string') return null;
@@ -26,16 +28,20 @@ function checked(fact) {
 
 /** What the user answered in the app's setup. A broken file is not worth failing a start or a check over. */
 export function readSetupFacts(root) {
-  try {
-    const stat = lstatSync(setupPath(root));
-    if (!stat.isFile() || stat.size > MAX_FILE_BYTES) return { facts: [] };
+  const file = setupPath(root);
+  const cached = readVersioned(setupFactsCache, file, () => {
+    try {
+      const stat = lstatSync(file);
+      if (!stat.isFile() || stat.size > MAX_FILE_BYTES) return { facts: [] };
 
-    const saved = JSON.parse(readFileSync(setupPath(root), 'utf8'));
-    if (!Array.isArray(saved?.facts)) return { facts: [] };
-    return { facts: saved.facts.map(checked).filter(Boolean).slice(0, SETUP_FACTS_MAX) };
-  } catch {
-    return { facts: [] };
-  }
+      const saved = JSON.parse(readFileSync(file, 'utf8'));
+      if (!Array.isArray(saved?.facts)) return { facts: [] };
+      return { facts: saved.facts.map(checked).filter(Boolean).slice(0, SETUP_FACTS_MAX) };
+    } catch {
+      return { facts: [] };
+    }
+  }, 64);
+  return { facts: cached.facts.map(fact => ({ ...fact })) };
 }
 
 /** Replaces every answer in one write, so a refused one leaves the old answers in place. */

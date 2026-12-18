@@ -173,22 +173,40 @@ export class History {
 
   async list(discovery = false): Promise<{ conversations: HistoryEntry[]; titling?: number }> {
     const current = this.current()
+    const resolvedCurrent = current ? resolve(current) : null
     const state = await this.agents?.()
     if (discovery && (!state || !state.runs)) throw new Unavailable('Conversation history is unavailable.')
     const conversations: HistoryEntry[] = state ? agentHistory(state, undefined, discovery).conversations : []
     const files = await this.files(discovery)
-    if (discovery && current && !files.some(found => found.file === resolve(current))) throw new Unavailable('Current conversation is unavailable.')
+    if (discovery && resolvedCurrent && !files.some(found => found.file === resolvedCurrent)) throw new Unavailable('Current conversation is unavailable.')
+    const missing: { found: Found; stamp: string }[] = []
     for (const found of files) {
       const stamp = `${found.size} ${found.changed}`
-      let kept = this.listed.get(found.file)
-      if (kept?.stamp !== stamp) {
-        const read = await readConversation(found, this.limits.bytes)
-        kept = { stamp, read: read && { ...read, messages: read.messages.length } }
-        this.listed.set(found.file, kept)
+      if (this.listed.get(found.file)?.stamp !== stamp) missing.push({ found, stamp })
+    }
+    const CONCURRENCY = 8
+    for (let i = 0; i < missing.length; i += CONCURRENCY) {
+      const batch = missing.slice(i, i + CONCURRENCY)
+      const results = await Promise.all(batch.map(({ found }) => readConversation(found, this.limits.bytes)))
+      for (let j = 0; j < batch.length; j++) {
+        const { found, stamp } = batch[j]!
+        const read = results[j]
+        this.listed.set(found.file, { stamp, read: read && { ...read, messages: read.messages.length } })
       }
-      if (kept.read) {
+    }
+    for (const found of files) {
+      const kept = this.listed.get(found.file)
+      if (kept?.read) {
         const entry = kept.read
-        conversations.push({ source: 'main', id: found.id, at: entry.at, cut: entry.cut, messages: entry.messages, title: this.titled(found.id, kept.read, discovery), current: !!current && resolve(current) === found.file })
+        conversations.push({
+          source: 'main',
+          id: found.id,
+          at: entry.at,
+          cut: entry.cut,
+          messages: entry.messages,
+          title: this.titled(found.id, kept.read, discovery),
+          current: resolvedCurrent !== null && resolvedCurrent === found.file,
+        })
       }
     }
     return { conversations: conversations.sort((a, b) => b.at - a.at), ...(!discovery && this.titles ? { titling: this.titles.pending() } : {}) }
@@ -235,15 +253,28 @@ export class History {
       if (stat && !stat.isDirectory()) throw new Unavailable('Conversation folder is unavailable.')
     }
     // A home with no conversation yet has no folder.
-    for (const id of (await readdir(folder).catch((error: NodeJS.ErrnoException) => {
+    const ids = (await readdir(folder).catch((error: NodeJS.ErrnoException) => {
       if (discovery && error.code !== 'ENOENT') throw error
       return []
-    })).filter((name) => MAIN.test(name))) {
-      const stat = await lstat(join(folder, id)).catch((error: NodeJS.ErrnoException) => {
-        if (discovery) throw error
-        return null
-      })
-      if (stat?.isFile()) found.push({ id, file: join(folder, id), size: stat.size, changed: stat.mtimeMs })
+    })).filter((name) => MAIN.test(name))
+    const STAT_BATCH = 16
+    for (let i = 0; i < ids.length; i += STAT_BATCH) {
+      const batch = ids.slice(i, i + STAT_BATCH)
+      const stats = await Promise.all(
+        batch.map((id) => {
+          const file = join(folder, id)
+          return lstat(file).then(
+            (stat) => ({ id, file, stat }),
+            (error: NodeJS.ErrnoException) => {
+              if (discovery) throw error
+              return { id, file, stat: null }
+            },
+          )
+        }),
+      )
+      for (const { id, file, stat } of stats) {
+        if (stat?.isFile()) found.push({ id, file, size: stat.size, changed: stat.mtimeMs })
+      }
     }
     return found.sort((a, b) => b.changed - a.changed).slice(0, this.limits.files)
   }

@@ -136,7 +136,11 @@ function gateRegions(lines: string[], start: number, end: number, config: Review
   const checks: Check[] = []
   const marks = new Map<number, Mark[]>()
   const mark = (from: number, to: number, check: number, state: Mark['state']) => {
-    for (let n = from; n <= to; n += 1) marks.set(n, [...(marks.get(n) ?? []), { check, state }])
+    for (let n = from; n <= to; n += 1) {
+      const list = marks.get(n)
+      if (list) list.push({ check, state })
+      else marks.set(n, [{ check, state }])
+    }
   }
 
   for (let n = start; n <= end; n += 1) {
@@ -244,7 +248,7 @@ const migrationPath = (path: string, config: ReviewConfig) => matches(config.ung
 const ungateablePath = (path: string, config: ReviewConfig) => Object.values(config.ungateable).some((p) => matches(p, path))
 const loadPath = (path: string, config: ReviewConfig) => matches(config.ungateable.config, path) || matches(config.ungateable.dependency, path)
 
-function deriveEffect(input: FactsInput, reading: Reading): EffectResult {
+function deriveEffect(input: FactsInput, reading: Reading, whitespace: ReadonlySet<number>): EffectResult {
   const { anchor, path, head, config } = input
   const textOf = (n: number): string | undefined => head?.[n - 1]
   const changed = anchor.changedLines
@@ -254,7 +258,6 @@ function deriveEffect(input: FactsInput, reading: Reading): EffectResult {
     if (!reasons.has(effect)) reasons.set(effect, why)
   }
 
-  const whitespace = new Set(anchor.whitespaceOnly ?? [])
   const texts = changed.map((n) => ({ n, text: textOf(n) }))
   const code = texts.filter(({ n }) => !whitespace.has(n) && !reading.quiet(n))
   const removedCode = removed.filter((line) => !line.quiet).map((line) => line.text)
@@ -290,17 +293,20 @@ function deriveEffect(input: FactsInput, reading: Reading): EffectResult {
     // data
     const signals = config.signals
     const lineHits = (pattern: string) => code.find(({ text }) => text !== undefined && matches(pattern, text))
+    const scannedCacheKeyLines = anchor.effects === undefined
     if (anchor.effects !== undefined) {
       const first = anchor.effects[0]
       if (first) note('data', `${first.kind} on line ${first.line}`)
     } else {
       for (const kind of ['write', 'enqueue', 'cache_key'] as const) {
+        if (reasons.has('data')) break
         const hit = lineHits(signals[kind])
         if (hit) note('data', `${kind} on line ${hit.n}`)
       }
     }
     for (const kind of ['cache_key', 'serialization'] as const) {
-      const hit = lineHits(signals[kind])
+      if (reasons.has('data')) break
+      const hit = kind === 'cache_key' && scannedCacheKeyLines ? undefined : lineHits(signals[kind])
       if (hit) note('data', `${kind} on line ${hit.n}`)
       else if (changed.length > 0 && matches(signals[kind], anchor.symbol)) note('data', `${kind} in the name ${anchor.symbol}`)
     }
@@ -333,10 +339,25 @@ function deriveEffect(input: FactsInput, reading: Reading): EffectResult {
 
 // ───────────────────────── Exposure and undo ─────────────────────────
 
+const trimmedBaseCache = new WeakMap<readonly string[], ReadonlySet<string>>()
+const EMPTY_STRING_SET: ReadonlySet<string> = new Set()
+
+function trimmedBaseSet(base: readonly string[] | null): ReadonlySet<string> {
+  if (!base) return EMPTY_STRING_SET
+  let cached = trimmedBaseCache.get(base)
+  if (!cached) {
+    const next = new Set<string>()
+    for (const line of base) next.add(line.trim())
+    trimmedBaseCache.set(base, next)
+    cached = next
+  }
+  return cached
+}
+
 /** Whether the old code is still what runs with the condition off: every off-branch line was there at base, and nothing from base was lost. */
 function offPathIsOld(lines: string[], range: [number, number], marks: Map<number, Mark[]>, reading: Reading, base: string[] | null): boolean {
   const trimmed = (text: string) => text.trim()
-  const baseSet = new Set((base ?? []).map(trimmed))
+  const baseSet = trimmedBaseSet(base)
   const headSet = new Set<string>()
   const off: string[] = []
   for (let n = range[0]; n <= range[1]; n += 1) {
@@ -376,20 +397,20 @@ function deriveConditions(input: FactsInput, reading: Reading): { checks: Check[
   return { checks, stateAt, marks }
 }
 
-function deriveExposure(input: FactsInput, effect: EffectResult, reading: Reading): ExposureResult {
+function deriveExposure(input: FactsInput, effect: EffectResult, reading: Reading, whitespace: ReadonlySet<number>): ExposureResult {
   const { anchor, path, head, base, config } = input
   const range: [number, number] = [anchor.startLine, anchor.endLine]
   const { checks, stateAt, marks } = deriveConditions(input, reading)
   const changed = anchor.changedLines
   const added = new Set(changed)
 
-  const conditions: Condition[] = checks.map((c) => ({
+  const conditions: Condition[] = checks.map((c, checkIndex) => ({
     name: c.name,
     line: c.line,
     text: c.text,
     dominates: changed.flatMap((line) =>
       stateAt(line)
-        .filter((m) => m.check === checks.indexOf(c) && (m.state === 'on' || m.state === 'off'))
+        .filter((m) => m.check === checkIndex && (m.state === 'on' || m.state === 'off'))
         .map((m) => ({ line, state: m.state as 'on' | 'off' })),
     ),
     added: added.has(c.line),
@@ -403,7 +424,7 @@ function deriveExposure(input: FactsInput, effect: EffectResult, reading: Readin
   const relevant = changed.filter((line) => {
     const text = head?.[line - 1]
     if (text === undefined) return true
-    if (reading.quiet(line) || isCloser(text) || (anchor.whitespaceOnly ?? []).includes(line)) return false
+    if (reading.quiet(line) || isCloser(text) || whitespace.has(line)) return false
     return !stateAt(line).some((m) => m.state === 'scaffold')
   })
 
@@ -454,8 +475,9 @@ function deriveUndo(exposure: Exposure, effect: EffectResult, path: string, conf
 export function deriveFacts(input: FactsInput): NodeFacts {
   const { anchor, path, config } = input
   const reading = readingOf(input)
-  const effect = deriveEffect(input, reading)
-  const exposure = deriveExposure(input, effect, reading)
+  const whitespace = new Set(anchor.whitespaceOnly ?? [])
+  const effect = deriveEffect(input, reading, whitespace)
+  const exposure = deriveExposure(input, effect, reading, whitespace)
   const undo = deriveUndo(exposure.fact.value, effect, path, config)
   const extras: FloorExtras = {}
   if (effect.additive) extras.additiveSchema = true

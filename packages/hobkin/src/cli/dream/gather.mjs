@@ -1,7 +1,8 @@
-import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readDismissedActionIds } from '../action-dismissal.mjs';
 import { answeredByUser, openDecisions } from '../decisions.mjs';
+import { readEvents } from '../events.mjs';
 import { readMemories, secretKind } from '../memories.mjs';
 import { readMemoryUse } from '../memory-use.mjs';
 import { readReport, readShortReport, reportText, reportTriage } from '../reports.mjs';
@@ -128,16 +129,23 @@ function readAttention(root) {
     }));
 }
 
+function sortChronological(reports) {
+  return reports
+    .map(report => [Date.parse(report.at), report])
+    .toSorted((left, right) => left[0] - right[0])
+    .map(([, report]) => report);
+}
+
 /** Loads all visible reports from local view, sorted oldest-first for chronological learning. */
 export function collectReports(root, { listed, sinceMs = 0, untilMs = Infinity } = {}) {
   const source = Array.isArray(listed) ? listed : readLocalView(root).reports ?? [];
-  return source
-    .filter(report => report && typeof report.id === 'string' && report.scheduleId !== 'dream' && report.scheduleId !== 'catch-up')
-    .filter(report => {
-      const at = Date.parse(report.at ?? '');
-      return Number.isFinite(at) && at >= sinceMs && at <= untilMs;
-    })
-    .toSorted((left, right) => Date.parse(left.at) - Date.parse(right.at));
+  const stamped = [];
+  for (const report of source) {
+    if (!report || typeof report.id !== 'string' || report.scheduleId === 'dream' || report.scheduleId === 'catch-up') continue;
+    const at = Date.parse(report.at ?? '');
+    if (Number.isFinite(at) && at >= sinceMs && at <= untilMs) stamped.push([at, report]);
+  }
+  return stamped.toSorted((left, right) => left[0] - right[0]).map(([, report]) => report);
 }
 
 /**
@@ -168,8 +176,7 @@ export function collectHistoryReports(root, {
     }
   }
   const sampledWork = roundRobinNewest(workByProject, { maxPerGroup: maxWorkPerProject, maxTotal: maxWorkTotal });
-  return [...routineReports, ...sampledWork]
-    .toSorted((left, right) => Date.parse(left.at) - Date.parse(right.at));
+  return sortChronological([...routineReports, ...sampledWork]);
 }
 
 /**
@@ -208,8 +215,7 @@ export function selectIncrementalReports(root, {
 
   const pickedRoutines = roundRobinNewest(routineBySchedule, { maxPerGroup: maxPerRoutine, maxTotal: maxRoutineTotal });
   const pickedWork = roundRobinNewest(workByProject, { maxPerGroup: 4, maxTotal: maxWorkTotal });
-  return [...pickedRoutines, ...pickedWork]
-    .toSorted((left, right) => Date.parse(left.at) - Date.parse(right.at));
+  return sortChronological([...pickedRoutines, ...pickedWork]);
 }
 
 function summarizeReport(root, report) {
@@ -246,12 +252,10 @@ function readProjects(root, { personal }) {
     const folder = join(root, 'work', project.slug);
     let summary = '';
     const briefPath = join(folder, 'project.md');
-    if (existsSync(briefPath)) {
-      try {
-        const raw = readFileSync(briefPath, 'utf8').slice(0, 800);
-        summary = secretKind(raw) ? '' : excerpt(raw, 360);
-      } catch { /* ignore */ }
-    }
+    try {
+      const raw = readFileSync(briefPath, 'utf8').slice(0, 800);
+      summary = secretKind(raw) ? '' : excerpt(raw, 360);
+    } catch { /* ignore */ }
     const items = readJsonl(join(folder, 'items.jsonl'), 25);
     const openItems = items.filter(item => item && !['done', 'declined', 'cancelled', 'closed'].includes(item.status)).length;
     results.push({
@@ -267,12 +271,13 @@ function readProjects(root, { personal }) {
 }
 
 /** Reads compact telemetry facts across views without ever reading private memory text. */
-function readTelemetrySummary(root, { days, now }) {
+function readTelemetrySummary(root, { days, now, windowedEvents, allEvents, sharedMemories }) {
   const views = ['presence', 'questions', 'interruptions', 'memory', 'autonomy', 'outward', 'tasks'];
   const summary = {};
   for (const name of views) {
     try {
-      const data = telemetryView(root, name, { days, now });
+      const events = name === 'tasks' ? allEvents : windowedEvents;
+      const data = telemetryView(root, name, { days, now, events, sharedMemories });
       if (name === 'presence') {
         summary.presence = {
           evidenceId: 'tel:presence',
@@ -417,16 +422,36 @@ export function gatherSharedMaterial(root, {
         })
     : [];
 
+  const scheduleCategory = new Map();
+  for (const s of loaded.schedules) {
+    if (!scheduleCategory.has(s.id)) scheduleCategory.set(s.id, s.category);
+  }
   const attention = settings.sources.routines && includeSignals
-    ? readAttention(root).filter(row => !PRIVATE_CATEGORIES.has(loaded.schedules.find(s => s.id === row.routineId)?.category))
+    ? readAttention(root).filter(row => !PRIVATE_CATEGORIES.has(scheduleCategory.get(row.routineId)))
     : [];
   for (const row of attention) addId(row.evidenceId);
 
-  const telemetry = settings.sources.telemetry && includeSignals ? readTelemetrySummary(root, { days, now }) : {};
+  const rawSharedMemories = readMemories(root, { private: false, now }).memories;
+  const wantTelemetry = settings.sources.telemetry && includeSignals;
+  const telemetrySince = now - days * DAY_MS;
+  let windowedEvents;
+  let allEvents;
+  if (wantTelemetry) {
+    try {
+      windowedEvents = readEvents(root, { since: telemetrySince });
+      allEvents = telemetrySince <= 0 ? windowedEvents : readEvents(root, { since: 0 });
+    } catch {
+      windowedEvents = undefined;
+      allEvents = undefined;
+    }
+  }
+  const telemetry = wantTelemetry
+    ? readTelemetrySummary(root, { days, now, windowedEvents, allEvents, sharedMemories: rawSharedMemories })
+    : {};
   for (const view of Object.values(telemetry)) addId(view?.evidenceId);
 
   let decisions = { liveOpenCount: 0, open: [], recentAnswered: [], dismissedCount: 0, standingRulesCount: 0 };
-  if (settings.sources.telemetry && includeSignals) {
+  if (wantTelemetry) {
     try {
       const allOpen = openDecisions(root);
       const open = allOpen.slice(-15).map(d => ({
@@ -436,7 +461,7 @@ export function gatherSharedMaterial(root, {
         tldr: excerpt(d.tldr ?? d.question, 160),
         kind: d.kind ?? null,
       }));
-      const answered = answeredByUser(root, now - days * DAY_MS).slice(-15).map(d => ({
+      const answered = answeredByUser(root, telemetrySince, windowedEvents).slice(-15).map(d => ({
         evidenceId: addId(`dec:${d.id}`),
         id: d.id,
         from: d.from,
@@ -455,7 +480,7 @@ export function gatherSharedMaterial(root, {
     } catch { /* ignore */ }
   }
 
-  const sharedMemories = readMemories(root, { private: false, now }).memories
+  const sharedMemories = rawSharedMemories
     .filter(memory => !memory.superseded)
     .map(memory => ({
       evidenceId: addId(`mem:${memory.name}`),
@@ -525,9 +550,9 @@ export function gatherPrivateMaterial(root, {
 
   const privateReports = settings.sources.routines
     ? collectReports(root, { listed: listedReports, sinceMs })
-        .map(r => summarizeReport(root, r))
-        .filter(entry => PRIVATE_CATEGORIES.has(entry.category))
+        .filter(report => PRIVATE_CATEGORIES.has(report.category))
         .slice(-20)
+        .map(r => summarizeReport(root, r))
     : [];
   for (const rep of privateReports) addId(rep.evidenceId);
 

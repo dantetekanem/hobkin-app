@@ -6,7 +6,7 @@
  * `1..3` or `[S -> T]`, stays as its text.
  */
 
-const TOKEN = /\s*(?:("(?:[^"\\]|\\.)*")|(-?\d+)|(<<|>>|\|->|:>|@@|\.\.|[{}[\](),])|([A-Za-z_][A-Za-z0-9_]*))/y;
+const TOKEN = /(\s*)(?:("(?:[^"\\]|\\.)*")|(-?\d+)|(<<|>>|\|->|:>|@@|\.\.|[{}[\](),])|([A-Za-z_][A-Za-z0-9_]*))/y;
 
 function tokens(text) {
   const found = [];
@@ -18,9 +18,8 @@ function tokens(text) {
       if (!text.slice(start).trim()) break;
       return null;
     }
-    const [whole, string, number, symbol, word] = match;
-    const at = start + whole.length - whole.trimStart().length;
-    found.push({ string, number, symbol, word, start: at, end: TOKEN.lastIndex });
+    const [, ws, string, number, symbol, word] = match;
+    found.push({ string, number, symbol, word, start: start + ws.length, end: TOKEN.lastIndex });
   }
   return found;
 }
@@ -124,23 +123,17 @@ export function parseState(text) {
   });
 }
 
+const UNESCAPE_LABEL = /\\([\s\S]?)/g;
+
 /** A dot label as DotStateWriter escapes it: backslashes doubled, quotes escaped and new lines as \n. */
 function unescapeLabel(text) {
-  let out = '';
-  for (let index = 0; index < text.length; index++) {
-    const char = text[index];
-    if (char !== '\\') {
-      out += char;
-      continue;
-    }
-    const next = text[++index];
-    out += next === 'n' ? '\n' : next ?? '';
-  }
-  return out;
+  if (!text.includes('\\')) return text;
+  return text.replace(UNESCAPE_LABEL, (_, next) => (next === 'n' ? '\n' : next));
 }
 
 const NODE = /^(-?\d+) \[label="((?:[^"\\]|\\.)*)"(,style = filled)?\];?$/;
 const EDGE = /^(-?\d+) -> (-?\d+)(?: \[(.*)\])?;$/;
+const LEGEND = /^subgraph cluster_legend/m;
 
 /**
  * The state graph from `-dump dot,actionlabels,colorize` (tlc2/util/DotStateWriter at v1.7.4): each state by its
@@ -150,16 +143,22 @@ const EDGE = /^(-?\d+) -> (-?\d+)(?: \[(.*)\])?;$/;
 export function parseDot(text, total) {
   const nodes = new Map();
   const edges = new Map();
-  const graph = text.split(/^subgraph cluster_legend/m)[0];
-  for (const line of graph.split('\n')) {
+  const cut = text.search(LEGEND);
+  const graph = cut === -1 ? text : text.slice(0, cut);
+  let pos = 0;
+  while (pos <= graph.length) {
+    const nl = graph.indexOf('\n', pos);
+    const line = nl === -1 ? graph.slice(pos) : graph.slice(pos, nl);
     const edge = line.match(EDGE);
     if (edge) {
       const action = edge[3]?.match(/label="([^"]*)"/)?.[1] ?? '';
       edges.set(`${edge[1]} ${edge[2]} ${action}`, { from: edge[1], to: edge[2], action });
-      continue;
+    } else {
+      const node = line.match(NODE);
+      if (node && !nodes.has(node[1])) nodes.set(node[1], { id: node[1], initial: Boolean(node[3]), vars: parseState(unescapeLabel(node[2])) });
     }
-    const node = line.match(NODE);
-    if (node && !nodes.has(node[1])) nodes.set(node[1], { id: node[1], initial: Boolean(node[3]), vars: parseState(unescapeLabel(node[2])) });
+    if (nl === -1) break;
+    pos = nl + 1;
   }
   return { nodes: [...nodes.values()], edges: [...edges.values()], total: total ?? nodes.size };
 }

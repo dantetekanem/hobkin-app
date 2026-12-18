@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileVersion } from './file-version.mjs';
+import { fileVersion, statVersion } from './file-version.mjs';
 import { Type } from 'typebox';
 import { Check } from 'typebox/value';
 import { defineTool } from '@earendil-works/pi-coding-agent';
@@ -36,9 +36,8 @@ function parseItems(body) {
  * from becoming current again if a later writer happens to restore the same words. */
 export function memoryListSnapshot(root) {
   const file = memoryPath(root);
-  const identity = fileVersion(file);
-  const stat = lstatSync(file, { throwIfNoEntry: false });
-  if (stat && (!stat.isFile() || stat.size > MAX_FILE_BYTES)) throw Error('Memory must be a regular bounded file.');
+  const { stat, version: identity } = statVersion(file);
+  if (stat && (!stat.isFile() || stat.size > BigInt(MAX_FILE_BYTES))) throw Error('Memory must be a regular bounded file.');
   const body = stat ? readFileSync(file) : Buffer.alloc(0);
   // If no list exists, the containing directory's revision also notices an intervening creation/deletion.
   const parent = stat ? null : lstatSync(root, { bigint: true, throwIfNoEntry: false });

@@ -37,11 +37,11 @@ import { offerVerification } from './verification/background.mjs';
 import { readSignals } from './signals.mjs';
 import {
   answerCancel, chosenProjects, currentRequest, declinedToday, DISCOVERY_EVERY_MS, followUsage, foldersLeft, hasWorkToShow, isGoal, issueMode, itemTree, landing, levels, nextDiscoveryAt, paths, pendingCancels,
-  prFile, proposedProjects, readDiscovery, readItems, readMode, readProject, readProjects, readState, recordDiscovery, recordTokens, requestAllowance, roomToFill, runnableStates, takeHanded,
-  nowPick, sessionError, sessionUsage, skipInQueue, tokenLabel, updateItem, workName, writeMode, writeOwnerView, writeState,
+  prFile, proposedProjects, readDiscovery, readItems, readMode, readModeFrozen, readProject, readProjects, readState, recordDiscovery, recordTokens, requestAllowance, roomToFill, runnableStates, takeHanded,
+  nowPick, sessionError, sessionIdOf, sessionUsage, skipInQueue, tokenLabel, updateItem, workName, writeMode, writeOwnerView, writeState,
 } from './store.mjs';
 import { BRANCH_PREFIX, changedPaths, commitPaths, currentBranch, defaultBranch, enterFolder, folderRefusal, gitOrNothing, headBranch, leaveFolder, prepareTree, realPlace, releaseTree } from './tree.mjs';
-import { landingTip, readUnmerged } from './unmerged.mjs';
+import { landingTip, readUnmerged, readUnmergedAt } from './unmerged.mjs';
 import { copyJson, unchangedSince, withVersions } from '../file-version.mjs';
 import { oneRead } from './one-read.mjs';
 import { lookAfterHarness, stampUpkeep, upkeepDue } from './upkeep.mjs';
@@ -213,7 +213,7 @@ export class WorkDirector {
     this.settleMerges();
     this.dropFinishedPicks();
 
-    const mode = readMode(this.root);
+    const mode = readModeFrozen(this.root);
     this.reviewWeek(mode);
     this.lookAfterItself();
     if (!mode.enabled) {
@@ -490,7 +490,7 @@ export class WorkDirector {
     if (this.surveying) return;
     // A run that just left proof work on its branch has its project surveyed at once, so that work lands on hobkin's own checks without
     // waiting out the half hour. Such a survey reads that project alone and leaves the time of the ordinary one where it was.
-    const regular = elapsedSince(readUnmerged(this.root).at, this.now()) >= SURVEY_EVERY_MS;
+    const regular = elapsedSince(readUnmergedAt(this.root), this.now()) >= SURVEY_EVERY_MS;
     const [only = null, ...later] = regular ? [] : [...this.proofsDue];
     if (!regular && !only) return;
     this.proofsDue = new Set(later);
@@ -529,10 +529,12 @@ export class WorkDirector {
       .catch(() => {})
       // hobkin's own check of each model of a finished change that no run speaks for at its head, YOLO mode on or off. Only one check runs at
       // a time, so a waiting change's model goes ahead of the weekly ones (`proof-checks.mjs`).
-      .then(() => checkChangeModels(this.root, { now: this.now(), survey: readUnmerged(this.root).projects }))
-      .catch(() => {})
-      // hobkin's own weekly check of each TLA+ model on a default branch, one at a time (`proof-checks.mjs`).
-      .then(() => regular && recheckModels(this.root, { now: this.now(), survey: readUnmerged(this.root).projects }))
+      .then(async () => {
+        const survey = readUnmerged(this.root).projects;
+        await checkChangeModels(this.root, { now: this.now(), survey }).catch(() => {});
+        // hobkin's own weekly check of each TLA+ model on a default branch, one at a time (`proof-checks.mjs`).
+        if (regular) await recheckModels(this.root, { now: this.now(), survey }).catch(() => {});
+      })
       .catch(() => {})
       .then(() => retireClosedTrees(this.root, { running: this.running() }))
       .catch(() => {})
@@ -1284,16 +1286,16 @@ export class WorkDirector {
     };
     const { work: finished } = this.runner.startTracked(request, lane === 'look' ? lookEffect : effect);
     const closed = finished.then(run => {
-      const own = sessionUsage(sessionFile);
+      const sessionId = sessionIdOf(sessionFile);
       if (this.active.get(key) !== entry) return;
       this.meterRun(entry);
       if (run?.id !== id || run.harnessId !== harnessId || (run.result?.id && run.result.id !== harnessId)
-        || (run.result?.sessionId && run.result.sessionId !== own.sessionId)) {
+        || (run.result?.sessionId && run.result.sessionId !== sessionId)) {
         entry.cleanupUnknown = true;
         entry.childAdmissionHold = true;
         return;
       }
-      if (entry.children.length && (!run.result?.sessionId || run.result.sessionId !== own.sessionId)) {
+      if (entry.children.length && (!run.result?.sessionId || run.result.sessionId !== sessionId)) {
         entry.usageIncomplete = true;
         entry.incompleteEvents.parent ??= new Date(this.now()).toISOString();
       }

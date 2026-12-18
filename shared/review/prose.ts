@@ -1,3 +1,7 @@
+const CONTROL_OR_BIDI = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁩﻿]+/g
+const HAS_CONTROL_OR_BIDI = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁩﻿]/
+const BAD_WHITESPACE = /(?:^\s|\s$|[^\S ]| {2})/
+
 /**
  * Model prose is display text. Control and bidirectional formatting characters go, whitespace collapses
  * and the length is capped. Ported from pi-coder's `noteText`.
@@ -5,16 +9,20 @@
 export function cleanProse(value: unknown, limit: number): string {
   if (typeof value !== 'string') return ''
   const text = value
-    .replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁩﻿]+/g, ' ')
+    .replace(CONTROL_OR_BIDI, ' ')
     .replace(/\s+/g, ' ')
     .trim()
+  if (text.length <= limit) return text
   const characters = Array.from(text)
   return characters.length <= limit ? text : `${characters.slice(0, limit - 1).join('').trimEnd()}…`
 }
 
 /** True when text is already clean and within its limit, as saved prose must be. */
 export function isCleanProse(value: unknown, limit: number): value is string {
-  return typeof value === 'string' && cleanProse(value, limit) === value
+  if (typeof value !== 'string') return false
+  if (!(limit >= 1)) return cleanProse(value, limit) === value
+  if (HAS_CONTROL_OR_BIDI.test(value) || BAD_WHITESPACE.test(value)) return false
+  return value.length <= limit || Array.from(value).length <= limit
 }
 
 /** A path inside the repository: relative, forward slashes, no `.` or `..` parts. */

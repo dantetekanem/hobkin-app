@@ -5,7 +5,7 @@ import { dayLoad, readDay, TOO_FULL } from './day.mjs';
 import { deliveryFor, digestDue, learnMoments, learnQuietHours } from './desk.mjs';
 import { readConfiguredQuietHours } from './dream/recalibration.mjs';
 import { readEvents, recordEvent } from './events.mjs';
-import { readVersioned } from './file-version.mjs';
+import { copyJson, readVersioned } from './file-version.mjs';
 import { isPresent } from './pending.mjs';
 
 /**
@@ -117,28 +117,37 @@ function jsonOrNull(text) {
   }
 }
 
+const cachedQueues = new Map();
+
 /**
- * The queue as saved. No file is an empty desk. A file that cannot be read throws, so the caller posts as before and the file stays as it
- * is. One that reads but holds no queue, as a torn write leaves it, throws with the code `DESK_UNREADABLE`.
+ * The frozen cached queue as saved. No file is an empty desk. A file that cannot be read throws, so the caller posts as before and the file
+ * stays as it is. One that reads but holds no queue, as a torn write leaves it, throws with the code `DESK_UNREADABLE`.
  */
+function readQueueSnapshot(root) {
+  const file = deskPath(root);
+  return readVersioned(cachedQueues, file, () => {
+    let text;
+    try {
+      text = readFileSync(file, 'utf8');
+    } catch (error) {
+      if (error.code === 'ENOENT') return emptyQueue();
+      throw error;
+    }
+    const saved = jsonOrNull(text);
+    if (!isRecord(saved)) throw Object.assign(Error('The desk file holds no queue.'), { code: UNREADABLE });
+    return {
+      version: VERSION,
+      held: Array.isArray(saved.held) ? saved.held : [],
+      posting: Array.isArray(saved.posting) ? saved.posting : [],
+      seen: saved.seen && typeof saved.seen === 'object' ? saved.seen : {},
+      lastDigestAt: saved.lastDigestAt ?? null,
+      returned: saved.returned && typeof saved.returned === 'object' ? saved.returned : null,
+    };
+  }, 16);
+}
+
 function readQueue(root) {
-  let text;
-  try {
-    text = readFileSync(deskPath(root), 'utf8');
-  } catch (error) {
-    if (error.code === 'ENOENT') return emptyQueue();
-    throw error;
-  }
-  const saved = jsonOrNull(text);
-  if (!isRecord(saved)) throw Object.assign(Error('The desk file holds no queue.'), { code: UNREADABLE });
-  return {
-    version: VERSION,
-    held: Array.isArray(saved.held) ? saved.held : [],
-    posting: Array.isArray(saved.posting) ? saved.posting : [],
-    seen: saved.seen && typeof saved.seen === 'object' ? saved.seen : {},
-    lastDigestAt: saved.lastDigestAt ?? null,
-    returned: saved.returned && typeof saved.returned === 'object' ? saved.returned : null,
-  };
+  return copyJson(readQueueSnapshot(root));
 }
 
 /** The one line in Chat that says the desk's file was kept aside, and as what. */
@@ -152,12 +161,12 @@ const keptAsideLine = (name, now) => ({
 });
 
 /**
- * The queue for the desk to work on. A file that holds no queue is kept aside as `runtime/desk.unreadable-<when>.json`, so what it held is
- * not lost, and the desk starts again with the line that says so waiting to post, once.
+ * The queue snapshot for the desk to read. A file that holds no queue is kept aside as `runtime/desk.unreadable-<when>.json`, so what it
+ * held is not lost, and the desk starts again with the line that says so waiting to post, once.
  */
-function openQueue(root, now) {
+function openQueueSnapshot(root, now) {
   try {
-    return readQueue(root);
+    return { queue: readQueueSnapshot(root), fresh: false };
   } catch (error) {
     if (error.code !== UNREADABLE) throw error;
   }
@@ -167,7 +176,7 @@ function openQueue(root, now) {
   const queue = emptyQueue();
   queue.posting.push(keptAsideLine(name, now));
   writeQueue(root, queue, now);
-  return queue;
+  return { queue, fresh: true };
 }
 
 function writeQueue(root, queue, now) {
@@ -179,7 +188,7 @@ function writeQueue(root, queue, now) {
 /** What the desk holds for the next digest, oldest first, for `hobkin pending`. Nothing when it cannot be read. */
 export function readHeld(root) {
   try {
-    return readQueue(root).held.map(({ level, heldAt, notice }) => ({ level, content: notice?.content ?? '', at: heldAt }));
+    return readQueueSnapshot(root).held.map(({ level, heldAt, notice }) => ({ level, content: notice?.content ?? '', at: heldAt }));
   } catch {
     return [];
   }
@@ -333,7 +342,8 @@ export class Desk {
   }
 
   /** Each item held for a pause that has now come, or whose wait is over, moves to `posting`. One that must now wait for a digest says so. */
-  release(queue, context, events) {
+  release(queue, getContext, events) {
+    if (!queue.held.length) return false;
     const kept = [];
     for (const entry of queue.held) {
       if (readyReview(entry.notice)) {
@@ -344,6 +354,7 @@ export class Desk {
         kept.push(entry);
         continue;
       }
+      const context = getContext();
       const { delivery } = deliveryFor({ heldAt: entry.heldAt }, { ...context, level: entry.level });
       if (delivery === 'now' || (delivery === 'breakpoint' && context.atPause)) {
         queue.posting.push({ ...entry.notice, level: entry.level, at: iso(context.now) });
@@ -373,19 +384,27 @@ export class Desk {
     const plain = fresh.map(withoutDeskFacts);
     try {
       const now = this.now();
-      const queue = openQueue(this.root, now);
+      const opened = openQueueSnapshot(this.root, now);
+      const snapshot = opened.queue;
+      const enabled = Boolean(presence) && deskEnabled(this.root);
+      if (!fresh.length && !snapshot.held.length) {
+        this.posting = snapshot.posting.map(({ id }) => id);
+        return snapshot.posting.filter(({ id }) => !inChat.has(id)).map(copyJson);
+      }
+      const queue = opened.fresh ? snapshot : copyJson(snapshot);
       const events = [];
       const post = [];
       let changed = false;
-      if (!presence || !deskEnabled(this.root)) {
+      if (!enabled) {
         changed = queue.held.length > 0;
         queue.posting.push(...queue.held.map(({ notice }) => ({ ...notice, at: iso(now) })));
         queue.held = [];
         post.push(...plain);
       } else {
-        const context = this.context(now, presence, busy);
+        let cachedContext = null;
+        const getContext = () => (cachedContext ??= this.context(now, presence, busy));
         const pruned = removeDelivered(queue, inChat, null, { readStates, deletedIds, now });
-        changed = this.release(queue, context, events) || pruned;
+        changed = this.release(queue, getContext, events) || pruned;
         const taken = new Set([...Object.keys(queue.seen), ...queue.held.map(({ id }) => id)]);
         fresh.forEach((notice, index) => {
           const line = plain[index];
@@ -395,6 +414,7 @@ export class Desk {
           }
           if (taken.has(line.id)) return;
           if (notice.reportId && (deletedIds?.has(notice.reportId) || readStates?.has(notice.reportId))) return;
+          const context = getContext();
           const item = itemOf(notice);
           const policy = deliveryFor(item, context);
           const { level } = policy;
@@ -453,7 +473,9 @@ export class Desk {
     const posted = new Set(this.posting);
     this.posting = [];
     try {
-      const queue = readQueue(this.root);
+      const snapshot = readQueueSnapshot(this.root);
+      if (!posted.size && !snapshot.held.length) return;
+      const queue = copyJson(snapshot);
       const acknowledged = removeDelivered(queue, null, coveredReports);
       if (!acknowledged && !posted.size) return;
       queue.posting = queue.posting.filter(({ id }) => !posted.has(id));
@@ -472,11 +494,15 @@ export class Desk {
     try {
       if (!presence || !deskEnabled(this.root)) return false;
       const now = this.now();
-      const queue = openQueue(this.root, now);
-      const context = this.context(now, presence, busy);
+      const opened = openQueueSnapshot(this.root, now);
+      const snapshot = opened.queue;
+      if (!snapshot.held.length && snapshot.returned === null) return false;
+      const queue = opened.fresh ? snapshot : copyJson(snapshot);
+      let cachedContext = null;
+      const getContext = () => (cachedContext ??= this.context(now, presence, busy));
       const events = [];
       const delivered = removeDelivered(queue, inChat, coveredReports, { readStates, deletedIds, now });
-      let changed = this.release(queue, context, events) || delivered;
+      let changed = this.release(queue, getContext, events) || delivered;
 
       // A return waits with what is held until a digest takes it, so a look that cannot post one yet does not lose it. What comes in
       // after a return that found nothing held waits for the next one.
@@ -487,6 +513,7 @@ export class Desk {
       }
 
       if (queue.held.length) {
+        const context = getContext();
         const lastDigest = Date.parse(queue.lastDigestAt ?? '');
         const due = digestDue({
           ...context,

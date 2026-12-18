@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { appendEvent, GOAL_ID, paths, readItems, readWorkRecords, updateItem } from './store.mjs';
+import { appendEvent, GOAL_ID, paths, readItems, readWorkRecords, updateManyItems } from './store.mjs';
 
 /**
  * A project's goals (080-project-goals): what the user wants one project to reach, in their own words. A durable hobkin
@@ -68,19 +68,11 @@ export function changeGoal(root, slug, id, state, now = Date.now()) {
 
 function dropWaitingTasks(root, slug, id, now) {
   const waiting = readItems(root, slug).filter(item => item.goal === id && WAITING.includes(item.state));
-  for (const item of waiting) updateItem(root, slug, item.id, { state: 'dropped' }, now);
+  if (waiting.length) updateManyItems(root, slug, waiting.map(item => ({ id: item.id, change: { state: 'dropped' } })), now);
   return waiting.map(item => item.title);
 }
 
-/** How a goal's tasks stand: how many count toward it, how many are finished, and how many run now. */
-function tasksOf(items, id) {
-  const counted = items.filter(item => item.goal === id && !LEFT.includes(item.state));
-  return {
-    total: counted.length,
-    finished: counted.filter(item => FINISHED.includes(item.state)).length,
-    working: counted.filter(item => item.state === 'doing').length,
-  };
-}
+const EMPTY_TASKS = Object.freeze({ total: 0, finished: 0, working: 0 });
 
 /** Where a goal stands: paused as the user said, else planning until it has tasks, building until all are finished, then done. */
 function phaseOf(goal, tasks) {
@@ -91,20 +83,33 @@ function phaseOf(goal, tasks) {
 
 /** A project's goals as Work's status lists them, oldest first, without the removed ones. */
 export function goalRows(root, slug, items = readItems(root, slug)) {
-  return readGoals(root, slug)
-    .filter(goal => goal.state !== 'removed')
-    .map(goal => {
-      const tasks = tasksOf(items, goal.id);
-      return {
-        id: goal.id,
-        words: goal.words,
-        state: goal.state,
-        phase: phaseOf(goal, tasks),
-        hobkin: goal.hobkin ?? null,
-        tasks,
-        at: goal.at,
-      };
-    });
+  const goals = readGoals(root, slug).filter(goal => goal.state !== 'removed');
+  if (!goals.length) return [];
+  const countsByGoal = new Map();
+  for (const item of items) {
+    if (!item.goal || LEFT.includes(item.state)) continue;
+    let counts = countsByGoal.get(item.goal);
+    if (!counts) {
+      counts = { total: 0, finished: 0, working: 0 };
+      countsByGoal.set(item.goal, counts);
+    }
+    counts.total += 1;
+    if (FINISHED.includes(item.state)) counts.finished += 1;
+    if (item.state === 'doing') counts.working += 1;
+  }
+  return goals.map(goal => {
+    const counts = countsByGoal.get(goal.id);
+    const tasks = counts ? { ...counts } : { ...EMPTY_TASKS };
+    return {
+      id: goal.id,
+      words: goal.words,
+      state: goal.state,
+      phase: phaseOf(goal, tasks),
+      hobkin: goal.hobkin ?? null,
+      tasks,
+      at: goal.at,
+    };
+  });
 }
 
 /** The goals whose tasks the plan holds, by id: a paused one's tasks wait, and a removed one's never start. */

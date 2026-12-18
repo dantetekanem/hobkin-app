@@ -110,6 +110,7 @@ export class SignIn {
   private asked: Asked | null = null
   private looking: Promise<void> | null = null
   private lookAgain = false
+  private refreshedAt = -Infinity
   /** What went wrong with the last sign-in, kept on screen until the next one. */
   private problem: SignInProblem | undefined
 
@@ -133,16 +134,20 @@ export class SignIn {
     this.set({ ...this.state, ...change })
   }
 
-  /** Reads Pi's providers and models again. Looks that come in while one runs are folded into one more. */
-  refresh(): Promise<void> {
+  /** Reads Pi's providers and models again. Looks that come in while one runs are folded into one more unless `freshWithinMs` allows joining. */
+  refresh({ freshWithinMs = 0 }: { freshWithinMs?: number } = {}): Promise<void> {
     if (this.looking) {
-      this.lookAgain = true
+      if (freshWithinMs <= 0) this.lookAgain = true
       return this.looking
+    }
+    if (freshWithinMs > 0 && this.models !== null && Date.now() - this.refreshedAt < freshWithinMs) {
+      return Promise.resolve()
     }
     this.looking = (async () => {
       do {
         this.lookAgain = false
         this.models = await (await this.pi()).list()
+        this.refreshedAt = Date.now()
       } while (this.lookAgain)
       if (!this.attempt) this.settle()
       else this.options.onChange()

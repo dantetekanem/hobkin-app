@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { loadConfig } from '../config.mjs';
 import { MEMORY_KINDS, memorySecretKind, secretKind } from '../memories.mjs';
 import { deletedReportIds, readerText, writePrivate } from '../reports.mjs';
 import { readRoutineMemoryBundle, writeDreamCompile, writeWarmMemory } from '../routine-memory.mjs';
 import { loadSchedules } from '../schedules.mjs';
 import { parseDreamJson } from './apply.mjs';
-import { dreamBinding, dreamPaths, readDreamSettings } from './config.mjs';
+import { dreamBindingFromConfig, dreamPaths, normalizeDreamSettings, readDreamSettings } from './config.mjs';
 
 /**
  * Step-3 Micro-Dream Queue (`DreamStepQueue`).
@@ -21,10 +22,11 @@ const MOST_REPORT_CHARS = 8000;
 const MOST_CANDIDATE_LINES = 200;
 const PRIVATE_CATEGORIES = new Set(['finances', 'health']);
 
-function appendCandidate(root, entry) {
+function appendCandidates(root, entries) {
+  if (!entries.length) return;
   const { dir, candidates } = dreamPaths(root);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  appendFileSync(candidates, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+  appendFileSync(candidates, entries.map(entry => `${JSON.stringify(entry)}\n`).join(''), { mode: 0o600 });
   try {
     const stat = lstatSync(candidates, { throwIfNoEntry: false });
     if (stat?.isFile() && stat.size > 128 * 1024) {
@@ -114,6 +116,8 @@ export async function runDreamStep(root, { report, schedule, runHarness, binding
   // Never copy facts from private-category routines into the shared candidates stream.
   const isPrivateCategory = PRIVATE_CATEGORIES.has(schedule.category);
   if (!isPrivateCategory && Array.isArray(parsed.candidates)) {
+    const accepted = [];
+    const at = new Date(now).toISOString();
     for (const candidate of parsed.candidates.slice(0, 3)) {
       if (!candidate || typeof candidate !== 'object') continue;
       if (candidate.evidenceId !== evidenceId) continue;
@@ -122,16 +126,19 @@ export async function runDreamStep(root, { report, schedule, runHarness, binding
       const text = String(candidate.text ?? '').trim().slice(0, 400);
       if (!description) continue;
       if (memorySecretKind({ description, text })) continue;
-      appendCandidate(root, {
+      accepted.push({
         id: randomUUID(),
-        at: new Date(now).toISOString(),
+        at,
         routineId: schedule.id,
         evidenceId,
         kind: candidate.kind,
         description,
         text,
       });
-      capturedCandidates += 1;
+    }
+    if (accepted.length) {
+      appendCandidates(root, accepted);
+      capturedCandidates = accepted.length;
     }
   }
 
@@ -155,18 +162,21 @@ export class DreamStepQueue {
   /** Observes the current report list and queues newly finished eligible routine reports. */
   observe(reports) {
     if (this.closed || !Array.isArray(reports)) return;
+    const unseen = [];
+    for (const report of reports) {
+      if (report?.id && !this.considered.has(report.id)) unseen.push(report);
+    }
+    if (!unseen.length) return;
     const settings = readDreamSettings(this.root);
     if (!settings.enabled || !settings.onReports || !settings.sources.routines) {
       // Mark pre-existing reports seen so turning dreaming on later only micro-dreams newly arriving reports
       // (historical reports are handled explicitly via Deep Dream historical backfill).
-      for (const report of reports) {
-        if (report?.id) this.considered.add(report.id);
-      }
+      for (const report of unseen) this.considered.add(report.id);
       return;
     }
 
-    for (const report of reports) {
-      if (!report?.id || this.considered.has(report.id)) continue;
+    for (const report of unseen) {
+      if (this.considered.has(report.id)) continue;
       this.considered.add(report.id);
       if (!report.scheduleId || ['catch-up', 'dream'].includes(report.scheduleId)) continue;
       if (['failed', 'no_change', 'imported', 'cancelled', 'interrupted'].includes(report.outcome)) continue;
@@ -200,9 +210,15 @@ export class DreamStepQueue {
     while (this.queue.length && !this.closed) {
       const report = this.queue.shift();
       if (deletedReportIds(this.root).has(report.id)) continue;
-      const settings = readDreamSettings(this.root);
+      let config = null;
+      try {
+        config = loadConfig(this.root);
+      } catch {
+        config = null;
+      }
+      const settings = normalizeDreamSettings(config?.dream);
       if (!settings.enabled || !settings.onReports) continue;
-      const binding = dreamBinding(this.root, 'fast');
+      const binding = dreamBindingFromConfig(config, 'fast');
       if (!binding) continue;
       const schedule = loadSchedules(this.root).schedules.find(item => item.id === report.scheduleId);
       if (!schedule) continue;

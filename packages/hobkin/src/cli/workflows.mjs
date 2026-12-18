@@ -1,7 +1,7 @@
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { atomicJson } from './config.mjs';
-import { fileVersion } from './file-version.mjs';
+import { copyJson, fileVersion, readVersioned } from './file-version.mjs';
 import { parseSchedule } from './schedules.mjs';
 
 /**
@@ -75,8 +75,8 @@ export function parseWorkflow(source, { integration, name, path }, defaults) {
 
 // The runner reads every workflow each second, so a file is parsed again only when it, or the defaults it takes, change.
 const parsedWorkflows = new Map();
-function readWorkflow(path, place, defaults) {
-  const key = `${path}\0${JSON.stringify(defaults)}`;
+function readWorkflow(path, place, defaults, defaultsKey = JSON.stringify(defaults)) {
+  const key = `${path}\0${defaultsKey}`;
   const version = fileVersion(path);
   const known = parsedWorkflows.get(key);
   if (known && version !== null && known.version === version) return known.value;
@@ -94,23 +94,55 @@ function readWorkflow(path, place, defaults) {
   return value;
 }
 
+const switchesCache = new Map();
+function readWorkflowSwitchesFrozen(root) {
+  const file = switchesFile(root);
+  return readVersioned(switchesCache, file, () => {
+    try {
+      const saved = JSON.parse(readFileSync(file, 'utf8'));
+      if (!saved || typeof saved.switches !== 'object' || Array.isArray(saved.switches)) throw Error('workflow switches must be an object');
+      return { switches: saved.switches };
+    } catch (error) {
+      if (error.code === 'ENOENT') return { switches: {} };
+      return { switches: {}, error: { path: file, message: `${error.message}; every workflow stays off until it is fixed` } };
+    }
+  }, 64);
+}
+
 /** Whether the user turned each workflow on or off, by its id, as `{ enabled, at }`. A file that cannot be read turns every one off. */
 export function readWorkflowSwitches(root) {
-  try {
-    const saved = JSON.parse(readFileSync(switchesFile(root), 'utf8'));
-    if (!saved || typeof saved.switches !== 'object' || Array.isArray(saved.switches)) throw Error('workflow switches must be an object');
-    return { switches: saved.switches };
-  } catch (error) {
-    if (error.code === 'ENOENT') return { switches: {} };
-    return { switches: {}, error: { path: switchesFile(root), message: `${error.message}; every workflow stays off until it is fixed` } };
-  }
+  return copyJson(readWorkflowSwitchesFrozen(root));
 }
 
 /** Turns one workflow on or off in the home. Turning one on again stamps when, so the times it missed meanwhile never run. */
 export function switchWorkflow(root, id, enabled, now = new Date()) {
-  const { switches, error } = readWorkflowSwitches(root);
+  const { switches, error } = readWorkflowSwitchesFrozen(root);
   if (error) throw Error(error.message);
   atomicJson(switchesFile(root), { version: 1, switches: { ...switches, [id]: { enabled, at: new Date(now).toISOString() } } });
+}
+
+const seenCache = new Map();
+function readSavedSeen(root) {
+  const file = seenFile(root);
+  return readVersioned(seenCache, file, () => {
+    try {
+      const read = JSON.parse(readFileSync(file, 'utf8'))?.seen;
+      if (read && typeof read === 'object' && !Array.isArray(read)) {
+        const keys = Object.keys(read);
+        const valid = {};
+        let allValid = true;
+        for (const key of keys) {
+          const value = read[key];
+          if (typeof value === 'string' && Number.isFinite(Date.parse(value))) valid[key] = value;
+          else allValid = false;
+        }
+        return { saved: read, keys, valid, allValid };
+      }
+    } catch {
+      // Nothing kept yet, or nothing readable: every workflow here is seen now.
+    }
+    return { saved: {}, keys: [], valid: {}, allValid: true };
+  }, 64);
 }
 
 /**
@@ -119,15 +151,16 @@ export function switchWorkflow(root, id, enabled, now = new Date()) {
  * one that cannot be read starts again from now, which runs nothing twice.
  */
 function firstSeen(root, ids, now) {
-  let saved = {};
-  try {
-    const read = JSON.parse(readFileSync(seenFile(root), 'utf8'))?.seen;
-    if (read && typeof read === 'object' && !Array.isArray(read)) saved = read;
-  } catch {
-    // Nothing kept yet, or nothing readable: every workflow here is seen now.
+  const { saved, keys, valid, allValid } = readSavedSeen(root);
+  if (allValid && ids.length === keys.length) {
+    let same = true;
+    for (let i = 0; i < ids.length; i += 1) {
+      if (ids[i] !== keys[i]) { same = false; break; }
+    }
+    if (same) return { ...valid };
   }
   const at = new Date(now).toISOString();
-  const seen = Object.fromEntries(ids.map(id => [id, typeof saved[id] === 'string' && Number.isFinite(Date.parse(saved[id])) ? saved[id] : at]));
+  const seen = Object.fromEntries(ids.map(id => [id, Object.hasOwn(valid, id) ? valid[id] : at]));
   if (JSON.stringify(seen) !== JSON.stringify(saved)) {
     try {
       atomicJson(seenFile(root), { version: 1, seen });
@@ -149,8 +182,9 @@ const later = (one, other) => (other && Date.parse(other) > Date.parse(one) ? ot
 export function loadWorkflows(root, folders, defaults, now = Date.now()) {
   const schedules = [];
   const errors = [];
-  const { switches, error } = readWorkflowSwitches(root);
-  if (error) errors.push(error);
+  const { switches, error } = readWorkflowSwitchesFrozen(root);
+  if (error) errors.push({ ...error });
+  const defaultsKey = JSON.stringify(defaults);
   for (const { id: integration, folder } of folders) {
     let names;
     try {
@@ -167,7 +201,7 @@ export function loadWorkflows(root, folders, defaults, now = Date.now()) {
         errors.push({ path, message: 'a workflow is named in lowercase letters, digits, dots, dashes and underscores' });
         continue;
       }
-      const { schedule, error: failed } = readWorkflow(path, { integration, name }, defaults);
+      const { schedule, error: failed } = readWorkflow(path, { integration, name }, defaults, defaultsKey);
       if (failed) {
         errors.push({ ...failed });
         continue;

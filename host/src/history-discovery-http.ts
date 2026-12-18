@@ -12,10 +12,11 @@ export function historyDiscoveryHttp(token: string, capture: () => Seat | null, 
   const expected = Buffer.from(`Bearer ${token}`)
   return (request: IncomingMessage, response: ServerResponse): boolean => {
     if (request.url !== '/history/list') return false
-    const reply = (status: number, body: object) => {
-      if (!response.destroyed && !response.writableEnded) response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' }).end(JSON.stringify(body))
+    const replyJson = (status: number, json: string) => {
+      if (!response.destroyed && !response.writableEnded) response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' }).end(json)
       return true
     }
+    const reply = (status: number, body: object) => replyJson(status, JSON.stringify(body))
     const refuse = (status: number) => reply(status, { ok: false })
     const { localPort, remoteAddress } = request.socket
     if (request.headers.origin !== undefined || (remoteAddress !== '127.0.0.1' && remoteAddress !== '::ffff:127.0.0.1') || (request.headers.host !== `127.0.0.1:${localPort}` && request.headers.host !== `localhost:${localPort}`)) return refuse(403)
@@ -38,10 +39,9 @@ export function historyDiscoveryHttp(token: string, capture: () => Seat | null, 
         if (stat.dev !== after.dev || stat.ino !== after.ino) return refuse(409)
         const rows = conversations.map(({ source, id, title, at, messages, current, cut }) => ({ source, id, title, badge: historyBadge[source], at, messages, current, cut }))
         if (new Set(rows.map(row => row.id)).size !== rows.length || rows.some(row => !Object.hasOwn(historyBadge, row.source) || !(row.source === 'main' ? MAIN.test(row.id) : hobkinOfAgent(row.id)) || !row.title.trim() || row.title.length > 256 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(row.title) || !Number.isFinite(row.at) || !Number.isSafeInteger(row.messages) || row.messages < 0)) return refuse(503)
-        const body = { ok: true, home: seat.home, conversations: rows }
-        const json = JSON.stringify(body)
+        const json = JSON.stringify({ ok: true, home: seat.home, conversations: rows })
         if (json.includes(token) || Buffer.byteLength(json) > 1024 * 1024) return refuse(503)
-        return reply(200, body)
+        return replyJson(200, json)
       } catch { return refuse(503) }
     })()
     return true

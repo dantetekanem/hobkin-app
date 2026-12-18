@@ -209,6 +209,19 @@ export class PiExtensions {
   /** The packages with their extensions and what Pi's last check found, then the extensions of no package. */
   private composed(): Pick<ExtensionsState, 'packages' | 'own' | 'builtIn'> {
     const { packages, extensions } = this.listed
+    const byPackage = new Map<string, ExtensionEntry[]>()
+    const own: ExtensionEntry[] = []
+    const builtIn: ExtensionEntry[] = []
+    for (const extension of extensions) {
+      const entry = entryOf(extension)
+      if (extension.package !== null) {
+        const list = byPackage.get(extension.package)
+        if (list) list.push(entry)
+        else byPackage.set(extension.package, [entry])
+      }
+      if (extension.from === 'folder' || extension.from === 'settings') own.push(entry)
+      else if (extension.from === 'built-in') builtIn.push(entry)
+    }
     return {
       packages: packages.map((pkg) => ({
         source: scrubText(pkg.source),
@@ -219,17 +232,19 @@ export class PiExtensions {
         installed: pkg.installed,
         pinned: pkg.pinned,
         update: this.updateOf(pkg),
-        extensions: extensions.filter((extension) => extension.package === pkg.source).map(entryOf),
+        extensions: byPackage.get(pkg.source)?.slice() ?? [],
         skills: pkg.skills,
       })),
-      own: extensions.filter(({ from }) => from === 'folder' || from === 'settings').map(entryOf),
-      builtIn: extensions.filter(({ from }) => from === 'built-in').map(entryOf),
+      own,
+      builtIn,
     }
   }
 
   /** What Pi's last check found for a package, or null when that check did not look at it. */
   private updateOf(pkg: PiPackageInfo): PiPackage['update'] {
-    if (this.checked.get(pkg.source)!==this.updateIdentity(pkg) || !checkable(pkg)) return null
+    if (!checkable(pkg)) return null
+    const hit = this.checked.get(pkg.source)
+    if (!hit || hit !== this.updateIdentity(pkg)) return null
     return this.available.has(pkg.source) ? 'available' : 'none'
   }
 

@@ -101,14 +101,15 @@ export function createExternalChildAdapter({ root, runId, grant, authorize, coor
     async function stop() {
       stopping = true;
       if (!submitted) return true;
-      const receipt = () => {
-        const state = observed(read(root, id));
+      const receipt = (job = read(root, id)) => {
+        const state = observed(job);
         if (state === 'finished') return { closedStatus: 'completed' };
         if (['failed', 'interrupted'].includes(state)) return { closedStatus: 'failed' };
         return state === 'cancelled';
       };
-      if (!ours(read(root, id))) return false;
-      const already = receipt();
+      const current = read(root, id);
+      if (!ours(current)) return false;
+      const already = receipt(current);
       if (already) return already;
       cancel(root, id);
       const deadline = Date.now() + stopMs;

@@ -205,7 +205,7 @@ test('the main chat starts as `<launcher> --mode rpc` with its session, binding,
   assert.equal(main.sessionFile, join(h.root, 'sessions', 'main.jsonl'));
   assert.equal(runtime.main.sessionId, main.sessionId);
   assert.equal(runtime.main.model.id, 'local');
-  assert.deepEqual(h.fake.received.map(record => record.type), ['get_state', 'get_state', 'get_messages', 'get_session_stats']);
+  assert.deepEqual(h.fake.received.map(record => record.type), ['get_state', 'get_messages', 'get_session_stats']);
   assert.equal(h.fake.received.some(record => record.type === 'prompt'), false);
 });
 

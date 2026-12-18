@@ -5,7 +5,7 @@
  * level, up or down, and never loops: a reader who was not convinced is a reason to ask, not a sign that the change
  * breaks something.
  */
-import { readFileSync } from 'node:fs'
+import { loadPrompt } from './config.ts'
 import { isRecord, jsonObjectIn, plainText } from './model.ts'
 import { LEVELS } from './types.ts'
 import type { BlindAction, BlindCheck, Level, ModelRunner, Question, Unit } from './types.ts'
@@ -68,10 +68,21 @@ export function checkerRequest({ story, units }: CheckerInput): { system: string
     '',
     fenced(JSON.stringify(units.map((unit) => withoutToldLines(unit, story)), null, 1), 'json'),
   ].join('\n')
-  return { system: readFileSync(new URL('../prompts/checker.md', import.meta.url), 'utf8'), prompt }
+  return { system: loadPrompt('checker.md'), prompt }
 }
 
 // ───────────────────────── Reading the answer ─────────────────────────
+
+const CHOICE_PATTERNS = new Map<string, RegExp>()
+
+function choicePattern(choice: string): RegExp {
+  let pattern = CHOICE_PATTERNS.get(choice)
+  if (!pattern) {
+    pattern = new RegExp(`^\\s*${choice.split(' ').join('[\\s_-]+')}(?![\\p{L}\\p{N}])`, 'iu')
+    CHOICE_PATTERNS.set(choice, pattern)
+  }
+  return pattern
+}
 
 /**
  * The choice a field starts with, and what follows it: a checker often writes "too little. The story says..." where one
@@ -81,7 +92,7 @@ export function checkerRequest({ story, units }: CheckerInput): { system: string
 function leadingChoice<Choice extends string>(value: unknown, choices: readonly Choice[]): { choice: Choice; rest: string } | null {
   if (typeof value !== 'string') return null
   for (const choice of choices) {
-    const found = new RegExp(`^\\s*${choice.split(' ').join('[\\s_-]+')}(?![\\p{L}\\p{N}])`, 'iu').exec(value)
+    const found = choicePattern(choice).exec(value)
     if (found) return { choice, rest: value.slice(found[0].length).replace(/^[\s.,;:!?)\]-]+/, '').trim() }
   }
   return null
@@ -145,9 +156,13 @@ export function readCheckerAnswer(text: string, unitIds: readonly string[]): Bli
   if (!found || !Array.isArray(found.units)) return null
   const known = new Map(unitIds.map((id) => [id.toLowerCase(), id]))
   const units: UnitAnswer[] = []
+  const seen = new Set<string>()
   for (const raw of found.units) {
     const answer = unitAnswerOf(raw, known)
-    if (answer && !units.some((have) => have.id === answer.id)) units.push(answer)
+    if (answer && !seen.has(answer.id)) {
+      seen.add(answer.id)
+      units.push(answer)
+    }
   }
   if (unitIds.length && !units.length) return null
   return { units, needs: needsOf(found.needs) }
@@ -181,8 +196,10 @@ function neededUnknown(unit: Checked, answer: UnitAnswer, outcome: BlindOutcome)
  */
 export function blindActions(check: BlindCheck, units: readonly Checked[]): BlindOutcome {
   const outcome: BlindOutcome = { actions: [], questions: [], openQuestions: check.needs.map(textOf).filter(Boolean) }
+  const answerById = new Map<string, UnitAnswer>()
+  for (const candidate of check.units) if (!answerById.has(candidate.id)) answerById.set(candidate.id, candidate)
   for (const unit of units) {
-    const answer = check.units.find((candidate) => candidate.id === unit.id)
+    const answer = answerById.get(unit.id)
     if (!answer || convinces(answer)) continue
     const suggested = answer.level_i_would_give
     if (answer.agree === 'no' && suggested && RANK[suggested] > RANK[unit.level]) thinEvidence(unit, answer, outcome)

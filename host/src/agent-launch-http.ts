@@ -74,9 +74,10 @@ function publicPool(pool: PoolOverview) {
       reachable: typeof machine.reachable === 'boolean' ? machine.reachable : null, occupied: count(machine.occupied), slots: count(machine.slots), free: count(machine.free),
       capabilities: POOL_CAPABILITIES.filter(capability => machine.capabilities?.includes(capability)) }]
   })
+  const machineNames = new Set(machines.map(m => m.name))
   const jobs = pool.jobs.flatMap(job => {
     if (!['queued', 'sending', 'accepted', 'running'].includes(job.state)) return []
-    return [{ machine: typeof job.machine === 'string' && machines.some(m => m.name === job.machine) ? job.machine : null, state: job.state, ...(Number.isSafeInteger(job.ahead) && job.ahead! >= 0 ? { ahead: job.ahead } : {}) }]
+    return [{ machine: typeof job.machine === 'string' && machineNames.has(job.machine) ? job.machine : null, state: job.state, ...(Number.isSafeInteger(job.ahead) && job.ahead! >= 0 ? { ahead: job.ahead } : {}) }]
   })
   return { machines, jobs }
 }
@@ -119,7 +120,8 @@ export function agentLaunchHttp(token: string, seat: AgentLaunchSeat, inputTimeo
     let placementPin: string | undefined
     if (target) {
       const pool = await seat.pool()
-      const matches = pool.machines.filter(m => canonical(poolTargetOf(m)) === canonical(target))
+      const canonicalTarget = canonical(target)
+      const matches = pool.machines.filter(m => canonical(poolTargetOf(m)) === canonicalTarget)
       const machine = matches.length === 1 ? matches[0] : null
       const capability = request.subagentMachine ? 'owned-subagent-v1' : request.workspace ? request.workspace.testing ? 'test-chat-v1' : 'workspace-chat-v1' : 'durable-chat-v1'
       if (!machine || machine.revoked || machine.reachable !== true || machine.free <= 0 || !machine.capabilities?.includes(capability) || grant === 'project' && !machine.eligible) throw Error('The selected worker is not eligible or available.')
@@ -143,9 +145,9 @@ export function agentLaunchHttp(token: string, seat: AgentLaunchSeat, inputTimeo
     if (!actual && !preview && !compute) return false
     const reply = (status: number, body: object) => {
       if (!response.destroyed && !response.writableEnded) {
-        const output = JSON.stringify(body)
-        if (token && output.includes(token)) { status = 503; body = { status: 'indeterminate' } }
-        response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' }).end(JSON.stringify(body))
+        let output = JSON.stringify(body)
+        if (token && output.includes(token)) { status = 503; output = '{"status":"indeterminate"}' }
+        response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close' }).end(output)
       }
       return true
     }

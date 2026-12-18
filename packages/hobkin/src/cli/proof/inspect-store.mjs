@@ -48,7 +48,7 @@ function inspectRun(proofs, id, budget, exact) {
   const inDirectory = () => sameEntry(proofs.entry, realDirectory(proofs.directory)) && sameEntry(entry, realDirectory(folder));
   try {
     entry = realDirectory(folder);
-    if (!entry || !inDirectory()) throw Error();
+    if (!entry || !sameEntry(proofs.entry, realDirectory(proofs.directory))) throw Error();
   } catch {
     if (exact) throw Error('No inspectable proof run record with that id.');
     return unavailable(id);

@@ -171,12 +171,43 @@ export function validateReview(value: unknown): string[] {
   }
 
   const placed = [...nodes.values()].filter((node) => NODE_KINDS.includes(node.kind) && isRecord(node.position))
-  for (let first = 0; first < placed.length; first += 1) {
-    for (let second = first + 1; second < placed.length; second += 1) {
-      const [a, b] = [placed[first]!, placed[second]!]
-      const [sizeA, sizeB] = [NODE_SIZE[a.kind], NODE_SIZE[b.kind]]
-      const apart = a.position.x + sizeA.width <= b.position.x || b.position.x + sizeB.width <= a.position.x || a.position.y + sizeA.height <= b.position.y || b.position.y + sizeB.height <= a.position.y
-      if (!apart) problems.push(`Nodes ${a.id} and ${b.id} overlap.`)
+  const boxes: { index: number; x1: number; x2: number; y1: number; y2: number }[] = []
+  let allFinite = true
+  for (let index = 0; index < placed.length; index += 1) {
+    const node = placed[index]!
+    const { x, y } = node.position
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      allFinite = false
+      break
+    }
+    const size = NODE_SIZE[node.kind]
+    boxes.push({ index, x1: x, x2: x + size.width, y1: y, y2: y + size.height })
+  }
+  if (!allFinite) {
+    for (let first = 0; first < placed.length; first += 1) {
+      for (let second = first + 1; second < placed.length; second += 1) {
+        const [a, b] = [placed[first]!, placed[second]!]
+        const [sizeA, sizeB] = [NODE_SIZE[a.kind], NODE_SIZE[b.kind]]
+        const apart = a.position.x + sizeA.width <= b.position.x || b.position.x + sizeB.width <= a.position.x || a.position.y + sizeA.height <= b.position.y || b.position.y + sizeB.height <= a.position.y
+        if (!apart) problems.push(`Nodes ${a.id} and ${b.id} overlap.`)
+      }
+    }
+  } else if (boxes.length > 1) {
+    boxes.sort((a, b) => a.x1 - b.x1 || a.index - b.index)
+    const pairs: [number, number][] = []
+    for (let i = 0; i < boxes.length; i += 1) {
+      const a = boxes[i]!
+      for (let j = i + 1; j < boxes.length; j += 1) {
+        const b = boxes[j]!
+        if (b.x1 >= a.x2) break
+        if (a.y1 < b.y2 && b.y1 < a.y2) {
+          pairs.push(a.index < b.index ? [a.index, b.index] : [b.index, a.index])
+        }
+      }
+    }
+    if (pairs.length > 1) pairs.sort((p, q) => p[0] - q[0] || p[1] - q[1])
+    for (const [first, second] of pairs) {
+      problems.push(`Nodes ${placed[first]!.id} and ${placed[second]!.id} overlap.`)
     }
   }
 

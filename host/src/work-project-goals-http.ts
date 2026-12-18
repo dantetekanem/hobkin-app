@@ -1,12 +1,13 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { join } from 'node:path'
-import { realpathSync, statSync } from 'node:fs'
+import { existsSync, realpathSync, statSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { fileVersion } from 'hobkin/src/cli/file-version.mjs'
 import { changeGoal, goalRows } from 'hobkin/src/cli/work/goals.mjs'
 import { paths, readProjects } from 'hobkin/src/cli/work/store.mjs'
 import type { HobkinSummary } from '#shared/protocol/hobkins.ts'
-import { startGoal, takenProject, type GoalsSeat } from './work-goals.ts'
+import { Unavailable } from './commands.ts'
+import { startGoal, type GoalsSeat } from './work-goals.ts'
 import type { WorkInspectSeat } from './work-inspect-http.ts'
 
 export type GoalSeat = WorkInspectSeat & Pick<GoalsSeat, 'start' | 'refresh'> & { planners: readonly Pick<HobkinSummary, 'id' | 'state' | 'waiting'>[] }
@@ -35,14 +36,25 @@ function observe(seat: GoalSeat, r: Payload) {
   const versions = sources.map(fileVersion)
   const project = readProjects(seat.dataRoot).find(row => row.slug === r.project)
   if (project?.state !== 'chosen') return null
-  const rows = goalRows(seat.dataRoot, r.project).map(goal => {
-    const planner = goal.hobkin ? seat.planners.find(p => p.id === goal.hobkin) : undefined
+  const rawGoals = goalRows(seat.dataRoot, r.project)
+  const plannersById = new Map<string, GoalSeat['planners'][number]>()
+  if (rawGoals.length) {
+    for (const planner of seat.planners) {
+      if (!plannersById.has(planner.id)) plannersById.set(planner.id, planner)
+    }
+  }
+  const rows = rawGoals.map(goal => {
+    const planner = goal.hobkin ? plannersById.get(goal.hobkin) : undefined
     return { ...goal, planner: planner ? { state: planner.state, waiting: planner.waiting } : null }
   })
   const row = 'goal' in r ? rows.find(goal => goal.id === r.goal) : undefined
   if (new Set(rows.map(goal => goal.id)).size !== rows.length) return null
   if ('goal' in r && !row || r.action === 'pause' && (row?.phase === 'paused' || row?.phase === 'done') || r.action === 'resume' && row?.phase !== 'paused') return null
-  const folder = r.action === 'add' ? takenProject(seat.dataRoot,r.project).folder : null
+  let folder: string | null = null
+  if (r.action === 'add') {
+    folder = [project.path, files.clone].find((place): place is string => typeof place === 'string' && existsSync(place)) ?? null
+    if (!folder) throw new Unavailable(`hobkin has no folder for ${project.name ?? r.project} on this Mac, so it cannot plan a goal there.`)
+  }
   const directory = folder ? statSync(folder, { bigint: true }) : null
   if (directory && !directory.isDirectory()) return null
   const folderIdentity = folder && directory ? [realpathSync(folder), directory.dev.toString(), directory.ino.toString()] : null

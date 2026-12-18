@@ -618,13 +618,13 @@ async function executeDream(home, app, { trigger, mode, days, binding }) {
  * The very first dream automatically runs in `foundation` mode on the `high` tier across full routine history
  * so subsequent nightly incremental dreams build on solid ground.
  */
-export function startDream(root, app, { trigger = 'manual', mode = 'incremental', days = 30 } = {}) {
+export function startDream(root, app, { trigger = 'manual', mode = 'incremental', days = 30, preloaded = null } = {}) {
   if (!DREAM_MODES.includes(mode)) throw Error(`Dream mode must be one of ${DREAM_MODES.join(', ')}.`);
   const home = resolveDataRoot(root);
   if (runningByHome.has(home)) return { started: false, message: ALREADY_RUNNING };
 
-  const settings = readDreamSettings(home);
-  const state = readDreamState(home);
+  const settings = preloaded?.settings ?? readDreamSettings(home);
+  const state = preloaded?.state ?? readDreamState(home);
   const effectiveMode = mode === 'incremental' && !state.foundationCompletedAt ? 'foundation' : mode;
   const targetTier = effectiveMode === 'foundation' || effectiveMode === 'history' ? 'high' : settings.tier;
   const binding = dreamBinding(home, targetTier);
@@ -669,9 +669,8 @@ function takeAsk(home) {
   }
 }
 
-function shouldRunScheduledDream(home, settings, now) {
+function shouldRunScheduledDream(home, settings, now, state = readDreamState(home)) {
   if (!settings.enabled || settings.schedule === 'manual') return false;
-  const state = readDreamState(home);
   const today = settings.schedule === 'quiet' ? userDay(now).date : localDay(now);
   if (state.lastDailyOn === today) return false;
 
@@ -718,11 +717,11 @@ export function tickDream(root, app) {
 
     if (runningByHome.has(home)) return;
     const settings = readDreamSettings(home);
-    if (!shouldRunScheduledDream(home, settings, now)) return;
+    if (!shouldRunScheduledDream(home, settings, now, state)) return;
 
     const today = settings.schedule === 'quiet' ? userDay(now).date : localDay(now);
-    writeDreamState(home, { lastDailyOn: today });
-    startDream(home, app, { trigger: 'scheduled', mode: 'incremental' });
+    const updatedState = writeDreamState(home, { lastDailyOn: today });
+    startDream(home, app, { trigger: 'scheduled', mode: 'incremental', preloaded: { settings, state: updatedState } });
   } catch {
     // Never fail the main tick.
   }

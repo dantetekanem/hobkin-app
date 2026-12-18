@@ -188,9 +188,14 @@ function optionalFields(raw: Raw, tally: Tally): Partial<ScanAnchor> {
   // The call-site list is `callers` itself, with a count beside it in newer packs. A partly read list would read as
   // every caller, so it goes whole. A site of a test is no caller of the code, but that tests call it is counted.
   if (Array.isArray(raw.callers)) {
-    const sites = all(raw.callers.filter((item) => record(item)?.test !== true), callSiteOf)
+    const nonTest: unknown[] = []
+    let tested = 0
+    for (const item of raw.callers) {
+      if (record(item)?.test === true) tested += 1
+      else nonTest.push(item)
+    }
+    const sites = all(nonTest, callSiteOf)
     if (sites) fields.callSites = sites
-    const tested = raw.callers.filter((item) => record(item)?.test === true).length
     if (tested) fields.testCallers = tested
   }
   const counted = record(raw.callerCount) ?? (Array.isArray(raw.callers) ? undefined : record(raw.callers))
@@ -345,17 +350,23 @@ export function readPack(pack: unknown): Scan {
   const tally = new Tally()
 
   const files = each(root.files, 'file', tally, fileOf)
-  const fileLanguage = new Map(files.flatMap((file) => (file.language ? [[file.path, file.language] as const] : [])))
-  const nodeLanguage = new Map(items(root.nodes).flatMap((item) => {
+  const fileLanguage = new Map<string, string>()
+  for (const file of files) {
+    if (file.language) fileLanguage.set(file.path, file.language)
+  }
+  const nodeLanguage = new Map<string, string>()
+  const nodes: Scan['nodes'] = {}
+  for (const item of items(root.nodes)) {
     const raw = record(item)
     const id = name(raw?.id)
     const language = text(raw?.language)
-    return id && language ? [[id, language] as const] : []
-  }))
+    if (id && language) nodeLanguage.set(id, language)
+    const node = nodeOf(item)
+    if (node === undefined) tally.add('node')
+    else nodes[node.id] = node
+  }
   const languageOf = (id: string, path: string) => nodeLanguage.get(id) ?? fileLanguage.get(path)
 
-  const nodes: Scan['nodes'] = {}
-  for (const node of each(root.nodes, 'node', tally, nodeOf)) nodes[node.id] = node
   const anchors = each(root.anchors, 'anchor', tally, (item) => anchorOf(item, languageOf, tally))
   for (const { id, symbol, kind, path, startLine, endLine, entry } of anchors) nodes[id] ??= { id, symbol, kind, path, startLine, endLine, ...(entry ? { entry } : {}) }
 
@@ -382,7 +393,7 @@ export function readPack(pack: unknown): Scan {
     dangling,
     tests,
     ...(testDefinitions ? { testDefinitions } : {}),
-    files: files.map(({ path, kind, status, language }) => ({ path, kind, status, ...(language ? { language } : {}) })),
+    files,
     coverage: {
       truncated: truncatedBy !== 'none' || skippedAnchors > 0 || tally.get('dangling entry') > 0,
       truncatedBy,

@@ -1,11 +1,17 @@
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { readVersioned } from '../file-version.mjs';
 
 /**
  * Ludicrous mode's prompts, kept as Markdown in `src/prompts/` like every prompt hobkin has. A file of tasks holds one task under each
  * `## <name>` heading, with `{{name}}` where the conductor puts in what the task is about.
  */
 
-const read = name => readFileSync(new URL(`../../prompts/${name}.md`, import.meta.url), 'utf8');
+const promptCache = new Map();
+const read = name => {
+  const file = fileURLToPath(new URL(`../../prompts/${name}.md`, import.meta.url));
+  return readVersioned(promptCache, file, () => readFileSync(file, 'utf8'));
+};
 
 /** A whole prompt file: a role's system prompt. */
 export const systemPrompt = name => read(name).trim();

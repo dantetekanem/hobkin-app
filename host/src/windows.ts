@@ -37,6 +37,7 @@ class ActivityView {
   /** Jobs whose watching changed, sent whole or as a tail with one reset. */
   private turned = new Set<string>()
   private readonly sentAt = new Map<string, number>()
+  private lastActivity: JobActivity | null = null
   /** When the tail held back soonest is due, or null when none waits. */
   due: number | null = null
   readonly reads: Reads
@@ -50,20 +51,35 @@ class ActivityView {
   /** The jobs it watches, as the window last said. True when that changed anything. */
   watch(jobs: readonly string[]): boolean {
     const next = new Set(jobs)
-    const turned = [...next, ...this.watched].filter((job) => next.has(job) !== this.watched.has(job))
+    let changed = false
+    for (const job of next) {
+      if (!this.watched.has(job)) {
+        this.turned.add(job)
+        changed = true
+      }
+    }
+    for (const job of this.watched) {
+      if (!next.has(job)) {
+        this.turned.add(job)
+        changed = true
+      }
+    }
     this.watched = next
-    for (const job of turned) this.turned.add(job)
-    return turned.length > 0
+    if (changed) this.lastActivity = null
+    return changed
   }
 
   /** A window that starts over holds nothing. */
   forget(): void {
     this.held = {}
     this.sentAt.clear()
+    this.lastActivity = null
+    this.due = null
   }
 
   /** The steps from what the window holds to what it should hold of `activity` now. A tail sent less than TAIL_MS ago waits. */
   steps(activity: JobActivity): ActivityStep[] {
+    if (activity === this.lastActivity && this.turned.size === 0 && this.due === null) return []
     const now = this.now()
     const before: Record<string, readonly ActivityEntry[]> = { ...this.held }
     const next: Record<string, readonly ActivityEntry[]> = {}
@@ -105,7 +121,8 @@ class ActivityView {
 
     const steps = diffActivity(before, next, { extend: (job) => this.reads.extend && (!this.reads.tails || this.watched.has(job)) })
     this.held = next
-    return [...steps, ...resets]
+    this.lastActivity = this.due === null ? activity : null
+    return resets.length ? [...steps, ...resets] : steps
   }
 }
 
@@ -167,26 +184,61 @@ export class Windows {
    * others' views compare what each holds.
    */
   publish(facts: HostFacts): void {
-    const open = [...this.views].filter(([socket]) => socket.readyState === socket.OPEN)
-    const edits = open.some(([, view]) => view?.reads.reports)
-    const message = this.sync.update(facts, { activity: open.some(([, view]) => view === null), edits })
+    const open: [WindowSocket, ActivityView | null][] = []
+    let hasLegacy = false
+    let edits = false
+    let hasNoReports = false
+    for (const entry of this.views) {
+      if (entry[0].readyState !== entry[0].OPEN) continue
+      open.push(entry)
+      const view = entry[1]
+      if (view === null) {
+        hasLegacy = true
+        hasNoReports = true
+      } else if (view.reads.reports) {
+        edits = true
+      } else {
+        hasNoReports = true
+      }
+    }
+    const message = this.sync.update(facts, { activity: hasLegacy, edits })
+    if (!open.length) {
+      this.schedule()
+      return
+    }
     const { activity: _whole, ...rest } = message ?? { type: 'state' as const, rev: this.sync.revision() }
     // All windows advance together, but a window opened before report edits still needs the full key.
     let legacy = message
     let oldRest = rest
-    if (message?.reportEdit && open.some(([, view]) => !view?.reads.reports)) {
+    if (message?.reportEdit && hasNoReports) {
       const { reportEdit: _edit, ...other } = rest
-      oldRest = { ...other, set: { ...other.set, reports: this.sync.full({ activity: false }).set?.reports } }
+      oldRest = { ...other, set: { ...other.set, reports: this.sync.reportsNow() } }
       legacy = message.activity ? { ...oldRest, activity: message.activity } : oldRest
     }
-    let encoded: string | null = null
+    const activityNow = this.sync.activityNow()
+    const restHasBody = Object.keys(rest).length > 2
+    const oldRestHasBody = oldRest === rest ? restHasBody : Object.keys(oldRest).length > 2
+    let encodedLegacy: string | null = null
+    let encodedRest: string | null = null
+    let encodedOldRest: string | null = null
     for (const [socket, view] of open) {
       if (!view) {
-        if (legacy) socket.send((encoded ??= JSON.stringify(legacy)))
+        if (legacy) socket.send((encodedLegacy ??= JSON.stringify(legacy)))
         continue
       }
       if (message?.reset) view.forget()
-      this.send(socket, view.reads.reports ? rest : oldRest, view.steps(this.sync.activityNow()))
+      const steps = view.steps(activityNow)
+      if (!steps.length) {
+        if (view.reads.reports) {
+          if (restHasBody) socket.send((encodedRest ??= JSON.stringify(rest)))
+        } else if (oldRest === rest) {
+          if (restHasBody) socket.send((encodedRest ??= JSON.stringify(rest)))
+        } else if (oldRestHasBody) {
+          socket.send((encodedOldRest ??= JSON.stringify(oldRest)))
+        }
+        continue
+      }
+      socket.send(JSON.stringify({ ...(view.reads.reports ? rest : oldRest), activity: steps }))
     }
     this.schedule()
   }
@@ -218,8 +270,10 @@ export class Windows {
 
   /** One timer, for the tail due soonest. */
   private schedule(): void {
-    const dues = [...this.views.values()].flatMap((view) => (view?.due != null ? [view.due] : []))
-    const due = dues.length ? Math.min(...dues) : null
+    let due: number | null = null
+    for (const view of this.views.values()) {
+      if (view?.due != null && (due === null || view.due < due)) due = view.due
+    }
     if (due === this.dueAt) return
     this.callOff?.()
     this.callOff = null

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { recordEvent } from './events.mjs';
+import { readVersioned } from './file-version.mjs';
 import { askCovers, outwardKind, outwardVerdict } from './outward.mjs';
 
 /**
@@ -43,13 +44,17 @@ function homeOf(file, env) {
 }
 
 // The user's standing rules, version 1 of `runtime/standing-rules.json`. A missing or broken file holds none.
+const rulesCache = new Map();
 function standingRules(root) {
-  try {
-    const saved = JSON.parse(readFileSync(join(root, 'runtime', 'standing-rules.json'), 'utf8'));
-    return saved?.version === 1 && Array.isArray(saved.rules) ? saved.rules : [];
-  } catch {
-    return [];
-  }
+  const file = join(root, 'runtime', 'standing-rules.json');
+  return readVersioned(rulesCache, file, () => {
+    try {
+      const saved = JSON.parse(readFileSync(file, 'utf8'));
+      return saved?.version === 1 && Array.isArray(saved.rules) ? saved.rules : [];
+    } catch {
+      return [];
+    }
+  }, 64);
 }
 
 export default function outwardGuard(pi, { root, env = process.env } = {}) {

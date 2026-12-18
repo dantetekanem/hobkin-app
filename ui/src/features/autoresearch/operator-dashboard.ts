@@ -9,7 +9,8 @@ const printable = (text: string) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
 const plain = (line: Line) => printable(line.map(span => span.text).join(''))
 // The UI drive transport caps a whole response at 64 KiB; keep margin for its envelope.
 const MOST_RECEIPT = 48 * 1024
-const sizeOf = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length
+const UTF8_ENCODER = new TextEncoder()
+const sizeOf = (value: unknown) => UTF8_ENCODER.encode(JSON.stringify(value)).length
 export const mountedAutoresearch = new WeakMap<Element, AutoresearchReceipt>()
 /** Same view, widget decision, dashboard and row limit used by the native panel. Off is a projected source, not a visible widget. */
 export function projectAutoresearch(hobkin: HobkinSummary, view: AutoresearchView | null, error: string | null, opened: boolean, width: number, running: RunningExperiment | null): AutoresearchReceipt | undefined {
@@ -22,10 +23,10 @@ export function projectAutoresearch(hobkin: HobkinSummary, view: AutoresearchVie
   const displayedMetrics = new Set(displayed.flatMap(run => Object.keys(run.metrics)))
   const secondary = log?.secondary.filter(({name}) => displayedMetrics.has(name)) ?? []
   const clippedMetrics = Math.max(0, secondary.length - 27)
-  // Preserve the native summary (even if its best run is not in the retained table). Bound table columns separately.
-  const nativeSummary = log?.runs.length ? dashboardOf(log, { rows: 1 }) : null
-  const table = log?.runs.length ? dashboardOf({...log, secondary: secondary.slice(0,27)}, { rows: rowLimit }).table : null
-  const summary = nativeSummary ? [printable(nativeSummary.title), ...nativeSummary.summary.map(plain)] : []
+  // Preserve the native summary (even if its best run is not in the retained table) while bounding table columns in one pass.
+  const dashboard = log?.runs.length ? dashboardOf(log, { rows: rowLimit, maxSecondaryColumns: 27 }) : null
+  const table = dashboard?.table ?? null
+  const summary = dashboard ? [printable(dashboard.title), ...dashboard.summary.map(plain)] : []
   if (view?.log) summary.push('Runs are recorded in checkout files, not tagged with the conversation that wrote them.')
   if (view?.activationRecorded === false) summary.push('No activation record in this conversation; phase is the native checkout default.')
   if (clippedMetrics) summary.push(`${clippedMetrics} secondary metric columns not included in this bounded receipt.`)

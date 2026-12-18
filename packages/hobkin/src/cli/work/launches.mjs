@@ -80,23 +80,43 @@ async function healthOf(url, fetchPage) {
 
 const plainTitle = subject => subject.replace(/^Merge: /, '').replace(/ \(#\d+\)$/, '');
 
-async function revertsAfter({ repo, tips }, sha) {
-  const log = await gitOrNothing(repo, 'log', `--max-count=${REVERTS_READ}`, '--format=%H%x1f%s%x1f%b%x1e', '--grep=^Revert "', '--grep=This reverts commit', ...tips, `^${sha}`);
+function parseReverts(log) {
   return log.split('\x1e').filter(entry => entry.trim()).map(entry => {
-    const [hash, subject, body] = entry.trim().split('\x1f');
-    return { hash, subject, body };
+    const [hash, subject, body = ''] = entry.trim().split('\x1f');
+    const named = [...body.matchAll(/This reverts commit ([0-9a-f]{7,40})/g)].map(match => match[1]);
+    const [, quoted] = /^Revert "(.*)"$/.exec(subject) ?? [];
+    return { hash, subject, body, named, plainQuoted: quoted !== undefined ? plainTitle(quoted) : null };
   });
 }
 
+async function revertsIn({ repo, tips }, exclude = null) {
+  const args = ['log', `--max-count=${REVERTS_READ}`, '--format=%H%x1f%s%x1f%b%x1e', '--grep=^Revert "', '--grep=This reverts commit', ...tips];
+  if (exclude) args.push(`^${exclude}`);
+  return parseReverts(await gitOrNothing(repo, ...args));
+}
+
 /** What a revert names: the merge, any commit it brought in, or by title when a revert on GitHub or of a squash leaves only that. */
-async function revertOf(place, { sha }, title) {
-  const brought = [sha, ...lines(await gitOrNothing(place.repo, 'rev-list', `${sha}^1..${sha}`))];
-  const namesIt = ({ subject, body }) => {
-    const named = [...body.matchAll(/This reverts commit ([0-9a-f]{7,40})/g)].map(match => match[1]);
-    const [, quoted] = /^Revert "(.*)"$/.exec(subject) ?? [];
-    return named.some(hash => brought.some(commit => commit.startsWith(hash))) || (quoted !== undefined && plainTitle(quoted) === title);
-  };
-  return (await revertsAfter(place, sha)).find(namesIt)?.hash ?? null;
+async function revertOf(place, { sha }, title, preloadedReverts = null) {
+  let candidates;
+  let verifyNotAncestor = false;
+  if (preloadedReverts !== null && preloadedReverts.length < REVERTS_READ) {
+    if (!preloadedReverts.length) return null;
+    candidates = preloadedReverts;
+    verifyNotAncestor = true;
+  } else {
+    candidates = await revertsIn(place, sha);
+    if (!candidates.length) return null;
+  }
+  const anyNamed = candidates.some(commit => commit.named.length > 0);
+  const brought = anyNamed ? [sha, ...lines(await gitOrNothing(place.repo, 'rev-list', `${sha}^1..${sha}`))] : null;
+  for (const commit of candidates) {
+    const matches = (brought && commit.named.some(hash => brought.some(ref => ref.startsWith(hash))))
+      || (commit.plainQuoted !== null && commit.plainQuoted === title);
+    if (!matches) continue;
+    if (verifyNotAncestor && await isMerged(place.repo, commit.hash, sha)) continue;
+    return commit.hash;
+  }
+  return null;
 }
 
 async function pushedAtOf({ repo, base, origin }, { pushedAt, mergedAt, sha }, now) {
@@ -111,9 +131,9 @@ async function ciNow(place, { sha, ci }, gh) {
 }
 
 /** All the waiting for one launch. It decides nothing, so a slow `gh` cannot leave a decision resting on what has changed since. */
-async function readLaunch(place, launch, title, { now, gh }) {
+async function readLaunch(place, launch, title, { now, gh, preloadedReverts = null }) {
   const { sha, stage, files } = launch;
-  const revert = await revertOf(place, launch, title);
+  const revert = await revertOf(place, launch, title, preloadedReverts);
   if (stage === 'closed') return { revert };
 
   const pushedAt = await pushedAtOf(place, launch, now);
@@ -233,8 +253,8 @@ function moveLaunch(launch, reading, health, now) {
   return { ...read, suspectedAt: suspected ? launch.suspectedAt ?? iso(now) : null };
 }
 
-function settleOne({ root, slug, items, signals, health, reached, now }, launch, reading) {
-  const item = itemWithId(items, launch.item);
+function settleOne({ root, slug, items, itemsById, signals, health, reached, now }, launch, reading) {
+  const item = itemsById.get(launch.item) ?? { id: launch.item, title: launch.item };
   const why = launch.outcome === 'trouble' ? null : troubleSeen(launch, reading, items);
   if (why) {
     const fix = recordTrouble(root, slug, launch, item, { why }, now);
@@ -255,7 +275,9 @@ function settleOne({ root, slug, items, signals, health, reached, now }, launch,
 
 /** Read fresh after all the waiting, with no wait before the writes, so a report a run sent meanwhile counts. */
 function settleLaunches(root, slug, readings, facts) {
-  const context = { root, slug, items: readItems(root, slug), ...facts };
+  const items = readItems(root, slug);
+  const itemsById = new Map(items.map(item => [item.id, item]));
+  const context = { root, slug, items, itemsById, ...facts };
   return readLaunches(root, slug).filter(({ item }) => readings.has(item)).map(launch => settleOne(context, launch, readings.get(launch.item)));
 }
 
@@ -277,10 +299,14 @@ async function pulseProject(root, { slug, path }, { now, gh, fetchPage }) {
   if (!watched.length) return [];
 
   const place = await placeOf(path ?? paths(root, slug).clone);
-  const items = readItems(root, slug);
+  const preloadedReverts = place.tips.length ? await revertsIn(place) : [];
+  const itemsById = new Map(readItems(root, slug).map(item => [item.id, item]));
   const readings = new Map();
   // One at a time, because a survey already runs through every project in turn.
-  for (const launch of watched) readings.set(launch.item, await readLaunch(place, launch, itemWithId(items, launch.item).title, { now, gh }));
+  for (const launch of watched) {
+    const title = itemsById.get(launch.item)?.title ?? launch.item;
+    readings.set(launch.item, await readLaunch(place, launch, title, { now, gh, preloadedReverts }));
+  }
 
   const signals = readSignals(root, slug);
   const anyPushed = [...readings.values()].some(({ pushedAt }) => pushedAt);
@@ -324,16 +350,17 @@ export function recordWatch(root, slug, report, now = Date.now()) {
   const open = openLaunches(readLaunches(root, slug));
   for (const found of report.launches) assertSeen(found, open, slug);
 
-  const items = readItems(root, slug);
+  const itemsById = new Map(readItems(root, slug).map(item => [item.id, item]));
+  const openByItem = new Map(open.map(launch => [launch.item, launch]));
   const trouble = report.launches.flatMap(found => {
-    const launch = open.find(({ item }) => item === found.item);
+    const launch = openByItem.get(found.item);
     const seen = seenByRun(launch, found, now);
     if (!found.newErrors?.length) {
       recordLaunch(root, slug, { item: found.item, ...seen }, now);
       return [];
     }
     const why = [`New errors: ${found.newErrors.join(', ')}.`, seen.note].filter(Boolean).join(' ').slice(0, MOST_NOTE_LENGTH);
-    recordTrouble(root, slug, launch, itemWithId(items, found.item), { why, severe: Boolean(found.severe), seen }, now);
+    recordTrouble(root, slug, launch, itemsById.get(found.item) ?? { id: found.item, title: found.item }, { why, severe: Boolean(found.severe), seen }, now);
     return [found.item];
   });
   return { recorded: report.launches.length, trouble };
@@ -378,10 +405,10 @@ export const launchSince = ({ liveAt, pushedAt, mergedAt }) => liveAt ?? pushedA
 
 /** What a watch look reads: every open launch on one project, and how that project shows what is live. */
 export function watchBrief(root, slug) {
-  const items = readItems(root, slug);
+  const itemsById = new Map(readItems(root, slug).map(item => [item.id, item]));
   const launches = openLaunches(readLaunches(root, slug)).map(launch => {
     const { item: id, sha, files = [], stage, mergedAt, ci = null, health = null, exercised = null, note = null } = launch;
-    const { title, launch: review = null } = itemWithId(items, id);
+    const { title, launch: review = null } = itemsById.get(id) ?? { id, title: id };
     return { item: id, title, sha, files, stage, since: launchSince(launch), mergedAt, ci, health, exercised, note, review };
   });
   return { launches, signals: readSignals(root, slug) };

@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicJson } from '../config.mjs';
-import { latestAnswer } from '../decisions.mjs';
+import { latestAnswersByPrefix } from '../decisions.mjs';
 import {
   addMemory,
   changeMemory,
@@ -14,7 +14,7 @@ import {
   undoMemoryChange,
 } from '../memories.mjs';
 import { writePrivate } from '../reports.mjs';
-import { dreamCompilePath, readDreamCompile, readWarmMemory, warmPath, writeDreamCompile, writeWarmMemory } from '../routine-memory.mjs';
+import { dreamCompilePath, warmPath, writeDreamCompile, writeWarmMemory } from '../routine-memory.mjs';
 import { dreamPaths } from './config.mjs';
 
 /**
@@ -135,9 +135,9 @@ export function applyDreamPass(root, parsed, {
       if (dreamCompile) {
         if (secretKind(dreamCompile)) {
           rejectedSecrets += 1;
-        } else if (readDreamCompile(root, id)?.text?.trim() !== dreamCompile) {
+        } else {
           try {
-            const wrote = writeDreamCompile(root, id, { text: dreamCompile, meta: { source: 'deep-dream' }, now });
+            const wrote = writeDreamCompile(root, id, { text: dreamCompile, meta: { source: 'deep-dream' }, now, onlyIfChanged: true });
             if (wrote.before !== wrote.after) {
               routineFiles.push({ routineId: id, file: 'dream.md', path: dreamCompilePath(root, id), before: wrote.before, after: wrote.after });
               compiledRoutines.add(id);
@@ -151,9 +151,9 @@ export function applyDreamPass(root, parsed, {
       if (warmSummary) {
         if (secretKind(warmSummary)) {
           rejectedSecrets += 1;
-        } else if (readWarmMemory(root, id)?.text?.trim() !== warmSummary) {
+        } else {
           try {
-            const wrote = writeWarmMemory(root, id, { text: warmSummary, meta: { source: 'deep-dream' }, now });
+            const wrote = writeWarmMemory(root, id, { text: warmSummary, meta: { source: 'deep-dream' }, now, onlyIfChanged: true });
             if (wrote.before !== wrote.after) {
               routineFiles.push({ routineId: id, file: 'warm.md', path: warmPath(root, id), before: wrote.before, after: wrote.after });
               compiledRoutines.add(id);
@@ -264,8 +264,9 @@ export function applyDreamPass(root, parsed, {
   }
 
   // 3. Routine/system proposals (never executed automatically; routed by friction-gated Decision Router).
-  if (Array.isArray(parsed.proposals)) {
+  if (Array.isArray(parsed.proposals) && parsed.proposals.length) {
     const seenKeys = new Set();
+    const previousAnswers = latestAnswersByPrefix(root, 'dream:');
     for (const item of parsed.proposals) {
       if (!item || typeof item !== 'object') continue;
       if (!hasValidEvidence(item.evidenceIds, validEvidenceIds)) {
@@ -285,7 +286,7 @@ export function applyDreamPass(root, parsed, {
       }
       const key = PROPOSAL_KEY.test(item.key ?? '') ? item.key : slugKey(`${kind}-${item.routineId ?? ''}-${title}`);
       if (!key || seenKeys.has(key)) continue;
-      const previous = latestAnswer(root, `dream:${key}`);
+      const previous = previousAnswers.get(`dream:${key}`);
       if (previous?.answer === 'drop' || previous?.answer === 'done') continue;
       seenKeys.add(key);
       const routineId = typeof item.routineId === 'string' && ROUTINE_ID.test(item.routineId.trim()) ? item.routineId.trim() : null;

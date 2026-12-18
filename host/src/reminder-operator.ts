@@ -1,7 +1,7 @@
 import { isReminderRequest, matchesReminderReceipt, type ReminderReceipt, type ReminderRequest, type ReminderRow } from 'hobkin/src/cli/reminder-window-contract.mjs'
 import type { ReminderOccurrence } from '#shared/protocol/reminders.ts'
 import { isNothingNewReport } from '#shared/reports/nothing-new.ts'
-import { reminderState, resolveReminder, sameReminderOccurrence } from './reminders.ts'
+import { readVerifiedReminderState, reminderState, resolveReminder, sameReminderOccurrence } from './reminders.ts'
 import type { UiDriveResult } from './ui-drive.ts'
 
 export interface ReminderSeat {
@@ -10,12 +10,28 @@ export interface ReminderSeat {
   epoch: string
   reportAvailable: (id: string) => boolean
 }
+const reportIndexCache = new WeakMap<readonly unknown[], { length: number; index: Map<string, number> }>()
+
+function reportIndex(rows: readonly unknown[]): Map<string, number> {
+  const cached = reportIndexCache.get(rows)
+  if (cached && cached.length === rows.length) return cached.index
+  const index = new Map<string, number>()
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i] as { id?: unknown } | null | undefined
+    if (row && typeof row.id === 'string') {
+      index.set(row.id, index.has(row.id) ? -1 : i)
+    }
+  }
+  reportIndexCache.set(rows, { length: rows.length, index })
+  return index
+}
+
 /** Match the published inbox admission; the Reports adapter independently proves the native reader. */
 export function reminderReportAvailable(rows: unknown, id: string): boolean {
   if (!Array.isArray(rows)) return false
-  const matches = rows.filter(row => row && row.id === id)
-  if (matches.length !== 1) return false
-  const row = matches[0]
+  const idx = reportIndex(rows).get(id)
+  if (idx === undefined || idx < 0) return false
+  const row = rows[idx]
   return typeof row.title === 'string' && typeof row.body === 'string' && typeof row.outcome === 'string' &&
     (row.at === undefined || typeof row.at === 'string') && (row.scheduleId === undefined || typeof row.scheduleId === 'string') &&
     (row.category === undefined || typeof row.category === 'string') && !isNothingNewReport(row)
@@ -53,8 +69,9 @@ export class ReminderOperator {
     const stillCurrent = () => {
       const seat = capture()
       if (!seat) return null
-      const occurrence = reminderState(seat.dataRoot).entries.find(entry => entry.id === action.id)
-      return occurrence && sameReminderOccurrence(occurrence,before) ? {seat,occurrence} : null
+      const verified = readVerifiedReminderState(seat.dataRoot)
+      const occurrence = verified.state.entries.find(entry => entry.id === action.id)
+      return occurrence && sameReminderOccurrence(occurrence, before) ? { seat, occurrence, verified } : null
     }
     if (action.op === 'open') {
       if (!current.reportAvailable(before.id)) return reminderFailure('unavailable')
@@ -76,7 +93,7 @@ export class ReminderOperator {
     const now = stillCurrent()
     if (!now) return reminderFailure('stale')
     if (now.occurrence.status !== 'pending-confirmation') return receipt(now.occurrence, now.seat,'already-resolved')
-    const resolved = resolveReminder(now.seat.dataRoot,before.id,action.op === 'done' ? 'done' : 'dismissed',before)
+    const resolved = resolveReminder(now.seat.dataRoot, before.id, action.op === 'done' ? 'done' : 'dismissed', before, now.verified)
     this.options.changed()
     return receipt(resolved,now.seat,'resolved')
   }

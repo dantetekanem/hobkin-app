@@ -118,12 +118,20 @@ export function resolveTier(config: TiersConfig, tier: TierId): TierSetting & { 
 /** The effort to use on a model: the one asked for, or the nearest one the model supports. A tie goes to the lower effort. */
 export function clampEffort(model: Pick<ModelChoice, 'efforts'>, effort: Effort): Effort {
   if (model.efforts.includes(effort)) return effort
+  if (model.efforts.length === 0) return effort
   const wanted = EFFORTS.indexOf(effort)
-  let nearest = model.efforts[0] ?? effort
-  for (const candidate of model.efforts) {
-    const distance = Math.abs(EFFORTS.indexOf(candidate) - wanted)
-    const best = Math.abs(EFFORTS.indexOf(nearest) - wanted)
-    if (distance < best || (distance === best && EFFORTS.indexOf(candidate) < EFFORTS.indexOf(nearest))) nearest = candidate
+  let nearest = model.efforts[0]!
+  let bestIdx = EFFORTS.indexOf(nearest)
+  let bestDist = Math.abs(bestIdx - wanted)
+  for (let i = 1; i < model.efforts.length; i++) {
+    const candidate = model.efforts[i]!
+    const candIdx = EFFORTS.indexOf(candidate)
+    const distance = Math.abs(candIdx - wanted)
+    if (distance < bestDist || (distance === bestDist && candIdx < bestIdx)) {
+      nearest = candidate
+      bestIdx = candIdx
+      bestDist = distance
+    }
   }
   return nearest
 }

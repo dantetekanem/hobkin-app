@@ -107,6 +107,16 @@ function htmlAsMarkdown(words: string): string {
   )
 }
 
+/** Calls `visit` on the words outside code without restoring placeholders or rejoining the document. */
+function visitOutsideCode(text: string, visit: (words: string) => void): void {
+  for (const part of fenced(text)) {
+    if (part.code) continue
+    let index = 0
+    const held = part.text.replace(CODE_SPAN, () => `\u0000${index++}\u0000`)
+    visit(held)
+  }
+}
+
 /** A description as the window draws it: Markdown, with the HTML GitHub keeps turned into Markdown, and code as it was. */
 export function describedMarkdown(description: string): string {
   return outsideCode(description.replace(/\r\n?/g, '\n'), htmlAsMarkdown).trim()
@@ -114,13 +124,14 @@ export function describedMarkdown(description: string): string {
 
 /** The images a description shows that are on the web, each once, in the order it shows them. */
 export function descriptionImages(description: string): string[] {
+  const markdown = describedMarkdown(description)
+  if (!markdown.includes('![')) return []
   const found = new Set<string>()
-  outsideCode(describedMarkdown(description), (words) => {
+  visitOutsideCode(markdown, (words) => {
     for (const [, angled, bare] of words.matchAll(IMAGE)) {
       const address = (angled ?? bare ?? '').trim()
       if (onTheWeb(address)) found.add(address)
     }
-    return words
   })
   return [...found]
 }

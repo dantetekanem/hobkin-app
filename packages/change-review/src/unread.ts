@@ -21,5 +21,11 @@ export async function changesOnlyUnread(files: readonly ChangedFile[], repo: Pic
   if (!files.length || !files.every((file) => !file.binary && isDocument(file.path))) return false
   const names = [...new Set(files.flatMap((file) => [file.path, nameOf(file.path), ...(file.oldPath ? [file.oldPath, nameOf(file.oldPath)] : [])]))]
   const hits = await repo.grep(head, names.map(escape).join('|'))
-  return !hits.some((hit) => !isDocument(hit.path))
+  const seenDoc = new Set<string>()
+  for (const hit of hits) {
+    if (seenDoc.has(hit.path)) continue
+    if (!isDocument(hit.path)) return false
+    seenDoc.add(hit.path)
+  }
+  return true
 }

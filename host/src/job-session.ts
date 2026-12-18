@@ -43,9 +43,15 @@ export async function readJobSession(seat: JobSessionSeat, report: string, bytes
       const stat = await handle.stat()
       if (!stat.isFile() || stat.nlink !== 1 || !sameFile(stat, await lstat(file)) || !sameFile(parent, await lstat(folder)) || await realpath(folder) !== folder) throw Error('Unsafe job file')
       if (stat.size > bytes) throw new Unavailable(`The saved run exceeds the ${bytes.toLocaleString('en-US')}-byte read limit; no partial branch was opened.`)
-      const buffer = Buffer.alloc(bytes + 1)
+      const cap = bytes + 1
+      let buffer = Buffer.allocUnsafe(Math.min(Math.max(stat.size + 1, 256), cap))
       let length = 0
-      while (length < buffer.length) {
+      while (length < cap) {
+        if (length === buffer.length) {
+          const grown = Buffer.allocUnsafe(Math.min(buffer.length * 2, cap))
+          buffer.copy(grown, 0, 0, length)
+          buffer = grown
+        }
         const read = await handle.read(buffer, length, buffer.length - length, length)
         if (!read.bytesRead) break
         length += read.bytesRead

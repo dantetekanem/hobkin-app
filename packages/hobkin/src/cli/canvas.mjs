@@ -2,7 +2,9 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, copyFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, extname, isAbsolute, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { AGENT_CANVAS_OWNER, sessionCanvasOwner } from './canvas-owner.mjs';
+import { readVersioned } from './file-version.mjs';
 
 export const DRAWING_MAX_BYTES = 2 * 1024 * 1024;
 const TITLE_MAX = 120;
@@ -66,8 +68,8 @@ export function readCanvases(root) {
   return canvases;
 }
 
-function write(root, owner, entry) {
-  const canvases = { ...readCanvases(root), [owner]: { ...entry, updatedAt: new Date().toISOString() } };
+function write(root, owner, entry, existing = readCanvases(root)) {
+  const canvases = { ...existing, [owner]: { ...entry, updatedAt: new Date().toISOString() } };
   atomicWrite(stateFile(root), `${JSON.stringify({ version: 1, canvases }, null, 2)}\n`);
   return canvases[owner];
 }
@@ -98,7 +100,8 @@ const blank = { open: false, kind: null, url: null, title: null, revision: 0, ke
 export function showPage(root, owner, { url, title } = {}) {
   owned(owner);
   const page = address(url);
-  const old = readCanvases(root)[owner] ?? blank;
+  const all = readCanvases(root);
+  const old = all[owner] ?? blank;
   return write(root, owner, {
     ...old,
     open: true,
@@ -106,7 +109,7 @@ export function showPage(root, owner, { url, title } = {}) {
     url: page,
     title: cleanTitle(title),
     revision: old.revision + 1,
-  });
+  }, all);
 }
 
 export function drawCanvas(root, owner, { html, title } = {}) {
@@ -115,8 +118,9 @@ export function drawCanvas(root, owner, { html, title } = {}) {
   if (html.includes('\0')) throw Error('The drawing is not text.');
   if (Buffer.byteLength(html, 'utf8') > DRAWING_MAX_BYTES) throw Error('The drawing is over 2 MiB.');
   const name = cleanTitle(title);
-  const old = readCanvases(root)[owner] ?? blank;
   atomicWrite(drawingFile(root, owner), html);
+  const all = readCanvases(root);
+  const old = all[owner] ?? blank;
   return write(root, owner, {
     ...old,
     open: true,
@@ -125,13 +129,14 @@ export function drawCanvas(root, owner, { html, title } = {}) {
     title: name,
     revision: old.revision + 1,
     key: old.key ?? randomBytes(16).toString('hex'),
-  });
+  }, all);
 }
 
 export function closeCanvas(root, owner) {
   owned(owner);
-  const old = readCanvases(root)[owner] ?? blank;
-  return write(root, owner, { ...old, open: false });
+  const all = readCanvases(root);
+  const old = all[owner] ?? blank;
+  return write(root, owner, { ...old, open: false }, all);
 }
 
 /** The state and the absolute path of the drawing, or null when there is none. */
@@ -174,19 +179,21 @@ export function saveCanvas(root, owner, { path, downloads, home = homedir() } = 
   }
 }
 
+const promptCache = new Map();
+const canvasSkillFile = fileURLToPath(new URL('../prompts/canvas.md', import.meta.url));
+const canvasGuideFile = fileURLToPath(new URL('../prompts/canvas-guide.md', import.meta.url));
+
 /** The canvas skill as the model reads it on every turn: when to draw, and where the rest is. */
 export function canvasSkill() {
-  return readFileSync(new URL('../prompts/canvas.md', import.meta.url), 'utf8');
+  return readVersioned(promptCache, canvasSkillFile, () => readFileSync(canvasSkillFile, 'utf8'), 4);
 }
 
 /** The whole guide `hobkin canvas guide` prints: the commands, the kit and the rules. */
 export function canvasGuide() {
-  return readFileSync(new URL('../prompts/canvas-guide.md', import.meta.url), 'utf8');
+  return readVersioned(promptCache, canvasGuideFile, () => readFileSync(canvasGuideFile, 'utf8'), 4);
 }
 
-/** What the `hobkin canvas` command prints: one line a model can read. */
-export function summary(root, owner) {
-  const { state, file } = readCanvas(root, owner);
+function summaryFrom(state, file) {
   return {
     open: state.open,
     kind: state.kind,
@@ -195,6 +202,12 @@ export function summary(root, owner) {
     revision: state.revision,
     file,
   };
+}
+
+/** What the `hobkin canvas` command prints: one line a model can read. */
+export function summary(root, owner) {
+  const { state, file } = readCanvas(root, owner);
+  return summaryFrom(state, file);
 }
 
 const TOO_BIG = 'The drawing is over 2 MiB.';
@@ -239,8 +252,9 @@ export async function runCanvasCommand(root, args, { hobkin, title, input, downl
   if (extra.length) throw Error('Too many arguments for hobkin canvas.');
   if (action === 'show') {
     if (!argument) throw Error('Usage: hobkin canvas show <url> [--title text] [--hobkin id]');
-    showPage(root, owner, { url: argument, title });
-    return summary(root, owner);
+    const state = showPage(root, owner, { url: argument, title });
+    const file = drawingFile(root, owner);
+    return summaryFrom(state, existsSync(file) ? file : null);
   }
   if (action === 'draw') {
     if (!argument) throw Error('Usage: hobkin canvas draw <file|-> [--title text] [--hobkin id]');
@@ -252,14 +266,16 @@ export async function runCanvasCommand(root, args, { hobkin, title, input, downl
     } catch {
       throw Error('The drawing is not text.');
     }
-    drawCanvas(root, owner, { html, title });
-    return summary(root, owner);
+    const state = drawCanvas(root, owner, { html, title });
+    const file = drawingFile(root, owner);
+    return summaryFrom(state, existsSync(file) ? file : null);
   }
   if (action === 'read' && !argument) return summary(root, owner);
   if (action === 'save') return saveCanvas(root, owner, { path: argument, downloads, home });
   if (action === 'close' && !argument) {
-    closeCanvas(root, owner);
-    return summary(root, owner);
+    const state = closeCanvas(root, owner);
+    const file = drawingFile(root, owner);
+    return summaryFrom(state, existsSync(file) ? file : null);
   }
   throw Error('Usage: hobkin canvas show <url> | draw <file|-> | read | save [path] | close | guide  [--title text] [--hobkin id]');
 }

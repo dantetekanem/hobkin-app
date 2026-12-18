@@ -2,8 +2,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
-import { pinSession } from './ownership.mjs';
-import { readSource, sha256 } from './inventory.mjs';
+import { pinSession, pinSessionWithBytes } from './ownership.mjs';
+import { sha256 } from './inventory.mjs';
 
 export { pinSession };
 
@@ -73,15 +73,17 @@ export async function inspectCheckpoint(journal) {
 /** Copy explicitly mapped saved histories; no session discovery, provider or Harness execution. */
 export function importSessions(journal, { ownership, sessions }) {
   journal.verifyArchive();
-  if (ownership?.fingerprint !== journal.record.manifest.fingerprint || !ownership.shutdownReceipt || !Array.isArray(sessions)
-    || new Set(sessions.map(session => session.sessionId)).size !== sessions.length) throw Error('Exact mapped session pins and ownership are required.');
-  for (const id of ownership.owners) if (!sessions.some(session => session.sessionId === id)) throw Error('Every owner needs a mapped saved session.');
-  if (sessions.some(session => !ownership.owners.includes(session.sessionId))) throw Error('Session is outside mapped ownership.');
+  const sessionIds = Array.isArray(sessions) ? new Set(sessions.map(session => session.sessionId)) : null;
+  if (ownership?.fingerprint !== journal.record.manifest.fingerprint || !ownership.shutdownReceipt || !sessionIds
+    || sessionIds.size !== sessions.length) throw Error('Exact mapped session pins and ownership are required.');
+  const ownerIds = new Set(ownership.owners);
+  for (const id of ownership.owners) if (!sessionIds.has(id)) throw Error('Every owner needs a mapped saved session.');
+  if (sessions.some(session => !ownerIds.has(session.sessionId))) throw Error('Session is outside mapped ownership.');
   const entries = sessions.map(pin => {
-    const current = pinSession(pin.sessionFile);
+    const { pin: current, bytes } = pinSessionWithBytes(pin.sessionFile);
     for (const key of ['sessionId', 'sessionFile', 'sha256', 'size', 'origin', 'cwd', 'version']) if (pin[key] !== current[key]) throw Error('Saved session pin or identity changed.');
     if (pin.sessionId === ownership.main.sessionId && pin.sha256 !== ownership.main.sha256) throw Error('Selected main session pin changed.');
-    return { ...current, bytes: readSource({ path: current.sessionFile, sha256: current.sha256, size: current.size }) };
+    return { ...current, bytes };
   });
   const artifacts = [];
   const imported = [];

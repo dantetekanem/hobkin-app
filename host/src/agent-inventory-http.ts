@@ -26,10 +26,13 @@ interface AgentRow {
   state: 'working' | 'waiting' | 'running' | 'idle' | 'unknown'
 }
 
+const CLAUDE_MODEL_SET = new Set<string>(CLAUDE_MODELS)
+const EFFORT_SET = new Set<string>([...EFFORTS, 'default'])
+
 // Only structured, reviewed labels; never infer a project from cwd, or a tier's effective model from its name.
-const modelName = (value: unknown): string => typeof value === 'string' && value.length <= 128 && (/^[A-Za-z0-9._-]+\/[A-Za-z0-9._:-]+$/.test(value) || (CLAUDE_MODELS as readonly string[]).includes(value) || /^gemini-[A-Za-z0-9._-]+$/.test(value)) && !value.includes('..') ? value : 'unknown'
-const effortName = (value: unknown): string => typeof value === 'string' && ([...EFFORTS, 'default'] as string[]).includes(value) ? value : 'unknown'
-const optionalEffort = (value: unknown): string | undefined => typeof value === 'string' && ([...EFFORTS, 'default'] as string[]).includes(value) ? value : undefined
+const modelName = (value: unknown): string => typeof value === 'string' && value.length <= 128 && (/^[A-Za-z0-9._-]+\/[A-Za-z0-9._:-]+$/.test(value) || CLAUDE_MODEL_SET.has(value) || /^gemini-[A-Za-z0-9._-]+$/.test(value)) && !value.includes('..') ? value : 'unknown'
+const effortName = (value: unknown): string => typeof value === 'string' && EFFORT_SET.has(value) ? value : 'unknown'
+const optionalEffort = (value: unknown): string | undefined => typeof value === 'string' && EFFORT_SET.has(value) ? value : undefined
 const projectName = (value: unknown): string => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value) && !value.includes('..') ? value : 'unknown'
 const metadata = (owner: AgentRow['owner'], values?: { model?: unknown; effort?: unknown; requestedEffort?: unknown; effectiveEffort?: unknown }, project?: unknown) => {
   const requestedEffort = optionalEffort(values?.requestedEffort)
@@ -51,8 +54,15 @@ function inventory(snapshot: InventorySnapshot): AgentRow[] {
     if (typeof id !== 'string' || !idPattern.test(id) || typeof title !== 'string' || !title.trim() || title.length > 256 || controls.test(title)) throw Error('invalid inventory row')
     rows.push({ kind, id: `${kind}:${id}`, name: title, state, ...fields })
   }
+  const runsByKey = new Map<string, (typeof snapshot.runs)[number]>()
+  for (const item of snapshot.runs) {
+    if (typeof item.id === 'string' && typeof item.scheduleId === 'string' && item.scheduleId.startsWith('hobkin.')) {
+      const key = `${item.id}\0${item.scheduleId}`
+      if (!runsByKey.has(key)) runsByKey.set(key, item)
+    }
+  }
   for (const hobkin of snapshot.hobkins) {
-    const run = hobkin.state === 'working' && hobkin.run ? snapshot.runs.find(item => item.id === hobkin.run && item.scheduleId === `hobkin.${hobkin.id}`) : undefined
+    const run = hobkin.state === 'working' && hobkin.run ? runsByKey.get(`${hobkin.run}\0hobkin.${hobkin.id}`) : undefined
     const engine = hobkin.engine
     const fallback = engine && engine.kind !== 'tier' ? engine : engine?.kind === 'tier' && engine.effort ? { effort: engine.effort, requestedEffort: engine.effort } : undefined
     add('durable', hobkin.id, hobkin.title, hobkin.state === 'working' || hobkin.state === 'waiting' ? hobkin.state : 'unknown', metadata('user', run ?? fallback))
@@ -77,10 +87,11 @@ export function agentInventoryHttp(token: string, canonicalHome: () => string | 
     const tasksRoute = /^\/agents\/tasks\?id=(main:main|durable:[a-f0-9]{8}|job:[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.exec(request.url ?? '')
     const inspect = inspectQuery(request.url ?? '')
     if (request.url !== '/agents/list' && !tasksRoute && !inspect) return false
-    const reply = (status: number, body: object) => {
-      response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'connection': 'close' }).end(JSON.stringify(body))
+    const replyJson = (status: number, json: string) => {
+      response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'connection': 'close' }).end(json)
       return true
     }
+    const reply = (status: number, body: object) => replyJson(status, JSON.stringify(body))
     const refuse = (status: number) => reply(status, { ok: false })
     const { localPort, remoteAddress } = request.socket
     if (request.headers.origin !== undefined || (remoteAddress !== '127.0.0.1' && remoteAddress !== '::ffff:127.0.0.1')
@@ -103,7 +114,7 @@ export function agentInventoryHttp(token: string, canonicalHome: () => string | 
           if (!data) return refuse(503)
           const json = JSON.stringify({ ok: true, home, ...data })
           if (json.includes(token) || Buffer.byteLength(json) > 65536) return refuse(503)
-          return reply(200, JSON.parse(json))
+          return replyJson(200, json)
         }
         if (inspect.action === 'schedule-runs' || inspect.action === 'files') {
           if (!reads) return refuse(503)
@@ -124,13 +135,14 @@ export function agentInventoryHttp(token: string, canonicalHome: () => string | 
         if (!agents.some(row => row.id === id)) return reply(410, { ok: false })
         const tasks = agentTaskRows(snapshot, id)
         if (!tasks) return refuse(503)
+        if (tasks.some(task => controls.test(task.title) || task.title.length > 1024 || task.group && (controls.test(task.group) || task.group.length > 1024))) return refuse(503)
         const json = JSON.stringify({ ok: true, home, id, scope: 'retained-activity', tasks })
-        if (json.includes(token) || Buffer.byteLength(json) > 65536 || tasks.some(task => controls.test(task.title) || task.title.length > 1024 || task.group && (controls.test(task.group) || task.group.length > 1024))) return refuse(503)
-        return reply(200, JSON.parse(json))
+        if (json.includes(token) || Buffer.byteLength(json) > 65536) return refuse(503)
+        return replyJson(200, json)
       }
-      const body = { ok: true, home, agents }
-      if (JSON.stringify(body).includes(token)) return refuse(503)
-      return reply(200, body)
+      const json = JSON.stringify({ ok: true, home, agents })
+      if (json.includes(token)) return refuse(503)
+      return replyJson(200, json)
     } catch { return refuse(503) }
   }
 }

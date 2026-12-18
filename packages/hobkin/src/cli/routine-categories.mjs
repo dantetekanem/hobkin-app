@@ -87,24 +87,24 @@ const TEMPLATE_CATEGORY = Object.freeze({
  */
 const RULES = [
   // High-precision compounds first
-  { category: 'home', weight: 9, pattern: /\b(?:home[\s_-]?assistant|smart[\s_-]?home|hass|zigbee|mqtt|node[\s_-]?red|proxmox|thermostat|camera[\s_-]?watcher)\b/i },
-  { category: 'finances', weight: 8, pattern: /\b(?:fincol|financial[\s_-]?freedom|wealthsimple|bank[\s_-]?change|credit[\s_-]?card|amazon[\s_-]?return|refund|billing|invoice|payroll|tax(?:es|ation)?|runway|net[\s_-]?worth|budget(?:ing)?|mortgage|lease[\s_-]?payment|car[\s_-]?finance|auto[\s_-]?finance)\b/i },
-  { category: 'projects', weight: 8, pattern: /\b(?:niw|eb-?2|uscis|ircc|express[\s_-]?entry|visa|immigration|ieee|publication|manuscript|milestone|roadmap|patent|grant|thesis)\b/i },
-  { category: 'code', weight: 10, pattern: /\b(?:security[\s_-]?boundar|worktree|pull[\s_-]?request|review[\s_-]?queue|coding[\s_-]?harness|pi[\s_-]?package|extension[\s_-]?growth|repo[\s_-]?spec|dependency[\s_-]?watch|old[\s_-]?report[\s_-]?cleanup|ai[\s_-]?dev[\s_-]?news)\b/i },
-  { category: 'code', weight: 8, pattern: /\b(?:github|gitlab|ci\/cd|deploy(?:ment)?|codebase|lint(?:er)?|tla\+?|typescript|rust|rails|bun|docker)\b/i },
-  { category: 'calendar', weight: 8, pattern: /\b(?:morning[\s_-]?brief|end[\s_-]?of[\s_-]?day|weekly[\s_-]?plan|weekly[\s_-]?review|meeting[\s_-]?prep|focus[\s_-]?check|attention[\s_-]?and[\s_-]?priorit|calendar[\s_-]?deadline)\b/i },
-  { category: 'communication', weight: 8, pattern: /\b(?:email[\s_-]?follow|gmail|dmarc|inbox[\s_-]?zero|slack|discord|whatsapp|unread[\s_-]?thread|travel[\s_-]?email)\b/i },
-  { category: 'life', weight: 8, pattern: /\b(?:family[\s_-]?present|birthday|anniversary|enjoyable[\s_-]?nearby|job[\s_-]?opening|job[\s_-]?application|interview[\s_-]?prep)\b/i },
+  { category: 'home', weight: 9, pattern: /\b(?:home[\s_-]?assistant|smart[\s_-]?home|hass|zigbee|mqtt|node[\s_-]?red|proxmox|thermostat|camera[\s_-]?watcher)\b/gi },
+  { category: 'finances', weight: 8, pattern: /\b(?:fincol|financial[\s_-]?freedom|wealthsimple|bank[\s_-]?change|credit[\s_-]?card|amazon[\s_-]?return|refund|billing|invoice|payroll|tax(?:es|ation)?|runway|net[\s_-]?worth|budget(?:ing)?|mortgage|lease[\s_-]?payment|car[\s_-]?finance|auto[\s_-]?finance)\b/gi },
+  { category: 'projects', weight: 8, pattern: /\b(?:niw|eb-?2|uscis|ircc|express[\s_-]?entry|visa|immigration|ieee|publication|manuscript|milestone|roadmap|patent|grant|thesis)\b/gi },
+  { category: 'code', weight: 10, pattern: /\b(?:security[\s_-]?boundar|worktree|pull[\s_-]?request|review[\s_-]?queue|coding[\s_-]?harness|pi[\s_-]?package|extension[\s_-]?growth|repo[\s_-]?spec|dependency[\s_-]?watch|old[\s_-]?report[\s_-]?cleanup|ai[\s_-]?dev[\s_-]?news)\b/gi },
+  { category: 'code', weight: 8, pattern: /\b(?:github|gitlab|ci\/cd|deploy(?:ment)?|codebase|lint(?:er)?|tla\+?|typescript|rust|rails|bun|docker)\b/gi },
+  { category: 'calendar', weight: 8, pattern: /\b(?:morning[\s_-]?brief|end[\s_-]?of[\s_-]?day|weekly[\s_-]?plan|weekly[\s_-]?review|meeting[\s_-]?prep|focus[\s_-]?check|attention[\s_-]?and[\s_-]?priorit|calendar[\s_-]?deadline)\b/gi },
+  { category: 'communication', weight: 8, pattern: /\b(?:email[\s_-]?follow|gmail|dmarc|inbox[\s_-]?zero|slack|discord|whatsapp|unread[\s_-]?thread|travel[\s_-]?email)\b/gi },
+  { category: 'life', weight: 8, pattern: /\b(?:family[\s_-]?present|birthday|anniversary|enjoyable[\s_-]?nearby|job[\s_-]?opening|job[\s_-]?application|interview[\s_-]?prep)\b/gi },
 
   // Broad domain keywords
-  { category: 'communication', weight: 4, pattern: /\b(?:email|mail|inbox|reply|replies|thread|threads|message|messages|dm|dms|mention|mentions|newsletter|correspondence|follow[\s_-]?up|followup)\b/i },
-  { category: 'calendar', weight: 4, pattern: /\b(?:calendar|schedule|meetings?|deadlines?|agenda|priorit(?:y|ies)|focus|daily[\s_-]?plan|weekly|reminders?|appointments?)\b/i },
-  { category: 'finances', weight: 4, pattern: /\b(?:finance|finances|financial|money|spend(?:ing)?|expense|expenses|bank|banking|subscription|subscriptions|trial|trials|cancel(?:lation)?|renewal|renewals|charge|charges|payment|payments|account|savings|invest(?:ment|ing)?|duolingo|google[\s_-]?ai[\s_-]?(?:pro|ultra)|developer[\s_-]?account)\b/i },
-  { category: 'health', weight: 5, pattern: /\b(?:health|fitness|workout|exercise|weight|sleep|nutrition|diet|calories|steps|doctor|medical|dental|medication|supplement|habit|habits|walk|running|gym|wellness|mental[\s_-]?health)\b/i },
-  { category: 'code', weight: 4, pattern: /\b(?:code|coding|repo|repos|repository|git|branch|branches|commit|commits|pr|prs|tests?|bug|bugs|build|release|server|cli|package|packages|extension|extensions|skill|skills|sdk|api|llm|harness|dev|software|security|disk[\s_-]?space)\b/i },
-  { category: 'projects', weight: 4, pattern: /\b(?:project|projects|writing|essay|article|blog|paper|papers|research|event|events|conference|speaking|leadership|committee|portfolio|deliverable|blocker|blockers|goal|goals)\b/i },
-  { category: 'home', weight: 4, pattern: /\b(?:home|house|apartment|rent|landlord|utilities|hydro|internet|iot|sensor|sensors|device|devices|garage|yard|maintenance|repair|package[\s_-]?delivery|shipping|tracking|car|vehicle|kia|mazda|insurance)\b/i },
-  { category: 'life', weight: 3, pattern: /\b(?:family|partner|gift|gifts|present|presents|holiday|vacation|travel|trip|flight|hotel|restaurant|concert|outing|weekend|book|books|reading|learning|french|language|paperwork|passport|errand|errands|wins)\b/i },
+  { category: 'communication', weight: 4, pattern: /\b(?:email|mail|inbox|reply|replies|thread|threads|message|messages|dm|dms|mention|mentions|newsletter|correspondence|follow[\s_-]?up|followup)\b/gi },
+  { category: 'calendar', weight: 4, pattern: /\b(?:calendar|schedule|meetings?|deadlines?|agenda|priorit(?:y|ies)|focus|daily[\s_-]?plan|weekly|reminders?|appointments?)\b/gi },
+  { category: 'finances', weight: 4, pattern: /\b(?:finance|finances|financial|money|spend(?:ing)?|expense|expenses|bank|banking|subscription|subscriptions|trial|trials|cancel(?:lation)?|renewal|renewals|charge|charges|payment|payments|account|savings|invest(?:ment|ing)?|duolingo|google[\s_-]?ai[\s_-]?(?:pro|ultra)|developer[\s_-]?account)\b/gi },
+  { category: 'health', weight: 5, pattern: /\b(?:health|fitness|workout|exercise|weight|sleep|nutrition|diet|calories|steps|doctor|medical|dental|medication|supplement|habit|habits|walk|running|gym|wellness|mental[\s_-]?health)\b/gi },
+  { category: 'code', weight: 4, pattern: /\b(?:code|coding|repo|repos|repository|git|branch|branches|commit|commits|pr|prs|tests?|bug|bugs|build|release|server|cli|package|packages|extension|extensions|skill|skills|sdk|api|llm|harness|dev|software|security|disk[\s_-]?space)\b/gi },
+  { category: 'projects', weight: 4, pattern: /\b(?:project|projects|writing|essay|article|blog|paper|papers|research|event|events|conference|speaking|leadership|committee|portfolio|deliverable|blocker|blockers|goal|goals)\b/gi },
+  { category: 'home', weight: 4, pattern: /\b(?:home|house|apartment|rent|landlord|utilities|hydro|internet|iot|sensor|sensors|device|devices|garage|yard|maintenance|repair|package[\s_-]?delivery|shipping|tracking|car|vehicle|kia|mazda|insurance)\b/gi },
+  { category: 'life', weight: 3, pattern: /\b(?:family|partner|gift|gifts|present|presents|holiday|vacation|travel|trip|flight|hotel|restaurant|concert|outing|weekend|book|books|reading|learning|french|language|paperwork|passport|errand|errands|wins)\b/gi },
 ];
 
 const cleanTokens = value => String(value ?? '').trim();
@@ -112,9 +112,8 @@ const cleanTokens = value => String(value ?? '').trim();
 function scoreText(scores, text, multiplier, capPerRule = 2) {
   if (!text) return;
   for (const { category, weight, pattern } of RULES) {
-    const global = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`);
     let hits = 0;
-    for (const _ of text.matchAll(global)) {
+    for (const _ of text.matchAll(pattern)) {
       if (++hits >= capPerRule) break;
     }
     if (hits > 0) scores.set(category, (scores.get(category) ?? 0) + weight * multiplier * hits);

@@ -113,7 +113,7 @@ const untaken = record => !record || record.state === 'back';
  * Each area as it stands: open once every area it builds on has committed its contracts, done once its leader says so with every step of
  * its spec checked, and its packets ready to start: written by its leader, not taken, not cancelled, and after every packet it waits on.
  */
-export function areasNow(folder, plan, packets = {}) {
+export function areasNow(folder, plan, packets = {}, { includeQueue = false } = {}) {
   const statuses = new Map(plan.areas.map(area => [area.id, statusOf(folder, area.id)]));
   return plan.areas.map(area => {
     const status = statuses.get(area.id);
@@ -122,6 +122,9 @@ export function areasNow(folder, plan, packets = {}) {
     const open = (area.depends ?? []).every(each => statuses.get(each)?.contracts === true || statuses.get(each)?.done === true);
     const queue = queueOf(folder, area.id);
     const ready = queue.filter(packet => !packet.cancelled && untaken(packets[packet.id]) && (packet.after ?? []).every(id => finished(packets[id]?.state)));
-    return { id: area.id, name: area.name, depends: area.depends ?? [], open: open && !done, done, contracts: status.contracts === true, steps, queued: queue.length, ready };
+    return {
+      id: area.id, name: area.name, depends: area.depends ?? [], open: open && !done, done, contracts: status.contracts === true, steps, queued: queue.length, ready,
+      ...(includeQueue ? { queue } : {}),
+    };
   });
 }

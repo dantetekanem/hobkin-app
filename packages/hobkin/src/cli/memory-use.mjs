@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { readVersioned } from './file-version.mjs';
 
 /**
  * Which of hobkin's memories agents read (075-chief-of-staff): each recall that gave a memory whole, and each index
@@ -101,11 +102,13 @@ function newestOf(lines) {
   if (total <= MOST_USE_BYTES) return lines;
   const kept = [];
   total = 0;
-  for (let index = lines.length - 1; index >= 0 && total + Buffer.byteLength(lines[index]) + 1 <= KEPT_USE_BYTES; index -= 1) {
-    kept.unshift(lines[index]);
-    total += Buffer.byteLength(lines[index]) + 1;
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const lineBytes = Buffer.byteLength(lines[index]) + 1;
+    if (total + lineBytes > KEPT_USE_BYTES) break;
+    kept.push(lines[index]);
+    total += lineBytes;
   }
-  return kept;
+  return kept.reverse();
 }
 
 /**
@@ -144,6 +147,31 @@ export function recordMemoryUse(root, { kind, names, by } = {}, { now = Date.now
   replace(file, `${newestOf([...earlier, ...[...today.values()].map(lineOf)]).join('\n')}\n`);
 }
 
+const parsedUseFiles = new Map();
+
+function readParsedUseEntries(file) {
+  return readVersioned(parsedUseFiles, file, () => {
+    const entries = [];
+    for (const line of readLines(file)) {
+      const entry = parsed(line);
+      if (!entry) continue;
+      const last = validTime(entry.last) ? entry.last : null;
+      const lastRecall = validTime(entry.lastRecall) ? entry.lastRecall : null;
+      entries.push({
+        day: entry.day,
+        name: entry.name,
+        recall: Object.entries(countsOf(entry.recall)),
+        index: Object.entries(countsOf(entry.index)),
+        last,
+        lastMs: last ? Date.parse(last) : -Infinity,
+        lastRecall,
+        lastRecallMs: lastRecall ? Date.parse(lastRecall) : -Infinity,
+      });
+    }
+    return entries;
+  }, 16);
+}
+
 /**
  * Each memory used in the last `days` days, today among them (30 unless asked, 3650 at most): `{ name, recalls, indexed, last,
  * lastRecall, by }`, where `last` is its newest use of either kind, `lastRecall` its newest recall or null, and `by`
@@ -153,27 +181,37 @@ export function recordMemoryUse(root, { kind, names, by } = {}, { now = Date.now
 export function readMemoryUse(root, { days = MEMORY_USE_DAYS, now = Date.now() } = {}) {
   const span = Number.isInteger(days) && days > 0 ? Math.min(days, MOST_DAYS) : MEMORY_USE_DAYS;
   const since = dayOf(daysBefore(now, span - 1));
-  let lines;
+  let entries;
   try {
-    lines = readLines(memoryUsePath(root));
+    entries = readParsedUseEntries(memoryUsePath(root));
   } catch {
     return [];
   }
   const uses = new Map();
-  for (const line of lines) {
-    const entry = parsed(line);
-    if (!entry || entry.day < since) continue;
-    const use = uses.get(entry.name) ?? { name: entry.name, recalls: 0, indexed: 0, last: null, lastRecall: null, by: {} };
+  for (const entry of entries) {
+    if (entry.day < since) continue;
+    let use = uses.get(entry.name);
+    if (!use) {
+      use = { name: entry.name, recalls: 0, indexed: 0, last: null, lastMs: -Infinity, lastRecall: null, lastRecallMs: -Infinity, by: {} };
+      uses.set(entry.name, use);
+    }
     for (const [kind, field] of COUNTS) {
-      for (const [by, count] of Object.entries(countsOf(entry[kind]))) {
+      for (const [by, count] of entry[kind]) {
         use[field] += count;
         use.by[by] ??= { recalls: 0, indexed: 0 };
         use.by[by][field] += count;
       }
     }
-    use.last = later(use.last, entry.last);
-    use.lastRecall = later(use.lastRecall, entry.lastRecall);
-    uses.set(entry.name, use);
+    if (entry.last && (!use.last || entry.lastMs > use.lastMs)) {
+      use.last = entry.last;
+      use.lastMs = entry.lastMs;
+    }
+    if (entry.lastRecall && (!use.lastRecall || entry.lastRecallMs > use.lastRecallMs)) {
+      use.lastRecall = entry.lastRecall;
+      use.lastRecallMs = entry.lastRecallMs;
+    }
   }
-  return [...uses.values()].sort((a, b) => b.recalls - a.recalls || b.indexed - a.indexed || a.name.localeCompare(b.name));
+  return [...uses.values()]
+    .sort((a, b) => b.recalls - a.recalls || b.indexed - a.indexed || a.name.localeCompare(b.name))
+    .map(({ lastMs: _lm, lastRecallMs: _lrm, ...rest }) => rest);
 }

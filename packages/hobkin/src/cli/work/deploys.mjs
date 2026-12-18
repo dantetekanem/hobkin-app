@@ -1,10 +1,13 @@
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { postClientNotice } from '../client-notices.mjs';
 import { fileDecision, latestAnswer, openDecisions, recordedDecision, settleDecision } from '../decisions.mjs';
 import { unchangedSince, withVersions } from '../file-version.mjs';
+import { oneRead } from './one-read.mjs';
 import { findProject, nameOf } from './names.mjs';
-import { paths, readItems, readProjects, updateItem } from './store.mjs';
+import { paths, readItems, readProjects, updateItem, updateManyItems } from './store.mjs';
 import { checkBrief, checkChoice, preDeployCheck } from './pre-deploy-check.mjs';
-import { deployCandidate } from './deploy-candidate.mjs';
+import { deployCandidate, deployCandidateWithBranch } from './deploy-candidate.mjs';
 import { SHIP_KIND } from './unmerged.mjs';
 import { readinessOf } from './yolo.mjs';
 
@@ -113,24 +116,113 @@ const answeredFor = (root, slug, fresh) => {
   return fresh.every(({ id }) => answered.includes(id));
 };
 
+const candidateCache = new Map();
+const MAX_CANDIDATE_CACHE = 64;
+
+function rawFileStamp(file) {
+  const st = lstatSync(file, { throwIfNoEntry: false, bigint: true });
+  return st?.isFile() ? `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}` : '0';
+}
+
+function gitRefDirs(repo) {
+  const dotGit = join(repo, '.git');
+  const st = lstatSync(dotGit, { throwIfNoEntry: false });
+  if (!st) return null;
+  if (st.isDirectory()) return { gitDir: dotGit, commonDir: dotGit };
+  if (!st.isFile()) return null;
+  try {
+    const line = readFileSync(dotGit, 'utf8').trim();
+    const match = /^gitdir:\s*(.+)$/.exec(line);
+    if (!match) return null;
+    const gitDir = resolve(repo, match[1].trim());
+    const commonFile = join(gitDir, 'commondir');
+    let commonDir = gitDir;
+    if (existsSync(commonFile)) {
+      const rel = readFileSync(commonFile, 'utf8').trim();
+      if (rel) commonDir = resolve(gitDir, rel);
+    }
+    return { gitDir, commonDir };
+  } catch {
+    return null;
+  }
+}
+
+function repoRefStamp(repo, branch) {
+  const dirs = gitRefDirs(repo);
+  if (!dirs) return null;
+  const { gitDir, commonDir } = dirs;
+  if (existsSync(join(commonDir, 'reftable'))) {
+    const tables = rawFileStamp(join(commonDir, 'reftable', 'tables.list'));
+    if (tables === '0') return null;
+    const parts = [
+      'reftable',
+      tables,
+      rawFileStamp(join(gitDir, 'HEAD')),
+      rawFileStamp(join(commonDir, 'shallow')),
+    ];
+    if (gitDir !== commonDir) parts.push(rawFileStamp(join(gitDir, 'reftable', 'tables.list')));
+    return parts.join('|');
+  }
+  const files = [
+    join(gitDir, 'HEAD'),
+    join(commonDir, 'packed-refs'),
+    join(commonDir, 'shallow'),
+    join(commonDir, 'refs', 'remotes', 'origin', 'HEAD'),
+    join(commonDir, 'refs', 'heads', 'main'),
+    join(commonDir, 'refs', 'heads', 'master'),
+  ];
+  if (branch) {
+    const parts = branch.split('/');
+    files.push(join(commonDir, 'refs', 'heads', ...parts));
+    files.push(join(commonDir, 'refs', 'remotes', 'origin', ...parts));
+  }
+  return files.map(rawFileStamp).join('|');
+}
+
+function candidateItemsKey(items, live) {
+  return `${items.map(({ landed }) => `${landed?.sha ?? ''}:${landed?.base ?? ''}`).join(',')}|${live ?? ''}`;
+}
+
+async function cachedDeployCandidate(repo, items, live) {
+  const itemsKey = candidateItemsKey(items, live);
+  const cached = candidateCache.get(repo);
+  if (cached && cached.itemsKey === itemsKey) {
+    const stamp = repoRefStamp(repo, cached.branch);
+    if (stamp && stamp === cached.stamp) return cached.commit;
+  }
+  const { commit, branch } = await deployCandidateWithBranch(repo, items, live);
+  if (commit && branch) {
+    const stamp = repoRefStamp(repo, branch);
+    if (stamp) {
+      candidateCache.delete(repo);
+      candidateCache.set(repo, { itemsKey, branch, stamp, commit });
+      if (candidateCache.size > MAX_CANDIDATE_CACHE) candidateCache.delete(candidateCache.keys().next().value);
+    }
+  } else {
+    candidateCache.delete(repo);
+  }
+  return commit;
+}
+
 /**
  * One "Deploy now?" a project, filed when a merge waits for a deploy, and brought up to date while it is open as more merges land, rather than
  * left beside an obsolete approval. A question without a verifiable candidate is retired. After "Not now" it comes back only
  * with a merge the user has not been asked about.
  */
-export async function askToDeploy(root, now = Date.now()) {
+export async function askToDeploy(root, now = Date.now(), { prefetched = null } = {}) {
   const open = new Map(openDecisions(root).filter(({ answerTo }) => answerTo?.kind === KEY).map(decision => [decision.answerTo.slug, decision]));
-  for (const project of readProjects(root)) {
+  const projects = prefetched?.projects ?? readProjects(root);
+  for (const project of projects) {
     const asked = open.get(project.slug);
-    const { value: all, versions } = snapshot(root, project.slug);
+    const { value: all, versions } = prefetched?.bySlug.get(project.slug) ?? snapshot(root, project.slug);
     const items = waiting(all);
     const fresh = items.filter(({ deploy }) => deploy.state === 'waiting');
     if (!asked && (!fresh.length || answeredFor(root, project.slug, fresh))) continue;
 
-    const path = fresh.length && canPropose(all) && deployPathOf(root, project.slug);
+    const path = fresh.length && canPropose(all) && oneRead(() => deployPathOf(root, project.slug));
     const repo = repoOf(root, project);
     const live = lastLive(all);
-    const commit = path && await deployCandidate(repo, items, live);
+    const commit = path && await cachedDeployCandidate(repo, items, live);
     if (matchesProposal(asked?.answerTo, items, commit, live)) continue;
     const check = commit && await preDeployCheck(repo, project.slug, commit, live);
     const current = openDecisions(root).find(card => card.key === deployKey(project.slug));
@@ -145,7 +237,7 @@ export async function askToDeploy(root, now = Date.now()) {
 function markDeploying(root, project, going, commit, { handedAt, now, approval }) {
   const deploy = { state: 'deploying', by: 'yes', commit, at: timeAt(now), handedAt };
   if (approval) deploy.approval = approval;
-  for (const item of going) updateItem(root, project.slug, item.id, { deploy }, now);
+  updateManyItems(root, project.slug, going.map(item => ({ id: item.id, change: { deploy } })), now);
 }
 
 function assertDeploys(root, project) {
@@ -228,10 +320,12 @@ function deployJob(project, commit, items, { path, back }) {
 }
 
 /** Each deploy the user said yes to goes to the main agent once, in one job for the commit it pins. */
-export async function handDeploys(root, handOff, now = Date.now()) {
-  for (const project of readProjects(root)) {
-    const unhanded = readItems(root, project.slug).filter(({ deploy }) => deploy?.state === 'deploying' && deploy.by === 'yes' && !deploy.handedAt);
-    const path = unhanded.length ? deployPathOf(root, project.slug) : null;
+export async function handDeploys(root, handOff, now = Date.now(), { prefetched = null } = {}) {
+  const projects = prefetched?.projects ?? readProjects(root);
+  for (const project of projects) {
+    const initial = prefetched?.bySlug.get(project.slug)?.value ?? readItems(root, project.slug);
+    const unhanded = initial.filter(({ deploy }) => deploy?.state === 'deploying' && deploy.by === 'yes' && !deploy.handedAt);
+    const path = unhanded.length ? oneRead(() => deployPathOf(root, project.slug)) : null;
     if (!path) continue;
     for (const [approval, items] of Map.groupBy(unhanded, ({ deploy }) => deploy.approval)) {
       const { commit } = items[0].deploy;
@@ -243,13 +337,16 @@ export async function handDeploys(root, handOff, now = Date.now()) {
         && matchesProposal(decision.answerTo, newestFirst(items), commit, live) && items.every(item => item.deploy.commit === commit);
       const verified = receiptMatches && await deployCandidate(repoOf(root, project), items, live) === commit;
       if (!unchangedSince(versions)) continue;
+      prefetched?.bySlug.delete(project.slug);
       if (!verified) {
         // Legacy or incomplete handoff: return it for a new decision, never infer permission.
-        for (const item of items) updateItem(root, project.slug, item.id, { deploy: { state: 'waiting', at: timeAt(now) } }, now);
+        const waitingDeploy = { state: 'waiting', at: timeAt(now) };
+        updateManyItems(root, project.slug, items.map(item => ({ id: item.id, change: { deploy: waitingDeploy } })), now);
         continue;
       }
       handOff(deployJob(project, commit, items, path));
-      for (const item of items) updateItem(root, project.slug, item.id, { deploy: { ...item.deploy, handedAt: timeAt(now) } }, now);
+      const handedAt = timeAt(now);
+      updateManyItems(root, project.slug, items.map(item => ({ id: item.id, change: { deploy: { ...item.deploy, handedAt } } })), now);
     }
   }
 }

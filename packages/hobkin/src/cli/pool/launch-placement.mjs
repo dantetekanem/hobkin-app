@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { isAbsolute, relative } from 'node:path';
 import { storedJobs } from './jobs.mjs';
-import { pairedCoordinatorId, poolMachines } from './machines.mjs';
+import { pairedCoordinatorId, poolMachine } from './machines.mjs';
 import { advertises, emptyScope, occupied } from './placement.mjs';
 import { fingerprint, projectIdentity } from './profile-wire.mjs';
 import { CHAT, CHILD, MACHINE_NAME, SHA256, TEST_CHAT, UUID, WORKSPACE_CHAT, safeRelative, tokenHash } from './protocol.mjs';
@@ -28,8 +28,7 @@ const same = (a, b) => a === b || fingerprint(a ?? null) === fingerprint(b ?? nu
 
 function pairedAtDestination(root, target) {
   if (!MACHINE_NAME.test(target?.name ?? '') || !UUID.test(target.workerId) || !SHA256.test(target.pairingId)) return null;
-  const machines = poolMachines(root);
-  const machine = Object.hasOwn(machines, target.name) && machines[target.name];
+  const machine = poolMachine(root, target.name);
   const coordinator = pairedCoordinatorId(root);
   if (!coordinator || !machine?.link || machine.revokedAt || !sameTarget(machine, target)) return null;
   const endpointId = fingerprint(machine.link);

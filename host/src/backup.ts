@@ -299,11 +299,23 @@ const diskBytes = (source: string, path: string) =>
 
 /** Each path with its size on disk, largest first. Never fails: the backup is made, and at worst a size is missing. */
 async function measured(source: string, paths: readonly string[]): Promise<BackupStray[]> {
-  const sizes: BackupStray[] = []
-  for (const path of paths) {
+  const sizes: BackupStray[] = new Array(paths.length)
+  const dirIndexes: number[] = []
+  for (let i = 0; i < paths.length; i++) {
+    const path = paths[i]!
     const stat = lstatSync(join(source, path), { throwIfNoEntry: false })
-    const bytes = !stat ? null : stat.isDirectory() ? await diskBytes(source, path) : stat.size
-    sizes.push({ path, bytes })
+    if (!stat) sizes[i] = { path, bytes: null }
+    else if (stat.isDirectory()) dirIndexes.push(i)
+    else sizes[i] = { path, bytes: stat.size }
+  }
+  const DU_CONCURRENCY = 4
+  for (let i = 0; i < dirIndexes.length; i += DU_CONCURRENCY) {
+    const chunk = dirIndexes.slice(i, i + DU_CONCURRENCY)
+    const results = await Promise.all(chunk.map((idx) => diskBytes(source, paths[idx]!)))
+    for (let j = 0; j < chunk.length; j++) {
+      const idx = chunk[j]!
+      sizes[idx] = { path: paths[idx]!, bytes: results[j]! }
+    }
   }
   return sizes.sort((a, b) => (b.bytes ?? -1) - (a.bytes ?? -1))
 }
@@ -341,13 +353,18 @@ const run = (file: string, args: string[], cwd: string | undefined, accepted: re
  * Runs at low priority so a big home does not slow the app. Exit 18 from zip means some files could not be read (they
  * changed, went away or may not be read): the archive is still written, and what it lacks is told as not taken.
  */
+async function zipInto(source: string, archive: string, records: readonly string[]): Promise<void> {
+  const folder = basename(source)
+  // The names are given one to a line (`-@`), and nothing is walked by zip itself: only what the rule took goes in. The
+  // home's own folder comes first, so a home with no records still makes an archive, which restores to none.
+  const names = [`${folder}/\n`, ...records.map((path) => `${folder}/${path}\n`)].join('')
+  await run('nice', ['-n', '10', 'zip', '-y', '-q', '-1', archive, '-@'], dirname(source), [18], names, 'zip')
+}
+
 export const zipArchiver: Archiver = {
   create: async (source, archive, records) => {
     const folder = basename(source)
-    // The names are given one to a line (`-@`), and nothing is walked by zip itself: only what the rule took goes in. The
-    // home's own folder comes first, so a home with no records still makes an archive, which restores to none.
-    const names = [`${folder}/\n`, ...records.map((path) => `${folder}/${path}\n`)].join('')
-    await run('nice', ['-n', '10', 'zip', '-y', '-q', '-1', archive, '-@'], dirname(source), [18], names, 'zip')
+    await zipInto(source, archive, records)
     // zip says little about what it passed over, so what the archive lacks is what it missed.
     const taken = new Set(await listArchive(archive))
     return records.filter((path) => !taken.has(`${folder}/${path}`))
@@ -366,11 +383,14 @@ function realPlace(path: string): string {
   }
 }
 
-/** Whether `path` is `folder` or inside it, by where both really are: a link cannot hide one inside the other. */
-const inside = (folder: string, path: string) => {
-  const from = relative(realPlace(folder), realPlace(path))
+/** Whether `path` is `folder` or inside it, using already-resolved real places. */
+const insidePlaces = (folderPlace: string, pathPlace: string) => {
+  const from = relative(folderPlace, pathPlace)
   return from === '' || (!from.startsWith('..') && !isAbsolute(from))
 }
+
+/** Whether `path` is `folder` or inside it, by where both really are: a link cannot hide one inside the other. */
+const inside = (folder: string, path: string) => insidePlaces(realPlace(folder), realPlace(path))
 
 /** `hobkin-backup-2026-11-12T22-30-00.zip`: UTC, so names sort in time order through clock changes. */
 export function backupName(at: number, suffix = ''): string {
@@ -419,12 +439,26 @@ const isSafety = ({ name }: BackupEntry) => name.endsWith(`${BEFORE_RESTORE}.zip
  * counted: the newest `BACKUP_SAFETY_KEPT` of them are kept whatever the limit, so a restore can be undone. Returns
  * the names removed.
  */
-export function pruneBackups(directory: string, limit: number): string[] {
+function pruneBackupsWithRemaining(directory: string, limit: number): { removed: string[]; remaining: BackupEntry[] } {
   const keep = Math.max(1, Math.floor(limit))
   const all = listBackups(directory)
-  const old = [...all.filter((entry) => !isSafety(entry)).slice(keep), ...all.filter(isSafety).slice(BACKUP_SAFETY_KEPT)]
+  const regular: BackupEntry[] = []
+  const safety: BackupEntry[] = []
+  for (const entry of all) {
+    if (isSafety(entry)) safety.push(entry)
+    else regular.push(entry)
+  }
+  const old = [...regular.slice(keep), ...safety.slice(BACKUP_SAFETY_KEPT)]
+  const removedSet = new Set(old.map(({ name }) => name))
   for (const { name } of old) rmSync(join(directory, name), { force: true })
-  return old.map(({ name }) => name)
+  return {
+    removed: old.map(({ name }) => name),
+    remaining: old.length ? all.filter(({ name }) => !removedSet.has(name)) : all,
+  }
+}
+
+export function pruneBackups(directory: string, limit: number): string[] {
+  return pruneBackupsWithRemaining(directory, limit).removed
 }
 
 /**
@@ -491,8 +525,22 @@ export async function backupNow(source: string, directory: string, now: number, 
         throw Error(`SQLite could not copy ${path}: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
-    const missed = [...((await archiver.create(source, partial, records.filter((path) => !theirs.has(path)))) ?? [])]
-    if (stores.length) missed.push(...((await archiver.create(join(copies, basename(source)), partial, stores)) ?? []))
+    const mainRecords = records.filter((path) => !theirs.has(path))
+    let missed: string[]
+    if (archiver === zipArchiver && stores.length) {
+      // List the archive once after both passes instead of spawning unzip -Z1 twice.
+      const folder = basename(source)
+      await zipInto(source, partial, mainRecords)
+      await zipInto(join(copies, folder), partial, stores)
+      const taken = new Set(await listArchive(partial))
+      missed = [
+        ...mainRecords.filter((path) => !taken.has(`${folder}/${path}`)),
+        ...stores.filter((path) => !taken.has(`${folder}/${path}`)),
+      ]
+    } else {
+      missed = [...((await archiver.create(source, partial, mainRecords)) ?? [])]
+      if (stores.length) missed.push(...((await archiver.create(join(copies, basename(source)), partial, stores)) ?? []))
+    }
     fs.renameSync(partial, join(directory, name))
     return { name, at, bytes: statSync(join(directory, name)).size, skipped: [...skipped, ...missed], strays: await measured(source, strays) }
   } catch (error) {
@@ -771,7 +819,9 @@ export class Backups {
 
   private assertScope(): void {
     const directory = lstatSync(this.directory, { throwIfNoEntry: false })
-    if (realPlace(this.source) !== this.sourcePlace || realPlace(this.directory) !== this.directoryPlace || (directory && !directory.isDirectory()) || inside(this.source, this.directory)) throw Error('The backup home or directory changed.')
+    const sourceNow = realPlace(this.source)
+    const dirNow = realPlace(this.directory)
+    if (sourceNow !== this.sourcePlace || dirNow !== this.directoryPlace || (directory && !directory.isDirectory()) || insidePlaces(sourceNow, dirNow)) throw Error('The backup home or directory changed.')
   }
 
   state(): BackupState {
@@ -829,18 +879,21 @@ export class Backups {
     if (typeof config.enabled !== 'boolean' || !BACKUP_CADENCES.includes(config.cadence)) throw Error('Invalid backup schedule.')
     writeBackupConfig(this.directory, config)
     // A lower limit takes effect now, not at the next backup.
-    if (config.enabled) pruneBackups(this.directory, config.limit)
-    this.arm()
+    const backups = config.enabled ? pruneBackupsWithRemaining(this.directory, config.limit).remaining : undefined
+    this.arm(config, backups)
     return this.state()
   }
 
   async backupNow(): Promise<BackupState> {
     this.assertScope()
+    let config: BackupConfig | undefined
+    let remaining: BackupEntry[] | undefined
     await this.exclusive('backup', async () => {
       this.noteSkipped(await backupNow(this.source, this.directory, this.clock(), this.archiver))
-      pruneBackups(this.directory, readBackupConfig(this.directory).limit)
+      config = readBackupConfig(this.directory)
+      remaining = pruneBackupsWithRemaining(this.directory, config.limit).remaining
     })
-    this.arm()
+    this.arm(config, remaining)
     return this.state()
   }
 
@@ -862,7 +915,10 @@ export class Backups {
     if (backupTime(name) === null) throw Error('That is not one of the backups.')
     const checkEntry = () => {
       this.assertScope()
-      if (identity !== undefined && !listBackups(this.directory).some(entry => entry.name === name && entry.identity === identity)) throw Error('The selected backup changed. Select again.')
+      if (identity !== undefined) {
+        const stat = lstatSync(join(this.directory, name), { bigint: true, throwIfNoEntry: false })
+        if (!stat?.isFile() || stat.nlink !== 1n || fileIdentity(stat) !== identity) throw Error('The selected backup changed. Select again.')
+      }
     }
     const check = () => {
       checkEntry()
@@ -905,35 +961,39 @@ export class Backups {
     }
   }
 
-  private arm(): void {
+  private arm(preloadedConfig?: BackupConfig, preloadedBackups?: BackupEntry[]): void {
     this.cancel?.()
     this.cancel = null
     this.next = null
     try { this.assertScope() } catch { return }
-    const { enabled, cadence } = readBackupConfig(this.directory)
+    const { enabled, cadence } = preloadedConfig ?? readBackupConfig(this.directory)
     if (!enabled || this.closed) return
     // The copy a restore takes first counts too, so the next automatic backup comes a whole cadence after a restore, and
     // its pruning never follows the restore at once and takes the backup it restored from.
-    const last = listBackups(this.directory)[0]?.at ?? null
+    const last = (preloadedBackups ?? listBackups(this.directory))[0]?.at ?? null
     const now = this.clock()
     this.next = Math.max(nextRunAt(last, cadence, now), this.retryAt)
     this.cancel = this.timer(() => void this.tick(), Math.max(0, this.next - now))
   }
 
   private async tick(): Promise<void> {
+    let config: BackupConfig | undefined
+    let remaining: BackupEntry[] | undefined
     try {
       this.assertScope()
       if (this.working) throw Error(`A ${this.working} is already running.`)
       await this.exclusive('backup', async () => {
         this.noteSkipped(await backupNow(this.source, this.directory, this.clock(), this.archiver))
-        pruneBackups(this.directory, readBackupConfig(this.directory).limit)
+        config = readBackupConfig(this.directory)
+        remaining = pruneBackupsWithRemaining(this.directory, config.limit).remaining
       })
       this.retryAt = 0
     } catch (error) {
-      this.retryAt = this.clock() + Math.min(RETRY_MS, intervalMs(readBackupConfig(this.directory).cadence))
+      config = readBackupConfig(this.directory)
+      this.retryAt = this.clock() + Math.min(RETRY_MS, intervalMs(config.cadence))
       this.log(`Automatic backup failed: ${error instanceof Error ? error.message : String(error)}`)
     }
-    this.arm()
+    this.arm(config, remaining)
   }
 }
 

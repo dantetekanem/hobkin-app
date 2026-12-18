@@ -4,6 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { setTimeout as wait } from 'node:timers/promises';
 import { experimentCheckout, experimentRequest } from './experiment-handoff.mjs';
 import { autoresearchMissing as checkAutoresearch } from './pi-extensions.mjs';
@@ -23,8 +24,8 @@ import { checkLaunchPlacement } from './pool/launch-placement.mjs';
 import { fingerprint } from './pool/profile-wire.mjs';
 import { messagesBrief } from './wake.mjs';
 import { imagesProblem } from './paste-image.mjs';
-import { durableImages } from './hobkin-images.mjs';
-import { copyJson } from './file-version.mjs';
+import { durableImages, sessionName } from './hobkin-images.mjs';
+import { copyJson, readVersioned } from './file-version.mjs';
 import { efforts, validateBinding } from './schedules.mjs';
 import { tierBinding, tierNames } from './tiers.mjs';
 import { turnFrom } from './turn-metrics.mjs';
@@ -89,7 +90,11 @@ const NOT_A_TURN = "Nothing was sent: that is not a turn hobkin is running now. 
 const NO_SUCH = 'Nothing was sent: there is no hobkin with that id.';
 
 const copy = value => JSON.parse(JSON.stringify(value ?? null));
-const prompt = name => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), 'utf8');
+const promptCache = new Map();
+const prompt = name => {
+  const file = fileURLToPath(new URL(`../prompts/${name}.md`, import.meta.url));
+  return readVersioned(promptCache, file, () => readFileSync(file, 'utf8'), 32);
+};
 const controls = /[\x00-\x1f\x7f]+/g;
 const oneLine = text => text.replace(controls, ' ').replace(/\s+/g, ' ').trim();
 const clip = text => String(text ?? '').trim().slice(0, SAID_MAX);
@@ -843,12 +848,17 @@ export class Hobkins {
   bindChat(id) {
     const eligible = record => record?.state === 'waiting' && record.run === null && record.mode !== 'autoresearch'
       && !this.runner.stopped && !this.closing.has(id) && record.engine;
-    const placement = record => waitingPlacement(this.root, this.home, record, record.compute?.binding ?? this.binding(record.engine));
-    const generation = record => fingerprint([record.id, record.createdAt, record.lifecycleRevision, record.sessionFile, record.turns, record.count,
-      record.cwd, record.engine, this.binding(record.engine), record.engineSession, record.handoff, record.compute, record.workspaceGrant, record.projectSessionTurn, record.mode, record.waiting?.since, record.last?.status, placement(record)?.identity]);
+    const placement = (record, binding = this.binding(record.engine)) => waitingPlacement(this.root, this.home, record, record.compute?.binding ?? binding);
+    const generation = (record, binding = this.binding(record.engine), resolved = placement(record, binding)) => fingerprint([record.id, record.createdAt, record.lifecycleRevision, record.sessionFile, record.turns, record.count,
+      record.cwd, record.engine, binding, record.engineSession, record.handoff, record.compute, record.workspaceGrant, record.projectSessionTurn, record.mode, record.waiting?.since, record.last?.status, resolved?.identity]);
     const record = structuredClone(this.records[id]);
     let held, destination;
-    try { if (!eligible(record)) return null; held = generation(record); destination = placement(record); } catch { return null; }
+    try {
+      if (!eligible(record)) return null;
+      const binding = this.binding(record.engine);
+      destination = placement(record, binding);
+      held = generation(record, binding, destination);
+    } catch { return null; }
     const dispatch = async (text, noteId, guard) => {
       const check = current => {
         guard();
@@ -1675,7 +1685,9 @@ export class Hobkins {
     live(state, id);
     const run = state.runs[runId];
     if (run?.hobkin?.id !== id || !Number.isSafeInteger(ordinal) || ordinal < 0) return null;
-    const runs = Object.values(state.runs).filter(each => each.hobkin?.id === id);
+    const targetSession = sessionName(run);
+    if (!targetSession) return null;
+    const runs = Object.values(state.runs).filter(each => each.hobkin?.id === id && sessionName(each) === targetSession);
     return durableImages(this.root, runs).get(`${runId}:${row}`)?.[ordinal] ?? null;
   }
 
@@ -1983,9 +1995,11 @@ export class Hobkins {
   }
 
   async reconcileCompute() {
-    for (const record of Object.values(this.records)) {
-      if (!record.compute?.machine || !record.run) continue;
-      const run = (await this.runtime.state()).runs[record.run];
+    const remote = Object.values(this.records).filter(record => record.compute?.machine && record.run);
+    if (!remote.length) return;
+    const state = await (this.runtime.document?.() ?? this.runtime.state());
+    for (const record of remote) {
+      const run = state.runs[record.run];
       if (!run) continue;
       if (run.status !== 'running') { await this.finishTurn(record.id, run.id, run); continue; }
       let result;
@@ -1993,10 +2007,10 @@ export class Hobkins {
         // Serialize the initial queue write against Stop. After a crash an existing (even archived) job wins;
         // once submitted, a missing receipt can never be permission to submit this turn again.
         if (run.poolChatSubmitted) result = chatResult(chatJob(this.root, record, run));
-        else result = await this.runtime.change(state => {
-          const current = state.runs[run.id];
+        else result = await this.runtime.change(currentState => {
+          const current = currentState.runs[run.id];
           if (current.status !== 'running') return null;
-          const job = chatJob(this.root, state.hobkins[record.id], current);
+          const job = chatJob(this.root, currentState.hobkins[record.id], current);
           if (job.id) current.poolChatSubmitted = true;
           return chatResult(job);
         });

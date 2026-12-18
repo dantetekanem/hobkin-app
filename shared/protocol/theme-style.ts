@@ -1,5 +1,5 @@
 import { Type, type Static, type TProperties } from 'typebox'
-import { Check, Errors } from 'typebox/value'
+import { Compile } from 'typebox/compile'
 import { contrast, type Palette } from './appearance.ts'
 import { partCss } from './theme-parts.ts'
 import { FONT_PROBLEM, fontStack, gradientStops, over, roundedDown, unreadable, type Problem } from './theme-values.ts'
@@ -142,11 +142,14 @@ export const THEME_STYLE = Type.Object(
 export type ThemeStyle = Static<typeof THEME_STYLE>
 type ThemeColors = NonNullable<ThemeStyle['colors']>
 
+let compiledThemeStyle: ReturnType<typeof Compile<typeof THEME_STYLE>> | undefined
+const themeStyleValidator = () => (compiledThemeStyle ??= Compile(THEME_STYLE))
+
 // ————— Checks
 
 /** The schema's complaints in words, at most six. */
 function schemaProblems(value: unknown): Problem[] {
-  return [...Errors(THEME_STYLE, value)].slice(0, 6).map((error) => {
+  return [...themeStyleValidator().Errors(value)].slice(0, 6).map((error) => {
     const path = error.instancePath ? `.${error.instancePath.slice(1).replaceAll('/', '.')}` : ''
     const where = `style${path}`
     const extra = (error.params as { additionalProperties?: string[] } | undefined)?.additionalProperties
@@ -216,13 +219,8 @@ function backdropProblems(backdrop: NonNullable<ThemeStyle['backdrop']>, palette
   return problems
 }
 
-/**
- * Why a style would not do, in words: each problem, so hobkin can fix them all and run it again. Empty when it is
- * fine for this palette. Text-carrying colors must read where they show, as the five colors must.
- */
-export function themeStyleProblems(value: unknown, palette: Palette): Problem[] {
-  if (!Check(THEME_STYLE, value)) return schemaProblems(value)
-  const style = value as ThemeStyle
+/** Semantic problems for a value that already passed `THEME_STYLE` schema validation. */
+export function themeStyleSemanticProblems(style: ThemeStyle, palette: Palette): Problem[] {
   const css = style.css === undefined ? [] : partCss(style.css, palette, style.colors).problems
   return [
     ...colorProblems(style.colors ?? {}, palette),
@@ -230,6 +228,15 @@ export function themeStyleProblems(value: unknown, palette: Palette): Problem[] 
     ...backdropProblems(style.backdrop ?? {}, palette),
     ...css.map((problem) => `style.css ${problem}`),
   ]
+}
+
+/**
+ * Why a style would not do, in words: each problem, so hobkin can fix them all and run it again. Empty when it is
+ * fine for this palette. Text-carrying colors must read where they show, as the five colors must.
+ */
+export function themeStyleProblems(value: unknown, palette: Palette): Problem[] {
+  if (!themeStyleValidator().Check(value)) return schemaProblems(value)
+  return themeStyleSemanticProblems(value as ThemeStyle, palette)
 }
 
 /** The style when it is one and fine for this palette, otherwise null. An empty style is no style. */
@@ -254,6 +261,7 @@ function canonical(value: unknown): unknown {
 
 /** Whether two styles say the same thing. No style and an empty one are the same. */
 export function sameThemeStyle(a: ThemeStyle | null | undefined, b: ThemeStyle | null | undefined): boolean {
+  if (a === b) return true
   const empty = (style: ThemeStyle | null | undefined) => !style || !Object.keys(style).length
   if (empty(a) || empty(b)) return empty(a) && empty(b)
   return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b))

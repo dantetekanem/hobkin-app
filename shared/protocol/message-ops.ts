@@ -17,31 +17,61 @@ export type MessageOp =
 
 /** The steps from one list to the next. Applying them to `previous` gives `next` exactly. */
 export function diffMessages(previous: readonly ChatMessage[], next: readonly ChatMessage[]): MessageOp[] {
-  const reset: MessageOp[] = [{ op: 'reset', messages: [...next] }]
-  if (!previous.length) return next.length ? reset : []
+  const reset = (): MessageOp[] => [{ op: 'reset', messages: [...next] }]
+  if (!previous.length) return next.length ? reset() : []
 
-  const before = new Map(previous.map((message) => [message.id, message]))
-  const after = new Map(next.map((message) => [message.id, message]))
-  if (before.size !== previous.length || after.size !== next.length) return reset
+  const before = new Map<string, ChatMessage>()
+  for (let i = 0; i < previous.length; i++) {
+    const message = previous[i]!
+    if (before.has(message.id)) return reset()
+    before.set(message.id, message)
+  }
+  const after = new Map<string, ChatMessage>()
+  for (let i = 0; i < next.length; i++) {
+    const message = next[i]!
+    if (after.has(message.id)) return reset()
+    after.set(message.id, message)
+  }
 
   // Messages on both sides must keep their order, or the lists differ by more than these steps can say.
-  const kept = previous.filter((message) => after.has(message.id))
-  const keptInNext = next.filter((message) => before.has(message.id))
-  if (!kept.length || kept.some((message, index) => message.id !== keptInNext[index]!.id)) return reset
+  const kept: ChatMessage[] = []
+  const removed: string[] = []
+  for (let i = 0; i < previous.length; i++) {
+    const message = previous[i]!
+    if (after.has(message.id)) kept.push(message)
+    else removed.push(message.id)
+  }
+  if (!kept.length) return reset()
+
+  const keptInNext: ChatMessage[] = []
+  let lastKept = -1
+  for (let i = 0; i < next.length; i++) {
+    const message = next[i]!
+    if (before.has(message.id)) {
+      if (kept[keptInNext.length]?.id !== message.id) return reset()
+      keptInNext.push(message)
+      lastKept = i
+    }
+  }
+  if (keptInNext.length !== kept.length) return reset()
 
   const ops: MessageOp[] = []
-  const removed = previous.filter((message) => !after.has(message.id)).map((message) => message.id)
   if (removed.length) ops.push({ op: 'remove', ids: removed })
 
-  const lastKept = next.findLastIndex((message) => before.has(message.id))
-  next.slice(0, lastKept).forEach((message, index) => {
-    if (before.has(message.id)) return
-    // The anchor is a kept message, so it is in the list whatever was inserted so far.
-    const anchor = next.slice(index + 1, lastKept + 1).find((later) => before.has(later.id))!
-    ops.push({ op: 'insert', before: anchor.id, message })
-  })
-  const appended = next.slice(lastKept + 1)
-  if (appended.length) ops.push({ op: 'append', messages: appended })
+  const inserts: MessageOp[] = []
+  let anchorId = next[lastKept]!.id
+  for (let index = lastKept - 1; index >= 0; index--) {
+    const message = next[index]!
+    if (before.has(message.id)) {
+      anchorId = message.id
+    } else {
+      // The anchor is the first kept message after `index`, so it is in the list whatever was inserted so far.
+      inserts.push({ op: 'insert', before: anchorId, message })
+    }
+  }
+  for (let i = inserts.length - 1; i >= 0; i--) ops.push(inserts[i]!)
+
+  if (lastKept + 1 < next.length) ops.push({ op: 'append', messages: next.slice(lastKept + 1) })
 
   // The same object is the same message, so only one that was replaced is compared.
   for (const message of keptInNext) {
@@ -56,9 +86,14 @@ export function applyMessageOps(messages: readonly ChatMessage[], ops: readonly 
   for (const step of ops) {
     if (step.op === 'reset') list = [...step.messages]
     else if (step.op === 'append') list.push(...step.messages)
-    else if (step.op === 'remove') list = list.filter((message) => !step.ids.includes(message.id))
-    else if (step.op === 'update') list = list.map((message) => (message.id === step.id ? step.message : message))
-    else {
+    else if (step.op === 'remove') {
+      const gone = new Set(step.ids)
+      list = list.filter((message) => !gone.has(message.id))
+    } else if (step.op === 'update') {
+      for (let i = 0; i < list.length; i++) {
+        if (list[i]!.id === step.id) list[i] = step.message
+      }
+    } else {
       const at = list.findIndex((message) => message.id === step.before)
       list.splice(at === -1 ? list.length : at, 0, step.message)
     }

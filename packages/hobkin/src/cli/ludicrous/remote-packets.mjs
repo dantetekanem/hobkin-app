@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { atomicJson } from '../config.mjs';
 import { requestCancel, submitJob } from '../pool/coordinator.mjs';
 import { isEnded, patchFile, readJob, writePrivate } from '../pool/jobs.mjs';
-import { poolMachines } from '../pool/machines.mjs';
+import { poolMachine } from '../pool/machines.mjs';
 import { MACHINE_NAME, MOST_BRIEF_BYTES, SHA256, UUID, newJobId, sha256 } from '../pool/protocol.mjs';
 import { assertControlRun } from './control-checkout.mjs';
 import { fingerprint } from '../pool/profile-wire.mjs';
@@ -23,7 +23,8 @@ const active = (root, run) => Object.values(records(root, run)).filter(record =>
 const briefFor = (root, run, id) => join(directory(root, run), 'packet-briefs', `${id}.md`);
 const note = (root, run, message) => {
   const current = readRun(root, run.id);
-  if (current.lines?.at(-1) !== message) changeRun(root, current, { lines: [...(current.lines ?? []).slice(-4), message] });
+  if (current.lines?.at(-1) !== message) return changeRun(root, current, { lines: [...(current.lines ?? []).slice(-4), message] });
+  return current;
 };
 function keep(root, run, id, entry) {
   atomicJson(ledger(root, run), { ...records(root, run), [id]: entry });
@@ -49,9 +50,8 @@ function checkout(root, run) {
   return project.key;
 }
 
-function allowedMachine(root, selected, { available = false } = {}) {
-  const machines = poolMachines(root);
-  const machine = Object.hasOwn(machines, selected?.name) && machines[selected.name];
+function allowedMachine(root, selected, { available = false, machine: preloadedMachine } = {}) {
+  const machine = preloadedMachine !== undefined ? preloadedMachine : poolMachine(root, selected?.name);
   check(machine && !machine.revokedAt && UUID.test(selected.workerId ?? '') && machine.workerId === selected.workerId
     && typeof selected.pairedAt === 'string' && machine.pairedAt === selected.pairedAt && SHA256.test(selected.pairingId ?? '')
     && machine.pairingId === selected.pairingId, 'The displayed packet worker is no longer the same approved pairing.');
@@ -63,21 +63,21 @@ function allowedMachine(root, selected, { available = false } = {}) {
 /** Advisory only: a named worker must resolve to a single available packet pairing, without contacting it or granting any job. */
 export function packetDestination(root, name) {
   check(typeof name === 'string' && MACHINE_NAME.test(name), 'Unknown packet worker.');
-  const machines = poolMachines(root), machine = Object.hasOwn(machines, name) && machines[name];
+  const machine = poolMachine(root, name);
   check(machine?.name === name, 'Unknown packet worker.');
   const { workerId, pairedAt, pairingId } = machine;
   const target = { name, workerId, pairedAt, pairingId };
-  return { target, endpointId: allowedMachine(root, target, { available: true }) };
+  return { target, endpointId: allowedMachine(root, target, { available: true, machine }) };
 }
 
-export function inspectPacketGrant(root, runId, selected) {
-  const run = readRun(root);
+export function inspectPacketGrant(root, runId, selected, { run: preloadedRun, plan: preloadedPlan, project: preloadedProject, endpointId: preloadedEndpointId, activeChecked = false } = {}) {
+  const run = preloadedRun ?? readRun(root);
   check(run?.id === runId && run.planned && ['plan-ready', 'stopped'].includes(run.phase), 'Go needs the exact ready or stopped run displayed in the window.');
-  check(!active(root, run).length, 'Another packet attempt still has an unknown outcome.');
-  const plan = readPlan(run.folder);
+  if (!activeChecked) check(!active(root, run).length, 'Another packet attempt still has an unknown outcome.');
+  const plan = preloadedPlan ?? readPlan(run.folder);
   check(plan && !plan.mcpServers?.length, 'This plan cannot use the file-only external packet profile.');
-  const project = checkout(root, run);
-  const endpointId = allowedMachine(root, selected, { available: true });
+  const project = preloadedProject ?? checkout(root, run);
+  const endpointId = preloadedEndpointId ?? allowedMachine(root, selected, { available: true });
   const { name, workerId, pairedAt, pairingId } = selected;
   return { runId, project, branch: run.branch, name, workerId, pairedAt, pairingId, endpointId };
 }
@@ -86,10 +86,15 @@ export function grantPacketWorker(root, runId, selected) {
   return { id: randomUUID(), ...inspectPacketGrant(root, runId, selected) };
 }
 
-export function assertGrant(root, run) {
-  assertControlRun(root, run);
+export function assertGrant(root, run, { observed } = {}) {
+  assertControlRun(root, run, { observed });
   const grant = run.workerGrant;
-  check(run.approved && grant?.runId === run.id && grant.branch === run.branch && grant.project === checkout(root, run), 'The packet grant no longer matches the run.');
+  const projectKey = observed
+    ? (check(observed.source.project?.state === 'chosen' && observed.source.project.ludicrous?.run === run.id, 'Work no longer holds this project for the approved run.'),
+      check(observed.tip.branch === run.branch, 'The checkout is no longer on the approved run branch.'),
+      observed.source.folder)
+    : checkout(root, run);
+  check(run.approved && grant?.runId === run.id && grant.branch === run.branch && grant.project === projectKey, 'The packet grant no longer matches the run.');
   check(allowedMachine(root, grant) === grant.endpointId, 'The approved worker endpoint changed.');
   return grant;
 }
@@ -113,11 +118,11 @@ function currentPacket(root, run, remote) {
   for (const other of Object.values(packets).filter(record => record.state === 'remote' && record.remote.profile.packet !== id)) {
     check(!other.remote.paths.some(theirs => packet.paths.some(ours => overlaps(ours, theirs))), 'Another reserved attempt owns these paths.');
   }
-  const areas = areasNow(run.folder, plan, { ...packets, [id]: { state: 'back' } });
+  const areas = areasNow(run.folder, plan, { ...packets, [id]: { state: 'back' } }, { includeQueue: true });
   const ready = areas.find(each => each.id === area && each.open)?.ready.find(each => each.id === id);
   check(ready && packetHash(ready) === profile.packetHash, 'The current queue no longer authorizes this packet.');
   for (const other of areas.filter(each => each.open)) {
-    for (const claim of queueOf(run.folder, other.id)) {
+    for (const claim of other.queue) {
       if ((claim.id === id && other.id === area) || claim.cancelled || ['done', 'failed'].includes(packets[claim.id]?.state)) continue;
       check(claim.id !== id && !packet.paths.some(path => claim.paths.some(theirs => overlaps(path, theirs))), 'Another open packet claims these paths.');
     }
@@ -147,14 +152,20 @@ export function assertPacketDispatch(root, job) {
   check(!gitAt(run.folder, ['diff', '--no-ext-diff', '--name-only', remote.revision, 'HEAD', '--', ...packet.paths]), 'The packet paths changed before dispatch.');
 }
 
-function publish(root, run, entry) {
+function publish(root, run, entry, { prechecked = false } = {}) {
   const grant = run.workerGrant;
   const remote = entry.remote;
   const spec = { id: remote.id, title: `Packet ${remote.profile.packet}`, profile: remote.profile, pin: grant.name, expectedWorkerId: grant.workerId,
     expectedProject: grant.project, expectedPairedAt: grant.pairedAt, expectedPairingId: grant.pairingId, briefFile: briefFor(root, run, remote.id),
     cwd: run.folder, revision: remote.revision, model: remote.model, effort: remote.effort, tier: remote.tier,
     caller: { kind: 'ludicrous-packet', runId: run.id, packet: remote.profile.packet } };
-  assertPacketDispatch(root, { ...spec, project: grant.project, pairingId: grant.pairingId, endpointId: grant.endpointId });
+  if (prechecked) {
+    const current = readRun(root);
+    check(current?.id === run.id && current.phase === 'building', 'The run is not accepting packet dispatch.');
+    assertAttempt(spec.profile, spec.id);
+  } else {
+    assertPacketDispatch(root, { ...spec, project: grant.project, pairingId: grant.pairingId, endpointId: grant.endpointId });
+  }
   return submitJob(root, spec).job;
 }
 
@@ -182,18 +193,19 @@ export function reservePacket(root, run, packet, { tier, model, effort, prompt, 
   const entry = { area: packet.area, state: 'remote', agent: id, tries: (before?.tries ?? 0) + 1, patch: before?.patch ?? null, recovery: before?.recovery ?? null,
     startedAt: new Date(now).toISOString(), remote: { ...remote, briefHash: sha256(prompt) } };
   keep(root, run, packet.id, entry);
-  publish(root, run, entry);
+  publish(root, run, entry, { prechecked: true });
   keep(root, run, packet.id, { ...entry, published: true });
   return { id, startedAt: entry.startedAt };
 }
 
+const workerStatus = (entry, job) => {
+  const unknown = entry.unknown || entry.landing || job?.contact?.lost || ['sending', 'interrupted'].includes(job?.state) || (!job && entry.published);
+  return { role: 'worker', area: entry.area, id: entry.agent, status: unknown ? 'unknown' : job?.state === 'running' ? 'running' : 'queued' };
+};
+
 export function packetWorkers(root, run) {
   if (!run.workerGrant) return [];
-  return active(root, run).map(entry => {
-    const job = readJob(root, entry.remote.id);
-    const unknown = entry.unknown || entry.landing || job?.contact?.lost || ['sending', 'interrupted'].includes(job?.state) || (!job && entry.published);
-    return { role: 'worker', area: entry.area, id: entry.agent, status: unknown ? 'unknown' : job?.state === 'running' ? 'running' : 'queued' };
-  });
+  return active(root, run).map(entry => workerStatus(entry, readJob(root, entry.remote.id)));
 }
 
 function verifyResult(root, job, remote, run) {
@@ -203,45 +215,62 @@ function verifyResult(root, job, remote, run) {
     && (job.state !== 'finished' || UUID.test(job.profileReceipt.sessionId ?? '')) && job.result?.outcome === job.state && SHA256.test(job.patch?.sha256 ?? '') && job.patch.file === patchFile(root, remote.id), 'No verified result from the approved packet worker.');
 }
 
-async function settle(root, run, entry, { now, onLimit, mostTries }) {
+async function settle(root, state, entry, { now, onLimit, mostTries }) {
+  let run = state.run;
   const remote = entry.remote;
   const id = remote.profile.packet;
   const stopping = run.phase === 'compiling' && run.compile?.reason === 'stop';
-  const finish = (state, more = {}) => keep(root, run, id, { ...entry, state, ...more });
-  const unknown = () => {
-    if (!entry.unknown) finish('remote', { unknown: true });
-    note(root, run, `The outcome of ${id} on ${run.workerGrant.name} is unknown. It has not been run again.`);
+  const finish = (nextState, more = {}) => {
+    const updated = { ...entry, state: nextState, ...more };
+    keep(root, run, id, updated);
+    return updated;
+  };
+  const unknown = job => {
+    let latestEntry = entry;
+    if (!entry.unknown) latestEntry = finish('remote', { unknown: true });
+    state.run = run = note(root, run, `The outcome of ${id} on ${run.workerGrant.name} is unknown. It has not been run again.`);
+    return workerStatus(latestEntry, job);
   };
   let job = readJob(root, remote.id);
   if (!job && !entry.published) {
-    if (stopping) return finish('back'); // The reservation never made a pool job, so could not have travelled.
-    if (run.phase !== 'building') return;
+    if (stopping) {
+      finish('back'); // The reservation never made a pool job, so could not have travelled.
+      return null;
+    }
+    if (run.phase !== 'building') return workerStatus(entry, null);
     job = publish(root, run, entry);
-    keep(root, run, id, { ...entry, published: true });
+    entry = { ...entry, published: true };
+    keep(root, run, id, entry);
   }
-  if (!job || job.state === 'interrupted') return unknown();
+  if (!job || job.state === 'interrupted') return unknown(job);
   if (run.probing && run.probe?.id === job.id) {
-    const current = readRun(root, run.id);
     if (isEnded(job)) {
+      const current = readRun(root, run.id);
       const succeeded = job.state === 'finished' && job.profileReceipt?.workerId === run.workerGrant.workerId && job.profileReceipt?.fingerprint === job.fingerprint;
-      changeRun(root, current, { probe: null, probing: !succeeded });
+      state.run = run = changeRun(root, current, { probe: null, probing: !succeeded });
     } else if (job.state === 'running' && !job.contact?.lost && !run.probe.confirmedAt) {
-      changeRun(root, current, { probe: { ...run.probe, confirmedAt: new Date(now).toISOString() } });
+      const current = readRun(root, run.id);
+      state.run = run = changeRun(root, current, { probe: { ...run.probe, confirmedAt: new Date(now).toISOString() } });
     }
   }
-  if (job.executions > 0) {
+  if (job.executions > 0 && !state.countedPackets.has(job.id)) {
     const current = readRun(root, run.id);
-    if (!(current.countedPackets ?? []).includes(job.id)) changeRun(root, current, { spawned: current.spawned + 1, countedPackets: [...(current.countedPackets ?? []), job.id] });
+    if (!(current.countedPackets ?? []).includes(job.id)) {
+      state.run = run = changeRun(root, current, { spawned: current.spawned + 1, countedPackets: [...(current.countedPackets ?? []), job.id] });
+    } else {
+      state.run = run = current;
+    }
+    state.countedPackets.add(job.id);
   }
   if (!isEnded(job)) {
     if (stopping && !job.cancel) {
       requestCancel(root, job.id);
-      note(root, run, `Cancellation requested for ${id} on ${run.workerGrant.name}; waiting for its receipt.`);
+      state.run = run = note(root, run, `Cancellation requested for ${id} on ${run.workerGrant.name}; waiting for its receipt.`);
     }
-    return;
+    return workerStatus(entry, job);
   }
-  if (job.cancel?.state === 'pending') return unknown();
-  if (!stopping && job.state === 'finished' && !job.cancel && run.phase === 'waiting') return; // Conservatively land only while building.
+  if (job.cancel?.state === 'pending') return unknown(job);
+  if (!stopping && job.state === 'finished' && !job.cancel && run.phase === 'waiting') return workerStatus(entry, job); // Conservatively land only while building.
   const spec = { folder: run.folder, branch: run.branch, revision: remote.revision, area: entry.area, packet: id, paths: remote.paths, attempt: remote.id };
   if (stopping || job.state === 'cancelled' || job.cancel) {
     if (job.patch) {
@@ -249,24 +278,34 @@ async function settle(root, run, entry, { now, onLimit, mostTries }) {
       verifyResult(root, job, remote, run);
       if (entry.landing) {
         const landed = await abandonLanding({ ...spec, patch: job.patch, receipt: entry.landing });
-        if (landed) return finish('done', { commit: landed, patch: null, recovery: null });
+        state.run = run = readRun(root);
+        if (landed) {
+          finish('done', { commit: landed, patch: null, recovery: null });
+          return null;
+        }
       }
       const body = recoveryPatch(spec, job.patch);
       const path = join(directory(root, run), 'unfinished', `${remote.id}.patch`);
       writePrivate(path, body);
       const how = job.state === 'finished' ? 'ended before cancellation' : 'stopped';
-      note(root, run, `${id} ${how} on ${run.workerGrant.name}. Its unfinished work was saved, not committed.`);
-      return finish('back', { patch: path, landing: null, recovery: { attempt: remote.id, packetHash: remote.profile.packetHash, sha256: sha256(body) } });
+      state.run = run = note(root, run, `${id} ${how} on ${run.workerGrant.name}. Its unfinished work was saved, not committed.`);
+      finish('back', { patch: path, landing: null, recovery: { attempt: remote.id, packetHash: remote.profile.packetHash, sha256: sha256(body) } });
+      return null;
     }
-    return finish('back');
+    finish('back');
+    return null;
   }
   if (job.state !== 'finished') {
     const reason = job.reason || job.result?.error || `The packet job ${job.state}.`;
     const limit = usageLimitIn(reason, now);
-    if (limit) onLimit(limit);
-    note(root, run, `${id}: ${reason}`);
+    if (limit) {
+      onLimit(limit);
+      state.run = run = readRun(root);
+    }
+    state.run = run = note(root, run, `${id}: ${reason}`);
     const paused = run.phase === 'waiting' && job.state === 'refused' && !job.executions;
-    return finish(limit || paused || entry.tries < mostTries ? 'back' : 'failed', { tries: entry.tries - (limit || paused ? 1 : 0), reason });
+    finish(limit || paused || entry.tries < mostTries ? 'back' : 'failed', { tries: entry.tries - (limit || paused ? 1 : 0), reason });
+    return null;
   }
   const authorize = () => {
     const current = readRun(root);
@@ -281,22 +320,33 @@ async function settle(root, run, entry, { now, onLimit, mostTries }) {
   verifyResult(root, job, remote, run);
   const commit = await landPacket({ ...spec, patch: job.patch, receipt: entry.landing, authorize,
     remember: landing => keep(root, run, id, { ...entry, landing }) });
+  state.run = run = readRun(root);
   finish('done', { commit, patch: null, recovery: null });
+  return null;
 }
 
 /** Follow even archived results from this run's own ledger. Never deliver an ordinary pool patch to the landing path. */
 export async function settlePackets(root, run, options) {
-  if (!run?.workerGrant) return;
-  for (const entry of active(root, run)) {
-    try { await settle(root, readRun(root), entry, options); }
-    catch (error) {
-      const current = records(root, run)[entry.remote.profile.packet];
+  if (!run?.workerGrant) return { run, workers: [] };
+  const entries = active(root, run);
+  if (!entries.length) return { run, workers: [] };
+  const state = { run, countedPackets: new Set(run.countedPackets ?? []) };
+  const workers = [];
+  for (const entry of entries) {
+    try {
+      const status = await settle(root, state, entry, options);
+      if (status) workers.push(status);
+    } catch (error) {
+      const current = records(root, state.run)[entry.remote.profile.packet];
       const job = readJob(root, entry.remote.id);
       const uncertain = job && !isEnded(job);
       // A prepared commit is recoverable: never abandon the checkout/ref transaction or start a different attempt.
-      const state = uncertain || current.landing ? 'remote' : 'failed';
-      keep(root, run, entry.remote.profile.packet, { ...current, state, reason: error.message });
-      note(root, run, `${entry.remote.profile.packet} on ${run.workerGrant.name}: ${error.message}`);
+      const nextState = uncertain || current.landing ? 'remote' : 'failed';
+      const updated = { ...current, state: nextState, reason: error.message };
+      keep(root, state.run, entry.remote.profile.packet, updated);
+      state.run = note(root, state.run, `${entry.remote.profile.packet} on ${state.run.workerGrant.name}: ${error.message}`);
+      if (nextState === 'remote') workers.push(workerStatus(updated, job));
     }
   }
+  return { run: state.run, workers };
 }

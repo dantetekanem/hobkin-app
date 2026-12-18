@@ -68,20 +68,37 @@ export type RiskSource = (path: string, side: 'base' | 'head') => string | null
 
 const identifier = '[A-Za-z_$][\\w$]*'
 const simpleValue = `(?:${identifier}(?:\\.${identifier})*|-?\\d+(?:\\.\\d+)?)`
+const SIGNATURE_DECL = new RegExp(`^(?:export\\s+(?:default\\s+)?)?(?:async\\s+)?(?:function\\s+)?(${identifier})\\s*\\(([^()]*)\\)\\s*\\{$`)
+const ORDINARY_PARAM = new RegExp(`^${identifier}(?:\\s*=\\s*${simpleValue})?$`)
+const OPTIONS_PARAM = new RegExp(`^\\{\\s*(${identifier})\\s*=\\s*(?:true|false)\\s*\\}\\s*=\\s*\\{\\s*\\}$`)
 
 /** Deliberately bounded to simple JS declarations/calls. Other destructuring, spreads and nested expressions stay unknown. */
 function signatureShape(text: string): { name: string; required: boolean[]; optionalOption?: string } | null {
-  const match = text.trim().match(new RegExp(`^(?:export\\s+(?:default\\s+)?)?(?:async\\s+)?(?:function\\s+)?(${identifier})\\s*\\(([^()]*)\\)\\s*\\{$`))
+  const match = text.trim().match(SIGNATURE_DECL)
   if (!match) return null
   const parameters = match[2]!.trim() ? match[2]!.split(',').map((part) => part.trim()) : []
-  const ordinary = (part: string) => new RegExp(`^${identifier}(?:\\s*=\\s*${simpleValue})?$`).test(part)
-  const options = parameters.at(-1)?.match(new RegExp(`^\\{\\s*(${identifier})\\s*=\\s*(?:true|false)\\s*\\}\\s*=\\s*\\{\\s*\\}$`))
+  const ordinary = (part: string) => ORDINARY_PARAM.test(part)
+  const options = parameters.at(-1)?.match(OPTIONS_PARAM)
   if (options) {
     if (!parameters.slice(0, -1).every(ordinary)) return null
     return { name: match[1]!, required: [...parameters.slice(0, -1).map((part) => !part.includes('=')), false], optionalOption: options[1]! }
   }
   if (!parameters.every(ordinary)) return null
   return { name: match[1]!, required: parameters.map((part) => !part.includes('=')) }
+}
+
+type LineReader = (path: string, side: 'base' | 'head') => string[] | null
+
+function makeLineReader(source: RiskSource): LineReader {
+  const cache = new Map<string, string[] | null>()
+  return (path, side) => {
+    const key = `${side}\0${path}`
+    if (cache.has(key)) return cache.get(key)!
+    const text = source(path, side)
+    const lines = text === null ? null : text.split('\n')
+    cache.set(key, lines)
+    return lines
+  }
 }
 
 type CallShape = NonNullable<ReturnType<typeof signatureShape>>
@@ -113,9 +130,10 @@ export function compatibleInternalCallShape(anchor: ScanAnchor, head: string | n
   if (entry?.exact && (entry.kind !== 'export' || entry.doors?.length || entry.routes?.length)) return
   const shape = signatureShape(head.split('\n')[anchor.startLine - 1] ?? '')
   if (!shape || shape.name !== anchor.symbol.split(/\.|#|::/).at(-1)) return
+  const linesOf = makeLineReader(source)
   const compatible = callSites.every((site) => {
     if (site.resolution !== 'exact' || !site.text) return false
-    const line = source(site.path, 'head')?.split('\n')[site.line - 1]
+    const line = linesOf(site.path, 'head')?.[site.line - 1]
     if (line?.trim() !== site.text.trim()) return false
     const args = callArguments(site.text, shape)
     return args !== null && !missingArgument(shape, args)
@@ -124,7 +142,7 @@ export function compatibleInternalCallShape(anchor: ScanAnchor, head: string | n
 }
 
 /** A model claim is not a measured failure. Require a checkable path through both revisions. */
-function unsupported(event: RiskEvent, node: ReviewNode, source?: RiskSource): string | null {
+function unsupported(event: RiskEvent, node: ReviewNode, linesOf?: LineReader): string | null {
   if (event.by !== 'model' || event.origin === 'pre-existing') return null
   if (event.level !== 'high') return null
   const grounding = event.grounding
@@ -134,7 +152,7 @@ function unsupported(event: RiskEvent, node: ReviewNode, source?: RiskSource): s
   if (!trace.some((site) => site.side === 'base' && site.role === 'change') || !trace.some((site) => site.side === 'head' && site.role === 'change') || !trace.some((site) => site.side === 'head' && site.role === 'consumer')) return 'a model regression needs source witnesses for the consumer and the change at base and head'
   if (!trace.some((site) => site.role === 'change' && site.path === node.path)) return 'source witnesses do not identify this changed part'
   for (const site of trace) {
-    const lines = source?.(site.path, site.side)?.split('\n')
+    const lines = linesOf?.(site.path, site.side)
     if (!lines || !site.quote.trim() || !lines.slice(site.line - 1, site.line - 1 + site.quote.split('\n').length).join('\n').includes(site.quote.trim())) return `source witness does not match ${site.side}:${site.path}:${site.line}`
   }
   const consumers = trace.filter((site) => site.role === 'consumer' && site.side === 'head')
@@ -199,6 +217,8 @@ export function applyRiskEvents(nodes: readonly ReviewNode[], events: readonly R
     floors.set(node.id, f)
   }
 
+  const linesOf = source ? makeLineReader(source) : undefined
+
   for (const event of events) {
     const node = next.get(event.node)
     const f = floors.get(event.node)
@@ -206,7 +226,7 @@ export function applyRiskEvents(nodes: readonly ReviewNode[], events: readonly R
       rejected.push({ event, reason: `unknown node: ${String(event.node)}` })
       continue
     }
-    const bad = malformed(event) ?? unsupported(event, node, source)
+    const bad = malformed(event) ?? unsupported(event, node, linesOf)
     if (bad) {
       rejected.push({ event, reason: bad })
       continue

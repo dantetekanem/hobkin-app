@@ -109,9 +109,36 @@ const keptStamp = () => new Date().toISOString().slice(0, 19).replace(/[-:]/g, '
  * own branch may be a finished local PR. The side branch is Hobkin's, so no hook, signing key or missing identity of the project's
  * gets a say. Any other branch is not ours to branch from. With nothing worth keeping there is no branch and no commit.
  */
+const abortMarks = [
+  ['rebase', ['rebase-merge', 'rebase-apply']],
+  ['merge', ['MERGE_HEAD']],
+  ['cherry-pick', ['CHERRY_PICK_HEAD']],
+  ['revert', ['REVERT_HEAD']],
+];
+const allAbortMarkNames = abortMarks.flatMap(([, marks]) => marks);
+
+async function gitPaths(repo, marks) {
+  const args = marks.flatMap(mark => ['--git-path', mark]);
+  const out = await git(repo, 'rev-parse', ...args);
+  return out.split('\n').map(path => resolve(repo, path));
+}
+
 async function keepWork(tree) {
   // A tree stopped in one of these refuses to switch, and nothing could ever start here again. Any conflict markers go with it, so none is committed.
-  for (const stopped of ['rebase', 'merge', 'cherry-pick', 'revert']) await gitOrNothing(tree, stopped, '--abort');
+  const resolved = await gitPaths(tree, allAbortMarkNames).catch(() => null);
+  if (resolved && resolved.length === allAbortMarkNames.length) {
+    let offset = 0;
+    for (const [stopped, marks] of abortMarks) {
+      let active = false;
+      for (let i = 0; i < marks.length; i += 1) {
+        if (existsSync(resolved[offset + i])) active = true;
+      }
+      offset += marks.length;
+      if (active) await gitOrNothing(tree, stopped, '--abort');
+    }
+  } else {
+    for (const [stopped] of abortMarks) await gitOrNothing(tree, stopped, '--abort');
+  }
   const current = await currentBranch(tree);
   if (!current.startsWith(BRANCH_PREFIX) || !await git(tree, 'status', '--porcelain', '--untracked-files=all')) return;
   // The index starts empty because a run may have staged what is never kept. Files the project tracks are its own, whatever they are called.
@@ -324,8 +351,19 @@ export async function defaultBranch(repo) {
 }
 
 async function inProgress(repo) {
-  const found = await Promise.all(inProgressMarks.map(async mark => existsSync(resolve(repo, await git(repo, 'rev-parse', '--git-path', mark)))));
-  return found.some(Boolean);
+  const paths = await gitPaths(repo, inProgressMarks);
+  return paths.some(path => existsSync(path));
+}
+
+async function checkFolder(repo, { branch } = {}) {
+  const current = await currentBranch(repo);
+  if (branch && current === branch) return { refused: null, current, base: null };
+  if (!current) return { refused: 'it is not on a branch', current, base: null };
+  const base = await defaultBranch(repo);
+  if (current !== base) return { refused: `it is on ${current}`, current, base };
+  if (await inProgress(repo)) return { refused: 'a merge or rebase is in progress', current, base };
+  const refused = await git(repo, 'status', '--porcelain', '--untracked-files=all') ? 'it has uncommitted changes' : null;
+  return { refused, current, base };
 }
 
 /**
@@ -333,13 +371,7 @@ async function inProgress(repo) {
  * user may be in that folder at any moment. A folder already on the run's branch is one an earlier run was stopped in.
  */
 export async function folderRefusal(repo, { branch } = {}) {
-  const current = await currentBranch(repo);
-  if (branch && current === branch) return null;
-  if (!current) return 'it is not on a branch';
-  const base = await defaultBranch(repo);
-  if (current !== base) return `it is on ${current}`;
-  if (await inProgress(repo)) return 'a merge or rebase is in progress';
-  return await git(repo, 'status', '--porcelain', '--untracked-files=all') ? 'it has uncommitted changes' : null;
+  return (await checkFolder(repo, { branch })).refused;
 }
 
 /** Fast-forward only, so the default branch stays the source of truth. Returns why the folder cannot be used, or nothing. */
@@ -365,10 +397,10 @@ async function fastForward(repo, base) {
  */
 export async function enterFolder({ repo, branch }) {
   try {
-    const refused = await folderRefusal(repo, { branch });
+    const { refused, current, base: checkedBase } = await checkFolder(repo, { branch });
     if (refused) return { refused };
-    const base = await defaultBranch(repo);
-    if (branch && await currentBranch(repo) === branch) return { base };
+    const base = checkedBase ?? await defaultBranch(repo);
+    if (branch && current === branch) return { base };
 
     const outOfStep = await fastForward(repo, base);
     if (outOfStep) return { refused: outOfStep };

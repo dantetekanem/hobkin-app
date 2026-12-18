@@ -44,7 +44,7 @@ export class SourceUpdaterRecord {
       const { hobkin, turns } = await read(started.id)
       const first = turns[0]
       if (seat() !== before || this.checkout(this.repo) !== checkout || hobkin.id !== started.id ||
-        this.checkout(hobkin.cwd) !== checkout || hobkin.createdAt !== creation.createdAt ||
+        (hobkin.cwd !== this.repo && this.checkout(hobkin.cwd) !== checkout) || hobkin.createdAt !== creation.createdAt ||
         first?.n !== 1 || first.run !== started.run || (first.from && first.from.kind !== 'user')) return started
       this.record = { seat: before, checkout, proof: { home: before.home, epoch: before.epoch, id: hobkin.id, createdAt: creation.createdAt } }
     } catch { /* A launch already happened; a failed attestation must not turn it into a failed launch. */ }
@@ -57,9 +57,15 @@ export class SourceUpdaterRecord {
     if (!record) return null
     if (record.seat !== seat || this.checkout(this.repo) !== record.checkout) { this.record = null; return null }
     if (!rows) return null
-    const matches = rows.filter(row => row.id === record.proof.id)
-    if (matches.length !== 1 || matches[0]!.createdAt !== record.proof.createdAt ||
-      this.checkout(matches[0]!.cwd) !== record.checkout) { this.record = null; return null }
+    let matched: HobkinSummary | null = null
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!
+      if (row.id !== record.proof.id) continue
+      if (matched) { this.record = null; return null }
+      matched = row
+    }
+    if (!matched || matched.createdAt !== record.proof.createdAt ||
+      (matched.cwd !== this.repo && this.checkout(matched.cwd) !== record.checkout)) { this.record = null; return null }
     return record.proof
   }
 }

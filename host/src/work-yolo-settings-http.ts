@@ -1,6 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { applyYoloSettings, inspectYoloSettings, isYoloSettingsRequest, type YoloSettingsRequest } from '../../packages/hobkin/src/cli/work/yolo-settings.mjs'
+import { applyYoloSettings, inspectYoloSettings, isYoloSettingsRequest, type YoloScope, type YoloSettingsRequest } from '../../packages/hobkin/src/cli/work/yolo-settings.mjs'
 import type { WorkInspectSeat } from './work-inspect-http.ts'
 
 const MAX_BODY = 24 * 1024
@@ -107,12 +107,16 @@ export function workYoloSettingsHttp(token: string, capture: () => WorkInspectSe
         applyYoloSettings(seat.dataRoot,body,guard)
         const after = inspectYoloSettings(seat.dataRoot,{action:'show',project:body.project})
         if (!sameSeat(seat,capture()) || after.status !== 'read') return refuse(503,'unconfirmed')
-        const scopes = [after.shown.current,...after.shown.peers]
+        const scopesBySlug = new Map<string | undefined, YoloScope>()
+        for (const scope of [after.shown.current, ...after.shown.peers]) {
+          const slug = scope.project?.slug
+          if (!scopesBySlug.has(slug)) scopesBySlug.set(slug, scope)
+        }
         if (!observed.diff.every(row=>{
-          const scope = scopes.find(s=>s.project?.slug === row.project?.slug)
+          const scope = scopesBySlug.get(row.project?.slug)
           if (!scope || scope.eligible === false) return false
           const actual = observed.field === 'switch' ? {on:scope.on,effectiveOn:scope.effectiveOn} : {value:scope.rules?.[observed.field],override:scope.overrides?.includes(observed.field)}
-          return hash(actual) === hash(row.after)
+          return JSON.stringify(actual) === JSON.stringify(row.after)
         })) return refuse(503,'unconfirmed')
         return reply(200,{...receipt,status:'applied',version:generation,...details,shown:after.shown})
       } catch { return refuse(rejected ? 409 : 503, rejected ?? 'unconfirmed') }

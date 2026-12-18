@@ -57,9 +57,9 @@ const record = (value: unknown): Record<string, unknown> | null =>
 
 function spread(values: number[]): Spread {
   if (!values.length) return null
-  const sorted = values.toSorted((left, right) => left - right)
-  const at = (share: number) => sorted[Math.max(0, Math.ceil(share * sorted.length) - 1)]!
-  return { median: at(0.5), p90: at(0.9), count: sorted.length }
+  values.sort((left, right) => left - right)
+  const at = (share: number) => values[Math.max(0, Math.ceil(share * values.length) - 1)]!
+  return { median: at(0.5), p90: at(0.9), count: values.length }
 }
 
 interface Turn {
@@ -102,19 +102,23 @@ function turnOf(event: Record<string, unknown>, shown: Record<string, unknown> |
 }
 
 const label = (value: unknown, fallback: string) => (typeof value === 'string' && value ? value : fallback)
-const place = (order: string[], value: string) => (order.includes(value) ? order.indexOf(value) : order.length)
+const place = (order: readonly string[], value: string) => {
+  const index = order.indexOf(value)
+  return index === -1 ? order.length : index
+}
 
 export function summarizeFirstWord(events: readonly unknown[]): FirstWordSummary {
   const shown = new Map<string, Record<string, unknown>>()
-  for (const event of events) {
-    const fact = record(event)
-    if (fact?.type === 'turn_shown' && typeof fact.id === 'string') shown.set(fact.id, fact)
-  }
   const prompts = new Map<string, Record<string, unknown>>()
   for (const event of events) {
     const fact = record(event)
-    const parts = fact?.type === 'turn_prompt' && typeof fact.id === 'string' ? record(fact.parts) : null
-    if (parts) prompts.set(fact!.id as string, parts)
+    if (!fact || typeof fact.id !== 'string') continue
+    if (fact.type === 'turn_shown') {
+      shown.set(fact.id, fact)
+    } else if (fact.type === 'turn_prompt') {
+      const parts = record(fact.parts)
+      if (parts) prompts.set(fact.id, parts)
+    }
   }
   const after = { turns: 0, parts: {} as Record<string, number>, nothing: 0 }
   let before: Record<string, unknown> | undefined
@@ -155,13 +159,35 @@ export function summarizeFirstWord(events: readonly unknown[]): FirstWordSummary
       || place(ENGINES, left.engine) - place(ENGINES, right.engine)
       || left.model.localeCompare(right.model))
     .map(({ kind, engine, model, turns }): FirstWordRow => {
-      const column = (name: Exclude<keyof Turn, 'uncached'>) => spread(turns.flatMap((turn) => (turn[name] === undefined ? [] : [turn[name]])))
-      const judged = turns.filter((turn) => turn.uncached !== undefined)
+      const wait: number[] = []
+      const boot: number[] = []
+      const request: number[] = []
+      const think: number[] = []
+      const text: number[] = []
+      const arrived: number[] = []
+      const shownCol: number[] = []
+      const afterText: number[] = []
+      let uncachedTurns = 0
+      let uncachedOf = 0
+      for (const turn of turns) {
+        wait.push(turn.wait)
+        if (turn.boot !== undefined) boot.push(turn.boot)
+        if (turn.request !== undefined) request.push(turn.request)
+        if (turn.think !== undefined) think.push(turn.think)
+        if (turn.text !== undefined) text.push(turn.text)
+        if (turn.arrived !== undefined) arrived.push(turn.arrived)
+        if (turn.shown !== undefined) shownCol.push(turn.shown)
+        if (turn.afterText !== undefined) afterText.push(turn.afterText)
+        if (turn.uncached !== undefined) {
+          uncachedOf++
+          if (turn.uncached) uncachedTurns++
+        }
+      }
       return {
         kind, engine, model, turns: turns.length,
-        wait: column('wait'), boot: column('boot'), request: column('request'), think: column('think'), text: column('text'),
-        arrived: column('arrived'), shown: column('shown'), afterText: column('afterText'),
-        uncached: { turns: judged.filter((turn) => turn.uncached).length, of: judged.length },
+        wait: spread(wait), boot: spread(boot), request: spread(request), think: spread(think), text: spread(text),
+        arrived: spread(arrived), shown: spread(shownCol), afterText: spread(afterText),
+        uncached: { turns: uncachedTurns, of: uncachedOf },
       }
     })
   times.sort()

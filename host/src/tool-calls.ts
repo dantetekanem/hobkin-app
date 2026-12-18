@@ -36,6 +36,9 @@ type Phase = 'started' | 'ended'
  */
 export class ToolCallWatcher {
   private readonly phases = new Map<string, Phase>()
+  private readonly runPhases = new Map<string, Map<string, Phase>>()
+  private readonly seenEntries = new Map<string, readonly ActivityEntry[]>()
+  private lastJobs: JobActivity | undefined = undefined
   private looked = false
   private readonly skipFirstLook: boolean
   private readonly emit: (call: ToolCall) => void
@@ -68,33 +71,67 @@ export class ToolCallWatcher {
   activity(jobs: JobActivity | undefined): void {
     const first = !this.looked
     this.looked = true
-    const present = new Set<string>()
-    for (const [agent, entries] of Object.entries(jobs ?? {})) {
-      if (agent === MAIN_AGENT || !Array.isArray(entries)) continue
-      for (const entry of entries) {
+    if (!first && jobs === this.lastJobs) return
+    this.lastJobs = jobs
+    if (!jobs) {
+      if (this.runPhases.size) {
+        this.runPhases.clear()
+        this.seenEntries.clear()
+      }
+      return
+    }
+    let hasRunKey = false
+    for (const agent in jobs) {
+      if (agent === MAIN_AGENT || !Object.hasOwn(jobs, agent)) continue
+      const entries = jobs[agent]
+      if (!Array.isArray(entries)) continue
+      hasRunKey = true
+      if (!first && this.seenEntries.get(agent) === entries) continue
+      this.seenEntries.set(agent, entries)
+      let agentPhases = this.runPhases.get(agent)
+      if (!agentPhases) {
+        agentPhases = new Map<string, Phase>()
+        this.runPhases.set(agent, agentPhases)
+      }
+      let present: Set<string> | null = agentPhases.size > 0 ? new Set<string>() : null
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i]
         if (entry?.kind !== 'tool' || typeof entry.id !== 'string') continue
-        const key = `${agent}\0${entry.id}`
-        present.add(key)
-        this.see(agent, entry, key, first && this.skipFirstLook)
+        present?.add(entry.id)
+        this.see(agent, entry, agentPhases, first && this.skipFirstLook)
+      }
+      if (present) {
+        for (const id of agentPhases.keys()) if (!present.has(id)) agentPhases.delete(id)
       }
     }
-    // A run that has gone from the snapshot, or an entry its feed let go, is forgotten.
-    for (const key of this.phases.keys()) if (!key.startsWith(`${MAIN_AGENT}\0`) && !present.has(key)) this.phases.delete(key)
+    if (!hasRunKey) {
+      if (this.runPhases.size) {
+        this.runPhases.clear()
+        this.seenEntries.clear()
+      }
+      return
+    }
+    // A run that has gone from the snapshot is forgotten.
+    for (const agent of this.runPhases.keys()) {
+      if (!Object.hasOwn(jobs, agent) || !Array.isArray(jobs[agent])) {
+        this.runPhases.delete(agent)
+        this.seenEntries.delete(agent)
+      }
+    }
   }
 
-  private see(agent: string, entry: ActivityEntry, key: string, history: boolean): void {
-    const id = entry.id.replace(/^tool:/, '')
-    const phase = this.phases.get(key)
-    const ended = entry.state === 'completed' || entry.state === 'failed'
+  private see(agent: string, entry: ActivityEntry, agentPhases: Map<string, Phase>, history: boolean): void {
+    const phase = agentPhases.get(entry.id)
     if (phase === 'ended') return
+    const ended = entry.state === 'completed' || entry.state === 'failed'
     if (ended) {
-      this.phases.set(key, 'ended')
-      if (!history) this.emit(this.callOf(agent, id, entry, entry.state as 'completed' | 'failed'))
+      agentPhases.set(entry.id, 'ended')
+      if (!history) this.emit(this.callOf(agent, entry.id.startsWith('tool:') ? entry.id.slice(5) : entry.id, entry, entry.state as 'completed' | 'failed'))
       return
     }
     if (phase === 'started') return
-    this.phases.set(key, 'started')
-    this.emit(this.callOf(agent, id, entry, 'running'))
+    agentPhases.set(entry.id, 'started')
+    this.emit(this.callOf(agent, entry.id.startsWith('tool:') ? entry.id.slice(5) : entry.id, entry, 'running'))
   }
 
   private callOf(agent: string, id: string, entry: ActivityEntry, state: ToolCall['state']): ToolCall {

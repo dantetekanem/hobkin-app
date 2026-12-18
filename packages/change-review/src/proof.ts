@@ -121,7 +121,8 @@ function railsRunbook(cwd: string): Runbook | null {
 }
 
 function rspecRunbook(cwd: string): Runbook | null {
-  if (!isFolder(join(cwd, 'spec')) || !/\brspec\b/.test(readOr(join(cwd, 'Gemfile')) + readOr(join(cwd, 'Gemfile.lock')))) return null
+  if (!isFolder(join(cwd, 'spec'))) return null
+  if (!/\brspec\b/.test(readOr(join(cwd, 'Gemfile'))) && !/\brspec\b/.test(readOr(join(cwd, 'Gemfile.lock')))) return null
   return runbook(['bundle', 'exec', 'rspec'], ['_spec.rb'], 'a spec folder with rspec in the Gemfile')
 }
 
@@ -153,12 +154,40 @@ function packageRunbook(cwd: string): Runbook | null {
     if (!node) return null
     return runbook([node, '--test'], SCRIPT_TEST_FILES, 'the test script in package.json runs node --test', { runner: 'node' })
   }
-  const vitest = existsSync(bin('vitest')) ? runbook([bin('vitest'), 'run'], SCRIPT_TEST_FILES, 'vitest, from package.json', { runner: 'vitest', lines: vitestGivesLines(cwd) }) : null
-  const jest = existsSync(bin('jest')) ? runbook([bin('jest'), '--runTestsByPath'], SCRIPT_TEST_FILES, 'jest, from package.json') : null
-  if (/\bvitest\b/.test(script) && vitest) return vitest
-  if (/\bjest\b/.test(script) && jest) return jest
-  if ('vitest' in dependencies && vitest) return vitest
-  if ('jest' in dependencies && jest) return jest
+  let vitestCached: Runbook | null | undefined
+  const getVitest = () => {
+    if (vitestCached === undefined) {
+      vitestCached = existsSync(bin('vitest'))
+        ? runbook([bin('vitest'), 'run'], SCRIPT_TEST_FILES, 'vitest, from package.json', { runner: 'vitest', lines: vitestGivesLines(cwd) })
+        : null
+    }
+    return vitestCached
+  }
+  let jestCached: Runbook | null | undefined
+  const getJest = () => {
+    if (jestCached === undefined) {
+      jestCached = existsSync(bin('jest'))
+        ? runbook([bin('jest'), '--runTestsByPath'], SCRIPT_TEST_FILES, 'jest, from package.json')
+        : null
+    }
+    return jestCached
+  }
+  if (/\bvitest\b/.test(script)) {
+    const book = getVitest()
+    if (book) return book
+  }
+  if (/\bjest\b/.test(script)) {
+    const book = getJest()
+    if (book) return book
+  }
+  if ('vitest' in dependencies) {
+    const book = getVitest()
+    if (book) return book
+  }
+  if ('jest' in dependencies) {
+    const book = getJest()
+    if (book) return book
+  }
   return null
 }
 
@@ -329,15 +358,34 @@ function importsFile(text: string | null, path: string): boolean {
   return new RegExp(`['"](?:[^'"\\n]*/)?${escape(name)}(?:/index)?(?:\\.[cm]?[jt]sx?)?['"]`).test(text)
 }
 
+const RELATIVE_IMPORT = /(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*)['"](\.[^'"\n]+)['"]/g
+const withoutScriptEnding = (path: string) => path.replace(/\.[cm]?[jt]sx?$/, '').replace(/\/index$/, '')
+
+/** Normalized repository-root paths of all relative imports in a script test file. */
+export function resolvedRelativeImports(text: string | null, testPath: string): ReadonlySet<string> {
+  const resolved = new Set<string>()
+  if (text === null) return resolved
+  const baseDir = dirname(testPath)
+  for (const match of text.matchAll(RELATIVE_IMPORT)) {
+    resolved.add(withoutScriptEnding(resolve('/', baseDir, match[1]!)))
+  }
+  return resolved
+}
+
 /* Relative imports can be resolved without guessing an alias or matching another file's basename. */
 function importsSource(text: string | null, testPath: string, sourcePath: string): boolean {
   if (text === null) return false
-  const withoutEnding = (path: string) => path.replace(/\.[cm]?[jt]sx?$/, '').replace(/\/index$/, '')
-  const source = withoutEnding(resolve('/', sourcePath))
-  for (const match of text.matchAll(/(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*)['"](\.[^'"\n]+)['"]/g)) {
-    if (withoutEnding(resolve('/', dirname(testPath), match[1]!)) === source) return true
-  }
-  return false
+  return resolvedRelativeImports(text, testPath).has(withoutScriptEnding(resolve('/', sourcePath)))
+}
+
+/** Optional pre-built read-only indices and caches scoped to one pre-proof candidate discovery pass. */
+export interface CandidateIndex {
+  anchorById?: ReadonlyMap<string, Scan['anchors'][number]>
+  anchorByPathSymbol?: ReadonlyMap<string, Scan['anchors'][number]>
+  changedTestSet?: ReadonlySet<string>
+  linkHolds?: (testPath: string, lifecycle: boolean, nodePath: string) => boolean | Promise<boolean>
+  relativeImportsOf?: (testPath: string, text: string | null) => ReadonlySet<string>
+  normalizedSourcePath?: (sourcePath: string) => string
 }
 
 /**
@@ -362,6 +410,7 @@ export async function candidateTests({
   isLifecycleTest,
   exists,
   read,
+  index,
 }: {
   node: Pick<ReviewNode, 'id' | 'symbol' | 'path'>
   scan: Pick<Scan, 'anchors'>
@@ -370,31 +419,59 @@ export async function candidateTests({
   exists: (path: string) => boolean | Promise<boolean>
   /** A test file's text in the checkout, or null. */
   read: (path: string) => string | null | Promise<string | null>
+  index?: CandidateIndex
 }): Promise<TestCandidate[]> {
   const reasons = new Map<string, string[]>()
   const firstFound = new Map<string, NonNullable<TestCandidate['found']>>()
+  const lifecycleCache = new Map<string, boolean>()
+  const isLifecycle = (path: string) => {
+    let cached = lifecycleCache.get(path)
+    if (cached === undefined) {
+      cached = isLifecycleTest(path)
+      lifecycleCache.set(path, cached)
+    }
+    return cached
+  }
   const add = (path: string, why: string, found: NonNullable<TestCandidate['found']>) => {
     if (path === node.path) return
-    const said = reasons.get(path) ?? []
-    if (!said.includes(why)) reasons.set(path, [...said, why])
+    const said = reasons.get(path)
+    if (said) {
+      if (!said.includes(why)) said.push(why)
+    } else {
+      reasons.set(path, [why])
+    }
     if (!firstFound.has(path)) firstFound.set(path, found)
   }
-  const anchor = scan.anchors.find((item) => item.id === node.id) ?? scan.anchors.find((item) => item.path === node.path && item.symbol === node.symbol)
+  const anchor = index?.anchorById
+    ? (index.anchorById.get(node.id) ?? index.anchorByPathSymbol?.get(`${node.path}\0${node.symbol}`))
+    : (scan.anchors.find((item) => item.id === node.id) ?? scan.anchors.find((item) => item.path === node.path && item.symbol === node.symbol))
   // The scan links tests by name; a link holds as `scanLinkHolds` says.
   const linked = new Set<string>()
   for (const test of anchor?.tests ?? []) {
     if (linked.size === MOST_LINKED_TESTS && !linked.has(test.path)) break
-    if (!(await scanLinkHolds({ path: test.path, lifecycle: isLifecycleTest(test.path), text: () => read(test.path) }, node.path))) continue
+    const lifecycle = isLifecycle(test.path)
+    const holds = index?.linkHolds
+      ? await index.linkHolds(test.path, lifecycle, node.path)
+      : await scanLinkHolds({ path: test.path, lifecycle, text: () => read(test.path) }, node.path)
+    if (!holds) continue
     linked.add(test.path)
     add(test.path, `the scan links it to ${node.symbol}`, 'scan')
   }
   const name = shortName(node.symbol)
   const named = asWord(name)
+  const isScriptNode = SCRIPT_FILES.includes(extname(node.path))
+  const normalizedNode = isScriptNode
+    ? (index?.normalizedSourcePath?.(node.path) ?? withoutScriptEnding(resolve('/', node.path)))
+    : ''
   let affinity = 0
   for (const path of changedTestPaths) {
     const text = await read(path)
     if (text !== null && named.test(text)) add(path, `this diff changed it and it names ${name}`, 'diff')
-    else if (affinity < MOST_LINKED_TESTS && SCRIPT_FILES.includes(extname(node.path)) && importsSource(text, path, node.path)) {
+    else if (
+      affinity < MOST_LINKED_TESTS &&
+      isScriptNode &&
+      (index?.relativeImportsOf ? index.relativeImportsOf(path, text).has(normalizedNode) : importsSource(text, path, node.path))
+    ) {
       // Public-entry tests need not spell an internal callee. Imports select candidates only;
       // the mutation run, never the filename or import, determines what they observe.
       add(path, `this diff changed it and it imports ${node.path}`, 'diff')
@@ -403,10 +480,10 @@ export async function candidateTests({
   }
   for (const path of conventionNames(node.path)) add(path, `named after ${node.path}`, 'convention')
 
-  const changed = new Set(changedTestPaths)
+  const changed = index?.changedTestSet ?? new Set(changedTestPaths)
   const candidates: TestCandidate[] = []
   for (const [path, why] of reasons) {
-    if (await exists(path)) candidates.push({ path, why: why.join('; '), lifecycle: isLifecycleTest(path), changed: changed.has(path), found: firstFound.get(path)! })
+    if (await exists(path)) candidates.push({ path, why: why.join('; '), lifecycle: isLifecycle(path), changed: changed.has(path), found: firstFound.get(path)! })
   }
   return candidates
 }
@@ -771,9 +848,9 @@ export function bunScriptsParse(loader: ScriptLoader, texts: readonly string[]):
   }
 }
 
-async function scriptsParse(loader: ScriptLoader, texts: string[]): Promise<boolean[] | null> {
+async function scriptsParse(loader: ScriptLoader, texts: string[], resolvedNode?: string | null): Promise<boolean[] | null> {
   if (loader === 'jsx' || loader === 'tsx') return bunScriptsParse(loader, texts)
-  const node = proofNode()
+  const node = resolvedNode === undefined ? proofNode() : resolvedNode ?? undefined
   if (node) {
     const run = await runProgram(node, ['--experimental-vm-modules', '--no-warnings', '-e', SCRIPT_CHECK], {
       cwd: tmpdir(),
@@ -795,12 +872,50 @@ async function scriptsParse(loader: ScriptLoader, texts: string[]): Promise<bool
 
 async function rubyParses(texts: string[]): Promise<boolean[] | null> {
   const answers: boolean[] = []
-  for (const text of texts) {
-    const run = await runProgram('ruby', ['-c'], { cwd: tmpdir(), timeoutMs: CHECK_TIMEOUT_MS, input: text })
+  for (let i = 0; i < texts.length; i += 1) {
+    const run = await runProgram('ruby', ['-c'], { cwd: tmpdir(), timeoutMs: CHECK_TIMEOUT_MS, input: texts[i]! })
     if (!run.started || run.timedOut) return null
-    answers.push(run.code === 0)
+    const ok = run.code === 0
+    answers.push(ok)
+    if (i === 0 && !ok && texts.length > 1) {
+      while (answers.length < texts.length) answers.push(false)
+      return answers
+    }
   }
   return answers
+}
+
+/** Per-proof-run parse checker caching verified original-file parse verdicts and the resolved Node binary path. */
+function makeCachedParseCheck(): ParseCheck {
+  const originalParses = new Map<string, boolean>()
+  let resolvedNode: string | null | undefined
+  const getNode = () => {
+    if (resolvedNode === undefined) resolvedNode = proofNode() ?? null
+    return resolvedNode
+  }
+  return async (path, original, changed, language) => {
+    const ending = endingOf(path, language)
+    if (ending !== '.rb' && !(ending in SCRIPT_LOADERS)) return `nothing here can check that ${path} still parses.`
+    const key = `${ending}\0${original}`
+    const cachedOrig = originalParses.get(key)
+    if (cachedOrig !== undefined) {
+      if (!cachedOrig) return `${path} does not parse here as it is, so a changed copy cannot be checked.`
+      const verdict = ending === '.rb'
+        ? await rubyParses([changed])
+        : await scriptsParse(SCRIPT_LOADERS[ending]!, [changed], getNode())
+      if (!verdict) return `nothing here can check that ${path} still parses.`
+      if (!verdict[0]) return `the changed ${path} would not parse.`
+      return null
+    }
+    const verdict = ending === '.rb'
+      ? await rubyParses([original, changed])
+      : await scriptsParse(SCRIPT_LOADERS[ending]!, [original, changed], getNode())
+    if (!verdict) return `nothing here can check that ${path} still parses.`
+    originalParses.set(key, verdict[0]!)
+    if (!verdict[0]) return `${path} does not parse here as it is, so a changed copy cannot be checked.`
+    if (!verdict[1]) return `the changed ${path} would not parse.`
+    return null
+  }
 }
 
 /** The parse check this package has: JavaScript and TypeScript through trusted node or Bun's syntax-only transpiler, Ruby through `ruby -c`. */
@@ -962,8 +1077,12 @@ export function doublesIn(text: string, path: string, symbol: string, nodePath: 
 
 // ───────────────────────── Running tests ─────────────────────────
 
-/** A run that started, with each case's own result when its runner gave them. */
-type Started = Extract<ProgramRun, { started: true }> & { cases: Receipt[] }
+/** A run that started, with each case's own result and once-computed setup/outcome classification. */
+type Started = Extract<ProgramRun, { started: true }> & {
+  cases: Receipt[]
+  setupError: string | null
+  evidence: ReturnType<typeof runOutcome>
+}
 /** How a test file did in a run. `not-run`: the runner found no test to run in it. */
 type Outcome = 'passed' | 'failed' | 'timed-out' | 'not-run'
 /** How each file did, and for the files whose command could not start, why. */
@@ -1036,22 +1155,19 @@ export function couldNotStart(output: string, code: number | null): string | nul
   return null
 }
 
-const evidenceOf = (run: Started) => runOutcome(run, couldNotStart(run.tail, run.code))
-
 function outcomeOf(run: Started): Outcome {
   if (run.timedOut) return 'timed-out'
-  const outcome = evidenceOf(run)
-  return outcome === 'passed' || outcome === 'failed' ? outcome : 'not-run'
+  return run.evidence === 'passed' || run.evidence === 'failed' ? run.evidence : 'not-run'
 }
 
 /** Why a run that failed no file tells nothing of how its files did, or null when its tests ran. */
 function notRunOf(run: Started): string | null {
   if (run.aborted) return 'the proof was stopped.'
   if (run.timedOut) return 'the test command timed out.'
-  switch (evidenceOf(run)) {
+  switch (run.evidence) {
     case 'not-run': return 'the test runner found no test to run.'
     case 'skipped': return 'the test runner reported only skipped cases.'
-    case 'setup-failed': return `the test command could not start here (${couldNotStart(run.tail, run.code)}).`
+    case 'setup-failed': return `the test command could not start here (${run.setupError}).`
     case 'inconclusive': return 'the command did not report a verified test result.'
     default: return null
   }
@@ -1076,7 +1192,7 @@ export function failuresIn(output: string, files: readonly string[]): { path: st
 }
 
 /** The files a run records as failed: none when it passed, was stopped, or ran no test. */
-const failedIn = (run: Started, files: readonly string[]): string[] => (evidenceOf(run) === 'failed' ? [...files] : [])
+const failedIn = (run: Started, files: readonly string[]): string[] => (run.evidence === 'failed' ? [...files] : [])
 
 /** The tests run as the repository runs them, quietly, and not as children of whatever runner started this proof. */
 function testEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
@@ -1150,7 +1266,10 @@ async function start(command: Command, files: readonly string[]): Promise<Starte
       maxBytes: 1024 * 1024,
     })
     if (!run.started) return { stopped: `${program} could not start: ${run.reason}` }
-    return { ...run, cases: casesOf(command, files, run, reporting) }
+    const cases = casesOf(command, files, run, reporting)
+    const setupError = couldNotStart(run.tail, run.code)
+    const evidence = runOutcome({ ...run, cases }, setupError)
+    return { ...run, cases, setupError, evidence }
   } finally {
     if (folder) rmSync(folder, { recursive: true, force: true })
   }
@@ -1160,12 +1279,13 @@ async function start(command: Command, files: readonly string[]): Promise<Starte
 export function bunCases(output: string, files: readonly string[], cwd: string): NonNullable<TestRun['cases']> {
   if (files.length !== 1 || output.length > 1024 * 1024 || !/^bun test v\d+\./.test(output)) return []
   const path = files[0]!
+  const target = resolve(cwd, path)
   let own = false
   const found = new Map<string, NonNullable<TestRun['cases']>[number]>()
   const duplicate = new Set<string>()
   for (const line of output.split('\n')) {
     if (line.endsWith(':') && !line.startsWith('(')) {
-      own = resolve(cwd, line.slice(0, -1)) === resolve(cwd, path)
+      own = resolve(cwd, line.slice(0, -1)) === target
       continue
     }
     if (!own) continue
@@ -1185,7 +1305,7 @@ function testRunOf(command: Command, files: readonly string[], kind: TestRun['ki
   const why = notRun ?? (failed.length ? null : notRunOf(run))
   const { cases } = run
   return {
-    outcome: notRun ? 'inconclusive' : evidenceOf(run),
+    outcome: notRun ? 'inconclusive' : run.evidence,
     ...(cases.length ? { cases } : {}),
     command: commandLine([...command.book.command, ...files]),
     tests: [...files],
@@ -1208,8 +1328,17 @@ function testRunOf(command: Command, files: readonly string[], kind: TestRun['ki
 async function runFiles(runner: Runner, files: readonly string[], kind: TestRun['kind'], node?: string): Promise<Ran> {
   const outcomes = new Map<string, Outcome>()
   const unstarted = new Map<string, string>()
+  const byCommand = new Map<Command, string[]>()
+  for (const file of files) {
+    const owner = runner.commands.find((each) => accepts(each.book, file))
+    if (!owner) continue
+    const list = byCommand.get(owner)
+    if (list) list.push(file)
+    else byCommand.set(owner, [file])
+  }
   for (const command of runner.commands) {
-    const mine = files.filter((file) => runner.commands.find((each) => accepts(each.book, file)) === command)
+    const mine = byCommand.get(command)
+    if (!mine?.length) continue
     const ran = await runCommand(command, mine, kind, node)
     if ('stopped' in ran) return ran
     for (const [file, outcome] of ran.outcomes) outcomes.set(file, outcome)
@@ -1234,7 +1363,7 @@ async function runCommand(command: Command, files: readonly string[], kind: Test
   if ('stopped' in first) return first
   // Before anything is changed, a command that dies while starting ran no test and failed none: its files did not
   // run, and that is said, so no unit is told its tests fail.
-  const unstarted = !first.aborted && !first.timedOut ? couldNotStart(first.tail, first.code) : null
+  const unstarted = !first.aborted && !first.timedOut ? first.setupError : null
   if (unstarted) {
     command.record(testRunOf(command, files, kind, node, first, []))
     const why = `the test command could not start here (${unstarted}).`
@@ -1331,14 +1460,15 @@ const settled = (value: Proof, evidence: string): NodeProof => ({ value, evidenc
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** Why the checkout is not the change exactly as committed, or, when it is, the full id of its head. */
-async function refusalOf(repo: GitRepo, cwd: string, head: string): Promise<{ refused: string } | { head: string }> {
+async function refusalOf(repo: GitRepo, cwd: string, head: string): Promise<{ refused: string } | { head: string; realCwd: string }> {
   try {
     const top = await repo.top()
-    if (realpathSync(cwd) !== realpathSync(top)) return { refused: `the proof runs from the repository's top folder (${top}), not from ${cwd}.` }
+    const realCwd = realpathSync(cwd)
+    if (realCwd !== realpathSync(top)) return { refused: `the proof runs from the repository's top folder (${top}), not from ${cwd}.` }
     const [at, wanted] = await Promise.all([repo.head(), repo.resolve(head)])
     if (!wanted || at !== wanted) return { refused: `the checkout is at ${at}, not at the head of the change (${head}).` }
     if (!(await repo.clean())) return { refused: 'the checkout has uncommitted changes, so its tests would not run the change as committed.' }
-    return { head: wanted }
+    return { head: wanted, realCwd }
   } catch (error) {
     return { refused: `${cwd} is not a git checkout that can be read: ${message(error)}` }
   }
@@ -1399,7 +1529,8 @@ export async function runProof(request: ProofRequest): Promise<ProofResult> {
 }
 
 async function proveInCheckout(request: ProofRequest, scratch: string[]): Promise<ProofResult> {
-  const { cwd, nodes, candidates, runbook, diffs, doublePatterns, signal, onRun, parses = checkParses } = request
+  const { cwd, nodes, candidates, runbook, diffs, doublePatterns, signal, onRun } = request
+  const parses = request.parses ?? makeCachedParseCheck()
   const books: Runbook[] = !runbook ? [] : 'command' in runbook ? [runbook] : [...runbook]
   const repo = gitRepo(cwd)
   const runs: TestRun[] = []
@@ -1442,8 +1573,15 @@ async function proveInCheckout(request: ProofRequest, scratch: string[]): Promis
   if (books.length === 0) return refuse("no way to run this repository's tests was found.")
   const checked = await refusalOf(repo, cwd, request.head)
   if ('refused' in checked) return refuse(checked.refused)
+  const realCwdPrefix = checked.realCwd + sep
+  const diffByPath = new Map<string, FileDiff>()
+  for (const diff of diffs) if (!diffByPath.has(diff.path)) diffByPath.set(diff.path, diff)
+  const singletonBaselineByPath = new Map<string, TestRun>()
   const record = (run: TestRun) => {
     runs.push(run)
+    if (run.kind === 'baseline' && run.tests.length === 1 && !singletonBaselineByPath.has(run.tests[0]!)) {
+      singletonBaselineByPath.set(run.tests[0]!, run)
+    }
     onRun?.(run)
   }
   const commands = books.map((book): Command => ({ cwd, book, env: testEnv(book.env), timeoutMs: request.timeoutMs ?? book.timeoutMs, signal, record }))
@@ -1454,8 +1592,9 @@ async function proveInCheckout(request: ProofRequest, scratch: string[]): Promis
   // The change's own tests run at head whether a node picked them or not: a test is shown passing only where it ran.
   const picked = plans.flatMap((plan) => ('tests' in plan ? plan.tests.map((test) => test.path) : []))
   const referenced = (request.referenceTests ?? []).filter((path) => {
+    if (isAbsolute(path) || path.startsWith('-') || !isTestFile(path) || !takes(books, path)) return false
     const file = resolve(cwd, path)
-    return !isAbsolute(path) && !path.startsWith('-') && isTestFile(path) && takes(books, path) && existsSync(file) && lstatSync(file).isFile() && realpathSync(file).startsWith(realpathSync(cwd) + sep)
+    return Boolean(lstatSync(file, { throwIfNoEntry: false })?.isFile()) && realpathSync(file).startsWith(realCwdPrefix)
   })
   const atHeadFiles = [...new Set([...picked, ...ownTests.filter((path) => takes(books, path)), ...referenced])]
   // A file CI ran and passed at this commit is not run at head again (spec 098). The probes still run under it, so
@@ -1513,7 +1652,7 @@ async function proveInCheckout(request: ProofRequest, scratch: string[]): Promis
       const failed = plan.tests.filter((test) => atHead.get(test.path) === 'failed')
       let undone: Undone | null = null
       if (node.change !== 'added' && failed.length) {
-        const ran = await runUndone({ runner, repo, head: checked.head, node, diffs, parses }, failed)
+        const ran = await runUndone({ runner, repo, head: checked.head, realCwdPrefix, node, diffByPath, parses }, failed)
         if ('stopped' in ran) {
           stopped = ran.stopped
           answers[node.id] = unknown(`tests were cut short: ${ran.stopped}`)
@@ -1533,7 +1672,7 @@ async function proveInCheckout(request: ProofRequest, scratch: string[]): Promis
       const said = [
         fails,
         ...notRun.map(path => {
-          const run = runs.find(run => run.kind === 'baseline' && run.tests.length === 1 && run.tests[0] === path)
+          const run = singletonBaselineByPath.get(path)
           return `${path}: ${run?.not_run?.replace(/\.$/, '') ?? run?.outcome ?? 'no verified result'}`
         }),
         cannotStart.length ? `${listed(cannotStart)} did not run: ${unstarted.get(cannotStart[0]!)!.replace(/\.$/, '')}` : '',
@@ -1541,7 +1680,7 @@ async function proveInCheckout(request: ProofRequest, scratch: string[]): Promis
       answers[node.id] = unknown(`${said.filter(Boolean).join('; ')}.`)
       continue
     }
-    const proved = await proveNode({ runner, repo, head: checked.head, node, passing, diffs, doublePatterns, parses })
+    const proved = await proveNode({ runner, repo, head: checked.head, realCwdPrefix, node, passing, diffByPath, doublePatterns, parses })
     if ('stopped' in proved) {
       stopped = proved.stopped
       answers[node.id] = unknown(`tests were cut short: ${proved.stopped}`)
@@ -1561,9 +1700,16 @@ interface Mutating {
   runner: Runner
   repo: GitRepo
   head: string
+  realCwdPrefix: string
   node: ProofNode
-  diffs: readonly FileDiff[]
+  diffByPath: ReadonlyMap<string, FileDiff>
   parses: ParseCheck
+}
+
+interface CheckedSource {
+  file: string
+  original: Buffer
+  text: string
 }
 
 interface Mutated {
@@ -1575,12 +1721,11 @@ interface Mutated {
   runWith: (mutated: string, tests: readonly TestCandidate[], kind: TestRun['kind']) => Promise<Ran>
 }
 
-/** A node's file ready to be changed and put back: read, mutated and checked to still parse. `why` when it cannot be. */
-async function mutate({ runner, repo, head, node, diffs, parses }: Mutating, mutation: 'probe' | 'revert'): Promise<Mutated | { why: string; parseUnavailable?: boolean }> {
-  const file = resolve(runner.cwd, node.path)
+function readSourceForMutation(cwd: string, realCwdPrefix: string, node: ProofNode): CheckedSource | { why: string } {
+  const file = resolve(cwd, node.path)
   try {
     // Written only where it is: a plain file, inside the checkout even once every link on the way is followed.
-    if (!lstatSync(file).isFile() || !realpathSync(file).startsWith(realpathSync(runner.cwd) + sep)) {
+    if (!lstatSync(file).isFile() || !realpathSync(file).startsWith(realCwdPrefix)) {
       return { why: `${node.path} is not a plain file inside the checkout.` }
     }
   } catch {
@@ -1590,7 +1735,19 @@ async function mutate({ runner, repo, head, node, diffs, parses }: Mutating, mut
   const text = original.toString('utf8')
   // Decoding anything else would change more bytes than the mutation does.
   if (!Buffer.from(text, 'utf8').equals(original)) return { why: `${node.path} is not plain UTF-8 text, so it is not rewritten.` }
-  const changed = mutation === 'probe' ? probeNode(text, node) : revertNode(text, node.lines, diffs.find((diff) => diff.path === node.path))
+  return { file, original, text }
+}
+
+/** A node's file ready to be changed and put back: read, mutated and checked to still parse. `why` when it cannot be. */
+async function mutate(
+  { runner, repo, head, realCwdPrefix, node, diffByPath, parses }: Mutating,
+  mutation: 'probe' | 'revert',
+  preloaded?: CheckedSource,
+): Promise<Mutated | { why: string; parseUnavailable?: boolean }> {
+  const loaded = preloaded ?? readSourceForMutation(runner.cwd, realCwdPrefix, node)
+  if ('why' in loaded) return loaded
+  const { file, original, text } = loaded
+  const changed = mutation === 'probe' ? probeNode(text, node) : revertNode(text, node.lines, diffByPath.get(node.path))
   if ('why' in changed) return changed
   const unsafe = await parses(node.path, text, changed.text, node.language)
   if (unsafe) return { why: unsafe, parseUnavailable: true }
@@ -1632,9 +1789,10 @@ async function proveNode({
   runner,
   repo,
   head,
+  realCwdPrefix,
   node,
   passing,
-  diffs,
+  diffByPath,
   doublePatterns,
   parses,
 }: Mutating & {
@@ -1642,12 +1800,13 @@ async function proveNode({
   doublePatterns: readonly string[]
 }): Promise<{ answer: NodeProof } | { stopped: string }> {
   let mutation: 'probe' | 'revert' = node.change === 'added' ? 'probe' : 'revert'
-  const context = { runner, repo, head, node, diffs, parses }
-  let made = await mutate(context, mutation)
+  const context: Mutating = { runner, repo, head, realCwdPrefix, node, diffByPath, parses }
+  const loaded = readSourceForMutation(runner.cwd, realCwdPrefix, node)
+  let made: Mutated | { why: string; parseUnavailable?: boolean } = 'why' in loaded ? loaded : await mutate(context, mutation, loaded)
   let fallback: string | undefined
-  if ('why' in made && mutation === 'revert') {
+  if ('why' in made && !('why' in loaded) && mutation === 'revert') {
     const reason = made.why
-    const thrown = await mutate(context, 'probe')
+    const thrown = await mutate(context, 'probe', loaded)
     if (!('why' in thrown)) {
       made = thrown
       mutation = 'probe'

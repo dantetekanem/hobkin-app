@@ -29,15 +29,18 @@ const groupOf = entry => {
 };
 
 /** A project's rows sit together, in the order its first row came, so the most urgent row stays on top. */
-const byProject = entries => {
-  const projects = [...new Set(entries.map(({ slug }) => slug))];
-  return projects.flatMap(slug => entries.filter(entry => entry.slug === slug));
-};
+const byProject = entries => [...Map.groupBy(entries, ({ slug }) => slug).values()].flat();
 
 /** Finished work to approve, in the groups one yes can finish. Each keeps the order it is given within a project, and an empty group is left out. */
-export const approvalGroups = entries => GROUPS
-  .map(name => ({ name, rows: byProject(entries.filter(entry => groupOf(entry) === name)) }))
-  .filter(({ rows }) => rows.length);
+export function approvalGroups(entries) {
+  const buckets = { merge: [], refresh: [], needs: [] };
+  for (const entry of entries) buckets[groupOf(entry)].push(entry);
+  const out = [];
+  for (const name of GROUPS) {
+    if (buckets[name].length) out.push({ name, rows: byProject(buckets[name]) });
+  }
+  return out;
+}
 
 /** How a row lands: a branch behind its base after an agent refreshes it, a PR on its host, and any other branch on this machine. */
 export function landingWay({ behind, pr }) {

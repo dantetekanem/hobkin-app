@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readVersioned } from './file-version.mjs';
 
 /**
  * The user's day (075-chief-of-staff), as the morning-brief and meetings routines write it when they read the calendar. No poller or run of its
@@ -32,17 +33,34 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const record = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const text = value => (typeof value === 'string' && value.trim() ? value.trim() : null);
 
+const validZones = new Map();
+const dateFormatters = new Map();
+
 function zoneOrNull(timeZone) {
   if (!text(timeZone)) return null;
+  if (validZones.has(timeZone)) return validZones.get(timeZone);
+  let resolved = null;
   try {
     new Intl.DateTimeFormat('en', { timeZone }).format();
-    return timeZone;
+    resolved = timeZone;
   } catch {
-    return null;
+    resolved = null;
   }
+  if (validZones.size >= 64) validZones.delete(validZones.keys().next().value);
+  validZones.set(timeZone, resolved);
+  return resolved;
 }
 
-const dateIn = (timeZone, time) => new Date(time).toLocaleDateString('en-CA', timeZone ? { timeZone } : {});
+function dateIn(timeZone, time) {
+  const key = timeZone ?? '';
+  let formatter = dateFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-CA', timeZone ? { timeZone } : {});
+    if (dateFormatters.size >= 64) dateFormatters.delete(dateFormatters.keys().next().value);
+    dateFormatters.set(key, formatter);
+  }
+  return formatter.format(time);
+}
 
 /** A start before its end, both readable, as written; anything else is no span. */
 function span(value) {
@@ -58,30 +76,40 @@ const spans = (values, shape) => (Array.isArray(values) ? values : []).flatMap(v
   return read ? [shape(read, value)] : [];
 });
 
+const cachedDays = new Map();
+
+function readDayRecord(root) {
+  const file = dayPath(root);
+  return readVersioned(cachedDays, file, () => {
+    let raw;
+    try {
+      raw = JSON.parse(readFileSync(file, 'utf8'));
+    } catch {
+      return null;
+    }
+    if (!record(raw) || !DATE.test(raw.date ?? '')) return null;
+    const timezone = zoneOrNull(raw.timezone);
+    return {
+      date: raw.date,
+      timezone,
+      workDay: raw.workDay !== false,
+      hours: span(raw.hours),
+      events: spans(raw.events, (read, event) => ({ ...read, withOthers: event.withOthers === true })),
+      gaps: spans(raw.gaps, read => read),
+      source: text(raw.source),
+      writtenAt: text(raw.writtenAt),
+    };
+  }, 16);
+}
+
 /**
  * Today's day, or null when there is none: no file, one that cannot be read, or one written for another date in its own time zone. A file an
  * older routine wrote still reads, with defaults for what it lacks. A time zone that does not work is judged in the machine's own.
  */
 export function readDay(root, now = Date.now()) {
-  let raw;
-  try {
-    raw = JSON.parse(readFileSync(dayPath(root), 'utf8'));
-  } catch {
-    return null;
-  }
-  if (!record(raw) || !DATE.test(raw.date ?? '')) return null;
-  const timezone = zoneOrNull(raw.timezone);
-  if (raw.date !== dateIn(timezone, now)) return null;
-  return {
-    date: raw.date,
-    timezone,
-    workDay: raw.workDay !== false,
-    hours: span(raw.hours),
-    events: spans(raw.events, (read, event) => ({ ...read, withOthers: event.withOthers === true })),
-    gaps: spans(raw.gaps, read => read),
-    source: text(raw.source),
-    writtenAt: text(raw.writtenAt),
-  };
+  const day = readDayRecord(root);
+  if (!day || day.date !== dateIn(day.timezone, now)) return null;
+  return day;
 }
 
 /** Minutes the events take, overlaps counted once, inside `hours` when the day has them. */

@@ -10,10 +10,11 @@
  * then says, in a line, the way a request takes to it, or how far the scan looked without finding one.
  */
 import type { Capture } from './capture.ts'
-import { hashLines, splitLines } from './lines.ts'
+import type { ChangeRange } from './diff.ts'
+import { hashLines } from './lines.ts'
 import { cleanProse, count, isSafePath, listed } from './prose.ts'
 import { HOST_TEXT_LIMIT, PROSE_LIMIT, TITLE_LIMIT, type EdgeKind, type ReviewEntry, type ReviewFile, type ReviewLifecycle, type ReviewNode } from './types.ts'
-import { blockAt, declarationsOf } from './units.ts'
+import { blockAt, declarationsOf, unitSource, type UnitSource } from './units.ts'
 
 /** A definition, as 1-based first and last line in a file, where the scan read it. */
 export interface VicinityDefinition {
@@ -146,6 +147,7 @@ interface Spot {
   path: string
   fileId: string
   text: string
+  parsed: UnitSource
   startLine: number
   endLine: number
 }
@@ -168,15 +170,44 @@ const sameText = (text: string) => text.trim().replace(/\s+/g, ' ')
 export async function addVicinity(vicinity: Vicinity, graph: VicinityGraph): Promise<string[]> {
   const { capture, nodes } = graph
   const fileByPath = new Map(capture.files.map((file) => [file.path, file]))
+  const addedChangesByFileId = new Map<string, ChangeRange[]>()
+  for (const change of capture.changes) {
+    if (change.side !== 'added') continue
+    let list = addedChangesByFileId.get(change.fileId)
+    if (!list) {
+      list = []
+      addedChangesByFileId.set(change.fileId, list)
+    }
+    list.push(change)
+  }
+  const codeNodesByFileId = new Map<string, ReviewNode[]>()
+  for (const node of nodes) {
+    if (node.kind !== 'code') continue
+    const seenFiles = new Set<string>()
+    for (const anchor of node.anchors) {
+      if (anchor.side !== 'added' || seenFiles.has(anchor.fileId)) continue
+      seenFiles.add(anchor.fileId)
+      let list = codeNodesByFileId.get(anchor.fileId)
+      if (!list) {
+        list = []
+        codeNodesByFileId.set(anchor.fileId, list)
+      }
+      list.push(node)
+    }
+  }
+
   const touches = (path: string, startLine: number, endLine: number) => {
     const file = fileByPath.get(path)
-    return file != null && capture.changes.some((change) => change.fileId === file.id && change.side === 'added' && change.startLine <= endLine && startLine <= change.endLine)
+    const fileChanges = file ? addedChangesByFileId.get(file.id) : undefined
+    return fileChanges != null && fileChanges.some((change) => change.startLine <= endLine && startLine <= change.endLine)
   }
   /** The changed node that holds a line at head. */
   const holder = (path: string, line: number) => {
     const file = fileByPath.get(path)
     if (!file) return undefined
-    return nodes.find((node) => node.kind === 'code' && node.anchors.some((anchor) => anchor.fileId === file.id && anchor.side === 'added' && anchor.startLine <= line && line <= anchor.endLine))
+    const fileNodes = codeNodesByFileId.get(file.id)
+    if (!fileNodes) return undefined
+    return fileNodes.find((node) => node.anchors.some((anchor) => anchor.fileId === file.id && anchor.side === 'added' && anchor.startLine <= line && line <= anchor.endLine))
   }
   const read = new Map<string, Promise<string | null>>()
   const textOf = (path: string): Promise<string | null> => {
@@ -187,7 +218,16 @@ export async function addVicinity(vicinity: Vicinity, graph: VicinityGraph): Pro
     if (!read.has(path)) read.set(path, graph.readHead(path))
     return read.get(path)!
   }
-  const spotIn = (path: string, text: string, startLine: number, endLine: number): Spot => ({ path, fileId: fileByPath.get(path)?.id ?? path, text, startLine, endLine })
+  const parsedByPath = new Map<string, UnitSource>()
+  const parsedOf = (path: string, text: string): UnitSource => {
+    let parsed = parsedByPath.get(path)
+    if (!parsed) {
+      parsed = unitSource(text)
+      parsedByPath.set(path, parsed)
+    }
+    return parsed
+  }
+  const spotIn = (path: string, text: string, parsed: UnitSource, startLine: number, endLine: number): Spot => ({ path, fileId: fileByPath.get(path)?.id ?? path, text, parsed, startLine, endLine })
 
   /**
    * The definition at head: by its name, nearest where the scan saw it; a statement by the words it starts with; a
@@ -197,32 +237,47 @@ export async function addVicinity(vicinity: Vicinity, graph: VicinityGraph): Pro
     if (!isSafePath(definition.path) || !(definition.startLine >= 1 && definition.endLine >= definition.startLine)) return null
     const text = await textOf(definition.path)
     if (text == null) return null
-    const source = splitLines(text)
+    const parsed = parsedOf(definition.path, text)
+    const source = parsed.lines
     if (line != null) {
-      const found = source.flatMap((entry, index) => (sameText(entry) === sameText(line) && sameText(line) ? [index + 1] : []))
-      if (found.length === 0) return null
-      const at = found.reduce((best, next) => (Math.abs(next - definition.startLine) < Math.abs(best - definition.startLine) ? next : best))
-      return spotIn(definition.path, text, at, Math.min(source.length, at + (definition.endLine - definition.startLine)))
+      const wantedLine = sameText(line)
+      if (!wantedLine) return null
+      let at = -1
+      let bestDist = Infinity
+      for (let index = 0; index < source.length; index += 1) {
+        if (sameText(source[index]!) !== wantedLine) continue
+        const candidate = index + 1
+        const dist = Math.abs(candidate - definition.startLine)
+        if (dist < bestDist) {
+          bestDist = dist
+          at = candidate
+        }
+      }
+      if (at === -1) return null
+      return spotIn(definition.path, text, parsed, at, Math.min(source.length, at + (definition.endLine - definition.startLine)))
     }
     if (TEMPLATE.test(definition.path) && definition.startLine === 1) {
       const last = source.findLastIndex((entry) => entry.trim() !== '') + 1
-      return last >= 1 ? spotIn(definition.path, text, 1, last) : null
+      return last >= 1 ? spotIn(definition.path, text, parsed, 1, last) : null
     }
     const symbol = definition.symbol.trim().replace(/\s+/g, ' ')
     const name = declaredName(symbol)
-    let found = IDENTIFIER.test(name) ? declarationsOf(text, name) : []
+    let found = IDENTIFIER.test(name) ? declarationsOf(parsed, name) : []
     if (found.length === 0 && symbol) {
-      found = source.flatMap((entry, index) => (entry.trim().replace(/\s+/g, ' ').startsWith(symbol) ? [blockAt(text, index + 1)!] : []))
+      for (let index = 0; index < source.length; index += 1) {
+        if (source[index]!.trim().replace(/\s+/g, ' ').startsWith(symbol)) {
+          found.push(blockAt(parsed, index + 1)!)
+        }
+      }
     }
     if (found.length === 0) return null
     const nearest = found.reduce((best, next) => (Math.abs(next.startLine - definition.startLine) < Math.abs(best.startLine - definition.startLine) ? next : best))
-    return spotIn(definition.path, text, nearest.startLine, nearest.endLine)
+    return spotIn(definition.path, text, parsed, nearest.startLine, nearest.endLine)
   }
 
   /** The line of a call to `name` inside a range at head, nearest the one the scan saw, or null when there is none. */
-  const callIn = (text: string, startLine: number, endLine: number, name: string, wanted: number): number | null => {
+  const callIn = (source: readonly string[], startLine: number, endLine: number, name: string, wanted: number): number | null => {
     const calls = new RegExp(`(^|[^\\w$])${escaped(name)}([^\\w$!?]|$)`)
-    const source = splitLines(text)
     let best: number | null = null
     for (let line = startLine; line <= Math.min(endLine, source.length); line += 1) {
       if (calls.test(source[line - 1]!) && (best == null || Math.abs(line - wanted) < Math.abs(best - wanted))) best = line
@@ -235,6 +290,16 @@ export async function addVicinity(vicinity: Vicinity, graph: VicinityGraph): Pro
   const left = new Map<string, 'missing' | 'limit'>()
   /** The called-by wires drawn, from the node nearer the change to the one further out. */
   const outward = new Map<string, string[]>()
+  const addOutward = (fromId: string, toId: string): boolean => {
+    let list = outward.get(fromId)
+    if (list) {
+      if (list.includes(toId)) return false
+      list.push(toId)
+    } else {
+      outward.set(fromId, [toId])
+    }
+    return true
+  }
   /** The nodes that are a door a request comes in by: a route, a config line, a line of package.json. */
   const doors = new Set<string>()
   /** What the way in at a node goes by, as the scan named it at the call: a handler's key, an event, an element and its prop. */
@@ -263,19 +328,20 @@ export async function addVicinity(vicinity: Vicinity, graph: VicinityGraph): Pro
     // The call itself, at this commit: inside the caller for a caller, on the changed line for a callee. A route, a
     // config line or a render by convention has no call to find: its place at head is all there is to check.
     let line: number | null
-    let where: { text: string; startLine: number; endLine: number } | null
+    let where: { lines: readonly string[]; startLine: number; endLine: number } | null
     if (link.direction === 'caller' && (link.call.routes != null || link.call.renders === 'convention')) {
       line = spot.startLine
-      where = spot
+      where = { lines: spot.parsed.lines, startLine: spot.startLine, endLine: spot.endLine }
     } else if (link.direction === 'caller') {
-      line = callIn(spot.text, spot.startLine, spot.endLine, link.call.name, spot.startLine + (link.call.line - link.other.startLine))
-      where = spot
+      line = callIn(spot.parsed.lines, spot.startLine, spot.endLine, link.call.name, spot.startLine + (link.call.line - link.other.startLine))
+      where = { lines: spot.parsed.lines, startLine: spot.startLine, endLine: spot.endLine }
     } else {
       const path = 'changed' in link.near ? link.near.changed.path : near.subtitle
       const text = path ? await textOf(path) : null
       const holding = near.anchors.find((anchor) => anchor.side === 'added' && anchor.startLine <= link.call.line && link.call.line <= anchor.endLine)
-      line = text != null && holding ? callIn(text, link.call.line, link.call.line, link.call.name, link.call.line) : null
-      where = text != null && holding ? { text, startLine: holding.startLine, endLine: holding.endLine } : null
+      const parsedNear = path && text != null && holding ? parsedOf(path, text) : null
+      line = parsedNear ? callIn(parsedNear.lines, link.call.line, link.call.line, link.call.name, link.call.line) : null
+      where = parsedNear && holding ? { lines: parsedNear.lines, startLine: holding.startLine, endLine: holding.endLine } : null
     }
     if (line == null || !where) {
       if (!known) left.set(key, 'missing')
@@ -313,8 +379,8 @@ export async function addVicinity(vicinity: Vicinity, graph: VicinityGraph): Pro
       left.delete(key)
     }
     const guard = link.call.guards?.at(-1)
-    const shownGuard = guard && sliceText(where.text, where.startLine, where.endLine).includes(guard.text) ? guard : undefined
-    if (link.direction === 'caller' && far.id !== near.id && !(outward.get(near.id) ?? []).includes(far.id)) outward.set(near.id, [...(outward.get(near.id) ?? []), far.id])
+    const shownGuard = guard && sliceLines(where.lines, where.startLine, where.endLine).includes(guard.text) ? guard : undefined
+    if (link.direction === 'caller' && far.id !== near.id) addOutward(near.id, far.id)
     graph.wire(link.direction === 'callee' ? 'calls' : 'called-by', near.id, far.id, wireLabel(link, line, shownGuard))
   }
 
@@ -329,8 +395,7 @@ export async function addVicinity(vicinity: Vicinity, graph: VicinityGraph): Pro
 
   /** A changed caller: the change calls itself on its way in, so it is wired as the call it is, and walked as a way in. */
   function changedCaller(caller: ReviewNode, near: ReviewNode, link: VicinityLink, line: number) {
-    if (caller.id === near.id || caller.kind !== 'code' || (outward.get(near.id) ?? []).includes(caller.id)) return
-    outward.set(near.id, [...(outward.get(near.id) ?? []), caller.id])
+    if (caller.id === near.id || caller.kind !== 'code' || !addOutward(near.id, caller.id)) return
     graph.wire('calls', caller.id, near.id, cleanProse(`line ${line}${link.proven ? '' : ', found by name'}`, PROSE_LIMIT.label))
   }
 
@@ -338,12 +403,12 @@ export async function addVicinity(vicinity: Vicinity, graph: VicinityGraph): Pro
     const anchor = node.anchors.find((entry) => entry.side === 'added')
     const path = node.subtitle
     const text = anchor && path ? await textOf(path) : null
-    return anchor && path && text != null ? { path, fileId: anchor.fileId, text, startLine: anchor.startLine, endLine: anchor.endLine } : null
+    return anchor && path && text != null ? { path, fileId: anchor.fileId, text, parsed: parsedOf(path, text), startLine: anchor.startLine, endLine: anchor.endLine } : null
   }
 }
 
-function sliceText(text: string, startLine: number, endLine: number): string {
-  return splitLines(text).slice(startLine - 1, endLine).join('\n')
+function sliceLines(lines: readonly string[], startLine: number, endLine: number): string {
+  return lines.slice(startLine - 1, endLine).join('\n')
 }
 
 /** A route's verbs and path, as the scan read them, when they are what a route can be. */
@@ -370,7 +435,7 @@ function contextNode(id: string, link: VicinityLink, spot: Spot): ReviewNode {
     summary: cleanProse(entry && door ? doorWords(entry, spot, link.other.symbol, link.call.name) : `${roleWords(link)}${entry ? ` ${entryWords(entry, link.named ?? link.other.symbol)}` : ''}`, PROSE_LIMIT.summary),
     lifecycle: { role: link.direction, hops: link.hops },
     ...(entry ? { entry } : {}),
-    anchors: [{ fileId: spot.fileId, side: 'added', startLine: spot.startLine, endLine: spot.endLine, hash: hashLines(spot.text, spot.startLine, spot.endLine) }],
+    anchors: [{ fileId: spot.fileId, side: 'added', startLine: spot.startLine, endLine: spot.endLine, hash: hashLines(spot.parsed.slice, spot.startLine, spot.endLine) }],
     position: { x: 0, y: 0 },
   }
 }

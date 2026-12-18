@@ -1,6 +1,7 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicJson } from './config.mjs';
+import { readVersioned } from './file-version.mjs';
 import { resolveDataRoot } from './migration/admission.mjs';
 
 const MAX_LENGTH = 120;
@@ -15,19 +16,24 @@ const fields = { name: 'name', call: 'callMe', email: 'email', computer: 'comput
 const keeps = (key, value) => typeof value === 'string' && (key !== 'computer' || COMPUTERS.includes(value));
 
 const profilePath = root => join(root, 'profile.json');
+const profileCache = new Map();
 
 /** Who the user told setup they are. A broken file is not worth failing a start or a check over. */
 export function readProfile(root) {
-  try {
-    const stat = lstatSync(profilePath(root));
-    if (!stat.isFile() || stat.size > MAX_FILE_BYTES) return {};
+  const file = profilePath(root);
+  const cached = readVersioned(profileCache, file, () => {
+    try {
+      const stat = lstatSync(file);
+      if (!stat.isFile() || stat.size > MAX_FILE_BYTES) return {};
 
-    const saved = JSON.parse(readFileSync(profilePath(root), 'utf8'));
-    const known = Object.values(fields).filter(key => keeps(key, saved?.[key]));
-    return Object.fromEntries(known.map(key => [key, saved[key]]));
-  } catch {
-    return {};
-  }
+      const saved = JSON.parse(readFileSync(file, 'utf8'));
+      const known = Object.values(fields).filter(key => keeps(key, saved?.[key]));
+      return Object.fromEntries(known.map(key => [key, saved[key]]));
+    } catch {
+      return {};
+    }
+  }, 64);
+  return { ...cached };
 }
 
 function validated(field, value) {

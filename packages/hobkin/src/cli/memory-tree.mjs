@@ -94,6 +94,55 @@ function loadRoutineNodes(root, { includePrivate = false, now = Date.now() } = {
   return nodes.sort((a, b) => b.lastAt.localeCompare(a.lastAt) || a.id.localeCompare(b.id));
 }
 
+function buildRoutineTree(root, { includePrivate = false, now = Date.now() } = {}) {
+  const routines = loadRoutineNodes(root, { includePrivate, now });
+  const hotRoutineCutoff = now - HOT_ROUTINE_DAYS * DAY_MS;
+  const hotRoutines = [];
+  const routineBranches = {};
+  for (const node of routines) {
+    if (hotRoutines.length < 8 && (node.hotCount > 0 || (node.lastAt && Date.parse(node.lastAt) >= hotRoutineCutoff) || node.hasDream)) {
+      const { bundle: _b, ...rest } = node;
+      hotRoutines.push(rest);
+    }
+    if (!routineBranches[node.category]) routineBranches[node.category] = [];
+    routineBranches[node.category].push({
+      id: node.id,
+      title: node.title,
+      private: node.private,
+      hasDream: node.hasDream,
+      hasWarm: node.hasWarm,
+      hotCount: node.hotCount,
+      lastAt: node.lastAt,
+      headline: node.headline,
+    });
+  }
+  return { hotRoutines, routineBranches, totalRoutines: routines.length };
+}
+
+function groupMemoryBranches(memories) {
+  const byKind = new Map();
+  for (const memory of memories) {
+    let list = byKind.get(memory.kind);
+    if (!list) {
+      list = [];
+      byKind.set(memory.kind, list);
+    }
+    list.push(memory);
+  }
+  const memoryBranches = {};
+  for (const kind of MEMORY_KINDS) {
+    const items = byKind.get(kind);
+    if (items?.length) {
+      memoryBranches[kind] = {
+        label: KIND_LABELS[kind] ?? kind,
+        count: items.length,
+        names: items.slice(0, 8).map(m => m.name),
+      };
+    }
+  }
+  return memoryBranches;
+}
+
 /** Builds the live structured Hot Memory Tree (hot now + memory branches + routine category branches). */
 export function buildMemoryTree(root, { private: includePrivate = false, now = Date.now() } = {}) {
   let memories = [];
@@ -133,48 +182,18 @@ export function buildMemoryTree(root, { private: includePrivate = false, now = D
       activation: Number(activation.toFixed(2)),
     }));
 
-  const routines = loadRoutineNodes(root, { includePrivate, now });
-  const hotRoutineCutoff = now - HOT_ROUTINE_DAYS * DAY_MS;
-  const hotRoutines = routines
-    .filter(node => node.hotCount > 0 || (node.lastAt && Date.parse(node.lastAt) >= hotRoutineCutoff) || node.hasDream)
-    .slice(0, 8);
-
-  const memoryBranches = {};
-  for (const kind of MEMORY_KINDS) {
-    const items = memories.filter(m => m.kind === kind);
-    if (items.length) {
-      memoryBranches[kind] = {
-        label: KIND_LABELS[kind] ?? kind,
-        count: items.length,
-        names: items.slice(0, 8).map(m => m.name),
-      };
-    }
-  }
-
-  const routineBranches = {};
-  for (const node of routines) {
-    if (!routineBranches[node.category]) routineBranches[node.category] = [];
-    routineBranches[node.category].push({
-      id: node.id,
-      title: node.title,
-      private: node.private,
-      hasDream: node.hasDream,
-      hasWarm: node.hasWarm,
-      hotCount: node.hotCount,
-      lastAt: node.lastAt,
-      headline: node.headline,
-    });
-  }
+  const { hotRoutines, routineBranches, totalRoutines } = buildRoutineTree(root, { includePrivate, now });
+  const memoryBranches = groupMemoryBranches(memories);
 
   return {
     hotNow: {
       memories: hotMemories,
-      routines: hotRoutines.map(({ bundle: _b, ...rest }) => rest),
+      routines: hotRoutines,
     },
     memoryBranches,
     routineBranches,
     totalMemories: memories.length,
-    totalRoutines: routines.length,
+    totalRoutines,
   };
 }
 
@@ -188,8 +207,8 @@ export function formatMemoryTreeSummary(root, {
   now = Date.now(),
   recall = 'hobkin_recall',
 } = {}) {
-  const tree = buildMemoryTree(root, { private: includePrivate, now });
-  if (tree.totalRoutines === 0) return '';
+  const { hotRoutines, routineBranches, totalRoutines } = buildRoutineTree(root, { includePrivate, now });
+  if (totalRoutines === 0) return '';
 
   const drillHint = recall === 'hobkin memory'
     ? 'Drill down with `hobkin memory hot`, `hobkin memory tree <branch>`, or `hobkin memory routine <id>`.'
@@ -198,19 +217,19 @@ export function formatMemoryTreeSummary(root, {
       : '';
 
   const lines = ['## Hot memory & routine tree'];
-  if (tree.hotNow.routines.length) {
-    const top = tree.hotNow.routines
+  if (hotRoutines.length) {
+    const top = hotRoutines
       .slice(0, 6)
       .map(r => `${r.id} (${r.category}${r.private ? ', private' : ''})`)
       .join(', ');
     lines.push(`Hot routines: ${top}`);
   }
-  const branchNames = Object.keys(tree.routineBranches).sort((a, b) => a.localeCompare(b));
+  const branchNames = Object.keys(routineBranches).sort((a, b) => a.localeCompare(b));
   if (branchNames.length) {
     lines.push('Routine branches:');
     for (const branch of branchNames) {
-      const ids = tree.routineBranches[branch].map(r => r.id).join(', ');
-      const candidate = `- ${branch} (${tree.routineBranches[branch].length}): ${ids}`;
+      const ids = routineBranches[branch].map(r => r.id).join(', ');
+      const candidate = `- ${branch} (${routineBranches[branch].length}): ${ids}`;
       if (bytes([...lines, candidate, drillHint].filter(Boolean).join('\n')) > maxBytes) break;
       lines.push(candidate);
     }
@@ -258,24 +277,31 @@ export function formatHotNow(root, { private: includePrivate = false, now = Date
 
 /** Formats a single branch (routine category and/or memory kind) or the full tree overview when `branch` is omitted. */
 export function formatTreeBranch(root, branch, { private: includePrivate = false, now = Date.now() } = {}) {
-  const tree = buildMemoryTree(root, { private: includePrivate, now });
   const target = typeof branch === 'string' ? branch.trim().toLowerCase() : '';
 
   if (!target) {
-    const lines = [`Memory & routine tree (${tree.totalMemories} memories, ${tree.totalRoutines} routines with experience):`];
-    const rBranches = Object.keys(tree.routineBranches).sort();
+    let memories = [];
+    try {
+      memories = readMemories(root, { private: includePrivate, now }).memories.filter(m => !m.past && !m.superseded);
+    } catch {
+      memories = [];
+    }
+    const { routineBranches, totalRoutines } = buildRoutineTree(root, { includePrivate, now });
+    const memoryBranches = groupMemoryBranches(memories);
+    const lines = [`Memory & routine tree (${memories.length} memories, ${totalRoutines} routines with experience):`];
+    const rBranches = Object.keys(routineBranches).sort();
     if (rBranches.length) {
       lines.push('', '### Routine branches');
       for (const name of rBranches) {
-        const items = tree.routineBranches[name];
+        const items = routineBranches[name];
         lines.push(`- ${name} (${items.length}): ${items.map(r => r.id).join(', ')}`);
       }
     }
-    const mBranches = Object.keys(tree.memoryBranches);
+    const mBranches = Object.keys(memoryBranches);
     if (mBranches.length) {
       lines.push('', '### Memory branches');
       for (const kind of mBranches) {
-        const group = tree.memoryBranches[kind];
+        const group = memoryBranches[kind];
         lines.push(`- ${kind} (${group.count}): ${group.names.join(', ')}${group.count > group.names.length ? '…' : ''}`);
       }
     }
@@ -286,25 +312,21 @@ export function formatTreeBranch(root, branch, { private: includePrivate = false
     return `Branch "${target}" is private and not available in this run.`;
   }
 
-  const routines = tree.routineBranches[target] ?? [];
-  let matchingMemories = [];
-  if (MEMORY_KINDS.includes(target)) {
-    try {
-      matchingMemories = readMemories(root, { private: includePrivate, now }).memories.filter(m => !m.past && !m.superseded && m.kind === target);
-    } catch {
-      matchingMemories = [];
-    }
-  } else {
-    try {
-      matchingMemories = readMemories(root, { private: includePrivate, now }).memories
-        .filter(m => !m.past && !m.superseded && `${m.name} ${m.description} ${m.text ?? ''}`.toLowerCase().includes(target));
-    } catch {
-      matchingMemories = [];
-    }
+  const { routineBranches } = buildRoutineTree(root, { includePrivate, now });
+  const routines = routineBranches[target] ?? [];
+  let activeMemories = [];
+  try {
+    activeMemories = readMemories(root, { private: includePrivate, now }).memories.filter(m => !m.past && !m.superseded);
+  } catch {
+    activeMemories = [];
   }
+  const matchingMemories = MEMORY_KINDS.includes(target)
+    ? activeMemories.filter(m => m.kind === target)
+    : activeMemories.filter(m => `${m.name} ${m.description} ${m.text ?? ''}`.toLowerCase().includes(target));
 
   if (!routines.length && !matchingMemories.length) {
-    const known = [...new Set([...Object.keys(tree.routineBranches), ...Object.keys(tree.memoryBranches)])].sort();
+    const memoryBranches = groupMemoryBranches(activeMemories);
+    const known = [...new Set([...Object.keys(routineBranches), ...Object.keys(memoryBranches)])].sort();
     return `No memories or routines found under branch "${target}". Available branches: ${known.join(', ') || 'none'}.`;
   }
 

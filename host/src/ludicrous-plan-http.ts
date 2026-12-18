@@ -13,7 +13,6 @@ const idPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/
 const areaPattern = /^[a-z0-9][a-z0-9-]{0,40}$/
 const controls = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
 const id = (value: string, pattern = idPattern) => typeof value === 'string' && pattern.test(value)
-const unique = (values: string[]) => new Set(values).size === values.length
 
 /** Copy every nested public field explicitly. The plan file's checks, commands and extensions aren't a CLI surface. */
 export function projectPublishedPlan(plan: LudicrousPlan, title = ''): LudicrousPlan | null {
@@ -27,19 +26,19 @@ export function projectPublishedPlan(plan: LudicrousPlan, title = ''): Ludicrous
     if (!id(area, areaPattern) || !words(name) || !Array.isArray(depends) || depends.length > 24 || !depends.every(each => id(each, areaPattern)) || !optionalWords(summary)) throw Error('invalid plan')
     return { id: area, name, depends: [...depends], summary }
   })
-  const areaIds = areas.map(area => area.id)
-  if (!unique(areaIds) || areas.some(area => area.depends.some(each => !areaIds.includes(each)))) return null
+  const areaIdSet = new Set(areas.map(area => area.id))
+  if (areaIdSet.size !== areas.length || areas.some(area => area.depends.some(each => !areaIdSet.has(each)))) return null
   const questions = plan.questions.map(({ id: question, question: text, options, pick, why }) => {
     if (!id(question) || !words(text) || !id(pick) || !optionalWords(why) || !Array.isArray(options) || !options.length || options.length > 64) throw Error('invalid plan')
     const choices = options.map(({ id: option, label }) => {
       if (!id(option) || !words(label)) throw Error('invalid plan')
       return { id: option, label }
     })
-    const ids = choices.map(choice => choice.id)
-    if (!unique(ids) || !ids.includes(pick)) throw Error('invalid plan')
+    const choiceIdSet = new Set(choices.map(choice => choice.id))
+    if (choiceIdSet.size !== choices.length || !choiceIdSet.has(pick)) throw Error('invalid plan')
     return { id: question, question: text, options: choices, pick, why }
   })
-  if (!unique(questions.map(question => question.id))) return null
+  if (new Set(questions.map(question => question.id)).size !== questions.length) return null
   return { areas, questions }
 }
 

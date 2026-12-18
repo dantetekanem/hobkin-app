@@ -15,15 +15,26 @@ function reviewedHead({ reviewedRange, revision, preflight }) {
   return head || revision || preflight?.head;
 }
 
-function gradeIn(file) {
+const MAX_GRADE_CACHE = 2048;
+const gradeCache = new Map();
+
+function gradeIn(file, stamp) {
+  const cached = gradeCache.get(file);
+  if (cached?.stamp === stamp) return cached.found;
   try {
     const { status, grades, ...review } = JSON.parse(readFileSync(file, 'utf8'));
     const { grade, rating, reason = '' } = grades?.merge ?? {};
     const head = reviewedHead(review);
-    if (status !== 'complete' || !grade || !head) return null;
-    return { head, grade, rating, reason: String(reason).slice(0, REASON_LENGTH) };
+    const found = status !== 'complete' || !grade || !head
+      ? null
+      : { head, grade, rating, reason: String(reason).slice(0, REASON_LENGTH) };
+    gradeCache.delete(file);
+    gradeCache.set(file, { stamp, found });
+    if (gradeCache.size > MAX_GRADE_CACHE) gradeCache.delete(gradeCache.keys().next().value);
+    return found;
   } catch {
     // A review still being written, or one from another version, is no grade.
+    gradeCache.delete(file);
     return null;
   }
 }
@@ -41,8 +52,14 @@ export function readReviewGrades({ folder = reviewsFolder(), now = Date.now() } 
       .map(file => join(folder, name, file)));
 
   for (const file of reviews) {
-    const modified = statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
-    const found = modified >= oldest ? gradeIn(file) : null;
+    const stat = statSync(file, { throwIfNoEntry: false, bigint: true });
+    if (!stat) {
+      gradeCache.delete(file);
+      continue;
+    }
+    const modified = Number(stat.mtimeNs) / 1e6;
+    const stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+    const found = modified >= oldest ? gradeIn(file, stamp) : null;
     if (!found) continue;
 
     const { head, ...grade } = found;

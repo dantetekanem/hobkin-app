@@ -82,34 +82,90 @@ export async function readReportCommand(requestedRoot, args, output) {
   }
   const root = resolveDataRoot(requestedRoot);
   const states = reportReadStates(root);
-  const reports = readLocalReportInventory(root).map(({ readState, ...report }) => ({ ...report, read: states.get(report.id) ?? 'unread' }))
-    .filter(report => (!unread || report.read === 'unread')
-      && (!search || String(report.title ?? '').toLowerCase().includes(search))
-      && (routine === undefined || report.scheduleId === routine)
-      && (kind === 'all' || kindOf(report) === kind)
-      && (category === undefined || categoryOf(report) === category)).sort(compareReports);
+  const inventory = readLocalReportInventory(root);
   const narrowed = search || routine || kind !== 'all' || category;
   const empty = narrowed ? 'No reports match the filters.' : unread ? 'No unread reports.' : 'No reports.';
-  if (action === 'list') {
-    output.write(json ? asJson(reports.map(metadata)) : reports.length
-      ? `${reports.map(report => `${oneLine(report.at)}  [${report.read}]  ${oneLine(report.title)}  (${oneLine(report.id)})  [${oneLine(report.scheduleId ?? '—')}; ${kindOf(report)}; ${oneLine(categoryOf(report))}]`).join('\n')}\n`
-      : `${empty}\n`);
+
+  if (action === 'show') {
+    const found = inventory.find(entry => entry.id === id);
+    if (!found) throw Error(`Unknown report ID: ${oneLine(id)}`);
+    const { readState: _readState, ...rest } = found;
+    const report = { ...rest, read: states.get(found.id) ?? 'unread' };
+    // Use the private short file, not a potentially stale short in the saved dashboard. Never ask a model for it.
+    const body = format === 'short' ? readShortReport(root, report.id) : readReport(root, report.id, report.body);
+    if (format === 'short' && !body?.trim()) throw Error(`No stored short version for ${oneLine(report.id)}. Use --full to read the report.`);
+    if (typeof body !== 'string') throw Error(`No stored full text for ${oneLine(report.id)}.`);
+    // Preserve the selected text verbatim in structured output, with only its metadata (not another report version).
+    const { short: cachedShort, ...stored } = report;
+    const result = { ...stored, format, body };
+    output.write(json ? asJson(result) : `${oneLine(report.title)}  [${report.read}; ${format}]\n${oneLine(report.id)}  ${oneLine(report.at)}\n\n${readableBody(body)}${body.endsWith('\n') ? '' : '\n'}`);
     return 0;
   }
 
-  const report = action === 'show' ? reports.find(report => report.id === id) : reports[0];
-  if (!report) {
-    if (action === 'show') throw Error(`Unknown report ID: ${oneLine(id)}`);
-    output.write(json ? asJson(null) : `${empty}\n`);
+  const matchesFilter = (entry, read, entryKind, entryCategory) => (!unread || read === 'unread')
+    && (!search || String(entry.title ?? '').toLowerCase().includes(search))
+    && (routine === undefined || entry.scheduleId === routine)
+    && (kind === 'all' || entryKind === kind)
+    && (category === undefined || entryCategory === category);
+
+  if (action === 'latest') {
+    let best = null;
+    let bestMs = -Infinity;
+    for (const entry of inventory) {
+      const read = states.get(entry.id) ?? 'unread';
+      const entryKind = kindOf(entry);
+      const entryCategory = categoryOf(entry);
+      if (!matchesFilter(entry, read, entryKind, entryCategory)) continue;
+      const atMs = Date.parse(entry.at) || 0;
+      if (!best || atMs > bestMs || (atMs === bestMs && entry.id < best.id)) {
+        const { readState: _readState, ...rest } = entry;
+        best = { ...rest, read };
+        bestMs = atMs;
+      }
+    }
+    if (!best) {
+      output.write(json ? asJson(null) : `${empty}\n`);
+      return 0;
+    }
+    // Use the private short file, not a potentially stale short in the saved dashboard. Never ask a model for it.
+    const body = format === 'short' ? readShortReport(root, best.id) : readReport(root, best.id, best.body);
+    if (format === 'short' && !body?.trim()) throw Error(`No stored short version for ${oneLine(best.id)}. Use --full to read the report.`);
+    if (typeof body !== 'string') throw Error(`No stored full text for ${oneLine(best.id)}.`);
+    // Preserve the selected text verbatim in structured output, with only its metadata (not another report version).
+    const { short: cachedShort, ...stored } = best;
+    const result = { ...stored, format, body };
+    output.write(json ? asJson(result) : `${oneLine(best.title)}  [${best.read}; ${format}]\n${oneLine(best.id)}  ${oneLine(best.at)}\n\n${readableBody(body)}${body.endsWith('\n') ? '' : '\n'}`);
     return 0;
   }
-  // Use the private short file, not a potentially stale short in the saved dashboard. Never ask a model for it.
-  const body = format === 'short' ? readShortReport(root, report.id) : readReport(root, report.id, report.body);
-  if (format === 'short' && !body?.trim()) throw Error(`No stored short version for ${oneLine(report.id)}. Use --full to read the report.`);
-  if (typeof body !== 'string') throw Error(`No stored full text for ${oneLine(report.id)}.`);
-  // Preserve the selected text verbatim in structured output, with only its metadata (not another report version).
-  const { short: cachedShort, ...stored } = report;
-  const result = { ...stored, format, body };
-  output.write(json ? asJson(result) : `${oneLine(report.title)}  [${report.read}; ${format}]\n${oneLine(report.id)}  ${oneLine(report.at)}\n\n${readableBody(body)}${body.endsWith('\n') ? '' : '\n'}`);
+
+  const matched = [];
+  for (const entry of inventory) {
+    const read = states.get(entry.id) ?? 'unread';
+    const entryKind = kindOf(entry);
+    const entryCategory = categoryOf(entry);
+    if (!matchesFilter(entry, read, entryKind, entryCategory)) continue;
+    const { readState: _readState, ...rest } = entry;
+    matched.push({
+      report: { ...rest, read },
+      atMs: Date.parse(entry.at) || 0,
+      kind: entryKind,
+      category: entryCategory,
+    });
+  }
+  matched.sort((a, b) => b.atMs - a.atMs || (a.report.id < b.report.id ? -1 : a.report.id > b.report.id ? 1 : 0));
+  output.write(json
+    ? asJson(matched.map(({ report, kind: entryKind, category: entryCategory }) => ({
+      id: report.id,
+      title: report.title,
+      at: report.at,
+      read: report.read,
+      outcome: report.outcome,
+      scheduleId: report.scheduleId,
+      kind: entryKind,
+      category: entryCategory,
+    })))
+    : matched.length
+      ? `${matched.map(({ report, kind: entryKind, category: entryCategory }) => `${oneLine(report.at)}  [${report.read}]  ${oneLine(report.title)}  (${oneLine(report.id)})  [${oneLine(report.scheduleId ?? '—')}; ${entryKind}; ${oneLine(entryCategory)}]`).join('\n')}\n`
+      : `${empty}\n`);
   return 0;
 }

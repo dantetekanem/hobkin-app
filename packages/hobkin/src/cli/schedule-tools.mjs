@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { Type } from 'typebox';
 import { defineTool } from '@earendil-works/pi-coding-agent';
 import { STOP_ON, WAKE_ON } from './agent-schedules.mjs';
+import { readVersioned } from './file-version.mjs';
 
 /**
  * The tools an agent keeps its own schedules with (056-agent-schedules): `hobkin_schedule` makes one and
@@ -14,7 +16,11 @@ export const SCHEDULE_TOOL = 'hobkin_schedule';
 export const SCHEDULES_TOOL = 'hobkin_schedules';
 export const SCHEDULE_TOOLS = Object.freeze([SCHEDULE_TOOL, SCHEDULES_TOOL]);
 
-const words = name => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), 'utf8').trim();
+const wordsCache = new Map();
+const words = name => {
+  const file = fileURLToPath(new URL(`../prompts/${name}.md`, import.meta.url));
+  return readVersioned(wordsCache, file, () => readFileSync(file, 'utf8').trim(), 8);
+};
 const oneOf = values => Type.Union(values.map(value => Type.Literal(value)));
 
 // Only the types: hobkin checks the bounds, so a schedule past them is refused in hobkin's own words.

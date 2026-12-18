@@ -15,7 +15,12 @@ export function testPaths(nodes: readonly Pick<ReviewNode, 'id' | 'kind'>[], edg
   const leaving = new Map<string, string[]>()
   for (const edge of edges) {
     if (!INWARD.has(edge.kind)) continue
-    leaving.set(edge.from, [...(leaving.get(edge.from) ?? []), edge.to])
+    let list = leaving.get(edge.from)
+    if (!list) {
+      list = []
+      leaving.set(edge.from, list)
+    }
+    list.push(edge.to)
   }
   return nodes
     .filter((node) => node.kind === 'test')

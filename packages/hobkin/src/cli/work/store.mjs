@@ -122,6 +122,11 @@ export function readJson(file, fallback) {
 // reader gets a copy of its own to change, as a parse gave it. A file that is missing or does not parse gives the caller's fallback.
 const parsedJson = new Map();
 const UNREADABLE = Symbol('unreadable');
+export function readFrozenJson(file, fallback) {
+  const value = readVersioned(parsedJson, file, () => readJson(file, UNREADABLE));
+  return value === UNREADABLE ? fallback : value;
+}
+
 export function readKeptJson(file, fallback) {
   const value = readVersioned(parsedJson, file, () => readJson(file, UNREADABLE));
   return value === UNREADABLE ? fallback : copyJson(value);
@@ -146,10 +151,14 @@ const parsedLogs = new Map();
 const parseLog = file => [...readVersioned(parsedLogs, file, () => parseEvents(file))];
 
 // The owner and a run's CLI call can write at once, so these files only ever grow; the last event for an ID wins.
-export function appendEvent(file, event) {
+function appendRaw(file, raw) {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  appendFileSync(file, `${JSON.stringify(event)}\n`, { mode: 0o600 });
+  appendFileSync(file, raw, { mode: 0o600 });
   forgetRead(`records:${file}`);
+}
+
+export function appendEvent(file, event) {
+  appendRaw(file, `${JSON.stringify(event)}\n`);
 }
 
 function fold(events, identify) {
@@ -200,7 +209,7 @@ function readFolded(file, key) {
  * `countedStarts` is what started by itself and spends its priority's runs, as `{ at, priority }`, kept only while its window lasts. `queueNow` is the
  * picks the user said to start now, which go past the worker ceiling.
  */
-export function readMode(root) {
+export function modeFromSaved(raw) {
   const defaults = {
     version: 1, enabled: false, agents: DEFAULT_AGENTS, folder: null, dailyTokens: DEFAULT_DAILY_TOKENS,
     startGapMs: START_GAP_MS, lastDiscoveryAt: null, autoPick: true, queueSkipped: [], queueNext: [], queueNow: [], countedStarts: [],
@@ -208,9 +217,17 @@ export function readMode(root) {
     machinesLook: true,
   };
   // `pool` came from the size of the machine and was saved on any change. Nobody chose it, so it does not carry over.
-  const { pool, ...saved } = readKeptJson(modePath(root), {});
+  const { pool, ...saved } = raw && typeof raw === 'object' ? raw : {};
   if (saved.startGapMs === EARLIER_START_GAP_MS) delete saved.startGapMs;
   return { ...defaults, ...saved };
+}
+
+export function readMode(root) {
+  return modeFromSaved(readKeptJson(modePath(root), {}));
+}
+
+export function readModeFrozen(root) {
+  return modeFromSaved(readFrozenJson(modePath(root), {}));
 }
 
 export function writeMode(root, change) {
@@ -341,8 +358,10 @@ export const putBackInQueue = (root, key) => writeMode(root, { queueSkipped: rea
 /** What only the owner knows, left where a command in another process can read it. */
 /** Runs an older hobkin left going in terminal panes as it closed, for the next one to settle. Nothing writes these now. Taking them empties the list, so each is taken once. */
 export function takeHanded(root) {
-  const runs = readJson(handedPath(root), []);
-  if (runs.length) atomicJson(handedPath(root), []);
+  const file = handedPath(root);
+  if (!lstatSync(file, { throwIfNoEntry: false })) return [];
+  const runs = readKeptJson(file, []);
+  if (runs.length) atomicJson(file, []);
   return runs;
 }
 
@@ -352,7 +371,7 @@ export const writeOwnerView = (root, view) => atomicJson(ownerPath(root), view);
 export function ownerView(root, now = Date.now()) {
   const lock = lstatSync(join(root, 'runtime.lock'), { throwIfNoEntry: false });
   const owner = Boolean(lock) && now - lock.mtimeMs < OWNER_FRESH_MS;
-  return { running: [], ...(owner ? readJson(ownerPath(root), {}) : {}), owner };
+  return { running: [], ...(owner ? readKeptJson(ownerPath(root), {}) : {}), owner };
 }
 
 /** Commands take no lock and cannot reach a run, so they leave a request here and the owner answers it on its next tick. `decline` is the user's no to the run's item. */
@@ -363,11 +382,13 @@ export function requestCancel(root, run, now = Date.now(), { decline = false } =
 
 export const answerCancel = (root, run, now = Date.now()) => appendEvent(cancelsPath(root), { run, answeredAt: new Date(now).toISOString() });
 
+const foldedCancels = new Map();
 export function pendingCancels(root) {
-  const requests = fold(parseLog(cancelsPath(root)), event => event.run);
-  return requests
+  const file = cancelsPath(root);
+  const pending = readVersioned(foldedCancels, file, () => fold(parseEvents(file), event => event.run)
     .filter(request => !request.answeredAt)
-    .map(({ run, decline = false }) => ({ run, decline }));
+    .map(({ run, decline = false }) => ({ run, decline })), 64);
+  return pending.length ? pending.map(entry => ({ ...entry })) : [];
 }
 
 export const localDay = now => new Date(now).toDateString();
@@ -494,15 +515,20 @@ function nextClock(clock, now) {
   return next.getTime();
 }
 
-/** Whether work may start at `now` by the user's hours, and when that next changes. With no hours it is always open. */
-export function workHoursAt(hours, now) {
-  if (!hours) return { open: true, opensAt: null, closesAt: null };
+/** Lightweight check for whether `now` falls within `hours`, without allocating `nextClock` Date objects. */
+export function isWorkHourOpen(hours, now) {
+  if (!hours) return true;
   const clock = new Date(now);
   const minute = clock.getHours() * 60 + clock.getMinutes();
   const from = minuteOfDay(hours.from);
   const to = minuteOfDay(hours.to);
-  const withinOneDay = from < to;
-  const open = withinOneDay ? minute >= from && minute < to : minute >= from || minute < to;
+  return from < to ? minute >= from && minute < to : minute >= from || minute < to;
+}
+
+/** Whether work may start at `now` by the user's hours, and when that next changes. With no hours it is always open. */
+export function workHoursAt(hours, now) {
+  if (!hours) return { open: true, opensAt: null, closesAt: null };
+  const open = isWorkHourOpen(hours, now);
   if (open) return { open, opensAt: null, closesAt: nextClock(hours.to, now) };
   return { open, opensAt: nextClock(hours.from, now), closesAt: null };
 }
@@ -512,10 +538,15 @@ export const nextDiscoveryAt = ({ lastDiscoveryAt }) => (lastDiscoveryAt
 
 const folderNames = value => [value].flat().filter(Boolean).map(folder => basename(String(folder)));
 
+const foldedDiscovery = new Map();
+
 /** The latest discovery: the event that started it, and everything written since. */
 export function readDiscovery(root) {
-  const events = parseLog(discoveryPath(root));
-  return Object.assign({}, ...events.slice(Math.max(0, events.findLastIndex(event => event.startedAt))));
+  const file = discoveryPath(root);
+  return copyJson(readVersioned(foldedDiscovery, file, () => {
+    const events = parseEvents(file);
+    return Object.assign({}, ...events.slice(Math.max(0, events.findLastIndex(event => event.startedAt))));
+  }, 64));
 }
 
 export const recordDiscovery = (root, change) => appendEvent(discoveryPath(root), change);
@@ -546,6 +577,54 @@ export const foldersLeft = ({ rootFolders, finishedFolders = [] }) => (rootFolde
 const usagesIn = entries => entries.flatMap(({ message }) => (message?.role === 'assistant' && message.usage ? [message.usage] : []));
 const freshTokens = usages => usages.reduce((sum, usage) => sum + (usage.input ?? 0) + (usage.cacheWrite ?? 0) + (usage.output ?? 0), 0);
 const cachedTokens = usages => usages.reduce((sum, usage) => sum + (usage.cacheRead ?? 0), 0);
+
+/** First valid JSON object's `id` from a session JSONL file, reading only the leading chunk instead of the whole multi-MB file. */
+export function sessionIdOf(file) {
+  if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return null;
+  let fd;
+  try {
+    fd = openSync(file, 'r');
+  } catch {
+    return null;
+  }
+  const chunk = Buffer.allocUnsafe(4096);
+  let carry = '';
+  let offset = 0;
+  try {
+    for (;;) {
+      const n = readSync(fd, chunk, 0, chunk.length, offset);
+      if (n <= 0) break;
+      offset += n;
+      const combined = carry + chunk.toString('utf8', 0, n);
+      let start = 0;
+      for (;;) {
+        const nl = combined.indexOf('\n', start);
+        if (nl < 0) break;
+        const line = combined.slice(start, nl);
+        start = nl + 1;
+        if (!line) continue;
+        try {
+          const event = JSON.parse(line);
+          if (event && typeof event === 'object') return event.id ?? null;
+        } catch {
+          // Skip invalid leading lines, matching parseLines().
+        }
+      }
+      carry = combined.slice(start);
+    }
+    if (carry) {
+      try {
+        const event = JSON.parse(carry);
+        if (event && typeof event === 'object') return event.id ?? null;
+      } catch {
+        // Ignore invalid trailing line.
+      }
+    }
+    return null;
+  } finally {
+    closeSync(fd);
+  }
+}
 
 /** `tokens` is fresh tokens, the only ones that count against a limit. `cached` is the rest: reads of context a run already sent. */
 export function sessionUsage(file) {
@@ -589,18 +668,24 @@ export function recordTokens(root, { slug, lane, tokens, ...details }, now = Dat
   appendEvent(tokensPath(root), { at: new Date(now).toISOString(), slug, lane, tokens, ...details });
 }
 
-export const tokenEvents = root => parseLog(tokensPath(root));
+export const tokenEventsFrozen = root => readVersioned(parsedLogs, tokensPath(root), () => parseEvents(tokensPath(root)));
+export const tokenEvents = root => [...tokenEventsFrozen(root)];
 
 export function tokensToday(root, now = Date.now()) {
-  return tokenEvents(root)
-    .filter(event => localDay(event.at) === localDay(now))
-    .reduce((sum, event) => sum + event.tokens, 0);
+  const day = localDay(now);
+  let sum = 0;
+  for (const event of tokenEventsFrozen(root)) {
+    if (localDay(event.at) === day) sum += event.tokens;
+  }
+  return sum;
 }
 
 export function tokensLastHour(root, now = Date.now()) {
-  return tokenEvents(root)
-    .filter(event => now - Date.parse(event.at) < HOUR_MS)
-    .reduce((sum, event) => sum + event.tokens, 0);
+  let sum = 0;
+  for (const event of tokenEventsFrozen(root)) {
+    if (now - Date.parse(event.at) < HOUR_MS) sum += event.tokens;
+  }
+  return sum;
 }
 
 export const readProjects = root => readWorkRecords(projectsPath(root), 'slug');
@@ -729,7 +814,7 @@ export function chooseProject(root, reference, level, now = Date.now(), { kind }
 
   const chosenLevel = level ?? project.level;
   appendEvent(projectsPath(root), { ...project, ...(kind ? { kind } : {}), level: chosenLevel, state: 'chosen', at: new Date(now).toISOString() });
-  for (const item of project.first ?? []) fileItem(root, project.slug, item, now);
+  if (project.first?.length) fileManyItems(root, project.slug, project.first, now);
   return readProject(root, project.slug);
 }
 
@@ -762,25 +847,67 @@ export function reopenedCompletionHead(root, slug, id) {
 
 /** `issue` is the GitHub issue the item came from, which only hobkin's own issue actions name. */
 export function fileItem(root, slug, item, now = Date.now()) {
-  const { key, kind, title, brief, urgent = false, impact, effort, reopen, causedBy, issue, spec, goal } = item;
-  assertItem(item);
+  return fileManyItems(root, slug, [item], now)[0];
+}
 
-  const known = readItems(root, slug).find(existing => existing.key === key);
-  if (known && !(closedForGood.includes(known.state) && reopen)) return known;
-
-  const id = known?.id ?? createHash('sha256').update(key).digest('hex').slice(0, 6);
-  const filed = { id, key, kind, title, brief, urgent, state: 'open', attempts: 0, at: new Date(now).toISOString() };
-  const sized = { ...filed, ...(impact ? { impact } : {}), ...(effort ? { effort } : {}), ...(causedBy ? { causedBy } : {}), ...(issue ? { issue } : {}), ...(spec ? { spec } : {}), ...(goal ? { goal } : {}) };
-  appendEvent(paths(root, slug).items, reopen ? { ...sized, reopen } : sized);
-  return readItems(root, slug).find(existing => existing.id === id);
+/** Files multiple items on one project with a single `readItems` scan and one NDJSON append. */
+export function fileManyItems(root, slug, items, now = Date.now()) {
+  for (const item of items) assertItem(item);
+  if (!items.length) return [];
+  const existing = readItems(root, slug);
+  const byKey = new Map();
+  for (const row of existing) {
+    if (row.key && !byKey.has(row.key)) byKey.set(row.key, row);
+  }
+  const at = new Date(now).toISOString();
+  const lines = [];
+  const results = [];
+  for (const item of items) {
+    const { key, kind, title, brief, urgent = false, impact, effort, reopen, causedBy, issue, spec, goal } = item;
+    const known = byKey.get(key);
+    if (known && !(closedForGood.includes(known.state) && reopen)) {
+      results.push(known);
+      continue;
+    }
+    const id = known?.id ?? createHash('sha256').update(key).digest('hex').slice(0, 6);
+    const filed = { id, key, kind, title, brief, urgent, state: 'open', attempts: 0, at };
+    const sized = { ...filed, ...(impact ? { impact } : {}), ...(effort ? { effort } : {}), ...(causedBy ? { causedBy } : {}), ...(issue ? { issue } : {}), ...(spec ? { spec } : {}), ...(goal ? { goal } : {}) };
+    const event = reopen ? { ...sized, reopen } : sized;
+    const raw = JSON.stringify(event);
+    lines.push(`${raw}\n`);
+    const merged = known ? { ...known, ...JSON.parse(raw) } : JSON.parse(raw);
+    byKey.set(key, merged);
+    results.push(merged);
+  }
+  if (lines.length) appendRaw(paths(root, slug).items, lines.join(''));
+  return results;
 }
 
 export function updateItem(root, slug, id, change, now = Date.now()) {
-  if (!readItems(root, slug).some(existing => existing.id === id)) throw Error(`Unknown item: ${id}`);
-  assertSize(change);
-  if (change.grade != null && !grades.includes(change.grade)) throw Error(`grade must be one of: ${grades.join(', ')}`);
-  appendEvent(paths(root, slug).items, { ...change, id, updatedAt: new Date(now).toISOString() });
-  return readItems(root, slug).find(existing => existing.id === id);
+  return updateManyItems(root, slug, [{ id, change }], now)[0];
+}
+
+/** Applies multiple item updates on one project with a single `readItems` scan and one NDJSON append. */
+export function updateManyItems(root, slug, updates, now = Date.now()) {
+  if (!updates.length) return [];
+  const byId = new Map(readItems(root, slug).map(existing => [existing.id, existing]));
+  const updatedAt = new Date(now).toISOString();
+  const prepared = [];
+  for (const { id, change } of updates) {
+    if (!byId.has(id)) throw Error(`Unknown item: ${id}`);
+    assertSize(change);
+    if (change.grade != null && !grades.includes(change.grade)) throw Error(`grade must be one of: ${grades.join(', ')}`);
+    const raw = JSON.stringify({ ...change, id, updatedAt });
+    prepared.push({ id, raw });
+  }
+  appendRaw(paths(root, slug).items, prepared.map(({ raw }) => `${raw}\n`).join(''));
+  const results = [];
+  for (const { id, raw } of prepared) {
+    const merged = { ...byId.get(id), ...JSON.parse(raw) };
+    byId.set(id, merged);
+    results.push(merged);
+  }
+  return results;
 }
 
 /** A review or a fix on work already finished. It brings that work closer to landing, so it goes ahead of making more. */
@@ -800,7 +927,7 @@ export function retryItem(root, slug, id, now = Date.now()) {
 }
 
 /** What became of a change after it landed, one record for each merged item. A CLI call and the owner can write at once, as they can on items. */
-export const readLaunches = (root, slug) => fold(parseLog(paths(root, slug).launches), event => event.item);
+export const readLaunches = (root, slug) => readWorkRecords(paths(root, slug).launches, 'item');
 
 export const recordLaunch = (root, slug, change, now = Date.now()) => appendEvent(paths(root, slug).launches, { ...change, updatedAt: new Date(now).toISOString() });
 
@@ -810,7 +937,7 @@ export const readGuideLog = (root, slug) => parseLog(paths(root, slug).runGuideL
 export const recordGuideLog = (root, slug, line) => appendEvent(paths(root, slug).runGuideLog, line);
 
 /** The user's own word on a pattern, from `hobkin work trust`. The last word on each stands. */
-export const readTrust = root => fold(parseLog(trustPath(root)), event => event.pattern);
+export const readTrust = root => readWorkRecords(trustPath(root), 'pattern');
 
 export const setTrust = (root, pattern, on, now = Date.now()) => appendEvent(trustPath(root), { pattern, on, at: new Date(now).toISOString() });
 
@@ -825,7 +952,7 @@ export function writeState(root, slug, change) {
   atomicJson(paths(root, slug).state, { ...readState(root, slug), ...change });
 }
 
-export function nextLookAt(root, project) {
-  const { lastLensAt } = readState(root, project.slug);
+export function nextLookAt(root, project, state = readState(root, project.slug)) {
+  const { lastLensAt } = state;
   return lastLensAt ? new Date(Date.parse(lastLensAt) + lookEveryHours(project) * HOUR_MS).toISOString() : null;
 }

@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { readVersioned } from './file-version.mjs';
 import { efforts, validateBinding } from './schedules.mjs';
 import { teamControlChannel } from './team-control.mjs';
 import { AGY_APPROVAL_ENV, agyApprovalRelay } from './teams-agy-approval.mjs';
@@ -14,7 +16,7 @@ import { clean, startRpcProcess } from './rpc-process.mjs';
 import { createTurnMetrics } from './turn-metrics.mjs';
 import { googleAiUltraAllowance, isRoutineAttempt, quotaWait, routineAttempt } from './routine-failure.mjs';
 import { quotaSignal } from './quota-signal.mjs';
-import { BRIDGE, serveBridge } from './bridge.mjs';
+import { BRIDGE, serveBridge, serveBridgeParsed } from './bridge.mjs';
 import { ownedParentExtension } from './owned-agent-parent-extension.mjs';
 import { createOwnedAgentSessionTool } from './owned-agent-tool.mjs';
 import { assertPromptBytes, promptByteLimit } from './prompt-bounds.mjs';
@@ -37,7 +39,7 @@ import { cacheNoticeExtension } from './cache-notice-extension.mjs';
 import { loadSkillExtension } from './load-skill-extension.mjs';
 import { skillArguments } from './skills-extension.mjs';
 import { outwardGuardExtension, RUN_KIND_ENV } from './outward-guard-extension.mjs';
-import { integrationEnvironment, isIntegrationCall, serveIntegration } from './integrations.mjs';
+import { integrationEnvironment, serveIntegration, serveIntegrationParsed } from './integrations.mjs';
 import { CONTEXT_EVENT, piCompactionSettings, piContextMeter } from './context-meter.mjs';
 import { BUILD_PULSE_ENV, buildPulseExtension } from './build-pulse-extension.mjs';
 import { nativeBrowserEnabled } from './config.mjs';
@@ -57,7 +59,11 @@ function workPromptOf({ purpose, workPrompt }) {
   return standsInForPurpose ? workPrompt : null;
 }
 const usesTools = purpose => purpose === undefined || purpose === 'compatibility-check' || purpose === 'durable' || purpose === 'voice-companion' || workPurposes.includes(purpose);
-const prompt = name => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), 'utf8');
+const promptCache = new Map();
+const prompt = name => {
+  const file = fileURLToPath(new URL(`../prompts/${name}.md`, import.meta.url));
+  return readVersioned(promptCache, file, () => readFileSync(file, 'utf8'), 32);
+};
 /** What a background check is told, with native browser guidance only when opted in. */
 export const backgroundDirections = ({ nativeBrowser = false } = {}) =>
   applyBrowserPrompt(prompt('background'), 'background', nativeBrowser);
@@ -100,18 +106,19 @@ const agentsStarted = ({ toolName, isError, result }) => {
   const names = (details.spawned ?? []).map(agent => agent.name);
   return details.completionGroup && names.length ? [completionGroup] : names;
 };
-/**
- * A call that reached the host over the run's bridge for one of hobkin's own `op`s, `hobkin_wait`'s (`wait-extension.mjs`)
- * or `hobkin_done`'s (`done-extension.mjs`), or null for any other request.
- */
-const bridgeCall = (placeholder, op) => {
+const MAX_BRIDGE_BYTES = 1048576;
+const SCHEDULE_TOOL_SET = new Set(SCHEDULE_TOOLS);
+const MEMORY_TOOL_SET = new Set(MEMORY_TOOLS);
+const INTEGRATION_OPS = new Set(['integration_tool', 'tool_before', 'tool_after']);
+
+function parseBridgePayload(placeholder) {
+  if (typeof placeholder !== 'string' || Buffer.byteLength(placeholder) > MAX_BRIDGE_BYTES) return null;
   try {
-    const asked = JSON.parse(placeholder);
-    return asked?.op === op ? asked : null;
+    return JSON.parse(placeholder);
   } catch {
     return null;
   }
-};
+}
 /** A launcher's Pi finds its own extensions, so hobkin names none for a run started through it (`namingExtensions`). */
 const launcherFindsExtensions = request => request.launcher !== undefined && request.extensions === undefined;
 /**
@@ -149,24 +156,6 @@ function launcherTools(request) {
   if (!request.launcher || !usesTools(request.purpose) || request.purpose === 'compatibility-check') return [];
   return launcherFilterArgs(outwardRunKind(request), request.launcherExcludeTools);
 }
-/** A call of `hobkin_schedule` or `hobkin_schedules` that reached the host over the run's bridge (`schedule-extension.mjs`). */
-const isScheduleCall = placeholder => {
-  try {
-    const asked = JSON.parse(placeholder);
-    return asked?.op === 'tool' && SCHEDULE_TOOLS.includes(asked.name);
-  } catch {
-    return false;
-  }
-};
-/** A call of one of hobkin's memory tools that reached the host over the run's bridge (`memory-extension.mjs`, 057-shared-memory). */
-const isMemoryCall = placeholder => {
-  try {
-    const asked = JSON.parse(placeholder);
-    return asked?.op === 'tool' && MEMORY_TOOLS.includes(asked.name);
-  } catch {
-    return false;
-  }
-};
 // The extension a run loads for hobkin's memories, by what its request asks: a run reads and suggests, a durable
 // hobkin's turn reads and remembers (057-shared-memory).
 const MEMORY_EXTENSIONS = { run: memoryExtension, keeper: memoryKeeperExtension };
@@ -754,6 +743,8 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
   // The run's own schedules (056-agent-schedules), which hobkin hands it as `{ make, manage, liveUntil }` when it keeps
   // them for this run's agent. Without them a call is refused in plain words.
   const scheduleTools = agentScheduleTools(schedules);
+  let builtMemoryTools;
+  const getMemoryTools = () => (builtMemoryTools ??= memoryTools(memories));
   const schedulesUntil = () => {
     try {
       return schedules?.liveUntil?.() ?? null;
@@ -836,22 +827,22 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     // Ordinary background extension dialogs remain declined. The only approval relay is for an exact native agy writer.
     if (record.type === 'extension_ui_request' && dialogMethods.has(record.method) && !agyApproval.receive(record)) {
       const bridged = record.method === 'input' && record.title === BRIDGE;
-      const wait = bridged ? bridgeCall(record.placeholder, 'wait') : null;
-      const finished = bridged ? bridgeCall(record.placeholder, 'done') : null;
-      const quiet = bridged ? bridgeCall(record.placeholder, 'quiet') : null;
-      if (wait) child.send({ type: 'extension_ui_response', id: record.id, value: JSON.stringify(answerWait(wait)) });
-      else if (finished) child.send({ type: 'extension_ui_response', id: record.id, value: JSON.stringify(answerDone(finished)) });
-      else if (quiet) child.send({ type: 'extension_ui_response', id: record.id, value: JSON.stringify(answerQuiet(quiet)) });
-      else if (bridged && isScheduleCall(record.placeholder)) {
-        void serveBridge(record.placeholder, { tools: scheduleTools }, request.signal).then(reply => child.send({ type: 'extension_ui_response', id: record.id, value: JSON.stringify(reply) })).catch(error => settled.reject(error));
-      } else if (bridged && isMemoryCall(record.placeholder)) {
+      const asked = bridged ? parseBridgePayload(record.placeholder) : null;
+      const op = asked?.op;
+      if (op === 'wait') child.send({ type: 'extension_ui_response', id: record.id, value: JSON.stringify(answerWait(asked)) });
+      else if (op === 'done') child.send({ type: 'extension_ui_response', id: record.id, value: JSON.stringify(answerDone(asked)) });
+      else if (op === 'quiet') child.send({ type: 'extension_ui_response', id: record.id, value: JSON.stringify(answerQuiet(asked)) });
+      else if (op === 'tool' && SCHEDULE_TOOL_SET.has(asked.name)) {
+        void serveBridgeParsed(asked, { tools: scheduleTools }, request.signal).then(reply => child.send({ type: 'extension_ui_response', id: record.id, value: JSON.stringify(reply) })).catch(error => settled.reject(error));
+      } else if (op === 'tool' && MEMORY_TOOL_SET.has(asked.name)) {
         // As the agent hobkin handed this run's memories for, `{ recall, remember | suggest }`; without them a call is refused in plain words.
-        void serveBridge(record.placeholder, { tools: memoryTools(memories) }, request.signal).then(reply => child.send({ type: 'extension_ui_response', id: record.id, value: JSON.stringify(reply) })).catch(error => settled.reject(error));
-      } else if (bridged && integrations?.offer && isIntegrationCall(record.placeholder)) {
+        void serveBridgeParsed(asked, { tools: getMemoryTools() }, request.signal).then(reply => child.send({ type: 'extension_ui_response', id: record.id, value: JSON.stringify(reply) })).catch(error => settled.reject(error));
+      } else if (integrations?.offer && INTEGRATION_OPS.has(op)) {
         // A tool an integration offered this run runs in the host, as the run hobkin knows (065-integration-drops).
-        void serveIntegration(record.placeholder, integrations, request.signal).then(reply => child.send({ type: 'extension_ui_response', id: record.id, value: JSON.stringify(reply) })).catch(error => settled.reject(error));
+        void serveIntegrationParsed(asked, integrations, request.signal).then(reply => child.send({ type: 'extension_ui_response', id: record.id, value: JSON.stringify(reply) })).catch(error => settled.reject(error));
       } else if (bridged && ownedScope) {
-        void serveBridge(record.placeholder, { tools }, request.signal).then(reply => child.send({ type: 'extension_ui_response', id: record.id, value: JSON.stringify(reply) })).catch(error => settled.reject(error));
+        const served = asked !== null ? serveBridgeParsed(asked, { tools }, request.signal) : serveBridge(record.placeholder, { tools }, request.signal);
+        void served.then(reply => child.send({ type: 'extension_ui_response', id: record.id, value: JSON.stringify(reply) })).catch(error => settled.reject(error));
       } else child.send({ type: 'extension_ui_response', id: record.id, cancelled: true });
     }
     if (record.type === 'message_end' && record.message?.role === 'assistant') {

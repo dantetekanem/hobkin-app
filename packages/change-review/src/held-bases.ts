@@ -13,11 +13,14 @@ const ANCESTRY_TIMEOUT_MS = 10_000
  * A base git cannot answer for, such as one never fetched there, is not held.
  */
 export async function heldBases(cwd: string, head: string, checks: HostedChecks | null | undefined): Promise<Set<string>> {
-  const bases = new Set((checks?.ci ?? []).flatMap((job) => (job.mergeBase ? [job.mergeBase] : [])))
+  const bases = [...new Set((checks?.ci ?? []).flatMap((job) => (job.mergeBase ? [job.mergeBase] : [])))]
+  const checked = await Promise.all(
+    bases.map(async (base) => {
+      const run = await runProgram('git', ['merge-base', '--is-ancestor', base, head], { cwd, timeoutMs: ANCESTRY_TIMEOUT_MS, ignoreStdout: true })
+      return run.started && run.code === 0 ? base : null
+    }),
+  )
   const held = new Set<string>()
-  for (const base of bases) {
-    const run = await runProgram('git', ['merge-base', '--is-ancestor', base, head], { cwd, timeoutMs: ANCESTRY_TIMEOUT_MS, ignoreStdout: true })
-    if (run.started && run.code === 0) held.add(base)
-  }
+  for (const base of checked) if (base !== null) held.add(base)
   return held
 }

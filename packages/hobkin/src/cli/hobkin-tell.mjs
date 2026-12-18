@@ -198,12 +198,18 @@ export const takeTellRequests = (root, now = Date.now()) => takeRequests(root, T
 /** `takeTellRequests` for any request folder. */
 export function takeRequests(root, name, now = Date.now()) {
   const taken = [];
-  let folder;
+  const folder = join(root, 'runtime', name);
   let names;
   try {
-    folder = requestFolder(root, name);
     names = readdirSync(folder);
-  } catch {
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      try {
+        requestFolder(root, name);
+      } catch {
+        // Unwritable root still returns no requests.
+      }
+    }
     return taken;
   }
   for (const name of names) {

@@ -57,10 +57,10 @@ export function admitProfile(root, spec, job, brief, guard, create) {
   }
 }
 
-export function profileProblem(job, machine, facts, coordinatorId, { existing = false } = {}) {
+export function profileProblem(job, machine, facts, coordinatorId, { existing = false, key } = {}) {
   if (!job.profile) return null;
   if (!machine || machine.name !== job.pin || machine.workerId !== job.expectedWorkerId || machine.pairedAt !== job.expectedPairedAt || coordinatorId !== job.coordinatorId
-    || fingerprint(machine.link) !== job.endpointId || pairingGeneration(tokenHash(machine.token)) !== job.pairingId) return 'The selected worker or its pairing has changed.';
+    || fingerprint(machine.link) !== job.endpointId || pairingGeneration(key !== undefined ? key : tokenHash(machine.token)) !== job.pairingId) return 'The selected worker or its pairing has changed.';
   if (existing) return null; // The original identity may still answer control-only requests for work already in flight.
   if (machine.revokedAt || !allowedProject(machine, job)) return 'The worker is no longer allowed to receive this project.';
   if (!advertises(facts, job.profile.kind)) return `The worker does not advertise ${job.profile.kind}. Update or configure its Pi worker before starting this role.`;
@@ -84,8 +84,8 @@ export async function finalOwnerGuard(root, job) {
 }
 
 /** Read a protected receipt only on the original pairing, authenticated and bound to this exact request. */
-export async function profileCall(tick, machine, job, body, source, lost) {
-  if (body.op !== 'accept-profile' || !windowChatJob(job)) return checkedCall(tick, machine, job, body, source, lost);
+export async function profileCall(tick, machine, job, body, source, lost, prechecked) {
+  if (body.op !== 'accept-profile' || !windowChatJob(job)) return checkedCall(tick, machine, job, body, source, lost, prechecked);
   // Begin the transfer in the final owner callback, not after awaiting an earlier authorization. A closed home waits;
   // a replaced grant cannot spend the old approval. Unsealed ordinary chat jobs keep their original dispatch semantics.
   const { workspaceDispatch } = await import('../hobkins.mjs');
@@ -101,13 +101,18 @@ export async function profileCall(tick, machine, job, body, source, lost) {
   return transfer ?? { ok: false, code: 'local-owner-wait', message: 'Waiting for the window that owns this conversation turn.' };
 }
 
-async function checkedCall(tick, machine, job, body, source, lost) {
-  const current = readMachines(tick.root)[machine.name];
-  const problem = profileProblem(job, current, null, coordinatorIdentity(tick.root).id, { existing: true });
+async function checkedCall(tick, machine, job, body, source, lost, prechecked) {
+  tick._lastProfileSnapshot = null;
+  const current = prechecked ? prechecked.current : readMachines(tick.root)[machine.name];
+  const coordinatorId = prechecked ? prechecked.coordinatorId : coordinatorIdentity(tick.root).id;
+  const key = current ? tokenHash(current.token) : null;
+  const problem = profileProblem(job, current, null, coordinatorId, { existing: true, key });
   if (problem) return lost(problem);
   if (body.op === 'accept-profile') {
-    const denied = profileProblem(job, current, tick.contact[machine.name]?.facts, job.coordinatorId);
-    if (denied) return { ok: false, code: 'local-denial', message: denied };
+    if (current.revokedAt || !allowedProject(current, job)) return { ok: false, code: 'local-denial', message: 'The worker is no longer allowed to receive this project.' };
+    if (!advertises(tick.contact[machine.name]?.facts, job.profile.kind)) {
+      return { ok: false, code: 'local-denial', message: `The worker does not advertise ${job.profile.kind}. Update or configure its Pi worker before starting this role.` };
+    }
     const cancel = askedCancel(tick.root, job.id);
     if (cancel) return { ok: false, code: 'unsent-cancel', requestedAt: cancel.requestedAt };
     // The model probe, bundling and parent/window checks all awaited. First transfer still needs the approved
@@ -118,7 +123,6 @@ async function checkedCall(tick, machine, job, body, source, lost) {
       } catch { return { ok: false, code: 'local-denial', message: 'The approved checkout or revision changed before transfer. Nothing was sent.' }; }
     }
   }
-  const key = tokenHash(current.token);
   const request = signRequest(key, { ...body, coordinator: { id: job.coordinatorId }, workerId: job.expectedWorkerId,
     ...(body.op === 'profile-probe' ? {} : { fingerprint: job.fingerprint }) });
   let answer;
@@ -126,8 +130,11 @@ async function checkedCall(tick, machine, job, body, source, lost) {
   if (!answer.ok) return lost(answer.message);
   const reply = answer.reply;
   if (!reply || !authenticatedReply(key, request, reply)) return lost('The worker did not authenticate its response.');
-  const after = profileProblem(job, readMachines(tick.root)[machine.name], null, coordinatorIdentity(tick.root).id, { existing: true });
+  const latestMachine = readMachines(tick.root)[machine.name];
+  const latestCoordinatorId = coordinatorIdentity(tick.root).id;
+  const after = profileProblem(job, latestMachine, null, latestCoordinatorId, { existing: true });
   if (after) return lost(after);
+  tick._lastProfileSnapshot = { pin: machine.name, machine: latestMachine, coordinatorId: latestCoordinatorId };
   if (reply.ok && body.op !== 'profile-probe') {
     const record = reply.receipt ?? reply.job;
     if ((record?.jobId ?? record?.id) !== job.id || record.fingerprint !== job.fingerprint) return lost('The receipt does not match this job or its input.');

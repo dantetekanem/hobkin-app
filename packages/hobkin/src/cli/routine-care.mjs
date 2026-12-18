@@ -1,4 +1,4 @@
-import { fileActionItem, latestAnswer, latestAnswerMatching, openDecisions } from './decisions.mjs';
+import { fileActionItem, openDecisions, readAllDecisions } from './decisions.mjs';
 
 const TEMPLATE_KEY = 'care:template:';
 const NEW_TEMPLATE = [{ value: 'try', label: 'Set one up with hobkin' }, { value: 'no', label: 'Not for me' }];
@@ -15,13 +15,30 @@ export const ROUTINE_ASKS = {
 };
 
 // "Not for me" applies to each template in the offer, even in a different bundle or at a new version.
-function declined(root, id) {
-  return latestAnswerMatching(root, ({ answer, answerTo, evidence }) => {
-    if (answerTo?.kind !== 'routines' || answer !== 'no' || evidence) return false;
-    if (answerTo.subject === 'template') return answerTo.id === id;
-    return answerTo.subject === 'templates' && Array.isArray(answerTo.ids)
-      && answerTo.ids.some(entry => typeof entry === 'string' && entry.startsWith(`${id}@`));
-  }) !== null;
+function templateDecisionIndex(root) {
+  const declinedTemplates = new Set();
+  const latestByKey = new Map();
+  for (const decision of readAllDecisions(root)) {
+    if (!decision.answeredAt) continue;
+    if (decision.key !== undefined) {
+      const current = latestByKey.get(decision.key);
+      if (!current || decision.answeredAt.localeCompare(current.answeredAt) >= 0) {
+        latestByKey.set(decision.key, decision);
+      }
+    }
+    const { answer, answerTo, evidence } = decision;
+    if (answerTo?.kind !== 'routines' || answer !== 'no' || evidence) continue;
+    if (answerTo.subject === 'template' && typeof answerTo.id === 'string') {
+      declinedTemplates.add(answerTo.id);
+    } else if (answerTo.subject === 'templates' && Array.isArray(answerTo.ids)) {
+      for (const entry of answerTo.ids) {
+        if (typeof entry !== 'string') continue;
+        const at = entry.indexOf('@');
+        if (at > 0) declinedTemplates.add(entry.slice(0, at));
+      }
+    }
+  }
+  return { declinedTemplates, latestByKey };
 }
 
 const lowerFirst = text => text.charAt(0).toLowerCase() + text.slice(1);
@@ -62,10 +79,11 @@ function newerTemplateItem(template) {
 
 /** Return just the templates filed this time, so Chat never re-offers a declined or duplicate item. */
 export function fileTemplateNews(root, { added = [], updated = [] }, now = Date.now()) {
-  const eligible = template => !declined(root, template.id);
   const waiting = new Set(openDecisions(root).map(({ key }) => key));
+  const { declinedTemplates, latestByKey } = templateDecisionIndex(root);
+  const eligible = template => !declinedTemplates.has(template.id);
   const file = item => {
-    const earlier = latestAnswer(root, item.key);
+    const earlier = latestByKey.get(item.key) ?? null;
     if (waiting.has(item.key) || (earlier && !earlier.evidence)) return false;
     fileActionItem(root, { ...item, from: 'hobkin' }, now);
     waiting.add(item.key);

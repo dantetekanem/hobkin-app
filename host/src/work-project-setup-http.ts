@@ -30,54 +30,93 @@ function directoryVersion(path: string, recurse = false) {
   return { version: stamp.digest('hex'), entries: count - 1 }
 }
 
+type StoredProject = ReturnType<typeof readProjects>[number]
+
+interface ProjectLookupContext {
+  records: StoredProject[]
+  runtime: typeof HOBKIN_NEW_PROJECT
+  home: string
+  aliasByRealPath: Map<string, StoredProject>
+}
+
+function buildLookupContext(root: string, preloadedRecords?: StoredProject[]): ProjectLookupContext {
+  const records = preloadedRecords ?? readProjects(root)
+  const aliasByRealPath = new Map<string, StoredProject>()
+  for (let i = 0; i < records.length; i++) {
+    const row = records[i]!
+    if (!row.path) continue
+    try {
+      const real = realpathSync(row.path)
+      if (!aliasByRealPath.has(real)) aliasByRealPath.set(real, row)
+    } catch {
+      // Unreadable path cannot alias an existing folder.
+    }
+  }
+  return {
+    records,
+    runtime: { ...HOBKIN_NEW_PROJECT, readProjects: () => records },
+    home: homedir(),
+    aliasByRealPath,
+  }
+}
+
 // A real path can also be a stored project's name or remote in the legacy add grammar.
 // Never let that shortcut take a different project. Resolve known aliases by identity, not by name.
-function exactLook(root: string, typed: string) {
-  const look = lookAt(root, typed, HOBKIN_NEW_PROJECT, homedir())
+function exactLook(root: string, typed: string, ctx?: ProjectLookupContext, preloadedLook?: ReturnType<typeof lookAt>) {
+  const context = ctx ?? buildLookupContext(root)
+  const look = preloadedLook ?? lookAt(root, typed, context.runtime, context.home)
   if (!look.folder) return look
   const folder = look.folder
-  const canonical = lookAt(root, folder, HOBKIN_NEW_PROJECT, homedir())
-  const records = readProjects(root)
-  const alias = records.find(row => {
-    if (!row.path) return false
-    try { return realpathSync(row.path) === folder } catch { return false }
-  })
+  const canonical = folder === typed ? look : lookAt(root, folder, context.runtime, context.home)
+  const alias = context.aliasByRealPath.get(folder)
   const aliasState = alias?.state
   const aliasKnown = alias ? { slug: alias.slug, name: alias.name ?? alias.slug, state: aliasState === 'chosen' || aliasState === 'skipped' || aliasState === 'dropped' ? aliasState : 'proposed' as const } : null
   const known = canonical.known ?? look.known ?? aliasKnown
-  const accidental = records.find(row => row.path !== folder && (row.name?.toLowerCase() === folder.toLowerCase() || row.remote === folder || row.slug === folder.toLowerCase()))
+  const folderLower = folder.toLowerCase()
+  const accidental = context.records.find(row => row.path !== folder && (row.name?.toLowerCase() === folderLower || row.remote === folder || row.slug === folderLower))
   const accidentalPath = accidental && (accidental.path ?? (typeof accidental.remote === 'string' ? accidental.remote : accidental.slug))
   return { ...look, known, namesake: known ? null : canonical.namesake ?? look.namesake ?? accidentalPath ?? null }
 }
 
-function projectFate(root: string, path: string): Fate {
-  const look = exactLook(root, path)
-  return fateOf({ known: look.known?.state ?? null, namesake: look.namesake, folder: look.found === 'folder', git: look.git }, readMode(root))
+function projectFate(
+  root: string,
+  path: string,
+  ctx?: ProjectLookupContext,
+  mode?: ReturnType<typeof readMode>,
+  preloadedLook?: ReturnType<typeof lookAt>,
+): Fate {
+  const look = exactLook(root, path, ctx, preloadedLook)
+  return fateOf({ known: look.known?.state ?? null, namesake: look.namesake, folder: look.found === 'folder', git: look.git }, mode ?? readMode(root))
 }
 
 /** Reads exactly the same child list as the native setup, including its cap, hidden-folder exclusions and order. */
-function discover(root: string, path: string) {
+function discover(root: string, path: string, preloadedMode?: ReturnType<typeof readMode>, preloadedRecords?: StoredProject[]) {
   const found = findProjects(path)
+  const ctx = buildLookupContext(root, preloadedRecords)
+  const mode = preloadedMode ?? readMode(root)
   return {
     ...found,
     projects: found.projects.map(project => {
-      const look = lookAt(root, project.path, HOBKIN_NEW_PROJECT, homedir())
+      const look = lookAt(root, project.path, ctx.runtime, ctx.home)
       const resolved = look.folder
       // A symbolic link is not an independent checkout. Report its real target and collisions under its actual name.
-      const fate = projectFate(root, resolved ?? project.path)
+      const fate = projectFate(root, resolved ?? project.path, ctx, mode, resolved && resolved !== project.path ? undefined : look)
       return { ...project, resolved, ...fate }
     }),
   }
 }
 
-function stateOf(seat: WorkInspectSeat) {
-  return { epoch: seat.epoch, mode: readMode(seat.dataRoot), projects: readProjects(seat.dataRoot) }
+function stateOf(seat: WorkInspectSeat, mode?: ReturnType<typeof readMode>, projects?: StoredProject[]) {
+  return { epoch: seat.epoch, mode: mode ?? readMode(seat.dataRoot), projects: projects ?? readProjects(seat.dataRoot) }
 }
 
 function newPreview(seat: WorkInspectSeat, request: Extract<ProjectSetupRequest, { action: 'new' }>) {
-  const root = seat.dataRoot, look = exactLook(root, request.path), mode = readMode(root)
+  const root = seat.dataRoot
+  const mode = readMode(root)
+  const ctx = buildLookupContext(root)
+  const look = exactLook(root, request.path, ctx)
   const folder = look.folder
-  const canonical = folder ? exactLook(root, folder) : look
+  const canonical = folder ? (folder === request.path ? look : exactLook(root, folder, ctx)) : look
   const blocker = !folder ? `Not a folder (${look.found}).` : canonical.folder !== folder ? 'The real path cannot be entered exactly.' : canonical.known || look.known ? 'Work already knows this folder.' : canonical.namesake || look.namesake ? 'Work already knows a project with this name.'
     : !slugOf(basename(folder)) ? 'This folder has no eligible project name.' : request.kind === 'goal' && !request.wants?.trim() ? 'A goal needs your own directions.' : !HOBKIN_NEW_PROJECT.newProject ? 'This hobkin cannot register a project from here.' : null
   const effects = {
@@ -92,15 +131,19 @@ function newPreview(seat: WorkInspectSeat, request: Extract<ProjectSetupRequest,
   }
   const disk = !blocker && folder ? directoryVersion(folder, !look.git) : null
   const { confirm: _confirm, ...intent } = request
-  const version = !blocker ? hash({ intent, look, canonical, effects, disk, state: stateOf(seat) }) : null
+  const version = !blocker ? hash({ intent, look, canonical, effects, disk, state: stateOf(seat, mode, ctx.records) }) : null
   return { look, effects, blocker, version, filesystemEntries: disk?.entries ?? null }
 }
 
 function setupPreview(seat: WorkInspectSeat, request: Extract<ProjectSetupRequest, { action: 'setup' }>) {
-  const root = seat.dataRoot, listing = discover(root, request.path), mode = readMode(root)
+  const root = seat.dataRoot
+  const mode = readMode(root)
+  const records = readProjects(root)
+  const listing = discover(root, request.path, mode, records)
+  const byPath = new Map(listing.projects.map((project) => [project.path, project]))
   const selected = new Set<string>(), names = new Set<string>()
   const choices = request.picks.map(requested => {
-    const row = listing.projects.find(project => project.path === requested)
+    const row = byPath.get(requested)
     if (!row) return { requested, path: requested, name: basename(requested), outcome: 'skipped' as const, why: 'refused' as const, reason: 'Not an exact child offered by setup.', disk: null }
     const path = row.resolved ?? row.path
     let fate: Fate = { outcome: row.outcome, why: row.why, reason: row.reason }
@@ -115,7 +158,7 @@ function setupPreview(seat: WorkInspectSeat, request: Extract<ProjectSetupReques
   const blocker = !folder ? 'Not a readable folder.' : choices.some(choice => choice.reason === 'Not an exact child offered by setup.') ? 'Pick exact paths from the offered child list.' : null
   const effects = { saveFolder: !!folder && !mode.enabled && mode.folder !== folder, savedFolder: mode.enabled ? mode.folder : folder, startsWork: false, workEnabled: mode.enabled, autoPick: mode.autoPick }
   const { confirm: _confirm, ...intent } = request
-  const version = !blocker ? hash({ intent, listing, folder, choices, effects, state: stateOf(seat), disk: folder ? directoryVersion(folder) : null }) : null
+  const version = !blocker ? hash({ intent, listing, folder, choices, effects, state: stateOf(seat, mode, records), disk: folder ? directoryVersion(folder) : null }) : null
   return { folder, choices, effects, blocker, version }
 }
 
@@ -218,11 +261,13 @@ export function workProjectSetupHttp(token: string, capture: () => WorkInspectSe
           if (prompt.includes(token) || !await confirm(prompt, stop.signal)) return refuse(409, 'cancelled')
           if (stop.signal.aborted || !sameSeat(seat, capture()) || setupPreview(seat, body).version !== body.confirm) return refuse(409, 'stale')
           const picks = preview.choices.filter(choice => ['taken', 'proposed'].includes(choice.outcome))
+          const pickByPath = new Map(picks.map(row => [row.path, row]))
+          const pickedRequests = new Set(picks.map(pick => pick.requested))
           // Setup's own policy proposes rather than takes while auto-pick runs; do not override that policy.
           const guard = (path: string) => {
-            const choice = picks.find(row => row.path === path)
+            const choice = pickByPath.get(path)
             const mode = readMode(root)
-            if (stop.signal.aborted || !sameSeat(seat, capture()) || mode.enabled !== preview.effects.workEnabled || mode.autoPick !== preview.effects.autoPick || !choice || projectFate(root, path).outcome !== choice.outcome || !existsSync(join(path, '.git')) || directoryVersion(path).version !== choice.disk) throw Error('The setup state or selected folder changed.')
+            if (stop.signal.aborted || !sameSeat(seat, capture()) || mode.enabled !== preview.effects.workEnabled || mode.autoPick !== preview.effects.autoPick || !choice || projectFate(root, path, undefined, mode).outcome !== choice.outcome || !existsSync(join(path, '.git')) || directoryVersion(path).version !== choice.disk) throw Error('The setup state or selected folder changed.')
           }
           const done = await putInWork(root, { folder: preview.folder, projects: picks.map(choice => choice.path) }, {
             ...HOBKIN_WORK,
@@ -230,8 +275,9 @@ export function workProjectSetupHttp(token: string, capture: () => WorkInspectSe
             propose: (root, project) => { guard(project.path); return HOBKIN_WORK.propose(root, project) },
           })
           const persisted = readProjects(root)
+          const doneByPath = new Map(done.projects.map(row => [row.path, row]))
           const projects = choices.map(choice => {
-            const actual = done.projects.find(row => row.path === choice.path && picks.some(pick => pick.requested === choice.requested))
+            const actual = pickedRequests.has(choice.requested) ? doneByPath.get(choice.path) : undefined
             if (!actual) return choice
             const expected = actual.outcome === 'taken' ? 'chosen' : actual.outcome === 'proposed' ? 'proposed' : null
             if (expected && !persisted.some(row => row.path === choice.path && row.state === expected)) return { ...choice, outcome: 'skipped', why: 'refused', reason: 'The requested project state could not be verified.' }

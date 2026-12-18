@@ -1,6 +1,7 @@
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { noteOutcome } from './autonomy.mjs';
+import { copyJson, readVersioned } from './file-version.mjs';
 import { readReport, reportNoticeId, reportTriage, runReport, saveReport, saysNothingNew } from './reports.mjs';
 
 const LOG = 'sessions.jsonl';
@@ -16,6 +17,12 @@ const reportId = name => `session:${name}`;
 function append(folder, event) {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   appendFileSync(join(folder, LOG), `${JSON.stringify(event)}\n`, { mode: 0o600 });
+}
+
+function appendMany(folder, events) {
+  if (!events.length) return;
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  appendFileSync(join(folder, LOG), events.map(event => `${JSON.stringify(event)}\n`).join(''), { mode: 0o600 });
 }
 
 /**
@@ -69,7 +76,7 @@ export function endSessionJob(root, session, run) {
     ...(requestedEffort !== undefined ? { requestedEffort } : {}),
     ...(effectiveEffort !== undefined ? { effectiveEffort } : {}),
   });
-  const { taskClass } = readLog(root).find(({ name }) => name === session.name) ?? {};
+  const { taskClass } = readLogData(root).byName.get(session.name) ?? {};
   const outcome = judged(run, userStop);
   if (taskClass && outcome) noteOutcome(root, taskClass, outcome);
   markPosted(root, [session]);
@@ -82,31 +89,53 @@ function judged(run, userStop) {
   return { clean: run?.status === 'completed' };
 }
 
-function readLog(root) {
+const logCache = new Map();
+function readLogData(root) {
   const file = join(folderOf(root), LOG);
-  const sessions = new Map();
-  if (!existsSync(file)) return [];
-  for (const line of readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
+  return readVersioned(logCache, file, () => {
+    const byName = new Map();
+    let raw;
     try {
-      const event = JSON.parse(line);
-      sessions.set(event.name, { ...sessions.get(event.name), ...event });
-    } catch {
-      // A line cut short by a crash costs that line and nothing else.
+      raw = readFileSync(file, 'utf8');
+    } catch (error) {
+      if (error.code === 'ENOENT') return { byName: new Map(), ended: [] };
+      throw error;
     }
-  }
-  return [...sessions.values()];
+    for (const line of raw.split('\n')) {
+      if (!line) continue;
+      try {
+        const event = JSON.parse(line);
+        byName.set(event.name, { ...byName.get(event.name), ...event });
+      } catch {
+        // A line cut short by a crash costs that line and nothing else.
+      }
+    }
+    const ended = [];
+    for (const session of byName.values()) {
+      if (session.endedAt) ended.push(session);
+    }
+    return { byName, ended };
+  }, 64);
 }
 
-const endedSessions = root => readLog(root).filter(({ endedAt }) => endedAt);
+const endedSessions = root => readLogData(root).ended;
 
 // A report is the agent's own file, so only the start of it is read, and one that cannot be read counts as none.
 function reportBody({ report }) {
   try {
-    const bytes = Buffer.alloc(MOST_READ_BYTES);
     const descriptor = openSync(report, 'r');
     try {
-      const read = readSync(descriptor, bytes, 0, MOST_READ_BYTES, 0);
-      return bytes.subarray(0, read).toString('utf8');
+      const stat = fstatSync(descriptor);
+      if (stat.isFile() && stat.size === 0) return '';
+      const target = stat.isFile() ? Math.min(stat.size, MOST_READ_BYTES) : MOST_READ_BYTES;
+      const bytes = Buffer.allocUnsafe(target);
+      let total = 0;
+      while (total < target) {
+        const read = readSync(descriptor, bytes, total, target - total, total);
+        if (read <= 0) break;
+        total += read;
+      }
+      return bytes.subarray(0, total).toString('utf8');
     } finally {
       closeSync(descriptor);
     }
@@ -123,7 +152,7 @@ function firstLines(body) {
 
 const withWhatItSaid = session => {
   const body = reportBody(session);
-  return { ...session, body, said: firstLines(body) };
+  return { ...copyJson(session), body, said: firstLines(body) };
 };
 
 /**
@@ -147,7 +176,7 @@ export const sessionNotice = ({ name, title, said, endedAt }) => ({
 });
 
 /** Marked only once the view holding the notice is saved, so a crash in between posts it again rather than never. Its id stops a second copy. */
-export const markPosted = (root, sessions) => sessions.forEach(({ name }) => append(folderOf(root), { name, posted: true }));
+export const markPosted = (root, sessions) => appendMany(folderOf(root), sessions.map(({ name }) => ({ name, posted: true })));
 
 const reportOf = ({ name, title, endedAt, outcome = 'completed' }, body) => ({
   id: reportId(name),
@@ -161,10 +190,14 @@ const reportOf = ({ name, title, endedAt, outcome = 'completed' }, body) => ({
 
 /** Sessions join Reports like any other run. Only one that wrote a report has anything to open. */
 export function sessionReports(root, deleted) {
-  const reported = endedSessions(root).map(session => ({ session, body: readReport(root, reportId(session.name), null) }));
-  return reported
-    .filter(({ session, body }) => body !== null && !deleted.has(reportId(session.name)))
-    .map(({ session, body }) => reportOf(session, body));
+  const reports = [];
+  for (const session of endedSessions(root)) {
+    const id = reportId(session.name);
+    if (deleted.has(id)) continue;
+    const body = readReport(root, id, null);
+    if (body !== null) reports.push(reportOf(session, body));
+  }
+  return reports;
 }
 
 /**
@@ -199,7 +232,7 @@ export function sessionsToTell(root) {
   return unheard.map(withWhatItSaid).map(toldToMainAgent);
 }
 
-export const markHeard = (root, sessions) => sessions.forEach(({ name }) => append(folderOf(root), { name, heard: true }));
+export const markHeard = (root, sessions) => appendMany(folderOf(root), sessions.map(({ name }) => ({ name, heard: true })));
 
 /** Sessions started with `--wake` that have ended, whose starter has not had its turn about them yet. */
 export function sessionsToWake(root) {
@@ -207,4 +240,4 @@ export function sessionsToWake(root) {
   return due.map(withWhatItSaid).map(toldToMainAgent);
 }
 
-export const markWoken = (root, sessions) => sessions.forEach(({ name }) => append(folderOf(root), { name, woken: true }));
+export const markWoken = (root, sessions) => appendMany(folderOf(root), sessions.map(({ name }) => ({ name, woken: true })));

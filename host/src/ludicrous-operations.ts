@@ -32,7 +32,8 @@ export interface LudicrousOperationsSeat {
 
 type Request = { kind: 'preview'; asked: Asked } | { kind: 'effect'; action: Action; target: string; ticket: string } | { kind: 'follow'; run: string }
 const paths = ['/ludicrous/preflight', '/ludicrous/plan/start', '/ludicrous/answers', '/ludicrous/go', '/ludicrous/resume', '/ludicrous/stop', '/ludicrous/follow'] as const
-export const ludicrousOperationsPath = (url: string | undefined) => paths.some(path => path === url)
+const PATHS = new Set<string>(paths)
+export const ludicrousOperationsPath = (url: string | undefined) => url !== undefined && PATHS.has(url)
 const controls = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u
 const safeLine = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max && !controls.test(v)
 const selector = (v: unknown): v is string => safeLine(v, 256) && /^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(v)
@@ -100,7 +101,8 @@ function previewOf(asked: Asked, d: Display) {
   if (asked.action === 'go' && !(keys(selected, ...Object.keys(asked.answers)) && Object.entries(asked.answers).every(([id, value]) => selected[id] === value))) return null
   const defaults: Record<string, string> = {}
   const questions = plan?.questions ?? []
-  if (Object.keys(selected).some(id => !questions.some(q => q.id === id))) return null
+  const questionIds = new Set(questions.map(q => q.id))
+  if (Object.keys(selected).some(id => !questionIds.has(id))) return null
   for (const q of questions) {
     if (!choiceId(q.id) || !q.options.every(o => choiceId(o.id))) return null
     if (Object.hasOwn(selected, q.id)) { if (!q.options.some(o => o.id === selected[q.id])) return null }
@@ -162,7 +164,9 @@ function activityOf(r: LudicrousRun) {
   if (![running, spawned, tokens, buildingMs].every(count) || !Array.isArray(r.areas) || r.areas.length > 24 || !Array.isArray(r.history)) return null
   const ids = r.areas.map(a => a?.id)
   const areaId = (v: unknown): v is string => safeLine(v, 41) && /^[a-z0-9][a-z0-9-]*$/.test(v)
-  if (!ids.every(areaId) || new Set(ids).size !== ids.length || !r.areas.every(a => safeLine(a.name, 2048) && Array.isArray(a.depends) && a.depends.length <= 24 && a.depends.every(v => ids.includes(v))
+  if (!ids.every(areaId)) return null
+  const idSet = new Set(ids)
+  if (idSet.size !== ids.length || !r.areas.every(a => safeLine(a.name, 2048) && Array.isArray(a.depends) && a.depends.length <= 24 && a.depends.every(v => idSet.has(v))
     && typeof a.open === 'boolean' && typeof a.done === 'boolean' && typeof a.leader === 'boolean' && count(a.agents) && a.steps && count(a.steps.done) && count(a.steps.total) && a.steps.done <= a.steps.total)) return null
   const history = r.history.slice(-1440)
   if (!history.every(h => h && safeLine(h.at, 24) && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(h.at) && Number.isFinite(Date.parse(h.at)) && count(h.running) && count(h.spawned))) return null
@@ -224,12 +228,13 @@ export class LudicrousOperations {
         if (!sameSeat(seat, capture())) return ludicrousFailure('stale')
         const p = previewOf(request.asked, display)
         if (!p || !record(pin)) return ludicrousFailure('unavailable')
-        for (const [id, t] of this.tickets) if (t.expires <= now() || !sameSeat(t.seat, seat)) this.tickets.delete(id)
+        const currentNow = now()
+        for (const [id, t] of this.tickets) if (t.expires <= currentNow || !sameSeat(t.seat, seat)) this.tickets.delete(id)
         if (this.tickets.size >= 32) this.tickets.delete(this.tickets.keys().next().value!)
         const id = randomUUID()
         // Keep only the producer, not a potentially large published state snapshot.
         const advice = adviceOf(seat.state)
-        this.tickets.set(id, { seat: { ...seat, state: undefined }, pin, action: p.action, project: p.project, run: p.run, prompt: promptFor(p, display, advice), expires: now() + 120_000 })
+        this.tickets.set(id, { seat: { ...seat, state: undefined }, pin, action: p.action, project: p.project, run: p.run, prompt: promptFor(p, display, advice), expires: currentNow + 120_000 })
         return { ok: true as const, home: seat.home, ticket: id, ...p, ...(p.action === 'plan' && advice ? { advice } : {}) }
       } catch (error) { return refusal(error, 'unavailable') } finally { this.previewing-- }
     }

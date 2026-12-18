@@ -1,6 +1,8 @@
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { readVersioned } from './file-version.mjs';
 import { assertRuntimeAdmission, adoptedSession } from './migration/admission.mjs';
 import { readSessionHeader } from './migration/ownership.mjs';
 import { readSource, sha256 } from './migration/inventory.mjs';
@@ -132,7 +134,11 @@ function claimSessionFile(file, { fresh, expected }) {
 }
 
 // The memory prompt carries what hobkin remembers for every agent after the right-now list (057-shared-memory).
-const promptText = name => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), 'utf8');
+const promptTextCache = new Map();
+const promptText = name => {
+  const file = fileURLToPath(new URL(`../prompts/${name}.md`, import.meta.url));
+  return readVersioned(promptTextCache, file, () => readFileSync(file, 'utf8'), 32);
+};
 const mainPromptText = name => (name === 'memory' ? `${promptText('memory').trimEnd()}\n\n${promptText('memories')}` : promptText(name));
 
 function mainPrompts(root, config) {
@@ -243,7 +249,7 @@ export async function openImportedPiSession({ root, config, sessionId, binding, 
   const source = importedSession(root, sessionId);
   root = source.root;
   if (adoptedSession(root)?.sessionId === sessionId) throw Error('Reuse the already owned main conversation.');
-  const selected = await importedBinding(root, sessionId, binding);
+  const selected = await bindingFromSession(source.bytes, binding);
   const file = join(root, 'sessions', `legacy-${sha256(sessionId)}.jsonl`);
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   if (!lstatSync(dirname(file)).isDirectory()) throw Error('Owned sessions directory must be real.');

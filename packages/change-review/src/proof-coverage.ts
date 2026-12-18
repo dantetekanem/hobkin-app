@@ -1,5 +1,6 @@
-import { readFile, lstat, realpath } from 'node:fs/promises'
+import { lstat, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
+import { loadPrompt } from './config.ts'
 import { proofNode } from './node-runtime.ts'
 import { gitRepo, runProgram } from './git.ts'
 
@@ -72,10 +73,9 @@ function requirements(source: string, spec: string) {
   if (criteria.size) return { criteria, dependencies: depends.map((dep: string) => `_specs/${dep}/spec.md`) as string[] }
 }
 
-async function passingCases(cwd: string, file: string, signal?: AbortSignal) {
+async function passingCases(cwd: string, file: string, node: string | undefined, signal?: AbortSignal) {
   // Conformance cases only observe the checked-out implementation. Don't give them the host's environment or write access.
   const args = ['--permission', `--allow-fs-read=${cwd}`, '--experimental-test-isolation=none', '--test', '--test-reporter=tap', `./${file}`]
-  const node = proofNode()
   if (!node) return
   const result = await runProgram(node, args, {
     cwd, env: { LANG: 'C' }, ...(signal ? { signal } : {}), timeoutMs: 60_000, group: true, maxBytes: 64_000,
@@ -98,7 +98,13 @@ export async function verifyProofCoverage({cwd, base, head, paths, ask, signal}:
   try {
     const repo = gitRepo(cwd)
     cwd = await realpath(await repo.top())
-    if (await repo.resolve(head) !== head || await repo.resolve(base) !== base || await repo.head() !== head || !await repo.clean()) return
+    const [resolvedHead, resolvedBase, currentHead, isClean] = await Promise.all([
+      repo.resolve(head),
+      repo.resolve(base),
+      repo.head(),
+      repo.clean(),
+    ])
+    if (resolvedHead !== head || resolvedBase !== base || currentHead !== head || !isClean) return
     if (await repo.mergeBase(base, head) !== base) return
     const meta = await repo.meta(base, head)
     const changed = distinct(meta.files.flatMap(file => [file.path, ...(file.oldPath ? [file.oldPath] : [])]))
@@ -106,7 +112,9 @@ export async function verifyProofCoverage({cwd, base, head, paths, ask, signal}:
     const manifests = changed.filter(path => SPEC.test(path))
     if (manifests.length !== 1 || signal?.aborted) return
     const manifest = manifests[0]!
+    const blobCache = new Map<string, string | null>()
     const raw = await repo.text(head, manifest)
+    blobCache.set(`head\0${manifest}`, raw)
     const contract = raw && raw.length <= 64_000 && parseContract(raw)
     if (!contract) return
     const spec = manifest.replace(/proof-coverage\.json$/, 'spec.md')
@@ -114,10 +122,16 @@ export async function verifyProofCoverage({cwd, base, head, paths, ask, signal}:
     const cases = [...new Map(contract.criteria.flatMap(item => [...item.positive, ...item.negative]).map(item => [caseKey(item), item])).values()]
     const allowed = [spec, manifest, ...models, ...models.map(modelCfg), ...cases.map(item => item.path)]
     if (!subset(changed, allowed) || !models.every(path => changed.includes(path)) || cases.length > 12) return
-    const previousContract = await repo.text(base, manifest)
-    const previousSpec = await repo.text(base, spec)
+    const [previousContract, previousSpec, currentSpec] = await Promise.all([
+      repo.text(base, manifest),
+      repo.text(base, spec),
+      repo.text(head, spec),
+    ])
+    blobCache.set(`base\0${manifest}`, previousContract)
+    blobCache.set(`base\0${spec}`, previousSpec)
+    blobCache.set(`head\0${spec}`, currentSpec)
     const old = previousSpec && requirements(previousSpec, spec)
-    const current = requirements(await repo.text(head, spec) ?? '', spec)
+    const current = requirements(currentSpec ?? '', spec)
     if (!old || !current || !sameSet(old.dependencies, current.dependencies)) return
     if (![...old.criteria].every(([id, statement]) => current.criteria.get(id) === statement)) return
     if (current.criteria.size !== contract.criteria.length || !contract.criteria.every(item => current.criteria.get(item.id) === item.acceptance)) return
@@ -127,26 +141,49 @@ export async function verifyProofCoverage({cwd, base, head, paths, ask, signal}:
       const previous = parseContract(previousContract)
       if (!previous || !previousSpec || !preserves(previous, contract)) return
     }
+    const missingSpecs: { rev: string; path: string; key: string }[] = []
+    for (const file of files) {
+      const headKey = `head\0${file}`
+      if (!blobCache.has(headKey)) missingSpecs.push({ rev: head, path: file, key: headKey })
+      const baseKey = `base\0${file}`
+      if (!blobCache.has(baseKey)) missingSpecs.push({ rev: base, path: file, key: baseKey })
+    }
+    if (missingSpecs.length) {
+      const fetched = repo.texts
+        ? await repo.texts(missingSpecs)
+        : await Promise.all(missingSpecs.map(({ rev, path }) => repo.text(rev, path)))
+      for (let i = 0; i < missingSpecs.length; i += 1) blobCache.set(missingSpecs[i]!.key, fetched[i]!)
+    }
     const evidence: {path:string; base:string|null; head:string}[] = []
     let bytes = 0
     for (const file of files) {
-      const after = await repo.text(head, file)
-      const before = await repo.text(base, file)
+      const after = blobCache.get(`head\0${file}`) ?? null
+      const before = blobCache.get(`base\0${file}`) ?? null
       if (!after || await realpath(join(cwd, file)) !== join(cwd, file) || !(await lstat(join(cwd, file))).isFile()) return
       bytes += Buffer.byteLength(after) + Buffer.byteLength(before ?? '')
       if (bytes > 180_000) return
       evidence.push({path:file,base:before,head:after})
     }
     const sources = new Map(evidence.map(entry => [entry.path, entry.head]))
+    const theoremPatterns = new Map<string, RegExp>()
+    const theoremPattern = (name: string) => {
+      let pattern = theoremPatterns.get(name)
+      if (!pattern) {
+        pattern = new RegExp(`^\\s*(THEOREM|LEMMA|PROPOSITION|COROLLARY)\\s+${name}\\s*==`, 'm')
+        theoremPatterns.set(name, pattern)
+      }
+      return pattern
+    }
     for (const item of contract.criteria) for (const model of item.models) {
       const source = sources.get(model.path)!
-      if (!model.theorems.every(name => new RegExp(`^\\s*(THEOREM|LEMMA|PROPOSITION|COROLLARY)\\s+${name}\\s*==`, 'm').test(source))) return
+      if (!model.theorems.every(name => theoremPattern(name).test(source))) return
     }
 
+    const node = proofNode()
     const receipts = []
     for (const file of distinct(cases.map(item => item.path))) {
       if (!await repo.clean() || await repo.head() !== head) return
-      const passed = await passingCases(cwd, file, signal)
+      const passed = await passingCases(cwd, file, node, signal)
       for (const item of cases.filter(entry => entry.path === file)) {
         const output = passed?.get(item.name)
         if (!output) return
@@ -154,7 +191,7 @@ export async function verifyProofCoverage({cwd, base, head, paths, ask, signal}:
       }
     }
     if (!await repo.clean() || await repo.head() !== head) return
-    const instructions = await readFile(new URL('../prompts/proof-coverage.md', import.meta.url), 'utf8')
+    const instructions = loadPrompt('proof-coverage.md')
     const verdict = JSON.parse(await ask(`${instructions}\n\n${JSON.stringify({base, head, changed, evidence, receipts})}`))
     if (verdict?.verified !== true || !Array.isArray(verdict.criteria)) return
     const notes: {id: string; correspondence: string; boundary: string; negative: string}[] = verdict.criteria

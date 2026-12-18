@@ -60,6 +60,8 @@ export class Titles {
   /** Every key and words asked for, so none is asked twice, including one that came to no title. */
   private readonly seen = new Set<string>()
   private queue: { key: string; words: string[]; from: string }[] = []
+  private queueHead = 0
+  private lastHash: { words: string[]; from: string } | null = null
   private asking = false
   private resting = 0
   private closed = false
@@ -69,28 +71,39 @@ export class Titles {
     this.options = options
   }
 
+  private hashWords(words: string[]): string {
+    if (this.lastHash && this.lastHash.words === words) return this.lastHash.from
+    const from = hashOf(words)
+    this.lastHash = { words, from }
+    return from
+  }
+
   get(key: string, words: string[]): string | null {
     const kept = this.titles()[key]
-    return kept && kept.from === hashOf(words) ? kept.title : null
+    if (!kept) return null
+    return kept.from === this.hashWords(words) ? kept.title : null
   }
 
   want(key: string, words: string[]): void {
-    const from = hashOf(words)
+    if (this.closed || !words.some((each) => each.trim()) || this.now() < this.resting) return
+    const from = this.hashWords(words)
     const marker = `${key}\u0000${from}`
-    if (this.closed || this.seen.has(marker) || this.get(key, words) || !words.some((each) => each.trim())) return
-    if (this.now() < this.resting) return
+    if (this.seen.has(marker)) return
+    const kept = this.titles()[key]
+    if (kept && kept.from === from) return
     this.seen.add(marker)
     this.queue.push({ key, words, from })
     void this.drain()
   }
 
   pending(): number {
-    return this.queue.length + (this.asking ? 1 : 0)
+    return (this.queue.length - this.queueHead) + (this.asking ? 1 : 0)
   }
 
   close(): void {
     this.closed = true
     this.queue = []
+    this.queueHead = 0
     this.controller?.abort()
   }
 
@@ -138,7 +151,12 @@ export class Titles {
     if (this.asking) return
     this.asking = true
     try {
-      for (let next = this.queue.shift(); next && !this.closed; next = this.queue.shift()) {
+      while (this.queueHead < this.queue.length && !this.closed) {
+        const next = this.queue[this.queueHead++]!
+        if (this.queueHead >= this.queue.length) {
+          this.queue = []
+          this.queueHead = 0
+        }
         this.controller = new AbortController()
         let answer: string | null = null
         try {
@@ -150,8 +168,13 @@ export class Titles {
         if (answer === null) {
           // The model is not there or not signed in: forget what waited, and try again after a rest.
           this.resting = this.now() + REST
-          for (const each of [next, ...this.queue]) this.seen.delete(`${each.key}\u0000${each.from}`)
+          this.seen.delete(`${next.key}\u0000${next.from}`)
+          for (let i = this.queueHead; i < this.queue.length; i++) {
+            const each = this.queue[i]!
+            this.seen.delete(`${each.key}\u0000${each.from}`)
+          }
           this.queue = []
+          this.queueHead = 0
           return
         }
         const title = cleanTitle(answer)

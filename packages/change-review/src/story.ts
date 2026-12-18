@@ -7,8 +7,7 @@
 import { DEPLOY_WORDS, deployAnswer } from './answer.ts'
 import { normalizeStoredPropertyChecks, propertyStoryLine, propertyViolationWhy } from './property-evidence.ts'
 import { assessTestEvidence, runWords } from './test-evidence.ts'
-import { isOnPath } from './curate.ts'
-import type { BlindAction, BlindCheck, CodeShown, Fact, Graph, Level, ReviewNode, StoryWords, Triage, Unit, Units, Watch } from './types.ts'
+import type { BlindAction, BlindCheck, CodeShown, Fact, Graph, Level, PropertyEvidence, ReviewNode, StoryWords, Triage, Unit, Units, Watch } from './types.ts'
 
 export interface StoryInput {
   triage: Triage
@@ -104,10 +103,7 @@ function afterSuggestions(items: Numbered[]): { level: Level; now: Level; units:
 }
 
 /** The name a unit goes by in the setting: its first node's symbol, or its title when it has no node. */
-const nameOf = (graph: Graph, unit: Unit): string => {
-  const node = graph.nodes.find((item) => item.id === unit.nodes[0])
-  return node ? `\`${node.symbol}\`` : unit.title
-}
+const nameOf = (node: ReviewNode | undefined, unit: Unit): string => (node ? `\`${node.symbol}\`` : unit.title)
 
 function claimsLine(triage: Triage): string {
   if (triage.description_source === 'none' || !triage.claims.length) return 'inferred, no description.'
@@ -124,18 +120,23 @@ const MODE_WORDS: Record<Triage['mode'], string> = {
   mixed: 'Several kinds of change at once',
 }
 
-function storyVerdict(input: StoryInput) {
+interface StoryShared {
+  after: { level: Level; now: Level; units: number[] }
+  verdict: { label: string; why: string | null }
+  propertiesLine: string | null
+}
+
+function storyVerdict(input: StoryInput, propertyChecks: readonly PropertyEvidence[]) {
   const answer = deployAnswer(input.units.units, input.words?.answer)
   const { why } = assessTestEvidence(input.graph)
-  const propertyChecks = normalizeStoredPropertyChecks(input.graph.property_checks, input.graph.head, input.graph.head)
   const violation = propertyViolationWhy(propertyChecks)
   if (answer.deploy === 'safe' && (why || violation)) return { label: 'No deployment verdict', why: why ?? violation }
   return { label: DEPLOY_WORDS[answer.deploy], why: why ?? answer.why }
 }
 
-function opening(input: StoryInput, items: Numbered[], title: (unit: Unit) => string): string[] {
+function opening(input: StoryInput, items: Numbered[], title: (unit: Unit) => string, shared: StoryShared): string[] {
   const { triage, units, graph, words } = input
-  const after = afterSuggestions(items)
+  const { after, verdict: answer, propertiesLine } = shared
   const high = items.filter((item) => item.unit.level === 'high')
   const critical = [...high.filter((item) => item.unit.critical), ...high.filter((item) => !item.unit.critical)]
   const kinds = [...new Set(triage.buckets.map((bucket) => bucket.kind))].join(', ')
@@ -146,7 +147,6 @@ function opening(input: StoryInput, items: Numbered[], title: (unit: Unit) => st
     .reduce((sum, bucket) => sum + bucket.files, 0)
   const minutes = Math.max(1, Math.round(units.attention.reading_minutes))
   // The one answer the review gives, for the whole change, before any level of a part of it.
-  const answer = storyVerdict(input)
   const becomes = !after.units.length
     ? 'No suggestion would change it.'
     : after.level === after.now
@@ -163,7 +163,6 @@ function opening(input: StoryInput, items: Numbered[], title: (unit: Unit) => st
     '',
     `**Level: ${after.now}.** ${becomes} Reading time: about ${plural(minutes, 'minute')}.`,
   ]
-  const propertiesLine = propertyStoryLine(normalizeStoredPropertyChecks(graph.property_checks, graph.head, graph.head))
   if (propertiesLine) lines.push('', `**Properties:** ${propertiesLine}`)
   if (units.attention.parts && units.attention.parts > 1) lines.push('', `This review is split into ${units.attention.parts} parts by entry point; each unit says which part it is in.`)
   const contradicted = triage.claims.filter((claim) => claim.status === 'contradicted')
@@ -189,13 +188,24 @@ function testsRun(node: ReviewNode | undefined): string {
 
 function setting(input: StoryInput, items: Numbered[]): string[] {
   const { graph, words } = input
-  const nodeOf = (unit: Unit) => graph.nodes.find((node) => node.id === unit.nodes[0])
+  const nodeById = new Map<string, ReviewNode>()
+  for (const node of graph.nodes) if (!nodeById.has(node.id)) nodeById.set(node.id, node)
+  const linkedIds = new Set<string>()
+  for (const edge of graph.edges) {
+    if (edge.from !== edge.to && (edge.relationship === 'calls' || edge.relationship === 'enqueues' || edge.relationship === 'called_by')) {
+      linkedIds.add(edge.from)
+      linkedIds.add(edge.to)
+    }
+  }
+  const nodeOf = (unit: Unit) => (unit.nodes[0] !== undefined ? nodeById.get(unit.nodes[0]) : undefined)
   // A unit of files, with no definition, is never on the request's path.
-  const onPath = items.filter((item) => {
+  const onPath: Numbered[] = []
+  const outside: Numbered[] = []
+  for (const item of items) {
     const node = nodeOf(item.unit)
-    return node ? isOnPath(graph, node) : false
-  })
-  const outside = items.filter((item) => !onPath.includes(item))
+    if (node && (node.entries.length > 0 || linkedIds.has(node.id))) onPath.push(item)
+    else outside.push(item)
+  }
   const lines = [
     'The path, in the order it runs. A "life cycle test" is a test that enters through the controller or job and moves through the request, as opposed to one that calls a method directly.',
     '',
@@ -203,16 +213,25 @@ function setting(input: StoryInput, items: Numbered[]): string[] {
   if (words?.setting?.length) {
     words.setting.forEach((line, index) => lines.push(`${index + 1}. ${line}`))
   } else {
-    const stops = [...new Set(onPath.map((item) => item.unit.story_order))].sort((a, b) => a - b)
+    const byStop = new Map<number, Numbered[]>()
+    for (const item of onPath) {
+      const list = byStop.get(item.unit.story_order)
+      if (list) list.push(item)
+      else byStop.set(item.unit.story_order, [item])
+    }
+    const stops = [...byStop.keys()].sort((a, b) => a - b)
     for (const stop of stops) {
-      const here = onPath.filter((item) => item.unit.story_order === stop)
-      const parts = here.map((item) => `${nameOf(graph, item.unit)} (unit ${item.number}, ${item.unit.level}): ${item.unit.where} Proof: **${item.unit.facts.proof.value}**.${testsRun(nodeOf(item.unit))}`)
+      const here = byStop.get(stop)!
+      const parts = here.map((item) => {
+        const node = nodeOf(item.unit)
+        return `${nameOf(node, item.unit)} (unit ${item.number}, ${item.unit.level}): ${item.unit.where} Proof: **${item.unit.facts.proof.value}**.${testsRun(node)}`
+      })
       lines.push(`${stop}. ${parts.join(' ')}`)
     }
     if (!stops.length) lines.push('No changed definition sits on an entry point path.')
   }
   if (outside.length) {
-    lines.push('', `Outside the path: ${outside.map((item) => `${nameOf(graph, item.unit)} (unit ${item.number}): ${item.unit.where}`).join(' ')}`)
+    lines.push('', `Outside the path: ${outside.map((item) => `${nameOf(nodeOf(item.unit), item.unit)} (unit ${item.number}): ${item.unit.where}`).join(' ')}`)
   }
   return lines
 }
@@ -267,9 +286,9 @@ function unitBlock(item: Numbered, words: StoryWords | undefined): string[] {
   return lines
 }
 
-function conclusion(input: StoryInput, items: Numbered[], title: (unit: Unit) => string): string[] {
+function conclusion(input: StoryInput, items: Numbered[], title: (unit: Unit) => string, shared: StoryShared): string[] {
   const { triage, graph, blind, actions } = input
-  const after = afterSuggestions(items)
+  const { after, verdict: answer, propertiesLine } = shared
   const high = items.filter((item) => item.unit.level === 'high').map((item) => item.number)
   const because = high.length ? `, because of ${unitsText(high)}` : ''
   let lowered = ''
@@ -277,7 +296,6 @@ function conclusion(input: StoryInput, items: Numbered[], title: (unit: Unit) =>
     const verb = after.level === after.now ? 'stays' : 'is'
     lowered = ` With their suggested changes made it ${verb} **${after.level}**.`
   }
-  const answer = storyVerdict(input)
   const lines = ['## Conclusion', '', `**Verdict: ${answer.label.toLowerCase()}** (${after.now}${because}).${lowered}`, '']
 
   const runs = new Set((graph.runs ?? graph.nodes.flatMap(node => node.runs)).map(run => `\`${run.command}\` (${run.kind}, ${runWords(run.outcome ?? '')})`))
@@ -298,14 +316,17 @@ function conclusion(input: StoryInput, items: Numbered[], title: (unit: Unit) =>
     ci.length ? `Tests passed in CI at this commit for ${unitsText(ci)}; hobkin did not run them.` : '',
   ].filter(Boolean)
   lines.push(`**Proof:** ${proof.join(' ')}`, '')
-  const propertiesLine = propertyStoryLine(normalizeStoredPropertyChecks(graph.property_checks, graph.head, graph.head))
   if (propertiesLine) lines.push(`**Properties:** ${propertiesLine}`, '')
 
   const attention = items.filter((item) => item.unit.level !== 'safe')
   const watched = attention.flatMap((item) => (item.unit.watch === 'not assessed' ? [] : item.unit.watch.signals.map((signal) => `${signal.kind} \`${signal.name}\``)))
   const gaps = [...new Set(attention.flatMap((item) => (item.unit.watch === 'not assessed' ? [] : item.unit.watch.gaps)))]
   const undoBy = new Map<string, number[]>()
-  for (const item of items) undoBy.set(item.unit.facts.undo.value, [...(undoBy.get(item.unit.facts.undo.value) ?? []), item.number])
+  for (const item of items) {
+    const list = undoBy.get(item.unit.facts.undo.value)
+    if (list) list.push(item.number)
+    else undoBy.set(item.unit.facts.undo.value, [item.number])
+  }
   const afterLaunch = [
     watched.length ? `To watch: ${[...new Set(watched)].join(', ')}.` : 'No signal was found to watch.',
     gaps.length ? `Missing: ${gaps.join('; ')}.` : '',
@@ -323,9 +344,9 @@ function conclusion(input: StoryInput, items: Numbered[], title: (unit: Unit) =>
   else lines.push('**Claims:**', ...triage.claims.map((claim) => `- ${claim.text} (${claim.source}): ${claim.status}.${claim.evidence ? ` ${sentence(claim.evidence)}` : ''}`))
 
   if (blind || actions?.length) {
-    const numberOf = (id: string) => items.find((item) => item.unit.id === id)?.number
+    const numberById = new Map(items.map((item) => [item.unit.id, item.number]))
     lines.push('', '**Blind check:**')
-    for (const action of actions ?? []) lines.push(`- Unit ${numberOf(action.unit) ?? action.unit}: ${action.did}`)
+    for (const action of actions ?? []) lines.push(`- Unit ${numberById.get(action.unit) ?? action.unit}: ${action.did}`)
     for (const need of blind?.needs ?? []) lines.push(`- Still asked for by the checker: ${need}`)
     if (!(actions?.length || blind?.needs.length)) lines.push('- Nothing was asked for and no unit was changed.')
   }
@@ -336,8 +357,14 @@ function conclusion(input: StoryInput, items: Numbered[], title: (unit: Unit) =>
 
 /** The story as markdown, in the shape of `skills/change-review/examples/story.md`. Sections with no units are left out. */
 export function renderStory(input: StoryInput): string {
-  const { triage, units, words } = input
+  const { triage, units, graph, words } = input
   const items = numbered(units.units)
+  const propertyChecks = normalizeStoredPropertyChecks(graph.property_checks, graph.head, graph.head)
+  const shared: StoryShared = {
+    after: afterSuggestions(items),
+    verdict: storyVerdict(input, propertyChecks),
+    propertiesLine: propertyStoryLine(propertyChecks),
+  }
   const title = (unit: Unit) => words?.units?.[unit.id]?.title ?? unit.title
   const firstClaim = triage.description_source !== 'none' ? triage.claims[0] : undefined
   const heading = words?.title ?? (firstClaim ? firstClaim.text.replace(/\.$/, '') : triage.range)
@@ -346,7 +373,7 @@ export function renderStory(input: StoryInput): string {
     '',
     '## Opening',
     '',
-    ...opening(input, items, title),
+    ...opening(input, items, title, shared),
     '',
     '## Setting',
     '',
@@ -358,6 +385,6 @@ export function renderStory(input: StoryInput): string {
     if (!here.length) continue
     out.push(`## ${SECTIONS[level]}`, '', ...here.flatMap((item) => unitBlock(item, words)))
   }
-  out.push(...conclusion(input, items, title), '')
+  out.push(...conclusion(input, items, title, shared), '')
   return out.join('\n')
 }

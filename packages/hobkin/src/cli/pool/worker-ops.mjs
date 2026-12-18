@@ -81,18 +81,32 @@ async function advance(store, jobs, { home, env, now, launchRunner = startRunner
   if (!line.length) return jobs;
   const { slots } = readConfig(home);
   const pairing = readPairing(home).coordinator;
-  let busy = Object.values(jobs).filter(job => HOLDING.includes(job.state)).length;
+  const currentPairing = pairing ? pairingGeneration(pairing.tokenHash) : null;
+  let busy = 0;
+  for (const job of Object.values(jobs)) if (HOLDING.includes(job.state)) busy += 1;
+  let changed = false;
+  let staleIds = [];
+  const flushStale = async () => {
+    if (!staleIds.length) return;
+    const ids = staleIds;
+    staleIds = [];
+    const neverRan = { state: 'interrupted', endedAt: stamp(now), error: NEVER_RAN };
+    await store.change(doc => {
+      for (const staleId of ids) Object.assign(doc.jobs[staleId], neverRan);
+    });
+    changed = true;
+  };
   for (const { id, coordinator, line: place } of line) {
-    const stillPaired = pairing?.id === coordinator && pairingGeneration(pairing.tokenHash) === place.pairing;
+    const stillPaired = pairing?.id === coordinator && currentPairing === place.pairing;
     if (!stillPaired) {
-      const neverRan = { state: 'interrupted', endedAt: stamp(now), error: NEVER_RAN };
-      await store.change(doc => { Object.assign(doc.jobs[id], neverRan); });
+      staleIds.push(id);
       continue;
     }
 
     const slotsForJob = Math.min(slots, place.slots);
     if (busy >= slotsForJob) break;
 
+    await flushStale();
     // The runner waits for this lock, so it reads the record with its pid in it.
     const pid = launchRunner(home, id, env);
     try {
@@ -101,9 +115,11 @@ async function advance(store, jobs, { home, env, now, launchRunner = startRunner
       stopGroup(pid);
       throw error;
     }
+    changed = true;
     busy += 1;
   }
-  return store.jobs();
+  await flushStale();
+  return changed ? store.jobs() : jobs;
 }
 
 /** Every job's record, after settling the ones whose runner died and starting the waiting ones a free slot can take. */
@@ -311,7 +327,9 @@ async function status(context, { coordinator, jobId }) {
 
 async function list(context, { coordinator }) {
   const jobs = await withJobStore(context.home, store => settledJobs(store, context));
-  return { ok: true, jobs: Object.values(jobs).filter(job => mine(jobs, coordinator, job.id)).sort(byAcceptance).map(job => publicJob(placed(jobs, coordinator, job.id))) };
+  const lineIndex = new Map(lineOf(jobs).map((job, index) => [job.id, index]));
+  const owned = Object.values(jobs).filter(job => mine(jobs, coordinator, job.id)).sort(byAcceptance);
+  return { ok: true, jobs: owned.map(job => publicJob(job.state === WAITING ? { ...job, ahead: lineIndex.get(job.id) } : job)) };
 }
 
 /** The patch its runner saved, at most `MOST_PATCH_BYTES` of it. */

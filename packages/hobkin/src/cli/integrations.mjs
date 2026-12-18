@@ -123,10 +123,9 @@ function afterAnswer(answer) {
  * `{ block: reason }` or `{ args }`, and by `host.afterTool(call, { text, failed })` as it ends, which may answer
  * `{ text, failed }`. Anything else is refused.
  */
-export async function serveIntegration(placeholder, { host, offer, agent }, signal) {
+/** Answers an already-parsed integration bridge payload. */
+export async function serveIntegrationParsed(request, { host, offer, agent }, signal) {
   try {
-    if (typeof placeholder !== 'string' || Buffer.byteLength(placeholder) > MAX_REQUEST_BYTES) throw Error('Invalid bridge request.');
-    const request = JSON.parse(placeholder);
     if (HOOK_OPS.includes(request?.op)) return { ok: true, result: await hookAnswer(request, { host, offer, agent }) };
     if (request?.op !== 'integration_tool' || typeof request.id !== 'string' || !request.id || request.id.length > 200
       || !offer?.tools?.some(tool => tool.name === request.name) || !plain(request.params) || typeof host?.callTool !== 'function') {
@@ -135,6 +134,15 @@ export async function serveIntegration(placeholder, { host, offer, agent }, sign
     const answer = await host.callTool(request.name, request.params, { agent, id: request.id }, signal);
     if (typeof answer?.text !== 'string') throw Error(`${request.name} gave no text back.`);
     return { ok: true, result: { text: answer.text, failed: answer.failed === true } };
+  } catch (error) {
+    return { ok: false, error: String(error?.message ?? error) };
+  }
+}
+
+export async function serveIntegration(placeholder, deps, signal) {
+  try {
+    if (typeof placeholder !== 'string' || Buffer.byteLength(placeholder) > MAX_REQUEST_BYTES) throw Error('Invalid bridge request.');
+    return await serveIntegrationParsed(JSON.parse(placeholder), deps, signal);
   } catch (error) {
     return { ok: false, error: String(error?.message ?? error) };
   }

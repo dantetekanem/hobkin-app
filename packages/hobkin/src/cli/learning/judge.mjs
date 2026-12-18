@@ -1,8 +1,8 @@
 import { inconclusive, scheduleDefinition, stalled } from '../checks.mjs';
-import { answeredUntil } from '../holds.mjs';
+import { answeredUntil, indexHoldRuns } from '../holds.mjs';
 import { lookStartupFailed, reportTriage } from '../reports.mjs';
 import { doableKinds } from '../work/store.mjs';
-import { clearedAt } from './store.mjs';
+import { clearedLookup } from './store.mjs';
 
 const DAY_MS = 86400000;
 // Long enough for a report to be opened, since a line in Chat is read first.
@@ -81,10 +81,11 @@ const flatten = text => text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '
 const TURNED_DOWN = /\b(?:wrong|incorrect|useless|nonsense|false alarm|(?:is|just) noise|waste of|not (?:true|right|correct|useful|helpful|relevant)|stop (?:sending|reporting)|errado|incorreto|inutil|besteira|bobagem|nao (?:serve|ajuda|e isso|e verdade|faz sentido))\b/;
 const NOT_TURNED_DOWN = /\b(?:not|never|nao|nothing) (?:wrong|incorrect|useless|errado|incorreto|inutil)\b/;
 
+const rejectsPlain = plain => !plain.includes('?') && TURNED_DOWN.test(plain) && !NOT_TURNED_DOWN.test(plain);
+
 /** Reads a reply about a report for one thing only, and keeps none of its words. A question is not an answer. */
 export function rejectsReport(text) {
-  const plain = flatten(String(text ?? ''));
-  return !plain.includes('?') && TURNED_DOWN.test(plain) && !NOT_TURNED_DOWN.test(plain);
+  return rejectsPlain(flatten(String(text ?? '')));
 }
 
 const BAD_WORK = /\b(?:terrible|terrivel|awful|horrible|horrivel|pessim[oa]|sucks|(?:doing|did) (?:so |very |really )?(?:bad|badly|poorly)|(?:bad|poor) (?:job|work)|(?:muito|ta|esta|tao) (?:ruim|mal)|mal feito)\b/;
@@ -93,31 +94,34 @@ const NOT_BAD_WORK = /\b(?:not|never|nao|nothing|nada)(?: (?:so|that|too|e|tao|m
 /** `rejectsReport` for any message, with the words people use for the work itself. Nothing it reads is kept. */
 export function saysBadWork(text) {
   const plain = flatten(String(text ?? ''));
-  return rejectsReport(plain) || (!plain.includes('?') && BAD_WORK.test(plain) && !NOT_BAD_WORK.test(plain));
+  return rejectsPlain(plain) || (!plain.includes('?') && BAD_WORK.test(plain) && !NOT_BAD_WORK.test(plain));
 }
 
 const judged = (id, at, verdict, usd) => (verdict ? [{ run: id, at, ...verdict, ...(usd > 0 ? { usd } : {}) }] : []);
 
-function checkEvidence(schedule, { runs, signals, attention, now }) {
+function checkEvidence(schedule, { runsBySchedule, signals, ignoredSchedules, now }) {
   const definition = scheduleDefinition(schedule);
-  const own = runs.filter(run => run.scheduleId === schedule.id && !run.work && (!run.definition || run.definition === definition));
+  const own = (runsBySchedule.get(schedule.id) ?? []).filter(run => !run.work && (!run.definition || run.definition === definition));
   return {
     scope: schedule.id,
     title: schedule.title,
     definition,
-    ignored: attention.some(item => item.scheduleId === schedule.id && item.ignored),
+    ignored: ignoredSchedules.has(schedule.id),
     verdicts: own.flatMap(run => judged(run.id, run.finishedAt, judgeRun(run, signals, now), run.cost?.usd)),
   };
 }
 
 // An update can write anything into an item, so a kind names a lesson only if it is one Hobkin knows.
-function projectEvidence({ slug, name }, { runs, itemsOf, pullRequests, now }) {
+function projectEvidence({ slug, name }, { runsBySchedule, itemsOf, pullRequests, now }) {
   const subjects = Map.groupBy(itemsOf(slug).filter(({ kind }) => doableKinds.includes(kind)), ({ key, kind }) => (key?.startsWith('idea:') ? 'ideas' : kind));
-  const lanes = ['look', 'do'].map(lane => ({
-    scope: `work.${slug}.${lane}`,
-    title: `${name} ${lane}`,
-    verdicts: runs.filter(run => run.scheduleId === `work.${slug}.${lane}`).flatMap(run => judged(run.id, run.finishedAt, judgeLane(run))),
-  }));
+  const lanes = ['look', 'do'].map(lane => {
+    const scope = `work.${slug}.${lane}`;
+    return {
+      scope,
+      title: `${name} ${lane}`,
+      verdicts: (runsBySchedule.get(scope) ?? []).flatMap(run => judged(run.id, run.finishedAt, judgeLane(run))),
+    };
+  });
   const filed = [...subjects].map(([subject, items]) => ({
     scope: `work.${slug}.${subject}`,
     title: `${name} ${subject}`,
@@ -129,8 +133,8 @@ function projectEvidence({ slug, name }, { runs, itemsOf, pullRequests, now }) {
   return [...lanes, ...filed];
 }
 
-function discoveryEvidence({ runs, projects }) {
-  const looks = runs.filter(run => run.scheduleId === 'work.discover').flatMap(run => judged(run.id, run.finishedAt, judgeLane(run)));
+function discoveryEvidence({ runsBySchedule, projects }) {
+  const looks = (runsBySchedule.get('work.discover') ?? []).flatMap(run => judged(run.id, run.finishedAt, judgeLane(run)));
   const answers = projects.flatMap(project => {
     const is = judgeProject(project);
     return judged(project.slug, project.at, is && { is });
@@ -138,26 +142,56 @@ function discoveryEvidence({ runs, projects }) {
   return { scope: 'work.discover', title: 'Finding projects', verdicts: [...looks, ...answers] };
 }
 
+/** Precomputes schedule and hold-turn indexes once for repeated `stillOpen` calls. */
+export function indexStillOpen(schedules, runs) {
+  const schedulesById = new Map();
+  for (const schedule of schedules) {
+    if (!schedulesById.has(schedule.id)) schedulesById.set(schedule.id, schedule);
+  }
+  return { schedulesById, holdIndex: indexHoldRuns(runs) };
+}
+
 /** What a subject can still be asked about. Only a check can be held, and its plan speaks for everything up to it. */
-export function stillOpen(subject, schedules, runs) {
-  const schedule = schedules.find(({ id }) => id === subject.scope);
+export function stillOpen(subject, schedules, runs, index = null) {
+  const schedule = index ? index.schedulesById.get(subject.scope) : schedules.find(({ id }) => id === subject.scope);
   if (!schedule) return subject;
 
-  const answered = answeredUntil(schedule, runs);
-  return { ...subject, verdicts: subject.verdicts.filter(({ at }) => Date.parse(at) > answered) };
+  const answered = answeredUntil(schedule, runs, index?.holdIndex ?? null);
+  const kept = subject.verdicts.filter(({ at }) => Date.parse(at) > answered);
+  return kept.length === subject.verdicts.length ? subject : { ...subject, verdicts: kept };
 }
 
 /** Every verdict the evidence supports, by what it is about. All of it already exists, so gathering it spends nothing. */
 export function gatherEvidence({ schedules, clears, ...sources }) {
-  const { projects, now } = sources;
+  const { projects, now, runs, attention = [] } = sources;
+  const runsBySchedule = new Map();
+  for (const run of runs) {
+    if (run.scheduleId === undefined) continue;
+    let list = runsBySchedule.get(run.scheduleId);
+    if (!list) runsBySchedule.set(run.scheduleId, list = []);
+    list.push(run);
+  }
+  const ignoredSchedules = new Set();
+  for (const item of attention) {
+    if (item.ignored) ignoredSchedules.add(item.scheduleId);
+  }
+  const indexedSources = { ...sources, runsBySchedule, ignoredSchedules };
   const taken = projects.filter(project => project.state === 'chosen');
   const subjects = [
-    ...schedules.map(schedule => checkEvidence(schedule, sources)),
-    discoveryEvidence(sources),
-    ...taken.flatMap(project => projectEvidence(project, sources)),
+    ...schedules.map(schedule => checkEvidence(schedule, indexedSources)),
+    discoveryEvidence(indexedSources),
+    ...taken.flatMap(project => projectEvidence(project, indexedSources)),
   ];
-  return subjects.map(subject => ({
-    ...subject,
-    verdicts: subject.verdicts.filter(({ at }) => now - Date.parse(at) <= EVIDENCE_MS && Date.parse(at) > clearedAt(clears, subject.scope)),
-  }));
+  const clearedFor = clearedLookup(clears);
+  return subjects.map(subject => {
+    const floor = clearedFor(subject.scope);
+    const earliest = now - EVIDENCE_MS;
+    return {
+      ...subject,
+      verdicts: subject.verdicts.filter(({ at }) => {
+        const atMs = Date.parse(at);
+        return atMs >= earliest && atMs > floor;
+      }),
+    };
+  });
 }

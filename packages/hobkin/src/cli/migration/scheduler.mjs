@@ -101,7 +101,7 @@ async function lockedStore(journal, options, operation) {
 
 /** Journal every exact before/after intent before the shared, locked raw-store write. */
 export async function fenceSchedules(journal, options) {
-  if (journal.record.phase !== 'fencing') throw Error('Scheduler writes require the fencing phase.');
+  if ((journal.phase ?? journal.record.phase) !== 'fencing') throw Error('Scheduler writes require the fencing phase.');
   return lockedStore(journal, options, async (source, current, check) => {
     const record = journal.record;
     const intents = [];
@@ -111,17 +111,22 @@ export async function fenceSchedules(journal, options) {
       const tasks = taskMap(current.value);
       const ownerFiles = new Set(options.migration.owners.map(owner => owner.sessionFile));
       for (const task of tasks.values()) if (!original.has(task.id) && ownerFiles.has(task.sessionFile)) throw Error('New owner schedule is unattributed; cutover is blocked.');
+      const savedIntents = new Map();
+      for (const item of record.intents) if (!savedIntents.has(item.taskId)) savedIntents.set(item.taskId, item);
       for (const taskId of record.validation.scheduleIds) {
         const before = original.get(taskId);
         const present = tasks.get(taskId);
         if (!before || !present || present.runOwner || present.runAttemptId || present.interruptedRun || present.status === 'running') throw Error('Selected scheduler record is missing, running or uncertain.');
+        const beforeDigest = digest(before);
         const after = before.enabled ? { ...before, enabled: false, disabledAt: record.createdAt } : before;
-        const intent = { taskId, before: digest(before), after: digest(after) };
-        const saved = record.intents.find(item => item.taskId === taskId);
+        const afterDigest = before.enabled ? digest(after) : beforeDigest;
+        const intent = { taskId, before: beforeDigest, after: afterDigest };
+        const saved = savedIntents.get(taskId);
         if (saved && JSON.stringify(saved) !== JSON.stringify(intent)) throw Error('Scheduler fence intent changed.');
-        if (digest(present) !== intent.before && !(saved && digest(present) === intent.after)) throw Error('Selected scheduler record changed.');
+        const presentDigest = digest(present);
+        if (presentDigest !== intent.before && !(saved && presentDigest === intent.after)) throw Error('Selected scheduler record changed.');
         intents.push(intent);
-        if (digest(present) !== intent.after) replacements.set(taskId, after);
+        if (presentDigest !== intent.after) replacements.set(taskId, after);
       }
     }
     for (const intent of intents) {
@@ -160,8 +165,10 @@ export async function verifyScheduleFence(journal, options) {
       for (const task of tasks.values()) if (!original.has(task.id) && ownerFiles.has(task.sessionFile)) throw Error('New owner schedule is unattributed; cutover is blocked.');
     }
     if (record.validation.scheduleIds.length !== record.intents.length) throw Error('Scheduler fence intents are incomplete.');
+    const intentsById = new Map();
+    for (const item of record.intents) if (!intentsById.has(item.taskId)) intentsById.set(item.taskId, item);
     for (const taskId of record.validation.scheduleIds) {
-      const intent = record.intents.find(item => item.taskId === taskId);
+      const intent = intentsById.get(taskId);
       const task = tasks.get(taskId);
       if (!intent || !task || task.enabled || digest(task) !== intent.after) throw Error('Scheduler fence changed.');
     }

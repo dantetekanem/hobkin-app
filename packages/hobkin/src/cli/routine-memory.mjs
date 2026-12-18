@@ -163,16 +163,20 @@ export function updateCursor(root, id, patch = {}, now = Date.now()) {
 function readAllHotEpisodes(root, id) {
   const raw = readPrivateFile(hotPath(root, id), MAX_HOT_FILE_BYTES * 2);
   if (!raw) return [];
-  return raw.split('\n').filter(Boolean).flatMap(line => {
+  const entries = [];
+  for (const line of raw.split('\n')) {
+    if (!line) continue;
     try {
       const entry = JSON.parse(line);
-      return entry && typeof entry === 'object' && typeof entry.at === 'string' && Number.isFinite(Date.parse(entry.at))
-        ? [entry]
-        : [];
+      if (entry && typeof entry === 'object' && typeof entry.at === 'string') {
+        const atMs = Date.parse(entry.at);
+        if (Number.isFinite(atMs)) entries.push({ entry, atMs });
+      }
     } catch {
-      return [];
+      // Ignore corrupt or truncated lines.
     }
-  });
+  }
+  return entries;
 }
 
 /**
@@ -188,17 +192,20 @@ export function readHotEpisodes(root, id, policy = resolveMemoryPolicy(), now = 
   const maxRuns = Math.max(1, policy.hot?.runs ?? 3);
   if (policy.mode === 'hours' && Number.isFinite(policy.hot?.hours)) {
     const cutoff = now - policy.hot.hours * HOUR_MS;
-    const within = all.filter(entry => Date.parse(entry.at) >= cutoff).slice(-maxRuns);
-    return within.length ? within : all.slice(-1);
+    const within = [];
+    for (const item of all) if (item.atMs >= cutoff) within.push(item.entry);
+    return within.length ? within.slice(-maxRuns) : [all[all.length - 1].entry];
   }
-  return all.slice(-maxRuns);
+  return all.slice(-maxRuns).map(item => item.entry);
 }
 
 /** All retained hot episodes on disk (up to rolling trim cap), used by Dreaming for warm/dream compilation. */
 export function readHotHistory(root, id, { sinceMs = 0, limit = 50 } = {}) {
   if (!SAFE_ID.test(id ?? '')) return [];
   const all = readAllHotEpisodes(root, id);
-  return all.filter(entry => Date.parse(entry.at) >= sinceMs).slice(-limit);
+  const kept = [];
+  for (const item of all) if (item.atMs >= sinceMs) kept.push(item.entry);
+  return kept.slice(-limit);
 }
 
 function trimHotFile(file) {
@@ -250,13 +257,16 @@ export function readWarmMemory(root, id) {
 }
 
 /** Tier 2: Writes the dream-maintained warm memory atomically after secret and size checks. */
-export function writeWarmMemory(root, id, { text, meta = {}, now = Date.now() }) {
+export function writeWarmMemory(root, id, { text, meta = {}, now = Date.now(), onlyIfChanged = false }) {
   assertSafeId(id);
   const body = String(text ?? '').trim();
   if (!body) throw Error('Warm memory text must be nonempty.');
   if (Buffer.byteLength(body) > MAX_WARM_BYTES) throw Error(`Warm memory exceeds ${MAX_WARM_BYTES} bytes.`);
   assertNoSecret(body, 'routine warm memory');
   const previous = readPrivateFile(warmPath(root, id), MAX_WARM_BYTES + 2048);
+  if (onlyIfChanged && previous && parseMarkdownWithFrontmatter(previous)?.text?.trim() === body) {
+    return { meta: null, text: body, before: previous, after: previous };
+  }
   const header = {
     version: 1,
     updatedAt: new Date(now).toISOString(),
@@ -277,13 +287,16 @@ export function readDreamCompile(root, id) {
 }
 
 /** Tier 3: Writes the introductory dreamt experience compile atomically after secret and size checks. */
-export function writeDreamCompile(root, id, { text, meta = {}, now = Date.now() }) {
+export function writeDreamCompile(root, id, { text, meta = {}, now = Date.now(), onlyIfChanged = false }) {
   assertSafeId(id);
   const body = String(text ?? '').trim();
   if (!body) throw Error('Dream compile text must be nonempty.');
   if (Buffer.byteLength(body) > MAX_DREAM_COMPILE_BYTES) throw Error(`Dream compile exceeds ${MAX_DREAM_COMPILE_BYTES} bytes.`);
   assertNoSecret(body, 'routine dream compile');
   const previous = readPrivateFile(dreamCompilePath(root, id), MAX_DREAM_COMPILE_BYTES + 2048);
+  if (onlyIfChanged && previous && parseMarkdownWithFrontmatter(previous)?.text?.trim() === body) {
+    return { meta: null, text: body, before: previous, after: previous };
+  }
   const header = {
     version: 1,
     dreamtAt: new Date(now).toISOString(),

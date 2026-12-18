@@ -173,23 +173,27 @@ export function writeDreamState(root, patch) {
  * Resolves a local Pi binding for dreaming on the chosen tier (`fast`, `mid`, or `high`), falling back cleanly if a
  * tier has no local Pi model. Dreaming always runs locally on Pi with no tools and never dispatches to external workers.
  */
+export function dreamBindingFromConfig(config, tier = 'mid') {
+  if (!config || typeof config !== 'object') return null;
+  const chosen = DREAM_TIERS.includes(tier) ? tier : 'mid';
+  const tryOrder = chosen === 'high'
+    ? ['high', 'mid', 'fast']
+    : chosen === 'mid'
+      ? ['mid', 'fast', 'high']
+      : ['fast', 'mid'];
+  for (const candidate of tryOrder) {
+    const { model, effort, follows } = tierBinding(config, candidate);
+    if (!model) continue;
+    if (follows === 'background' && (config.background?.harness ?? 'pi') !== 'pi') continue;
+    if (follows === 'main' && (config.main?.harness ?? 'pi') !== 'pi') continue;
+    return { harness: 'pi', model, effort: candidate === 'fast' ? 'low' : effort, tier: candidate };
+  }
+  return null;
+}
+
 export function dreamBinding(root, tier = 'mid') {
   try {
-    const config = loadConfig(root);
-    const chosen = DREAM_TIERS.includes(tier) ? tier : 'mid';
-    const tryOrder = chosen === 'high'
-      ? ['high', 'mid', 'fast']
-      : chosen === 'mid'
-        ? ['mid', 'fast', 'high']
-        : ['fast', 'mid'];
-    for (const candidate of tryOrder) {
-      const { model, effort, follows } = tierBinding(config, candidate);
-      if (!model) continue;
-      if (follows === 'background' && (config.background?.harness ?? 'pi') !== 'pi') continue;
-      if (follows === 'main' && (config.main?.harness ?? 'pi') !== 'pi') continue;
-      return { harness: 'pi', model, effort: candidate === 'fast' ? 'low' : effort, tier: candidate };
-    }
-    return null;
+    return dreamBindingFromConfig(loadConfig(root), tier);
   } catch {
     return null;
   }

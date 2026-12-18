@@ -125,12 +125,15 @@ function entryOf(line: string): Entry | null {
 /** The session as pi-autoresearch reads its log back, keeping the newest `MOST_RUNS` runs. */
 export function parseLog(text: string): SessionLog {
   const log: SessionLog = { name: null, metricName: 'metric', metricUnit: '', direction: 'lower', segment: 0, runs: [], earlier: 0, secondary: [] }
+  const seenSecondary = new Set<string>()
   for (const line of text.split('\n')) {
     const entry = line ? entryOf(line) : null
     if (!entry) continue
 
     if (entry.type === 'config') {
-      applyHeader(log, entry, log.runs.length)
+      const runsBefore = log.runs.length
+      applyHeader(log, entry, runsBefore)
+      if (runsBefore > 0) seenSecondary.clear()
       continue
     }
     if (typeof entry.run !== 'number') continue
@@ -138,7 +141,10 @@ export function parseLog(text: string): SessionLog {
     const run = runOf(entry, log)
     log.runs.push(run)
     for (const name of Object.keys(run.metrics)) {
-      if (!log.secondary.some((metric) => metric.name === name)) log.secondary.push({ name, unit: unitOf(name) })
+      if (!seenSecondary.has(name)) {
+        seenSecondary.add(name)
+        log.secondary.push({ name, unit: unitOf(name) })
+      }
     }
   }
 

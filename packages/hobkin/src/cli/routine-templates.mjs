@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { atomicJson } from './config.mjs';
+import { copyJson, readVersioned } from './file-version.mjs';
 import { routinesFolder } from './schedules.mjs';
 
 /** What a person can be working toward in setup, in the order setup asks about them. The client keeps the same list. */
@@ -67,8 +68,11 @@ function privateOf(value = 'no') {
   return value === 'yes';
 }
 
-/** One template file. hobkin's own must say what a card shows; a person's own needs only what setup matches on. */
-export function readTemplate(file, source) {
+const templateCaches = { hobkin: new Map(), yours: new Map() };
+const rulesCache = new Map();
+const rulesFile = join(shipped, 'RULES.md');
+
+function parseTemplateFile(file, source) {
   const stat = lstatSync(file);
   if (!stat.isFile()) throw Error('must be a regular file, not a link');
   if (stat.size > LARGEST_TEMPLATE) throw Error('is too large');
@@ -98,6 +102,12 @@ export function readTemplate(file, source) {
     file,
     source,
   };
+}
+
+/** One template file. hobkin's own must say what a card shows; a person's own needs only what setup matches on. */
+export function readTemplate(file, source) {
+  const cache = source === 'hobkin' ? templateCaches.hobkin : templateCaches.yours;
+  return copyJson(readVersioned(cache, file, () => parseTemplateFile(file, source), 256));
 }
 
 function readFolder(folder, source) {
@@ -168,7 +178,7 @@ export function listTemplates(root) {
   const theirs = readFolder(yourTemplates(root), 'yours');
   const replaced = new Set(theirs.templates.map(({ id }) => id));
   return {
-    rules: readFileSync(join(shipped, 'RULES.md'), 'utf8').trim(),
+    rules: readVersioned(rulesCache, rulesFile, () => readFileSync(rulesFile, 'utf8').trim(), 4),
     templates: [...own.templates.filter(({ id }) => !replaced.has(id)), ...theirs.templates].toSorted(inMenuOrder),
     errors: [...own.errors, ...theirs.errors],
   };

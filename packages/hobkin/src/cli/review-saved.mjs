@@ -15,21 +15,39 @@ const bounded=async p=>{const stat=await lstat(p);return stat.isFile()&&stat.siz
 const words=v=>typeof v==='string'&&v.length>0&&v.length<=256&&!/[\p{Cc}\p{Cf}]/u.test(v);
 export async function readSavedReviews(root,{op,id,json}){
   const parent=join(resolveDataRoot(root),'client'),base=join(parent,'reviews'); const rows=[];
-  if(await directory(parent)&&await directory(base))for(const entry of await readdir(base,{withFileTypes:true})){
-    if(!entry.isDirectory())continue;
-    const parts=entry.name.split('+'); const target=parts[0]==='change'&&parts.length===3?parts.join(':'):parts[0]==='pr'&&[4,5].includes(parts.length)?`pr:${parts.length===5?parts[1]+':':''}${parts.slice(-3).join('/')}`:null;
-    if(!exactId(target)||id&&target!==id)continue;
-    const folder=join(base,entry.name),candidates=[];
-    for(const file of await readdir(folder))if(/^review-[a-f0-9]{12}\.json$/.test(file)){
-      const path=join(folder,file),stat=await bounded(path);if(stat)candidates.push({path,file,at:stat.mtimeMs});
+  if(await directory(parent)&&await directory(base)){
+    const entries=await readdir(base,{withFileTypes:true});
+    const matched=[];
+    for(const entry of entries){
+      if(!entry.isDirectory())continue;
+      const parts=entry.name.split('+'); const target=parts[0]==='change'&&parts.length===3?parts.join(':'):parts[0]==='pr'&&[4,5].includes(parts.length)?`pr:${parts.length===5?parts[1]+':':''}${parts.slice(-3).join('/')}`:null;
+      if(!exactId(target)||id&&target!==id)continue;
+      matched.push({folder:join(base,entry.name),target});
     }
-    const latest=candidates.sort((a,b)=>b.at-a.at||a.file.localeCompare(b.file))[0];if(!latest)continue;
-    try{
-      const model=JSON.parse(await readFile(latest.path,'utf8')),change=model.change;
-      if(model.id!==target||!sha(change?.head)||!latest.file.startsWith(`review-${change.head.slice(0,12)}`)||!words(change.project)||!words(change.title)||!words(change.item))continue;
-      const file=join(folder,`files-${change.head.slice(0,12)}.json`);if(!await bounded(file))continue;
-      rows.push({id:target,project:change.project,title:change.title,head:change.head,layer:change.item,savedAt:new Date(latest.at).toISOString()});
-    }catch{continue;}
+    const settled=await Promise.allSettled(matched.map(async({folder,target})=>{
+      const files=(await readdir(folder)).filter(file=>/^review-[a-f0-9]{12}\.json$/.test(file));
+      const statSettled=await Promise.allSettled(files.map(async file=>{
+        const path=join(folder,file),stat=await bounded(path);
+        return stat?{path,file,at:stat.mtimeMs}:null;
+      }));
+      const candidates=[];
+      for(const outcome of statSettled){
+        if(outcome.status==='rejected')throw outcome.reason;
+        if(outcome.value)candidates.push(outcome.value);
+      }
+      const latest=candidates.sort((a,b)=>b.at-a.at||a.file.localeCompare(b.file))[0];
+      if(!latest)return null;
+      try{
+        const model=JSON.parse(await readFile(latest.path,'utf8')),change=model.change;
+        if(model.id!==target||!sha(change?.head)||!latest.file.startsWith(`review-${change.head.slice(0,12)}`)||!words(change.project)||!words(change.title)||!words(change.item))return null;
+        const file=join(folder,`files-${change.head.slice(0,12)}.json`);if(!await bounded(file))return null;
+        return {id:target,project:change.project,title:change.title,head:change.head,layer:change.item,savedAt:new Date(latest.at).toISOString()};
+      }catch{return null;}
+    }));
+    for(const outcome of settled){
+      if(outcome.status==='rejected')throw outcome.reason;
+      if(outcome.value)rows.push(outcome.value);
+    }
   }
   rows.sort((a,b)=>b.savedAt.localeCompare(a.savedAt)||a.id.localeCompare(b.id));
   if(op==='show'&&rows.length!==1)throw Error('No exact saved review found.');

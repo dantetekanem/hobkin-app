@@ -135,11 +135,12 @@ function sameField(key: keyof ActivityEntry, left: ActivityEntry, right: Activit
   return left[key] === right[key]
 }
 
+const CODEMODE_FIELDS = ['id', 'name', 'args', 'status', 'durationMs', 'error', 'cost'] as const
+
 function sameCodemode(left: CodemodeMetadata | undefined, right: CodemodeMetadata | undefined): boolean {
   if (left === right) return true
   if (!left || !right || left.fullOutputPath !== right.fullOutputPath || left.calls.length !== right.calls.length) return false
-  const fields = ['id', 'name', 'args', 'status', 'durationMs', 'error', 'cost'] as const
-  return left.calls.every((call, index) => fields.every(field => call[field] === right.calls[index]![field]))
+  return left.calls.every((call, index) => CODEMODE_FIELDS.every(field => call[field] === right.calls[index]![field]))
 }
 
 type Growth = { field: 'text' | 'output'; add: string }
@@ -180,6 +181,42 @@ function distinctIds(entries: readonly ActivityEntry[]): boolean {
   return true
 }
 
+/** Single-pass diff combining `sameEntry` and `growthOf` when keys match, falling back on mismatched own-undefined keys. */
+function diffEntry(job: string, before: ActivityEntry, after: ActivityEntry, extend: boolean): ActivityStep | null {
+  if (before === after) return null
+  const beforeKeys = Object.keys(before) as (keyof ActivityEntry)[]
+  const afterKeys = Object.keys(after) as (keyof ActivityEntry)[]
+  if (beforeKeys.length !== afterKeys.length) return { op: 'update', job, entry: after }
+
+  let same = true
+  let growth: Growth | null = null
+  let canExtend = extend
+  let keysMatch = true
+  for (let i = 0; i < beforeKeys.length; i++) {
+    const key = beforeKeys[i]!
+    if (!Object.hasOwn(after, key)) {
+      keysMatch = false
+      break
+    }
+    if (sameField(key, before, after)) continue
+    same = false
+    if (canExtend) {
+      const was = before[key]
+      const now = after[key]
+      if (growth || (key !== 'text' && key !== 'output') || typeof was !== 'string' || typeof now !== 'string' || now.length <= was.length || !now.startsWith(was)) {
+        canExtend = false
+      } else {
+        growth = { field: key, add: now.slice(was.length) }
+      }
+    } else {
+      return { op: 'update', job, entry: after }
+    }
+  }
+  if (!keysMatch) return sameEntry(before, after) ? null : changedStep(job, before, after, extend)
+  if (same) return null
+  return canExtend && growth ? { op: 'extend', job, id: after.id, ...growth } : { op: 'update', job, entry: after }
+}
+
 /**
  * The steps of the usual change, found by identity. hobkin keeps an entry it did not change as the same copy, so the
  * walk skips it without reading it, updates an entry whose id lines up and whose fields changed, and appends the new
@@ -194,15 +231,28 @@ function grownSteps(job: string, previous: readonly ActivityEntry[], next: reado
     const after = next[index]!
     if (before === after) continue
     if (before.id !== after.id) return null
-    if (!sameEntry(before, after)) steps.push(changedStep(job, before, after, extend))
+    const step = diffEntry(job, before, after, extend)
+    if (step) steps.push(step)
   }
   if (next.length > previous.length) {
-    const ids = new Set(previous.map((entry) => entry.id))
-    if (ids.size !== previous.length) return null
-    for (let index = previous.length; index < next.length; index++) {
-      const { id } = next[index]!
-      if (ids.has(id)) return null
-      ids.add(id)
+    const added = next.length - previous.length
+    if (distinct.has(previous) && added <= 2) {
+      const id0 = next[previous.length]!.id
+      const id1 = added === 2 ? next[previous.length + 1]!.id : undefined
+      if (added === 2 && id0 === id1) return null
+      for (let i = 0; i < previous.length; i++) {
+        const existing = previous[i]!.id
+        if (existing === id0 || (added === 2 && existing === id1)) return null
+      }
+    } else {
+      const ids = new Set<string>()
+      for (let i = 0; i < previous.length; i++) ids.add(previous[i]!.id)
+      if (ids.size !== previous.length) return null
+      for (let index = previous.length; index < next.length; index++) {
+        const { id } = next[index]!
+        if (ids.has(id)) return null
+        ids.add(id)
+      }
     }
     steps.push({ op: 'append', job, entries: next.slice(previous.length) })
   } else if (!distinctIds(previous)) return null
@@ -217,22 +267,32 @@ function jobSteps(job: string, previous: readonly ActivityEntry[], next: readonl
 
 function comparedSteps(job: string, previous: readonly ActivityEntry[], next: readonly ActivityEntry[], extend = false): ActivityStep[] {
   const reset = (): ActivityStep[] => [{ op: 'reset', job, entries: [...next] }]
-  const before = new Set(previous.map((entry) => entry.id))
-  const after = new Set(next.map((entry) => entry.id))
-  if (before.size !== previous.length || after.size !== next.length) return reset()
+  const before = new Set<string>()
+  for (let i = 0; i < previous.length; i++) before.add(previous[i]!.id)
+  if (before.size !== previous.length) return reset()
+  const after = new Set<string>()
+  for (let i = 0; i < next.length; i++) after.add(next[i]!.id)
+  if (after.size !== next.length) return reset()
 
   // hobkin only adds at the end and sometimes drops a text, so what both hold leads the new list in the same order.
-  const kept = previous.filter((entry) => after.has(entry.id))
-  if (next.slice(0, kept.length).some((entry, index) => entry.id !== kept[index]!.id)) return reset()
+  const kept: ActivityEntry[] = []
+  const removed: string[] = []
+  for (let i = 0; i < previous.length; i++) {
+    const entry = previous[i]!
+    if (after.has(entry.id)) kept.push(entry)
+    else removed.push(entry.id)
+  }
+  for (let index = 0; index < kept.length; index++) {
+    if (next[index]!.id !== kept[index]!.id) return reset()
+  }
 
   const steps: ActivityStep[] = []
-  const removed = previous.filter((entry) => !after.has(entry.id)).map((entry) => entry.id)
   if (removed.length) steps.push({ op: 'remove', job, ids: removed })
-  next.slice(0, kept.length).forEach((entry, index) => {
-    if (!sameEntry(kept[index]!, entry)) steps.push(changedStep(job, kept[index]!, entry, extend))
-  })
-  const appended = next.slice(kept.length)
-  if (appended.length) steps.push({ op: 'append', job, entries: appended })
+  for (let index = 0; index < kept.length; index++) {
+    const step = diffEntry(job, kept[index]!, next[index]!, extend)
+    if (step) steps.push(step)
+  }
+  if (kept.length < next.length) steps.push({ op: 'append', job, entries: next.slice(kept.length) })
   return steps
 }
 
@@ -305,22 +365,40 @@ function cut(text: string): string {
 /** The activity after the steps. A job or entry no step touches stays the same object, so what draws it can skip it. */
 export function applyActivity(held: JobActivity, steps: readonly ActivityStep[]): JobActivity {
   const jobs: Record<string, readonly ActivityEntry[]> = { ...held }
+  const cloned = new Set<string>()
+  const mutable = (job: string): ActivityEntry[] => {
+    if (cloned.has(job)) return jobs[job] as ActivityEntry[]
+    const copy = [...(jobs[job] ?? [])]
+    jobs[job] = copy
+    cloned.add(job)
+    return copy
+  }
   for (const step of steps) {
-    const entries = jobs[step.job] ?? []
-    if (step.op === 'reset') jobs[step.job] = [...step.entries]
-    else if (step.op === 'append') jobs[step.job] = [...entries, ...step.entries]
-    else if (step.op === 'update') {
-      const at = entries.findIndex((entry) => entry.id === step.entry.id)
-      jobs[step.job] = at === -1 ? [...entries, step.entry] : entries.with(at, step.entry)
+    if (step.op === 'reset') {
+      jobs[step.job] = [...step.entries]
+      cloned.add(step.job)
+    } else if (step.op === 'append') {
+      mutable(step.job).push(...step.entries)
+    } else if (step.op === 'update') {
+      const list = mutable(step.job)
+      const at = list.findIndex((entry) => entry.id === step.entry.id)
+      if (at === -1) list.push(step.entry)
+      else list[at] = step.entry
     } else if (step.op === 'extend') {
       // Words grow at the newest entries, so the search starts there. An entry not held has nothing to grow.
+      const entries = jobs[step.job] ?? []
       const at = entries.findLastIndex((entry) => entry.id === step.id)
       const entry = entries[at]
-      if (entry) jobs[step.job] = entries.with(at, { ...entry, [step.field]: `${entry[step.field] ?? ''}${step.add}` })
+      if (entry) mutable(step.job)[at] = { ...entry, [step.field]: `${entry[step.field] ?? ''}${step.add}` }
     } else if (step.ids) {
+      const entries = jobs[step.job] ?? []
       const gone = new Set(step.ids)
       jobs[step.job] = entries.filter((entry) => !gone.has(entry.id))
-    } else delete jobs[step.job]
+      cloned.add(step.job)
+    } else {
+      delete jobs[step.job]
+      cloned.delete(step.job)
+    }
   }
   return jobs
 }

@@ -4,12 +4,13 @@
  * Unknown ids and impossible wires are corrected or dropped, context is verified against the files at head,
  * every node gets a story step, the story is framed, the graph is laid out, and the result must pass the validator.
  */
+import type { CapturedFile } from './capture.ts'
+import type { ChangeRange } from './diff.ts'
 import { anchorOf, edgeId, unchangedFile, withCovers, type Draft } from './draft.ts'
 import { testPaths } from './flow.ts'
 import { layoutReview } from './layout.ts'
 import { readModelPass, type ModelContext } from './model.ts'
 import { cleanProse, isSafePath, listed } from './prose.ts'
-import { connectingEdge } from './story.ts'
 import {
   EDGE_KINDS,
   HOST_TEXT_LIMIT,
@@ -62,6 +63,29 @@ export async function completeReview(draft: Draft, modelOutput?: unknown): Promi
 
   // Context the model found, verified against the files at head.
   const alias = new Map<string, string>()
+  const captureFileByPath = new Map<string, CapturedFile>()
+  const addedChangesByFileId = new Map<string, ChangeRange[]>()
+  const nodesByTitle = new Map<string, ReviewNode[]>()
+  if (model.context.length > 0) {
+    for (const file of capture.files) if (!captureFileByPath.has(file.path)) captureFileByPath.set(file.path, file)
+    for (const change of capture.changes) {
+      if (change.side !== 'added') continue
+      let list = addedChangesByFileId.get(change.fileId)
+      if (!list) {
+        list = []
+        addedChangesByFileId.set(change.fileId, list)
+      }
+      list.push(change)
+    }
+    for (const node of nodes) {
+      let list = nodesByTitle.get(node.title)
+      if (!list) {
+        list = []
+        nodesByTitle.set(node.title, list)
+      }
+      list.push(node)
+    }
+  }
   let contexts = 0
   for (const proposal of model.context) {
     const verified = await verifyContext(proposal)
@@ -75,16 +99,17 @@ export async function completeReview(draft: Draft, modelOutput?: unknown): Promi
     if (!isSafePath(path)) return `${named} names ${path || 'no file'}, which is not a path inside the repository. It was dropped.`
     if (!symbol) return `Context in ${path} names no symbol. It was dropped.`
 
-    const captured = capture.files.find((file) => file.path === path)
+    const captured = captureFileByPath.get(path)
     const text = captured ? captured.head : (draft.headFiles.get(path) ?? (await input.readHead(path)))
     if (text == null) return `${named}: ${path} is not at head. It was dropped.`
     const found = findDeclaration(text, symbol)
     if (!found) return `${named} is not declared in ${path} at head. It was dropped.`
 
     // Lines this change touched are a node of the change already, not context.
-    const touched = captured != null && capture.changes.some((change) => change.fileId === captured.id && change.side === 'added' && change.startLine <= found.endLine && found.startLine <= change.endLine)
+    const fileChanges = captured != null ? addedChangesByFileId.get(captured.id) : undefined
+    const touched = fileChanges != null && fileChanges.some((change) => change.startLine <= found.endLine && found.startLine <= change.endLine)
     if (touched) {
-      const unit = nodes.find((node) => node.title === symbol && node.anchors.some((anchor) => anchor.fileId === captured.id && anchor.side === 'added' && anchor.startLine <= found.endLine && found.startLine <= anchor.endLine))
+      const unit = nodesByTitle.get(symbol)?.find((node) => node.anchors.some((anchor) => anchor.fileId === captured!.id && anchor.side === 'added' && anchor.startLine <= found.endLine && found.startLine <= anchor.endLine))
       if (!unit) return `${named} in ${path} is part of the change, not context. It was dropped.`
       alias.set(id, unit.id)
       return `${named} in ${path} is part of the change. Its wires go to ${unit.id} instead.`
@@ -107,6 +132,12 @@ export async function completeReview(draft: Draft, modelOutput?: unknown): Promi
     }
     nodes.push(node)
     byId.set(node.id, node)
+    let titled = nodesByTitle.get(node.title)
+    if (!titled) {
+      titled = []
+      nodesByTitle.set(node.title, titled)
+    }
+    titled.push(node)
     alias.set(id, node.id)
     return undefined
   }
@@ -175,7 +206,35 @@ export async function completeReview(draft: Draft, modelOutput?: unknown): Promi
 
   function buildStory(): StoryStep[] {
     const criteria = new Set(nodes.filter((node) => node.kind === 'criterion').map((node) => node.id))
+    const criteriaList = [...criteria]
     const specSteps = new Set(spec?.steps.filter((step) => !step.retired).map((step) => step.id))
+    const criteriaByTarget = new Map<string, string[]>()
+    const provesByTo = new Map<string, string[]>()
+    const provesByFrom = new Map<string, string[]>()
+    const exercisesByTo = new Map<string, string[]>()
+    const edgesByNode = new Map<string, { edge: ReviewEdge; idx: number }[]>()
+    const pushMap = <K, V>(map: Map<K, V[]>, key: K, value: V) => {
+      let list = map.get(key)
+      if (!list) {
+        list = []
+        map.set(key, list)
+      }
+      list.push(value)
+    }
+    for (let idx = 0; idx < edges.length; idx += 1) {
+      const edge = edges[idx]!
+      if (criteria.has(edge.from)) pushMap(criteriaByTarget, edge.to, edge.from)
+      if (edge.kind === 'proves') {
+        pushMap(provesByTo, edge.to, edge.from)
+        pushMap(provesByFrom, edge.from, edge.to)
+      } else if (edge.kind === 'exercises') {
+        pushMap(exercisesByTo, edge.to, edge.from)
+      }
+      const indexed = { edge, idx }
+      pushMap(edgesByNode, edge.from, indexed)
+      if (edge.to !== edge.from) pushMap(edgesByNode, edge.to, indexed)
+    }
+
     const steps: StoryStep[] = [
       {
         id: 'outcome',
@@ -189,8 +248,14 @@ export async function completeReview(draft: Draft, modelOutput?: unknown): Promi
 
     /** The acceptance lines a focus serves: the ones in it, and the ones wired to it. */
     const served = (focus: readonly string[]) => {
-      const inFocus = new Set(focus)
-      return [...criteria].filter((id) => inFocus.has(id) || edges.some((edge) => edge.from === id && inFocus.has(edge.to)))
+      if (criteriaList.length === 0 || focus.length === 0) return []
+      const matched = new Set<string>()
+      for (const id of focus) {
+        if (criteria.has(id)) matched.add(id)
+        const wired = criteriaByTarget.get(id)
+        if (wired) for (const c of wired) matched.add(c)
+      }
+      return matched.size === 0 ? [] : criteriaList.filter((id) => matched.has(id))
     }
     const walk = (focus: string[], title: string, text: string, given: readonly string[] = [], specStep?: string, path?: string) => {
       steps.push({ id: `s${steps.length}`, kind: 'walk', title, text, focus, criteria: given.length > 0 ? [...given] : served(focus), ...(specStep ? { specStep } : {}), ...(path ? { path } : {}) })
@@ -229,14 +294,12 @@ export async function completeReview(draft: Draft, modelOutput?: unknown): Promi
       for (const id of taken) pending.delete(id)
       return taken
     }
-    const follow = (id: string, kind: EdgeKind, direction: 'from' | 'to') =>
-      edges.filter((edge) => edge.kind === kind && edge[direction] === id).map((edge) => edge[direction === 'from' ? 'to' : 'from'])
 
     // Tests first: each test's path, hop by hop, with the acceptance lines the test proves beside it.
     for (const path of paths) {
       path.hops.forEach((hop, index) => {
         if (!pending.has(hop)) return
-        const focus = take(index === 0 ? [hop, ...follow(hop, 'proves', 'to')] : [hop])
+        const focus = take(index === 0 ? [hop, ...(provesByTo.get(hop) ?? [])] : [hop])
         walk(focus, hostTitle(focus), hostText(focus), [], undefined, path.id)
       })
     }
@@ -244,20 +307,20 @@ export async function completeReview(draft: Draft, modelOutput?: unknown): Promi
     for (const node of nodes) {
       if (!pending.has(node.id)) continue
       if (node.kind === 'criterion') {
-        const focus = take([node.id, ...follow(node.id, 'proves', 'from')])
+        const focus = take([node.id, ...(provesByFrom.get(node.id) ?? [])])
         walk(focus, hostTitle(focus), hostText(focus))
       } else if (node.kind === 'code') {
-        const focus = take([node.id, ...follow(node.id, 'exercises', 'to')])
+        const focus = take([node.id, ...(exercisesByTo.get(node.id) ?? [])])
         walk(focus, hostTitle(focus), hostText(focus))
       }
     }
     // The rest go in small groups of one kind: tests of one file together, then files, then context.
     for (const kind of ['test', 'file', 'context'] as const) {
-      const left = nodes.filter((node) => node.kind === kind && pending.has(node.id))
       const groups = new Map<string, string[]>()
-      for (const node of left) {
+      for (const node of nodes) {
+        if (node.kind !== kind || !pending.has(node.id)) continue
         const key = kind === 'test' ? (node.subtitle ?? '') : ''
-        groups.set(key, [...(groups.get(key) ?? []), node.id])
+        pushMap(groups, key, node.id)
       }
       for (const ids of groups.values()) {
         for (let focus = take(ids); focus.length > 0; focus = take(ids)) walk(focus, hostTitle(focus), hostText(focus))
@@ -268,8 +331,24 @@ export async function completeReview(draft: Draft, modelOutput?: unknown): Promi
     if (parts.length > 0) steps.push({ id: 'closing', kind: 'closing', title: capitalized(listed(parts)), text: model.closing, focus: [], criteria: [] })
 
     for (let index = 1; index < steps.length; index += 1) {
-      const ride = connectingEdge(edges, steps[index - 1]!.focus, steps[index]!.focus)
-      if (ride) steps[index]!.travel = ride.edge.id
+      const from = steps[index - 1]!.focus
+      const to = steps[index]!.focus
+      if (from.length === 0 || to.length === 0) continue
+      const left = new Set(from)
+      const right = new Set(to)
+      let best: { edge: ReviewEdge; rank: number; idx: number } | undefined
+      for (const nodeId of left) {
+        const incident = edgesByNode.get(nodeId)
+        if (!incident) continue
+        for (const { edge, idx } of incident) {
+          const forward = left.has(edge.from) && right.has(edge.to)
+          const backward = left.has(edge.to) && right.has(edge.from)
+          if (!forward && !backward) continue
+          const rank = (forward ? 0 : 2) + (edge.certainty === 'host' ? 0 : 1)
+          if (!best || rank < best.rank || (rank === best.rank && idx < best.idx)) best = { edge, rank, idx }
+        }
+      }
+      if (best) steps[index]!.travel = best.edge.id
     }
     return steps
   }

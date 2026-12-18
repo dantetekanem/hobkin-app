@@ -108,7 +108,7 @@ export async function runPoolCheck(root, { machine: name, project: slug, check, 
   try {
     const slots = Number.isSafeInteger(machine.slots) && machine.slots > 0 ? machine.slots : 1;
     sent = await call({ op: 'check', coordinator, slots, job: { id: jobId, project: slug, check, revision }, source: { bytes: bundle.bytes, sha256: bundle.sha256 } },
-      readFileSync(bundle.file));
+      bundle.buffer ?? readFileSync(bundle.file));
   } finally {
     bundle.cleanup();
   }

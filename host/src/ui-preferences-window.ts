@@ -1,6 +1,6 @@
+import { readUiSettingsFile } from 'hobkin/src/cli/ui-settings-reader.mjs'
 import { isUiDriveSettingsAction, isUiDriveSettingsView, matchesSettingsReceipt, type LiveSettingsAction } from '#shared/protocol/ui-drive-settings.ts'
 import type { SavedPreference, PreferenceWindowState } from './ui-preferences-http.ts'
-import { UiSettingsFile } from './ui-settings-file.ts'
 
 type Binding = Pick<SavedPreference, 'home' | 'dataRoot' | 'epoch'>
 type Port = {
@@ -13,7 +13,7 @@ const record = (value: unknown): value is Record<string, unknown> => !!value && 
 
 /** A committed settings write has its own outcome; this optional callback only attests
  * whether the exact same home/epoch/version landed in the admitted window. Never retry. */
-export function preferenceWindowObserver({binding, run, readVersion = root => new UiSettingsFile(root).read({}).version}: Port) {
+export function preferenceWindowObserver({binding, run, readVersion = root => readUiSettingsFile(root).version}: Port) {
   return async (change: SavedPreference): Promise<PreferenceWindowState> => {
     const action = {kind: 'refresh-settings', key: change.key, version: change.version} as const
     if (!isUiDriveSettingsAction(action)) return 'unavailable'

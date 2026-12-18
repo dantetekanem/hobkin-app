@@ -25,11 +25,11 @@ const replyEnding = ({ text }) => plain(text).slice(-REPLY_ENDING_LENGTH);
 export const searchingTool = name => SEARCH_TOOL.test(name ?? '');
 
 const happened = name => ({ event }) => event === name;
-const userSaid = pattern => ({ event, text }) => event === 'said' && pattern.test(plain(text));
+const userSaid = pattern => ({ event }, normalized) => event === 'said' && pattern.test(normalized);
 const reportWas = wanted => ({ event, tone }) => event === 'report' && tone === wanted;
 const runEnded = wanted => ({ event, status }) => event === 'run' && status === wanted;
-const turnEnded = reading => moment => moment.event === 'turn' && reading(moment);
-const cleanTurn = reading => turnEnded(moment => moment.status === 'completed' && reading(moment));
+const turnEnded = reading => (moment, normalized) => moment.event === 'turn' && reading(moment, normalized);
+const cleanTurn = reading => turnEnded((moment, normalized) => moment.status === 'completed' && reading(moment, normalized));
 
 /**
  * From a moment to a mood, with no network, no model and nothing kept. First match wins, so what a message or a reply says is read here and goes
@@ -59,8 +59,8 @@ const RULES = [
   ['error', 'an error reached the screen', happened('error')],
   ['error', 'main turn failed', turnEnded(({ status, stopReason }) => status === 'failed' || stopReason === 'error')],
   ['surprised', 'main turn stopped by itself', turnEnded(({ status }) => status === 'incomplete')],
-  ['confused', 'reply asked them to clarify', cleanTurn(moment => CLARIFY.test(replyEnding(moment)))],
-  ['listening', 'reply ended by asking', cleanTurn(moment => ENDS_ASKING.test(replyEnding(moment)))],
+  ['confused', 'reply asked them to clarify', cleanTurn((_moment, normalized) => CLARIFY.test(normalized))],
+  ['listening', 'reply ended by asking', cleanTurn((_moment, normalized) => ENDS_ASKING.test(normalized))],
   ['happy', 'long turn finished', cleanTurn(({ ms }) => ms >= LONG_TURN_MS)],
   ['grumpy', 'the same work stalled twice', ({ event, stalled, twice }) => event === 'run' && stalled && twice],
   ['error', 'run failed', runEnded('failed')],
@@ -77,7 +77,12 @@ const RULES = [
 ];
 
 export function moodFor(moment) {
-  const rule = RULES.find(([, , matches]) => matches(moment));
+  const normalized = moment?.event === 'said'
+    ? plain(moment.text)
+    : moment?.event === 'turn' && moment.status === 'completed'
+      ? replyEnding(moment)
+      : undefined;
+  const rule = RULES.find(([, , matches]) => matches(moment, normalized));
   return rule ? { mood: rule[0], cause: rule[1] } : null;
 }
 
@@ -115,7 +120,8 @@ const runMoment = (run, runs) => ({ event: 'run', status: run.state, stalled: ru
 const turnMoment = ({ turn, agent }, ms) => ({ event: 'turn', status: turn?.state, stopReason: turn?.stopReason, text: agent?.content, ms });
 
 function whatHappened(before, now, turnMs) {
-  const ended = now.runs.filter(run => before.running.includes(run.id) && run.state !== 'running');
+  const wasRunning = new Set(before.running);
+  const ended = now.runs.filter(run => wasRunning.has(run.id) && run.state !== 'running');
   const stopped = ended.find(run => run.stalled || run.state === 'interrupted');
   if (now.error && now.error !== before.error) return { event: 'error' };
   if (stopped) return runMoment(stopped, now.runs);
@@ -128,7 +134,7 @@ function whatHappened(before, now, turnMs) {
   if (now.contextFull && !before.contextFull) return { event: 'context' };
   if (now.decisions > before.decisions) return { event: 'decision' };
   if (before.waiting > 0 && now.waiting === 0) return { event: 'all decided' };
-  if (now.running.some(id => !before.running.includes(id))) return { event: 'run started' };
+  if (now.running.some(id => !wasRunning.has(id))) return { event: 'run started' };
   return ended.length ? runMoment(ended[0], now.runs) : null;
 }
 

@@ -43,9 +43,15 @@ function current(path: string): { content: Buffer; mode: number } | null {
     if (!stat.isFile()) throw notRegular()
     if (stat.size > DIRECTIONS_MAX_BYTES) throw tooLarge(stat.size)
     // One byte past the cap settles that a file growing as it is read is too large as well.
-    const content = Buffer.alloc(DIRECTIONS_MAX_BYTES + 1)
+    const cap = DIRECTIONS_MAX_BYTES + 1
+    let content = Buffer.allocUnsafe(Math.min(Math.max(stat.size + 1, 64), cap))
     let size = 0
-    while (size < content.length) {
+    while (size < cap) {
+      if (size === content.length) {
+        const grown = Buffer.allocUnsafe(Math.min(content.length * 2, cap))
+        content.copy(grown, 0, 0, size)
+        content = grown
+      }
       const count = readSync(fd, content, size, content.length - size, null)
       if (!count) break
       size += count

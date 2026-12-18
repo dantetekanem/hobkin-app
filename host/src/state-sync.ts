@@ -30,10 +30,12 @@ const HOST_ONLY = new Set(['config', 'history', 'presentation', 'messages', 'job
 /** Every mutable key is encoded again at least this often, so a value edited in place after it was sent still goes out. */
 const FULL_ENCODING_MS = 1000
 
+const EMPTY_ACTIVITY: JobActivity = Object.freeze({})
+
 /** Every job's activity in a snapshot. hobkin rebuilds it on each refresh, so it travels as steps (`shared/protocol/activity.ts`). */
 const activityOf = (snapshot: HobkinSnapshot | null): JobActivity => {
   const activity = snapshot?.jobActivity
-  const jobs = activity && typeof activity === 'object' ? (activity as JobActivity) : {}
+  const jobs = activity && typeof activity === 'object' ? (activity as JobActivity) : EMPTY_ACTIVITY
   // The main chat's own activity changes as often as a job's, so it travels the same way.
   return Array.isArray(snapshot?.mainActivity) ? { ...jobs, [MAIN_ACTIVITY]: snapshot.mainActivity } : jobs
 }
@@ -107,34 +109,69 @@ function withMemoryNote(message: ChatMessage): ChatMessage {
  * routines' rows, and
  * `work` the work status's projects. A quiet line's note about a memory and the memories' stamp are read without trust.
  */
+function projectMessages(snapshot: HobkinSnapshot, cleared: ReadonlySet<string>): ChatMessage[] {
+  const hiddenIds = snapshot.presentation?.hiddenMessageIds
+  const hasHidden = (hiddenIds?.length ?? 0) > 0 || cleared.size > 0
+  let hidden: ReadonlySet<string> | null = null
+  if (hasHidden) {
+    if (!hiddenIds?.length) hidden = cleared
+    else {
+      const merged = new Set<string>(hiddenIds)
+      for (const id of cleared) merged.add(id)
+      hidden = merged
+    }
+  }
+  const raw = (snapshot.messages ?? []) as ChatMessage[]
+  const messages: ChatMessage[] = []
+  for (let i = 0; i < raw.length; i++) {
+    const message = raw[i]!
+    if (hidden?.has(message.id)) continue
+    if (message.role === 'bashExecution') {
+      const shell = shellFields(message)
+      if (!shell) continue
+      const at = message.at ?? (message as ChatMessage & { timestamp?: string | number }).timestamp
+      messages.push({ id: message.id, role: 'bashExecution', content: shell.output, ...shell, ...(at === undefined ? {} : { at }) })
+    } else if (String(message.content ?? '').trim() || (message.images ?? 0) > 0) {
+      messages.push(withMemoryNote(message))
+    }
+  }
+  return messages
+}
+
+function projectValues(
+  snapshot: HobkinSnapshot,
+  schedules: (rows: unknown[]) => unknown[],
+  work: (status: unknown) => unknown,
+  memoriesStamp: (raw: unknown) => ReturnType<typeof readMemoriesStamp>,
+): WireSnapshot {
+  const values: WireSnapshot = {}
+  for (const key in snapshot) {
+    if (!Object.hasOwn(snapshot, key) || HOST_ONLY.has(key)) continue
+    const value = (snapshot as Record<string, unknown>)[key]
+    if (value !== undefined) values[key] = value
+  }
+  if (Array.isArray(values.schedules)) values.schedules = schedules(values.schedules)
+  // A run that found nothing new is no report: it is not listed or counted, and a routine's last run still comes from its schedule.
+  if (Array.isArray(values.reports)) values.reports = wireReports(values.reports)
+  if ('work' in values) values.work = work(values.work)
+  if ('memoriesStamp' in values) {
+    const stamp = memoriesStamp(values.memoriesStamp)
+    if (stamp === undefined) delete values.memoriesStamp
+    else values.memoriesStamp = stamp
+  }
+  return values
+}
+
 export function toWire(
   snapshot: HobkinSnapshot,
   cleared: ReadonlySet<string> = new Set(),
   schedules: (rows: unknown[]) => unknown[] = wireSchedules,
   work: (status: unknown) => unknown = wireWork,
 ): { values: WireSnapshot; messages: ChatMessage[] } {
-  // hobkin reads what was cleared when it opens. What is cleared after that is known here.
-  const hidden = new Set([...(snapshot.presentation?.hiddenMessageIds ?? []), ...cleared])
-  const values = Object.fromEntries(Object.entries(snapshot).filter(([key, value]) => !HOST_ONLY.has(key) && value !== undefined))
-  if (Array.isArray(values.schedules)) values.schedules = schedules(values.schedules)
-  // A run that found nothing new is no report: it is not listed or counted, and a routine's last run still comes from its schedule.
-  if (Array.isArray(values.reports)) values.reports = wireReports(values.reports)
-  if ('work' in values) values.work = work(values.work)
-  if ('memoriesStamp' in values) {
-    const stamp = readMemoriesStamp(values.memoriesStamp)
-    if (stamp === undefined) delete values.memoriesStamp
-    else values.memoriesStamp = stamp
+  return {
+    values: projectValues(snapshot, schedules, work, readMemoriesStamp),
+    messages: projectMessages(snapshot, cleared),
   }
-  const messages = ((snapshot.messages ?? []) as ChatMessage[]).flatMap((message): ChatMessage[] => {
-    if (hidden.has(message.id)) return []
-    if (message.role === 'bashExecution') {
-      const shell = shellFields(message)
-      const at = message.at ?? (message as ChatMessage & { timestamp?: string | number }).timestamp
-      return shell ? [{ id: message.id, role: 'bashExecution', content: shell.output, ...shell, ...(at === undefined ? {} : { at }) }] : []
-    }
-    return String(message.content ?? '').trim() || (message.images ?? 0) > 0 ? [withMemoryNote(message)] : []
-  })
-  return { values, messages }
 }
 
 export interface HostFacts {
@@ -202,6 +239,10 @@ export class StateSync {
   private appearance: AppearanceRequest | null = null
   private themes: KeptThemes | null = null
   private readonly cleared = new Set<string>()
+  private clearedVersion = 0
+  private lastMessages: { raw: unknown; hidden: unknown; clearedVersion: number; messages: ChatMessage[] } | null = null
+  private lastActivitySource: { jobActivity: unknown; mainActivity: unknown; merged: JobActivity } | null = null
+  private lastMemoriesStamp: { raw: unknown; value: ReturnType<typeof readMemoriesStamp> } | null = null
   /** Each host fact's JSON as last compared, so the value held is never serialized again. */
   private readonly seen = new Map<keyof HostFacts, string>()
   /** The routines last given rows, with those rows. */
@@ -241,12 +282,24 @@ export class StateSync {
 
   /** Takes messages out of the conversation, as `/clear` does. The next update sends them away. */
   hide(ids: readonly string[]): void {
-    for (const id of ids) this.cleared.add(id)
+    let added = false
+    for (const id of ids) {
+      if (!this.cleared.has(id)) {
+        this.cleared.add(id)
+        added = true
+      }
+    }
+    if (added) this.clearedVersion += 1
   }
 
   /** Every job's whole activity as last sent. */
   activityNow(): JobActivity {
     return this.activity
+  }
+
+  /** The filtered reports currently held, without building a full state snapshot. */
+  reportsNow(): unknown {
+    return this.values.reports
   }
 
   /** The revision of the last state message. */
@@ -330,30 +383,81 @@ export class StateSync {
     const now = this.now()
     const encodeAll = now - this.encodedAt >= FULL_ENCODING_MS
     if (encodeAll) this.encodedAt = now
-    const { values, messages } = snapshot
-      ? toWire(snapshot, this.cleared, (list) => this.rowsOf(list, encodeAll), (status) => this.workOf(status, encodeAll))
-      : { values: {}, messages: [] }
+    const values = snapshot
+      ? projectValues(
+          snapshot,
+          (list) => this.rowsOf(list, encodeAll),
+          (status) => this.workOf(status, encodeAll),
+          (raw) => this.memoriesStampOf(raw, encodeAll),
+        )
+      : {}
+    let messages: ChatMessage[]
+    let messagesUnchanged = false
+    if (!snapshot) {
+      messages = []
+      messagesUnchanged = this.messages.length === 0
+      this.lastMessages = null
+    } else {
+      const rawMessages = snapshot.messages
+      const rawHidden = snapshot.presentation?.hiddenMessageIds
+      const cached = this.lastMessages
+      if (!encodeAll && cached && cached.raw === rawMessages && cached.hidden === rawHidden && cached.clearedVersion === this.clearedVersion) {
+        messages = cached.messages
+        messagesUnchanged = messages === this.messages
+      } else {
+        messages = projectMessages(snapshot, this.cleared)
+        this.lastMessages = { raw: rawMessages, hidden: rawHidden, clearedVersion: this.clearedVersion, messages }
+      }
+    }
     let reportEdit: StateMessage['reportEdit']
-    const encoded = new Map(Object.entries(values).map(([key, value]): [string, string | string[]] => {
+    const encoded = new Map<string, string | string[]>()
+    const changed: string[] = []
+    for (const key in values) {
+      if (!Object.hasOwn(values, key)) continue
+      const value = values[key]
       const kept = this.sent.get(key)
-      const sameObject = kept !== undefined && value === this.values[key]
-      const immutable = key === 'reports' && isReportSnapshot(snapshot?.reports)
-      if (sameObject && (!encodeAll || immutable)) return [key, kept]
-      if (key === 'reports' && Array.isArray(value)) {
+      const sameObject = kept !== undefined && Object.is(value, this.values[key])
+      const immutable =
+        (typeof value !== 'object' || value === null) ||
+        (key === 'reports' && isReportSnapshot(snapshot?.reports))
+      let nextEncoded: string | string[]
+      if (sameObject && (!encodeAll || immutable)) {
+        nextEncoded = kept
+      } else if (key === 'reports' && Array.isArray(value)) {
         const rows = value.map(row => JSON.stringify(row) ?? 'null')
         if (!startOver && Array.isArray(kept)) {
-          if (kept.length === rows.length && rows.every((row, index) => row === kept[index])) return [key, kept]
-          if (edits) reportEdit = reportChange(kept, rows, value)
+          if (kept.length === rows.length && rows.every((row, index) => row === kept[index])) {
+            nextEncoded = kept
+          } else {
+            if (edits) reportEdit = reportChange(kept, rows, value)
+            nextEncoded = rows
+          }
+        } else {
+          nextEncoded = rows
         }
-        return [key, rows]
+      } else {
+        nextEncoded = JSON.stringify(value)
       }
-      return [key, JSON.stringify(value)]
-    }))
-    const changed = [...encoded].filter(([key, json]) => startOver || this.sent.get(key) !== json).map(([key]) => key)
-    const unset = startOver ? [] : [...this.sent.keys()].filter((key) => !encoded.has(key))
-    const steps = startOver ? [{ op: 'reset' as const, messages }] : diffMessages(this.messages, messages)
-    const activity = activityOf(snapshot)
-    const activitySteps = !whole ? [] : startOver ? resetActivity(activity) : diffActivity(this.activity, activity)
+      encoded.set(key, nextEncoded)
+      if (startOver || kept !== nextEncoded) changed.push(key)
+    }
+    const unset: string[] = []
+    if (!startOver) {
+      for (const key of this.sent.keys()) if (!encoded.has(key)) unset.push(key)
+    }
+    const steps = startOver
+      ? [{ op: 'reset' as const, messages }]
+      : messagesUnchanged
+        ? []
+        : diffMessages(this.messages, messages)
+    const activity = this.activityFrom(snapshot)
+    const activitySteps = !whole
+      ? []
+      : startOver
+        ? resetActivity(activity)
+        : activity === this.activity
+          ? []
+          : diffActivity(this.activity, activity)
     this.sent = encoded
     this.values = values
     this.messages = messages
@@ -448,7 +552,36 @@ export class StateSync {
 
   /** The slices as sent: every one, or only the ids that changed. */
   private slicesSent(all: boolean, changed: readonly string[] = []): Record<string, unknown> {
-    return Object.fromEntries([...this.slices].filter(([id]) => all || changed.includes(id)).map(([id, { value }]) => [id, value]))
+    const out: Record<string, unknown> = {}
+    if (all) {
+      for (const [id, { value }] of this.slices) out[id] = value
+      return out
+    }
+    for (const id of changed) {
+      const entry = this.slices.get(id)
+      if (entry) out[id] = entry.value
+    }
+    return out
+  }
+
+  private activityFrom(snapshot: HobkinSnapshot | null): JobActivity {
+    const jobActivity = snapshot?.jobActivity
+    const mainActivity = snapshot?.mainActivity
+    const cached = this.lastActivitySource
+    if (cached && cached.jobActivity === jobActivity && cached.mainActivity === mainActivity) return cached.merged
+    const merged = activityOf(snapshot)
+    this.lastActivitySource = { jobActivity, mainActivity, merged }
+    return merged
+  }
+
+  private memoriesStampOf(raw: unknown, rebuild: boolean): ReturnType<typeof readMemoriesStamp> {
+    const isPrimitive = typeof raw !== 'object' || raw === null
+    if ((!rebuild || isPrimitive) && this.lastMemoriesStamp && Object.is(this.lastMemoriesStamp.raw, raw)) {
+      return this.lastMemoriesStamp.value
+    }
+    const value = readMemoriesStamp(raw)
+    this.lastMemoriesStamp = { raw, value }
+    return value
   }
 
   /** The window's work status. The same status keeps what it gave, so its encoding is kept too, unless `rebuild` asks for it anew. */

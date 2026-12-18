@@ -29,15 +29,19 @@ const IMAGE_GRACE_MS = 60 * 60 * 1000
 
 const encodeThemeStyle = (style: ThemeStyle) => `${JSON.stringify(style, null, 2)}\n`
 
+let cachedThemeGuide: string | null = null
+
 /** How to build a theme (`theme-guide.md`), with the parts and properties its CSS may use filled in from the code. */
 function themeGuide(): string {
+  if (cachedThemeGuide !== null) return cachedThemeGuide
   const parts = Object.entries(THEME_PARTS).map(([name, { variants, description }]) => {
     const variantNames = variants ? ` (variants: ${Object.keys(variants).join(', ')})` : ''
     return `- \`${name}\`${variantNames}: ${description}`
   })
   const properties = THEME_PART_PROPERTIES.map((property) => `\`${property}\``)
   const guide = readFileSync(new URL('./theme-guide.md', import.meta.url), 'utf8')
-  return guide.replace('{{parts}}', parts.join('\n')).replace('{{properties}}', properties.join(', ')).trim()
+  cachedThemeGuide = guide.replace('{{parts}}', parts.join('\n')).replace('{{properties}}', properties.join(', ')).trim()
+  return cachedThemeGuide
 }
 
 /**
@@ -51,6 +55,7 @@ export class Appearance {
   state: AppearanceRequest | null = null
   style: AppearanceStyle | null = null
   private history: ThemeHistory = NO_THEMES
+  private cachedKept: { history: ThemeHistory; showing: boolean; value: KeptThemes } | null = null
   private readonly onChange: () => void
   private readonly file?: AppearanceFile
   private readonly log: (line: string) => void
@@ -74,7 +79,7 @@ export class Appearance {
     const theme = this.keep(style, {})
     const photo = file.readPhoto()
     if (photo !== (theme.photo ?? null)) this.commit(photoTheme(this.history, theme.id, photo))
-    this.publish(style, theme.name)
+    this.publish(style, theme.name, photo)
     return true
   }
 
@@ -87,8 +92,8 @@ export class Appearance {
     // The theme child writes colors alone, so the theme it makes has no style.
     this.canonical().replaceThemeStyle(null)
     const theme = this.keep(style, {})
-    this.wearPhoto(theme)
-    return { ok: true, appearanceId: this.publish(style, theme.name) }
+    const photo = this.wearPhoto(theme)
+    return { ok: true, appearanceId: this.publish(style, theme.name, photo) }
   }
 
   /**
@@ -112,14 +117,20 @@ export class Appearance {
       ...(themeStyle ? { themeStyle } : {}),
     })
     const theme = this.keep(style, { name, asked })
-    this.wearPhoto(theme)
-    this.publish(style, theme.name)
+    const photo = this.wearPhoto(theme)
+    this.publish(style, theme.name, photo)
     return { ok: true }
   }
 
   /** The kept custom themes, newest first, which one was shown last and whether it is on now. */
   kept(): KeptThemes {
-    return keptThemes(this.history, this.showing())
+    const showing = this.showing()
+    if (this.cachedKept && this.cachedKept.history === this.history && this.cachedKept.showing === showing) {
+      return this.cachedKept.value
+    }
+    const value = keptThemes(this.history, showing)
+    this.cachedKept = { history: this.history, showing, value }
+    return value
   }
 
   /** The optional guard is checked in the synchronous canonical transaction, not in the UI before its async call. */
@@ -141,8 +152,8 @@ export class Appearance {
       ...(theme.style ? { themeStyle: theme.style } : {}),
     })
     this.commit(history)
-    this.wearPhoto(theme)
-    this.publish(style, theme.name)
+    const photo = this.wearPhoto(theme)
+    this.publish(style, theme.name, photo)
     return { ok: true }
   }
 
@@ -171,7 +182,7 @@ export class Appearance {
     if (!this.file) throw new Error('Canonical appearance file is not configured.')
     this.file.replacePhoto(id)
     if (this.history.worn) this.commit(photoTheme(this.history, this.history.worn, id))
-    this.publish(this.style, this.state?.name)
+    this.publish(this.style, this.state?.name, id)
     return { ok: true }
   }
 
@@ -222,7 +233,13 @@ export class Appearance {
    */
   private save({ themeStyle, ...colors }: AppearanceStyle): AppearanceStyle {
     const content = encodeAppearanceStyle(colors)
-    const saved = decodeAppearanceStyle(this.file ? this.file.replace({ content }) : content)
+    let saved: AppearanceStyle
+    if (this.file) {
+      const written = this.file.replace({ content })
+      saved = written === content ? colors : decodeAppearanceStyle(written)
+    } else {
+      saved = colors
+    }
     this.file?.replaceThemeStyle(themeStyle ? encodeThemeStyle(themeStyle) : null)
     return themeStyle ? { ...saved, themeStyle } : saved
   }
@@ -309,14 +326,15 @@ export class Appearance {
   }
 
   /** The photo file follows the theme put on: its own photo, or none. */
-  private wearPhoto(theme: KeptTheme): void {
-    if (!this.file) return
+  private wearPhoto(theme: KeptTheme): 'milky-way' | null | undefined {
+    if (!this.file) return undefined
     const photo = theme.photo ?? null
     if (this.file.readPhoto() !== photo) this.file.replacePhoto(photo)
+    return photo
   }
 
-  private publish(style: AppearanceStyle, name?: string | null): number {
-    const photo = this.file?.readPhoto()
+  private publish(style: AppearanceStyle, name?: string | null, knownPhoto?: 'milky-way' | null): number {
+    const photo = knownPhoto !== undefined ? knownPhoto : this.file?.readPhoto()
     this.style = style
     this.state = {
       id: Math.max(Date.now(), (this.state?.id ?? 0) + 1),

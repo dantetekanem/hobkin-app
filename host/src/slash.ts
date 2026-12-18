@@ -26,19 +26,27 @@ const HOBKIN_COMMANDS: readonly [name: string, description: string][] = [
   ['/feedback', 'report a bug or an idea (not built yet)'],
 ]
 
+const HOBKIN_COMMAND_NAMES = new Set(HOBKIN_COMMANDS.map(([name]) => name))
+
 // What /setup sends to hobkin, and what /learning says as it turns learning on or off.
 const SETUP_REQUEST = 'Help me set up hobkin.'
 const LEARNING_ON = 'Learning on. Every agent now gets what past outcomes taught. Run hobkin learning to see it.'
 const LEARNING_OFF = 'Learning off. Nothing is judged, and agents get nothing.'
 
+let cachedHelpGuide: string | undefined
+
 /** hobkin's help (`src/prompts/help.md`), without the command the app answers Unavailable for, and with the one it adds. */
-export const helpGuide = () =>
-  readFileSync(fileURLToPath(import.meta.resolve('hobkin/src/prompts/help.md')), 'utf8')
+export const helpGuide = () => {
+  if (cachedHelpGuide !== undefined) return cachedHelpGuide
+  const guide = readFileSync(fileURLToPath(import.meta.resolve('hobkin/src/prompts/help.md')), 'utf8')
     .trim()
     .split('\n')
     .filter((line) => !/^- `\/feedback`/.test(line))
     .flatMap((line) => (line.startsWith('- `/reset`') ? [line, '- `/navigate` teaches you how to get around with the keyboard'] : [line]))
     .join('\n')
+  cachedHelpGuide = guide
+  return guide
+}
 
 interface PiCommand {
   name?: unknown
@@ -247,8 +255,7 @@ export class SlashCommands {
     }
 
     const own = HOBKIN_COMMANDS.map(([name, description]): SlashCommand => ({ name, description, source: 'hobkin', count: this.counts[name] ?? 0 }))
-    const taken = new Set(own.map(({ name }) => name))
-    const pi = this.piRows(await piCommands(app?.runtime.main as CommandSource | undefined), taken)
+    const pi = this.piRows(await piCommands(app?.runtime.main as CommandSource | undefined), HOBKIN_COMMAND_NAMES)
     return [...own, ...pi]
   }
 
@@ -266,10 +273,16 @@ export class SlashCommands {
       return this.runForClaude(sessions, agent, on.agent, name, args)
     }
 
-    const command = (await this.list(app)).find((listed) => listed.name === name)
-    if (!command) throw Error(`There is no command ${name}.`)
+    if (HOBKIN_COMMAND_NAMES.has(name)) {
+      const outcome = await this.runOwn(app, name)
+      this.count(name)
+      return outcome
+    }
 
-    const outcome = command.source === 'pi' ? await this.runPi(app, name, args) : await this.runOwn(app, name)
+    const offered = await piCommands(app?.runtime.main as CommandSource | undefined)
+    if (!offered.some((listed) => listed.name === name)) throw Error(`There is no command ${name}.`)
+
+    const outcome = await this.runPi(app, name, args)
     this.count(name)
     return outcome
   }

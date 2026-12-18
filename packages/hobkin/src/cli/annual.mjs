@@ -20,32 +20,44 @@ export function validateAnnual({ events, at, enabledAt }) {
 
 export function stampEvents(schedule, rows, at, now) {
   if (!Array.isArray(rows)) throw Error('Occasions must be a list.');
+  const existingById = new Map();
+  for (const item of schedule.events) {
+    if (!existingById.has(item.id)) existingById.set(item.id, item);
+  }
+  const nowIso = new Date(now).toISOString();
+  const sameAt = schedule.at === at;
   return rows.map(row => {
-    const old = schedule.events.find(item => item.id === row.id);
-    const unchanged = old && schedule.at === at && old.date === row.date && old.daysBefore === row.daysBefore;
-    return { ...row, scheduledSince: unchanged ? old.scheduledSince : new Date(now).toISOString() };
+    const old = existingById.get(row.id);
+    const unchanged = old && sameAt && old.date === row.date && old.daysBefore === row.daysBefore;
+    return { ...row, scheduledSince: unchanged ? old.scheduledSince : nowIso };
   });
 }
 
-function reminderDates(date, year, lead) {
-  const [month, day] = date.split('-').map(Number);
+function reminderDatesFromParts(month, day, year, lead) {
   const occasion = new Date(Date.UTC(year, month - 1, day));
   if (occasion.getUTCMonth() !== month - 1 || occasion.getUTCDate() !== day) return null;
   const reminder = new Date(occasion.getTime() - lead * DAY);
   return { occasion: occasion.toISOString().slice(0, 10), reminder: { year: reminder.getUTCFullYear(), month: reminder.getUTCMonth() + 1, day: reminder.getUTCDate() } };
 }
 
+function reminderDates(date, year, lead) {
+  const [month, day] = date.split('-').map(Number);
+  return reminderDatesFromParts(month, day, year, lead);
+}
+
 /** Calendar-year lookup, never a day-by-day scan. Eight years covers the leap gap across a non-leap century. */
 export function annualSlots(schedule, today, runs, notBefore, slotAt, years) {
   const admitted = new Set(runs.map(run => run.id));
   const localDate = new Date(Date.UTC(today.year, today.month - 1, today.day)).toISOString().slice(0, 10);
+  const baseCutoff = Math.max(Date.parse(schedule.enabledAt), notBefore ? Date.parse(notBefore) : 0);
   const slots = [];
   for (const event of schedule.events) {
-    const cutoff = Math.max(Date.parse(event.scheduledSince), Date.parse(schedule.enabledAt), notBefore ? Date.parse(notBefore) : 0);
+    const cutoff = Math.max(Date.parse(event.scheduledSince), baseCutoff);
+    const [month, day] = event.date.split('-').map(Number);
     for (let year = today.year; year <= today.year + years; year++) {
       const id = `${schedule.id}:annual:${event.id}:${year}`;
       if (admitted.has(id)) continue;
-      const dates = reminderDates(event.date, year, event.daysBefore);
+      const dates = reminderDatesFromParts(month, day, year, event.daysBefore);
       if (!dates || dates.occasion < localDate) continue;
       const slot = slotAt(dates.reminder);
       if (!slot || Date.parse(slot.scheduledAt) <= cutoff) continue;

@@ -3,7 +3,7 @@ import { isAbsolute, join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { THEME_IMAGE_ID } from '#shared/protocol/theme-style.ts'
 import { decodeAppearanceStyle, encodeAppearanceStyle } from './appearance-style.ts'
-import { readForViewer } from './files.ts'
+import { readForViewerRaw } from './files.ts'
 
 /** Twelve kept themes, each with a style holding its most part CSS, fit with room to spare. */
 const THEMES_MAX_BYTES = 524288
@@ -22,13 +22,11 @@ const IMAGE_FILE = /^([0-9a-f]{16})\.(png|jpg|gif|webp|avif)$/
  * bytes, never by its name. Only the kinds a theme keeps, at most `THEME_IMAGE_MAX_BYTES`.
  */
 export async function readThemeImage(path: string): Promise<{ type: ThemeImageType; bytes: Buffer }> {
-  const content = await readForViewer(path, { maxImageBytes: THEME_IMAGE_MAX_BYTES })
+  const content = await readForViewerRaw(path, { maxImageBytes: THEME_IMAGE_MAX_BYTES })
   if (content.kind !== 'image' || !Object.hasOwn(THEME_IMAGE_TYPES, content.type)) {
     throw new Error(`${path} is not a PNG, JPEG, GIF, WebP or AVIF image, so a theme cannot use it.`)
   }
-  // The viewer answers a data URL; the theme keeps the bytes it holds.
-  const base64 = content.url.slice(content.url.indexOf(',') + 1)
-  return { type: content.type as ThemeImageType, bytes: Buffer.from(base64, 'base64') }
+  return { type: content.type as ThemeImageType, bytes: content.bytes }
 }
 
 function missing(error: unknown): boolean {
@@ -131,7 +129,14 @@ export class AppearanceFile {
 
   /** Whether an image is kept by this id. */
   hasImage(id: string): boolean {
-    return this.listImages().some((image) => image.id === id)
+    if (!IMAGE_ID.test(id)) return false
+    const directory = this.imageDirectory(false)
+    if (!directory) return false
+    for (const extension of Object.values(THEME_IMAGE_TYPES)) {
+      const stat = lstatSync(join(directory, `${id}.${extension}`), { throwIfNoEntry: false })
+      if (stat?.isFile()) return true
+    }
+    return false
   }
 
   /** The kept images, by id, with when each was last written. */
@@ -203,9 +208,15 @@ export class AppearanceFile {
       if (!stat.isFile() || stat.size > maxBytes || stat.uid !== process.getuid?.()) {
         throw new Error(`Theme artifact must be an owned regular file of at most ${maxBytes} bytes.`)
       }
-      const bytes = Buffer.alloc(maxBytes + 1)
+      const limit = maxBytes + 1
+      let bytes = Buffer.allocUnsafe(Math.min(Math.max(stat.size + 1, 64), limit))
       let size = 0
-      while (size < bytes.length) {
+      while (size < limit) {
+        if (size === bytes.length) {
+          const grown = Buffer.allocUnsafe(Math.min(bytes.length * 2, limit))
+          bytes.copy(grown, 0, 0, size)
+          bytes = grown
+        }
         const count = readSync(fd, bytes, size, bytes.length - size, null)
         if (!count) break
         size += count

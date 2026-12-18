@@ -1,5 +1,7 @@
+import { lstatSync } from 'node:fs'
+import { join } from 'node:path'
 import { commandKey, everyMs, OWN_BOARD, type BoardWidget, type CommandWidget } from 'hobkin/src/cli/widget-shapes.mjs'
-import type { Board, KeptWidgetRun, WidgetRun } from 'hobkin/src/cli/widgets.mjs'
+import { BOARD, type Board, type KeptWidgetRun, type WidgetRun } from 'hobkin/src/cli/widgets.mjs'
 import type { WidgetsState, WidgetValue } from '#shared/protocol/widgets.ts'
 import type { HostHandlers } from './commands.ts'
 
@@ -51,10 +53,14 @@ export class HomeWidgets {
   private readonly options: HomeWidgetsOptions
   private readonly now: () => number
   private board: Board | null = null
+  private boardStamp: string | null = null
+  private readonly commandKeys = new WeakMap<CommandWidget, string>()
   /** Each widget's last result as read from the home, and the stamps of their files when they were read. */
   private kept: Record<string, KeptWidgetRun> = {}
   private stamps: Record<string, string> = {}
   private readonly running = new Map<string, Promise<KeptWidgetRun>>()
+  private runningVersion = 0
+  private lastPublishedInputs: { board: Board | null; kept: Record<string, KeptWidgetRun>; runningVersion: number } | null = null
   private home: string | null = null
   private published: WidgetsState
   private publishedJson: string
@@ -98,6 +104,8 @@ export class HomeWidgets {
     }
     if (root !== this.home) {
       this.home = root
+      this.board = null
+      this.boardStamp = null
       this.kept = {}
       this.stamps = {}
     }
@@ -107,7 +115,7 @@ export class HomeWidgets {
     for (const widget of this.board?.widgets ?? []) {
       if (this.running.size >= MOST_AT_ONCE) break
       const command = commandOf(widget)
-      if (command && this.due(command, now)) void this.run(root, command)
+      if (command && this.due(command, now)) void this.run(root, command, false)
     }
     this.publish()
   }
@@ -120,11 +128,30 @@ export class HomeWidgets {
     if (!widget) throw Error(`There is no widget "${id}" on Home.`)
     const command = commandOf(widget)
     if (!command) throw Error(`A ${widget.kind} widget keeps itself fresh. Only a command widget runs.`)
-    return wire(await (this.running.get(id) ?? this.run(root, command)))
+    return wire(await (this.running.get(id) ?? this.run(root, command, true)))
+  }
+
+  private boardFileStamp(root: string): string | null {
+    const stat = lstatSync(join(root, BOARD), { bigint: true, throwIfNoEntry: false })
+    if (!stat) return null
+    return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
+  }
+
+  private keyOf(widget: CommandWidget): string {
+    let key = this.commandKeys.get(widget)
+    if (key === undefined) {
+      key = commandKey(widget.run, widget.cwd)
+      this.commandKeys.set(widget, key)
+    }
+    return key
   }
 
   private read(root: string): void {
-    this.board = this.options.store.readBoard(root)
+    const stamp = this.boardFileStamp(root)
+    if (stamp === null || stamp !== this.boardStamp || !this.board) {
+      this.board = this.options.store.readBoard(root)
+      this.boardStamp = this.boardFileStamp(root)
+    }
     const stamps = this.options.store.valueStamps(root)
     if (sameStamps(this.stamps, stamps)) return
     this.kept = this.options.store.readValues(root)
@@ -134,7 +161,7 @@ export class HomeWidgets {
   /** A command widget's last result, when it is for the command the widget has now. */
   private lastOf(widget: CommandWidget): KeptWidgetRun | null {
     const last = this.kept[widget.id]
-    return last && last.key === commandKey(widget.run, widget.cwd) ? last : null
+    return last && last.key === this.keyOf(widget) ? last : null
   }
 
   private due(widget: CommandWidget, now: number): boolean {
@@ -172,17 +199,26 @@ export class HomeWidgets {
     }
   }
 
-  private run(root: string, widget: CommandWidget): Promise<KeptWidgetRun> {
+  private run(root: string, widget: CommandWidget, notifyNow = true): Promise<KeptWidgetRun> {
     const job = this.runOnce(root, widget).then((kept) => {
-      if (this.home === root) this.kept = { ...this.kept, [widget.id]: kept }
+      if (this.home === root) {
+        this.kept = { ...this.kept, [widget.id]: kept }
+        // Keep the stamp in sync with our own write so the next tick does not reload every widget value from disk.
+        const currentStamps = this.options.store.valueStamps(root)
+        if (Object.hasOwn(currentStamps, widget.id)) {
+          this.stamps = { ...this.stamps, [widget.id]: currentStamps[widget.id]! }
+        }
+      }
       return kept
     })
     const settled = job.finally(() => {
       this.running.delete(widget.id)
+      this.runningVersion += 1
       this.publish()
     })
     this.running.set(widget.id, settled)
-    this.publish()
+    this.runningVersion += 1
+    if (notifyNow) this.publish()
     return settled
   }
 
@@ -200,6 +236,11 @@ export class HomeWidgets {
   }
 
   private publish(): void {
+    const prev = this.lastPublishedInputs
+    if (prev && prev.board === this.board && prev.kept === this.kept && prev.runningVersion === this.runningVersion) {
+      return
+    }
+    this.lastPublishedInputs = { board: this.board, kept: this.kept, runningVersion: this.runningVersion }
     const next = this.compute()
     const json = JSON.stringify(next)
     if (json === this.publishedJson) return

@@ -133,20 +133,20 @@ const hasOwn = (object, name) => Object.hasOwn(object ?? {}, name);
 const plain = value => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
 
 // A stored value no setter would write reads as unset, so a damaged file never changes what merges.
-function valid(name, value) {
-  try {
-    checks[name](value);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function kept(stored) {
-  return Object.fromEntries(Object.entries(plain(stored)).filter(([name, value]) => hasOwn(checks, name) && valid(name, value)).map(([name, value]) => [name, checks[name](value)]));
+  const out = {};
+  for (const [name, value] of Object.entries(plain(stored))) {
+    if (!hasOwn(checks, name)) continue;
+    try {
+      out[name] = checks[name](value);
+    } catch {
+      // Skip invalid stored rule value.
+    }
+  }
+  return out;
 }
 
-const projectRulesOf = (mode, slug) => kept(plain(mode.yoloProjectRules)[slug]);
+export const projectRulesOf = (mode, slug) => kept(plain(mode.yoloProjectRules)[slug]);
 const everyRulesOf = mode => kept(plain(mode.yolo).rules);
 
 function allRatesOf(mode) {

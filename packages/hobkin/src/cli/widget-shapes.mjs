@@ -49,13 +49,21 @@ export function everyMs(every) {
 }
 
 /** Whether a time zone is one this Mac knows, such as "Europe/Lisbon". */
+const knownZones = new Map();
 function knownZone(zone) {
+  if (typeof zone !== 'string') return false;
+  const cached = knownZones.get(zone);
+  if (cached !== undefined) return cached;
+  let valid;
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: zone });
-    return true;
+    valid = true;
   } catch {
-    return false;
+    valid = false;
   }
+  if (knownZones.size >= 512) knownZones.clear();
+  knownZones.set(zone, valid);
+  return valid;
 }
 
 /** The command and the folder it runs in, as a short stamp: a widget's result belongs to the command that made it. */
@@ -132,12 +140,14 @@ export function checkWidget(asked) {
 export function checkBoard(widgets) {
   if (!Array.isArray(widgets)) return { widgets: [...OWN_BOARD], problem: 'The widgets file has no list of widgets.' };
   const kept = [];
+  const seenIds = new Set();
   let problem = null;
   for (const [index, asked] of widgets.entries()) {
     try {
       const widget = checkWidget(asked);
-      if (kept.some(other => other.id === widget.id)) throw Error(`the id "${widget.id}" is used twice.`);
+      if (seenIds.has(widget.id)) throw Error(`the id "${widget.id}" is used twice.`);
       if (kept.length >= MOST_WIDGETS) throw Error(`a board holds at most ${MOST_WIDGETS} widgets.`);
+      seenIds.add(widget.id);
       kept.push(widget);
     } catch (error) {
       const name = plain(asked) && typeof asked.id === 'string' ? `"${asked.id}"` : `number ${index + 1}`;
@@ -224,20 +234,8 @@ const ROW = {
   },
 };
 
-/**
- * What a command printed, as its widget draws it. JSON with a `view` draws that view; a bare number or string is one
- * value; anything that is not JSON is text. Throws what is wrong with JSON that is not one of the views.
- */
-export function bodyOf(output) {
-  const printed = String(output ?? '').trim();
-  if (!printed) throw Error('The command printed nothing.');
-  let value;
-  try {
-    value = JSON.parse(printed);
-  } catch {
-    return { view: 'text', text: lines(printed, LENGTH.text) };
-  }
-
+/** Validates and normalizes an already-parsed JSON value into a widget body. */
+export function bodyFromValue(value) {
   if (printable(value)) return { view: 'stat', value: clip(value, LENGTH.value) };
   if (!plain(value)) throw Error(`The command printed JSON that is not a widget: print an object with a view, one of ${VIEWS.join(', ')}.`);
   if (!VIEWS.includes(value.view)) throw Error(`view is one of ${VIEWS.join(', ')}.`);
@@ -270,4 +268,20 @@ export function bodyOf(output) {
   const leftOut = Number.isSafeInteger(value.more) && value.more > 0 ? value.more : 0;
   const more = cutHere + leftOut;
   return { view: value.view, rows, ...(more ? { more } : {}), ...note };
+}
+
+/**
+ * What a command printed, as its widget draws it. JSON with a `view` draws that view; a bare number or string is one
+ * value; anything that is not JSON is text. Throws what is wrong with JSON that is not one of the views.
+ */
+export function bodyOf(output) {
+  const printed = String(output ?? '').trim();
+  if (!printed) throw Error('The command printed nothing.');
+  let value;
+  try {
+    value = JSON.parse(printed);
+  } catch {
+    return { view: 'text', text: lines(printed, LENGTH.text) };
+  }
+  return bodyFromValue(value);
 }

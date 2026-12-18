@@ -26,9 +26,15 @@ export function readUiSettingsFile(root) {
       throw new Error('UI settings must be an owned regular file without group or world write permission.')
     }
     if (stat.size > MAX_UI_SETTINGS_BYTES) throw new Error('UI settings file is too large.')
-    const bytes = Buffer.alloc(MAX_UI_SETTINGS_BYTES + 1)
+    const limit = MAX_UI_SETTINGS_BYTES + 1
+    let bytes = Buffer.allocUnsafe(Math.min(Math.max(stat.size + 1, 4096), limit))
     let size = 0
-    while (size < bytes.length) {
+    while (size < limit) {
+      if (size === bytes.length) {
+        const grown = Buffer.allocUnsafe(Math.min(bytes.length * 2, limit))
+        bytes.copy(grown, 0, 0, size)
+        bytes = grown
+      }
       const count = readSync(fd, bytes, size, bytes.length - size, null)
       if (!count) break
       size += count

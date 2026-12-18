@@ -3,32 +3,50 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { sha256 } from './inventory.mjs';
 import { MAX_SESSION_BYTES } from './ownership.mjs';
 
-function present(path) {
+function statOf(path) {
   try {
-    lstatSync(path);
-    return true;
+    return lstatSync(path, { bigint: true });
   } catch (error) {
-    if (error.code === 'ENOENT') return false;
+    if (error.code === 'ENOENT') return null;
     throw error;
   }
 }
-function privateBytes(path, limit = 67108864) {
-  const stat = lstatSync(path);
-  if (!stat.isFile() || (stat.mode & 0o077) || stat.size > limit) throw Error('Migration record must be a private bounded regular file.');
+const stampOf = stat => `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.mode}`;
+function privateBytes(path, limit = 67108864, preStat = null) {
+  const stat = preStat ?? lstatSync(path, { bigint: true });
+  if (!stat.isFile() || (stat.mode & 0o077n) || stat.size > BigInt(limit)) throw Error('Migration record must be a private bounded regular file.');
   return readFileSync(path);
 }
-function privateJson(path) {
-  const bytes = privateBytes(path);
+function privateJson(path, preStat = null) {
+  const bytes = privateBytes(path, 67108864, preStat);
   try {
     return JSON.parse(bytes.toString('utf8'));
   } catch {
     throw Error('Invalid migration record; inspect it privately.');
   }
 }
-function privateDirectory(path) {
-  const stat = lstatSync(path);
-  if (!stat.isDirectory() || (stat.mode & 0o077)) throw Error('Activated migration data must use private real directories.');
+function privateDirectory(path, preStat = null) {
+  const stat = preStat ?? lstatSync(path, { bigint: true });
+  if (!stat.isDirectory() || (stat.mode & 0o077n)) throw Error('Activated migration data must use private real directories.');
+  return stat;
 }
+
+const MAX_ACTIVATION_CACHE = 32;
+const activationCache = new Map();
+
+function matchesCached(entry, dirStat, fileStat, pointerStat) {
+  if (stampOf(dirStat) !== entry.dirStamp || stampOf(fileStat) !== entry.fileStamp || stampOf(pointerStat) !== entry.pointerStamp) return false;
+  const stageStat = statOf(entry.stageRoot);
+  const rootStat = statOf(entry.root);
+  const controlStat = statOf(entry.controlRoot);
+  const fenceStat = statOf(entry.fence);
+  return Boolean(stageStat && rootStat && controlStat && fenceStat)
+    && stampOf(stageStat) === entry.stageStamp
+    && stampOf(rootStat) === entry.rootStamp
+    && stampOf(controlStat) === entry.controlStamp
+    && stampOf(fenceStat) === entry.fenceStamp;
+}
+
 function activation(requested) {
   requested = resolve(requested);
   const nested = basename(requested) === 'data' && basename(dirname(dirname(requested))) === 'migration';
@@ -36,14 +54,28 @@ function activation(requested) {
   const directory = join(home, 'migration');
   const file = join(directory, 'journal.json');
   const pointer = join(home, 'active.json');
-  if (!present(directory) && !present(pointer)) {
+  const dirStat = statOf(directory);
+  const pointerStat = statOf(pointer);
+  if (!dirStat && !pointerStat) {
+    activationCache.delete(requested);
     if (nested) throw Error('Migration data has no verified owner.');
     return { home, root: home, record: null };
   }
-  if (!present(file) || !present(pointer)) throw Error('Migration is incomplete; verified activation is required before startup.');
-  privateDirectory(directory);
-  const record = privateJson(file);
-  const active = privateJson(pointer);
+  const fileStat = statOf(file);
+  if (!fileStat || !pointerStat) {
+    activationCache.delete(requested);
+    throw Error('Migration is incomplete; verified activation is required before startup.');
+  }
+  const cached = activationCache.get(requested);
+  if (cached && matchesCached(cached, dirStat, fileStat, pointerStat)) {
+    activationCache.delete(requested);
+    activationCache.set(requested, cached);
+    return cached.result;
+  }
+  activationCache.delete(requested);
+  privateDirectory(directory, dirStat);
+  const record = privateJson(file, fileStat);
+  const active = privateJson(pointer, pointerStat);
   if (record.version !== 1 || record.phase !== 'verified') throw Error('Migration has not completed verification.');
   const relative = `migration/${record.id}/data`;
   if (!/^[a-f0-9-]{36}$/.test(record.id) || active.version !== 2 || active.directory !== relative || active.migrationId !== record.id
@@ -55,23 +87,44 @@ function activation(requested) {
     || record.fence.shutdownReceipt !== validation.ownership.shutdownReceipt) throw Error('Migration validation identity changed.');
   const root = join(home, relative);
   if (nested && requested !== root) throw Error('Activation points at a different data root.');
-  privateDirectory(dirname(root));
-  privateDirectory(root);
+  const stageRoot = dirname(root);
+  const stageStat = privateDirectory(stageRoot);
+  const rootStat = privateDirectory(root);
   const legacy = validation.legacyFence;
   if (!legacy?.controlRoot || !legacy.migration || legacy.migration.id !== record.id || legacy.migration.destination !== home
     || legacy.migration.fingerprint !== active.fingerprint) throw Error('Missing exact legacy fence provenance.');
   const fence = join(legacy.controlRoot, 'fence.json');
-  if (!present(fence)) throw Error('Legacy migration fence is missing; startup is blocked.');
-  privateDirectory(legacy.controlRoot);
-  if (JSON.stringify(privateJson(fence)) !== JSON.stringify({ version: 1, ...legacy.migration })) throw Error('Legacy migration fence changed.');
-  return { home, root, record };
+  const fenceStat = statOf(fence);
+  if (!fenceStat) throw Error('Legacy migration fence is missing; startup is blocked.');
+  const controlStat = privateDirectory(legacy.controlRoot);
+  if (JSON.stringify(privateJson(fence, fenceStat)) !== JSON.stringify({ version: 1, ...legacy.migration })) throw Error('Legacy migration fence changed.');
+  const result = { home, root, record };
+  activationCache.set(requested, {
+    result,
+    stageRoot,
+    root,
+    controlRoot: legacy.controlRoot,
+    fence,
+    dirStamp: stampOf(dirStat),
+    fileStamp: stampOf(fileStat),
+    pointerStamp: stampOf(pointerStat),
+    stageStamp: stampOf(stageStat),
+    rootStamp: stampOf(rootStat),
+    controlStamp: stampOf(controlStat),
+    fenceStamp: stampOf(fenceStat),
+  });
+  if (activationCache.size > MAX_ACTIVATION_CACHE) activationCache.delete(activationCache.keys().next().value);
+  return result;
 }
 
 /** Finite, read-only pointer resolution; it never completes an upgrade as a side effect. */
 export const resolveDataRoot = root => activation(root).root;
 
 /** The verified record of an upgrade in place, or null for a home that never had one. */
-export const migrationRecord = root => activation(root).record;
+export const migrationRecord = root => {
+  const { record } = activation(root);
+  return record ? structuredClone(record) : null;
+};
 
 /** Working config/session files evolve; imported history remains pinned and distinct. */
 export function assertRuntimeAdmission(root) {
@@ -91,8 +144,15 @@ export function adoptedSession(root) {
   if (!admitted.record) return null;
   const indexPath = 'imported/sessions/index.json';
   const artifact = admitted.record.validation.artifacts.find(item => item.path === indexPath);
-  if (!artifact || sha256(privateBytes(join(admitted.root, indexPath))) !== artifact.sha256) throw Error('Imported session identity changed.');
-  const index = privateJson(join(admitted.root, indexPath));
+  if (!artifact) throw Error('Imported session identity changed.');
+  const bytes = privateBytes(join(admitted.root, indexPath));
+  if (sha256(bytes) !== artifact.sha256) throw Error('Imported session identity changed.');
+  let index;
+  try {
+    index = JSON.parse(bytes.toString('utf8'));
+  } catch {
+    throw Error('Invalid migration record; inspect it privately.');
+  }
   const expected = admitted.record.validation.ownership.main;
   if (index.main?.sessionId !== expected?.sessionId || index.main?.sha256 !== expected?.sha256 || index.main?.path !== 'sessions/main.jsonl')
     throw Error('Adopted main identity is missing or changed.');

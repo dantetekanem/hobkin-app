@@ -63,7 +63,8 @@ export function inspectFinishedAction(seat: FinishedActionSeat, request: Finishe
   const mode = readMode(seat.dataRoot)
   if (mode.enabled !== work.enabled) return null
   const projects = readProjects(seat.dataRoot).filter(project => project.slug === request.project)
-  const rows = work.finished.flatMap(group => group.changes).filter(row => row.slug === request.project && row.item === request.item)
+  const allFinished = work.finished.flatMap(group => group.changes)
+  const rows = allFinished.filter(row => row.slug === request.project && row.item === request.item)
   if (projects.length !== 1 || rows.length !== 1) return null
   const [project] = projects
   const [row] = rows
@@ -77,7 +78,7 @@ export function inspectFinishedAction(seat: FinishedActionSeat, request: Finishe
   if (raw.length !== 1 || (raw[0]?.stack != null && !row.stack) || items.length !== 1 || !item || !['branch', 'pr', 'done'].includes(item.state) || item.closedByUser || item.branch !== row.branch || (item.pr ?? null) !== row.pr || item.updatedAt !== row.at || item.mergeWhenFresh || item.withMainAgent) return null
   if (row.stack) {
     const stack = row.stack
-    const layers = work.finished.flatMap(group => group.changes).filter(layer => layer.slug === row.slug && layer.stack?.id === stack.id)
+    const layers = allFinished.filter(layer => layer.slug === row.slug && layer.stack?.id === stack.id)
     if (layers.length !== stack.of || new Set(layers.map(layer => layer.stack?.layer)).size !== layers.length || layers.some(layer => layer.stack?.of !== stack.of)) return null
   }
   const action = request.action
@@ -136,7 +137,8 @@ export class FinishedActionControl {
     const expires = request.preview ? now() + 60_000 : ticket?.expires ?? 0
     const receipt = { ok: true as const, home, generation, preview: request.preview, project: request.project, item: request.item, head: request.head, action: request.action, version: observed.version, expires, label: observed.label, effect: observed.effect, workEnabled: observed.workEnabled }
     if (request.preview) {
-      for (const [id, prior] of this.tickets) if (prior.expires <= now()) this.tickets.delete(id)
+      const currentTime = now()
+      for (const [id, prior] of this.tickets) if (prior.expires <= currentTime) this.tickets.delete(id)
       if (this.tickets.size >= 128) this.tickets.delete(this.tickets.keys().next().value!)
       this.tickets.set(generation, { home, epoch, root: seat.dataRoot, app: seat.app, fingerprint, intent, expires })
       return { ...receipt, status: 'preview' as const }

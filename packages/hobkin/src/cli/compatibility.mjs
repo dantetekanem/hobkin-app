@@ -44,6 +44,12 @@ export class CompatibilityDelivery {
   constructor({ root, runtime, config, runHarness, shell = executeShell, now }) {
     Object.assign(this, { root, runtime, config });
     this.history = loadImportedHistory(root);
+    this.originBySession = new Map();
+    for (const session of this.history.sessions) {
+      if (!this.originBySession.has(session.sessionId)) this.originBySession.set(session.sessionId, session.origin);
+    }
+    this.originPathByName = new Map(this.history.origins.map(origin => [origin.origin, origin.path]));
+    this.originExperienceCache = new Map();
     this.delivery = new SessionDelivery({ root, runtime, config, runHarness });
     this.reflection = new DailyReflection({ root, runtime, config, runHarness, now });
     this.adapter = new LegacySchedules({
@@ -77,6 +83,15 @@ export class CompatibilityDelivery {
     return this.syncing;
   }
 
+  originExperience(origin) {
+    if (this.originExperienceCache.has(origin)) return this.originExperienceCache.get(origin);
+    const path = this.originPathByName.get(origin);
+    if (!path) return null;
+    const experience = JSON.parse(readFileSync(path, 'utf8')).legacy.experience;
+    this.originExperienceCache.set(origin, experience);
+    return experience;
+  }
+
   async collectEvidence() {
     // The run index says, once per commit, whether any finished run still waits for its evidence, so a rebuild with none reads nothing here.
     const index = await this.runtime.runIndex?.();
@@ -84,13 +99,10 @@ export class CompatibilityDelivery {
     const snapshot = await this.runtime.state();
     const runs = Object.values(snapshot.runs).filter(run => run.status !== 'running' && run.status !== WAITING && !snapshot.evidenceReceipts?.[run.id]);
     if (!runs.length) return;
-    const originals = new Map(this.history.origins.map(origin => [
-      origin.origin,
-      JSON.parse(readFileSync(origin.path, 'utf8')).legacy.experience,
-    ]));
     await this.runtime.change(state => {
       state.reflections ??= {};
       state.evidenceReceipts ??= {};
+      const seenEvidenceByOrigin = new Map();
       for (const run of runs) {
         if (state.evidenceReceipts[run.id]) continue;
         if (run.operation === 'compact') {
@@ -98,8 +110,11 @@ export class CompatibilityDelivery {
           continue;
         }
         const sessionId = run.legacy ? run.sessionId : state.main?.sessionId;
-        const origin = this.history.sessions.find(session => session.sessionId === sessionId)?.origin ?? `main:${sessionId}`;
-        state.reflections[origin] ??= originals.get(origin) ?? emptyMemory();
+        const origin = this.originBySession.get(sessionId) ?? `main:${sessionId}`;
+        if (state.reflections[origin] === undefined) {
+          const imported = this.originExperience(origin);
+          state.reflections[origin] = imported ? structuredClone(imported) : emptyMemory();
+        }
         const memory = state.reflections[origin];
         const model = run.result?.model ?? run.model ?? (run.kind === 'main'
           ? this.config.main.model
@@ -117,7 +132,15 @@ export class CompatibilityDelivery {
               : `${run.status}: ${run.result?.text || run.result?.error || run.error || 'No result text.'}`).slice(0, 2000),
             ...(user ? {} : { taskId: run.scheduleId ?? run.id, runId: run.id, outcome: run.status }),
           };
-          if (!memory.evidence.some(item => item.id === value.id)) memory.evidence.push(value);
+          let seenIds = seenEvidenceByOrigin.get(origin);
+          if (!seenIds) {
+            seenIds = new Set(memory.evidence.map(item => item.id));
+            seenEvidenceByOrigin.set(origin, seenIds);
+          }
+          if (!seenIds.has(value.id)) {
+            seenIds.add(value.id);
+            memory.evidence.push(value);
+          }
         }
         state.evidenceReceipts[run.id] = true;
       }

@@ -66,9 +66,8 @@ export function linkedWorktree(base, cwd) {
 /** Exact local checkout metadata, read without Git's optional locks. Branch changes at the same commit still change identity. */
 export function experimentGitIdentity(cwd) {
   const identity = path => { const real = realpathSync(path), s = statSync(real); return [real, s.dev, s.ino]; };
-  const git = identity(readGit(cwd, ['rev-parse', '--absolute-git-dir']).trim());
-  const common = identity(readGit(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']).trim());
-  return [git, common, readGit(cwd, ['rev-parse', '--symbolic-full-name', 'HEAD']).trim()];
+  const [gitDir, commonDir, headRef = ''] = readGit(cwd, ['rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir', '--symbolic-full-name', 'HEAD']).trimEnd().split('\n');
+  return [identity(gitDir), identity(commonDir), headRef];
 }
 
 /** The whole name of the commit `rev` gives in the checkout at `top`. Anything that is not a commit there is refused. */
@@ -124,7 +123,7 @@ export async function makeBundle({ top, revision, tmp = tmpdir() }) {
     const file = join(folder, 'job.bundle');
     await git(['-C', repository, 'bundle', 'create', file, 'refs/heads/job']);
     const bytes = readFileSync(file);
-    return { file, bytes: bytes.length, sha256: sha256(bytes), cleanup };
+    return { file, bytes: bytes.length, sha256: sha256(bytes), buffer: bytes, cleanup };
   } catch (error) {
     cleanup();
     throw error;

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { atomicJson } from './config.mjs';
+import { copyJson, readVersioned } from './file-version.mjs';
 import { isGuardedKind } from './outward.mjs';
 import { readJson } from './work/store.mjs';
 
@@ -43,13 +44,22 @@ const isWhole = rule => {
   }
 };
 
+const rulesCache = new Map();
+function readCachedRules(root) {
+  const file = rulesPath(root);
+  return readVersioned(rulesCache, file, () => {
+    const rules = readJson(file, null)?.rules;
+    const raw = Array.isArray(rules) ? rules : [];
+    return { raw, whole: raw.filter(isWhole) };
+  }, 64);
+}
+
 function savedRules(root) {
-  const rules = readJson(rulesPath(root), null)?.rules;
-  return Array.isArray(rules) ? rules : [];
+  return copyJson(readCachedRules(root).raw);
 }
 
 /** Every whole rule, oldest first. A missing file, or one that does not parse, is no rules. */
-export const readStandingRules = root => savedRules(root).filter(isWhole);
+export const readStandingRules = root => copyJson(readCachedRules(root).whole);
 
 const writeRules = (root, rules) => atomicJson(rulesPath(root), { version: 1, rules });
 
@@ -100,7 +110,8 @@ export function findAnswerRule(root, card) {
   const values = new Set((card.choices ?? []).map(({ value }) => value));
   const matchesCard = match => Object.entries(match).every(([field, value]) => card[field] !== undefined && card[field] === value);
   const settles = ({ kind, match, then }) => kind === 'answer' && matchesCard(match) && values.has(then.answer);
-  return readStandingRules(root).findLast(settles) ?? null;
+  const found = readCachedRules(root).whole.findLast(settles);
+  return found ? copyJson(found) : null;
 }
 
 /** `hobkin decisions rules`: what the user settled for good, and `forget <id>` to undo one. */

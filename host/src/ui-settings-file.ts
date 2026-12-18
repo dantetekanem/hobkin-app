@@ -91,9 +91,9 @@ export class UiSettingsFile {
     try {
       let version = previous.version
       if (next !== values) {
-        const result = this.replace(previous, next)
+        const result = this.writeVersion(previous, next)
         if (!result.saved) return { status: 'conflict' }
-        version = result.file.version
+        version = result.version
       }
       const observed = this.current()
       const confirmed = observed.values ?? {}
@@ -114,9 +114,9 @@ export class UiSettingsFile {
     try {
       let version = previous.version
       if (next !== values) {
-        const result = this.replace(previous,next)
+        const result = this.writeVersion(previous, next)
         if (!result.saved) return { status: 'conflict' }
-        version = result.file.version
+        version = result.version
       }
       const observed = this.current(), confirmed = observed.values ?? {}
       if (observed.version !== version || patchStructured(confirmed,args.action) !== confirmed) return { status: 'indeterminate' }
@@ -124,8 +124,7 @@ export class UiSettingsFile {
     } catch { return { status: 'indeterminate' } }
   }
 
-  private replace(previous: SettingsFile, values: Values): { saved: boolean; file: SettingsFile } {
-    const conflict = (file: SettingsFile) => ({ saved: false, file: publicFile(file) })
+  private writeVersion(previous: SettingsFile, values: Values): { saved: true; version: string; content: string } | { saved: false; latest?: SettingsFile } {
     const content = `${JSON.stringify(values, null, 2)}\n`
     if (Buffer.byteLength(content) > MAX_UI_SETTINGS_BYTES) throw new Error('UI settings file is too large.')
     const temporary = join(this.root, `.ui-settings-${randomUUID()}.tmp`)
@@ -137,12 +136,12 @@ export class UiSettingsFile {
         fsyncSync(fd)
       } finally { closeSync(fd) }
       const latest = this.current()
-      if (latest.version !== previous.version) return conflict(latest)
+      if (latest.version !== previous.version) return { saved: false, latest }
       if (previous.values === null) {
         // Never replace a file that appeared while creating the first settings.
         try { linkSync(temporary, this.path) }
         catch (error) {
-          if ((error as NodeJS.ErrnoException).code === 'EEXIST') return conflict(this.current())
+          if ((error as NodeJS.ErrnoException).code === 'EEXIST') return { saved: false }
           throw error
         }
       } else {
@@ -151,6 +150,12 @@ export class UiSettingsFile {
     } finally {
       try { unlinkSync(temporary) } catch (error) { if (!missing(error)) throw error }
     }
-    return { saved: true, file: publicFile({ version: uiSettingsVersion(content), values: JSON.parse(content) }) }
+    return { saved: true, version: uiSettingsVersion(content), content }
+  }
+
+  private replace(previous: SettingsFile, values: Values): { saved: boolean; file: SettingsFile } {
+    const written = this.writeVersion(previous, values)
+    if (!written.saved) return { saved: false, file: publicFile(written.latest ?? this.current()) }
+    return { saved: true, file: publicFile({ version: written.version, values: JSON.parse(written.content) }) }
   }
 }

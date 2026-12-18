@@ -18,13 +18,16 @@ import { CHECK_NAME, CHECK_OUTPUT_BYTES, CHECK_PROJECT, CHECK_WALL_MS, MACHINE_N
 
 export const DEFAULT_AGENT = Object.freeze(['pi', '--print', '--mode', 'text', '--no-approve']);
 // Check the SDK this worker will import, not the name of a binary on PATH. Missing peers or a mismatched SDK never advertise roles.
+let cachedPinnedSdk = null;
 function pinnedSdkInstalled() {
+  if (cachedPinnedSdk !== null) return cachedPinnedSdk;
   const name = '@earendil-works/pi-coding-agent';
   try {
     const expected = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')).peerDependencies[name];
     const installed = JSON.parse(readFileSync(new URL('../package.json', import.meta.resolve(name)), 'utf8'));
-    return installed.name === name && installed.version === expected;
-  } catch { return false; }
+    cachedPinnedSdk = installed.name === name && installed.version === expected;
+  } catch { cachedPinnedSdk = false; }
+  return cachedPinnedSdk;
 }
 export function capabilitiesOf(config, readyImage = null) {
   const enabled = config?.profiles === 'sdk' || (config?.profiles === undefined && !config?.agent?.model && JSON.stringify(config?.agent?.command) === JSON.stringify(DEFAULT_AGENT));
@@ -115,7 +118,7 @@ const runnable = file => {
 
 /** The known tools this PATH runs. */
 export function detectTools(env = process.env) {
-  const folders = String(env.PATH ?? '').split(delimiter).filter(Boolean);
+  const folders = [...new Set(String(env.PATH ?? '').split(delimiter).filter(Boolean))];
   return KNOWN_TOOLS.filter(tool => folders.some(folder => runnable(join(folder, tool))));
 }
 

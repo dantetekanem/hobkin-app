@@ -1,9 +1,11 @@
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { atomicJson } from './config.mjs';
+import { copyJson, readVersioned } from './file-version.mjs';
 import { executeShell } from './shell.mjs';
-import { bodyOf, checkBoard, checkWidget, commandKey, ID, MOST_WIDGETS, OWN_BOARD } from './widget-shapes.mjs';
+import { bodyFromValue, bodyOf, checkBoard, checkWidget, commandKey, ID, MOST_WIDGETS, OWN_BOARD } from './widget-shapes.mjs';
 
 /**
  * Home's widgets (078-home-widgets): the board in `widgets/board.json`, and each command widget's last result in
@@ -21,6 +23,9 @@ const ERROR_LENGTH = 300;
 const valueFile = (root, id) => join(root, VALUES, `${id}.json`);
 const ownBoard = () => OWN_BOARD.map(widget => ({ ...widget }));
 
+const boardCache = new Map();
+const valueCache = new Map();
+
 /**
  * The board as the home holds it: hobkin's own sections when there is no file, and when the file can't be read, with
  * what is wrong. A widget that is not right is left out and named. `broken` says the file itself can't be read, and
@@ -28,18 +33,21 @@ const ownBoard = () => OWN_BOARD.map(widget => ({ ...widget }));
  */
 export function readBoard(root) {
   const file = join(root, BOARD);
-  let saved;
-  try {
-    saved = JSON.parse(readFileSync(file, 'utf8'));
-  } catch (error) {
-    if (error.code === 'ENOENT') return { widgets: ownBoard(), problem: null, broken: false, file };
-    const why = error instanceof SyntaxError ? 'it is not JSON' : error.message;
-    return { widgets: ownBoard(), problem: `The widgets file can't be read: ${why}.`, broken: true, file };
-  }
-  if (!Array.isArray(saved?.widgets)) {
-    return { widgets: ownBoard(), problem: 'The widgets file has no list of widgets.', broken: true, file };
-  }
-  return { ...checkBoard(saved.widgets), broken: false, file, saved: saved.widgets };
+  const cached = readVersioned(boardCache, file, () => {
+    let saved;
+    try {
+      saved = JSON.parse(readFileSync(file, 'utf8'));
+    } catch (error) {
+      if (error.code === 'ENOENT') return { widgets: ownBoard(), problem: null, broken: false, file };
+      const why = error instanceof SyntaxError ? 'it is not JSON' : error.message;
+      return { widgets: ownBoard(), problem: `The widgets file can't be read: ${why}.`, broken: true, file };
+    }
+    if (!Array.isArray(saved?.widgets)) {
+      return { widgets: ownBoard(), problem: 'The widgets file has no list of widgets.', broken: true, file };
+    }
+    return { ...checkBoard(saved.widgets), broken: false, file, saved: saved.widgets };
+  }, 64);
+  return copyJson(cached);
 }
 
 export function writeBoard(root, widgets) {
@@ -57,7 +65,7 @@ function checkedValue(saved, id) {
   if (!kept) return null;
   let body = null;
   try {
-    body = saved.body ? bodyOf(JSON.stringify(saved.body)) : null;
+    body = saved.body ? bodyFromValue(saved.body) : null;
   } catch {
     body = null;
   }
@@ -73,11 +81,15 @@ function checkedValue(saved, id) {
 }
 
 export function readValue(root, id) {
-  try {
-    return checkedValue(JSON.parse(readFileSync(valueFile(root, id), 'utf8')), id);
-  } catch {
-    return null;
-  }
+  const file = valueFile(root, id);
+  const cached = readVersioned(valueCache, file, () => {
+    try {
+      return checkedValue(JSON.parse(readFileSync(file, 'utf8')), id);
+    } catch {
+      return null;
+    }
+  }, 256);
+  return copyJson(cached);
 }
 
 /** Every kept result, by its widget's id. A file that is not one is left out. */
@@ -385,7 +397,11 @@ export async function runWidgetsCommand(root, args, { input = process.stdin, env
   return known.perform({ root, id, place, input, running });
 }
 
-const prompt = name => readFileSync(new URL(`../prompts/${name}.md`, import.meta.url), 'utf8');
+const promptCache = new Map();
+const prompt = name => {
+  const file = fileURLToPath(new URL(`../prompts/${name}.md`, import.meta.url));
+  return readVersioned(promptCache, file, () => readFileSync(file, 'utf8'), 16);
+};
 
 /** What every main and durable hobkin is told about Home's widgets. */
 export const widgetsPrompt = () => prompt('widgets');

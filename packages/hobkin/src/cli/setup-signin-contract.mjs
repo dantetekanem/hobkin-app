@@ -23,7 +23,8 @@ export function parseSetupSigninArgs(args) {
 }
 export function providerObservation(state) {
   if (!state) return null;
-  return state.providers.filter(p=>id(p.id)&&typeof p.connected==='boolean').map(p=>({id:p.id,connected:p.connected,routes:[...(p.signIn?['sign-in']:[]),...(p.apiKey?['api-key']:[]),...(p.cloud?['cloud']:[])],modelAvailable:p.connected&&state.models.some(m=>m.provider===p.id)}));
+  const modelProviders = new Set(state.models.map(m => m.provider));
+  return state.providers.filter(p=>id(p.id)&&typeof p.connected==='boolean').map(p=>({id:p.id,connected:p.connected,routes:[...(p.signIn?['sign-in']:[]),...(p.apiKey?['api-key']:[]),...(p.cloud?['cloud']:[])],modelAvailable:p.connected&&modelProviders.has(p.id)}));
 }
 const provider = v => exact(v,['id','connected','routes','modelAvailable']) && id(v.id) && typeof v.connected==='boolean' && typeof v.modelAvailable==='boolean' && (!v.modelAvailable||v.connected) && Array.isArray(v.routes) && v.routes.every(r=>routes.includes(r)) && new Set(v.routes).size===v.routes.length;
 const receipt = v => v?.op==='controls' ? exact(v,['op','offer','controls'])&&offer(v.offer)&&Array.isArray(v.controls)&&v.controls.every(control)&&new Set(v.controls).size===v.controls.length : v?.op==='focus' ? exact(v,['op','control','offer','outcome'])&&control(v.control)&&offer(v.offer)&&v.outcome==='awaiting-human' : v?.op==='connect' ? exact(v,['op','provider','route','outcome'])&&id(v.provider)&&routes.includes(v.route)&&v.outcome==='awaiting-human' : (v?.op==='list'||v?.op==='status') && exact(v,['op','providers','source',...(v.op==='status'?['provider']:[])]) && v.source==='host-observed' && Array.isArray(v.providers) && v.providers.length<=512 && v.providers.every(provider) && new Set(v.providers.map(p=>p.id)).size===v.providers.length && (v.op==='list'||id(v.provider)&&v.providers.length===1&&v.providers[0].id===v.provider);

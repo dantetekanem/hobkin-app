@@ -20,6 +20,9 @@ export const GUARDED_KINDS = Object.freeze([
   'commit-time', 'irreversible', 'tax', 'law', 'legal', 'health', 'medical', 'money', 'bank',
 ]);
 
+const GUARDED_SINGLE = new Set(GUARDED_KINDS.filter(kind => !kind.includes('-')));
+const GUARDED_MULTI = GUARDED_KINDS.filter(kind => kind.includes('-')).map(kind => kind.split('-'));
+
 // Whether `run` is in `words`, its words side by side and in order.
 const holdsRun = (words, run) => words.some((_, start) => run.every((word, offset) => words[start + offset] === word));
 
@@ -31,7 +34,7 @@ export function isGuardedKind(kind) {
   if (typeof kind !== 'string') return false;
 
   const words = kind.split(/[:-]/);
-  return GUARDED_KINDS.some(guarded => holdsRun(words, guarded.split('-')));
+  return words.some(word => GUARDED_SINGLE.has(word)) || GUARDED_MULTI.some(run => holdsRun(words, run));
 }
 
 // A tool's name as words: `mcp__gmail__gmail_sendDraft` is mcp, gmail, gmail, send, draft.

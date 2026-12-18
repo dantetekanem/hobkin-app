@@ -150,14 +150,18 @@ export function lastError(sessionFile) {
   } finally {
     closeSync(fd);
   }
-  const replies = buffer.toString('utf8').split('\n').flatMap(line => {
+  const lines = buffer.toString('utf8').split('\n');
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i];
+    if (!line.includes('"assistant"')) continue;
     try {
       const entry = JSON.parse(line);
-      return entry.type === 'message' && entry.message?.role === 'assistant' ? [entry.message] : [];
+      if (entry.type === 'message' && entry.message?.role === 'assistant') {
+        return entry.message.stopReason === 'error' ? entry.message.errorMessage ?? 'The model stopped on an error.' : null;
+      }
     } catch {
-      return [];
+      // A line that is not valid JSON is skipped.
     }
-  });
-  const last = replies.at(-1);
-  return last?.stopReason === 'error' ? last.errorMessage ?? 'The model stopped on an error.' : null;
+  }
+  return null;
 }

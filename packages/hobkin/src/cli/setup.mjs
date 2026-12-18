@@ -236,11 +236,11 @@ function listedModels(text = '') {
   return columns.filter(([, model]) => model).map(([provider, model]) => `${provider}/${model}`);
 }
 
-function modelRow(name, setting, saved, answer) {
+function modelRow(name, setting, saved, answer, parsedModels = null) {
   if (answer.absent) return missing(name, 'Cannot tell until Pi is installed.', 'Install Pi first, then run this again.');
   if (answer.failed) return missing(name, 'Pi did not list its models.', 'Run `pi --list-models` and read what it says.');
 
-  const models = listedModels(answer.text);
+  const models = parsedModels ?? listedModels(answer.text);
   if (!models.length) return missing(name, 'Pi has no model it can use, so Hobkin cannot run one.', SIGN_IN);
   if (!saved) return ready(name, `Pi's default, from ${count(models.length, 'model')} Pi can use.`);
 
@@ -321,21 +321,27 @@ export async function setupChecks(root, {
   const { config } = home;
   const launcher = config?.launcher;
   const models = askPi(ask, launcher, ['--no-approve', '--list-models']);
+  const parsedModels = models.then(answer => ({
+    answer,
+    models: answer.absent || answer.failed ? null : listedModels(answer.text),
+  }));
 
-  const needed = await Promise.all([
-    ...(home.problem ? [homeRow(root, home.problem)] : []),
-    piRow(ask, launcher, piSdkVersion),
-    bunRow(bunVersion),
-    gitRow(ask, { which, platform }),
-    hobkinRow(ask),
-    ghRow(ask),
-    models.then(answer => modelRow('Chat model', 'main.model', config?.main.model, answer)),
-    models.then(answer => modelRow('Checks model', 'background.model', config?.background.model, answer)),
-    schedulesRow(home),
-  ]);
-  const extras = await Promise.all([
-    qmdRow(ask),
-    tlcRow(proofTools, root),
+  const [needed, extras] = await Promise.all([
+    Promise.all([
+      ...(home.problem ? [homeRow(root, home.problem)] : []),
+      piRow(ask, launcher, piSdkVersion),
+      bunRow(bunVersion),
+      gitRow(ask, { which, platform }),
+      hobkinRow(ask),
+      ghRow(ask),
+      parsedModels.then(({ answer, models: list }) => modelRow('Chat model', 'main.model', config?.main.model, answer, list)),
+      parsedModels.then(({ answer, models: list }) => modelRow('Checks model', 'background.model', config?.background.model, answer, list)),
+      schedulesRow(home),
+    ]),
+    Promise.all([
+      qmdRow(ask),
+      tlcRow(proofTools, root),
+    ]),
   ]);
 
   return [...grouped(needed, 'needed'), ...grouped(extras, 'optional')];

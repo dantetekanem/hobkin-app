@@ -28,7 +28,7 @@ import { Telemetry } from './telemetry.mjs';
 import { RemoteSender, uploadNotice } from './telemetry/sender.mjs';
 import { feedbackQuestion } from './feedback/draft.mjs';
 import { crashToOffer, discardDraft, sendApproved } from './feedback/outbox.mjs';
-import { readEvents, recordEvent, recordPresence } from './events.mjs';
+import { readEvents, recordEvent, recordEvents, recordPresence } from './events.mjs';
 import { memoryBytes } from './memory.mjs';
 import { callName, readProfile } from './profile.mjs';
 import { MemoryIndex } from './memory-index.mjs';
@@ -90,8 +90,8 @@ import { acceptedActionDelivery, DISMISSALS_FILE, actionSelection, actionSelecti
 import { runActionItemRequest } from './action-item-tool.mjs';
 import { fileDecision, findDecision, findOpenDecision, markShown, openDecisions, QUESTION_WAIT_MS, tickDecisionDefaults } from './decisions.mjs';
 import { isPresent } from './pending.mjs';
-import { Desk } from './desk-queue.mjs';
-import { listActionItems, readActionDecisions, readPending, readWaiting } from './pending-read.mjs';
+import { Desk, deskEnabled } from './desk-queue.mjs';
+import { listActionItems, readActionDecisions, readPending, readPendingAndWaiting, readWaiting } from './pending-read.mjs';
 import { arrivedCount, arrivedSince, asksForBrief, BRIEF_BAR, briefMaterial, briefNote, briefSince, offerLine, readBriefState, returnedSince, seenMoved, withoutBriefNote, writeBriefState } from './brief.mjs';
 import { readReportIds, reportReadStates } from './telemetry.mjs';
 import { carryOutAnswer } from './answer.mjs';
@@ -467,6 +467,7 @@ export class HobkinApplication {
     runHarness = withRequestFailures(runHarness, onAgentRequestFailure);
     app.snapshot = readLocalView(root);
     // The agents a run's own Pi starts with pi-extended-teams, shown and never controlled or counted (046-teams-layer).
+    const recordedTeamsPerformance = new Set();
     app.teamsAgents = new TeamsAgents({
       now: app.now,
       onAgentRequestFailure,
@@ -474,8 +475,14 @@ export class HobkinApplication {
       // On recovery a displayed run can already have a report. A teams lifecycle names its own dispatch rather than
       // joining the parent run or taking on any helper custody or cost.
       onPerformance: facts => {
-        if (readEvents(root).some(event => event.type === 'run_performance' && event.teamsAgent?.runId === facts.teamsAgent.runId)) return;
+        const runId = facts.teamsAgent?.runId;
+        if (runId && recordedTeamsPerformance.has(runId)) return;
+        if (readEvents(root).some(event => event.type === 'run_performance' && event.teamsAgent?.runId === runId)) {
+          if (runId) recordedTeamsPerformance.add(runId);
+          return;
+        }
         recordEvent(root, 'run_performance', facts);
+        if (runId) recordedTeamsPerformance.add(runId);
       },
       // Teams' persisted report is display evidence only: it never enters Pi or changes the run's pulse.
       onReport: (id, event) => {
@@ -849,28 +856,37 @@ export class HobkinApplication {
     // A rebuild only reads the document, so it reads the committed one with no copy, and copies what it hands out.
     const state = await (this.runtime.document?.() ?? this.runtime.state());
     const loaded = await this.runner.snapshot(state);
-    const runs = Object.values(state.runs).sort((a, b) => (b.startedAt ?? '').localeCompare(a.startedAt ?? ''));
+    const rawRuns = Object.values(state.runs);
+    const runs = rawRuns.toSorted((a, b) => (b.startedAt ?? '').localeCompare(a.startedAt ?? ''));
     const deleted = deletedReportIds(this.runtime.directory);
     const sessionsEnded = sessionsToPost(this.runtime.directory);
     const cardActions = cardActionsToPost(this.runtime.directory);
     const handedOver = inboxToPost(this.runtime.directory, this.now());
     const clientLines = clientNoticesToPost(this.runtime.directory);
-    const startupIncidents = lookStartupIncidents(Object.values(state.runs));
+    const startupIncidents = lookStartupIncidents(rawRuns);
+    const quietRuns = new Map();
+    const isQuiet = run => {
+      if (!quietRuns.has(run.id)) quietRuns.set(run.id, isQuietRun(run));
+      return quietRuns.get(run.id);
+    };
+    const diskBodies = new Map();
     const runReports = runs
       .filter(run => run.kind !== 'main' && !run.hobkin && run.status !== 'running' && run.status !== WAITING && run.status !== 'no_change')
-      .filter(run => !deleted.has(run.id) && !isQuietRun(run))
+      .filter(run => !deleted.has(run.id) && !isQuiet(run))
       .map(run => {
         const text = runOutcomeText(run) || 'No result text.';
         const coverage = run.result?.coverage
           ? `\n\nCoverage: ${JSON.stringify(run.result.coverage)}\nOmissions: ${JSON.stringify(run.result.omissions)}`
           : '';
+        const diskBody = readReport(this.runtime.directory, run.id, null);
+        diskBodies.set(run.id, diskBody);
         return {
           id: run.id,
           title: run.title ?? run.scheduleId ?? run.id,
           scheduleId: run.scheduleId,
           at: run.finishedAt,
           ...(startupIncidents.has(run.id) && { startupFailure: startupIncidents.get(run.id) }),
-          body: readReport(this.runtime.directory, run.id, reportText(text + coverage)),
+          body: diskBody ?? reportText(text + coverage),
           outcome: run.status,
         };
       });
@@ -989,7 +1005,7 @@ export class HobkinApplication {
     const schedulesById = new Map(loaded.schedules.map(schedule => [schedule.id, schedule]));
     // `read` once the user opened it, `caught-up` once a catch-up covered it, and nothing while unread (069-report-catch-up).
     const readStates = reportReadStates(this.runtime.directory);
-    const scheduledReports = runs.filter(run => isVisibleScheduledReport(run) && !isQuietRun(run))
+    const scheduledReports = runs.filter(run => isVisibleScheduledReport(run) && !isQuiet(run))
       .sort((a, b) => (a.finishedAt ?? '').localeCompare(b.finishedAt ?? ''));
     for (const run of scheduledReports) {
       if (noticedRunIds.has(run.id)) continue;
@@ -1059,7 +1075,8 @@ export class HobkinApplication {
       deletedIds: deleted,
     }) ?? incoming));
     // Cache misses belong directly in this conversation, never in a digest or notification outside Chat.
-    for (const step of this.runtime.mainActivity()) {
+    const mainActivity = this.runtime.mainActivity();
+    for (const step of mainActivity) {
       if (step.kind !== 'notice') continue;
       const id = `notice:${this.runtime.main?.sessionId}:${step.id}`;
       if (!noticeIds.has(id)) notices.push({ id, role: 'notice', tone: 'quiet', content: step.text, at: new Date(step.at).toISOString() });
@@ -1163,11 +1180,11 @@ export class HobkinApplication {
     for (const id of completedIds) {
       const run = state.runs[id];
       if (!run || run.status === 'running' || run.status === WAITING || run.hobkin) continue;
-      if (deleted.has(id) || isQuietRun(run)) {
+      if (deleted.has(id) || isQuiet(run)) {
         completedJobReports[id] = null;
         continue;
       }
-      const body = readReport(this.runtime.directory, id, null);
+      const body = diskBodies.has(id) ? diskBodies.get(id) : readReport(this.runtime.directory, id, null);
       if (body !== null) {
         completedJobReports[id] = {
           id,
@@ -1190,10 +1207,13 @@ export class HobkinApplication {
     this.endStoppedPulses(state.runs);
     this.contexts.endStopped(state.runs);
     this.noticeRunIds = noticedRunIds;
-    for (const { id, tone } of notices.filter(({ id }) => !this.noticesCounted.has(id))) {
+    const newNoticeEvents = [];
+    for (const { id, tone } of notices) {
+      if (this.noticesCounted.has(id)) continue;
       this.noticesCounted.add(id);
-      recordEvent(this.runtime.directory, 'notice_posted', { source: id.split(':')[1], tone });
+      newNoticeEvents.push(['notice_posted', { source: id.split(':')[1], tone }]);
     }
+    if (newNoticeEvents.length) recordEvents(this.runtime.directory, newNoticeEvents);
     if (visible.error && visible.error !== this.snapshot.error) recordEvent(this.runtime.directory, 'error_shown', { from: this.runtime.mainFault ? 'main' : 'runner' });
     this.notePause(work.pause?.kind ?? null);
     this.snapshot = {
@@ -1232,7 +1252,7 @@ export class HobkinApplication {
       searching: searchingTool(this.runtime.mainTool),
       tooling: Boolean(this.runtime.mainTool),
       doing: this.runtime.mainDoing ?? null,
-      mainActivity: this.runtime.mainActivity(),
+      mainActivity,
       learning: learningEnabled(this.runtime.directory),
       userName: callName(readProfile(this.runtime.directory)),
       main: {
@@ -2427,11 +2447,18 @@ export class HobkinApplication {
   }
 
   untoldFailures() {
-    const failures = this.runtime.messages()
-      .filter(message => message.timestamp >= this.openedAt)
-      .map(scheduledFailure)
-      .filter(failure => failure && !this.failuresTold.has(failureKey(failure)));
-    return failures.filter((failure, index) => failures.findIndex(other => failureKey(other) === failureKey(failure)) === index);
+    const seen = new Set();
+    const untold = [];
+    for (const message of this.runtime.messages()) {
+      if (message.timestamp < this.openedAt) continue;
+      const failure = scheduledFailure(message);
+      if (!failure) continue;
+      const key = failureKey(failure);
+      if (this.failuresTold.has(key) || seen.has(key)) continue;
+      seen.add(key);
+      untold.push(failure);
+    }
+    return untold;
   }
 
   async workAction(action, slug, value, extra, { exactCompare } = {}) {
@@ -2739,22 +2766,26 @@ export class HobkinApplication {
       // When the user was last here moves with it at once, so trouble after it can never record the same sighting again.
       const sighted = recordPresence(root, { lastSeenAt: state.lastSeenAt, seenAt: presence.seenAt });
       if (sighted) writeBriefState(root, { lastSeenAt });
+      let cachedReadStates;
+      const getReadStates = () => (cachedReadStates ??= reportReadStates(root));
       // Check return brief offer first so a P2-only digest does not double-fire in the exact same minute.
       const since = returnedSince({ lastSeenAt: state.lastSeenAt, seenAt: presence.seenAt });
-      const offer = since && state.offer?.since !== since ? this.offerAfter(root, since, now) : null;
+      const offer = since && state.offer?.since !== since ? this.offerAfter(root, since, now, getReadStates()) : null;
       // A digest once one is due, and what the desk held for the user's pause (075). It never throws.
-      const messages = this.snapshot.messages ?? []; // Published only after the view is saved.
-      const inChat = new Set(messages.flatMap(message => [message.id, ...(message.digest?.items ?? []).map(item => item.id)]));
-      if (this.desk?.look({
-        presence,
-        returned: sighted,
-        busy: this.runtime.mainBusy,
-        inChat,
-        coveredReports: coveredIn(messages),
-        readStates: reportReadStates(root),
-        deletedIds: deletedReportIds(root),
-        briefOffered: Boolean(offer),
-      })) this.requestRefresh();
+      if (this.desk && deskEnabled(root)) {
+        const messages = this.snapshot.messages ?? []; // Published only after the view is saved.
+        const inChat = new Set(messages.flatMap(message => [message.id, ...(message.digest?.items ?? []).map(item => item.id)]));
+        if (this.desk.look({
+          presence,
+          returned: sighted,
+          busy: this.runtime.mainBusy,
+          inChat,
+          coveredReports: coveredIn(messages),
+          readStates: getReadStates(),
+          deletedIds: deletedReportIds(root),
+          briefOffered: Boolean(offer),
+        })) this.requestRefresh();
+      }
       const seen = !sighted && seenMoved(state, presence.seenAt) ? { lastSeenAt } : {};
 
       const patch = { ...seen, ...(offer ? { offer } : {}) };
@@ -2766,12 +2797,16 @@ export class HobkinApplication {
   }
 
   /** The offer for a return, or none when too little came in while the user was away. */
-  offerAfter(root, since, now) {
+  offerAfter(root, since, now, readStates = reportReadStates(root)) {
+    const read = new Set();
+    for (const [id, state] of readStates) {
+      if (state === 'read') read.add(id);
+    }
     const arrived = arrivedSince({
       decisions: readActionDecisions(root),
       reports: this.snapshot.reports ?? [],
-      read: readReportIds(root),
-      readStates: reportReadStates(root),
+      read,
+      readStates,
       since,
     });
     if (arrivedCount(arrived) < BRIEF_BAR) return null;
@@ -2786,14 +2821,15 @@ export class HobkinApplication {
       const now = this.now();
       const reports = this.snapshot.reports ?? [];
       const dream = readDream(root);
+      const { waiting, rows } = readPendingAndWaiting(root, { now });
       const material = briefMaterial({
         since: briefSince(readBriefState(root), now),
         now,
         decisions: readActionDecisions(root),
         reports,
         read: readReportIds(root),
-        waiting: readPending(root, { now }),
-        rows: readWaiting(root, { now }),
+        waiting,
+        rows,
         reportPath: id => savedReportPath(root, id),
         recalibration: dream.pendingRecalibration,
       });
@@ -2908,10 +2944,8 @@ export class HobkinApplication {
     const unique = [...new Set(ids)];
     if (!unique.length) return 0;
     const now = this.now();
-    for (const id of unique) {
-      this.telemetry.recordReportRead({ id, dwellMs }, now);
-      recordEvent(this.runtime.directory, 'report_read', { id, ms: dwellMs });
-    }
+    for (const id of unique) this.telemetry.recordReportRead({ id, dwellMs }, now);
+    recordEvents(this.runtime.directory, unique.map(id => ['report_read', { id, ms: dwellMs }]));
     this.requestRefresh();
     return unique.length;
   }

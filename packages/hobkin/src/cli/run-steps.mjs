@@ -268,7 +268,7 @@ const within = (at, since, until) => (since === null && until === null)
  * takes now was saved (`at`), which is the feed's clock.
  */
 function newReplay() {
-  const replay = { fed: 0, end: undefined, at: undefined, feed: null };
+  const replay = { fed: 0, end: undefined, at: undefined, feed: null, frozen: null };
   replay.feed = new JobActivity({ mostOutput: MOST_OUTPUT, now: () => replay.at });
   return replay;
 }
@@ -293,29 +293,31 @@ function replayed(session, since, until) {
   const branch = session.activeBranch();
   const replay = replayOf(session, `${since}:${until}`, branch);
 
-  for (let index = replay.fed; index < branch.length; index++) {
-    const { message, notice, at } = branch[index];
-    replay.at = at;
-    if (!within(at, since, until)) continue;
-    if (notice) replay.feed.accept({ type: 'entry_appended', entry: notice });
-    if (!message) continue;
-    // Pi ends a tool's run before it sends the tool's result as a message.
-    if (message.role === 'toolResult') {
-      replay.feed.accept({
-        type: 'tool_execution_end',
-        toolCallId: message.toolCallId,
-        toolName: message.toolName,
-        isError: message.isError === true,
-        result: { content: message.content, details: message.details },
-      });
+  if (replay.fed < branch.length) {
+    for (let index = replay.fed; index < branch.length; index++) {
+      const { message, notice, at } = branch[index];
+      replay.at = at;
+      if (!within(at, since, until)) continue;
+      if (notice) replay.feed.accept({ type: 'entry_appended', entry: notice });
+      if (!message) continue;
+      // Pi ends a tool's run before it sends the tool's result as a message.
+      if (message.role === 'toolResult') {
+        replay.feed.accept({
+          type: 'tool_execution_end',
+          toolCallId: message.toolCallId,
+          toolName: message.toolName,
+          isError: message.isError === true,
+          result: { content: message.content, details: message.details },
+        });
+      }
+      replay.feed.accept({ type: 'message_start', message });
+      replay.feed.accept({ type: 'message_end', message });
     }
-    replay.feed.accept({ type: 'message_start', message });
-    replay.feed.accept({ type: 'message_end', message });
+    replay.fed = branch.length;
+    replay.end = branch.at(-1);
+    replay.frozen = null;
   }
-
-  replay.fed = branch.length;
-  replay.end = branch.at(-1);
-  return deepFreeze(replay.feed.snapshot());
+  return replay.frozen ??= deepFreeze(replay.feed.snapshot());
 }
 
 const bound = value => (Number.isFinite(value) ? value : null);
@@ -338,7 +340,11 @@ export function runStepsBefore(file, { before = null, at = null, since = null, u
   const steps = runSteps(file, { since, until });
   let end = before === null ? steps.length : steps.findIndex(step => step.id === before);
   const found = end !== -1;
-  if (!found && Number.isFinite(at)) end = steps.filter(step => step.at < at).length;
+  if (!found && Number.isFinite(at)) {
+    let count = 0;
+    for (const step of steps) if (step.at < at) count += 1;
+    end = count;
+  }
   if (end === -1) return { steps: [], more: false, found };
 
   const start = Math.max(0, end - most);

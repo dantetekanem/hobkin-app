@@ -1,4 +1,4 @@
-import { addMemory, changeMemory, forgetMemory, isMemoryRefusal, memoryNameFrom, readMemories, undoMemoryChange } from './memories.mjs';
+import { addMemory, changeMemory, forgetMemory, isMemoryRefusal, memoryNameFrom, readMemories, recallMemories, undoMemoryChange } from './memories.mjs';
 import { memoryListSnapshot } from './memory.mjs';
 import { changeNativeMemoryNow } from './memory-now-controls.mjs';
 
@@ -25,6 +25,23 @@ function nowList(root) {
   } catch {
     // A list that is not a bounded file is shown as none, and no change is offered on it.
     return { now: [] };
+  }
+}
+
+const MEMORY_NAME = /^[a-z0-9][a-z0-9-]{1,59}$/;
+
+/** One memory by exact name (including private), read directly without scanning the whole folder, or null when absent. */
+export function memoryReadOne(root, name, { now = Date.now() } = {}) {
+  if (typeof name !== 'string' || !MEMORY_NAME.test(name)) return null;
+  return recallMemories(root, { name }, { private: true, now })[0] ?? null;
+}
+
+/** Current fingerprint of the right-now list alone, without scanning memory files, or undefined when unavailable. */
+export function memoryNowVersion(root) {
+  try {
+    return memoryListSnapshot(root).version;
+  } catch {
+    return undefined;
   }
 }
 

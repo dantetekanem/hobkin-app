@@ -13,6 +13,10 @@ import type { HostHandlers } from './commands.ts'
 export interface MemoryOperations {
   /** `{ memories, now, nowVersion, unreadable }`. */
   list(): Promise<unknown> | unknown
+  /** One memory by exact name, or null/undefined when absent. Optional; falls back to `list()`. */
+  readOne?(name: string): Promise<unknown> | unknown
+  /** Current fingerprint of the right-now list, or undefined when unavailable. Optional; falls back to `list()`. */
+  nowVersion?(): Promise<unknown> | unknown
   /** `{ saved: true, memory, change }` or `{ saved: false, message }`. */
   save(memory: MemorySave): Promise<unknown> | unknown
   /** `{ forgot: true, change }` or `{ forgot: false, message }`. */
@@ -23,19 +27,41 @@ export interface MemoryOperations {
   changeNow(change: MemoryNowChange): Promise<unknown> | unknown
 }
 
+type MemoryWindowModule = typeof import('hobkin/src/cli/memory-window.mjs') & {
+  memoryReadOne?: (root: string, name: string) => unknown
+  memoryNowVersion?: (root: string) => unknown
+}
+
+let cachedMemoryWindow: Promise<MemoryWindowModule> | null = null
+
+function loadMemoryWindow(): Promise<MemoryWindowModule> {
+  if (cachedMemoryWindow) return cachedMemoryWindow
+  const pending: Promise<MemoryWindowModule> = (import('hobkin/src/cli/memory-window.mjs') as Promise<MemoryWindowModule>).then(
+    (mod) => mod,
+    (error: unknown) => {
+      if (cachedMemoryWindow === pending) cachedMemoryWindow = null
+      throw error
+    },
+  )
+  cachedMemoryWindow = pending
+  return pending
+}
+
 /**
  * hobkin's functions for the window's Memory page (its `memory-window.mjs`), on the home's data in `root`. They are
  * imported when a command asks: in a hobkin from before, which has no such file, the import throws, and the handlers
  * answer that this hobkin has no memory yet.
  */
 export async function memoryOperationsAt(root: string): Promise<MemoryOperations> {
-  const { memoryList, memorySave, memoryForget, memoryUndo, memoryNowChange } = await import('hobkin/src/cli/memory-window.mjs')
+  const { memoryList, memorySave, memoryForget, memoryUndo, memoryNowChange, memoryReadOne, memoryNowVersion } = await loadMemoryWindow()
   return {
     list: () => memoryList(root),
     save: (memory) => memorySave(root, memory),
     forget: (forget) => memoryForget(root, forget),
     undo: (change) => memoryUndo(root, { change }),
     changeNow: (change) => memoryNowChange(root, change),
+    ...(typeof memoryReadOne === 'function' ? { readOne: (name: string) => memoryReadOne(root, name) } : {}),
+    ...(typeof memoryNowVersion === 'function' ? { nowVersion: () => memoryNowVersion(root) } : {}),
   }
 }
 
@@ -131,8 +157,10 @@ export function memoryHandlers({ operations }: MemorySeat): Pick<HostHandlers, '
   /** Whether a memory read at `version` has moved on or gone since; null when the change may go. */
   const moved = async (runtime: MemoryOperations, name: string | undefined, version: string | undefined): Promise<'stale' | 'gone' | null> => {
     if (version === undefined || name === undefined) return null
-    const now = (await listOf(runtime)).memories.find((memory) => memory.name === name)
-    if (!now) return 'gone'
+    const now = runtime.readOne
+      ? readMemory(await runtime.readOne(name))
+      : (await listOf(runtime)).memories.find((memory) => memory.name === name)
+    if (!now || now.name !== name) return 'gone'
     return now.version !== undefined && now.version !== version ? 'stale' : null
   }
 
@@ -155,7 +183,9 @@ export function memoryHandlers({ operations }: MemorySeat): Pick<HostHandlers, '
     'memory.undo': ({ change }) => withRuntime<MemoryUndone>(notDone, async (runtime) => undone(await runtime.undo(change))),
     'memory.now.change': (change) =>
       withRuntime<MemoryNowChanged>(notDone, async (runtime) => {
-        const { nowVersion } = await listOf(runtime)
+        const nowVersion = runtime.nowVersion
+          ? readMemoryList({ memories: [], nowVersion: await runtime.nowVersion() }).nowVersion
+          : (await listOf(runtime)).nowVersion
         if (nowVersion !== undefined && change.version !== nowVersion) return notDone(STALE_NOW)
 
         return nowChanged(await runtime.changeNow(change))

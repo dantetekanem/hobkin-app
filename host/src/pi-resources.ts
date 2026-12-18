@@ -32,6 +32,7 @@ interface PiResolvedPaths {
 interface PiSettings {
   drainErrors(): { error: Error }[]
   flush(): Promise<void>
+  getGlobalSettings?(): { packages?: (string | { source: string })[] }
 }
 
 /** How Pi reads a package source (`DefaultPackageManager.parseSource`). Private in Pi's types. */
@@ -48,6 +49,7 @@ interface PiPackageManager {
   listConfiguredPackages(): { source: string; scope: 'user' | 'project'; installedPath?: string }[]
   checkForAvailableUpdates(): Promise<{ source: string }[]>
   parseSource?(source: string): PiParsedSource
+  getInstalledPath?(source: string, scope: 'user' | 'project'): string | undefined
   /** Pi's legacy machine-global npm fallback, independently of the selected agent directory. */
   getLegacyGlobalNpmInstallPath?(source: PiParsedSource): string | undefined
 }
@@ -149,14 +151,16 @@ async function piAt({ agentDir, cwd, isolatePackages = false }: { agentDir: stri
       const found = resolved.extensions.filter(resource => resource.path === path)
       const resource = found.length === 1 ? found[0] : undefined
       const source = resource?.metadata.origin === 'package' ? resource.metadata.source : null
-      const pkg = source === null ? undefined : packagesOf(manager).find(p => p.source === source)
+      const pkg = source === null ? undefined : configuredPackageFor(settings, manager, source)
       const version = pkg?.folder ? versionIn(pkg.folder) : null
       if (!resource || extensionOrigin(resource) !== expected.from || (source===null?null:scrubText(source)) !== expected.package || resource.enabled !== expected.on || version !== expected.version) throw Error('The discovered extension changed since it was selected.')
     }
 
     if (type === 'skills' && expectedSkill) {
-      const found = projectSkills(sdk, cwd, agentDir, resolved, manager).filter(skill => skill.path === path)
-      if (found.length !== 1 || JSON.stringify(found[0]) !== JSON.stringify(expectedSkill)) throw Error('The discovered skill changed since it was selected.')
+      const found = resolved.skills.filter(resource => resource.path === path)
+      if (found.length !== 1) throw Error('The discovered skill changed since it was selected.')
+      const projected = projectSingleSkill(sdk, cwd, agentDir, resolved, settings, manager, found[0]!)
+      if (JSON.stringify(projected) !== JSON.stringify(expectedSkill)) throw Error('The discovered skill changed since it was selected.')
     }
 
     // `pi config`'s own screen, built but never drawn or closed, for its list and the toggle behind its space key.
@@ -205,6 +209,22 @@ function packagesOf(manager: PiPackageManager): { source: string; parsed: PiPars
     })
 }
 
+/** Resolve the installed path for one configured user package without resolving unrelated packages. */
+function configuredPackageFor(
+  settings: PiSettings,
+  manager: PiPackageManager,
+  source: string,
+): { source: string; folder: string | undefined } | undefined {
+  if (typeof settings.getGlobalSettings === 'function' && typeof manager.getInstalledPath === 'function') {
+    const packages = settings.getGlobalSettings().packages ?? []
+    const match = packages.find((pkg) => (typeof pkg === 'string' ? pkg : pkg.source) === source)
+    if (match === undefined) return undefined
+    return { source, folder: manager.getInstalledPath(source, 'user') }
+  }
+  const match = manager.listConfiguredPackages().find((pkg) => pkg.scope === 'user' && pkg.source === source)
+  return match ? { source: match.source, folder: match.installedPath } : undefined
+}
+
 /** A skill resource is its file. A folder holds it as SKILL.md, as Pi's resource loader reads it. */
 function skillFile(path: string): string {
   try {
@@ -225,11 +245,11 @@ function realFile(path: string): string {
 /** The name Pi falls back on for a file it does not read: the folder of a SKILL.md, or the file's own name. */
 const fallbackName = (file: string) => (basename(file) === 'SKILL.md' ? basename(dirname(file)) : basename(file).replace(/\.md$/, ''))
 
-function skillOrigin({ metadata }: PiResolvedResource, agentDir: string): PiSkill['from'] {
+function skillOrigin({ metadata }: PiResolvedResource, resolvedAgentDir: string): PiSkill['from'] {
   if (metadata.origin === 'package') return 'package'
   if (metadata.source === 'local') return 'settings'
   // Pi finds the rest in its own skills folder, or in the Agent Skills one under the home folder (`~/.agents`), each with its own base.
-  const inAgentSkills = metadata.baseDir !== undefined && basename(metadata.baseDir) === '.agents' && resolve(metadata.baseDir) !== resolve(agentDir)
+  const inAgentSkills = metadata.baseDir !== undefined && basename(metadata.baseDir) === '.agents' && resolve(metadata.baseDir) !== resolvedAgentDir
   return inAgentSkills ? 'agents' : 'folder'
 }
 
@@ -281,30 +301,83 @@ function readStart(path: string, limit: number): { text: string; cut: boolean } 
   }
 }
 
-/** Project the exact same Pi reading for discovery and for revalidation in the selector write. */
-function projectSkills(sdk:PiResourcesSdk, cwd:string, agentDir:string, resolved:PiResolvedPaths, manager:PiPackageManager): PiSkill[] {
-  const loadSkills = (skillPaths: string[]) => sdk.loadSkills({ cwd, agentDir, skillPaths, includeDefaults: false })
-  const names = new Map(packagesOf(manager).map(({ source, name }) => [source, name]))
-  // Read one file at a time to retain shadowed and invalid resources in Pi's list.
-  const files = resolved.skills.map((resource) => {
-    const file = skillFile(resource.path)
-    const one = loadSkills([file])
-    return { resource, file, skill: one.skills[0] ?? null, diagnostics: one.diagnostics }
-  })
-  const together = loadSkills(files.filter(({ resource }) => resource.enabled).map(({ file }) => file))
-  const shadowedBy = keptInstead(together.diagnostics)
-  return files.map(({ resource, file, skill, diagnostics }): PiSkill => ({
+function buildSkill(
+  resource: PiResolvedResource,
+  file: string,
+  skill: PiLoadedSkills['skills'][number] | null,
+  diagnostics: PiLoadedSkills['diagnostics'],
+  shadowedBy: ReadonlyMap<string, string>,
+  resolvedAgentDir: string,
+  names: ReadonlyMap<string, string>,
+): PiSkill {
+  return {
     path: resource.path,
     file: realFile(file),
     enabled: resource.enabled,
-    from: skillOrigin(resource, agentDir),
+    from: skillOrigin(resource, resolvedAgentDir),
     package: packageOf(resource, names),
     name: skill?.name ?? fallbackName(file),
     description: skill?.description ?? '',
     commandOnly: skill?.disableModelInvocation ?? false,
     shadowedBy: shadowedBy.get(file) ?? null,
     problem: skill ? null : problemIn(diagnostics),
-  }))
+  }
+}
+
+/** Project the exact same Pi reading for discovery and for revalidation in the selector write. */
+function projectSkills(sdk: PiResourcesSdk, cwd: string, agentDir: string, resolved: PiResolvedPaths, manager: PiPackageManager): PiSkill[] {
+  const loadSkills = (skillPaths: string[]) => sdk.loadSkills({ cwd, agentDir, skillPaths, includeDefaults: false })
+  const resolvedAgentDir = resolve(agentDir)
+  const names = new Map(packagesOf(manager).map(({ source, name }) => [source, name]))
+  const entries = resolved.skills.map((resource) => ({ resource, file: skillFile(resource.path) }))
+  const enabledFiles = entries.filter(({ resource }) => resource.enabled).map(({ file }) => file)
+  const together = enabledFiles.length > 0 ? loadSkills(enabledFiles) : { skills: [], diagnostics: [] }
+  const loadedByPath = new Map(together.skills.map((skill) => [skill.filePath, skill]))
+  const shadowedBy = keptInstead(together.diagnostics)
+  return entries.map(({ resource, file }): PiSkill => {
+    const loaded = resource.enabled ? loadedByPath.get(file) : undefined
+    if (loaded) return buildSkill(resource, file, loaded, [], shadowedBy, resolvedAgentDir, names)
+    // Read disabled, directory, invalid, shadowed, or duplicate-symlink entries individually to retain them in Pi's list.
+    const one = loadSkills([file])
+    return buildSkill(resource, file, one.skills[0] ?? null, one.diagnostics, shadowedBy, resolvedAgentDir, names)
+  })
+}
+
+/** Project one skill for selector revalidation without parsing every unrelated skill twice. */
+function projectSingleSkill(
+  sdk: PiResourcesSdk,
+  cwd: string,
+  agentDir: string,
+  resolved: PiResolvedPaths,
+  settings: PiSettings,
+  manager: PiPackageManager,
+  entry: PiResolvedResource,
+): PiSkill {
+  const loadSkills = (skillPaths: string[]) => sdk.loadSkills({ cwd, agentDir, skillPaths, includeDefaults: false })
+  const resolvedAgentDir = resolve(agentDir)
+  const names = new Map<string, string>()
+  if (entry.metadata.origin === 'package') {
+    const pkg = configuredPackageFor(settings, manager, entry.metadata.source)
+    if (pkg) names.set(pkg.source, nameOf(manager.parseSource!(pkg.source), pkg.source, pkg.folder))
+  }
+  const file = skillFile(entry.path)
+  if (!entry.enabled) {
+    const one = loadSkills([file])
+    return buildSkill(entry, file, one.skills[0] ?? null, one.diagnostics, new Map(), resolvedAgentDir, names)
+  }
+  // Pi's loadSkills resolves name collisions strictly first-wins in array order, so later enabled entries cannot shadow this one.
+  const prefixFiles: string[] = []
+  for (const resource of resolved.skills) {
+    if (!resource.enabled) continue
+    prefixFiles.push(resource === entry ? file : skillFile(resource.path))
+    if (resource === entry) break
+  }
+  const together = loadSkills(prefixFiles)
+  const shadowedBy = keptInstead(together.diagnostics)
+  const loaded = together.skills.find((skill) => skill.filePath === file)
+  if (loaded) return buildSkill(entry, file, loaded, [], shadowedBy, resolvedAgentDir, names)
+  const one = prefixFiles.length === 1 ? together : loadSkills([file])
+  return buildSkill(entry, file, one.skills[0] ?? null, one.diagnostics, shadowedBy, resolvedAgentDir, names)
 }
 
 /** Pi's skills in `agentDir`: every one `pi config` lists for the user, each as Pi's own `loadSkills` reads it. */
@@ -333,6 +406,10 @@ export async function piExtensionSource({ agentDir, cwd, isolatePackages = true 
     settingsPath: pi.settingsPath,
     list: async () => {
       const { resolved, manager, problems } = await pi.read()
+      const skillCounts = new Map<string, number>()
+      for (const { metadata } of resolved.skills) {
+        if (metadata.origin === 'package') skillCounts.set(metadata.source, (skillCounts.get(metadata.source) ?? 0) + 1)
+      }
       const packages = packagesOf(manager).map(
         ({ source, parsed, name, folder }): PiPackageInfo => ({
           source,
@@ -342,7 +419,7 @@ export async function piExtensionSource({ agentDir, cwd, isolatePackages = true 
           folder: folder ?? null,
           installed: folder !== undefined,
           pinned: parsed.pinned === true,
-          skills: resolved.skills.filter(({ metadata }) => metadata.origin === 'package' && metadata.source === source).length,
+          skills: skillCounts.get(source) ?? 0,
         }),
       )
       const extensions = resolved.extensions.map(

@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { atomicJson, setTelemetryUpload, telemetryUploadEnabled } from '../config.mjs';
 import { eventsFolder } from '../events.mjs';
 import { deliverFeedback } from '../feedback/outbox.mjs';
-import { enroll, enrollment } from '../remote/credentials.mjs';
-import { TELEMETRY_PATH, transportFor } from '../remote/transport.mjs';
+import { enroll, enrollment, readCredentials } from '../remote/credentials.mjs';
+import { talksToServer } from '../remote/real-home.mjs';
+import { createTransport, TELEMETRY_PATH } from '../remote/transport.mjs';
 import { HOBKIN_VERSION } from '../version.mjs';
 import { TRANSPORT_TYPES, transportEvent, transportId } from './events.mjs';
 
@@ -65,26 +66,24 @@ function streamEnd(root, now) {
 }
 
 /** Every complete line the stream gained after the cursor, with where it ends. A line still being written waits. */
-function linesAfter(root, cursor) {
-  const lines = [];
+function* linesAfter(root, cursor) {
   for (const file of monthFiles(root).filter(name => name >= cursor.file)) {
     const from = file === cursor.file ? cursor.offset : 0;
     const bytes = readFrom(join(eventsFolder(root), file), from);
     let start = 0;
     for (let newline = bytes.indexOf(10); newline !== -1; newline = bytes.indexOf(10, start)) {
-      lines.push({
+      yield {
         file,
         start: from + start,
         end: from + newline + 1,
         text: bytes.subarray(start, newline).toString('utf8'),
-      });
+      };
       start = newline + 1;
     }
   }
-  return lines;
 }
 
-function transportOf(line, state, now) {
+function transportOf(line, saltKey, now) {
   let local;
   try {
     local = JSON.parse(line.text);
@@ -92,14 +91,12 @@ function transportOf(line, state, now) {
     return null;
   }
 
-  const idFor = (namespace, value) => transportId(state.salt, namespace, value);
+  const idFor = (namespace, value) => transportId(saltKey, namespace, value);
   const event = transportEvent(local, { eventId: idFor('event', `${line.file}:${line.start}`), idFor });
   const at = event ? Date.parse(event.occurred_at) : NaN;
   const takenByTheServer = at >= now - OLDEST_MS && at <= now + AHEAD_MS;
   return takenByTheServer ? event : null;
 }
-
-const batchBody = (id, events) => JSON.stringify({ schema_version: 1, batch_id: id, app_version: HOBKIN_VERSION, events });
 
 /**
  * The next batch from what the stream gained: at most 100 events and 256 KiB, each a new transport event. The cursor
@@ -107,22 +104,33 @@ const batchBody = (id, events) => JSON.stringify({ schema_version: 1, batch_id: 
  */
 function nextBatch(root, state, now) {
   const id = randomUUID();
-  const events = [];
+  const saltKey = Buffer.from(state.salt, 'hex');
+  const prefix = `{"schema_version":1,"batch_id":${JSON.stringify(id)},"app_version":${JSON.stringify(HOBKIN_VERSION)},"events":[`;
+  const suffix = ']}';
+  let bodyBytes = Buffer.byteLength(prefix) + Buffer.byteLength(suffix);
+  const serialized = [];
+  const seenIds = new Set();
   let cursor = state.cursor;
 
   for (const line of linesAfter(root, state.cursor)) {
-    const event = transportOf(line, state, now);
-    const full = event && (events.length === MAX_EVENTS || Buffer.byteLength(batchBody(id, [...events, event])) > MAX_BYTES);
-    if (full) break;
-
-    if (event && !events.some(({ event_id }) => event_id === event.event_id)) events.push(event);
+    const event = transportOf(line, saltKey, now);
+    if (event) {
+      const json = JSON.stringify(event);
+      const addedBytes = Buffer.byteLength(json) + (serialized.length ? 1 : 0);
+      if (serialized.length === MAX_EVENTS || bodyBytes + addedBytes > MAX_BYTES) break;
+      if (!seenIds.has(event.event_id)) {
+        seenIds.add(event.event_id);
+        serialized.push(json);
+        bodyBytes += addedBytes;
+      }
+    }
     cursor = { file: line.file, offset: line.end };
   }
 
-  const batch = events.length ? {
+  const batch = serialized.length ? {
     id,
-    body: batchBody(id, events),
-    events: events.length,
+    body: `${prefix}${serialized.join(',')}${suffix}`,
+    events: serialized.length,
     cursor,
     createdAt: iso(now),
     attempts: 0,
@@ -176,9 +184,22 @@ function settle(root, batch, answer, now) {
  */
 export async function sendTelemetry(root, options = {}) {
   const now = options.now ?? Date.now;
+  let enabled = telemetryUploadEnabled(root);
+  const canTalk = talksToServer(root, options);
   // A machine with no key yet gets its own from the server first; a failure just waits for a later pass.
-  if (telemetryUploadEnabled(root)) await enroll(root, options).catch(() => false);
-  if (!uploading(root)) {
+  if (enabled && canTalk) {
+    const enrolledNow = await enroll(root, options).catch(() => false);
+    if (enrolledNow) enabled = telemetryUploadEnabled(root);
+  }
+  let credentials = null;
+  if (enabled) {
+    try {
+      credentials = readCredentials(root);
+    } catch {
+      credentials = null;
+    }
+  }
+  if (!enabled || !credentials) {
     forget(root);
     return { sent: 0 };
   }
@@ -198,8 +219,8 @@ export async function sendTelemetry(root, options = {}) {
   const notDueYet = batch?.nextAttemptAt && Date.parse(batch.nextAttemptAt) > now();
   if (!batch || notDueYet) return { sent: 0 };
 
-  const transport = transportFor(root, options);
-  if (!transport) return { sent: 0 };
+  if (!canTalk) return { sent: 0 };
+  const transport = createTransport({ ...options, credentials });
   const answer = await transport.request({
     method: 'POST',
     path: TELEMETRY_PATH,

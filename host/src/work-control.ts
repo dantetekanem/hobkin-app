@@ -164,6 +164,14 @@ export class WorkControl {
       }
       if (rejected) throw Error('Work control is no longer current.')
     }
+    let verifiedThisTurn = true
+    const applyGuard = () => {
+      if (verifiedThisTurn) {
+        verifiedThisTurn = false
+        return
+      }
+      guard()
+    }
     try {
       if (request.action === 'start-now') {
         const target = observed.start
@@ -172,6 +180,7 @@ export class WorkControl {
         )) return workControlFailure('stale')
         if (!this.options.confirmStart) return workControlFailure('unavailable')
         let accepted: boolean
+        verifiedThisTurn = false
         try { accepted = await this.options.confirmStart(target, signal) }
         catch { return workControlFailure(signal.aborted ? 'cancelled' : 'unavailable') }
         if (accepted !== true || signal.aborted) return workControlFailure('cancelled')
@@ -180,15 +189,20 @@ export class WorkControl {
         if (this.options.confirmSheet) {
           const sheetSpec = workSheetConfirmation(request, observed)
           if (!sheetSpec) return workControlFailure('stale')
+          verifiedThisTurn = false
           try { accepted = await this.options.confirmSheet(sheetSpec, signal) } catch { return workControlFailure(signal.aborted ? 'cancelled' : 'unavailable') }
         } else {
           const prompt = request.action === 'proposal' || request.action === 'issues' ? request.action==='issues' ? `Change issue pickup for ${observed.project?.name} (${request.project}) at ${observed.project?.path ?? observed.project?.remote ?? 'unknown location'} from ${observed.project?.issues} to ${request.value}? ${request.value==='off'?'Future automatic issue pickup is disabled.':'Future Work ticks may read GitHub and queue matching issues.'} No Work tick is requested now.` : `${request.value} ${observed.project?.name} (${request.project}) at ${observed.project?.path ?? observed.project?.remote ?? 'unknown location'}? This changes future Work eligibility, not project files or existing work.` : `Approve today's exact Work allowance request ${request.requestAt} for ${observed.proposed} fresh tokens?`
+          verifiedThisTurn = false
           try { accepted = await this.options.confirm(prompt, signal) } catch { return workControlFailure(signal.aborted ? 'cancelled' : 'unavailable') }
         }
         if (accepted !== true || signal.aborted) return workControlFailure('cancelled')
       }
-      guard()
-      const result = apply(seat.root, seat.director, request, guard)
+      if (!verifiedThisTurn) {
+        guard()
+        verifiedThisTurn = true
+      }
+      const result = apply(seat.root, seat.director, request, applyGuard)
       return { ...receipt, ...result }
     } catch { return workControlFailure(rejected ?? 'unconfirmed') }
     finally { this.busy = false }
