@@ -1,7 +1,7 @@
 /** Only durable window choices cross this boundary, never a whole store, receipt, approval or credential. */
 export const MAIN_SETTINGS_KEYS = [
   'movement', 'animationIdleSeconds', 'sound', 'soundStyle', 'soundQuietHours', 'dictationScreenCapture', 'messageReveal', 'typeFace', 'fontSize', 'pet', 'customPets',
-  'agents', 'dailyTokens', 'usageEvents', 'feedback', 'screensOutOfMenu', 'backgroundOpacity', 'backgroundBlur',
+  'agents', 'dailyTokens', 'usageEvents', 'feedback', 'screensOutOfMenu', 'backgroundOpacity',
   'openByDefault', 'reviewView', 'reviewGraphFlow', 'workingVerbs', 'toolColors',
 ] as const
 
@@ -61,18 +61,6 @@ export const ANIMATION_IDLE = { min: 1, max: 300, initial: 30 } as const
 
 export function validAnimationIdleSeconds(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= ANIMATION_IDLE.min && value <= ANIMATION_IDLE.max
-}
-
-/** Backdrop blur radius behind a translucent window (macOS points). Opaque windows always disable blur (0). */
-export const BACKGROUND_BLUR = { initial: 20, choices: [0, 6, 12, 20] as const } as const
-export type BackgroundBlur = (typeof BACKGROUND_BLUR.choices)[number]
-
-export function validBackgroundBlur(value: unknown): value is BackgroundBlur {
-  return typeof value === 'number' && (BACKGROUND_BLUR.choices as readonly number[]).includes(value)
-}
-
-export function readBackgroundBlur(value: unknown): BackgroundBlur {
-  return validBackgroundBlur(value) ? value : BACKGROUND_BLUR.initial
 }
 
 /** Settings for local dictation screen capture (rate and temporary folder retention). */

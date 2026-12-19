@@ -7,7 +7,6 @@ const localMirror = 'local-mirror';
 const bool = (initial, source = windowPreference, canonical) => ({ type: 'boolean', default: initial, source, ...(canonical && { canonical }) });
 const choice = (initial, ...values) => ({ type: 'enum', default: initial, values: Object.freeze(values), source: windowPreference });
 const integer = (initial, min, max, step = 1, source = windowPreference, canonical) => ({ type: 'integer', default: initial, min, max, step, source, ...(canonical && { canonical }) });
-const integerChoices = (initial, ...values) => ({ type: 'integer', default: initial, min: Math.min(...values), max: Math.max(...values), values: Object.freeze(values), source: windowPreference });
 const number = (initial, min, max, step) => ({ type: 'number', default: initial, min, max, ...(step && { step }), source: windowPreference });
 const clock = initial => ({ type: 'time', default: initial, source: windowPreference });
 const entries = {
@@ -17,7 +16,6 @@ const entries = {
   typeFace: choice('space-grotesk', 'space-grotesk', 'inter', 'geist', 'dm-sans', 'figtree'),
   fontSize: choice('default', 'default', 'small', 'large', 'extra-large'),
   backgroundOpacity: number(1, .1, 1, .05),
-  backgroundBlur: integerChoices(20, 0, 6, 12, 20),
   sound: bool(false),
   soundStyle: choice('basic', 'basic', 'lively'),
   'soundQuietHours.enabled': bool(false),
@@ -77,7 +75,6 @@ export function isPreference(key, value) {
     case 'integer':
     case 'number': {
       if (typeof value !== 'number' || !Number.isFinite(value) || value < schema.min || value > schema.max || (schema.type === 'integer' && !Number.isInteger(value))) return false;
-      if (schema.values) return schema.values.includes(value);
       if (!schema.step) return true;
       // The opacity store represents increments exactly as rounded hundredths.
       return value === (schema.type === 'number' ? Math.round((schema.min + Math.round((value - schema.min) / schema.step) * schema.step) * 100) / 100 : schema.min + Math.round((value - schema.min) / schema.step) * schema.step);
@@ -101,7 +98,7 @@ export function parsePreference(key, input) {
   return isPreference(key, value) ? value : undefined;
 }
 
-const visualKeys = new Set(['movement', 'animationIdleSeconds', 'messageReveal', 'typeFace', 'fontSize', 'backgroundOpacity', 'backgroundBlur']);
+const visualKeys = new Set(['movement', 'animationIdleSeconds', 'messageReveal', 'typeFace', 'fontSize', 'backgroundOpacity']);
 export const isVisualPreference = (key, value) => visualKeys.has(key) && isPreference(key, value);
 export const isPreferenceVersion = value => value === 'missing' || typeof value === 'string' && value.length === 64 && /^[a-f0-9]{64}$/.test(value);
 export function parseVisualPreference(key, input) {

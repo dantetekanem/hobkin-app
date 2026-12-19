@@ -540,7 +540,8 @@ pub fn run() {
             browser::escape::watch(app.handle());
             #[cfg(target_os = "macos")]
             if let Some(window) = app.get_webview_window("main") {
-                backdrop::blur_behind(&window);
+                // The window starts transparent until the page reports its opacity.
+                let _ = window.set_shadow(false);
                 browser::focus_guard::install(&window);
                 let _ = window.with_webview(|platform| {
                     // Tauri supplies the main WKWebView on the AppKit thread.

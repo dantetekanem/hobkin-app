@@ -56,19 +56,19 @@ test('the shell hears the backdrop as the window starts, and again only when the
   assert.equal(page.watching, 0)
 })
 
-test('sliding opacity below 100% paints in the page without reapplying the same native blur', () => {
+test('sliding opacity below 100% paints in the page with just one switch to a transparent window', () => {
   const page = fakePage('rgb(14, 15, 19)')
   const told: unknown[] = []
-  const stop = followBackdrop({ ...page, blur: () => 20 }, (backdrop) => told.push(backdrop))
+  const stop = followBackdrop(page, (backdrop) => told.push(backdrop))
   for (let step = 19; step >= 2; step--) page.change(`rgba(14, 15, 19, ${step / 20})`)
   page.change('rgba(25, 25, 28, 0.75)')
   page.change('rgb(25, 25, 28)')
   page.change('rgb(32, 32, 34)')
   assert.deepEqual(told, [
-    { opacity: 1, color: [14, 15, 19], blur: 0 },
-    { opacity: 0.95, color: [14, 15, 19], blur: 20 },
-    { opacity: 1, color: [25, 25, 28], blur: 0 },
-    { opacity: 1, color: [32, 32, 34], blur: 0 },
+    { opacity: 1, color: [14, 15, 19] },
+    { opacity: 0.95, color: [14, 15, 19] },
+    { opacity: 1, color: [25, 25, 28] },
+    { opacity: 1, color: [32, 32, 34] },
   ])
   stop()
 })
@@ -96,48 +96,4 @@ test('a shell with the command hears the backdrop, and a refusal changes nothing
   assert.equal(page.watching, 1)
   stop()
   assert.equal(page.watching, 0)
-})
-
-test('adjustable blur tracks 0/6/12/20 when translucent, preserves 20 by default, and always disables blur when solid', () => {
-  let changed: (() => void) | null = null
-  let background = 'rgba(14, 15, 19, 0.7)'
-  let blur = 20
-  const page = {
-    read: () => background,
-    blur: () => blur,
-    watch(listener: () => void) {
-      changed = listener
-      return () => { changed = null }
-    },
-    emit() {
-      changed?.()
-    },
-  }
-  const told: unknown[] = []
-  const stop = followBackdrop(page, (backdrop) => told.push(backdrop))
-  assert.deepEqual(told, [{ opacity: 0.7, color: [14, 15, 19], blur: 20 }])
-
-  for (const level of [12, 6, 0, 20]) {
-    blur = level
-    page.emit()
-    assert.deepEqual(told.at(-1), { opacity: 0.7, color: [14, 15, 19], blur: level })
-  }
-  const beforeSolid = told.length
-
-  // Turning opaque always forces blur to 0, even while saved blur is 20.
-  background = 'rgb(14, 15, 19)'
-  page.emit()
-  assert.deepEqual(told.at(-1), { opacity: 1, color: [14, 15, 19], blur: 0 })
-  assert.equal(told.length, beforeSolid + 1)
-
-  // Changing saved blur while opaque stays at effective blur 0 without redundant IPC calls.
-  blur = 6
-  page.emit()
-  assert.equal(told.length, beforeSolid + 1)
-
-  // Becoming translucent again applies the saved blur level immediately.
-  background = 'rgba(14, 15, 19, 0.7)'
-  page.emit()
-  assert.deepEqual(told.at(-1), { opacity: 0.7, color: [14, 15, 19], blur: 6 })
-  stop()
 })

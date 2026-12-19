@@ -66,7 +66,7 @@ hobkin costs a tenth of what it costs today in the window, the host and the runt
 - A17. A run's feed keeps at most 200 steps and 8 KB of each tool's output in memory. The agent's page still opens older steps and whole outputs, read from the run's saved session.
 - A18. What the window keeps for a run (step times, thread notes) goes when the run goes.
 - A19. Every background agent process hobkin starts runs at utility priority on macOS, and plainly on any other system. The main chat's own process keeps normal priority.
-- A20. While the background opacity is 1 the window is opaque with no blur behind it. A lower opacity turns both back on.
+- A20. At full background opacity the window is opaque. Lower opacity shows the desktop through the page without blurring it.
 - A22. Work mode can run 100 agents at once, routines 16 and durable hobkins 48, with the defaults as they were, and "Agents at once" in Settings sets hobkin's own number.
 - A23. With a free worker and room in the budget, the next start comes 30 seconds after the last, also in a home that saved the old five minutes.
 - A24. A backup leaves out what is not hobkin's own at the home's root, in `runtime/` and in a project's folder, lists it with its size, and never counts a socket as a failure.

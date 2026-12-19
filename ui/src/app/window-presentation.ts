@@ -1,4 +1,3 @@
-import { readBackgroundBlur } from '#shared/protocol/ui-settings.ts'
 import { useSettings } from '@/features/settings/store.ts'
 import { stepOpacity } from '@/features/settings/rules.ts'
 
@@ -15,15 +14,11 @@ export function watchPresentationAttributes(root: HTMLElement = document.documen
   })
 }
 
-/** Only the backgrounds and cards take opacity, never the text or focus ring. Blur follows separately on translucent windows. */
+/** Only the backgrounds and cards take opacity, never the text or focus ring. */
 export function watchBackgroundOpacity(root: HTMLElement = document.documentElement) {
   const applyOpacity=(opacity:number)=>root.style.setProperty('--hb-opacity',String(stepOpacity(opacity,0)))
-  const applyBlur=(blur:number)=>{ root.dataset.backdropBlur = String(readBackgroundBlur(blur)) }
-  const current = useSettings.getState()
-  applyOpacity(current.backgroundOpacity)
-  applyBlur(current.backgroundBlur)
+  applyOpacity(useSettings.getState().backgroundOpacity)
   return useSettings.subscribe((state,before)=>{
     if(state.backgroundOpacity!==before.backgroundOpacity) applyOpacity(state.backgroundOpacity)
-    if(state.backgroundBlur!==before.backgroundBlur) applyBlur(state.backgroundBlur)
   })
 }

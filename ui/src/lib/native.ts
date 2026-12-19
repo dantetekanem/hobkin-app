@@ -93,14 +93,12 @@ export interface BrowserShell {
   clearVisual?(scope: string): Promise<void>
 }
 
-/** How much of the page's own background shows, its color, and its backdrop blur behind the page. */
+/** The page's background opacity and color. */
 export interface Backdrop {
-  /** From 0 to 1. At 1 the window is opaque in `color` with nothing blurred behind it. */
+  /** From 0 to 1. At 1 the window is opaque in `color`. */
   opacity: number
   /** Red, green and blue, from 0 to 255. */
   color: [number, number, number]
-  /** How far the desktop behind a translucent window is blurred in macOS points (0..20). Always 0 when opacity >= 1. */
-  blur?: number
 }
 
 export interface BackdropShell {
@@ -110,7 +108,7 @@ export interface BackdropShell {
 export interface Shell {
   notices: NoticeShell | null
   browser: BrowserShell | null
-  /** None in a shell from before it: the window stays as it opens, transparent with the desktop blurred behind it. */
+  /** Older shells without this command keep their initial window background. */
   backdrop: BackdropShell | null
 }
 
@@ -129,7 +127,8 @@ const notices: NoticeShell = {
 }
 
 const backdrop: BackdropShell = {
-  set: ({ opacity, color, blur }) => invoke<void>('window_backdrop', { opacity, color, ...(blur === undefined ? {} : { blur }) }),
+  // An already-running 0.7.x shell defaults to 20 if omitted. New shells ignore the extra field.
+  set: ({ opacity, color }) => invoke<void>('window_backdrop', { opacity, color, blur: 0 }),
 }
 
 /** The browser's commands go one after another, so a close always lands before the next open. */

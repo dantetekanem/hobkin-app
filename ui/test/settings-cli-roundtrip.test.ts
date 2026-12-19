@@ -288,7 +288,7 @@ test('public settings journey: committed section, live store read, exact save an
   assert.ok(!JSON.stringify(projectReturn).includes('synthetic-project'))
 
   // The same authenticated CAS drive exercises real CSS attributes/style, idle animation consumer and chat reveal branch.
-  type VisualValues = {movement:'system'|'still'|'lively';animationIdleSeconds:number;messageReveal:'natural'|'blocks';typeFace:'space-grotesk'|'figtree';fontSize:'default'|'large';backgroundOpacity:number;backgroundBlur:0|6|12|20}
+  type VisualValues = {movement:'system'|'still'|'lively';animationIdleSeconds:number;messageReveal:'natural'|'blocks';typeFace:'space-grotesk'|'figtree';fontSize:'default'|'large';backgroundOpacity:number}
   const entry={kind:'message',role:'assistant',state:'writing',key:'live:0',text:'Unfinished paragraph ',at:null} as const
   const drawReply=()=>{
     // React's server renderer reads Zustand's initial snapshot; supply the actually hydrated store choice
@@ -307,14 +307,13 @@ test('public settings journey: committed section, live store read, exact save an
   const assertVisual=(v:VisualValues)=>{
     assert.equal(datasets.motion,v.movement);assert.equal(datasets.type,v.typeFace);assert.equal(datasets.fontSize,v.fontSize)
     assert.equal(properties.get('--hb-opacity'),String(v.backgroundOpacity))
-    assert.equal(datasets.backdropBlur,String(v.backgroundBlur))
     assert.equal(drawReply().includes('Unfinished paragraph'),v.messageReveal==='natural')
     assert.equal(attrs.has('data-resting'),v.animationIdleSeconds===1)
   }
-  const visualDefaults:VisualValues={movement:'system',animationIdleSeconds:30,messageReveal:'natural',typeFace:'space-grotesk',fontSize:'default',backgroundOpacity:1,backgroundBlur:20}
+  const visualDefaults:VisualValues={movement:'system',animationIdleSeconds:30,messageReveal:'natural',typeFace:'space-grotesk',fontSize:'default',backgroundOpacity:1}
   page.document.defaultView!.dispatchEvent(new Event('keydown'))
   assertVisual(visualDefaults)
-  const visual:VisualValues={movement:'still',animationIdleSeconds:1,messageReveal:'blocks',typeFace:'figtree',fontSize:'large',backgroundOpacity:.4,backgroundBlur:6}
+  const visual:VisualValues={movement:'still',animationIdleSeconds:1,messageReveal:'blocks',typeFace:'figtree',fontSize:'large',backgroundOpacity:.4}
   const list=await success('settings','list')
   assert.ok(JSON.stringify(list).includes('animationIdleSeconds') && JSON.stringify(list).includes('figtree'))
   let version=await revision()

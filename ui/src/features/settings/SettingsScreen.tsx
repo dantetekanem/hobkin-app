@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { antigravityTiersOf } from '#shared/tiers/antigravity.ts'
 import { claudeTiersOf } from '#shared/tiers/claude-code.ts'
-import { ANIMATION_IDLE, BACKGROUND_BLUR, inSoundQuietHours, type BackgroundBlur } from '#shared/protocol/ui-settings.ts'
+import { ANIMATION_IDLE, inSoundQuietHours } from '#shared/protocol/ui-settings.ts'
 import { TIER_IDS, TIER_INFO } from '#shared/tiers/tiers.ts'
 import { KEY_LIST } from '@/app/key-list.ts'
 import {registerShortcutSheet} from '@/app/shortcut-sheet-window.ts'
@@ -370,29 +370,13 @@ function CustomColors() {
   )
 }
 
-const BLUR_OPTIONS: readonly { value: `${BackgroundBlur}`; label: string }[] = [
-  { value: '0', label: 'Off' },
-  { value: '6', label: 'Light' },
-  { value: '12', label: 'Medium' },
-  { value: '20', label: 'Full' },
-]
-
-function blurLabel(blur: BackgroundBlur): string {
-  return BLUR_OPTIONS.find((option) => option.value === String(blur))?.label ?? 'Full'
-}
-
-/** How much of the backgrounds and cards shows, plus independent desktop blur behind translucent windows. */
 function OpacityTile() {
   const opacity = useSettings((state) => state.backgroundOpacity)
   const setOpacity = useSettings((state) => state.setBackgroundOpacity)
   const changeOpacity = useSettings((state) => state.changeBackgroundOpacity)
-  const blur = useSettings((state) => state.backgroundBlur)
-  const setBlur = useSettings((state) => state.setBackgroundBlur)
   const track = useRef<HTMLDivElement | null>(null)
-  const solid = opacity >= OPACITY.max
-  const words = solid ? 'Solid' : `${Math.round(opacity * 100)}% · ${blurLabel(blur)} blur`
+  const words = opacity >= OPACITY.max ? 'Solid' : `${Math.round(opacity * 100)}%`
   const share = (opacity - OPACITY.min) / (OPACITY.max - OPACITY.min)
-  const previewBlur = !solid && blur > 0 ? Math.round(blur / 2) : 0
 
   const setFromPointer = (clientX: number) => {
     const box = track.current?.getBoundingClientRect()
@@ -408,70 +392,47 @@ function OpacityTile() {
             <path d="M0 34 Q50 12 100 30 T200 26 V84 H0 Z" fill="var(--hb-ridge-1)" />
             <path d="M0 58 Q60 38 120 54 T200 52 V84 H0 Z" fill="var(--hb-ridge-3)" />
           </svg>
-          <div
-            style={previewBlur > 0 ? { backdropFilter: `blur(${previewBlur}px)` } : undefined}
-            className="absolute inset-x-5 inset-y-3.5 flex flex-col justify-center gap-1.5 rounded-xl bg-surface px-3"
-          >
+          <div className="absolute inset-x-5 inset-y-3.5 flex flex-col justify-center gap-1.5 rounded-xl bg-surface px-3">
             <span className="h-1.5 w-3/4 rounded-full bg-foreground" />
             <span className="h-1.5 w-1/2 rounded-full bg-muted-foreground" />
           </div>
         </div>
-        <div className="flex min-w-0 flex-1 flex-col gap-3">
-          <div className="flex flex-col gap-2">
-            <div
-              ref={track}
-              role="slider"
-              aria-label="Background opacity"
-              aria-valuemin={OPACITY.min}
-              aria-valuemax={OPACITY.max}
-              aria-valuenow={opacity}
-              aria-valuetext={solid ? 'Solid' : `${Math.round(opacity * 100)}%`}
-              tabIndex={0}
-              data-stop=""
-              className="relative h-9 cursor-ew-resize touch-none rounded-full bg-tone-1 outline-offset-2"
-              onPointerDown={(event) => {
-                event.currentTarget.setPointerCapture(event.pointerId)
-                setFromPointer(event.clientX)
-              }}
-              onPointerMove={(event) => {
-                if (event.buttons === 1) setFromPointer(event.clientX)
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'ArrowRight') changeOpacity(1)
-                else if (event.key === 'ArrowLeft') changeOpacity(-1)
-                else return
-                event.preventDefault()
-              }}
-            >
-              <div className="absolute inset-0 overflow-hidden rounded-full">
-                <motion.div
-                  className="absolute inset-y-0 left-0 w-full origin-left rounded-full bg-primary"
-                  initial={false}
-                  animate={{ transform: `scaleX(${0.06 + share * 0.94})` }}
-                  transition={spring.follow}
-                />
-              </div>
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <div
+            ref={track}
+            role="slider"
+            aria-label="Background opacity"
+            aria-valuemin={OPACITY.min}
+            aria-valuemax={OPACITY.max}
+            aria-valuenow={opacity}
+            aria-valuetext={words}
+            tabIndex={0}
+            data-stop=""
+            className="relative h-9 cursor-ew-resize touch-none rounded-full bg-tone-1 outline-offset-2"
+            onPointerDown={(event) => {
+              event.currentTarget.setPointerCapture(event.pointerId)
+              setFromPointer(event.clientX)
+            }}
+            onPointerMove={(event) => {
+              if (event.buttons === 1) setFromPointer(event.clientX)
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowRight') changeOpacity(1)
+              else if (event.key === 'ArrowLeft') changeOpacity(-1)
+              else return
+              event.preventDefault()
+            }}
+          >
+            <div className="absolute inset-0 overflow-hidden rounded-full">
+              <motion.div
+                className="absolute inset-y-0 left-0 w-full origin-left rounded-full bg-primary"
+                initial={false}
+                animate={{ transform: `scaleX(${0.06 + share * 0.94})` }}
+                transition={spring.follow}
+              />
             </div>
-            <p className="text-[12px] text-muted-foreground">Backgrounds and cards fade to this. Text, icons and the focus ring stay solid.</p>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2.5">
-            <div className="min-w-0">
-              <p className="text-[12px] font-medium text-foreground">Backdrop blur</p>
-              <p className="text-[12px] text-muted-foreground">
-                {solid
-                  ? 'Off while background is solid. Applies automatically below 100%.'
-                  : blur === 0
-                    ? 'Desktop shows sharply behind the window with no blur work.'
-                    : `Blurs the desktop behind the window (${blur} pt; default ${BACKGROUND_BLUR.initial} pt).`}
-              </p>
-            </div>
-            <Choice
-              label="Backdrop blur"
-              value={`${blur}`}
-              options={BLUR_OPTIONS}
-              onChoose={(next) => setBlur(Number(next) as BackgroundBlur)}
-            />
-          </div>
+          <p className="text-[12px] text-muted-foreground">Backgrounds and cards fade to this. Text, icons and the focus ring stay solid.</p>
         </div>
       </div>
     </Tile>
