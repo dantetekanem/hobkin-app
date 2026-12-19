@@ -3,6 +3,7 @@ import { test } from 'node:test'
 
 import { executionKey, executionTargets, latestMainExecutionResult, receiptText } from '../src/features/work/actions.ts'
 import { applyHostMessage, initialHostState, type HostState } from '../src/lib/host/state.ts'
+import type { HobkinSummary } from '#shared/protocol/hobkins.ts'
 import type { StartupForceArgs, StartupForceReceipt, StopExecutionArgs, StopExecutionReceipt } from '#shared/commands/registry.ts'
 
 const row = { kind: 'main' as const, runId: 'turn:1', parentId: null, rootId: 'turn:1', label: 'hobkin', canStop: true, canForce: true }
@@ -108,6 +109,46 @@ test('Force runs independently of pending Stop; echoes and old epochs cannot pub
   assert.equal(useExecution.getState().results[executionKey(nested)]?.target.agentId, nested.agentId)
   assert.deepEqual(sent!.target, { home: '/isolated', epoch: 'host:1', kind: 'agent', runId: 'turn:1', agentId: 'owned:uuid:5' })
   assert.equal(sent!.how, undefined)
+  hostStore.setState(initialHostState, true)
+})
+
+test('Stop restores unread steering to the captured agent even after its turn disappears', async t => {
+  globalThis.requestAnimationFrame = () => 0
+  const { runExecution } = await import('../src/features/work/store.ts')
+  const { agentDraftOf, changeAgentDraft } = await import('../src/features/work/use-agent-draft.ts')
+  const { useAgentThreads } = await import('../src/features/work/agent-threads.ts')
+  const { hostStore } = await import('../src/lib/host/client.ts')
+  const { HostConnection } = await import('../src/lib/host/connection.ts')
+  const runId = 'run:1'
+  const host = state()
+  host.snapshot.stopControls!.targets = [{ ...row, kind: 'run', runId, generation: 'generation:1' }]
+  let finish!: () => void
+  t.mock.method(HostConnection.prototype, 'command', (_name: string, args: StopExecutionArgs) =>
+    new Promise(resolve => {
+      finish = () => resolve({ ...receipt(args), queueRecovery: { status: 'confirmed', unsent: ['first', 'second'], noteIds: ['a', 'b'] } })
+    }),
+  )
+  for (const durable of [true, false]) {
+    const agent = durable ? 'hobkin:abc' : runId
+    hostStore.setState({ ...host, snapshot: { ...host.snapshot, hobkins: durable ? [{ id: 'abc', run: runId } as HobkinSummary] : [] } }, true)
+    if (!durable) useAgentThreads.setState({ notes: { [runId]: ['a', 'b', 'c'].map(id => ({ id, text: 'first', at: 1 })) } })
+    const target = executionTargets(hostStore.getState())[0]!
+    const stop = runExecution(target, 'stop')
+    changeAgentDraft(agent, 'still typing')
+    hostStore.setState({ snapshot: { stopControls: { ...host.snapshot.stopControls!, targets: [] } } })
+    finish()
+    await stop
+    assert.equal(agentDraftOf(agent), 'first\n\nsecond\n\nstill typing')
+    if (!durable) assert.deepEqual(useAgentThreads.getState().notes[runId]?.map(note => note.id), ['c'])
+    changeAgentDraft(agent, '')
+  }
+  hostStore.setState(host, true)
+  const old = runExecution(executionTargets(host)[0]!, 'stop')
+  hostStore.setState({ epoch: 2 })
+  finish()
+  await old
+  assert.equal(agentDraftOf(runId), '')
+  useAgentThreads.setState({ notes: {} })
   hostStore.setState(initialHostState, true)
 })
 

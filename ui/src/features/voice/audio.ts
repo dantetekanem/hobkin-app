@@ -165,6 +165,11 @@ export class VoiceAudioEngine {
   private unlockBound = false
   private deviceChangeBound = false
   private readonly rawRecording: boolean
+  private readonly rawStandby: boolean
+  private readonly onRawReady?: () => void
+  private rawReady = false
+  private rawGeneration = 0
+  private fallbackStartFrame: number | null = null
   private readonly captureWatchdogMs: number
   private readonly stallWatchdogMs: number
   private readonly micRecoveryRetryMs: number
@@ -177,8 +182,12 @@ export class VoiceAudioEngine {
   private readonly onMicMutedChange?: (muted: boolean) => void
 
   private onContextStateChange = () => {
-    if (this.closed || this.paused) return
+    if (this.closed) return
     const state = this.context?.state as string | undefined
+    if (this.inputParked) {
+      if (this.rawRecording && state !== 'running') this.onMicEnded?.('Microphone interrupted. Turn Mic Ready on again.')
+      return
+    }
     if (state === 'running') {
       this.removeUnlockListeners()
       this.armCaptureWatchdog()
@@ -190,7 +199,7 @@ export class VoiceAudioEngine {
   }
 
   private onUnlockGesture = () => {
-    if (this.closed || this.paused) {
+    if (this.closed || this.inputParked) {
       this.removeUnlockListeners()
       return
     }
@@ -199,7 +208,7 @@ export class VoiceAudioEngine {
   }
 
   private onDeviceChange = () => {
-    if (this.closed || this.paused) return
+    if (this.closed || (this.paused && !this.rawRecording)) return
     if (!this.stream || this.hasEndedTracks() || !this.context || this.context.state === 'closed') {
       void this.recoverMic('Microphone disconnected. Reconnect your microphone and try again.')
       return
@@ -247,11 +256,17 @@ export class VoiceAudioEngine {
     onMicMutedChange?: (muted: boolean) => void
     /** A standalone recording should retain quiet onsets and silence, unlike a duplex voice call. */
     rawRecording?: boolean
+    /** Start the raw graph parked; report live input without retaining it. */
+    rawStandby?: boolean
+    onRawReady?: () => void
     captureWatchdogMs?: number
     stallWatchdogMs?: number
     micRecoveryRetryMs?: number
   }) {
-    this.rawRecording = options.rawRecording ?? false
+    this.rawStandby = options.rawStandby ?? false
+    this.rawRecording = this.rawStandby || options.rawRecording === true
+    this.paused = this.rawStandby
+    this.onRawReady = options.onRawReady
     this.onPcmChunk = options.onPcmChunk
     this.onPlaybackIdle = options.onPlaybackIdle
     this.onBargeIn = options.onBargeIn
@@ -263,6 +278,21 @@ export class VoiceAudioEngine {
     this.micRecoveryRetryMs = options.micRecoveryRetryMs ?? DEFAULT_MIC_RECOVERY_RETRY_MS
   }
 
+  private get warmingRawInput(): boolean {
+    return this.rawStandby && !this.rawReady
+  }
+
+  /** A paused standby still needs the clock and input callbacks until real samples arrive. */
+  private get inputParked(): boolean {
+    return this.paused && !this.warmingRawInput
+  }
+
+  private markRawReady(): void {
+    if (!this.warmingRawInput || this.closed) return
+    this.rawReady = true
+    this.onRawReady?.()
+  }
+
   private hasEndedTracks(stream: MediaStream | null = this.stream): boolean {
     if (!stream) return true
     const tracks = stream.getAudioTracks()
@@ -270,7 +300,7 @@ export class VoiceAudioEngine {
   }
 
   private resumeIfSuspended(): void {
-    if (this.closed || this.paused) return
+    if (this.closed || this.inputParked) return
     const context = this.context
     if (!context || !isContextInactive(context)) return
     this.ensureUnlockListeners()
@@ -283,7 +313,7 @@ export class VoiceAudioEngine {
 
   private async resumeContext(timeoutMs = CONTEXT_RESUME_TIMEOUT_MS): Promise<void> {
     const context = this.context
-    if (this.closed || this.paused || !context || !isContextInactive(context)) return
+    if (this.closed || this.inputParked || !context || !isContextInactive(context)) return
     let timer: ReturnType<typeof setTimeout> | null = null
     try {
       const attempt = Promise.resolve(context.resume()).catch(() => {})
@@ -301,7 +331,7 @@ export class VoiceAudioEngine {
     } finally {
       if (timer) clearTimeout(timer)
     }
-    if (!this.closed && !this.paused && this.context === context) {
+    if (!this.closed && !this.inputParked && this.context === context) {
       if (isContextInactive(context)) this.ensureUnlockListeners()
       else this.removeUnlockListeners()
     }
@@ -444,12 +474,12 @@ export class VoiceAudioEngine {
   private async loadCaptureWorklet(context: AudioContext): Promise<boolean> {
     try {
       if (!context.audioWorklet?.addModule) return false
-      await context.audioWorklet.addModule('/voice-worklet.js')
+      await context.audioWorklet.addModule('/voice-worklet.js?protocol=raw-take-1')
       return true
     } catch { return false }
   }
 
-  private async attachCaptureGraph(context: AudioContext, stream: MediaStream, prepared?: Promise<boolean>): Promise<void> {
+  private async attachCaptureGraph(context: AudioContext, stream: MediaStream, prepared?: boolean): Promise<void> {
     const micSource = context.createMediaStreamSource(stream)
     const inputAnalyser = context.createAnalyser()
     inputAnalyser.fftSize = 256
@@ -466,7 +496,9 @@ export class VoiceAudioEngine {
       return sink
     })()
 
-    const loaded = await (prepared ?? this.loadCaptureWorklet(context))
+    // For a raw note, start the fallback immediately if the worklet is still loading. Never
+    // switch processors mid-recording: that can duplicate or drop the beginning of a word.
+    const loaded = prepared ?? await this.loadCaptureWorklet(context)
     if (this.closed || this.context !== context) return
     if (loaded) {
       try {
@@ -474,14 +506,23 @@ export class VoiceAudioEngine {
           numberOfInputs: 1,
           numberOfOutputs: 1,
           channelCount: 1,
-          processorOptions: { targetRate: VOICE_INPUT_RATE },
+          processorOptions: {
+            targetRate: VOICE_INPUT_RATE,
+            rawStandby: this.rawStandby,
+            recording: !this.paused,
+            generation: this.rawGeneration,
+          },
         })
-        worklet.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
-          if (event.data instanceof ArrayBuffer) {
-            this.handleCapturedPcm(event.data)
+        worklet.port.onmessage = ({ data }: MessageEvent<unknown>) => {
+          if (this.workletNode !== worklet) return
+          if (data instanceof ArrayBuffer) {
+            if (!this.rawStandby && this.rawGeneration === 0) this.handleCapturedPcm(data)
+          } else if (this.rawRecording && data && typeof data === 'object' && 'type' in data) {
+            if (data.type === 'ready') this.markRawReady()
+            if (data.type === 'pcm' && 'generation' in data && data.generation === this.rawGeneration &&
+              'pcm' in data && data.pcm instanceof ArrayBuffer) this.handleCapturedPcm(data.pcm)
           }
         }
-        if (this.paused) worklet.port.postMessage({ paused: true })
         micSource.connect(worklet)
         worklet.connect(silentSink)
         this.workletNode = worklet
@@ -494,8 +535,19 @@ export class VoiceAudioEngine {
 
     const processor = context.createScriptProcessor(this.rawRecording ? 512 : 2048, 1, 1)
     processor.onaudioprocess = (event) => {
-      if (this.closed || this.paused) return
-      const mono = event.inputBuffer.getChannelData(0)
+      if (this.closed || this.fallbackNode !== processor || this.inputParked) return
+      const generation = this.rawGeneration
+      let mono = event.inputBuffer.getChannelData(0)
+      if (this.warmingRawInput && mono.some(sample => sample !== 0)) this.markRawReady()
+      if (this.paused || this.closed || generation !== this.rawGeneration) return
+      if (this.fallbackStartFrame !== null) {
+        // ScriptProcessor double-buffers: playbackTime is two blocks after the input start.
+        // Even a delayed callback may straddle Record. Admit only its post-press suffix.
+        const inputStart = Math.round(event.playbackTime * context.sampleRate) - 2 * mono.length
+        const skip = this.fallbackStartFrame - inputStart
+        if (!Number.isFinite(skip) || skip >= mono.length) return
+        if (skip > 0) mono = mono.subarray(skip)
+      }
       this.handleCapturedPcm(downsampleToPcm16(mono, context.sampleRate, VOICE_INPUT_RATE))
     }
     micSource.connect(processor)
@@ -552,6 +604,13 @@ export class VoiceAudioEngine {
 
   private async recoverMic(failReason: string, options?: { rebuildContext?: boolean }): Promise<boolean> {
     if (this.closed) return false
+    // Only a voice call can switch devices automatically. A note must not silently
+    // open a replacement microphone or keep showing Ready after losing input.
+    if (this.rawRecording) {
+      this.stop()
+      this.onMicEnded?.(failReason)
+      return false
+    }
     if (this.recoveryPromise) return this.recoveryPromise
     const run = (async () => {
       this.clearCaptureWatchdog()
@@ -745,16 +804,28 @@ export class VoiceAudioEngine {
       throw new Error('Microphone access is unavailable in this window. Rebuild the Mac app to include microphone permission.')
     }
 
-    const context = new Ctor()
-    this.context = context
-    context.addEventListener('statechange', this.onContextStateChange)
-    this.setupOutputChain(context)
-
-    // Set up the processor during mic acquisition, not after the microphone starts streaming.
-    const prepared = this.rawRecording ? this.loadCaptureWorklet(context) : undefined
+    // Request the authorized raw input before building Web Audio nodes. Duplex sessions
+    // retain their existing setup order.
+    const opening = this.rawRecording ? this.requestMicStream() : undefined
+    let context: AudioContext
+    let prepared: boolean | undefined
+    try {
+      context = new Ctor()
+      this.context = context
+      context.addEventListener('statechange', this.onContextStateChange)
+      if (this.rawRecording) {
+        this.resumeIfSuspended()
+        prepared = false
+        void this.loadCaptureWorklet(context).then(loaded => { prepared = loaded })
+      } else this.setupOutputChain(context)
+    } catch (error) {
+      void opening?.then(stream => this.detachAndStopStream(stream), () => {})
+      this.stop()
+      throw error
+    }
     let stream: MediaStream
     try {
-      stream = await this.requestMicStream()
+      stream = await (opening ?? this.requestMicStream())
     } catch (error) {
       this.stop()
       throw new Error(formatMicError(error, 'Could not open microphone.').message)
@@ -785,6 +856,15 @@ export class VoiceAudioEngine {
     if (!this.paused) this.armCaptureWatchdog()
   }
 
+  /** Arm synchronously, even if the opening request still owns permission or graph setup. */
+  async beginRawTake(): Promise<void> {
+    if (!this.rawRecording || !this.paused || this.closed || this.context?.state === 'closed' ||
+      (this.stream && this.hasEndedTracks()) || this.hardwareMuted) {
+      throw Error('Microphone disconnected. Turn Mic Ready on again.')
+    }
+    this.setPaused(false)
+  }
+
   /** Re-checks AudioContext and mic capture health when returning to the window or resuming. */
   ensureActive(): void {
     if (this.closed || this.paused) return
@@ -797,16 +877,28 @@ export class VoiceAudioEngine {
   }
 
   setPaused(paused: boolean): void {
+    if (this.rawRecording && this.paused === paused) return
     this.paused = paused
+    if (this.rawRecording) {
+      if (!paused) {
+        this.rawGeneration++
+        this.fallbackStartFrame = this.fallbackNode && this.context
+          ? Math.round(this.context.currentTime * this.context.sampleRate) : null
+      }
+      this.workletNode?.port.postMessage({ type: 'raw-take', recording: !paused, generation: this.rawGeneration })
+    } else this.workletNode?.port.postMessage({ paused })
     this.speechSamples = 0
     this.bargeInPreroll.length = 0
     this.echoGateUntil = 0
-    this.workletNode?.port.postMessage({ paused })
     if (paused) {
       this.clearCaptureWatchdog()
       this.clearStallWatchdog()
       this.removeUnlockListeners()
       this.flushOutput()
+      return
+    }
+    if (this.rawRecording && !this.stream) {
+      this.resumeIfSuspended()
       return
     }
     // Never disable track.enabled on software pause (toggling it stalls CoreAudio in WKWebView);

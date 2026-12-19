@@ -25,7 +25,7 @@ interface CachedClip {
 
 interface ActivePlayback {
   child: ChildProcess
-  dir: string
+  release: () => void
   killTimer: ReturnType<typeof setTimeout> | null
 }
 
@@ -99,6 +99,10 @@ export class ReplyAudio {
   private readonly pending = new Map<string, Promise<CachedClip>>()
   private generation = 0
   private active: ActivePlayback | null = null
+  private openingRecording = false
+
+  /** Restarting the host would close its speaker, even when the window itself stays open. */
+  get busy(): boolean { return this.openingRecording || this.active !== null }
 
   constructor(options: ReplyAudioOptions) {
     this.say = options.say
@@ -140,6 +144,7 @@ export class ReplyAudio {
   /** Stops any active or in-flight playback. Answers true when an active audio process was stopped. */
   stop(): boolean {
     this.generation += 1
+    this.openingRecording = false
     const current = this.active
     this.active = null
     if (!current) return false
@@ -159,7 +164,7 @@ export class ReplyAudio {
       } catch {
         // Already exited.
       }
-      void rm(current.dir, { recursive: true, force: true }).catch(() => {})
+      current.release()
     }, KILL_GRACE_MS)
     current.killTimer.unref()
     return true
@@ -207,16 +212,38 @@ export class ReplyAudio {
       return { played: true, durationMs: 0 }
     }
 
+    return this.playFile(file, wavDurationMs(clip.bytes), removeDir, token)
+  }
+
+  /** Reserve the same speaker before opening the WAV. Stop or a newer play wins even during disk I/O. */
+  async playRecording(open: () => Promise<{ file: string; durationMs: number; cleanup: () => void }>): Promise<Played> {
+    if (!this.canPlay) return { played: false }
+    this.stop()
+    const token = this.generation
+    this.openingRecording = true
+    try {
+      const clip = await open()
+      if (token !== this.generation) {
+        clip.cleanup()
+        return { played: true, durationMs: 0 }
+      }
+      return this.playFile(clip.file, clip.durationMs, clip.cleanup, token)
+    } finally {
+      if (token === this.generation) this.openingRecording = false
+    }
+  }
+
+  private async playFile(file: string, durationMs: number | null, release: () => void, token: number): Promise<Played> {
     let child: ChildProcess
     try {
       child = this.spawnProcess(this.afplay, [file], { shell: false, stdio: ['ignore', 'ignore', 'pipe'] })
     } catch (error) {
-      removeDir()
+      release()
       this.log(`Reply audio could not start ${this.afplay}: ${error instanceof Error ? error.message : String(error)}`)
       return { played: false }
     }
 
-    const playback: ActivePlayback = { child, dir, killTimer: null }
+    const playback: ActivePlayback = { child, release, killTimer: null }
     this.active = playback
 
     let stderr = ''
@@ -233,10 +260,9 @@ export class ReplyAudio {
         playback.killTimer = null
       }
       if (this.active === playback) this.active = null
-      removeDir()
+      release()
     }
 
-    const durationMs = wavDurationMs(clip.bytes)
     return await new Promise<Played>((resolve) => {
       let settled = false
       let startupTimer: ReturnType<typeof setTimeout> | null = null

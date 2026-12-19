@@ -6,10 +6,10 @@ import type { AgentNote } from './agent-threads.ts'
  * How far a message the user sent an agent has got, in the corner of its bubble, as a chat app marks it: a faint check while it is
  * still on its way to the host, one once it waits for the agent, two once the agent took it in. The checks take no line of their own. A message that was not sent, or not confirmed, says why instead.
  */
-export function DeliveryMark({ delivery, why }: { delivery: AgentNote['delivery'] | null; why?: string }) {
+export function DeliveryMark({ delivery, why, inline = false }: { delivery: AgentNote['delivery'] | null; why?: string; inline?: boolean }) {
   if (delivery === 'sending' || delivery === 'waiting' || delivery === 'received') {
     return (
-      <p role="status" data-delivery-check="" className="absolute right-2 bottom-2 text-muted-foreground">
+      <p role="status" data-delivery-check="" className={cn('text-muted-foreground', !inline && 'absolute right-2 bottom-2')}>
         {delivery === 'received' ? (
           <CheckCheck className="size-3.5" aria-hidden="true" />
         ) : (

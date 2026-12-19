@@ -7,14 +7,16 @@ import { Mark } from '@/components/Mark.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { useNewHobkin } from '@/features/hobkins/store.ts'
 import { useAgentImages } from '@/features/work/agent-images.ts'
+import { useHost } from '@/lib/host/index.ts'
 import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { AttachButton, AttachmentTray } from './AttachmentTray.tsx'
 import { canSendDraft, useChat } from './chat-store.ts'
-import { editorEnter, hobkinPrompt, type Attachment } from './draft.ts'
+import { hobkinPrompt, type Attachment } from './draft.ts'
 import { DraftList } from './DraftList.tsx'
 import { LiveMarkdownField } from './LiveMarkdownField.tsx'
-import { agentTarget, closeAgentPrompt, useAgentPrompt, type AgentBox, type PromptTarget, type PromptTo } from './prompt-target.ts'
+import { agentTarget, chatEditorEnter, closeAgentPrompt, useAgentPrompt, type AgentBox, type PromptTarget, type PromptTo } from './prompt-target.ts'
+import { shownTurn } from './stop-turn.ts'
 
 /** How far the window blurs behind the editor, and how dark the scrim over it gets. */
 const BLUR = 'blur(14px)'
@@ -48,6 +50,7 @@ const CHOICES = [
 /** The keys the top says. An agent's editor sends with its box's keys (`agentEditorEnter`), and Escape goes back to the box. */
 const CHAT_KEYS = [
   { keys: ['⌃↵'], does: 'send' },
+  { keys: ['⌘↵'], does: 'send now' },
   { keys: ['⌃⇧↵'], does: 'durable agent' },
   { keys: ['↵'], does: 'new line' },
   { keys: ['esc'], does: 'keep or delete' },
@@ -55,9 +58,8 @@ const CHAT_KEYS = [
   { keys: ['⌃⌥P'], does: 'back' },
 ] as const
 const AGENT_KEYS = [
-  { keys: ['⌘↵'], does: 'send' },
+  { keys: ['⌘↵', '⌃↵'], does: 'send now' },
   { keys: ['⌥↵'], does: 'after the turn' },
-  { keys: ['⌃↵'], does: 'send now' },
   { keys: ['⌃⇧↵'], does: 'durable agent' },
   { keys: ['↵'], does: 'new line' },
   { keys: ['esc', '⌃⌥P'], does: 'back' },
@@ -81,10 +83,11 @@ const NO_IMAGES: readonly Attachment[] = []
  * with the drafts beside it, where a draft set aside waits until it is opened, sent or deleted.
  *
  * Keys, as in pi-prompt: Control+Option+P opens it from every screen (the frame's map) and goes back with the text as it
- * is. Enter adds a line. In the main chat's, Control+Enter sends, Escape asks whether to keep the draft for later or delete
- * it, and a second Escape keeps it; Shift+Tab reaches the drafts, where Up and Down move and Enter opens one. In an
- * agent's, Command+Enter sends as Enter in the box does, Option+Enter and Control+Enter wait for its turn or stop it as
- * they do there, and Escape goes back to the box. On the way out the keyboard goes back to whatever had it before.
+ * is. Enter adds a line. Command+Enter stops a running turn and sends now in either editor. In the main chat's,
+ * Control+Enter sends without interrupting, Escape asks whether to keep the draft for later or delete it, and a second
+ * Escape keeps it; Shift+Tab reaches the drafts, where Up and Down move and Enter opens one. In an agent's, Option+Enter
+ * waits for the turn and Control+Enter also sends now; Escape goes back to the box. On the way out the keyboard goes
+ * back to whatever had it before.
  *
  * Shift+Control+Enter, or Send to a durable agent, opens the New hobkin sheet with the prompt as its first message. The
  * words leave the editor only once that hobkin has started; a sheet closed or refused leaves the draft as it was.
@@ -129,8 +132,11 @@ function ChatEditor() {
   const leaving = useChat((chat) => chat.draft.leaving)
   const change = useChat((chat) => chat.change)
   const send = useChat((chat) => chat.send)
+  const sendDuring = useChat((chat) => chat.sendDuring)
   const attach = useChat((chat) => chat.attach)
   const detach = useChat((chat) => chat.detach)
+  const turnRunning = useHost(shownTurn) !== null
+  const canSend = canSendDraft({ text, attachments })
   const target: PromptTarget = {
     to: HOBKIN,
     text,
@@ -138,9 +144,9 @@ function ChatEditor() {
     attachments,
     attach,
     detach,
-    canSend: canSendDraft({ text, attachments }),
-    enter: editorEnter,
-    send: () => void send(),
+    canSend,
+    enter: (press) => chatEditorEnter(press, { turnRunning, canSend }),
+    send: (queue) => void (queue ? sendDuring(queue) : send()),
     back: () => change({ type: 'editor-toggled' }),
     handedOff: (text) => change({ type: 'handed-off', text }),
     drafts: {

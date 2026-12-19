@@ -68,9 +68,9 @@ const RuntimeDoc = defineDoc({
   checkpointWhen: () => false,
   initial: () => ({ main: null, sessionBaselines: {}, runs: {}, lastTick: null }),
 });
-export async function controlWait(promise) {
+export async function controlWait(promise, timeoutMs = 2000) {
   let timer;
-  try { return await Promise.race([promise, new Promise(resolve => { timer = setTimeout(resolve, 2000); })]); }
+  try { return await Promise.race([promise, new Promise(resolve => { timer = setTimeout(resolve, timeoutMs); })]); }
   finally { clearTimeout(timer); }
 }
 export const descendantReceipt = result => ({

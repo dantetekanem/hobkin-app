@@ -2068,9 +2068,26 @@ export class HobkinApplication {
       const active = this.runtime.active.get(runId);
       const operation = async (_id, stop) => {
         if (generation && (!heldControl() || this.runtime.active.get(runId) !== active)) throw Error('Stale execution target.');
-        if (mode === 'stop' && generation) return this.runtime.cancelExactRun(runId, active, stop, () => {
-          if (!heldControl()) throw Error('Stale execution target.');
-        });
+        if (mode === 'stop' && generation) {
+          const inbox = this.runner.inboxes?.get(runId);
+          if (inbox?.stopping) return false;
+          if (inbox) {
+            inbox.stopping = true;
+            let open = true;
+            const current = () => open && this.runtime.active.get(runId) === active && heldControl();
+            // Reserve most of Stop's two seconds for cancellation, even if the harness never replies.
+            const recovery = this.runner.recoverForStop(runId, inbox, current);
+            receipt.queueRecovery = await controlWait(recovery.catch(() => undefined), 750) ?? { status: 'unknown' };
+            open = false;
+          }
+          try {
+            return await this.runtime.cancelExactRun(runId, active, stop, () => {
+              if (!heldControl()) throw Error('Stale execution target.');
+            });
+          } finally {
+            if (inbox && !active.controller.signal.aborted) inbox.stopping = false;
+          }
+        }
         if (mode === 'stop') return this.runner.kill(runId, stop);
         Object.assign(receipt, await this.runtime.forceRun(runId, stop));
         const ended = await controlWait(active.completion);

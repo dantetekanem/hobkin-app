@@ -44,7 +44,8 @@ export async function runCommand(handlers: HandlerSet, name: string, args: unkno
     return perform(handlers, name, given, log)
   }
   // Workflow hooks can persist a whole command, including private recordings and replay bytes.
-  if (name === 'voice.saveRecording' || name === 'voice.audioClip') {
+  if (name === 'voice.saveRecording' || name === 'voice.audioClip' || name === 'voice.playRecording' || name === 'voice.stopPlayback' ||
+    name === 'voice.appendRecording' || name === 'voice.finishRecording' || name === 'voice.discardRecording') {
     if (hooks?.from !== 'window') return failed('unavailable', 'Only the conversation window can send or play audio notes.')
     return perform(handlers, name, given, log)
   }

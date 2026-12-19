@@ -1620,6 +1620,11 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     'settings.save': args => new UiSettingsFile(owner.app?.runtime.directory ?? resolveDataRoot(root)).save(args),
     'voice.saveRecording': ({ data }) => audioNotes.create(data),
     'voice.audioClip': ({ id, side }) => audioNotes.read(id, side),
+    'voice.appendRecording': async args => { await audioNotes.append(args); return { ok: true } },
+    'voice.finishRecording': args => audioNotes.finish(args),
+    'voice.discardRecording': async ({ id }) => { await audioNotes.discard(id); return { ok: true } },
+    'voice.playRecording': ({ clip }) => replyAudio.playRecording(() => audioNotes.playback(clip)),
+    'voice.stopPlayback': () => ({ stopped: replyAudio.stop() }),
     'voice.read': () => voiceSettings.readViewWithSource((raw) => voiceKeys.detectSource(raw)),
     'voice.save': (change) => {
       voiceKeys.clear()
@@ -1705,6 +1710,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     },
     'host.code': () => hostCode(startedAt),
     'host.restart': () => {
+      if (replyAudio.busy) throw new Unavailable('Stop audio playback before restarting the host.')
       if (voiceBridgeInstance.isActive || !speech.retire()) throw new Unavailable('Finish speaking or transcribing before restarting the host.')
       setTimeout(() => process.kill(process.pid, 'SIGTERM'), 150).unref()
       return { ok: true as const }
@@ -2795,7 +2801,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   // waits unseen behind a host left running: only while nothing runs, only once the files have settled, and only when
   // the app keeps it, since the app then starts the next one. The window stays open and connects again.
   const busy = () => {
-    if (voiceBridgeInstance.isActive) return true
+    if (voiceBridgeInstance.isActive || replyAudio.busy) return true
     const snapshot = owner.snapshot
     if (checkingCheckout || !snapshot || snapshot.busy || user.typing) return true
     // Any run hobkin has going or waiting, whatever it is: an agent's work, a routine, a check.
@@ -2836,6 +2842,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
         antigravityMcp.close()
         await keptAcp.closeAll()
         replyAudio.close()
+        await audioNotes.close()
         voiceBridgeInstance.close()
         loadedIntegrations.close()
         mergedPulls?.close()

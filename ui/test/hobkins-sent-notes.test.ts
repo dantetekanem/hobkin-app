@@ -177,6 +177,10 @@ test('a note taken back into the box stays off the page, whatever a conversation
   await screen.mounted.change(() => screen.notes().drop(id, [noteId]))
   assert.deepEqual(screen.notes().sent[id], [])
 
+  // Stop may have returned the note before the original send answered.
+  await screen.mounted.change(() => screen.notes().add(id, own))
+  assert.deepEqual(screen.notes().sent[id], [])
+
   // The page shows again with the conversation it kept, read while the note still waited.
   await screen.mounted.change(() => screen.notes().recall(id, [turnOf(id, [kept])]))
   assert.deepEqual(screen.notes().sent[id], [])

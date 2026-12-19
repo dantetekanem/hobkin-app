@@ -1,256 +1,304 @@
 ---- MODULE AudioNote ----
-\* models: ui/src/features/voice/audio-note.ts, ui/src/features/voice/audio-note-state.ts, ui/src/features/voice/audio-message.ts, ui/src/features/voice/audio.ts, host/src/audio-notes.ts, ui/src/features/chat/chat-store.ts
-\* words: Recording begins on the first PCM frame, even silence. An explicit send saves a local file; chat gets a reference and signal measurements, never the samples.
+\* models: ui/src/features/voice/audio-note.ts, ui/src/features/voice/audio-note-state.ts, ui/src/features/voice/audio-message.ts, ui/src/features/voice/audio-upload.ts, ui/src/features/chat/chat-store.ts, ui/src/features/hobkins/HobkinScreen.tsx, ui/src/features/chat/gloss-playback.ts, ui/src/features/voice/AudioNotePlayback.tsx
+\* words: Keep recordings in capture order. Take and safely restore them together, and offer one chat message only after all clips have local references.
 EXTENDS Naturals, TLAPS
 
-\* Project one composer and one send continuation. A change of home can drop
-\* local ownership before an old continuation settles; other concurrent sends
-\* are outside this projection. The stored set records only completed local recordings.
-\* A recording id represents a nonempty PCM clip once published; 0 means absent.
-\* serial also stands for capture identity, so a stale permission reply never
-\* becomes authority for a new recording. Track one arbitrary abandoned reply;
-\* untracked abandoned replies have the same no-effect behavior.
-\* The PCM and signal measurements are abstracted by their originating clip id;
-\* no audio bytes, transcript contents, codec, or device internals are modeled.
-\* event is a history label, distinguishing otherwise identical outcomes and
-\* playback gestures. No transition reads it as a guard.
-VARIABLES cap, serial, stale, sampled, draft,
-          job, note, owned, stored, delivered, event
-capture == <<cap, serial, stale, sampled, draft>>
-request == <<job, note, owned, stored, delivered>>
-vars == <<capture, request, event>>
+\* One composer, its audio-bearing sends, and one player. A batch is a set of
+\* clip identities interpreted in increasing capture serial order: the model
+\* cannot represent reordering, repeated identities, or multiple renditions of
+\* one clip. Data, codec, and the filesystem are outside this projection.
+\* chunks counts nonempty PCM chunks, not time. There is no capture bound in
+\* Next. Error/idle/ready share the inactive capture phase; any prior clips
+\* remain in draft while capture hides the list. Only one composer is modeled.
+\* cache projects successful results within one home/connection epoch. Link
+\* changes within a home, write protocol and cache lifetime are not modeled.
+\* On home change, forget local ownership; callbacks from the previous home
+\* cannot mutate the current composer's draft, cache, or playback.
+\* retired tracks accepted or possibly accepted owned clips (not safe to retry).
+\* The indeterminate action is the durable-agent queue case; transport outcomes
+\* and server-side exactly-once delivery are outside the projection.
+\* event labels transitions for coverage and safety checks, never for guards.
+VARIABLES cap, serial, stale, chunks, draft,
+          job, batch, cache, delivered, retired, staleSend, playback, selected, event
+capture == <<cap, serial, stale, chunks, draft>>
+request == <<job, batch, cache, delivered, retired, staleSend>>
+player == <<playback, selected>>
+vars == <<capture, request, player, event>>
+Preview == {"draftLoad", "draftPlay"}
+ChatPlayback == {"clipLoad", "clipPlay"}
+IdlePlayer == <<"still", 0>>
+DropPreview == IF playback \in Preview THEN IdlePlayer ELSE player
 
 Init ==
-  /\ cap = "idle" /\ serial = 0 /\ stale = 0 /\ sampled = FALSE /\ draft = 0
-  /\ job = "idle" /\ note = 0 /\ owned = FALSE /\ stored = {} /\ delivered = 0 /\ event = "init"
+  /\ cap = "idle" /\ serial = 0 /\ stale = 0 /\ chunks = 0 /\ draft = {}
+  /\ job = "idle" /\ batch = {} /\ cache = {} /\ delivered = {} /\ retired = {} /\ staleSend = FALSE
+  /\ playback = "still" /\ selected = 0 /\ event = "init"
 
-\* code: ui/src/features/voice/audio-note.ts:102
-\* words: The main window shortcut or Option-click starts a local permission request, not a network send.
+\* code: ui/src/features/voice/audio-note.ts:267
+\* words: Start from idle, ready, or error, stopping any preview of this draft but retaining every clip.
 Start ==
-  /\ cap = "idle" /\ draft = 0 /\ ~owned /\ cap' = "permission" /\ serial' = serial + 1
-  /\ UNCHANGED <<stale, sampled, draft, request>> /\ event' = "start"
+  /\ cap = "idle" /\ job = "idle" /\ cap' = "permission" /\ serial' = serial + 1
+  /\ playback' = IF playback \in Preview THEN "still" ELSE playback
+  /\ selected' = IF playback \in Preview THEN 0 ELSE selected
+  /\ UNCHANGED <<stale, chunks, draft, request>> /\ event' = "start"
 
-\* code: ui/src/features/voice/audio.ts:768
-\* words: Only the current session can keep the granted microphone.
+\* code: ui/src/features/voice/audio.ts:839
 Grant ==
   /\ cap = "permission" /\ cap' = "opening"
-  /\ UNCHANGED <<serial, stale, sampled, draft, request>> /\ event' = "grant"
+  /\ UNCHANGED <<serial, stale, chunks, draft, request, player>> /\ event' = "grant"
 
-\* code: ui/src/features/voice/audio-note.ts:108
-Deny ==
-  /\ cap \in {"permission", "opening"} /\ cap' = "idle"
-  /\ UNCHANGED <<serial, stale, sampled, draft, request>> /\ event' = "deny"
+DiscardCapture ==
+  /\ cap # "idle" /\ cap' = "idle" /\ chunks' = 0
+  /\ stale' \in (IF cap \in {"permission", "opening"} THEN {stale, serial} ELSE {stale})
+  /\ UNCHANGED <<serial, draft, request, player>>
 
-\* code: ui/src/features/voice/audio-note.ts:117
-\* words: Cancel, hide or unmount disposes of the active capture, never publishing its samples.
-Cancel ==
-  /\ cap # "idle" /\ cap' = "idle" /\ sampled' = FALSE
-  /\ stale' \in (IF cap = "permission" THEN {stale, serial} ELSE {stale})
-  /\ UNCHANGED <<serial, draft, request>> /\ event' = "cancel"
+\* code: ui/src/features/voice/audio-note.ts:284
+\* words: An error discards only the active capture, not earlier draft clips.
+Fail == DiscardCapture /\ event' = "fail"
 
-\* code: ui/src/features/voice/audio.ts:764
-\* words: The late granted stream is disposed instead of being adopted, even if another capture is active.
+\* code: ui/src/features/voice/audio-note.ts:327
+\* words: Cancel, hide, interrupt or unmount discards only the active capture.
+Cancel == DiscardCapture /\ event' = "cancel"
+
+\* code: ui/src/features/voice/audio.ts:835
+\* words: A late grant is disposed rather than adopted by a newer capture.
 LateGrant ==
   /\ stale # 0 /\ stale' = 0
-  /\ UNCHANGED <<cap, serial, sampled, draft, request>> /\ event' = "late"
+  /\ UNCHANGED <<cap, serial, chunks, draft, request, player>> /\ event' = "late-grant"
 
-\* code: ui/src/features/voice/audio-note.ts:77
-\* words: The first frame, even silence, is retained and establishes readiness without waiting for speech or start() completion.
-Sample ==
-  /\ cap = "opening" /\ cap' = "recording" /\ sampled' = TRUE
-  /\ UNCHANGED <<serial, stale, draft, request>> /\ event' = "sample"
+\* code: ui/src/features/voice/audio-note.ts:196
+\* words: The first chunk, even silence, starts recording; later chunks can always accumulate.
+BufferChunk ==
+  /\ cap \in {"opening", "recording"} /\ cap' = "recording" /\ chunks' = chunks + 1
+  /\ UNCHANGED <<serial, stale, draft, request, player>> /\ event' = "chunk"
 
-LocalStop == /\ cap = "recording" /\ cap' = "idle" /\ sampled' = FALSE
-             /\ UNCHANGED <<serial, stale, request>>
+\* code: ui/src/features/voice/audio-note.ts:180
+\* words: Keeping nonempty capture appends one fresh clip after all previous clips.
+Stop ==
+  /\ cap = "recording" /\ cap' = "idle" /\ chunks' = 0 /\ draft' = draft \cup {serial}
+  /\ UNCHANGED <<serial, stale, request, player>> /\ event' = "stop"
 
-\* code: ui/src/features/voice/audio-note.ts:113
-Stop == LocalStop /\ draft' = serial /\ event' = "stop"
-
-\* code: ui/src/features/voice/audio-note.ts:79
-\* words: The duration bound stops capture and leaves a local preview, just like stopping with samples.
-Limit == LocalStop /\ draft' = serial /\ event' = "limit"
-
-\* code: ui/src/features/voice/audio-note.ts:121
+\* code: ui/src/features/voice/audio-note.ts:336
+\* words: Remove one clip, cancelling its own preview without discarding its neighbors.
 Remove ==
-  /\ draft # 0 /\ draft' = 0
-  /\ UNCHANGED <<cap, serial, stale, sampled, request>> /\ event' = "remove"
+  /\ cap = "idle"
+  /\ \E clip \in draft :
+       /\ draft' = draft \ {clip}
+       /\ playback' = IF playback \in Preview /\ selected = clip THEN "still" ELSE playback
+       /\ selected' = IF playback \in Preview /\ selected = clip THEN 0 ELSE selected
+  /\ UNCHANGED <<cap, serial, stale, chunks, request>> /\ event' = "remove"
 
-\* code: ui/src/features/voice/AudioNoteDraft.tsx:16
+\* code: ui/src/features/voice/AudioNoteDraft.tsx:82
 PreviewPlayback ==
-  /\ draft # 0 /\ UNCHANGED <<capture, request>> /\ event' = "play-preview"
+  /\ cap = "idle" /\ selected' \in draft /\ playback' = "draftLoad"
+  /\ UNCHANGED <<capture, request>> /\ event' = "play-preview"
 
-\* code: ui/src/features/voice/audio-note.ts:127
-\* words: A changed home clears previews and retry ownership, even if an old request has yet to finish.
+\* code: ui/src/features/voice/audio-note.ts:344
+\* words: A changed home clears every draft and invalidates the previous send owner.
 ChangeHome ==
-  /\ cap' = "idle" /\ sampled' = FALSE /\ draft' = 0 /\ owned' = FALSE /\ delivered' = 0
-  /\ stale' \in (IF cap = "permission" THEN {stale, serial} ELSE {stale})
-  /\ UNCHANGED <<serial, job, note, stored>> /\ event' = "home"
+  /\ cap' = "idle" /\ chunks' = 0 /\ draft' = {} /\ UNCHANGED serial
+  /\ stale' \in (IF cap \in {"permission", "opening"} THEN {stale, serial} ELSE {stale})
+  /\ job' = "idle" /\ batch' = {} /\ cache' = {} /\ delivered' = {} /\ UNCHANGED retired
+  /\ staleSend' = (staleSend \/ job # "idle")
+  /\ playback' = "still" /\ selected' = 0 /\ event' = "home"
 
-\* code: ui/src/features/chat/chat-store.ts:165
-\* words: Explicit send takes the preview and owns the exact clip for this continuation.
+\* code: ui/src/features/voice/audio-note-state.ts:94
+LateSend ==
+  /\ staleSend /\ staleSend' = FALSE /\ UNCHANGED <<capture, job, batch, cache, delivered, retired, player>>
+  /\ event' = "late-send"
+
+\* code: ui/src/features/voice/audio-note-state.ts:89
+\* words: Explicit send takes the whole ordered batch and cancels the draft preview.
 Send ==
-  /\ job = "idle" /\ draft # 0 /\ note' = draft /\ draft' = 0 /\ owned' = TRUE /\ job' = "rpc"
-  /\ UNCHANGED <<cap, serial, stale, sampled, stored, delivered>> /\ event' = "send"
+  /\ cap = "idle" /\ job = "idle" /\ draft # {}
+  /\ job' = "saving" /\ batch' = draft /\ draft' = {}
+  /\ playback' = IF playback \in Preview THEN "still" ELSE playback
+  /\ selected' = IF playback \in Preview THEN 0 ELSE selected
+  /\ UNCHANGED <<cap, serial, stale, chunks, cache, delivered, retired, staleSend>> /\ event' = "send"
 
-\* code: host/src/audio-notes.ts:48
-\* words: Only a bounded, well-formed clip can be written on this Mac.
-Validate ==
-  /\ job = "rpc" /\ job' = "local"
-  /\ UNCHANGED <<capture, note, owned, stored, delivered>> /\ event' = "validate"
+Pending == batch \ cache
+FirstPending(clip) == clip \in Pending /\ \A other \in Pending : clip <= other
 
-\* code: host/src/audio-notes.ts:59
-\* words: One private WAV is saved in full before returning the local reference and signal measurements.
+\* code: ui/src/features/voice/audio-message.ts:38
+\* words: The next uncached clip is saved locally. Cached successes need no repeat write.
 SaveLocal ==
-  /\ job = "local" /\ job' = "saved" /\ stored' = stored \cup {note}
-  /\ UNCHANGED <<capture, note, owned, delivered>> /\ event' = "save"
+  /\ job = "saving"
+  /\ \E clip \in Pending : FirstPending(clip) /\ cache' = cache \cup {clip}
+  /\ UNCHANGED <<capture, job, batch, delivered, retired, staleSend, player>> /\ event' = "save"
 
-\* code: ui/src/features/chat/chat-store.ts:214
-\* words: The chat handoff uses a reference to the saved file and the measurements, not the original PCM.
+\* code: ui/src/features/voice/audio-message.ts:45
+\* words: After every save succeeds, offer one chat message with all pointers in capture order.
 BeginHandoff ==
-  /\ job = "saved" /\ owned /\ job' = "chat"
-  /\ UNCHANGED <<capture, note, owned, stored, delivered>> /\ event' = "chat"
+  /\ job = "saving" /\ Pending = {} /\ job' = "chat"
+  /\ UNCHANGED <<capture, batch, cache, delivered, retired, staleSend, player>> /\ event' = "chat"
+
+Release == job' = "idle" /\ batch' = {}
 
 \* code: ui/src/features/chat/chat-store.ts:219
-\* words: A confirmed completion of the current home can expose the stored recording in chat.
 ChatAccept ==
-  /\ job = "chat" /\ job' = "idle" /\ note' = 0 /\ owned' = FALSE
-  /\ delivered' = (IF owned THEN note ELSE delivered)
-  /\ UNCHANGED <<capture, stored>> /\ event' = "handoff"
+  /\ job = "chat" /\ Release /\ delivered' = delivered \cup batch /\ retired' = retired \cup batch
+  /\ UNCHANGED <<capture, cache, staleSend, player>> /\ event' = "handoff"
 
-\* code: ui/src/features/hobkins/HobkinScreen.tsx:1069
-\* words: A queued durable request that may have run is not safe to restore or send again automatically; the agent chat waits for confirmation.
+\* code: ui/src/features/hobkins/HobkinScreen.tsx:1086
+\* words: A queued durable request that may have run must not restore the batch for another send.
 ChatIndeterminate ==
-  /\ job = "chat" /\ job' = "idle" /\ note' = 0 /\ owned' = FALSE
-  /\ UNCHANGED <<capture, stored, delivered>> /\ event' = "indeterminate"
+  /\ job = "chat" /\ Release /\ retired' = retired \cup batch
+  /\ UNCHANGED <<capture, cache, delivered, staleSend, player>> /\ event' = "indeterminate"
 
-Refusable == {"reject-rpc", "reject-store", "reject-chat"}
 ReleaseAndRestore ==
-  /\ job' = "idle" /\ note' = 0 /\ owned' = FALSE
-  /\ draft' = (IF owned THEN note ELSE draft)
-  /\ UNCHANGED <<cap, serial, stale, sampled, stored, delivered>>
+  /\ Release /\ draft' = batch
+  /\ UNCHANGED <<cap, serial, stale, chunks, cache, delivered, retired, staleSend, player>>
 
-\* code: host/src/audio-notes.ts:46
-\* words: A validation failure restores only a still-owned draft.
-RejectRpc == job = "rpc" /\ ReleaseAndRestore /\ event' = "reject-rpc"
-
-\* code: host/src/audio-notes.ts:61
-\* words: Persistence failure exposes no partial result reference to chat.
-RejectStore == job = "local" /\ ReleaseAndRestore /\ event' = "reject-store"
+\* code: ui/src/features/voice/audio-message.ts:38
+\* words: A failed save restores all the clips while retaining successful same-owner results.
+RejectSave == job = "saving" /\ Pending # {} /\ ReleaseAndRestore /\ event' = "reject-save"
 
 \* code: ui/src/features/chat/chat-store.ts:234
-\* words: Chat refusal does not undo a successful local save and cannot resurrect a superseded draft.
-RejectChat == job \in {"saved", "chat"} /\ ReleaseAndRestore /\ event' = "reject-chat"
+RejectChat == job = "chat" /\ ReleaseAndRestore /\ event' = "reject-chat"
 
-\* code: ui/src/features/voice/AudioNotePlayback.tsx:24
-\* words: The saved recording plays through ordinary local audio controls, only on a user playback request.
+\* code: ui/src/features/voice/AudioNotePlayback.tsx:28
 ClipPlayback ==
-  /\ delivered # 0 /\ UNCHANGED <<capture, request>> /\ event' = "play-clip"
+  /\ selected' \in delivered /\ playback' = "clipLoad"
+  /\ UNCHANGED <<capture, request>> /\ event' = "play-clip"
 
-Next == Start \/ Grant \/ Deny \/ Cancel \/ LateGrant \/ Sample \/ Stop \/ Limit \/ Remove \/ PreviewPlayback
-        \/ ChangeHome \/ Send \/ Validate \/ SaveLocal
-        \/ BeginHandoff \/ ChatAccept \/ ChatIndeterminate
-        \/ RejectRpc \/ RejectStore \/ RejectChat \/ ClipPlayback
+\* code: ui/src/features/chat/gloss-playback.ts:182
+\* words: Only the still-current load can start output. Player backend and callback identity are separate.
+Audible ==
+  /\ playback \in {"clipLoad", "draftLoad"}
+  /\ playback' = (IF playback = "draftLoad" THEN "draftPlay" ELSE "clipPlay")
+  /\ UNCHANGED <<capture, request, selected>> /\ event' = "audible"
+
+\* code: ui/src/features/chat/gloss-playback.ts:201
+\* words: A row disappearing or being redrawn does not release the player.
+Redraw == playback # "still" /\ UNCHANGED <<capture, request, player>> /\ event' = "redraw"
+
+\* code: ui/src/features/chat/gloss-playback.ts:116
+Silence ==
+  /\ playback # "still" /\ playback' = "still" /\ selected' = 0
+  /\ UNCHANGED <<capture, request>> /\ event' = "silence"
+
+Next == Start \/ Grant \/ Fail \/ Cancel \/ LateGrant \/ BufferChunk \/ Stop \/ Remove \/ PreviewPlayback
+        \/ ChangeHome \/ LateSend \/ Send \/ SaveLocal \/ BeginHandoff \/ ChatAccept \/ ChatIndeterminate
+        \/ RejectSave \/ RejectChat \/ ClipPlayback \/ Audible \/ Redraw \/ Silence
 Spec == Init /\ [][Next]_vars
 
+Refusable == {"reject-save", "reject-chat"}
 TypeOK ==
-  /\ cap \in {"idle", "permission", "opening", "recording"} /\ sampled \in BOOLEAN
-  /\ serial \in Nat /\ stale \in Nat /\ draft \in Nat /\ note \in Nat /\ delivered \in Nat
-  /\ job \in {"idle", "rpc", "local", "saved", "chat"} /\ owned \in BOOLEAN
-  /\ stored \subseteq Nat \ {0}
-  /\ event \in {"init", "start", "grant", "deny", "cancel", "late", "sample", "stop", "limit", "remove",
-                "play-preview", "home", "send", "validate", "save", "chat", "handoff",
-                "indeterminate", "play-clip"}
-                \cup Refusable
+  /\ cap \in {"idle", "permission", "opening", "recording"} /\ chunks \in Nat
+  /\ serial \in Nat /\ stale \in Nat /\ staleSend \in BOOLEAN
+  /\ draft \subseteq 1..serial /\ batch \subseteq 1..serial /\ cache \subseteq 1..serial
+  /\ delivered \subseteq 1..serial /\ retired \subseteq 1..serial
+  /\ job \in {"idle", "saving", "chat"}
+  /\ playback \in Preview \cup ChatPlayback \cup {"still"} /\ selected \in 0..serial
+  /\ event \in {"init", "start", "grant", "fail", "cancel", "late-grant", "chunk", "stop", "remove",
+                "play-preview", "home", "late-send", "send", "save", "chat", "handoff", "indeterminate",
+                "play-clip", "audible", "redraw", "silence"} \cup Refusable
 
 CaptureSafe ==
-  /\ draft \in {0, serial} /\ stale <= serial
-  /\ sampled = (cap = "recording")
-  /\ cap # "idle" => (stale < serial /\ draft = 0)
-  /\ owned => (job # "idle" /\ cap = "idle" /\ draft = 0 /\ note = serial)
+  /\ stale <= serial
+  /\ (chunks > 0) <=> (cap = "recording")
+  /\ cap # "idle" => (stale < serial /\ serial \notin (draft \cup cache \cup retired))
+  /\ job # "idle" => (cap = "idle" /\ draft = {})
 
 HandoffSafe ==
-  /\ note <= serial /\ (job = "idle") = (note = 0)
-  /\ job \in {"saved", "chat"} => note \in stored
-  /\ delivered = 0 \/ delivered \in stored
+  /\ (job = "idle") = (batch = {})
+  /\ job = "chat" => batch \subseteq cache
+  /\ delivered \subseteq (cache \cap retired)
+  /\ (draft \cup batch) \cap retired = {}
 
-Inv == TypeOK /\ CaptureSafe /\ HandoffSafe
-\* Bound how many local captures are started in TLC, not in the inductive proof.
-SmallRun == serial <= 3
+PlaybackSafe ==
+  /\ playback \in Preview => (selected \in draft /\ cap = "idle")
+  /\ playback \in ChatPlayback => selected \in delivered
+  /\ playback = "still" => selected = 0
+
+Inv == TypeOK /\ CaptureSafe /\ HandoffSafe /\ PlaybackSafe
+\* Limit only TLC exploration, not Next or the TLAPS theorem.
+SmallRun == serial <= 3 /\ chunks <= 2
 
 Safeguards ==
-  /\ event' = "late" => UNCHANGED <<cap, serial, sampled, draft, request>>
-  /\ job = "idle" /\ job' # "idle" => (event' = "send" /\ draft # 0 /\ note' = draft /\ draft' = 0)
-  /\ event' = "sample" => (cap = "opening" /\ cap' = "recording" /\ sampled')
-  /\ event' \in {"stop", "limit"} => (sampled /\ draft' = serial)
-  /\ job # "local" /\ job' = "local" => (job = "rpc" /\ note' = note)
-  /\ stored' # stored => (job = "local" /\ job' = "saved" /\ stored' = stored \cup {note})
-  /\ job # "chat" /\ job' = "chat" => (job = "saved" /\ owned /\ note \in stored)
-  /\ delivered' # delivered /\ delivered' # 0 => (job = "chat" /\ owned /\ delivered' = note /\ note \in stored)
-  /\ event' = "indeterminate" => (~owned' /\ UNCHANGED <<draft, delivered>>)
-  /\ event' = "home" => (cap' = "idle" /\ draft' = 0 /\ ~owned')
-  /\ event' \in Refusable =>
-       /\ job' = "idle" /\ UNCHANGED <<cap, serial, stale, sampled, stored, delivered>>
-       /\ (owned => draft' = note)
-       /\ (~owned => draft' = draft)
-  /\ event' = "play-preview" => draft # 0
-  /\ event' = "play-clip" => delivered \in stored
+  /\ event' = "start" => (cap = "idle" /\ job = "idle" /\ UNCHANGED draft /\ player' = DropPreview)
+  /\ event' \in {"fail", "cancel", "late-grant", "chunk", "late-send"} => UNCHANGED draft
+  /\ event' = "chunk" => (cap' = "recording" /\ chunks' = chunks + 1 /\ UNCHANGED serial)
+  /\ event' = "late-grant" => UNCHANGED <<cap, serial, chunks, request, player>>
+  /\ event' = "stop" => (chunks > 0 /\ draft' = draft \cup {serial} /\ \A clip \in draft : clip < serial)
+  /\ event' = "remove" =>
+       \E clip \in draft :
+         /\ draft' = draft \ {clip}
+         /\ player' = IF playback \in Preview /\ selected = clip THEN IdlePlayer ELSE player
+  /\ job = "idle" /\ job' # "idle" =>
+       (event' = "send" /\ cap = "idle" /\ batch' = draft /\ draft' = {} /\ player' = DropPreview)
+  /\ cache' \ cache # {} =>
+       /\ job = "saving" /\ UNCHANGED batch
+       /\ \E clip \in Pending : FirstPending(clip) /\ cache' = cache \cup {clip}
+  /\ job # "chat" /\ job' = "chat" =>
+       (job = "saving" /\ UNCHANGED batch /\ batch # {} /\ batch \subseteq cache /\ batch \cap retired = {})
+  /\ delivered' \ delivered # {} => (job = "chat" /\ delivered' = delivered \cup batch /\ batch \subseteq cache)
+  /\ event' = "indeterminate" => (job' = "idle" /\ batch' = {} /\ UNCHANGED <<draft, delivered>>)
+  /\ event' \in Refusable => (job' = "idle" /\ draft' = batch /\ UNCHANGED <<cache, delivered, retired>>)
+  /\ event' = "home" => (cap' = "idle" /\ job' = "idle" /\ draft' = {} /\ batch' = {} /\ cache' = {})
+  /\ retired \subseteq retired'
+  /\ event' = "redraw" => UNCHANGED player
+  /\ event' = "late-send" => UNCHANGED <<capture, job, batch, cache, delivered, retired, player>>
 
 TransitionSafety == [][Safeguards]_vars
 
 LEMMA Initial == Init => Inv
-  BY SMT DEF Init, Inv, TypeOK, CaptureSafe, HandoffSafe, Refusable
+  BY SMT DEF Init, Inv, TypeOK, CaptureSafe, HandoffSafe, PlaybackSafe, Preview, ChatPlayback, IdlePlayer, player, Refusable
 
 LEMMA Inductive == Inv /\ [Next]_vars => Inv' /\ [Safeguards]_vars
 <1> SUFFICES ASSUME Inv, [Next]_vars PROVE Inv' /\ [Safeguards]_vars
   OBVIOUS
-<1> USE DEF Inv, TypeOK, CaptureSafe, HandoffSafe, Refusable, Safeguards, vars, capture, request
+<1> USE DEF Inv, TypeOK, CaptureSafe, HandoffSafe, PlaybackSafe, Preview, ChatPlayback, IdlePlayer,
+            DropPreview, Refusable, Pending, FirstPending, Safeguards, vars, capture, request, player
 <1>1. CASE Start
   BY <1>1, SMT DEF Start
 <1>2. CASE Grant
   BY <1>2, SMT DEF Grant
-<1>3. CASE Deny
-  BY <1>3, SMT DEF Deny
+<1>3. CASE Fail
+  BY <1>3, SMT DEF Fail, DiscardCapture
 <1>4. CASE Cancel
-  BY <1>4, SMT DEF Cancel
+  BY <1>4, SMT DEF Cancel, DiscardCapture
 <1>5. CASE LateGrant
   BY <1>5, SMT DEF LateGrant
-<1>6. CASE Sample
-  BY <1>6, SMT DEF Sample
+<1>6. CASE BufferChunk
+  BY <1>6, SMT DEF BufferChunk
 <1>7. CASE Stop
-  BY <1>7, SMT DEF Stop, LocalStop
-<1>8. CASE Limit
-  BY <1>8, SMT DEF Limit, LocalStop
-<1>9. CASE Remove
-  BY <1>9, SMT DEF Remove
-<1>10. CASE PreviewPlayback
-  BY <1>10, SMT DEF PreviewPlayback
-<1>11. CASE ChangeHome
-  BY <1>11, SMT DEF ChangeHome
+  BY <1>7, SMT DEF Stop
+<1>8. CASE Remove
+  BY <1>8, SMT DEF Remove
+<1>9. CASE PreviewPlayback
+  BY <1>9, SMT DEF PreviewPlayback
+<1>10. CASE ChangeHome
+  BY <1>10, SMT DEF ChangeHome
+<1>11. CASE LateSend
+  BY <1>11, SMT DEF LateSend
 <1>12. CASE Send
   BY <1>12, SMT DEF Send
-<1>13. CASE Validate
-  BY <1>13, SMT DEF Validate
-<1>14. CASE SaveLocal
-  BY <1>14, SMT DEF SaveLocal
-<1>15. CASE BeginHandoff
-  BY <1>15, SMT DEF BeginHandoff
-<1>16. CASE ChatAccept
-  BY <1>16, SMT DEF ChatAccept
-<1>17. CASE ChatIndeterminate
-  BY <1>17, SMT DEF ChatIndeterminate
-<1>18. CASE RejectRpc
-  BY <1>18, SMT DEF RejectRpc, ReleaseAndRestore
-<1>19. CASE RejectStore
-  BY <1>19, SMT DEF RejectStore, ReleaseAndRestore
-<1>20. CASE RejectChat
-  BY <1>20, SMT DEF RejectChat, ReleaseAndRestore
-<1>21. CASE ClipPlayback
-  BY <1>21, SMT DEF ClipPlayback
-<1>22. CASE UNCHANGED vars
-  BY <1>22, SMT
-<1>23. QED
+<1>13. CASE SaveLocal
+  BY <1>13, SMT DEF SaveLocal
+<1>14. CASE BeginHandoff
+  BY <1>14, SMT DEF BeginHandoff
+<1>15. CASE ChatAccept
+  BY <1>15, SMT DEF ChatAccept, Release
+<1>16. CASE ChatIndeterminate
+  BY <1>16, SMT DEF ChatIndeterminate, Release
+<1>17. CASE RejectSave
+  BY <1>17, SMT DEF RejectSave, ReleaseAndRestore, Release
+<1>18. CASE RejectChat
+  BY <1>18, SMT DEF RejectChat, ReleaseAndRestore, Release
+<1>19. CASE ClipPlayback
+  BY <1>19, SMT DEF ClipPlayback
+<1>20. CASE Audible
+  BY <1>20, SMT DEF Audible
+<1>21. CASE Redraw
+  BY <1>21, SMT DEF Redraw
+<1>22. CASE Silence
+  BY <1>22, SMT DEF Silence
+<1>23. CASE UNCHANGED vars
+  BY <1>23, SMT
+<1>24. QED
   BY <1>1, <1>2, <1>3, <1>4, <1>5, <1>6, <1>7, <1>8, <1>9, <1>10, <1>11, <1>12,
-     <1>13, <1>14, <1>15, <1>16, <1>17, <1>18, <1>19, <1>20, <1>21, <1>22 DEF Next
+     <1>13, <1>14, <1>15, <1>16, <1>17, <1>18, <1>19, <1>20, <1>21, <1>22, <1>23 DEF Next
 
 THEOREM Safety == Spec => []Inv /\ TransitionSafety
 <1>1. Spec => []Inv

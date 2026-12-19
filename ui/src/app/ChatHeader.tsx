@@ -6,6 +6,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils.ts'
 import { useConnection, useHasHost } from '@/lib/host/index.ts'
 import { toggleMind } from '@/features/main-agent/route.ts'
+import { MicReadyButton } from '@/features/voice/AudioNoteDraft.tsx'
 import { useVoice } from '@/features/voice/store.ts'
 import { Spotlight } from './Spotlight.tsx'
 import { originOf, toggleTheme, useTheme } from './theme.ts'
@@ -60,6 +61,7 @@ export function ChatHeader() {
         ) : null}
       </div>
       <div data-tauri-drag-region className="flex-1 self-stretch" />
+      <MicReadyButton target="main" compact />
       {/* Hobkin's mind: the main agent at work, on the canvas beside the chat. */}
       <Tooltip>
         <TooltipTrigger

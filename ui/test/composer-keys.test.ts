@@ -12,9 +12,11 @@ test('Enter sends, and during a turn steers it, as Pi does', () => {
   assert.equal(composerKey({ key: 'Enter', shift: true }, idle), null, 'Shift+Enter adds a line')
 })
 
-test('Command+Enter submits a ready draft, steering rather than interrupting an active turn', () => {
+test('Command+Enter stops the turn and sends now, or sends normally with no turn running', () => {
   const submit = { ...enter, meta: true }
-  for (const context of [idle, working]) assert.deepEqual(composerKey(submit, context), { do: 'send' })
+  assert.deepEqual(composerKey(submit, working), { do: 'interrupt' })
+  assert.deepEqual(composerKey(submit, idle), { do: 'send' })
+  assert.deepEqual(composerKey(submit, { ...working, canSend: false }), { do: 'nothing' }, 'it does not interrupt with an unready draft')
   assert.deepEqual(composerKey(submit, { ...idle, empty: true, stopped: true, canSend: false }), { do: 'nothing' })
   for (const mod of [{ ctrl: true }, { alt: true }, { shift: true }]) assert.equal(composerKey({ ...submit, ...mod }, working), null)
 })
@@ -55,6 +57,7 @@ test('each key the input lists for a turn is listed, and does what the list says
     ['↵', enter, working, 'send'],
     ['⌥↵', { key: 'Enter', alt: true }, working, 'follow-up'],
     ['⌃↵', { key: 'Enter', ctrl: true }, working, 'interrupt'],
+    ['⌘↵', { key: 'Enter', meta: true }, working, 'interrupt'],
     ['⌥↑', { key: 'ArrowUp', alt: true }, { ...working, queued: true }, 'dequeue'],
     ['↵', enter, { ...idle, canSend: false, empty: true, stopped: true }, 'continue'],
   ]

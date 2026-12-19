@@ -125,6 +125,44 @@ test('ReplyAudio plays natively via afplay, caches synthesized clips, stops acti
   audio.close()
 })
 
+test('recordings share the native speaker with glosses without synthesis, caching, or late starts', async () => {
+  const released: string[] = []
+  const clip = (file: string) => ({ file, durationMs: 1000, cleanup: () => { released.push(file) } })
+  const children: FakeChild[] = []
+  const audio = new ReplyAudio({
+    canPlay: true, startupCheckMs: 1,
+    say: async () => assert.fail('a recording must never reach synthesis'),
+    spawnProcess(command, [file]) {
+      assert.equal(command, '/usr/bin/afplay')
+      assert.equal(file, '/private/current.wav')
+      const child = new FakeChild()
+      children.push(child)
+      queueMicrotask(() => child.emit('spawn'))
+      return child as unknown as ChildProcess
+    },
+  })
+  try {
+    let resolve!: (value: ReturnType<typeof clip>) => void
+    assert.equal(audio.busy, false)
+    const first = audio.playRecording(() => new Promise(done => { resolve = done }))
+    assert.equal(audio.busy, true, 'a host refresh must wait even while opening the recording')
+    assert.deepEqual(await audio.playRecording(async () => clip('/private/current.wav')), { played: true, durationMs: 1000 })
+    resolve(clip('late'))
+    assert.deepEqual(await first, { played: true, durationMs: 0 })
+    assert.equal(children.length, 1)
+    assert.equal(audio.busy, true, 'a superseded open must not unpin the newer player')
+    const pending = audio.playRecording(async () => clip('cancelled'))
+    assert.deepEqual(children[0]!.signals, ['SIGTERM'])
+    audio.stop()
+    assert.deepEqual(await pending, { played: true, durationMs: 0 })
+    assert.equal(children.length, 1)
+    assert.deepEqual(released.sort(), ['/private/current.wav', 'cancelled', 'late'])
+    assert.equal(audio.busy, false)
+    await assert.rejects(audio.playRecording(async () => { throw Error('missing WAV') }), /missing WAV/)
+    assert.equal(audio.busy, false)
+  } finally { audio.close() }
+})
+
 test('ReplyAudio supersedes in-flight synthesis on stop or a newer play, and never spawns stale audio', async () => {
   const wavBase64 = makeWav(22050, 11025).toString('base64')
   let resolveFirst!: (value: { audio: string; type: string }) => void

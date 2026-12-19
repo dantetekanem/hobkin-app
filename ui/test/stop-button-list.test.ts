@@ -102,8 +102,8 @@ function agentBox(agent: TalkAgent, draft: string) {
     controls = useTalkControls(agent, box)
     return createElement(SendButton, { turnRunning: controls.working, canSend: box.canSend, stopping: controls.stopping, onStop: controls.stop, onSendKey: controls.runSendKey })
   }
-  /** Enter in the box, with Alt or Control held. */
-  const press = (held: { altKey?: boolean; ctrlKey?: boolean }) =>
+  /** Enter in the box, with optional sending modifiers. */
+  const press = (held: { altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }) =>
     controls!.onKeyDown({ key: 'Enter', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...held, defaultPrevented: false, nativeEvent: { isComposing: false } } as unknown as KeyboardEvent<HTMLTextAreaElement>)
   return { Box, sent, press }
 }
@@ -136,6 +136,9 @@ for (const [who, agent, run] of agents) {
       for (const held of [{}, { altKey: true }, { ctrlKey: true }]) typed.press(held)
       assert.deepEqual(clicked, [[undefined, undefined], [undefined, 'follow-up'], [undefined, 'interrupt']])
       assert.deepEqual(clicked, typed.sent, 'Steer is Enter, Send after the turn Alt+Enter, and Stop and send now Control+Enter')
+      typed.press({ metaKey: true })
+      assert.deepEqual(typed.sent.at(-1), [undefined, 'interrupt'], 'Command+Enter also sends through the interrupt path')
+      assert.equal(typed.sent.length, 4)
     } finally {
       await page.unmount()
     }

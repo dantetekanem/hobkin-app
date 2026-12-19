@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { audioNoteMessage } from '#shared/protocol/audio-note.ts'
 import type { HobkinConversation } from '#shared/protocol/hobkins.ts'
 import type { ClientMessage, HostMessage } from '#shared/protocol/messages.ts'
 import type { SocketLike } from '../src/lib/host/connection.ts'
@@ -90,7 +91,9 @@ if (process.env.HOBKIN_QUEUE_CONFIRMATION_FIXTURE !== '1') {
     let connection: InstanceType<typeof HostConnection> | undefined
     try {
       const durable = app.hobkins!
-      const { id, run } = await durable.start({ cwd: home, text: 'Work on the fixture.', title: 'Queue fixture', engine: { kind: 'tier', tier: 'mid' } })
+      const audioOnly = audioNoteMessage('', { id: '33cb42bc-50a8-4058-8f50-da93a349caf0', file: '/fixture/input.wav',
+        durationMs: 3200, peakDb: null, firstSignalMs: null, regionsMs: [] })
+      const { id, run } = await durable.start({ cwd: home, text: audioOnly, title: 'Queue fixture', engine: { kind: 'tier', tier: 'mid' } })
       await ready.promise
       const { hobkin } = await durable.read(id)
       assert.equal(hobkin.state, 'working')
@@ -170,6 +173,24 @@ if (process.env.HOBKIN_QUEUE_CONFIRMATION_FIXTURE !== '1') {
       const flushCommands = async () => { await Promise.all(pending.splice(0)) }
       await change(flushCommands)
       assert.ok(requests.some(request => request.name === 'hobkin.read'), 'the page read the active turn before dispatching the steer')
+
+      const { useMicReady } = await import('../src/features/voice/audio-note.ts')
+      const micButton = () => container.querySelector('button[aria-label="Mic Ready"]')
+      assert.ok(!micButton(), 'reading old recordings does not activate the mic')
+      await change(() => useMicReady.setState(new Map([[agent, 'ready' as const]]), true))
+      const mic = micButton()
+      assert.ok(mic)
+      assert.ok(mic.parentElement?.querySelector('[data-end-agent]'), 'the mic toggle shares the top row with End')
+      await change(() => mic.click())
+      assert.equal(String(micButton()?.getAttribute('aria-pressed')), 'false')
+      await change(() => useMicReady.setState(new Map(), true))
+
+      const clip = container.querySelector('button[aria-label="Play your recording"]')
+      assert.ok(clip, 'the outgoing audio-only turn can be played')
+      assert.equal(clip.textContent, '0:03')
+      const inlineReceipt = clip.parentElement?.parentElement?.querySelector('[data-delivery-check]')
+      assert.equal(inlineReceipt?.textContent, 'Received', 'the check shares the playback row instead of appearing in an empty bubble')
+      assert.equal(clip.closest('[data-step="note"]')?.querySelector('[role="status"]'), inlineReceipt)
 
       const input = container.querySelector(`textarea[data-chat-draft-target="durable:${id}"]`)
       assert.ok(input)

@@ -1,10 +1,11 @@
 /**
  * What the keys that send do in the message input, as Pi's terminal has them (`Composer.tsx` carries the answer out).
- * Enter sends, and during a turn steers it. Alt+Enter queues a follow-up the turn gets once it would end. Control+Enter
- * stops the turn and sends at once as a turn of its own. With no turn running both send as Enter does. Enter in an empty
- * input continues a turn the user stopped. Alt+Up brings what waits for the turn back into the input.
+ * Enter sends, and during a turn steers it. Alt+Enter queues a follow-up the turn gets once it would end. Command+Enter
+ * and Control+Enter stop the turn and send at once as a turn of their own. With no turn running, these shortcuts send a
+ * ready draft as Enter does. Enter in an empty input continues a turn the user stopped. Alt+Up brings what waits for
+ * the turn back into the input; with nothing waiting it keeps its Mac meaning.
  *
- * Command+Enter submits a ready draft. Shift+Enter adds a line, and Shift+Control+Enter is the prompt editor's. Alt+Up with nothing waiting keeps its Mac meaning.
+ * Shift+Enter adds a line, and Shift+Control+Enter is the prompt editor's.
  */
 
 export interface ComposerKeyPress {
@@ -35,7 +36,7 @@ export function composerKey(press: ComposerKeyPress, context: ComposerKeyContext
   if (press.shift) return null
   if (press.meta) {
     if (press.key !== 'Enter' || press.ctrl || press.alt) return null
-    return { do: context.canSend ? 'send' : 'nothing' }
+    return sendDuringTurn(context, 'interrupt')
   }
   const modifier = modifierOf(press)
 
@@ -67,7 +68,7 @@ function enter(context: ComposerKeyContext): ComposerKeyAction {
   return { do: continues ? 'continue' : 'nothing' }
 }
 
-/** Alt+Enter and Control+Enter: what they do to a running turn, and with no turn running they send as Enter does. */
+/** Modified Enter sends normally when there is no turn running. */
 function sendDuringTurn(context: ComposerKeyContext, during: 'follow-up' | 'interrupt'): ComposerKeyAction {
   if (!context.canSend) return { do: 'nothing' }
   return { do: context.turnRunning ? during : 'send' }

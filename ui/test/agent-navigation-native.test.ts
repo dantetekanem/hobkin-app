@@ -91,12 +91,12 @@ test('whole native transcript brings a uniquely identified retained row out of i
   const { useRef } = await import('react')
   const { mountCounting } = await import('./render-count.ts')
   const { useNewest, seekMountedWhole } = await import('../src/features/agent-activity/newest.ts')
-  const rows=Array.from({length:121},(_,index)=>({run:'fixture-run',id:`tool:${index}`})); rows[1]!.id=rows[2]!.id='duplicate'
+  const rows=Array.from({length:121},(_,index)=>({key:`row:${index}`,run:'fixture-run',id:`tool:${index}`})); rows[1]!.id=rows[2]!.id='duplicate'
   const native={} as HTMLElement
   let first='',count=0
   function Probe(){
     const ref=useRef<HTMLElement|null>(native)
-    const newest=useNewest('fixture-run',rows,{scroller:ref,matches:(row,run,id)=>row.run===run&&row.id===id})
+    const newest=useNewest('fixture-run',rows,{pinned:false,scroller:ref,matches:(row,run,id)=>row.run===run&&row.id===id})
     first=newest.shown[0]!.id;count=newest.shown.length
     return null
   }

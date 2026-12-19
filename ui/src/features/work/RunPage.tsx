@@ -206,7 +206,7 @@ function ExchangeSteps({ agentId, split, hue, question, waiting, idle }: Exchang
   const rows = useMemo(() => withRuns(items, runs, itemTime), [items, runs])
   // A long run draws only its newest steps, with a row above them for the ones before (newest.ts). Once every step held
   // is drawn, the row reads older ones, and the step being read stays where it was when they come.
-  const newest = useNewest(agentId, rows, { scroller: scroll.scroller, matches: (row, run, id) => run === job && 'entries' in row && row.entries.some(entry => nativeEntryMatches(run, entry, id)) })
+  const newest = useNewest(agentId, rows, { pinned: scroll.pinned, scroller: scroll.scroller, matches: (row, run, id) => run === job && 'entries' in row && row.entries.some(entry => nativeEntryMatches(run, entry, id)) })
   const earlier = earlierRow(newest.earlier, { more: older.more, loading: older.loading, mayHaveOlder: job !== null && mayHaveOlder(activity?.entries) })
   const holdPlace = useReadingPlace(scroll.scroller, older.steps)
   const showEarlier = () => {

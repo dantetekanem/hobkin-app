@@ -1,6 +1,7 @@
 import type { Gloss, Played } from '#shared/protocol/replies.ts'
 import { runCommand } from '@/lib/host/client.ts'
 import { RESTART_NEEDED } from '@/lib/host/refusal.ts'
+import { windowUpdates } from '@/lib/window-updates.ts'
 
 /**
  * Playback state and controls for reply glosses (_specs/093-reply-glosses).
@@ -24,7 +25,8 @@ export type Sound = 'still' | 'loading' | 'playing'
 interface Playing {
   key: string
   phase: 'loading' | 'playing'
-  mode: 'host' | 'web'
+  mode: 'host' | 'recording' | 'web'
+  release?: () => void
   source: AudioBufferSourceNode | null
   timer: ReturnType<typeof setTimeout> | null
 }
@@ -105,6 +107,7 @@ function stopLocal(): Playing | null {
     current.timer = null
   }
   stopSource(current.source)
+  current.release?.()
   notifyPlayback()
   return current
 }
@@ -112,9 +115,8 @@ function stopLocal(): Playing | null {
 /** Stops what plays, if anything, including native host playback. */
 export function stopPlaying(): void {
   const current = stopLocal()
-  if (current?.mode === 'host') {
-    void runCommand('replies.stop').catch(() => {})
-  }
+  if (current?.mode === 'host') void runCommand('replies.stop').catch(() => {})
+  if (current?.mode === 'recording') void runCommand('voice.stopPlayback').catch(() => {})
 }
 
 function isUnsupportedPlayCommand(error: unknown): boolean {
@@ -165,10 +167,12 @@ export async function playGloss(gloss: Gloss): Promise<void> {
   notifyPlayback()
 
   const args = { by: gloss.by, text: gloss.shown, ...(gloss.lang ? { lang: gloss.lang } : {}) }
-  let tryWebAudio = false
+  return playNative(current, () => runCommand('replies.play', args), () => soundOf(gloss))
+}
 
+async function playNative(current: Playing, start: () => Promise<Played>, fallback: () => Promise<ArrayBuffer>) {
   try {
-    const result: unknown = await runCommand('replies.play', args)
+    const result: unknown = await start()
     if (playing !== current) return
     if (isPlayedResult(result) && result.played) {
       if (result.durationMs <= 0) {
@@ -182,31 +186,43 @@ export async function playGloss(gloss: Gloss): Promise<void> {
       }, result.durationMs + NATIVE_TAIL_MS)
       return
     }
-    tryWebAudio = true
   } catch (error) {
     if (playing !== current) return
-    if (isUnsupportedPlayCommand(error)) {
-      tryWebAudio = true
-    } else {
+    if (!isUnsupportedPlayCommand(error)) {
       stopLocal()
       throw error
     }
   }
 
-  if (!tryWebAudio || playing !== current) return
   current.mode = 'web'
+  return playWeb(current, fallback)
+}
 
+/** The player owns the update hold and the Stop action, never the mounted message row. */
+export async function playRecording(key: string, load: () => Promise<ArrayBuffer>, native?: (current: () => boolean) => Promise<Played>): Promise<void> {
+  const release = windowUpdates.hold()
+  // A new draft can spend time transferring before it reaches the native player.
+  stopPlaying()
+  const current: Playing = { key, phase: 'loading', mode: native ? 'recording' : 'web', source: null, timer: null, release }
+  playing = current
+  notifyPlayback()
+  if (native) return playNative(current, () => native(() => playing === current), load)
+  return playWeb(current, load)
+}
+
+async function playWeb(current: Playing, load: () => Promise<ArrayBuffer>): Promise<void> {
   try {
     const context = audioContext()
     await resumeBriefly(context)
     if (playing !== current) return
-    const bytes = await soundOf(gloss)
+    const bytes = await load()
     if (playing !== current) return
     // Decoding takes the bytes it is given, so it gets a copy and the kept sound stays whole.
     const decoded = await context.decodeAudioData(bytes.slice(0))
     if (playing !== current) return
     await resumeBriefly(context)
     if (playing !== current) return
+    if (context.state !== 'running') throw new Error('Audio output is suspended. Press Play to retry.')
     const source = context.createBufferSource()
     source.buffer = decoded
     source.connect(context.destination)
@@ -215,6 +231,10 @@ export async function playGloss(gloss: Gloss): Promise<void> {
       if (playing === current) stopLocal()
     }
     source.start()
+    if (current.release && Number.isFinite(decoded.duration)) {
+      // An interrupted WebKit context may never emit ended. Do not block a pending reload forever.
+      current.timer = setTimeout(() => { if (playing === current) stopLocal() }, decoded.duration * 1000 + 1500)
+    }
     if (playing === current) {
       current.phase = 'playing'
       notifyPlayback()

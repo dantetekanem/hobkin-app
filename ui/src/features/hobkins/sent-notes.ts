@@ -83,6 +83,7 @@ const receipts = () => hostStore.getState().snapshot.steeringReceipts
 
 /** hobkin answered for a message: it is the hobkin's note from now on. */
 function add(id: string, note: SentNote): void {
+  if (note.noteId && keeper.takenBack.has(note.noteId)) return
   const { sent } = keeper.notes
   // A read can bring hobkin's copy back before the say answers: this window's own, with its images, takes its place.
   const isHobkinsCopy = (each: SentNote) => note.noteId !== undefined && each.noteId === note.noteId
@@ -130,7 +131,7 @@ export function useConfirmation(home: string | null, id: string): UnconfirmedNot
 }
 
 /** Notes the user took back into the box leave the page, and stay off it. */
-function drop(id: string, noteIds: readonly string[]): void {
+export function drop(id: string, noteIds: readonly string[]): void {
   if (!noteIds.length) return
 
   for (const noteId of noteIds) keeper.takenBack.add(noteId)

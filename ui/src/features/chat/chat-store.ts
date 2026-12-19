@@ -209,7 +209,7 @@ async function sendWith(message: string | undefined, during: SendDuring | undefi
   }
   let deliveredText = sentText
   const delivery = recording
-    ? sendAudioMessage(recording.pcm, sentText, text => {
+    ? sendAudioMessage(recording.clips, sentText, text => {
         deliveredText = text
         return runCommand('conversation.send', { ...args, text })
       })

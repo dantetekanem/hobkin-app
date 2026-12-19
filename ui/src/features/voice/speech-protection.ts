@@ -7,7 +7,7 @@ export interface SpeechProtection {
   close(): void
 }
 
-/** Keep the window first; wait for admission from both processes before opening the mic. */
+/** Pin the window synchronously. Local notes may buffer provisional frames during native admission. */
 export function protectSpeech(): SpeechProtection {
   const releaseWindow = windowUpdates.hold()
   if (!inMacWindow()) return { ready: Promise.resolve(), close: releaseWindow }

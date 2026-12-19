@@ -6,30 +6,42 @@
 class HobkinVoiceCaptureProcessor extends AudioWorkletProcessor {
   constructor(options) {
     super()
-    this.targetRate = (options && options.processorOptions && options.processorOptions.targetRate) || 16000
+    const settings = options?.processorOptions ?? {}
+    this.targetRate = settings.targetRate || 16000
     this.chunkSamples = 640 // 40ms at 16kHz
-    this.out = new Int16Array(this.chunkSamples)
-    this.outIndex = 0
-    this.phase = 0
-    this.lastSample = 0
-    this.hasLastSample = false
-    this.paused = false
-    this.port.onmessage = (event) => {
-      if (event.data && typeof event.data.paused === 'boolean') {
-        this.paused = event.data.paused
-        this.outIndex = 0
-        this.phase = 0
-        this.lastSample = 0
-        this.hasLastSample = false
+    this.rawStandby = settings.rawStandby === true
+    this.notifyReady = this.rawStandby
+    this.generation = settings.generation ?? 0
+    this.reset(settings.recording === false)
+    this.port.onmessage = ({ data }) => {
+      if (data?.type === 'raw-take') {
+        this.generation = data.generation
+        this.reset(!data.recording)
+      } else if (typeof data?.paused === 'boolean') {
+        this.reset(data.paused)
       }
     }
   }
 
+  reset(paused) {
+    this.paused = paused
+    this.out = paused ? null : new Int16Array(this.chunkSamples)
+    this.outIndex = 0
+    this.phase = 0
+    this.lastSample = 0
+    this.hasLastSample = false
+  }
+
   process(inputs) {
-    if (this.paused) return true
+    if (this.paused && !this.notifyReady) return true
     const input = inputs[0]
     if (!input || !input[0] || input[0].length === 0) return true
     const channel = input[0]
+    if (this.notifyReady && channel.some(sample => sample !== 0)) {
+      this.notifyReady = false
+      this.port.postMessage({ type: 'ready' })
+    }
+    if (this.paused) return true
     const ratio = sampleRate / this.targetRate
 
     if (ratio <= 1.0001 && ratio >= 0.9999) {
@@ -80,8 +92,9 @@ class HobkinVoiceCaptureProcessor extends AudioWorkletProcessor {
     const clamped = sample < -1 ? -1 : sample > 1 ? 1 : sample
     this.out[this.outIndex++] = clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767)
     if (this.outIndex >= this.chunkSamples) {
-      const transfer = this.out
-      this.port.postMessage(transfer.buffer, [transfer.buffer])
+      const pcm = this.out.buffer
+      const message = this.rawStandby || this.generation > 0 ? { type: 'pcm', generation: this.generation, pcm } : pcm
+      this.port.postMessage(message, [pcm])
       this.out = new Int16Array(this.chunkSamples)
       this.outIndex = 0
     }

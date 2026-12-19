@@ -1,6 +1,6 @@
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { create, type StoreApi, type UseBoundStore } from 'zustand'
-import { composerKey } from './composer-keys.ts'
+import { composerKey, type ComposerKeyContext } from './composer-keys.ts'
 import { editorEnter, type Attachment, type KeptDraft } from './draft.ts'
 
 /**
@@ -112,18 +112,27 @@ export function promptPress({ chatOpen, agentOpen, typingTo }: { chatOpen: boole
   return { do: 'open-agent', agent: typingTo }
 }
 
-/**
- * A modified Enter in the editor opened on an agent's box: the box's own keys (`composerKey`), with Command+Enter for the
- * box's Enter, since Enter adds a line here. Command+Enter steers the turn in flight, Option+Enter waits for it, Control+Enter
- * stops it and sends now, and with no turn running each sends. Shift+Control+Enter starts a durable hobkin, as in the main chat's.
- */
-export function agentEditorEnter(press: EnterPress, { turnRunning, canSend }: { turnRunning: boolean; canSend: boolean }): PromptEnter | null {
+type EditorSendContext = Pick<ComposerKeyContext, 'turnRunning' | 'canSend'>
+
+/** Command+Enter uses the message box's force-send shortcut; Control+Enter still sends normally in this editor. */
+export function chatEditorEnter(press: EnterPress, context: EditorSendContext): PromptEnter | null {
+  return (press.meta ? editorSendKey(press, context) : null) ?? editorEnter(press)
+}
+
+/** The agent's box shortcuts, except Enter adds a line and Shift+Control+Enter starts a durable hobkin. */
+export function agentEditorEnter(press: EnterPress, context: EditorSendContext): PromptEnter | null {
   if (editorEnter(press) === 'durable') return 'durable'
   if (!press.meta && !press.ctrl && !press.alt) return null
 
-  const pressInBox = press.meta ? { key: 'Enter' } : { key: 'Enter', ctrl: press.ctrl, alt: press.alt, shift: press.shift }
+  const action = editorSendKey(press, context)
+  if (action !== null || !press.meta) return action
+  // Other Command chords still send normally.
+  return context.canSend ? 'send' : 'nothing'
+}
+
+function editorSendKey(press: EnterPress, { turnRunning, canSend }: EditorSendContext): PromptEnter | null {
   // Continuing a stopped turn and taking back what waits stay the box's own keys, so the editor asks for neither.
-  const action = composerKey(pressInBox, {
+  const action = composerKey({ key: 'Enter', ...press }, {
     turnRunning,
     canSend,
     empty: false,

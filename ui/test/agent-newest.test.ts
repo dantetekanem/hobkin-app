@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { drawMore, drawToCome, earlierRow, earlierWords, NEWEST_STEPS, newestOf, withEarlier } from '../src/features/agent-activity/newest.ts'
+import { createElement, useState } from 'react'
+import { mountCounting } from './render-count.ts'
+import { drawMore, drawToCome, earlierRow, earlierWords, NEWEST_STEPS, newestOf, useNewest, withEarlier } from '../src/features/agent-activity/newest.ts'
 import { readFrom } from '../src/features/agent-activity/reading-place.ts'
 
 const steps = (count: number) => Array.from({ length: count }, (_, index) => `step ${index}`)
@@ -40,7 +42,36 @@ test('a new step keeps the newest forty drawn: the oldest drawn one moves above 
   assert.equal(after.earlier, before.earlier + 1)
 })
 
-test('held transcript display follows every bounded WorkMacNewest trace', () => {
+test('while reading, appends keep the same rows above the reader even when the feed rolls over', async () => {
+  const rows = (start: number, end: number) => Array.from({ length: end - start }, (_, i) => ({ key: String(i + start) }))
+  let update!: (state: { pinned: boolean; start: number; end: number }) => void
+  let page!: ReturnType<typeof useNewest<{ key: string }>>
+  function Transcript() {
+    const [{ pinned, start, end }, set] = useState({ pinned: true, start: 0, end: 100 })
+    update = set
+    page = useNewest('run', rows(start, end), { pinned, scroller: { current: null }, matches: () => false })
+    return null
+  }
+  const view = await mountCounting(() => createElement(Transcript))
+  try {
+    assert.deepEqual(page.shown, rows(60, 100))
+    await view.change(() => update({ pinned: false, start: 0, end: 101 }))
+    assert.deepEqual(page.shown, rows(60, 101), 'the first append and reading up can share a render')
+    await view.change(() => update({ pinned: false, start: 0, end: 99 }))
+    assert.deepEqual(page.shown, rows(60, 99), 'a shorter saved reply must not insert older rows above the reader')
+    await view.change(() => update({ pinned: false, start: 2, end: 103 }))
+    assert.deepEqual(page.shown, rows(60, 103), 'the host dropped two older rows')
+    await view.change(() => update({ pinned: false, start: 2, end: 150 }))
+    assert.deepEqual(page.shown, rows(60, 150), 'new replies still render below the reading position')
+    await view.change(() => update({ pinned: true, start: 2, end: 150 }))
+    assert.deepEqual(page.shown, rows(110, 150), 'Newest releases temporary rows')
+    await view.change(() => update({ pinned: false, start: 2, end: 151 }))
+    await view.change(page.more)
+    assert.deepEqual(page.shown, rows(70, 151), 'Show more uses the actual start of the page')
+  } finally { await view.unmount() }
+})
+
+test('a pinned transcript follows the bounded WorkMacNewest append and expand traces', () => {
   const start = { total: 41, drawn: 40 }
   const checkTraces = (expand: typeof drawMore) => {
     const seen = new Set<string>()

@@ -82,6 +82,7 @@ interface PageHeaderProps {
   status?: string | null
   /** How full its context is, shown left of End (`083-context-meter`). Nothing shows without one. */
   context?: AgentContext | null
+  conversationControl?: ReactNode
 }
 
 /**
@@ -91,7 +92,7 @@ interface PageHeaderProps {
  * Its top leaves room for the floating menu above it. In the split the menu is over the canvas and the page is where the
  * chat is, so it leaves room for the window's own buttons and a drag strip instead.
  */
-export function PageHeader({ agentId, split, face, title, rename, agent, externalWorker, end, status = null, context = null }: PageHeaderProps) {
+export function PageHeader({ agentId, split, face, title, rename, agent, externalWorker, end, status = null, context = null, conversationControl }: PageHeaderProps) {
   const still = useStill()
   // A page sharing the screen starts its header where its place on it leaves room (`091-agents-in-a-grid`).
   const pane = usePane()
@@ -259,6 +260,7 @@ export function PageHeader({ agentId, split, face, title, rename, agent, externa
             <span className="@max-[420px]:hidden">{pane.canvas.kind === 'drawing' ? 'Canvas' : 'Browser'}</span>
           </button>
         ) : null}
+        {conversationControl}
         {pane ? (
           // Separate, beside End: this page leaves the screen and the others stay. Control+Z presses it for the open one.
           <Button

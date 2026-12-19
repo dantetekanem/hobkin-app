@@ -5,37 +5,36 @@ import { followAfter, goesToEnd, START, type FollowEvent } from '../src/features
 /** The actions of _specs/tla/ChatFollow.tla. */
 type Action = 'ReadUp' | 'ReadDown' | 'KeyDown' | 'Jump' | 'Unfold' | 'Settle' | 'Grow' | 'Resize' | 'Drift' | 'Press' | 'Release'
 
-/** An event, the model action it is, and the choice the model leaves open: whether the end was reached, in reach, or rejoined. */
+/** An event, the model action it is, and whether the end was reached. */
 interface Step {
   event: FollowEvent
   action: Action
   reached?: boolean
-  rejoins?: boolean
 }
 
 const scroll = (top: number, scrollHeight: number, clientHeight = 600): FollowEvent => ({ type: 'scroll', top, scrollHeight, clientHeight })
-const resize = (top: number, scrollHeight: number, clientHeight: number, grew: boolean): FollowEvent => ({ type: 'resize', top, scrollHeight, clientHeight, grew })
+const resize = (top: number, scrollHeight: number, clientHeight: number): FollowEvent => ({ type: 'resize', top, scrollHeight, clientHeight })
 
 // Where the window moves the view itself (a jump, a step that follows), the scroll it makes comes next, as it does live.
 const trace: Step[] = [
   { event: { type: 'unfold' }, action: 'Unfold' },
-  { event: resize(1400, 2000, 560, false), action: 'Resize', rejoins: false },
+  { event: resize(1400, 2000, 560), action: 'Resize' },
   { event: { type: 'settle', top: 100, scrollHeight: 800, clientHeight: 600 }, action: 'Settle', reached: false },
   { event: scroll(90, 790), action: 'Drift' },
   { event: { type: 'jump' }, action: 'Jump' },
   { event: scroll(1400, 2000), action: 'ReadDown', reached: true },
   { event: scroll(1376, 2000), action: 'Drift' },
   { event: scroll(1400, 2000), action: 'ReadDown', reached: true },
-  { event: resize(1400, 2100, 600, true), action: 'Grow' },
+  { event: resize(1400, 2100, 600), action: 'Grow' },
   { event: scroll(1500, 2100), action: 'ReadDown', reached: true },
   { event: { type: 'wheel', deltaY: -10, top: 1500 }, action: 'ReadUp' },
   { event: scroll(1490, 2100), action: 'ReadUp' },
-  { event: resize(1490, 2100, 560, false), action: 'Resize', rejoins: true },
+  { event: resize(1490, 2100, 560), action: 'Resize' },
   { event: scroll(1540, 2100, 560), action: 'ReadDown', reached: true },
   { event: { type: 'press' }, action: 'Press' },
   { event: scroll(1200, 2100, 560), action: 'ReadUp' },
   { event: { type: 'release' }, action: 'Release' },
-  { event: resize(1200, 2100, 600, false), action: 'Resize', rejoins: false },
+  { event: resize(1200, 2100, 600), action: 'Resize' },
   { event: scroll(1452, 2100), action: 'ReadDown', reached: true },
   { event: { type: 'key', key: 'PageUp' }, action: 'ReadUp' },
   { event: { type: 'key', key: 'ArrowDown' }, action: 'KeyDown' },
@@ -47,12 +46,11 @@ const trace: Step[] = [
 function expectations(): boolean[] {
   let following = true
   let pressed = false
-  return trace.map(({ action, reached, rejoins }) => {
+  return trace.map(({ action, reached }) => {
     if (action === 'ReadUp' || action === 'Unfold') following = false
     else if (action === 'Jump' || action === 'KeyDown') following = true
     else if (action === 'ReadDown') following ||= reached!
     else if (action === 'Settle') following = reached!
-    else if (action === 'Resize') following ||= rejoins!
     else if (action === 'Drift') following &&= !pressed
     if (action === 'Press') pressed = true
     if (action === 'Release' || action === 'Jump') pressed = false

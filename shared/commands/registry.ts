@@ -154,11 +154,15 @@ export interface StopExecutionReceipt {
     cleanupScope: 'captured-rpc-children' | 'none'
     detachedCleanup: 'unknown'
   }
-  queueRecovery: { status: 'confirmed'; unsent: string[]; alreadyReturned?: boolean } | { status: 'unknown' } | { status: 'not-attempted' }
+  queueRecovery: { status: 'confirmed'; unsent: string[]; noteIds?: string[]; alreadyReturned?: boolean } | { status: 'unknown' } | { status: 'not-attempted' }
   message?: string
 }
 
 const nothing = Type.Object({}, { additionalProperties: false })
+const audioId = Type.String({ pattern: `^${AUDIO_NOTE_ID}$` })
+const audioData = Type.String({ minLength: 4, maxLength: AUDIO_NOTE_BASE64_LIMIT })
+const savedClip = Type.Object({ id: audioId, side: Type.Union([Type.Literal('input'), Type.Literal('reply')]) }, { additionalProperties: false })
+const audioPartCount = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })
 const poolMachineName = Type.String({ pattern: '^[a-z0-9][a-z0-9-]{0,31}$' })
 const poolTarget = Type.Object({
   name: poolMachineName,
@@ -688,17 +692,40 @@ export const COMMANDS = {
   'voice.saveRecording': {
     description: 'Save a private WAV and measure its signal on this device.',
     runs: 'host',
-    args: Type.Object({
-      data: Type.String({ minLength: 4, maxLength: AUDIO_NOTE_BASE64_LIMIT }),
-    }, { additionalProperties: false }),
+    args: Type.Object({ data: audioData }, { additionalProperties: false }),
+  },
+  'voice.appendRecording': {
+    description: 'Append an ordered PCM chunk to a private local recording.',
+    runs: 'host',
+    args: Type.Object({ id: audioId, index: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }), data: audioData }, { additionalProperties: false }),
+  },
+  'voice.discardRecording': {
+    description: 'Discard an unfinished local transfer.',
+    runs: 'host',
+    args: Type.Object({ id: audioId }, { additionalProperties: false }),
+  },
+  'voice.finishRecording': {
+    description: 'Save the complete local WAV for a chat attachment.',
+    runs: 'host',
+    args: Type.Object({ id: audioId, count: audioPartCount }, { additionalProperties: false }),
+  },
+  'voice.playRecording': {
+    description: 'Play a private recording through the Mac speaker.',
+    runs: 'host',
+    args: Type.Object({ clip: Type.Union([
+      savedClip,
+      Type.Object({ data: audioData }, { additionalProperties: false }),
+      Type.Object({ upload: audioId, count: audioPartCount }, { additionalProperties: false }),
+    ]) }, { additionalProperties: false }),
+  },
+  'voice.stopPlayback': {
+    description: 'Stop local audio note playback, including a pending start.',
+    runs: 'host', args: nothing,
   },
   'voice.audioClip': {
     description: 'Read one locally saved audio note or its spoken reply for playback.',
     runs: 'host',
-    args: Type.Object({
-      id: Type.String({ pattern: `^${AUDIO_NOTE_ID}$` }),
-      side: oneOf(['input', 'reply']),
-    }, { additionalProperties: false }),
+    args: savedClip,
   },
   'voice.transcripts': {
     description: 'List recent saved Voice Mode session transcripts from voice-sessions for bug analysis.',
@@ -2347,6 +2374,11 @@ export interface CommandResults {
   'voice.read': VoiceConfigView
   'voice.save': VoiceConfigView
   'voice.saveRecording': AudioNoteResult
+  'voice.appendRecording': { ok: true }
+  'voice.discardRecording': { ok: true }
+  'voice.finishRecording': AudioNoteResult
+  'voice.playRecording': Played
+  'voice.stopPlayback': { stopped: boolean }
   'voice.audioClip': string
   'voice.transcripts': VoiceTranscriptList
   'voice.transcript': VoiceTranscriptDetail | null

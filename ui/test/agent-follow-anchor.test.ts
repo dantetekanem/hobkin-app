@@ -66,19 +66,19 @@ test('it opens at the newest step and follows the steps as they arrive', () => {
 const writing = () => ({ dataset: { step: 'says', stepRun: 'run1', stepKey: 'message' }, offsetTop: 2000 })
 const answer = (run = 'run1') => ({ dataset: { step: 'says', agentAnswerRun: run }, offsetTop: 2000 })
 
-test('a long conclusion delivered at once opens below the top fade, not at its last paragraph', () => {
-  const { box, list, follow, pins, asked } = transcript(2000, 600)
+test('a long answer delivered at once follows the bottom just like a short one', () => {
+  const { box, list, follow, end, asked } = transcript(2000, 600)
   list.lastElementChild = answer()
   box.scrollHeight = 3400
   asked.length = 0
   resized(list)
-  assert.equal(box.scrollTop, 1980)
+  assert.equal(box.scrollTop, end())
   assert.deepEqual(asked, ['auto'])
-  assert.equal(pins.at(-1), false, 'Newest message is available')
+  assert.equal(follow.following, true)
   follow.dispose()
 })
 
-test('streaming follows short text, then keeps its opening through layout and the saved answer', () => {
+test('streaming past a screenful and swapping in the saved answer keep following the bottom', () => {
   const { box, list, follow, end } = transcript(2000, 600)
   list.lastElementChild = writing()
   box.scrollHeight = 2300
@@ -88,43 +88,64 @@ test('streaming follows short text, then keeps its opening through layout and th
   box.scrollHeight = 2600
   resized(list)
   follow.onScroll()
-  resized(box) // Still within the normal 48px rejoin distance.
-  assert.equal(box.scrollTop, 1980)
-  assert.equal(follow.following, false)
+  assert.equal(box.scrollTop, end())
+  assert.equal(follow.following, true)
   box.scrollHeight = 3500
   resized(list)
-  assert.equal(box.scrollTop, 1980)
+  assert.equal(box.scrollTop, end())
   list.lastElementChild = { ...answer(), offsetTop: 2100 }
   box.scrollHeight += 100
   resized(list)
-  assert.equal(box.scrollTop, 2080, 'earlier steps changed height at completion')
-  box.scrollBy({ top: 150 })
-  follow.onScroll()
-  box.scrollHeight += 90
-  resized(list)
-  assert.equal(box.scrollTop, 2230, 'reading further down takes precedence')
+  assert.equal(box.scrollTop, end(), 'earlier steps changed height at completion')
+  assert.equal(follow.following, true)
   follow.dispose()
 })
 
-test('Newest message follows the rest of this reply, but the next long answer starts at the top', () => {
-  const { box, list, follow, end } = transcript(2000, 600)
+test('reading up leaves live and saved text free to grow; Newest resumes for subsequent replies', () => {
+  const { box, list, follow, end, asked, pins } = transcript(2000, 600)
   list.lastElementChild = writing()
+  box.scrollHeight = 2300
+  resized(list)
+  box.dispatchEvent(Object.assign(new Event('wheel'), { deltaY: -120 }))
+  box.scrollTop -= 120
+  follow.onScroll()
+  const reading = box.scrollTop
+  asked.length = 0
   box.scrollHeight = 3100
   resized(list)
+  list.lastElementChild = answer()
+  box.scrollHeight += 100
+  resized(list)
+  assert.equal(box.scrollTop, reading)
+  assert.deepEqual(asked, [])
+  assert.equal(pins.at(-1), false)
   follow.jumpToLatest()
   assert.equal(box.scrollTop, end())
-  list.lastElementChild = answer()
-  box.scrollHeight += 200
-  resized(list)
-  assert.equal(box.scrollTop, end())
-  list.lastElementChild = { ...answer('run2'), offsetTop: 3500 }
+  assert.equal(pins.at(-1), true)
+  list.lastElementChild = { ...answer('run2'), offsetTop: 3200 }
   box.scrollHeight = 4700
   resized(list)
-  assert.equal(box.scrollTop, 3480)
+  assert.equal(box.scrollTop, end())
+  assert.equal(follow.following, true)
   follow.dispose()
 })
 
-test('history, tall tool output and a reader already up the page are not new reply targets', () => {
+test('a growing reply does not undo a drag before its scroll event arrives', () => {
+  const { box, list, follow, asked } = transcript(2000, 600)
+  box.dispatchEvent(new Event('pointerdown'))
+  box.scrollTop = 1100
+  asked.length = 0
+  list.lastElementChild = writing()
+  box.scrollHeight += 200
+  resized(list)
+  follow.onScroll()
+  assert.equal(box.scrollTop, 1100)
+  assert.deepEqual(asked, [])
+  assert.equal(follow.following, false)
+  follow.dispose()
+})
+
+test('history and tall tool output respect the current reading position', () => {
   const { box, list, follow, end } = transcript(3500, 600, undefined, answer())
   resized(list)
   assert.equal(box.scrollTop, end())
@@ -309,23 +330,41 @@ test('a step the keyboard moved onto stays in view while the transcript follows'
   follow.dispose()
 })
 
-test('a view at the end stays above the input as what is around it changes height, though a nudge up had stopped the following', () => {
-  const { box, list, follow, pins, end } = transcript(3000, 600)
+test('even just above the end, Newest stays visible and the reader stays put through resize and new messages', () => {
+  const { box, list, follow, pins, end, asked } = transcript(3000, 600)
   // A nudge up, less than a line: the following stops, and the newest line is still in view.
   box.dispatchEvent(Object.assign(new Event('wheel'), { deltaY: -10 }))
   box.scrollTop = end() - 10
   follow.onScroll()
   assert.equal(follow.following, false)
   // The thinking line comes over the input and the agents under it gain a row: the transcript's box is 80 px shorter.
+  const reading = box.scrollTop
+  asked.length = 0
   box.clientHeight = 520
   resized(box)
-  assert.equal(box.scrollTop, end(), 'the newest line stays just above the input')
-  assert.equal(follow.following, true)
-  assert.equal(pins.at(-1), true, 'the way back down is not offered')
-  // So the steps that come next are followed too.
   box.scrollHeight = 3200
   resized(list)
-  assert.equal(box.scrollTop, end())
+  assert.equal(follow.following, false)
+  assert.equal(pins.at(-1), false)
+  assert.equal(box.scrollTop, reading)
+  assert.deepEqual(asked, [])
+  follow.dispose()
+})
+
+test('settling a row cannot override a manual scroll before or after it was opened', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { box, list, follow } = transcript(2000, 600)
+  const toggle = () => list.dispatchEvent(new CustomEvent(UNFOLD, { detail: { closing: false } }))
+  toggle()
+  box.dispatchEvent(Object.assign(new Event('wheel'), { deltaY: -10 }))
+  box.scrollTop = 1390
+  follow.onScroll()
+  t.mock.timers.tick(400)
+  assert.equal(follow.following, false)
+  toggle()
+  t.mock.timers.tick(400)
+  assert.equal(follow.following, false)
+  assert.equal(box.scrollTop, 1390)
   follow.dispose()
 })
 

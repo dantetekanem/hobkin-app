@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.2 — 2026-12-19
+
+- Scroll up to read without losing your place as messages arrive. Choose Newest to follow the reply again.
+- Press ⌘Enter to interrupt a running turn and send your draft. Enter still steers. If you press Stop, you get unread messages back above your draft when the agent confirms they were still in its queue.
+- Record longer audio notes and attach multiple recordings to one message.
+- Move between review steps and files without redrawing the whole graph. With Learning on, you can use earlier project decisions to guide review questions. Each finding still needs evidence from the current change.
+
 ## 0.7.1 — 2026-12-18
 
 - Change Review starts with the PR or local change title and explains the problem before showing an example. Try different inputs, open the before and after code, and return without losing your selection.

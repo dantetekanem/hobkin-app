@@ -901,6 +901,7 @@ export class HobkinRunner {
       if (current?.harnessId !== bound.harnessId || current?.status !== 'running' || (bound.durableId ? current.hobkin?.id !== bound.durableId : current.hobkin)) throw staleChat();
     }
     if (current?.status !== 'running' || this.inboxes.get(run.id) !== inbox) throw notQueued('That check has finished.');
+    if (inbox.stopping) throw notQueued('This turn is stopping. Send the message again when it stops.');
     const key = JSON.stringify([run.id, noteId]);
     const text = noteId === undefined ? message : `[hobkin-note:${noteId}]\n${message}`;
     if (noteId !== undefined) {
@@ -916,7 +917,10 @@ export class HobkinRunner {
       this.pendingNotes.set(key, { runId: run.id, noteId, text, images: pictures?.length ?? 0, userNote });
     }
     try {
-      const sent = await send(text, pictures, queue ?? 'steer', ...(bound?.dispatchCheck ? [bound.check] : []));
+      const sending = send(text, pictures, queue ?? 'steer', ...(bound?.dispatchCheck ? [bound.check] : []));
+      const pending = this.pendingNotes.get(key);
+      if (pending) pending.sending = sending;
+      const sent = await sending;
       const disposition = sent?.disposition;
       if (disposition === 'handled') this.pendingNotes.delete(key);
       const status = disposition === 'started' || disposition === 'queued' ? 'queued' : disposition === 'handled' ? 'handled' : 'unconfirmed';
@@ -946,6 +950,32 @@ export class HobkinRunner {
       }
       throw error;
     }
+  }
+
+  // Stop owns only this inbox, not a later turn reusing its run id. Only the harness can say
+  // what it still held: a missing receipt alone is not evidence that the note went unread.
+  async recoverForStop(runId, inbox, current) {
+    const notes = new Map();
+    for (const [key, note] of this.pendingNotes) {
+      if (note.runId === runId) notes.set(note.text, { key, note });
+    }
+    if (!notes.size) return { status: 'not-attempted' };
+    await Promise.allSettled([...notes.values()].map(({ note }) => note.sending));
+    const send = await inbox.promise;
+    if (!current() || this.inboxes.get(runId) !== inbox) return { status: 'unknown' };
+    const queue = await send(undefined, undefined, 'take-back');
+    if (!current() || !Array.isArray(queue?.steering) || !Array.isArray(queue.followUp)) return { status: 'unknown' };
+
+    const unread = [...queue.steering, ...queue.followUp].filter(text => {
+      const held = notes.get(text);
+      if (!held || this.pendingNotes.get(held.key) !== held.note) return false;
+      notes.delete(text);
+      return true;
+    });
+    const takenBack = this.givenBack(runId, unread);
+    // Schedule the write before the cancellation transaction, without timing out a confirmed drain on disk I/O.
+    void this.keepNotes(runId, { takenBack });
+    return { status: 'confirmed', unsent: takenBack.map(note => note.text), noteIds: takenBack.map(note => note.noteId) };
   }
 
   /**

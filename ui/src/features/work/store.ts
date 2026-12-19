@@ -5,6 +5,11 @@ import { commandFor, executionKey, executionTargets, observeExecutionBoundary, r
 import type { StartupTarget, StartupForceReceipt, StopExecutionArgs, StopExecutionReceipt } from '#shared/commands/registry.ts'
 import { applySample } from './sample-actions.ts'
 import { sampleWork } from './sample.ts'
+import { hobkinAgentId } from '#shared/protocol/hobkins.ts'
+import { draftAfterStop } from '../chat/outbox.ts'
+import { drop as dropHobkinNotes } from '../hobkins/sent-notes.ts'
+import { useAgentThreads } from './agent-threads.ts'
+import { changeAgentDraft } from './use-agent-draft.ts'
 
 /**
  * The Work screen's own state: the sample for a window with no host, what is under way, and the last thing hobkin
@@ -189,6 +194,16 @@ export async function runExecution(target: ExecutionControl, mode: StopExecution
       throw Error('Stop receipt does not match this attempt.')
     }
     if (executions.get(key) !== token || !currentSource()) return
+
+    // The turn can disappear before Stop answers. Route by the original snapshot, never the selected pane.
+    const recovery = receipt.queueRecovery
+    if (target.kind === 'run' && recovery.status === 'confirmed' && !recovery.alreadyReturned && recovery.unsent.length) {
+      const durable = host.snapshot.hobkins?.find(row => row.run === target.runId)
+      const agent = durable ? hobkinAgentId(durable.id) : target.runId
+      changeAgentDraft(agent, draft => draftAfterStop(recovery.unsent, draft))
+      if (durable) dropHobkinNotes(durable.id, recovery.noteIds ?? [])
+      else useAgentThreads.getState().drop(agent, recovery.noteIds ?? [])
+    }
 
     if (latestExecution.get(executionKey(target)) === token) {
       useExecution.setState(state => ({

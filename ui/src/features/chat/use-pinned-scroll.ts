@@ -59,16 +59,8 @@ export function usePinnedScroll(): PinnedScroll {
     toEnd()
     // Every change in the content's height that no new message drew: a reply growing, an image that loaded, content that
     // shrank. And the conversation's own box changing height, as when the input under it grows or the window is resized.
-    // A view only nudged off the end rejoins it then, unless the content grew below it (`follow.ts`).
-    let height = list.offsetHeight
     const observer = new ResizeObserver(() => {
-      const grew = list.offsetHeight > height
-      height = list.offsetHeight
-      const was = follow.current.following
-      follow.current = followAfter(follow.current, { type: 'resize', top: element.scrollTop, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight, grew })
-      if (!follow.current.following) return
-      // A view that rejoins the end stops offering the way down. One held by a row it opened never offered it, so it does not flash.
-      if (!was) setPinned(true)
+      follow.current = followAfter(follow.current, { type: 'resize', top: element.scrollTop, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight })
       keepAtEnd()
     })
     observer.observe(list)
@@ -83,6 +75,7 @@ export function usePinnedScroll(): PinnedScroll {
     }
     const unfold = () => {
       follow.current = followAfter(follow.current, { type: 'unfold' })
+      if (!follow.current.held) return
       clearTimeout(settling)
       settling = setTimeout(settle, HOLD_MS)
     }
@@ -150,7 +143,7 @@ export function usePinnedScroll(): PinnedScroll {
   )
 
   const stick = useCallback(() => {
-    if (follow.current.following) toEnd()
+    if (follow.current.following && !follow.current.pressed) toEnd()
   }, [toEnd])
 
   return { scroller, content, pinned, jumpToLatest, stick, scrollByPage, onScroll }

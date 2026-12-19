@@ -9,7 +9,7 @@ const CLIENT = 600
 const scrolled = (top: number, height: number, keyboard = false): FollowEvent => ({ type: 'scroll', top, scrollHeight: height, clientHeight: CLIENT, keyboard })
 
 /** The conversation's box, or the content, changed size: the view is at `top` in content `height` high, in a box `client` high. */
-const resized = (top: number, height: number, { client = CLIENT, grew = false } = {}): FollowEvent => ({ type: 'resize', top, scrollHeight: height, clientHeight: client, grew })
+const resized = (top: number, height: number, { client = CLIENT } = {}): FollowEvent => ({ type: 'resize', top, scrollHeight: height, clientHeight: client })
 
 const run = (events: FollowEvent[], from: Follow = START) => events.reduce(followAfter, from)
 
@@ -78,14 +78,20 @@ test('a row opened in place holds the view where the user reads it, and follows 
   assert.equal(run([{ type: 'settle', top: 1400, scrollHeight: 2000, clientHeight: CLIENT }], held).following, true)
 })
 
-test('a nudge up within reach of the end rejoins it as the box around the conversation changes size, and new messages below leave it', () => {
+test('a settling row never takes over from a reader', () => {
+  const settle: FollowEvent = { type: 'settle', top: 1390, scrollHeight: 2000, clientHeight: CLIENT }
+  assert.equal(run([{ type: 'unfold' }, settle], nudged).following, false)
+  assert.equal(run([{ type: 'unfold' }, { type: 'wheel', deltaY: -10, top: 1400 }, settle], restingAtEnd).following, false)
+})
+
+test('a nudge up stays unpinned through layout changes and new messages', () => {
   assert.equal(nudged.following, false)
   // The input grows by a line, or the line over it comes: the conversation's box is 40 px shorter.
-  assert.equal(run([resized(1390, 2000, { client: 560 })], nudged).following, true)
+  assert.equal(run([resized(1390, 2000, { client: 560 })], nudged).following, false)
   // Content above it shrank, as a reply replaced by its stored copy.
-  assert.equal(run([resized(1340, 1950)], nudged).following, true)
+  assert.equal(run([resized(1340, 1950)], nudged).following, false)
   // A new message below it leaves it where it is.
-  assert.equal(run([resized(1390, 2100, { grew: true })], nudged).following, false)
+  assert.equal(run([resized(1390, 2100)], nudged).following, false)
   // Read up past reach of the end, the box changing leaves it where it is.
   assert.equal(run([resized(1200, 2000, { client: 560 })], readUp).following, false)
   // A row the user opened holds it, and so does a press.

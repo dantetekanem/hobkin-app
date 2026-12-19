@@ -5,7 +5,8 @@ import { useShallow } from 'zustand/react/shallow'
 import { useView } from '@/app/view-store.ts'
 import { DictationButton, DictationStatus, useDictating } from '@/features/voice/DictationButton.tsx'
 import { AudioNoteDraft } from '@/features/voice/AudioNoteDraft.tsx'
-import { useAudioNote } from '@/features/voice/audio-note.ts'
+import { enterAudioConversation, useAudioNote } from '@/features/voice/audio-note.ts'
+import { inMacWindow } from '@/lib/native.ts'
 import { splitAudioNote } from '#shared/protocol/audio-note.ts'
 import { ScreenCaptureChips } from '@/features/voice/ScreenCaptureChips.tsx'
 import { screenCapturesOf, useScreenCaptures } from '@/features/voice/screen-capture.ts'
@@ -324,7 +325,11 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
                   onKeyDown={onKeyDown}
                   onPaste={onPaste}
                   onFocus={() => useView.getState().closeAgentCanvas()}
-                  onPointerDown={() => useView.getState().closeAgentCanvas()}
+                  onPointerDown={event => {
+                    useView.getState().closeAgentCanvas()
+                    // The main composer is permanently mounted, so only an actual entry warms it.
+                    if (ready && event.nativeEvent.isTrusted && inMacWindow()) enterAudioConversation('main')
+                  }}
                   rows={1}
                   // Not `disabled`: the input is home for the keyboard, so it keeps the focus even when nothing can be sent.
                   readOnly={!writable}

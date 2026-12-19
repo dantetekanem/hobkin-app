@@ -1670,6 +1670,74 @@ test("a waiting hobkin's page on screen starts its Pi process after a restart, a
   assert.equal(processes.length, 1);
 });
 
+test('Stop returns only unread user notes from the captured turn before aborting it', async t => {
+  const h = fixture(t);
+  const fake = fakeTurns({ midTurn: false });
+  const app = await h.openApp({ runHarness: fake.runHarness });
+  t.after(() => app.close());
+  const { id, run } = await app.hobkins.start({ text: 'Plan the week.', cwd: h.folder, engine: { kind: 'tier', tier: 'mid' } });
+  const turn = await fake.nth(0);
+  const heard = [];
+  let drains = 0;
+  turn.options.onReady(async (message, images, how) => {
+    if (how === 'take-back') {
+      assert.equal(turn.request.signal.aborted, false);
+      drains++;
+      return { steering: [heard[0], 'scheduled wake', heard[1]], followUp: [heard[2]] };
+    }
+    heard.push(message);
+    return { disposition: 'queued' };
+  });
+  const [read, steer, follow] = [1, 2, 3].map(n => `00000000-0000-4000-8000-00000000000${n}`);
+  await app.hobkins.say(id, { noteId: read, text: 'Same words' });
+  turn.options.onEvent({ type: 'message_end', message: { role: 'user', content: heard[0] } });
+  await app.hobkins.say(id, { noteId: steer, text: 'Same words' });
+  await app.hobkins.say(id, { noteId: follow, text: 'Then sum up', queue: 'follow-up' });
+  const target = app.stopControls().targets.find(row => row.runId === run);
+  const stop = { ...target, mode: 'stop', attemptId: 'fixture' };
+  await assert.rejects(app.stopExecution({ ...stop, generation: 'old' }), /stale/i);
+  assert.equal(drains, 0);
+  const receipt = await app.stopExecution(stop);
+  assert.equal(receipt.stop.status, 'confirmed');
+  assert.deepEqual(receipt.queueRecovery, { status: 'confirmed', unsent: ['Same words', 'Then sum up'], noteIds: [steer, follow] });
+  assert.equal(drains, 1);
+  assert.deepEqual((await app.hobkins.read(id)).turns[0].notes.map(note => note.noteId), [read]);
+  await waitingNow(app, id);
+});
+
+test('Stop waits for the send in flight, but an unavailable queue cannot prevent cancellation or invent a draft', async t => {
+  const h = fixture(t);
+  const fake = fakeTurns({ midTurn: false });
+  const app = await h.openApp({ runHarness: fake.runHarness });
+  t.after(() => app.close());
+  const { id, run } = await app.hobkins.start({ text: 'Plan.', cwd: h.folder, engine: { kind: 'tier', tier: 'mid' } });
+  const turn = await fake.nth(0);
+  const started = Promise.withResolvers(), sending = Promise.withResolvers();
+  let drains = 0;
+  turn.options.onReady(async (message, images, how) => {
+    if (how === 'take-back') {
+      drains++;
+      throw Error('No queue reply.');
+    }
+    started.resolve();
+    return sending.promise;
+  });
+  const noteId = '00000000-0000-4000-8000-000000000004';
+  const sent = app.hobkins.say(id, { noteId, text: 'First' });
+  await started.promise;
+  const target = app.stopControls().targets.find(row => row.runId === run);
+  const stop = app.stopExecution({ ...target, mode: 'stop', attemptId: 'fixture' });
+  await assert.rejects(app.hobkins.say(id, { text: 'Too late' }), /stopping/);
+  assert.equal(drains, 0);
+  sending.resolve({ disposition: 'queued' });
+  await sent;
+  const receipt = await stop;
+  assert.equal(drains, 1);
+  assert.equal(receipt.stop.status, 'confirmed');
+  assert.deepEqual(receipt.queueRecovery, { status: 'unknown' });
+  assert.deepEqual((await app.hobkins.read(id)).turns[0].notes.map(note => note.noteId), [noteId]);
+});
+
 test("a working hobkin takes the user's message as Pi's keys queue it, and gives back what waits for its turn", async t => {
   const h = fixture(t);
   const heard = [];

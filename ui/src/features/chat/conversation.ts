@@ -1,4 +1,4 @@
-import { splitAudioNote } from '#shared/protocol/audio-note.ts'
+import { splitAudioNotes, type AudioNoteAttachment } from '#shared/protocol/audio-note.ts'
 import { readMemoryNote, type MemoryNote } from '#shared/protocol/memory.ts'
 import { shellFields, type ChatMessage, type NoticeTone, type ShellFields } from '#shared/protocol/snapshot.ts'
 import { replyText, storedBesideLive, type LiveReply, type LiveTurn } from '../../lib/host/live.ts'
@@ -19,8 +19,7 @@ export interface MessageEntry {
   about?: string
   images?: number
   screenCaptureFrames?: number
-  audioNote?: string
-  hasReply?: boolean
+  audioNotes?: AudioNoteAttachment[]
   /** `writing`: the reply is still arriving. `queued`: sent, and hobkin has not taken it yet. */
   state?: 'writing' | 'queued'
 }
@@ -122,10 +121,10 @@ function dayLabels(today: string, timeZone?: string) {
 }
 
 /** A user message's words and what it is about; a routine reply's first line becomes the "About" context. */
-function asked(content: string, about?: string): { text: string; about?: string } {
+function asked(content: string, about?: string) {
   const split = splitRoutineReference(content)
   const title = about ?? split.about
-  return { ...splitAudioNote(split.text), ...(title ? { about: title } : {}) }
+  return { ...splitAudioNotes(split.text), ...(title ? { about: title } : {}) }
 }
 
 /**

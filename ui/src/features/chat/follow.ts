@@ -6,11 +6,8 @@
  * input under the conversation changes height, and it never stops the following: a view that follows and is left above
  * the end by anything but the user goes back to it at once (`goesToEnd`).
  *
- * A view the user only nudged, still within reach of the end, rejoins it as the box around the conversation changes size
- * (the input under it, the line over the input, what waits for the turn) or as content above it shrinks. New messages
- * below it leave it where it is. Scrolling back down to the end, a key that reads down at the end, or asking for the
- * newest message, follows again (the user, 2026-12-02: "its not anchoring in the footer when in or near the input, it
- * should").
+ * While Newest is visible, new messages and layout changes leave the reader where they are. Scrolling back down
+ * to the end, a key that reads down at the end, or asking for the newest message resumes following.
  *
  * Without React or a window, so its rules are tested with plain numbers. `use-pinned-scroll.ts` gives it to the chat.
  */
@@ -32,7 +29,7 @@ export interface Follow {
   pressed: boolean
   /** The view was within reach of the end when last seen. */
   near: boolean
-  /** A row the user opened or closed is settling: the view holds where they read it. */
+  /** A row opened while following may resume following when it settles, unless the reader takes over. */
   held: boolean
 }
 
@@ -50,8 +47,8 @@ export type FollowEvent =
   | { type: 'release' }
   /** The view scrolled, whatever moved it. `keyboard`: focus had just moved onto a control in the conversation. */
   | ({ type: 'scroll'; keyboard?: boolean } & View)
-  /** The conversation's box, or its content, changed size. `grew`: the content grew. */
-  | ({ type: 'resize'; grew: boolean } & View)
+  /** The conversation's box or its content changed size. */
+  | ({ type: 'resize' } & View)
   /** The user asked for the newest message. */
   | { type: 'jump' }
   /** The user opens or closes a row in place: the view holds while it changes height. */
@@ -66,12 +63,12 @@ const atEnd = ({ top, scrollHeight, clientHeight }: View) => scrollHeight - top 
 export function followAfter(state: Follow, event: FollowEvent): Follow {
   switch (event.type) {
     case 'wheel':
-      return event.deltaY < 0 && event.top > 0 ? { ...state, following: false } : state
+      return event.deltaY < 0 && event.top > 0 ? { ...state, following: false, held: false } : state
     case 'key': {
       const readsUp = READS_UP.includes(event.key) || (event.key === ' ' && event.shiftKey === true)
-      if (readsUp) return { ...state, following: false }
+      if (readsUp) return { ...state, following: false, held: false }
       const readsDown = READS_DOWN.includes(event.key) || (event.key === ' ' && event.shiftKey !== true)
-      return readsDown && state.near ? { ...state, following: true } : state
+      return readsDown && state.near ? { ...state, following: true, held: false } : state
     }
     case 'press':
       return { ...state, pressed: true }
@@ -80,22 +77,18 @@ export function followAfter(state: Follow, event: FollowEvent): Follow {
     case 'jump':
       return { ...state, following: true, pressed: false, near: true, held: false }
     case 'unfold':
-      return { ...state, following: false, held: true }
+      return state.following ? { ...state, following: false, held: true } : state
     case 'settle':
+      if (!state.held) return state
       return { ...state, top: event.top, following: atEnd(event), near: atEnd(event), held: false }
-    case 'resize': {
-      // A view only nudged off the end rejoins it, unless what changed was new content below it, or a row the user
-      // opened holds it, or a press is down.
-      const rejoins = state.near && !event.grew && !state.held && !state.pressed
-      const following = state.following || rejoins
-      return { ...state, following, near: following || atEnd(event) }
-    }
+    case 'resize':
+      return { ...state, near: state.following || atEnd(event) }
     case 'scroll': {
       const near = atEnd(event)
       const moved = { ...state, top: event.top, near }
 
-      if (event.top > state.top && near) return { ...moved, following: true }
-      if (event.top < state.top && (state.pressed || event.keyboard === true)) return { ...moved, following: false }
+      if (event.top > state.top && near) return { ...moved, following: true, held: false }
+      if (event.top < state.top && (state.pressed || event.keyboard === true)) return { ...moved, following: false, held: false }
       return moved
     }
   }

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useState, type RefObject } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 
 /**
  * A long conversation draws only its newest steps: an agent's page and a durable hobkin's page draw the newest forty, and
@@ -52,14 +52,26 @@ export function earlierWords(row: EarlierRow): string {
 const wholeSeeks = new WeakMap<HTMLElement, (run: string, id: string) => boolean>()
 export const seekMountedWhole = (element: HTMLElement, run: string, id: string): boolean => wholeSeeks.get(element)?.(run, id) ?? false
 
-export function useNewest<Item>(name: string, items: readonly Item[], native?: { scroller: RefObject<HTMLElement | null>; matches: (row: Item, run: string, id: string) => boolean }): { shown: readonly Item[]; earlier: number; more: () => void; toCome: () => void } {
+export function useNewest<Item extends { key: string }>(name: string, items: readonly Item[], native: { pinned: boolean; scroller: RefObject<HTMLElement | null>; matches: (row: Item, run: string, id: string) => boolean }): { shown: readonly Item[]; earlier: number; more: () => void; toCome: () => void } {
   const [drawn, setDrawn] = useState({ name, count: NEWEST_STEPS })
-  const count = drawn.name === name ? drawn.count : NEWEST_STEPS
+  // Dropping a row at the top moves every line even if scrollTop never changes. While reading,
+  // keep the first committed row and append below it. Only search when the feed shifted under it.
+  const first = useRef<{ name: string; index: number; key: string; request: typeof drawn } | null>(null)
+  const start = first.current
+  let count = drawn.name === name ? drawn.count : NEWEST_STEPS
+  if (!native.pinned && start?.name === name && start.request === drawn) {
+    const index = items[start.index]?.key === start.key ? start.index : items.findIndex(item => item.key === start.key)
+    // A requested page can still be on its way above row zero. Otherwise keep the same start even if the tail shrinks.
+    if (index >= 0) count = start.index === 0 ? Math.max(count, items.length - index) : items.length - index
+  }
   // The same steps give the same list, so what follows the list's changes runs only when it changed.
   const { shown, earlier } = useMemo(() => newestOf(items, count), [items, count])
   useLayoutEffect(() => {
-    const element = native?.scroller.current
-    if (!element || !native) return
+    first.current = shown[0] ? { name, index: earlier, key: shown[0].key, request: drawn } : null
+  }, [shown, earlier, name, drawn])
+  useLayoutEffect(() => {
+    const element = native.scroller.current
+    if (!element) return
     const seek = (run: string, id: string) => {
       const positions = items.flatMap((item, index) => native.matches(item, run, id) ? [index] : [])
       if (positions.length !== 1) return false

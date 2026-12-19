@@ -7,7 +7,7 @@ import { useView } from '@/app/view-store.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { CacheMissRow } from '@/features/agent-activity/CacheMissRow.tsx'
 import { MemoryLine } from '@/features/memory/MemoryLine.tsx'
-import { AudioNotePlayback } from '@/features/voice/AudioNotePlayback.tsx'
+import { MessageRecordings } from '@/features/voice/AudioNotePlayback.tsx'
 import { ScheduleRuns } from '@/features/schedules/ScheduleRuns.tsx'
 import { useHost } from '@/lib/host/index.ts'
 import { sameFields } from '@/lib/host/frame.ts'
@@ -281,9 +281,9 @@ const Message = memo(function Message({ entry, mine, mode, ask }: { entry: Messa
           <span>Screen capture · {entry.screenCaptureFrames === 1 ? '1 screenshot' : `${entry.screenCaptureFrames} screenshots`}</span>
         </div>
       ) : null}
-      {entry.text ? (
+      {entry.text || entry.audioNotes?.length ? (
         <div
-          ref={words}
+          ref={entry.text ? words : undefined}
           aria-busy={entry.state === 'writing' || undefined}
           // A theme's CSS names a message's text by whose it is (084-theme-styles).
           data-part="message"
@@ -298,12 +298,14 @@ const Message = memo(function Message({ entry, mine, mode, ask }: { entry: Messa
             queued && 'opacity-60',
           )}
         >
-          {glosses ? <GlossedText text={entry.text} glosses={glosses} role={role} />
+          {entry.text ? (glosses ? <GlossedText text={entry.text} glosses={glosses} role={role} />
             : mode !== 'natural' ? <BufferedMarkdown text={entry.text} writing={entry.state === 'writing'} />
-            : isLive(entry) ? <GrowingMarkdown text={entry.text} whole={entry.state !== 'writing'} /> : <MessageText text={entry.text} role={entry.role} />}
+            : isLive(entry) ? <GrowingMarkdown text={entry.text} whole={entry.state !== 'writing'} /> : <MessageText text={entry.text} role={entry.role} />) : null}
+          {entry.audioNotes?.length ? (
+            <div className={entry.text ? 'mt-1.5' : undefined}><MessageRecordings notes={entry.audioNotes} /></div>
+          ) : null}
         </div>
       ) : null}
-      {entry.audioNote ? <AudioNotePlayback id={entry.audioNote} hasReply={entry.hasReply} /> : null}
       {queued ? <QueueStatus at={entry.at} /> : null}
       {entry.images ? entry.key.startsWith('outbox:') ? <div className="text-[12px] text-muted-foreground">{entry.images === 1 ? '1 image' : `${entry.images} images`}</div> : <StoredImages messageId={entry.key} count={entry.images} /> : null}
     </>

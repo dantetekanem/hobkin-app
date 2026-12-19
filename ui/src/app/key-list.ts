@@ -60,7 +60,7 @@ export const KEY_LIST: readonly KeyEntry[] = [
   { keys: '⌃⇧↵', does: 'Send the prompt to a new durable agent', where: 'the full prompt editor' },
   { keys: '⌃⌥S', does: 'Nerd stats', where: 'anywhere' },
   { keys: '↵', does: 'Send. During a turn it steers the turn', where: "the message input, or an agent's message box" },
-  { keys: '⌘↵', does: 'Send the draft. During a turn it steers the turn', where: "the message input, or an agent's message box" },
+  { keys: '⌘↵', does: 'Send the draft now. Stops a running turn', where: "the message input, an agent's message box or the full prompt editor" },
   { keys: '⌥↵', does: 'Send after the turn ends', where: "the message input, or an agent's message box, during a turn" },
   { keys: '⌃↵', does: 'Stop the turn and send now', where: "the message input, or an agent's message box, during a turn" },
   { keys: '⌥↑', does: 'Bring waiting messages back to edit', where: "the message input, or an agent's message box, while messages wait for the turn" },
