@@ -9,6 +9,8 @@ import { cn } from '@/lib/utils.ts'
 import { historyBadge } from './history-search.ts'
 import { ReplyText } from './ReplyText.ts'
 import { ShellTranscript } from './MessageList.tsx'
+import { splitAudioNote } from '#shared/protocol/audio-note.ts'
+import { AudioNotePlayback } from '@/features/voice/AudioNotePlayback.tsx'
 import { StoredImages } from './StoredImages.tsx'
 
 export interface HistoryViewProps {
@@ -80,6 +82,7 @@ export function HistoryView({ title, when, source = 'main', conversation, error,
           {conversation?.messages.map((message, index) => {
             if (message.role === 'bashExecution') return <li key={message.id ?? index} className="min-w-0"><ShellTranscript message={message} at={message.at} /></li>
             const mine = message.role === 'user'
+            const { text, audioNote, hasReply } = mine ? splitAudioNote(message.text) : { text: message.text }
             return (
               <li key={index} className={cn('flex min-w-0 flex-col gap-1', mine && 'items-end')}>
                 <div className="flex items-baseline gap-2">
@@ -91,11 +94,12 @@ export function HistoryView({ title, when, source = 'main', conversation, error,
                   )}
                 </div>
                 {message.about ? <div className="text-[12px] text-code-fg">About {message.about}</div> : null}
-                {message.text ? (
+                {text ? (
                   <div className={cn('max-w-[92%] min-w-0 text-[15px] leading-relaxed break-words', mine && 'rounded-2xl rounded-br-md bg-secondary px-3.5 py-2')}>
-                    <ReplyText text={message.text} surface="history" role={message.role} />
+                    <ReplyText text={text} surface="history" role={message.role} />
                   </div>
                 ) : null}
+                {audioNote ? <AudioNotePlayback id={audioNote} hasReply={hasReply} /> : null}
                 {message.images ? <StoredImages messageId={conversation.id ? message.id : undefined} count={message.images} history={conversation.id} /> : null}
               </li>
             )

@@ -968,6 +968,15 @@ export interface Units {
 
 // ───────────────────────── 5. Story ─────────────────────────
 
+/** Predictions from reading two revisions, not executed cases or evidence for a rating. */
+export interface ReviewExperiment {
+  question: string
+  choices: { input: string; before: string; after: string }[]
+  why: string
+  base: { path: string; line: number }
+  head: { path: string; line: number }
+}
+
 /**
  * The words a model may supply for the story's fixed shape. Every slot is optional: without a model, the story is
  * written from the facts alone. Words never carry a level, a fact or a number the files do not hold.
@@ -981,6 +990,7 @@ export interface StoryWords {
   answer?: string
   /** One line per stop of the setting, in execution order. */
   setting?: string[]
+  experiment?: ReviewExperiment
   /** Per unit id: a sharper title (a claim) and a plainer `what`. */
   units?: Record<string, { title?: string; what?: string }>
 }

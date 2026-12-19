@@ -43,6 +43,11 @@ export async function runCommand(handlers: HandlerSet, name: string, args: unkno
     if (hooks?.from !== 'window') return failed('unavailable', 'Only the conversation window may hand off to Antigravity.')
     return perform(handlers, name, given, log)
   }
+  // Workflow hooks can persist a whole command, including private recordings and replay bytes.
+  if (name === 'voice.saveRecording' || name === 'voice.audioClip') {
+    if (hooks?.from !== 'window') return failed('unavailable', 'Only the conversation window can send or play audio notes.')
+    return perform(handlers, name, given, log)
+  }
   // The recovery request is a user action, and a manual answer may contain a one-time callback code.
   // Neither the command arguments nor their receipts belong in integration hooks.
   const slash = name === 'slash.run' ? given as CommandArgs<'slash.run'> : undefined

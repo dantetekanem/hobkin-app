@@ -4,6 +4,9 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Clip
 import { useShallow } from 'zustand/react/shallow'
 import { useView } from '@/app/view-store.ts'
 import { DictationButton, DictationStatus, useDictating } from '@/features/voice/DictationButton.tsx'
+import { AudioNoteDraft } from '@/features/voice/AudioNoteDraft.tsx'
+import { useAudioNote } from '@/features/voice/audio-note.ts'
+import { splitAudioNote } from '#shared/protocol/audio-note.ts'
 import { ScreenCaptureChips } from '@/features/voice/ScreenCaptureChips.tsx'
 import { screenCapturesOf, useScreenCaptures } from '@/features/voice/screen-capture.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
@@ -95,19 +98,21 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
   const execution = useExecution()
   const stopping = main !== undefined && execution.pending[executionKey(main, 'stop')] === true
   const dictating = useDictating('main')
+  const audio = useAudioNote('main')
+  const audioBusy = audio.recording || audio.sending
   const screenCaptures = useScreenCaptures((state) => screenCapturesOf(state, 'main'))
   const loginAvailable = useHost(chatLoginAvailable)
   const screen = useView((state) => state.screen)
   const writable = ready || loginAvailable
   const login = chatLoginIn(text)
-  const canSend = !dictating && (login !== null || (ready && canSendDraft({ text, attachments, hasScreenCapture: screenCaptures.length > 0 })))
+  const canSend = !dictating && !audioBusy && (login !== null || (ready && canSendDraft({ text, attachments, hasScreenCapture: screenCaptures.length > 0, hasAudio: audio.ready })))
   // What the user sent that waits for the running turn, shown above the input until the model reads it.
-  const queued = useMemo(() => sent.flatMap((entry) => (entry.queue ? [{ key: String(entry.id), queue: entry.queue, text: entry.text || imagesLine(entry.images ?? 0) }] : [])), [sent])
+  const queued = useMemo(() => sent.flatMap((entry) => (entry.queue ? [{ key: String(entry.id), queue: entry.queue, text: splitAudioNote(entry.text).text || (entry.text ? 'Audio note' : imagesLine(entry.images ?? 0)) }] : [])), [sent])
   // The last turn is one the user stopped and nothing has started since, so Enter in an empty message continues it.
   const stoppedTurn = useHost((state) => state.snapshot.mainStopped ?? null)
   const stopped = ready && !turnRunning && stoppedTurn !== null
-  const illustration = isBlogIllustrationCommand(text)
-  const list = ready && !dictating && !illustration ? slashList(text, commands, slash) : null
+  const illustration = !audio.ready && isBlogIllustrationCommand(text)
+  const list = ready && !dictating && !audioBusy && !audio.ready && !illustration ? slashList(text, commands, slash) : null
   const startIllustration = (gesture: Pick<Event, 'isTrusted'> & { repeat?: boolean }) => {
     const draft = useChat.getState().draft
     void submitIllustration(gesture, draft.text, draft.attachments.length > 0).then(result => {
@@ -193,7 +198,11 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.defaultPrevented) return
-    if (dictating && event.key === 'Enter' && !event.shiftKey) return event.preventDefault()
+    if (audio.recording && event.key === 'Escape') {
+      audio.cancel()
+      return event.preventDefault()
+    }
+    if ((dictating || audioBusy) && event.key === 'Enter' && !event.shiftKey) return event.preventDefault()
     const element = event.currentTarget
     const plain = !event.metaKey && !event.ctrlKey && !event.altKey
     const used = () => event.preventDefault()
@@ -214,7 +223,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
 
     const sending = composerKey(
       { key: event.key, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey },
-      { turnRunning, canSend, empty: !text.trim() && attachments.length === 0 && screenCaptures.length === 0, stopped, queued: queued.length > 0 },
+      { turnRunning, canSend, empty: !audio.ready && !audioBusy && !text.trim() && attachments.length === 0 && screenCaptures.length === 0, stopped, queued: queued.length > 0 },
     )
     if (sending) {
       runSendKey(sending.do)
@@ -296,6 +305,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
             >
               <AnimatePresence initial={false}>{report ? <ReportChip key={`${report.kind ?? 'report'}:${report.id}`} title={report.title} id={report.id} kind={report.kind??'report'} onDrop={dropReport} /> : null}</AnimatePresence>
               <DictationStatus target="main" />
+              <AudioNoteDraft target="main" />
               <ScreenCaptureChips target="main" />
               <QuoteChips target="main" />
               <AttachmentTray attachments={attachments} onRemove={detach} />
@@ -307,7 +317,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
                   autoCapitalize="off"
                   ref={input}
                   data-chat-draft-target="main:main"
-                  data-dictation={ready ? 'main' : undefined}
+                  data-dictation={ready && !audio.recording ? 'main' : undefined}
                   data-chat-draft-writable={writable}
                   value={text}
                   onChange={(event) => change({ type: 'typed', text: event.target.value })}
@@ -332,7 +342,7 @@ export function Composer({ scroll, followWithin }: ComposerProps) {
                   )}
                   style={{ maxHeight: MAX_INPUT_HEIGHT }}
                 />
-                <DictationButton target="main" disabled={!ready} />
+                <DictationButton target="main" disabled={!ready || audio.recording} onAudioNote={audio.toggle} />
                 <SendButton turnRunning={turnRunning && !illustration} canSend={canSend} stopping={stopping} onStop={() => stop()} onSendKey={runSendKey}
                   {...(illustration ? { sendLabel: 'Start Antigravity illustration', onDirectSend: (event: React.MouseEvent<HTMLButtonElement>) => startIllustration(event.nativeEvent) } : {})} />
               </div>

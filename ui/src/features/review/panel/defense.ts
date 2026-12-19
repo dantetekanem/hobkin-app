@@ -5,17 +5,22 @@ import type { ReviewStatus } from '#shared/review/status.ts'
 import type { Review, ReviewNode, ReviewObservation, StoryStep } from '#shared/review/types.ts'
 import { plainSentences } from '../story/words.ts'
 import { briefContext, mainDetail, purpose, terms } from './brief.ts'
-import { differentRange } from './investigate.ts'
+import { exampleQuestion, quotedInput } from './example-question.ts'
+import { differentRange, type PrimaryDecision } from './investigate.ts'
 import { pullMergeOf } from './merge.ts'
 
 /** The opening is an index into the existing graph. Text similarity can order examples, never establish
  * their outcome or a relationship, dismiss another change, or select the decision. */
-function receipt(node: ReviewNode) {
+function receipt(node: ReviewNode, setup: ReadonlySet<string>) {
   if (node.status === 'failed') return node.ranIn ? 'Failed in CI' : 'Failed locally'
   if (node.runnerError) return 'Suite error · test unverified'
-  if (node.status === 'proves-change') return 'Passed locally · failed without this change'
+  if (node.status === 'proves-change') {
+    if (node.testContrast?.kind === 'probe') return 'Passed locally · reached by the test'
+    return node.testContrast ? 'Passed locally · failed on reversal' : 'Passed locally · sensitive to a code change'
+  }
   if (node.status === 'passed') return node.ranIn ? 'Passed in CI' : 'Passed locally'
-  return 'No case result'
+  if (node.status === 'not-run' && node.subtitle && setup.has(node.subtitle)) return 'Setup failed before this test could run'
+  return 'No result recorded for this test'
 }
 
 /** A small, contiguous route. Model links, dangling endpoints and a shared word never form a hop. */
@@ -50,7 +55,7 @@ export function defense(review: Review, steps: readonly StoryStep[], status: Rev
   const query = terms(`${change.title} ${intent ?? ''} ${main?.title ?? ''}`)
   for (const word of ['still', 'use', 'uses', 'being', 'where', 'before', 'after', 'than', 'also', 'when', 'both', 'only', 'file', 'call', 'must', 'remain', 'from', 'without']) query.delete(word)
   const title = terms(change.title)
-  const trigger = change.title.match(/["“`]([^"”`]{1,60})["”`]/)?.[1]
+  const trigger = quotedInput(change.title)
   const scoreTitle = (text: string) => [...terms(text)].filter(word => title.has(word)).length
   const score = (text: string) => [...terms(text)].filter(word => query.has(word)).length
   const changeFiles = review.files.filter(file => file.status !== 'unchanged')
@@ -115,7 +120,8 @@ export function defense(review: Review, steps: readonly StoryStep[], status: Rev
   const after = added.filter(row => selected.has(row))
   const examples = ranked.filter(({ node, match, isCase }) => isCase &&
     ((small && node.change !== 'unchanged') || match >= 3 || testFiles.has(node.subtitle) || (match > 0 && node.covers?.some(id => focus.has(id)))))
-  const cases = examples.slice(0, 7).map(({ node }) => ({ node, result: historical ? null : receipt(node),
+  const setup = new Set(review.setupFailed)
+  const cases = examples.slice(0, 7).map(({ node }) => ({ node, result: historical ? null : receipt(node, setup),
     observations: facts.get(node.id)?.filter(f => f.side === 'added').slice(0, 4) ?? [] }))
   const path = cases.length ? mappedPath(review, nodes, cases.map(row => row.node), focus) : []
   const topics = steps.flatMap((step, index) => step.kind === 'walk' && step.unit && step.id !== main?.id ? [{ step, index }] : [])
@@ -183,6 +189,56 @@ export interface WalkLesson {
 // Avoid promoting a second decision merely because two labels have the same sentence structure.
 const filler = new Set('before after only their about between each use without must same also while one other own never both more over two three any stay even keep off line new old get first all'.split(' '))
 const topicTerms = (title: string) => [...terms(title)].filter(word => !filler.has(word))
+
+// Never turn a template, a file, or a proposed verdict into the headline of a review.
+const unsuitable = /[$#]\{|%[sdif]|\n|…|\.(?:[cm]?[jt]sx?|rb|rs)$|\b(?:approve|merge now|ship it|safe to (?:merge|deploy)|ready to (?:ship|merge))\b/i
+
+/** Choose a situation a reviewer can reason about. A test's name states intent, not an
+ * execution result. Never pair a model question with an answer inferred from a nearby test. */
+export function reviewOpening(review: Review, plan: Reading, assessment?: ChangeAssessment | null, decision?: PrimaryDecision | null) {
+  const { change, story } = review
+  const range = assessment?.summary.range
+  if (plan.historical || assessment?.summary.carried || (assessment && assessment.head !== change.head) ||
+      (range && (range.base !== change.base || range.head !== change.head))) return null
+  // Do not assemble a match out of stray words from independent requests.
+  const claims = [change.title, ...plainSentences(purpose(change.description) ?? '').slice(0, 2)].map(terms)
+  const overlap = (title: string) => {
+    const words = topicTerms(title)
+    return Math.max(...claims.map(claim => words.filter(word => claim.has(word)).length))
+  }
+  const opening = story[0]
+  if (opening?.kind === 'outcome' && range && assessment?.summary.storyBy === 'model' &&
+      opening.title.endsWith('?') && opening.title !== change.title && !unsuitable.test(opening.title) && overlap(opening.title) >= 2) {
+    // A later sentence may qualify the first. Keep the answer intact rather than claiming more certainty.
+    const answer = plainSentences(opening.text).join(' ')
+    if (answer && answer !== opening.title && !unsuitable.test(answer)) return { question: opening.title, answer, example: null }
+  }
+
+  const trigger = quotedInput(change.title)
+  const target = decision?.evidenceTarget
+  const targetId = target && 'node' in target ? target.node : undefined
+  const failed = targetId && plan.nodes.get(targetId)?.status === 'failed'
+  const candidates = plan.cases.flatMap(example => {
+    const { node } = example
+    const { title } = node
+    const shared = overlap(title)
+    if (node.change === 'unchanged' || title === change.title || title.length > 120 || unsuitable.test(title) ||
+        title.split(/\s+/).length < 5 || shared < 2) return []
+    const anchor = node.anchors.find(a => a.side === 'added')
+    if (!anchor || node.anchors.some(a => a.fileId !== anchor.fileId) ||
+        !review.files.some(file => file.id === anchor.fileId && !file.binary && !file.summarized)) return []
+    const question = exampleQuestion(node, plan.facts.get(node.id) ?? [], trigger)
+    const direct = node.id === targetId
+    // Keep one failure in view. The hold already names the failed check and links to it.
+    if (failed && node.status === 'failed' && (!direct || (!question && decision?.observed.includes(title)))) return []
+    const sensitive = node.status === 'proves-change' || node.status === 'failed'
+    if (!question && !direct && (plan.testOnly || (!sensitive && shared < 3))) return []
+    // Prefer a specific input, then a check already in the decision, then a discriminating case.
+    const priority = question ? 3 : direct ? 2 : sensitive ? 1 : 0
+    return [{ question, answer: title, example, priority }]
+  })
+  return candidates.sort((a, b) => b.priority - a.priority)[0] ?? null
+}
 
 /** Resolve on the original, unfolded snapshot. Reserve one distinct, host-linked example for each
  * additional decision. An older assessment can explain a named case without inventing a source rule.

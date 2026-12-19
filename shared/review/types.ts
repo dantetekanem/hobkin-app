@@ -128,6 +128,8 @@ export interface ReviewNode {
   assertionsRemoved?: number
   /** A literal case declaration within the head anchor, when the block begins before the test itself. */
   testLine?: number
+  /** The same named case passed at head and failed on this specific, isolated mutation. Not a run of the entire base. */
+  testContrast?: { kind: 'revert' | 'probe'; symbol: string }
   /** Compatibility flag: the suite ran and reported errors, not failed assertions. No case verdict (`not-run`). */
   runnerError?: boolean
   /** Observations in that isolated suite's baseline output, not a diagnosis or a case-level result. */
@@ -303,6 +305,22 @@ export interface ReviewModel {
   steps?: number
 }
 
+/** A reading aid, never authority to execute code or change a review verdict. Both citations are
+ * resolved by the host on this snapshot; `base` is always the deleted side, `head` the added side. */
+export interface ReviewComparison {
+  kind: 'rule' | 'prediction'
+  subject: string
+  /** Explain the distinguishing input in words, independently of which option is selected. */
+  summary?: string
+  /** Page assertion for the first, distinguishing input. Not a receipt. */
+  expectation?: string
+  prompt?: string
+  choices: { input: string; before: string; after: string; expectation?: string }[]
+  why: string
+  base: { node: string; line: number }
+  head: { node: string; line: number }
+}
+
 /** A static observation from one checked anchor. Never run evidence, a call edge or a change of rating. */
 export interface ReviewObservation {
   node: string
@@ -313,11 +331,17 @@ export interface ReviewObservation {
   plain?: string
   /** A local counterfactual about the observed operation; not an assertion about author intent. */
   contrast?: string
+  /** A question posed by the test, not a result. Only string literals have a quoted value. */
+  question?: { text: string; quoted?: string }
+  /** A local, closed-form rule evaluated on literal inputs in this specific example. */
+  comparison?: ReviewComparison
 }
 
 export interface Review {
   /** Optional reading aid from the prepared sides, not part of the stored assessment. */
   observations?: ReviewObservation[]
+  /** Optional model explanation with both source locations checked against this captured range. */
+  prediction?: ReviewComparison
   /** Errors in isolated, error-only baseline runs, once per file. Not a count of affected nodes. */
   runnerErrors?: number
   /** Paths requested by local baseline commands that failed during setup, not failed assertions. */

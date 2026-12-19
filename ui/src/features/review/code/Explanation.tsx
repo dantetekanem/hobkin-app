@@ -99,7 +99,9 @@ function TestFacts({ node, evidence }: { node: ReviewNode; evidence: TestEvidenc
           {evidence.expected.map((text, i) => <p key={i}><InlineCode text={text} /></p>)}
         </section>
       ) : null}
-      {node.status === 'proves-change' ? <p className="mt-2">This test passed on the reviewed code and failed when the change was reverted.</p> : null}
+      {node.status === 'proves-change' ? <p className="mt-2">This test passed on the reviewed code and failed when {node.testContrast
+        ? <><code>{node.testContrast.symbol}</code> {node.testContrast.kind === 'revert' ? 'was reverted.' : 'was forced to throw. That shows reachability, not what the old code did.'}</>
+        : 'hobkin altered the code under test.'}</p> : null}
       {interrupted ? (
         <p>{[
           suite ? `The suite reported ${suite.errors} ${suite.errors === 1 ? 'error' : 'errors'} in ${suite.tests} ${suite.tests === 1 ? 'test' : 'tests'}, with no failed assertions.` : 'The suite reported errors without a result for this test.',

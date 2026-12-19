@@ -2,7 +2,10 @@
 import { parse } from '@babel/parser'
 import { traverseFast, type Node, type Statement } from '@babel/types'
 
+export type Threshold = { name: string; op: '<' | '>' | '<=' | '>='; limit: number }
+
 interface Reading {
+  threshold?: Threshold
   line: number
   start: number
   end: number
@@ -147,6 +150,14 @@ export function javascriptObservations(text: string, path: string): Reading[] {
       if (node.type === 'Program' || node.type === 'BlockStatement') describe(node.body, row => rows.push(row))
       const line = node.loc!.start.line
       const at = { line, start: line, end: node.loc!.end.line }
+      const result = node.type === 'ReturnStatement' ? node.argument : node.type === 'ArrowFunctionExpression' ? node.body : null
+      if (result?.type === 'BinaryExpression' && result.left.type === 'Identifier' && result.right.type === 'NumericLiteral') {
+        const { operator: op, right: { value: limit } } = result
+        const key = name(result.left)
+        if (key && (op === '<' || op === '<=' || op === '>' || op === '>=') && Number.isSafeInteger(limit) && limit < 1e9) {
+          rows.push({ ...at, line: result.loc!.start.line, text: `The condition is \`${key} ${op} ${limit}\`.`, threshold: { name: key, op, limit } })
+        }
+      }
       if (node.type === 'ReturnStatement' && node.argument?.type === 'LogicalExpression') {
         const test = condition(node.argument)
         if (test) rows.push({ ...at, text: `The return value is truthy when ${test}.` })

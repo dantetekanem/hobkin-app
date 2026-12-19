@@ -31,6 +31,7 @@ mod updates;
 static AGENT_END_KEY: Mutex<Option<tauri::ipc::Channel<()>>> = Mutex::new(None);
 // Main window registers a receiver so Control+Command+E toggles Voice Mode even when a child browser webview has focus.
 static VOICE_TOGGLE_KEY: Mutex<Option<tauri::ipc::Channel<()>>> = Mutex::new(None);
+static AUDIO_NOTE_KEY: Mutex<Option<tauri::ipc::Channel<()>>> = Mutex::new(None);
 // Payload carries whether Shift was held (true = Shift+Ctrl+Cmd+V with screen capture; false = Ctrl+Cmd+V).
 static AGENT_VOICE_KEY: Mutex<Option<tauri::ipc::Channel<bool>>> = Mutex::new(None);
 
@@ -45,6 +46,13 @@ fn agent_end_key(webview: tauri::Webview, receiver: Option<tauri::ipc::JavaScrip
 fn agent_voice_key(webview: tauri::Webview, receiver: Option<tauri::ipc::JavaScriptChannelId>) -> Result<(), String> {
     browser::from_main(&webview)?;
     *AGENT_VOICE_KEY.lock().unwrap() = receiver.map(|id| id.channel_on(webview));
+    Ok(())
+}
+
+#[tauri::command]
+fn audio_note_key(webview: tauri::Webview, receiver: Option<tauri::ipc::JavaScriptChannelId>) -> Result<(), String> {
+    browser::from_main(&webview)?;
+    *AUDIO_NOTE_KEY.lock().unwrap() = receiver.map(|id| id.channel_on(webview));
     Ok(())
 }
 
@@ -474,6 +482,7 @@ pub fn run() {
             agent_end_key,
             agent_voice_key,
             voice_toggle_key,
+            audio_note_key,
             hobkin_window,
             approve_work_start,
             launch_blog_illustration,
@@ -520,6 +529,7 @@ pub fn run() {
                 *AGENT_END_KEY.lock().unwrap() = None;
                 *AGENT_VOICE_KEY.lock().unwrap() = None;
                 *VOICE_TOGGLE_KEY.lock().unwrap() = None;
+                *AUDIO_NOTE_KEY.lock().unwrap() = None;
                 webview.state::<Arc<screen_capture::ScreenCaptures>>().page_changed();
                 let app = webview.app_handle().clone();
                 for id in webview.state::<speech_updates::SpeechUpdates>().page_changed() {

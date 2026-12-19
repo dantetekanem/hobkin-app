@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.1 — 2026-12-18
+
+- Change Review starts with the PR or local change title and explains the problem before showing an example. Try different inputs, open the before and after code, and return without losing your selection.
+- Reviews distinguish recorded test results from calculations and AI predictions. When there’s no example, you can ask the review agent for one.
+- Press ⌃⌘A or Option-click the microphone to record an audio note of up to 30 seconds. Play it back before sending. The recording stays on your Mac.
+- In split view, dictation follows the selected conversation.
+
 ## 0.7.0 — 2026-12-18
 
 - Change Review opens with the request, what changed and what still needs checking. Follow the decisions on the graph, open the exact code or test, then return to your place. Press S to see your review actions.

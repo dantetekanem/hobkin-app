@@ -191,6 +191,34 @@ test('a skipped or unobserved case cannot prove a mutation just because its sibl
   }
 })
 
+test('only a matched pair of named results can be explored, and a probe is not a rollback', async () => {
+  const graph = await review()
+  const path = 'test/models/cart_test.rb'
+  const symbols = places.map(p => ({ ...p, symbol: p.kind === 'test' ? 'rounds' : 'cartTotal' }))
+  const pass = { path, name: 'rounds', status: 'passed' as const }
+  const baseline = { kind: 'baseline', tests: [path], failed: [], cases: [pass] }
+  const revert = { kind: 'revert', tests: [path], failed: [path], node: 'n1', cases: [{ ...pass, status: 'failed' as const }] }
+  const trial = (...runs: Parameters<typeof unitWords>[1]['runs']) =>
+    unitWords(graph, { units: [], places: symbols, words: null, runs, compareCases: true }).find(n => n.kind === 'test')!.testContrast
+  assert.deepEqual(trial(baseline, revert), { kind: 'revert', symbol: 'cartTotal' })
+  assert.deepEqual(trial(baseline, { ...revert, kind: 'probe' }), { kind: 'probe', symbol: 'cartTotal' })
+  assert.equal(trial(baseline, { ...revert, kind: 'reach' }), undefined)
+  // A scanned definition can cite a nested test the primary map didn't expose as its own node.
+  const linked = (...names: string[]) => unitWords(graph, { units: [], places: symbols.filter(p => p.kind !== 'test'),
+    words: null, runs: [baseline, revert], compareCases: true,
+    linkedCases: names.map(symbol => ({ symbol, path, line: 2 })),
+  }).find(n => n.kind === 'test')!.testContrast
+  assert.deepEqual(linked('rounds', 'rounds'), { kind: 'revert', symbol: 'cartTotal' })
+  assert.equal(linked('rounds', 'sibling'), undefined)
+  assert.equal(trial(baseline, { ...revert, node: 'absent' }), undefined)
+  assert.equal(trial(baseline, { ...revert, cases: [], failed_at: [{ path, line: 3 }] }), undefined)
+  assert.equal(trial(baseline, revert, { ...revert, cases: [pass] }), undefined)
+  assert.equal(trial(baseline, revert, { ...baseline, cases: [{ ...pass, status: 'skipped' }] }), undefined)
+  assert.equal(trial({ ...baseline, cases: [] }, revert), undefined)
+  assert.equal(unitWords(graph, { units: [], places: symbols, words: null, runs: [baseline, revert] })
+    .find(n => n.kind === 'test')!.testContrast, undefined, 'no proof of range identity')
+})
+
 test('a case without a local receipt preserves startup, stopped and skipped explanations', async () => {
   const graph = await review()
   const test = graph.nodes.find((node) => node.kind === 'test')!

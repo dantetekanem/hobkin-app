@@ -39,14 +39,15 @@ test('Ctrl+Cmd+E toggles voice mode from anywhere and ignores repeats or partial
 test('Ctrl+Cmd+V dictates into the main draft or one agent, including beside its canvas, without taking paste or repeats', () => {
   const context: KeyContext = { ...baseContext, screen: 'agent', zone: 'canvas' }
   const chord = { key: 'v', code: 'KeyV', ctrl: true, meta: true }
-  for (const place of [baseContext, context, { ...context, agentComposer: true, typing: true }]) {
+  const composer = { ...context, agentComposer: true, typing: true }
+  for (const place of [baseContext, context, composer, { ...context, sharing: true }, { ...composer, sharing: true }]) {
     assert.deepEqual(resolveKey(chord, place), { do: 'toggle-dictation' })
     assert.deepEqual(resolveKey({ ...chord, shift: true }, place), { do: 'toggle-dictation-screen' })
   }
   for (const patch of [{ repeat: true }, { ctrl: false }, { meta: false }, { alt: true }, { alt: true, shift: true }]) {
     assert.equal(resolveKey({ ...chord, ...patch }, context), null)
   }
-  for (const other of [{ ...context, typing: true }, { ...context, sharing: true }, { ...context, veilOpen: true }, { ...context, inOverlay: true }]) {
+  for (const other of [{ ...context, typing: true }, { ...context, veilOpen: true }, { ...context, inOverlay: true }]) {
     assert.equal(resolveKey(chord, other), null)
     assert.deepEqual(resolveKey(chord, { ...other, dictating: true }), { do: 'toggle-dictation' }, 'stop remains available off the original screen')
   }

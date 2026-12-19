@@ -5,7 +5,7 @@ EXTENDS Naturals, TLAPS
 CONSTANTS Chats, None
 ASSUME Ids == None \notin Chats
 
-\* pane is the visible composer, or None when covered or elsewhere. Only a start
+\* pane is the selected composer among the visible chats, or None when covered or elsewhere. Only a start
 \* gesture binds owner; retain it to check writes even after returning to idle.
 \* Clips are ordered by ordinal, not by audio content: the FIFO is done+1..queued.
 \* dest and ticket belong to the client continuation, not the HTTP payload.
@@ -22,7 +22,7 @@ TypeOK ==
   /\ queued \in Nat /\ done \in Nat /\ lastWrite \in Chats \cup {None}
   /\ slot \in {"free", "busy", "cleaning"} /\ wav \in BOOLEAN
   /\ dest \in Chats \cup {None} /\ ticket \in Nat
-  /\ event \in {"init", "navigate", "start", "open", "clip", "limit", "stop", "submit", "hex",
+  /\ event \in {"init", "navigate", "focus", "start", "open", "clip", "limit", "stop", "submit", "hex",
                 "receive", "fail", "retry", "finish", "discard", "clean"}
 
 CaptureSafe ==
@@ -58,7 +58,13 @@ Navigate ==
   /\ pane' \in Chats \cup {None} /\ pane' # pane
   /\ UNCHANGED <<phase, owner, mic, clips, job>> /\ event' = "navigate"
 
-\* code: ui/src/features/voice/dictation-window.ts:141
+\* code: ui/src/app/grid-store.ts:125
+\* words: Selecting a different visible pane changes the next shortcut target, never an existing recording.
+FocusPane ==
+  /\ pane \in Chats /\ pane' \in Chats /\ pane' # pane
+  /\ UNCHANGED <<phase, owner, mic, clips, job>> /\ event' = "focus"
+
+\* code: ui/src/features/voice/dictation-window.ts:163
 \* words: A trusted shortcut or click on a visible writable local draft pins the receiver.
 Start ==
   /\ phase = "idle" /\ pane \in Chats /\ owner' = pane /\ phase' = "starting"
@@ -143,7 +149,7 @@ Discard ==
 Clean ==
   /\ slot = "cleaning" /\ Release /\ UNCHANGED <<ui, clips>> /\ event' = "clean"
 
-Next == Navigate \/ Start \/ Open \/ Clip \/ Limit \/ Stop \/ Submit \/ Hex \/ Receive
+Next == Navigate \/ FocusPane \/ Start \/ Open \/ Clip \/ Limit \/ Stop \/ Submit \/ Hex \/ Receive
         \/ Fail \/ Retry \/ Finish \/ Discard \/ Clean
 Spec == Init /\ [][Next]_vars
 
@@ -190,15 +196,17 @@ LEMMA Inductive == Inv /\ [Next]_vars => Inv'
   BY <1>14, Ids, SMT DEF Inv, TypeOK, CaptureSafe, QueueSafe, BoundResult, vars, ui, clips, job
 <1>15. CASE Navigate
   BY <1>15, Ids, SMT DEF Inv, TypeOK, CaptureSafe, QueueSafe, BoundResult, Navigate, ui, clips, job
-<1>16. QED
-  BY <1>1, <1>2, <1>3, <1>4, <1>5, <1>6, <1>7, <1>8, <1>9, <1>10, <1>11, <1>12, <1>13, <1>14, <1>15 DEF Next
+<1>16. CASE FocusPane
+  BY <1>16, Ids, SMT DEF Inv, TypeOK, CaptureSafe, QueueSafe, BoundResult, FocusPane, ui, clips, job
+<1>17. QED
+  BY <1>1, <1>2, <1>3, <1>4, <1>5, <1>6, <1>7, <1>8, <1>9, <1>10, <1>11, <1>12, <1>13, <1>14, <1>15, <1>16 DEF Next
 
 THEOREM Safety == Spec => []Inv
   BY Initial, Inductive, PTL DEF Spec
 
 THEOREM NavigationKeepsSession == Spec => NavigationSafe
 <1>1. [Next]_vars => [KeepsSession]_vars
-  BY SMT DEF Next, Navigate, Start, Open, Clip, Limit, Stop, Submit, Hex, Receive, Fail,
+  BY SMT DEF Next, Navigate, FocusPane, Start, Open, Clip, Limit, Stop, Submit, Hex, Receive, Fail,
              Retry, Finish, Discard, Clean, KeepsSession, vars, ui, clips, job
 <1>2. QED
   BY <1>1, PTL DEF Spec, NavigationSafe

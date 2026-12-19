@@ -1,7 +1,8 @@
+import type { ReviewObservation } from '#shared/review/types.ts'
 import type { SessionStore } from '../state/session.ts'
 
 /** Open cited source or a test case without switching to another step. Closing the code returns to the same Brief or topic. */
-export function openEvidenceNode(store: Pick<SessionStore, 'getState'>, id: string, target: 'node' | 'source' = 'node'): void {
+export function openEvidenceNode(store: Pick<SessionStore, 'getState'>, id: string, target: 'node' | 'source' | ReviewObservation = 'node'): void {
   const session = store.getState()
   const node = session.nodeOf.get(id)
   if (!node || session.editor) return
@@ -14,5 +15,5 @@ export function openEvidenceNode(store: Pick<SessionStore, 'getState'>, id: stri
   if (session.proof) session.closeProof()
   // A second request for the same case should re-aim the diff, not keep a previous scroll or note selection.
   if (session.code === id) session.closeCode()
-  session.showSource(id)
+  session.showSource(id, typeof target === 'object' ? target : undefined)
 }

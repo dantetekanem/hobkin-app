@@ -24,6 +24,7 @@ import { STEP_IDS, type ChangedFile, type CiPass, type Effect, type Exposure, ty
 import { applyCiPassed, checksPending, hasBadConclusion, isStaleSuccessOverFailure, passedAtHead } from '../../../packages/change-review/src/hosted-checks.ts'
 import { needsFacts, reapplyNeedsCaps } from '../../../packages/change-review/src/needs.ts'
 import type { HostTree } from './code-hosts.ts'
+import { citedPrediction } from './comparison.ts'
 import { readEngineFacts, withEngineFacts } from './engine-facts.ts'
 import {
   applyPropertyEvidenceToStory,
@@ -1278,12 +1279,19 @@ export class Assessments {
     const notRun = (graph?.nodes ?? []).map((node) => node.facts?.proof?.evidence ?? '').find((evidence) => evidence.startsWith(NOT_RUN))?.slice(NOT_RUN.length)
     const prepared = new Map(files?.map(file => [file.path, file.head]))
     const tested = { units: assessment.units.units, places, words, sources: prepared, runs: [...runs.values()], ...(runs.size === 0 && notRun ? { notRun } : {}), ...(unrun.length ? { unrun } : {}) }
-    const nodes = unitWords(levelled, tested)
+    const { summary } = assessment
+    const sameRange = !summary.carried && graph?.head === review.change.head && graph.base === review.change.base &&
+      summary.range?.head === graph.head && summary.range.base === graph.base
+    const facts = readEngineFacts(graph)
+    function* linkedCases() {
+      for (const part of facts.parts) for (const item of part.tests) if (item.relation !== 'removed') yield item
+    }
+    const nodes = unitWords(levelled, { ...tested, compareCases: sameRange, linkedCases: sameRange ? linkedCases() : undefined })
     // What the change review's own walk found that the host's did not (spec 055), before attention weighs it.
     let repos: string[] | undefined
     const placesForRead = () => repos ??= [...new Set([this.options.hostTree?.(target)?.path ?? treeOf(this.options.root, target), target.kind === 'change' ? this.options.repoOf(target.slug) : null])].filter((place): place is string => Boolean(place && existsSync(place)))
     const readHead = (path: string) => prepared.has(path) ? prepared.get(path)! : this.headText(target, review.change.head, path, deadline, presentation, placesForRead, stillCurrent)
-    const found = withEngineFacts({ ...levelled, nodes }, readEngineFacts(graph), files, readHead, tested.runs)
+    const found = withEngineFacts({ ...levelled, nodes }, facts, files, readHead, tested.runs)
     // Made to agree with its own map before anything is weighed or told: callers the map wires, what tests reach through them.
     const propertyChecks = this.propertyRows(target, review.change.head, graph)
     const reconciled = reconcileWithMap(found, { coverage: graph?.coverage ?? null, blind: assessment.blind, scouts: readJson(join(folder, 'scouts.json')), propertyChecks })
@@ -1292,7 +1300,10 @@ export class Assessments {
     const story = unitStory(told, { units: assessment.units.units, places, words, story: assessment.story, buckets: assessment.triage?.buckets ?? [] })
     const runnerErrors = isolatedRunnerErrors(tested.runs)
     const setupFailed = [...new Set(tested.runs.flatMap(run => run.setupFailed ? run.tests.filter(isSafePath) : []))]
-    return { ...told, story, ...(setupFailed.length ? { setupFailed } : {}), ...(runnerErrors ? { runnerErrors } : {}), ...(graph?.head === review.change.head && graph.model_checks ? { models: graph.model_checks } : {}) }
+    // Only the current review's own model can offer an example. Never hydrate absent files for it.
+    const prediction = files && opening?.experiment && summary.storyBy === 'model' && sameRange
+      ? citedPrediction(told, files, opening.experiment) : undefined
+    return { ...told, story, ...(prediction ? { prediction } : {}), ...(setupFailed.length ? { setupFailed } : {}), ...(runnerErrors ? { runnerErrors } : {}), ...(graph?.head === review.change.head && graph.model_checks ? { models: graph.model_checks } : {}) }
   }
 
   /**

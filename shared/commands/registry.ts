@@ -1,5 +1,6 @@
 import { Type, type Static, type TSchema } from 'typebox'
 import { Compile } from 'typebox/compile'
+import { AUDIO_NOTE_BASE64_LIMIT, AUDIO_NOTE_ID, type AudioNoteResult } from '../protocol/audio-note.ts'
 import { BACKUP_CADENCES, BACKUP_LIMIT_MAX, type BackupState } from '../backup/types.ts'
 import type { IntegrationsState } from '../integrations/wire.ts'
 import type { ExtensionsState, SkillFile, SkillsState } from '../pi-resources/wire.ts'
@@ -683,6 +684,21 @@ export const COMMANDS = {
       },
       { additionalProperties: false },
     ),
+  },
+  'voice.saveRecording': {
+    description: 'Save a private WAV and measure its signal on this device.',
+    runs: 'host',
+    args: Type.Object({
+      data: Type.String({ minLength: 4, maxLength: AUDIO_NOTE_BASE64_LIMIT }),
+    }, { additionalProperties: false }),
+  },
+  'voice.audioClip': {
+    description: 'Read one locally saved audio note or its spoken reply for playback.',
+    runs: 'host',
+    args: Type.Object({
+      id: Type.String({ pattern: `^${AUDIO_NOTE_ID}$` }),
+      side: oneOf(['input', 'reply']),
+    }, { additionalProperties: false }),
   },
   'voice.transcripts': {
     description: 'List recent saved Voice Mode session transcripts from voice-sessions for bug analysis.',
@@ -2330,6 +2346,8 @@ export interface CommandResults {
   'settings.save': { saved: boolean; file: SettingsFile }
   'voice.read': VoiceConfigView
   'voice.save': VoiceConfigView
+  'voice.saveRecording': AudioNoteResult
+  'voice.audioClip': string
   'voice.transcripts': VoiceTranscriptList
   'voice.transcript': VoiceTranscriptDetail | null
   'directions.read': DirectionsFile

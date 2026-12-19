@@ -1,10 +1,11 @@
 import { pullOfReview, targetOfReviewId } from '#shared/review/ids.ts'
 import type { ReviewStatus } from '#shared/review/status.ts'
-import type { Review, ReviewNode, StoryStep } from '#shared/review/types.ts'
+import type { Review, ReviewNode, ReviewObservation, StoryStep } from '#shared/review/types.ts'
 import type { ReviewView } from '../state/memory.ts'
 import type { Session, SessionStore } from '../state/session.ts'
 import { plainSentences } from '../story/words.ts'
 import type { WalkLesson } from './defense.ts'
+import { exampleQuestion, quotedInput } from './example-question.ts'
 import type { WhatMatters } from './sidebar.ts'
 import { pullMergeOf } from './merge.ts'
 
@@ -82,10 +83,20 @@ export function terms(text: string) {
 export function relevantTest(review: Review, tests: ReviewNode[]) {
   if (tests.length < 2) return tests[0]
   const query = terms(`${review.change.title} ${purpose(review.change.description) ?? ''}`)
+  const input = quotedInput(review.change.title)
+  const inputs = new Map<string, ReviewObservation[]>()
+  if (input) for (const fact of review.observations ?? []) {
+    if (fact.question?.quoted !== input) continue
+    if (!inputs.has(fact.node)) inputs.set(fact.node, [])
+    inputs.get(fact.node)!.push(fact)
+  }
   let best = 0
   let first = tests[0]
   for (const test of tests) {
-    const score = [...terms(test.title)].filter((term) => query.has(term)).length
+    const matches = [...terms(test.title)].filter(term => query.has(term)).length
+    const facts = inputs.get(test.id)
+    const exact = facts && matches >= 2 && exampleQuestion(test, facts, input)
+    const score = matches + (exact ? query.size : 0)
     if (score > best) { best = score; first = test }
   }
   return first
@@ -157,7 +168,7 @@ export function briefContext(review: Review, matters: Pick<WhatMatters, 'does'>,
   // A range can include an unrelated spec. Never let it displace the named request.
   const claims = plainSentences(description ?? '')
   // A literal named in a bug title often has its input/output contract later in the description.
-  const quoted = change.title.match(/["“`]([^"”`]{1,60})["”`]/)?.[1]
+  const quoted = quotedInput(change.title)
   const example = quoted && claims.find((claim) => claim.includes(quoted) && !/\b(?:tests?|passed|CI|verified)\b/i.test(claim))
   const lead = example || claims[0]
   const useDescription = lead && (lead.length <= 114 || !change.title || example)
@@ -209,6 +220,8 @@ export function briefContext(review: Review, matters: Pick<WhatMatters, 'does'>,
   return {
     request, source: useDescription ? 'Requested behavior' : change.title ? 'Change title' : 'Spec',
     change: changeLine && changeLine !== request ? changeLine : author,
+    // If the opening already supplies the outcome sentence, use the matching unit for the mechanism.
+    mechanism: match,
     step: author ? null : implementation ?? (changeLine === match ? step : null),
   }
 }

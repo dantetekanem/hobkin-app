@@ -1,6 +1,5 @@
 import { create } from 'zustand'
 import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
-import { shownGridNow } from '@/app/grid-store.ts'
 import { overlayOpen } from '@/app/key-page.ts'
 import { useView } from '@/app/view-store.ts'
 import { useChat } from '@/features/chat/chat-store.ts'
@@ -135,7 +134,7 @@ export interface ToggleDictationOptions {
   screenCapture?: boolean
 }
 
-/** A click names its own draft. V prefers the focused main input when two chats are visible. */
+/** The grid selects a pane on pointer-down or focus. V prefers a focused main input. */
 export function toggleDictation(
   recipient: string | null,
   gesture: 'native' | Pick<Event, 'isTrusted'> & { type?: string },
@@ -170,7 +169,7 @@ export function toggleDictation(
     return voice.open || !!voice.agent || useChat.getState().draft.place === 'editor' || !!useAgentPrompt.getState().agent
   }
   const view = useView.getState()
-  if (page.hidden || view.spotlight || view.veil || shownGridNow() || interrupted() || overlayOpen(page)) return false
+  if (page.hidden || view.spotlight || view.veil || interrupted() || overlayOpen(page)) return false
   const selector = `textarea[data-dictation="${target}"]:not([inert] *)`
   const input = page.querySelector<HTMLTextAreaElement>(selector)
   if (!input?.getClientRects().length || input.closest('[data-under-page], [data-covered]') || input.readOnly || input.disabled) return false

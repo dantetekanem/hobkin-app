@@ -58,7 +58,10 @@ test('the code panel separates what this test expects from the effect of reverti
     { ...at, node: 'sibling', plain: 'Neighbor test' },
     { ...at, line: 42, plain: 'Next range' },
     { ...at, side: 'deleted' as const, plain: 'Earlier version' }]
-  const html = panel({ ...testCase, status: 'proves-change' }, observations)
+  const html = panel({ ...testCase, status: 'proves-change', testContrast: { kind: 'revert', symbol: 'report' } }, observations)
+  const probe = panel({ ...testCase, status: 'proves-change', testContrast: { kind: 'probe', symbol: 'report' } }, observations)
+  assert.match(probe, /forced to throw/)
+  assert.doesNotMatch(probe, /revert/i)
   assert.match(html, /One retry is expected/)
   assert.match(html, /passed.*failed.*revert/i)
   assert.doesNotMatch(html, /Neighbor test|Next range|Earlier version/)

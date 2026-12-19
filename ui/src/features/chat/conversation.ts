@@ -1,3 +1,4 @@
+import { splitAudioNote } from '#shared/protocol/audio-note.ts'
 import { readMemoryNote, type MemoryNote } from '#shared/protocol/memory.ts'
 import { shellFields, type ChatMessage, type NoticeTone, type ShellFields } from '#shared/protocol/snapshot.ts'
 import { replyText, storedBesideLive, type LiveReply, type LiveTurn } from '../../lib/host/live.ts'
@@ -18,6 +19,8 @@ export interface MessageEntry {
   about?: string
   images?: number
   screenCaptureFrames?: number
+  audioNote?: string
+  hasReply?: boolean
   /** `writing`: the reply is still arriving. `queued`: sent, and hobkin has not taken it yet. */
   state?: 'writing' | 'queued'
 }
@@ -122,7 +125,7 @@ function dayLabels(today: string, timeZone?: string) {
 function asked(content: string, about?: string): { text: string; about?: string } {
   const split = splitRoutineReference(content)
   const title = about ?? split.about
-  return { text: split.text, ...(title ? { about: title } : {}) }
+  return { ...splitAudioNote(split.text), ...(title ? { about: title } : {}) }
 }
 
 /**

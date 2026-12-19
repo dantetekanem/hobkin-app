@@ -11,6 +11,8 @@ import { executionKey, executionTargets, type ExecutionControl } from '../work/a
 import { runExecution, useExecution } from '../work/store.ts'
 import { useReportReply, withRoutineReference } from '@/features/reports/reply.ts'
 import { restoreQuotes, takeQuotes, withQuotes } from '@/features/selection/quotes.ts'
+import { audioNoteState, confirmAudioNote, restoreAudioNote, takeAudioNote } from '@/features/voice/audio-note-state.ts'
+import { sendAudioMessage } from '@/features/voice/audio-message.ts'
 import { confirmSentScreenCaptures, restoreScreenCaptures, screenCapturesOf, takeScreenCaptures, useScreenCaptures } from '@/features/voice/screen-capture.ts'
 import { draftReducer, emptyDraft, storedDraft, type DraftAction, type DraftState } from './draft.ts'
 import { attachImages, forgetPreviews as forget, releaseImages } from './image-uploads.ts'
@@ -125,9 +127,9 @@ const retainsAttachment = (draft: DraftState, id: string) =>
   draft.attachments.some((attachment) => attachment.id === id) ||
   draft.kept.some((entry) => entry.attachments.some((attachment) => attachment.id === id))
 
-/** Whether the draft can go: it has words, an image, or a screen capture, and hobkin holds every image. */
-export const canSendDraft = ({ text, attachments, hasScreenCapture = false }: Pick<DraftState, 'text' | 'attachments'> & { hasScreenCapture?: boolean }): boolean =>
-  (text.trim().length > 0 || attachments.length > 0 || hasScreenCapture) && attachments.every(({ handle }) => handle !== undefined)
+/** Whether the draft can go: it has words, a recording, an image, or a screen capture, and hobkin holds every image. */
+export const canSendDraft = ({ text, attachments, hasScreenCapture = false, hasAudio = false }: Pick<DraftState, 'text' | 'attachments'> & { hasScreenCapture?: boolean; hasAudio?: boolean }): boolean =>
+  (text.trim().length > 0 || attachments.length > 0 || hasScreenCapture || hasAudio) && attachments.every(({ handle }) => handle !== undefined)
 
 /**
  * Sends the draft, or plain `message` without touching the draft, as the chat store's `send` and `sendDuring` do. During a turn it
@@ -137,6 +139,12 @@ async function sendWith(message: string | undefined, during: SendDuring | undefi
   // Settings can send a plain request without consuming the user's draft, images or report reply.
   const plain = typeof message === 'string'
   const { text, attachments } = plain ? { text: message, attachments: [] } : useChat.getState().draft
+  const audio = plain ? null : audioNoteState('main')
+  if (audio?.recording || audio?.sending) return false
+  if (audio?.ready && text.trimStart().startsWith('/')) {
+    useChat.setState({ problem: 'Remove the recording before running a command.' })
+    return false
+  }
   const login = plain ? null : chatLoginIn(text)
   if (login) {
     if ('problem' in login) useChat.setState({ problem: login.problem, said: null })
@@ -144,7 +152,7 @@ async function sendWith(message: string | undefined, during: SendDuring | undefi
     return false
   }
   const pendingCaptures = plain ? [] : screenCapturesOf(useScreenCaptures.getState(), 'main')
-  if (!canSendDraft({ text, attachments, hasScreenCapture: pendingCaptures.length > 0 })) return false
+  if (!canSendDraft({ text, attachments, hasScreenCapture: pendingCaptures.length > 0, hasAudio: audio?.ready })) return false
 
   // A command written out with what follows it, such as "/feedback the list flickers", runs as that command.
   const command = plain || attachments.length || pendingCaptures.length ? null : slashCommandIn(text.trim(), useChat.getState().commands)
@@ -154,6 +162,8 @@ async function sendWith(message: string | undefined, during: SendDuring | undefi
     return false
   }
 
+  const recording = audio?.ready ? takeAudioNote('main') : undefined
+  if (audio?.ready && !recording) return false
   const words = text.trim()
   const images = attachments.map(({ handle }) => handle as string)
   // The report the message is about goes with it, once, as in the terminal app.
@@ -176,7 +186,7 @@ async function sendWith(message: string | undefined, during: SendDuring | undefi
   const queueFor = (turnRunning: boolean) => (turnRunning ? waitsAs : undefined)
   const entry: OutboxEntry = {
     id: ++sends,
-    text: sentText,
+    text: sentText || (recording ? 'Audio note' : ''),
     images: images.length,
     ...(captureFrames > 0 ? { screenCaptureFrames: captureFrames } : {}),
     at: Date.now(),
@@ -197,15 +207,23 @@ async function sendWith(message: string | undefined, during: SendDuring | undefi
     ...(during ? { during } : {}),
     ...sentAtArg(hostStore.getState(), entry.at),
   }
-  return runCommand('conversation.send', args).then(
+  let deliveredText = sentText
+  const delivery = recording
+    ? sendAudioMessage(recording.pcm, sentText, text => {
+        deliveredText = text
+        return runCommand('conversation.send', { ...args, text })
+      })
+    : runCommand('conversation.send', args)
+  return delivery.then(
     (said) => {
+      if (recording) confirmAudioNote('main', recording)
       firstWord.accepted(measure, said)
       forget(attachments)
       confirmSentScreenCaptures(captures)
       // hobkin took it. It stays on screen, without the queued mark, until the stored conversation shows it. The
       // screen may still show hobkin idle from before it took it, so only a stored copy takes the row away here.
       // Whether it waits for a turn is now hobkin's word: one that started its own turn joins the conversation.
-      const accepted: OutboxEntry = { ...entry, accepted: true, queue: queueFor(said.queued) }
+      const accepted: OutboxEntry = { ...entry, text: deliveredText, accepted: true, queue: queueFor(said.queued) }
       const taken = (outbox: Outbox) => ({ ...outbox, entries: outbox.entries.map((sent) => (sent.id === entry.id ? accepted : sent)) })
       useChat.setState(({ outbox }) => ({ outbox: settleStored(taken(outbox), screenStore.getState().messages) }))
       // What the turn it interrupted never read goes back into the input, as a stop gives it back.
@@ -213,6 +231,7 @@ async function sendWith(message: string | undefined, during: SendDuring | undefi
       return true
     },
     (error) => {
+      if (recording) restoreAudioNote('main', recording)
       firstWord.refused(measure)
       // A message that did not go takes its report back, unless another one was chosen meanwhile, and its quotes.
       if (report && !useReportReply.getState().report) useReportReply.getState().attach(report)

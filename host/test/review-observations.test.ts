@@ -59,6 +59,24 @@ test('reads a concrete boundary from each individual test, never converts it int
   assert.equal(observations([cut.node], [cut.file]).length, 1)
 })
 
+test('a display question requires a successful request and an assertion about the same record', () => {
+  const body = `@member.update!(show_city: "false")
+get directory_path(@member)
+assert_response :success
+assert_select ".info", text: @member.city, count: 0`
+  const observe = (text: string) => {
+    const { node, file } = example('directory_test.rb', text, '', 'test')
+    return observations([node], [file])[0]
+  }
+  const fact = observe(body)
+  assert.deepEqual(fact?.question, { text: 'Does the directory show the member’s city when “show city” is set to “false”?', quoted: 'false' })
+  assert.equal(observe(body.replace('"false"', 'false'))?.question?.quoted, undefined)
+  assert.match(fact!.plain!, /city absent/)
+  for (const variant of [body.replace('@member.city', '@owner.city'), body.replace('(@member)', '(@other)'),
+    body.replace('assert_response :success', ''), body.replace('get directory', 'get secret'), body.replace('get directory', 'get other_path(@member)\nget directory'),
+    body.replace('count: 0', 'count: 2')]) assert.equal(observe(variant)?.question, undefined, variant)
+})
+
 test('no source prose, arbitrary literals, changed neighbors or unanchored spans', () => {
   const { node, file } = example('memo.rb', '# case user.deleted\n["private", "not-for-review"].include?(x)\napi_token = params.fetch(:secret, 1)\ncase flags.test')
   const safe = { ...node, anchors: [{ ...node.anchors[0]!, endLine: 3, hash: hashLines(file.head, 1, 3) }] }

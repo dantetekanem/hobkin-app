@@ -5,6 +5,7 @@
  * reshape.ts the map's operations, each keeping its own refusals.
  */
 import { loadPrompt } from './config.ts'
+import { readExperiment } from './experiment.ts'
 import { floor } from './floor.ts'
 import { isTestPath } from './triage.ts'
 import type { MapOp } from './reshape.ts'
@@ -665,7 +666,7 @@ const SIGNAL_KINDS = ['metric', 'log', 'trace', 'error-report'] as const
 const STATUSES = ['verified', 'contradicted', 'unverifiable'] as const satisfies readonly ClaimStatus[]
 /** The fields of schemas/risk-event.schema.json, and `watch` from types.ts. */
 const EVENT_FIELDS = ['origin', 'comparison', 'grounding', 'node', 'level', 'direction', 'aspect', 'evidence', 'evidence_kind', 'lines', 'critical', 'confidence', 'rule', 'questions', 'suggest', 'watch', 'by']
-const WORD_FIELDS = ['title', 'does', 'answer', 'setting', 'units']
+const WORD_FIELDS = ['title', 'does', 'answer', 'setting', 'experiment', 'units']
 const MIN_EVIDENCE = 20
 const MAX_EVENTS_PER_NODE = 10
 const MAX_QUESTIONS = 5
@@ -945,6 +946,8 @@ function wordsOf(value: unknown, units: ReadonlySet<string>, problems: Problems)
   if (answer) words.answer = answer
   const setting = settingOf(value.setting, problems)
   if (setting.length) words.setting = setting
+  const experiment = readExperiment(value.experiment)
+  if (experiment) words.experiment = experiment
   const perUnit = unitWordsOf(value.units, units, problems)
   if (Object.keys(perUnit).length) words.units = perUnit
   return words

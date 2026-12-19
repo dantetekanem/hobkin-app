@@ -73,6 +73,9 @@ export interface UnitWordsParts {
   words: StoryWords | null
   /** Prepared head text for exact declaration matching when the scan omitted a test. */
   sources?: ReadonlyMap<string, string | null>
+  /** The caller checked the graph, assessment and displayed comparison have the same revisions. */
+  compareCases?: boolean
+  linkedCases?: Iterable<{ path: string; line?: number; symbol?: string }>
   /** Every test run the change review made. */
   runs: readonly UnitRun[]
   /** Why no test ran, when the change review says so. */
@@ -85,6 +88,7 @@ export interface UnitWordsParts {
 interface TestTold {
   status: NodeStatus
   testLine?: number
+  testContrast?: ReviewNode['testContrast']
   proves: string[]
   reaches: string[]
   why?: string
@@ -169,6 +173,16 @@ function testsTold(review: Review, parts: UnitWordsParts): Map<string, TestTold>
   const files = new Map(review.files.map((file) => [file.id, file]))
   const symbolOf = new Map(parts.places.map((place) => [place.id, place.symbol ?? place.id]))
   const unrun = new Map((parts.unrun ?? []).map((entry) => [entry.path, entry.why]))
+  // Some nested tests only appear as links from a scanned definition. Index the complete
+  // suite symbol once. An ambiguous declaration, or hitting the cap, rules out this fallback.
+  const linked = new Map<string, string | null>()
+  let remaining = 32_000
+  for (const item of parts.linkedCases ?? []) {
+    if (--remaining < 0) { linked.clear(); break }
+    if (!item.line || !item.symbol) continue
+    const key = `${item.path}:${item.line}`
+    linked.set(key, linked.has(key) && linked.get(key) !== item.symbol ? null : item.symbol)
+  }
   const named = new Map<string, ReturnType<typeof minitestCases>>()
   const told = new Map<string, TestTold>()
   for (const node of review.nodes) {
@@ -222,7 +236,29 @@ function testsTold(review: Review, parts: UnitWordsParts): Map<string, TestTold>
     const status: NodeStatus = failsAtHead ? 'failed' : proves.length ? 'proves-change' : passed ? 'passed' : 'not-run'
     const missing = skipped ? 'the runner skipped this case.' : telling.length ? 'no case-local execution receipt was recorded.' : 'the file was not run.'
     const why = status === 'not-run' ? (telling.find((run) => run.not_run)?.not_run ?? unrun.get(path) ?? parts.notRun ?? missing) : undefined
-    told.set(node.id, { status, testLine, proves, reaches: namesOf(['reach']), ...(why ? { why } : {}) })
+    // A failing throw probe shows reachability, not what the previous code did. Preserve the
+    // actual experiment, and only if both runs name this case (a failing line alone is not enough).
+    let testContrast: ReviewNode['testContrast']
+    const anchor = here.length === 1 ? here[0] : undefined
+    const linkedName = !matching.length && anchor && linked.get(`${path}:${anchor.startLine}`)
+    const paired = !name && linkedName && anchor
+      ? (run: UnitRun) => caseOutcome(run, path, linkedName, [anchor.startLine, anchor.endLine])
+      : receipt
+    if (parts.compareCases && !node.ranIn && !failsAtHead && (status === 'proves-change' || linkedName) &&
+        telling.some(run => !run.setupFailed && paired(run) === 'passed') &&
+        !atHead.some(run => ['skipped', 'failed'].includes(paired(run) ?? ''))) {
+      for (const kind of ['revert', 'probe'] as const) {
+        const mutation = ran.find(run => run.kind === kind && run.node && !run.setupFailed && !run.runnerErrors &&
+          run.failed.includes(path) && paired(run) === 'failed')
+        if (!mutation?.node) continue
+        const symbol = symbolOf.get(mutation.node)
+        if (!symbol || !/^[\w.$#?:-]{1,96}$/.test(symbol)) continue
+        if (ran.some(run => run.kind === kind && run.node === mutation.node && ['passed', 'skipped'].includes(paired(run) ?? ''))) continue
+        testContrast = { kind, symbol }
+        break
+      }
+    }
+    told.set(node.id, { status, testLine, testContrast, proves, reaches: namesOf(['reach']), ...(why ? { why } : {}) })
   }
   return told
 }
@@ -277,13 +313,15 @@ export function unitWords(review: Review, parts: UnitWordsParts): ReviewNode[] {
     const told = tests.get(node.id)
     if (!told) return node
     const { status, proves, reaches, why, errors } = told
-    const { runnerError: _previous, testError: _details, testLine: _line, ...rest } = node
-    const current = told.testLine ? { ...rest, testLine: told.testLine } : rest
+    const { runnerError: _previous, testError: _details, testLine: _line, testContrast: _pair, ...rest } = node
+    const current = { ...rest, ...(told.testLine ? { testLine: told.testLine } : {}), ...(told.testContrast ? { testContrast: told.testContrast } : {}) }
     // A suite error is not a reachability measurement. Keep static links in the graph.
     if (errors) return { ...current, status, ...errors }
     const result = {
       failed: "It fails at the change's commit.",
-      'proves-change': `It proves the change: it fails when ${listed(proves.slice(0, 2))}${proves.length > 2 ? ' and more' : ''} ${proves.length === 1 ? 'is' : 'are'} put back.`,
+      'proves-change': told.testContrast?.kind === 'probe'
+        ? `It passes at head and fails when ${told.testContrast.symbol} is forced to throw. This shows the test reaches that code.`
+        : `It passes at head and fails when hobkin alters ${listed(proves.slice(0, 2))}${proves.length > 2 ? ' and more' : ''}.`,
       passed: reaches.length
         ? `It runs through ${listed(reaches.slice(0, 2))} and passes, with the change and with it put back: it does not check the change itself.`
         : "It passes at the change's commit, and no change put back made it fail.",

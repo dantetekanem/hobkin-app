@@ -164,6 +164,7 @@ export class VoiceAudioEngine {
   private recoveryPromise: Promise<boolean> | null = null
   private unlockBound = false
   private deviceChangeBound = false
+  private readonly rawRecording: boolean
   private readonly captureWatchdogMs: number
   private readonly stallWatchdogMs: number
   private readonly micRecoveryRetryMs: number
@@ -244,10 +245,13 @@ export class VoiceAudioEngine {
     onBargeIn?: () => void
     onMicEnded?: (reason: string) => void
     onMicMutedChange?: (muted: boolean) => void
+    /** A standalone recording should retain quiet onsets and silence, unlike a duplex voice call. */
+    rawRecording?: boolean
     captureWatchdogMs?: number
     stallWatchdogMs?: number
     micRecoveryRetryMs?: number
   }) {
+    this.rawRecording = options.rawRecording ?? false
     this.onPcmChunk = options.onPcmChunk
     this.onPlaybackIdle = options.onPlaybackIdle
     this.onBargeIn = options.onBargeIn
@@ -428,16 +432,24 @@ export class VoiceAudioEngine {
     }
     return navigator.mediaDevices.getUserMedia({
       audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
+        echoCancellation: !this.rawRecording,
+        noiseSuppression: !this.rawRecording,
+        autoGainControl: !this.rawRecording,
         channelCount: 1,
       },
       video: false,
     })
   }
 
-  private async attachCaptureGraph(context: AudioContext, stream: MediaStream): Promise<void> {
+  private async loadCaptureWorklet(context: AudioContext): Promise<boolean> {
+    try {
+      if (!context.audioWorklet?.addModule) return false
+      await context.audioWorklet.addModule('/voice-worklet.js')
+      return true
+    } catch { return false }
+  }
+
+  private async attachCaptureGraph(context: AudioContext, stream: MediaStream, prepared?: Promise<boolean>): Promise<void> {
     const micSource = context.createMediaStreamSource(stream)
     const inputAnalyser = context.createAnalyser()
     inputAnalyser.fftSize = 256
@@ -454,10 +466,10 @@ export class VoiceAudioEngine {
       return sink
     })()
 
-    if (typeof context.audioWorklet?.addModule === 'function') {
+    const loaded = await (prepared ?? this.loadCaptureWorklet(context))
+    if (this.closed || this.context !== context) return
+    if (loaded) {
       try {
-        await context.audioWorklet.addModule('/voice-worklet.js')
-        if (this.closed || this.context !== context) return
         const worklet = new AudioWorkletNode(context, 'hobkin-voice-capture', {
           numberOfInputs: 1,
           numberOfOutputs: 1,
@@ -480,7 +492,7 @@ export class VoiceAudioEngine {
       }
     }
 
-    const processor = context.createScriptProcessor(2048, 1, 1)
+    const processor = context.createScriptProcessor(this.rawRecording ? 512 : 2048, 1, 1)
     processor.onaudioprocess = (event) => {
       if (this.closed || this.paused) return
       const mono = event.inputBuffer.getChannelData(0)
@@ -669,6 +681,7 @@ export class VoiceAudioEngine {
     this.captureSeq += 1
     this.clearCaptureWatchdog()
     this.ensureStallWatchdog()
+    if (this.rawRecording) return this.onPcmChunk(chunk)
     const context = this.context
     const running = context?.state === 'running'
     const nowTime = context?.currentTime ?? 0
@@ -737,6 +750,8 @@ export class VoiceAudioEngine {
     context.addEventListener('statechange', this.onContextStateChange)
     this.setupOutputChain(context)
 
+    // Set up the processor during mic acquisition, not after the microphone starts streaming.
+    const prepared = this.rawRecording ? this.loadCaptureWorklet(context) : undefined
     let stream: MediaStream
     try {
       stream = await this.requestMicStream()
@@ -759,7 +774,7 @@ export class VoiceAudioEngine {
       return
     }
 
-    await this.attachCaptureGraph(context, stream)
+    await this.attachCaptureGraph(context, stream, prepared)
     if (this.closed) return
 
     // Resume AFTER getUserMedia succeeds: in macOS WKWebView, active mic capture unlocks

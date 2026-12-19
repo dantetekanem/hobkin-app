@@ -4,8 +4,9 @@
  * Match entire, simple statements. An unsupported construct is a gap, not permission to guess.
  */
 import { hashLines, indexLines, splitLines } from '#shared/review/lines.ts'
-import type { ReviewFileContents, ReviewNode, ReviewObservation } from '#shared/review/types.ts'
-import { javascriptObservations } from './javascript-observations.ts'
+import type { ReviewFile, ReviewFileContents, ReviewNode, ReviewObservation } from '#shared/review/types.ts'
+import { javascriptObservations, type Threshold } from './javascript-observations.ts'
+import { attachSettingComparisons, dependencyComparison, thresholdComparison } from './comparison.ts'
 
 const SENSITIVE = /password|secret|token|credential|private[-_]?key|api[-_]?key|auth[-_]?key|cookie|bearer/i
 const literal = /^(?:true|false|nil|["'](?:true|false|[01])["']|[01])$/
@@ -15,6 +16,18 @@ function valueName(value: string) {
   if (/^["']/.test(value)) return 'text “' + value.slice(1, -1) + '”'
   if (/^(true|false)$/.test(value)) return 'boolean ' + value
   return value === 'nil' ? 'nil' : 'number ' + value
+}
+
+/** Only connect a preference to a page when this example visits the same record
+ * and checks one of its fields. Do not infer who viewed it, or that the test ran. */
+function displayQuestion(record: string, key: string, value: string, field: string, between: string[]) {
+  const [get, response, ...other] = between.filter(Boolean)
+  const visit = get?.match(/^get ([a-z][a-z_]*)_path\((@?\w+)\)$/)
+  if (!visit || other.length || response !== 'assert_response :success' || visit[2] !== record ||
+      !field.startsWith(record + '.') || SENSITIVE.test(get!) || SENSITIVE.test(field)) return
+  const saved = valueName(value).replace(/^text /, '')
+  const text = `Does the ${words(visit[1]!)} show the ${words(record)}’s ${words(field.split('.')[1]!)} when “${words(key)}” is set to ${saved}?`
+  return /^["']/.test(value) ? { text, quoted: value.slice(1, -1) } : { text }
 }
 
 /** Expectations stay inside one test. No inferred result, even if a suite passed. */
@@ -31,16 +44,19 @@ function expectation(line: string, next: string[], previous: string[]) {
       if (value && literal.test(value)) return `${code(assertion[4]!)} = ${code(value)} → ${code(assertion[1]!)} expects ${code(assertion[2]!)}.`
     }
   }
-  const update = line.match(/^@?\w+\.update!\((\w+): (\S+)\)$/)
-  if (update && literal.test(update[2]!)) {
-    for (const following of next) {
+  const update = line.match(/^(@?\w+)\.update!\((\w+): (\S+)\)$/)
+  if (update && literal.test(update[3]!)) {
+    const [, record, key, value] = update
+    for (const [index, following] of next.entries()) {
       if (!following || /^(?:get [\w@()., :]+|assert_response :success)$/.test(following)) continue
       const select = following.match(/^assert_select ["'][.\w-]+["'], text: (@?\w+\.\w+)(, count: 0)?$/)
       if (select) {
         const result = select[2] ? 'absent' : 'present'
+        const question = displayQuestion(record!, key!, value!, select[1]!, next.slice(0, index))
         return {
-          text: `${code(update[1]!)} = ${code(update[2]!)} → expects ${code(select[1]!)} ${result} in the selection.`,
-          plain: `“${words(update[1]!)}” set to ${valueName(update[2]!)}: ${words(select[1]!.split('.')[1]!)} ${result}.`,
+          text: `${code(key!)} = ${code(value!)} → expects ${code(select[1]!)} ${result} in the selection.`,
+          plain: `“${words(key!)}” set to ${valueName(value!)}: ${words(select[1]!.split('.')[1]!)} ${result}.`,
+          ...(question ? { question } : {}),
         }
       }
       break
@@ -175,8 +191,29 @@ function heredocLines(body: string) {
 }
 
 /** Hard bounds on UTF-16 input length, spans and payload. This adds no git reads or model calls. */
-export function observations(nodes: readonly ReviewNode[], files: readonly ReviewFileContents[]): ReviewObservation[] {
-  if (!files.length || files.length > 2000 || nodes.length > 8000) return []
+export function observations(nodes: readonly ReviewNode[], files: readonly ReviewFileContents[], inventory?: readonly ReviewFile[]): ReviewObservation[] {
+  if (!files.length) return []
+  const large = files.length > 2000 || nodes.length > 8000
+  if (large) {
+    // Walk only metadata for an oversized capture. Keep the detailed files selected by
+    // captureChange, even when they sort behind thousands of summary-only records.
+    if (!inventory) return []
+    const detailed = new Set<string>()
+    for (const file of inventory) {
+      if (file.status === 'unchanged' || file.summarized || file.binary) continue
+      detailed.add(file.id)
+      if (detailed.size > 2000) return []
+    }
+    if (!detailed.size) return []
+    files = files.filter(file => detailed.has(file.fileId))
+    const selected: ReviewNode[] = []
+    for (const node of nodes) {
+      if (node.change === 'unchanged' || !node.anchors.length || !detailed.has(node.anchors[0]!.fileId)) continue
+      selected.push(node)
+      if (selected.length === 8000) break
+    }
+    nodes = selected
+  }
   const contents = new Map(files.map(file => [file.fileId, file]))
   const indexes = new Map<string, ReturnType<typeof indexLines>>()
   const ambiguous = new Set<string>()
@@ -188,7 +225,16 @@ export function observations(nodes: readonly ReviewNode[], files: readonly Revie
   let spans = 4000
   byNode: for (const node of nodes) {
     if (node.change === 'unchanged' || !['test', 'code', 'file'].includes(node.kind)) continue
+    const first = node.anchors[0] && contents.get(node.anchors[0].fileId)
+    if (node.kind === 'file' && first && !first.binary && /(?:^|\/)package\.json$/.test(first.path)) {
+      if (result.length >= 160 || budget <= 0 || --spans < 0) return result
+      budget -= (first.base?.length ?? 0) + (first.head?.length ?? 0)
+      const dependency = dependencyComparison(node, first)
+      if (dependency && !SENSITIVE.test(dependency.text)) result.push(dependency)
+      continue
+    }
     const candidates: ReviewObservation[] = []
+    const thresholds: { fact: ReviewObservation; rule: Threshold }[] = []
     for (const anchor of node.anchors) {
       if (--spans < 0 || budget <= 0 || result.length >= 160) return result
       const file = contents.get(anchor.fileId)
@@ -219,8 +265,11 @@ export function observations(nodes: readonly ReviewNode[], files: readonly Revie
           parseBudget -= body.length
           parsed.set(key, javascriptObservations(body, file.path))
         }
-        for (const { start, end, ...row } of parsed.get(key) ?? []) {
-          if (start >= startLine && end <= endLine && !SENSITIVE.test(row.text) && candidates.length < 24) candidates.push({ node: node.id, side, ...row })
+        for (const { start, end, threshold, ...row } of parsed.get(key) ?? []) {
+          if (start < startLine || end > endLine || SENSITIVE.test(row.text)) continue
+          const fact = { node: node.id, side, ...row }
+          if (threshold) thresholds.push({ fact, rule: threshold })
+          else if (candidates.length < 24) candidates.push(fact)
         }
         continue
       }
@@ -232,10 +281,19 @@ export function observations(nodes: readonly ReviewNode[], files: readonly Revie
         if (reading && !SENSITIVE.test(reading.text)) candidates.push({ node: node.id, side, line: startLine + index, ...reading })
       }
     }
+    if (thresholds.length && node.kind === 'code' && node.anchors.every(a => a.fileId === node.anchors[0]!.fileId)) {
+      const comparison = thresholdComparison(thresholds)
+      if (comparison) for (const { fact } of thresholds) {
+        if (fact.side === 'added') fact.comparison = comparison
+        candidates.push(fact)
+      }
+    }
     for (const fact of candidates) {
       if (result.length >= 160) return result
       if (!candidates.some(other => other.text === fact.text && other.side !== fact.side)) result.push(fact)
     }
   }
+  // Cross-file binding needs the complete inventory of candidate declarations.
+  if (!large) attachSettingComparisons(result, nodes, contents, indexes)
   return result
 }

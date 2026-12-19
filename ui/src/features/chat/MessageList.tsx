@@ -7,6 +7,7 @@ import { useView } from '@/app/view-store.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { CacheMissRow } from '@/features/agent-activity/CacheMissRow.tsx'
 import { MemoryLine } from '@/features/memory/MemoryLine.tsx'
+import { AudioNotePlayback } from '@/features/voice/AudioNotePlayback.tsx'
 import { ScheduleRuns } from '@/features/schedules/ScheduleRuns.tsx'
 import { useHost } from '@/lib/host/index.ts'
 import { sameFields } from '@/lib/host/frame.ts'
@@ -302,6 +303,7 @@ const Message = memo(function Message({ entry, mine, mode, ask }: { entry: Messa
             : isLive(entry) ? <GrowingMarkdown text={entry.text} whole={entry.state !== 'writing'} /> : <MessageText text={entry.text} role={entry.role} />}
         </div>
       ) : null}
+      {entry.audioNote ? <AudioNotePlayback id={entry.audioNote} hasReply={entry.hasReply} /> : null}
       {queued ? <QueueStatus at={entry.at} /> : null}
       {entry.images ? entry.key.startsWith('outbox:') ? <div className="text-[12px] text-muted-foreground">{entry.images === 1 ? '1 image' : `${entry.images} images`}</div> : <StoredImages messageId={entry.key} count={entry.images} /> : null}
     </>

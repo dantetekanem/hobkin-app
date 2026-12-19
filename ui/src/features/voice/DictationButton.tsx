@@ -2,6 +2,7 @@ import { AudioLines, LoaderCircle, Mic, Monitor, MonitorOff, X } from 'lucide-re
 import { useEffect, useRef, useState } from 'react'
 import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
 import { useShownGrid } from '@/app/grid-store.ts'
+import { inGrid } from '@/app/grids.ts'
 import { canvasGrowth, useView } from '@/app/view-store.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
@@ -73,7 +74,7 @@ export function BackgroundDictation({ mainCovered }: { mainCovered: boolean }) {
   const grid = useShownGrid()
   const visible = useView(view => !view.spotlight && (target === 'main'
     ? !mainCovered && !view.veil && canvasGrowth(view) === 0
-    : !grid && view.screen === 'agent' && view.openAgent === target))
+    : view.screen === 'agent' && !!target && (grid ? inGrid(grid, target) : view.openAgent === target)))
   const id = hobkinOfAgent(target)
   const name = useHost(host => id ? localVoiceAgent(host, id)?.title : 'main chat')
   if (!target || !canStopDictation(state) || visible) return null
@@ -149,7 +150,7 @@ export function DictationStatus({ target }: { target: string }) {
 
 /** A button, never a submit control. Keep the textarea selection when pressed with the mouse.
  * Hovering shows the dictation shortcut and the screen-capture toggle (default off for Ctrl+Cmd+V; Shift+Ctrl+Cmd+V toggles screen capture). */
-export function DictationButton({ target, disabled, className }: { target: string; disabled: boolean; className?: string }) {
+export function DictationButton({ target, disabled, className, onAudioNote }: { target: string; disabled: boolean; className?: string; onAudioNote?: () => void }) {
   const state = useDictation()
   const ours = state.target === target
   const recording = ours && state.phase === 'recording'
@@ -172,7 +173,13 @@ export function DictationButton({ target, disabled, className }: { target: strin
             aria-keyshortcuts="Control+Meta+V"
             disabled={state.phase === 'idle' ? disabled : !ours || state.phase === 'transcribing' || state.phase === 'retry'}
             onMouseDown={event => event.preventDefault()}
-            onClick={event => toggleDictation(target, event.nativeEvent)}
+            onClick={event => {
+              if (event.altKey && onAudioNote) {
+                if (event.nativeEvent.isTrusted && state.phase === 'idle') onAudioNote()
+                return
+              }
+              toggleDictation(target, event.nativeEvent)
+            }}
             className={cn(
               'relative grid size-8 shrink-0 place-items-center rounded-full outline-offset-2 transition-colors active:scale-[0.97] disabled:opacity-50',
               recording ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',

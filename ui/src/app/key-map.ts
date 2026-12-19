@@ -76,6 +76,7 @@ export type KeyAction =
   | { do: 'toggle-nerd-stats' }
   | { do: 'toggle-mind' }
   | { do: 'toggle-voice' }
+  | { do: 'toggle-audio-note' }
   | { do: 'toggle-dictation' }
   | { do: 'toggle-dictation-screen' }
   | { do: 'toggle-blocks' }
@@ -151,12 +152,19 @@ export function resolveKey(press: KeyPress, context: KeyContext): KeyAction | nu
   if (press.ctrl && press.meta && !press.alt && !press.shift && press.code === 'KeyE') {
     return press.repeat ? null : { do: 'toggle-voice' }
   }
+  // A recording belongs to the visible conversation, even when the transcript has focus.
+  if (press.ctrl && press.meta && !press.alt && !press.shift &&
+      (press.code === 'KeyA' || (!press.code && press.key.toLowerCase() === 'a'))) {
+    if (press.repeat || context.veilOpen || context.inOverlay || context.dialog) return null
+    if (context.typing && context.zone !== 'input' && !context.agentComposer) return null
+    return { do: 'toggle-audio-note' }
+  }
   // Control+Command+V dictates into one visible composer; Shift+Control+Command+V adds mouse-tracked screen capture.
   if (press.ctrl && press.meta && !press.alt && press.code === 'KeyV') {
     if (press.repeat) return null
     const action = press.shift ? ({ do: 'toggle-dictation-screen' } as const) : ({ do: 'toggle-dictation' } as const)
     if (context.dictating) return action
-    if (context.sharing || context.veilOpen || context.inOverlay || context.dialog) return null
+    if (context.veilOpen || context.inOverlay || context.dialog) return null
     if (context.typing && context.zone !== 'input' && !context.agentComposer) return null
     return action
   }

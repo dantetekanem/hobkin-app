@@ -49,7 +49,7 @@ async function prepared(vicinity: Vicinity = saysResearching, removed: Tree = {}
 }
 
 /** What the change review left in the home for the review's commit: one unit over doingAfter, and `graph`. */
-function reviewed(t: TestContext, review: Review, graph: object, repo: string | null = null, narrative?: { why: string; what: string; reasons: string[] }): Assessments {
+function reviewed(t: TestContext, review: Review, graph: object, repo: string | null = null, narrative?: { why: string; what: string; reasons: string[]; experiment?: unknown }): Assessments {
   const root = temporaryDirectory(t)
   const folder = assessmentFolder(root, TARGET, review.change.head)
   mkdirSync(folder, { recursive: true })
@@ -72,7 +72,7 @@ function reviewed(t: TestContext, review: Review, graph: object, repo: string | 
     attention: { units: 1, reading_minutes: 1 },
     units: [{ id: 'u1', title: 'A tool is research', level: 'mid', critical: false, nodes: ['n1'], grouping: 'single', story_order: 1, where: '', what: '', code: [], facts, why_level: narrative?.reasons ?? [], would_change: [], watch: 'not assessed', questions: [], reading_minutes: 1 }],
   })
-  if (narrative) write('story-words.json', { units: { u1: { what: narrative.what } } })
+  if (narrative) write('story-words.json', { experiment: narrative.experiment, units: { u1: { what: narrative.what } } })
   write('story.md', '# Say a tool is research\n' + (narrative ? `**Risky to deploy.** ${narrative.why}\n` : ''))
   write('graph.json', graph)
   return new Assessments({ root, run: async () => Promise.reject(new Error('not run here')), repoOf: () => repo })
@@ -97,6 +97,27 @@ const flowTest = lines("import { doingAfter } from '../../src/doing.ts';", "test
 
 const doingAfterNode = { id: 'n1', kind: 'function', symbol: 'doingAfter', path: 'src/doing.ts', lines: [1, 4], change: 'modified', level: { current: 'mid' }, critical: false, findings: [], questions: [], sensitive: [] }
 const titled = (nodes: readonly ReviewNode[], title: string) => nodes.find((node) => node.title === title)!
+
+test('a suggested experiment travels with the exact comparison only, without changing test evidence', async (t) => {
+  const { review, files } = await prepared()
+  const experiment = { question: 'What appears in the activity label?', why: 'Tool events now have their own label.',
+    choices: [{ input: 'Tool', before: 'Idle', after: 'Researching' }, { input: 'Read', before: 'Idle', after: 'Idle' }],
+    base: { path: 'src/doing.ts', line: 1 }, head: { path: 'src/doing.ts', line: 2 } }
+  const narrative = { why: 'Check the labels.', what: 'Mark tools as research.', reasons: [], experiment }
+  const graph = { head: review.change.head, base: review.change.base, nodes: [doingAfterNode] }
+  const present = (g: object, words = narrative) => reviewed(t, review, g, null, words).present(TARGET, review, files)
+  const paired = present(graph)
+  assert.ok(paired)
+  assert.equal(paired.prediction?.kind, 'prediction')
+  assert.deepEqual(paired.prediction?.choices, experiment.choices)
+  assert.equal(present({ ...graph, base: 'old' })?.prediction, undefined)
+  assert.equal(present({ ...graph, head: 'old' })?.prediction, undefined)
+  const broken = present(graph, { ...narrative, experiment: { ...experiment, choices: [] } })
+  assert.ok(broken)
+  assert.equal(broken.prediction, undefined)
+  assert.deepEqual(paired.nodes, broken.nodes)
+  assert.deepEqual(paired.story, broken.story)
+})
 
 test('only model evidence recorded for the presented commit reaches the window', async (t) => {
   const { review, files } = await prepared()

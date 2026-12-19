@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import type { ChangeAssessment } from '#shared/review/assessment.ts'
 import { IDLE_STATUS, type ReviewStatus } from '#shared/review/status.ts'
 import type { Review, ReviewNode } from '#shared/review/types.ts'
 import { StageProvider } from '../src/features/review/state/context.tsx'
@@ -45,6 +46,132 @@ const review: Review = {
 }
 const status: ReviewStatus = { ...IDLE_STATUS(review.id), state: 'ready', head, startsAt: base }
 const matters = { does: null, units: [], questions: { count: 0, step: null } }
+
+function openingOf(item: Review, current: ReviewStatus = status, assessment?: ChangeAssessment) {
+  const session = createSession(item, createReviewMemory(memoryStorage()))
+  const stage = { session } as Parameters<typeof StageProvider>[0]['value']
+  const before = session.getState()
+  const decision = primaryDecision(item, matters, current, before.view.story)
+  const page = createElement(DecisionPage, { matters, decision, status: current, assessment, ask: null, left: 240 })
+  const html = renderToStaticMarkup(createElement(StageProvider, { value: stage, children: page })).split('Sources and checks')[0]!
+  assert.equal(before, session.getState())
+  return { html, decision }
+}
+
+test('the actual change and its purpose precede a test, without steering the verdict away from an unrelated failure', () => {
+  const { html, decision } = openingOf(review)
+  assert.match(html, /role="heading"[^>]*>Reject expired receipts<\//)
+  const goal = html.indexOf('An expired receipt must not authorize a retry.')
+  assert.ok(goal > html.indexOf(review.change.title) && goal < html.indexOf(retry.title))
+  assert.match(html, /Test expectation/)
+  assert.match(html, /data-review-reference="retry"/)
+  assert.match(html, /Passed locally/)
+  assert.deepEqual(decision?.evidenceTarget, { node: fail.id })
+  assert.match(html, /Hold .*A test failed/)
+  assert.ok(html.includes(fail.title))
+  assert.equal(html.match(/data-review-reference=/g)?.length, 1)
+})
+
+test('a matching saved value selects its own display question, not another input or an invented result', () => {
+  const title = 'A saved "false" preference is ignored'
+  const scenario = 'a saved false preference keeps a member’s city off the directory'
+  const question = 'When “show city” is saved as “false”, should the directory show the member’s city?'
+  const general = { ...fail, status: 'not-run' as const, title: 'a saved preference is ignored for missing values' }
+  const item: Review = { ...review, change: { ...review.change, title, description: '' }, edges: [],
+    nodes: [code, general, { ...retry, title: scenario, status: 'not-run' }], setupFailed: [general.subtitle!, retry.subtitle!], observations: [
+      { node: 'retry', side: 'added', line: 11, text: '`show_city` = `true`', question: { text: 'Should the directory show the city when enabled?' } },
+      { node: 'retry', side: 'added', line: 14, text: '`show_city` = `"false"`', question: { text: question, quoted: 'false' } },
+    ] }
+  const { html, decision } = openingOf(item)
+  assert.deepEqual(decision?.evidenceTarget, { node: retry.id })
+  assert.equal(html.split(scenario).length, 2)
+  assert.match(html, /ledger\/parse_test.rb/)
+  assert.ok(html.includes(question) && html.indexOf(question) < html.indexOf('Setup failed before this test could run'))
+  assert.match(html, /role="heading"[^>]*>A saved &quot;false&quot; preference is ignored<\//)
+  assert.ok(html.indexOf('A saved &quot;false&quot; preference is ignored') < html.indexOf(question))
+  assert.ok(html.includes(scenario) && html.includes('A saved &quot;false&quot; preference is ignored'))
+  assert.doesNotMatch(html, /Passed locally|enabled\?/)
+  const misplaced = openingOf({ ...item, observations: item.observations!.map(o => ({ ...o, line: 22 })) })
+  assert.ok(!misplaced.html.includes(question))
+  assert.deepEqual(misplaced.decision?.evidenceTarget, { node: general.id })
+  const otherRange = { ...item.nodes[2]!, anchors: [{ ...retry.anchors[0]!, startLine: 1, endLine: 5 }, ...retry.anchors] }
+  assert.ok(!openingOf({ ...item, nodes: [code, general, otherRange] }).html.includes(question))
+  assert.ok(!openingOf(item, { ...status, stale: true }).html.includes(question))
+  assert.deepEqual(openingOf({ ...item, nodes: [...item.nodes, { ...fail, id: 'urgent' }] }).decision?.evidenceTarget, { node: 'urgent' })
+})
+
+test('a model question illustrates the named change without speaking for the author or certifying the change', () => {
+  const question = 'Can a customer reuse an expired receipt to collect a second refund?'
+  const story = review.story.map((step, i) => i ? step : { ...step, title: question, text: 'A retry must not refund the same receipt twice.' })
+  const summary = { range: { base, head }, storyBy: 'model' as const, level: 'mid' as const, critical: false, needsYou: 0, worthALook: 1, safe: 0, at: '' }
+  const assessment: ChangeAssessment = { summary, head, story: '', units: null, blind: null, triage: null, progress: null, nodes: [] }
+  const item = { ...review, story }
+  const { html } = openingOf(item, status, assessment)
+  assert.ok(html.includes(question) && html.indexOf(question) > html.indexOf('An expired receipt must not authorize a retry.'))
+  assert.match(html, /role="heading"[^>]*>Reject expired receipts<\//)
+  assert.match(html, /parseReceipt/)
+  assert.equal(html.split('A retry must not refund the same receipt twice.').length, 2)
+  assert.match(html, /Hold .*A test failed/)
+  const qualified = story.map((step, i) => i ? step : { ...step, text: 'An expired receipt is rejected. But the retry path remains unverified.' })
+  assert.match(openingOf({ ...review, story: qualified }, status, assessment).html, /But the retry path remains unverified/)
+  const offTopic = story.map((step, i) => i ? step : { ...step, title: 'Will employees see a bonus?', text: 'The payroll policy changes today.' })
+  assert.doesNotMatch(openingOf({ ...review, story: offTopic }, status, assessment).html, /Will employees see a bonus/)
+  for (const older of [{ ...assessment, head: base }, { ...assessment, summary: { ...summary, range: { base: head, head } } },
+    { ...assessment, summary: { ...summary, carried: { from: base, why: 'docs', tests: 1 } } }]) {
+    assert.ok(!openingOf(item, status, older).html.includes(question))
+  }
+})
+
+test('a generated version-bump description does not repeat the headline or erase a distinct constraint', () => {
+  const item = { ...review, change: { ...review.change, title: 'Bump helper from 1.5 to 2.0', description: 'Bumps helper from 1.5 to 2.0.' } }
+  assert.equal(openingOf(item).html.split('helper from 1.5 to 2.0').length, 2)
+  const constraint = 'Bumps helper from 1.5 to 2.0 without changing the minimum runtime.'
+  assert.ok(openingOf({ ...item, change: { ...item.change, description: constraint } }).html.includes(constraint))
+})
+
+test('a weak match does not displace the author’s concrete problem, or borrow another file’s evidence', () => {
+  const change = { ...review.change, title: 'Blocked moves still spend resources', description: 'A rejected move must leave the player’s balance alone.' }
+  const example = { ...retry, title: 'legal moves spend exactly the amount requested' }
+  assert.doesNotMatch(openingOf({ ...review, change, nodes: [code, example], edges: [] }).html, /data-review-reference=/)
+  const unrelated = { ...review.change, title: 'Correct the legal name', description: 'A member moves to another team. Leave the amount alone.' }
+  assert.doesNotMatch(openingOf({ ...review, change: unrelated, nodes: [code, example], edges: [] }).html, /data-review-reference=/)
+  assert.doesNotMatch(openingOf({ ...review, files: review.files.map(f => ({ ...f, summarized: true })) }).html, /data-review-reference=/)
+  assert.doesNotMatch(openingOf({ ...review, nodes: [code, { ...retry, anchors: [...retry.anchors, ...fail.anchors] }] }).html, /data-review-reference=/)
+})
+
+test('name one scenario, prefer its direct check and avoid a second action for the same test', () => {
+  const checked = { ...retry, status: 'not-run' as const, runnerError: true }
+  const alternative = { ...retry, id: 'different', title: 'expired receipt retry is rejected before checkout' }
+  const item = { ...review, nodes: [code, alternative, checked] }
+  const { html, decision } = openingOf(item)
+  assert.deepEqual(decision?.evidenceTarget, { node: 'retry' })
+  assert.equal(html.split(retry.title).length, 2)
+  assert.match(html, /Suite error · test unverified/)
+  assert.doesNotMatch(html, /Open example|Passed locally/)
+  assert.match(html, /Open test/)
+})
+
+test('a concrete example keeps the description link and does not add a second failure', () => {
+  const { html } = openingOf(review)
+  assert.match(html, /Local change only/)
+  assert.equal(html.split('An expired receipt must not authorize a retry').length, 2)
+  const failed = { ...retry, status: 'failed' as const }
+  const unrelated = { ...fail, title: 'another job failed' }
+  const item = { ...review, nodes: [code, unrelated, failed] }
+  const result = openingOf(item)
+  assert.equal(result.html.split(failed.title).length, 2)
+  assert.match(result.html, /Hold .*A test failed/)
+  assert.match(result.html, /Open test/)
+})
+
+test('an unrelated, dynamic, removed or unavailable case cannot become the reason to care', () => {
+  for (const change of [{ title: 'mail alert is retried on every delivery' }, { title: 'retry with ${expired} receipt fails' },
+    { title: 'retry with expired receipt should merge now' }, { change: 'deleted' as const }, { anchors: [] },
+    { anchors: [{ ...retry.anchors[0]!, side: 'deleted' as const }] }, { supports: ['other'] }]) {
+    const item = { ...review, nodes: [code, { ...retry, ...change }] }
+    assert.doesNotMatch(openingOf(item).html, /data-review-reference=/)
+  }
+})
 
 test('request, observed rules and expectations remain distinct from the reason to stop; links visit only their target', () => {
   const session = createSession(review, createReviewMemory(memoryStorage()))

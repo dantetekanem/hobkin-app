@@ -83,6 +83,7 @@ import { createHostVoiceBrainFactory } from './voice/brain.ts'
 import type { ObservedMainMessage } from './voice/companion.ts'
 import { voiceRecentChat, voiceRuns } from './voice/tools.ts'
 import { GeminiKeyStore } from './voice/credentials.ts'
+import { AudioNotes } from './audio-notes.ts'
 import { VoiceSettingsFile } from './voice/settings.ts'
 import { VoiceTranscriptStore } from './voice/transcripts.ts'
 import { ToolCallWatcher } from './tool-calls.ts'
@@ -1326,6 +1327,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   const voiceKeys = new GeminiKeyStore({
     readStored: () => voiceSettings.readRaw(),
   })
+  const audioNotes = new AudioNotes(() => hobkin().runtime.directory)
   const readPi = options.piSetup ?? (() => bundledPiSetup(live ? { launcher: () => configLauncher(root) } : {}))
   // The images attached to an agent's or a durable hobkin's message go with it as Pi takes them.
   const imagesForAgents = agentImages(attachments, hobkin, () => owner.imageOnlyText)
@@ -1616,6 +1618,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       return { ...file.read(args), path: file.path }
     },
     'settings.save': args => new UiSettingsFile(owner.app?.runtime.directory ?? resolveDataRoot(root)).save(args),
+    'voice.saveRecording': ({ data }) => audioNotes.create(data),
+    'voice.audioClip': ({ id, side }) => audioNotes.read(id, side),
     'voice.read': () => voiceSettings.readViewWithSource((raw) => voiceKeys.detectSource(raw)),
     'voice.save': (change) => {
       voiceKeys.clear()

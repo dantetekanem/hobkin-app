@@ -10,6 +10,7 @@ const SHIFT: usize = 1 << 17;
 const CONTROL: usize = 1 << 18;
 const COMMAND: usize = 1 << 20;
 const RETURN: u16 = 36;
+const A: u16 = 0;
 const X: u16 = 7;
 const V: u16 = 9;
 const W: u16 = 13;
@@ -17,6 +18,10 @@ const E: u16 = 14;
 
 fn is_agent_key(code: u16, flags: usize, same_window: bool) -> bool {
     matches!(code, X | W) && flags & MODIFIERS == CONTROL && same_window
+}
+
+fn is_audio_note_key(code: u16, flags: usize, same_window: bool) -> bool {
+    code == A && flags & MODIFIERS == (CONTROL | COMMAND) && same_window
 }
 
 fn is_voice_toggle_key(code: u16, flags: usize, same_window: bool) -> bool {
@@ -69,6 +74,20 @@ mod tests {
     }
 
     #[test]
+    fn audio_note_requires_control_command_a_in_the_main_window() {
+        let chord = CONTROL | COMMAND;
+        assert!(is_audio_note_key(0, chord, true));
+        assert!(is_audio_note_key(0, chord | (1 << 16), true));
+        assert!(!is_audio_note_key(0, chord, false));
+        for flags in [CONTROL, COMMAND, chord | SHIFT, chord | (1 << 19)] {
+            assert!(!is_audio_note_key(0, flags, true));
+        }
+        for code in [E, V, RETURN] {
+            assert!(!is_audio_note_key(code, chord, true));
+        }
+    }
+
+    #[test]
     fn voice_toggle_requires_control_command_e_in_the_main_window() {
         assert!(is_voice_toggle_key(E, CONTROL | COMMAND, true));
         assert!(is_voice_toggle_key(E, CONTROL | COMMAND | (1 << 16), true)); // Caps Lock
@@ -101,9 +120,10 @@ pub unsafe fn install(view: &AnyObject) {
             let flags: usize = msg_send![key, modifierFlags];
             let masked = flags & MODIFIERS;
             let voice_toggle = is_voice_toggle_key(code, flags, true);
+            let audio_note = is_audio_note_key(code, flags, true);
             let dictation_screen = dictation_key_screen_capture(code, flags, true);
             let control_chord = matches!(code, RETURN | X | W) && masked == CONTROL;
-            if !voice_toggle && dictation_screen.is_none() && !control_chord {
+            if !voice_toggle && !audio_note && dictation_screen.is_none() && !control_chord {
                 return event;
             }
             let Some(view) = view.load() else {
@@ -113,7 +133,7 @@ pub unsafe fn install(view: &AnyObject) {
             let Some(window) = window.as_ref() else {
                 return event;
             };
-            if voice_toggle || dictation_screen.is_some() {
+            if voice_toggle || audio_note || dictation_screen.is_some() {
                 let main_window: *const AnyObject = msg_send![&*view, window];
                 if ptr::eq(main_window, window) {
                     let repeat: bool = msg_send![key, isARepeat];
@@ -125,7 +145,8 @@ pub unsafe fn install(view: &AnyObject) {
                             }
                         }
                     } else {
-                        let receiver = crate::VOICE_TOGGLE_KEY.lock().unwrap().clone();
+                        let channel = if audio_note { &crate::AUDIO_NOTE_KEY } else { &crate::VOICE_TOGGLE_KEY };
+                        let receiver = channel.lock().unwrap().clone();
                         if let Some(receiver) = receiver {
                             if repeat || receiver.send(()).is_ok() {
                                 return ptr::null_mut();

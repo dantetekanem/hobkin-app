@@ -1057,10 +1057,20 @@ function answering(answer: Record<string, unknown>) {
 
 test('the Reviewer reorganizes the map in its one answer: a part renamed, two units merged, a safe part taken out, a mid one kept', async (t) => {
   const { repo, base, head, out } = project(t)
+  const experiment = {
+    question: 'What total do the two amounts give?',
+    choices: [
+      { input: '1.25 and 1.25', before: '2.5', after: '3' },
+      { input: '1 and 2', before: '3', after: '3' },
+    ],
+    why: 'The sum now rounds to the nearest whole number.',
+    base: { path: 'src/total.js', line: 2 },
+    head: { path: 'src/total.js', line: 2 },
+  }
   const { model, calls } = answering({
     events: [],
     claims: [],
-    words: { title: 'Round the total', units: { u1: { title: 'The total and its precision change together' } } },
+    words: { title: 'Round the total', experiment, units: { u1: { title: 'The total and its precision change together' } } },
     map: [
       { op: 'describe', node: 'n1', title: 'Rounded total', what: '`total` rounds every sum.' },
       { op: 'merge', units: ['u1', 'u2'] },
@@ -1082,6 +1092,7 @@ test('the Reviewer reorganizes the map in its one answer: a part renamed, two un
   assert.doesNotMatch(result.story, /Money/, 'the part taken out is not in the story')
   const words = JSON.parse(readFileSync(join(out, 'story-words.json'), 'utf8'))
   assert.equal(words.units[result.units.units[0]!.id].title, 'The total and its precision change together')
+  assert.deepEqual(words.experiment, experiment, 'the same review keeps its predicted comparison across regrouping')
 })
 
 test('the Reviewer reads each part\'s zone, and a zone it renames keeps its parts and their levels', async (t) => {

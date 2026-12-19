@@ -7,6 +7,12 @@ import { projectSuggestion } from '#shared/protocol/hobkin-project.ts'
 import { contextsOf, currentContext } from '#shared/protocol/context.ts'
 import { Monitor } from 'lucide-react'
 import { HOBKIN_MESSAGE_MAX, HOBKIN_TITLE_MAX, PERSISTENT_WARNING, hobkinAgentId, hobkinOfAgent, isLocalPiChat, type HobkinConversation, type HobkinSummary, type HobkinTurn } from '#shared/protocol/hobkins.ts'
+import { splitAudioNote } from '#shared/protocol/audio-note.ts'
+import { sendAudioMessage } from '@/features/voice/audio-message.ts'
+import { AudioNotePlayback } from '@/features/voice/AudioNotePlayback.tsx'
+import { AudioNoteDraft } from '@/features/voice/AudioNoteDraft.tsx'
+import { useAudioNote } from '@/features/voice/audio-note.ts'
+import { confirmAudioNote, restoreAudioNote, takeAudioNote } from '@/features/voice/audio-note-state.ts'
 import { splitScreenDictationBlocks } from '#shared/protocol/screen-dictation.ts'
 import { focusAgentsDock } from '@/app/AgentsDock.tsx'
 import { useStill } from '@/app/still.ts'
@@ -242,7 +248,7 @@ function OnePage() {
         <Talk
           key={agentId}
           id={id}
-          single={present && shown === agentId}
+          showDictation={present && shown === agentId}
           split={split}
           sent={notes.sent[id] ?? NO_NOTES}
           sending={notes.sending[id] ?? null}
@@ -767,6 +773,7 @@ const STEP = 'rounded-[18px] outline-none focus-visible:[box-shadow:0_0_0_2px_va
 function Said({ text, images, stored, id, at, delivery, from = null, fullWidth = false, ask = false }: { text: string; images?: readonly Attachment[]; stored?: { run: string; row: string; count: number }; id: string; at: number | null; delivery: Delivery | null; from?: string | null; fullWidth?: boolean; ask?: boolean }) {
   const arrival = useArrival()
   const split = useMemo(() => splitScreenDictationBlocks(text), [text])
+  const note = useMemo(() => splitAudioNote(split.text), [split.text])
   const captureFrames = split.captures.reduce((total, item) => total + item.frames, 0)
   return (
     <li data-step="note" tabIndex={-1} className={cn('group w-full min-w-0 outline-none', arrival)}>
@@ -789,11 +796,12 @@ function Said({ text, images, stored, id, at, delivery, from = null, fullWidth =
           <div>
             {/* The user's own words may come back with fixes, asked while they are the newest (093-reply-glosses); another
                 hobkin's note shows as sent. */}
-            {from ? <MessageText text={split.text} role="user" /> : <ReplyText text={split.text} surface="durable" role="user" ask={ask} />}
+            {from ? <MessageText text={split.text} role="user" /> : <ReplyText text={note.text} surface="durable" role="user" ask={ask} />}
           </div>
           <DeliveryMark delivery={delivery} why="The turn ended without a confirmed receipt." />
         </div>
       </Stamped>
+      {!from && note.audioNote && <AudioNotePlayback id={note.audioNote} hasReply={note.hasReply} />}
     </li>
   )
 }
@@ -861,8 +869,8 @@ function WorkingLine({ run }: { run: string | null }) {
  */
 interface TalkProps {
   id: string
-  /** Only one visible chat can own a dictation, with or without its browser. */
-  single?: boolean
+  /** A visible agent composer, alone or in a grid, can start dictation. */
+  showDictation?: boolean
   split: boolean
   /** What the user sent from the page, and the message on its way now: what waits for the turn in flight shows above the box. */
   sent: readonly SentNote[]
@@ -873,7 +881,7 @@ interface TalkProps {
   onTakenBack: (noteIds: readonly string[]) => void
 }
 
-function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack }: TalkProps) {
+function Talk({ id, showDictation, split, sent, sending, onSending, onSent, onTakenBack }: TalkProps) {
   const { hobkin, state, connected, fresh } = useHobkin(id)
   const home = useHost((host) => host.home)
   const unconfirmed = useConfirmation(home, id)
@@ -884,8 +892,13 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
   const agent = hobkinAgentId(id)
   const images = useAgentImageInput(agent, !hobkin?.machine)
   const [draft, setDraft] = useAgentDraft(agent)
-  const local = useHost(host => Boolean(single && localVoiceAgent(host, id)))
+  const local = useHost(host => Boolean(showDictation && localVoiceAgent(host, id)))
   const dictating = useDictating(agent)
+  const audio = useAudioNote(agent)
+  const audioBusy = audio.recording || audio.sending
+  useEffect(() => {
+    if (audio.recording && !local) audio.cancel()
+  }, [audio.recording, audio.cancel, local])
   const [problem, setProblem] = useState<string | null>(null)
   /** What a /model or /effort line did, under the box. */
   const [said, setSaid] = useState<string | null>(null)
@@ -902,8 +915,8 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
   const working = hobkin?.state === 'working'
   const text = draft.trim()
   const screenCaptures = useScreenCaptures((state) => screenCapturesOf(state, agent))
-  const canDictate = local && connected && !busy && !unconfirmed
-  const canSend = !dictating && connected && !busy && !unconfirmed && !(hobkin?.machine && working) && (text.length > 0 || images.attachments.length > 0 || screenCaptures.length > 0) && images.ready && text.length <= HOBKIN_MESSAGE_MAX
+  const canDictate = local && connected && !busy && !unconfirmed && !audioBusy
+  const canSend = !dictating && !audioBusy && connected && !busy && !unconfirmed && !(hobkin?.machine && working) && (text.length > 0 || audio.ready || images.attachments.length > 0 || screenCaptures.length > 0) && images.ready && text.length <= HOBKIN_MESSAGE_MAX
   const box = useRef<HTMLFormElement | null>(null)
   const input = useRef<HTMLTextAreaElement | null>(null)
   // A message that starts with a slash lists what Pi offers this hobkin's own session, and /model its tier or model.
@@ -912,7 +925,7 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
     agent: { hobkin: id },
     text: draft,
     setText: setDraft,
-    open: !dictating && connected && talkOpen(state) && !hobkin?.machine,
+    open: !audioBusy && !audio.ready && !dictating && connected && talkOpen(state) && !hobkin?.machine,
     setProblem,
     setSaid,
     onSent: (words, sent) => onSent({ text: words, at: Date.now(), ...sent }),
@@ -930,11 +943,11 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
   const talkAgent = useMemo<TalkAgent>(() => ({ kind: 'hobkin', id, expectedWorker }), [id, expectedWorker])
   const rows = useMemo(() => {
     const notes = sending ? [...sent, sending] : sent
-    return waitingRows(notes.map((note) => ({ ...note, id: String(note.at), text: note.text || imagesLine(note.images?.length ?? 0), waiting: waitsForTurn(note, hobkin) })))
+    return waitingRows(notes.map((note) => ({ ...note, id: String(note.at), text: splitAudioNote(note.text).text || (note.text ? 'Audio note' : imagesLine(note.images?.length ?? 0)), waiting: waitsForTurn(note, hobkin) })))
   }, [sent, sending, hobkin])
   const controls = useTalkControls(talkAgent, {
     canSend,
-    empty: !text && images.attachments.length === 0 && screenCaptures.length === 0,
+    empty: !audio.ready && !audioBusy && !text && images.attachments.length === 0 && screenCaptures.length === 0,
     queued: rows.length > 0,
     send: (words, queue) => void send(words, queue),
     setDraft,
@@ -976,6 +989,9 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
   const send = async (words?: string, queue?: TalkQueue) => {
     if (words === undefined ? !canSend : !connected || busy || unconfirmed) return
     const text = (words ?? draft).trim()
+    const withAudio = words === undefined && audio.ready
+    if (withAudio && !local) return setProblem('Audio notes need a local conversation.')
+    if (withAudio && text.startsWith('/')) return setProblem('Remove the recording before running a command.')
     if (hobkin?.machine && (working || images.attachments.length || text.startsWith('/'))) {
       return setProblem(working ? 'Wait for this worker to finish its turn.' : 'Worker conversations take text, without images or slash commands.')
     }
@@ -990,7 +1006,7 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
       return
     }
     // A command its session offers runs there, and a bare /model opens the choice of tier or model.
-    if (!images.attachments.length && !screenCaptures.length && slash.sendCommand(text)) return
+    if (!withAudio && !images.attachments.length && !screenCaptures.length && slash.sendCommand(text)) return
     // A /model or /effort line changes how the hobkin works instead of being sent to it.
     const change = changeLine(text, !!hobkin && isLocalPiChat(hobkin))
     if (change) {
@@ -1013,6 +1029,8 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
     // hobkin's receipt names once the turn in flight reads them in.
     const at = Date.now()
     const noteId = crypto.randomUUID()
+    const recording = withAudio ? takeAudioNote(agent) : undefined
+    if (withAudio && !recording) return
     const attached = words === undefined ? useAgentImages.getState().take(agent) : []
     const pictures = attached.length ? { images: attached } : {}
     // The slices the user chose to comment on go first, as quotes, once (094-selection-comments).
@@ -1020,28 +1038,37 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
     const captures = words === undefined ? takeScreenCaptures(agent) : []
     const captureIds = captures.map((capture) => capture.id)
     const quoted = withQuotes(quotes, text)
+    let deliveredText = quoted
+    let handedOff = false
     const waits = working && queue !== 'interrupt' ? (queue ?? 'steer') : undefined
     setBusy(true)
     setProblem(null)
-    onSending({ text: quoted || (captures.length ? 'See the attached screen capture.' : ''), at, ...pictures, ...(waits ? { queue: waits } : {}) })
+    onSending({ text: quoted || (recording ? 'Audio note' : '') || (captures.length ? 'See the attached screen capture.' : ''), at, ...pictures, ...(waits ? { queue: waits } : {}) })
     if (words === undefined) setDraft('')
     try {
       // When Enter was pressed goes with the words, for the timing of the turn, to a host that takes it.
       const handles = attached.flatMap(({ handle }) => (handle ? [handle] : []))
-      const said = await controls.talk.say({
-        text: quoted,
-        noteId,
-        images: handles,
-        ...(captureIds.length ? { screenCaptures: captureIds } : {}),
-        ...sentAtArg(hostStore.getState(), at),
-        ...(queue ? { queue } : {}),
-      })
+      const deliver = (message: string) => {
+        deliveredText = message
+        handedOff = true
+        return controls.talk.say({
+          text: message,
+          noteId,
+          images: handles,
+          ...(captureIds.length ? { screenCaptures: captureIds } : {}),
+          ...sentAtArg(hostStore.getState(), at),
+          ...(queue ? { queue } : {}),
+        })
+      }
+      const said = await (recording ? sendAudioMessage(recording.pcm, quoted, deliver) : deliver(quoted))
       confirmSentScreenCaptures(captures)
-      onSent({ text: quoted || (captures.length ? 'See the attached screen capture.' : ''), at, run: said.run, started: said.started, noteId, ...pictures, ...(waits && !said.started ? { queue: waits } : {}) })
+      if (recording) confirmAudioNote(agent, recording)
+      onSent({ text: deliveredText || (captures.length ? 'See the attached screen capture.' : ''), at, run: said.run, started: said.started, noteId, ...pictures, ...(waits && !said.started ? { queue: waits } : {}) })
       controls.giveBack(said.unsent)
     } catch (error) {
-      if (waits && error instanceof CommandError && error.mayHaveRun) {
-        holdConfirmation(home, id, { text: quoted, at, noteId, ...pictures, queue: waits })
+      if (handedOff && waits && error instanceof CommandError && error.mayHaveRun) {
+        if (recording) confirmAudioNote(agent, recording)
+        holdConfirmation(home, id, { text: deliveredText, at, noteId, ...pictures, queue: waits })
         return
       }
       // A refused send returns the words to the box, with why, the images to its tray and the quotes above
@@ -1050,6 +1077,7 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
       else setProblem(message(error))
       useAgentImages.getState().restore(agent, attached)
       restoreQuotes(agent, quotes)
+      if (recording) restoreAudioNote(agent, recording)
       restoreScreenCaptures(agent, captures)
     } finally {
       onSending(null)
@@ -1068,7 +1096,7 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
       {unconfirmed ? (
         <div className="px-3 pb-2 text-[12px] text-muted-foreground">
           <p role="status">Confirmation lost. This message may already be saved.</p>
-          <p className="truncate">{unconfirmed.text || imagesLine(unconfirmed.images?.length ?? 0)}</p>
+          <p className="truncate">{splitAudioNote(unconfirmed.text).text || (unconfirmed.text ? 'Audio note' : imagesLine(unconfirmed.images?.length ?? 0))}</p>
           <button type="button" className="mr-3 underline disabled:opacity-50" disabled={!connected || busy} onClick={() => void retryConfirmation()}>
             Retry confirmation
           </button>
@@ -1096,6 +1124,7 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
       >
         <AgentSlashOver slash={slash} agentId={agent} box={box} input={input} />
         <DictationStatus target={agent} />
+        <AudioNoteDraft target={agent} />
         <ScreenCaptureChips target={agent} />
         <QuoteChips target={agent} />
         <AttachmentTray attachments={images.attachments} onRemove={images.remove} />
@@ -1119,7 +1148,11 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
             onPaste={images.onPaste}
             onKeyDown={(event) => {
               // While the list of commands is open its keys come first, then the keys every message box shares.
-              if (dictating && event.key === 'Enter' && !event.shiftKey) return event.preventDefault()
+              if (audio.recording && event.key === 'Escape') {
+                audio.cancel()
+                return event.preventDefault()
+              }
+              if ((dictating || audioBusy) && event.key === 'Enter' && !event.shiftKey) return event.preventDefault()
               if (slash.onKeyDown(event) || images.removeLast(event)) return
               if (controls.onKeyDown(event)) return event.preventDefault()
               if (event.key === 'Escape') {
@@ -1142,7 +1175,7 @@ function Talk({ id, single, split, sent, sending, onSending, onSent, onTakenBack
               narrow && 'placeholder:truncate',
             )}
           />
-          {single && <DictationButton target={agent} disabled={!canDictate} className="size-9" />}
+          {showDictation && <DictationButton target={agent} disabled={!canDictate} onAudioNote={audio.toggle} className="size-9" />}
           <SendButton
             turnRunning={controls.working}
             canSend={canSend}
@@ -1246,6 +1279,7 @@ export const AgentPane = memo(function AgentPane({ agent }: { agent: string }) {
 /** A durable hobkin's page in a grid: the turns it drew last are drawn first, so the page left for the grid shows as it was. */
 function HobkinPane({ id, split }: { id: string; split: boolean }) {
   const notes = useSentNotes()
+  const present = useIsPresent()
   return (
     <>
       <TurnStopAsk id={id} />
@@ -1254,6 +1288,7 @@ function HobkinPane({ id, split }: { id: string; split: boolean }) {
       </div>
       <Talk
         id={id}
+        showDictation={present}
         split={split}
         sent={notes.sent[id] ?? NO_NOTES}
         sending={notes.sending[id] ?? null}

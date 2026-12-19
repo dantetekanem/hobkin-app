@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { createElement, Fragment } from 'react'
 import { mountView } from './view-draws.ts'
 import { useView } from '../src/app/view-store.ts'
-import { useGrids } from '../src/app/grid-store.ts'
+import { openPane, useGrids } from '../src/app/grid-store.ts'
 import { gridsFromPairs } from '../src/app/grids.ts'
 import { createSession } from '../src/features/review/state/session.ts'
 import { registerActiveReviewSession } from '../src/features/review/state/live-session.ts'
@@ -13,7 +13,7 @@ import { shownPlaces } from '../src/features/review/state/cursor.ts'
 import { agentDraftOf, changeAgentDraft } from '../src/features/work/use-agent-draft.ts'
 import { VoiceAudioEngine } from '../src/features/voice/audio.ts'
 import { Dictation, insertSpeech } from '../src/features/voice/dictation.ts'
-import { BackgroundDictation, DictationButton } from '../src/features/voice/DictationButton.tsx'
+import { BackgroundDictation } from '../src/features/voice/DictationButton.tsx'
 import { resolveDictation, setScreenCaptureBackendForTest, toggleDictation, toggleDictationScreenCapture, useDictation } from '../src/features/voice/dictation-window.ts'
 import { screenCapturesOf, takeScreenCaptures, useScreenCaptures } from '../src/features/voice/screen-capture.ts'
 import { useChat } from '../src/features/chat/chat-store.ts'
@@ -549,6 +549,8 @@ test('voice follows the main hello, invalidates only a failed hint, and tears do
 
 test('trusted V and the mic keep dictating into the original draft across screen changes over local HTTP', async () => {
   const f = audioFixture(), home = '/fixture-home', id = 'acbd1234', agent = `hobkin:${id}`
+  const grids = useGrids.getState(), other = 'hobkin:dcba4321'
+  const pair = gridsFromPairs([{ first: agent, second: other, axis: 'row' }])
   const requests: string[] = []
   let releaseText!: () => void
   const text = new Promise<void>(done => { releaseText = done })
@@ -592,34 +594,55 @@ test('trusted V and the mic keep dictating into the original draft across screen
     await new Promise<void>(done => setImmediate(done))
     main = Socket.made.at(-1)!
     await main.open()
-    main.receive({ type: 'hello', home, protocol: 1, owner: { state: 'live' } })
+    main.receive({ type: 'hello', home, protocol: 1, owner: { state: 'live' }, signIn: { status: 'signed-in' }, models: null })
     const hobkin = { id, title: 'Fixture agent', cwd: '/fixture', engine: { kind: 'tier', tier: 'mid' }, state: 'waiting', turns: 0,
       run: null, last: null, waiting: null, createdAt: '' } as const
-    hostStore.setState({ snapshotReady: true, snapshot: { connection: 'connected', hobkins: [hobkin] } })
+    hostStore.setState({ snapshotReady: true, snapshot: { connection: 'connected', hobkins: [hobkin, { ...hobkin, id: 'dcba4321' }] } })
     useView.setState({ screen: 'agent', openAgent: agent, veil: null, spotlight: false })
+    useGrids.setState({ grids: pair })
     useVoice.setState({ open: false, enabled: false })
     changeAgentDraft(agent, 'Draft')
     assert.equal(toggleDictation(agent, new Event('click'), page), false)
-    assert.equal(toggleDictation('hobkin:dcba4321', 'native', page), false)
+    assert.equal(toggleDictation(other, 'native', page), false, 'ignore a shortcut sent to the previously focused pane')
     assert.equal(toggleDictation(agent, { isTrusted: true }, page), true)
     await phase('recording')
     const recording = useDictation.getState()
     assert.equal(typeof recording.startedAt, 'number')
     for (let i = 0; i < 10; ++i) Context.latest.frame(0.1)
     restore.push(override(globalThis, 'window', window), override(navigator, 'userAgent', 'test'), override(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true))
+    const { AgentPane } = await import('../src/features/hobkins/HobkinScreen.tsx')
+    class NoLayoutObserver { observe() {} disconnect() {} unobserve() {} }
+    restore.push(override(globalThis, 'ResizeObserver', NoLayoutObserver), override(globalThis, 'MutationObserver', NoLayoutObserver),
+      override(globalThis, 'requestAnimationFrame', () => 1), override(globalThis, 'cancelAnimationFrame', () => {}))
     const controls = await mountView(() => {
-      const here = useView(s => s.screen === 'agent' && s.openAgent === agent)
+      Object.assign(document, { documentElement: document.body, visibilityState: 'visible' })
+      const here = useView(s => s.screen === 'agent')
       return createElement(Fragment, null,
-        here && createElement(DictationButton, { target: agent, disabled: false }),
+        here && createElement(AgentPane, { agent }),
+        here && createElement(AgentPane, { agent: other }),
         createElement(BackgroundDictation, { mainCovered: false }))
     }, true)
     try {
-      assert.ok(controls.container.querySelector('button[aria-label="Stop dictation"]'))
+      const socket = main
+      await controls.change(() => {
+        for (const line of socket.sent) {
+          const request = JSON.parse(line)
+          if (request.name === 'hobkin.read') socket.receive({
+            type: 'result', id: request.id, ok: true, value: { hobkin: { ...hobkin, id: request.args.id }, turns: [] },
+          })
+        }
+      })
+      assert.ok(controls.container.querySelector(`textarea[data-dictation="${agent}"]`))
+      assert.ok(controls.container.querySelector(`textarea[data-dictation="${other}"]`))
+      await controls.change(() => openPane(other))
+      assert.equal(useView.getState().openAgent, other)
+      assert.equal(controls.container.querySelectorAll('button[aria-label="Stop dictation"]').length, 1, 'no floating duplicate while the owner is visible')
+      assert.ok(controls.container.querySelector('button[aria-label="Dictate with Hex"][disabled]'))
+      assert.equal(toggleDictation(other, { isTrusted: true }, page), false, 'the other mic cannot take over')
       mounted = false
-      await controls.change(() => useView.setState({ screen: 'agent', openAgent: 'hobkin:dcba4321' }))
+      await controls.change(() => useView.getState().openMenuScreen('home'))
       assert.equal(f.tracks[0]!.stopped, 0, 'unmounting the original mic button must not close the microphone')
       assert.match(controls.container.querySelector('[role="status"]')!.textContent, /Fixture agent/)
-      await controls.change(() => useView.getState().openMenuScreen('home'))
       assert.equal(useDictation.getState().target, agent)
       assert.equal(useDictation.getState().startedAt, recording.startedAt, 'navigation does not restart the timer')
       assert.equal(toggleDictation('main', { isTrusted: true }, page), false, 'another composer cannot take over')
@@ -635,6 +658,8 @@ test('trusted V and the mic keep dictating into the original draft across screen
     await phase('idle')
     assert.equal(agentDraftOf(agent), 'Edited Write this.')
     assert.equal(useChat.getState().draft.text, chat.draft.text)
+    assert.equal(agentDraftOf(other), '')
+    useGrids.setState(grids, true)
 
     mounted = true
     assert.equal(toggleDictation('main', 'native', page), true)
@@ -684,8 +709,11 @@ test('trusted V and the mic keep dictating into the original draft across screen
     resolveDictation(agent, 'discard')
     hostStore.setState({ home })
 
-    assert.equal(toggleDictation(agent, 'native', page), true)
+    useGrids.setState({ grids: pair })
+    openPane(other)
+    assert.equal(toggleDictation(other, 'native', page), true)
     await phase('recording')
+    assert.equal(useDictation.getState().target, other)
     useView.getState().openMenuScreen('home')
     assert.equal(toggleDictation('main', 'native', page), true, 'the shortcut stops it from Home')
     assert.equal(f.tracks[4]!.stopped, 1)
@@ -700,6 +728,7 @@ test('trusted V and the mic keep dictating into the original draft across screen
     hide(true)
     assert.equal(useDictation.getState().phase, 'idle', 'a pending microphone cannot open in a hidden window')
   } finally {
+    useGrids.setState(grids, true)
     releaseText(); release(); await main?.closed
     server.close(); changeAgentDraft(agent, '')
     useDictation.setState({ target: null, phase: 'idle', screenCapture: false, screenCaptureId: null, armedScreenCapture: {} }, true)

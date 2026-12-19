@@ -9,6 +9,7 @@ import { promptPress, talkBoxOf, useAgentPrompt } from '@/features/chat/prompt-t
 import { agentGroups } from '@/features/hobkins/list.ts'
 import { useNewHobkin } from '@/features/hobkins/store.ts'
 import { toggleMind } from '@/features/main-agent/route.ts'
+import { toggleAudioShortcut } from '@/features/voice/audio-note.ts'
 import { canStopDictation, toggleDictation, useDictation } from '@/features/voice/dictation-window.ts'
 import { useVoice } from '@/features/voice/store.ts'
 import { useNerdStats } from '@/features/settings/nerd-stats-store.ts'
@@ -22,7 +23,7 @@ import { travel } from './location.ts'
 import { inMenu, walkScreens, type ScreenId } from './screens.ts'
 import { useView } from './view-store.ts'
 import { agentInputOf, focusInput, messageInput, requestCanvasFocus } from './focus.ts'
-import { separateShown, shownGridNow, useGrids, useShownGrid } from './grid-store.ts'
+import { separateShown, shownGridNow, useGrids } from './grid-store.ts'
 export { focusCanvas, focusInput } from './focus.ts'
 
 /**
@@ -206,6 +207,8 @@ function perform(action: KeyAction, event?: KeyboardEvent): boolean {
     case 'toggle-mind':
       toggleMind()
       return true
+    case 'toggle-audio-note':
+      return event?.isTrusted ? toggleAudioShortcut(view.screen === 'agent' ? view.openAgent : 'main') : false
     case 'toggle-dictation':
       return event ? toggleDictation(view.screen === 'agent' ? view.openAgent : 'main', event) : false
     case 'toggle-dictation-screen':
@@ -286,13 +289,13 @@ export function useFrameKeys(): void {
       void invoke('agent_end_key', { receiver: null }).catch(() => {})
     }
   }, [agent])
-  const grid = useShownGrid()
-  // A grid cannot start dictation, but the AppKit shortcut can still stop it after a switch.
-  const dictating = useDictation(canStopDictation)
-  const voiceTarget = grid && !dictating ? null : agent ?? 'main'
+  const voiceTarget = agent ?? 'main'
   useEffect(() => {
-    if (!voiceTarget || !inMacWindow()) return
+    if (!inMacWindow()) return
     const receiver = new Channel<boolean>()
+    const audio = new Channel<void>()
+    audio.onmessage = () => { toggleAudioShortcut(voiceTarget) }
+    void invoke('audio_note_key', { receiver: audio }).catch(() => {})
     // Capture the original recipient. A delayed native press must not start the next agent.
     receiver.onmessage = (screenCapture) => {
       toggleDictation(voiceTarget, 'native', document, { screenCapture: screenCapture === true })
@@ -300,6 +303,8 @@ export function useFrameKeys(): void {
     void invoke('agent_voice_key', { receiver }).catch(() => {})
     return () => {
       receiver.onmessage = () => {}
+      audio.onmessage = () => {}
+      void invoke('audio_note_key', { receiver: null }).catch(() => {})
       void invoke('agent_voice_key', { receiver: null }).catch(() => {})
     }
   }, [voiceTarget])

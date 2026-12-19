@@ -9,6 +9,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { briefContext, showsBrief, traceStep } from '../src/features/review/panel/brief.ts'
 import { DecisionPage } from '../src/features/review/panel/DecisionPage.tsx'
+import { selectExample } from '../src/features/review/panel/comparison.ts'
 import { StageProvider } from '../src/features/review/state/context.tsx'
 import { investigationPrompt, primaryDecision } from '../src/features/review/panel/investigate.ts'
 import { arrange, testsInWords } from '../src/features/review/graph/arrange.ts'
@@ -579,7 +580,8 @@ test('ReviewBrief: every navigation edge for three details agrees with the model
   const nodes = sample.nodes.filter((node) => node.kind === 'code').slice(0, 4)
   const story = [goal, ...nodes.slice(0, 3).map(({ id }) => ({ ...related, id: `step-${id}`, unit: id, focus: [id] }))]
   const second = nodes[1]!
-  const test = { ...check, title: 'Saved settings preserve explicit false', change: 'added' as const, supports: [] }
+  const test = { ...check, title: 'Saved settings preserve explicit false', change: 'added' as const, supports: [],
+    status: 'proves-change' as const, testContrast: { kind: 'revert' as const, symbol: 'read' } }
   const fixture: Review = { ...review, nodes: [...nodes, test], story, change: { ...review.change, files: 2 },
     edges: [{ id: 'proof', certainty: 'host', kind: 'exercises', from: test.id, to: second.id }],
     observations: [second, test].map(n => ({ node: n.id, line: n.anchors[0]!.startLine, side: 'added', text: 'Reads settings.' })),
@@ -593,11 +595,15 @@ test('ReviewBrief: every navigation edge for three details agrees with the model
     let away = 'here'
     let returned = false
     let reference = false
+    let alternate = false
     const seen = new Set([0])
     for (const action of path) {
       const s = session.getState()
       reference = action === 'reference'
-      if (action === 'map') { s.leave(); away = 'map' }
+      if (action === 'choose') {
+        alternate = !alternate
+        selectExample(session, test, Number(alternate))
+      } else if (action === 'map') { s.leave(); away = 'map' }
       else if (action === 'evidence' || reference) {
         s.reach(nodes[3]!.id)
         away = 'evidence'
@@ -632,16 +638,18 @@ test('ReviewBrief: every navigation edge for three details agrees with the model
     assert.deepEqual(pager.positions.map(p => p.seen), [true, seen.has(1), seen.has(2)])
     assert.deepEqual(new Set(s.story.seen), new Set([...seen].map((i) => story[i]!.id)))
     assert.deepEqual([...s.seen].sort(), [...seen].flatMap((i) => story[i]!.focus).sort())
-    const key = [step, anchor, away, returned, reference, ...[...seen].sort()].join(':')
+    assert.equal(s.exampleChoice?.index ?? 0, Number(alternate), path.join('/'))
+    const key = [step, anchor, away, returned, reference, alternate, ...[...seen].sort()].join(':')
     if (reached.has(key)) continue
     reached.add(key)
     const actions = ['0', '1', '2', '3', 'evidence', 'previous', 'next']
     if (away === 'here') actions.push('reference')
+    if (away === 'here' && step === 0) actions.push('choose')
     if (away !== 'map') actions.push('map')
     if (step !== anchor || away !== 'here') actions.push('back')
     for (const action of actions) paths.push([...path, action])
   }
-  assert.equal(reached.size, 192)
+  assert.equal(reached.size, 384)
 })
 
 test('a large diff indexes file paths once, with configuration-only changes still pointing to the right models', () => {

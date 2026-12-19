@@ -122,7 +122,7 @@ export function CodePanel({ height, windowHeight, units, ask }: {
 
   const path = review.files.find((entry) => entry.id === active?.fileId)
   const evidence = useMemo(() => active && path && !groups[active.node.id] ? testEvidence(active.node, path, review.observations) : null, [active, groups, path, review.observations])
-  const earlier = useSession(session => session.walk.lesson?.earlier?.fact)
+  const earlier = useSession(session => session.codeFact ?? session.walk.lesson?.earlier?.fact)
   const rule = useMemo(() => {
     if (!active || !path) return null
     const fact = earlier?.node === active.node.id ? earlier : review.story.length === 1 ? currentRule(review, active.node) : undefined

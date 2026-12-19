@@ -5,7 +5,7 @@
  */
 import { createStore, type StoreApi } from 'zustand/vanilla'
 import type { GraphFlow } from '#shared/review/layout.ts'
-import type { Review, ReviewNode } from '#shared/review/types.ts'
+import type { Review, ReviewComparison, ReviewNode, ReviewObservation } from '#shared/review/types.ts'
 import { storyOrder } from '../diff/files.ts'
 import { FOCUS_BUDGET, isFoldGroup, NO_FOCUS, type FocusState } from '../graph/focus.ts'
 import { focusLevels, hoverLevels, type HoverLevel, type Levels, type NodeLevel, type WireLevel } from '../graph/levels.ts'
@@ -60,6 +60,9 @@ export interface Session {
   wire: string | null
   /** The node whose code is shown. Null when the code panel is closed. */
   code: string | null
+  /** Ephemeral reading preferences, never saved as a test result or a note selection. */
+  codeFact?: ReviewObservation
+  exampleChoice?: { example: ReviewComparison | ReviewNode; index: number }
   /** The reviewer's notes on this review, and how many each step, node, wire and line range has. */
   notes: readonly Note[]
   counts: NoteCounts
@@ -159,7 +162,7 @@ export interface Session {
    * Shows a test or source citation, opening the panel when it is closed. The
    * focus, the step and the camera stay where they are. False for a node the review does not have.
    */
-  showSource(nodeId: string): boolean
+  showSource(nodeId: string, fact?: ReviewObservation): boolean
   /** A digit toward a step number: 1 to 9 are steps 1 to 9, 0 is step 10, and two quick digits make one number. */
   typeDigit(digit: string): void
   openFinder(): void
@@ -537,6 +540,7 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
         // An open code panel follows the story, so stepping with code on screen reads like a tour.
         code,
         // A different code target may show a different file; its previous lines no longer apply.
+        codeFact: undefined,
         selection: code !== before.code ? null : before.selection,
       })
     }
@@ -708,13 +712,13 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
         if (get().look === 'code') return followInCode([target]), true
         // A folded test shows its own code, with its card in focus.
         if (nodeId && !focus.includes(drawnAs(view, nodeId))) get().focusOn(nodeId)
-        set({ code: target, wire: null, ...(get().code !== target ? { selection: null } : {}), ...(get().code == null ? { codeAt: (openedCount += 1) } : {}) })
+        set({ code: target, codeFact: undefined, wire: null, ...(get().code !== target ? { selection: null } : {}), ...(get().code == null ? { codeAt: (openedCount += 1) } : {}) })
         markSeen(reviewNodesOf(get().view, target))
         return true
       },
       closeCode: () => {
         beforeCode = null
-        set({ code: null, selection: null })
+        set({ code: null, codeFact: undefined, selection: null })
       },
       toggleCode: () => {
         const { code, wire, move } = get()
@@ -874,14 +878,14 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
       showCode: (nodeId) => {
         if (get().look === 'code') return followInCode([nodeId])
         if (get().code == null || !get().nodeOf.has(nodeId)) return
-        set({ code: nodeId, ...(get().code !== nodeId ? { selection: null } : {}) })
+        set({ code: nodeId, codeFact: undefined, ...(get().code !== nodeId ? { selection: null } : {}) })
         markSeen(reviewNodesOf(get().view, nodeId))
       },
-      showSource: (nodeId) => {
+      showSource: (nodeId, codeFact) => {
         if (!get().nodeOf.has(nodeId)) return false
         if (get().look === 'code') return followInCode([nodeId]), true
         beforeCode = null
-        set({ code: nodeId, wire: null, ...(get().code !== nodeId ? { selection: null } : {}), ...(get().code == null ? { codeAt: (openedCount += 1) } : {}) })
+        set({ code: nodeId, codeFact, wire: null, ...(get().code !== nodeId ? { selection: null } : {}), ...(get().code == null ? { codeAt: (openedCount += 1) } : {}) })
         markSeen([nodeId])
         return true
       },
@@ -1170,6 +1174,8 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
         memory.getState().saveProgress(review, progressOf(view, story, shaped.walk), seen.size)
         set({
           review,
+          codeFact: undefined,
+          exampleChoice: undefined,
           investigations,
           fold,
           reviewOpened: memory.getState().of(review).opened,

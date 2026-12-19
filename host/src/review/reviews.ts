@@ -1893,7 +1893,7 @@ export class Reviews {
     const key=draftRevisionKey(review.id,review.change.head,review.snapshot,review.change.item)
     const draft=saved.drafts?.[key]??(saved.draft?.binding&&draftKeyOf(saved.draft.binding)!==key?null:saved.draft)
     const shown = this.shown(target, prepared, true)
-    const facts = observations(shown.nodes, prepared.files)
+    const facts = observations(shown.nodes, prepared.files, shown.files)
     return {
       review: { ...shown, observations: facts },
       notes: {entries:saved.entries,draft},
