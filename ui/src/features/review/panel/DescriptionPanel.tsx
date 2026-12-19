@@ -1,6 +1,6 @@
 import { LoaderCircle, RefreshCw, Sparkles, X } from 'lucide-react'
 import { motion } from 'motion/react'
-import { createElement, memo, useEffect, useState, type ReactElement } from 'react'
+import { createElement, memo, useEffect, useRef, useState, type ReactElement } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { create } from 'zustand'
@@ -10,6 +10,7 @@ import { targetOfReviewId } from '#shared/review/ids.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { cn } from '@/lib/utils.ts'
 import { useReduced, useRig, useSession, useSessionStore } from '../state/context.tsx'
+import { useReviewSlide } from '../useReviewSlide.ts'
 
 type DescriptionName = 'review.description-brief' | 'review.description-image'
 /** The host's commands for a pull request's description: its brief and its images. */
@@ -67,17 +68,19 @@ export function DescriptionPanel({ canvas, room, command }: { canvas: number; ro
   return (
     // At the right edge of the panel as it is on screen, the panel over it: the description slides out from under it.
     <motion.div className="pointer-events-none absolute inset-y-0 left-0 z-[14] overflow-hidden" style={{ x: rig.side, width: width + 40 }}>
-      {open ? (
-        <aside
-          aria-label={pull ? "The pull request's description" : 'Local work item description'}
-          data-rv-description
-          data-rv-enter={reduced ? undefined : 'description'}
-          className="rv-description-panel pointer-events-auto absolute inset-y-0 left-0 flex flex-col"
-          style={{ width }}
-        >
-          <DescriptionBody command={pull ? command : null} />
-        </aside>
-      ) : null}
+      <div className="rv-description-slide absolute inset-y-0 left-0" data-open={open} data-move={!reduced} style={{ width }}>
+        {/* Only the surface can linger on close. The content is immediately readable on open and never retained on exit. */}
+        <div aria-hidden="true" className="rv-description-panel absolute inset-0" />
+        {open ? (
+          <aside
+            aria-label={pull ? "The pull request's description" : 'Local work item description'}
+            data-rv-description
+            className="pointer-events-auto absolute inset-0 flex flex-col"
+          >
+            <DescriptionBody command={pull ? command : null} />
+          </aside>
+        ) : null}
+      </div>
     </motion.div>
   )
 }
@@ -90,6 +93,10 @@ function DescriptionBody({ command }: { command: DescriptionCommand | null }) {
   const written = review.change.description
   const reading = brief.view === 'brief' && brief.text ? brief.text : null
   const shown = reading ?? (written ? describedMarkdown(written) : '')
+  const view = reading ? 'brief' : 'written'
+  const body = useRef<HTMLDivElement>(null)
+  const reduced = useReduced()
+  useReviewSlide(body, view, reading ? -1 : 1, reduced)
 
   return (
     <>
@@ -117,13 +124,15 @@ function DescriptionBody({ command }: { command: DescriptionCommand | null }) {
       <div className="rv-scroll min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-6" tabIndex={-1}>
         <h3 className="mb-3 font-heading text-xl font-semibold [overflow-wrap:anywhere]">{review.change.title}</h3>
         {!pull ? <p className="mb-3 text-sm text-muted-foreground">From the local Work item.</p> : null}
-        {shown ? (
-          <DescriptionText key={reading ? 'brief' : 'written'} markdown={shown} review={review.id} command={command} />
-        ) : (
-          <p className="text-[14px] text-muted-foreground">
-            {pull && written === '' ? 'This pull request has no description.' : 'No description was saved with this review.'}
-          </p>
-        )}
+        <div ref={body}>
+          {shown ? (
+            <DescriptionText key={view} markdown={shown} review={review.id} command={command} />
+          ) : (
+            <p className="text-[14px] text-muted-foreground">
+              {pull && written === '' ? 'This pull request has no description.' : 'No description was saved with this review.'}
+            </p>
+          )}
+        </div>
       </div>
       <footer className="flex shrink-0 items-center gap-2 border-t border-border px-5 py-2.5 text-[12.5px] text-muted-foreground">
         {reading && command ? (

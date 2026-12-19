@@ -1,5 +1,5 @@
 import { useNodesStore } from '@xyflow/react'
-import { AnimatePresence, motion, useTransform } from 'motion/react'
+import { AnimatePresence, motion, useIsPresent, useTransform } from 'motion/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { BlindCheck, Unit } from '#shared/review/assessment.ts'
 import { nodeRect, type Rect } from '#shared/review/layout.ts'
@@ -16,6 +16,8 @@ import { proofRoom } from '../proof/beside.ts'
 import { unitInFocus } from '../reading/model.ts'
 import { useReduced, useRig, useSession, useSessionStore } from '../state/context.tsx'
 import { notesAbout, notesOnStep } from '../state/quick-notes.ts'
+import { useReviewSlide } from '../useReviewSlide.ts'
+import { HISTORY_LIMIT } from './history.ts'
 import { BesideCard, type BesidePlace } from './Beside.tsx'
 import { testCardOf } from './node-tests.ts'
 import { BriefWindow } from './BriefWindow.tsx'
@@ -111,7 +113,8 @@ export function StoryLayer({ canvas, opening = false, panelHeight, units, blind 
   // Only Free Roam uses a compact card alongside the code panel's explanation.
   const compact = roam && content != null && focus.length > 0 && code != null
   const canOpenCode = own.some((id) => (nodeOf.get(id)?.anchors.length ?? 0) > 0)
-  const last = useRef<{ key: number; width: number } | null>(null)
+  const last = useRef<{ key: number; width: number; canvas: number } | null>(null)
+  const rectOf = useMemo(() => new Map(view.nodes.map((node) => [node.id, nodeRect(node.kind, node.position)])), [view.nodes])
 
   useLayoutEffect(() => {
     if (canvas.width < 2 || canvas.height < 2) return
@@ -119,9 +122,10 @@ export function StoryLayer({ canvas, opening = false, panelHeight, units, blind 
     // expansion, evidence and typing must not replay travel or reset a pan.
     const first = last.current == null
     const resize = last.current?.key === move.key
-    if (resize && (!reading || !content || last.current?.width === area.width)) return
-    last.current = { key: move.key, width: area.width }
-    const rectOf = new Map<string, Rect>(view.nodes.map((node) => [node.id, nodeRect(node.kind, node.position)]))
+    const finishTravel = reduced && rig.progress.isAnimating()
+    if (resize && !finishTravel && (!reading || !content || last.current?.width === area.width)) return
+    const resizing = last.current?.canvas !== canvas.width
+    last.current = { key: move.key, width: area.width, canvas: canvas.width }
     const told = focus.filter((id) => rectOf.has(id))
     /** The boxes of those of these nodes the graph draws. */
     const rectsOf = (ids: readonly (string | null | undefined)[]) => ids.flatMap((id) => (id ? (rectOf.get(id) ?? []) : []))
@@ -149,6 +153,9 @@ export function StoryLayer({ canvas, opening = false, panelHeight, units, blind 
       const now = cameraFor(rig.viewport.get(), graphArea)
       const camera = revealNode({ node: rectOf.get(told[0]!)!, camera: now, area: graphArea })
       if (camera) target = cameraFor(viewportFor(camera, graphArea), area)
+      // The new node may already be visible halfway through the old ride.
+      // Don't let that ride carry the new selection back out of sight.
+      else if (finishTravel || (!resize && rig.progress.isAnimating())) rig.goTo(rig.current(), { cut: true })
     } else if (framing === 'step') {
       target = framed(told)
     } else {
@@ -159,8 +166,12 @@ export function StoryLayer({ canvas, opening = false, panelHeight, units, blind 
     // Coming back to a review left for another page, the camera is where the reviewer left it.
     if (first && resume) target = resume
     if (target) {
-      if (first || reduced || resize) {
+      if (first || reduced) {
         rig.goTo(target, { cut: true })
+      } else if (resize) {
+        // A panel toggle changes the available room all at once. Glide to the new
+        // framing; a continuously growing canvas already supplies its own motion.
+        rig.goTo(target, resizing ? { resizing: true } : { transition: spring.follow })
       } else if (move.kind === 'step' || move.kind === 'jump') {
         const edge = move.travel ? view.edges.find((entry) => entry.id === move.travel!.wire) : undefined
         const ends = edge ? wireEnds(edge, view.nodes, view.flow) : null
@@ -169,24 +180,37 @@ export function StoryLayer({ canvas, opening = false, panelHeight, units, blind 
         rig.goTo(target)
       }
     }
-  }, [area, canvas.height, canvas.width, content, dock, focus, move, nodeOf, reading, reduced, resume, rig, view, walk.steps])
+  }, [area, canvas.height, canvas.width, content, dock, focus, move, nodeOf, reading, rectOf, reduced, resume, rig, view, walk.steps])
 
-  const showCard = !opening && !proof?.covers && (roam || !code || source === 'alongside')
+  const showCard = canvas.width > 1 && canvas.height > 1 && !opening && !proof?.covers && (roam || !code || source === 'alongside')
   const label = content?.kind === 'step' ? 'This step' : 'This node'
   const body = !showCard || !content ? null : content.kind === 'step' && content.backTo == null && content.step.kind !== 'walk' ? (
     <CardBody content={content} units={units} />
   ) : (
     <StepBody content={content} lesson={walk.lesson} historical={historical} unit={unit} blind={blind} gap={ratingGap(units)} graph={graphFacts} ask={askAbout} actions={actions} canOpenCode={canOpenCode} compact={compact} code={code} />
   )
+  // A detour sits after its parent step but before the next one. Going back
+  // through several nodes at the same step follows the actual history direction.
+  const depth = useSession((session) => session.history.back.length)
+  const position = walk.index * (HISTORY_LIMIT + 2) + (story.detour || walk.detail ? depth + 1 : 0)
+  const page = useRef<HTMLDivElement>(null)
+  useReviewSlide(page, body && content ? content.key : null, position, reduced)
+  const paper = body && content ? (
+    <div ref={page}>{body}</div>
+  ) : null
   return (
     <>
-      {body && content ? reading ? (
-        <BriefWindow key={content.key} label={label} left={side} right={right} room={area.width} panelHeight={panelHeight}>
-          {body}
-        </BriefWindow>
-      ) : (
-        <DockedCard box={dock.card} area={area} label={label} placeKey={content.key}>{body}</DockedCard>
-      ) : null}
+      {!opening && (
+        <AnimatePresence initial={false}>
+          {paper && content ? reading ? (
+            <BriefWindow key="reader" pageKey={content.key} label={label} left={side} right={right} room={area.width} panelHeight={panelHeight}>
+              {paper}
+            </BriefWindow>
+          ) : (
+            <DockedCard key="roam" box={dock.card} area={area} label={label} placeKey={content.key}>{paper}</DockedCard>
+          ) : null}
+        </AnimatePresence>
+      )}
       <NotesBeside area={area} step={body ? dock.card : null} />
       <BackPill show={!roam && offPath({ ...review, ...view }, story) && !content} step={walk.index} onBack={actions.back} />
     </>
@@ -201,6 +225,7 @@ export function StoryLayer({ canvas, opening = false, panelHeight, units, blind 
 function NotesBeside({ area, step }: { area: Rect; step: Rect | null }) {
   const store = useSessionStore()
   const rig = useRig()
+  const reduced = useReduced()
   const shown = useSession((session) => session.notesShown)
   const notes = useSession((session) => session.notes)
   const view = useSession((session) => session.view)
@@ -242,7 +267,7 @@ function NotesBeside({ area, step }: { area: Rect; step: Rect | null }) {
     // A node out of view comes into view first, by the least pan.
     const now = cameraFor(rig.viewport.get(), area)
     const target = revealNode({ node: rect, camera: now, area, card: { width, height } })
-    if (target) rig.goTo(target)
+    if (target) rig.goTo(target, { cut: reduced })
     const viewport = viewportFor(target ?? now, area)
     const onScreen = (box: Rect) => ({ x: box.x * viewport.zoom + viewport.x, y: box.y * viewport.zoom + viewport.y, width: box.width * viewport.zoom, height: box.height * viewport.zoom })
     // Never over the step's card, nor over the nodes it is about.
@@ -303,34 +328,24 @@ function NotesBeside({ area, step }: { area: Rect; step: Rect | null }) {
 function DockedCard({ box, area, label, placeKey, children }: { box: Rect; area: Rect; label: string; placeKey: string; children: ReactNode }) {
   const rig = useRig()
   const reduced = useReduced()
-  const body = useRef<HTMLDivElement>(null)
-  const [height, setHeight] = useState<number>()
+  const present = useIsPresent()
   const gap = area.x + area.width - box.x - box.width
-  const right = useTransform(() => rig.proof.get() + gap)
-
-  useLayoutEffect(() => {
-    const element = body.current
-    if (!element) return
-    const measure = () => setHeight(element.offsetHeight)
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [placeKey])
+  const follow = useTransform(() => `translateX(${-rig.proof.get()}px)`)
 
   return (
-    <motion.aside
-      aria-label={label}
-      className="rv-step overflow-hidden"
-      style={{ position: 'absolute', zIndex: 10, right, top: box.y, width: box.width, maxHeight: box.height }}
-      initial={false}
-      animate={{ height: height == null ? 'auto' : Math.min(height, box.height) }}
-      transition={reduced ? { duration: 0 } : tween.move}
-    >
-      <div className="rv-step-scroll" style={{ maxHeight: box.height }} key={placeKey}>
-        <div ref={body}>{children}</div>
-      </div>
-    </motion.aside>
+    <motion.div className="absolute z-10" style={{ transform: follow, right: gap, top: box.y, width: box.width }}
+      inert={!present} aria-hidden={!present} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: reduced ? { duration: 0 } : tween.exit }}>
+      <motion.aside
+        aria-label={label}
+        className="rv-step overflow-hidden"
+        layout={!reduced}
+        transition={spring.follow}
+      >
+        <motion.div className="rv-step-scroll" layout={reduced ? false : 'position'} style={{ maxHeight: box.height }} key={placeKey}>
+          {children}
+        </motion.div>
+      </motion.aside>
+    </motion.div>
   )
 }
 

@@ -15,6 +15,7 @@ import type { GhOutcome } from '../src/review/gh.ts'
 import type { Moved } from '../src/review/landing.ts'
 import { GRAPH_RULES, Reviews, type ChangeCard, type Publisher } from '../src/review/reviews.ts'
 import { pullSource } from '../src/review/sources.ts'
+import type { ReviewLearning } from '../src/review/learning.ts'
 import { reviewStore } from '../src/review/store.ts'
 import { temporaryDirectory } from './support.ts'
 
@@ -23,6 +24,14 @@ const files = JSON.parse(readFileSync(new URL('../../ui/src/features/review/samp
 const step = sample.story.find((entry) => entry.title === 'The runtime keeps the word for one turn')!
 const sendNode = sample.nodes.find((node) => node.title === 'send')!.id
 const NEWER = 'f'.repeat(40)
+function learningSpy() {
+  const events: unknown[] = []
+  const learning: Pick<ReviewLearning, 'record' | 'forget'> = {
+    record: (target, range, decision) => events.push([reviewIdOf(target), range.base, range.head, decision]),
+    forget: target => events.push([reviewIdOf(target), 'forget']),
+  }
+  return { events, learning }
+}
 /** What GitHub shows of the sample's change: a hunk of send's lines in src/cli/runtime.mjs, with lines 548 and 549 added. */
 const SHOWN = [{ filename: 'src/cli/runtime.mjs', patch: ['@@ -545,4 +545,6 @@', ' a', ' b', ' c', '+d', '+e', ' f'].join('\n') }]
 
@@ -43,7 +52,9 @@ function seated(t: TestContext, id: string, { card = { landing: 'merge', yes: 'M
   let refuse: string | null = null
   // The change is at the review's commit until a test moves it on.
   let at = sample.change.head
+  const { learning, events } = learningSpy()
   const reviews = new Reviews({
+    learning,
     store,
     sources: { change: { head: async () => at, read: async () => Promise.reject(new Error('Nothing is read again here.')) }, pull: pullSource({ gh: async () => ({ kind: 'missing' }) }) },
     work: () => ({
@@ -56,7 +67,7 @@ function seated(t: TestContext, id: string, { card = { landing: 'merge', yes: 'M
           return { message: 'It deletes its branch.', plan: branch.plan }
         }
         if (args[0] === 'deleteBranch' && branch.fail) throw new Error(branch.fail)
-        return { message: `hobkin did ${String(args[0])}.` }
+        return { ok: true, message: `hobkin did ${String(args[0])}.` }
       },
     }),
     card: () => card,
@@ -81,7 +92,7 @@ function seated(t: TestContext, id: string, { card = { landing: 'merge', yes: 'M
     reviews.prepare(id)
     await reviews.settled(id)
   }
-  return { reviews, store, target, actions, posts, timeline, branch, notes, moveOn, refuse: (reason: string | null) => (refuse = reason) }
+  return { reviews, store, target, actions, posts, timeline, branch, notes, moveOn, events, refuse: (reason: string | null) => (refuse = reason) }
 }
 
 const note = (id: string, rest: Partial<Note>): Note => ({ id, step: step.id, target: { kind: 'step' }, intent: 'comment', text: 'x', author: 'user', at: 1, ...rest })
@@ -132,7 +143,7 @@ test('approving a finished change opens its pull request at the reviewed commit,
       return { url: 'https://github.com/acme/shop/pull/9' }
     },
   }
-  const { reviews, actions } = seated(t, id, { publish })
+  const { reviews, actions, events } = seated(t, id, { publish })
 
   const preview = await reviews.preview(id, 'approve', '')
   const body = agentMessage({ summary: sample.summary, details: `Branch: ${sample.change.branch}\nBase: ${sample.change.base}\nReviewed commit: ${sample.change.head}` })
@@ -146,6 +157,7 @@ test('approving a finished change opens its pull request at the reviewed commit,
   assert.deepEqual(opened, [], 'a preview opens nothing')
 
   assert.deepEqual(await reviews.verdict(id, 'approve', '', preview.confirm), { message: 'Opened https://github.com/acme/shop/pull/9' })
+  assert.deepEqual(events, [], 'publication is not approval')
   assert.deepEqual(opened, [{ plan: { repo: 'acme/shop', base: 'main', branch: 'hobkin/7d02c9-say-what-hobkin-is-doing', slug: 'hobkin' }, pull: { head: sample.change.head, title: sample.change.title, body } }])
   assert.deepEqual(actions, [])
 
@@ -325,6 +337,7 @@ function pullSeat(
     author = 'dev',
     settings = { allow_squash_merge: true, allow_merge_commit: true, allow_rebase_merge: true } as Record<string, boolean>,
     refuseMerge = null as string | null,
+    reviewReceipt = {} as { state?: string; commit_id?: string },
     refuseClose = null as string | null,
     refuseDelete = null as string | null,
     current = sample.change.head,
@@ -395,7 +408,7 @@ function pullSeat(
       const head = { sha: github.head, ref: headRef, repo: headRepo ? { full_name: headRepo } : null }
       return { kind: 'done', stdout: JSON.stringify({ state: github.state, draft: github.draft, user: { login: author }, base: { ref: 'main', repo: { full_name: 'acme/shop' } }, head }) }
     }
-    if (path === 'repos/acme/shop/pulls/482/reviews') return { kind: 'done', stdout: JSON.stringify({ html_url: 'https://github.com/acme/shop/pull/482#pullrequestreview-1' }) }
+    if (path === 'repos/acme/shop/pulls/482/reviews') return { kind: 'done', stdout: JSON.stringify({ ...reviewReceipt, html_url: 'https://github.com/acme/shop/pull/482#pullrequestreview-1' }) }
     if (path === 'repos/acme/shop/pulls/482/merge') {
       if (github.pushOnMerge) github.head = github.pushOnMerge
       // GitHub's own condition: with `sha`, it merges only while the pull request is still at that commit.
@@ -408,7 +421,9 @@ function pullSeat(
   /** Each time the host heard that something merged. */
   const merges: number[] = []
   const mergedNotices: string[] = []
+  const { learning, events } = learningSpy()
   const reviews = new Reviews({
+    learning,
     store,
     sources: { change: { head: async () => null, read: async () => Promise.reject(new Error('unused')) }, pull: pullSource({ gh }) },
     work: () => ({ workAction: async () => ({}) }),
@@ -423,8 +438,42 @@ function pullSeat(
   })
   /** What was sent: every call that was not a read. */
   const sent = () => calls.filter((call) => call.args.includes('--method'))
-  return { id, reviews, store, calls, sent, merges, mergedNotices, github, target: targetOfReviewId(id)! }
+  return { id, reviews, store, calls, sent, merges, mergedNotices, events, github, target: targetOfReviewId(id)! }
 }
+
+test('only a confirmed exact approval teaches; a later request for changes withdraws it', async t => {
+  const { base, head } = sample.change
+  for (const receipt of [{}, { state: 'APPROVED', commit_id: NEWER }, { state: 'COMMENTED', commit_id: head }, { state: 'APPROVED', commit_id: head }]) {
+    const { id, reviews, events } = pullSeat(t, { reviewReceipt: receipt })
+    const preview = await reviews.preview(id, 'approve', '')
+    assert.deepEqual(events, [])
+    await reviews.verdict(id, 'approve', '', preview.confirm)
+    assert.deepEqual(events, receipt.state === 'APPROVED' && receipt.commit_id === head ? [[id, base, head, 'approved']] : [])
+  }
+  const { id, reviews, events } = pullSeat(t, { reviewReceipt: { state: 'CHANGES_REQUESTED', commit_id: head } })
+  const ask = await reviews.preview(id, 'request-changes', 'Retry safely.')
+  await reviews.verdict(id, 'request-changes', 'Retry safely.', ask.confirm)
+  assert.deepEqual(events, [[id, 'forget']])
+})
+
+test('a confirmed merge is distinct from a peer approval; not a moved, unreviewed or refused merge', async t => {
+  const { base, head } = sample.change
+  for (const options of [{}, { current: NEWER }, { unreviewed: true, viewer: 'dev' }, { refuseMerge: 'not mergeable' }]) {
+    const { id, reviews, events } = pullSeat(t, options)
+    const preview = await reviews.preview(id, 'approve-merge', '')
+    const merge = reviews.verdict(id, 'approve-merge', '', preview.confirm)
+    if (options.refuseMerge) await assert.rejects(merge, /not mergeable/)
+    else await merge
+    assert.deepEqual(events, Object.keys(options).length ? [] : [[id, base, head, 'accepted-merge']])
+  }
+  const id = 'change:hobkin:7d02c9'
+  const { reviews, events } = seated(t, id)
+  const yes = await reviews.preview(id, 'approve-merge', '')
+  await reviews.verdict(id, 'approve-merge', '', yes.confirm)
+  assert.deepEqual(events, [[id, base, head, 'accepted-merge']])
+  await reviews.remove(id)
+  assert.deepEqual(events.at(-1), [id, 'forget'])
+})
 
 const PINNED = `At commit ${sample.change.head.slice(0, 7)}, the one this review was built from. GitHub refuses if the pull request has moved since.`
 

@@ -40,8 +40,53 @@
   background: transparent;
 }
 
+/* One transition per surface. Keep controls readable even in a suspended webview. */
+[data-rv-motion='true'] [data-rv-root],
+[data-rv-motion='true'] [data-rv-corner] :is(button, [role='status']) {
+  transition: translate var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
+}
+@starting-style {
+  [data-rv-motion='true'] [data-rv-root] {
+    opacity: 0.72;
+    translate: 0 6px;
+  }
+  [data-rv-motion='true'] [data-rv-corner] :is(button, [role='status']) {
+    opacity: 0.72;
+    translate: 0 -5px;
+  }
+}
+
+/* Finder is a short, fully mounted list. The virtualized outline keeps its
+ * own scroll math; only the active row changes appearance there. */
+[data-rv-motion='true'] #rv-finder-list {
+  scroll-behavior: smooth;
+}
+[data-rv-motion='true'] #rv-finder-list [role='option'],
+[data-rv-motion='true'] [data-rv-outline] [role='listitem'] button {
+  transition: background-color var(--dur-press) var(--ease-out), scale var(--dur-press) var(--ease-out);
+}
+
+/* The browser keeps ownership of disclosure, keyboard access and focus. */
+[data-rv-motion='true'] details::details-content {
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out), content-visibility var(--dur-fast) allow-discrete;
+}
+[data-rv-motion='true'] details[open]::details-content {
+  opacity: 1;
+}
+
+:where([data-rv-motion='true'] :is(.rv-reader, .rv-steps, [data-rv-outline], [data-rv-submit]) button:enabled) {
+  transition: scale var(--dur-press) var(--ease-out);
+}
+:where([data-rv-motion='true'] :is(.rv-reader, .rv-steps, [data-rv-outline], [data-rv-submit]) button:enabled:active) {
+  scale: 0.97;
+}
+
 /* Only the opening treats the live map as scenery. The step reader itself has
    no scrim: the graph remains sharp and interactive right up to its edges. */
+.rv[data-reduced='false'] .rv-graph {
+  transition: filter var(--dur-fast) var(--ease-out);
+}
 .rv-graph[inert] {
   background: var(--hb-bg);
   filter: brightness(0.62) blur(4px);
@@ -937,14 +982,13 @@
   box-shadow: var(--hb-float);
 }
 
-/* Both overlays must already be readable when opened. A suspended webview
+/* Actions must already be readable when opened. A suspended webview
  * may never deliver the last frame of an entrance or exit animation. */
-[data-rv-enter] {
-  transition: translate 160ms var(--ease-out);
+[data-rv-enter='actions'] {
+  transition: translate var(--dur-fast) var(--ease-out);
 }
 @starting-style {
   [data-rv-enter='actions'] { translate: 0 5px; }
-  [data-rv-enter='description'] { translate: -8px 0; }
 }
 
 .rv-text {
@@ -1110,7 +1154,6 @@
     opacity: 0.35;
   }
 }
-.rv[data-reduced='true'] .rv-cut,
 .rv[data-reduced='true'] .rv-panel[data-open='true'] {
   animation: rv-cut var(--dur-fast) linear;
 }
@@ -1653,6 +1696,18 @@ button.rv-step-sure > svg:last-child {
  * read it, with its shadow on the right, over the graph. Its words are drawn as GitHub draws a description, as far as
  * the window can: headings, lists with their boxes, tables, code, quotes and pictures as wide as the panel.
  */
+.rv-description-slide[data-open='false'] > .rv-description-panel {
+  opacity: 0;
+}
+.rv-description-slide[data-move='true'] {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.rv-description-slide[data-move='true'][data-open='false'] {
+  transform: translateX(-8px);
+}
+.rv-description-slide[data-move='true'][data-open='false'] > .rv-description-panel {
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
 .rv-description-panel {
   background: var(--hb-tone-1);
   box-shadow:

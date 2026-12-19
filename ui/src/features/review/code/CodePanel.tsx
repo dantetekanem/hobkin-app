@@ -17,6 +17,8 @@ import { useAskHobkin } from '../panel/use-ask.ts'
 import { toStepUnit, unitInFocus } from '../reading/model.ts'
 import { reviewMemory, useReduced, useReviewMemory, useRig, useSession, useSessionStore, useSource } from '../state/context.tsx'
 import { clampShare, codeShare, PANEL_SHARE } from '../state/look.ts'
+import { useReviewSlide } from '../useReviewSlide.ts'
+import { anchorIdentity, codePosition } from './code-motion.ts'
 import { DiffView, type DiffViewHandle, type LineLink, type LineMark } from './DiffView.tsx'
 import type { Emphasis } from './diff-rows.ts'
 import { Explanation, type ExplainedUnit } from './Explanation.tsx'
@@ -95,8 +97,10 @@ export function CodePanel({ height, windowHeight, units, ask }: {
   const picked = useSession((session) => session.selection)
   const lineCounts = useSession((session) => session.counts.lines)
   const pointed = useSession((session) => session.pointed)
+  const step = useSession((session) => session.story.step)
   const stepUnit = useSession((session) => session.view.story[session.story.step]?.unit)
   const diffView = useRef<DiffViewHandle>(null)
+  const surface = useRef<HTMLDivElement>(null)
   const sheet = useRef<HTMLElement>(null)
   const alongside = useSession(briefSource) === 'alongside'
   const [small, setNarrow] = useState(false)
@@ -201,6 +205,14 @@ export function CodePanel({ height, windowHeight, units, ask }: {
     [active],
   )
 
+  const showingDiff = alongside || !narrow || tab === 'code'
+  const targetKey = useMemo(() => anchorIdentity(emphasis, citation?.tag), [emphasis, citation?.tag])
+  const sourceIdentity = showingDiff ? (fileId ? JSON.stringify([fileId, targetKey]) : null) : `explain:${shownCode}`
+  const firstLine = citation?.tag.line ?? emphasis[0]?.startLine ?? 0
+  const tabIndex = active ? tabs.indexOf(active) : -1
+  const position = step + codePosition(tabIndex, showingDiff ? firstLine + 1 : 0) / (tabs.length + 1)
+  useReviewSlide(surface, sourceIdentity, position, reduced || !open || !onScreen)
+
   // Lines selected for a note, and the lines of this file that already carry notes.
   const selection = useMemo<Emphasis | null>(() => (picked && picked.fileId === fileId ? { side: picked.side, startLine: picked.startLine, endLine: picked.endLine } : null), [fileId, picked])
   // On narrow panels the first view of a case must include its source, not just the explanation tab.
@@ -211,10 +223,10 @@ export function CodePanel({ height, windowHeight, units, ask }: {
   useEffect(() => {
     if (selection && open && narrow) setTab('code')
   }, [selection, open, narrow])
-  useEffect(() => {
-    if (!selection || !open || !file || 'failed' in file || (narrow && tab !== 'code')) return
+  useLayoutEffect(() => {
+    if (!selection || !open || !file || 'failed' in file || !showingDiff) return
     diffView.current?.keepInView({ side: selection.side, line: selection.startLine })
-  }, [selection, open, narrow, tab, file])
+  }, [selection, open, showingDiff, file, split])
   const marks = useMemo<LineMark[]>(() => lineCounts.filter((range) => range.fileId === fileId).map(({ side, startLine, endLine, count }) => ({ side, startLine, endLine, count })), [fileId, lineCounts])
   // The lines where the part shown reaches a part it is wired to.
   const links = useMemo<LineLink[]>(() => (active && file && !('failed' in file) ? connectedLines(active.node, active.fileId, file.head, edges, nodeOf) : []), [active, edges, file, nodeOf])
@@ -306,19 +318,22 @@ export function CodePanel({ height, windowHeight, units, ask }: {
   const { icon: Icon } = active ? KIND[active.node.kind] : KIND.code
 
   const explanation = (
-    <div key={shownCode} className="rv-explain rv-scroll h-full min-h-0 overflow-y-auto px-4 py-3.5" data-rv-code tabIndex={-1}>
+    <div ref={showingDiff ? undefined : surface} key={shownCode} className="rv-explain rv-scroll h-full min-h-0 overflow-y-auto px-4 py-3.5" data-rv-code tabIndex={-1}>
       <Explanation unit={unit} node={active?.node} evidence={evidence} previous={rule} ask={askAbout} />
     </div>
   )
   const diff = (
-    <div className="h-full min-h-0 min-w-0">
-      {!file ? (
-        <p className="dv-note px-4 py-5 font-sans text-[14px] opacity-75">{fileId ? 'Reading the file…' : 'This node points at no file.'}</p>
-      ) : 'failed' in file ? (
-        <p className="dv-note px-4 py-5 font-sans text-[14px] opacity-70">{file.failed}</p>
-      ) : (
-        <DiffView key={citation ? `${fileKey}:${codeAt}` : fileKey} ref={diffView} file={file} emphasis={emphasis} lineTag={citation?.tag} split={split} selection={selection} onSelect={onSelect} marks={marks} links={links} onFirstLines={recordFirstLines} />
-      )}
+    <div key="diff" className="h-full min-h-0 min-w-0 overflow-clip">
+      <div ref={surface} className="h-full min-h-0">
+        {!file ? (
+          <p className="dv-note px-4 py-5 font-sans text-[14px] opacity-75">{fileId ? 'Reading the file…' : 'This node points at no file.'}</p>
+        ) : 'failed' in file ? (
+          <p className="dv-note px-4 py-5 font-sans text-[14px] opacity-70">{file.failed}</p>
+        ) : (
+          <DiffView key={fileKey} ref={diffView} file={file} emphasis={emphasis} lineTag={citation?.tag} reopenAt={citation ? codeAt : undefined}
+            split={split} selection={selection} onSelect={onSelect} marks={marks} links={links} onFirstLines={recordFirstLines} reducedReviewMotion={reduced || !open} />
+        )}
+      </div>
     </div>
   )
 
@@ -420,16 +435,10 @@ export function CodePanel({ height, windowHeight, units, ask }: {
         </PanelButton>
       </header>
 
-      {alongside ? (
-        <div className="min-h-0 flex-1">{diff}</div>
-      ) : narrow ? (
-        <div className="min-h-0 flex-1">{tab === 'explain' ? explanation : diff}</div>
-      ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-[minmax(300px,36%)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">
-          {explanation}
-          {diff}
-        </div>
-      )}
+      <div className={cn('grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]', alongside || narrow ? 'grid-cols-1' : 'grid-cols-[minmax(300px,36%)_minmax(0,1fr)]')}>
+        {!alongside && (!narrow || !showingDiff) ? explanation : null}
+        {showingDiff ? diff : null}
+      </div>
     </motion.section>
   )
 }

@@ -6,6 +6,53 @@
  * Motion rules are review.css's: only opacity, filter and transform change over time.
  */
 
+/* Move the graph as one layer. Without it WebKit repaints every visible wire on each pan tick. */
+.rv-graph .react-flow__viewport {
+  will-change: transform;
+}
+
+/* A card has fixed dimensions. Reintroducing one as it crosses the edge of the
+ * viewport must not lay out its siblings. Its pins, tags and shadows may overflow. */
+.rv-graph :is(.react-flow__node-card, .react-flow__node-fold) {
+  contain: layout style;
+}
+
+/* At reading scale only a few cards are on screen. Reuse those layers as new
+ * columns scroll in, instead of repainting the text of every card on the tile. */
+.rv:not([data-map-scale='true']) .rv-graph :is(.react-flow__node-card, .react-flow__node-fold) {
+  will-change: transform;
+}
+
+/* At map scale, WebKit otherwise allocates full graph-sized tiles for a small on-screen
+ * image. Back each dimension at a quarter and undo the scale inside, so layout and hit
+ * targets stay in graph units. Keep the zones behind the wires by scaling nodes individually. */
+@supports (zoom: 0.25) and (scale: 4) {
+  .rv[data-map-scale='true'] .rv-graph .react-flow__viewport {
+    zoom: 0.25;
+    scale: 4;
+  }
+  .rv[data-map-scale='true'] .rv-graph .react-flow__viewport > :not(.react-flow__nodes),
+  .rv[data-map-scale='true'] .rv-graph .react-flow__node {
+    zoom: 4;
+    scale: 0.25;
+    transform-origin: 0 0;
+  }
+}
+
+/* Don't promote hundreds of tiny tint, shadow and stroke layers during a map zoom.
+ * The camera, focus rings, incoming wires and pulses still animate. */
+.rv:is([data-map-scale='true'], [data-farther='true']) .rv-graph {
+  & .rv-node::before {
+    display: none;
+  }
+  & .rv-node,
+  & .rv-card::before,
+  & .rv-head::before,
+  & .rv-wire-base {
+    transition: none;
+  }
+}
+
 /* ───────────────────────────── Wires ───────────────────────────── */
 
 /*
@@ -1268,15 +1315,6 @@
 .rv-dot[data-current='true'] {
   flex: 0 0 22px;
   max-width: 22px;
-}
-.rv-dot[data-current='true'] i {
-  background: var(--hb-accent);
-  opacity: 1;
-  box-shadow: 0 0 0 1px var(--rv-ring-edge);
-}
-/* Off the path, the step to come back to keeps its place, quieter. */
-.rv-pager[data-away='true'] .rv-dot[data-current='true'] i {
-  opacity: 0.45;
 }
 @media (hover: hover) and (pointer: fine) {
   .rv-dot:hover i {

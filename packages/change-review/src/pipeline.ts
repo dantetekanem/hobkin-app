@@ -32,6 +32,7 @@ import { progressFiles, trackProgress } from './progress.ts'
 import { normalizePropertyEvidence } from './property-evidence.ts'
 import { candidateTests, detectRunbooks, resolvedRelativeImports, runProof, scanLinkHolds, type CandidateIndex, type ProofRequest, type ProofResult, type RunbookOverride, type TestCandidate } from './proof.ts'
 import { addedParts, carryWords, reshapeMap } from './reshape.ts'
+import { checkLessons, type ReviewSnapshot } from './learning.ts'
 import { applyRiskEvents, compatibleInternalCallShape, type RejectedEvent } from './risk.ts'
 import { findAgenticSearch, runScan, type ScanOutcome, type ScanRequest } from './scan.ts'
 import { isLarge, notReadNotice, runScouts, SCOUT_READS, scoutAreas, scoutRequest, type ScoutArea, type ScoutReport } from './scouts.ts'
@@ -73,6 +74,8 @@ import type {
 } from './types.ts'
 
 export interface ReviewChangeOptions {
+  /** Read once when constructing the Reviewer request, after asynchronous proof and scouting. Never a vote. */
+  history?: () => readonly ReviewSnapshot[]
   /** The checkout of the change at `head`, clean, at the repository's top folder. */
   cwd: string
   base: string
@@ -547,7 +550,7 @@ async function attempt<T>(call: () => Promise<T>): Promise<{ value: T } | { fail
  * only comments or blank lines is no such failure. Anything less is said in the story and in
  * `problems`.
  */
-export async function reviewChange(options: ReviewChangeOptions): Promise<ReviewChangeResult> {
+export async function changeReview(options: ReviewChangeOptions): Promise<ReviewChangeResult> {
   const { cwd, base, head, out } = options
   const checks = options.hostedChecks
   const hostedChecks: HostedChecks = !checks
@@ -1230,7 +1233,8 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
     }
     // The author's own words go with it, from the description the review was read with (spec 086).
     const described = meta.description.body ? { description: meta.description.body } : {}
-    const request = reviewRequest({ source, hostedChecks, ratingEvidence, triage, ...described, files: meta.files, diffs, onlyUnread, nodes: applied.nodes, units: units.units, code, context, modelChecks, ...(propertyChecks.length ? { propertyChecks } : {}), ...(zones?.length ? { zones } : {}), ...(options.monitoring?.length ? { monitoring: options.monitoring } : {}), ...(large ? { large } : {}), ...(scouts ? { scouts } : {}) })
+    const projectChecks = checkLessons(options.history?.() ?? [], head, applied.nodes)
+    const request = reviewRequest({ source, hostedChecks, ratingEvidence, triage, title: meta.description.title, projectChecks, ...described, files: meta.files, diffs, onlyUnread, nodes: applied.nodes, units: units.units, code, context, modelChecks, ...(propertyChecks.length ? { propertyChecks } : {}), ...(zones?.length ? { zones } : {}), ...(options.monitoring?.length ? { monitoring: options.monitoring } : {}), ...(large ? { large } : {}), ...(scouts ? { scouts } : {}) })
     problems.push(...request.cut.map((cut) => `Left out of what the Reviewer read: ${cut}`))
     const kindAdvice = proofOnly ? '\nThe separate committed coverage verification accepted this proof-only change. Classify it as state-machine, not feature or unclear; assess all scores, safety and missing proof independently.' : ''
     const asked = await attempt(() => model({ pass: 'review', system: request.system + kindAdvice, prompt: request.prompt, signal }))
@@ -1411,6 +1415,9 @@ export async function reviewChange(options: ReviewChangeOptions): Promise<Review
   }
   return { triage, graph, units, story, blind, rejected: applied.rejected, problems, progress: tracker.progress(), storyBy, answer, decision, ...(needs ? { needs } : {}), ...(notRated ? { notRated } : {}) }
 }
+
+/** @deprecated Use changeReview. Older integrations and saved replays import this name. */
+export { changeReview as reviewChange }
 
 /** What the blind check leaves on the units: its questions, each on the unit it was asked of. It changes no level. */
 function withBlindQuestions(units: Units, outcome: Pick<ReturnType<typeof blindActions>, 'questions'>): Units {

@@ -1,4 +1,5 @@
 import { appendFileSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { atomicJson, learningEnabled } from '../config.mjs';
 import { writePrivate } from '../reports.mjs';
@@ -11,6 +12,7 @@ const EMPTY = { judged: null, lessons: [], proposals: [], pullRequests: {} };
 const statePath = root => join(root, 'runtime', 'learning.json');
 const actionsPath = root => join(root, 'runtime', 'learning-actions.jsonl');
 const viewPath = root => join(root, 'runtime', 'lessons.md');
+const generationPath = root => join(root, 'runtime', 'learning-generation.json');
 
 // Whatever can write this file can speak to every agent, so a link or a shared file counts as no file at all.
 function readPrivate(file, limit) {
@@ -43,11 +45,28 @@ function keepNewestLines(file) {
   writePrivate(file, text.slice(text.indexOf('\n', text.length - MAX_ACTIONS_BYTES / 2) + 1));
 }
 
-/** What cannot be worked out again: the user's answers and clears. Another process can write at once, so this only ever grows. */
+/** A derived index can outlive the bounded actions log. Bind it to this generation instead of
+ * replaying that log. A first writer must never overwrite a concurrent clear. */
+export function learningGeneration(root, create = false) {
+  const file = generationPath(root);
+  const text = readPrivate(file, 128);
+  if (!text) {
+    if (!create) return null;
+    const id = randomUUID();
+    atomicJson(file, id, { exclusive: true });
+    return id;
+  }
+  const id = JSON.parse(text);
+  if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)) throw Error('Invalid learning generation.');
+  return id;
+}
+
+/** What cannot be worked out again: the user's answers and clears. */
 export function appendAction(root, action) {
   const file = actionsPath(root);
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), ...action })}\n`, { mode: 0o600 });
+  if (action.type === 'clear' && action.all === true) atomicJson(generationPath(root), randomUUID());
   if (statSync(file).size > MAX_ACTIONS_BYTES) keepNewestLines(file);
 }
 

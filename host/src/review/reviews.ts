@@ -43,6 +43,7 @@ import type { ReviewSource } from './sources.ts'
 import type { BuildFailed, Prepared, PullObservation, ReviewStore } from './store.ts'
 import { FAILED_WAITS_MS, KEPT_CURRENT, lineOf, type Line, type LineChange } from './turns.ts'
 import type { Carried } from './carry.ts'
+import type { ReviewLearning } from './learning.ts'
 import type { VerdictFacts, VerdictRequest } from './verdict-operator.ts'
 
 /** How often reviewed pull requests are asked of GitHub, to see which are no longer open. */
@@ -121,6 +122,8 @@ export interface Publisher {
 }
 
 export interface ReviewsOptions {
+  /** Optional, local-only observations after a confirmed verdict. Never determines whether a verdict is allowed. */
+  learning?: Pick<ReviewLearning, 'record' | 'forget'>
   store: ReviewStore
   sources: { change: ReviewSource; pull: ReviewSource }
   /** hobkin's work actions, for a verdict on a finished change. Throws with the reason while hobkin is not open. */
@@ -2078,6 +2081,7 @@ export class Reviews {
     this.removing.add(id)
     try { await this.options.store.remove(target) } finally { this.removing.delete(id) }
     this.options.assessments?.forget(target)
+    this.options.learning?.forget(target)
     // A pending automatic re-review is removed too, until another push changes its head.
     const observed = this.observationFor(target)
     if (observed) this.watched.set(id, versionOf(observed.head))
@@ -2875,7 +2879,12 @@ export class Reviews {
         // The comments went with it, so they are never sent twice, and neither is anything this yes posts.
         this.posted.add(confirm)
         this.markSent(target, verdict)
-        return (JSON.parse(answer || '{}') as { html_url?: string }).html_url
+        const receipt = JSON.parse(answer || '{}') as { html_url?: string; state?: string; commit_id?: string }
+        if (review && body.commit_id === review.change.head && receipt.commit_id === body.commit_id) {
+          if (verdict === 'approve' && body.event === 'APPROVE' && receipt.state === 'APPROVED') this.options.learning?.record(target, review.change, 'approved')
+          if (verdict === 'request-changes' && receipt.state === 'CHANGES_REQUESTED') this.options.learning?.forget(target)
+        }
+        return receipt.html_url
       }
       if (merge?.asks) {
         // The review first, then the pull request read again: the merge is asked only at the commit shown.
@@ -2926,6 +2935,7 @@ export class Reviews {
           throw error
         }
         const before = merge.post ? (merge.mine ? ', after your comments' : ', after approving it') : ''
+        if (review?.change.head === merge.head) this.options.learning?.record(target, review.change, 'accepted-merge')
         this.merged(id)
         await this.options.onNoticeMerged?.(id)
         return { message: `Merged ${name} into ${merge.base}${before}.${advice}${posted ? ` ${posted}` : ''}` }
@@ -2946,7 +2956,11 @@ export class Reviews {
         : await this.options.work().workAction('ask', target.slug, target.item, preview.note ?? '')
     this.markSent(target, verdict)
     const receipt = said as { message?: unknown; ok?: boolean } | null
+    if (verdict === 'request-changes' && receipt?.ok === true) this.options.learning?.forget(target)
     if (verdict === 'approve-merge') {
+      if (review && receipt?.ok === true && (landingAction === 'merge' || landingAction === 'mergePr') && (!plan || plan.head === review.change.head)) {
+        this.options.learning?.record(target, review.change, 'accepted-merge')
+      }
       const landed = this.landingOf(target)?.state === 'merged'
       if (landingAction === 'refreshMerge' && !landed) {
         if (typeof receipt?.message !== 'string' || !receipt.message.trim()) throw new Unavailable('Work did not confirm the refresh request. Check its status before retrying.')

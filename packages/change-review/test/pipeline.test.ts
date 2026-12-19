@@ -7,7 +7,8 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { EntriesSearch } from '../src/entries.ts'
 import type { ProofRequest, ProofResult, Runbook } from '../src/proof.ts'
-import { reviewChange, type ReviewChangeOptions } from '../src/pipeline.ts'
+import { captureReview } from '../src/learning.ts'
+import { changeReview, reviewChange, type ReviewChangeOptions } from '../src/pipeline.ts'
 import type { ScanOutcome } from '../src/scan.ts'
 import { applyRiskEvents } from '../src/risk.ts'
 import { assessTestEvidence } from '../src/test-evidence.ts'
@@ -259,6 +260,66 @@ test('internal signature migration is not a deployment break; contract, data and
     }
     assert.equal(execFileSync('git', ['-C', repo, 'status', '--porcelain'], { encoding: 'utf8' }), '')
   }
+})
+
+test('changeReview rechecks an earlier mutation at request time without adding calls or sending hints to the blind pass', async t => {
+  const { repo, base, head, out, git } = project(t)
+  const first = await changeReview({ cwd: repo, base, head, out, scan: scanning(scanOf()), ratingTries: 0 })
+  const snapshot = captureReview(first.graph)
+  assert.ok(snapshot.parts.some(p => p.tests.length > 0), 'the first test failed with the earlier change undone')
+  writeFileSync(join(repo, 'src/total.js'), 'export function total(a, b) {\n  return Math.floor(a + b)\n}\n')
+  git('commit', '-am', 'Round down instead')
+  const updated = git('rev-parse', 'HEAD')
+  const scan = scanning(scanWith([scanOf().anchors[0]!]))
+  const run = async (mode: 'empty' | 'available' | 'withdrawn') => {
+    let history = mode === 'empty' ? [] : [snapshot]
+    const sequence: string[] = []
+    const calls: { pass: string; prompt: string }[] = []
+    const result = await changeReview({
+      cwd: repo, base: head, head: updated, out: join(out, mode), scan, ratingTries: 0,
+      history: () => { sequence.push('lookup'); return history },
+      proof: async () => {
+        const evidence = await noTestsRan()
+        if (mode === 'withdrawn') history = []
+        sequence.push('proof')
+        return evidence
+      },
+      description: { source: 'pull-request', title: 'Round the published total down', body: 'Fixes #42' },
+      model: async ({ pass, prompt }) => {
+        sequence.push(pass)
+        calls.push({ pass, prompt })
+        return pass === 'review' ? JSON.stringify({ events: [], words: {}, claims: [] }) : null
+      },
+    })
+    assert.deepEqual(sequence, ['proof', 'lookup', 'review', 'checker'])
+    return { result, request: JSON.parse(calls[0]!.prompt.split('\n')[1]!), blind: calls[1]!.prompt }
+  }
+  const before = await run('empty')
+  const after = await run('available')
+  const withdrawn = await run('withdrawn')
+  assert.equal(withdrawn.request.review_hints, undefined)
+  assert.equal(after.request.change.title, 'Round the published total down')
+  assert.equal(after.request.change.description, 'Fixes #42')
+  assert.equal(after.request.review_hints.project[0].tests, 'not-confirmed')
+  assert.equal(after.request.review_hints.project[0].node, 'n1')
+  assert.equal(before.request.review_hints, undefined)
+  assert.deepEqual(after.result.graph.nodes, before.result.graph.nodes)
+  assert.deepEqual(after.result.answer, before.result.answer)
+  assert.equal(after.blind, before.blind)
+})
+
+test('a Rust change without a parser gets a bounded counterexample question from its diff alone', async t => {
+  const path = 'src/search.rs'
+  const { repo, base, head, out } = repoOf(t, { [path]: 'let view = read(file);\n' }, { [path]: 'let view = mmap(file_len as usize);\n' })
+  const scan = scanning({ ...scanWith([]), files: [{ path, kind: 'code', status: 'modified' }] })
+  const { model, shown } = watchingModel()
+  const result = await changeReview({ cwd: repo, base, head, out, scan, proof: noTestsRan, ratingTries: 0, model })
+  assert.equal(shown.length, 1)
+  const data = JSON.parse(shown[0]!.split('\n')[1]!)
+  assert.equal(data.review_hints.probes[0].case, 'BurntSushi/ripgrep#2000')
+  assert.equal(data.review_hints.probes[0].node, data.nodes[0].id)
+  assert.equal(result.graph.nodes[0]?.level?.current, 'mid')
+  assert.doesNotMatch(result.story, /ripgrep|addressable size/)
 })
 
 test('the blind check runs once and changes no level', async (t) => {

@@ -1,7 +1,9 @@
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual'
 import { ChevronDown, ChevronUp, UnfoldVertical } from 'lucide-react'
-import { memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useReviewSlide } from '../useReviewSlide.ts'
 import './code.css'
+import { anchorIdentity, diffLayoutIdentity, diffOpeningRow, visibleCursor } from './code-motion.ts'
 import {
   blockStarts,
   blockToward,
@@ -21,7 +23,6 @@ import {
   type DiffItem,
   type DiffLine,
   type DiffView as ShownView,
-  openingIndex,
   type Emphasis,
   type FileSides,
   type SplitItem,
@@ -120,6 +121,11 @@ export interface DiffViewProps {
   /** Notes by kind, drawn beside their first line in a column of the gutter kept for them: given, even empty, the column is always there. */
   glyphs?: readonly LineGlyph[]
   cursor?: LineCursor | null
+  reducedCursorMotion?: boolean
+  /** Review-panel motion for local layout and block changes. Undefined leaves embedded diffs still. */
+  reducedReviewMotion?: boolean
+  /** A new request to reopen a source citation, even if its coordinates have not changed. */
+  reopenAt?: number
   /** A row drawn under a line, or over the first line when `after` is null, such as the input of a note being written. It is always drawn, in view or not. */
   insert?: { after: LinePlace | null; key: string; node: ReactNode } | null
   /**
@@ -161,6 +167,9 @@ export function DiffView({
   links,
   glyphs,
   cursor,
+  reducedCursorMotion = true,
+  reducedReviewMotion,
+  reopenAt,
   insert,
   scrollKeys = true,
   onFirstLines,
@@ -174,17 +183,20 @@ export function DiffView({
   const description = useMemo(() => describeFile(file), [file])
   const diff = useMemo(() => given ?? (patch ? diffFromPatch(patch) : diffOf(file.base, file.head)), [given, file.base, file.head, patch])
   const controlled = kept != null
-  const [own, setOwn] = useState(() => startView(diff, emphasis))
-  const view = kept ?? own
+  const targetKey = useMemo(() => anchorIdentity(emphasis, lineTag), [emphasis, lineTag])
+  const [own, setOwn] = useState(() => ({ diff, targetKey, reopenAt, view: startView(diff, emphasis) }))
+  // A different source target opens its own context. A polled copy of the same anchors keeps the current view.
+  if (!controlled && (own.diff !== diff || own.targetKey !== targetKey || own.reopenAt !== reopenAt)) {
+    setOwn({ diff, targetKey, reopenAt, view: startView(diff, emphasis) })
+  }
+  const view = kept ?? own.view
   const setView = (next: (now: ShownView) => ShownView) => {
     if (kept) onView?.(next(kept))
-    else setOwn(next)
+    else setOwn((state) => ({ ...state, view: next(state.view) }))
   }
-  // A new file, or new lines to point at, starts from the changes again.
   useLayoutEffect(() => {
     started.current = performance.now()
-    if (!controlled) setOwn(startView(diff, emphasis))
-  }, [controlled, diff, emphasis])
+  }, [diff])
 
   const items = useMemo<(DiffItem | SplitItem)[]>(() => (split ? splitRows(diff, view) : unifiedRows(diff, view)), [diff, split, view])
   const language = languageOf(file.path)
@@ -194,18 +206,34 @@ export function DiffView({
   const pointing = (emphasis?.length ?? 0) > 0
 
   // The inserted row sits under the row of its line, else over the first. Rows after it are one further down the list.
-  const insertAt = !insert ? -1 : insert.after ? rowOfLine(items, insert.after.side, insert.after.line) + 1 : 0
+  const insertSide = insert?.after?.side
+  const insertLine = insert?.after?.line
+  const hasInsert = insert != null
+  const insertAt = useMemo(() => {
+    if (!hasInsert) return -1
+    return insertSide == null || insertLine == null ? 0 : rowOfLine(items, insertSide, insertLine) + 1
+  }, [hasInsert, insertSide, insertLine, items])
   /** The row at a place in the list: null is the inserted row. */
-  const itemAt = (index: number): DiffItem | SplitItem | null => {
+  const itemAt = useCallback((index: number): DiffItem | SplitItem | null => {
     if (insertAt < 0 || index < insertAt) return items[index]!
     if (index === insertAt) return null
     return items[index - 1]!
-  }
+  }, [items, insertAt])
   const indexOf = (at: LinePlace | 'insert') => {
     if (at === 'insert') return insertAt
     const index = rowOfLine(items, at.side, at.line)
     return index >= 0 && insertAt >= 0 && index >= insertAt ? index + 1 : index
   }
+  // The virtualizer keys its measurement cache on this callback, and its drawn range on the extractor.
+  // Neither should be invalidated by selecting a line or moving the cursor through the same rows.
+  const insertKey = insert?.key
+  const getItemKey = useCallback((index: number) => itemAt(index)?.key ?? `insert:${insertKey ?? ''}`, [itemAt, insertKey])
+  // Keep the inserted row mounted even when it is offscreen, so it can retain keyboard focus.
+  const rangeExtractor = useCallback((range: Range) => {
+    const drawn = defaultRangeExtractor(range)
+    if (insertAt < 0 || drawn.includes(insertAt)) return drawn
+    return [...drawn, insertAt].sort((a, b) => a - b)
+  }, [insertAt])
   const virtual = useVirtualizer({
     count: natural ? 0 : items.length + (insertAt >= 0 ? 1 : 0),
     getScrollElement: () => scroller.current,
@@ -214,24 +242,25 @@ export function DiffView({
       return item == null ? INSERTED_HEIGHT : item.type === 'gap' ? 30 : LINE_HEIGHT
     },
     overscan: 24,
-    getItemKey: (index) => itemAt(index)?.key ?? `insert:${insert?.key ?? ''}`,
-    // The inserted row is drawn wherever the view is, so what it holds, such as a field that takes the keyboard, is there.
-    rangeExtractor: (range: Range) => {
-      const drawn = defaultRangeExtractor(range)
-      if (insertAt < 0 || drawn.includes(insertAt)) return drawn
-      return [...drawn, insertAt].sort((a, b) => a - b)
-    },
+    getItemKey,
+    rangeExtractor,
   })
 
-  // A tag names the exact opening row. Do not scroll to a nearby assertion or to the other side's line.
-  const target = useMemo(() => lineTag ? rowOfLine(items, lineTag.side, lineTag.line) : openingIndex(items, view.emphasis), [items, lineTag, view.emphasis])
-  const aimed = useRef<unknown>(null)
+  // A tag names the exact opening row. The layout and the opening settle before the incoming pane moves.
+  const aimed = useRef<typeof own | null>(null)
   useLayoutEffect(() => {
-    if (controlled || aimed.current === view.emphasis || items.length === 0) return
-    aimed.current = view.emphasis
-    if (target >= 0) virtual.scrollToIndex(lineTag ? target : Math.max(0, target - 3), { align: 'start' })
-    else scroller.current?.scrollTo({ top: 0 })
-  }, [controlled, items.length, target, view.emphasis, lineTag, virtual])
+    if (controlled || items.length === 0) return
+    const previous = aimed.current
+    if (previous?.diff === diff && previous.targetKey === targetKey && previous.reopenAt === reopenAt) return
+    aimed.current = own
+    const target = diffOpeningRow(items, view.emphasis, lineTag, insertAt)
+    if (target >= 0) virtual.scrollToIndex(target, { align: 'start', behavior: 'instant' })
+    else scroller.current?.scrollTo({ top: 0, behavior: 'instant' })
+  }, [controlled, diff, insertAt, items, lineTag, own, reopenAt, targetKey, view.emphasis, virtual])
+
+  const [blockMove, setBlockMove] = useState({ count: 0, position: 0 })
+  const layout = useMemo(() => reducedReviewMotion == null ? null : diffLayoutIdentity(view, split), [view, split, reducedReviewMotion])
+  useReviewSlide(scroller, layout && `${layout}:${blockMove.count}`, blockMove.position, reducedReviewMotion !== false)
 
   const reported = useRef<unknown>(null)
   useEffect(() => {
@@ -275,9 +304,13 @@ export function DiffView({
     return blockStarts(rows)
   }
   /** The first row of the list in view. */
-  const topRow = () => {
-    const offset = virtual.scrollOffset ?? 0
-    return virtual.getVirtualItems().find((row) => row.end > offset + 1)?.index ?? 0
+  const topRow = () => virtual.getVirtualItemForOffset((scroller.current?.scrollTop ?? 0) + 1)?.index ?? 0
+  const goToBlock = (index: number, direction: 1 | -1) => {
+    const before = scroller.current?.scrollTop
+    virtual.scrollToIndex(index, { align: 'start', behavior: 'instant' })
+    if (reducedReviewMotion === false && before !== scroller.current?.scrollTop) {
+      setBlockMove(({ count, position }) => ({ count: count + 1, position: position + direction }))
+    }
   }
 
   useImperativeHandle(
@@ -303,34 +336,36 @@ export function DiffView({
       },
       showMore: () => setView((now) => showMoreEverywhere(diff, now)),
       showWholeFile: () => setView(showWholeFile),
-      scrollBy: (lines) => scroller.current?.scrollBy({ top: lines * LINE_HEIGHT }),
+      // The sheet can scroll natively. Full Code owns a cursor and needs its
+      // logical page offset immediately, before keeping that cursor in sight.
+      scrollBy: (lines) => scroller.current?.scrollBy({ top: lines * LINE_HEIGHT, behavior: reducedReviewMotion === false ? 'smooth' : 'instant' }),
       keepInView: (at) => {
         const index = indexOf(at)
         if (index < 0) return
         // A row not drawn is far out of view: the list finds its place as it measures the rows on the way.
         const drawn = virtual.getVirtualItems().find((row) => row.index === index)
-        if (!drawn) return virtual.scrollToIndex(index, { align: 'center' })
-        const offset = virtual.scrollOffset ?? 0
+        if (!drawn) return virtual.scrollToIndex(index, { align: 'center', behavior: 'instant' })
+        const offset = scroller.current?.scrollTop ?? 0
         const next = stableScroll(offset, virtual.scrollRect?.height ?? 0, drawn.start, drawn.end)
-        if (next !== offset) virtual.scrollToOffset(next)
+        if (next !== offset) virtual.scrollToOffset(next, { behavior: 'instant' })
       },
       pageLines: () => Math.max(1, Math.floor((virtual.scrollRect?.height ?? 0) / LINE_HEIGHT) - 1),
       blocks: () => blockRows().length,
       toBlock: (by) => {
         const to = blockToward(blockRows(), topRow(), by)
         if (to == null) return false
-        virtual.scrollToIndex(to, { align: 'start' })
+        goToBlock(to, by)
         return true
       },
       toEdgeBlock: (edge) => {
         const starts = blockRows()
         const to = edge === 'first' ? starts[0] : starts.at(-1)
-        if (to != null) virtual.scrollToIndex(to, { align: 'start' })
+        if (to != null && to !== topRow()) goToBlock(to, edge === 'first' ? -1 : 1)
       },
     }),
     // `items`, `selection` and `onSelect` are read when a key asks, and a new handle each draw costs nothing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [diff, split, items, selection, onSelect, onLine, kept, insertAt],
+    [diff, split, items, selection, onSelect, onLine, kept, insertAt, reducedReviewMotion],
   )
 
   const lineProps = { base, head, dim: pointing, selection, marks, links, glyphs, cursor, lineTag, onPick: picks }
@@ -365,10 +400,13 @@ export function DiffView({
     )
   }
 
+  const visible = virtual.getVirtualItems()
+  const cursorRow = cursor ? visibleCursor(visible, itemAt, cursor) : undefined
+  const rightCursor = split && cursor?.column === 'new'
   return (
-    <div ref={scroller} className={`dv ${className ?? ''}`} tabIndex={scrollKeys ? 0 : undefined} aria-label={`Changes in ${description.title}`} data-rv-code={scrollKeys || undefined} data-glyphs={glyphs ? '' : undefined}>
+    <div ref={scroller} className={`dv ${className ?? ''}`} tabIndex={scrollKeys ? 0 : undefined} aria-label={`Changes in ${description.title}`} data-rv-code={scrollKeys || undefined} data-glyphs={glyphs ? '' : undefined} data-cursor-rail={cursorRow ? '' : undefined}>
       <div style={{ height: virtual.getTotalSize(), position: 'relative' }}>
-        {virtual.getVirtualItems().map((row) => {
+        {visible.map((row) => {
           const item = itemAt(row.index)
           return (
             <div key={row.key} ref={virtual.measureElement} data-index={row.index} className="dv-row" style={{ transform: `translateY(${row.start}px)` }}>
@@ -376,6 +414,10 @@ export function DiffView({
             </div>
           )
         })}
+        {cursorRow ? (
+          <div key={rightCursor ? 'new' : 'old'} aria-hidden="true" className="dv-cursor-rail" data-still={reducedCursorMotion} data-quiet={cursor?.quiet}
+            style={{ left: rightCursor ? '50%' : 0, height: cursorRow.size, transform: `translateY(${cursorRow.start}px)` }} />
+        ) : null}
       </div>
     </div>
   )
@@ -399,10 +441,6 @@ interface LineProps {
 
 const Line = memo(function Line({ line, numbers, base, head, dim, selection, marks, links, glyphs, cursor, lineTag, onPick }: LineProps) {
   if (!line) return <div className="dv-line" data-kind="none">{glyphs ? <span className="dv-glyph" /> : null}</div>
-  // A removed line is read from the old side. Every other line is as it stands in the new one.
-  const source = line.kind === 'removed' ? base : head
-  const number = line.kind === 'removed' ? line.oldLine : line.newLine
-  const tokens: Highlighted['lines'][number] | undefined = number == null ? undefined : source.lines[number - 1]
   // An unchanged line is on both sides, so a range of either side can hold it.
   const within = (range: Emphasis) => {
     const at = lineNumberOn(line, range.side)
@@ -455,24 +493,7 @@ const Line = memo(function Line({ line, numbers, base, head, dim, selection, mar
         {lineTag && lineNumberOn(line, lineTag.side) === lineTag.line && (numbers === 'both' || numbers === (lineTag.side === 'added' ? 'new' : 'old')) ? (
           <span className="dv-tag" data-tone={lineTag.tone}>{lineTag.text}</span>
         ) : null}
-        {line.text === ''
-          ? '​'
-          : segmentsOf(line.text, tokens, line.words).map((segment, index) => {
-              const style = source.styles[segment.style]
-              return (
-                <span
-                  key={index}
-                  className={segment.word ? 'dv-word' : undefined}
-                  style={style ? tokenStyle(style) : undefined}
-                  data-li={style && style.lightFont & FONT.italic ? '' : undefined}
-                  data-di={style && style.darkFont & FONT.italic ? '' : undefined}
-                  data-lb={style && style.lightFont & FONT.bold ? '' : undefined}
-                  data-db={style && style.darkFont & FONT.bold ? '' : undefined}
-                >
-                  {segment.text}
-                </span>
-              )
-            })}
+        <LineText line={line} source={line.kind === 'removed' ? base : head} />
         {link ? (
           <span className="dv-link" title={`This line leads to ${link.label.replace(/^→\s*/, '')}`}>
             {link.label}
@@ -481,6 +502,29 @@ const Line = memo(function Line({ line, numbers, base, head, dim, selection, mar
       </code>
     </div>
   )
+})
+
+/** Cursor/selection and click handlers belong to the row; its token runs only change with its text or highlighting. */
+const LineText = memo(function LineText({ line, source }: { line: DiffLine; source: HighlightedText }) {
+  if (line.text === '') return '​'
+  const number = line.kind === 'removed' ? line.oldLine : line.newLine
+  const tokens: Highlighted['lines'][number] | undefined = number == null ? undefined : source.lines[number - 1]
+  return segmentsOf(line.text, tokens, line.words).map((segment, index) => {
+    const style = source.styles[segment.style]
+    return (
+      <span
+        key={index}
+        className={segment.word ? 'dv-word' : undefined}
+        style={style ? tokenStyle(style) : undefined}
+        data-li={style && style.lightFont & FONT.italic ? '' : undefined}
+        data-di={style && style.darkFont & FONT.italic ? '' : undefined}
+        data-lb={style && style.lightFont & FONT.bold ? '' : undefined}
+        data-db={style && style.darkFont & FONT.bold ? '' : undefined}
+      >
+        {segment.text}
+      </span>
+    )
+  })
 })
 
 /** "1 comment", "2 comments and a question". */

@@ -66,15 +66,19 @@ test('moving through 50 steps turns no memory into text on a move: it is written
     assert.equal(serialized, writes.length)
     for (let index = 1; index < writes.length; index += 1) assert.ok(writes[index]!.at - writes[index - 1]!.at >= 1000, 'a second apart')
 
-    // The review closes as the screen closes it: what is left is written at once.
-    session.getState().goTo(3)
+    // Reverse to the first numbered stop before the next write. Other topics
+    // (such as s3 here) are detours; they keep the guide's previous stop.
+    assert.notEqual(session.getState().walk.index, 0)
+    const beforeClose = writes.length
+    session.getState().walkTo(0)
     leaveReview({ session, memory, key: 'sample:large@abc', closed: true, camera: null })
+    assert.equal(writes.length, beforeClose + 1)
     assert.equal(serialized, writes.length)
   } finally {
     JSON.stringify = stringify
   }
   const saved = JSON.parse(writes.at(-1)!.value) as { state: { reviews: Record<string, { progress: { step: string } }> } }
-  assert.equal(Object.values(saved.state.reviews)[0]!.progress.step, session.getState().view.story[3]!.id)
+  assert.equal(Object.values(saved.state.reviews)[0]!.progress.step, session.getState().walk.steps[0]!.id)
 })
 
 test('the memory keeps the 30 reviews changed last, and never lets go of one that holds a note or a draft', () => {
@@ -93,6 +97,41 @@ test('the memory keeps the 30 reviews changed last, and never lets go of one tha
   for (let gone = 1; gone <= 10; gone += 1) assert.equal(kept.includes(memoryKey(reviewOf(gone))), false, `r${gone} is let go of`)
   assert.ok(kept.includes(memoryKey(reviewOf(11))))
   assert.equal(kept.at(-1), memoryKey(reviewOf(40)))
+})
+
+test('moving the camera does not invalidate every card and wire, but a changed graph replaces its lookups', () => {
+  const session = createSession(large, createReviewMemory())
+  const disconnect = session.connect()
+  try {
+    const first = session.getState()
+    let changedPins = 0
+    let changedIndexes = 0
+    const stop = session.subscribe((now, before) => {
+      if (now.view !== before.view) return
+      if (now.nodeOf !== before.nodeOf || now.edgeOf !== before.edgeOf) changedIndexes++
+      for (const node of now.view.nodes) if (before.pins[node.id] !== now.pins[node.id]) changedPins++
+    })
+    for (let i = 0; i < 20; i++) session.getState().goTo(i % 4)
+    stop()
+    const moved = session.getState()
+    assert.ok(moved.move.key > first.move.key)
+    assert.equal(moved.view, first.view)
+    assert.deepEqual({ changedPins, changedIndexes }, { changedPins: 0, changedIndexes: 0 })
+
+    moved.setFlow('top-to-bottom')
+    const turned = session.getState()
+    assert.notEqual(turned.view, first.view)
+    for (const node of turned.view.nodes) {
+      assert.equal(turned.nodeOf.get(node.id), node)
+      assert.deepEqual(turned.pins[node.id], {
+        in: turned.view.edges.some(edge => edge.to === node.id),
+        out: turned.view.edges.some(edge => edge.from === node.id),
+      })
+    }
+    for (const edge of turned.view.edges) assert.equal(turned.edgeOf.get(edge.id), edge)
+  } finally {
+    disconnect()
+  }
 })
 
 test('a move works out the levels of its focus once', () => {

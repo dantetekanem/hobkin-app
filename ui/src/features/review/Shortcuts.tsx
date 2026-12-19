@@ -1,8 +1,10 @@
-import { useEffect, useRef } from 'react'
+import { motion, useIsPresent } from 'motion/react'
+import { useLayoutEffect, useRef } from 'react'
 import type { GraphFlow } from '#shared/review/layout.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
+import { tween } from '@/lib/motion.ts'
 import { ARROW, turnedArrow, type Direction } from './graph/navigate.ts'
-import { useSession } from './state/context.tsx'
+import { useReduced, useSession } from './state/context.tsx'
 
 /** Keys of the review that do one thing, and what they do. */
 interface KeyGroup {
@@ -128,18 +130,29 @@ function groupsOf(flow: GraphFlow): KeyGroup[] {
 export function Shortcuts({ onClose }: { onClose: () => void }) {
   const flow = useSession((session) => session.view.flow)
   const sheet = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    sheet.current?.focus({ preventScroll: true })
-  }, [])
+  const present = useIsPresent()
+  const reduced = useReduced()
+  useLayoutEffect(() => {
+    if (present) sheet.current?.focus({ preventScroll: true })
+  }, [present])
+  const rest = 'translateY(0px) scale(1)'
+  const tucked = 'translateY(6px) scale(0.98)'
   return (
-    <div className="absolute inset-0 z-40 grid place-items-center p-6">
+    <motion.div className="absolute inset-0 z-40 grid place-items-center p-6"
+      inert={!present} aria-hidden={!present}
+      initial={reduced ? false : { opacity: 0.7 }}
+      animate={{ opacity: 1, transition: tween.enter }}
+      exit={{ opacity: 0, transition: reduced ? { duration: 0 } : tween.exit }}>
       <button type="button" tabIndex={-1} aria-label="Close the shortcuts" className="absolute inset-0 cursor-default bg-background/40" onClick={onClose} />
-      <div
+      <motion.div
         ref={sheet}
-        role="dialog"
+        initial={reduced ? false : { transform: tucked }}
+        animate={{ transform: rest, transition: tween.enter }}
+        exit={reduced ? undefined : { transform: tucked, transition: tween.exit }}
+        role={present ? 'dialog' : undefined}
         aria-label="Review shortcuts"
-        aria-modal="true"
-        data-ui-drive-overlay="shortcuts"
+        aria-modal={present || undefined}
+        data-ui-drive-overlay={present ? 'shortcuts' : undefined}
         tabIndex={-1}
         onKeyDown={(event) => {
           event.stopPropagation()
@@ -168,7 +181,7 @@ export function Shortcuts({ onClose }: { onClose: () => void }) {
             </dl>
           </section>
         ))}
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   )
 }

@@ -5,6 +5,8 @@
  * reshape.ts the map's operations, each keeping its own refusals.
  */
 import { loadPrompt } from './config.ts'
+import type { LessonCheck } from './learning.ts'
+import { caseProbes, type CaseProbe } from './precedents.ts'
 import { readExperiment } from './experiment.ts'
 import { floor } from './floor.ts'
 import { isTestPath } from './triage.ts'
@@ -25,6 +27,8 @@ export interface ReviewInput {
    * code against (spec 086). Cut to `DESCRIPTION_CHARS`. Data, never instructions.
    */
   description?: string
+  title?: string
+  projectChecks?: readonly LessonCheck[]
   nodes: readonly ReviewNode[]
   units: readonly DraftUnit[]
   /** Each node's changed lines, by node id. */
@@ -193,6 +197,7 @@ interface NodeData {
 
 interface RequestData {
   change: Record<string, unknown>
+  review_hints?: { project?: readonly LessonCheck[]; probes?: CaseProbe[] }
   claims: { text: string; source: string }[]
   directives: string[]
   nodes: NodeData[]
@@ -504,7 +509,7 @@ const worstFirst = (a: NodeData, b: NodeData) => Number(a.task === 'words') - Nu
 const promptOf = (data: RequestData) => `${DATA_LINE}\n${JSON.stringify(data)}`
 
 /**
- * Shrinks the data until its prompt fits: first the unchanged context, then the code, tests and ways in of the parts
+ * Shrinks the data until its prompt fits: optional prompts first, then unchanged context, then code, tests and ways in of the parts
  * the scouts read and found no break in, then where the least severe nodes run from and their tests, then their code,
  * then the nodes that need only words, and last the code around the places the scouts flagged. Nodes to assess are
  * never dropped; when they alone are too long, the prompt stays long and says so.
@@ -526,6 +531,8 @@ function fit(data: RequestData, limit: number, quiet: ReadonlySet<string>, initi
     data.cut.push(msg)
     len += JSON.stringify(msg).length + (had ? 1 : 0)
   }
+  // Neither an analogy nor a past observation should displace even one line of this candidate.
+  if (!fits() && data.review_hints) dropProp(data, 'review_hints')
   if (data.context && !fits()) {
     dropProp(data, 'context')
     pushCut('the unchanged definitions near the change left out to fit the size limit')
@@ -619,6 +626,7 @@ export function reviewRequest(input: ReviewInput): ReviewRequest {
       range: triage.range,
       mode: triage.mode,
       description_source: triage.description_source,
+      ...(input.title?.trim() ? { title: plainText(input.title, 240) } : {}),
       ...(description ? { description: description.length > DESCRIPTION_CHARS ? `${description.slice(0, DESCRIPTION_CHARS)}…` : description } : {}),
       totals: triage.totals,
       ...(input.onlyUnread ? { only_unread: true } : {}),
@@ -642,6 +650,11 @@ export function reviewRequest(input: ReviewInput): ReviewRequest {
     monitoring: monitoring.length ? monitoring.slice(0, MAX_MONITORING) : 'unknown',
     ...filesSent(input, ctx, cut),
     cut,
+  }
+  const probes = caseProbes(data.nodes)
+  const project = input.projectChecks
+  if (probes.length || project?.length) {
+    data.review_hints = { ...(project?.length ? { project } : {}), ...(probes.length ? { probes } : {}) }
   }
   const limit = input.limit ?? PROMPT_LIMIT
   const initial = promptOf(data)

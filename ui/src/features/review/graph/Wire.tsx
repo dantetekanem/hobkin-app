@@ -21,7 +21,7 @@ const DRAW = { duration: 0.42, ease: ease.out } as const
  * from source to target and says what it is. A wire the model proposed stays dashed until the reviewer confirms it.
  * A wire to code the change did not touch is quieter, and one the focus folded away is not drawn: its node counts it.
  */
-function WireComponent({ id, source, target }: EdgeProps) {
+function WireComponent({ id, source, target }: Pick<EdgeProps, 'id' | 'source' | 'target'>) {
   const store = useSessionStore()
   const edge = useSession((session) => session.edgeOf.get(id))
   const fromKind = useSession((session) => session.nodeOf.get(source)?.kind)
@@ -71,6 +71,7 @@ function WireComponent({ id, source, target }: EdgeProps) {
   const fromTarget = grows.endsWith(':target')
   // A dashed wire cannot be drawn by its dash offset, so a proposed wire lights up in place instead.
   const drawsIn = grows !== '' && !edge.proposed && !reduced
+  const base = <path className="rv-wire-base" d={edge.proposed ? curve.dashed : curve.d} />
   const pulses = active && !reduced
   const chip = level === 'bright' || open || (notes > 0 && level !== 'folded')
 
@@ -79,9 +80,11 @@ function WireComponent({ id, source, target }: EdgeProps) {
       <g className="rv-wire" data-wire={edge.kind} data-proposed={edge.proposed} data-unchanged={unchanged} data-level={level} data-hover={hover} data-seen={seen} data-active={active}>
         <path className="rv-wire-hit" d={curve.d} />
         {/* The entrance: the wire inks in after the nodes it joins, then settles into its resting line. */}
-        <motion.g initial={entrance ? { opacity: 0 } : false} animate={{ opacity: 1 }} transition={entrance ? { ...tween.fade, delay: entrance.delay + ENTRANCE.draw * 0.7 } : { duration: 0 }}>
-          <path className="rv-wire-base" d={curve.d} />
-        </motion.g>
+        {entrance ? (
+          <motion.g initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ ...tween.fade, delay: entrance.delay + ENTRANCE.draw * 0.7 }}>
+            {base}
+          </motion.g>
+        ) : base}
         {entrance ? (
           <motion.path
             className="rv-wire-draw"
@@ -173,4 +176,6 @@ function Pulse({ curve }: { curve: WireCurve }) {
   )
 }
 
-export const Wire = memo(WireComponent)
+// Culling brings measured handles back into view throughout a move. Only the identity of
+// the connection matters here: the node-store subscription above tracks real pin movement.
+export const Wire = memo<EdgeProps>(WireComponent, (a, b) => a.id === b.id && a.source === b.source && a.target === b.target)

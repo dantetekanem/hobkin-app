@@ -1,3 +1,4 @@
+import type { Ref } from 'react'
 import type { ReviewStatus } from '#shared/review/status.ts'
 import type { Review } from '#shared/review/types.ts'
 import { openTarget } from '@/features/home/navigate.ts'
@@ -13,7 +14,8 @@ import { headerBadge, type UnitMatter } from './sidebar.ts'
 import { DecisionActions } from './WhatMatters.tsx'
 
 /** Actions on the review itself, independent of permission to publish a verdict. */
-export function ReviewFollowUp({ review, status, notes, decision, risks, local, live, ask, close }: {
+export function ReviewFollowUp({ ref, review, status, notes, decision, risks, local, live, ask, close }: {
+  ref?: Ref<HTMLDivElement> | undefined
   review: Review
   status?: ReviewStatus | null
   notes: readonly Note[]
@@ -39,7 +41,7 @@ export function ReviewFollowUp({ review, status, notes, decision, risks, local, 
     else if (risk.node) openEvidenceNode(store, risk.node)
   }
   return (
-    <div data-review-follow-up className="flex flex-col gap-3 px-2.5 py-2 text-sm leading-relaxed [overflow-wrap:anywhere] [&_.rv-matter]:border [&_.rv-matter]:border-border [&_.rv-matter]:bg-background">
+    <div ref={ref} data-review-follow-up className="flex flex-col gap-3 px-2.5 py-2 text-sm leading-relaxed [overflow-wrap:anywhere] [&_.rv-matter]:border [&_.rv-matter]:border-border [&_.rv-matter]:bg-background">
       {item ? (
         <button type="button" className="self-start font-semibold underline underline-offset-4" onClick={() => {
           close()

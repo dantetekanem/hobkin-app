@@ -535,11 +535,20 @@ declare module 'hobkin/src/cli/telemetry/sender.mjs' {
   export function runUploadCommand(root: string, args: readonly string[]): { upload: 'on' | 'off'; message: string }
 }
 
+declare module 'hobkin/src/cli/learning/store.mjs' {
+  export function learningGeneration(root: string, create?: boolean): string | null
+}
+
+declare module 'hobkin/src/cli/learning/commands.mjs' {
+  export function runLearningCommand(root: string, args: ['clear', 'all']): { cleared: 'all' }
+}
+
 declare module 'hobkin/src/cli/config.mjs' {
   import type { HobkinConfig } from 'hobkin/src/cli/application.mjs'
 
   /** Creates the home when it has no `config.json`, and otherwise returns its configuration unchanged. */
   export function initialize(root: string, options?: { cwd?: string; now?: string; legacySources?: string[] }): HobkinConfig
+  export function learningEnabled(root: string): boolean
   export function setTelemetryUpload(root: string, enabled: boolean): { enabled: boolean }
   /**
    * Yes or no as the user set it. With no answer saved, no, unless the home was enrolled before hobkin asked. While

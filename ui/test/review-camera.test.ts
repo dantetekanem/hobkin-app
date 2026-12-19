@@ -340,7 +340,7 @@ test('the opening frames where the walk begins, at the story\'s zoom, never the 
   assert.ok(Math.abs(box.y + box.height / 2 - (graph.y + graph.height / 2)) < 1e-8)
 })
 
-/** A camera rig whose spring the test plays by hand: each move's spring is kept, and its progress set as a frame would. */
+/** Play each drive by hand, setting its progress as a frame would. */
 function rigByHand() {
   const springs: number[] = []
   const rig = createCameraRig({
@@ -371,15 +371,34 @@ test('a graph mounted after the brief takes the current shot before the next mot
   assert.equal(writes, 1)
 })
 
-/** The camera is on the straight line from one camera to another, at `p` of the way. */
+/** Every point on screen must follow the same straight path as the camera zooms. */
 function onLine(camera: Camera, from: Camera, to: Camera, p: number, where: string) {
-  for (const key of ['x', 'y', 'zoom', 'offsetX'] as const) {
-    const [start, end] = [from[key] ?? 0, to[key] ?? 0]
-    assert.ok(Math.abs((camera[key] ?? 0) - (start + (end - start) * p)) < 1e-9, `${where}: ${key} is ${camera[key]} at ${p}, off the straight line`)
+  const area = { x: 52, y: 112, width: 900, height: 580 }
+  const [start, end, now] = [viewportFor(from, area), viewportFor(to, area), viewportFor(camera, area)] as const
+  for (const key of ['x', 'y', 'zoom'] as const) {
+    assert.ok(Math.abs(now[key] - (start[key] + (end[key] - start[key]) * p)) < 1e-9, `${where}: ${key} is ${now[key]} at ${p}, off the straight line`)
   }
+  const offset = (from.offsetX ?? 0) * (1 - p) + (to.offsetX ?? 0) * p
+  assert.ok(Math.abs((camera.offsetX ?? 0) - offset) < 1e-9)
 }
 
-test('a move glides straight, on one spring, from where the camera is to where it lands', () => {
+test('zooming from the overview to a node and back never swings past a stationary screen anchor', () => {
+  const { rig } = rigByHand()
+  const overview = { x: 3000, y: 1500, zoom: 0.12 }
+  const node = { x: 400, y: 200, zoom: 0.9 }
+  rig.goTo(overview, { cut: true })
+  const origin = rig.viewport.get()
+  for (const destination of [node, overview]) {
+    rig.goTo(destination)
+    for (let i = 1; i <= 60; i++) {
+      rig.progress.set(i / 60)
+      const { x, y } = rig.viewport.get()
+      assert.ok(Math.hypot(x - origin.x, y - origin.y) < 1e-8, `drift at frame ${i}: ${x}, ${y}`)
+    }
+  }
+})
+
+test('a move glides straight, on one progress value, from where the camera is to where it lands', () => {
   const { rig, springs } = rigByHand()
   const from = { x: 0, y: 0, zoom: 1.1, offsetX: -120 }
   const to = { x: 900, y: -300, zoom: 1.1, offsetX: -120 }
@@ -388,7 +407,7 @@ test('a move glides straight, on one spring, from where the camera is to where i
   // The wire between them ridden against its direction, so it loops far off the straight line.
   const ride = { curve: wireCurve({ x: 900, y: -300 }, { x: 0, y: 0 }), reversed: true }
   rig.goTo(to, { ride })
-  assert.deepEqual(springs, [1], 'one spring carries the whole move')
+  assert.deepEqual(springs, [1], 'one animation carries the whole move')
   for (const p of [0, 0.1, 0.25, 0.5, 0.75, 0.9, 1]) {
     rig.progress.set(p)
     onLine(rig.current(), from, to, p, 'along a looping wire')

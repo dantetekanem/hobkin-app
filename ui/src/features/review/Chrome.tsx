@@ -4,12 +4,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Unit } from '#shared/review/assessment.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
-import { tween } from '@/lib/motion.ts'
+import { spring, tween } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import type { AskCommand } from './panel/ask.ts'
 import { NoteInput } from './panel/notes.tsx'
 import { proofRoom } from './proof/beside.ts'
-import { useReviewMemory, useRig, useSession, useSessionStore } from './state/context.tsx'
+import { useReduced, useReviewMemory, useRig, useSession, useSessionStore } from './state/context.tsx'
 import { MODE_KEYS, type ReviewMode } from './story/mode.ts'
 import { LOOK_KEY } from './state/look.ts'
 import { Rail } from './story/Rail.tsx'
@@ -53,13 +53,14 @@ export function Notice() {
 }
 
 // `pressable` gives the round buttons the hover and pressed layer every row and card that acts has (spec 053).
-const ROUND = 'rv-float pressable pointer-events-auto grid size-9 place-items-center rounded-full text-foreground transition-transform duration-[140ms] ease-[var(--ease-out)] active:scale-[0.94] [&_svg]:size-4'
+const ROUND = 'rv-float pressable pointer-events-auto grid size-9 place-items-center rounded-full text-foreground transition-[scale] duration-[140ms] ease-[var(--ease-out)] active:scale-[0.94] [&_svg]:size-4'
 
 /** A round floating button with its name and key in a tooltip. */
 function RoundButton({ label, keys, onClick, children, className }: { label: string; keys?: string; onClick: () => void; children: React.ReactNode; className?: string }) {
+  const reduced = useReduced()
   return (
     <Tooltip>
-      <TooltipTrigger render={<button type="button" aria-label={label} onClick={onClick} className={cn(ROUND, className)} />}>{children}</TooltipTrigger>
+      <TooltipTrigger render={<motion.button layout={reduced ? false : 'position'} transition={spring.follow} type="button" aria-label={label} onClick={onClick} className={cn(ROUND, className)} />}>{children}</TooltipTrigger>
       <TooltipContent sideOffset={8}>
         {label} {keys ? <Kbd>{keys}</Kbd> : null}
       </TooltipContent>
@@ -83,8 +84,10 @@ export function ModeSwitch() {
   const store = useSessionStore()
   const mode = useSession((session) => session.mode)
   const look = useSession((session) => session.look)
+  const review = useSession((session) => session.review.id)
+  const reduced = useReduced()
   return (
-    <div role="group" aria-label="How to read the review" className="rv-float pointer-events-auto flex h-9 shrink-0 items-center gap-0.5 rounded-full p-1">
+    <motion.div layout={reduced ? false : 'position'} transition={spring.follow} role="group" aria-label="How to read the review" className="rv-float pointer-events-auto flex h-9 shrink-0 items-center gap-0.5 rounded-full p-1">
       {CHOICES.map((choice) => {
         const on = choice.id === 'code' ? look === 'code' : look === 'graph' && mode === choice.id
         return (
@@ -100,12 +103,16 @@ export function ModeSwitch() {
                     event.currentTarget.closest<HTMLElement>('[data-rv-root]')?.focus({ preventScroll: true })
                   }}
                   className={cn(
-                    'flex h-7 items-center gap-1.5 rounded-full px-2.5 font-heading text-[13px] font-semibold whitespace-nowrap transition-[background-color,color] duration-[160ms] ease-[var(--ease-out)]',
-                    on ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground',
+                    'relative isolate flex h-7 items-center gap-1.5 rounded-full px-2.5 font-heading text-[13px] font-semibold whitespace-nowrap transition-colors duration-[160ms] ease-[var(--ease-out)]',
+                    on ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                   )}
                 />
               }
             >
+              {on ? (
+                <motion.span aria-hidden className="absolute inset-0 -z-10 rounded-full bg-secondary"
+                  layoutId={reduced ? undefined : `review-mode-${review}`} transition={spring.follow} />
+              ) : null}
               {choice.label}
               <Kbd>{choice.keys}</Kbd>
             </TooltipTrigger>
@@ -113,7 +120,7 @@ export function ModeSwitch() {
           </Tooltip>
         )
       })}
-    </div>
+    </motion.div>
   )
 }
 
@@ -131,6 +138,7 @@ export function Dock({ room, ask, units, brief }: { room: number; ask: AskComman
   const review = useSession((session) => session.review)
   const moved = useReviewMemory((memory) => Object.keys(memory.of(review).positions).length > 0)
   const story = useSession((session) => session.mode === 'story')
+  const reduced = useReduced()
   // The proof beside the graph takes its width from what is left; one that covers the graph covers this too.
   const proof = useSession((session) => session.proof != null)
   const beside = proof ? proofRoom(room) : null
@@ -159,12 +167,21 @@ export function Dock({ room, ask, units, brief }: { room: number; ask: AskComman
     <motion.div ref={dock} className="rv-dock pointer-events-none absolute inset-x-0 bottom-0 z-10" style={{ transform: lift }}>
       {/* Only as wide as what the steps panel and the proof leave, so the rail never slides under them. */}
       <div className="mx-auto flex flex-col items-center gap-2.5 px-3.5 py-3.5" style={{ maxWidth: Math.max(240, left) }}>
-        <div className="flex max-w-full flex-wrap items-center justify-center gap-2">
+        <div className="relative flex max-w-full flex-wrap items-center justify-center gap-2">
           <ModeSwitch />
           <RoundButton label="The whole graph" keys="G" onClick={() => store.getState().leave() || store.getState().refit()}>
             <Maximize />
           </RoundButton>
-          {story && !brief ? <Rail /> : null}
+          <AnimatePresence initial={false} mode="popLayout">
+            {story && !brief ? (
+              <motion.div key="rail" className="min-w-0"
+                initial={reduced ? false : { opacity: 0.65, transform: 'translateY(5px)' }}
+                animate={{ opacity: 1, transform: 'translateY(0px)', transition: tween.enter }}
+                exit={{ opacity: 0, transform: reduced ? 'none' : 'translateY(5px)', transition: reduced ? { duration: 0 } : tween.exit }}>
+                <Rail />
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
           {moved && !brief ? (
             <RoundButton label="Put the nodes back" onClick={() => store.getState().resetLayout()}>
               <RotateCcw />

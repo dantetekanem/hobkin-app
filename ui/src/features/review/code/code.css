@@ -245,6 +245,18 @@
 .dv .dv-line[data-cursor='quiet'] {
   box-shadow: inset 3px 0 0 color-mix(in oklab, var(--hb-accent) 60%, transparent);
 }
+/* The selected rows update immediately. Only the single decorative cursor rail travels. */
+.dv[data-cursor-rail] .dv-line[data-cursor] { box-shadow: none; }
+.dv-cursor-rail {
+  position: absolute;
+  top: 0;
+  width: 3px;
+  background: var(--hb-accent);
+  pointer-events: none;
+  transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
+}
+.dv-cursor-rail[data-quiet='true'] { opacity: 0.6; }
+.dv-cursor-rail[data-still='true'] { transition: none; }
 
 /* A row drawn under a line, such as the input of a note: indented to the code, in the app's own type. */
 .dv-insert {

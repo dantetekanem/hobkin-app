@@ -10,7 +10,7 @@
  * model, and reads back what it wrote.
  */
 import { execFile, execFileSync } from 'node:child_process'
-import { cp, mkdir, readdir, readFile, rename, rm } from 'node:fs/promises'
+import { cp, mkdir, readdir, readFile, realpath, rename, rm } from 'node:fs/promises'
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -23,6 +23,7 @@ import { PROSE_LIMIT, type NodeBucket, type Review, type ReviewFileContents, typ
 import { STEP_IDS, type ChangedFile, type CiPass, type Effect, type Exposure, type HostedChecks, type ModelCheck, type Proof, type ReviewNeeds as EngineNeeds, type ReviewNode as EngineNode, type TestRun, type Undo, type Unit as EngineUnit } from '../../../packages/change-review/src/types.ts'
 import { applyCiPassed, checksPending, hasBadConclusion, isStaleSuccessOverFailure, passedAtHead } from '../../../packages/change-review/src/hosted-checks.ts'
 import { needsFacts, reapplyNeedsCaps } from '../../../packages/change-review/src/needs.ts'
+import type { ReviewSnapshot } from '../../../packages/change-review/src/learning.ts'
 import type { HostTree } from './code-hosts.ts'
 import { citedPrediction } from './comparison.ts'
 import { readEngineFacts, withEngineFacts } from './engine-facts.ts'
@@ -39,7 +40,7 @@ import { engineNeeds } from './ratings.ts'
 import { errorOnlyCount } from '../../../packages/change-review/src/run-evidence.ts'
 import { assessTestEvidence, runWords, type TestGraph } from '../../../packages/change-review/src/test-evidence.ts'
 import { tokensIn } from './usage.ts'
-import { readyHostTree } from './host-tree.ts'
+import { gitCommonDirectory, readyHostTree } from './host-tree.ts'
 import { isolatedRunnerErrors, testsNotRun, unitStory, unitWords, type UnitPlace, type UnitRun } from './unit-story.ts'
 import { readyInstalls } from './tree-installs.ts'
 
@@ -55,6 +56,8 @@ export interface AssessRequest {
   /** The change or pull request it reviews. */
   target: ReviewTarget
   cwd: string
+  /** Reads still-eligible observations when constructing the main model request. */
+  history?: () => readonly ReviewSnapshot[]
   /** Only Hobkin's own isolated linked checkout can prepare locked dependencies. */
   prepareLockedRuby?: true
   base: string
@@ -75,7 +78,7 @@ export interface AssessResult {
   storyBy: 'model' | 'host'
 }
 
-/** The engine. `change-review`'s `reviewChange` in a live host; a fake in tests. */
+/** The engine. `change-review`'s `changeReview` in a live host; a fake in tests. */
 export type AssessRun = (request: AssessRequest) => Promise<AssessResult>
 
 /** Progress as the engine writes it (`review-progress/1`). Only what the host shows is read. */
@@ -505,6 +508,14 @@ export const gitIn: GitRun = gitWithin(GIT_TIMEOUT_MS)
 /** Only a linked worktree has a `.git` file, so a folder that passes this is never the project's own. */
 const isLinkedTree = (tree: string) => Boolean(statSync(join(tree, '.git'), { throwIfNoEntry: false })?.isFile())
 
+/** A failed Git command alone doesn't prove the link broke. Recover only a missing entry in this repo. */
+function lostReviewLink(tree: string, common: string): boolean {
+  const link = /^gitdir: (.+)$/.exec(readFileSync(join(tree, '.git'), 'utf8').trim())
+  if (!link) return false
+  const entry = resolve(tree, link[1]!)
+  return dirname(entry) === join(common, 'worktrees') && !statSync(entry, { throwIfNoEntry: false })
+}
+
 /**
  * The review's own checkout of a project, at `head`, clean. It is a linked worktree kept between reviews (no clone,
  * no copy of the history), detached so it holds no branch. What a review changed in it, or left behind, is thrown
@@ -521,7 +532,15 @@ export async function readyReviewTree({ repo, tree, head, git = gitIn, log, say 
     if (at !== head) throw new Error(`The review tree is at ${at.slice(0, 7)}, not ${head.slice(0, 7)}.`)
   }
   if (existsSync(tree)) {
+    // A slug or host alias can be reassigned. Check before either checkout or clean, outside broken-tree recovery.
+    const [expected, linked, projectPath, treePath] = await Promise.all([
+      gitCommonDirectory(repo, git), gitCommonDirectory(tree, git).catch(() => null), realpath(repo), realpath(tree),
+    ])
+    if (treePath === projectPath || (linked ? linked !== expected : !lostReviewLink(tree, expected))) {
+      throw new Error(`${tree} is not a worktree of ${repo}, so it is left alone.`)
+    }
     try {
+      if (!linked) throw new Error('Git could not read the review worktree link.')
       await git(tree, 'checkout', '--quiet', '--detach', '--force', head)
       // Untracked files a run left behind go. Ignored ones, such as an install, stay.
       await git(tree, 'clean', '-fdq')
@@ -686,6 +705,7 @@ async function lastSummary(root: string, target: ReviewTarget): Promise<Assessme
 export interface AssessmentsOptions {
   root: string
   run: AssessRun
+  observations?: (target: ReviewTarget) => { project: string; history: () => readonly ReviewSnapshot[] } | undefined
   /** A finished change's project folder, or null when hobkin knows none. */
   repoOf: (slug: string) => string | null
   /** A pull request's repository on this Mac, with its head in it, found, cloned or fetched as needed. Without it no pull request is reviewed. */
@@ -1091,6 +1111,7 @@ export class Assessments {
 
   private async one({ target, head, base, description }: AssessJob, signal: AbortSignal) {
     this.options.onStarting?.(target, head, base)
+    const observations = this.options.observations?.(target)
     const { root } = this.options
     const say = (text: string, step?: string) => this.say(target, head, text, step)
     // Every update of a run says when it started, so a window that opens late still counts from the start.
@@ -1127,6 +1148,7 @@ export class Assessments {
         return this.options.run({
           target,
           cwd: tree,
+          ...(observations ? { history: observations.history } : {}),
           ...(target.kind === 'change' && tree === treeOf(root, target) && !this.options.hostTree?.(target) && isLinkedTree(tree) ? { prepareLockedRuby: true } : {}),
           base,
           head,
@@ -1162,7 +1184,7 @@ export class Assessments {
       if (deployOf(summary) === 'safe') summary.deploy = null
       summary.why = evidence.why
     }
-    writeWhole(join(folder, 'summary.json'), JSON.stringify(summary))
+    writeWhole(join(folder, 'summary.json'), JSON.stringify({ ...summary, learningProject: observations?.project }))
     const shownSummary = this.withPropertySummary(target, head, summary, graph)
     say(`Finished: ${finishedWords(shownSummary)}`)
     this.set(target, head, { state: 'ready', head, summary })

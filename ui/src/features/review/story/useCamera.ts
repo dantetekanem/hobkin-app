@@ -2,9 +2,8 @@
  * The camera over the graph, for one open review: the rig of motion values (`rig.ts`), written to React Flow's viewport,
  * so every camera move is one transform on one element.
  *
- * Purpose of the motion: explanation and spatial consistency. A step change is seen occasionally and is the point of
- * the story, so it travels (spring.travel, about 650ms), straight from where the camera is to where it lands. A second
- * key press mid-flight glides from where the camera is, with the speed it has.
+ * Node changes follow the same straight, distance-aware glide whether triggered by a key, a click or the story.
+ * The camera rig owns the timing; React Flow only places each frame.
  */
 import { useMotionValueEvent } from 'motion/react'
 import { useState } from 'react'

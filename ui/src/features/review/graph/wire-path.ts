@@ -8,6 +8,8 @@ import type { GraphFlow, Point } from '#shared/review/layout.ts'
 export interface WireCurve {
   /** The path, for an SVG `d` attribute. */
   d: string
+  /** Same curve, flattened once for the dashed stroke of a proposed wire. */
+  readonly dashed: string
   /** A point on the wire. 0 is the source pin and 1 is the target pin. */
   pointAt(t: number): Point
   /** The middle of the wire, where its label sits. */
@@ -38,8 +40,31 @@ export function wireCurve(source: Point, target: Point, flow: GraphFlow = 'left-
       y: a * source.y + b * leaving.y + c * arriving.y + d * target.y,
     }
   }
+  const d = `M${source.x} ${source.y}C${leaving.x} ${leaving.y} ${arriving.x} ${arriving.y} ${target.x} ${target.y}`
+  let dashed: string | undefined
   return {
-    d: `M${source.x} ${source.y}C${leaving.x} ${leaving.y} ${arriving.x} ${arriving.y} ${target.x} ${target.y}`,
+    d,
+    get dashed() {
+      // WebKit recomputes the dash positions on a cubic every time it paints a tile.
+      // The pins are fixed for the life of this curve, even as the camera moves.
+      if (dashed !== undefined) return dashed
+      // The two control offsets are symmetric. The maximum second derivative is 6 × bend;
+      // linear interpolation errs by at most that / (8 × steps²). Allow 0.25 graph pixels.
+      const bend = Math.hypot(source.x - 2 * leaving.x + arriving.x, source.y - 2 * leaving.y + arriving.y)
+      const steps = Math.max(1, Math.ceil(Math.sqrt(3 * bend)))
+      // For extreme saved positions, keep the original SVG instead of building an unbounded path.
+      if (steps > 256) {
+        dashed = d
+        return dashed
+      }
+      let path = `M${source.x} ${source.y}`
+      for (let i = 1; i < steps; i++) {
+        const { x, y } = pointAt(i / steps)
+        path += `L${Math.round(x * 100) / 100} ${Math.round(y * 100) / 100}`
+      }
+      dashed = `${path}L${target.x} ${target.y}`
+      return dashed
+    },
     pointAt,
     middle: pointAt(0.5),
   }

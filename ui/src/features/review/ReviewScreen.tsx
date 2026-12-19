@@ -1,6 +1,6 @@
 import { exactReadHead } from './review-journey-drive.ts'
 import { ReactFlowProvider } from '@xyflow/react'
-import { MotionConfig, useMotionValueEvent } from 'motion/react'
+import { AnimatePresence, MotionConfig, useMotionValueEvent } from 'motion/react'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
@@ -67,6 +67,7 @@ import { proofFrom, ProofBeside, type ProofKeys } from './proof/ProofBeside.tsx'
 import { MODE_KEYS } from './story/mode.ts'
 import { StoryLayer } from './story/StoryLayer.tsx'
 import { useCamera } from './story/useCamera.ts'
+import { useGraphCut, useReviewSlide } from './useReviewSlide.ts'
 import { afterVerdict, matchesAgentAction, verdictKind, type VerdictCommands, type VerdictOutcome } from './verdict.ts'
 
 /** Below this zoom a card shows only its name, large. */
@@ -108,6 +109,7 @@ const SWITCH_KEYS = new Set([LOOK_KEY, MODE_KEYS.roam, MODE_KEYS.story].flatMap(
  */
 export function ReviewScreen() {
   const reviewId = useShownReview()
+  const reduced = useReduced()
   const closeReview = useView((view) => view.closeReview)
   const home = useHost((state) => state.home)
   const live = Boolean(home) && !SAMPLE_REVIEWS.includes(reviewId ?? 'sample')
@@ -174,7 +176,7 @@ export function ReviewScreen() {
           if (reviewId && ask) void useReviewAgent.getState().discuss(reviewId, ask)
         }}
       />
-      <div className="relative h-full min-w-0 flex-1">
+      <div className="relative h-full min-w-0 flex-1" data-rv-motion={!reduced}>
         <ReviewLoad loader={loader} renderReview={(review) => (
           <ReactFlowProvider key={`${memoryKey(review)}${CODE}`}>
             <Stage review={review} source={loader.source} loader={loader} live={live} close={closeReview} verdict={verdict} ask={ask} describe={describe} />
@@ -483,15 +485,20 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
     if (element.dataset.farther !== farther) element.dataset.farther = farther
   })
 
-  // With reduced motion a step is a cut with a short fade.
-  const moveKey = useStore(session, (state) => state.move.key)
-  useEffect(() => {
-    const element = graph.current
-    if (!reduced || !element || moveKey === 0) return
-    element.classList.remove('rv-cut')
-    void element.offsetWidth
-    element.classList.add('rv-cut')
-  }, [moveKey, reduced])
+  // Backing resolution follows the visible scale, unlike the card labels above. Restoring full
+  // resolution while every node is still on screen stalls the start of a move out of the map.
+  const mapScale = useRef(false)
+  useMotionValueEvent(camera.viewport, 'change', ({ zoom }) => {
+    const small = zoom < FARTHER
+    if (small === mapScale.current || !root.current) return
+    mapScale.current = small
+    root.current.dataset.mapScale = String(small)
+  })
+
+  // Code sits to the left of the graph. Never keep a second stage and its keyboard
+  // handlers alive. Within the graph the camera and reader handle their own travel.
+  useReviewSlide(root, look === 'graph' && waiting ? 'preparing' : look, look === 'code' ? 0 : 1, reduced)
+  useGraphCut(graph, session, reduced)
 
   // When the review becomes ready, and when its AI review lands and what held the keyboard may have gone with the old
   // story, the review takes the keyboard when it is nowhere, now and once more next frame, never from typing.
@@ -683,11 +690,9 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
             {look === 'graph' ? <Panel canvas={canvas} loader={loader} preparing={waiting} live={live} close={close} verdict={verdict} ask={ask} landed={landed} brief={brief} /> : null}
             {look === 'graph' ? <CodePanel height={panelHeight} windowHeight={windowHeight} units={assessment?.units?.units} ask={ask} /> : null}
             <ProofBeside canvas={canvas.width} room={room} root={root} keys={proofKeys} />
-            {shortcuts ? (
-              <Shortcuts
-                onClose={() => setShortcuts(false)}
-              />
-            ) : null}
+            <AnimatePresence initial={false}>
+              {shortcuts ? <Shortcuts key="shortcuts" onClose={() => setShortcuts(false)} /> : null}
+            </AnimatePresence>
             {import.meta.env.DEV ? <DevTools onReplay={() => setEntrance(planEntrance(session.getState().view.nodes, session.getState().view.edges, session.getState().view.flow))} /> : null}
           </div>
         </EntranceContext.Provider>

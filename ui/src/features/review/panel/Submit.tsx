@@ -16,6 +16,7 @@ import { registerNativeSuggestion } from '../review-suggestion-drive.ts'
 import '../preparing/preparing.css'
 import { underWay } from '../preparing-model.ts'
 import { reviewMemory, useReduced, useSession } from '../state/context.tsx'
+import { useReviewSlide } from '../useReviewSlide.ts'
 import type { AskReview } from './ask.ts'
 import { AskLink } from './AskLink.tsx'
 import { unansweredWords, unseenNeeds, unseenWords } from './evidence.ts'
@@ -116,8 +117,8 @@ function doesOf(line: SubmitLine, kind: 'change' | 'pull', ways: RemoveWays, cod
  *
  * Escape, or a click beside it, closes Submit with nothing done, and gives the keyboard back to the review; never while
  * the host is doing a verdict, which nothing may take back. It floats: the graph never moves for it, and the steps panel
- * stays as it was. Nothing in it moves on the way (the user, 2026-11-12: "approve and merge is doing a weird jump"): its
- * lines keep their size and place whatever they say, and what it says grows below them.
+ * stays as it was. The choice lines keep their size and place (the user, 2026-11-12: "approve and merge is doing a weird
+ * jump"). Only the current answer below them moves, and there's never a second copy of its controls.
  */
 export function Submit({ review, notes, decision, risks, live, verdict, saveNotes, landed, ask, status, rebuild, asked, onClose }: VerdictProps & {
   asked: SubmitAsk
@@ -371,6 +372,13 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
   // channel; it offers local work only, never a pretend submission.
   const followUp = !landing && !armed && !flow.busy && !removalFlow.busy && !removeShown && !flow.error && !removalFlow.error
     && (!verdict || decision != null || notes.length > 0 || status?.assessment?.fix?.state === 'waiting')
+  const answerPanel = useRef<HTMLDivElement>(null)
+  // React to the local choice phase, not each new answer string or a refreshed host status.
+  const phase = !verdict || landing ? null
+    : flow.busy || removalFlow.busy ? 'working'
+    : flow.error || removalFlow.error ? 'error'
+    : armed ?? (removeShown ? 'remove' : flow.message ? 'message' : 'ready')
+  useReviewSlide(answerPanel, phase, 0, reduced)
   const lineOf = (line: SubmitLine) => {
     const key = line.kind === 'verdict' ? line.verdict : line.kind
     const choice = line.kind === 'verdict' ? line : null
@@ -480,11 +488,11 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
           </div>
         ) : null}
         {followUp ? (
-          <ReviewFollowUp review={review} status={status} notes={notes} decision={decision} risks={risks}
+          <ReviewFollowUp ref={speaks && (verdict || landing) ? undefined : answerPanel} review={review} status={status} notes={notes} decision={decision} risks={risks}
             local={!verdict} live={live} ask={ask} close={close} />
         ) : null}
         {speaks && (verdict || landing) ? (
-          <div className="flex max-h-[min(340px,42vh)] min-h-0 flex-col gap-1.5 pt-1">
+          <div ref={answerPanel} className="flex max-h-[min(340px,42vh)] min-h-0 flex-col gap-1.5 pt-1">
             {removeShown ? (
               <RemoveSaid ways={ways} choices={choosable} flow={flow} removal={removalFlow} lines={flow.preview?.verdict === 'discard-branch' ? flow.preview.lines : null} buttons={buttons} onChoose={choose} />
             ) : (

@@ -1,5 +1,5 @@
 import { Check } from 'lucide-react'
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { cn } from '@/lib/utils.ts'
 import { shortenPath, totalsOf, type FileRow, type StatusLetter } from './files.ts'
 
@@ -15,7 +15,7 @@ const STATUS: Record<StatusLetter, { color: string; word: string }> = {
   R: { color: 'text-code-fg', word: 'Renamed' },
 }
 
-const count = (value: number) => value.toLocaleString('en-US')
+const count = new Intl.NumberFormat('en-US').format
 
 /**
  * The changed files beside the diff (spec 071), in the story's order, as pi-coder's `/diff` lists them: "N files · +X −Y"
@@ -24,7 +24,7 @@ const count = (value: number) => value.toLocaleString('en-US')
  * file shown is marked, with the cursor's accent while the keyboard is here. A click shows a file, and leaves the
  * keyboard where it is.
  */
-export function FileList({ rows, active, focused, onPick, list }: {
+export const FileList = memo(function FileList({ rows, active, focused, onPick, list, reduced }: {
   rows: readonly FileRow[]
   active: string | null
   /** The keyboard is in the list. */
@@ -32,24 +32,31 @@ export function FileList({ rows, active, focused, onPick, list }: {
   onPick: (fileId: string) => void
   /** The list's scroller, whose height says how many files a page is. */
   list: RefObject<HTMLDivElement | null>
+  reduced: boolean
 }) {
   const ruler = useRef<HTMLSpanElement>(null)
-  // How many characters a path has room for: the width of the path's column, the same in every row. Measured before the
-  // list is first painted; until then, about what a window 1440 pixels wide gives it.
-  const [room, setRoom] = useState(18)
-  const totals = totalsOf(rows)
-  const widest = (key: 'additions' | 'deletions' | 'comments' | 'questions') => Math.max(1, ...rows.map((row) => count(row[key]).length))
-  // Every column but the path's is as wide as its widest row needs, so the rows line up and a note moves no column.
-  const columns = [
-    '1.2ch',
-    'minmax(0,1fr)',
-    `${widest('additions') + 1}ch`,
-    `${widest('deletions') + 1}ch`,
-    `${widest('comments') + widest('questions') + 3.6}ch`,
-    '1.9ch',
-  ].join(' ')
+  // Measure one path column before paint instead of laying out the entire list twice.
+  // Reserve its full height even on that first pass so a restored file can scroll into view.
+  const [room, setRoom] = useState<number | null>(null)
+  const drawn = room === null ? rows.slice(0, 1) : rows
+  // These depend on file facts, not which file is shown. Every column but the path's fits its widest row.
+  const { totals, columns } = useMemo(() => {
+    const widest = (key: 'additions' | 'deletions' | 'comments' | 'questions') => Math.max(1, ...rows.map((row) => count(row[key]).length))
+    return {
+      totals: totalsOf(rows),
+      columns: [
+        '1.2ch',
+        'minmax(0,1fr)',
+        `${widest('additions') + 1}ch`,
+        `${widest('deletions') + 1}ch`,
+        `${widest('comments') + widest('questions') + 3.6}ch`,
+        '1.9ch',
+      ].join(' '),
+    }
+  }, [rows])
 
-  const hasRows = rows.length > 0
+  // Reordering keyed rows moves the ruler ref without remounting the list.
+  const rulerId = rows[0]?.file.id
   useLayoutEffect(() => {
     const element = ruler.current
     if (!element) return
@@ -58,21 +65,25 @@ export function FileList({ rows, active, focused, onPick, list }: {
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     return () => observer.disconnect()
-  }, [hasRows])
+  }, [rulerId])
 
   // The file shown stays in view, with the least scrolling. Every row is as tall as the next.
   const at = rows.findIndex((row) => row.file.id === active)
+  const first = useRef(true)
   useLayoutEffect(() => {
     const element = list.current
     if (!element || at < 0) return
     const top = at * FILE_ROW
     const bottom = top + FILE_ROW
-    if (top < element.scrollTop) element.scrollTop = top
-    else if (bottom > element.scrollTop + element.clientHeight) element.scrollTop = bottom - element.clientHeight
-  }, [at, list])
+    const target = Math.min(top, Math.max(element.scrollTop, bottom - element.clientHeight))
+    // Reissue even an in-view target: reversing while the list scrolls must
+    // cancel the trip to the previous file before it leaves this one behind.
+    element.scrollTo({ top: target, behavior: first.current || reduced ? 'instant' : 'smooth' })
+    first.current = false
+  }, [at, list, reduced])
 
   return (
-    <div className="cv-files flex min-h-0 min-w-0 flex-col" data-focused={focused}>
+    <div className="cv-files flex min-h-0 min-w-0 flex-col" data-focused={focused} data-still={reduced}>
       <p className="flex h-[34px] shrink-0 items-center gap-1 px-3 font-heading text-[12.5px] font-semibold tabular-nums">
         {count(totals.files)} {totals.files === 1 ? 'file' : 'files'}
         <span className="text-[var(--cv-quiet)]">·</span>
@@ -80,18 +91,21 @@ export function FileList({ rows, active, focused, onPick, list }: {
         <span className="text-bad-fg">−{count(totals.deletions)}</span>
       </p>
       <div ref={list} className="rv-scroll relative min-h-0 flex-1 overflow-y-auto pb-2">
-        <ul aria-label="Changed files">
-          {rows.map((row, index) => (
-            <FileLine key={row.file.id} row={row} active={row.file.id === active} room={room} columns={columns} ruler={index === 0 ? ruler : undefined} onPick={onPick} />
+        <ul aria-label="Changed files" style={{ height: rows.length * FILE_ROW }}>
+          {drawn.map((row, index) => (
+            <FileLine key={row.file.id} row={row} active={row.file.id === active} room={room ?? 18} columns={columns} ruler={index === 0 ? ruler : undefined} onPick={onPick} />
           ))}
         </ul>
+        {at >= 0 ? (
+          <div aria-hidden="true" className="cv-file-rail" style={{ height: FILE_ROW, transform: `translateY(${at * FILE_ROW}px)` }} />
+        ) : null}
       </div>
     </div>
   )
-}
+})
 
-/** One file of the list, its facts in the list's columns. */
-function FileLine({ row, active, room, columns, ruler, onPick }: {
+/** One file of the list. While moving the active file, only the previous and next rows change. */
+const FileLine = memo(function FileLine({ row, active, room, columns, ruler, onPick }: {
   row: FileRow
   active: boolean
   /** Characters the path has room for. */
@@ -141,7 +155,7 @@ function FileLine({ row, active, room, columns, ruler, onPick }: {
       </button>
     </li>
   )
-}
+})
 
 /** How many comments or questions a file carries, with the square or the diamond the diff's gutter shows them by. */
 function NoteCount({ kind, count: notes }: { kind: 'comment' | 'question'; count: number }) {

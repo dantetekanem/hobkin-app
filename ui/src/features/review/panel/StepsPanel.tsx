@@ -10,6 +10,7 @@ import { useDragEdge } from '@/app/drag-edge.ts'
 import { spring } from '@/lib/motion.ts'
 import { assessmentOf } from '@/features/work/review-follow.ts'
 import { useReduced, useRig, useSession, useSessionStore } from '../state/context.tsx'
+import { useReviewSlide } from '../useReviewSlide.ts'
 import type { Size } from '../story/camera.ts'
 import type { VerdictCommands, VerdictOutcome } from '../verdict.ts'
 import { Actions } from './Actions.tsx'
@@ -110,6 +111,7 @@ export function StepsPanel({ canvas, chrome, brief = false }: { canvas: Size; ch
   const reduced = useReduced()
   const panel = useRef<HTMLElement>(null)
   const noteList = useRef<HTMLDivElement>(null)
+  const noteRows = useRef<HTMLOListElement>(null)
   const review = useSession((session) => session.review)
   const steps = useSession((session) => session.view.story)
   const nodes = useSession((session) => session.view.nodes)
@@ -215,6 +217,7 @@ export function StepsPanel({ canvas, chrome, brief = false }: { canvas: Size; ch
     const newest = element.querySelector('ol > :last-child')
     element.scrollTop = element.scrollHeight - Math.max(element.clientHeight, newest?.clientHeight ?? 0)
   }, [listed.length])
+  useReviewSlide(noteRows, listed.length, 0, reduced || !open)
   // \ (`rv-toggle`) hides the panel, or brings it back.
   useEffect(() => {
     const element = panel.current
@@ -286,7 +289,7 @@ export function StepsPanel({ canvas, chrome, brief = false }: { canvas: Size; ch
                 </div>
               ) : null}
               <div ref={noteList} className="rv-scroll max-h-[240px] overflow-y-auto" aria-label="Notes">
-                <ol className="flex flex-col gap-1.5">
+                <ol ref={noteRows} className="flex flex-col gap-1.5">
                   {listed.map((note) => (
                     <NoteRow key={note.id} note={note} review={review} />
                   ))}

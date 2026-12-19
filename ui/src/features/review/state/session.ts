@@ -496,15 +496,16 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
   let beforeCode: { wire: string | null; move: number } | null = null
 
   const store = createStore<Session>()((set, get) => {
-    /** Everything that follows from the story and the view. */
-    const derive = (view: ReviewView, state: StoryState, from?: string) => {
+    /** A story move changes the focus, not the graph. Keep the maps and each card's pin subscription intact. */
+    const placeOn = (view: ReviewView, state: StoryState, from?: string) => {
       const walk = walkOf(view, state.step, guide, state.returnTo ?? from)
       // A rewritten assessment can promote a topic or remove the remembered stop.
       const returnTo = walk.detail ? walk.steps[walk.index]?.id : undefined
       const story = state.returnTo === returnTo ? state : { ...state, returnTo }
       const focus = focusOf({ ...review, ...view }, story)
-      return { view, ...shapeOf(view), story, walk, focus, levels: focusLevels(view, focus), revealed: new Set(story.revealed) }
+      return { view, story, walk, focus, levels: focusLevels(view, focus), revealed: new Set(story.revealed) }
     }
+    const derive = (view: ReviewView, state: StoryState, from?: string) => ({ ...shapeOf(view), ...placeOn(view, state, from) })
 
     const entryOf = ({ step, detour, group, whole, returnTo }: StoryState) => ({ step, detour, group, whole, ...(returnTo ? { returnTo } : {}) })
     /**
@@ -513,7 +514,7 @@ export function createSession(opened: Review, memory: StoreApi<MemoryState>, kep
      */
     const apply = (moved: Moved, kind: Move['kind'], preferred?: string, history?: FocusHistory) => {
       const before = get()
-      const next = derive(before.view, moved.state, before.walk.steps[before.walk.index]?.id)
+      const next = placeOn(before.view, moved.state, before.walk.steps[before.walk.index]?.id)
       const travel = kind === 'whole' ? null : pickTravel(before.view.edges, before.focus, next.focus, preferred)
       memory.getState().saveProgress(review, progressOf(before.view, moved.state, next.walk), before.seen.size)
       // A step visited on the path is seen: every node the review's own steps under it focus. In the code view a file is

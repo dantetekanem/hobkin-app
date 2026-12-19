@@ -114,6 +114,18 @@ const raise: RiskEvent = {
 const answer = (body: object) => JSON.stringify(body)
 
 describe('reviewRequest', () => {
+  it('leaves optional review hints out before losing any current evidence', () => {
+    const candidate = { triage, nodes, units, code: { ...code, n5: '+restoreCheckpoint(workingCopy)' } }
+    const full = reviewRequest(candidate)
+    const data = JSON.parse(full.prompt.split('\n')[1]!)
+    assert.equal(data.review_hints.probes[0].case, 'microsoft/vscode#344133')
+    const tight = reviewRequest({ ...candidate, limit: full.prompt.length - 1 })
+    const kept = JSON.parse(tight.prompt.split('\n')[1]!)
+    assert.equal(kept.review_hints, undefined)
+    assert.deepEqual(kept.nodes, data.nodes)
+    assert.deepEqual(kept.cut, data.cut)
+  })
+
   it("sends the author's own description as what they say the change does, cut to its limit, and says when it was cut", () => {
     const description = 'Rounds money half to even.\n\n## How to test\n1. Run the suite.'
     const told = sent(reviewRequest({ triage, nodes, units, code, description }).prompt).data

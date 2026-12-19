@@ -3,14 +3,12 @@
  * graph is looked at, what covers the canvas, and the moves between places. Nothing here needs React, so a move can be
  * played by hand in a test.
  *
- * A move glides straight, on one spring, from where the camera is to where it lands (the user, 2026-12-03: "the graphs
- * are still doing weird jumps"). The camera no longer leans along the wire that joins two steps: the pulse runs that
- * wire on the same progress, so the reader still sees what joins them. A second move mid-flight glides straight from
- * where the camera is, setting off with the speed it had toward the new place. The far look reads where a move lands,
+ * The camera glides straight. One eased progress carries the shot and the pulse along its wire. A new move starts
+ * from the frame on screen and keeps only the speed toward the new place. The far look reads where a move lands,
  * decided as the move starts, never the zoom on the way.
  */
 import { animate as play, motionValue, type MotionValue, type Transition } from 'motion/react'
-import { spring } from '@/lib/motion.ts'
+import { dur } from '@/lib/motion.ts'
 import type { WireCurve } from '../graph/wire-path.ts'
 import { cameraFor, uncoveredArea, viewportFor, type Camera, type Cover, type Size, type Viewport } from './camera.ts'
 
@@ -49,23 +47,45 @@ export interface CameraRig {
    */
   area(panelHeight?: number, sideWidth?: number): ReturnType<typeof uncoveredArea>
   setCanvas(size: Size, cover: Cover): void
-  /** Moves the camera. `cut` places it without travel. `ride` is the wire the pulse runs meanwhile. */
-  goTo(target: Camera, options?: { ride?: Ride | null; cut?: boolean; transition?: Transition }): void
+  /** A cut places the camera immediately. Continuous canvas resizing adjusts the destination of the existing ride. */
+  goTo(target: Camera, options?: { ride?: Ride | null; cut?: boolean; resizing?: boolean; transition?: Transition }): void
   /** The reviewer moved the graph by hand: stop any travel and take the camera from where they left it. */
   takeFrom(viewport: Viewport): void
   current(): Camera
 }
 
-/** Plays a spring on a motion value: Motion's own in a review, by hand in a test. */
+/** Drives one motion value: Motion in a review, by hand in a test. */
 export type Animate = (value: MotionValue<number>, target: number, transition: Transition) => { stop(): void }
 
-/** The most a glide sets off with, in progress per second, so a short move right after a long one never shoots past. */
-const MOST_SET_OFF = 3
+/**
+ * Measure in visible screens, not graph units. One screen takes the usual travel time; longer trips get more
+ * runway without turning a huge jump into a wait. A doubling of scale counts as one screen even with no pan.
+ */
+function cameraTween(from: Camera, to: Camera, area: Size, velocity: number): Transition {
+  const zoom = (from.zoom + to.zoom) / 2
+  const dx = (to.x - from.x) * zoom - ((to.offsetX ?? 0) - (from.offsetX ?? 0))
+  const dy = (to.y - from.y) * zoom
+  const screens = Math.hypot(dx / area.width, dy / area.height, Math.log2(to.zoom / from.zoom))
+  const duration = Math.min(dur.travel + dur.panel, dur.panel + (dur.travel - dur.panel) * Math.sqrt(screens))
+  // Cubic Hermite: at rest, accelerate for half the trip and decelerate for the other half.
+  // Match the incoming speed on a retarget, bounded so even a very close destination never overshoots.
+  const slope = Math.min(2, velocity * duration)
+  return { type: 'tween', duration, ease: (t: number) => t * t * (3 - 2 * t) + slope * t * (1 - t) ** 2 }
+}
 
-/** The camera at `p` of a glide: on the straight line from where it set off to where it lands. */
+/** Interpolate in screen space. Blending graph coordinates and zoom separately multiplies two
+ * changing values in viewportFor, so a node can swing past its destination and then reverse. */
 function glideAt(from: Camera, to: Camera, p: number): Camera {
-  const at = (start: number, end: number) => start + (end - start) * p
-  return { x: at(from.x, to.x), y: at(from.y, to.y), zoom: at(from.zoom, to.zoom), offsetX: at(from.offsetX ?? 0, to.offsetX ?? 0) }
+  if (p === 0) return from
+  if (p === 1) return to
+  const zoom = from.zoom + (to.zoom - from.zoom) * p
+  const position = (p * to.zoom) / zoom
+  return {
+    x: from.x + (to.x - from.x) * position,
+    y: from.y + (to.y - from.y) * position,
+    zoom,
+    offsetX: (from.offsetX ?? 0) * (1 - p) + (to.offsetX ?? 0) * p,
+  }
 }
 
 /**
@@ -75,7 +95,7 @@ function glideAt(from: Camera, to: Camera, p: number): Camera {
 function setOff(speed: { x: number; y: number }, from: Camera, to: Camera): number {
   const [dx, dy] = [to.x - from.x, to.y - from.y]
   const length = dx * dx + dy * dy
-  return length < 1 ? 0 : Math.min(MOST_SET_OFF, Math.max(0, (speed.x * dx + speed.y * dy) / length))
+  return length < 1 ? 0 : Math.max(0, (speed.x * dx + speed.y * dy) / length)
 }
 
 export function createCameraRig({ animate = play }: { animate?: Animate } = {}): CameraRig {
@@ -131,19 +151,27 @@ export function createCameraRig({ animate = play }: { animate?: Animate } = {}):
     ride: () => ride,
     area,
     setCanvas: (canvas, cover) => room.set({ canvas, cover }),
-    goTo: (target, { ride: wire = null, cut = false, transition = spring.travel } = {}) => {
+    goTo: (target, { ride: wire = null, cut = false, resizing = false, transition } = {}) => {
       // Where the move lands decides the far look, before the move starts.
       landing.set(target.zoom)
-      if (cut) return settle(target)
+      if (cut || (resizing && progress.get() === 1)) return settle(target)
+      if (resizing) {
+        // The frame already moves on its own spring. Keep the pulse and the remaining
+        // travel; starting a new spring every resize frame would trail the window.
+        glide.to = target
+        return
+      }
       const here = camera.get()
       // The speed it has now, across the graph: nothing once a glide has settled.
-      const pace = progress.getVelocity()
+      // Convert between the old and new position slopes in glideAt when the zoom also changes.
+      const pace = progress.get() === 1 ? 0 : progress.getVelocity() * (glide.from.zoom / here.zoom) * (glide.to.zoom / target.zoom)
       const speed = { x: (glide.to.x - glide.from.x) * pace, y: (glide.to.y - glide.from.y) * pace }
       stop()
       ride = wire
       glide = { from: here, to: target }
       progress.jump(0)
-      running = animate(progress, 1, { ...transition, velocity: setOff(speed, here, target) })
+      const velocity = setOff(speed, here, target)
+      running = animate(progress, 1, transition ? { ...transition, velocity: Math.min(3, velocity) } : cameraTween(here, target, area(), velocity))
     },
     takeFrom: (next) => {
       settle(cameraFor(next, area()))

@@ -1,6 +1,6 @@
 import { Check, Columns2, Rows2, UnfoldVertical } from 'lucide-react'
 import { motion, useTransform } from 'motion/react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import type { Unit } from '#shared/review/assessment.ts'
 import { hashLines } from '#shared/review/lines.ts'
@@ -10,6 +10,7 @@ import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { cn } from '@/lib/utils.ts'
 import { ModeSwitch } from '../Chrome.tsx'
+import { codePosition, diffLayoutIdentity } from '../code/code-motion.ts'
 import { revealLines, type Diff, type Emphasis } from '../code/diff-rows.ts'
 import { DiffView, type DiffViewHandle, type LineCursor, type LineGlyph } from '../code/DiffView.tsx'
 import { connectedLines } from '../code/links.ts'
@@ -17,9 +18,10 @@ import type { KeyPress } from '../keys.ts'
 import type { AskCommand } from '../panel/ask.ts'
 import { MENU } from '../panel/Header.tsx'
 import { NoteInput } from '../panel/notes.tsx'
-import { reviewMemory, useReviewMemory, useRig, useSession, useSessionStore, useSource } from '../state/context.tsx'
+import { reviewMemory, useReduced, useReviewMemory, useRig, useSession, useSessionStore, useSource } from '../state/context.tsx'
 import { placeOfPart } from '../state/look.ts'
 import { reviewNodesOf, type Session } from '../state/session.ts'
+import { useReviewSlide } from '../useReviewSlide.ts'
 import { codeKey, type CodeKeyChange, type CodeKeyState } from './code-keys.ts'
 import './code-view.css'
 import { changeAt, clicked, cursorIn, lineAt, rangeOf, rowsOf, type Cursor } from './cursor.ts'
@@ -146,6 +148,7 @@ export function CodeView({ ask, units, verdict }: { ask: AskCommand | null; unit
   const store = useSessionStore()
   const source = useSource()
   const rig = useRig()
+  const reduced = useReduced()
   const review = useSession((session) => session.review)
   const code = codeViewStore(store,`${review.change.head}:${review.snapshot}`)
   const reviewView = useSession((session) => session.view)
@@ -157,18 +160,20 @@ export function CodeView({ ask, units, verdict }: { ask: AskCommand | null; unit
   const notice = useSession((session) => session.notice)
   const split = useReviewMemory((memory) => memory.splitDiff)
   const pane = useStore(code, (state) => state.pane)
-  const places = useStore(code, (state) => state.places)
-  const reads = useStore(code, (state) => state.files)
 
   const { files, rows: fileRows, isSeen } = useMemo(() => orderOf(review, reviewView), [review, reviewView])
   const rows = useMemo(() => fileRows(notes, seen), [fileRows, notes, seen])
-  const file = shownFile(files, asked.file)
-  const shown = files.find((each) => each.id === file)
-  const read = file ? reads[file] : undefined
-  // The file's two sides, once read.
+  const fileIndex = useMemo(() => {
+    const index = files.findIndex((each) => each.id === asked.file)
+    return index < 0 && files.length ? 0 : index
+  }, [asked.file, files])
+  const shown = files[fileIndex]
+  const file = shown?.id ?? null
+  // Adjacent files are read ahead; their arrivals do not redraw the file shown.
+  const read = useStore(code, (state) => (file ? state.files[file] : undefined))
+  const place = useStore(code, (state) => placeOf(state.places, file))
   const contents = read && !('failed' in read) ? read : null
   const diff = diffOfRead(read)
-  const place = placeOf(places, file)
   const view = diff ? (place.view ?? startOf(diff)) : null
   const drawn = useMemo(() => (diff && view ? rowsOf(diff, view, split) : null), [diff, split, view])
   // The lines where a part of this file reaches a part it is wired to.
@@ -181,6 +186,7 @@ export function CodeView({ ask, units, verdict }: { ask: AskCommand | null; unit
 
   const section = useRef<HTMLElement>(null)
   const diffView = useRef<DiffViewHandle>(null)
+  const surface = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
   /** Set by a move: the next draw scrolls the diff to keep the cursor, or the input of a note being written, in sight. */
   const keepInSight = useRef(false)
@@ -225,8 +231,7 @@ export function CodeView({ ask, units, verdict }: { ask: AskCommand | null; unit
 
   // The file shown, and the ones beside it in the list, are read from the source once each.
   useEffect(() => {
-    const at = files.findIndex((each) => each.id === file)
-    for (const id of [file, files[at + 1]?.id, files[at - 1]?.id]) {
+    for (const id of [file, files[fileIndex + 1]?.id, files[fileIndex - 1]?.id]) {
       if (!id || code.getState().files[id] || code.reading.has(id)) continue
       code.reading.add(id)
       const keep = (read: ReviewFileContents | { failed: string }) => {
@@ -239,7 +244,7 @@ export function CodeView({ ask, units, verdict }: { ask: AskCommand | null; unit
       const fail = (error: unknown) => keep({ failed: error instanceof Error ? error.message : 'The file did not load.' })
       source.getFile(review.id, id).then(keep, fail)
     }
-  }, [code, file, files, review.id, review.change.head, review.snapshot, source, store])
+  }, [code, file, fileIndex, files, review.id, review.change.head, review.snapshot, source, store])
 
   // While the diff has the keyboard, the session's selection is the cursor's lines, so a note is about them. While the
   // files have it, there is none, and a note is about the file.
@@ -302,16 +307,19 @@ export function CodeView({ ask, units, verdict }: { ask: AskCommand | null; unit
   useEffect(() => {
     const pressKey = (press: KeyPress): boolean => {
       const session = store.getState()
+      // Only page keys need geometry. In particular, ArrowUp/Down should not force a layout before switching files.
+      const page = press.key === 'PageUp' || press.key === 'PageDown'
+      const inFiles = code.getState().pane === 'files'
       const pages = {
-        lines: diffView.current?.pageLines() ?? 20,
-        files: Math.max(1, Math.floor((list.current?.clientHeight ?? 0) / FILE_ROW) - 1),
+        lines: (page && !inFiles ? diffView.current?.pageLines() : undefined) ?? 20,
+        files: page && inFiles ? Math.max(1, Math.floor((list.current?.clientHeight ?? 0) / FILE_ROW) - 1) : 1,
       }
       const state = keyState(session, code, pages)
       const change = codeKey(press, state)
       if (!change) return false
 
-      applyChange(change, session, code, state.file)
       if (change.scroll === 'keep' || change.view || change.split != null) keepInSight.current = true
+      applyChange(change, session, code, state.file)
       if (typeof change.scroll === 'number') {
         // A page: the view scrolls as far as the cursor moved, and once it has, the cursor is kept in sight.
         diffView.current?.scrollBy(change.scroll)
@@ -326,7 +334,7 @@ export function CodeView({ ask, units, verdict }: { ask: AskCommand | null; unit
     return () => {
       openViewKey = null
     }
-  })
+  }, [code, store])
 
   // The whole width but the proof's at the right: the review's panel is the graph's (the user, 2026-11-25).
   const right = useTransform(() => rig.proof.get())
@@ -334,11 +342,19 @@ export function CodeView({ ask, units, verdict }: { ask: AskCommand | null; unit
   const glyphs = useMemo(() => glyphsOf(notes, file), [file, notes])
   const cursorBar = useMemo<LineCursor | null>(() => (cursor ? { side: cursor.side, line: cursor.line, column: cursor.column, quiet: pane !== 'diff' } : null), [cursor, pane])
   const selectedLines = useMemo(() => (pane === 'diff' && cursor ? rangeOf(cursor) : null), [cursor, pane])
+  const change = useMemo(() => diff && cursor ? changeAt(diff, cursor) : null, [diff, cursor])
+  const layout = useMemo(() => diffLayoutIdentity(view, split), [view, split])
+  const at = asked.file === file ? asked.at : null
+  const hunk = change?.index ?? 0
+  // Use meaning, not render counts: cursor steps within a hunk, async paint, and note edits don't slide the diff.
+  const identity = file ? JSON.stringify([file, at?.side, at?.startLine, at?.endLine, hunk, layout]) : null
+  const position = codePosition(fileIndex, codePosition(hunk + 1, at?.startLine ?? 0))
+  useReviewSlide(surface, identity, position, reduced || editor != null)
 
-  const show = (fileId: string) => {
+  const show = useCallback((fileId: string) => {
     code.setState({ pane: 'files' })
     store.getState().showFile(fileId)
-  }
+  }, [code, store])
   const toDiff = () => {
     if (code.getState().pane !== 'diff') code.setState({ pane: 'diff' })
   }
@@ -360,6 +376,7 @@ export function CodeView({ ask, units, verdict }: { ask: AskCommand | null; unit
         split={split}
         selection={selectedLines}
         cursor={cursorBar}
+        reducedCursorMotion={reduced || editor != null}
         glyphs={glyphs}
         links={links}
         insert={insert}
@@ -375,21 +392,30 @@ export function CodeView({ ask, units, verdict }: { ask: AskCommand | null; unit
   return (
     <motion.section ref={section} aria-label="Code" className="cv absolute bottom-0 z-20 flex flex-col bg-code-bg text-code-text" style={{ top: MENU.bottom, left: 0, right }}>
       <div className="grid min-h-0 flex-1 grid-cols-[clamp(220px,26%,340px)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">
-        <FileList rows={rows} active={file} focused={pane === 'files'} onPick={show} list={list} />
+        <FileList rows={rows} active={file} focused={pane === 'files'} onPick={show} list={list} reduced={reduced} />
         <div className="flex min-h-0 min-w-0 flex-col" onPointerDown={toDiff}>
           <DiffHead
             file={shown}
             diff={diff}
             cursor={cursor}
+            change={change}
             kind={drawn && cursor ? lineAt(drawn, cursor)?.kind : undefined}
             focused={pane === 'diff'}
             split={split}
             seen={shown ? isSeen(shown.id, seen) : false}
             onSeen={() => shown && toggleSeen(store.getState(), shown.id)}
-            onSplit={() => reviewMemory.getState().setSplitDiff(!split)}
-            onWhole={() => diffView.current?.showWholeFile()}
+            onSplit={() => {
+              keepInSight.current = true
+              reviewMemory.getState().setSplitDiff(!split)
+            }}
+            onWhole={() => {
+              keepInSight.current = true
+              diffView.current?.showWholeFile()
+            }}
           />
-          <div className="min-h-0 flex-1">{body}</div>
+          <div className="min-h-0 flex-1 overflow-clip">
+            <div ref={surface} className="h-full min-h-0">{body}</div>
+          </div>
         </div>
       </div>
       <Foot notice={notice} verdict={verdict} />
@@ -430,10 +456,11 @@ function changeWords(at: ReturnType<typeof changeAt> | null): string {
  * removed lines, one column or two, and what is selected. Two lines at a fixed height, with the file's seen mark, the
  * columns and the whole file at its right.
  */
-function DiffHead({ file, diff, cursor, kind, focused, split, seen, onSeen, onSplit, onWhole }: {
+function DiffHead({ file, diff, cursor, change, kind, focused, split, seen, onSeen, onSplit, onWhole }: {
   file: ReviewFile | undefined
   diff: Diff | null
   cursor: Cursor | null
+  change: ReturnType<typeof changeAt> | null
   kind: string | undefined
   focused: boolean
   split: boolean
@@ -443,7 +470,7 @@ function DiffHead({ file, diff, cursor, kind, focused, split, seen, onSeen, onSp
   onWhole: () => void
 }) {
   const path = file?.oldPath && file.oldPath !== file.path ? `${file.oldPath} → ${file.path}` : file?.path
-  const where = changeWords(diff && cursor ? changeAt(diff, cursor) : null)
+  const where = changeWords(change)
   return (
     <header className="flex h-[54px] shrink-0 items-center gap-1 pr-2 pl-4 shadow-[inset_0_-1px_0_var(--cv-line)]">
       <div className="min-w-0 flex-1">
@@ -504,7 +531,7 @@ function HeadButton({ label, keys, pressed, onClick, children }: { label: string
  * review's short words, each for a moment, where they move nothing, and at the right the verdict's Submit and Discuss
  * (`panel/Actions.tsx`). The keys give way first when the line is narrow.
  */
-function Foot({ notice, verdict }: { notice: Session['notice']; verdict?: ReactNode }) {
+const Foot = memo(function Foot({ notice, verdict }: { notice: Session['notice']; verdict?: ReactNode }) {
   const [said, setSaid] = useState<string | null>(null)
   // A word said before the code view opened is not said again.
   const heard = useRef(notice?.key)
@@ -546,4 +573,4 @@ function Foot({ notice, verdict }: { notice: Session['notice']; verdict?: ReactN
       {verdict}
     </footer>
   )
-}
+})

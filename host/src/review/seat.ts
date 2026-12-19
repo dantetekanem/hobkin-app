@@ -25,7 +25,7 @@ import { REFRESH_HANDED_OFF } from 'hobkin/src/cli/work/refresh.mjs'
 import { codeOf, type RefreshFacts } from './refresh-code.ts'
 import type { StackFacts } from './stack.ts'
 import type { PiModelRuntime } from '../pi.ts'
-import { reviewChange } from '../../../packages/change-review/src/pipeline.ts'
+import { changeReview } from '../../../packages/change-review/src/pipeline.ts'
 import { piModelRunner } from './agent.ts'
 import { Assessments, gitIn } from './assessment.ts'
 import { githubApi, namedApi, readCodeHosts, type CodeHosts, type HostApi } from './code-hosts.ts'
@@ -38,6 +38,7 @@ import { monitoringLines } from './ratings.ts'
 import { capOf, triesOf } from './rules.ts'
 import { GradesBridge } from './grades.ts'
 import { carryReview } from './carry.ts'
+import { reviewLearning } from './learning.ts'
 import { keepEvidence, projectOfReview, reviewChecks } from './check-evidence.ts'
 import { recordUsage } from './usage.ts'
 import { cleanUp, READ_KEPT_MS, type CleanUp } from './cleanup.ts'
@@ -252,6 +253,11 @@ export function hostReviews(seat: ReviewSeat): Reviews {
   }
   // Work and Review may be in separate processes. Read the item's pin again before spending a worker.
   const store = reviewStore(seat.root)
+  const projectRepository = (slug: string) => {
+    const project = seat.work()?.projects.find(p => p.slug === slug)
+    return project ? project.repo ?? null : undefined
+  }
+  const learning = seat.live ? reviewLearning(seat.root, { data: dataNow, log: seat.log }) : undefined
   const explicitMerge = (target: ReviewTarget, head: string): boolean => {
     if (store.explicitMergeHead(target) === head) return true
     if (target.kind === 'pull') return ownPull(target, head) === true
@@ -287,6 +293,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     ? new Assessments({
         onChange: () => reviews.notify(),
         onStarting: (target, head, base) => grades.withdraw(target, head, base),
+        observations: learning?.observations,
         explicitMerge,
         root: seat.root,
         repoOf,
@@ -317,7 +324,7 @@ export function hostReviews(seat: ReviewSeat): Reviews {
           const project = data ? await projectOfReview(data, request.target).catch(() => null) : null
           const checks = data ? reviewChecks(data, project) : 'again'
           const propertyChecks = data && project ? reviewPropertyChecks({ slug: project, head: request.head }, { data: () => data, log: seat.log }) : []
-          const result = await reviewChange({ ...request, model, modelChecks, checkModel: checkerForReview(request.target, seat.data), verifyCoverage: request.target.kind === 'change', ...(propertyChecks.length ? { propertyChecks: { head: request.head, rows: propertyChecks } } : {}), ...(hostedChecks ? { hostedChecks } : {}), ...(checks === 'again' ? {} : { checks }), ...(monitoring ? { monitoring } : {}), ...(tries ? { ratingTries: tries } : {}) })
+          const result = await changeReview({ ...request, model, modelChecks, checkModel: checkerForReview(request.target, seat.data), verifyCoverage: request.target.kind === 'change', ...(propertyChecks.length ? { propertyChecks: { head: request.head, rows: propertyChecks } } : {}), ...(hostedChecks ? { hostedChecks } : {}), ...(checks === 'again' ? {} : { checks }), ...(monitoring ? { monitoring } : {}), ...(tries ? { ratingTries: tries } : {}) })
           for (const problem of result.problems) seat.log?.(`Change review at ${request.head.slice(0, 7)}: ${problem}`)
           // What it learned of the project's test files at this commit is kept by content, whatever the choice, so no
           // other reader runs it again. Without a project hobkin can name, nothing is kept.
@@ -468,10 +475,8 @@ export function hostReviews(seat: ReviewSeat): Reviews {
       pull,
     },
     work: seat.app,
-    projectRepository: slug => {
-      const project=seat.work()?.projects.find(p=>p.slug===slug)
-      return project ? project.repo??null : undefined
-    },
+    projectRepository,
+    learning,
     // A finished change's commit is on its card already. A pull request's is asked of GitHub when its review is open.
     head: (target) => (target.kind === 'change' ? (find(target.slug, target.item)?.head ?? null) : null),
     card: (slug, item) => {

@@ -55,6 +55,48 @@ test('a wire leaves the middle of the right edge of its source', () => {
   assert.deepEqual(ends.source, { x: from.position.x + NODE_SIZE.code.width, y: from.position.y + NODE_SIZE.code.height / 2 })
 })
 
+test('proposed wires follow the same pins and curve within half a screen pixel at maximum zoom', () => {
+  for (const flow of ['left-to-right', 'top-to-bottom'] as const) {
+    for (const target of [{ x: 4000, y: 5000 }, { x: -700, y: -40 }, { x: 20, y: 20 }, { x: 12.3, y: 100.34 }]) {
+      const source = { x: 20, y: 20 }
+      const curve = wireCurve(source, target, flow)
+      const points = curve.dashed.slice(1).split('L').map((pair) => pair.split(' ').map(Number))
+      assert.deepEqual(points[0], [source.x, source.y])
+      assert.deepEqual(points.at(-1), [target.x, target.y])
+      assert.ok(points.length > 1 && points.length <= 257)
+      for (let i = 1; i < points.length; i++) {
+        const [x, y] = points[i - 1]!
+        const [toX, toY] = points[i]!
+        for (const t of [0.25, 0.5, 0.75]) {
+          const exact = curve.pointAt((i - 1 + t) / (points.length - 1))
+          const error = Math.hypot(x! + (toX! - x!) * t - exact.x, y! + (toY! - y!) * t - exact.y)
+          assert.ok(1.6 * error < 0.5)
+        }
+      }
+    }
+  }
+})
+
+test('a wire samples its dashes only once per geometry and falls back to the exact path for extreme spans', () => {
+  let reads = 0
+  const pin = {
+    get x() {
+      reads++
+      return 20
+    },
+    y: 10,
+  }
+  const wire = wireCurve(pin, { x: 3000, y: 150 })
+  const before = reads
+  const first = wire.dashed
+  assert.ok(reads > before && reads - before <= 260)
+  const after = reads
+  for (let i = 0; i < 180; i++) assert.equal(wire.dashed, first)
+  assert.equal(reads, after)
+  const far = wireCurve(pin, { x: 1e8, y: -1e8 })
+  assert.equal(far.dashed, far.d)
+})
+
 test('a wire is a smooth curve with level ends, forward or back', () => {
   for (const [source, target] of [
     [{ x: 0, y: 0 }, { x: 300, y: 120 }],

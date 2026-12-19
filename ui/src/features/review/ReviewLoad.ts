@@ -40,7 +40,7 @@ export function ReviewLoad({ loader, renderReview, renderWaiting, renderRun, ren
   const corner = `absolute top-2 z-30 flex max-w-sm flex-col items-end gap-2 ${import.meta.env?.DEV ? 'right-[58px]' : 'right-3.5'}`
   return createElement('div', { className: 'relative h-full', 'data-rv-load': '' },
     state.review ? renderReview(state.review) : renderWaiting?.(state.status, state.error, state.look),
-    createElement('div', { className: corner },
+    createElement('div', { className: corner, 'data-rv-corner': '' },
       state.review && renderBeside && !quiet ? renderBeside(state.review, state.preparation, refresh) : refresh,
       message ? createElement('p', { role: 'status', className: 'rounded-lg bg-card p-3 text-sm text-muted-foreground' }, message) : null,
       run))

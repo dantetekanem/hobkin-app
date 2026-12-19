@@ -1,4 +1,4 @@
-import { Background, BackgroundVariant, ReactFlow, ViewportPortal, useNodesState, useViewportStore, type Edge, type Node, type NodeMouseHandler, type OnMove } from '@xyflow/react'
+import { ReactFlow, ViewportPortal, useNodesState, type Edge, type Node, type NodeMouseHandler, type OnMove } from '@xyflow/react'
 import '@xyflow/react/base.css'
 import './graph.css'
 import { motion, useTransform } from 'motion/react'
@@ -8,6 +8,7 @@ import { useTheme } from '@/app/theme.ts'
 import { useReduced, useRig, useSession, useSessionStore } from '../state/context.tsx'
 import { pulsePoint } from '../story/travel.ts'
 import { alignViewport } from '../story/useCamera.ts'
+import { Dots } from './Dots.tsx'
 import { QUIET_ENTRANCE_ABOVE } from './entrance-plan.ts'
 import { isFoldGroup } from './focus.ts'
 import { GroupCard } from './GroupCard.tsx'
@@ -24,8 +25,6 @@ const edgeTypes = { wire: Wire }
 const PRO_OPTIONS = { hideAttribution: true }
 /** The whole graph of a wide change has to fit a narrow canvas, so the camera may pull far back. */
 const ZOOM = { min: 0.08, max: 1.6 }
-/** A dot every `gap` points of the graph, `size` pixels wide on screen. */
-const DOTS = { gap: 32, size: 1.6 }
 const fine = typeof matchMedia === 'function' ? matchMedia('(hover: hover) and (pointer: fine)') : null
 
 /** A zone's region: behind every card and wire, never dragged, and only its heading takes the pointer. */
@@ -146,22 +145,11 @@ export function Graph() {
       proOptions={PRO_OPTIONS}
       aria-label="The change as a graph"
     >
-      <Dots />
+      <Dots maxZoom={ZOOM.max} />
       <Rider />
       <TestList />
     </ReactFlow>
   )
-}
-
-/**
- * Barely visible dots under the graph, for depth: they move and spread with it, keep their size on screen, and fade as
- * the camera pulls back and they crowd together. Their color is a token of the review (`--rv-dot`), for both themes.
- */
-function Dots() {
-  const zoom = useViewportStore((state) => state.transform[2])
-  const apart = DOTS.gap * zoom
-  const opacity = Math.min(1, Math.max(0.3, (apart - 6) / 18))
-  return <Background variant={BackgroundVariant.Dots} gap={DOTS.gap} size={DOTS.size / zoom} color="var(--rv-dot)" style={{ opacity }} />
 }
 
 /**

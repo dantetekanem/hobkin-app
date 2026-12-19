@@ -13,6 +13,11 @@
   box-shadow: inset -1px 0 0 var(--cv-line);
 }
 
+/* Every button keeps its full height and tab stop. Only the first row measures path width. */
+.cv-files li:not(:first-child) > .cv-file {
+  content-visibility: auto;
+}
+
 .cv-file {
   color: var(--hb-code-text);
   transition: background-color var(--dur-fast) ease;
@@ -28,8 +33,22 @@
 }
 .cv-files[data-focused='true'] .cv-file[data-active='true'] {
   background: color-mix(in oklab, var(--hb-accent) 30%, var(--hb-code-bg));
-  box-shadow: inset 3px 0 0 var(--hb-accent);
 }
+
+/* One rail follows the current file without giving any list row a moving hit target. */
+.cv-file-rail {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 3px;
+  background: var(--hb-accent);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
+}
+.cv-files[data-focused='true'] .cv-file-rail { opacity: 1; }
+.cv-files[data-still='true'] .cv-file-rail,
+.cv-files[data-still='true'] .cv-file { transition: none; }
 
 /* A comment as a square, a question as a diamond in the question color, as in the diff's gutter. */
 .cv-note {

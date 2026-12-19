@@ -1,0 +1,217 @@
+/**
+ * Local, manually distilled public evidence. An ID names github.com/<repo>/pull/<number>;
+ * a #fragment is relative to that page. Unknown revisions are omitted, not inferred from a merge.
+ * Review/evidence/limits are observations. Invariant, reopen, signals and check are our interpretation.
+ * Only the ID and the short transferable question may be selected for the Reviewer.
+ */
+export interface ReviewCase {
+  id: string
+  issues: readonly (number | string)[]
+  commits: { landed: string; [role: string]: string }
+  sources: readonly string[]
+  review: string
+  evidence: string
+  limits: string
+  invariant: string
+  reopen: string
+  signals: readonly [readonly string[], readonly string[]]
+  check: string
+}
+
+export const cases: readonly ReviewCase[] = [
+  {
+    id: 'rust-lang/rust#134679', issues: [],
+    commits: {
+      firstApproval: '6ffc9caea95ed31a7e72bff239dde1efaa9d2515', tryMerge: '358a624b508a98806bb7de5768785b216a6f7575',
+      reapproved: '962ebf0a48436445cf300efc0fa552044f4ca19d', landed: '34182470ebbc0c8fd67f09c7902b3bd44f4abbe5',
+    },
+    sources: ['#pullrequestreview-2523544908', '#issuecomment-2612972038', '#issuecomment-2613403122', '#issuecomment-2614116344', '#issuecomment-2614154487', '#issuecomment-2614232879', '#issuecomment-2645757067'],
+    review: 'Design consensus and initial r+ preceded withdrawal, a targeted MSVC try, a revised test and fresh approval.',
+    evidence: 'The Windows try reproduced a cargo uninstall problem. An integration test covered a running executable.',
+    limits: 'Final job matrix unknown.',
+    invariant: 'Deleting read-only files where allowed must not permit deleting a running binary.',
+    reopen: 'Windows deletion flags, fallback order or the executable fixture changes.',
+    signals: [['remove', 'delete', 'unlink', 'disposition'], ['readonly', 'win32', 'msvc', 'executable', 'windows']],
+    check: 'Which deletion must still be refused? Compare a read-only file with an in-use executable on the target platform, including fallback paths.',
+  },
+  {
+    id: 'rust-lang/rust#132597', issues: [],
+    commits: { approved: 'e32a118e6cec5cfbd3552559787c98f6371d5ac1', reapproved: 'e32a118e6cec5cfbd3552559787c98f6371d5ac1', landed: '124eb966e3782c26b42cbf779f712771a1aa5727' },
+    sources: ['https://github.com/rust-lang/rust/pull/133350#issuecomment-2495211697', '#issuecomment-2495214624', '#issuecomment-2495572908', '#issuecomment-2495810219', 'https://github.com/rust-lang/rust/pull/132597/files'],
+    review: 'Revoked after a rollup failure; reapproved the same head when another member of the batch was suspected.',
+    evidence: 'B-tree unit tests expanded; standalone bors integration passed.',
+    limits: 'Failure not attributed conclusively. This is not a public guarantee that all destructors always run.',
+    invariant: 'A panicking BTreeMap key destructor should not strand its paired value.',
+    reopen: 'Drop order, unwind guards or guarantees change.',
+    signals: [['drop', 'destructor', 'destructors', 'dealloc'], ['panic', 'unwind', 'unwinding', 'panicking']],
+    check: 'If the first destructor panics, which paired resource must still be released? Trace the guard during unwind and distinguish a batch failure from an isolated reproduction.',
+  },
+  {
+    id: 'rust-lang/cargo#14430', issues: [14409],
+    commits: { approvedFix14418: '866afb2106f509404c73dd38c62991f6c26f51af', testHead: '90b7387db50e0fe12178827e613ac63a268c8001', landed: 'a87a6dc2761b27a0f948aeb7ff56f08f0d7416dc' },
+    sources: ['https://github.com/rust-lang/cargo/issues/14409', 'https://github.com/rust-lang/cargo/pull/14418#pullrequestreview-2244114099', 'https://github.com/rust-lang/cargo/pull/14418#discussion_r1720996541', '#issuecomment-2299229607'],
+    review: 'A reviewer manually verified the fix. The agreed regression test landed separately.',
+    evidence: 'An intentionally failing credential provider exposed unexpected calls. The follow-up fixture reportedly failed on revert and passed integration.',
+    limits: 'Not evidence that the original merge was blocked on the fixture.',
+    invariant: 'Reading public cargo info metadata should not invoke a credential provider for owners data.',
+    reopen: 'Metadata enrichment or the credential fixture changes.',
+    signals: [['registry', 'metadata', 'owners', 'anonymous'], ['credentials', 'credential', 'authentication', 'auth', 'authenticated']],
+    check: 'Can the public read still succeed with a provider that fails on any credential request? Check secondary metadata calls, not just the primary response.',
+  },
+  {
+    id: 'rust-lang/cargo#15419', issues: [15384, 15413],
+    commits: {
+      reverted: '71ea2e5c5fa285e8e0336d51fd03ba4a427154bf', originalLanding: 'f2c484979298eeb57c1d0a0e58c63bfae0c2c1c2',
+      retained: 'd760263afb02c747a246bb0471a4f51e09075246', head: '314df11c7482b5f3ccfea6fa3dd6335de3a4bdee', landed: 'a7e0e44994ba650ce1dec6a22b8ab2215bc8a308',
+    },
+    sources: ['https://github.com/rust-lang/cargo/pull/15416#pullrequestreview-2757612529', 'https://github.com/rust-lang/cargo/issues/15384#issuecomment-2797064033', 'https://github.com/rust-lang/cargo/pull/15419', 'https://github.com/rust-lang/cargo/pull/15416#issuecomment-2873213357'],
+    review: 'Partial revert retained the approved packaging fix but dropped costly best-effort symlink dirtiness detection.',
+    evidence: 'Reporter compared under one second to almost ten seconds with a large submodule.',
+    limits: 'Workload report, not a controlled benchmark.',
+    invariant: 'Packaging succeeds without rediscovering repository state for every entry.',
+    reopen: 'Discovery moves into a loop or advisory checks become authoritative.',
+    signals: [['submodule', 'submodules', 'symlink', 'symlinks'], ['discover', 'discovering', 'status', 'repository', 'dirty']],
+    check: 'How many repository discoveries or status scans run for a large tree? Separate the required result from best-effort metadata, and check both cost and behavior.',
+  },
+  {
+    id: 'rust-lang/cargo#15534', issues: [14955],
+    commits: {
+      performanceReview: 'd41d177506079f5b781e439d74a0c62769a082f8', benchmarkApproval: '81859e1b17f75628fa809ef0be5fa4663c578d0a',
+      approved: 'dfe3737634655a675373a9e281334c4dd2a3e2bc', landed: '9b5231f89205b54de58c8fc6f8a0c6958c9c1812',
+    },
+    sources: ['#issuecomment-2895041742', '#issuecomment-2945598642', '#issuecomment-3067758211', '#discussion_r2211187206', '#discussion_r2217710723', '#pullrequestreview-3044190812', '#pullrequestreview-3045402740'],
+    review: 'Team agreement on gix preceded a performance objection, benchmarked approval and approval after squash.',
+    evidence: 'Submodule suite exposed an upstream problem. Reviewer reported improvements on a real AWS SDK workload on Linux and Mac after algorithm changes.',
+    limits: 'Hardware and build specific. A later Windows pass did not explain intermittent symlink failures.',
+    invariant: 'Dirtiness is advisory with an escape hatch. Repository work must not multiply by workspace size.',
+    reopen: 'Workspace algorithm, build settings, symlinks or allow-dirty semantics change.',
+    signals: [['workspace', 'workspaces', 'gix', 'libgit2'], ['dirty', 'dirtiness', 'status', 'submodules']],
+    check: 'Does each workspace member repeat a whole-tree scan? Compare representative builds with equivalent settings and verify what happens when advisory status is unavailable.',
+  },
+  {
+    id: 'BurntSushi/ripgrep#2000', issues: [1911],
+    commits: {
+      head: '592dfb5d7f88019becb5763b8498a70e8893bb14', workaround: 'fdfc418be55ff91e0c2efad6a3e27db054cb5534',
+      upstreamRegression: '5e271224c8411c89b42060294f9393cfc7b12a2a', upstreamFix: '9aa838aed99a4879d8357ff295a0ca1c98ba1ae5', landed: '803c44784509d31a8abb4297acda19bd680f667a',
+    },
+    sources: ['https://github.com/BurntSushi/ripgrep/issues/1911', '#issuecomment-1554493812'],
+    review: 'Maintainer accepted removal of a 32-bit workaround after a dependency comparison.',
+    evidence: 'MinGW/Wine found a match near the end of a 5 GB file with the fixed dependency; the old dependency silently missed it without the workaround.',
+    limits: 'Not a native 32-bit platform matrix or a verified CI fixture.',
+    invariant: 'Failed memory mapping must fall back, never silently truncate a search.',
+    reopen: 'Dependency, length conversion or fallback changes.',
+    signals: [['mmap', 'memmap', 'memmap2', 'mmaped'], ['usize', 'len', 'length', 'size', 'u32', '32', 'fallback']],
+    check: 'What happens just beyond the addressable size? Look for an end-of-file sentinel, compare dependency versions and verify fallback rather than silent truncation.',
+  },
+  {
+    id: 'BurntSushi/ripgrep#3592', issues: [3591, 3275],
+    commits: { approved: '95e6ebbb5fc5e4248b825d8002f05b5682a6bfed', head: '8b57784bf73cc8b96f624bd5424c0da21cd032dd', landed: '1090d50bc43bb3616fac711a2a54bc2cc308d0e0' },
+    sources: ['https://github.com/BurntSushi/ripgrep/issues/3591', '#issuecomment-6762499197', '#pullrequestreview-5986428673'],
+    review: 'A base merge followed approval; 23 checks passed at merge, without a verified separate final-head approval.',
+    evidence: 'Git comparison and a re-enabled Windows fixture covered embedded tildes in short path names.',
+    limits: 'Historical fixture failure attribution uncertain. No requirement to support ~user.',
+    invariant: 'Only a literal leading ~/ expands in core.excludesFile; embedded tildes remain literal.',
+    reopen: 'Expansion, normalization, platform skip or base assumptions change.',
+    signals: [['tilde', '~'], ['path', 'expand', 'home', 'excludes', 'prefix']],
+    check: 'Does expansion affect only the supported prefix? Compare a leading home marker, an embedded literal in a Windows short path, and unsupported user syntax.',
+  },
+  {
+    id: 'microsoft/vscode#344133', issues: [343868, 343888, 343883, 343864, 343861, 343992, 343994, 343996],
+    commits: { botReview: '330fa6fbd64adce22334a595eae7f5b6c99d1911', approved: '5959768d29be203c75f3fb16e52b71e657086f0b', head: '5959768d29be203c75f3fb16e52b71e657086f0b', landed: '131aec7f1ee4f0d0e8ed204704850cc8e31dd9d0' },
+    sources: ['#pullrequestreview-5643779627', '#discussion_r4371271684', '#discussion_r4371271725', '#pullrequestreview-5647571054'],
+    review: 'Bot comments on a predecessor; human approval of the revised head. UI reported 44 checks passed.',
+    evidence: 'Author reported 1,175 focused tests on macOS arm64, including real text-file state and a deferred update observed through the public entry list.',
+    limits: 'Not a formal bot veto, all-provider smoke test or live Windows/Linux validation.',
+    invariant: 'Restoration must preserve unsaved user edits and visible recovery, including typing mid-write.',
+    reopen: 'Async publication, suppression, working-copy ownership or observable changes.',
+    signals: [['restore', 'undo', 'revert', 'rollback'], ['checkpoint', 'buffer', 'workingcopy', 'unsaved', 'edits']],
+    check: 'What if a user edits the buffer during the awaited write? Recheck ownership after suspension and compare disk, unsaved edits, visible state and recovery on partial failure.',
+  },
+  {
+    id: 'microsoft/playwright#42333', issues: [42321],
+    commits: { approved: '2b4f70c7fdbfd8f88c5962bc7e4f046d18b1b55d', head: '3fe7b837322ef5f68449d9171ae5a7ef869b1fed', landed: 'c0554485aa89ed13b345beffaeb84539b116be75' },
+    sources: ['#pullrequestreview-4985561415', '#issuecomment-5359853077', '#issuecomment-5359938614', '#issuecomment-5360495725', '#issuecomment-5360632527'],
+    review: 'Member approval preceded a test-only revision. No later approval observed.',
+    evidence: 'MCP run 32401305353 failed the new WebKit test. Run 32407110777 passed it across browsers, with 1 other failure and 1,341 skips.',
+    limits: 'A bot called the other failure flaky. This does not establish all checks passed.',
+    invariant: 'Negative numeric arguments are positional, independent of platform wheel quantization.',
+    reopen: 'Short flag grammar or the browser-dependent test changes.',
+    signals: [['negative', 'signed', 'numeric'], ['arg', 'args', 'argv', 'positional', 'flags', 'flag']],
+    check: 'Can a signed value be mistaken for an option? Check the actual grammar, including valid short flags, without coupling the parser test to platform-specific rendering.',
+  },
+  {
+    id: 'microsoft/TypeScript#62501', issues: ['microsoft/typescript-go#1727'],
+    commits: { implementation: '4e59e52e65388a97d8bb9c114815a437a76d3ff0', approved: 'f939285539cb7005d907cb2042d06e9c761515ed', head: 'f939285539cb7005d907cb2042d06e9c761515ed', landed: '97610a8a63b87092ff4c41cecb5b2b8b8fa12193' },
+    sources: ['#issuecomment-3343468049', '#issuecomment-3344272336', '#issuecomment-3347056755', '#issuecomment-3349030723', '#pullrequestreview-3281791034', 'https://github.com/DefinitelyTyped/DefinitelyTyped/pull/73777'],
+    review: 'A member questioned a downstream break. The consuming declaration was corrected and the final head approved.',
+    evidence: 'missingDiscriminants2 baselines and top-repository comparison; DefinitelyTyped initially surfaced css-tree errors, then reported unchanged results after correction.',
+    limits: 'Not every consumer or CI merge revision was checked.',
+    invariant: 'Missing a discriminant does not explicitly exclude a constituent; visit?: never can encode exclusion.',
+    reopen: 'Narrowing, baseline scope or downstream declarations change.',
+    signals: [['discriminant', 'discriminants', 'discriminated'], ['union', 'constituent', 'missing', 'optional', 'narrow', 'never']],
+    check: 'Compare absent, optional and explicitly impossible cases. Does narrowing still work in a downstream declaration, and is a difference a consumer error or a regression?',
+  },
+  {
+    id: 'microsoft/playwright#43713', issues: [43676],
+    commits: { approved: '6fd465faabfb347064cb9056950be67de37e4e0c', head: '6fd465faabfb347064cb9056950be67de37e4e0c', landed: '08c4cbd067d5636b9300dbef8dd36b086db3cc95' },
+    sources: ['#pullrequestreview-5704929544', 'https://github.com/microsoft/playwright/issues/43676'],
+    review: 'Collaborator approved the final head. Linked issue closed.',
+    evidence: 'Browserless reproduction and reporter counters. Author reported 36 passing hook tests covering afterEach, afterAll and a false conditional.',
+    limits: 'No rationale stated in the approval; reported tests not independently rerun.',
+    invariant: 'Teardown cannot turn an already-run failure into a skip or mask the exit status.',
+    reopen: 'Lifecycle order, skip guard or exit aggregation changes.',
+    signals: [['afterall', 'aftereach', 'teardown', 'reporter'], ['skip', 'skipped', 'fixme', 'exitcode']],
+    check: 'Does a late hook hide a failure or relabel completed work? Compare per-test reports, aggregate counters and exit status, including a disabled conditional.',
+  },
+  {
+    id: 'rails/rails#38119', issues: [38078],
+    commits: { head: '58b040964f0a61254e38d6aa05d59e2c45f2c374', landed: '44af3395ae79b32e61615a8a45e9d24956b51879' },
+    sources: ['#pullrequestreview-337899439', '#discussion_r362662912', '#discussion_r362687991', 'https://github.com/rails/rails/commit/44af3395ae79b32e61615a8a45e9d24956b51879'],
+    review: 'Changes requested over an Action Pack test dependency on Active Record. Test placement and implementation revised; merged.',
+    evidence: 'Standalone issue reproduction and landed collection-cache-key test.',
+    limits: 'No separate approval or replacement HTTP-level coverage established.',
+    invariant: 'The HTTP validator must reflect collection mutations even when version and stable key are separate.',
+    reopen: 'Conditional GET, relation versioning or component boundaries change.',
+    signals: [['etag', 'conditionalget', 'fresh', 'stale'], ['cache', 'version', 'collection', 'relation']],
+    check: 'After a mutation, does the consumer see a new validator while the stable key stays fixed? A producer-only test may miss HTTP behavior; check the integration boundary.',
+  },
+  {
+    id: 'discourse/discourse#9830', issues: [],
+    commits: { reviewed: 'caffd002b900f1d7264e63b53979ec4f4d54f1f2', test: '3037617327147602d84e584c56a7d69dd001da0a', landed: '74d28a43d13e615171a2be05d90bc82b0ea97bce' },
+    sources: ['#pullrequestreview-415232703', '#pullrequestreview-415823739', '#issuecomment-633388050'],
+    review: 'Approval without local testing followed by requested changes on the same head; a job spec preceded merge.',
+    evidence: 'The review asked for source and destination keys, copy arguments and removal; vacate_legacy_prefix_backups_spec.rb was added.',
+    limits: 'No verified later approval, S3 execution, CI or retry coverage.',
+    invariant: 'Copy the backup to the correct database-specific key before deleting the legacy object.',
+    reopen: 'Key mapping, tenancy, operation order or error handling changes.',
+    signals: [['backup', 'backups', 's3', 'bucket'], ['remove', 'delete', 'destroy', 'migrate', 'migration', 'vacate']],
+    check: 'Can partial copy, retry or a tenant mix-up delete the only good copy? Trace source and destination keys and require successful transfer before removal.',
+  },
+  {
+    id: 'discourse/discourse#36922', issues: ['https://meta.discourse.org/t/392286/12'],
+    commits: { prior: 'a5199830d193ec77f273dbec8c4b9e752d33fc50', approved: 'c6e8e727f5738731e1fec158c4d2a0255efb36ef', landed: 'e24515097e92fbc6e98d923ca2521c1f9061c2be' },
+    sources: ['https://meta.discourse.org/t/392286/12', '#discussion_r2653907002', '#pullrequestreview-3619323859'],
+    review: 'Reviewer noted residual count queries bounded by SEARCH_RESULT_LIMIT and approved; a different account merged.',
+    evidence: 'Production 502 report and landed search_chatable service regression spec. Admin visibility masked mass membership loading.',
+    limits: 'No independently reproduced benchmark or guarantee for all query paths.',
+    invariant: 'Limit results without materializing all memberships for a different visibility set.',
+    reopen: 'Role, order, limit, serializer count or eager loading changes.',
+    signals: [['groups', 'memberships', 'members', 'associations'], ['includes', 'preload', 'eager', 'limit', 'eagerload']],
+    check: 'Compare ordinary and privileged visibility with a large group. Does the limit bound rows actually loaded and calls made, or only the results returned?',
+  },
+  {
+    id: 'ruby/ruby#6441', issues: ['https://bugs.ruby-lang.org/issues/18912', 'https://bugs.ruby-lang.org/issues/19005'],
+    commits: {
+      approved: 'f5e958d2f4ace4c5c6175836c0d4e4610f7d1b02', additional: '0e44e336d414a68549e11bc03776bc6938540592', additional2: '48321a6628395fbe8195027221029d8d03ebb6e8',
+      upstream: 'e3cc1a6cae0e6c88c04cd54c3afa3c022bb6772c', landed: '7f2c548255c2e9cf5c7089823153a8a06940f174',
+    },
+    sources: ['#issuecomment-1257667668', '#issuecomment-1258838244', '#pullrequestreview-1127493899', 'https://bugs.ruby-lang.org/issues/18912#note-16', 'https://bugs.ruby-lang.org/issues/18912#note-17', 'https://bugs.ruby-lang.org/issues/19005'],
+    review: 'Stable configure review requested. Reported off-thread agreement, formal approval and landing on ruby_3_0 are distinct.',
+    evidence: 'Redmine reports Ventura beta tests on upstream #6426 and separate arm64 native-extension link failures.',
+    limits: 'Upstream evidence is not stable-head CI or proof about every downstream gem.',
+    invariant: 'Initialize Objective-C classes before fork without exec. Linker warning policy can break native consumers.',
+    reopen: 'Branch, architecture, macOS toolchain, initializers or link probes change.',
+    signals: [['macos', 'darwin', 'objc', 'xcode', 'arm64'], ['fork', 'prefork', 'linker', 'ldflags', 'dynamiclookup']],
+    check: 'On the target branch and toolchain, what must initialize before fork, and can native consumers still link? Separate upstream test results from backport evidence.',
+  },
+]

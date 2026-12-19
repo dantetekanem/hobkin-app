@@ -27,6 +27,11 @@ const freeIn = async (folder: string) => {
 
 const lastLine = (text: string) => text.trim().split('\n').filter((line) => line.trim()).at(-1)?.trim() ?? ''
 
+/** A commit can exist in many forks. Only Git's common directory binds a linked tree to this checkout. */
+export async function gitCommonDirectory(folder: string, git: (cwd: string, ...args: string[]) => Promise<string>) {
+  return realpath(resolve(folder, await git(folder, 'rev-parse', '--git-common-dir')))
+}
+
 export async function readyHostTree({ tree, repo, base, head, program = runProgram, freeBytes = freeIn }: {
   tree: HostTree
   /** The repository the pull request was fetched into, whose worktree the tree must be. */
@@ -59,8 +64,7 @@ export async function readyHostTree({ tree, repo, base, head, program = runProgr
     if (!(await exists(tree.path))) throw new Error(`The review tree's make command did not make ${tree.path}.`)
   }
   // Only a worktree of the same repository, never the repository itself: any other folder there is left alone.
-  const commonOf = async (folder: string) => realpath(resolve(folder, await git(folder, 'rev-parse', '--git-common-dir')))
-  const same = await Promise.all([commonOf(tree.path), commonOf(repo)]).then(([a, b]) => a === b, () => false)
+  const same = await Promise.all([gitCommonDirectory(tree.path, git), gitCommonDirectory(repo, git)]).then(([a, b]) => a === b, () => false)
   if (!same || (await realpath(tree.path)) === (await realpath(repo))) throw new Error(`${tree.path} is not a worktree of ${repo}, so it is left alone.`)
 
   await git(tree.path, 'checkout', '--quiet', '--detach', '--force', head)

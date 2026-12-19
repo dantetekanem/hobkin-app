@@ -6,7 +6,8 @@ import { Kbd } from '@/components/ui/kbd.tsx'
 import { cn } from '@/lib/utils.ts'
 import { inputKey, opensAgent } from '../keys.ts'
 import { draftMatches, targetLabel, type Note, type NoteIntent } from '../notes/notes.ts'
-import { reviewMemory, useReviewMemory, useSession, useSessionStore } from '../state/context.tsx'
+import { reviewMemory, useReduced, useReviewMemory, useSession, useSessionStore } from '../state/context.tsx'
+import { useReviewSlide } from '../useReviewSlide.ts'
 import type { SessionStore } from '../state/session.ts'
 import { runCommand } from '@/lib/host/index.ts'
 import { resumeDraft, submitNote, type AskCommand, type PendingAsk, type PlaceComment } from './ask.ts'
@@ -150,6 +151,10 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
   const text = draft?.text ?? ''
   const parked = !editor && draft && !draft.editing && draft.binding && text.trim() && draftMatches(draft, review, draft.binding)
     ? draft.binding : null
+  const hints = useRef<HTMLDivElement>(null)
+  const reduced = useReduced()
+  // Keep the editor and caret still. Only the hints respond to a different mode or a resumed draft.
+  useReviewSlide(hints, parked ? null : mode, MODES.findIndex(choice => choice.mode === mode), reduced)
   const asking = mode === 'ask'
   const said = newest?.state === 'failed' ? `Not sent. ${newest.error ?? ''}` : newest ? SAYS[newest.state] : undefined
 
@@ -305,7 +310,7 @@ export function NoteInput({ ask, units }: { ask: AskCommand | null; units?: read
           </button>
         </div>
       </div>
-      <div className="flex min-h-6 flex-wrap items-center gap-x-2.5 gap-y-1 rounded-xl border border-border bg-card px-3 py-1 text-[12px] leading-none whitespace-nowrap text-foreground" data-rv-hints={!target && !said ? '' : undefined}>
+      <div ref={hints} className="flex min-h-6 flex-wrap items-center gap-x-2.5 gap-y-1 rounded-xl border border-border bg-card px-3 py-1 text-[12px] leading-none whitespace-nowrap text-foreground" data-rv-hints={!target && !said ? '' : undefined}>
         {target ? (
           <>
             <span className="min-w-0 truncate">on {target}</span>

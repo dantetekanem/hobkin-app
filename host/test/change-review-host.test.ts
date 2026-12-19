@@ -6,7 +6,7 @@ import { test, type TestContext } from 'node:test'
 import { checkArguments } from '#shared/commands/registry.ts'
 import { sinceLastReview, type AssessmentStatus, type AssessmentSummary } from '#shared/review/assessment.ts'
 import type { Review, ReviewFileContents } from '#shared/review/types.ts'
-import { assessmentFolder, Assessments, readyReviewTree, type AssessRequest, type AssessRun } from '../src/review/assessment.ts'
+import { assessmentFolder, Assessments, readyReviewTree, treeOf, type AssessmentsOptions, type AssessRequest, type AssessRun } from '../src/review/assessment.ts'
 import { Reviews } from '../src/review/reviews.ts'
 import { sampleReviewSource } from '../src/review/sample-source.ts'
 import { reviewHandlers } from '../src/review/seat.ts'
@@ -55,7 +55,7 @@ function fakeEngine(levels: ('safe' | 'mid' | 'high')[] = ['high', 'mid', 'safe'
   return { engine, runs }
 }
 
-function assessmentsFor(t: TestContext, engine: AssessRun) {
+function assessmentsFor(t: TestContext, engine: AssessRun, observations?: AssessmentsOptions['observations']) {
   const { repo, git, write, base, head } = project(t)
   const root = temporaryDirectory(t)
   const states: AssessmentStatus['state'][] = []
@@ -63,6 +63,7 @@ function assessmentsFor(t: TestContext, engine: AssessRun) {
   const assessments: Assessments = new Assessments({
     root,
     run: engine,
+    observations,
     repoOf: (slug) => (slug === 'shop' ? repo : null),
     onChange: () => {
       const status = assessments.status(target, head)
@@ -121,6 +122,26 @@ test('a finished change is reviewed once per commit, in the background', async (
   assert.equal(runs.length, 2)
   assert.equal(runs[1]!.cwd, tree)
   assert.equal(execFileSync('git', ['-C', tree, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), next)
+})
+
+test('assessment pins the project before the run, defers history to the engine and saves the pin with its range', async t => {
+  const { engine } = fakeEngine()
+  const calls: string[] = []
+  const project = 'e'.repeat(64)
+  const { assessments, root, job } = assessmentsFor(t, async request => {
+    calls.push('run')
+    request.history?.()
+    return engine(request)
+  }, () => {
+    calls.push('pin')
+    return { project, history: () => { calls.push('read'); return [] } }
+  })
+  assessments.start(job)
+  await assessments.settled()
+  assert.deepEqual(calls, ['pin', 'run', 'read'])
+  const saved = JSON.parse(readFileSync(join(assessmentFolder(root, target, job.head), 'summary.json'), 'utf8'))
+  assert.equal(saved.learningProject, project)
+  assert.deepEqual(saved.range, { head: job.head, base: job.base })
 })
 
 test('the published assessment describes a blocked baseline, never the model’s claim that the files failed', async (t) => {
@@ -263,6 +284,43 @@ test('the review tree links the project’s installed dependencies when git igno
   const plain = join(temporaryDirectory(t), 'plain')
   mkdirSync(plain)
   await assert.rejects(readyReviewTree({ repo, tree: plain, head }), /not a review worktree/)
+})
+
+test('reassigning a project cannot run proof or learn in another checkout that has the very same commits', async t => {
+  const { repo, base, head, git } = project(t)
+  const root = temporaryDirectory(t)
+  const tree = treeOf(root, target)
+  const fork = join(root, 'fork')
+  git('remote', 'add', 'origin', 'https://github.com/first/shop.git')
+  execFileSync('git', ['clone', '--quiet', '--local', repo, fork])
+  execFileSync('git', ['-C', fork, 'remote', 'set-url', 'origin', 'https://github.com/second/shop.git'])
+  execFileSync('git', ['-C', fork, 'cat-file', '-e', head + '^{commit}'])
+  await readyReviewTree({ repo, tree, head: base })
+  writeFileSync(join(tree, 'keep.txt'), 'belongs to the first checkout')
+  const { engine, runs } = fakeEngine()
+  const assessments = new Assessments({ root, run: engine, repoOf: () => fork })
+  t.after(() => assessments.close())
+  assessments.start({ target, head, base, description: { source: 'commits' } })
+  await assessments.settled()
+  const status = assessments.status(target, head)
+  assert.equal(status.state, 'failed')
+  assert.match(status.error ?? '', /not a worktree of .*left alone/)
+  assert.equal(runs.length, 0)
+  assert.equal(existsSync(join(assessmentFolder(root, target, head), 'summary.json')), false)
+  assert.equal(readFileSync(join(tree, 'keep.txt'), 'utf8'), 'belongs to the first checkout')
+  assert.equal(execFileSync('git', ['-C', tree, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), base)
+})
+
+test('a failed repository identity check cannot move or clean an intact worktree', async t => {
+  const { repo, head, base } = project(t)
+  const tree = join(temporaryDirectory(t), 'shop')
+  await readyReviewTree({ repo, tree, head: base })
+  writeFileSync(join(tree, 'keep.txt'), 'untouched')
+  await assert.rejects(readyReviewTree({ repo, tree, head, git: async (cwd, ...args) => {
+    if (cwd === tree && args.includes('--git-common-dir')) throw Error('Git unavailable')
+    return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
+  } }), /left alone/)
+  assert.equal(readFileSync(join(tree, 'keep.txt'), 'utf8'), 'untouched')
 })
 
 test('a broken review tree moves aside, whole, for a new one, so it never breaks the reviews after it', async (t) => {
