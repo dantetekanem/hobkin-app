@@ -238,7 +238,12 @@ const extensionToggle = Type.Object({path:Type.String({minLength:2,maxLength:409
 /** A review by what it reviews: a finished change, `change:<slug>:<item>`, or a pull request, `pr:<owner>/<repo>/<number>`. */
 const reviewId = Type.String({ pattern: '^(change|pr):\\S{3,300}$' })
 const reviewRevision = Type.String({ pattern: '^[0-9a-f]{40}$' })
-const conflictRecovery = Type.Object({ head: reviewRevision, start: reviewRevision, base: words(255), pull: Type.Union([reviewId, Type.Null()]) }, { additionalProperties: false })
+const conflictRecovery = Type.Object({
+  head: reviewRevision, start: reviewRevision, base: words(255), pull: Type.Union([reviewId, Type.Null()]),
+  forcePush: Type.Optional(Type.Object({
+    branch: words(255), verdict: oneOf(['approve', 'approve-merge']), error: words(2000),
+  }, { additionalProperties: false })),
+}, { additionalProperties: false })
 const verdict = oneOf(['comment', 'approve', 'approve-merge', 'request-changes', 'discard', 'discard-branch'])
 const noteTarget = Type.Union([
   Type.Object({ kind: Type.Literal('step') }, { additionalProperties: false }),

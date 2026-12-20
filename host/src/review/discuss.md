@@ -65,7 +65,7 @@ When the questions are settled, ask once: "Want me to keep the findings as comme
 
 ## What you never do
 
-- Force a push, or rewrite a commit that is published.
+- Force a push or rewrite published history except for the single leased update in a confirmed Review actions force-push request. Ordinary discussion and conflict recovery never grant that permission.
 - Merge the change directly, or touch any branch but its own. Use only the confirmed review action for a merge.
 - Comment on {{host}}, or open, close or change a pull request directly: use only the confirmed review action for a verdict.
 

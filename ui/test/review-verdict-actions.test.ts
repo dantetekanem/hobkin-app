@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { IDLE_STATUS } from '#shared/review/status.ts'
 import type { Review } from '../../shared/review/types.ts'
 import type { Verdict } from '../../shared/review/verdict.ts'
 import { createReviewMemory, memoryStorage } from '../src/features/review/state/memory.ts'
-import { CONFIRM_MS, createPanelFailure, createVerdictChoices, heldDown, matchesAgentAction, sendsComments, suggestionNote, VERDICT_CHOICES, verdictChoices, verdictComments, verdictKind, type FailureRequest, type VerdictCommands, type VerdictOutcome } from '../src/features/review/verdict.ts'
+import { CONFIRM_MS, createPanelFailure, createVerdictChoices, forcePushForFailure, heldDown, matchesAgentAction, sendsComments, suggestionNote, VERDICT_CHOICES, verdictChoices, verdictComments, verdictKind, type FailureRequest, type VerdictCommands, type VerdictOutcome } from '../src/features/review/verdict.ts'
 
 const CHANGE = 'change:hobkin:7d02c9'
 const PULL = 'pr:acme/shop/482'
@@ -69,6 +70,27 @@ test('the panel reports both host failure paths with the attempted head and neve
   for (const failure of failures) await failure.ask(failure.words)
   for (const message of messages) assert.match(message, /not confirmed/)
   assert.match(messages[1]!, /commit unknown/)
+})
+
+test('only an approval or merge failure on the current owned source branch offers a force push', async () => {
+  const review = { id: CHANGE, change: { branch: 'fix/billing', head: SHOWN, base: 'a'.repeat(40) } }
+  const status = { ...IDLE_STATUS(CHANGE), state: 'ready' as const, head: SHOWN, code: { base: 'main', conflict: false, behind: 0 } }
+  const error = 'The folder has uncommitted changes in files this merge touches, so nothing changed.'
+  const failures: FailureRequest[] = []
+  const failed = createPanelFailure('change', SHOWN, item => failures.push(item), async () => assert.fail('no implicit send'))
+  for (const verdict of ['approve', 'approve-merge', 'discard-branch', 'request-changes'] as const) {
+    await failed(verdict, error, 'confirmed')
+    const failure = failures.pop()!
+    const request = forcePushForFailure(review, status, failure, error)
+    if (verdict === 'approve' || verdict === 'approve-merge') {
+      assert.deepEqual(request?.forcePush, { branch: 'fix/billing', verdict, error })
+      assert.equal(request?.head, SHOWN)
+    } else assert.equal(request, null)
+    for (const patch of [{ head: NEWER }, { stale: true }, { owner: { author: 'someone', mine: false } }, { code: { ...status.code, base: 'fix/billing' } }]) {
+      assert.equal(forcePushForFailure(review, { ...status, ...patch }, failure, error), null)
+    }
+    assert.equal(forcePushForFailure(review, status, failure, null), null)
+  }
 })
 
 test("approve and approve-and-merge reach the host's verdict", async () => {

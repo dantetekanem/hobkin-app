@@ -1,6 +1,8 @@
 import type { ReviewActionMessage } from '#shared/protocol/messages.ts'
 import { createStore } from 'zustand/vanilla'
 import type { CommandArgs, CommandResults } from '#shared/commands/registry.ts'
+import { conflictRequest } from '#shared/review/conflict.ts'
+import type { ReviewChange } from '#shared/review/types.ts'
 import { targetOfReviewId } from '#shared/review/ids.ts'
 import type { Note } from '#shared/review/notes.ts'
 import type { PullOwner, ReviewStatus, VerdictPreview } from '#shared/review/status.ts'
@@ -169,6 +171,7 @@ export function handOver(request: string, reason: string, phase: unknown, head?:
 }
 
 export interface FailureRequest {
+  approval?: { verdict: 'approve' | 'approve-merge'; head: string }
   words: string
   ask: (words: string) => Promise<boolean>
 }
@@ -198,9 +201,22 @@ export function failureRequest(words: string, send: (message: string) => Promise
 export function createPanelFailure(kind: 'change' | 'pull', head: string | null | undefined, show: (failure: FailureRequest) => void, send: (message: string) => Promise<boolean>) {
   return async (choice: Verdict, reason: string, phase: unknown) => {
     const label = VERDICT_CHOICES[kind].find((item) => item.verdict === choice)?.label ?? choice
-    show(failureRequest(handOver(label, reason, phase, head), send))
+    const failure = failureRequest(handOver(label, reason, phase, head), send)
+    if (head && (choice === 'approve' || choice === 'approve-merge')) failure.approval = { verdict: choice, head }
+    show(failure)
     return false
   }
+}
+
+/** An offer only. The failed verdict (including a preview) never authorizes the separate push. */
+export function forcePushForFailure(
+  review: { id: string; change: Pick<ReviewChange, 'branch' | 'head' | 'base'> },
+  status: ReviewStatus | null | undefined, failure: FailureRequest | null, error: string | null,
+) {
+  const { branch, head, base } = review.change
+  const approval = failure?.approval
+  if (!approval || !error?.trim() || status?.id !== review.id || status.head !== head || approval.head !== head) return null
+  return conflictRequest(status, base, { branch, verdict: approval.verdict, error: error.trim().slice(0, 2000) })
 }
 
 /** How long a choice waits for its second click, in milliseconds. */

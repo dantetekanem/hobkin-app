@@ -6,14 +6,15 @@ export interface ConflictRequest {
   head: string
   start: string
   base: string
-  /** A canonical PR id means the user confirmed a history-preserving update. Null is strictly local. */
+  /** Without a separate force-push confirmation, a PR update preserves history and a local change stays local. */
   pull: string | null
+  forcePush?: { branch: string; verdict: 'approve' | 'approve-merge'; error: string }
 }
 
 const sha = /^[0-9a-f]{40}$/
 
 /** Both the window and the host check the same scope. The host also reads the actual branch and comparison again. */
-export function conflictRequest(status: ReviewStatus, start: string): ConflictRequest | null {
+export function conflictRequest(status: ReviewStatus, start: string, forcePush?: ConflictRequest['forcePush']): ConflictRequest | null {
   const { id, head, code, owner } = status
   const target = targetOfReviewId(id)
   const pull = pullOfReview(id, status.pr)
@@ -21,14 +22,20 @@ export function conflictRequest(status: ReviewStatus, start: string): ConflictRe
   if (status.state !== 'ready' || status.stale || status.historical || status.phase || status.landing || status.mergeAsked?.state === 'waiting' ||
     (status.comparison && status.comparison !== 'pending') || (status.startsAt && status.startsAt !== start)) return null
   if (owner?.mine === false || (target.kind === 'pull' && !owner?.mine) || (status.pr && !pull)) return null
-  if (!code?.conflict || !code.base || /[\s\u0000-\u001f]/.test(code.base) || code.base.length > 255) return null
+  if (!code?.base || (!forcePush && !code.conflict) || /[\s\u0000-\u001f]/.test(code.base) || code.base.length > 255) return null
+  if (forcePush) {
+    const { branch } = forcePush
+    if (!branch || branch === code.base || branch.length > 255 || /[\s\u0000-\u001f]/.test(branch) || branch === head.slice(0, 12)) return null
+  }
   // A stale pull snapshot cannot lend its conflict to another head. Work may have only `code`.
   if ('merge' in status && status.merge != null) {
     const merge = status.merge
-    if (typeof merge !== 'object' || !('head' in merge) || merge.head !== head || !('state' in merge) || merge.state !== 'conflicts' ||
+    if (typeof merge !== 'object' || !('head' in merge) || merge.head !== head || !('state' in merge) || (!forcePush && merge.state !== 'conflicts') ||
       !('base' in merge) || merge.base !== code.base) return null
   }
-  return { head, start, base: code.base, pull: pull ? reviewIdOf(pull) : null }
+  return { head, start, base: code.base, pull: pull ? reviewIdOf(pull) : null, ...(forcePush ? { forcePush } : {}) }
 }
 
-export const conflictKey = ({ head, start, base, pull }: ConflictRequest) => JSON.stringify([head, start, base, pull])
+/** Keep existing conflict receipts. A force push has a distinct scope, independent of the error wording. */
+export const conflictKey = ({ head, start, base, pull, forcePush }: ConflictRequest) =>
+  JSON.stringify(forcePush ? [head, start, base, pull, 'force-push', forcePush.branch] : [head, start, base, pull])

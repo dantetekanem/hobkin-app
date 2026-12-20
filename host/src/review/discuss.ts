@@ -55,6 +55,7 @@ export interface DiscussSeat {
 }
 
 type Agent = NonNullable<ReviewStatus['agent']> & { recovery?: string }
+const forcePushPrompt = readPromptFile(new URL('./force-push.md', import.meta.url))
 const recoveryPrompt = readPromptFile(new URL('./recover-conflict.md', import.meta.url))
 
 const template = readPromptFile(new URL('./discuss.md', import.meta.url))
@@ -215,20 +216,25 @@ export function discussHandlers(reviews: Pick<Reviews, 'useAgents' | 'notify' | 
   const recoveryFor = async (id: string, request: ConflictRequest) => {
     const row = await reviews.operatorPreparation(id)
     const facts = await factsFor(seat, id)
-    const live = conflictRequest(reviews.status(id), row.base)
+    const live = conflictRequest(reviews.status(id), row.base, request.forcePush)
     const pull = facts.pull && targetOfReviewId(facts.pull.address)
     if (!live || conflictKey(live) !== conflictKey(request) || row.active || row.stale || !row.current() ||
       row.head !== request.head || facts.head !== request.head || facts.base !== request.base || !facts.folder || !facts.branch ||
-      facts.branch === request.base || facts.kind === 'other' || (facts.pull && pull?.kind !== 'pull') ||
+      facts.branch === request.base || (request.forcePush && (request.forcePush.branch !== facts.branch || facts.start !== row.base)) ||
+      facts.kind === 'other' || (facts.pull && pull?.kind !== 'pull') ||
       (pull ? reviewIdOf(pull) : null) !== request.pull) {
-      throw new Unavailable('This conflict or its branch changed, is busy, or is not yours. Refresh the review before trying again.')
+      throw new Unavailable('This review or its branch changed, is busy, or is not yours. Refresh the review before trying again.')
+    }
+    if (live.forcePush) {
+      const scope = JSON.stringify({ id, repository: facts.repository, ...live })
+      return { facts, words: forcePushPrompt.main + '\n' + scope }
     }
     const scope = JSON.stringify({ id, branch: facts.branch, ...live })
     return { facts, words: fill(recoveryPrompt.main, { id, scope, update: recoveryPrompt.part(live.pull ? 'pull' : 'local') }) }
   }
 
   const discuss = async (id: string, text: string | undefined, recovery?: ConflictRequest) => {
-    if (recovery && text !== undefined) throw new Unavailable('Choose conflict recovery or send a message, not both.')
+    if (recovery && text !== undefined) throw new Unavailable('Choose a recovery action or send a message, not both.')
     const kept = records.of(id)
     const state = kept ? await stateOf(kept.hobkin) : 'gone'
     const key = recovery && conflictKey(recovery)

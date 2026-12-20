@@ -36,6 +36,15 @@ test("Submit lists the review's own choices, each with its key, in one order: a 
   assert.deepEqual(shown(submitOf(PULL, undefined, 0).lines), shown(theirs.lines), 'a review from before its owner was recorded reads as someone else’s')
 })
 
+test('F opens the separate force-push confirmation only when offered; repeats and modifiers never send', () => {
+  const { lines } = submitOf(CHANGE, undefined, 0)
+  assert.deepEqual(submitKey(press('f'), lines, null), { do: 'none' })
+  assert.deepEqual(submitKey(press('f'), lines, null, true), { do: 'show-push' })
+  assert.deepEqual(submitKey(press('F', { shift: true }), lines, null, true), { do: 'none' })
+  assert.deepEqual(submitKey(press('f', { repeat: true }), lines, null, true), { do: 'none' })
+  assert.equal(submitKey(press('f', { meta: true }), lines, null, true), null)
+})
+
 test('while questions wait, discussing them with the agent comes first', () => {
   const [first, ...rest] = submitOf(CHANGE, undefined, 2).lines
   assert.deepEqual(first, { kind: 'discuss', label: 'Discuss with the agent', keys: 'D', questions: 2 })

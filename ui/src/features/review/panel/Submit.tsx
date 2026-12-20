@@ -1,6 +1,7 @@
 import { CircleCheck, RefreshCw, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useStore } from 'zustand'
+import { conflictKey } from '#shared/review/conflict.ts'
 import type { ReviewLanding, ReviewStatus, VerdictPreview } from '#shared/review/status.ts'
 import type { Review } from '#shared/review/types.ts'
 import { pullOfReview } from '#shared/review/ids.ts'
@@ -17,13 +18,15 @@ import '../preparing/preparing.css'
 import { underWay } from '../preparing-model.ts'
 import { reviewMemory, useReduced, useSession } from '../state/context.tsx'
 import { useReviewSlide } from '../useReviewSlide.ts'
-import type { AskReview } from './ask.ts'
+import type { AskCommand } from './ask.ts'
+import { useAskHobkin } from './use-ask.ts'
+import { RecoveryAction } from './Evidence.tsx'
 import { AskLink } from './AskLink.tsx'
 import { unansweredWords, unseenNeeds, unseenWords } from './evidence.ts'
 import { headerBadge, type UnitMatter } from './sidebar.ts'
 import { ReviewFollowUp } from './ReviewFollowUp.tsx'
 import type { PrimaryDecision } from './investigate.ts'
-import { CONFIRM_MS, createPanelFailure, createVerdictChoices, failureRequest, handOver, heldDown, suggestionNote, VERDICT_CHOICES, verdictComments, verdictKind, type FailureRequest, type VerdictCommands, type VerdictOutcome } from '../verdict.ts'
+import { CONFIRM_MS, createPanelFailure, createVerdictChoices, failureRequest, forcePushForFailure, handOver, heldDown, suggestionNote, VERDICT_CHOICES, verdictComments, verdictKind, type FailureRequest, type VerdictCommands, type VerdictOutcome } from '../verdict.ts'
 import { createReviewRemoval, KEEPS, lineAction, REMOVE_REVIEW_LINES, removeChoices, submitKey, submitOf, type RemoveChoice, type RemoveWays, type SubmitAction, type SubmitLine } from './foot.ts'
 
 /** What the verdict needs from the review screen, in the panel's foot and along the code view's line. */
@@ -40,7 +43,7 @@ export interface VerdictProps {
   /** Hears of a verdict the host did, with its words. */
   landed?: (verdict: VerdictOutcome, message: string) => void | Promise<void>
   /** Sends the review's agent a message when explicitly asked, or null where hobkin is not connected. */
-  ask?: AskReview | null
+  ask?: AskCommand | null
   /** How the host says the review stands: how its change lands, and the commit the change is at now. */
   status?: ReviewStatus | null
   /** Runs the review again, as Refresh review does. Without it, nothing here offers to. */
@@ -120,11 +123,13 @@ function doesOf(line: SubmitLine, kind: 'change' | 'pull', ways: RemoveWays, cod
  * stays as it was. The choice lines keep their size and place (the user, 2026-11-12: "approve and merge is doing a weird
  * jump"). Only the current answer below them moves, and there's never a second copy of its controls.
  */
-export function Submit({ review, notes, decision, risks, live, verdict, saveNotes, landed, ask, status, rebuild, asked, onClose }: VerdictProps & {
+export function Submit({ review, notes, decision, risks, live, verdict, saveNotes, landed, ask: command, status, rebuild, asked, onClose }: VerdictProps & {
   asked: SubmitAsk
   onClose: () => void
 }) {
   const reduced = useReduced()
+  const ask = useAskHobkin(command ?? null)
+  const editing = useSession(session => session.editor != null)
   const kind = verdictKind(review.id)
   const codeHost = pullOfReview(review.id)?.host ?? 'GitHub'
   const questions = questionsToDiscuss(notes).length
@@ -316,6 +321,9 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
         if (line && usable(line)) pressRemove()
         return
       }
+      case 'show-push':
+        dialog.current?.querySelector<HTMLButtonElement>('[data-show-push]')?.click()
+        return
       case 'discuss': {
         // From its line, or from Submit for ⌘D, which opens the agent with nothing waiting too, as it does from the review.
         if (ask == null) return
@@ -428,11 +436,14 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
     )
   }
 
+  const push = live && command && !off && !removeShown && !flow.busy && !removalFlow.busy
+    ? forcePushForFailure(review, status, failure, flow.error) : null
+
   // Every key pressed in Submit is heard here first, before the review underneath could take it (`submitKey`).
   const hearKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const target = event.target as Element
     const press = { key: event.key, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, repeat: event.repeat, onButton: target.closest('button') != null }
-    const action = submitKey(press, lines, armed)
+    const action = submitKey(press, lines, armed, !!push)
     if (!action) return
     event.preventDefault()
     event.stopPropagation()
@@ -444,7 +455,7 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
       ref={box}
       role="status"
       tabIndex={-1}
-      className="rv-scroll min-h-0 flex-1 overflow-y-auto rounded-xl bg-background px-3 py-2.5 text-[13.5px] leading-[1.45] [overflow-wrap:anywhere] outline-none"
+      className={cn('rv-scroll min-h-0 flex-1 overflow-y-auto rounded-xl bg-background px-3 py-2.5 text-[13.5px] leading-[1.45] [overflow-wrap:anywhere] outline-none', push && 'max-h-[min(180px,25vh)] flex-auto')}
     >
       <Said kind={kind} codeHost={codeHost} live={live} flow={flow} doing={doing.current != null} landing={landing} unseen={unseen} unanswered={unanswered} suggestion={suggestion} />
     </div>
@@ -492,12 +503,15 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
             local={!verdict} live={live} ask={ask} close={close} />
         ) : null}
         {speaks && (verdict || landing) ? (
-          <div ref={answerPanel} className="flex max-h-[min(340px,42vh)] min-h-0 flex-col gap-1.5 pt-1">
+          <div ref={answerPanel} className={cn('flex flex-col gap-1.5 pt-1', push ? 'shrink-0' : 'max-h-[min(340px,42vh)] min-h-0')}>
             {removeShown ? (
               <RemoveSaid ways={ways} choices={choosable} flow={flow} removal={removalFlow} lines={flow.preview?.verdict === 'discard-branch' ? flow.preview.lines : null} buttons={buttons} onChoose={choose} />
             ) : (
               saidBox
             )}
+            {push && command ? (
+              <RecoveryAction key={conflictKey(push)} id={review.id} request={push} command={command} editing={editing} />
+            ) : null}
             {failure && (flow.error || removalFlow.error) ? <AskLink key={failure.words} words={failure.words} ask={ask ? failure.ask : null} className="self-start" /> : null}
           </div>
         ) : null}

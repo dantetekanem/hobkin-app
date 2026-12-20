@@ -321,7 +321,7 @@ export function StepsPanel({ canvas, chrome, brief = false }: { canvas: Size; ch
         {/* The verdict never scrolls: its foot is the same place for every review. */}
         {!chrome.preparing || chrome.verdict || ask || chrome.preparation?.landing?.state === 'merged' ? (
           <div className="shrink-0 border-t border-border px-4 pt-3 pb-3.5">
-            <Actions review={review} decision={chrome.preparing ? null : decision} risks={chrome.preparing ? undefined : matters.units} notes={notes} live={chrome.live} verdict={chrome.verdict} saveNotes={chrome.saveNotes} status={chrome.preparation} rebuild={chrome.rebuild} ask={ask} {...(chrome.landed ? { landed: chrome.landed } : {})} />
+            <Actions review={review} decision={chrome.preparing ? null : decision} risks={chrome.preparing ? undefined : matters.units} notes={notes} live={chrome.live} verdict={chrome.verdict} saveNotes={chrome.saveNotes} status={chrome.preparation} rebuild={chrome.rebuild} ask={ask ? chrome.ask : null} {...(chrome.landed ? { landed: chrome.landed } : {})} />
           </div>
         ) : null}
       </div>

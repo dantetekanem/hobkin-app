@@ -43,7 +43,6 @@ import { Actions } from './panel/Actions.tsx'
 import { showsBrief } from './panel/brief.ts'
 import { differentRange } from './panel/investigate.ts'
 import { LAYER_EVENT } from './panel/StackStrip.tsx'
-import { useAskHobkin } from './panel/use-ask.ts'
 import { StackCorner } from './StackCorner.tsx'
 import { focusStackButton } from './stack-start.ts'
 import { discussWaiting, type AskCommand } from './panel/ask.ts'
@@ -279,8 +278,7 @@ function CodeVerdict({ loader, live, verdict, ask, landed }: {
   const review = useSession((session) => session.review)
   const notes = useSession((session) => session.notes)
   const status = useStore(loader, (state) => state.preparation)
-  const askHobkin = useAskHobkin(ask)
-  return <Actions layout="line" review={review} notes={notes} live={live} verdict={verdict} saveNotes={loader.saveNotes} status={status} rebuild={() => void loader.refresh()} ask={askHobkin} {...(landed ? { landed } : {})} />
+  return <Actions layout="line" review={review} notes={notes} live={live} verdict={verdict} saveNotes={loader.saveNotes} status={status} rebuild={() => void loader.refresh()} ask={ask} {...(landed ? { landed } : {})} />
 }
 
 /** The open review. It draws again for what it shows, not each time the loader around it hears from the host. */

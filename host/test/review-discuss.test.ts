@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { COMMANDS } from '#shared/commands/registry.ts'
+import { checkArguments, COMMANDS } from '#shared/commands/registry.ts'
 import { hobkinOfAgent } from '#shared/protocol/hobkins.ts'
 import { targetOfReviewId } from '#shared/review/ids.ts'
 import type { Review, ReviewFileContents } from '#shared/review/types.ts'
@@ -242,6 +242,47 @@ function conflictReview(t: TestContext, facts: DiscussFacts = OWN) {
   const recovery = { head: HEAD, start: START, base: 'main', pull: facts.pull ? 'pr:me/hobkin/7' : null }
   return { ...fake, row, status, send, dispatch, request: { id, recovery } }
 }
+
+test('a force push is a separate, branch-pinned request even without a code conflict', async (t) => {
+  for (const facts of [OWN, OWN_PULL, MINE]) {
+    const { request, send, status, started, said } = conflictReview(t, facts)
+    status.code.conflict = false
+    const forcePush = { branch: BRANCH, verdict: 'approve-merge' as const, error: 'Uncommitted changes in files this merge touches.' }
+    const action = { id: request.id, recovery: { ...request.recovery, forcePush } }
+    assert.ok(checkArguments('review.discuss', action).ok)
+    assert.equal(checkArguments('review.discuss', { id: action.id, recovery: { ...action.recovery, forcePush: true } }).ok, false)
+    await assert.rejects(async () => send({ ...action, text: 'different instructions' }))
+    await assert.rejects(async () => send(request))
+    assert.equal(started.length, 0)
+    const [first, second] = await Promise.all([send(action), send(action)])
+    assert.ok(first.sent)
+    assert.equal(second.sent, false)
+    assert.equal(started.length, 1)
+    const prompt = started[0]!.text
+    for (const pin of [request.id, BRANCH, HEAD, START, forcePush.error, '--force-with-lease']) assert.ok(prompt.includes(pin), pin)
+    status.code.conflict = true
+    assert.ok((await send(request)).sent)
+    assert.match(said[0]!.text, /never force/i)
+    assert.ok((await send(action)).sent)
+    assert.match(said[1]!.text, /--force-with-lease/)
+  }
+})
+
+test('a stale, unowned or redirected force push cannot reach an agent', async (t) => {
+  for (const facts of [MINE, { ...MINE, kind: 'other' as const }, { ...MINE, branch: 'main' }]) {
+    const { request, send, status, started } = conflictReview(t, facts)
+    const refuse = async (branch: string) => assert.rejects(async () => send({ id: request.id, recovery: { ...request.recovery,
+      forcePush: { branch, verdict: 'approve', error: 'Push failed' } } }))
+    await refuse('another-branch')
+    if (facts !== MINE) await refuse(facts.branch!)
+    status.stale = true
+    await refuse(BRANCH)
+    status.stale = false
+    status.owner = { mine: false, author: 'other' }
+    await refuse(BRANCH)
+    assert.equal(started.length, 0)
+  }
+})
 
 test('one conflict click belongs to the exact review agent, including repeats and host reloads', async (t) => {
   const { request, send, dispatch, started, said } = conflictReview(t, MINE)

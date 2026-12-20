@@ -67,7 +67,7 @@ export interface SubmitPress {
  * Remove takes (`remove`); opens the review's agent with the questions that wait (`discuss`); closes Submit with nothing
  * done (`close`); moves the keyboard to the line below or above (`walk`); or nothing, for a key kept from the review.
  */
-export type SubmitAction = { do: 'press'; verdict: Verdict } | { do: 'remove' } | { do: 'discuss' } | { do: 'close' } | { do: 'walk'; by: 1 | -1 } | { do: 'none' }
+export type SubmitAction = { do: 'press'; verdict: Verdict } | { do: 'remove' } | { do: 'show-push' } | { do: 'discuss' } | { do: 'close' } | { do: 'walk'; by: 1 | -1 } | { do: 'none' }
 
 /** What choosing a line does, by its key or a click. */
 export function lineAction(line: SubmitLine): SubmitAction {
@@ -81,7 +81,7 @@ export function lineAction(line: SubmitLine): SubmitAction {
  * key is Submit's and does nothing, so no letter reaches the review underneath. Null for a key that is not Submit's:
  * Tab, Enter and Space on a button, which press it, and the window's other ⌘ keys.
  */
-export function submitKey(press: SubmitPress, lines: readonly SubmitLine[], shown: Verdict | null): SubmitAction | null {
+export function submitKey(press: SubmitPress, lines: readonly SubmitLine[], shown: Verdict | null, canAskPush = false): SubmitAction | null {
   const { key, meta, ctrl, alt, shift, repeat, onButton } = press
   if (key === 'Escape') return { do: 'close' }
   if (opensAgent(press)) return { do: 'discuss' }
@@ -89,6 +89,7 @@ export function submitKey(press: SubmitPress, lines: readonly SubmitLine[], show
   if ((key === 'Enter' || key === ' ') && onButton) return null
   if (key === 'ArrowDown' || key === 'ArrowUp') return { do: 'walk', by: key === 'ArrowDown' ? 1 : -1 }
   if (repeat) return { do: 'none' }
+  if (canAskPush && !shift && key.toLowerCase() === 'f') return { do: 'show-push' }
   if (key === 'Enter') {
     const waiting = shown == null ? undefined : lines.find((line) => line.kind === 'verdict' && line.verdict === shown)
     return waiting ? lineAction(waiting) : { do: 'none' }
