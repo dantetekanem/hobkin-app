@@ -1,22 +1,53 @@
-//! Run fixed interactions in WebKit's client world. A site's scripts share the DOM, not the agent's globals or refs.
+//! Run fixed interactions in WebKit's client world (and fixed shell-owned page-world helpers for
+//! DataTransfer file attach/drop/paste & HTML5 DnD). A site's scripts share the DOM, not the
+//! agent's globals or refs, and no arbitrary agent code is ever executed.
 use super::{text, Browser, Ordering};
 use block2::RcBlock;
 use objc2::{
     msg_send,
+    rc::{Allocated, Retained},
     runtime::{AnyClass, AnyObject},
 };
-use objc2_foundation::{NSError, NSPoint, NSRect, NSString};
+use objc2_foundation::{NSError, NSPoint, NSRect, NSSize, NSString};
 use std::{ptr, sync::mpsc, time::Duration};
 use tauri::{Manager, Runtime, Webview};
 
 /// Maximum PNG snapshot size copied out of AppKit memory (32 MiB).
 const MAX_SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
+/// Maximum PDF export size copied out of AppKit memory (64 MiB).
+const MAX_PDF_BYTES: usize = 64 * 1024 * 1024;
+/// Maximum full-page capture height in CSS pixels (prevents OOM on infinite feeds).
+pub const MAX_FULL_PAGE_HEIGHT: f64 = 12_000.0;
+/// Zoom factor bounds matching standard desktop browsers.
+pub const MIN_ZOOM: f64 = 0.25;
+pub const MAX_ZOOM: f64 = 3.0;
 /// Fixed read-only console collector expression evaluated in pageWorld (zero agent input).
 const READ_CONSOLE_SCRIPT: &str = "(() => { const fn = window[Symbol.for('__hobkin_console_v1')]; return typeof fn === 'function' ? fn() : '[]'; })()";
 
 fn ready<R: Runtime>(view: &Webview<R>) -> bool {
     let state = view.state::<Browser>();
     state.is_current(view.label()) && state.visible.load(Ordering::Acquire)
+}
+
+/// Resolves the active `WKWebView` on the main thread (the main pane or the currently focused popup).
+///
+/// # Safety
+/// Must run on the AppKit main thread while `platform` is alive.
+unsafe fn target_wk<'a>(label: &str, platform: &tauri::webview::PlatformWebview) -> &'a AnyObject {
+    &*super::ui_delegate::active_wk_ptr(label, platform.inner().cast::<AnyObject>())
+}
+
+/// Returns macOS monotonic uptime for realistic `NSEvent` timestamps.
+unsafe fn system_uptime() -> f64 {
+    let Some(cls) = AnyClass::get(c"NSProcessInfo") else {
+        return 0.0;
+    };
+    let info: *mut AnyObject = msg_send![cls, processInfo];
+    if info.is_null() {
+        0.0
+    } else {
+        msg_send![info, systemUptime]
+    }
 }
 
 /// Formats a WebKit `WKJavaScriptExceptionMessage` for callers. Intentional `Error(...)` messages thrown by
@@ -123,7 +154,7 @@ fn eval_in_world_inner<R: Runtime>(
         });
         // SAFETY: with_webview runs on the main thread; WebKit copies the completion block. No IPC capability is given to the site.
         unsafe {
-            let wk = &*platform.inner().cast::<AnyObject>();
+            let wk = target_wk(held.label(), &platform);
             let world: *mut AnyObject = if page_world {
                 msg_send![world_cls, pageWorld]
             } else {
@@ -162,6 +193,17 @@ pub(crate) fn interact_background<R: Runtime>(view: &Webview<R>, script: String)
     eval_in_world_inner(view, script, false, Duration::from_secs(12), false)
 }
 
+/// Evaluates a fixed, shell-owned script in `pageWorld` (used only for real `DataTransfer` file
+/// attach/drop/paste, `showOpenFilePicker` interception, and page-world HTML5 DnD—never agent code).
+pub fn eval_page_helper<R: Runtime>(view: &Webview<R>, script: String) -> Result<String, String> {
+    eval_in_world(view, script, true, Duration::from_secs(20))
+}
+
+/// Background counterpart of `eval_page_helper` for dedicated background Canvas webviews.
+pub(crate) fn eval_page_helper_background<R: Runtime>(view: &Webview<R>, script: String) -> Result<String, String> {
+    eval_in_world_inner(view, script, true, Duration::from_secs(20), false)
+}
+
 /// Reads buffered console messages and uncaught page errors from the initialization script's ring buffer.
 pub fn read_console<R: Runtime>(view: &Webview<R>) -> Result<String, String> {
     eval_in_world(view, READ_CONSOLE_SCRIPT.to_owned(), true, Duration::from_secs(5))
@@ -172,66 +214,93 @@ pub(crate) fn read_console_background<R: Runtime>(view: &Webview<R>) -> Result<S
     eval_in_world_inner(view, READ_CONSOLE_SCRIPT.to_owned(), true, Duration::from_secs(5), false)
 }
 
+unsafe fn encode_nsimage_png(image: *mut AnyObject) -> Result<Vec<u8>, String> {
+    let Some(bitmap_cls) = AnyClass::get(c"NSBitmapImageRep") else {
+        return Err("AppKit NSBitmapImageRep class unavailable.".into());
+    };
+    let Some(dict_cls) = AnyClass::get(c"NSDictionary") else {
+        return Err("Foundation NSDictionary class unavailable.".into());
+    };
+    let tiff: *mut AnyObject = msg_send![image, TIFFRepresentation];
+    if tiff.is_null() {
+        return Err("Could not encode screenshot image.".into());
+    }
+    let rep: *mut AnyObject = msg_send![bitmap_cls, imageRepWithData: tiff];
+    if rep.is_null() {
+        return Err("Could not create bitmap representation for screenshot.".into());
+    }
+    encode_bitmap_rep_png(rep, dict_cls)
+}
+
+unsafe fn encode_bitmap_rep_png(rep: *mut AnyObject, dict_cls: &AnyClass) -> Result<Vec<u8>, String> {
+    let empty: *mut AnyObject = msg_send![dict_cls, dictionary];
+    // NSBitmapImageFileTypePNG == 4
+    let png: *mut AnyObject = msg_send![rep, representationUsingType: 4usize, properties: empty];
+    if png.is_null() {
+        return Err("Could not encode PNG screenshot.".into());
+    }
+    let len: usize = msg_send![png, length];
+    let bytes: *const u8 = msg_send![png, bytes];
+    if bytes.is_null() || len == 0 || len > MAX_SNAPSHOT_BYTES {
+        return Err("Screenshot PNG size is invalid.".into());
+    }
+    Ok(std::slice::from_raw_parts(bytes, len).to_vec())
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SnapshotRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
 fn snapshot_png_inner<R: Runtime>(
     view: &Webview<R>,
     expected: String,
+    rect: Option<SnapshotRect>,
     require_foreground: bool,
 ) -> Result<Vec<u8>, String> {
     let (tx, rx) = mpsc::channel();
     let held = view.clone();
     view.with_webview(move |platform| {
-        let Some(bitmap_cls) = AnyClass::get(c"NSBitmapImageRep") else {
-            let _ = tx.send(Err("AppKit NSBitmapImageRep class unavailable.".into()));
-            return;
-        };
-        let Some(dict_cls) = AnyClass::get(c"NSDictionary") else {
-            let _ = tx.send(Err("Foundation NSDictionary class unavailable.".into()));
-            return;
-        };
         // SAFETY: with_webview executes on the main AppKit thread while `wk` is alive.
         unsafe {
-            let wk = &*platform.inner().cast::<AnyObject>();
+            let wk = target_wk(held.label(), &platform);
             if (require_foreground && !ready(&held)) || !at_url(wk, &expected) {
                 let _ = tx.send(Err("The canvas page changed.".into()));
                 return;
             }
+            let config: Option<Retained<AnyObject>> = rect.and_then(|r| {
+                let cls = AnyClass::get(c"WKSnapshotConfiguration")?;
+                let cfg: Option<Retained<AnyObject>> = msg_send![cls, new];
+                let cfg = cfg?;
+                let zoom: f64 = msg_send![wk, pageZoom];
+                let scale = if zoom.is_finite() && zoom > 0.0 { zoom } else { 1.0 };
+                let ns_rect = NSRect::new(
+                    NSPoint::new((r.x * scale).max(0.0), (r.y * scale).max(0.0)),
+                    NSSize::new((r.width * scale).max(1.0), (r.height * scale).max(1.0)),
+                );
+                let _: () = msg_send![&*cfg, setRect: ns_rect];
+                Some(cfg)
+            });
             let completion = RcBlock::new(move |image: *mut AnyObject, error: *mut NSError| {
-                // SAFETY: `image` and `error` are valid for this completion block on the main thread.
                 let outcome = if !error.is_null() {
                     Err((*error).localizedDescription().to_string())
                 } else if image.is_null() {
                     Err("WebKit returned no screenshot image.".into())
                 } else {
-                    let tiff: *mut AnyObject = msg_send![image, TIFFRepresentation];
-                    if tiff.is_null() {
-                        Err("Could not encode screenshot image.".into())
-                    } else {
-                        let rep: *mut AnyObject = msg_send![bitmap_cls, imageRepWithData: tiff];
-                        if rep.is_null() {
-                            Err("Could not create bitmap representation for screenshot.".into())
-                        } else {
-                            let empty: *mut AnyObject = msg_send![dict_cls, dictionary];
-                            // NSBitmapImageFileTypePNG == 4
-                            let png: *mut AnyObject = msg_send![rep, representationUsingType: 4usize, properties: empty];
-                            if png.is_null() {
-                                Err("Could not encode PNG screenshot.".into())
-                            } else {
-                                let len: usize = msg_send![png, length];
-                                let bytes: *const u8 = msg_send![png, bytes];
-                                if bytes.is_null() || len == 0 || len > MAX_SNAPSHOT_BYTES {
-                                    Err("Screenshot PNG size is invalid.".into())
-                                } else {
-                                    Ok(std::slice::from_raw_parts(bytes, len).to_vec())
-                                }
-                            }
-                        }
-                    }
+                    encode_nsimage_png(image)
                 };
                 let _ = tx.send(outcome);
             });
+            let cfg_ptr = config
+                .as_ref()
+                .map(|c| Retained::as_ptr(c) as *mut AnyObject)
+                .unwrap_or(ptr::null_mut());
             let _: () = msg_send![
                 wk,
-                takeSnapshotWithConfiguration: ptr::null_mut::<AnyObject>(),
+                takeSnapshotWithConfiguration: cfg_ptr,
                 completionHandler: &*completion
             ];
         }
@@ -241,14 +310,329 @@ fn snapshot_png_inner<R: Runtime>(
         .map_err(|_| "WebKit did not finish capturing the screenshot.".to_owned())?
 }
 
-/// Captures a PNG screenshot of the live WKWebView via Apple's native snapshot API.
+/// Captures a PNG screenshot of the live WKWebView (full viewport or element rect) via Apple's native snapshot API.
 pub fn snapshot_png<R: Runtime>(view: &Webview<R>, expected: String) -> Result<Vec<u8>, String> {
-    snapshot_png_inner(view, expected, true)
+    snapshot_png_inner(view, expected, None, true)
+}
+
+/// Captures an element-clipped PNG screenshot of the visible WKWebView.
+pub fn snapshot_png_rect<R: Runtime>(
+    view: &Webview<R>,
+    expected: String,
+    rect: SnapshotRect,
+) -> Result<Vec<u8>, String> {
+    snapshot_png_inner(view, expected, Some(rect), true)
 }
 
 /// Captures a PNG screenshot of a dedicated background or routine WKWebView via Apple's native snapshot API.
 pub(crate) fn snapshot_png_background<R: Runtime>(view: &Webview<R>, expected: String) -> Result<Vec<u8>, String> {
-    snapshot_png_inner(view, expected, false)
+    snapshot_png_inner(view, expected, None, false)
+}
+
+/// Captures an element-clipped PNG screenshot of a dedicated background WKWebView.
+pub(crate) fn snapshot_png_rect_background<R: Runtime>(
+    view: &Webview<R>,
+    expected: String,
+    rect: SnapshotRect,
+) -> Result<Vec<u8>, String> {
+    snapshot_png_inner(view, expected, Some(rect), false)
+}
+
+/// Stitches vertically scrolled viewport PNG tiles (`(scroll_y, tile_png_bytes)`) into one seamless PNG.
+pub fn stitch_vertical_pngs<R: Runtime>(
+    view: &Webview<R>,
+    viewport_width: f64,
+    viewport_height: f64,
+    total_height: f64,
+    tiles: Vec<(f64, Vec<u8>)>,
+) -> Result<Vec<u8>, String> {
+    if tiles.is_empty() {
+        return Err("No screenshot tiles to stitch.".into());
+    }
+    if tiles.len() == 1 {
+        return Ok(tiles.into_iter().next().unwrap().1);
+    }
+    let (tx, rx) = mpsc::channel();
+    view.with_webview(move |_| {
+        let outcome = (|| unsafe {
+            let ns_data_cls = AnyClass::get(c"NSData").ok_or("NSData unavailable.")?;
+            let ns_image_cls = AnyClass::get(c"NSImage").ok_or("NSImage unavailable.")?;
+            let bitmap_cls = AnyClass::get(c"NSBitmapImageRep").ok_or("NSBitmapImageRep unavailable.")?;
+            let ctx_cls = AnyClass::get(c"NSGraphicsContext").ok_or("NSGraphicsContext unavailable.")?;
+            let dict_cls = AnyClass::get(c"NSDictionary").ok_or("NSDictionary unavailable.")?;
+
+            // Measure backing pixel scale from the first tile.
+            let first_bytes = &tiles[0].1;
+            let first_data: *mut AnyObject = msg_send![
+                ns_data_cls,
+                dataWithBytes: first_bytes.as_ptr(),
+                length: first_bytes.len()
+            ];
+            let first_rep: *mut AnyObject = msg_send![bitmap_cls, imageRepWithData: first_data];
+            if first_rep.is_null() {
+                return Err("Could not decode first screenshot tile.".into());
+            }
+            let tile_px_w: isize = msg_send![first_rep, pixelsWide];
+            let tile_px_h: isize = msg_send![first_rep, pixelsHigh];
+            if tile_px_w <= 0 || tile_px_h <= 0 {
+                return Err("Invalid tile pixel dimensions.".into());
+            }
+            let scale = (tile_px_w as f64 / viewport_width.max(1.0)).clamp(1.0, 3.0);
+            let clamped_h = total_height.clamp(viewport_height, MAX_FULL_PAGE_HEIGHT);
+            let out_px_w = tile_px_w;
+            let out_px_h = ((clamped_h * scale).round() as isize).max(tile_px_h);
+
+            let color_space = NSString::from_str("NSCalibratedRGBColorSpace");
+            let alloc_rep: Allocated<AnyObject> = msg_send![bitmap_cls, alloc];
+            let out_rep: Option<Retained<AnyObject>> = msg_send![
+                alloc_rep,
+                initWithBitmapDataPlanes: ptr::null_mut::<*mut u8>(),
+                pixelsWide: out_px_w,
+                pixelsHigh: out_px_h,
+                bitsPerSample: 8isize,
+                samplesPerPixel: 4isize,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: &*color_space,
+                bytesPerRow: 0isize,
+                bitsPerPixel: 0isize
+            ];
+            let out_rep = out_rep.ok_or("Could not allocate full-page bitmap.")?;
+            let logical_w = viewport_width.max(1.0);
+            let _: () = msg_send![&*out_rep, setSize: NSSize::new(logical_w, clamped_h)];
+
+            let ctx: *mut AnyObject = msg_send![ctx_cls, graphicsContextWithBitmapImageRep: &*out_rep];
+            if ctx.is_null() {
+                return Err("Could not create graphics context for full-page screenshot.".into());
+            }
+            let _: () = msg_send![ctx_cls, saveGraphicsState];
+            let _: () = msg_send![ctx_cls, setCurrentContext: ctx];
+
+            for (scroll_y, bytes) in &tiles {
+                let data: *mut AnyObject = msg_send![
+                    ns_data_cls,
+                    dataWithBytes: bytes.as_ptr(),
+                    length: bytes.len()
+                ];
+                let alloc_img: Allocated<AnyObject> = msg_send![ns_image_cls, alloc];
+                let img: Option<Retained<AnyObject>> = msg_send![alloc_img, initWithData: data];
+                if let Some(img) = img {
+                    let _: () = msg_send![&*img, setSize: NSSize::new(logical_w, viewport_height)];
+                    let dest_y = (clamped_h - (*scroll_y + viewport_height)).max(0.0);
+                    let dest_rect = NSRect::new(
+                        NSPoint::new(0.0, dest_y),
+                        NSSize::new(logical_w, viewport_height),
+                    );
+                    let src_rect = NSRect::new(
+                        NSPoint::new(0.0, 0.0),
+                        NSSize::new(logical_w, viewport_height),
+                    );
+                    // NSCompositingOperationCopy == 1
+                    let _: () = msg_send![
+                        &*img,
+                        drawInRect: dest_rect,
+                        fromRect: src_rect,
+                        operation: 1usize,
+                        fraction: 1.0f64
+                    ];
+                }
+            }
+
+            let _: () = msg_send![ctx_cls, restoreGraphicsState];
+            encode_bitmap_rep_png(Retained::as_ptr(&out_rep) as *mut AnyObject, dict_cls)
+        })();
+        let _ = tx.send(outcome);
+    })
+    .map_err(text)?;
+    rx.recv_timeout(Duration::from_secs(15))
+        .map_err(|_| "Timed out stitching full-page screenshot.".to_owned())?
+}
+
+/// Exports the active page as a multi-page PDF via WebKit's native `createPDFWithConfiguration:`.
+fn create_pdf_inner<R: Runtime>(
+    view: &Webview<R>,
+    expected: String,
+    require_foreground: bool,
+) -> Result<Vec<u8>, String> {
+    let (tx, rx) = mpsc::channel();
+    let held = view.clone();
+    view.with_webview(move |platform| {
+        unsafe {
+            let wk = target_wk(held.label(), &platform);
+            if (require_foreground && !ready(&held)) || !at_url(wk, &expected) {
+                let _ = tx.send(Err("The canvas page changed.".into()));
+                return;
+            }
+            let completion = RcBlock::new(move |data: *mut AnyObject, error: *mut NSError| {
+                let outcome = if !error.is_null() {
+                    Err((*error).localizedDescription().to_string())
+                } else if data.is_null() {
+                    Err("WebKit returned no PDF data.".into())
+                } else {
+                    let len: usize = msg_send![data, length];
+                    let bytes: *const u8 = msg_send![data, bytes];
+                    if bytes.is_null() || len == 0 || len > MAX_PDF_BYTES {
+                        Err("Exported PDF size is invalid.".into())
+                    } else {
+                        Ok(std::slice::from_raw_parts(bytes, len).to_vec())
+                    }
+                };
+                let _ = tx.send(outcome);
+            });
+            let _: () = msg_send![
+                wk,
+                createPDFWithConfiguration: ptr::null_mut::<AnyObject>(),
+                completionHandler: &*completion
+            ];
+        }
+    })
+    .map_err(text)?;
+    rx.recv_timeout(Duration::from_secs(20))
+        .map_err(|_| "WebKit did not finish exporting the PDF.".to_owned())?
+}
+
+pub fn create_pdf<R: Runtime>(view: &Webview<R>, expected: String) -> Result<Vec<u8>, String> {
+    create_pdf_inner(view, expected, true)
+}
+
+pub(crate) fn create_pdf_background<R: Runtime>(view: &Webview<R>, expected: String) -> Result<Vec<u8>, String> {
+    create_pdf_inner(view, expected, false)
+}
+
+/// Computes the next zoom factor from an optional action (`in`/`out`/`reset`/`status`) or explicit level.
+pub fn compute_zoom(current: f64, action: Option<&str>, level: Option<f64>) -> Result<f64, String> {
+    let base = if current.is_finite() && current > 0.0 {
+        current
+    } else {
+        1.0
+    };
+    if let Some(target) = level {
+        if !target.is_finite() || !(MIN_ZOOM..=MAX_ZOOM).contains(&target) {
+            return Err(format!("Zoom level must be between {MIN_ZOOM} and {MAX_ZOOM}."));
+        }
+        return Ok((target * 100.0).round() / 100.0);
+    }
+    match action.map(str::to_ascii_lowercase).as_deref() {
+        None | Some("status") => Ok((base * 100.0).round() / 100.0),
+        Some("reset") => Ok(1.0),
+        Some("in") => Ok((((base + 0.1).min(MAX_ZOOM)) * 100.0).round() / 100.0),
+        Some("out") => Ok((((base - 0.1).max(MIN_ZOOM)) * 100.0).round() / 100.0),
+        Some(other) => Err(format!(
+            "Unknown zoom action {other:?}. Use in, out, reset, status, or a level ({MIN_ZOOM}..{MAX_ZOOM})."
+        )),
+    }
+}
+
+fn page_zoom_inner<R: Runtime>(
+    view: &Webview<R>,
+    action: Option<String>,
+    level: Option<f64>,
+    require_foreground: bool,
+) -> Result<f64, String> {
+    let (tx, rx) = mpsc::channel();
+    let held = view.clone();
+    view.with_webview(move |platform| {
+        let outcome = (|| unsafe {
+            if require_foreground && !ready(&held) {
+                return Err("The visible canvas changed.".into());
+            }
+            let wk = target_wk(held.label(), &platform);
+            let current: f64 = msg_send![wk, pageZoom];
+            let next = compute_zoom(current, action.as_deref(), level)?;
+            if action.as_deref() != Some("status") && (action.is_some() || level.is_some()) {
+                let _: () = msg_send![wk, setPageZoom: next];
+            }
+            Ok(next)
+        })();
+        let _ = tx.send(outcome);
+    })
+    .map_err(text)?;
+    rx.recv_timeout(Duration::from_secs(3))
+        .map_err(|_| "WebKit did not confirm page zoom.".to_owned())?
+}
+
+pub fn page_zoom<R: Runtime>(
+    view: &Webview<R>,
+    action: Option<String>,
+    level: Option<f64>,
+) -> Result<f64, String> {
+    page_zoom_inner(view, action, level, true)
+}
+
+pub(crate) fn page_zoom_background<R: Runtime>(
+    view: &Webview<R>,
+    action: Option<String>,
+    level: Option<f64>,
+) -> Result<f64, String> {
+    page_zoom_inner(view, action, level, false)
+}
+
+/// Runs WebKit's native `findString:withConfiguration:completionHandler:` to highlight and scroll to a match.
+fn find_native_inner<R: Runtime>(
+    view: &Webview<R>,
+    query: String,
+    backwards: bool,
+    case_sensitive: bool,
+    require_foreground: bool,
+) -> Result<bool, String> {
+    let (tx, rx) = mpsc::channel();
+    let held = view.clone();
+    view.with_webview(move |platform| {
+        unsafe {
+            if require_foreground && !ready(&held) {
+                let _ = tx.send(Err("The visible canvas changed.".into()));
+                return;
+            }
+            let wk = target_wk(held.label(), &platform);
+            let Some(cfg_cls) = AnyClass::get(c"WKFindConfiguration") else {
+                let _ = tx.send(Ok(false));
+                return;
+            };
+            let cfg: Option<Retained<AnyObject>> = msg_send![cfg_cls, new];
+            let Some(cfg) = cfg else {
+                let _ = tx.send(Ok(false));
+                return;
+            };
+            let _: () = msg_send![&*cfg, setBackwards: backwards];
+            let _: () = msg_send![&*cfg, setCaseSensitive: case_sensitive];
+            let _: () = msg_send![&*cfg, setWraps: true];
+            let completion = RcBlock::new(move |result: *mut AnyObject| {
+                let found = if result.is_null() {
+                    false
+                } else {
+                    msg_send![result, matchFound]
+                };
+                let _ = tx.send(Ok(found));
+            });
+            let _: () = msg_send![
+                wk,
+                findString: &*NSString::from_str(&query),
+                withConfiguration: &*cfg,
+                completionHandler: &*completion
+            ];
+        }
+    })
+    .map_err(text)?;
+    rx.recv_timeout(Duration::from_secs(5))
+        .map_err(|_| "WebKit did not confirm find-in-page.".to_owned())?
+}
+
+pub fn find_native<R: Runtime>(
+    view: &Webview<R>,
+    query: String,
+    backwards: bool,
+    case_sensitive: bool,
+) -> Result<bool, String> {
+    find_native_inner(view, query, backwards, case_sensitive, true)
+}
+
+pub(crate) fn find_native_background<R: Runtime>(
+    view: &Webview<R>,
+    query: String,
+    backwards: bool,
+    case_sensitive: bool,
+) -> Result<bool, String> {
+    find_native_inner(view, query, backwards, case_sensitive, false)
 }
 
 // Only send input to this webview, never to the OS event queue, a file picker, or an unrelated window.
@@ -342,12 +726,13 @@ unsafe fn send_mouse(
     hit: *mut AnyObject,
     spec: MouseEventSpec,
 ) -> Result<(), String> {
+    let timestamp = system_uptime();
     let event: *mut AnyObject = msg_send![
         ns_event_cls,
         mouseEventWithType: spec.kind,
         location: spec.location,
         modifierFlags: spec.modifiers,
-        timestamp: 0.0f64,
+        timestamp: timestamp,
         windowNumber: spec.window_number,
         context: ptr::null_mut::<AnyObject>(),
         eventNumber: 0isize,
@@ -405,7 +790,7 @@ pub fn pointer<R: Runtime>(
             let Some(ns_event_cls) = AnyClass::get(c"NSEvent") else {
                 return Err("AppKit NSEvent class unavailable.".into());
             };
-            let wk = &*platform.inner().cast::<AnyObject>();
+            let wk = target_wk(held.label(), &platform);
             if !ready(&held) || !at_url(wk, &expected) {
                 return Err("The canvas page changed.".into());
             }
@@ -456,30 +841,24 @@ pub fn pointer<R: Runtime>(
         .map_err(|_| "The canvas did not confirm the pointer event.".to_string())?
 }
 
-/// Native macOS mouse drag inside WKWebView: mouseMoved -> mouseDown -> mouseDragged steps -> mouseUp.
-pub fn drag_native<R: Runtime>(
+fn dispatch_drag_phase<R: Runtime>(
     view: &Webview<R>,
-    start: [f64; 2],
-    end: [f64; 2],
-    expected: String,
-) -> Result<String, String> {
-    if ![start[0], start[1], end[0], end[1]]
-        .iter()
-        .all(|v| (0.0..=1.0).contains(v))
-    {
-        return Err("Drag coordinates are outside the canvas.".into());
-    }
+    nx: f64,
+    ny: f64,
+    expected: &str,
+    phase: u8,
+) -> Result<(), String> {
     let held = view.clone();
+    let expected = expected.to_owned();
     let (tx, rx) = mpsc::channel();
     view.with_webview(move |platform| {
         let _synthetic = super::focus_guard::SyntheticInputGuard::new();
-        // SAFETY: Runs on the main AppKit thread; targets only this WKWebView and its descendants.
         let result = (|| unsafe {
             let Some(ns_event_cls) = AnyClass::get(c"NSEvent") else {
                 return Err("AppKit NSEvent class unavailable.".into());
             };
-            let wk = &*platform.inner().cast::<AnyObject>();
-            if !ready(&held) || !at_url(wk, &expected) {
+            let wk = target_wk(held.label(), &platform);
+            if phase == 0 && (!ready(&held) || !at_url(wk, &expected)) {
                 return Err("The canvas page changed.".into());
             }
             let win: *mut AnyObject = msg_send![wk, window];
@@ -487,27 +866,70 @@ pub fn drag_native<R: Runtime>(
                 return Err("The canvas is closed.".into());
             }
             let number: isize = msg_send![win, windowNumber];
-            let (start_loc, hit) = normalized_to_window_and_hit(wk, start[0], start[1])?;
-            send_mouse(ns_event_cls, hit, MouseEventSpec { kind: 5, location: start_loc, modifiers: 0, window_number: number, click_count: 0, pressure: 0.0 })?;
-            send_mouse(ns_event_cls, hit, MouseEventSpec { kind: 1, location: start_loc, modifiers: 0, window_number: number, click_count: 1, pressure: 1.0 })?;
-            const STEPS: usize = 10;
-            for step in 1..=STEPS {
-                let t = step as f64 / STEPS as f64;
-                let nx = start[0] + (end[0] - start[0]) * t;
-                let ny = start[1] + (end[1] - start[1]) * t;
-                if let Ok((loc, _)) = normalized_to_window_and_hit(wk, nx, ny) {
+            let (loc, hit) = normalized_to_window_and_hit(wk, nx, ny)?;
+            match phase {
+                0 => {
+                    send_mouse(ns_event_cls, hit, MouseEventSpec { kind: 5, location: loc, modifiers: 0, window_number: number, click_count: 0, pressure: 0.0 })?;
+                    send_mouse(ns_event_cls, hit, MouseEventSpec { kind: 1, location: loc, modifiers: 0, window_number: number, click_count: 1, pressure: 1.0 })?;
+                }
+                1 => {
                     send_mouse(ns_event_cls, hit, MouseEventSpec { kind: 6, location: loc, modifiers: 0, window_number: number, click_count: 0, pressure: 1.0 })?;
                 }
+                _ => {
+                    send_mouse(ns_event_cls, hit, MouseEventSpec { kind: 2, location: loc, modifiers: 0, window_number: number, click_count: 1, pressure: 0.0 })?;
+                }
             }
-            let (end_loc, _) = normalized_to_window_and_hit(wk, end[0], end[1])?;
-            send_mouse(ns_event_cls, hit, MouseEventSpec { kind: 2, location: end_loc, modifiers: 0, window_number: number, click_count: 1, pressure: 0.0 })?;
-            Ok("Dragged in the canvas. Read the page to verify the result.".into())
+            Ok(())
         })();
         let _ = tx.send(result);
     })
     .map_err(text)?;
-    rx.recv_timeout(Duration::from_secs(8))
-        .map_err(|_| "The canvas did not confirm the drag.".to_string())?
+    rx.recv_timeout(Duration::from_secs(5))
+        .map_err(|_| "The canvas did not confirm the drag step.".to_string())?
+}
+
+/// Paced native macOS mouse drag inside WKWebView: dispatches `mouseMoved` -> `mouseDown` ->
+/// `steps` interpolated `mouseDragged` events with advancing timestamps and real ~16ms frame
+/// intervals between steps so rAF, gesture thresholds, sliders, canvas editors, and sortable lists
+/// process every drag frame -> `mouseUp` (always released once `mouseDown` fired).
+pub fn drag_native<R: Runtime>(
+    view: &Webview<R>,
+    start: [f64; 2],
+    end: [f64; 2],
+    expected: String,
+    steps: usize,
+) -> Result<String, String> {
+    if ![start[0], start[1], end[0], end[1]]
+        .iter()
+        .all(|v| (0.0..=1.0).contains(v))
+    {
+        return Err("Drag coordinates are outside the canvas.".into());
+    }
+    let step_count = steps.clamp(2, 60);
+    let step_delay = Duration::from_millis(if step_count <= 20 { 16 } else { 10 });
+
+    dispatch_drag_phase(view, start[0], start[1], &expected, 0)?;
+    std::thread::sleep(Duration::from_millis(24));
+
+    let mut step_err: Option<String> = None;
+    for step in 1..=step_count {
+        let t = step as f64 / step_count as f64;
+        let nx = start[0] + (end[0] - start[0]) * t;
+        let ny = start[1] + (end[1] - start[1]) * t;
+        if let Err(err) = dispatch_drag_phase(view, nx, ny, &expected, 1) {
+            step_err = Some(err);
+            break;
+        }
+        std::thread::sleep(step_delay);
+    }
+
+    // Always send mouseUp once mouseDown succeeded so WebKit never stays stuck in a pressed state.
+    let up_res = dispatch_drag_phase(view, end[0], end[1], &expected, 2);
+    if let Some(err) = step_err {
+        return Err(err);
+    }
+    up_res?;
+    Ok("Dragged in the canvas. Read the page to verify the result.".into())
 }
 
 #[derive(Clone)]
@@ -662,7 +1084,7 @@ fn dispatch_keys_phase<R: Runtime>(
             let Some(ns_event_cls) = AnyClass::get(c"NSEvent") else {
                 return Err("AppKit NSEvent class unavailable.".into());
             };
-            let wk = &*platform.inner().cast::<AnyObject>();
+            let wk = target_wk(held.label(), &platform);
             if let Some(early) = key_phase_transition(down, ready(&held), at_url(wk, &expected))? {
                 return Ok(early);
             }
@@ -682,13 +1104,14 @@ fn dispatch_keys_phase<R: Runtime>(
                 }
             }
             let number: isize = msg_send![win, windowNumber];
+            let timestamp = system_uptime();
             for key in &batch {
                 let event: *mut AnyObject = msg_send![
                     ns_event_cls,
                     keyEventWithType: kind,
                     location: NSPoint::new(0., 0.),
                     modifierFlags: key.flags,
-                    timestamp: 0.0f64,
+                    timestamp: timestamp,
                     windowNumber: number,
                     context: ptr::null_mut::<AnyObject>(),
                     characters: &*NSString::from_str(&key.chars),
@@ -817,5 +1240,18 @@ mod tests {
             key_phase_transition(false, false, true),
             Ok(Some(KeyPhaseOutcome::Navigated))
         );
+    }
+
+    #[test]
+    fn zoom_computation_clamps_bounds_and_supports_steps() {
+        assert_eq!(compute_zoom(1.0, Some("in"), None).unwrap(), 1.1);
+        assert_eq!(compute_zoom(1.0, Some("out"), None).unwrap(), 0.9);
+        assert_eq!(compute_zoom(1.5, Some("reset"), None).unwrap(), 1.0);
+        assert_eq!(compute_zoom(1.25, Some("status"), None).unwrap(), 1.25);
+        assert_eq!(compute_zoom(1.0, None, Some(2.0)).unwrap(), 2.0);
+        assert_eq!(compute_zoom(3.0, Some("in"), None).unwrap(), MAX_ZOOM);
+        assert_eq!(compute_zoom(0.25, Some("out"), None).unwrap(), MIN_ZOOM);
+        assert!(compute_zoom(1.0, None, Some(5.0)).is_err());
+        assert!(compute_zoom(1.0, Some("bogus"), None).is_err());
     }
 }

@@ -506,6 +506,8 @@ pub fn run() {
             browser::browser_reload,
             browser::browser_shown,
             browser::browser_close,
+            browser::browser_zoom,
+            browser::browser_find,
             notices::notice_permission,
             notices::notice_send,
             host_file::host_address,

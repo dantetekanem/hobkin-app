@@ -1091,3 +1091,293 @@ test('non-modal dialog under visibility:hidden wrapper is hoisted ahead of large
   assert.match(treeOut, /button "Continue Verification"/)
   assert.doesNotMatch(treeOut, /Hidden wrapper secret/)
 })
+
+test('check/uncheck, multi-select, upload resolution, drag planning, screenshot geometry, and find-in-page work cleanly', () => {
+  const page = fixture()
+  const multiSelect = page.field('Tags', 'select', '', {
+    multiple: true,
+    options: [
+      { value: 'red', label: 'Red', index: 0, selected: false, disabled: false, closest: () => null },
+      { value: 'blue', label: 'Blue', index: 1, selected: false, disabled: false, closest: () => null },
+      { value: 'green', label: 'Green', index: 2, selected: true, disabled: false, closest: () => null },
+    ],
+  })
+  const radio = page.field('Express', 'input', 'radio', { checked: true })
+  const hiddenFile = page.field('Resume File', 'input', 'file', {
+    multiple: true,
+    style: { display: 'none' },
+    getClientRects: () => [],
+    setAttribute(k: string, v: string) { (this.attrs as Record<string, string>)[k] = v },
+    attrs: { 'aria-label': 'Resume File', id: 'resume-input' },
+  })
+  const uploadBtn = page.field('Upload Resume', 'button')
+  const slider = page.field('Volume', 'input', 'range')
+  page.scopes.set('#rich', {
+    querySelectorAll: (q: string) => (q === '*' ? [] : q === 'input[type=file]' ? [hiddenFile] : [multiSelect, radio, uploadBtn, slider]),
+  })
+
+  // check / uncheck idempotency + radio uncheck refusal
+  page.run({ do: 'read' })
+  const alreadyChecked = JSON.parse(page.run({ do: 'check', on: 'Agree' }) as string)
+  assert.equal(alreadyChecked.already, true)
+  const uncheckPlan = JSON.parse(page.run({ do: 'uncheck', on: 'Agree' }) as string)
+  assert.equal(uncheckPlan.already, false)
+  assert.deepEqual(uncheckPlan.point, [0.35, 0.2])
+
+  // Read scoped region containing multi-select, radio, upload button, and range slider
+  const richRead = page.run({ do: 'read', within: '#rich' }) as string
+  const expressRef = richRead.match(/(e\d+) radio "Express"/)?.[1]
+  const tagsRef = richRead.match(/(e\d+) combobox "Tags"/)?.[1]
+  const uploadBtnRef = richRead.match(/(e\d+) button "Upload Resume"/)?.[1]
+  assert.ok(expressRef, richRead)
+  assert.ok(tagsRef, richRead)
+  assert.ok(uploadBtnRef, richRead)
+  assert.throws(() => page.run({ do: 'uncheck', on: expressRef }), /Radio buttons/)
+  assert.equal(page.run({ do: 'select', on: tagsRef, options: ['Red', 'Blue'] }), 'Selected 2 options.')
+  assert.deepEqual(
+    (multiSelect.options as unknown as Array<{ selected: boolean }>).map((o) => o.selected),
+    [true, true, false],
+  )
+  const uploadBtnPlan = JSON.parse(page.run({ do: '__upload_resolve', on: uploadBtnRef, token: 'tok-btn' }) as string)
+  assert.equal(uploadBtnPlan.kind, 'button')
+  assert.deepEqual(uploadBtnPlan.point, [0.35, 0.2])
+
+  // Multi-select rejected on single <select>
+  page.run({ do: 'read' })
+  assert.throws(() => page.run({ do: 'select', on: 'Status', options: ['Ready', 'Done'] }), /multiple/)
+
+  // Drag planning chooses html5 for draggable elements and native for offset/non-draggable drags
+  const html5Plan = JSON.parse(page.run({
+    do: 'drag', on: 'Card', to: 'Done',
+  }) ? page.run({
+    do: '__drag_plan', on: 'Card', to: 'Done', position: 'bottom', mode: 'auto', fromToken: 't1', toToken: 't2',
+  }) as string : '{}')
+  assert.equal(html5Plan.mode, 'html5')
+  assert.equal(html5Plan.steps, 14)
+  assert.ok(html5Plan.endPx[1] > html5Plan.startPx[1], 'bottom drop position targets lower edge')
+
+  const offsetPlan = JSON.parse(page.run({
+    do: '__drag_plan', on: 'Title', dx: 40, dy: 10, steps: 20, mode: 'auto',
+  }) as string)
+  assert.equal(offsetPlan.mode, 'native')
+  assert.equal(offsetPlan.steps, 20)
+  assert.equal(offsetPlan.endPx[0], offsetPlan.startPx[0] + 40)
+
+  // Screenshot geometry and find-in-page counter
+  const elemRect = JSON.parse(page.run({ do: '__element_rect', on: 'Title' }) as string)
+  assert.deepEqual(elemRect, { x: 10, y: 10, width: 50, height: 20 })
+  const metrics = JSON.parse(page.run({ do: '__screenshot_metrics' }) as string)
+  assert.equal(metrics.vw, 100)
+  assert.equal(metrics.vh, 100)
+  assert.equal(metrics.scrollHeight, 500)
+  const found = JSON.parse(page.run({ do: '__find_count', text: 'form' }) as string)
+  assert.equal(found.count, 1)
+  const foundSensitive = JSON.parse(page.run({ do: '__find_count', text: 'form', caseSensitive: true }) as string)
+  assert.equal(foundSensitive.count, 0)
+  const cleared = JSON.parse(page.run({ do: '__find_count', clear: true }) as string)
+  assert.equal(cleared.cleared, true)
+})
+
+test('page_transfer.js attaches files, intercepts detached file inputs and showOpenFilePicker, drops files, pastes, and runs page-world HTML5 drag', async () => {
+  const transferSource = readFileSync(new URL('../../../src-tauri/src/browser/page_transfer.js', import.meta.url), 'utf8')
+  const url = 'https://example.org/upload'
+  const events: Array<{ target: string; type: string; files?: string[]; text?: string }> = []
+
+  class FakeFile {
+    name: string
+    type: string
+    lastModified: number
+    size: number
+    webkitRelativePath = ''
+    constructor(parts: Uint8Array[], name: string, opts: { type?: string; lastModified?: number } = {}) {
+      this.name = name
+      this.type = opts.type ?? ''
+      this.lastModified = opts.lastModified ?? 0
+      this.size = parts.reduce((sum, p) => sum + p.byteLength, 0)
+    }
+  }
+  class FakeDataTransfer {
+    private store: FakeFile[] = []
+    private textData = new Map<string, string>()
+    dropEffect = 'none'
+    effectAllowed = 'none'
+    items = { add: (file: FakeFile) => { this.store.push(file) } }
+    get files() { return this.store }
+    setData(type: string, val: string) { this.textData.set(type, val) }
+    getData(type: string) { return this.textData.get(type) ?? '' }
+  }
+  class FakeEvent {
+    type: string
+    dataTransfer?: FakeDataTransfer
+    clipboardData?: FakeDataTransfer
+    constructor(type: string, init: { dataTransfer?: FakeDataTransfer; clipboardData?: FakeDataTransfer } = {}) {
+      this.type = type
+      this.dataTransfer = init.dataTransfer
+      this.clipboardData = init.clipboardData
+    }
+  }
+  class FakeInput {
+    localName = 'input'
+    type = 'file'
+    multiple = true
+    files: FakeFile[] = []
+    attrs: Record<string, string> = {}
+    setAttribute(k: string, v: string) { this.attrs[k] = v }
+    removeAttribute(k: string) { delete this.attrs[k] }
+    hasAttribute(k: string) { return k in this.attrs }
+    dispatchEvent(evt: FakeEvent) {
+      events.push({ target: 'input', type: evt.type, files: this.files.map(f => f.name) })
+      return true
+    }
+    click() { events.push({ target: 'input', type: 'native-click' }) }
+  }
+
+  const fileInput = new FakeInput()
+  fileInput.setAttribute('data-hobkin-xfer', 'tok-input')
+  const dropZone = {
+    localName: 'div',
+    attrs: { 'data-hobkin-xfer': 'tok-drop' } as Record<string, string>,
+    removeAttribute(k: string) { delete this.attrs[k] },
+    getBoundingClientRect: () => ({ left: 20, top: 30, width: 100, height: 60 }),
+    dispatchEvent(evt: FakeEvent) {
+      events.push({ target: 'dropzone', type: evt.type, files: evt.dataTransfer?.files.map(f => f.name) })
+      return true
+    },
+  }
+  const editor = {
+    localName: 'textarea',
+    value: '',
+    readOnly: false,
+    disabled: false,
+    selectionStart: 0,
+    selectionEnd: 0,
+    attrs: { 'data-hobkin-xfer': 'tok-paste' } as Record<string, string>,
+    removeAttribute(k: string) { delete this.attrs[k] },
+    focus() {},
+    dispatchEvent(evt: FakeEvent) {
+      events.push({
+        target: 'editor',
+        type: evt.type,
+        files: evt.clipboardData?.files.map(f => f.name),
+        text: evt.clipboardData?.getData('text/plain'),
+      })
+      return true
+    },
+  }
+  const card = {
+    localName: 'div',
+    attrs: { 'data-hobkin-xfer': 'tok-from' } as Record<string, string>,
+    removeAttribute(k: string) { delete this.attrs[k] },
+    dispatchEvent(evt: FakeEvent) {
+      events.push({ target: 'card', type: evt.type })
+      return true
+    },
+  }
+  const col = {
+    localName: 'div',
+    attrs: { 'data-hobkin-xfer': 'tok-to' } as Record<string, string>,
+    removeAttribute(k: string) { delete this.attrs[k] },
+    dispatchEvent(evt: FakeEvent) {
+      events.push({ target: 'col', type: evt.type })
+      return true
+    },
+  }
+
+  const byToken: Record<string, unknown> = {
+    'tok-input': fileInput,
+    'tok-drop': dropZone,
+    'tok-paste': editor,
+    'tok-from': card,
+    'tok-to': col,
+  }
+  const win: Record<string, unknown> = {}
+  const ctx = {
+    window: win,
+    location: new URL(url),
+    atob: (b64: string) => Buffer.from(b64, 'base64').toString('binary'),
+    Uint8Array,
+    File: FakeFile,
+    DataTransfer: FakeDataTransfer,
+    Event: FakeEvent,
+    DragEvent: FakeEvent,
+    ClipboardEvent: FakeEvent,
+    MouseEvent: FakeEvent,
+    PointerEvent: FakeEvent,
+    HTMLInputElement: FakeInput,
+    HTMLTextAreaElement: class {},
+    setTimeout,
+    clearTimeout,
+    document: {
+      activeElement: editor,
+      body: col,
+      querySelector: (sel: string) => {
+        const m = /\[data-hobkin-xfer="([^"]+)"\]/.exec(sel)
+        return m ? (byToken[m[1]!] ?? null) : null
+      },
+      querySelectorAll: () => [],
+      elementFromPoint: () => col,
+      execCommand: (_cmd: string, _ui: boolean, text: string) => {
+        editor.value += text
+        return true
+      },
+    },
+  }
+  const runTransfer = runInNewContext(`(${transferSource})`, ctx)
+
+  const sampleFiles = [
+    { name: 'resume.pdf', relativePath: 'docs/resume.pdf', mime: 'application/pdf', size: 3, lastModifiedMs: 1000, base64: 'JVBE' },
+  ]
+
+  // 1. Direct attach_input populates input.files with webkitRelativePath and cleans token
+  const attachOut = JSON.parse(runTransfer({ op: 'attach_input', token: 'tok-input', files: sampleFiles }, url) as string)
+  assert.deepEqual(attachOut, { attached: 1, names: ['resume.pdf'] })
+  assert.equal(fileInput.files.length, 1)
+  assert.equal(fileInput.files[0]!.webkitRelativePath, 'docs/resume.pdf')
+  assert.equal('data-hobkin-xfer' in fileInput.attrs, false)
+
+  // 2. arm_picker intercepts detached JS-created input.click() and restores cleanly
+  runTransfer({ op: 'arm_picker', files: sampleFiles }, url)
+  const detached = new FakeInput()
+  detached.click()
+  assert.equal(detached.files.length, 1)
+  assert.equal(detached.files[0]!.name, 'resume.pdf')
+  const disarmAfterClick = JSON.parse(runTransfer({ op: 'disarm_picker' }, url) as string)
+  assert.deepEqual(disarmAfterClick, { consumed: 1, names: ['resume.pdf'] })
+
+  // 3. arm_picker intercepts window.showOpenFilePicker() and reports consumption on disarm
+  runTransfer({ op: 'arm_picker', files: sampleFiles }, url)
+  const handles = await (win.showOpenFilePicker as (opts?: { multiple?: boolean }) => Promise<Array<{ name: string; getFile(): Promise<FakeFile> }>>)({ multiple: true })
+  assert.equal(handles.length, 1)
+  assert.equal((await handles[0]!.getFile()).name, 'resume.pdf')
+  const disarmAfterFsApi = JSON.parse(runTransfer({ op: 'disarm_picker' }, url) as string)
+  assert.deepEqual(disarmAfterFsApi, { consumed: 1, names: ['resume.pdf'] })
+
+  // 4. drop_files dispatches dragenter -> dragover -> drop with real File objects
+  events.length = 0
+  const dropOut = JSON.parse(runTransfer({ op: 'drop_files', token: 'tok-drop', x: 50, y: 50, files: sampleFiles }, url) as string)
+  assert.deepEqual(dropOut, { dropped: 1, names: ['resume.pdf'] })
+  assert.deepEqual(events.map(e => `${e.target}:${e.type}`), ['dropzone:dragenter', 'dropzone:dragover', 'dropzone:dragover', 'dropzone:drop'])
+  assert.deepEqual(events[3]!.files, ['resume.pdf'])
+
+  // 5. paste dispatches ClipboardEvent with text and inserts via execCommand
+  events.length = 0
+  const pasteOut = JSON.parse(runTransfer({ op: 'paste', token: 'tok-paste', text: 'hello paste', files: [] }, url) as string)
+  assert.equal(pasteOut.pastedText, true)
+  assert.equal(editor.value, 'hello paste')
+  assert.equal(events[0]!.text, 'hello paste')
+
+  // 6. html5_drag dispatches full dragstart -> drag -> dragenter -> dragover -> drop -> dragend sequence
+  events.length = 0
+  const dragRes = runTransfer({
+    op: 'html5_drag', fromToken: 'tok-from', toToken: 'tok-to',
+    startX: 10, startY: 10, endX: 80, endY: 60, steps: 3,
+  }, url) as string
+  assert.match(dragRes, /drag and drop/)
+  const dragTypes = events.map(e => `${e.target}:${e.type}`)
+  assert.ok(dragTypes.includes('card:dragstart'))
+  assert.ok(dragTypes.includes('card:drag'))
+  assert.ok(dragTypes.includes('col:dragenter'))
+  assert.ok(dragTypes.includes('col:dragover'))
+  assert.ok(dragTypes.includes('col:drop'))
+  assert.ok(dragTypes.includes('card:dragend'))
+})

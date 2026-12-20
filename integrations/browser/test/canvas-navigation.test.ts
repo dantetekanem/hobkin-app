@@ -37,6 +37,22 @@ test('interactive steps batch into a single canvas claim, without exposing typed
     { do: 'hover', on: 'Help' }, { do: 'scroll', by: 210, x: 50, y: 50 },
     { do: 'screenshot', annotate: true }, { do: 'console' }, { do: 'signin', item: 'GitHub', submit: true },
     { do: 'upload', on: 'Choose folder' },
+    { do: 'upload', on: 'Upload', files: ['/tmp/a.pdf'], directory: false },
+    { do: 'drop', on: 'Dropzone', files: ['/tmp/b.png'] },
+    { do: 'paste', on: 'Message', text: 'pasted' },
+    { do: 'check', on: 'Agree' },
+    { do: 'uncheck', on: 'Agree' },
+    { do: 'select', on: 'Tags', options: ['Red', 'Blue'] },
+    { do: 'drag', on: 'Slider', dx: 80, dy: 0, dragSteps: 12, mode: 'native' as const },
+    { do: 'drag', on: 'Draft', to: 'Ready', position: 'bottom' as const, mode: 'html5' as const },
+    { do: 'dialog', action: 'accept' as const, text: 'ok' },
+    { do: 'downloads', wait: true, timeoutMs: 5000 },
+    { do: 'screenshot', full: true },
+    { do: 'screenshot', on: 'e1' },
+    { do: 'pdf', path: '/tmp/out.pdf' },
+    { do: 'zoom', action: 'in' as const },
+    { do: 'find', text: 'hello', direction: 'next' as const, caseSensitive: true },
+    { do: 'pages', action: 'focus' as const, id: 'p1' },
   ]
   const pending = callTool(part, { steps, json: true })
   await new Promise(resolve => setImmediate(resolve))
@@ -116,4 +132,27 @@ test('canvas control clears on failed initial calls, ends when the turn finishes
   assert.equal(stateOf(part).controlling?.[0]?.owner, '0a1b2c3d')
   record.run = 'hobkin:0a1b2c3d:6'
   assert.equal(stateOf(part).controlling, undefined)
+})
+
+test('open accepts local file paths through context.openLocalFile while keeping url strictly http/https', async t => {
+  const openedFiles: { owner: string; filePath: string }[] = []
+  const { part } = await readyPart(t, {}, {
+    openLocalFile: (owner, filePath) => {
+      openedFiles.push({ owner, filePath })
+      return { url: 'http://127.0.0.1:41234/canvas-file/deadbeef/report.pdf', title: 'report.pdf' }
+    },
+  })
+
+  const ok = await callTool(part, { do: 'open', file: '/tmp/report.pdf' })
+  assert.equal(ok.failed, false, ok.text)
+  assert.match(ok.text, /report\.pdf/)
+  assert.deepEqual(openedFiles, [{ owner: 'main', filePath: '/tmp/report.pdf' }])
+
+  const relative = await callTool(part, { do: 'open', file: 'relative/report.pdf' })
+  assert.equal(relative.failed, true)
+  assert.match(relative.text, /absolute path/)
+
+  const both = await callTool(part, { do: 'open', url: 'https://example.org', file: '/tmp/report.pdf' })
+  assert.equal(both.failed, true)
+  assert.match(both.text, /either `url` or `file`/)
 })

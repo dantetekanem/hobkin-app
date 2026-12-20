@@ -22,12 +22,18 @@ use tauri::{AppHandle, Manager, Runtime, Url, Webview, WebviewUrl, WebviewWindow
 
 use super::navigation::{
     destination, evaluate_ready_state, format_console, interaction_script,
-    is_transient_read_navigation_error, raw_script, save_screenshot_png, sleep_ms, Action,
-    BatchStepResult, ReadyDecision, MAX_BATCH_ACTIONS, MAX_WAIT_MS,
+    is_transient_read_navigation_error, raw_script, run_downloads, save_screenshot_png, sleep_ms,
+    Action, BatchStepResult, ReadyDecision, MAX_BATCH_ACTIONS, MAX_WAIT_MS,
+};
+#[cfg(target_os = "macos")]
+use super::navigation::{
+    DropFilesArgs, run_dialog, run_drag, run_drop_files, run_find, run_pages, run_paste, run_pdf, run_screenshot,
+    run_upload_with_files,
 };
 use super::{
-    from_main, may_visit, page, read, step as step_history, text, valid_id, PendingNavigation,
-    Shown, CONSOLE_CAPTURE_SCRIPT, DATA_STORE, SAFARI_USER_AGENT,
+    download, from_main, may_visit, page, read, read_active, step as step_history, text,
+    ui_delegate, valid_id, PendingNavigation, Shown, CONSOLE_CAPTURE_SCRIPT, DATA_STORE,
+    SAFARI_USER_AGENT,
 };
 
 const BG_CANVAS_PREFIX: &str = "canvas-bg-";
@@ -314,6 +320,7 @@ fn create_canvas_window<R: Runtime>(
     match builder.build().map_err(text) {
         Ok(win) => {
             super::background_window::activate(&win, DEFAULT_WIDTH, DEFAULT_HEIGHT);
+            ui_delegate::install(win.as_ref(), true, true, app.config().build.dev_url.clone());
             Ok(win)
         }
         Err(err) => {
@@ -382,6 +389,7 @@ fn create_routine_window<R: Runtime>(
     match builder.build().map_err(text) {
         Ok(win) => {
             super::background_window::activate(&win, DEFAULT_WIDTH, DEFAULT_HEIGHT);
+            ui_delegate::install(win.as_ref(), true, true, app.config().build.dev_url.clone());
             Ok(win)
         }
         Err(err) => {
@@ -466,7 +474,12 @@ async fn ready_background<R: Runtime>(
         let mut empty_title_since: Option<(Instant, String)> = None;
         loop {
             let now = Instant::now();
-            let shown = match read(win_owned.as_ref()) {
+            let is_routine = allowed_origins.is_some();
+            let shown = match if is_routine {
+                read(win_owned.as_ref())
+            } else {
+                read_active(win_owned.as_ref())
+            } {
                 Some(s) => s,
                 None => {
                     if now >= deadline {
@@ -476,9 +489,15 @@ async fn ready_background<R: Runtime>(
                     continue;
                 }
             };
+            let on_popup = !is_routine
+                && !matches!(
+                    ui_delegate::active_target(win_owned.label()),
+                    ui_delegate::TargetPage::Main
+                );
+            let effective_wait = wait_for_load && !(on_popup && shown.url == "about:blank");
             let (pending, finished_seq) = nav_owned.snapshot();
             match evaluate_ready_state(
-                wait_for_load,
+                effective_wait,
                 &shown,
                 pending.as_ref(),
                 finished_seq,
@@ -488,6 +507,9 @@ async fn ready_background<R: Runtime>(
                 ReadyDecision::Ready => {
                     let url = match &allowed_origins {
                         Some(origins) => routine_destination(&shown.url, origins, own.as_ref())?,
+                        None if on_popup && shown.url == "about:blank" => {
+                            Url::parse("about:blank").map_err(text)?
+                        }
                         None => destination(&shown.url, own.as_ref())?,
                     };
                     return Ok((shown, url));
@@ -495,7 +517,7 @@ async fn ready_background<R: Runtime>(
                 ReadyDecision::ClearPendingAndProceed(seq) => {
                     nav_owned.clear_pending_navigation(Some(seq));
                     if evaluate_ready_state(
-                        wait_for_load,
+                        effective_wait,
                         &shown,
                         None,
                         finished_seq,
@@ -506,6 +528,9 @@ async fn ready_background<R: Runtime>(
                         let url = match &allowed_origins {
                             Some(origins) => {
                                 routine_destination(&shown.url, origins, own.as_ref())?
+                            }
+                            None if on_popup && shown.url == "about:blank" => {
+                                Url::parse("about:blank").map_err(text)?
                             }
                             None => destination(&shown.url, own.as_ref())?,
                         };
@@ -535,14 +560,42 @@ async fn execute_background_action<R: Runtime>(
         Action::Signin { .. } => {
             return Err("1Password sign-in requires the visible canvas on screen.".into());
         }
-        Action::Upload { .. } => {
-            return Err("File upload requires the visible canvas on screen.".into());
+        Action::Upload { files: None, .. } => {
+            return Err("File upload without paths requires the visible canvas on screen; pass `files` to attach files in the background.".into());
+        }
+        Action::Upload { files: Some(f), .. } if f.is_empty() => {
+            return Err("File upload without paths requires the visible canvas on screen; pass `files` to attach files in the background.".into());
         }
         Action::Wait { ms: Some(ms), .. } => {
             sleep_ms((*ms).min(MAX_WAIT_MS)).await?;
             return Ok("Wait ended.".into());
         }
+        #[cfg(target_os = "macos")]
+        Action::Dialog { action: sub, text } => {
+            return run_dialog(win.as_ref(), sub.as_deref(), text.clone());
+        }
+        Action::Downloads { wait, timeout_ms } => {
+            return run_downloads(win.label(), wait.unwrap_or(false), *timeout_ms).await;
+        }
+        #[cfg(target_os = "macos")]
+        Action::Pages { action: sub, id } => {
+            return run_pages(win.as_ref(), sub.as_deref(), id.as_deref());
+        }
+        #[cfg(target_os = "macos")]
+        Action::Zoom { action: sub, level } => {
+            let next = super::native_input::page_zoom_background(win.as_ref(), sub.clone(), *level)?;
+            return Ok(format!("Canvas zoom: {}% ({:.2}x).", (next * 100.0).round() as u32, next));
+        }
         _ => {}
+    }
+
+    if let Some(dialog) = ui_delegate::pending_dialog(win.label()) {
+        let notice = ui_delegate::pending_dialog_notice(&dialog);
+        return if matches!(action, Action::Read { .. }) {
+            Ok(notice)
+        } else {
+            Err(notice)
+        };
     }
 
     super::background_window::ensure_active(win, DEFAULT_WIDTH, DEFAULT_HEIGHT);
@@ -602,39 +655,115 @@ async fn execute_background_action<R: Runtime>(
             Ok(format_console(&raw))
         }
         #[cfg(target_os = "macos")]
-        Action::Screenshot { annotate, .. } => {
-            let want_annotate = annotate.unwrap_or(false);
-            let legend = if want_annotate {
-                let show_script = raw_script(
-                    serde_json::json!({ "do": "__annotate", "show": true }),
-                    &shown.url,
-                )?;
-                Some(super::native_input::interact_background(
-                    win.as_ref(),
-                    show_script,
-                )?)
-            } else {
-                None
-            };
-            let captured =
-                super::native_input::snapshot_png_background(win.as_ref(), shown.url.clone());
-            if want_annotate {
-                if let Ok(hide_script) = raw_script(
-                    serde_json::json!({ "do": "__annotate", "show": false }),
-                    &shown.url,
-                ) {
-                    let _ = super::native_input::interact_background(win.as_ref(), hide_script);
-                }
-            }
-            let bytes = captured?;
-            let path = save_screenshot_png(&bytes)?;
-            let display = path.display();
-            match legend {
-                Some(text) if !text.is_empty() => {
-                    Ok(format!("Saved annotated screenshot: {display}\n{text}"))
-                }
-                _ => Ok(format!("Saved screenshot: {display}")),
-            }
+        Action::Screenshot { annotate, full, on } => {
+            run_screenshot(
+                win.as_ref(),
+                &shown.url,
+                annotate.unwrap_or(false),
+                full.unwrap_or(false),
+                on.as_deref(),
+                true,
+            )
+            .await
+        }
+        #[cfg(target_os = "macos")]
+        Action::Pdf { path } => run_pdf(win.as_ref(), &shown.url, path.as_deref(), true).await,
+        #[cfg(target_os = "macos")]
+        Action::Find {
+            text,
+            direction,
+            case_sensitive,
+            clear,
+        } => run_find(
+            win.as_ref(),
+            &shown.url,
+            text.as_deref(),
+            direction.as_deref(),
+            case_sensitive.unwrap_or(false),
+            clear.unwrap_or(false),
+            true,
+        ),
+        #[cfg(target_os = "macos")]
+        Action::Upload {
+            on,
+            files: Some(file_paths),
+            directory,
+        } => {
+            run_upload_with_files(
+                win.as_ref(),
+                &shown.url,
+                on.as_deref(),
+                file_paths,
+                directory.unwrap_or(false),
+                true,
+            )
+            .await
+        }
+        #[cfg(target_os = "macos")]
+        Action::Drop {
+            on,
+            x,
+            y,
+            files: file_paths,
+            directory,
+        } => {
+            run_drop_files(
+                win.as_ref(),
+                &shown.url,
+                DropFilesArgs {
+                    on: on.as_deref(),
+                    x: *x,
+                    y: *y,
+                    files: file_paths,
+                    directory: directory.unwrap_or(false),
+                },
+                true,
+            )
+            .await
+        }
+        #[cfg(target_os = "macos")]
+        Action::Paste {
+            on,
+            text: text_val,
+            files: file_paths,
+        } => {
+            run_paste(
+                win.as_ref(),
+                &shown.url,
+                on.as_deref(),
+                text_val.as_deref(),
+                file_paths.as_deref(),
+                true,
+            )
+            .await
+        }
+        #[cfg(target_os = "macos")]
+        Action::Check { on } => {
+            let script = raw_script(
+                serde_json::json!({ "do": "check", "on": on, "background": true }),
+                &shown.url,
+            )?;
+            let raw = super::native_input::interact_background(win.as_ref(), script)?;
+            let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+            Ok(parsed
+                .get("message")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Checked the control.")
+                .to_owned())
+        }
+        #[cfg(target_os = "macos")]
+        Action::Uncheck { on } => {
+            let script = raw_script(
+                serde_json::json!({ "do": "uncheck", "on": on, "background": true }),
+                &shown.url,
+            )?;
+            let raw = super::native_input::interact_background(win.as_ref(), script)?;
+            let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+            Ok(parsed
+                .get("message")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Unchecked the control.")
+                .to_owned())
         }
         #[cfg(target_os = "macos")]
         Action::Click {
@@ -744,23 +873,35 @@ async fn execute_background_action<R: Runtime>(
         }
         #[cfg(target_os = "macos")]
         Action::Drag {
-            x: Some(x),
-            y: Some(y),
-            to_x: Some(to_x),
-            to_y: Some(to_y),
-            ..
+            on,
+            to,
+            x,
+            y,
+            to_x,
+            to_y,
+            dx,
+            dy,
+            position,
+            drag_steps,
+            mode,
         } => {
-            let script = raw_script(
-                serde_json::json!({
-                    "do": "__bg_drag",
-                    "x": x,
-                    "y": y,
-                    "toX": to_x,
-                    "toY": to_y,
-                }),
+            run_drag(
+                win.as_ref(),
                 &shown.url,
-            )?;
-            super::native_input::interact_background(win.as_ref(), script)
+                on.as_deref(),
+                to.as_deref(),
+                *x,
+                *y,
+                *to_x,
+                *to_y,
+                *dx,
+                *dy,
+                position.as_deref(),
+                *drag_steps,
+                mode.as_deref(),
+                true,
+            )
+            .await
         }
         #[cfg(target_os = "macos")]
         Action::Read { within, .. } => {
@@ -854,6 +995,8 @@ pub async fn browser_canvas_background_close<R: Runtime>(
     let removed = app.state::<BackgroundBrowsers>().canvases().remove(&owner);
     if let Some(entry) = removed {
         if let Some(win) = app.get_webview_window(&entry.label) {
+            ui_delegate::uninstall(win.as_ref());
+            download::clear(&entry.label);
             let _ = win.destroy();
         }
     }
@@ -1048,7 +1191,11 @@ pub async fn browser_routine_step<R: Runtime>(
                         if !is_ref_id(&on) {
                             return Err("Routine select requires a control ref such as e1.".into());
                         }
-                        let action = Action::Select { on, option };
+                        let action = Action::Select {
+                            on,
+                            option: Some(option),
+                            options: None,
+                        };
                         super::native_input::interact_background(
                             win.as_ref(),
                             interaction_script(&action, &shown.url)?,
@@ -1117,7 +1264,14 @@ pub fn close_all<R: Runtime>(app: &AppHandle<R>) {
         .drain()
         .map(|(_, entry)| entry.label)
         .collect();
-    for label in canvas_labels.into_iter().chain(routine_labels) {
+    for label in canvas_labels {
+        if let Some(win) = app.get_webview_window(&label) {
+            ui_delegate::uninstall(win.as_ref());
+            download::clear(&label);
+            let _ = win.destroy();
+        }
+    }
+    for label in routine_labels {
         if let Some(win) = app.get_webview_window(&label) {
             let _ = win.destroy();
         }

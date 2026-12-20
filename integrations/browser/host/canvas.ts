@@ -17,7 +17,7 @@ function controlLabel(steps: readonly BrowserStep[]): string {
   const step = steps[0]
   if (!step) return 'Working'
   switch (step.do) {
-    case 'open': return 'Opening page'
+    case 'open': return step.file ? 'Opening local file' : 'Opening page'
     case 'read': return 'Reading page'
     case 'click': return 'Clicking'
     case 'dblclick': return 'Double-clicking'
@@ -27,13 +27,23 @@ function controlLabel(steps: readonly BrowserStep[]): string {
     case 'type': return 'Typing'
     case 'press': return step.repeat && step.repeat > 1 ? `Pressing ${step.key} ×${step.repeat}` : `Pressing ${step.key}`
     case 'select': return 'Selecting option'
+    case 'check': return 'Checking control'
+    case 'uncheck': return 'Unchecking control'
     case 'drag': return 'Dragging'
+    case 'drop': return 'Dropping files'
+    case 'paste': return 'Pasting'
     case 'scroll': return 'Scrolling'
     case 'wait': return 'Waiting'
-    case 'screenshot': return 'Taking screenshot'
+    case 'screenshot': return step.full ? 'Capturing full page' : 'Taking screenshot'
+    case 'pdf': return 'Exporting PDF'
     case 'console': return 'Reading console'
+    case 'dialog': return 'Handling dialog'
+    case 'downloads': return step.wait ? 'Waiting for downloads' : 'Checking downloads'
+    case 'zoom': return 'Adjusting zoom'
+    case 'find': return 'Finding in page'
+    case 'pages': return 'Managing pages'
     case 'signin': return '1Password sign-in'
-    case 'upload': return 'Opening file picker'
+    case 'upload': return step.files?.length ? 'Uploading files' : 'Opening file picker'
     case 'back': return 'Going back'
     case 'forward': return 'Going forward'
     case 'reload': return 'Reloading page'
@@ -220,7 +230,10 @@ export function canvasNavigation(context: HostContext) {
   function batchTimeout(actions: readonly CanvasAction[]): number {
     let ms = 20_000
     for (const action of actions) {
-      if (action.do === 'upload') ms = Math.max(ms, 250_000)
+      if (action.do === 'upload') ms = Math.max(ms, action.files?.length ? ms + 25_000 : 250_000)
+      else if (action.do === 'drop' || action.do === 'paste' || action.do === 'pdf') ms += 25_000
+      else if (action.do === 'downloads' && action.wait) ms += (action.timeoutMs ?? 15_000) + 5_000
+      else if (action.do === 'screenshot' && action.full) ms += 25_000
       else if (action.do === 'signin') ms = Math.max(ms, 55_000)
       else if (action.do === 'wait') ms += typeof action.ms === 'number' ? action.ms + 2_000 : 26_000
       else if (action.do === 'press') {
@@ -240,7 +253,13 @@ export function canvasNavigation(context: HostContext) {
     if (!context.connected()) throw Error('No Hobkin window is connected.')
     const root = context.dataRoot()
     if (step.do === 'open') {
-      showPage(root, owner, { url: step.url })
+      if (step.file) {
+        if (!context.openLocalFile) throw Error('Opening local files is unavailable on this host.')
+        const opened = context.openLocalFile(owner, step.file)
+        context.changed()
+        return `Opened local file in your canvas (${opened.title ?? step.file}).`
+      }
+      showPage(root, owner, { url: step.url! })
       context.changed()
       return 'Requested this page in your canvas.'
     }

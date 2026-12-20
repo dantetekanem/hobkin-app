@@ -1606,6 +1606,291 @@
     return 'Scrolled the canvas.'
   }
 
+  // ── Internal: file upload target resolution (supports hidden <input type=file>, labels, buttons) ─
+  if (action.do === '__upload_resolve') {
+    const token = String(action.token || '')
+    const stamp = node => {
+      if (token && typeof node.setAttribute === 'function') node.setAttribute('data-hobkin-xfer', token)
+    }
+    const isFileInput = node => Boolean(node && node.localName === 'input' && (node.type || '').toLowerCase() === 'file')
+    const describeInput = node => ({
+      kind: 'input',
+      multiple: Boolean(node.multiple),
+      directory: Boolean(typeof node.hasAttribute === 'function' && node.hasAttribute('webkitdirectory')),
+    })
+    const on = typeof action.on === 'string' ? action.on.trim() : ''
+
+    if (!on) {
+      const all = collectMatches(document, 'input[type=file]').filter(item => !disabled(item.el))
+      if (all.length === 1) {
+        stamp(all[0].el)
+        return JSON.stringify(describeInput(all[0].el))
+      }
+      if (all.length === 0) throw Error('No file input found on this page. Pass the upload button ref or label in `on`.')
+      const hints = all.slice(0, 5).map((item, i) => `${i + 1}. ${nameOf(item.el) || item.el.name || item.el.id || 'input[type=file]'}`).join('\n')
+      throw Error(`Multiple file inputs (${all.length}) found on this page. Pass \`on\` (a ref, label, or css: selector):\n${hints}`)
+    }
+
+    if (on.startsWith('css:')) {
+      const selector = on.slice(4).trim()
+      let found
+      try {
+        found = collectMatches(document, selector)
+      } catch {
+        throw Error(`Invalid CSS selector ${JSON.stringify(selector)}.`)
+      }
+      if (found.length !== 1) {
+        throw Error(found.length ? `Several elements (${found.length}) match ${JSON.stringify(on)}.` : `No element matches ${JSON.stringify(on)}.`)
+      }
+      const target = found[0].el
+      if (controlDisabled(target)) throw Error('That control is disabled.')
+      const fileEl = isFileInput(target) ? target : (target.localName === 'label' && isFileInput(target.control) ? target.control : null)
+      if (fileEl) {
+        stamp(fileEl)
+        return JSON.stringify(describeInput(fileEl))
+      }
+      const nested = typeof target.querySelectorAll === 'function' ? [...target.querySelectorAll('input[type=file]')].filter(n => !disabled(n)) : []
+      if (nested.length === 1 && !visible(nested[0])) {
+        stamp(nested[0])
+        return JSON.stringify(describeInput(nested[0]))
+      }
+      return JSON.stringify({ kind: 'button', point: viewportPointOf(found[0]) })
+    }
+
+    if (refs.readURL !== location.href) throw Error('Read this canvas page before interacting with it.')
+    let entry = null
+    try {
+      entry = resolveTarget(on, false)
+    } catch (err) {
+      // Allow matching a hidden <input type="file"> by its aria-label, label, name, or id.
+      const wanted = plain(on)
+      const hiddenInputs = collectMatches(document, 'input[type=file]').filter(item => !disabled(item.el))
+      const matched = hiddenInputs.filter(item => {
+        const key = plain(`${nameOf(item.el)} ${item.el.name || ''} ${item.el.id || ''}`)
+        return key === wanted || key.includes(wanted)
+      })
+      if (matched.length === 1) {
+        stamp(matched[0].el)
+        return JSON.stringify(describeInput(matched[0].el))
+      }
+      throw err
+    }
+    const target = entry.el
+    const directFile = isFileInput(target) ? target : (target.localName === 'label' && isFileInput(target.control) ? target.control : null)
+    if (directFile) {
+      stamp(directFile)
+      return JSON.stringify(describeInput(directFile))
+    }
+    const nested = typeof target.querySelectorAll === 'function' ? [...target.querySelectorAll('input[type=file]')].filter(n => !disabled(n)) : []
+    if (nested.length === 1) {
+      stamp(nested[0])
+      return JSON.stringify(describeInput(nested[0]))
+    }
+    return JSON.stringify({ kind: 'button', point: viewportPointOf(entry) })
+  }
+
+  // ── Internal: resolve file drop target (element or coordinates) ─────────────────────────────
+  if (action.do === '__drop_prepare') {
+    const token = String(action.token || '')
+    if (typeof action.x === 'number' && typeof action.y === 'number') {
+      const [nx, ny] = normCoord(action.x, action.y)
+      return JSON.stringify({ x: action.x, y: action.y, nx, ny, hasToken: false })
+    }
+    const on = String(action.on || '').trim()
+    if (!on) throw Error('drop needs `on` or `x` and `y`.')
+    let entry
+    if (on.startsWith('css:')) {
+      const selector = on.slice(4).trim()
+      let found
+      try {
+        found = collect(document, selector)
+      } catch {
+        throw Error(`Invalid CSS selector ${JSON.stringify(selector)}.`)
+      }
+      if (found.length !== 1) {
+        throw Error(found.length ? `Several elements (${found.length}) match ${JSON.stringify(on)}.` : `No visible element matches ${JSON.stringify(on)}.`)
+      }
+      entry = found[0]
+    } else {
+      if (refs.readURL !== location.href) throw Error('Read this canvas page before interacting with it.')
+      entry = resolveTarget(on, false)
+    }
+    if (typeof entry.el.scrollIntoView === 'function') entry.el.scrollIntoView({ block: 'center', inline: 'center' })
+    const box = entry.el.getBoundingClientRect()
+    const cx = Math.max(0, Math.min(vw(), box.left + entry.offset.x + box.width / 2))
+    const cy = Math.max(0, Math.min(vh(), box.top + entry.offset.y + box.height / 2))
+    if (token && typeof entry.el.setAttribute === 'function') entry.el.setAttribute('data-hobkin-xfer', token)
+    return JSON.stringify({ x: cx, y: cy, nx: cx / vw(), ny: cy / vh(), hasToken: true })
+  }
+
+  // ── Internal: resolve clipboard paste target ────────────────────────────────────────────────
+  if (action.do === '__paste_prepare') {
+    const token = String(action.token || '')
+    let el = null
+    let offset = { x: 0, y: 0 }
+    if (action.on) {
+      if (refs.readURL !== location.href && !String(action.on).startsWith('css:')) {
+        throw Error('Read this canvas page before interacting with it.')
+      }
+      const entry = resolveTarget(action.on, true)
+      el = entry.el
+      offset = entry.offset
+      if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center', inline: 'center' })
+      if (typeof el.focus === 'function') el.focus()
+    } else {
+      el = activeInDoc(document) || document.body || document.documentElement
+    }
+    if (!el) throw Error('No target available for paste.')
+    if (token && typeof el.setAttribute === 'function') el.setAttribute('data-hobkin-xfer', token)
+    const box = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null
+    const nx = box && box.width > 0 ? Math.max(0, Math.min(1, (box.left + offset.x + box.width / 2) / vw())) : 0.5
+    const ny = box && box.height > 0 ? Math.max(0, Math.min(1, (box.top + offset.y + box.height / 2) / vh())) : 0.5
+    return JSON.stringify({ nx, ny, hasToken: Boolean(token) })
+  }
+
+  // ── Internal: unified drag planning (ref->ref, ref+dx/dy, ref->coords, coords->coords) ──────
+  if (action.do === '__drag_plan') {
+    const positionPoint = (item, position) => {
+      const box = item.el.getBoundingClientRect()
+      const left = box.left + item.offset.x
+      const top = box.top + item.offset.y
+      const pos = String(position || 'center').toLowerCase()
+      const fx = pos === 'left' ? 0.15 : pos === 'right' ? 0.85 : 0.5
+      const fy = pos === 'top' ? 0.15 : pos === 'bottom' ? 0.85 : 0.5
+      const x = Math.max(0, Math.min(vw(), left + box.width * fx))
+      const y = Math.max(0, Math.min(vh(), top + box.height * fy))
+      return [x, y]
+    }
+    const modeReq = String(action.mode || 'auto').toLowerCase()
+    const steps = Math.max(2, Math.min(60, Number(action.steps || 14)))
+
+    if (typeof action.x === 'number' && typeof action.y === 'number' && typeof action.toX === 'number' && typeof action.toY === 'number') {
+      return JSON.stringify({
+        mode: 'native',
+        start: normCoord(action.x, action.y),
+        end: normCoord(action.toX, action.toY),
+        startPx: [action.x, action.y],
+        endPx: [action.toX, action.toY],
+        steps,
+      })
+    }
+
+    if (refs.readURL !== location.href) throw Error('Read this canvas page before interacting with it.')
+    const fromEntry = resolveTarget(action.on, false)
+    if (typeof fromEntry.el.scrollIntoView === 'function') fromEntry.el.scrollIntoView({ block: 'center', inline: 'center' })
+    const startPx = positionPoint(fromEntry, 'center')
+
+    let toEntry = null
+    let endPx
+    if (action.to) {
+      toEntry = resolveTarget(action.to, false)
+      if (typeof toEntry.el.scrollIntoView === 'function') toEntry.el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      endPx = positionPoint(toEntry, action.position)
+    } else if (typeof action.toX === 'number' && typeof action.toY === 'number') {
+      normCoord(action.toX, action.toY)
+      endPx = [action.toX, action.toY]
+    } else if (typeof action.dx === 'number' || typeof action.dy === 'number') {
+      const dx = typeof action.dx === 'number' ? action.dx : 0
+      const dy = typeof action.dy === 'number' ? action.dy : 0
+      endPx = [
+        Math.max(1, Math.min(vw() - 1, startPx[0] + dx)),
+        Math.max(1, Math.min(vh() - 1, startPx[1] + dy)),
+      ]
+    } else {
+      throw Error('drag needs `to`, `dx`/`dy`, or destination coordinates.')
+    }
+
+    const isDraggable = getAttr(fromEntry.el, 'draggable') === 'true'
+      || Boolean(typeof fromEntry.el.closest === 'function' && fromEntry.el.closest('[draggable=true]'))
+    const chosenMode = modeReq === 'native' || modeReq === 'html5'
+      ? modeReq
+      : (isDraggable && toEntry ? 'html5' : 'native')
+
+    if (chosenMode === 'html5') {
+      if (action.fromToken && typeof fromEntry.el.setAttribute === 'function') {
+        fromEntry.el.setAttribute('data-hobkin-xfer', String(action.fromToken))
+      }
+      if (toEntry && action.toToken && typeof toEntry.el.setAttribute === 'function') {
+        toEntry.el.setAttribute('data-hobkin-xfer', String(action.toToken))
+      }
+    }
+
+    return JSON.stringify({
+      mode: chosenMode,
+      start: [startPx[0] / vw(), startPx[1] / vh()],
+      end: [endPx[0] / vw(), endPx[1] / vh()],
+      startPx,
+      endPx,
+      steps,
+    })
+  }
+
+  // ── Internal: element & document geometry for element/full-page screenshots ─────────────────
+  if (action.do === '__element_rect') {
+    if (refs.readURL !== location.href && !String(action.on || '').startsWith('css:')) {
+      throw Error('Read this canvas page before interacting with it.')
+    }
+    const entry = resolveTarget(action.on, false)
+    if (typeof entry.el.scrollIntoView === 'function') entry.el.scrollIntoView({ block: 'center', inline: 'center' })
+    const box = entry.el.getBoundingClientRect()
+    const x = Math.max(0, box.left + entry.offset.x)
+    const y = Math.max(0, box.top + entry.offset.y)
+    const right = Math.min(vw(), box.right + entry.offset.x)
+    const bottom = Math.min(vh(), box.bottom + entry.offset.y)
+    if (right <= x || bottom <= y) throw Error('Element is outside the visible viewport.')
+    return JSON.stringify({ x, y, width: right - x, height: bottom - y })
+  }
+
+  if (action.do === '__screenshot_metrics') {
+    const scrollEl = document.scrollingElement || document.documentElement || document.body
+    return JSON.stringify({
+      vw: vw(),
+      vh: vh(),
+      scrollHeight: Math.max(vh(), Number(scrollEl?.scrollHeight || vh())),
+      scrollX: typeof window.scrollX === 'number' ? window.scrollX : 0,
+      scrollY: typeof window.scrollY === 'number' ? window.scrollY : 0,
+    })
+  }
+
+  if (action.do === '__screenshot_scroll') {
+    if (typeof window.scrollTo === 'function') {
+      window.scrollTo(Number(action.x || 0), Number(action.y || 0))
+    }
+    return JSON.stringify({
+      scrollX: typeof window.scrollX === 'number' ? window.scrollX : 0,
+      scrollY: typeof window.scrollY === 'number' ? window.scrollY : 0,
+    })
+  }
+
+  // ── Internal: find-in-page match counter & selection clearing ───────────────────────────────
+  if (action.do === '__find_count') {
+    if (action.clear) {
+      try { window.getSelection?.()?.removeAllRanges?.() } catch { /* ignore */ }
+      return JSON.stringify({ cleared: true, count: 0 })
+    }
+    const query = String(action.text || '')
+    if (!query) throw Error('find needs `text` (or `clear: true`).')
+    const bodyText = collectText(document.body || document.documentElement)
+    const hay = action.caseSensitive ? bodyText : bodyText.toLowerCase()
+    const needle = action.caseSensitive ? query : query.toLowerCase()
+    let count = 0
+    let idx = 0
+    let firstSnippet = ''
+    while (needle.length > 0) {
+      const at = hay.indexOf(needle, idx)
+      if (at < 0) break
+      if (count === 0) {
+        const start = Math.max(0, at - 40)
+        const end = Math.min(bodyText.length, at + query.length + 60)
+        firstSnippet = clean(bodyText.slice(start, end), 140)
+      }
+      count++
+      idx = at + needle.length
+      if (count >= 1000) break
+    }
+    return JSON.stringify({ count, snippet: firstSnippet })
+  }
+
   // ── Coordinate-based pointer actions (work immediately after screenshot or read) ────────────
   if ((action.do === 'click' || action.do === 'dblclick' || action.do === 'rightclick' || action.do === 'hover') && typeof action.x === 'number' && typeof action.y === 'number') {
     return JSON.stringify(normCoord(action.x, action.y))
@@ -1625,6 +1910,43 @@
   const entry = resolveTarget(action.on, preferFields)
   const el = entry.el
 
+  if (action.do === 'check' || action.do === 'uncheck') {
+    const stateControl = choiceControl(el) || el
+    const type = (stateControl.type || '').toLowerCase()
+    const role = roleOf(stateControl)
+    const isCheckable = type === 'checkbox' || type === 'radio' || role === 'checkbox' || role === 'radio' || role === 'switch'
+    if (!isCheckable) throw Error('Not a checkbox, radio button, or switch.')
+    const ariaChecked = getAttr(stateControl, 'aria-checked')
+    const isChecked = ariaChecked !== null ? ariaChecked === 'true' : Boolean(stateControl.checked)
+    const wantChecked = action.do === 'check'
+    if (!wantChecked && (type === 'radio' || role === 'radio')) {
+      throw Error('Radio buttons cannot be unchecked directly; check another option instead.')
+    }
+    if (isChecked === wantChecked) {
+      return JSON.stringify({
+        already: true,
+        message: wantChecked ? 'Already checked.' : 'Already unchecked.',
+      })
+    }
+    if (action.background) {
+      if (typeof el.click === 'function') el.click()
+      else {
+        stateControl.checked = wantChecked
+        for (const evt of ['input', 'change']) stateControl.dispatchEvent(new Event(evt, { bubbles: true }))
+      }
+      return JSON.stringify({
+        already: false,
+        toggled: true,
+        message: wantChecked ? 'Checked the control.' : 'Unchecked the control.',
+      })
+    }
+    return JSON.stringify({
+      already: false,
+      point: viewportPointOf(entry),
+      message: wantChecked ? 'Checked the control.' : 'Unchecked the control.',
+    })
+  }
+
   if (action.do === 'click' || action.do === 'dblclick' || action.do === 'rightclick' || action.do === 'hover' || action.do === 'upload') {
     if (action.do === 'upload' && !matches(el.control || el, 'input[type=file]')) {
       throw Error('Choose a file input, its visible label, or click the site’s upload button.')
@@ -1643,17 +1965,30 @@
 
   if (action.do === 'select') {
     if (el.localName !== 'select') throw Error('Not a native select. Click the menu and its option instead.')
-    const wanted = plain(action.option)
-    let options = [...el.options].filter(o => o.value === action.option || o.label === action.option)
-    if (!options.length) {
-      options = [...el.options].filter(o => plain(o.label || o.text) === wanted || plain(o.value) === wanted)
+    const requested = Array.isArray(action.options) && action.options.length ? action.options : [action.option]
+    if (requested.length > 1 && !el.multiple) {
+      throw Error('This select does not allow multiple options.')
     }
-    if (options.length !== 1 || options[0].disabled || (typeof options[0].closest === 'function' && options[0].closest('optgroup:disabled'))) {
-      throw Error('The option is unavailable or ambiguous.')
+    const matched = []
+    for (const rawOpt of requested) {
+      const wanted = plain(rawOpt)
+      let options = [...el.options].filter(o => o.value === rawOpt || o.label === rawOpt)
+      if (!options.length) {
+        options = [...el.options].filter(o => plain(o.label || o.text) === wanted || plain(o.value) === wanted)
+      }
+      if (options.length !== 1 || options[0].disabled || (typeof options[0].closest === 'function' && options[0].closest('optgroup:disabled'))) {
+        throw Error('The option is unavailable or ambiguous.')
+      }
+      matched.push(options[0])
     }
-    el.selectedIndex = options[0].index
+    if (el.multiple && Array.isArray(action.options)) {
+      const chosenSet = new Set(matched)
+      for (const opt of el.options) opt.selected = chosenSet.has(opt)
+    } else {
+      el.selectedIndex = matched[0].index
+    }
     for (const event of ['input', 'change']) el.dispatchEvent(new Event(event, { bubbles: true }))
-    return 'Selected the option.'
+    return matched.length > 1 ? `Selected ${matched.length} options.` : 'Selected the option.'
   }
 
   if (action.do === 'fill') {
@@ -1665,6 +2000,7 @@
   if (action.do === 'drag') {
     const toEntry = resolveTarget(action.to)
     const to = toEntry.el
+    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center', inline: 'center' })
     const center = (item) => {
       const r = item.el.getBoundingClientRect()
       return { clientX: r.left + item.offset.x + r.width / 2, clientY: r.top + item.offset.y + r.height / 2 }

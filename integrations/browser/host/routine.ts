@@ -23,16 +23,17 @@ interface Seat {
 function allowed(step: BrowserStep, grant: RoutineBrowserGrant): RoutineAction | { do: 'wait'; ms: number } {
   switch (step.do) {
     case 'open':
+      if (!step.url) throw Error('Routines can only open approved https sites, never local files.')
       if (!grant.origins.includes(new URL(step.url).origin)) throw Error('This site is not in the routine’s approved browserOrigins.')
-      return step
+      return { do: 'open', url: step.url }
     case 'read': case 'scroll': return step
     case 'close': case 'handoff': return { do: step.do }
     case 'wait': if ('ms' in step) return step; break
     case 'click':
       if (step.on && /^e\d+$/.test(step.on) && !step.button && !step.modifiers && !step.clicks) return { do: 'click', on: step.on }
       break
-    case 'select': if (/^e\d+$/.test(step.on)) return step; break
-    case 'screenshot': if (!step.annotate) return { do: 'screenshot' }; break
+    case 'select': if (/^e\d+$/.test(step.on) && step.option && !step.options) return { do: 'select', on: step.on, option: step.option }; break
+    case 'screenshot': if (!step.annotate && !step.full && !step.on) return { do: 'screenshot' }; break
   }
   throw Error(`This routine cannot use that ${step.do} action. Use open, read, scroll, click or select by ref, wait in ms, screenshot, handoff or close.`)
 }

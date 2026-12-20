@@ -760,6 +760,11 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     integrations: options.integrationFolder,
     realMacDesktop: desktop && real && live && process.platform === 'darwin',
     live,
+    openLocalFile: (canvasOwner, filePath) => {
+      const state = canvases.showFile(canvasOwner, filePath)
+      if (!state.url) throw new Unavailable('Could not open local file in Canvas.')
+      return { url: state.url, title: state.title }
+    },
     ...(options.reviewGh ? { gh: options.reviewGh } : {}),
     integrationOptions: options.integrationOptions,
     log,

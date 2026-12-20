@@ -181,6 +181,8 @@ export interface HostContext {
   hobkin(): WorkApp
   /** The folder hobkin's home data is in. Throws `Unavailable` while hobkin is not open. */
   dataRoot(): string
+  /** Serves a local file or folder over a keyed loopback Canvas URL for `owner`, keeping `file://` off remote pages. */
+  openLocalFile?(owner: string, filePath: string): { url: string; title: string | null }
   /** The `work` key of hobkin's snapshot as it is now, or undefined before hobkin has one. A new object each time it changes. */
   snapshotWork(): unknown
   /** The host’s existing Work screen projection, including resolved repository and queue identity. */

@@ -66,19 +66,19 @@ export function isVisibilityFallbackError(error: unknown): boolean {
   return /That canvas is no longer visible\.|The visible canvas changed\./i.test(text)
 }
 
-/** Whether a claimed action/batch requires an on-screen foreground canvas (Touch ID or macOS file picker). */
+/** Whether a claimed action/batch requires an on-screen foreground canvas (Touch ID or interactive macOS file picker). */
 export function requiresForegroundCanvas(claimed: CanvasClaim): boolean {
   const list: readonly CanvasAction[] = Array.isArray(claimed) ? claimed : [claimed]
-  return list.some(action => action.do === 'signin' || action.do === 'upload')
+  return list.some(action => action.do === 'signin' || (action.do === 'upload' && !(action.files && action.files.length > 0)))
 }
 
-/** User-facing refusal when a foreground-only action (`signin` / `upload`) cannot run in a background webview. */
+/** User-facing refusal when a foreground-only action (`signin` / picker-only `upload`) cannot run in a background webview. */
 export function foregroundOnlyError(claimed: CanvasClaim): string {
   const list: readonly CanvasAction[] = Array.isArray(claimed) ? claimed : [claimed]
   if (list.some(action => action.do === 'signin')) {
     return '1Password sign-in requires the visible canvas on screen.'
   }
-  return 'File upload requires the visible canvas on screen.'
+  return 'File upload without paths requires the visible canvas on screen; pass `files` to attach files in the background.'
 }
 
 export interface HostCanvasSnapshot {

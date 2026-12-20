@@ -8,12 +8,21 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime, Url, Webview};
 
+use super::download;
+use super::files;
 use super::onepassword::{self, LoginCandidate};
-use super::{browser, from_main, page, read, step, text, Browser, Ordering, PendingNavigation, Shown};
+use super::ui_delegate::{self, DialogReply};
+use super::{
+    browser, from_main, page, read, read_active, step, text, Browser, Ordering, PendingNavigation,
+    Shown,
+};
 
 static SHOT_SEQ: AtomicU64 = AtomicU64::new(1);
+static XFER_SEQ: AtomicU64 = AtomicU64::new(1);
 pub(crate) const MAX_BATCH_ACTIONS: usize = 50;
 pub(crate) const MAX_WAIT_MS: u64 = 60_000;
+/// Maximum serialized JSON payload for page-world file transfer helpers (48 MiB for 32 MiB base64).
+const MAX_TRANSFER_SCRIPT_BYTES: usize = 48 * 1024 * 1024;
 /// Grace window for WebKit to start provisional loading after `navigate`/`reload`/`back`/`forward`.
 const PENDING_NAV_START_GRACE: Duration = Duration::from_millis(600);
 /// Brief settle window when a loaded page still has an empty title (catches client-side JS redirects
@@ -53,6 +62,26 @@ pub enum Action {
         y: Option<f64>,
     },
     Upload {
+        on: Option<String>,
+        files: Option<Vec<String>>,
+        directory: Option<bool>,
+    },
+    Drop {
+        on: Option<String>,
+        x: Option<f64>,
+        y: Option<f64>,
+        files: Vec<String>,
+        directory: Option<bool>,
+    },
+    Paste {
+        on: Option<String>,
+        text: Option<String>,
+        files: Option<Vec<String>>,
+    },
+    Check {
+        on: String,
+    },
+    Uncheck {
         on: String,
     },
     Type {
@@ -65,7 +94,8 @@ pub enum Action {
     },
     Select {
         on: String,
-        option: String,
+        option: Option<String>,
+        options: Option<Vec<String>>,
     },
     Drag {
         on: Option<String>,
@@ -76,6 +106,12 @@ pub enum Action {
         to_x: Option<f64>,
         #[serde(rename = "toY")]
         to_y: Option<f64>,
+        dx: Option<f64>,
+        dy: Option<f64>,
+        position: Option<String>,
+        #[serde(rename = "dragSteps")]
+        drag_steps: Option<u8>,
+        mode: Option<String>,
     },
     Scroll {
         by: Option<i64>,
@@ -101,8 +137,36 @@ pub enum Action {
     Screenshot {
         annotate: Option<bool>,
         full: Option<bool>,
+        on: Option<String>,
+    },
+    Pdf {
+        path: Option<String>,
     },
     Console,
+    Dialog {
+        action: Option<String>,
+        text: Option<String>,
+    },
+    Downloads {
+        wait: Option<bool>,
+        #[serde(rename = "timeoutMs")]
+        timeout_ms: Option<u64>,
+    },
+    Zoom {
+        action: Option<String>,
+        level: Option<f64>,
+    },
+    Find {
+        text: Option<String>,
+        direction: Option<String>,
+        #[serde(rename = "caseSensitive")]
+        case_sensitive: Option<bool>,
+        clear: Option<bool>,
+    },
+    Pages {
+        action: Option<String>,
+        id: Option<String>,
+    },
     Signin {
         item: Option<String>,
         submit: Option<bool>,
@@ -121,6 +185,10 @@ impl Action {
             Self::Rightclick { .. } => "rightclick",
             Self::Hover { .. } => "hover",
             Self::Upload { .. } => "upload",
+            Self::Drop { .. } => "drop",
+            Self::Paste { .. } => "paste",
+            Self::Check { .. } => "check",
+            Self::Uncheck { .. } => "uncheck",
             Self::Type { .. } => "type",
             Self::Fill { .. } => "fill",
             Self::Select { .. } => "select",
@@ -129,7 +197,13 @@ impl Action {
             Self::Wait { .. } => "wait",
             Self::Press { .. } => "press",
             Self::Screenshot { .. } => "screenshot",
+            Self::Pdf { .. } => "pdf",
             Self::Console => "console",
+            Self::Dialog { .. } => "dialog",
+            Self::Downloads { .. } => "downloads",
+            Self::Zoom { .. } => "zoom",
+            Self::Find { .. } => "find",
+            Self::Pages { .. } => "pages",
             Self::Signin { .. } => "signin",
             Self::Back => "back",
             Self::Forward => "forward",
@@ -169,21 +243,43 @@ pub(crate) fn raw_script(payload: serde_json::Value, url: &str) -> Result<String
     ))
 }
 
+pub(crate) fn page_transfer_script(payload: serde_json::Value, url: &str) -> Result<String, String> {
+    let args = serde_json::to_string(&payload).map_err(text)?;
+    if args.len() > MAX_TRANSFER_SCRIPT_BYTES {
+        return Err("File transfer payload exceeds the in-page limit.".into());
+    }
+    Ok(format!(
+        "({})({}, {})",
+        include_str!("page_transfer.js"),
+        args,
+        serde_json::to_string(url).map_err(text)?
+    ))
+}
+
 pub(crate) fn interaction_script(action: &Action, url: &str) -> Result<String, String> {
     let payload = serde_json::to_value(action).map_err(text)?;
     raw_script(payload, url)
 }
 
-fn shots_dir() -> Result<PathBuf, String> {
+pub(crate) fn next_transfer_token() -> String {
+    let epoch = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = XFER_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
+    format!("hx-{epoch:x}-{seq:x}")
+}
+
+fn hobkin_browser_dir(subdir: &str) -> Result<PathBuf, String> {
     let home = std::env::var_os("HOBKIN_CLIENT_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".hobkin")))
-        .ok_or_else(|| "Could not locate Hobkin data folder for screenshots.".to_string())?;
-    Ok(home.join("browser").join("shots"))
+        .ok_or_else(|| "Could not locate Hobkin data folder.".to_string())?;
+    Ok(home.join("browser").join(subdir))
 }
 
 pub(crate) fn save_screenshot_png(bytes: &[u8]) -> Result<PathBuf, String> {
-    let dir = shots_dir()?;
+    let dir = hobkin_browser_dir("shots")?;
     fs::create_dir_all(&dir).map_err(|e| format!("Could not create screenshots folder: {e}"))?;
     let epoch_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -203,6 +299,45 @@ pub(crate) fn save_screenshot_png(bytes: &[u8]) -> Result<PathBuf, String> {
         .map_err(|e| format!("Could not create screenshot file: {e}"))?;
     file.write_all(bytes)
         .map_err(|e| format!("Could not write screenshot file: {e}"))?;
+    Ok(path)
+}
+
+pub(crate) fn save_pdf_bytes(bytes: &[u8], requested_path: Option<&str>) -> Result<PathBuf, String> {
+    let path = match requested_path {
+        Some(raw) if !raw.trim().is_empty() => {
+            let mut p = files::expand_user_path(raw)?;
+            if p.extension().is_none() {
+                p.set_extension("pdf");
+            }
+            if let Some(parent) = p.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Could not create output folder: {e}"))?;
+            }
+            p
+        }
+        _ => {
+            let dir = hobkin_browser_dir("pdfs")?;
+            fs::create_dir_all(&dir).map_err(|e| format!("Could not create PDFs folder: {e}"))?;
+            let epoch_ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let seq = SHOT_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
+            dir.join(format!("canvas-{epoch_ms}-{seq}.pdf"))
+        }
+    };
+    let mut opts = OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts
+        .open(&path)
+        .map_err(|e| format!("Could not create PDF file {}: {e}", path.display()))?;
+    file.write_all(bytes)
+        .map_err(|e| format!("Could not write PDF file {}: {e}", path.display()))?;
     Ok(path)
 }
 
@@ -354,7 +489,7 @@ async fn ready_canvas<R: Runtime>(
                     continue;
                 }
             };
-            let shown = match read(&view) {
+            let shown = match read_active(&view) {
                 Some(s) => s,
                 None => {
                     if now >= visible_deadline {
@@ -364,9 +499,15 @@ async fn ready_canvas<R: Runtime>(
                     continue;
                 }
             };
+            // Allow `about:blank` when focused on a freshly opened popup written via JS (`document.write`).
+            let on_popup = !matches!(
+                ui_delegate::active_target(view.label()),
+                ui_delegate::TargetPage::Main
+            );
+            let effective_wait = wait_for_load && !(on_popup && shown.url == "about:blank");
             let (pending, finished_seq) = app_owned.state::<Browser>().navigation_snapshot();
             match evaluate_ready_state(
-                wait_for_load,
+                effective_wait,
                 &shown,
                 pending.as_ref(),
                 finished_seq,
@@ -374,14 +515,17 @@ async fn ready_canvas<R: Runtime>(
                 now,
             ) {
                 ReadyDecision::Ready => {
-                    let url = destination(&shown.url, own.as_ref())?;
+                    let url = if on_popup && shown.url == "about:blank" {
+                        Url::parse("about:blank").map_err(text)?
+                    } else {
+                        destination(&shown.url, own.as_ref())?
+                    };
                     return Ok((view, shown, url));
                 }
                 ReadyDecision::ClearPendingAndProceed(seq) => {
                     app_owned.state::<Browser>().clear_pending_navigation(Some(seq));
-                    // Re-evaluate immediately so an empty-title page at the new URL still gets its settle check.
                     if evaluate_ready_state(
-                        wait_for_load,
+                        effective_wait,
                         &shown,
                         None,
                         finished_seq,
@@ -389,7 +533,11 @@ async fn ready_canvas<R: Runtime>(
                         now,
                     ) == ReadyDecision::Ready
                     {
-                        let url = destination(&shown.url, own.as_ref())?;
+                        let url = if on_popup && shown.url == "about:blank" {
+                            Url::parse("about:blank").map_err(text)?
+                        } else {
+                            destination(&shown.url, own.as_ref())?
+                        };
                         return Ok((view, shown, url));
                     }
                 }
@@ -498,14 +646,6 @@ fn parse_mouse_button(raw: Option<&str>) -> Result<super::native_input::MouseBut
 
 #[cfg(target_os = "macos")]
 #[derive(Deserialize)]
-struct NativeDragPlan {
-    native: bool,
-    start: [f64; 2],
-    end: [f64; 2],
-}
-
-#[cfg(target_os = "macos")]
-#[derive(Deserialize)]
 struct TypePreparePlan {
     instant: bool,
     point: Option<[f64; 2]>,
@@ -515,6 +655,95 @@ struct TypePreparePlan {
     ny: f64,
     #[serde(default, rename = "moveMs")]
     move_ms: u64,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Deserialize)]
+struct UploadResolvePlan {
+    kind: String,
+    #[serde(default)]
+    directory: bool,
+    point: Option<[f64; 2]>,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Deserialize)]
+struct DropPreparePlan {
+    x: f64,
+    y: f64,
+    nx: f64,
+    ny: f64,
+    #[serde(default, rename = "hasToken")]
+    has_token: bool,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Deserialize)]
+struct PastePreparePlan {
+    nx: f64,
+    ny: f64,
+    #[serde(default, rename = "hasToken")]
+    has_token: bool,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Deserialize)]
+struct DragPlan {
+    mode: String,
+    start: [f64; 2],
+    end: [f64; 2],
+    #[serde(rename = "startPx")]
+    start_px: [f64; 2],
+    #[serde(rename = "endPx")]
+    end_px: [f64; 2],
+    steps: usize,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Deserialize)]
+struct CheckPlan {
+    already: bool,
+    message: String,
+    point: Option<[f64; 2]>,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Deserialize)]
+struct ElementRectPayload {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Deserialize)]
+struct ScreenshotMetrics {
+    vw: f64,
+    vh: f64,
+    #[serde(rename = "scrollHeight")]
+    scroll_height: f64,
+    #[serde(rename = "scrollX")]
+    scroll_x: f64,
+    #[serde(rename = "scrollY")]
+    scroll_y: f64,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Deserialize)]
+struct TransferReport {
+    #[serde(default)]
+    attached: usize,
+    #[serde(default)]
+    dropped: usize,
+    #[serde(default)]
+    consumed: usize,
+    #[serde(default, rename = "pastedText")]
+    pasted_text: bool,
+    #[serde(default, rename = "pastedFiles")]
+    pasted_files: usize,
+    #[serde(default)]
+    names: Vec<String>,
 }
 
 pub(crate) async fn sleep_ms(ms: u64) -> Result<(), String> {
@@ -559,6 +788,642 @@ fn show_click_ripple<R: Runtime>(view: &Webview<R>, shown_url: &str, nx: f64, ny
 fn ensure_page_glow<R: Runtime>(view: &Webview<R>, shown_url: &str) {
     if let Ok(script) = raw_script(serde_json::json!({ "do": "__visual", "mode": "glow" }), shown_url) {
         let _ = super::native_input::interact(view, script);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn eval_client<R: Runtime>(view: &Webview<R>, script: String, background: bool) -> Result<String, String> {
+    if background {
+        super::native_input::interact_background(view, script)
+    } else {
+        super::native_input::interact(view, script)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn eval_page<R: Runtime>(view: &Webview<R>, script: String, background: bool) -> Result<String, String> {
+    if background {
+        super::native_input::eval_page_helper_background(view, script)
+    } else {
+        super::native_input::eval_page_helper(view, script)
+    }
+}
+
+/// Shared upload-with-files execution for both foreground and background Canvas webviews.
+#[cfg(target_os = "macos")]
+pub(crate) async fn run_upload_with_files<R: Runtime>(
+    view: &Webview<R>,
+    shown_url: &str,
+    on: Option<&str>,
+    file_paths: &[String],
+    directory: bool,
+    background: bool,
+) -> Result<String, String> {
+    let token = next_transfer_token();
+    let resolve_script = raw_script(
+        serde_json::json!({ "do": "__upload_resolve", "on": on, "token": token }),
+        shown_url,
+    )?;
+    let resolved_raw = eval_client(view, resolve_script, background)?;
+    let plan: UploadResolvePlan =
+        serde_json::from_str(&resolved_raw).map_err(|e| format!("Unexpected upload setup response: {e}"))?;
+    let expand_dirs = directory || plan.directory;
+
+    if plan.kind == "input" {
+        let paths_owned = file_paths.to_vec();
+        let prepared = tauri::async_runtime::spawn_blocking(move || {
+            files::prepare_for_transfer(&paths_owned, expand_dirs)
+        })
+        .await
+        .map_err(text)??;
+        let attach_script = page_transfer_script(
+            serde_json::json!({ "op": "attach_input", "token": token, "files": prepared }),
+            shown_url,
+        )?;
+        let raw = eval_page(view, attach_script, background)?;
+        let report: TransferReport =
+            serde_json::from_str(&raw).map_err(|e| format!("Unexpected file attach result: {e}"))?;
+        let names = report.names.join(", ");
+        return Ok(format!(
+            "Attached {} file(s): {names}.",
+            report.attached
+        ));
+    }
+
+    // Button / custom trigger: arm both native WKUIDelegate (handles arbitrarily large files and
+    // cross-origin iframes) and page-world JS picker hook (handles detached inputs and showOpenFilePicker).
+    let paths_for_native = file_paths.to_vec();
+    let native_paths = tauri::async_runtime::spawn_blocking(move || {
+        files::resolve_native_paths(&paths_for_native, expand_dirs)
+    })
+    .await
+    .map_err(text)??;
+    let paths_for_js = file_paths.to_vec();
+    let js_prepared = tauri::async_runtime::spawn_blocking(move || {
+        files::prepare_for_transfer(&paths_for_js, expand_dirs)
+    })
+    .await
+    .map_err(text)?
+    .ok();
+
+    ui_delegate::arm_files(view.label(), native_paths.clone(), expand_dirs)?;
+    let armed_js = if let Some(ref prepared) = js_prepared {
+        let arm_script = page_transfer_script(
+            serde_json::json!({ "op": "arm_picker", "files": prepared }),
+            shown_url,
+        )?;
+        eval_page(view, arm_script, background).is_ok()
+    } else {
+        false
+    };
+
+    let click_res: Result<(), String> = if background {
+        let click_script = raw_script(
+            serde_json::json!({
+                "do": "__bg_pointer",
+                "kind": "click",
+                "on": on,
+                "button": "left",
+                "clicks": 1,
+                "modifiers": [],
+            }),
+            shown_url,
+        )?;
+        eval_client(view, click_script, true).map(|_| ())
+    } else if let Some(point) = plan.point {
+        use super::native_input::{Pointer, PointerOptions};
+        let point_json = serde_json::to_string(&point).map_err(text)?;
+        if let Some((nx, ny)) = glide_cursor_to_point(view, shown_url, &point_json, false).await {
+            show_click_ripple(view, shown_url, nx, ny, false);
+        }
+        super::native_input::pointer(
+            view,
+            &point_json,
+            shown_url.to_owned(),
+            Pointer::Click(PointerOptions::default()),
+        )
+        .map(|_| ())
+    } else {
+        Err("Upload button coordinates were unavailable.".into())
+    };
+
+    if click_res.is_ok() {
+        sleep_ms(180).await?;
+    }
+
+    let native_consumed = ui_delegate::disarm_files(view.label());
+    let js_report = if armed_js {
+        page_transfer_script(serde_json::json!({ "op": "disarm_picker" }), shown_url)
+            .ok()
+            .and_then(|s| eval_page(view, s, background).ok())
+            .and_then(|raw| serde_json::from_str::<TransferReport>(&raw).ok())
+    } else {
+        None
+    };
+
+    click_res?;
+    if let Some(report) = js_report.filter(|r| r.consumed > 0) {
+        return Ok(format!(
+            "Attached {} file(s): {}.",
+            report.consumed,
+            report.names.join(", ")
+        ));
+    }
+    if native_consumed > 0 {
+        let names: Vec<String> = native_paths
+            .iter()
+            .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(ToOwned::to_owned))
+            .collect();
+        return Ok(format!(
+            "Selected {} file(s) via native file picker: {}.",
+            native_consumed,
+            names.join(", ")
+        ));
+    }
+    Err("Clicked the control, but no file input or file picker was triggered. Target the `<input type=file>` directly or use `drop` on the dropzone.".into())
+}
+
+/// Options for dropping local files onto a page dropzone.
+#[cfg(target_os = "macos")]
+pub(crate) struct DropFilesArgs<'a> {
+    pub on: Option<&'a str>,
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub files: &'a [String],
+    pub directory: bool,
+}
+
+/// Shared file drag-and-drop onto a dropzone for foreground & background Canvas webviews.
+#[cfg(target_os = "macos")]
+pub(crate) async fn run_drop_files<R: Runtime>(
+    view: &Webview<R>,
+    shown_url: &str,
+    args: DropFilesArgs<'_>,
+    background: bool,
+) -> Result<String, String> {
+    let paths_owned = args.files.to_vec();
+    let directory = args.directory;
+    let prepared = tauri::async_runtime::spawn_blocking(move || {
+        files::prepare_for_transfer(&paths_owned, directory)
+    })
+    .await
+    .map_err(text)??;
+
+    let token = next_transfer_token();
+    let prep_script = raw_script(
+        serde_json::json!({
+            "do": "__drop_prepare",
+            "on": args.on,
+            "x": args.x,
+            "y": args.y,
+            "token": token,
+        }),
+        shown_url,
+    )?;
+    let prep_raw = eval_client(view, prep_script, background)?;
+    let plan: DropPreparePlan =
+        serde_json::from_str(&prep_raw).map_err(|e| format!("Unexpected drop setup response: {e}"))?;
+
+    if !background {
+        let pt_json = serde_json::to_string(&[plan.nx, plan.ny]).unwrap_or_default();
+        if let Some((nx, ny)) = glide_cursor_to_point(view, shown_url, &pt_json, false).await {
+            show_click_ripple(view, shown_url, nx, ny, false);
+        }
+    }
+
+    let drop_script = page_transfer_script(
+        serde_json::json!({
+            "op": "drop_files",
+            "token": if plan.has_token { Some(token) } else { None },
+            "x": plan.x,
+            "y": plan.y,
+            "files": prepared,
+        }),
+        shown_url,
+    )?;
+    let raw = eval_page(view, drop_script, background)?;
+    let report: TransferReport =
+        serde_json::from_str(&raw).map_err(|e| format!("Unexpected file drop result: {e}"))?;
+    Ok(format!(
+        "Dropped {} file(s): {}.",
+        report.dropped,
+        report.names.join(", ")
+    ))
+}
+
+/// Shared clipboard paste (text and/or local files/images) for foreground & background Canvas webviews.
+#[cfg(target_os = "macos")]
+pub(crate) async fn run_paste<R: Runtime>(
+    view: &Webview<R>,
+    shown_url: &str,
+    on: Option<&str>,
+    text_value: Option<&str>,
+    file_paths: Option<&[String]>,
+    background: bool,
+) -> Result<String, String> {
+    let prepared = match file_paths {
+        Some(paths) if !paths.is_empty() => {
+            let owned = paths.to_vec();
+            tauri::async_runtime::spawn_blocking(move || files::prepare_for_transfer(&owned, false))
+                .await
+                .map_err(text)??
+        }
+        _ => Vec::new(),
+    };
+    if text_value.is_none_or(str::is_empty) && prepared.is_empty() {
+        return Err("paste needs `text` or `files`.".into());
+    }
+
+    let token = next_transfer_token();
+    let prep_script = raw_script(
+        serde_json::json!({ "do": "__paste_prepare", "on": on, "token": token }),
+        shown_url,
+    )?;
+    let prep_raw = eval_client(view, prep_script, background)?;
+    let plan: PastePreparePlan =
+        serde_json::from_str(&prep_raw).map_err(|e| format!("Unexpected paste setup response: {e}"))?;
+
+    if !background {
+        let pt_json = serde_json::to_string(&[plan.nx, plan.ny]).unwrap_or_default();
+        if let Some((nx, ny)) = glide_cursor_to_point(view, shown_url, &pt_json, false).await {
+            show_click_ripple(view, shown_url, nx, ny, false);
+        }
+    }
+
+    let paste_script = page_transfer_script(
+        serde_json::json!({
+            "op": "paste",
+            "token": if plan.has_token { Some(token) } else { None },
+            "text": text_value,
+            "files": prepared,
+        }),
+        shown_url,
+    )?;
+    let raw = eval_page(view, paste_script, background)?;
+    let report: TransferReport =
+        serde_json::from_str(&raw).map_err(|e| format!("Unexpected paste result: {e}"))?;
+    match (report.pasted_text, report.pasted_files) {
+        (true, n) if n > 0 => Ok(format!(
+            "Pasted text and {} file(s): {}.",
+            n,
+            report.names.join(", ")
+        )),
+        (false, n) if n > 0 => Ok(format!("Pasted {} file(s): {}.", n, report.names.join(", "))),
+        _ => Ok("Pasted text into the canvas.".into()),
+    }
+}
+
+/// Shared upgraded drag-and-drop (paced native pointer drag + page-world HTML5 DnD).
+#[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn run_drag<R: Runtime>(
+    view: &Webview<R>,
+    shown_url: &str,
+    on: Option<&str>,
+    to: Option<&str>,
+    x: Option<f64>,
+    y: Option<f64>,
+    to_x: Option<f64>,
+    to_y: Option<f64>,
+    dx: Option<f64>,
+    dy: Option<f64>,
+    position: Option<&str>,
+    steps: Option<u8>,
+    mode: Option<&str>,
+    background: bool,
+) -> Result<String, String> {
+    let from_token = next_transfer_token();
+    let to_token = next_transfer_token();
+    let plan_script = raw_script(
+        serde_json::json!({
+            "do": "__drag_plan",
+            "on": on,
+            "to": to,
+            "x": x,
+            "y": y,
+            "toX": to_x,
+            "toY": to_y,
+            "dx": dx,
+            "dy": dy,
+            "position": position,
+            "steps": steps,
+            "mode": mode,
+            "fromToken": from_token,
+            "toToken": to_token,
+        }),
+        shown_url,
+    )?;
+    let plan_raw = eval_client(view, plan_script, background)?;
+    let plan: DragPlan =
+        serde_json::from_str(&plan_raw).map_err(|e| format!("Unexpected drag plan: {e}"))?;
+
+    if !background {
+        let start_json = serde_json::to_string(&plan.start).unwrap_or_default();
+        let _ = glide_cursor_to_point(view, shown_url, &start_json, false).await;
+        show_click_ripple(view, shown_url, plan.start[0], plan.start[1], false);
+    }
+
+    if plan.mode == "html5" {
+        if !background {
+            let end_json = serde_json::to_string(&plan.end).unwrap_or_default();
+            let _ = glide_cursor_to_point(view, shown_url, &end_json, false).await;
+        }
+        let html5_script = page_transfer_script(
+            serde_json::json!({
+                "op": "html5_drag",
+                "fromToken": from_token,
+                "toToken": if to.is_some() { Some(to_token) } else { None },
+                "startX": plan.start_px[0],
+                "startY": plan.start_px[1],
+                "endX": plan.end_px[0],
+                "endY": plan.end_px[1],
+                "steps": plan.steps,
+            }),
+            shown_url,
+        )?;
+        return eval_page(view, html5_script, background);
+    }
+
+    if background {
+        let bg_script = raw_script(
+            serde_json::json!({
+                "do": "__bg_drag",
+                "x": plan.start_px[0],
+                "y": plan.start_px[1],
+                "toX": plan.end_px[0],
+                "toY": plan.end_px[1],
+            }),
+            shown_url,
+        )?;
+        return eval_client(view, bg_script, true);
+    }
+
+    let view_owned = view.clone();
+    let expected = shown_url.to_owned();
+    let drag_steps = plan.steps;
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        super::native_input::drag_native(&view_owned, plan.start, plan.end, expected, drag_steps)
+    })
+    .await
+    .map_err(text)??;
+    let end_json = serde_json::to_string(&plan.end).unwrap_or_default();
+    let _ = glide_cursor_to_point(view, shown_url, &end_json, true).await;
+    Ok(res)
+}
+
+/// Shared screenshot execution supporting viewport, annotated, element (`on`), and full-page (`full`) capture.
+#[cfg(target_os = "macos")]
+pub(crate) async fn run_screenshot<R: Runtime>(
+    view: &Webview<R>,
+    shown_url: &str,
+    annotate: bool,
+    full: bool,
+    on: Option<&str>,
+    background: bool,
+) -> Result<String, String> {
+    if !background {
+        if let Ok(hide_visual) = raw_script(serde_json::json!({ "do": "__visual", "mode": "hide" }), shown_url) {
+            let _ = super::native_input::interact(view, hide_visual);
+        }
+    }
+
+    let outcome = async {
+        if let Some(target) = on {
+            let rect_script = raw_script(serde_json::json!({ "do": "__element_rect", "on": target }), shown_url)?;
+            let rect_raw = eval_client(view, rect_script, background)?;
+            let r: ElementRectPayload =
+                serde_json::from_str(&rect_raw).map_err(|e| format!("Unexpected element rect: {e}"))?;
+            let snap_rect = super::native_input::SnapshotRect {
+                x: r.x,
+                y: r.y,
+                width: r.width,
+                height: r.height,
+            };
+            let bytes = if background {
+                super::native_input::snapshot_png_rect_background(view, shown_url.to_owned(), snap_rect)?
+            } else {
+                super::native_input::snapshot_png_rect(view, shown_url.to_owned(), snap_rect)?
+            };
+            let path = save_screenshot_png(&bytes)?;
+            return Ok(format!("Saved element screenshot: {}", path.display()));
+        }
+
+        if full {
+            let metrics_script = raw_script(serde_json::json!({ "do": "__screenshot_metrics" }), shown_url)?;
+            let metrics_raw = eval_client(view, metrics_script, background)?;
+            let m: ScreenshotMetrics =
+                serde_json::from_str(&metrics_raw).map_err(|e| format!("Unexpected page metrics: {e}"))?;
+            let target_h = m.scroll_height.min(super::native_input::MAX_FULL_PAGE_HEIGHT);
+            if target_h <= m.vh + 2.0 {
+                let bytes = if background {
+                    super::native_input::snapshot_png_background(view, shown_url.to_owned())?
+                } else {
+                    super::native_input::snapshot_png(view, shown_url.to_owned())?
+                };
+                let path = save_screenshot_png(&bytes)?;
+                return Ok(format!("Saved full-page screenshot: {}", path.display()));
+            }
+            let mut offsets = Vec::new();
+            let mut y = 0.0;
+            while y + m.vh < target_h {
+                offsets.push(y);
+                y += m.vh;
+            }
+            offsets.push((target_h - m.vh).max(0.0));
+
+            let mut tiles = Vec::with_capacity(offsets.len());
+            for scroll_y in offsets {
+                let scroll_script = raw_script(
+                    serde_json::json!({ "do": "__screenshot_scroll", "x": m.scroll_x, "y": scroll_y }),
+                    shown_url,
+                )?;
+                let _ = eval_client(view, scroll_script, background);
+                sleep_ms(45).await?;
+                let bytes = if background {
+                    super::native_input::snapshot_png_background(view, shown_url.to_owned())?
+                } else {
+                    super::native_input::snapshot_png(view, shown_url.to_owned())?
+                };
+                tiles.push((scroll_y, bytes));
+            }
+            // Restore original scroll position.
+            if let Ok(restore) = raw_script(
+                serde_json::json!({ "do": "__screenshot_scroll", "x": m.scroll_x, "y": m.scroll_y }),
+                shown_url,
+            ) {
+                let _ = eval_client(view, restore, background);
+            }
+            let stitched = super::native_input::stitch_vertical_pngs(view, m.vw, m.vh, target_h, tiles)?;
+            let path = save_screenshot_png(&stitched)?;
+            return Ok(format!("Saved full-page screenshot: {}", path.display()));
+        }
+
+        let legend = if annotate {
+            let show_script = raw_script(serde_json::json!({ "do": "__annotate", "show": true }), shown_url)?;
+            Some(eval_client(view, show_script, background)?)
+        } else {
+            None
+        };
+        let captured = if background {
+            super::native_input::snapshot_png_background(view, shown_url.to_owned())
+        } else {
+            super::native_input::snapshot_png(view, shown_url.to_owned())
+        };
+        if annotate {
+            if let Ok(hide_script) = raw_script(serde_json::json!({ "do": "__annotate", "show": false }), shown_url) {
+                let _ = eval_client(view, hide_script, background);
+            }
+        }
+        let bytes = captured?;
+        let path = save_screenshot_png(&bytes)?;
+        let display = path.display();
+        match legend {
+            Some(text) if !text.is_empty() => Ok(format!("Saved annotated screenshot: {display}\n{text}")),
+            _ => Ok(format!("Saved screenshot: {display}")),
+        }
+    }
+    .await;
+
+    if !background {
+        if let Ok(show_visual) = raw_script(serde_json::json!({ "do": "__visual", "mode": "show" }), shown_url) {
+            let _ = super::native_input::interact(view, show_visual);
+        }
+    }
+    outcome
+}
+
+/// Shared PDF export for foreground & background Canvas webviews.
+#[cfg(target_os = "macos")]
+pub(crate) async fn run_pdf<R: Runtime>(
+    view: &Webview<R>,
+    shown_url: &str,
+    requested_path: Option<&str>,
+    background: bool,
+) -> Result<String, String> {
+    if !background {
+        if let Ok(hide_visual) = raw_script(serde_json::json!({ "do": "__visual", "mode": "hide" }), shown_url) {
+            let _ = super::native_input::interact(view, hide_visual);
+        }
+    }
+    let pdf_res = if background {
+        super::native_input::create_pdf_background(view, shown_url.to_owned())
+    } else {
+        super::native_input::create_pdf(view, shown_url.to_owned())
+    };
+    if !background {
+        if let Ok(show_visual) = raw_script(serde_json::json!({ "do": "__visual", "mode": "show" }), shown_url) {
+            let _ = super::native_input::interact(view, show_visual);
+        }
+    }
+    let bytes = pdf_res?;
+    let path = save_pdf_bytes(&bytes, requested_path)?;
+    Ok(format!("Saved PDF: {} ({} bytes)", path.display(), bytes.len()))
+}
+
+/// Shared JS dialog status/accept/dismiss/pre-arm handler.
+#[cfg(target_os = "macos")]
+pub(crate) fn run_dialog<R: Runtime>(
+    view: &Webview<R>,
+    action: Option<&str>,
+    text_value: Option<String>,
+) -> Result<String, String> {
+    match action.map(str::to_ascii_lowercase).as_deref() {
+        None | Some("status") => Ok(ui_delegate::dialog_status(view.label())),
+        Some("accept" | "ok") => ui_delegate::respond_dialog(view, DialogReply::Accept(text_value)),
+        Some("dismiss" | "cancel") => ui_delegate::respond_dialog(view, DialogReply::Dismiss),
+        Some(other) => Err(format!(
+            "Unknown dialog action {other:?}. Use status, accept, or dismiss."
+        )),
+    }
+}
+
+/// Shared downloads listing & optional wait-for-completion.
+pub(crate) async fn run_downloads(
+    label: &str,
+    wait: bool,
+    timeout_ms: Option<u64>,
+) -> Result<String, String> {
+    if wait {
+        let label_owned = label.to_owned();
+        let timeout = Duration::from_millis(timeout_ms.unwrap_or(15_000).clamp(100, 60_000));
+        let records =
+            tauri::async_runtime::spawn_blocking(move || download::wait_for_downloads(&label_owned, timeout))
+                .await
+                .map_err(text)?;
+        Ok(download::format_downloads(&records))
+    } else {
+        Ok(download::format_downloads(&download::list(label)))
+    }
+}
+
+/// Shared find-in-page execution for foreground & background Canvas webviews.
+#[cfg(target_os = "macos")]
+pub(crate) fn run_find<R: Runtime>(
+    view: &Webview<R>,
+    shown_url: &str,
+    query: Option<&str>,
+    direction: Option<&str>,
+    case_sensitive: bool,
+    clear: bool,
+    background: bool,
+) -> Result<String, String> {
+    if clear {
+        let script = raw_script(serde_json::json!({ "do": "__find_count", "clear": true }), shown_url)?;
+        let _ = eval_client(view, script, background);
+        return Ok("Cleared find highlight.".into());
+    }
+    let needle = query.map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| {
+        "find needs `text` (or `clear: true`).".to_string()
+    })?;
+    let backwards = matches!(direction.map(str::to_ascii_lowercase).as_deref(), Some("prev" | "previous" | "back" | "up"));
+    let found = if background {
+        super::native_input::find_native_background(view, needle.to_owned(), backwards, case_sensitive)?
+    } else {
+        super::native_input::find_native(view, needle.to_owned(), backwards, case_sensitive)?
+    };
+    let count_script = raw_script(
+        serde_json::json!({ "do": "__find_count", "text": needle, "caseSensitive": case_sensitive }),
+        shown_url,
+    )?;
+    let parsed: serde_json::Value = eval_client(view, count_script, background)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    let count = parsed.get("count").and_then(|v| v.as_u64()).unwrap_or(if found { 1 } else { 0 });
+    let snippet = parsed.get("snippet").and_then(|v| v.as_str()).unwrap_or("");
+    if count == 0 && !found {
+        return Ok(format!("No matches found for {needle:?}."));
+    }
+    if snippet.is_empty() {
+        Ok(format!("Found {count} match(es) for {needle:?}."))
+    } else {
+        Ok(format!("Found {count} match(es) for {needle:?} (e.g. {snippet:?})."))
+    }
+}
+
+/// Shared open-pages (main + popups) management.
+#[cfg(target_os = "macos")]
+pub(crate) fn run_pages<R: Runtime>(
+    view: &Webview<R>,
+    action: Option<&str>,
+    id: Option<&str>,
+) -> Result<String, String> {
+    match action.map(str::to_ascii_lowercase).as_deref() {
+        None | Some("list") => {
+            let pages = ui_delegate::list_pages(view)?;
+            Ok(ui_delegate::format_pages(&pages))
+        }
+        Some("focus" | "switch") => {
+            let target = id.ok_or_else(|| "pages focus requires `id` (e.g. \"main\" or \"p1\").".to_string())?;
+            ui_delegate::focus_page(view.label(), target)
+        }
+        Some("close") => {
+            let target = id.ok_or_else(|| "pages close requires popup `id` (e.g. \"p1\").".to_string())?;
+            ui_delegate::close_popup(view, target)
+        }
+        Some(other) => Err(format!(
+            "Unknown pages action {other:?}. Use list, focus, or close."
+        )),
     }
 }
 
@@ -666,6 +1531,45 @@ async fn execute_one<R: Runtime>(
         return Ok("Wait ended.".into());
     }
 
+    // Actions that must succeed immediately even while a blocking JS dialog (`alert`/`confirm`/`prompt`) is open.
+    match action {
+        #[cfg(target_os = "macos")]
+        Action::Dialog { action: sub, text } => {
+            let view = active_canvas(app, scope)?;
+            *fast_url = None;
+            return run_dialog(&view, sub.as_deref(), text.clone());
+        }
+        Action::Downloads { wait, timeout_ms } => {
+            let view = active_canvas(app, scope)?;
+            return run_downloads(view.label(), wait.unwrap_or(false), *timeout_ms).await;
+        }
+        #[cfg(target_os = "macos")]
+        Action::Pages { action: sub, id } => {
+            let view = active_canvas(app, scope)?;
+            *fast_url = None;
+            return run_pages(&view, sub.as_deref(), id.as_deref());
+        }
+        #[cfg(target_os = "macos")]
+        Action::Zoom { action: sub, level } => {
+            let view = active_canvas(app, scope)?;
+            let next = super::native_input::page_zoom(&view, sub.clone(), *level)?;
+            return Ok(format!("Canvas zoom: {}% ({:.2}x).", (next * 100.0).round() as u32, next));
+        }
+        _ => {}
+    }
+
+    // Fast-fail cleanly when a JS dialog is blocking page JS so we never wait 8 seconds for an eval timeout.
+    if let Ok(view) = active_canvas(app, scope) {
+        if let Some(dialog) = ui_delegate::pending_dialog(view.label()) {
+            let notice = ui_delegate::pending_dialog_notice(&dialog);
+            return if matches!(action, Action::Read { .. }) {
+                Ok(notice)
+            } else {
+                Err(notice)
+            };
+        }
+    }
+
     // Fast path for repeated/held key presses inside a batch when we already verified the active page.
     #[cfg(target_os = "macos")]
     if batch_mode {
@@ -704,6 +1608,9 @@ async fn execute_one<R: Runtime>(
             let deadline = Instant::now() + Duration::from_secs(25);
             loop {
                 let (view, shown, _) = ready_canvas(app, scope, false).await?;
+                if let Some(dialog) = ui_delegate::pending_dialog(view.label()) {
+                    return Err(ui_delegate::pending_dialog_notice(&dialog));
+                }
                 if let Ok(ans) = super::native_input::interact(&view, interaction_script(action, &shown.url)?) {
                     if ans == "found" {
                         *fast_url = Some(shown.url);
@@ -723,7 +1630,10 @@ async fn execute_one<R: Runtime>(
     *fast_url = Some(shown.url.clone());
 
     #[cfg(target_os = "macos")]
-    if !matches!(action, Action::Back | Action::Forward | Action::Reload | Action::Screenshot { .. } | Action::Console) {
+    if !matches!(
+        action,
+        Action::Back | Action::Forward | Action::Reload | Action::Screenshot { .. } | Action::Pdf { .. } | Action::Console
+    ) {
         ensure_page_glow(&view, &shown.url);
     }
 
@@ -756,34 +1666,34 @@ async fn execute_one<R: Runtime>(
             Ok(format_console(&raw))
         }
         #[cfg(target_os = "macos")]
-        Action::Screenshot { annotate, .. } => {
-            let want_annotate = annotate.unwrap_or(false);
-            if let Ok(hide_visual) = raw_script(serde_json::json!({ "do": "__visual", "mode": "hide" }), &shown.url) {
-                let _ = super::native_input::interact(&view, hide_visual);
-            }
-            let legend = if want_annotate {
-                let show_script = raw_script(serde_json::json!({ "do": "__annotate", "show": true }), &shown.url)?;
-                Some(super::native_input::interact(&view, show_script)?)
-            } else {
-                None
-            };
-            let captured = super::native_input::snapshot_png(&view, shown.url.clone());
-            if want_annotate {
-                if let Ok(hide_script) = raw_script(serde_json::json!({ "do": "__annotate", "show": false }), &shown.url) {
-                    let _ = super::native_input::interact(&view, hide_script);
-                }
-            }
-            if let Ok(show_visual) = raw_script(serde_json::json!({ "do": "__visual", "mode": "show" }), &shown.url) {
-                let _ = super::native_input::interact(&view, show_visual);
-            }
-            let bytes = captured?;
-            let path = save_screenshot_png(&bytes)?;
-            let display = path.display();
-            match legend {
-                Some(text) if !text.is_empty() => Ok(format!("Saved annotated screenshot: {display}\n{text}")),
-                _ => Ok(format!("Saved screenshot: {display}")),
-            }
+        Action::Screenshot { annotate, full, on } => {
+            run_screenshot(
+                &view,
+                &shown.url,
+                annotate.unwrap_or(false),
+                full.unwrap_or(false),
+                on.as_deref(),
+                false,
+            )
+            .await
         }
+        #[cfg(target_os = "macos")]
+        Action::Pdf { path } => run_pdf(&view, &shown.url, path.as_deref(), false).await,
+        #[cfg(target_os = "macos")]
+        Action::Find {
+            text,
+            direction,
+            case_sensitive,
+            clear,
+        } => run_find(
+            &view,
+            &shown.url,
+            text.as_deref(),
+            direction.as_deref(),
+            case_sensitive.unwrap_or(false),
+            clear.unwrap_or(false),
+            false,
+        ),
         #[cfg(target_os = "macos")]
         Action::Signin { item, submit } => {
             *fast_url = None;
@@ -851,13 +1761,98 @@ async fn execute_one<R: Runtime>(
             super::native_input::pointer(&view, &point, shown.url, Pointer::Hover)
         }
         #[cfg(target_os = "macos")]
-        Action::Upload { .. } => {
+        Action::Upload {
+            on,
+            files: file_paths,
+            directory,
+        } => {
+            *fast_url = None;
+            if let Some(paths) = file_paths.as_deref().filter(|p| !p.is_empty()) {
+                return run_upload_with_files(
+                    &view,
+                    &shown.url,
+                    on.as_deref(),
+                    paths,
+                    directory.unwrap_or(false),
+                    false,
+                )
+                .await;
+            }
+            // Human interactive picker mode (no paths supplied).
+            let target = on.as_deref().ok_or_else(|| {
+                "upload needs `on` (target file input) or `files` (local file paths).".to_string()
+            })?;
             use super::native_input::Pointer;
-            let point = super::native_input::interact(&view, interaction_script(action, &shown.url)?)?;
+            let point = super::native_input::interact(
+                &view,
+                raw_script(serde_json::json!({ "do": "upload", "on": target }), &shown.url)?,
+            )?;
             if let Some((nx, ny)) = glide_cursor_to_point(&view, &shown.url, &point, false).await {
                 show_click_ripple(&view, &shown.url, nx, ny, false);
             }
             super::native_input::pointer(&view, &point, shown.url, Pointer::Upload)
+        }
+        #[cfg(target_os = "macos")]
+        Action::Drop {
+            on,
+            x,
+            y,
+            files: file_paths,
+            directory,
+        } => {
+            *fast_url = None;
+            run_drop_files(
+                &view,
+                &shown.url,
+                DropFilesArgs {
+                    on: on.as_deref(),
+                    x: *x,
+                    y: *y,
+                    files: file_paths,
+                    directory: directory.unwrap_or(false),
+                },
+                false,
+            )
+            .await
+        }
+        #[cfg(target_os = "macos")]
+        Action::Paste {
+            on,
+            text: text_val,
+            files: file_paths,
+        } => {
+            run_paste(
+                &view,
+                &shown.url,
+                on.as_deref(),
+                text_val.as_deref(),
+                file_paths.as_deref(),
+                false,
+            )
+            .await
+        }
+        #[cfg(target_os = "macos")]
+        Action::Check { .. } | Action::Uncheck { .. } => {
+            use super::native_input::{Pointer, PointerOptions};
+            let raw = super::native_input::interact(&view, interaction_script(action, &shown.url)?)?;
+            let plan: CheckPlan =
+                serde_json::from_str(&raw).map_err(|e| format!("Unexpected check response: {e}"))?;
+            if plan.already {
+                return Ok(plan.message);
+            }
+            if let Some(point) = plan.point {
+                let point_json = serde_json::to_string(&point).map_err(text)?;
+                if let Some((nx, ny)) = glide_cursor_to_point(&view, &shown.url, &point_json, batch_mode).await {
+                    show_click_ripple(&view, &shown.url, nx, ny, false);
+                }
+                super::native_input::pointer(
+                    &view,
+                    &point_json,
+                    shown.url,
+                    Pointer::Click(PointerOptions::default()),
+                )?;
+            }
+            Ok(plan.message)
         }
         #[cfg(target_os = "macos")]
         Action::Fill { ref on, ref text } => {
@@ -868,19 +1863,37 @@ async fn execute_one<R: Runtime>(
             type_realistically(&view, &shown.url, on.as_deref(), text, false, action).await
         }
         #[cfg(target_os = "macos")]
-        Action::Drag { .. } => {
-            let answer = super::native_input::interact(&view, interaction_script(action, &shown.url)?)?;
-            if let Ok(plan) = serde_json::from_str::<NativeDragPlan>(&answer) {
-                if plan.native {
-                    let start_json = serde_json::to_string(&plan.start).unwrap_or_default();
-                    let _ = glide_cursor_to_point(&view, &shown.url, &start_json, false).await;
-                    show_click_ripple(&view, &shown.url, plan.start[0], plan.start[1], false);
-                    let end_json = serde_json::to_string(&plan.end).unwrap_or_default();
-                    let _ = glide_cursor_to_point(&view, &shown.url, &end_json, false).await;
-                    return super::native_input::drag_native(&view, plan.start, plan.end, shown.url);
-                }
-            }
-            Ok(answer)
+        Action::Drag {
+            on,
+            to,
+            x,
+            y,
+            to_x,
+            to_y,
+            dx,
+            dy,
+            position,
+            drag_steps,
+            mode,
+        } => {
+            *fast_url = None;
+            run_drag(
+                &view,
+                &shown.url,
+                on.as_deref(),
+                to.as_deref(),
+                *x,
+                *y,
+                *to_x,
+                *to_y,
+                *dx,
+                *dy,
+                position.as_deref(),
+                *drag_steps,
+                mode.as_deref(),
+                false,
+            )
+            .await
         }
         #[cfg(target_os = "macos")]
         Action::Press {
@@ -1031,12 +2044,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn interaction_checks_the_page_and_does_not_accept_filesystem_paths_or_agent_code() {
+    fn interaction_rejects_agent_code_internal_ops_and_unsafe_destinations() {
         for args in [
-            r#"{"do":"upload","on":"Attachments","path":"/private/file"}"#,
             r#"{"do":"eval","code":"1"}"#,
             r#"{"do":"__fill_credentials","username":"a","password":"b"}"#,
             r#"{"do":"screenshot","path":"/tmp/x.png"}"#,
+            r#"{"do":"upload","on":"Attachments","path":"/private/file"}"#,
         ] {
             assert!(serde_json::from_str::<Action>(args).is_err(), "{args}");
         }
@@ -1057,11 +2070,32 @@ mod tests {
             r#"{"do":"click","x":120,"y":240,"button":"right","clicks":2,"modifiers":["meta"]}"#,
             r#"{"do":"dblclick","on":"e4"}"#,
             r#"{"do":"rightclick","x":50,"y":60}"#,
-            r#"{"do":"drag","x":10,"y":20,"toX":200,"toY":250}"#,
+            r#"{"do":"drag","x":10,"y":20,"toX":200,"toY":250,"dragSteps":20}"#,
+            r#"{"do":"drag","on":"e1","to":"e2","position":"bottom","mode":"html5"}"#,
+            r#"{"do":"drag","on":"e3","dx":120,"dy":0,"mode":"native"}"#,
+            r#"{"do":"upload","on":"e5","files":["/tmp/a.pdf","/tmp/b.png"]}"#,
+            r#"{"do":"upload","files":["/tmp/folder"],"directory":true}"#,
+            r#"{"do":"drop","on":"e6","files":["/tmp/photo.png"]}"#,
+            r#"{"do":"drop","x":100,"y":200,"files":["/tmp/doc.pdf"]}"#,
+            r#"{"do":"paste","on":"e2","text":"hello"}"#,
+            r#"{"do":"paste","files":["/tmp/shot.png"]}"#,
+            r#"{"do":"check","on":"e7"}"#,
+            r#"{"do":"uncheck","on":"e7"}"#,
+            r#"{"do":"select","on":"e8","options":["A","B"]}"#,
+            r#"{"do":"dialog","action":"accept","text":"confirmed"}"#,
+            r#"{"do":"downloads","wait":true,"timeoutMs":10000}"#,
+            r#"{"do":"screenshot","annotate":true}"#,
+            r#"{"do":"screenshot","full":true}"#,
+            r#"{"do":"screenshot","on":"e1"}"#,
+            r#"{"do":"pdf","path":"/tmp/out.pdf"}"#,
+            r#"{"do":"zoom","action":"in"}"#,
+            r#"{"do":"zoom","level":1.25}"#,
+            r#"{"do":"find","text":"hello","direction":"next","caseSensitive":true}"#,
+            r#"{"do":"find","clear":true}"#,
+            r#"{"do":"pages","action":"focus","id":"p1"}"#,
             r#"{"do":"scroll","x":100,"y":200,"by":300,"dx":0}"#,
             r#"{"do":"press","key":"Space","repeat":5,"delayMs":40,"holdMs":120}"#,
             r#"{"do":"wait","ms":250}"#,
-            r#"{"do":"screenshot","annotate":true}"#,
             r#"{"do":"console"}"#,
             r#"{"do":"signin","item":"GitHub","submit":true}"#,
         ] {

@@ -51,6 +51,85 @@ test('parseStepTokens converts subcommands and flags into browser_run steps', ()
   assert.deepEqual(parseStepTokens(['wait', '--text', 'Welcome']), { do: 'wait', text: 'Welcome' });
   assert.deepEqual(parseStepTokens(['screenshot', '--annotate']), { do: 'screenshot', annotate: true });
   assert.deepEqual(parseStepTokens(['signin', '--item', 'Admin', '--submit']), { do: 'signin', item: 'Admin', submit: true });
+  assert.deepEqual(parseStepTokens(['open', '/tmp/report.pdf']), { do: 'open', file: '/tmp/report.pdf' });
+  assert.deepEqual(parseStepTokens(['open', '~/Downloads/chart.html']), { do: 'open', file: '~/Downloads/chart.html' });
+  assert.deepEqual(parseStepTokens(['upload', 'e7']), { do: 'upload', on: 'e7' });
+  assert.deepEqual(parseStepTokens(['upload', 'e7', '/tmp/a.pdf', '/tmp/b.png']), {
+    do: 'upload',
+    on: 'e7',
+    files: ['/tmp/a.pdf', '/tmp/b.png'],
+  });
+  assert.deepEqual(parseStepTokens(['upload', '/tmp/single.pdf']), { do: 'upload', files: ['/tmp/single.pdf'] });
+  assert.deepEqual(parseStepTokens(['upload', '--dir', 'e7', '~/folder']), {
+    do: 'upload',
+    on: 'e7',
+    files: ['~/folder'],
+    directory: true,
+  });
+  assert.deepEqual(parseStepTokens(['drop', 'e5', '/tmp/photo.png']), {
+    do: 'drop',
+    on: 'e5',
+    files: ['/tmp/photo.png'],
+  });
+  assert.deepEqual(parseStepTokens(['drop', '--xy', '120,240', '/tmp/a.png', '/tmp/b.png']), {
+    do: 'drop',
+    x: 120,
+    y: 240,
+    files: ['/tmp/a.png', '/tmp/b.png'],
+  });
+  assert.deepEqual(parseStepTokens(['paste', 'hello world', '--on', 'e2']), {
+    do: 'paste',
+    on: 'e2',
+    text: 'hello world',
+  });
+  assert.deepEqual(parseStepTokens(['paste', '--file', '/tmp/a.png', '--file', '/tmp/b.png']), {
+    do: 'paste',
+    files: ['/tmp/a.png', '/tmp/b.png'],
+  });
+  assert.deepEqual(parseStepTokens(['check', 'e3']), { do: 'check', on: 'e3' });
+  assert.deepEqual(parseStepTokens(['uncheck', 'e3']), { do: 'uncheck', on: 'e3' });
+  assert.deepEqual(parseStepTokens(['select', 'e4', '--options', 'Red,Blue']), {
+    do: 'select',
+    on: 'e4',
+    options: ['Red', 'Blue'],
+  });
+  assert.deepEqual(parseStepTokens(['drag', 'e1', 'e2', '--position', 'bottom', '--steps', '20', '--mode', 'html5']), {
+    do: 'drag',
+    on: 'e1',
+    to: 'e2',
+    position: 'bottom',
+    dragSteps: 20,
+    mode: 'html5',
+  });
+  assert.deepEqual(parseStepTokens(['drag', 'e3', '--dx', '120', '--dy', '-10', '--mode', 'native']), {
+    do: 'drag',
+    on: 'e3',
+    dx: 120,
+    dy: -10,
+    mode: 'native',
+  });
+  assert.deepEqual(parseStepTokens(['dialog']), { do: 'dialog', action: 'status' });
+  assert.deepEqual(parseStepTokens(['dialog', 'accept', 'Leo']), { do: 'dialog', action: 'accept', text: 'Leo' });
+  assert.deepEqual(parseStepTokens(['dialog', 'dismiss']), { do: 'dialog', action: 'dismiss' });
+  assert.deepEqual(parseStepTokens(['downloads', '--wait', '--timeout', '5000']), {
+    do: 'downloads',
+    wait: true,
+    timeoutMs: 5000,
+  });
+  assert.deepEqual(parseStepTokens(['screenshot', '--full']), { do: 'screenshot', full: true });
+  assert.deepEqual(parseStepTokens(['screenshot', '--on', 'e1']), { do: 'screenshot', on: 'e1' });
+  assert.deepEqual(parseStepTokens(['pdf', '--out', '/tmp/out.pdf']), { do: 'pdf', path: '/tmp/out.pdf' });
+  assert.deepEqual(parseStepTokens(['zoom', 'in']), { do: 'zoom', action: 'in' });
+  assert.deepEqual(parseStepTokens(['zoom', '1.5']), { do: 'zoom', level: 1.5 });
+  assert.deepEqual(parseStepTokens(['find', 'needle', '--prev', '--case']), {
+    do: 'find',
+    text: 'needle',
+    direction: 'prev',
+    caseSensitive: true,
+  });
+  assert.deepEqual(parseStepTokens(['find', '--clear']), { do: 'find', clear: true });
+  assert.deepEqual(parseStepTokens(['pages', 'focus', 'p1']), { do: 'pages', action: 'focus', id: 'p1' });
+  assert.deepEqual(parseStepTokens(['pages', 'close', 'p1']), { do: 'pages', action: 'close', id: 'p1' });
   assert.throws(() => parseStepTokens(['fly']), /Unknown browser command/);
   assert.throws(() => parseStepTokens(['click', '--xy', '-5,10']), /non-negative/);
 });

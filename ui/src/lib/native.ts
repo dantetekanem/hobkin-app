@@ -91,6 +91,10 @@ export interface BrowserShell {
   fillOnePassword?(scope: string, item?: string, submit?: boolean): Promise<string>
   /** Clears Hobkin's in-page pointer cursor and top-edge glow when control ends. */
   clearVisual?(scope: string): Promise<void>
+  /** Adjusts or reads native WKWebView page zoom (0.25–3.0). */
+  zoom?(action?: 'in' | 'out' | 'reset' | 'status', level?: number): Promise<number>
+  /** Finds and highlights text inside the active Canvas page. */
+  find?(options: { text?: string; backwards?: boolean; caseSensitive?: boolean; clear?: boolean }): Promise<{ found: boolean; count: number; snippet?: string }>
 }
 
 /** The page's background opacity and color. */
@@ -169,6 +173,14 @@ const browserWithOnePassword: BrowserShell = {
   listOnePassword: (scope) => invoke<OnePasswordCandidate[]>('browser_onepassword_list', { scope }),
   fillOnePassword: (scope, item, submit) => invoke<string>('browser_onepassword_fill', { scope, item, submit }),
   clearVisual: (scope) => invoke<void>('browser_canvas_clear_visual', { scope }),
+  zoom: (action, level) => invoke<number>('browser_zoom', { action, level }),
+  find: ({ text, backwards, caseSensitive, clear }) =>
+    invoke<{ found: boolean; count: number; snippet?: string }>('browser_find', {
+      text,
+      backwards,
+      caseSensitive,
+      clear,
+    }),
 }
 
 let asked: Promise<Shell> | null = null

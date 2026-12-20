@@ -1,7 +1,7 @@
 import { useBrowserChrome } from './browser-chrome.ts'
 import { useCanvasToolbar } from './toolbar.tsx'
 import { useIsPresent } from 'motion/react'
-import { ArrowLeft, ArrowRight, ExternalLink, KeyRound, LoaderCircle, RotateCw, X } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ExternalLink, KeyRound, LoaderCircle, RotateCw, Search, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { MAIN_CANVAS } from '#shared/protocol/canvas.ts'
 import { useAgentDrags } from '@/app/agent-drag.ts'
@@ -96,6 +96,11 @@ export function BrowserPane({ owner, agent, browser, url, title, revision, onEsc
   const [onePasswordBusy, setOnePasswordBusy] = useState(false)
   const [onePasswordChoices, setOnePasswordChoices] = useState<OnePasswordCandidate[] | null>(null)
   const [onePasswordNote, setOnePasswordNote] = useState<string | null>(null)
+  const [findOpen, setFindOpen] = useState(false)
+  const [findQuery, setFindQuery] = useState('')
+  const [findCount, setFindCount] = useState<number | null>(null)
+  const findInputRef = useRef<HTMLInputElement | null>(null)
+  const [zoomPct, setZoomPct] = useState<number | null>(null)
   const bar = barOf({ url, title, shown, editing })
   const addressRef = useBrowserChrome<HTMLInputElement>('address', present && visible)
   const dismissChoices = useCallback(() => setOnePasswordChoices(null), [])
@@ -156,7 +161,7 @@ export function BrowserPane({ owner, agent, browser, url, title, revision, onEsc
   // The pane leaving, drag ending, or a status bar opening/closing is looked at on the next frame.
   useEffect(() => {
     following.current?.cue()
-  }, [present, url, revision, agentDragging, onePasswordChoices, onePasswordNote, refusal, control.active])
+  }, [present, url, revision, agentDragging, onePasswordChoices, onePasswordNote, refusal, control.active, findOpen])
 
   // Clear Hobkin's in-page cursor and top glow cleanly once the control session ends.
   const wasControlled = useRef(false)
@@ -232,12 +237,71 @@ export function BrowserPane({ owner, agent, browser, url, title, revision, onEsc
     }
   }
 
-  // Clear stale 1Password picker/messages when navigating to another page.
+  // Clear stale 1Password picker/messages and find count when navigating to another page.
   const currentShownUrl = shown?.url ?? url
   useEffect(() => {
     setOnePasswordChoices(null)
     setOnePasswordNote(null)
+    setFindCount(null)
   }, [currentShownUrl])
+
+  const closeFind = useCallback(() => {
+    setFindOpen(false)
+    setFindCount(null)
+    void browser.find?.({ clear: true }).catch(() => {})
+  }, [browser])
+
+  const runFind = useCallback((query: string, backwards = false) => {
+    if (!browser.find) return
+    const trimmed = query.trim()
+    if (!trimmed) {
+      setFindCount(null)
+      void browser.find({ clear: true }).catch(() => {})
+      return
+    }
+    void browser.find({ text: trimmed, backwards }).then(
+      (res) => setFindCount(res.count),
+      () => setFindCount(0),
+    )
+  }, [browser])
+
+  const applyZoom = useCallback((action: 'in' | 'out' | 'reset') => {
+    if (!browser.zoom) return
+    void browser.zoom(action).then(
+      (factor) => setZoomPct(Math.abs(factor - 1) < 0.01 ? null : Math.round(factor * 100)),
+      () => {},
+    )
+  }, [browser])
+
+  // Keyboard shortcuts while the canvas board or find bar is focused: Cmd+F (find), Cmd+=/-/0 (zoom).
+  useEffect(() => {
+    if (!present || !visible) return
+    const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (!event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target as Element | null
+      const inCanvas = Boolean(target?.closest?.('[data-canvas-board]'))
+      if (!inCanvas) return
+      if (event.key.toLowerCase() === 'f' && browser.find) {
+        event.preventDefault()
+        setFindOpen(true)
+        requestAnimationFrame(() => {
+          findInputRef.current?.focus()
+          findInputRef.current?.select()
+        })
+      } else if ((event.key === '=' || event.key === '+') && browser.zoom) {
+        event.preventDefault()
+        applyZoom('in')
+      } else if (event.key === '-' && browser.zoom) {
+        event.preventDefault()
+        applyZoom('out')
+      } else if (event.key === '0' && browser.zoom) {
+        event.preventDefault()
+        applyZoom('reset')
+      }
+    }
+    window.addEventListener('keydown', onWindowKeyDown)
+    return () => window.removeEventListener('keydown', onWindowKeyDown)
+  }, [applyZoom, browser.find, browser.zoom, present, visible])
 
   const fillOnePassword = async (item?: string) => {
     if (!browser.fillOnePassword || onePasswordBusy) return
@@ -314,6 +378,16 @@ export function BrowserPane({ owner, agent, browser, url, title, revision, onEsc
           onKeyDown={onKeyDown}
           className="ml-1 h-7 min-w-0 flex-1 rounded-full bg-surface-2 px-3 text-[12.5px] text-muted-foreground outline-none focus:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         />
+        {zoomPct !== null ? (
+          <button
+            type="button"
+            title="Reset zoom (⌘0)"
+            onClick={() => applyZoom('reset')}
+            className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+          >
+            {zoomPct}%
+          </button>
+        ) : null}
         {canOnePassword ? (
           <PanelButton
             label={onePasswordBusy ? 'Unlocking 1Password…' : 'Fill with 1Password'}
@@ -393,6 +467,62 @@ export function BrowserPane({ owner, agent, browser, url, title, revision, onEsc
             aria-label="Dismiss 1Password status"
             onClick={() => setOnePasswordNote(null)}
             className="shrink-0 rounded-full p-0.5 text-muted-foreground hover:text-foreground"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      ) : null}
+      {findOpen ? (
+        <div role="search" aria-label="Find in page" className="relative z-10 flex h-8 shrink-0 items-center gap-1.5 border-b border-border bg-surface-2/60 px-3 text-[12px]">
+          <Search className="size-3.5 shrink-0 text-muted-foreground" />
+          <input
+            ref={findInputRef}
+            aria-label="Find in page"
+            placeholder="Find in page…"
+            value={findQuery}
+            onChange={(event) => {
+              const next = event.target.value
+              setFindQuery(next)
+              runFind(next, false)
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                closeFind()
+                focusEnclosingBoard(event.currentTarget)
+              } else if (event.key === 'Enter') {
+                event.preventDefault()
+                runFind(findQuery, event.shiftKey)
+              }
+            }}
+            className="h-6 min-w-0 flex-1 bg-transparent text-[12px] text-foreground outline-none placeholder:text-muted-foreground"
+          />
+          {findCount !== null ? (
+            <span className="shrink-0 text-[11px] text-muted-foreground">
+              {findCount === 0 ? 'No matches' : `${findCount} match${findCount === 1 ? '' : 'es'}`}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            aria-label="Previous match"
+            onClick={() => runFind(findQuery, true)}
+            className="rounded p-0.5 text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+          >
+            <ArrowUp className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Next match"
+            onClick={() => runFind(findQuery, false)}
+            className="rounded p-0.5 text-muted-foreground hover:bg-surface-2 hover:text-foreground"
+          >
+            <ArrowDown className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Close find bar"
+            onClick={closeFind}
+            className="rounded p-0.5 text-muted-foreground hover:bg-surface-2 hover:text-foreground"
           >
             <X className="size-3.5" />
           </button>

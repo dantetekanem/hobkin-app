@@ -242,19 +242,31 @@ fn scoped_shown<R: Runtime>(app: &AppHandle<R>) -> Option<ScopedShown> {
     Some(ScopedShown { shown, scope: mounted.scope })
 }
 
-/// What the browser shows, read from WebKit on the main thread.
+/// What the browser shows, read from WebKit on the main thread (always the main pane webview).
 fn read<R: Runtime>(webview: &Webview<R>) -> Option<Shown> {
     let (tx, rx) = mpsc::channel();
     webview
         .with_webview(move |platform| {
-            let _ = tx.send(shown_of(&platform));
+            let _ = tx.send(shown_of(&platform, None));
+        })
+        .ok()?;
+    rx.recv_timeout(Duration::from_secs(2)).ok()
+}
+
+/// What the active interaction target shows (the main pane, or the focused managed popup when active).
+pub(crate) fn read_active<R: Runtime>(webview: &Webview<R>) -> Option<Shown> {
+    let label = webview.label().to_owned();
+    let (tx, rx) = mpsc::channel();
+    webview
+        .with_webview(move |platform| {
+            let _ = tx.send(shown_of(&platform, Some(&label)));
         })
         .ok()?;
     rx.recv_timeout(Duration::from_secs(2)).ok()
 }
 
 #[cfg(target_os = "macos")]
-fn shown_of(platform: &tauri::webview::PlatformWebview) -> Shown {
+fn shown_of(platform: &tauri::webview::PlatformWebview, active_label: Option<&str>) -> Shown {
     use objc2::msg_send;
     use objc2::runtime::AnyObject;
     use std::ffi::{c_char, CStr};
@@ -274,7 +286,11 @@ fn shown_of(platform: &tauri::webview::PlatformWebview) -> Shown {
     // SAFETY: `inner` is the live WKWebView of this webview, and this runs on the main thread, as WebKit wants. URL,
     // absoluteString and title return autoreleased objects or nil; the BOOL properties take no arguments.
     unsafe {
-        let wk = &*(platform.inner() as *mut AnyObject);
+        let main_wk = platform.inner() as *const AnyObject;
+        let wk = match active_label {
+            Some(label) => &*ui_delegate::active_wk_ptr(label, main_wk),
+            None => &*main_wk,
+        };
         let url: *mut AnyObject = msg_send![wk, URL];
         let address: *mut AnyObject = if url.is_null() { std::ptr::null_mut() } else { msg_send![url, absoluteString] };
         let title: *mut AnyObject = msg_send![wk, title];
@@ -286,7 +302,7 @@ fn shown_of(platform: &tauri::webview::PlatformWebview) -> Shown {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn shown_of(_platform: &tauri::webview::PlatformWebview) -> Shown {
+fn shown_of(_platform: &tauri::webview::PlatformWebview, _active_label: Option<&str>) -> Shown {
     Shown::default()
 }
 
@@ -338,6 +354,9 @@ fn attach<R: Runtime>(app: &AppHandle<R>, child: &Webview<R>, scope: Option<Stri
     escape::keep(child);
     focus_guard::keep(child);
     selection::keep(child, app, fresh);
+    if fresh {
+        ui_delegate::install(child, false, true, app.config().build.dev_url.clone());
+    }
     let state = app.state::<Browser>();
     *state.current() = Some(Mounted { label: child.label().to_owned(), scope });
     state.visible.store(true, Ordering::Release);
@@ -550,15 +569,96 @@ pub async fn browser_close<R: Runtime>(
     release(&app, &format!("{LABEL}-{id}"), park.unwrap_or(false))
 }
 
+#[tauri::command]
+pub async fn browser_zoom<R: Runtime>(
+    app: AppHandle<R>,
+    webview: Webview<R>,
+    action: Option<String>,
+    level: Option<f64>,
+) -> Result<f64, String> {
+    from_main(&webview)?;
+    #[cfg(target_os = "macos")]
+    {
+        let Some(open) = browser(&app) else {
+            return Err("No canvas browser is open.".into());
+        };
+        native_input::page_zoom(&open, action, level)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, action, level);
+        Err("Browser zoom requires the Mac window.".into())
+    }
+}
+
+#[tauri::command]
+pub async fn browser_find<R: Runtime>(
+    app: AppHandle<R>,
+    webview: Webview<R>,
+    text: Option<String>,
+    backwards: Option<bool>,
+    case_sensitive: Option<bool>,
+    clear: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    from_main(&webview)?;
+    #[cfg(target_os = "macos")]
+    {
+        let Some(open) = browser(&app) else {
+            return Err("No canvas browser is open.".into());
+        };
+        let shown = read_active(&open).ok_or_else(|| "The page is not ready.".to_string())?;
+        if clear.unwrap_or(false) {
+            let script = navigation::raw_script(
+                serde_json::json!({ "do": "__find_count", "clear": true }),
+                &shown.url,
+            )?;
+            let _ = native_input::interact(&open, script);
+            return Ok(serde_json::json!({ "found": false, "count": 0 }));
+        }
+        let query = text.unwrap_or_default();
+        if query.is_empty() {
+            return Err("Enter text to find.".into());
+        }
+        let found = native_input::find_native(
+            &open,
+            query.clone(),
+            backwards.unwrap_or(false),
+            case_sensitive.unwrap_or(false),
+        )?;
+        let count_script = navigation::raw_script(
+            serde_json::json!({
+                "do": "__find_count",
+                "text": query,
+                "caseSensitive": case_sensitive.unwrap_or(false),
+            }),
+            &shown.url,
+        )?;
+        let count_json = native_input::interact(&open, count_script).unwrap_or_else(|_| "{}".into());
+        let parsed: serde_json::Value = serde_json::from_str(&count_json).unwrap_or_default();
+        Ok(serde_json::json!({
+            "found": found,
+            "count": parsed.get("count").and_then(|v| v.as_u64()).unwrap_or(0),
+            "snippet": parsed.get("snippet").and_then(|v| v.as_str()).unwrap_or(""),
+        }))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, text, backwards, case_sensitive, clear);
+        Err("Find in page requires the Mac window.".into())
+    }
+}
+
 pub mod background;
 mod background_window;
-mod download;
+pub mod download;
+pub mod files;
 pub mod focus_guard;
 pub mod navigation;
 pub mod onepassword;
 #[cfg(target_os = "macos")]
 mod native_input;
 pub mod selection;
+pub mod ui_delegate;
 /// Disconnect keyboard, selection and automation before hiding a live page. Closing a parked
 /// page must not change the foreground agent's focus, menu or pending navigation.
 fn release<R: Runtime>(app: &AppHandle<R>, label: &str, park: bool) -> Result<(), String> {
@@ -570,6 +670,8 @@ fn release<R: Runtime>(app: &AppHandle<R>, label: &str, park: bool) -> Result<()
         selection::let_go(&open, park);
     }
     if park && open.hide().is_ok() { return Ok(()); }
+    ui_delegate::uninstall(&open);
+    download::clear(label);
     open.close().map_err(text)
 }
 

@@ -1,7 +1,9 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { lstatSync, mkdirSync, readFileSync, watch, type FSWatcher } from 'node:fs'
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, watch, type FSWatcher } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { join } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { CanvasEntry } from 'hobkin/src/cli/canvas.mjs'
 import { CANVAS_CLOSED, canvasUrl, MAIN_CANVAS, type CanvasContent, type CanvasSaved, type CanvasState } from '#shared/protocol/canvas.ts'
 import { canvasRuntime, withRuntime, type CanvasRuntime } from './canvas-runtime/inject.ts'
@@ -43,8 +45,109 @@ interface Published {
 const DEBOUNCE_MS = 60
 const KEYED_PATH = /^\/canvas\/([0-9a-f]{32})$/
 const KEYED_PAGE_PATH = /^\/canvas-page\/([0-9a-f]{32})$/
+const KEYED_FILE_PATH = /^\/canvas-file\/([0-9a-f]{32})(?:\/(.*))?$/
 const SANDBOX = 'sandbox allow-scripts allow-forms allow-popups allow-modals'
 const INTERACTIVE_PAGE_CSP = "frame-ancestors 'none'; connect-src https: wss:"
+const MAX_LOCAL_FILE_BYTES = 100 * 1024 * 1024
+
+const LOCAL_MIME: Readonly<Record<string, string>> = {
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.xhtml': 'application/xhtml+xml; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/plain; charset=utf-8',
+  '.csv': 'text/csv; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.ico': 'image/x-icon',
+  '.pdf': 'application/pdf',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.m4a': 'audio/mp4',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
+function resolveLocalInputPath(raw: string, homeDir: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) throw Error('File path is empty.')
+  if (trimmed.includes('\0')) throw Error('Invalid file path.')
+  let target: string
+  if (/^file:\/\//i.test(trimmed)) {
+    try {
+      target = fileURLToPath(new URL(trimmed))
+    } catch {
+      throw Error(`Invalid file URL: ${trimmed}`)
+    }
+  } else if (trimmed === '~') {
+    target = homeDir
+  } else if (trimmed.startsWith('~/')) {
+    target = join(homeDir, trimmed.slice(2))
+  } else {
+    target = trimmed
+  }
+  if (!isAbsolute(target)) throw Error('Give an absolute file path (or start with ~/ or file://).')
+  try {
+    return realpathSync(target)
+  } catch {
+    throw Error(`Local file not found: ${target}`)
+  }
+}
+
+function insideRoot(rootDir: string, candidate: string): boolean {
+  return candidate === rootDir || candidate.startsWith(rootDir.endsWith(sep) ? rootDir : `${rootDir}${sep}`)
+}
+
+function renderDirectoryHtml(dirPath: string, key: string, relDir: string): Buffer {
+  const entries = readdirSync(dirPath, { withFileTypes: true })
+    .filter((entry) => entry.name !== '.DS_Store')
+    .sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name))
+  const prefix = relDir ? `${relDir.replace(/\/+$/, '')}/` : ''
+  const rows = entries.map((entry) => {
+    const suffix = entry.isDirectory() ? '/' : ''
+    const href = `/canvas-file/${key}/${prefix.split('/').filter(Boolean).map(encodeURIComponent).join('/')}${prefix ? '/' : ''}${encodeURIComponent(entry.name)}${suffix}`
+    return `<li><a href="${href}">${escapeHtml(entry.name)}${suffix}</a></li>`
+  })
+  const parentLink = relDir
+    ? `<p><a href="/canvas-file/${key}/${relDir.split('/').filter(Boolean).slice(0, -1).map(encodeURIComponent).join('/')}${relDir.includes('/') ? '/' : ''}">← Parent folder</a></p>`
+    : ''
+  const html = [
+    '<!doctype html>',
+    '<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
+    `<title>${escapeHtml(basename(dirPath) || dirPath)}</title>`,
+    '<style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:780px;margin:24px auto;padding:0 20px;line-height:1.6}ul{padding-left:20px}a{color:#2563eb;text-decoration:none}a:hover{text-decoration:underline}</style>',
+    `</head><body><h1>${escapeHtml(dirPath)}</h1>${parentLink}<ul>${rows.join('')}</ul></body></html>`,
+  ].join('\n')
+  return Buffer.from(html, 'utf8')
+}
+
+interface LocalFileEntry {
+  owner: string
+  kind: 'file' | 'dir'
+  filePath?: string
+  fileName?: string
+  rootDir: string
+  allowSiblings: boolean
+}
 
 function wrapHtmlDocument(rawHtml: string, title?: string): string {
   const trimmed = rawHtml.trim()
@@ -84,6 +187,7 @@ export class Canvases {
   private timer: NodeJS.Timeout | null = null
   private watching = false
   private readonly interactivePages = new Map<string, { owner: string; body: Buffer }>()
+  private readonly localFiles = new Map<string, LocalFileEntry>()
 
   constructor(options: CanvasesOptions) {
     this.options = options
@@ -137,6 +241,42 @@ export class Canvases {
     return this.showHtml(owner, html, entry.title ?? undefined)
   }
 
+  /**
+   * Serves a local file (PDF, image, HTML with sibling assets, text, media) or directory listing
+   * on a keyed loopback URL so Canvas can view local files without exposing `file://` to remote pages.
+   */
+  showFile(owner: string, rawPath: string, title?: string): CanvasState {
+    this.clearInteractivePageForOwner(owner)
+    const homeDir = this.options.home ?? homedir()
+    const realPath = resolveLocalInputPath(rawPath, homeDir)
+    const stat = statSync(realPath)
+    const key = randomBytes(16).toString('hex')
+    if (stat.isDirectory()) {
+      this.localFiles.set(key, {
+        owner,
+        kind: 'dir',
+        rootDir: realPath,
+        allowSiblings: true,
+      })
+      const url = `http://127.0.0.1:${this.options.port()}/canvas-file/${key}/`
+      return this.change((root) => this.options.store.showPage(root, owner, { url, title: title?.trim() || basename(realPath) || realPath }))
+    }
+    if (!stat.isFile()) throw Error(`Not a regular file or folder: ${realPath}`)
+    if (stat.size > MAX_LOCAL_FILE_BYTES) throw Error('Local file exceeds the 100 MiB viewer limit.')
+    const fileName = basename(realPath)
+    const isHtml = /\.(?:html?|xhtml)$/i.test(fileName)
+    this.localFiles.set(key, {
+      owner,
+      kind: 'file',
+      filePath: realPath,
+      fileName,
+      rootDir: dirname(realPath),
+      allowSiblings: isHtml,
+    })
+    const url = `http://127.0.0.1:${this.options.port()}/canvas-file/${key}/${encodeURIComponent(fileName)}`
+    return this.change((root) => this.options.store.showPage(root, owner, { url, title: title?.trim() || fileName }))
+  }
+
   draw(owner: string, html: string, title?: string): CanvasState {
     this.clearInteractivePageForOwner(owner)
     return this.change((root) => this.options.store.drawCanvas(root, owner, { html, title: title?.trim() || null }))
@@ -150,6 +290,9 @@ export class Canvases {
   private clearInteractivePageForOwner(owner: string): void {
     for (const [key, entry] of this.interactivePages) {
       if (entry.owner === owner) this.interactivePages.delete(key)
+    }
+    for (const [key, entry] of this.localFiles) {
+      if (entry.owner === owner) this.localFiles.delete(key)
     }
   }
 
@@ -226,6 +369,63 @@ export class Canvases {
   serve(request: IncomingMessage, response: ServerResponse): boolean {
     if (request.method !== 'GET') return false
     const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname
+    const fileMatch = KEYED_FILE_PATH.exec(pathname)
+    if (fileMatch) {
+      const fileKey = fileMatch[1]!
+      const rawTail = fileMatch[2] ?? ''
+      let matched: LocalFileEntry | null = null
+      for (const [storedKey, entry] of this.localFiles) {
+        if (sameKey(storedKey, fileKey)) {
+          matched = entry
+          break
+        }
+      }
+      if (!matched) return false
+      try {
+        const decodedTail = rawTail.split('/').filter(Boolean).map(decodeURIComponent).join('/')
+        let targetPath: string
+        if (matched.kind === 'file' && (!decodedTail || decodedTail === matched.fileName)) {
+          targetPath = matched.filePath!
+        } else if (matched.allowSiblings) {
+          const candidate = resolve(matched.rootDir, decodedTail)
+          const realCandidate = realpathSync(candidate)
+          if (!insideRoot(matched.rootDir, realCandidate)) return false
+          targetPath = realCandidate
+        } else {
+          return false
+        }
+        const stat = statSync(targetPath)
+        if (stat.isDirectory()) {
+          if (matched.kind !== 'dir') return false
+          const listing = renderDirectoryHtml(targetPath, fileKey, decodedTail)
+          response.writeHead(200, {
+            'content-type': 'text/html; charset=utf-8',
+            'content-length': listing.length,
+            'cache-control': 'no-store',
+            'x-content-type-options': 'nosniff',
+            'referrer-policy': 'no-referrer',
+            'x-frame-options': 'DENY',
+          })
+          response.end(listing)
+          return true
+        }
+        if (!stat.isFile() || stat.size > MAX_LOCAL_FILE_BYTES) return false
+        const body = readFileSync(targetPath)
+        const mime = LOCAL_MIME[extname(targetPath).toLowerCase()] ?? 'application/octet-stream'
+        response.writeHead(200, {
+          'content-type': mime,
+          'content-length': body.length,
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+          'referrer-policy': 'no-referrer',
+          'x-frame-options': 'DENY',
+        })
+        response.end(body)
+        return true
+      } catch {
+        return false
+      }
+    }
     const pageKey = KEYED_PAGE_PATH.exec(pathname)?.[1]
     if (pageKey) {
       let matched: Buffer | null = null

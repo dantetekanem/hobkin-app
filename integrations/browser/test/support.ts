@@ -27,6 +27,7 @@ export interface Fakes {
   live?: boolean
   connected?: () => boolean
   hobkin?: () => unknown
+  openLocalFile?: HostContext['openLocalFile']
 }
 
 export function fakeContext(fakes: Fakes = {}) {
@@ -46,6 +47,7 @@ export function fakeContext(fakes: Fakes = {}) {
     connected: fakes.connected ?? (() => true),
     hobkin: (fakes.hobkin as HostContext['hobkin']) ?? closed,
     dataRoot: () => fakes.root ?? closed(),
+    ...(fakes.openLocalFile ? { openLocalFile: fakes.openLocalFile } : {}),
     snapshotWork: () => undefined,
     startWorkflow: async () => closed(),
   }
@@ -60,7 +62,7 @@ export async function partFor(fakes: Fakes = {}): Promise<Part> {
 }
 
 /** A browser host part backed by a fresh temporary data folder. */
-export async function readyPart(t: TestContext, options: Record<string, unknown> = {}, more: Pick<Fakes, 'connected' | 'hobkin'> = {}) {
+export async function readyPart(t: TestContext, options: Record<string, unknown> = {}, more: Pick<Fakes, 'connected' | 'hobkin' | 'openLocalFile'> = {}) {
   const root = temporaryFolder(t)
   const part = await partFor({ root, ...more, options })
   return { part, root }

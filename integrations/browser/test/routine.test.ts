@@ -58,10 +58,18 @@ test('personal, credential and out-of-scope actions never enter the routine brid
   for (const step of [
     { do: 'open', url: `${site}.invalid/` }, { do: 'open', url: 'http://listings.example.org/' },
     { do: 'open', url: 'https://cdn.example.org/front.jpg' },
-    { do: 'signin' }, { do: 'upload', on: 'e1' }, { do: 'click', x: 4, y: 3 }, { do: 'click', on: 'css:button' },
+    { do: 'open', file: '/tmp/secret.txt' },
+    { do: 'signin' }, { do: 'upload', on: 'e1' }, { do: 'upload', on: 'e1', files: ['/tmp/a.pdf'] },
+    { do: 'drop', on: 'e1', files: ['/tmp/a.pdf'] }, { do: 'paste', text: 'hi' },
+    { do: 'check', on: 'e1' }, { do: 'uncheck', on: 'e1' },
+    { do: 'dialog', action: 'accept' }, { do: 'downloads', wait: true },
+    { do: 'pdf' }, { do: 'zoom', action: 'in' }, { do: 'find', text: 'a' }, { do: 'pages', action: 'list' },
+    { do: 'click', x: 4, y: 3 }, { do: 'click', on: 'css:button' },
     { do: 'click', on: 'Next photo' }, { do: 'click', on: 'e1', clicks: 2 }, { do: 'click', on: 'e1', modifiers: ['ctrl'] },
     { do: 'select', on: 'css:select', option: 'Ready' }, { do: 'select', on: 'Status', option: 'Ready' },
-    { do: 'fill', on: 'e2', text: 'private' }, { do: 'press', key: 'Enter' }, { do: 'screenshot', annotate: true },
+    { do: 'select', on: 'e1', options: ['Ready', 'Done'] },
+    { do: 'fill', on: 'e2', text: 'private' }, { do: 'press', key: 'Enter' },
+    { do: 'screenshot', annotate: true }, { do: 'screenshot', full: true }, { do: 'screenshot', on: 'e1' },
   ]) {
     const refused = await callTool(part, { steps: [open, step] }, run)
     assert.equal(refused.failed, true)

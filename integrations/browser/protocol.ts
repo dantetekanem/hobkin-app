@@ -6,21 +6,50 @@
 export interface CanvasRequest { id: string; owner: string; revision: number; url?: string }
 export interface CanvasControl { owner: string; label: string; live: boolean; since: number }
 export type MouseButton = 'left' | 'right' | 'middle'
+export type DragPosition = 'center' | 'top' | 'bottom' | 'left' | 'right'
+export type DragMode = 'auto' | 'native' | 'html5'
+export type DialogActionKind = 'status' | 'accept' | 'dismiss'
+export type ZoomActionKind = 'in' | 'out' | 'reset' | 'status'
+export type FindDirection = 'next' | 'prev'
+export type PagesActionKind = 'list' | 'focus' | 'close'
+
 export type CanvasAction =
   | { do: 'read'; what?: 'elements' | 'text' | 'all'; within?: string }
   | { do: 'back' | 'forward' | 'reload' | 'console' }
   | { do: 'click'; on?: string; x?: number; y?: number; button?: MouseButton; clicks?: number; modifiers?: string[] }
   | { do: 'dblclick' | 'rightclick'; on?: string; x?: number; y?: number; modifiers?: string[] }
   | { do: 'hover'; on?: string; x?: number; y?: number }
-  | { do: 'upload'; on: string }
+  | { do: 'upload'; on?: string; files?: string[]; directory?: boolean }
+  | { do: 'drop'; on?: string; x?: number; y?: number; files: string[]; directory?: boolean }
+  | { do: 'paste'; on?: string; text?: string; files?: string[] }
+  | { do: 'check' | 'uncheck'; on: string }
   | { do: 'fill'; on: string; text: string }
   | { do: 'type'; on?: string; text: string }
   | { do: 'press'; key: string; repeat?: number; delayMs?: number; holdMs?: number }
-  | { do: 'select'; on: string; option: string }
+  | { do: 'select'; on: string; option?: string; options?: string[] }
   | { do: 'scroll'; by?: number; dx?: number; to?: string; x?: number; y?: number }
-  | { do: 'drag'; on?: string; to?: string; x?: number; y?: number; toX?: number; toY?: number }
+  | {
+      do: 'drag'
+      on?: string
+      to?: string
+      x?: number
+      y?: number
+      toX?: number
+      toY?: number
+      dx?: number
+      dy?: number
+      position?: DragPosition
+      dragSteps?: number
+      mode?: DragMode
+    }
   | { do: 'wait'; on?: string; text?: string; url?: string; ms?: number }
-  | { do: 'screenshot'; annotate?: boolean }
+  | { do: 'screenshot'; annotate?: boolean; full?: boolean; on?: string }
+  | { do: 'pdf'; path?: string }
+  | { do: 'dialog'; action?: DialogActionKind; text?: string }
+  | { do: 'downloads'; wait?: boolean; timeoutMs?: number }
+  | { do: 'zoom'; action?: ZoomActionKind; level?: number }
+  | { do: 'find'; text?: string; direction?: FindDirection; caseSensitive?: boolean; clear?: boolean }
+  | { do: 'pages'; action?: PagesActionKind; id?: string }
   | { do: 'signin'; item?: string; submit?: boolean }
 
 export type CanvasClaim = CanvasAction | CanvasAction[]
@@ -31,7 +60,8 @@ export type RoutineAction =
   | { do: 'open'; url: string }
   | { do: 'close' | 'handoff' | 'screenshot' }
   | { do: 'click'; on: string }
-  | Extract<CanvasAction, { do: 'read' | 'scroll' | 'select' }>
+  | { do: 'select'; on: string; option: string }
+  | Extract<CanvasAction, { do: 'read' | 'scroll' }>
 export interface RoutineClaim { origins: readonly string[]; step: RoutineAction }
 export interface RoutineResult { text: string; handedOff: boolean }
 

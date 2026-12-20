@@ -60,6 +60,7 @@ export interface IntegrationHostOptions {
   connected: () => boolean
   hobkin: () => WorkApp
   dataRoot: () => string
+  openLocalFile?: HostContext['openLocalFile']
   /** The resolved data home when known before hobkin opens (dataRoot may not yet be available to a part). */
   pauseDataRoot?: string
   /** Optional policy deciding whether an installed integration starts at boot (`!paused` when omitted). */
@@ -482,6 +483,7 @@ export class IntegrationHost {
         connected: () => !lifetime.signal.aborted && options.connected(),
         hobkin: options.hobkin,
         dataRoot: options.dataRoot,
+        ...(options.openLocalFile ? { openLocalFile: options.openLocalFile } : {}),
         snapshotWork: options.snapshotWork,
         ...(options.snapshotWorkView ? { snapshotWorkView: options.snapshotWorkView } : {}),
         startWorkflow: async (name, input) => {
