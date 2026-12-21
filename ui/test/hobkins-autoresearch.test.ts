@@ -112,12 +112,14 @@ test('Autoresearch in a chosen project starts there, with no goal to discuss in 
   assert.deepEqual(checkArguments('hobkin.start', args), { ok: true })
 })
 
-test('Tab on Start cycles the Autoresearch tier and keeps Autoresearch chosen', () => {
+test('Tab on Start cycles across tiers, apps, Custom, and Autoresearch', () => {
   const tab = { key: 'Tab', shiftKey: false, altKey: false, ctrlKey: false, metaKey: false }
-  assert.deepEqual(choiceOnTab(tab, { kind: 'autoresearch', tier: 'max' }), { kind: 'autoresearch', tier: 'fast' })
-  assert.deepEqual(choiceOnTab({ ...tab, shiftKey: true }, { kind: 'autoresearch', tier: 'fast' }), { kind: 'autoresearch', tier: 'max' })
-  // Anything else cycles the plain tiers, as before.
-  assert.deepEqual(choiceOnTab(tab, { kind: 'tier', tier: 'mid' }), { kind: 'tier', tier: 'high' })
-  assert.deepEqual(choiceOnTab(tab, { kind: 'claude' }), { kind: 'tier', tier: 'fast' })
-  assert.equal(choiceOnTab({ ...tab, key: 'Enter' }, { kind: 'autoresearch', tier: 'mid' }), null)
+  const offers = engineOffers({ tiers, models, claudeInstalled: true, antigravityInstalled: true })
+  assert.deepEqual(choiceOnTab(tab, { kind: 'tier', tier: 'max' }, offers), { kind: 'claude' })
+  assert.deepEqual(choiceOnTab(tab, { kind: 'claude' }, offers), { kind: 'antigravity' })
+  assert.deepEqual(choiceOnTab(tab, { kind: 'antigravity' }, offers), { kind: 'pi', model: models[0]!.id, effort: null })
+  assert.deepEqual(choiceOnTab(tab, { kind: 'pi', model: models[0]!.id, effort: 'medium' }, offers), { kind: 'autoresearch', tier: 'mid' })
+  assert.deepEqual(choiceOnTab(tab, { kind: 'autoresearch', tier: 'high' }, offers), { kind: 'tier', tier: 'fast' })
+  assert.deepEqual(choiceOnTab({ ...tab, shiftKey: true }, { kind: 'autoresearch', tier: 'high' }, offers), { kind: 'pi', model: models[0]!.id, effort: null })
+  assert.equal(choiceOnTab({ ...tab, key: 'Enter' }, { kind: 'autoresearch', tier: 'mid' }, offers), null)
 })

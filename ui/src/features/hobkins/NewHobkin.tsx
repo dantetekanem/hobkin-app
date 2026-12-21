@@ -34,11 +34,13 @@ import {
   HOME_FOLDER,
   antigravityModelChoices,
   antigravityStart,
+  choiceForOffer,
   chosenFolder,
   claudeStart,
   engineOf,
   engineOffers,
   folderOffers,
+  offerKey,
   shownChoice,
   startArgs,
   type AntigravityOffer,
@@ -58,7 +60,7 @@ const WORKER_HUE = 200
  * last folder and model selected and the keyboard on Start, so Command+N and Enter start one. Start
  * runs `hobkin.start` and opens the new hobkin's page with the keyboard in its talk box, where its first message goes. From
  * the full prompt editor (Shift+Control+Enter) the sheet carries the prompt, and Start sends it as that first message. It
- * takes Tab and Shift+Tab on Start to cycle tiers without launching one.
+ * takes Tab and Shift+Tab on Start to cycle models and modes without launching one.
  */
 export function NewHobkin() {
   const open = useNewHobkin((state) => state.open)
@@ -284,11 +286,16 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const resolveChoice = (next: EngineChoice | null) => shownChoice(next, offers, claudeStart(last.claude, claude?.settings),
     antigravityStart(last.antigravity, antigravity?.settings, antigravity?.status.models ?? []))
   const choice = resolveChoice(wanted)
+  const lastPi = useRef<Extract<EngineChoice, { kind: 'pi' }> | null>(last.engine?.kind === 'pi' ? last.engine : null)
+  useEffect(() => {
+    if (choice.kind === 'pi' && choice.model) lastPi.current = choice
+  }, [choice])
   const setChosen = (next: EngineChoice) => {
     if (prepared) return
     const resolved = resolveChoice(next)
     const engine = engineOf(resolved, models, offers)
     const pick = engine?.kind === 'pi' ? engine : resolved
+    if (pick.kind === 'pi' && pick.model) lastPi.current = pick
     setPicked(pick)
     selectEngine(pick)
   }
@@ -324,9 +331,14 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
   const autoresearchOffer = offers.find((offer): offer is AutoresearchOffer => offer.kind === 'autoresearch')
   const form = useRef<HTMLFormElement | null>(null)
   const folder = useRef<HTMLButtonElement | null>(null)
-  // A missing destination can still disable Start. Once ready it takes focus unless the user moved to a field.
+  // A missing destination can still disable Start. Keep the keyboard on Start when ready, or on the form while disabled, unless the user moved to a field.
   useEffect(() => {
-    if (canStart && startTakesKeyboard(document.activeElement, form.current)) first.current?.focus()
+    const active = document.activeElement
+    if (canStart) {
+      if (startTakesKeyboard(active, form.current)) first.current?.focus()
+    } else if (active !== form.current && (active === first.current || startTakesKeyboard(active, form.current))) {
+      form.current?.focus()
+    }
   }, [canStart, first])
 
   const start = async () => {
@@ -383,7 +395,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
       onKeyDown={(event) => {
         if (event.defaultPrevented || event.nativeEvent.isComposing) return
         if (event.target === first.current || event.target === form.current) {
-          const next = choiceOnTab(event, choice)
+          const next = prepared ? null : choiceOnTab(event, choice, offers, lastPi.current)
           if (next) {
             event.preventDefault()
             setChosen(next)
@@ -457,7 +469,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
 
         <Field label="Model or mode">
           <fieldset disabled={!!prepared}>
-          <EngineGroup offers={offers} choice={choice} onChoose={setChosen} />
+          <EngineGroup offers={offers} choice={choice} onPick={(offer) => setChosen(choiceForOffer(offer, choice, lastPi.current))} />
           <AnimatePresence initial={false}>
             {choice.kind === 'pi' ? <Custom key="custom" models={customModels} choice={choice} local={!external} onChoose={setChosen} /> : null}
             {choice.kind === 'claude' ? <ClaudeOptions key="claude" choice={choice} onChoose={setChosen} /> : null}
@@ -485,7 +497,7 @@ function Form({ first, onExplain, onStarted }: { first: RefObject<HTMLButtonElem
         <p role={problem ? 'alert' : undefined} className={cn('min-w-0 flex-1 text-[12px] leading-snug', problem || !connected ? 'text-bad-fg' : 'text-muted-foreground')}>
           {status ?? (
             <span className="flex items-center gap-1.5">
-              <Kbd>Tab</Kbd> tier <Kbd>↵</Kbd> start
+              <Kbd>Tab</Kbd> mode <Kbd>↵</Kbd> start
             </span>
           )}
         </p>
@@ -528,9 +540,6 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-/** What a choice is called inside the group, so the selected row can be found again. Autoresearch is one row, whatever its tier. */
-const keyOf = (choice: EngineChoice | EngineOffer) => (choice.kind === 'tier' ? `tier:${choice.tier}` : choice.kind)
-
 /** Which way an arrow key moves along a radio group: one on, one back, or not at all. */
 function stepOf(key: string): number {
   if (key === 'ArrowDown' || key === 'ArrowRight') return 1
@@ -565,36 +574,23 @@ function offerDetail(offer: EngineOffer): string {
 /** A select that sits beside a text field reads as one: the same height, edge and ground. */
 const FIELD_SELECT = 'rounded-full border-[1.5px] bg-background px-3.5 text-[14px] data-[size=default]:h-9 dark:bg-background dark:hover:bg-background'
 
-/** One group for what it runs on: the four tiers with their models, Claude Code while it is installed, and Custom. */
-function EngineGroup({ offers, choice, onChoose }: { offers: readonly EngineOffer[]; choice: EngineChoice; onChoose: (choice: EngineChoice) => void }) {
+/** One group for what it runs on: the four tiers with their models, installed apps, Custom, and Autoresearch. */
+function EngineGroup({ offers, choice, onPick }: { offers: readonly EngineOffer[]; choice: EngineChoice; onPick: (offer: EngineOffer) => void }) {
   const still = useStill()
-  const at = Math.max(0, offers.findIndex((offer) => keyOf(offer) === keyOf(choice)))
-
-  const pick = (offer: EngineOffer) => {
-    if (offer.kind === 'tier') onChoose({ kind: 'tier', tier: offer.tier })
-    // Claude Code keeps the model and effort already chosen, or starts on what the last Claude hobkin used.
-    else if (offer.kind === 'claude') onChoose(choice.kind === 'claude' ? choice : { kind: 'claude' })
-    // Antigravity keeps the model and effort already chosen, or starts on what the last Antigravity hobkin used.
-    else if (offer.kind === 'antigravity') onChoose(choice.kind === 'antigravity' ? choice : { kind: 'antigravity' })
-    // Autoresearch keeps its tier, or starts on the tier already chosen, else Mid.
-    else if (offer.kind === 'autoresearch') onChoose(choice.kind === 'autoresearch' ? choice : { kind: 'autoresearch', tier: choice.kind === 'tier' ? choice.tier : 'mid' })
-    // Custom keeps the model and thinking already chosen, or starts on Pi's first model.
-    else if (choice.kind === 'pi') onChoose(choice)
-    else onChoose({ kind: 'pi', model: offer.models[0]?.id ?? null, effort: null })
-  }
+  const at = Math.max(0, offers.findIndex((offer) => offerKey(offer) === offerKey(choice)))
 
   return (
-    <div role="radiogroup" aria-label="Model or mode" className="grid gap-1 sm:grid-cols-2" onKeyDown={(event) => moveIn(event, offers.length, at, (index) => pick(offers[index]!))}>
+    <div role="radiogroup" aria-label="Model or mode" className="grid gap-1 sm:grid-cols-2" onKeyDown={(event) => moveIn(event, offers.length, at, (index) => onPick(offers[index]!))}>
       {offers.map((offer, index) => {
         const selected = index === at
         return (
           <button
-            key={keyOf(offer)}
+            key={offerKey(offer)}
             type="button"
             role="radio"
             aria-checked={selected}
             tabIndex={selected ? 0 : -1}
-            onClick={() => pick(offer)}
+            onClick={() => onPick(offer)}
             className={cn(
               'relative flex min-w-0 flex-col rounded-2xl px-3.5 py-2.5 text-left transition-colors duration-[160ms] ease-[ease]',
               selected ? 'text-foreground' : 'text-muted-foreground hover:bg-tone-1 hover:text-foreground',

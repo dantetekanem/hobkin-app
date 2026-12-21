@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { createElement, useReducer, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { createElement, useReducer, type ButtonHTMLAttributes, type ReactNode, type Ref } from 'react'
 import type { LudicrousState } from '#shared/protocol/ludicrous.ts'
 import type { WorkProject } from '#shared/protocol/work.ts'
 import { SAMPLE_LUDICROUS } from '../src/features/work/ludicrous-sample.ts'
@@ -18,6 +18,7 @@ let chooseFolder: ((value: string) => void) | undefined
 const last: { cwd: string; engine: import('../src/features/hobkins/rules.ts').EngineChoice } = { cwd, engine: { kind: 'tier', tier: 'mid' } }
 const claudeCode = { status: { installed: true }, settings: { tiers: { max: { model: 'opus', effort: 'max' } } } }
 const claudeStore = { state: claudeCode as typeof claudeCode | null }
+const antigravityStore = { state: null as { status: { installed: boolean; models?: { id: string; name: string; efforts: readonly string[] }[] }; settings: Record<string, unknown> } | null }
 const sheet = { open: true, last, routes: null as { home: string; claude: { installed: boolean; tiers: typeof claudeCode.settings.tiers } } | null,
   closeSheet() {}, remember() {}, selectEngine() {}, cacheRoutes() {} }
 const models = [{ id: 'openai/gpt', name: 'GPT', provider: 'OpenAI', efforts: ['medium'] }]
@@ -29,7 +30,7 @@ const command = async (...args: unknown[]) => {
 }
 const tiers = { config: sampleTiers, follows: {}, checks: null, receiveHostTiers() {} }
 const selectStore = <S>(state: S) => Object.assign((read: (state: S) => unknown) => read(state), { getState: () => state })
-const button = ({ children, onClick, disabled }: ButtonHTMLAttributes<HTMLButtonElement>) => createElement('button', { onClick, disabled }, children)
+const button = ({ ref, children, onClick, disabled }: ButtonHTMLAttributes<HTMLButtonElement> & { ref?: Ref<HTMLButtonElement> }) => createElement('button', { ref, onClick, disabled }, children)
 readViews({
   '@base-ui/react/dialog': { Dialog: Object.fromEntries(['Root', 'Portal', 'Popup', 'Backdrop', 'Title', 'Description', 'Close'].map(key => [key, passing])) },
   'motion/react': { motion: stillMotion, AnimatePresence: passing },
@@ -46,7 +47,7 @@ readViews({
   'features/hobkins/intro.ts': { introSeen: () => true, markIntroSeen() {} },
   'features/hobkins/store.ts': { useNewHobkin: selectStore(sheet) },
   'features/settings/claude-code-store.ts': { readClaudeCode: () => settingsRead, useClaudeCode: selectStore(claudeStore) },
-  'features/settings/antigravity-store.ts': { readAntigravity: async () => null, useAntigravity: selectStore({ state: null }) },
+  'features/settings/antigravity-store.ts': { readAntigravity: async () => null, useAntigravity: selectStore(antigravityStore) },
   'features/tiers/store.ts': { useTiers: selectStore(tiers) },
   'features/tiers/models.ts': { useModelChoices: () => models },
   'lib/host/client.ts': { hostStore: { getState: () => state }, readTiers: async () => tiers, runCommand: command },
@@ -313,6 +314,53 @@ test('every selected mode opens normal Home chat and unsupported remote modes re
   } finally {
     last.engine = { kind: 'tier', tier: 'mid' }
     Reflect.deleteProperty(globalThis, 'document')
+  }
+})
+
+test('Tab on Start cycles across tiers, Claude Code, Antigravity, Custom, and Autoresearch without losing focus', async () => {
+  last.engine = { kind: 'tier', tier: 'mid' }
+  antigravityStore.state = { status: { installed: true, models: [] }, settings: {} }
+  const view = await mountView(() => createElement(NewHobkin), true)
+  const form = () => rows(view.container, 'FORM')[0]!
+  const startButton = () => rows(view.container, 'BUTTON').at(-1)!
+  const activeEngine = () => JSON.parse(form().attributes['data-launch-hints']!) as { engine: string; tier: string }
+  try {
+    expect<unknown>(document.activeElement).toBe(startButton())
+    const seen: string[] = [`${activeEngine().engine}:${activeEngine().tier}`]
+    for (let i = 0; i < 8; i++) {
+      await view.change(() => (document.activeElement as unknown as Node).press('Tab'))
+      const hint = activeEngine()
+      seen.push(`${hint.engine}:${hint.tier}`)
+    }
+    expect(seen).toEqual([
+      'tier:mid',
+      'tier:high',
+      'tier:max',
+      'claude:unknown',
+      'antigravity:unknown',
+      'pi:unknown',
+      'autoresearch:mid',
+      'tier:fast',
+      'tier:mid',
+    ])
+
+    // When external compute disables Start on a local-only app, focus moves to the form so Tab keeps cycling.
+    await view.change(() => checkbox(view.container, 'Use external compute').click())
+    await view.change(() => startButton().focus())
+    await view.change(() => startButton().press('Tab')) // high
+    await view.change(() => startButton().press('Tab')) // max (routed to Claude -> disables Start)
+    expect(startButton().disabled).toBe(true)
+    expect<unknown>(document.activeElement).toBe(form())
+    await view.change(() => form().press('Tab')) // claude (still disabled)
+    await view.change(() => form().press('Tab')) // antigravity (still disabled)
+    await view.change(() => form().press('Tab')) // pi (re-enables Start)
+    expect(activeEngine().engine).toBe('pi')
+    expect(startButton().disabled).toBe(false)
+    expect<unknown>(document.activeElement).toBe(startButton())
+  } finally {
+    antigravityStore.state = null
+    last.engine = { kind: 'tier', tier: 'mid' }
+    await view.unmount()
   }
 })
 

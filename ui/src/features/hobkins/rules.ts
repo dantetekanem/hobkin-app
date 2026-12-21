@@ -225,6 +225,30 @@ export function engineOf(choice: EngineChoice | null, models: readonly ModelChoi
   return { kind: 'pi', model: model.id, effort }
 }
 
+/** What a choice is called inside the group, so the selected row can be found again. Autoresearch is one row, whatever its tier. */
+export const offerKey = (choice: EngineChoice | EngineOffer): string => (choice.kind === 'tier' ? `tier:${choice.tier}` : choice.kind)
+
+/** The form choice for picking an offer from the list, keeping any existing sub-options when already on that offer. */
+export function choiceForOffer(
+  offer: EngineOffer,
+  current: EngineChoice,
+  rememberedPi?: Extract<EngineChoice, { kind: 'pi' }> | null,
+): EngineChoice {
+  if (offer.kind === 'tier') return { kind: 'tier', tier: offer.tier }
+  // Claude Code keeps the model and effort already chosen, or starts on what the last Claude hobkin used.
+  if (offer.kind === 'claude') return current.kind === 'claude' ? current : { kind: 'claude' }
+  // Antigravity keeps the model and effort already chosen, or starts on what the last Antigravity hobkin used.
+  if (offer.kind === 'antigravity') return current.kind === 'antigravity' ? current : { kind: 'antigravity' }
+  // Autoresearch keeps its tier, or starts on the tier already chosen, else Mid.
+  if (offer.kind === 'autoresearch') return current.kind === 'autoresearch' ? current : { kind: 'autoresearch', tier: current.kind === 'tier' ? current.tier : 'mid' }
+  // Custom keeps the model and thinking already chosen, or restores the session's non-persistent model, else Pi's first model.
+  if (current.kind === 'pi') return current
+  if (rememberedPi?.model && offer.models.some(({ id }) => id === rememberedPi.model)) {
+    return { kind: 'pi', model: rememberedPi.model, effort: rememberedPi.effort === 'persistent' ? null : rememberedPi.effort }
+  }
+  return { kind: 'pi', model: offer.models[0]?.id ?? null, effort: null }
+}
+
 /** Mid, where the form starts and where it falls back to. */
 const MID: EngineChoice = { kind: 'tier', tier: 'mid' }
 

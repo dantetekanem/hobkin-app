@@ -1,5 +1,4 @@
-import { TIER_IDS, type TierId } from '#shared/tiers/tiers.ts'
-import type { EngineChoice } from './rules.ts'
+import { choiceForOffer, offerKey, type EngineChoice, type EngineOffer } from './rules.ts'
 
 /**
  * Where the New hobkin sheet's keyboard goes (`NewHobkin.tsx`). Command+N and Enter start a hobkin, so the keyboard belongs
@@ -9,24 +8,22 @@ import type { EngineChoice } from './rules.ts'
 
 type TabPress = Pick<KeyboardEvent, 'key' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'altKey'>
 
-export function tierOnTab(press: TabPress, current: TierId | null): TierId | null {
-  if (press.key !== 'Tab' || press.ctrlKey || press.metaKey || press.altKey) return null
-  if (current === null) return press.shiftKey ? TIER_IDS[TIER_IDS.length - 1]! : TIER_IDS[0]
-  const step = press.shiftKey ? -1 : 1
-  return TIER_IDS[(TIER_IDS.indexOf(current) + step + TIER_IDS.length) % TIER_IDS.length]!
-}
-
 /**
- * What Tab or Shift+Tab on Start chooses next: Autoresearch on the next tier, so it stays chosen, and the next plain tier
- * for anything else. Null for any other key.
+ * What Tab or Shift+Tab on Start chooses next: the next (or previous) available model or mode in the sheet,
+ * wrapping across tiers, installed apps, Custom, and Autoresearch. Null for any other key or an empty list.
  */
-export function choiceOnTab(press: TabPress, choice: EngineChoice): EngineChoice | null {
-  if (choice.kind === 'autoresearch') {
-    const tier = tierOnTab(press, choice.tier)
-    return tier ? { kind: 'autoresearch', tier } : null
-  }
-  const tier = tierOnTab(press, choice.kind === 'tier' ? choice.tier : null)
-  return tier ? { kind: 'tier', tier } : null
+export function choiceOnTab(
+  press: TabPress,
+  choice: EngineChoice,
+  offers: readonly EngineOffer[],
+  rememberedPi?: Extract<EngineChoice, { kind: 'pi' }> | null,
+): EngineChoice | null {
+  if (press.key !== 'Tab' || press.ctrlKey || press.metaKey || press.altKey || offers.length === 0) return null
+  const current = offers.findIndex((offer) => offerKey(offer) === offerKey(choice))
+  const nextIndex = current < 0
+    ? (press.shiftKey ? offers.length - 1 : 0)
+    : (current + (press.shiftKey ? -1 : 1) + offers.length) % offers.length
+  return choiceForOffer(offers[nextIndex]!, choice, rememberedPi)
 }
 
 /** Where the keyboard goes as the sheet opens: Start when it can be pressed, the sheet itself until then. */
