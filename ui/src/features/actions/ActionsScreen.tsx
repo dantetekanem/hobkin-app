@@ -29,6 +29,7 @@ import { dismissesKey } from './dismiss.ts'
 import { dismissItem } from './dismiss-item.ts'
 import { bindActionScreen } from './drive-binding.ts'
 import { useWorkView } from '@/features/work/store.ts'
+import { showRows } from '@/features/voice/screen-rows.ts'
 
 /**
  * Action Items: everything waiting on the user, the one that has waited longest first. A row opens as Reports opens
@@ -44,6 +45,7 @@ export function ActionsScreen() {
   const still = useStill()
   const rows = useWaitingRows()
   useLayoutEffect(()=>driveRoot.current?bindActionScreen(driveRoot.current,rows):undefined,[rows])
+  useEffect(() => showRows('action', rows.map(({ id, summary }) => ({ id, title: summary }))), [rows])
   const sample = useActionItems((state) => state.sample)
   const shown = useRef(rows)
   shown.current = rows

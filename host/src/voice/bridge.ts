@@ -30,8 +30,9 @@ import {
   type MainChatBaseline,
   type ObservedMainMessage,
 } from './companion.ts'
+import { resolveVoicePlace } from './go-to.ts'
 import { GeminiLiveClient, type GeminiLiveOptions, type GeminiToolCall } from './gemini-live.ts'
-import { buildStepIntel, formatSilentStepIntel, warmReviewCache, type VoiceReviewCache } from './review-intel.ts'
+import { buildStepIntel, formatSilentStepIntel, formatStepIntel, warmReviewCache, type VoiceReviewCache } from './review-intel.ts'
 import type { VoiceSettingsFile } from './settings.ts'
 import type { VoiceTranscriptSession, VoiceTranscriptStore } from './transcripts.ts'
 import {
@@ -41,6 +42,7 @@ import {
   executeVoiceTool,
   gatherVoiceBrainSnapshot,
   VOICE_BRAIN_FRONT_DECLARATIONS,
+  voiceScreenNamed,
   voiceToolDeclarations,
   type VoiceBrainSnapshot,
   type VoiceHostSeat,
@@ -60,6 +62,7 @@ const UPDATE_FLUSH_QUIET_MS = 650
 const BRAIN_FLUSH_QUIET_MS = 80
 const MAX_VOICE_TURNS = 40
 const MAX_AGENT_UPDATES_FOR_BRAIN = 10
+const MAX_CHAT_UPDATES_FOR_BRAIN = 12
 const USER_SPEECH_QUIET_MS = 2_500
 const INTERRUPT_AUDIO_GUARD_MS = 950
 const IDLE_INTERRUPT_AUDIO_GUARD_MS = 250
@@ -187,6 +190,8 @@ interface ActiveSession {
   pendingAssistantSpeech: string
   brainConsumedSeq: number
   recentAgentUpdates: string[]
+  /** The last main chat message hobkin's voice session knows of. Undefined before the session starts. */
+  brainSeenMessage?: string | null
   deferredResponses: Map<string, { id: string; name: string; response: Record<string, unknown> }>
   backgroundLookups: Map<string, { name: string; fingerprint: string; controller: AbortController; startedAt: number; gen: number }>
   watchedMainDelegations: Map<string, WatchedMainDelegation>
@@ -658,7 +663,9 @@ export class VoiceBridge {
     const text = redactSecret(detail, session.startOptions?.resolved.apiKey)
     session.recentAgentUpdates.push(text)
     if (session.recentAgentUpdates.length > MAX_AGENT_UPDATES_FOR_BRAIN) session.recentAgentUpdates.shift()
-    this.enqueueDelivery(session, { kind: 'agent', id, text, transcriptText: text })
+    // The channel only says who finished. What it means is hobkin's to tell, and hobkin has the details above.
+    const spoken = session.startOptions?.brainMode ? `Agent "${title}" finished${hasQuestion ? ' and asks a question' : ''}.` : text
+    this.enqueueDelivery(session, { kind: 'agent', id, text: spoken, transcriptText: spoken })
   }
 
   private flushPendingSpeech(session: ActiveSession, role?: 'user' | 'assistant'): void {
@@ -744,14 +751,16 @@ export class VoiceBridge {
           ? [
               '[BRAIN REPLY]',
               ...batch.map(d => d.text),
-              'Deliver this reply aloud naturally in your character voice right now. Keep the key facts, numbers, and decisions accurate, sound conversational rather than robotic, and never read the internal label.',
+              '[END OF REPLY] Read the reply above aloud now, word for word and complete. Add nothing, and never say the labels.',
             ].join('\n')
           : [
               companion ? '[COMPANION RESULT]' : '[LIVE AGENT UPDATE]',
               ...batch.map(d => d.text),
               companion
                 ? 'Share the chat reply aloud in 1 to 3 concise plain sentences in character. If it failed, timed out or was cancelled, report that honestly. Never read internal framing labels.'
-                : 'Briefly share the key result or question in one short sentence; do not read the internal label.',
+                : session.startOptions?.brainMode
+                  ? 'Say that in one short sentence and add nothing. Never say the label.'
+                  : 'Briefly share the key result or question in one short sentence; do not read the internal label.',
             ].join('\n')
       session.suppressCurrentTurn = false
       session.suppressAudioUntil = 0
@@ -902,6 +911,7 @@ export class VoiceBridge {
         session.speechMsDuringTool += frameMs
         if (session.speechMsDuringTool >= (this.options.toolBargeInSpeechMs ?? BARGE_IN_TOOL_SPEECH_MS)) {
           session.speechMsDuringTool = 0
+          // The model hears nothing until a running tool answers, so a tool the user talks over has to give way.
           this.handleUserInterrupt(session, 'barge_in')
         }
       } else {
@@ -1006,7 +1016,7 @@ export class VoiceBridge {
         }
         return
       case 'interrupt':
-        this.handleUserInterrupt(session, 'client', message.seq)
+        this.handleUserInterrupt(session, 'client', { seq: message.seq, cancel: message.cancel === true })
         return
       case 'text':
         if (session.agent) return
@@ -1028,7 +1038,15 @@ export class VoiceBridge {
     }
   }
 
-  private handleUserInterrupt(session: ActiveSession, source: 'client' | 'barge_in', seq?: number): void {
+  /**
+   * The user talked over hobkin, or pressed a control. Either stops its voice at once. What the user asked for keeps
+   * running, since talking is not cancelling: only `cancel` stops the work too.
+   */
+  private handleUserInterrupt(
+    session: ActiveSession,
+    source: 'client' | 'barge_in',
+    { seq, cancel = false }: { seq?: number; cancel?: boolean } = {},
+  ): void {
     const hadSpeaking = session.speaking
     session.agent?.interrupt()
     const hadActiveModelTurn = session.speaking || session.modelTurnActive
@@ -1047,16 +1065,26 @@ export class VoiceBridge {
     this.resetUpstreamWatchdog(session)
     this.scheduleDeliveryFlush(session)
     session.transcript?.recordInterrupt(source, hadSpeaking, blockingTools)
-    this.abortInFlightTools(session, 'user')
-    if (source === 'client' && !hadSpeaking && session.activeBrainController && !session.activeBrainController.signal.aborted) {
-      session.activeBrainController.abort(new Error('Cancelled by user'))
+    const working = source === 'client' && !cancel && blockingTools > 0
+    if (!working) this.abortInFlightTools(session, 'user')
+    if (cancel) {
+      session.activeBrainController?.abort(new Error('Cancelled by user'))
+      for (const lookup of session.backgroundLookups.values()) lookup.controller.abort(new Error('Cancelled by user'))
+      for (const watch of [...session.watchedMainDelegations.values()]) {
+        if (!watch.settling) this.settleWatchedMainDelegation(session, watch, 'cancelled', 'Cancelled')
+      }
     }
     this.sendEvent(session, { type: 'interrupted', ...(typeof seq === 'number' ? { seq } : {}) })
-    if (!session.paused && session.live?.isReady) this.setPhase(session, 'listening')
+    if (!session.paused && session.live?.isReady) this.setPhase(session, working ? 'thinking' : 'listening')
+  }
+
+  /** hobkin already has this request. The provider drops its open calls when the user talks over it, and that must not undo it. */
+  private handedOver(session: ActiveSession, id: string): boolean {
+    return session.activeBrainId === id || session.watchedMainDelegations.has(id) || session.backgroundLookups.get(id)?.name === 'ask_companion'
   }
 
   private abortInFlightTools(session: ActiveSession, source: 'user' | 'provider', ids?: readonly string[]): void {
-    const targets = ids ? ids : [...session.blockingToolControllers.keys()]
+    const targets = (ids ?? [...session.blockingToolControllers.keys()]).filter((id) => source === 'user' || !this.handedOver(session, id))
     if (targets.length > 0) {
       session.transcript?.recordToolCancelled(source, targets)
     }
@@ -1066,15 +1094,6 @@ export class VoiceBridge {
       const controller = session.blockingToolControllers.get(id) ?? (source === 'provider' ? session.backgroundLookups.get(id)?.controller : undefined)
       if (controller && !controller.signal.aborted) {
         controller.abort()
-      }
-      if (source === 'provider') {
-        if (session.activeBrainId === id && session.activeBrainController && !session.activeBrainController.signal.aborted) {
-          session.activeBrainController.abort(new Error('Cancelled by provider'))
-        }
-        const watched = session.watchedMainDelegations.get(id)
-        if (watched && !watched.settling) {
-          this.settleWatchedMainDelegation(session, watched, 'cancelled', 'Cancelled')
-        }
       }
     }
   }
@@ -1140,6 +1159,7 @@ export class VoiceBridge {
     session.pendingAssistantSpeech = ''
     session.brainConsumedSeq = 0
     session.recentAgentUpdates = []
+    session.brainSeenMessage = undefined
     session.blockingToolControllers.clear()
     session.backgroundLookups.clear()
     session.watchedMainDelegations.clear()
@@ -1268,6 +1288,7 @@ export class VoiceBridge {
       try {
         brainSession = await this.options.createBrain({
           thinking,
+          personality: [voicePresetOf(voice).direction, personality].filter(Boolean).join('\n'),
           brain,
           context: session.context,
           sessionState: session.sessionState,
@@ -1278,7 +1299,7 @@ export class VoiceBridge {
           nativeBrowser,
         })
       } catch (error) {
-        this.log(`Voice brain initialization failed; falling back to direct voice tools: ${error instanceof Error ? error.message : String(error)}`)
+        this.log(`Voice brain initialization failed; sending requests to the main chat instead: ${error instanceof Error ? error.message : String(error)}`)
         brainSession = null
       }
       if (session.closed || gen !== session.sessionGeneration) {
@@ -1287,8 +1308,10 @@ export class VoiceBridge {
       }
     }
 
-    const brainMode = brainSession !== null
+    // Without its own session, hobkin is reached through the main chat. The voice model never gets the tools instead.
+    const brainMode = !agent && this.options.createBrain !== undefined
     session.brainSession = brainSession
+    if (brainMode) this.newMainChat(session)
     const activeTools = brainMode ? VOICE_BRAIN_FRONT_DECLARATIONS : tools
     session.startOptions = {
       voice,
@@ -1326,7 +1349,7 @@ export class VoiceBridge {
     const handle = session.resumptionHandle
     const agent = session.agent
     const systemInstruction = agent ? agentVoiceInstruction(voice) : brainMode
-      ? buildVoiceBrainFrontInstruction(session.context, session.brain, voice, personality)
+      ? buildVoiceBrainFrontInstruction(session.brain, voice, personality)
       : buildVoiceSystemInstruction(session.context, session.brain, voice, personality, { nativeBrowser })
     const fail = (code: number, detail: string) => {
       if (!current()) return
@@ -1802,8 +1825,10 @@ export class VoiceBridge {
       if (session.live?.isReady) session.live.sendToolResponses([item])
       else session.deferredResponses.set(id, item)
     }
+    // The voice model may call this `think`. Everywhere but in its answer to the model, it is a message to the main chat.
+    const tool = 'ask_companion'
     const formatted = formatVoiceModeMessage(typeof args.question === 'string' ? args.question : '')
-    const fingerprint = JSON.stringify([name, formatted.toLowerCase().replace(/\s+/g, ' ')])
+    const fingerprint = JSON.stringify([tool, formatted.toLowerCase().replace(/\s+/g, ' ')])
     const alreadyActive =
       Boolean(formatted) &&
       ([...session.backgroundLookups.values()].some((lookup) => lookup.fingerprint === fingerprint) ||
@@ -1815,15 +1840,15 @@ export class VoiceBridge {
           note: 'That message is already delegated to chat and being watched; do not re-send it, wait for the reply to arrive.',
         },
       })
-      session.transcript?.recordToolCall(id, name, args)
-      session.transcript?.recordToolResult({ id, name, status: 'done', durationMs: 0, summary: 'Already running' })
+      session.transcript?.recordToolCall(id, tool, args)
+      session.transcript?.recordToolResult({ id, name: tool, status: 'done', durationMs: 0, summary: 'Already running' })
       return
     }
 
     const controller = new AbortController()
     const startedAt = Date.now()
     const baseline = captureMainChatBaseline(this.seat.mainMessages?.() ?? session.lastMainMessages, formatted)
-    session.backgroundLookups.set(id, { name, fingerprint, controller, startedAt, gen })
+    session.backgroundLookups.set(id, { name: tool, fingerprint, controller, startedAt, gen })
     // Acknowledge immediately so voice stays responsive while the message is delegated and watched.
     respond({
       output: {
@@ -1835,20 +1860,20 @@ export class VoiceBridge {
       },
     })
     if (!session.blockingTools && !session.paused && !session.speaking) this.setPhase(session, 'listening')
-    this.sendEvent(session, { type: 'tool', id, name, status: 'running', summary: labelForTool(name), background: true })
-    session.transcript?.recordToolCall(id, name, args)
+    this.sendEvent(session, { type: 'tool', id, name: tool, status: 'running', summary: labelForTool(tool), background: true })
+    session.transcript?.recordToolCall(id, tool, args)
     const deliverFailure = (status: 'cancelled' | 'error', rawMessage: string) => {
       const durationMs = Date.now() - startedAt
       const summary = status === 'cancelled' ? 'Cancelled' : this.safeCompanionText(session, rawMessage, initialKey)
       session.transcript?.recordToolResult({
         id,
-        name,
+        name: tool,
         status: status === 'cancelled' ? 'cancelled' : 'error',
         summary,
         durationMs,
         ...(status === 'error' ? { error: summary } : {}),
       })
-      this.sendEvent(session, { type: 'tool', id, name, status: 'error', summary, background: true })
+      this.sendEvent(session, { type: 'tool', id, name: tool, status: 'error', summary, background: true })
       session.transcript?.recordCompanionDelivery({ id, status, text: summary, durationMs })
       this.enqueueDelivery(session, { kind: 'companion', id, status, durationMs, text: `${status}: ${summary}`, transcriptText: summary })
     }
@@ -1861,7 +1886,7 @@ export class VoiceBridge {
       )
       const result = await Promise.race([
         cancelled,
-        executeVoiceTool(this.seat, name, args, session.context, {
+        executeVoiceTool(this.seat, tool, args, session.context, {
           thinking: session.thinking,
           brain: session.brain,
           sessionState: session.sessionState,
@@ -1905,6 +1930,38 @@ export class VoiceBridge {
     }
   }
 
+  /** What was said in the main chat since the last request. The session's brain read the chat as it was at the start. */
+  private newMainChat(session: ActiveSession): VoiceBrainUtterance[] {
+    const messages = this.seat.mainMessages?.() ?? session.lastMainMessages
+    const seen = messages.findLastIndex((message) => message.id !== undefined && message.id === session.brainSeenMessage)
+    const fresh = session.brainSeenMessage === undefined ? [] : messages.slice(seen + 1).slice(-MAX_CHAT_UPDATES_FOR_BRAIN)
+    session.brainSeenMessage = messages.findLast((message) => message.id !== undefined)?.id ?? session.brainSeenMessage ?? null
+    return fresh.flatMap(({ role, content, text, cleared, dismissed }) => {
+      const said = (content ?? text ?? '').trim()
+      if (!said || cleared || dismissed || (role !== 'user' && role !== 'assistant')) return []
+      return [{ role, text: this.safeCompanionText(session, said) }]
+    })
+  }
+
+  /** What the open review says about the step on screen, when it is already loaded. Never worth waiting for. */
+  private async openReviewStep(session: ActiveSession): Promise<string | undefined> {
+    const id = session.context?.openReview
+    const cache = session.sessionState.reviewCache
+    const at = session.context?.reviewState
+    if (!id || !at || cache?.id !== id || !cache.map) return undefined
+    const intel = await buildStepIntel(cache, this.seat, {
+      uiStep: at.step, totalUiSteps: at.totalSteps, stepId: at.stepId, stepIds: at.stepIds, stepOrder: at.stepOrder,
+      rawStep: at.step, node: at.nodeId ?? undefined, includeCode: Boolean(at.codeNode), wholeGraph: at.wholeGraph,
+    }).catch(() => null)
+    return intel ? formatStepIntel(intel) : undefined
+  }
+
+  /** hobkin gets the request: its own voice session, or the main chat when that could not start. */
+  private async askHobkin(session: ActiveSession, call: GeminiToolCall): Promise<void> {
+    if (session.brainSession) return this.executeBrainThink(session, call)
+    return this.executeCompanionDelegation(session, { ...call, args: { question: call.args.request } })
+  }
+
   private async executeBrainThink(session: ActiveSession, call: GeminiToolCall): Promise<void> {
     const { id, name, args } = call
     const brain = session.brainSession
@@ -1929,6 +1986,7 @@ export class VoiceBridge {
     const watermarkSeq = session.voiceTurnSeq
     const agentUpdates = session.recentAgentUpdates.splice(0)
     const recentHistory = session.voiceTurns.slice(-12).map(({ role, text }) => ({ role, text }))
+    const chatUpdates = this.newMainChat(session)
 
     // Acknowledge IMMEDIATELY so Gemini Live says a crisp 1–2 word quick reply ("One sec.", "Ok.", "Checking.") right away.
     respond({
@@ -1958,12 +2016,17 @@ export class VoiceBridge {
     session.transcript?.recordToolCall(id, name, { ...args, verbatimCount: verbatimTurns.length })
 
     try {
+      const reviewStep = await this.openReviewStep(session)
+      // A newer request may have arrived. It must not be cut off by this one starting late.
+      controller.signal.throwIfAborted()
       const result = await brain.ask({
         request,
         verbatimTurns,
         recentHistory,
         context: session.context,
         agentUpdates,
+        chatUpdates,
+        reviewStep,
         signal: controller.signal,
         onToolActivity: (ev) => {
           if (!current() || controller.signal.aborted) return
@@ -2051,8 +2114,16 @@ export class VoiceBridge {
     const agent = session.agent
     const provider = session.liveGeneration
     if (agent && session.blockingToolControllers.has(id)) return
-    if (!agent && name === 'think' && session.brainSession) {
-      await this.executeBrainThink(session, call)
+    const channel = !agent && session.startOptions?.brainMode === true
+    if (channel && name === 'think') {
+      await this.askHobkin(session, call)
+      return
+    }
+    // Where the screen does not settle what the user meant, hobkin works it out. The voice model gets no second guess.
+    const place = channel && name === 'go_to' ? resolveVoicePlace(args, session.context, voiceScreenNamed) : null
+    if (channel && ((name === 'go_to' && !place) || (name === 'review_step' && !session.context?.openReview))) {
+      const said = [args.what, args.list, args.number, args.step].filter((part) => typeof part === 'string' || typeof part === 'number').join(' ')
+      await this.askHobkin(session, { id, name, args: { request: `Open or move to: ${said}` } })
       return
     }
     if (!agent && name === 'end_voice') {
@@ -2104,7 +2175,7 @@ export class VoiceBridge {
       if (background) await Promise.resolve()
       controller.signal.throwIfAborted()
       const cancelled = new Promise<never>((_, reject) => controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true }))
-      const operation = agent ? agent.execute(call, controller.signal) : executeVoiceTool(this.seat, name, args, session.context, {
+      const operation = agent ? agent.execute(call, controller.signal) : executeVoiceTool(this.seat, place ? 'navigate_hobkin' : name, place?.args ?? args, session.context, {
         thinking: session.thinking, brain: session.brain, sessionState: session.sessionState, signal: controller.signal,
         emitEvent: event => { if (current() && !controller.signal.aborted) this.sendEvent(session, event) },
       })
@@ -2116,14 +2187,17 @@ export class VoiceBridge {
         output: agent && name === 'read_page' ? undefined : result.output, navigate: result.navigate })
       this.sendEvent(session, { type: 'tool', id, name, status: 'done', summary, ...(background ? { background } : {}) })
       if (result.navigate) this.sendEvent(session, result.navigate)
-      if (name === 'review_step' && session.brainSession) {
+      if (channel) {
+        this.flushPendingSpeech(session)
         const seq = ++session.voiceTurnSeq
-        session.voiceTurns.push({ seq, role: 'assistant', text: `[Moved review on screen: ${summary}]` })
+        session.voiceTurns.push({ seq, role: 'assistant', text: place ? `[Opened on screen: ${place.title}]` : `[Moved review on screen: ${summary}]` })
         if (session.voiceTurns.length > MAX_VOICE_TURNS) {
           session.voiceTurns.shift()
         }
       }
-      respond({ output: JSON.parse(redactSecret(JSON.stringify(result.output), session.startOptions?.resolved.apiKey, 'jsonl')) })
+      // The channel learns that it worked, and nothing it could start explaining by itself.
+      respond({ output: channel ? { ok: true, note: 'Done on screen. Say one or two words, or nothing.' }
+        : JSON.parse(redactSecret(JSON.stringify(result.output), session.startOptions?.resolved.apiKey, 'jsonl')) })
     } catch (error) {
       if (!current()) return
       const cancelled = controller.signal.aborted || (error as { code?: string })?.code === 'cancelled'
@@ -2210,6 +2284,8 @@ export class VoiceBridge {
     }
 
     if (this.seat.reviewGet || this.seat.reviewMap) void this.contextReviewCache(session, reviewId)
+    // hobkin gets the step with each request. The voice model does not, or it would answer for hobkin.
+    if (session.startOptions?.brainMode) return
 
     const focusKey = reviewState?.nodeId ?? reviewState?.focus?.[0] ?? ''
     const stepKey = reviewState?.wholeGraph ? 'whole' : (reviewState?.stepId ?? reviewState?.step ?? 1)
@@ -2326,6 +2402,7 @@ export class VoiceBridge {
 function labelForTool(name: string): string {
   switch (name) {
     case 'think': return 'Thinking…'
+    case 'go_to': return 'Opening…'
     case 'end_voice': return 'Closing Voice Mode…'
     case 'ask_companion': return 'Sent to chat…'
     case 'open_url': return 'Opening page…'

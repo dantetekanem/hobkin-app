@@ -45,6 +45,12 @@ interface Utterance {
   text: string
   claimed: boolean
   finished?: boolean
+  /** Its words are in: the call that claimed it no longer needs the current turn. */
+  settled?: boolean
+  /** The provider's turn ended while the call still waited for the words. */
+  ended?: boolean
+  /** The user or the connection cut it, so no call may act on it. */
+  dropped?: boolean
   changed?: () => void
   cancel?: () => void
 }
@@ -196,7 +202,9 @@ export class AgentVoice {
   }
 
   complete(): void {
-    this.resetSpeech()
+    // The provider can end its turn in the same moment it calls a tool. The call still owns what the user said.
+    if (this.utterance.claimed && !this.utterance.settled) this.utterance.ended = true
+    else this.utterance = { text: '', claimed: false }
     const reading = this.readings[0]
     if (!reading || !this.playingUntil) return
     reading.offset = this.playingUntil
@@ -204,19 +212,20 @@ export class AgentVoice {
     if (reading.offset >= reading.text.length) this.readings.shift()
   }
 
-  private resetSpeech(): void {
+  private dropSpeech(): void {
+    this.utterance.dropped = true
     this.utterance.cancel?.()
     this.utterance = { text: '', claimed: false }
   }
 
   /** Unlike a deliberate interruption, a transport break doesn't discard an unfinished reading. */
   suspend(): void {
-    this.resetSpeech()
+    this.dropSpeech()
     this.playingUntil = 0
   }
 
   interrupt(): void {
-    this.resetSpeech()
+    this.dropSpeech()
     this.cutReading()
   }
 
@@ -241,9 +250,11 @@ export class AgentVoice {
     // Claim synchronously, before any asynchronous read. Even parallel calls cannot relay an utterance twice.
     source.claimed = true
     if (!source.text || source.finished === false || name === 'message_agent') await settleSpeech(source, signal)
+    source.settled = true
+    if (source.ended && this.utterance === source) this.utterance = { text: '', claimed: false }
     const check = () => {
       signal.throwIfAborted()
-      if (!this.link.current() || source !== this.utterance || !source.text.trim() || source.finished === false) {
+      if (!this.link.current() || source.dropped || !source.text.trim() || source.finished === false) {
         throw Error('No complete speech. Ask the user to repeat it.')
       }
     }

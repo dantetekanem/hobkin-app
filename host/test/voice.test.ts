@@ -617,7 +617,7 @@ test('browser_control promotes un-interactive drawings, batches type+submit, and
   assert.deepEqual(actions[2]!.action, { steps: [{ do: 'type', on: 'Search', text: 'hobkin' }, { do: 'press', key: 'Enter' }] })
 })
 
-test('VoiceBridge barge-in aborts in-flight tool commands, suppresses stale audio, and unblocks new commands', async () => {
+test('Cancel aborts in-flight tool commands where talking over does not, suppresses stale audio, and unblocks new commands', async () => {
   const clientSocket = new FakeSocket()
   const providerSocket = new FakeSocket()
   let aborted = false
@@ -652,8 +652,12 @@ test('VoiceBridge barge-in aborts in-flight tool commands, suppresses stale audi
   )
   await new Promise((r) => setTimeout(r, 10))
 
-  // User interrupts to overwrite the command.
+  // Talking over hobkin only quiets it.
   clientSocket.emit('message', JSON.stringify({ type: 'interrupt' }), false)
+  await new Promise((r) => setTimeout(r, 15))
+  assert.equal(aborted, false)
+
+  clientSocket.emit('message', JSON.stringify({ type: 'interrupt', cancel: true }), false)
   await new Promise((r) => setTimeout(r, 15))
   assert.equal(aborted, true)
 

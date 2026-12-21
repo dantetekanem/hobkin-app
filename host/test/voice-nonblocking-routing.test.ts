@@ -205,12 +205,13 @@ test('companion delegates [voice mode] message to main chat, watches the reply a
   assert.ok(h.events.some(e => e.type === 'tool' && e.id === 'comp' && e.status === 'done' && e.background))
 })
 
-test('stopped, failed, send-error, and provider-cancelled main chat watches clear the pill and scrub secrets', async t => {
+test('stopped, failed, send-error, and cancelled main chat watches clear the pill and scrub secrets', async t => {
   const root = mkdtempSync(join(tmpdir(), 'voice-delivery-')), transcripts = new VoiceTranscriptStore(root)
   let seq = 0
   const h = await live({
     sendMainChat: async ({ text }) => {
       if (text.includes('send-error')) throw Error('failure: fixture-personal-key')
+      if (text.includes('never-sent')) return new Promise(() => {})
       return { id: `main-${++seq}`, queued: false }
     },
     readMainRun: async (runId) => {
@@ -233,16 +234,22 @@ test('stopped, failed, send-error, and provider-cancelled main chat watches clea
   // 3. Delegation error before main chat starts
   h.call('send-error', 'ask_companion', { question: 'send-error' }); await tick()
 
-  // 4. Provider cancels watch while waiting
+  // 4. The user cancels while waiting. Talking over hobkin, which makes the provider drop its calls, does not.
   h.call('cancelled', 'ask_companion', { question: 'cancelled watch' }); await tick()
-  h.callbacks.onToolCallCancelled(['cancelled']); await tick()
+  h.callbacks.onToolCallCancelled(['cancelled']); h.control({ type: 'interrupt' }); await tick()
+  assert.ok(!h.events.some(e => e.type === 'tool' && e.id === 'cancelled' && e.status !== 'running'))
+  h.control({ type: 'interrupt', cancel: true }); await tick()
 
-  for (const id of ['stopped', 'failed', 'send-error', 'cancelled']) {
+  // 5. The user cancels while the message is still on its way to the main chat.
+  h.call('sending', 'ask_companion', { question: 'never-sent' }); await tick()
+  h.control({ type: 'interrupt', cancel: true }); await tick()
+
+  for (const id of ['stopped', 'failed', 'send-error', 'cancelled', 'sending']) {
     assert.ok(h.events.some(e => e.type === 'tool' && e.id === id && e.status === 'error' && e.background), id)
   }
   await delay(40); h.bridge.close(); await transcripts.flush()
   const delivered = transcripts.read()?.events.filter(e => e.type === 'companion_delivery')
-  assert.deepEqual(delivered?.map(e => e.status), ['cancelled', 'error', 'error', 'cancelled'])
+  assert.deepEqual(delivered?.map(e => e.status), ['cancelled', 'error', 'error', 'cancelled', 'cancelled'])
   assert.match(h.texts.join(' '), /stopped/i)
   assert.match(h.texts.join(' '), /Cancelled/)
   assert.doesNotMatch(JSON.stringify([h.events, h.texts, delivered]), /fixture-personal-key/)

@@ -1,4 +1,5 @@
 import { VOICE_INPUT_RATE, VOICE_OUTPUT_RATE } from '#shared/protocol/voice.ts'
+import { DUCKED_VOLUME, TalkOver } from './talk-over.ts'
 
 export interface AudioLevels {
   inputEnergy: number
@@ -53,7 +54,7 @@ export function pcm16BytesToFloat32(bytes: ArrayBuffer): Float32Array {
   return samples
 }
 
-/** Root-mean-square amplitude (0..1) of a signed PCM16 mono capture frame, used for instant local barge-in. */
+/** Root-mean-square amplitude (0..1) of a signed PCM16 mono capture frame, used to hear the user over hobkin. */
 export function pcm16Rms(bytes: ArrayBuffer): number {
   const count = Math.floor(bytes.byteLength / 2)
   if (count === 0) return 0
@@ -66,18 +67,14 @@ export function pcm16Rms(bytes: ArrayBuffer): number {
   return Math.sqrt(sumSq / count)
 }
 
-/**
- * Sustained echo-cancelled speech threshold (~160 ms of 40 ms PCM frames) to cut assistant audio
- * immediately on the client without waiting for a server round-trip.
- */
-const BARGE_IN_RMS_THRESHOLD = 0.14
-const BARGE_IN_OUTPUT_RATIO = 0.45
-const BARGE_IN_OUTPUT_RMS_RATIO = 0.72
-const BARGE_IN_SAMPLES = VOICE_INPUT_RATE * 0.16
-const BARGE_IN_COOLDOWN_MS = 350
-/** Acoustic reverb + OS output buffer tail after playback stops where residual speaker echo is gated. */
+/** Acoustic reverb + OS output buffer tail after playback stops, where hobkin's last words can still be heard. */
 const ECHO_TAIL_SEC = 0.26
-const MAX_BARGE_IN_PREROLL_CHUNKS = 6
+/** How long an echo can take to come back through the microphone. */
+const ECHO_DELAY_SEC = 0.2
+/** hobkin's loudness is kept for each stretch this long, so the echo is compared with what played at that moment. */
+const LOUDNESS_STEP_SEC = 0.04
+const DUCK_SEC = 0.02
+const UNDUCK_SEC = 0.15
 const DEFAULT_CAPTURE_WATCHDOG_MS = 1_500
 const DEFAULT_STALL_WATCHDOG_MS = 5_000
 const DEFAULT_MIC_RECOVERY_RETRY_MS = 350
@@ -149,15 +146,14 @@ export class VoiceAudioEngine {
   private readonly activeSources = new Set<AudioBufferSourceNode>()
   private nextPlayTime = 0
   private echoGateUntil = 0
-  private outputRmsWindow: Array<{ endAt: number; rms: number }> = []
+  private outputLoudness: Array<{ startAt: number; endAt: number; rms: number }> = []
   private paused = false
   private hardwareMuted = false
   private closed = false
-  private speechSamples = 0
-  private lastBargeInAt = 0
+  private readonly talkOver = new TalkOver<ArrayBuffer>()
+  private ducked = false
   private captureSeq = 0
   private stallCheckedSeq = 0
-  private bargeInPreroll: ArrayBuffer[] = []
   private captureWatchdogTimer: ReturnType<typeof setTimeout> | null = null
   private stallWatchdogTimer: ReturnType<typeof setInterval> | null = null
   private watchdogRecoveries: number[] = []
@@ -223,8 +219,8 @@ export class VoiceAudioEngine {
     const muted = tracks.length > 0 && tracks.every((track) => (track as MediaStreamTrack & { muted?: boolean }).muted === true)
     if (!muted) return
     this.hardwareMuted = true
-    this.speechSamples = 0
-    this.bargeInPreroll.length = 0
+    this.talkOver.reset()
+    this.setDucked(false)
     this.clearCaptureWatchdog()
     this.clearStallWatchdog()
     this.onMicMutedChange?.(true)
@@ -724,15 +720,29 @@ export class VoiceAudioEngine {
     }
   }
 
-  private activeOutputRms(nowTime: number): number {
-    while (this.outputRmsWindow.length > 0 && this.outputRmsWindow[0]!.endAt < nowTime) {
-      this.outputRmsWindow.shift()
-    }
+  /** The loudest hobkin was, at full volume, over the time its echo takes to come back. */
+  private recentOutput(nowTime: number): number {
+    const since = nowTime - ECHO_DELAY_SEC
+    while (this.outputLoudness.length > 0 && this.outputLoudness[0]!.endAt < since) this.outputLoudness.shift()
     let peak = 0
-    for (const entry of this.outputRmsWindow) {
-      if (entry.rms > peak) peak = entry.rms
+    for (const step of this.outputLoudness) {
+      if (step.startAt > nowTime) break
+      if (step.rms > peak) peak = step.rms
     }
     return peak
+  }
+
+  /** Turns hobkin down while it listens for who is talking, and back up when it was only an echo. */
+  private setDucked(ducked: boolean): void {
+    if (this.ducked === ducked) return
+    this.ducked = ducked
+    const gain = this.outputGain?.gain
+    if (!gain || !this.context) return
+    const now = this.context.currentTime
+    const level = gain.value
+    gain.cancelScheduledValues(now)
+    gain.setValueAtTime(level, now)
+    gain.linearRampToValueAtTime(ducked ? DUCKED_VOLUME : 1, now + (ducked ? DUCK_SEC : UNDUCK_SEC))
   }
 
   private handleCapturedPcm(chunk: ArrayBuffer): void {
@@ -744,55 +754,31 @@ export class VoiceAudioEngine {
     const context = this.context
     const running = context?.state === 'running'
     const nowTime = context?.currentTime ?? 0
-    // Gate the entire scheduled playback burst (including the 60ms start cushion) so speaker output never leaks into server VAD.
-    const playingAudio = this.activeSources.size > 0 && running && nowTime < this.nextPlayTime
-    const inEchoTail = !playingAudio && running && this.echoGateUntil > 0 && nowTime < this.echoGateUntil
+    // The whole scheduled burst counts as playing, its 60ms start cushion included.
+    const playing = this.activeSources.size > 0 && running && nowTime < this.nextPlayTime
+    const inEchoTail = !playing && running && nowTime < this.echoGateUntil
+    const mic = pcm16Rms(chunk)
 
-    if (playingAudio) {
-      const outputEnergy = readAnalyserBands(this.outputAnalyser, this.outputScratch).energy
-      const outputRms = this.activeOutputRms(nowTime)
-      const threshold = Math.max(
-        BARGE_IN_RMS_THRESHOLD,
-        outputEnergy * BARGE_IN_OUTPUT_RATIO,
-        outputRms * BARGE_IN_OUTPUT_RMS_RATIO,
-      )
-      if (pcm16Rms(chunk) >= threshold) {
-        this.speechSamples += chunk.byteLength / 2
-        this.bargeInPreroll.push(chunk)
-        if (this.bargeInPreroll.length > MAX_BARGE_IN_PREROLL_CHUNKS) this.bargeInPreroll.shift()
-        const now = Date.now()
-        if (this.speechSamples >= BARGE_IN_SAMPLES && now - this.lastBargeInAt >= BARGE_IN_COOLDOWN_MS) {
-          const preroll = this.bargeInPreroll.splice(0)
-          this.speechSamples = 0
-          this.lastBargeInAt = now
-          this.flushOutput()
-          this.onBargeIn?.()
-          for (const frame of preroll) this.onPcmChunk(frame)
-        }
-      } else {
-        this.speechSamples = 0
-        this.bargeInPreroll.length = 0
+    // The microphone hears the speakers. Sent on, hobkin's own voice would interrupt it, so these frames wait
+    // until talk-over knows they are the user.
+    if (playing || inEchoTail) {
+      const step = this.talkOver.hear(chunk, mic, this.recentOutput(nowTime), playing)
+      if (step.act === 'duck') this.setDucked(true)
+      else if (step.act === 'restore') this.setDucked(false)
+      else if (step.act === 'open') {
+        this.flushOutput()
+        if (playing) this.onBargeIn?.()
+        for (const frame of step.send) this.onPcmChunk(frame)
       }
-      // Suppress residual speaker echo while WebAudio plays out of the speakers so server-side VAD
-      // never hears the assistant's own voice and self-interrupts mid-sentence.
       return
     }
 
-    if (inEchoTail) {
-      const outputRms = this.activeOutputRms(nowTime)
-      const tailThreshold = Math.max(BARGE_IN_RMS_THRESHOLD, outputRms * 0.5)
-      if (pcm16Rms(chunk) < tailThreshold) {
-        this.speechSamples = 0
-        this.bargeInPreroll.length = 0
-        return
-      }
+    if (this.echoGateUntil > 0) {
       this.echoGateUntil = 0
-    } else if (this.echoGateUntil > 0 && running && nowTime >= this.echoGateUntil) {
-      this.echoGateUntil = 0
+      this.setDucked(false)
+      for (const frame of this.talkOver.end()) this.onPcmChunk(frame)
     }
-
-    this.speechSamples = 0
-    this.bargeInPreroll.length = 0
+    this.talkOver.listen(mic)
     this.onPcmChunk(chunk)
   }
 
@@ -887,8 +873,8 @@ export class VoiceAudioEngine {
       }
       this.workletNode?.port.postMessage({ type: 'raw-take', recording: !paused, generation: this.rawGeneration })
     } else this.workletNode?.port.postMessage({ paused })
-    this.speechSamples = 0
-    this.bargeInPreroll.length = 0
+    this.talkOver.reset()
+    this.setDucked(false)
     this.echoGateUntil = 0
     if (paused) {
       this.clearCaptureWatchdog()
@@ -925,13 +911,6 @@ export class VoiceAudioEngine {
     const samples = pcm16BytesToFloat32(bytes)
     if (samples.length === 0) return
 
-    let sumSq = 0
-    for (let i = 0; i < samples.length; i++) {
-      const s = samples[i]!
-      sumSq += s * s
-    }
-    const chunkRms = Math.sqrt(sumSq / samples.length)
-
     let targetGain = this.burstGain
     if (!targetGain) {
       targetGain = context.createGain()
@@ -955,9 +934,6 @@ export class VoiceAudioEngine {
     // (<50ms underrun), recover cleanly with a 15ms cushion so speech does not stutter.
     const minorJitter = this.nextPlayTime > 0 && now >= this.nextPlayTime && now - this.nextPlayTime < 0.05
     const startAt = this.nextPlayTime > now ? this.nextPlayTime : now + (minorJitter ? 0.015 : 0.06)
-    if (this.nextPlayTime <= now && !minorJitter) {
-      this.speechSamples = 0
-    }
     // A packet can end on a loud sample. Fade to silence only at the exposed ends of the stream,
     // moving the pending fade out as more audio arrives so normal joins stay at full volume.
     const endAt = startAt + buffer.duration
@@ -974,24 +950,35 @@ export class VoiceAudioEngine {
     gain.linearRampToValueAtTime(0, endAt)
     this.nextPlayTime = endAt
     this.echoGateUntil = this.nextPlayTime + ECHO_TAIL_SEC
-    this.outputRmsWindow.push({ endAt: this.nextPlayTime + ECHO_TAIL_SEC, rms: chunkRms })
-    if (this.outputRmsWindow.length > 64) this.outputRmsWindow.shift()
+    this.keepLoudness(samples, startAt)
     this.activeSources.add(source)
     source.onended = () => {
       this.activeSources.delete(source)
-      if (this.activeSources.size === 0 && !this.closed) {
-        this.speechSamples = 0
-        this.onPlaybackIdle?.()
-      }
+      if (this.activeSources.size === 0 && !this.closed) this.onPlaybackIdle?.()
     }
     source.start(startAt)
   }
 
+  private keepLoudness(samples: Float32Array, startAt: number): void {
+    const step = Math.round(VOICE_OUTPUT_RATE * LOUDNESS_STEP_SEC)
+    for (let from = 0; from < samples.length; from += step) {
+      const to = Math.min(samples.length, from + step)
+      let sumSq = 0
+      for (let i = from; i < to; i++) sumSq += samples[i]! * samples[i]!
+      this.outputLoudness.push({
+        startAt: startAt + from / VOICE_OUTPUT_RATE,
+        endAt: startAt + to / VOICE_OUTPUT_RATE,
+        rms: Math.sqrt(sumSq / (to - from)),
+      })
+    }
+  }
+
+  /** Stops hobkin's voice now. A sentence the user had begun over it still goes out. */
   flushOutput(): void {
-    this.speechSamples = 0
-    this.bargeInPreroll.length = 0
+    const begun = this.closed ? [] : this.talkOver.end()
+    this.talkOver.reset()
     this.echoGateUntil = 0
-    this.outputRmsWindow.length = 0
+    this.outputLoudness.length = 0
     const context = this.context
     const outputGain = this.outputGain
     const fadingBurst = this.burstGain
@@ -1028,6 +1015,15 @@ export class VoiceAudioEngine {
       }
     }
     this.nextPlayTime = 0
+    // The next reply starts at full volume, once the one being cut has faded out.
+    if (this.ducked && context && outputGain) {
+      const now = context.currentTime
+      outputGain.gain.cancelScheduledValues(now)
+      outputGain.gain.setValueAtTime(outputGain.gain.value, now)
+      outputGain.gain.setValueAtTime(1, now + DUCK_SEC)
+    }
+    this.ducked = false
+    for (const frame of begun) this.onPcmChunk(frame)
   }
 
   sampleLevels(): AudioLevels {

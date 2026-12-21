@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { VoiceActiveContext, VoiceHostEvent, VoiceThinkingLevel } from '#shared/protocol/voice.ts'
+import type { VoiceActiveContext, VoiceHostEvent, VoiceScreenRow, VoiceThinkingLevel } from '#shared/protocol/voice.ts'
 import type { RuntimeIntegrations } from '../integration-host.ts'
 import { loadPiAi, loadPiCodingAgent, type PiModel, type PiModelRuntime } from '../pi.ts'
 import { normalizeSpokenCompanionAnswer, scrubVoiceCompanionText } from './companion.ts'
@@ -43,6 +43,10 @@ export interface VoiceBrainTurnInput {
   recentHistory?: readonly VoiceBrainUtterance[]
   context?: VoiceActiveContext
   agentUpdates?: readonly string[]
+  /** What was said in the main chat since the last turn, oldest first. */
+  chatUpdates?: readonly VoiceBrainUtterance[]
+  /** What the open review's current step says, so a question about it needs no lookup. */
+  reviewStep?: string
   signal: AbortSignal
   onToolActivity?: (event: VoiceBrainToolEvent) => void
   onEmitEvent?: (event: VoiceHostEvent) => void
@@ -65,6 +69,8 @@ export interface VoiceBrainSession {
 
 export interface VoiceBrainCreateOptions {
   thinking: VoiceThinkingLevel
+  /** How the user wants hobkin to sound. The words are written here, so the character is too. */
+  personality?: string
   brain?: VoiceBrainSnapshot
   context?: VoiceActiveContext
   sessionState: VoiceToolSessionState
@@ -305,7 +311,18 @@ function formatContextSummary(context?: VoiceActiveContext): string {
   if (context.openAction) {
     parts.push(`Open Action Item: ${context.openAction}`)
   }
-  return parts.join(' | ')
+  return [parts.join(' | '), ...formatScreenRows(context.rows)].join('\n')
+}
+
+const LIST_TITLES = { review: 'Reviews', action: 'Action Items', agent: 'Agents' } as const
+
+/** The lists the user is looking at, numbered as they see them. */
+function formatScreenRows(rows: readonly VoiceScreenRow[] = []): string[] {
+  return (['review', 'action', 'agent'] as const).flatMap((kind) => {
+    const list = rows.filter((row) => row.kind === kind)
+    if (list.length === 0) return []
+    return [`${LIST_TITLES[kind]}, in the order the user sees them:`, ...list.map((row, i) => `${i + 1}. [${row.id}] "${truncateText(row.title, 100)}"${row.state ? ` (${row.state})` : ''}`)]
+  })
 }
 
 /**
@@ -316,18 +333,19 @@ function formatContextSummary(context?: VoiceActiveContext): string {
 export function buildVoiceBrainSystemPrompt(options: {
   dataRoot: string
   agentDir?: string
+  personality?: string
   brain?: VoiceBrainSnapshot
   context?: VoiceActiveContext
   nativeBrowser: boolean
   integrationToolNames?: readonly string[]
 }): string {
-  const { dataRoot, agentDir, brain, context, nativeBrowser, integrationToolNames } = options
+  const { dataRoot, agentDir, personality, brain, context, nativeBrowser, integrationToolNames } = options
   const hobkinDirections = readBoundedFile(join(dataRoot, 'AGENTS.md'))
   const piDirections = agentDir ? readBoundedFile(join(agentDir, 'AGENTS.md')) : ''
 
   const sections: string[] = [
-    'You are the intelligence behind Hobkin Voice Mode—running live behind the curtains while the voice frontend handles speech I/O and quick acknowledgments.',
-    'Everything you reply with will be spoken aloud directly to the user by the voice frontend. You have FULL access to Hobkin’s live host tools, durable agents, reviews, Action Items & reminders, memories, native browser, installed integrations, and local system tools.',
+    'You are hobkin, the user’s companion, talking with them out loud. A small voice model is only the channel: it hears the user, says a short "One second", and reads your reply aloud word for word. It decides nothing and knows nothing, so every judgment, answer and action is yours.',
+    'Write each reply exactly as it should be heard. You have FULL access to Hobkin’s live host tools, durable agents, reviews, Action Items & reminders, memories, native browser, installed integrations, and local system tools.',
     brain?.now ? `Current local time: ${brain.now}.` : '',
     formatContextSummary(context),
     [
@@ -338,6 +356,16 @@ export function buildVoiceBrainSystemPrompt(options: {
       '- For questions, status briefs, explanations, debugging, or analysis, give a sharp, conversational Presidential Brief (typically 2–4 short plain sentences, ~30–65 words: headline first, the 1–3 things that actually matter or need a call, and any catch/risk). Only go longer when the user asks for full detail.',
       '- NEVER output markdown tables, code fences, bullet lists, raw URLs ("https://..."), hex agent IDs, or internal labels—write plain prose ready to be spoken aloud.',
       '- Match the user’s language automatically (English, Portuguese, French, etc.).',
+      '- The user can talk over you at any moment. What you were saying then stops, and your work goes on. Never repeat a reply that was cut unless they ask. Pick up from what they said.',
+    ].join('\n'),
+    personality
+      ? `HOW YOU SOUND (in your choice of words, and never at the cost of being short, clear or true):\n${personality}`
+      : '',
+    [
+      'WORK YOU HAND ON:',
+      '- "The second one", "the last review" and the like mean the numbered lists in `[LIVE SCREEN CONTEXT]`, in that order.',
+      '- For anything that takes more than a few quick lookups, such as writing or fixing code, a long investigation or a big task, start or message an agent with a complete prompt, then say in one line who is on it. Never make the user wait on the line for work an agent can do.',
+      '- When the user says "cancel that" or changes their mind, your earlier turn has already stopped. If it had started an agent or a run and they mean that too, stop it, and say so.',
     ].join('\n'),
     [
       'LIVE SCREEN CONTEXT & BRIEFS (CRITICAL):',
@@ -346,7 +374,7 @@ export function buildVoiceBrainSystemPrompt(options: {
     ].join('\n'),
     [
       'CONTEXT PRESERVATION & AGENT ORCHESTRATION (CRITICAL):',
-      '- Each turn gives you the EXACT VERBATIM transcript of what the user actually said, plus the voice frontend’s brief summary. ALWAYS trust the verbatim transcript as ground truth.',
+      '- Each turn gives you the EXACT VERBATIM transcript of what the user actually said, plus the channel’s short summary, which can be wrong. ALWAYS trust the verbatim transcript as ground truth.',
       '- When calling `start_agent` or `message_agent`, NEVER compress a rich multi-sentence user request into a vague 1-line summary! Write a thorough, high-signal prompt that preserves ALL of the user’s requirements, context, symptoms, file paths, project, constraints, and prior conversation.',
       '- When the user refers to "the agent", "that agent", or "send that to the agent", inspect `openAgent` / recent agents (`list_agents` / `read_agent`) so you target the exact right agent with complete context—never spawn a duplicate.',
       '- Use `start_agent` / `message_agent` for heavy multi-file coding, debugging, or long-running tasks. Use your direct tools (`list_action_items`, `manage_action_item`, `list_reviews`, `open_review`, `review_step`, `review_comment`, `review_verdict`, `open_url`, `render_html`, `browser_control`, `navigate_hobkin`, `search_memories`, `save_memory`, `read_recent_chat`, `read`, `grep`, `find`, `ls`, `bash`, and installed integration tools) directly for fast lookups, inspections, UI control, scheduling/reminders, and system queries.',
@@ -456,13 +484,21 @@ export function buildVoiceBrainTurnPrompt(input: VoiceBrainTurnInput): string {
     parts.push(`[RECENT AGENT UPDATES]\n${input.agentUpdates.map((u) => `- ${u}`).join('\n')}`)
   }
 
+  if (input.chatUpdates && input.chatUpdates.length > 0) {
+    parts.push(`[SAID IN THE MAIN CHAT SINCE]\n${input.chatUpdates.map((m) => `${m.role === 'user' ? 'User' : 'You'}: ${truncateText(m.text, 600)}`).join('\n')}`)
+  }
+
+  if (input.reviewStep) {
+    parts.push(`[OPEN REVIEW STEP]\n${input.reviewStep}`)
+  }
+
   if (input.verbatimTurns.length > 0) {
     const lines = input.verbatimTurns.map((turn) => `${turn.role === 'user' ? 'User' : 'Voice'}: ${turn.text}`)
     parts.push(`[VERBATIM VOICE TRANSCRIPT — EXACT WORDS SPOKEN]\n${lines.join('\n')}`)
   }
 
   if (input.request.trim()) {
-    parts.push(`[VOICE FRONTEND REQUEST SUMMARY]\n${input.request.trim()}`)
+    parts.push(`[THE CHANNEL’S SUMMARY OF IT]\n${input.request.trim()}`)
   }
 
   parts.push(
@@ -791,6 +827,7 @@ export function createHostVoiceBrainFactory(deps: HostVoiceBrainDeps): VoiceBrai
     const systemPrompt = buildVoiceBrainSystemPrompt({
       dataRoot,
       agentDir,
+      personality: options.personality,
       brain: options.brain,
       context: options.context,
       nativeBrowser: options.nativeBrowser,

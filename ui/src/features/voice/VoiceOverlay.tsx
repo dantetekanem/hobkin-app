@@ -35,6 +35,25 @@ const sheetLeave: Transition = { duration: 0.42, ease: EASE_GLIDE }
 const orbArrive: Transition = { type: 'spring', duration: 0.96, bounce: 0.1, delay: 0.1 }
 const dockArrive: Transition = { duration: 0.62, ease: EASE_GLIDE, delay: 0.18 }
 
+/** Something hobkin does for the user while the line stays open. Talking never stops it, so it has its own way to. */
+function WorkPill({ label, onCancel }: { label: string; onCancel: () => void }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/45 bg-indigo-400/15 py-0.5 pl-2.5 pr-1 text-[12px] font-medium text-foreground">
+      <span role="status" className="inline-flex items-center gap-1.5">
+        <Loader2 className="size-3 motion-safe:animate-spin" aria-hidden="true" /> {label}
+      </span>
+      <button
+        type="button"
+        onClick={onCancel}
+        aria-label="Cancel this request"
+        className="grid size-5 place-items-center rounded-full text-muted-foreground transition-[background-color,color] duration-150 ease-out hover:bg-surface/80 hover:text-foreground"
+      >
+        <X className="size-3" aria-hidden="true" />
+      </button>
+    </span>
+  )
+}
+
 function phaseLabel(phase: VoicePhase, detail: string | null): string {
   if (detail && (phase === 'connecting' || phase === 'paused' || phase === 'listening')) return detail
   switch (phase) {
@@ -123,6 +142,7 @@ export function VoiceOverlay({ topInset = false, mount, fallbackWidth }: VoiceOv
   const settingsOpen = useVoice((s) => s.settingsOpen)
   const togglePause = useVoice((s) => s.togglePause)
   const interrupt = useVoice((s) => s.interrupt)
+  const cancel = useVoice((s) => s.cancel)
   const end = useVoice((s) => s.end)
   const retry = useVoice((s) => s.retry)
   const start = useVoice((s) => s.start)
@@ -219,7 +239,8 @@ export function VoiceOverlay({ topInset = false, mount, fallbackWidth }: VoiceOv
   const handleOrbClick = (event: MouseEvent<HTMLButtonElement>) => {
     if (!event.nativeEvent.isTrusted) return
     if (phase === 'idle') { if (canStart) void start() }
-    else if (phase === 'speaking' || phase === 'thinking') interrupt()
+    else if (phase === 'speaking') interrupt()
+    else if (phase === 'thinking') cancel()
     else if (phase === 'error') void retry()
     else togglePause()
   }
@@ -350,14 +371,10 @@ export function VoiceOverlay({ topInset = false, mount, fallbackWidth }: VoiceOv
                 {phase === 'idle' && !canStart ? (configLoaded ? 'Voice disabled — enable in Settings' : 'Voice settings not loaded') : phaseLabel(phase, statusDetail)}
               </p>
               {thinkingBrain && (
-                <span role="status" className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/45 bg-indigo-400/15 px-2.5 py-0.5 text-[12px] font-medium text-foreground">
-                  <Loader2 className="size-3 animate-spin" aria-hidden="true" /> Thinking…
-                </span>
+                <WorkPill label="Thinking…" onCancel={cancel} />
               )}
               {verifyingCompanion && (
-                <span role="status" className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/45 bg-indigo-400/15 px-2.5 py-0.5 text-[12px] font-medium text-foreground">
-                  <Loader2 className="size-3 animate-spin" aria-hidden="true" /> Waiting for chat…
-                </span>
+                <WorkPill label="Waiting for chat…" onCancel={cancel} />
               )}
             </div>
 
@@ -674,7 +691,7 @@ export function VoiceOverlay({ topInset = false, mount, fallbackWidth }: VoiceOv
                   <button
                     type="button"
                     data-voice-control={phase === 'thinking' ? 'cancel' : 'interrupt'}
-                    onClick={interrupt}
+                    onClick={phase === 'thinking' ? cancel : interrupt}
                     aria-label={phase === 'thinking' ? 'Cancel current command' : 'Interrupt speaking'}
                     className="inline-flex items-center gap-1.5 rounded-full bg-surface-2/85 px-3 py-1.5 text-[12px] font-medium text-foreground transition-[background-color,transform] duration-150 ease-out hover:bg-surface-2 active:scale-[0.97]"
                   >

@@ -10,11 +10,14 @@ ASSUME Ids == None \notin Agents
 \* An invalidated continuation can still return after another call starts. Its old source
 \* cannot equal the new utterance, even on the same agent. A send means invoking the
 \* host adapter, not a guarantee that an already issued message can be recalled.
-VARIABLES selected, target, phase, speech, claim, pending, sends, recipient, reply, passage, event
+\* carried says that the outstanding call has its complete words. From then on it no longer
+\* needs the current turn, which the provider can end in the same moment it calls.
+VARIABLES selected, target, phase, speech, claim, pending, carried, sends, recipient, reply, passage, event
 call == <<selected, target, phase>>
 turn == <<speech, claim, sends, recipient>>
+work == <<pending, carried>>
 answer == <<reply, passage>>
-vars == <<call, turn, pending, answer, event>>
+vars == <<call, turn, work, answer, event>>
 
 \* Last transition is a history witness for resets and rejected completions that
 \* would otherwise only revisit earlier states. No guard depends on it.
@@ -23,84 +26,102 @@ TypeOK ==
   /\ phase \in {"off", "connecting", "live", "paused", "rotating"}
   /\ speech \in {"empty", "partial", "complete"}
   /\ claim \in {"free", "held", "used"}
-  /\ pending \in Agents \cup {None}
+  /\ pending \in Agents \cup {None} /\ carried \in BOOLEAN
   /\ sends \in 0..1 /\ recipient \in Agents \cup {None}
   /\ reply \in Agents \cup {None}
   /\ passage \in {"absent", "queued", "playing", "next", "done"}
-  /\ event \in {"init", "open", "ready", "hear", "claim", "local", "send", "discard",
-                "reset", "reply", "play", "ack", "replay", "suspend", "leave"}
+  /\ event \in {"init", "open", "ready", "hear", "claim", "settle", "local", "send", "discard",
+                "turn", "reset", "reply", "play", "ack", "replay", "suspend", "leave"}
 
 Quiet == speech = "empty" /\ claim = "free" /\ sends = 0 /\ recipient = None
 NoAnswer == reply = None /\ passage = "absent"
 ClearTurn == speech' = "empty" /\ claim' = "free" /\ sends' = 0 /\ recipient' = None
 Init ==
   /\ selected = None /\ target = None /\ phase = "off"
-  /\ Quiet /\ pending = None /\ NoAnswer /\ event = "init"
+  /\ Quiet /\ pending = None /\ carried = FALSE /\ NoAnswer /\ event = "init"
 
-\* code: ui/src/features/voice/store.ts:931
+\* code: ui/src/features/voice/store.ts:957
 \* words: Only a trusted shortcut on an eligible visible composer starts a new binding.
 Open ==
   /\ phase = "off"
   /\ selected' \in Agents /\ target' = selected' /\ phase' = "connecting"
-  /\ UNCHANGED <<turn, pending, answer>> /\ event' = "open"
+  /\ UNCHANGED <<turn, work, answer>> /\ event' = "open"
 
-\* code: ui/src/features/voice/store.ts:644
+\* code: ui/src/features/voice/store.ts:669
 \* words: Matching ready, or resumption of the same verified call. Mismatch is Leave.
 Ready ==
   /\ phase \in {"connecting", "paused", "rotating"}
   /\ phase' = "live" /\ event' = "ready"
-  /\ UNCHANGED <<selected, target, turn, pending, answer>>
+  /\ UNCHANGED <<selected, target, turn, work, answer>>
 
-\* code: host/src/voice/agent.ts:228
+\* code: host/src/voice/agent.ts:237
 \* words: Speech may arrive before or after the tool claim. A user talking cuts the reading.
 Hear ==
   /\ phase = "live" /\ speech # "complete"
   /\ speech' \in {"partial", "complete"}
   /\ passage' = IF passage \in {"playing", "next"} THEN "done" ELSE passage
-  /\ UNCHANGED <<call, claim, pending, sends, recipient, reply>> /\ event' = "hear"
+  /\ UNCHANGED <<call, claim, work, sends, recipient, reply>> /\ event' = "hear"
 
-\* code: host/src/voice/agent.ts:242
+\* code: host/src/voice/agent.ts:251
 \* words: A send or stop reserves its source synchronously before waiting for words or a run lookup.
 Claim ==
   /\ phase = "live" /\ claim = "free" /\ pending = None /\ passage # "playing"
-  /\ pending' = target /\ claim' = "held" /\ event' = "claim"
+  /\ pending' = target /\ carried' = FALSE /\ claim' = "held" /\ event' = "claim"
   /\ UNCHANGED <<call, speech, sends, recipient, answer>>
 
-\* code: host/src/voice/agent.ts:252
+\* code: host/src/voice/agent.ts:264
 \* words: A status, page or explanation request consumes this utterance without sending it.
 Discuss ==
   /\ phase = "live" /\ claim = "free" /\ speech = "complete"
   /\ claim' = "used" /\ event' = "local"
-  /\ UNCHANGED <<call, speech, pending, sends, recipient, answer>>
+  /\ UNCHANGED <<call, speech, work, sends, recipient, answer>>
 
-\* code: host/src/voice/agent.ts:246
-\* words: Only the continuation still holding this utterance may invoke the adapter.
+\* code: host/src/voice/agent.ts:253
+\* words: Once the words are complete the call holds them itself. A turn that ended meanwhile makes room for the next one.
+Settle ==
+  /\ claim = "held" /\ speech = "complete" /\ ~carried
+  /\ carried' = TRUE /\ event' = "settle"
+  /\ (UNCHANGED turn \/ ClearTurn)
+  /\ UNCHANGED <<call, pending, answer>>
+
+\* code: host/src/voice/agent.ts:289
+\* words: Only a continuation that holds its complete words may invoke the adapter, once.
 Dispatch ==
-  /\ claim = "held" /\ speech = "complete"
-  /\ recipient' = pending /\ sends' = sends + 1
-  /\ pending' = None /\ claim' = "used" /\ event' = "send"
+  /\ carried /\ phase \in {"live", "rotating"}
+  /\ IF claim = "held"
+       THEN recipient' = pending /\ sends' = sends + 1 /\ claim' = "used"
+       ELSE UNCHANGED <<recipient, sends, claim>>
+  /\ pending' = None /\ carried' = FALSE /\ event' = "send"
   /\ UNCHANGED <<call, speech, answer>>
 
-\* code: host/src/voice/agent.ts:245
+\* code: host/src/voice/agent.ts:257
 \* words: A callback for a replaced utterance or a cancelled request returns without acting.
 Discard ==
   /\ pending # None
-  /\ pending' = None /\ claim' = IF claim = "held" THEN "used" ELSE claim
+  /\ pending' = None /\ carried' = FALSE /\ claim' = IF claim = "held" THEN "used" ELSE claim
   /\ UNCHANGED <<call, speech, sends, recipient, answer>> /\ event' = "discard"
 
-\* code: host/src/voice/agent.ts:207
-\* words: User turn completion or deliberate interruption replaces the source; an unfinished reading is cut on interruption.
-Reset ==
+\* code: host/src/voice/agent.ts:204
+\* words: The provider ending its turn never takes the words from a call that still waits for them.
+TurnEnds ==
+  /\ phase = "live" /\ event' = "turn"
+  /\ IF claim = "held" /\ ~carried THEN UNCHANGED turn ELSE ClearTurn
+  /\ UNCHANGED <<call, work, answer>>
+
+\* code: host/src/voice/agent.ts:227
+\* words: Talking over it drops the current words, also from the call that claimed them, and cuts an unfinished reading.
+Interrupt ==
   /\ phase = "live" /\ ClearTurn /\ event' = "reset"
+  /\ carried' = (carried /\ claim # "held")
   /\ passage' = IF passage \in {"playing", "next"} THEN "done" ELSE passage
   /\ UNCHANGED <<call, pending, reply>>
 
-\* code: host/src/voice/agent.ts:130
+\* code: host/src/voice/agent.ts:139
 \* words: Only a newer completion for this binding enters the queue. Repeated and unrelated snapshots stutter.
 Receive ==
   /\ phase \in {"live", "paused", "rotating"} /\ reply = None
   /\ reply' = target /\ passage' = "queued" /\ event' = "reply"
-  /\ UNCHANGED <<call, turn, pending>>
+  /\ UNCHANGED <<call, turn, work>>
 
 \* code: host/src/voice/bridge.ts:733
 \* words: Quiet live connection and no active tool are required before readback.
@@ -108,37 +129,38 @@ Play ==
   /\ phase = "live" /\ speech = "empty" /\ claim = "free"
   /\ passage \in {"queued", "next"}
   /\ passage' = "playing" /\ event' = "play"
-  /\ UNCHANGED <<call, turn, pending, reply>>
+  /\ UNCHANGED <<call, turn, work, reply>>
 
-\* code: host/src/voice/agent.ts:198
+\* code: host/src/voice/agent.ts:210
 \* words: Provider completion commits a passage; a long full read can have another passage.
 Acknowledge ==
   /\ passage = "playing"
   /\ passage' \in {"next", "done"} /\ event' = "ack"
-  /\ UNCHANGED <<call, turn, pending, reply>>
+  /\ UNCHANGED <<call, turn, work, reply>>
 
-\* code: host/src/voice/agent.ts:157
+\* code: host/src/voice/agent.ts:163
 Replay ==
   /\ phase = "live" /\ passage = "done"
   /\ passage' = "queued" /\ event' = "replay"
-  /\ UNCHANGED <<call, turn, pending, reply>>
+  /\ UNCHANGED <<call, turn, work, reply>>
 
-\* code: host/src/voice/agent.ts:213
+\* code: host/src/voice/agent.ts:222
 \* words: Pause and provider rotation invalidate speech but keep the current answer and uncommitted passage.
 Suspend ==
   /\ phase = "live" /\ phase' \in {"paused", "rotating"} /\ ClearTurn
+  /\ carried' = (carried /\ claim # "held" /\ phase' = "rotating")
   /\ passage' = IF passage = "playing" THEN "queued" ELSE passage
   /\ UNCHANGED <<selected, target, pending, reply>> /\ event' = "suspend"
 
-\* code: ui/src/features/voice/store.ts:458
+\* code: ui/src/features/voice/store.ts:1004
 \* words: Shortcut, navigation, host change, failed handshake or close ends authority without switching the recipient.
 Leave ==
   /\ phase # "off" /\ phase' = "off" /\ selected' = None /\ target' = None
-  /\ ClearTurn /\ reply' = None /\ passage' = "absent" /\ UNCHANGED pending /\ event' = "leave"
+  /\ ClearTurn /\ reply' = None /\ passage' = "absent" /\ UNCHANGED pending /\ carried' = FALSE /\ event' = "leave"
 
 Next ==
-  \/ Open \/ Ready \/ Hear \/ Claim \/ Discuss \/ Dispatch \/ Discard
-  \/ Reset \/ Receive \/ Play \/ Acknowledge \/ Replay \/ Suspend \/ Leave
+  \/ Open \/ Ready \/ Hear \/ Claim \/ Discuss \/ Settle \/ Dispatch \/ Discard
+  \/ TurnEnds \/ Interrupt \/ Receive \/ Play \/ Acknowledge \/ Replay \/ Suspend \/ Leave
 Spec == Init /\ [][Next]_vars
 
 \* words: There is one owner; outside the verified call there is no speech to act on.
@@ -150,9 +172,11 @@ Bound ==
 \* words: One complete utterance can be used at most once and only for its own agent.
 OneDispatch ==
   /\ (claim = "held" => pending = selected /\ pending # None)
+  /\ (carried => pending = selected /\ pending # None /\ phase \in {"live", "rotating"})
+  /\ (carried /\ claim = "held" => speech = "complete")
   /\ (sends = 0 <=> recipient = None)
   /\ (sends # 0 => claim = "used" /\ speech = "complete" /\ recipient = selected /\ sends = 1)
-  /\ (event = "send" => sends = 1 /\ phase = "live")
+  /\ (event = "send" => pending = None /\ ~carried /\ phase \in {"live", "rotating"})
 
 \* words: A voice reply belongs to the pinned agent and cannot speak while paused or carry a pending command.
 ReadOnly ==
@@ -170,37 +194,41 @@ LEMMA Inductive == Inv /\ [Next]_vars => Inv'
 <1> SUFFICES ASSUME Inv, [Next]_vars PROVE Inv'
   OBVIOUS
 <1>1. CASE Open
-  BY <1>1, Ids, SMT DEF Open, call, turn, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
+  BY <1>1, Ids, SMTT(30) DEF Open, call, turn, work, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
 <1>2. CASE Ready
-  BY <1>2, Ids, SMT DEF Ready, call, turn, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
+  BY <1>2, Ids, SMTT(30) DEF Ready, call, turn, work, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
 <1>3. CASE Hear
-  BY <1>3, Ids, SMT DEF Hear, call, turn, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
+  BY <1>3, Ids, SMTT(30) DEF Hear, call, turn, work, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
 <1>4. CASE Claim
-  BY <1>4, Ids, SMT DEF Claim, call, turn, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
+  BY <1>4, Ids, SMTT(30) DEF Claim, call, turn, work, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
 <1>5. CASE Discuss
-  BY <1>5, Ids, SMT DEF Discuss, call, turn, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
-<1>6. CASE Dispatch
-  BY <1>6, Ids, SMT DEF Dispatch, call, turn, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
-<1>7. CASE Discard
-  BY <1>7, Ids, SMT DEF Discard, call, turn, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
-<1>8. CASE Reset
-  BY <1>8, Ids, SMT DEF Reset, call, turn, answer, ClearTurn, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
-<1>9. CASE Receive
-  BY <1>9, Ids, SMT DEF Receive, call, turn, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
-<1>10. CASE Play
-  BY <1>10, Ids, SMT DEF Play, call, turn, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
-<1>11. CASE Acknowledge
-  BY <1>11, Ids, SMT DEF Acknowledge, call, turn, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
-<1>12. CASE Replay
-  BY <1>12, Ids, SMT DEF Replay, call, turn, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
-<1>13. CASE Suspend
-  BY <1>13, Ids, SMT DEF Suspend, call, turn, answer, ClearTurn, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
-<1>14. CASE Leave
-  BY <1>14, Ids, SMT DEF Leave, call, turn, answer, ClearTurn, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
-<1>15. CASE UNCHANGED vars
-  BY <1>15, Ids, SMT DEF vars, call, turn, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
-<1>16. QED
-  BY <1>1, <1>2, <1>3, <1>4, <1>5, <1>6, <1>7, <1>8, <1>9, <1>10, <1>11, <1>12, <1>13, <1>14, <1>15 DEF Next
+  BY <1>5, Ids, SMTT(30) DEF Discuss, call, turn, work, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
+<1>6. CASE Settle
+  BY <1>6, Ids, SMTT(30) DEF Settle, call, turn, work, answer, ClearTurn, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
+<1>7. CASE Dispatch
+  BY <1>7, Ids, SMTT(30) DEF Dispatch, call, turn, work, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
+<1>8. CASE Discard
+  BY <1>8, Ids, SMTT(30) DEF Discard, call, turn, work, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
+<1>9. CASE TurnEnds
+  BY <1>9, Ids, SMTT(30) DEF TurnEnds, call, turn, work, answer, ClearTurn, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
+<1>10. CASE Interrupt
+  BY <1>10, Ids, SMTT(30) DEF Interrupt, call, turn, work, answer, ClearTurn, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
+<1>11. CASE Receive
+  BY <1>11, Ids, SMTT(30) DEF Receive, call, turn, work, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
+<1>12. CASE Play
+  BY <1>12, Ids, SMTT(30) DEF Play, call, turn, work, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
+<1>13. CASE Acknowledge
+  BY <1>13, Ids, SMTT(30) DEF Acknowledge, call, turn, work, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
+<1>14. CASE Replay
+  BY <1>14, Ids, SMTT(30) DEF Replay, call, turn, work, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
+<1>15. CASE Suspend
+  BY <1>15, Ids, SMTT(30) DEF Suspend, call, turn, work, answer, ClearTurn, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
+<1>16. CASE Leave
+  BY <1>16, Ids, SMTT(30) DEF Leave, call, turn, work, answer, ClearTurn, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
+<1>17. CASE UNCHANGED vars
+  BY <1>17, Ids, SMTT(30) DEF vars, call, turn, work, answer, Quiet, NoAnswer, Inv, TypeOK, Bound, OneDispatch, ReadOnly
+<1>18. QED
+  BY <1>1, <1>2, <1>3, <1>4, <1>5, <1>6, <1>7, <1>8, <1>9, <1>10, <1>11, <1>12, <1>13, <1>14, <1>15, <1>16, <1>17 DEF Next
 
 THEOREM AlwaysIsolated == Spec => []Inv
   BY Initially, Inductive, PTL DEF Spec

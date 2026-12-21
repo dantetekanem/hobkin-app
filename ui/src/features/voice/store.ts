@@ -30,6 +30,7 @@ import { clearCachedHostAddress, confirmedHomeForAddress, getCachedHostAddress, 
 import type { HostAddress } from '@/lib/host/connection.ts'
 import { isLive, type HostState } from '@/lib/host/state.ts'
 import { QUIET_AUDIO_LEVELS, VoiceAudioEngine, type AudioLevels } from './audio.ts'
+import { rowsOnScreen, subscribeRows } from './screen-rows.ts'
 import { protectSpeech, type SpeechProtection } from './speech-protection.ts'
 
 const PREFS_KEY = 'hobkin-voice-prefs'
@@ -178,6 +179,7 @@ function activeContextNow(readAllReviewProgress: () => Record<string, VoiceRevie
     openAction,
     reviewState,
     reviewProgress,
+    rows: rowsOnScreen(view.screen),
   }
 }
 
@@ -223,7 +225,10 @@ export interface VoiceState {
   setAgentReadback: (readback: AgentReadback) => void
   readAgentReply: () => void
   togglePause: () => void
+  /** Stops hobkin's voice. What the user asked for goes on. */
   interrupt: () => void
+  /** Stops hobkin's voice and the work the user asked for. */
+  cancel: () => void
   end: () => void
   setVoice: (voice: VoiceName) => void
   setThinking: (thinking: VoiceThinkingLevel) => void
@@ -423,6 +428,19 @@ const initialPrefs = loadPrefs()
 
 function createVoiceStore() {
   return create<VoiceState>((set, get) => {
+  const quiet = (cancel: boolean) => {
+    const state = get()
+    if ((!state.open && !state.agent?.ready) || state.phase === 'error' || !runtime.providerReady) return
+    const seq = (runtime.interruptSeq = (runtime.interruptSeq ?? 0) + 1)
+    runtime.awaitingInterruptSeq = seq
+    // First the stop, then what the user had begun to say: the host must not take those words for old ones.
+    sendControl({ type: 'interrupt', seq, ...(cancel ? { cancel } : {}) })
+    runtime.activeAudio?.flushOutput()
+    if (!state.paused) {
+      set({ phase: 'listening', statusDetail: state.micMuted ? 'Microphone muted by system' : null })
+    }
+  }
+
   const startSession = async (options?: VoiceStartOptions, agentOrigin?: AgentVoiceOrigin) => {
     const gen = ++runtime.sessionGeneration
     const startPaused = options?.paused === true
@@ -610,7 +628,7 @@ function createVoiceStore() {
           if (!pending) { pending = true; queueMicrotask(push) }
         }
         const stops = [
-          useView.subscribe(pushContextIfChanged), remembered.subscribe(pushContextIfChanged), subscribeActiveReviewState(pushContextIfChanged), subscribeReviewProgress(pushContextIfChanged),
+          useView.subscribe(pushContextIfChanged), remembered.subscribe(pushContextIfChanged), subscribeActiveReviewState(pushContextIfChanged), subscribeReviewProgress(pushContextIfChanged), subscribeRows(pushContextIfChanged),
           hostStore.subscribe((state, before) => { if (state.epoch !== before.epoch || state.link !== before.link) pushContextIfChanged() }),
         ]
         runtime.unsubscribeContext?.()
@@ -980,17 +998,8 @@ function createVoiceStore() {
     })
   },
 
-  interrupt: () => {
-    const state = get()
-    if ((!state.open && !state.agent?.ready) || state.phase === 'error' || !runtime.providerReady) return
-    const seq = (runtime.interruptSeq = (runtime.interruptSeq ?? 0) + 1)
-    runtime.awaitingInterruptSeq = seq
-    runtime.activeAudio?.flushOutput()
-    sendControl({ type: 'interrupt', seq })
-    if (!state.paused) {
-      set({ phase: 'listening', statusDetail: state.micMuted ? 'Microphone muted by system' : null })
-    }
-  },
+  interrupt: () => quiet(false),
+  cancel: () => quiet(true),
 
   end: () => {
     runtime.sessionGeneration += 1

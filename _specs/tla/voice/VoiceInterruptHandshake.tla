@@ -59,7 +59,7 @@ Init ==
   /\ everDroppedInFlight = FALSE
   /\ everProviderRace = FALSE
 
-\* code: host/src/voice/bridge.ts:1349
+\* code: host/src/voice/bridge.ts:1449
 \* words: While unsuppressed, host forwards audio belonging to the current turn epoch (>= hostSeenSeq).
 HostSendAudio ==
   /\ ~hostSuppressed
@@ -67,7 +67,7 @@ HostSendAudio ==
   /\ h2c' = Append(h2c, [kind |-> "audio", turn |-> hostTurn])
   /\ UNCHANGED <<clientSeq, awaitingSeq, clientPlaying, clientPlayedTurn, hostSeenSeq, hostTurn, hostSuppressed, c2h, everDroppedInFlight, everProviderRace>>
 
-\* code: host/src/voice/bridge.ts:1408
+\* code: host/src/voice/bridge.ts:1496
 \* words: Provider sends an unsolicited interrupt (no seq) that can race with a client interrupt on the wire.
 HostProviderInterrupt ==
   /\ Len(h2c) < MaxQueue
@@ -76,7 +76,7 @@ HostProviderInterrupt ==
   /\ everProviderRace' = TRUE
   /\ UNCHANGED <<clientSeq, awaitingSeq, clientPlaying, clientPlayedTurn, hostSeenSeq, hostTurn, c2h, everDroppedInFlight>>
 
-\* code: ui/src/features/voice/store.ts:808
+\* code: ui/src/features/voice/store.ts:431
 \* words: Client barge-in or manual interrupt flushes playback immediately, stamps a new monotonic sequence, and gates incoming audio until the host acks that exact sequence.
 ClientInterrupt ==
   /\ clientSeq < MaxSeq
@@ -87,7 +87,7 @@ ClientInterrupt ==
   /\ c2h' = Append(c2h, clientSeq + 1)
   /\ UNCHANGED <<clientPlayedTurn, hostSeenSeq, hostTurn, hostSuppressed, h2c, everDroppedInFlight, everProviderRace>>
 
-\* code: host/src/voice/bridge.ts:973
+\* code: host/src/voice/bridge.ts:1018
 \* words: Host processes a client interrupt in FIFO order, suppresses the interrupted turn, advances hostSeenSeq and hostTurn epoch, and echoes the exact sequence ack.
 HostProcessInterrupt ==
   /\ Len(c2h) > 0
@@ -100,14 +100,14 @@ HostProcessInterrupt ==
      /\ h2c' = Append(h2c, [kind |-> "ack", seq |-> s])
   /\ UNCHANGED <<clientSeq, awaitingSeq, clientPlaying, clientPlayedTurn, everDroppedInFlight, everProviderRace>>
 
-\* code: host/src/voice/bridge.ts:1414
+\* code: host/src/voice/bridge.ts:418
 \* words: Once the interrupted provider turn ends, host clears suppression so audio from the new turn epoch (>= hostSeenSeq) can flow.
 HostEndSuppressedTurn ==
   /\ hostSuppressed
   /\ hostSuppressed' = FALSE
   /\ UNCHANGED <<clientSeq, awaitingSeq, clientPlaying, clientPlayedTurn, hostSeenSeq, hostTurn, c2h, h2c, everDroppedInFlight, everProviderRace>>
 
-\* code: ui/src/features/voice/store.ts:616
+\* code: ui/src/features/voice/store.ts:653
 \* words: Client drops any binary audio chunk arriving while awaiting its latest interrupt ack so stale pre-interrupt frames never re-engage playback/echo gating.
 ClientDropGatedAudio ==
   /\ Len(h2c) > 0
@@ -117,7 +117,7 @@ ClientDropGatedAudio ==
   /\ everDroppedInFlight' = TRUE
   /\ UNCHANGED <<clientSeq, awaitingSeq, clientPlaying, clientPlayedTurn, hostSeenSeq, hostTurn, hostSuppressed, c2h, everProviderRace>>
 
-\* code: ui/src/features/voice/store.ts:617
+\* code: ui/src/features/voice/store.ts:654
 \* words: Client plays binary audio only when not awaiting an interrupt ack; FIFO ordering guarantees its turn epoch is >= clientSeq.
 ClientPlayAudio ==
   /\ Len(h2c) > 0
@@ -128,7 +128,7 @@ ClientPlayAudio ==
   /\ clientPlayedTurn' = Head(h2c).turn
   /\ UNCHANGED <<clientSeq, awaitingSeq, hostSeenSeq, hostTurn, hostSuppressed, c2h, everDroppedInFlight, everProviderRace>>
 
-\* code: ui/src/features/voice/store.ts:731
+\* code: ui/src/features/voice/store.ts:807
 \* words: Client receives a sequenced interrupt ack; clears the audio gate only when ack.seq >= awaitingSeq.
 ClientRecvAck ==
   /\ Len(h2c) > 0
@@ -138,7 +138,7 @@ ClientRecvAck ==
   /\ awaitingSeq' = IF awaitingSeq > 0 /\ Head(h2c).seq >= awaitingSeq THEN 0 ELSE awaitingSeq
   /\ UNCHANGED <<clientSeq, clientPlayedTurn, hostSeenSeq, hostTurn, hostSuppressed, c2h, everDroppedInFlight, everProviderRace>>
 
-\* code: ui/src/features/voice/store.ts:738
+\* code: ui/src/features/voice/store.ts:803
 \* words: Client receives an unsolicited provider interrupt (no seq): flushes playback without prematurely clearing awaitingSeq.
 ClientRecvProviderInterrupt ==
   /\ Len(h2c) > 0

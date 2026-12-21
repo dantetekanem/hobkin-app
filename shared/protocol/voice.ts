@@ -293,6 +293,14 @@ export interface VoiceActiveReviewState {
   revision?: string | null
 }
 
+/** A row of a list on screen, so "the second one" means the second one the user sees. */
+export interface VoiceScreenRow {
+  kind: 'review' | 'action' | 'agent'
+  id: string
+  title: string
+  state?: string
+}
+
 export interface VoiceActiveContext {
   screen: string
   /** Open agent id in window format (e.g. `hobkin:<id>` or a run id), when viewing an agent. */
@@ -307,6 +315,8 @@ export interface VoiceActiveContext {
   reviewState?: VoiceActiveReviewState | null
   /** Per-review reading progress synced from the window (opened, current step, reviewed steps, seen nodes, notes). */
   reviewProgress?: Record<string, VoiceReviewProgressSummary>
+  /** The lists on screen, each kind in the order the user sees it. */
+  rows?: VoiceScreenRow[]
 }
 
 /** Direct zero-latency cursor move pushed from host to ReviewScreen over `/voice`. */
@@ -373,7 +383,8 @@ export type VoiceClientEvent =
     }
   | { type: 'context'; context: VoiceActiveContext }
   | { type: 'pause'; paused: boolean }
-  | { type: 'interrupt'; seq?: number }
+  /** Stops hobkin's voice. The work the user asked for goes on, unless `cancel` stops it too. */
+  | { type: 'interrupt'; seq?: number; cancel?: boolean }
   | { type: 'text'; text: string }
   | { type: 'stop' }
 

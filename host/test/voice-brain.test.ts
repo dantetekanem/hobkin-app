@@ -3,10 +3,10 @@ import { EventEmitter } from 'node:events'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { WebSocket } from 'ws'
-import type { VoiceClientEvent, VoiceHostEvent } from '#shared/protocol/voice.ts'
+import type { VoiceActiveContext, VoiceClientEvent, VoiceHostEvent } from '#shared/protocol/voice.ts'
 import type { RuntimeIntegrations } from '../src/integration-host.ts'
 import type { PiModel, PiModelRuntime } from '../src/pi.ts'
 import {
@@ -23,7 +23,7 @@ import {
 import { VoiceBridge } from '../src/voice/bridge.ts'
 import { GeminiKeyStore, type ResolvedGeminiKey } from '../src/voice/credentials.ts'
 import { GeminiLiveClient, type GeminiLiveOptions } from '../src/voice/gemini-live.ts'
-import { VOICE_BRAIN_FRONT_DECLARATIONS, VOICE_TOOL_DECLARATIONS, type VoiceHostSeat } from '../src/voice/tools.ts'
+import { VOICE_TOOL_DECLARATIONS, type VoiceHostSeat } from '../src/voice/tools.ts'
 
 class MockKeys extends GeminiKeyStore {
   override async resolve(): Promise<ResolvedGeminiKey> {
@@ -257,7 +257,7 @@ test('createPersistentVoiceBrainSession serializes turns, supersedes stale in-fl
   assert.equal(disposed, 1)
 })
 
-test('VoiceBridge in Brain Mode forwards full verbatim multi-paragraph speech to Luna, gives instant quick-ack, streams tool/navigate events, and speaks [BRAIN REPLY]', async (t) => {
+test('the voice channel forwards every word the user said to hobkin, acknowledges at once, shows its tools and reads its reply word for word', async (t) => {
   const ui = new MockSocket()
   const upstream: MockSocket[] = []
   const liveConfigs: GeminiLiveOptions[] = []
@@ -308,17 +308,10 @@ test('VoiceBridge in Brain Mode forwards full verbatim multi-paragraph speech to
   const provider = upstream[0]!
   provider.setup()
 
-  // Gemini Live receives ONLY the lean 3-tool brain-front surface, allows direct conversational/capability answers, and routes live work to `think`.
+  // Gemini Live gets only the channel's four tools, whatever hobkin itself can do.
   const setup = JSON.parse(provider.sent[0]!).setup
   const toolNames = setup.tools[0].functionDeclarations.map((d: { name: string }) => d.name)
-  assert.deepEqual(
-    toolNames,
-    VOICE_BRAIN_FRONT_DECLARATIONS.map((d) => d.name),
-  )
-  const frontInstruction = setup.systemInstruction.parts[0].text as string
-  assert.match(frontInstruction, /ANSWER DIRECTLY/i)
-  assert.match(frontInstruction, /what you can do/i)
-  assert.doesNotMatch(frontInstruction, /ONLY the live voice interface/)
+  assert.deepEqual(toolNames, ['think', 'go_to', 'review_step', 'end_voice'])
 
   // User speaks two detailed paragraphs across multiple ASR chunks; Gemini passes a tiny 5-word summary to `think`.
   const cb = liveConfigs[0]!.callbacks
@@ -352,7 +345,6 @@ test('VoiceBridge in Brain Mode forwards full verbatim multi-paragraph speech to
   const brainText = brainDelivery?.clientContent?.turns?.[0]?.parts?.[0]?.text ?? ''
   assert.match(brainText, /\[BRAIN REPLY\]/)
   assert.match(brainText, /Sent the full audio and intelligence breakdown to your Max agent/)
-  assert.doesNotMatch(brainText, /do not drop details/)
 
   // `end_voice` closes Voice Mode immediately without calling Luna.
   cb.onToolCalls([{ id: 'end-1', name: 'end_voice', args: {} }])
@@ -552,4 +544,121 @@ test('superseded brain turn that resolves after abort emits terminal tool event 
     .join('\n')
   assert.match(deliveries, /Handled both paragraphs cleanly/)
   assert.doesNotMatch(deliveries, /Stale reply from think-1/)
+})
+
+/** A call with a voice channel, whose hobkin answers only when the test says so. */
+async function channel(t: TestContext, { context, brain = true, seat = {} }: {
+  context: VoiceActiveContext; brain?: boolean; seat?: Partial<VoiceHostSeat>
+}) {
+  const ui = new MockSocket(), provider = new MockSocket()
+  let callbacks!: GeminiLiveOptions['callbacks']
+  const asked: VoiceBrainTurnInput[] = [], answers: Array<(answer: string) => void> = [], personalities: Array<string | undefined> = []
+  const session: VoiceBrainSession = {
+    model: 'fixture', effort: 'medium', dispose() {},
+    ask: (input) => new Promise((resolve, reject) => {
+      asked.push(input)
+      input.signal.addEventListener('abort', () => reject(input.signal.reason), { once: true })
+      answers.push((answer) => resolve({ answer, model: 'fixture', effort: 'medium', durationMs: 1, toolCalls: 0 }))
+    }),
+  }
+  const bridge = new VoiceBridge({
+    seat: { ...baseSeat(), ...seat }, keys: new MockKeys(), brainFlushMs: 5, updateFlushMs: 5, companionFlushMs: 5, userQuietMs: 1, playbackTailGuardMs: 1,
+    createBrain: async (options) => { personalities.push(options.personality); return brain ? session : null },
+    createLiveClient: (opts) => { callbacks = opts.callbacks; return new GeminiLiveClient({ ...opts, createSocket: () => provider }) },
+  })
+  t.after(() => bridge.close())
+  bridge.handleConnection(ui as unknown as WebSocket)
+  const control = (event: VoiceClientEvent) => { ui.emit('message', JSON.stringify(event), false) }
+  control({ type: 'start', context, personality: 'Dry humour.' })
+  await tick()
+  provider.setup()
+  await tick()
+  const call = async (name: string, args: Record<string, unknown> = {}, id: string = crypto.randomUUID()) => { callbacks.onToolCalls([{ id, name, args }]); await delay(5); return id }
+  const sent = () => provider.sent.map((line) => JSON.parse(line))
+  return {
+    bridge, asked, answers, personalities, control, call, say: (text: string) => callbacks.onInputTranscript(text), callbacks: () => callbacks,
+    events: () => ui.sent.map((line) => JSON.parse(line) as VoiceHostEvent),
+    tools: () => sent()[0].setup.tools[0].functionDeclarations.map((tool: { name: string }) => tool.name) as string[],
+    results: () => sent().flatMap((line) => line.toolResponse?.functionResponses ?? []),
+    told: () => sent().flatMap((line) => line.clientContent?.turns[0].parts[0].text ?? []) as string[],
+  }
+}
+
+const reviewsOnScreen: VoiceActiveContext = {
+  screen: 'reviews', openAgent: null,
+  rows: [
+    { kind: 'review', id: 'pr:acme/app/411', title: 'Fix the login page', state: 'waits' },
+    { kind: 'review', id: 'pr:acme/app/412', title: 'Queue exports', state: 'waits' },
+  ],
+}
+
+test('a move happens at once and tells the voice model nothing to talk about; what the screen cannot settle goes to hobkin', async (t) => {
+  const h = await channel(t, { context: reviewsOnScreen })
+  h.say('Review the second one.')
+  const id = await h.call('go_to', { what: 'the second one', number: '2', list: 'reviews' })
+  assert.ok(h.events().some((e) => e.type === 'navigate' && e.reviewId === 'pr:acme/app/412'))
+  const result = h.results().find((response) => response.id === id)
+  assert.equal(result.response.output.ok, true)
+  assert.doesNotMatch(JSON.stringify(result), /412|exports/i)
+  assert.equal(h.asked.length, 0)
+
+  h.say('Open the one we discussed yesterday.')
+  const unclear = await h.call('go_to', { what: 'the one we discussed yesterday' })
+  assert.equal(h.results().find((response) => response.id === unclear).response.output.status, 'thinking')
+  assert.equal(h.asked.length, 1)
+  assert.match(h.asked[0]!.verbatimTurns.map((turn) => turn.text).join(' '), /Review the second one\..*Opened on screen: Queue exports.*discussed yesterday/s)
+  assert.deepEqual(h.asked[0]!.context?.rows, reviewsOnScreen.rows)
+})
+
+test('talking over hobkin never stops the work it was asked for; Cancel does', async (t) => {
+  const h = await channel(t, { context: reviewsOnScreen })
+  h.say('Check the build.')
+  const id = await h.call('think', { request: 'Check the build' })
+  const status = () => h.events().flatMap((e) => e.type === 'tool' && e.id === id ? [e.status] : [])
+
+  h.control({ type: 'interrupt', seq: 1 })
+  h.callbacks().onInterrupted()
+  h.callbacks().onToolCallCancelled([id])
+  await tick()
+  assert.equal(h.asked[0]!.signal.aborted, false)
+  assert.deepEqual(status(), ['running'])
+  h.answers[0]!('The build passed.')
+  await delay(30)
+  assert.match(h.told().join('\n'), /The build passed\./)
+  assert.deepEqual(status(), ['running', 'done'])
+
+  h.say('Check it again.')
+  await h.call('think', { request: 'Check it again' })
+  h.control({ type: 'interrupt', seq: 2, cancel: true })
+  await tick()
+  assert.equal(h.asked[1]!.signal.aborted, true)
+})
+
+test('when hobkin cannot start its voice session, requests go to the main chat and the voice model still gets no other tool', async (t) => {
+  const posted: string[] = []
+  const h = await channel(t, { context: reviewsOnScreen, brain: false, seat: { sendMainChat: async ({ text }) => { posted.push(text); return { id: 'main-1', queued: false } } } })
+  assert.deepEqual(h.tools(), ['think', 'go_to', 'review_step', 'end_voice'])
+  const id = await h.call('think', { request: 'What is left on the build?' })
+  assert.deepEqual(posted, ['[voice mode]: What is left on the build?'])
+  assert.equal(h.results().find((response) => response.id === id).name, 'think')
+  h.bridge.observeHostState({ busy: false, runs: [{ id: 'main-1', kind: 'main', state: 'completed' }], messages: [
+    { id: 'u1', role: 'user', content: '[voice mode]: What is left on the build?' },
+    { id: 'a1', role: 'assistant', content: 'Two tests are left.' },
+  ] })
+  await delay(30)
+  assert.match(h.told().join('\n'), /Two tests are left/)
+})
+
+test('hobkin knows how it should sound, what the main chat said since, and what is on screen by number', async (t) => {
+  const messages = [{ id: 'm1', role: 'user', content: 'Before the call.' }]
+  const h = await channel(t, { context: reviewsOnScreen, seat: { mainMessages: () => messages } })
+  assert.match(h.personalities[0]!, /Dry humour\./)
+  messages.push({ id: 'm2', role: 'assistant', content: 'The deploy is waiting for you.' })
+  await h.call('think', { request: 'What did you just say?' })
+  assert.deepEqual(h.asked[0]!.chatUpdates, [{ role: 'assistant', text: 'The deploy is waiting for you.' }])
+  const prompt = buildVoiceBrainTurnPrompt(h.asked[0]!)
+  assert.match(prompt, /The deploy is waiting for you/)
+  assert.match(prompt, /2\. \[pr:acme\/app\/412\] "Queue exports"/)
+  await h.call('think', { request: 'And now?' })
+  assert.deepEqual(h.asked[1]!.chatUpdates, [])
 })

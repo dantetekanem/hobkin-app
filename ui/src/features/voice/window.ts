@@ -49,7 +49,7 @@ export function mountedVoiceWindow(page: Document, offered: (node: HTMLElement) 
       switch (action.op) {
         case 'cancel':
           if (state.phase !== 'thinking') return
-          state.interrupt()
+          state.cancel()
           break
         case 'interrupt':
           if (state.phase !== 'speaking') return

@@ -84,11 +84,13 @@ test('Send/Watch/Duplicate, BargeIn, Reconnect, BaselineOnly, Followup: one new-
   assert.deepEqual(h.stopped, [])
 })
 
-test('ProviderCancel clears only voice watch; Restart fences old outstanding terminal-read callback even on reused tool id', async t => {
+test('Cancel clears only voice watch, and a call the provider drops keeps it; Restart fences old outstanding terminal-read callback even on reused tool id', async t => {
   const terminal = deferred<{ status: string; error: string }>()
   const h = await harness({ readMainRun: () => terminal.promise }); t.after(() => h.bridge.close())
   h.call('cancelled', 'Cancel voice watch'); await tick()
   h.current().onToolCallCancelled(['cancelled'])
+  assert.deepEqual(h.settlements('cancelled'), [])
+  h.control({ type: 'interrupt', cancel: true })
   h.bridge.observeHostState({ busy: false, runs: [{ id: 'run-1', kind: 'main', state: 'completed' }], messages: [
     user('u1', '[voice mode]: Cancel voice watch'), assistant('a1', 'Still completed in main chat'),
   ] })

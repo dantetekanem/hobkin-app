@@ -5,7 +5,7 @@ test('mounted voice controls suppress or stop only, and capture/reconnect/preset
   const {useVoice} = await import('../src/features/voice/store.ts')
   const {mountedVoiceWindow} = await import('../src/features/voice/window.ts')
   const prior = useVoice.getState()
-  const calls = {pause:0,interrupt:0,end:0,forbidden:0}
+  const calls = {pause:0,interrupt:0,cancel:0,end:0,forbidden:0}
   const forbidden = () => { calls.forbidden++; throw Error('capture or credential access forbidden in fixture') }
   let active: object | null = null
   type Node = {disabled:boolean;matches(selector:string):boolean;focus():void}
@@ -36,6 +36,7 @@ test('mounted voice controls suppress or stop only, and capture/reconnect/preset
   useVoice.setState({open:false,phase:'idle',voice:'tars',paused:false,settingsOpen:false,tools:[],transcript:[],start:async()=>forbidden(),retry:async()=>forbidden(),loadConfig:async()=>forbidden(),saveConfig:async()=>forbidden(),setVoice:forbidden,
     togglePause:()=>{calls.pause++;useVoice.setState({phase:'paused',paused:true})},
     interrupt:()=>{calls.interrupt++;useVoice.setState({phase:'listening'})},
+    cancel:()=>{calls.cancel++;useVoice.setState({phase:'listening'})},
     end:()=>{calls.end++;useVoice.setState({open:false,phase:'idle',settingsOpen:false,paused:false})},
   })
   try {
@@ -69,7 +70,7 @@ test('mounted voice controls suppress or stop only, and capture/reconnect/preset
     expect(await ask({kind:'voice-window',op:'companion',preset:'jarvis'})).toMatchObject({targetPreset:'jarvis',preset:'tars',status:'human-handoff'})
     expect(Object.is(active,presets.jarvis)).toBe(true)
     expect(await ask({kind:'voice-window',op:'end'})).toMatchObject({phase:'closed',activity:[],controls:[]})
-    expect(calls).toEqual({pause:1,interrupt:2,end:1,forbidden:0})
+    expect(calls).toEqual({pause:1,interrupt:1,cancel:1,end:1,forbidden:0})
   } finally { useVoice.setState(prior,true) }
 })
 

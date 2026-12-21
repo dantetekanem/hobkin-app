@@ -30,7 +30,7 @@ Init ==
   /\ closed = FALSE
   /\ evidence = "none"
 
-\* code: host/src/voice/bridge.ts:1138
+\* code: host/src/voice/bridge.ts:1850
 \* words: Reserve fingerprint, capture the baseline and begin delegation before awaiting the main-chat send.
 Send(r) ==
   /\ ~closed /\ phase[r] = "unused"
@@ -38,21 +38,21 @@ Send(r) ==
   /\ owner' = [owner EXCEPT ![r] = gen]
   /\ UNCHANGED <<chat, gen, closed, evidence>>
 
-\* code: host/src/voice/bridge.ts:1123
+\* code: host/src/voice/bridge.ts:1836
 \* words: A second call with an active fingerprint returns already_running and never submits another main turn.
 Duplicate(r) ==
   /\ phase[r] \in Active
   /\ evidence' = "duplicate"
   /\ UNCHANGED <<phase, chat, gen, owner, closed>>
 
-\* code: host/src/voice/bridge.ts:1185
+\* code: host/src/voice/bridge.ts:1889
 \* words: The main chat can accept the send before the voice promise resolves (even if voice subsequently releases its reservation).
 MainAccept(r) ==
   /\ phase[r] \in {"sending", "fenced", "cancelled"} /\ chat[r] = "none"
   /\ chat' = [chat EXCEPT ![r] = "running"]
   /\ UNCHANGED <<phase, gen, owner, closed, evidence>>
 
-\* code: host/src/voice/bridge.ts:1204
+\* code: host/src/voice/bridge.ts:1917
 \* words: Only a current send can install its watch after the main-chat acknowledgement.
 Watch(r) ==
   /\ phase[r] = "sending" /\ chat[r] # "none"
@@ -60,7 +60,7 @@ Watch(r) ==
   /\ phase' = [phase EXCEPT ![r] = "watching"]
   /\ UNCHANGED <<chat, gen, owner, closed, evidence>>
 
-\* code: host/src/voice/bridge.ts:1208
+\* code: host/src/voice/bridge.ts:1922
 SendError(r) ==
   /\ phase[r] = "sending" /\ chat[r] = "none"
   /\ phase' = [phase EXCEPT ![r] = "failed"]
@@ -76,57 +76,57 @@ BaselineOnly(r) ==
 \* Main-chat events remain enabled even after voice cancellation or restart.
 \* The reply event abstracts an eligible new matching user/assistant pair or
 \* run-scoped reply details, not the entire transcript or its retention policy.
-\* code: host/src/voice/bridge.ts:1034
+\* code: host/src/voice/bridge.ts:1725
 MainReply(r) ==
   /\ chat[r] = "running"
   /\ chat' = [chat EXCEPT ![r] = "reply"]
   /\ UNCHANGED <<phase, gen, owner, closed, evidence>>
 
-\* code: host/src/voice/companion.ts:149
+\* code: host/src/voice/companion.ts:148
 MainFollowup(r) ==
   /\ chat[r] = "reply"
   /\ chat' = [chat EXCEPT ![r] = "followup"]
   /\ UNCHANGED <<phase, gen, owner, closed, evidence>>
 
-\* code: host/src/voice/bridge.ts:1047
+\* code: host/src/voice/bridge.ts:1758
 MainStop(r) ==
   /\ chat[r] = "running"
   /\ chat' = [chat EXCEPT ![r] = "stopped"]
   /\ UNCHANGED <<phase, gen, owner, closed, evidence>>
 
-\* code: host/src/voice/bridge.ts:1053
+\* code: host/src/voice/bridge.ts:1764
 MainFail(r) ==
   /\ chat[r] = "running"
   /\ chat' = [chat EXCEPT ![r] = "failed"]
   /\ UNCHANGED <<phase, gen, owner, closed, evidence>>
 
-\* code: host/src/voice/bridge.ts:1079
+\* code: host/src/voice/bridge.ts:1791
 MainEmpty(r) ==
   /\ chat[r] = "running"
   /\ chat' = [chat EXCEPT ![r] = "empty"]
   /\ UNCHANGED <<phase, gen, owner, closed, evidence>>
 
-\* code: host/src/voice/bridge.ts:1016
+\* code: host/src/voice/bridge.ts:1726
 \* words: A reply followed by another user turn settles even before terminal run state is observed.
 Followup(r) ==
   /\ phase[r] = "watching" /\ chat[r] = "followup"
   /\ phase' = [phase EXCEPT ![r] = "reply"]
   /\ UNCHANGED <<chat, gen, owner, closed, evidence>>
 
-\* code: host/src/voice/bridge.ts:1026
+\* code: host/src/voice/bridge.ts:1736
 Reply(r) ==
   /\ phase[r] = "watching" /\ chat[r] = "reply"
   /\ phase' = [phase EXCEPT ![r] = "reply"]
   /\ UNCHANGED <<chat, gen, owner, closed, evidence>>
 
-\* code: host/src/voice/bridge.ts:1020
-\* words: Terminal resolution reserves settlement across an asynchronous read; provider cancellation ignores an already-settling watch.
+\* code: host/src/voice/bridge.ts:1731
+\* words: Terminal resolution reserves settlement across an asynchronous read; Cancel ignores an already-settling watch.
 BeginRead(r) ==
   /\ phase[r] = "watching" /\ chat[r] \in {"running", "stopped", "failed", "empty", "reply"}
   /\ phase' = [phase EXCEPT ![r] = "reading"]
   /\ UNCHANGED <<chat, gen, owner, closed, evidence>>
 
-\* code: host/src/voice/bridge.ts:1095
+\* code: host/src/voice/bridge.ts:1805
 \* words: A missing-run inspection reporting running/waiting releases settlement and resumes observation.
 RetryRead(r) ==
   /\ phase[r] = "reading" /\ chat[r] = "running"
@@ -134,7 +134,7 @@ RetryRead(r) ==
   /\ evidence' = "retried"
   /\ UNCHANGED <<chat, gen, owner, closed>>
 
-\* code: host/src/voice/bridge.ts:1075
+\* code: host/src/voice/bridge.ts:1785
 \* words: The nonqueued run-scoped fallback can yield a reply without a transcript match.
 ReadReply(r) ==
   /\ phase[r] = "reading" /\ chat[r] \in {"reply", "followup"}
@@ -142,53 +142,54 @@ ReadReply(r) ==
   /\ evidence' = "readreply"
   /\ UNCHANGED <<chat, gen, owner, closed>>
 
-\* code: host/src/voice/bridge.ts:1080
+\* code: host/src/voice/bridge.ts:1790
 ReadEmpty(r) ==
   /\ phase[r] = "reading" /\ chat[r] = "empty"
   /\ phase' = [phase EXCEPT ![r] = "failed"]
   /\ UNCHANGED <<chat, gen, owner, closed, evidence>>
 
-\* code: host/src/voice/bridge.ts:1050
+\* code: host/src/voice/bridge.ts:1761
 Stopped(r) ==
   /\ phase[r] = "reading" /\ chat[r] = "stopped"
   /\ ~closed /\ owner[r] = gen
   /\ phase' = [phase EXCEPT ![r] = "stopped"]
   /\ UNCHANGED <<chat, gen, owner, closed, evidence>>
 
-\* code: host/src/voice/bridge.ts:1056
+\* code: host/src/voice/bridge.ts:1767
 Failed(r) ==
   /\ phase[r] = "reading" /\ chat[r] = "failed"
   /\ ~closed /\ owner[r] = gen
   /\ phase' = [phase EXCEPT ![r] = "failed"]
   /\ UNCHANGED <<chat, gen, owner, closed, evidence>>
 
-\* code: host/src/voice/bridge.ts:555
-\* words: Cancellation of a sending or non-settling watch releases voice work, not the main-chat run.
-ProviderCancel(r) ==
+\* code: host/src/voice/bridge.ts:1073
+\* words: The user's Cancel releases a sending or non-settling watch, not the main-chat run.
+UserCancel(r) ==
   /\ phase[r] \in {"sending", "watching"}
   /\ phase' = [phase EXCEPT ![r] = "cancelled"]
   /\ UNCHANGED <<chat, gen, owner, closed, evidence>>
 
-\* code: host/src/voice/bridge.ts:535
+\* code: host/src/voice/bridge.ts:1082
+\* words: Talking over hobkin, and the provider dropping its open calls because of it, leaves the request and its watch alone.
 BargeIn(r) ==
   /\ phase[r] \in Active
   /\ evidence' = "barge"
   /\ UNCHANGED <<phase, chat, gen, owner, closed>>
 
-\* code: host/src/voice/bridge.ts:917
+\* code: host/src/voice/bridge.ts:1614
 Reconnect(r) ==
   /\ phase[r] \in Active
   /\ evidence' = "reconnected"
   /\ UNCHANGED <<phase, chat, gen, owner, closed>>
 
-\* code: host/src/voice/bridge.ts:603
+\* code: host/src/voice/bridge.ts:1165
 Restart ==
   /\ ~closed
   /\ gen' = gen + 1
   /\ phase' = [r \in Requests |-> IF phase[r] \in Active THEN "fenced" ELSE phase[r]]
   /\ UNCHANGED <<chat, owner, closed, evidence>>
 
-\* code: host/src/voice/bridge.ts:1435
+\* code: host/src/voice/bridge.ts:2368
 CloseSession ==
   /\ ~closed
   /\ closed' = TRUE
@@ -196,7 +197,7 @@ CloseSession ==
   /\ phase' = [r \in Requests |-> IF phase[r] \in Active THEN "fenced" ELSE phase[r]]
   /\ UNCHANGED <<chat, owner, evidence>>
 
-\* code: host/src/voice/bridge.ts:1049
+\* code: host/src/voice/bridge.ts:1670
 StaleCallback(r) ==
   /\ phase[r] = "fenced" /\ owner[r] < gen
   /\ evidence' = "stale"
@@ -206,7 +207,7 @@ Next ==
   \/ \E r \in Requests : Send(r) \/ Duplicate(r) \/ MainAccept(r) \/ Watch(r) \/ SendError(r)
   \/ \E r \in Requests : BaselineOnly(r) \/ MainReply(r) \/ MainFollowup(r) \/ MainStop(r) \/ MainFail(r) \/ MainEmpty(r)
   \/ \E r \in Requests : Followup(r) \/ Reply(r) \/ BeginRead(r) \/ RetryRead(r) \/ ReadReply(r) \/ ReadEmpty(r) \/ Stopped(r) \/ Failed(r)
-  \/ \E r \in Requests : ProviderCancel(r) \/ BargeIn(r) \/ Reconnect(r) \/ StaleCallback(r)
+  \/ \E r \in Requests : UserCancel(r) \/ BargeIn(r) \/ Reconnect(r) \/ StaleCallback(r)
   \/ Restart \/ CloseSession
 Spec == Init /\ [][Next]_vars
 
@@ -227,7 +228,7 @@ AcceptedWatch == \A r \in Requests :
   /\ (phase[r] = "reading" => chat[r] # "none")
 \* words: Success requires new-turn reply evidence; an older baseline-only answer is never that evidence.
 ReplyIsolation == \A r \in Requests : phase[r] = "reply" => chat[r] \in {"reply", "followup"}
-\* words: A stopped settlement has main-chat interruption evidence, distinct from provider cancellation.
+\* words: A stopped settlement has main-chat interruption evidence, distinct from the user's Cancel.
 StoppedEvidence == \A r \in Requests : phase[r] = "stopped" => chat[r] = "stopped"
 Inv == TypeOK /\ CurrentOwner /\ AcceptedWatch /\ ReplyIsolation /\ StoppedEvidence
 
@@ -278,8 +279,8 @@ LEMMA StepKeeps == Inv /\ [Next]_vars => Inv'
   BY <1>18, SMT DEF Inv, TypeOK, CurrentOwner, AcceptedWatch, ReplyIsolation, StoppedEvidence, Active, Finished, Flags, Stopped
 <1>19. ASSUME NEW r \in Requests, Failed(r) PROVE Inv'
   BY <1>19, SMT DEF Inv, TypeOK, CurrentOwner, AcceptedWatch, ReplyIsolation, StoppedEvidence, Active, Finished, Flags, Failed
-<1>20. ASSUME NEW r \in Requests, ProviderCancel(r) PROVE Inv'
-  BY <1>20, SMT DEF Inv, TypeOK, CurrentOwner, AcceptedWatch, ReplyIsolation, StoppedEvidence, Active, Finished, Flags, ProviderCancel
+<1>20. ASSUME NEW r \in Requests, UserCancel(r) PROVE Inv'
+  BY <1>20, SMT DEF Inv, TypeOK, CurrentOwner, AcceptedWatch, ReplyIsolation, StoppedEvidence, Active, Finished, Flags, UserCancel
 <1>21. ASSUME NEW r \in Requests, BargeIn(r) PROVE Inv'
   BY <1>21, SMT DEF Inv, TypeOK, CurrentOwner, AcceptedWatch, ReplyIsolation, StoppedEvidence, Active, Finished, Flags, BargeIn
 <1>22. ASSUME NEW r \in Requests, Reconnect(r) PROVE Inv'

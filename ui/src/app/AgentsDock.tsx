@@ -9,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { FACE_COLUMN } from '@/features/chat/face-place.ts'
 import { agentGroups } from '@/features/hobkins/list.ts'
 import { Pulse } from '@/features/pulse/Pulse.tsx'
+import { showRows } from '@/features/voice/screen-rows.ts'
 import { ScheduleRing } from '@/features/schedules/ScheduleRing.tsx'
 import { ChildCluster, ChildFaces } from '@/features/work/ChildAgents.tsx'
 import { agentEntry } from '@/features/work/agent-entry.ts'
@@ -71,6 +72,9 @@ export function AgentsDock() {
   // marked with how their pages stand, its own lit, and while they show, all their rows are lit.
   const grids = useGrids((state) => state.grids)
   const { durable, others, walk: agents } = useMemo(() => agentGroups(running, grids), [running, grids])
+  // The agents change with every step they take. What voice mode calls them by changes far less.
+  const named = JSON.stringify(agents.map(({ id, title, durable }) => ({ id, title, state: durable?.state ?? 'working' })))
+  useEffect(() => showRows('agent', JSON.parse(named)), [named])
   const previewAgent = useView((view) => view.previewAgent)
   const endAgentPreview = useView((view) => view.endAgentPreview)
   const openAgentCanvas = useView((view) => view.openAgentCanvas)

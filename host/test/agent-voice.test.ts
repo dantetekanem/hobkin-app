@@ -249,6 +249,23 @@ test('a tool arriving before transcription waits for the first words, then for t
   assert.deepEqual(h.sent, [[id, '[Voice transcript · answer] The second one.']])
 })
 
+test('a turn that ends in the same moment as its tool call still sends what the user said, and the next words are a new message', async t => {
+  const h = harness(); t.after(() => h.bridge.close())
+  const live = await h.connect()
+  live.speech('Check the basket'); live.tool('message_agent', { intent: 'instruction' }); live.done()
+  live.speech(' again.')
+  await delay(260)
+  assert.deepEqual(h.sent, [[id, '[Voice transcript · instruction] Check the basket again.']])
+  live.speech('What is it doing?'); live.tool('read_agent'); live.done(); await tick()
+  assert.equal(live.responses().at(-1)?.response.output?.title, 'Compare prices')
+  live.speech('Now buy it.'); live.tool('message_agent', { intent: 'instruction' }); live.done(); await delay(260)
+  assert.deepEqual(h.sent.slice(1), [[id, '[Voice transcript · instruction] Now buy it.']])
+
+  live.speech('Delete it.'); live.tool('message_agent', { intent: 'instruction' }); live.done()
+  h.control({ type: 'interrupt', cancel: true }); await delay(260)
+  assert.equal(h.sent.length, 2, 'a cancelled message is not sent')
+})
+
 test('only new replies from the bound agent speak once, wait through pause and keep the last question in brief mode', async t => {
   const h = harness(); t.after(() => h.bridge.close())
   const live = await h.connect()

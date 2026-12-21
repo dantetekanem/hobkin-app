@@ -859,8 +859,11 @@ export async function buildStepIntel(
 
 /** Formats Step Intel as a compact silent screen-sync context note (`turnComplete: false`) for Gemini Live. */
 export function formatSilentStepIntel(intel: ReviewStepIntel): string {
+  return `[REVIEW STEP INTEL — SILENT SCREEN SYNC, DO NOT SPEAK UNTIL ASKED]\n${formatStepIntel(intel)}`
+}
+
+export function formatStepIntel(intel: ReviewStepIntel): string {
   const lines: string[] = [
-    '[REVIEW STEP INTEL — SILENT SCREEN SYNC, DO NOT SPEAK UNTIL ASKED]',
     `Review: "${intel.reviewTitle}" (${intel.reviewId})${intel.outdated ? ' [OUTDATED]' : ''}`,
   ]
 

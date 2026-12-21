@@ -18,6 +18,7 @@ import { resolveDictation, setScreenCaptureBackendForTest, toggleDictation, togg
 import { screenCapturesOf, takeScreenCaptures, useScreenCaptures } from '../src/features/voice/screen-capture.ts'
 import { useChat } from '../src/features/chat/chat-store.ts'
 import { localVoiceAgent, prepareVoiceForReload, resolveVoiceHostAddress, restoreVoiceAfterReload, useVoice } from '../src/features/voice/store.ts'
+import { rowsOnScreen, showRows } from '../src/features/voice/screen-rows.ts'
 import { clearCachedHostAddress, getCachedHostAddress, getLiveHostAddress, hostStore, startHostConnection } from '../src/lib/host/client.ts'
 import { memoryStorage } from '../src/features/review/state/memory.ts'
 import type { Review } from '#shared/review/types.ts'
@@ -92,7 +93,8 @@ class Context extends EventTarget {
   interrupt() { this.state = 'interrupted'; this.dispatchEvent(new Event('statechange')) }
   async resume() { this.resumes++; this.state = 'running' }
   async close() { this.state = 'closed' }
-  createGain = node
+  gains: Gain[] = []
+  createGain = () => { const made = node(); this.gains.push(made.gain); return made }
   createAnalyser = node
   createMediaStreamSource = node
   createScriptProcessor() { return this.processor }
@@ -261,7 +263,61 @@ test('voice fades at silence, not at each packet boundary, and restarts softly a
   } finally { audio.stop(); fixture.restore() }
 })
 
-test('only sustained speech during actual assistant playback triggers a local barge-in and echo is gated during playback', async () => {
+/** hobkin talking at an ordinary level: 24 kHz PCM16 with a loudness of about 0.2. */
+const talking = (seconds: number) => new Int16Array(24_000 * seconds).fill(6554).buffer
+
+test('the user talks over hobkin at an ordinary level: its echo is held back, and the first words are not lost', async () => {
+  const fixture = audioFixture()
+  let interrupts = 0
+  const sent: ArrayBuffer[] = []
+  const audio = new VoiceAudioEngine({ onPcmChunk(chunk) { sent.push(chunk) }, onBargeIn() { interrupts++ } })
+  const loudness = (chunk: ArrayBuffer) => Math.round(new Int16Array(chunk)[0]! / 327.67) / 100
+  try {
+    await audio.start()
+    const ctx = Context.latest
+    for (let i = 0; i < 8; ++i) ctx.frame(0.2)
+    assert.equal(interrupts, 0)
+    assert.equal(sent.splice(0).length, 8)
+    for (let i = 0; i < 40; ++i) ctx.frame(0.004)
+    sent.length = 0
+
+    audio.enqueuePcm24k(talking(4))
+    for (let i = 0; i < 40; ++i) ctx.frame(0.01)
+    ctx.frame(0.3); ctx.frame(0.01); ctx.frame(0.01); ctx.frame(0.01)
+    assert.deepEqual([interrupts, sent.length], [0, 0], 'neither an echo nor one knock is sent')
+
+    // A soft first sound, then a voice far below the 0.14 that talking over once needed.
+    for (const level of [0.02, 0.08, 0.09, 0.03, 0.08, 0.09]) ctx.frame(level)
+    assert.equal(interrupts, 1)
+    const said = sent.map(loudness)
+    assert.deepEqual(said.slice(said.indexOf(0.02)), [0.02, 0.08, 0.09, 0.03, 0.08, 0.09])
+
+    for (let i = 0; i < 5; ++i) ctx.frame(0.08)
+    assert.deepEqual([interrupts, sent.length - said.length], [1, 5], 'the rest flows without interrupting again')
+
+    // Esc or a button can stop hobkin before the voice is recognized. What was being said still goes out.
+    sent.length = 0
+    audio.enqueuePcm24k(talking(4))
+    for (let i = 0; i < 30; ++i) ctx.frame(0.01)
+    ctx.frame(0.08)
+    assert.equal(sent.length, 0)
+    audio.flushOutput()
+    assert.equal(sent.map(loudness).at(-1), 0.08)
+    assert.equal(interrupts, 1)
+
+    // hobkin's last sound still rings for a moment. A word begun then is kept too.
+    sent.length = 0
+    audio.enqueuePcm24k(talking(0.1))
+    ctx.currentTime += 0.2
+    ctx.frame(0.01)
+    assert.equal(sent.length, 0)
+    ctx.currentTime += 0.15
+    ctx.frame(0.07); ctx.currentTime += 0.2; ctx.frame(0.07)
+    assert.deepEqual([interrupts, sent.map(loudness).filter((level) => level === 0.07).length], [1, 2])
+  } finally { audio.stop(); fixture.restore() }
+})
+
+test('hobkin turns itself down to hear whether a sound is its own echo, and turns back up when it is', async () => {
   const fixture = audioFixture()
   let interrupts = 0
   const sent: ArrayBuffer[] = []
@@ -269,40 +325,26 @@ test('only sustained speech during actual assistant playback triggers a local ba
   try {
     await audio.start()
     const ctx = Context.latest
-    for (let i = 0; i < 8; ++i) ctx.frame(0.2)
-    assert.equal(interrupts, 0)
-    assert.equal(sent.length, 8)
-    sent.length = 0
+    const volume = ctx.gains[0]!
+    const echoing = (frames: number) => {
+      let lowest = 1
+      for (let i = 0; i < frames; ++i) {
+        const now = volume.at(ctx.currentTime)
+        lowest = Math.min(lowest, now)
+        ctx.frame(0.2 * 0.6 * now)
+      }
+      return lowest
+    }
+    audio.enqueuePcm24k(talking(8))
+    assert.equal(echoing(50), 0.25)
+    assert.deepEqual([interrupts, sent.length, volume.at(ctx.currentTime)], [0, 0, 1])
+    assert.equal(echoing(50), 1, 'it asks once, then knows this room')
 
-    // During playback, faint speaker echo (< threshold) is gated and never sent upstream.
-    audio.enqueuePcm24k(new Int16Array(24000).buffer)
-    ctx.currentTime += 0.07
-    ctx.frame(0.03); ctx.frame(0.04); ctx.frame(0.02)
-    assert.equal(interrupts, 0)
-    assert.equal(sent.length, 0)
-
-    // Brief loud spikes reset on quiet frames; sustained speech triggers barge-in and forwards pre-roll.
-    ctx.frame(0.2); ctx.frame(0); ctx.frame(0.2); ctx.frame(0.2); ctx.frame(0.2)
-    assert.equal(interrupts, 0)
-    assert.equal(sent.length, 0)
-    ctx.frame(0.2)
+    // The same loudness from a person stays when hobkin turns down.
+    for (let i = 0; i < 12 && interrupts === 0; ++i) ctx.frame(0.25)
     assert.equal(interrupts, 1)
-    assert.equal(sent.length, 4)
-
-    // After barge-in flushes playback, subsequent frames flow immediately without re-interrupting.
-    for (let i = 0; i < 5; ++i) ctx.frame(0.2)
-    assert.equal(interrupts, 1)
-    assert.equal(sent.length, 9)
-
-    // During the short post-playback reverb tail, faint echo stays gated, then normal quiet listening resumes.
-    sent.length = 0
-    audio.enqueuePcm24k(new Int16Array(2400).buffer) // 100ms playback
-    ctx.currentTime += 0.20 // past playback end (0.06 + 0.10 = 0.16), inside 180ms echo tail (until 0.34)
-    ctx.frame(0.03)
-    assert.equal(sent.length, 0)
-    ctx.currentTime += 0.20 // past echo tail
-    ctx.frame(0.03)
-    assert.equal(sent.length, 1)
+    assert.ok(sent.length >= 8)
+    assert.equal(volume.at(ctx.currentTime + 1), 1, 'the next reply is not left quiet')
   } finally { audio.stop(); fixture.restore() }
 })
 
@@ -1110,7 +1152,7 @@ test('voice survives host restart (1012), pause/resume across reconnects, and wi
   }
 })
 
-test('mid-session stall watchdog recovers after frames stop flowing and dynamic output-RMS gating blocks speaker echo without blocking loud barge-in', async () => {
+test('mid-session stall watchdog recovers after frames stop flowing, and the rebuilt microphone can still be talked over', async () => {
   const fixture = audioFixture()
   let interrupts = 0
   const sent: ArrayBuffer[] = []
@@ -1133,19 +1175,13 @@ test('mid-session stall watchdog recovers after frames stop flowing and dynamic 
     assert.ok(Context.made.length >= 2, 'mid-session stall watchdog rebuilt the stalled AudioContext')
     const ctx2 = Context.latest
 
-    // Queue loud 24kHz PCM playback (~0.5 amplitude -> dynamic threshold 0.5 * 0.72 = 0.36).
-    const loudOut = new Int16Array(24000).fill(16384)
     sent.length = 0
-    audio.enqueuePcm24k(loudOut.buffer)
-    // Even during the initial 60ms cushion and active playback, speaker echo at 0.22 stays gated.
-    for (let i = 0; i < 6; i++) ctx2.frame(0.22)
-    assert.equal(interrupts, 0, 'loud speaker playback raises dynamic threshold to block self-echo')
-    assert.equal(sent.length, 0)
-
-    // Clear louder human speech (0.45 > 0.36) for 4 frames still barges in cleanly.
-    for (let i = 0; i < 4; i++) ctx2.frame(0.45)
-    assert.equal(interrupts, 1, 'clear human speech louder than speaker output still barges in')
-    assert.equal(sent.length, 4)
+    audio.enqueuePcm24k(talking(4))
+    for (let i = 0; i < 40; i++) ctx2.frame(0.01)
+    assert.deepEqual([interrupts, sent.length], [0, 0])
+    for (let i = 0; i < 4; i++) ctx2.frame(0.1)
+    assert.equal(interrupts, 1)
+    assert.ok(sent.length >= 4)
   } finally {
     audio.stop()
     fixture.restore()
@@ -1206,5 +1242,40 @@ test('client interrupt gates in-flight pre-interrupt PCM audio and stale speakin
   } finally {
     useVoice.getState().end(); useVoice.setState(prior, true); hostStore.setState(priorHost, true)
     useView.setState(priorView, true); Socket.made = []; restore.reverse().forEach((undo) => undo()); f.restore()
+  }
+})
+
+test('the window sends the lists the user sees, in order, and only Cancel asks to stop the work', async () => {
+  const f = audioFixture()
+  const restore = [
+    override(globalThis, 'location', new URL('http://localhost/?host=5432')),
+    override(globalThis, 'sessionStorage', memoryStorage()),
+    override(globalThis, 'WebSocket', Socket),
+    override(globalThis, '__HOBKIN_HOST__', () => first),
+  ]
+  const prior = useVoice.getState(), priorView = useView.getState()
+  const agents = showRows('agent', [{ id: 'hobkin:aabb0001', title: 'Voice mode' }])
+  try {
+    useView.setState({ screen: 'reviews' })
+    await useVoice.getState().start()
+    const sock = Socket.made.at(-1)!; await sock.open()
+    sock.receive({ type: 'ready', model: 'gemini-4-live', thinking: 'medium', voice: 'tars', keySource: 'zshrc' })
+    const last = () => JSON.parse(sock.sent.at(-1)!)
+    const leave = showRows('review', [{ id: 'pr:acme/app/411', title: 'Fix the login page' }, { id: 'pr:acme/app/412', title: 'Queue exports', state: 'waits' }])
+    await Promise.resolve()
+    assert.deepEqual(last().context.rows.map((row: { kind: string; id: string }) => [row.kind, row.id]),
+      [['review', 'pr:acme/app/411'], ['review', 'pr:acme/app/412'], ['agent', 'hobkin:aabb0001']])
+    leave()
+    assert.deepEqual(rowsOnScreen('review').map((row) => row.kind), ['review', 'review', 'agent'], 'the review opened from the list still has its neighbours')
+    assert.deepEqual(rowsOnScreen('home').map((row) => row.kind), ['agent'])
+
+    useVoice.getState().interrupt()
+    assert.equal(last().cancel, undefined)
+    useVoice.getState().cancel()
+    assert.deepEqual([last().type, last().cancel], ['interrupt', true])
+  } finally {
+    agents(); showRows('review', [])()
+    useVoice.getState().end(); useVoice.setState(prior, true); useView.setState(priorView, true)
+    Socket.made = []; restore.reverse().forEach((undo) => undo()); f.restore()
   }
 })
