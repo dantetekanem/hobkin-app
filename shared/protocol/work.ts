@@ -231,12 +231,12 @@ export interface WorkGoal {
 }
 
 /**
- * hobkin's three groups of finished work: it merges as it is, it refreshes and then merges, or it needs the user. And
+ * hobkin's three groups of finished work: it merges as it is, it needs updating for review, or it needs the user. And
  * `left`: finished work whose run left the user a note, which hobkin lists apart from its groups, so no yes carries it.
  */
 export type FinishedGroupName = 'merge' | 'refresh' | 'needs' | 'left'
 
-/** How a change lands: merged on this machine, merged on GitHub as a PR, or brought up to date by an agent and then merged. */
+/** How a change lands: merged on this machine, merged on GitHub as a PR, or updated by an agent for another review. */
 export type Landing = 'merge' | 'mergePr' | 'refreshMerge'
 
 /**
@@ -485,7 +485,7 @@ export interface YoloState {
   projects: YoloProject[]
 }
 
-/** What the user said yes to that has not merged yet: an agent brings it up to date first, and hobkin merges it once that run ends well. */
+/** An update in progress, not a merge order. Keep the existing wire name. */
 export interface MergingRow {
   /** `slug:item` */
   key: string
@@ -511,7 +511,7 @@ export interface GroupPlan {
 
 export interface FinishedGroup {
   name: FinishedGroupName
-  /** "Ready to merge", "Refresh then merge", "Needs you" or "Left for you". */
+  /** "Ready to merge", "Update for review", "Needs you" or "Left for you". */
   heading: string
   /** Why its changes are together. Null for "Needs you", where each card says why. */
   why: string | null
@@ -629,7 +629,7 @@ export interface WorkState {
   /** Every project work mode knows: the ones taken, by priority, then the proposals, then the ones left alone. */
   projects: WorkProject[]
   finished: FinishedGroup[]
-  /** What the user said yes to that is still being brought up to date before it merges. A host older than this does not send it. */
+  /** Changes still being updated before their next review. A host older than this does not send it. */
   merging?: MergingRow[]
   /** YOLO mode and each project's readiness for it. A host older than this does not send it. */
   yolo?: YoloState | null

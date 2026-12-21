@@ -1,7 +1,6 @@
 import type { ReviewJourneyAction,ReviewJourneyReceipt,ReviewJourneyRow,ReviewOrder } from 'hobkin/src/cli/review-journey-contract.mjs'
 import { isCatalogRead } from 'hobkin/src/cli/catalog-read.mjs'
 import { useView } from '@/app/view-store.ts'
-import { useWorkTab } from '../work/tab.ts'
 import { useReviewOrder } from '../work/review-order.ts'
 import { mountedReviewWorkspace } from './state/live-session.ts'
 import { useStory } from '../work/story-store.ts'
@@ -116,10 +115,9 @@ export async function dispatchReviewJourney(action:ReviewJourneyAction,mayAct:()
     if(useStory.getState().next(gone)!==row.id)return
     return loadReader(row,from.queue.order,action)
   }
-  if(useView.getState().screen!=='work')useView.getState().openScreen('work')
-  useWorkTab.getState().choose('reviews')
+  useView.getState().openScreen('reviews')
   while(valid()){
-    if(queue?.home===origin.home&&queue.epoch===origin.epoch&&queue.fresh&&painted('work')&&useWorkTab.getState().tab==='reviews')break
+    if(queue?.home===origin.home&&queue.epoch===origin.epoch&&queue.fresh&&painted('reviews')&&useView.getState().screen==='reviews')break
     await wait()
   }
   if(!valid()||!queue)return

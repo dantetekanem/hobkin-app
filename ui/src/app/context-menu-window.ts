@@ -17,7 +17,7 @@ const itemMarker = '[data-native-menu-item]'
 const safeLabel = (text: string) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim().slice(0, 128)
 const disabled = (node: HTMLElement) => node.matches(':disabled,[aria-disabled="true"],[data-disabled]')
 const roots = '[data-active-canvas-screen] [data-screen-menu], [data-chat-side] [data-agents-dock], [data-ui-drive-content]'
-const nativeRowScreens=new Set(['actions','work','review','memory'])
+const nativeRowScreens=new Set(['actions','reviews','work','review','memory'])
 const cleanComposer=()=>{
   const {draft,outbox}=useChat.getState()
   return draft.place==='input'&&!draft.leaving&&!draft.text&&!draft.attachments.length&&!draft.from&&!outbox.entries.length&&!useReportReply.getState().report&&!quotesOf(useQuotes.getState(),'main').length

@@ -116,7 +116,7 @@ test("readiness that waits for the user's yes says it on its own row when hobkin
   assert.deepEqual([row.action, row.canRun, row.press, row.detail], ['Merge', true, { do: 'yes', change, choice: 'merge' }, change.yes])
 
   const pr = readinessRow(waits, { workOn: true, now: NOW, zone: 'UTC', waiting: waitingChange(waits, groups('refresh', card([{ value: 'refreshMerge', label: 'Refresh and merge the PR' }]))) })
-  assert.deepEqual([pr.action, pr.press.do], ['Refresh, merge', 'yes'])
+  assert.deepEqual([pr.action, pr.press.do], ['Update for review', 'yes'])
 })
 
 test('readiness whose branch needs the user opens its card on Work instead of merging from the row', () => {

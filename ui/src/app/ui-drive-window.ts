@@ -83,7 +83,7 @@ import { observedControls, observedEntity, observedOverlays, observedTab } from 
 import { useView } from './view-store.ts'
 
 type Screen = Extract<UiDriveAction, { kind: 'open' }>['screen']
-const TABS = [ ['home', 'Home'], ['reports', 'Reports'], ['routines', 'Routines'], ['actions', 'Action Items'], ['work', 'Work'] ] as const
+const TABS = [ ['home', 'Home'], ['reports', 'Reports'], ['routines', 'Routines'], ['actions', 'Action Items'], ['reviews', 'Change Review'], ['work', 'Work'] ] as const
 const CONTEXTUAL = new Set(['connect', 'world', 'yolo', 'ludicrous', 'project', 'proof', 'agent', 'mind', 'digest', 'review', 'settings', 'integrations', 'skills', 'extensions', 'memory', 'canvas'])
 const screenOf = (key: string) => {
   if (key.startsWith('agent:')) return 'agent'

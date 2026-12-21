@@ -20,7 +20,7 @@ import { heldDown } from '@/features/review/verdict.ts'
 import { pullScreens } from '@/integration/pull-screen.ts'
 import { runCommand, useHost } from '@/lib/host/index.ts'
 import { cn } from '@/lib/utils.ts'
-import { buildButton, canReviewAgain, canReviewNow, nothingChanged, repoWordsOf, reviewToOpen, REVIEW_ORDERS, rowsOf, type PriorityOf, type ReviewOrder, type ReviewRow } from './ai-reviews.ts'
+import { buildButton, canReviewAgain, canReviewNow, nothingChanged, repoWordsOf, reviewToOpen, REVIEW_ORDERS, queueRowsOf, type PriorityOf, type ReviewOrder, type ReviewRow } from './ai-reviews.ts'
 import { GRADE_WORDS, orderRows, placedRows, setKeyOf, stateNews, stateWords } from './review-list.ts'
 import { offersStory, sortStory, waitingRows, type StackOf } from './review-story.ts'
 import { entriesOf, oneRowPerLayer, placeLookup, projectEntries, projectLookup, stackLookupOf, type ListEntry } from './review-stacks.ts'
@@ -63,7 +63,7 @@ export function AiReviews({ live, reviews, priorityOf }: {
   const pulls = usePullRequests()
   const placeOf = useMemo(() => placeLookup((finished ?? []).flatMap((group) => group.changes), pulls, merging), [finished, pulls, merging])
   const projectOf = useMemo(() => projectLookup(work?.projects ?? []), [work?.projects])
-  const rows = useMemo(() => oneRowPerLayer(rowsOf(reviews.list, priorityOf), placeOf), [reviews.list, priorityOf, placeOf])
+  const rows = useMemo(() => oneRowPerLayer(queueRowsOf(reviews.list, priorityOf), placeOf), [reviews.list, priorityOf, placeOf])
   const words = useMemo(() => repoWordsOf(reviews.list), [reviews.list])
   const stackOf = useMemo(() => stackLookupOf(placeOf), [placeOf])
   const placed = usePlacedRows(rows, order, stackOf, work !== null)
@@ -155,8 +155,8 @@ function NoReviews() {
     <section aria-label="No review yet" className="flex flex-col items-start gap-3 rounded-3xl bg-background p-6">
       <p className="font-heading text-[18px] leading-snug font-semibold tracking-[-0.015em]">No review yet</p>
       <p className="max-w-[64ch] text-[14px] leading-relaxed text-muted-foreground">
-        A finished change gets one by itself, once work mode finishes it.
-        {screens.length ? ` A pull request gets one when you press Start review on its row on the ${pages} page.` : ''}
+        Reviews of finished changes and pull requests appear here.
+        {screens.length ? ` You can also start a review from ${pages}.` : ''}
       </p>
       {screens.length ? (
         <div className="flex flex-wrap gap-2">
@@ -266,7 +266,7 @@ function ReviewAgain({ control }: { control: AgainControl }) {
         data-stop=""
         aria-pressed={armed}
         disabled={busy}
-        title={now ? "Builds this review now, outside its repository's line: its tests and one model pass." : "Builds this review again at the change's commit: its tests and one model pass."}
+        title={word === 'Start review' ? 'Starts a background review of this pull request.' : now ? 'Reviews this change now instead of waiting in the queue.' : 'Runs a new review and checks the current commit.'}
         // A key still down from the first press only repeats: it never gives the second.
         onKeyDown={(event) => {
           if (heldDown(event)) event.preventDefault()
@@ -382,7 +382,7 @@ const TAG = 'inline-flex h-5 shrink-0 items-center rounded-full bg-surface-2 px-
 function detailOf(row: ReviewRow): { text: string; bad: boolean } | null {
   if (row.merge) return { text: `You said merge, and it did not merge: ${row.merge.why}`, bad: true }
   if (row.state.kind === 'failed') return { text: row.line, bad: true }
-  if (row.state.kind === 'reviewing' || row.state.kind === 'waits') return { text: row.line, bad: false }
+  if (row.state.kind === 'reviewing' || row.state.kind === 'waits' || row.state.kind === 'requested') return { text: row.line, bad: false }
   return null
 }
 
@@ -427,15 +427,15 @@ function Card({ row, live, onAgain, line, at = null }: { row: ReviewRow; live: b
   // Who its pull request is from: its own, or the one a finished change opened. The host is asked once for each review,
   // and the panel shares the answer; until it says, the author a pull request's review recorded.
   const hasPullRequest = item.kind === 'pull' || row.link !== null
-  const answered = usePullPeople(item.id, live && hasPullRequest)
+  const answered = usePullPeople(item.id, live && hasPullRequest && state.kind !== 'requested')
   const recorded = item.kind === 'pull' ? peopleOfOwner(item.owner) : null
   const people = answered ?? recorded
   const again = canReviewAgain(row)
   const control = useReviewAgain(row, live)
   const stopping = useStop(item.id, live, onAgain)
   const rowControls = useRowActions(row, live, onAgain)
-  const stopsHere = !again && !item.waiting
-  const buildsHere = again || canReviewNow(row)
+  const stopsHere = state.kind !== 'requested' && !again && !item.waiting
+  const buildsHere = state.kind === 'requested' || again || canReviewNow(row)
   const detail = detailOf(row)
   // A rated row shows its grades, so what it is doing is a tag; an unrated one says it where its grades would be.
   const news = row.needs ? stateNews(state) : null
@@ -575,11 +575,11 @@ function menuItems({ row, live, control, stopping, rowControls, canBuild, canSto
       },
     })
   }
-  if (rowOffersStack(item)) items.push({ key: 'stack', label: rowControls.stack.busy ? 'Starting…' : 'Make it a stack', disabled: rowControls.stack.busy, onSelect: () => void rowControls.stack.press() })
+  if (row.state.kind !== 'requested' && rowOffersStack(item)) items.push({ key: 'stack', label: rowControls.stack.busy ? 'Starting…' : 'Make it a stack', disabled: rowControls.stack.busy, onSelect: () => void rowControls.stack.press() })
   if (canStop) items.push({ key: 'stop', label: stopping.asking ? 'Stopping…' : 'Stop the review', disabled: stopping.asking, onSelect: () => void stopping.stop() })
   if (row.link) {
     const link = row.link
-    items.push({ key: 'pull', label: 'Open the pull request on GitHub', onSelect: () => openAddress(link) })
+    items.push({ key: 'pull', label: 'Open the pull request', onSelect: () => openAddress(link) })
   }
   rowControls.offered.forEach((action, at) => {
     items.push({

@@ -23,6 +23,47 @@ function setup(t, brief = 'Fix the issue', kind, issue) {
   return { report, checkout, root, id };
 }
 
+test('a review handoff needs a committed pending change, not a missing branch, a bare PR claim or an empty commit', async t => {
+  const { report, checkout } = setup(t);
+  const branch = 'hobkin/fix';
+  assert.equal((await report({ state: 'branch' })).state, 'open');
+  assert.equal((await report({ state: 'branch', branch })).state, 'open');
+  git(checkout, 'switch', '-qc', branch);
+  git(checkout, 'commit', '-qm', 'Placeholder', '--allow-empty');
+  assert.equal((await report({ state: 'branch', branch })).state, 'open');
+  writeFileSync(join(checkout, 'app.txt'), 'the fix\n');
+  git(checkout, 'commit', '-qam', 'The fix');
+  assert.equal((await report({ state: 'pr', branch })).state, 'open');
+  assert.equal((await report({ state: 'branch', branch })).state, 'branch');
+});
+
+test('handoff looks only at the candidate worktree and preserves unfinished changes for a retry', async t => {
+  const { report, checkout } = setup(t);
+  const branch = 'hobkin/fix';
+  branched(checkout, branch, 'app.txt');
+  const tree = join(checkout, '..', 'work with spaces');
+  git(checkout, 'worktree', 'add', '-q', tree, branch);
+  writeFileSync(join(checkout, 'mine.txt'), 'unrelated\n');
+  writeFileSync(join(tree, 'app.txt'), 'still working\n');
+  const handoff = state => report({ state, branch, proof: 'Ran the fix test.', ...(state === 'pr' ? { pr: 'https://github.com/org/api/pull/9' } : {}) });
+  for (const state of ['branch', 'pr', 'done']) {
+    const before = git(tree, 'status', '--porcelain');
+    const result = await handoff(state);
+    assert.equal(result.state, 'open');
+    assert.match(result.left, /uncommitted/);
+    assert.equal(git(tree, 'status', '--porcelain'), before);
+    git(tree, 'add', 'app.txt');
+  }
+  git(tree, 'commit', '-qm', 'Updated fix');
+  writeFileSync(join(tree, 'test.txt'), 'new test\n');
+  assert.equal((await handoff('branch')).state, 'open');
+  git(tree, 'add', 'test.txt');
+  git(tree, 'commit', '-qm', 'Add test');
+  const final = await handoff('branch');
+  assert.deepEqual([final.state, final.left], ['branch', null]);
+  assert.equal(git(checkout, 'status', '--porcelain'), '?? mine.txt');
+});
+
 test('a terminal claim with assigned work left stays open', async t => {
   const { report } = setup(t);
   for (const state of ['branch', 'pr', 'done']) {

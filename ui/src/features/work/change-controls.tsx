@@ -11,10 +11,10 @@ import type { HobkinChoice } from './actions.ts'
 /** The controls a finished change's row and its open row share: the clamped line, Close without merging asked twice, and the reply box. */
 
 /** What a choice says while hobkin carries it out. */
-export const UNDER_WAY: Partial<Record<HobkinChoice, string>> = { merge: 'Merging…', mergePr: 'Merging…', refreshMerge: 'Asking for its refresh…' }
+export const UNDER_WAY: Partial<Record<HobkinChoice, string>> = { merge: 'Merging…', mergePr: 'Merging…', refreshMerge: 'Requesting an update for review…' }
 
 /** The row's own "Review again", in place of hobkin's "Get it reviewed": the change review once more, never an agent run. */
-export const REVIEW_AGAIN_TITLE = 'Runs the change review again at this commit: its tests and one model pass.'
+export const REVIEW_AGAIN_TITLE = 'Runs a new review and checks this commit.'
 export const SAMPLE_REVIEW_AGAIN = 'This is sample data, so no change review runs here.'
 
 export const prNumber = (url: string) => /\/pull\/(\d+)/.exec(url)?.[1]

@@ -14,7 +14,7 @@ import { readReviewGrades } from '../src/cli/work/grades.mjs';
 import { closingItems, landingList, pullRequestRows, readyItems } from '../src/cli/work/reads.mjs';
 import { chooseProject, fileItem, prFile, readItems, readMode, updateItem, writeMode } from '../src/cli/work/store.mjs';
 import { readUnmerged, reconcileCompletedItem, surveyUnmerged } from '../src/cli/work/unmerged.mjs';
-import { branchComparison } from '../src/cli/work/tree.mjs';
+import { branchComparison, localEditsPlan } from '../src/cli/work/tree.mjs';
 import { branched, commit, git, pull, repository, withOrigin } from './helpers/work-fixture.mjs';
 
 const NOW = Date.parse('2026-06-01T12:00:00Z');
@@ -823,6 +823,73 @@ test('uncommitted work in the way of a merge stops it, and nothing moves', async
 
   assert.equal(tipOf(h, 'main'), before);
   assert.equal(read(h, item).state, 'branch');
+});
+
+test('a candidate edited after handoff and a moved destination both need a new check before landing', async t => {
+  const h = workspace(t);
+  const branch = 'hobkin/abc';
+  branched(h.checkout, branch, 'feature.txt', 'feature\n');
+  const { id } = finished(h, branch);
+  const head = tipOf(h, branch);
+  const expectedTip = tipOf(h, 'main');
+  git(h.checkout, 'checkout', '-q', branch);
+  writeFileSync(join(h.checkout, 'app.txt'), 'unfinished\n');
+  await assert.rejects(mergeItem(h.root, 'api', id, { head, expectedTip }), /uncommitted/);
+  assert.equal(git(h.checkout, 'status', '--porcelain'), 'M app.txt');
+  assert.equal(tipOf(h, 'main'), expectedTip);
+  git(h.checkout, 'checkout', '-q', 'main');
+  git(h.checkout, 'commit', '-qam', 'Other work');
+  const newer = tipOf(h, 'main');
+  await assert.rejects(mergeItem(h.root, 'api', id, { head, expectedTip }), /moved/);
+  assert.equal(tipOf(h, 'main'), newer);
+});
+
+test('a confirmed local edit plan keeps the index and working files intact while the approved commit lands', async t => {
+  const h = workspace(t);
+  const branch = 'hobkin/abc';
+  branched(h.checkout, branch, 'app.txt', 'the fix\n');
+  const { id } = finished(h, branch);
+  const head = tipOf(h, branch);
+  const tip = tipOf(h, 'main');
+  const plan = () => localEditsPlan(h.checkout, 'main', tip, head, head);
+  assert.equal(await plan(), null);
+  writeFileSync(join(h.checkout, 'my-notes.txt'), 'mine\n');
+  assert.equal(await plan(), null, 'unrelated edits need no special action');
+  writeFileSync(join(h.checkout, 'app.txt'), 'staged\n');
+  git(h.checkout, 'add', 'app.txt');
+  writeFileSync(join(h.checkout, 'app.txt'), 'still editing\n');
+  const edits = () => [git(h.checkout, 'status', '--porcelain'), git(h.checkout, 'diff'), git(h.checkout, 'diff', '--cached')];
+  const before = edits();
+  const keepEdits = await plan();
+  assert.match(keepEdits.branch, /^local-edits\//);
+  assert.equal(git(h.checkout, 'branch', '--show-current'), 'main', 'preview never changes the checkout');
+  assert.deepEqual(edits(), before);
+  const result = await mergeItem(h.root, 'api', id, { head, keepEdits });
+  assert.match(result.message, /local-edits\//);
+  assert.equal(git(h.checkout, 'branch', '--show-current'), keepEdits.branch);
+  assert.equal(tipOf(h, 'HEAD'), tip);
+  assert.equal(tipOf(h, 'main'), head);
+  assert.deepEqual(edits(), before);
+  assert.equal(readItems(h.root, 'api')[0].state, 'merged');
+});
+
+test('a stale or substituted local edit plan never switches the checkout or moves main', async t => {
+  const h = workspace(t);
+  const branch = 'hobkin/abc';
+  branched(h.checkout, branch, 'feature.txt', 'the fix\n');
+  const { id } = finished(h, branch);
+  const head = tipOf(h, branch);
+  const tip = tipOf(h, 'main');
+  writeFileSync(join(h.checkout, 'feature.txt'), 'mine\n');
+  const plan = await localEditsPlan(h.checkout, 'main', tip, head, head);
+  assert.ok(plan);
+  const land = keepEdits => mergeItem(h.root, 'api', id, { head, keepEdits });
+  await assert.rejects(land({ ...plan, branch: 'unrelated' }), /changed/);
+  git(h.checkout, 'branch', plan.branch, tip);
+  await assert.rejects(land(plan), /changed/);
+  assert.equal(tipOf(h, 'main'), tip);
+  assert.equal(git(h.checkout, 'branch', '--show-current'), 'main');
+  assert.equal(git(h.checkout, 'status', '--porcelain'), '?? feature.txt');
 });
 
 test('uncommitted work elsewhere in the folder does not get in the way', async t => {

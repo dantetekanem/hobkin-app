@@ -779,7 +779,19 @@ export interface GraphEdge {
   line?: number
 }
 
+/** Optional review drafts only. They never set a level, revise proof or change a verdict. */
+export interface ReviewSuggestion {
+  id: string
+  level: 'mid' | 'high'
+  path: string
+  line: number
+  side: 'added' | 'deleted'
+  text: string
+}
+
 export interface Graph {
+  /** Checked against this graph's exact diff, never copied to a new range. */
+  suggestions?: ReviewSuggestion[]
   /** Runner-evidence semantics used for every test receipt in this graph. */
   test_evidence_version?: 1
   model_checks?: ModelCheck[]

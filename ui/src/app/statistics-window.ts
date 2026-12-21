@@ -35,7 +35,7 @@ export function openMountedStatistics(action: WorkDestination, before: UiDriveOb
   checkpoint=undefined // Only the immediately preceding successful follow can authorize a scoped return.
   if(returning){
     if(!saved||saved.epoch!==origin.epoch||saved.page!==page||saved.owner!==before.owner||saved.projectSource!==projectSource||!STATISTICS_FIELDS.every(k=>k==='follow'||k==='return'||k==='days'&&days===undefined||action[k]===saved.receipt[k]))return
-    if(before.routeKey!==(project?`project:${project}`:'work')||before.screen!==(project?'project':'work'))return
+    if(before.routeKey!==(project?`project:${project}`:'reviews')||before.screen!==(project?'project':'reviews'))return
   }else{
     if (useView.getState().screen!=='work') useView.getState().openScreen('work')
     if (!mayAct()) return
@@ -67,10 +67,10 @@ export function openMountedStatistics(action: WorkDestination, before: UiDriveOb
     if(!present(node))return false
     const view=useView.getState()
     // A destination already on the trail would unwind, and a full trail would lose a stop.
-    if(project&&(view.trail.length>=MOST_PLACES-1||view.trail.some(stop=>stop.screen==='project'&&stop.about===project))) {stale=true;return false}
+    if(view.trail.length>=MOST_PLACES-1||view.trail.some(stop=>project ? stop.screen==='project'&&stop.about===project : stop.screen==='reviews')) {stale=true;return false}
     trail=JSON.stringify(view.trail)
     phase='destination'
-    if(project)landing.expectedRoute=`project:${project}`
+    landing.expectedRoute=project?`project:${project}`:'reviews'
     landing.expectedOverlay=undefined
     node.click()
     return false
@@ -90,17 +90,14 @@ export function openMountedStatistics(action: WorkDestination, before: UiDriveOb
         phase='return';landing.expectedRoute='work';if(listed)landing.expectedOverlay='detail-decided'
         view.back();return false
       }
-      if(observed.screen!=='work'||observed.routeKey!=='work'||!clear(observed)||observed.owner!==(returning?saved?.owner:contentOwner))return false
-      const root=unique(page,'[data-active-canvas-screen="work"] [data-canvas-screen="work"] > [data-ui-drive-content]')
-      const reviewsRoot=root===observed.owner&&root?unique(root,'[data-work-drive-root]'):undefined
-      const reviews=reviewsRoot&&unique(reviewsRoot,'[role="tab"][data-ui-drive-tab="reviews"]')
-      const panel=reviewsRoot&&unique(reviewsRoot,'#work-panel-reviews')
-      if(!reviewsRoot||(!returning&&reviewsRoot!==rootOwner)||!reviews||reviews.getAttribute('aria-selected')!=='true'||!panel||!drawn(panel)||!reachable(reviews)||JSON.stringify(useView.getState().trail)!==trail||useWorkTab.getState().period!==period)return false
+      if(observed.screen!=='reviews'||observed.routeKey!=='reviews'||!clear(observed)||!observed.owner)return false
+      const queue=unique(observed.owner as HTMLElement,'[data-review-queue]')
+      const view=useView.getState(),last=view.trail.at(-1)
+      if(!queue||!drawn(queue)||view.screen!=='reviews'||last?.screen!=='work'||last.keep?.tab!=='numbers'||JSON.stringify(view.trail.slice(0,-1))!==trail||useWorkTab.getState().period!==period)return false
       if(!returning)return finish(observed)
-      const numbers=unique(reviewsRoot,'[role="tab"][data-ui-drive-tab="numbers"]')
-      if(!present(numbers))return false
-      phase='return';rootOwner=reviewsRoot;contentOwner=observed.owner;chartOwner=undefined;lastPick=undefined
-      numbers.click();return false
+      if(observed.owner!==saved?.owner||page.activeElement?.matches('input,textarea,[contenteditable="true"],iframe'))return false
+      phase='return';landing.expectedRoute='work'
+      view.back();return false
     }
     if(observed.screen!=='work'||observed.routeKey!=='work'||useView.getState().screen!=='work')return false
     if(phase==='return'&&JSON.stringify(useView.getState().trail)!==trail){stale=true;return false}
@@ -180,6 +177,6 @@ export function openMountedStatistics(action: WorkDestination, before: UiDriveOb
     landing.expectedOverlay='detail-decided';pressed=true
     control.click();return false
   }
-  landing.expectedRoute=returning&&project?`project:${project}`:'work'
+  landing.expectedRoute=returning?(project?`project:${project}`:'reviews'):'work'
   return landing
 }

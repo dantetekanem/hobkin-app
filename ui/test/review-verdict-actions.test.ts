@@ -5,7 +5,7 @@ import { IDLE_STATUS } from '#shared/review/status.ts'
 import type { Review } from '../../shared/review/types.ts'
 import type { Verdict } from '../../shared/review/verdict.ts'
 import { createReviewMemory, memoryStorage } from '../src/features/review/state/memory.ts'
-import { CONFIRM_MS, createPanelFailure, createVerdictChoices, forcePushForFailure, heldDown, matchesAgentAction, sendsComments, suggestionNote, VERDICT_CHOICES, verdictChoices, verdictComments, verdictKind, type FailureRequest, type VerdictCommands, type VerdictOutcome } from '../src/features/review/verdict.ts'
+import { reviewRemedy, CONFIRM_MS, createPanelFailure, createVerdictChoices, forcePushForFailure, heldDown, matchesAgentAction, sendsComments, suggestionNote, VERDICT_CHOICES, verdictChoices, verdictComments, verdictKind, type FailureRequest, type VerdictCommands, type VerdictOutcome } from '../src/features/review/verdict.ts'
 
 const CHANGE = 'change:hobkin:7d02c9'
 const PULL = 'pr:acme/shop/482'
@@ -27,6 +27,37 @@ function panel(id: string, answer: (name: string, args: any) => unknown, wiring:
   const choices = createVerdictChoices({ id, head: SHOWN, command, saveNotes: async () => void calls.push({ name: 'save', args: null }), current: () => true, ...wiring })
   return { choices, calls }
 }
+
+test('a new head asks for a fresh review; a current conflict or base update offers rebase and review only to its owner', () => {
+  const base = 'e'.repeat(40)
+  const review = { id: PULL, change: { head: SHOWN, base } }
+  const status = { ...IDLE_STATUS(PULL), state: 'ready' as const, head: SHOWN, startsAt: base, owner: { mine: true, author: 'me' }, code: { conflict: true, behind: 1, base: 'main' } }
+  assert.equal(reviewRemedy(review, status)?.kind, 'update')
+  assert.equal(reviewRemedy(review, { ...status, code: { ...status.code, conflict: false } })?.kind, 'update')
+  assert.equal(reviewRemedy(review, { ...status, head: NEWER })?.kind, 'review')
+  assert.equal(reviewRemedy(review, { ...status, startsAt: NEWER })?.kind, 'review')
+  assert.equal(reviewRemedy(review, { ...status, phase: 'reading' }), null)
+  assert.equal(reviewRemedy(review, { ...status, owner: { mine: false, author: 'them' } }), null)
+  assert.equal(reviewRemedy(review, { ...status, mergeAsked: { state: 'waiting', at: 'now' } }), null)
+  assert.equal(reviewRemedy(review, { ...status, code: { ...status.code, conflict: false, behind: 0 } }), null)
+})
+
+test('a merge that switches branches needs its dedicated confirmation, not another merge key', async () => {
+  const keepEditsOn = 'local-edits/abc'
+  const { choices, calls } = panel(CHANGE, (name, args) => ({ ...host(name, args), keepEditsOn }))
+  await choices.press('approve-merge')
+  const shown = choices.getState().preview!
+  await choices.press('approve-merge')
+  await choices.confirm()
+  assert.deepEqual(calls.map(call => call.name), ['save', 'review.preview'])
+  choices.cancel()
+  await choices.press('approve-merge')
+  await choices.confirm(shown)
+  assert.equal(calls.length, 4, 'a replaced button cannot confirm another preview')
+  await choices.confirm(choices.getState().preview!)
+  assert.deepEqual(calls.at(-1), { name: 'review.verdict', args: { id: CHANGE, verdict: 'approve-merge', head: SHOWN, summary: '', confirm: TOKEN['approve-merge'], keepEditsOn } })
+  choices.dispose()
+})
 
 test('the panel reports both host failure paths with the attempted head and never infers confirmation', async () => {
   for (const id of [CHANGE, PULL]) for (const phase of ['preview', 'confirmed'] as const) {

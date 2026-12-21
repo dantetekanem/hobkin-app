@@ -53,7 +53,7 @@ export function mountedPage() {
   let content = element()
   const nav = element()
   const work = element()
-  const tabs = ['home','reports','routines','actions','work'].map(id => {
+  const tabs = ['home','reports','routines','actions','reviews','work'].map(id => {
     const tab = id === 'work' ? work : element()
     tab.dataset.uiDriveTab = id
     nav.selectors.set(`button[data-ui-drive-tab="${id}"]`, tab)

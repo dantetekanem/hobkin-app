@@ -9,8 +9,8 @@ type Tab = NonNullable<UiDriveView['selectedTab']>
 type Entity = NonNullable<UiDriveView['selectedEntity']>
 
 const PORTALS: readonly Overlay[] = ['dialog','menu','submenu','popover','select','detail-workload','detail-queue','detail-new-project','detail-decided','detail-try-it']
-const SHELL_TABS: readonly Tab[] = ['home','reports','routines','actions','work']
-const WORK_TABS: readonly Tab[] = ['work','reviews','numbers']
+const SHELL_TABS: readonly Tab[] = ['home','reports','routines','actions','reviews','work']
+const WORK_TABS: readonly Tab[] = ['work','numbers']
 
 function marker<T extends string>(id: string | null, allowed: readonly T[]): T | undefined {
   return allowed.find(key => key === id)

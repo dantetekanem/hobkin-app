@@ -7,6 +7,7 @@ import { targetOfReviewId } from '#shared/review/ids.ts'
 import type { Note } from '#shared/review/notes.ts'
 import type { PullOwner, ReviewStatus, VerdictPreview } from '#shared/review/status.ts'
 import { postedComments, questionsToDiscuss, type Verdict } from '#shared/review/verdict.ts'
+import type { SuggestedComments } from './suggested-comments.ts'
 
 export type VerdictOutcome = Verdict | 'handed-over'
 
@@ -42,6 +43,8 @@ interface VerdictOptions {
   command: VerdictCommands
   saveNotes: () => Promise<void>
   current: () => boolean
+  /** The current immutable selection/assessment revision, if this panel has improvement drafts. */
+  suggestions?: () => SuggestedComments | null
   done?: (verdict: VerdictOutcome, message: string) => void | Promise<unknown>
   failed?: (verdict: Verdict, reason: string, phase: FailurePhase) => Promise<boolean>
 }
@@ -51,16 +54,27 @@ const HANDED_OVER = 'It could not be done by itself, so hobkin was asked to sort
 
 export type FailurePhase = 'preview' | 'confirmed'
 
-export function createVerdict({ id, head, command, saveNotes, current, done, failed }: VerdictOptions) {
+export function createVerdict({ id, head, command, saveNotes, current, suggestions, done, failed }: VerdictOptions) {
   const store = createStore<State>(() => ({ busy: false, preview: null, error: null, message: null }))
   let generation = 0
   let disposed = false
   let choice: Verdict | null = null
+  let picked: SuggestedComments | null = null
   const active = (turn: number) => !disposed && generation === turn && current()
   const cancel = () => {
     generation++
     choice = null
+    picked = null
     store.setState({ preview: null, busy: false })
+  }
+  const suggestionsChanged = () => {
+    cancel()
+    store.setState({ message: 'Suggested comments changed. Choose the action again to see what will be sent.' })
+  }
+  const stillPicked = () => {
+    if ((suggestions?.() ?? null) === picked) return true
+    suggestionsChanged()
+    return false
   }
   const reportFailure = async (turn: number, verdict: Verdict, error: unknown, phase: FailurePhase) => {
     const said = refusal(error)
@@ -78,31 +92,37 @@ export function createVerdict({ id, head, command, saveNotes, current, done, fai
     if (disposed || store.getState().busy || !current()) return
     const turn = ++generation
     choice = null
+    picked = suggestions?.() ?? null
+    const suggestionIds = sendsComments(id, verdict) ? picked?.ids : undefined
     store.setState({ busy: true, preview: null, error: null, message: null })
     try {
       await saveNotes()
-      if (!active(turn)) return
-      const result = await command('review.preview', { id, verdict, summary: '', ...(head ? { head } : {}) })
-      if (!active(turn)) return
+      if (!active(turn) || !stillPicked()) return
+      const result = await command('review.preview', { id, verdict, summary: '', ...(head ? { head } : {}), ...(suggestionIds?.length ? { suggestionIds } : {}) })
+      if (!active(turn) || !stillPicked()) return
       choice = verdict
       store.setState({ preview: result })
     } catch (error) {
-      if (active(turn)) await reportFailure(turn, verdict, error, 'preview')
+      if (active(turn) && stillPicked()) await reportFailure(turn, verdict, error, 'preview')
     } finally {
       if (active(turn)) store.setState({ busy: false })
     }
   }
-  const confirm = async () => {
+  const confirm = async (recovery?: VerdictPreview) => {
     const shown = store.getState().preview
-    if (!shown || !choice || store.getState().busy || !current() || disposed) return
+    if (!shown || !choice || store.getState().busy || !current() || disposed || !stillPicked()) return
+    // A repeated shortcut or an old button must never consent to switching the checkout.
+    if ((recovery || shown.keepEditsOn) && recovery !== shown) return
     const turn = ++generation
     const verdict = choice
+    const suggestionIds = sendsComments(id, verdict) ? picked?.ids : undefined
     choice = null
+    picked = null
     store.setState({ busy: true, preview: null, error: null })
     try {
       let message: string
       try {
-        const result = await command('review.verdict', { id, verdict, summary: '', confirm: shown.confirm, ...(head ? { head } : {}) })
+        const result = await command('review.verdict', { id, verdict, summary: '', confirm: shown.confirm, ...(shown.keepEditsOn ? { keepEditsOn: shown.keepEditsOn } : {}), ...(head ? { head } : {}), ...(suggestionIds?.length ? { suggestionIds } : {}) })
         message = result.message
       } catch (error) {
         await reportFailure(turn, verdict, error, 'confirmed')
@@ -122,7 +142,7 @@ export function createVerdict({ id, head, command, saveNotes, current, done, fai
     disposed = false
     return dispose
   }
-  return Object.assign(store, { preview, confirm, cancel, dispose, connect })
+  return Object.assign(store, { preview, confirm, cancel, suggestionsChanged, dispose, connect })
 }
 
 /**
@@ -206,6 +226,20 @@ export function createPanelFailure(kind: 'change' | 'pull', head: string | null 
     show(failure)
     return false
   }
+}
+
+/** Recovery is a new decision, never the second press of an approval. */
+export function reviewRemedy(
+  review: { id: string; change: Pick<ReviewChange, 'head' | 'base'> },
+  status: ReviewStatus | null | undefined,
+) {
+  if (!status || status.id !== review.id || status.landing || status.phase || status.mergeAsked?.state === 'waiting') return null
+  const { head, base } = review.change
+  if (status.stale || status.historical || status.carried || (status.head && status.head !== head) || (status.startsAt && status.startsAt !== base)) {
+    return { kind: 'review' } as const
+  }
+  const request = conflictRequest(status, base)
+  return request ? { kind: 'update', request } as const : null
 }
 
 /** An offer only. The failed verdict (including a preview) never authorizes the separate push. */

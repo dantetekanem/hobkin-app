@@ -59,13 +59,13 @@ export const groupWords = {
     about: 'Each merges at the commit its card showed, or not at all. A branch merges on this machine and pushes nothing, and a PR merges on GitHub. One that cannot merge says why in Chat, and the rest still go.',
   },
   refresh: {
-    heading: 'REFRESH THEN MERGE',
-    name: 'Refresh then merge',
-    action: count => (count === 1 ? 'Refresh and merge this one' : `Refresh and merge all ${count}`),
+    heading: 'UPDATE FOR REVIEW',
+    name: 'Update for review',
+    action: count => (count === 1 ? 'Update this one' : `Update all ${count}`),
     underWay: count => (count === 1 ? 'Asking for its refresh…' : `Asking for all ${count} refreshes…`),
     why: count => (count === 1 ? 'Behind its base, so an agent brings it up to date first.' : 'Behind their base, so an agent brings each up to date first.'),
-    question: count => (count === 1 ? 'Refresh and merge this one?' : `Refresh and merge these ${count}, in this order?`),
-    about: 'An agent brings each up to date with its base and runs its proof again, and hobkin merges it once that run ends well. With work mode off or paused, the main agent hands each to a session. One that cannot start says why in Chat, and the rest still go.',
+    question: count => (count === 1 ? 'Update this one for review?' : `Update these ${count} for review?`),
+    about: 'An agent rebases each branch, resolves conflicts and reruns checks. Each change needs fresh review and approval before merging. With work mode off or paused, the main agent hands each to a session. One that cannot start says why in Chat, and the rest still go.',
   },
   needs: { heading: 'NEEDS YOU' },
 };

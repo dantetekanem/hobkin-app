@@ -7,7 +7,7 @@ import { withFixturePart } from './integration-fixture.ts'
 
 withFixturePart()
 
-const MENU = ['home', 'reports', 'routines', 'actions', 'work', 'github'] as const
+const MENU = ['home', 'reports', 'routines', 'actions', 'reviews', 'work', 'github'] as const
 
 function context(overrides: Partial<KeyContext> = {}): KeyContext {
   return { zone: 'input', messageEmpty: true, screens: MENU, screen: 'work', inOverlay: false, veilOpen: false, asking: false, outOfMenu: [], ...overrides }
@@ -24,7 +24,7 @@ test('GitHub canvas navigation keys remain local rather than moving the frame', 
 })
 
 test('numbered screens follow the menu rows currently visible', () => {
-  const MAIN = ['home', 'reports', 'routines', 'actions', 'work'] as const
+  const MAIN = ['home', 'reports', 'routines', 'actions', 'reviews', 'work'] as const
   assert.deepEqual(walkScreens({ screen: 'work', reviewOpen: false, outOfMenu: [] }), [...MAIN, 'github'])
   assert.deepEqual(walkScreens({ screen: 'work', reviewOpen: false, outOfMenu: ['github'] }), MAIN, 'GitHub is hidden')
   assert.deepEqual(walkScreens({ screen: 'github', reviewOpen: false, outOfMenu: ['github'] }), [...MAIN, 'github'], 'opened anyway')
@@ -207,15 +207,16 @@ test('down enters the agents only when the message is empty', () => {
 test('command-number opens the screen at its visible menu position', () => {
   assert.deepEqual(resolveKey({ key: '1', meta: true }, context()), { do: 'open-screen', screen: 'home', focusCanvas: true })
   assert.deepEqual(resolveKey({ key: '2', meta: true }, context()), { do: 'open-screen', screen: 'reports', focusCanvas: true })
-  assert.deepEqual(resolveKey({ key: '5', meta: true }, context({ zone: 'canvas' })), { do: 'open-screen', screen: 'work', focusCanvas: true })
-  assert.deepEqual(resolveKey({ key: '6', meta: true }, context()), { do: 'open-screen', screen: 'github', focusCanvas: true })
-  assert.equal(resolveKey({ key: '7', meta: true }, context()), null, 'there is no seventh visible item')
+  assert.deepEqual(resolveKey({ key: '5', meta: true }, context()), { do: 'open-screen', screen: 'reviews', focusCanvas: true })
+  assert.deepEqual(resolveKey({ key: '6', meta: true }, context({ zone: 'canvas' })), { do: 'open-screen', screen: 'work', focusCanvas: true })
+  assert.deepEqual(resolveKey({ key: '7', meta: true }, context()), { do: 'open-screen', screen: 'github', focusCanvas: true })
+  assert.equal(resolveKey({ key: '8', meta: true }, context()), null, 'there is no eighth visible item')
 
   const settings = walkScreens({ screen: 'settings', reviewOpen: true, outOfMenu: [] })
-  assert.deepEqual(resolveKey({ key: '7', meta: true }, context({ screens: settings })), { do: 'open-screen', screen: 'settings', focusCanvas: true })
+  assert.deepEqual(resolveKey({ key: '8', meta: true }, context({ screens: settings })), { do: 'open-screen', screen: 'settings', focusCanvas: true })
   const integrations = walkScreens({ screen: 'integrations', reviewOpen: true, outOfMenu: [] })
-  assert.deepEqual(resolveKey({ key: '7', meta: true }, context({ screens: integrations })), { do: 'open-screen', screen: 'settings', focusCanvas: true })
-  assert.deepEqual(resolveKey({ key: '8', meta: true }, context({ screens: integrations })), { do: 'open-screen', screen: 'integrations', focusCanvas: true })
+  assert.deepEqual(resolveKey({ key: '8', meta: true }, context({ screens: integrations })), { do: 'open-screen', screen: 'settings', focusCanvas: true })
+  assert.deepEqual(resolveKey({ key: '9', meta: true }, context({ screens: integrations })), { do: 'open-screen', screen: 'integrations', focusCanvas: true })
 
   assert.deepEqual(resolveKey({ key: 'l', meta: true }, context({ zone: 'canvas' })), { do: 'focus-input' })
   assert.deepEqual(resolveKey({ key: 'y', meta: true }, context({ zone: 'veil' })), { do: 'open-veil', section: 'history' })

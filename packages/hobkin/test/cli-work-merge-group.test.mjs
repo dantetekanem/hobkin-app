@@ -110,9 +110,31 @@ test('each row of a refresh group goes to an agent, or with work mode off to the
   const passed = await mergeGroup(h.root, [handed], { now: NOW });
 
   assert.equal(itemOf(h, queued).state, 'open');
-  assert.ok(itemOf(h, queued).mergeWhenFresh, 'the word to merge it waits on its item');
+  assert.ok(itemOf(h, queued).refreshForReview);
+  assert.ok(!itemOf(h, queued).mergeWhenFresh);
+  assert.match(sent.message, /fresh review and approval/);
   assert.deepEqual(sent.handOff, []);
   assert.equal(itemOf(h, handed).state, 'branch');
   assert.deepEqual(passed.handOff.map(({ title, why }) => [title, why]), [['Work two', 'work mode is off']]);
-  assert.deepEqual([sent.told[0].did, passed.told[0].did], ['asked to refresh and merge it', 'asked to refresh and merge it']);
+  assert.deepEqual([sent.told[0].did, passed.told[0].did], ['asked to refresh it for review', 'asked to refresh it for review']);
+});
+
+test('a moved refresh row is refused before queueing, while a matching PR is checked and queued', async t => {
+  const h = workspace(t);
+  const moved = { ...finished(h, 'Work one'), how: 'refreshMerge' };
+  git(h.checkout, 'switch', '-q', branchOf('Work one'));
+  commit(h.checkout, 'more.txt', 'more\n');
+  git(h.checkout, 'switch', '-q', 'main');
+  const fine = { ...finished(h, 'Work two'), how: 'refreshMerge' };
+  const host = codeHost({ number: 2, branch: branchOf('Work two'), head: fine.head });
+  updateItem(h.root, 'api', fine.item, { state: 'pr', pr: host.url }, NOW);
+
+  const answer = await mergeGroup(h.root, [moved, fine], { gh: host.gh, now: NOW });
+
+  assert.equal(itemOf(h, moved).state, 'branch');
+  assert.match(answer.told[0].line, /moved/);
+  assert.equal(itemOf(h, fine).state, 'open');
+  assert.ok(host.calls.length);
+  assert.deepEqual(host.merges(), []);
+  assert.deepEqual(answer.walked.map(({ item }) => item), [fine.item]);
 });

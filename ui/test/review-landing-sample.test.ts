@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Review, ReviewSource } from '../../shared/review/types.ts'
 import { createReviewLoader } from '../src/features/review/loader.ts'
-import { SAMPLE_CHANGE, SAMPLE_REFRESH_MS, sampleLanding, sampleLandings } from '../src/features/review/preparing/sample-landing.ts'
+import { SAMPLE_CHANGE, sampleLanding, sampleLandings } from '../src/features/review/preparing/sample-landing.ts'
 import { createReviewMemory } from '../src/features/review/state/memory.ts'
 import { afterVerdict, createVerdictChoices } from '../src/features/review/verdict.ts'
 
@@ -23,8 +23,8 @@ test('the made-up landing host is the sample finished change’s alone, and neve
   assert.equal(sampleLanding('stress', false, source), null)
 })
 
-test('approve and merge on the sample finished change: an agent brings it up to date for a few seconds, the review has closed already, it merges, and it opens merged after', async () => {
-  let now = Date.parse('2026-11-12T21:00:00Z')
+test('the sample merges only the reviewed head and reopens at the same commit', async () => {
+  const now = Date.parse('2026-11-12T21:00:00Z')
   const hostFor = sampleLandings(() => now)
   const command = hostFor(SAMPLE_CHANGE, source)
   const loader = createReviewLoader({ id: SAMPLE_CHANGE, scope: 'sample', command, memory: createReviewMemory() })
@@ -43,14 +43,10 @@ test('approve and merge on the sample finished change: an agent brings it up to 
   await choices.press('approve-merge')
   assert.ok(choices.getState().preview, 'the first click shows what it does')
   await choices.press('approve-merge')
-  assert.deepEqual(seen, ['done', 'close'], 'the yes is given: the review closes at once, while an agent brings it up to date')
-  assert.equal(loader.getState().preparation?.landing?.state, 'refreshing')
-  assert.equal(loader.getState().preparation?.head, HEAD, 'its branch moves, and the review holds still')
-
-  now += SAMPLE_REFRESH_MS
-  await loader.tick()
+  assert.deepEqual(seen, ['tada', 'close'])
   assert.equal(loader.getState().preparation?.landing?.state, 'merged')
-  assert.deepEqual(seen, ['done', 'close'])
+  assert.equal(loader.getState().preparation?.landing?.sha, HEAD)
+  assert.equal(loader.getState().preparation?.head, HEAD)
   loader.dispose()
 
   // Opened again while the window is open, it is merged already.

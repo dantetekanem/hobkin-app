@@ -5,7 +5,7 @@ import { withFixturePart } from './integration-fixture.ts'
 
 withFixturePart()
 
-const MAIN = ['home', 'reports', 'routines', 'actions', 'work'] as const
+const MAIN = ['home', 'reports', 'routines', 'actions', 'reviews', 'work'] as const
 
 test('the saved GitHub menu preference controls screen traversal', async () => {
   const values = new Map<string, string>()

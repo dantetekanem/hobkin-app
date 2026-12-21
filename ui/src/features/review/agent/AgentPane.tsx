@@ -65,9 +65,8 @@ export interface PaneKey {
 }
 
 /**
- * Where a key in the agent beside the review sends the keyboard: back to the review for ⌘D, and for an Escape nothing in
- * the agent used. The talk box uses the first Escape while a turn runs, as the first of the two that stop it, so that
- * one stays its own. Every other key is the agent's.
+ * ⌘D and an Escape not used by a composer menu or another control give the keyboard back to the review.
+ * Every other key is the agent's.
  */
 export function agentPaneKey(press: PaneKey): 'review' | null {
   if (press.composing) return null
@@ -77,8 +76,8 @@ export function agentPaneKey(press: PaneKey): 'review' | null {
 }
 
 /**
- * The agent's page, or while it starts, a line that says so. Escape in its talk box, when the turn has nothing to stop,
- * and ⌘D give the keyboard back to the review; the agent stays open and goes on working. Its close button ends it, with its history kept.
+ * The agent's page, or while it starts, a line that says so. Escape and ⌘D return focus to the review without
+ * interrupting the agent. Closing the pane hides it; the same conversation is still available in the agents list.
  */
 export function AgentPane({ review, onBack, onRetry }: { review: string; onBack: () => void; onRetry: () => void }) {
   const voiceSeat = useVoicePaneRef(`review:${review}`)
@@ -97,10 +96,10 @@ export function AgentPane({ review, onBack, onRetry }: { review: string; onBack:
       <div data-tauri-drag-region className="select-none-chrome absolute inset-x-0 top-0 z-10 h-12" />
       <button
         type="button"
-        aria-label="Close the review's agent. Its conversation stays in History."
-        title="Close the agent"
+        aria-label="Close the review discussion pane"
+        title="Hide discussion"
         onClick={() => {
-          void close(review)
+          close(review)
           onBack()
         }}
         className="absolute top-3 right-3 z-20 grid size-8 place-items-center rounded-full text-muted-foreground transition-[background-color,color] duration-[160ms] hover:bg-secondary hover:text-foreground [&_svg]:size-4"

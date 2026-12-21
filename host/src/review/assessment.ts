@@ -23,6 +23,7 @@ import { PROSE_LIMIT, type NodeBucket, type Review, type ReviewFileContents, typ
 import { STEP_IDS, type ChangedFile, type CiPass, type Effect, type Exposure, type HostedChecks, type ModelCheck, type Proof, type ReviewNeeds as EngineNeeds, type ReviewNode as EngineNode, type TestRun, type Undo, type Unit as EngineUnit } from '../../../packages/change-review/src/types.ts'
 import { applyCiPassed, checksPending, hasBadConclusion, isStaleSuccessOverFailure, passedAtHead } from '../../../packages/change-review/src/hosted-checks.ts'
 import { needsFacts, reapplyNeedsCaps } from '../../../packages/change-review/src/needs.ts'
+import { savedSuggestions } from '../../../packages/change-review/src/suggestions.ts'
 import type { ReviewSnapshot } from '../../../packages/change-review/src/learning.ts'
 import type { HostTree } from './code-hosts.ts'
 import { citedPrediction } from './comparison.ts'
@@ -58,6 +59,8 @@ export interface AssessRequest {
   cwd: string
   /** Reads still-eligible observations when constructing the main model request. */
   history?: () => readonly ReviewSnapshot[]
+  /** Also ask for one independent review of the code, not the story. */
+  independent?: true
   /** Only Hobkin's own isolated linked checkout can prepare locked dependencies. */
   prepareLockedRuby?: true
   base: string
@@ -109,6 +112,7 @@ interface GraphFile {
   head?: string
   model_checks?: Review['models']
   property_checks?: unknown
+  suggestions?: unknown
   nodes?: GraphNode[]
   runs?: GraphRun[]
   not_run?: { path?: unknown; why?: unknown }[]
@@ -1148,6 +1152,7 @@ export class Assessments {
         return this.options.run({
           target,
           cwd: tree,
+          independent: true,
           ...(observations ? { history: observations.history } : {}),
           ...(target.kind === 'change' && tree === treeOf(root, target) && !this.options.hostTree?.(target) && isLinkedTree(tree) ? { prepareLockedRuby: true } : {}),
           base,
@@ -1214,6 +1219,8 @@ export class Assessments {
     // A run from before story-words.json kept the model's words in its story only.
     const words = readJson<StoryWords>(join(folder, 'story-words.json')) ?? (summary.storyBy === 'model' ? wordsInStory(story, written) : null)
     const graph = readJson<GraphFile>(join(folder, 'graph.json'))
+    const suggestions = !summary.carried && base && summary.range?.base === base && summary.range.head === head && graph?.base === base && graph.head === head
+      ? savedSuggestions({ base, head }, graph.suggestions) : []
     const errors = errorOnlyFiles(graph, head, base ?? summary.range?.base)
     const units = written && { ...written, units: written.units.map(unit => reconcileUnit(toldUnit(unit, words?.units?.[unit.id]), errors)) }
     if (errors.size) {
@@ -1228,6 +1235,7 @@ export class Assessments {
     return {
       head,
       summary: overlayPropertySummary(summary, propertyChecks),
+      ...(suggestions.length ? { suggestions } : {}),
       story: applyPropertyEvidenceToStory(story, propertyChecks, summary.deploy === 'safe' ? summary.why : undefined),
       units,
       triage: readJson(join(folder, 'triage.json')),
@@ -1518,6 +1526,12 @@ export class Assessments {
   notRatedOf(target: ReviewTarget, head: string, base?: string): { tries: number; why: string } | null {
     const read = this.ratingsOf(target, head)
     return read && (!base || read.base === base) ? read.notRated : null
+  }
+
+  /** Pin the two files that publish a draft set across async placement and remote checks. */
+  suggestionRevision(target: ReviewTarget, head: string): string | null {
+    const revision = this.ratingsOf(target, head)
+    return revision && !revision.obsolete ? `${revision.at}:${revision.summaryAt}` : null
   }
 
   private ratingsOf(target: ReviewTarget, head: string) {

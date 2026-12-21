@@ -1,5 +1,5 @@
 import type { StackPlace } from '#shared/protocol/work.ts'
-import { pullOfReview } from '#shared/review/ids.ts'
+import { pullOfReview, reviewIdOf } from '#shared/review/ids.ts'
 import { withRunOf, type ReviewRow } from './ai-reviews.ts'
 import type { StackOf } from './review-story.ts'
 import { placeLookup, type MergingLayer, type PlaceOf } from './stack-places.ts'
@@ -21,6 +21,8 @@ export const stackLookupOf = (placeOf: PlaceOf): StackOf => (row) => {
 
 /** What makes two rows one layer: the same stack and layer, or else the same commit; a row with neither stands alone. */
 function layerKeyOf(row: ReviewRow, placeOf: PlaceOf): string {
+  // A request is not yet a review of its head. Only its canonical pull can represent it.
+  if (row.state.kind === 'requested') return `id:${row.item.id}`
   const place = placeOf(row)
   if (place) return `layer:${place.id}:${place.layer}`
   return row.item.head ? `head:${row.item.head}` : `id:${row.item.id}`
@@ -48,7 +50,21 @@ export function oneRowPerLayer(rows: readonly ReviewRow[], placeOf: PlaceOf): Re
     if (own) own.push(row)
     else groups.set(key, [row])
   }
-  return [...groups.values()].map(oneOf)
+  // Mirrored repositories and forks can share a commit. Never collapse distinct pull requests into one action.
+  return [...groups.values()].flatMap(group => {
+    if (group.length === 1) return group
+    const byPull = new Map<string, ReviewRow[]>()
+    const unlinked: ReviewRow[] = []
+    for (const row of group) {
+      const pull = pullOfReview(row.item.id, row.item.pr)
+      if (!pull) unlinked.push(row)
+      else {
+        const id = reviewIdOf(pull)
+        byPull.set(id, [...(byPull.get(id) ?? []), row])
+      }
+    }
+    return byPull.size > 1 ? [...byPull.values()].map(oneOf).concat(unlinked) : [oneOf(group)]
+  })
 }
 
 /** The hobkin project a row is listed under: for a pull request, the project whose repository it is in, else its own name. */

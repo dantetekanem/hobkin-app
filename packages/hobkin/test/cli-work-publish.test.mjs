@@ -67,6 +67,17 @@ test('an approved branch is pushed at the commit the user approved and gets its 
   assert.match(told.line, /https:\/\/example\.com\/pull\/9/);
 });
 
+test('a dirty candidate never reaches the remote or the code host', async t => {
+  const h = workspace(t);
+  const { gh, calls } = fakeGh();
+  git(h.checkout, 'switch', '-q', BRANCH);
+  writeFileSync(join(h.checkout, 'nine.txt'), 'uncommitted fix\n');
+  await assert.rejects(publishItem(h.root, 'api', h.item.id, { head: h.tip, gh, now: NOW }), /uncommitted/);
+  assert.equal(remoteTip(h), '');
+  assert.deepEqual(calls, []);
+  assert.equal(git(h.checkout, 'status', '--porcelain'), 'M nine.txt');
+});
+
 test('a branch that already has an open PR keeps that one, and its item waits on it', async t => {
   const h = workspace(t);
   const { gh, calls } = fakeGh([{ url: 'https://example.com/pull/78', headRefOid: 'whatever' }]);

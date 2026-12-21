@@ -5,6 +5,7 @@ import { AnimatePresence, motion, type Transition } from 'motion/react'
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { MAIN_CANVAS, type CanvasState } from '#shared/protocol/canvas.ts'
 import { agentEntry, entryTransition } from '@/features/work/agent-entry.ts'
+import { useReviewCount } from '@/features/work/ChangeReviewScreen.tsx'
 import { useWorkUi } from '@/features/work/store.ts'
 import { AgentHood } from '@/components/Mark.tsx'
 import { Kbd } from '@/components/ui/kbd.tsx'
@@ -133,10 +134,10 @@ export function ScreenMenu({ shift = 0, transition }: { shift?: number; transiti
   const main = screens().filter((tab) => inMenu(tab.id, outOfMenu))
   // The badge matches the Action Items screen exactly: the same filtered rows it lists, so it never reads "2" over an
   // empty list. Only genuine decisions wait on the user, both in the count and on the screen.
-  const badges: Partial<Record<ScreenId, number>> = { actions: useActionCount(), reports: useReports(unreadReportCount) }
+  const badges: Partial<Record<ScreenId, number>> = { actions: useActionCount(), reviews: useReviewCount(), reports: useReports(unreadReportCount) }
   const menuTabs = main.map((tab) => ({
     tab,
-    active: tab.id === screen || (onWorkPage && tab.id === 'work'),
+    active: tab.id === screen || (onWorkPage && tab.id === 'work') || (screen === 'review' && tab.id === 'reviews'),
     badge: badges[tab.id],
     status: live && tab.integration ? menuIndicatorFor(slices, tab.integration, tab.id) : null,
   }))
@@ -194,6 +195,7 @@ const MenuTab = memo(function MenuTab({ tab, active, badge, status, shortcut, wo
 }) {
   const Icon = status?.icon ? MENU_ICON[status.icon] : tab.icon
   const unread = tab.id === 'reports' && badge ? `${badge} unread ${badge === 1 ? 'report' : 'reports'}` : undefined
+  const description = tab.id === 'reviews' && badge ? `${badge} ${badge === 1 ? 'review' : 'reviews'} waiting` : unread
   return (
     <NativeStatusTooltip label={`${tab.label} status`} version={JSON.stringify(status)} enabled={!!status && (Boolean(status.title) || hasCard(status))}>
       {({ trigger, popup }) => (
@@ -211,7 +213,7 @@ const MenuTab = memo(function MenuTab({ tab, active, badge, status, shortcut, wo
                 data-ui-drive-integration-tab={tab.integration ? tab.id : undefined}
                 data-ui-drive-integration={tab.integration}
                 aria-label={tab.label}
-                aria-description={unread}
+                aria-description={description}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => {
                   // A page opened from the menu starts a new trail.
@@ -242,7 +244,7 @@ const MenuTab = memo(function MenuTab({ tab, active, badge, status, shortcut, wo
             <StatusCard label={tab.label} shortcut={shortcut} status={status} popup={popup} />
           ) : (
             <TooltipContent side="bottom">
-              {unread ? `${unread} · ` : tab.id === 'home' || tab.id === 'reports' ? `${tab.label} ` : ''}{shortcut}
+              {description ? `${description} · ` : tab.id === 'home' || tab.id === 'reports' || tab.id === 'reviews' ? `${tab.label} ` : ''}{shortcut}
             </TooltipContent>
           )}
         </>

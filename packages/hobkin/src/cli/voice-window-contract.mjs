@@ -2,7 +2,7 @@ import { isVoiceSettingsFocusReceipt, matchesVoiceSettingsFocus } from './voice-
 
 export const voicePresets = ['tars','alfred','jarvis','elder','arthur','friday','evelyn'];
 export const voiceOps = ['open','status','start','end','pause','resume','cancel','interrupt','retry','settings','companion'];
-const screens = ['home','reports','routines','actions','work','world','yolo','ludicrous','project','proof','agent','mind','digest','review','settings','integrations','skills','extensions','memory','canvas','integration-screen'];
+const screens = ['home','reports','routines','actions','reviews','work','world','yolo','ludicrous','project','proof','agent','mind','digest','review','settings','integrations','skills','extensions','memory','canvas','integration-screen'];
 const phases = ['closed','idle','connecting','listening','thinking','speaking','paused','error'];
 const activity = ['running','done','error'];
 const controls = {

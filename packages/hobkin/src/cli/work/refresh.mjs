@@ -1,94 +1,101 @@
-import { assertLandsFirst, handOff, isFinished, mergeItem, mergePullRequest, reply, toldOf, whyProjectWaits } from './controls.mjs';
+import { assertLandsFirst, handOff, isFinished, reply, toldOf, whyProjectWaits } from './controls.mjs';
 import { findItem, findProject, nameOf } from './names.mjs';
 import { oneRead } from './one-read.mjs';
-import { ownerView, readItems, readProject, readProjects, retryItem, updateItem } from './store.mjs';
+import { REFRESH_HANDED_OFF, refreshHandOff } from './reads.mjs';
+import { ownerView, paths, readItems, readProjects, retryItem, runnableStates, updateItem } from './store.mjs';
+import { gitOrNothing } from './tree.mjs';
+import { pullNow } from './unmerged.mjs';
 
-const REFRESH_NOTE = 'Bring this branch up to date with the default branch: rebase it onto the latest one so both sides\' intent survives, then run its proof again and record it. Add nothing else.';
-// What a session does when work mode cannot start the refresh.
-export const REFRESH_HANDED_OFF = 'refreshing it, then merging it';
-const REFRESH_JOB = {
-  asked: 'Bring the branch up to date with the default branch and record fresh proof on that commit. If the proof passes, merge that commit with hobkin work merge; otherwise report the blocker without merging.',
-  doing: REFRESH_HANDED_OFF,
-  did: 'asked to refresh and merge it',
-  to: named => `bring ${named} up to date, run its proof again and merge it`,
-};
+export { REFRESH_HANDED_OFF };
 
-/**
- * "Refresh and merge" is the user's word to merge a branch once an agent has brought it up to date with its base and its proof has passed again.
- * The word is kept on the item, because the run that refreshes it clears the note it was sent with.
- */
-export function refreshThenMerge(root, reference, id, { read = 'none', readMs = 0, now = Date.now() } = {}) {
+const DID = 'asked to refresh it for review';
+const refreshNote = head => [
+  head && `Start only from ${head}. If the branch or PR moved, stop and report it.`,
+  'Rebase onto the latest default branch. Resolve conflicts preserving both sides’ intent. Make no unrelated changes.',
+  'Rerun the checks and record fresh proof on the resulting commit. Report any blocker instead of claiming success.',
+  'Return the change for fresh review and approval. Do not merge.',
+].filter(Boolean).join(' ');
+
+// An older agent's done item can still have a waiting branch. A user-closed one stays closed.
+const waitsForReview = item => !item.closedByUser && (isFinished(item) || item.state === 'done');
+
+function available(root, reference, id, now) {
   const project = findProject(root, reference);
   const item = findItem(root, project, id);
-  // Two windows can confirm the same card. A hand-off leaves the item finished, so state alone is not a claim.
-  if (item.mergeWhenFresh || Date.parse(item.withMainAgent?.until) > now) {
+  if (item.refreshForReview || Date.parse(item.withMainAgent?.until) > now) {
     throw Error(`Another request already owns "${item.title}". No second refresh was started.`);
   }
-  // Work an agent once called done while its branch still waits is finished work too. One the user closed stays closed.
-  const waits = isFinished(item) || (item.state === 'done' && !item.closedByUser);
-  if (!waits || !item.branch) throw Error(`"${item.title}" is ${item.state}, so there is no branch to refresh.`);
-  if (ownerView(root).running.some(run => run.slug === project.slug && run.item === item.id)) {
+  if (!waitsForReview(item) || !item.branch) throw Error(`"${item.title}" is ${item.state}, so there is no branch to refresh.`);
+  if (ownerView(root, now).running.some(run => run.slug === project.slug && run.item === item.id)) {
     throw Error(`"${item.title}" is already running. hobkin work cancel ${item.id} stops it.`);
   }
   assertLandsFirst(root, project, item);
-
-  const held = whyProjectWaits(root, project, now);
-  if (held) return handOff(root, { project, item, why: held, now }, REFRESH_JOB);
-
-  const mergeWhenFresh = { at: new Date(now).toISOString(), read, readMs };
-  updateItem(root, project.slug, item.id, { workNote: REFRESH_NOTE, mergeWhenFresh }, now);
-  retryItem(root, project.slug, item.id, now);
-  const message = `Queued "${item.title}" on ${nameOf(project)} for refresh. hobkin merges it after the agent updates the branch and its proof passes.`;
-  return reply(message, { told: toldOf(project, item, 'asked to refresh and merge it', message) });
+  return { project, item };
 }
 
-// The run that refreshed it left the work finished again. Whatever it left for the user does not hold back their word to merge: once it merges, that
-// note is told in Chat (`after-merge.mjs`), and no card waits for a click.
-const refreshedWell = isFinished;
-
-const lowerFirst = text => `${text.charAt(0).toLowerCase()}${text.slice(1)}`;
-
-/**
- * The word is used once, whatever the merge does, so a merge that fails goes back to the user rather than trying again by itself. Either way the
- * result is told like an action on a card, because the user's choice on the card is what it carries out.
- */
-async function mergeNow(root, slug, item, { now, gh }) {
-  const { read, readMs } = item.mergeWhenFresh;
-  updateItem(root, slug, item.id, { mergeWhenFresh: null }, now);
-  const project = readProject(root, slug);
-  try {
-    const merged = item.state === 'pr'
-      ? await mergePullRequest(root, slug, item.id, gh ? { gh, now } : { now })
-      : await mergeItem(root, slug, item.id, { route: 'refresh', read, readMs, now });
-    const line = `After its refresh, ${lowerFirst(merged.told?.line ?? merged.message)}`;
-    // The merge's line still waits for what follows it, so the issue's closing joins this one.
-    const { follows } = merged.told ?? {};
-    return { ok: true, message: line, told: { ...toldOf(project, item, 'merged it after its refresh', line), ...(follows ? { follows } : {}) } };
-  } catch (error) {
-    const line = `After its refresh, ${error.message}`;
-    return { ok: false, message: line, told: toldOf(project, item, 'could not merge it after its refresh', line) };
-  }
-}
-
-/**
- * Merges each branch the user said to refresh and merge, once its refresh has ended well. A refresh still to run, or running, waits.
- * The run records the branch finished a moment before it ends, and a merge tried then is refused as already running. That refusal used up the
- * user's word, so a branch whose run is still going waits for a tick after the run has gone.
- */
-export async function mergeRefreshed(root, { now = Date.now(), gh = null } = {}) {
-  const ready = oneRead(() => {
-    const { running } = ownerView(root, now);
-    const runningKeys = new Set(running.map(run => `${run.slug}\0${run.item}`));
-    const found = [];
-    for (const { slug } of readProjects(root)) {
-      const due = readItems(root, slug).filter(item => item.mergeWhenFresh && refreshedWell(item) && !runningKeys.has(`${slug}\0${item.id}`));
-      if (due.length) found.push({ slug, due });
+/** The existing refreshMerge action authorizes an update, never landing a commit the user has not seen. */
+export async function refreshThenMerge(root, reference, id, { head = null, expectedPr = null, now = Date.now(), gh } = {}) {
+  const before = available(root, reference, id, now);
+  const { project, item } = before;
+  const moved = () => { throw Error(`"${item.title}" moved since it was offered, so no refresh was started. Review it again.`); };
+  if (expectedPr && item.pr !== expectedPr) moved();
+  if (head !== null) {
+    if (typeof head !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)) moved();
+    const repo = project.path ?? paths(root, project.slug).clone;
+    if (item.pr || item.state === 'pr') {
+      const pull = item.pr && await pullNow(item.pr, repo, gh);
+      if (pull?.state !== 'OPEN' || pull.url !== item.pr || pull.headRefName !== item.branch || pull.headRefOid !== head) moved();
     }
-    return found;
-  });
-  const results = [];
-  for (const { slug, due } of ready) {
-    for (const item of due) results.push(await mergeNow(root, slug, item, { now, gh }));
+    // The worker edits the local branch, even for a PR. Recheck ownership after the asynchronous reads.
+    const tip = await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${item.branch}^{commit}`);
+    if (tip !== head || JSON.stringify(available(root, reference, id, now)) !== JSON.stringify(before)) moved();
   }
-  return results;
+
+  const asked = refreshNote(head);
+  const held = whyProjectWaits(root, project, now);
+  const cleared = { mergeWhenFresh: null, explicitMergeHead: null };
+  if (held) return handOff(root, { project, item, why: held, now, also: cleared }, {
+    asked, doing: REFRESH_HANDED_OFF, did: DID,
+    to: named => `update ${named}, rerun checks and return it for fresh review and approval`,
+  });
+
+  const refreshForReview = { at: new Date(now).toISOString() };
+  updateItem(root, project.slug, item.id, { ...cleared, withMainAgent: null, workNote: asked, refreshForReview }, now);
+  retryItem(root, project.slug, item.id, now);
+  const message = `Queued "${item.title}" on ${nameOf(project)} for refresh. An agent will rebase it and rerun checks. It needs fresh review and approval before merging.`;
+  return reply(message, { told: toldOf(project, item, DID, message) });
+}
+
+/** Retire old merge requests, including those persisted before an upgrade. A run reporting back is not proof it succeeded. */
+export async function mergeRefreshed(root, { now = Date.now() } = {}) {
+  return oneRead(() => {
+    const running = new Set(ownerView(root, now).running.map(run => `${run.slug}\0${run.item}`));
+    const results = [];
+    for (const project of readProjects(root)) {
+      const { slug } = project;
+      for (const item of readItems(root, slug)) {
+        const hand = refreshHandOff(item.withMainAgent) ? item.withMainAgent : null;
+        if (!hand && !item.refreshForReview && !item.mergeWhenFresh) continue;
+        const change = {};
+        if (hand) {
+          if (!waitsForReview(item) || !(Date.parse(hand.until) > now)) change.withMainAgent = null;
+          else if (hand.doing !== REFRESH_HANDED_OFF) change.withMainAgent = { ...hand, doing: REFRESH_HANDED_OFF };
+        }
+        if (item.mergeWhenFresh) change.mergeWhenFresh = null;
+        if (item.refreshForReview || item.mergeWhenFresh) {
+          if (runnableStates.includes(item.state) || running.has(`${slug}\0${item.id}`)) {
+            if (!item.refreshForReview) change.refreshForReview = { at: item.mergeWhenFresh.at };
+          } else {
+            change.refreshForReview = null;
+            if (isFinished(item) && !item.closedByUser) {
+              const message = `"${item.title}" on ${nameOf(project)} needs fresh review and approval before merging. Check the latest commit and its proof.`;
+              results.push(reply(message, { told: toldOf(project, item, 'returned it for review', message) }));
+            }
+          }
+        }
+        if (Object.keys(change).length) updateItem(root, slug, item.id, change, now);
+      }
+    }
+    return results;
+  });
 }

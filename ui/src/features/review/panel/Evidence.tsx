@@ -24,7 +24,6 @@ export function RecoveryAction({ id, request, command, editing }: {
   const [receipt, setReceipt] = useState<{ agent: string; sent: boolean } | null>(null)
   const number = request.pull?.split('/').at(-1)
   const push = request.forcePush
-  const needsConfirmation = !!push || !!number
   const confirmingPush = !!push && confirm
   useLayoutEffect(() => {
     if (confirmingPush) confirmation.current?.querySelector('button')?.focus()
@@ -40,24 +39,25 @@ export function RecoveryAction({ id, request, command, editing }: {
   const button = 'rv-matter mt-1 rounded-md border border-border px-2 py-1 font-heading font-semibold disabled:opacity-60'
   return (
     <div className="my-1 shrink-0 text-[13.5px]" onKeyDown={event => {
-      if (push && event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
+      if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
       if (confirm && event.key === 'Escape') { event.stopPropagation(); event.preventDefault(); setConfirm(false) }
     }}>
-      <button type="button" data-stop className={button} disabled={editing || agent.busy} aria-expanded={needsConfirmation ? confirm : undefined}
+      <button type="button" data-stop className={button} disabled={editing || agent.busy} aria-expanded={confirm}
         data-show-push={push && !confirm ? '' : undefined} aria-keyshortcuts={push && !confirm ? 'F' : undefined}
-        onClick={() => needsConfirmation ? setConfirm(!confirm) : void send()}>
+        onClick={() => setConfirm(!confirm)}>
         {agent.busy ? 'Sending…' : confirm ? 'Cancel' : push ? (
           <><Kbd className="mr-1.5">F</Kbd>Ask agent to force push this and fix any necessary issue</>
         ) : 'Refresh, rebase & re-review'}
       </button>
-      {needsConfirmation ? <div ref={confirmation} hidden={!confirm}>
+      <div ref={confirmation} hidden={!confirm}>
         {push ? (
           <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">The agent will fix blockers and run checks. This can rewrite the history of <strong>{push.branch}</strong> if the remote hasn’t moved. It won’t merge or discard local edits.</p>
-        ) : <p className="mt-1 text-xs text-muted-foreground">The agent will rebase locally onto {request.base}, resolve conflicts and test. It will push the result as an update commit, then request a new review. No history rewrite or PR merge.</p>}
+        ) : number ? <p className="mt-1 text-xs text-muted-foreground">The agent will rebase locally onto {request.base}, resolve conflicts and test. It will push the result as an update commit, then request a new review. No history rewrite or PR merge.</p>
+          : <p className="mt-1 text-xs text-muted-foreground">Rebase onto {request.base}, resolve conflicts and test the new commit locally. Nothing is pushed or merged.</p>}
         <button type="button" data-stop className={button} disabled={!confirm || editing || agent.busy} onClick={send}>
-          {push ? 'Confirm force push' : `Push update to PR #${number} & re-review`}
+          {push ? 'Confirm force push' : number ? `Push update to PR #${number} & re-review` : 'Rebase locally and request a new review'}
         </button>
-      </div> : <p className="mt-1 text-xs text-muted-foreground">The agent will resolve conflicts and test locally. Nothing is pushed or merged.</p>}
+      </div>
       {agent.error ? <p role="status" className="mt-1 text-xs text-bad-fg">{agent.error}</p> : null}
     </div>
   )

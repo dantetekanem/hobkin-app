@@ -8,7 +8,7 @@ function text(value: unknown, max: number): string | undefined {
   return value.trim().replace(/\s+/gu, ' ') || undefined
 }
 
-function reference(value: unknown): ReviewExperiment['base'] | undefined {
+export function reviewLocation(value: unknown): ReviewExperiment['base'] | undefined {
   if (!record(value)) return
   const { path, line } = value
   if (typeof line !== 'number' || !Number.isSafeInteger(line) || line < 1) return
@@ -22,8 +22,8 @@ export function readExperiment(raw: unknown): ReviewExperiment | undefined {
   if (!record(raw) || !Array.isArray(raw.choices) || raw.choices.length < 2 || raw.choices.length > 3) return
   const question = text(raw.question, 160)
   const why = text(raw.why, 240)
-  const base = reference(raw.base)
-  const head = reference(raw.head)
+  const base = reviewLocation(raw.base)
+  const head = reviewLocation(raw.head)
   if (!question || !why || !base || !head) return
 
   const choices: ReviewExperiment['choices'] = []

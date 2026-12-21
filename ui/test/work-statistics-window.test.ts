@@ -34,18 +34,18 @@ function fixture(kind: 'merged'|'ai-reviews'|'projects'='merged',follow=false) {
     return n
   }
   const tab=control({},()=>{tabSelected=true;useWorkTab.getState().choose('numbers')})
-  const reviewTab=control();reviewTab.getAttribute=()=>String(useWorkTab.getState().tab==='reviews')
   const reviewPanel=control()
   tab.getAttribute=()=>String(tabSelected)
   const seven=control({order:'7'},()=>{period=7;board.dataset.statisticsPeriod='7';useWorkTab.getState().setPeriod(7)})
-  const chart=control({statisticsPicked:picked},()=>{if(kind==='ai-reviews'){tabSelected=false;useWorkTab.getState().choose('reviews');return}opened=true;sheet.dataset.statisticsFrom=picked.split(':')[0]??'';sheet.dataset.statisticsTo=picked.split(':')[1]??'';useWorkTab.getState().openList({chart:'merged',...(picked?{from:picked.split(':')[0]!,to:picked.split(':')[1]!}:{})})})
+  const chart=control({statisticsPicked:picked},()=>{if(kind==='ai-reviews'){useView.getState().openScreen('reviews');return}opened=true;sheet.dataset.statisticsFrom=picked.split(':')[0]??'';sheet.dataset.statisticsTo=picked.split(':')[1]??'';useWorkTab.getState().openList({chart:'merged',...(picked?{from:picked.split(':')[0]!,to:picked.split(':')[1]!}:{})})})
   Object.assign(chart,{dispatchEvent:(event:KeyboardEvent)=>{if(event.key==='ArrowLeft')picked='2026-11-20:2026-11-20';else if(event.key==='Home')picked='';chart.dataset.statisticsPicked=picked;return true}})
   chart.getAttribute=n=>n==='role'?'button':null
   const area=control();area.id=`numbers-${kind}`;area.querySelectorAll=()=>kind==='projects'?[rowA,rowB]:[chart]
   const board=control({statisticsPeriod:String(period),statisticsState:'ready',statisticsAt:version,statisticsFrom:'2026-11-15',statisticsTo:'2026-11-21',statisticsMembers:JSON.stringify(projects.map(p=>({slug:p.slug,item:'same',at:new Date(2026,10,20,12).toISOString(),outcome:'declined'})))})
   board.querySelectorAll=s=>s==='[id]'?[area]:[seven]
-  const root=control();root.querySelectorAll=s=>s==='[data-statistics-period]'?[board]:s==='#work-panel-reviews'?[reviewPanel]:s.includes('reviews')?[reviewTab]:[tab]
+  const root=control();root.querySelectorAll=s=>s==='[data-statistics-period]'?[board]:[tab]
   const content=control();content.querySelectorAll=s=>s==='[data-work-drive-root]'&&opened?[]:[root]
+  const reviewContent=control();reviewContent.querySelectorAll=s=>s==='[data-review-queue]'?[reviewPanel]:[]
   const projectContent=control()
   const openRow=(slug:string)=>{actions++;if(follow){if(kind==='merged')useWorkTab.getState().listed('same',slug);useView.getState().openProject(slug)}}
   const rowA=control({decided:'same',statisticsProject:projects[0]!.slug},()=>openRow(projects[0]!.slug))
@@ -56,7 +56,7 @@ function fixture(kind: 'merged'|'ai-reviews'|'projects'='merged',follow=false) {
   sheet.getAttribute=n=>n==='data-ui-drive-overlay'?'detail-decided':n==='data-open'&&opened?'':null
   sheet.querySelectorAll=s=>s==='[data-decided]'?[rowA,rowB]:[close]
   const page={get activeElement(){return active},querySelectorAll:(s:string)=>s.includes('data-ui-drive-overlay')?opened?[sheet]:[]:[content]} as unknown as Document
-  const observe=():UiDriveObservation=>{const view=useView.getState(),project=view.screen==='project',sheetOpen=opened&&!project&&sheet.getAttribute('data-open')!==null;return {screen:view.screen,routeKey:project?`project:${view.project}`:view.screen,owner:project?projectContent:content,visible:true,focus:active?'screen':null,overlay:blocked?'dialog':sheetOpen?'detail':null,overlayStack:blocked?['dialog']:sheetOpen?['detail-decided']:[],workSheet:sheetOpen?'detail-decided':undefined,selection:null,...(project?{selectedEntity:{kind:'project' as const,id:view.project!}}:{}),controls:[]}}
+  const observe=():UiDriveObservation=>{const view=useView.getState(),project=view.screen==='project',sheetOpen=opened&&!project&&sheet.getAttribute('data-open')!==null;return {screen:view.screen,routeKey:project?`project:${view.project}`:view.screen,owner:project?projectContent:view.screen==='reviews'?reviewContent:content,visible:true,focus:active?'screen':null,overlay:blocked?'dialog':sheetOpen?'detail':null,overlayStack:blocked?['dialog']:sheetOpen?['detail-decided']:[],workSheet:sheetOpen?'detail-decided':undefined,selection:null,...(project?{selectedEntity:{kind:'project' as const,id:view.project!}}:{}),controls:[]}}
   const drawn=(node:Element|null|undefined):node is HTMLElement=>!!node
   return {projects,work,observe,active:()=>active,rowB,actions:()=>actions,close,opened:()=>opened,replace:()=>{version='fold-2';board.dataset.statisticsAt=version},replaceMembers:()=>{board.dataset.statisticsMembers='[]'},replaceProject:(slug:string)=>hostStore.setState({work:{...work,projects:work.projects.map(p=>p.slug===slug?{...p,repo:'different/source'}:p)}}),block:()=>{blocked=true},open:(action:Parameters<typeof openMountedStatistics>[0],before=observe(),mayAct=()=>true)=>openMountedStatistics(action,before,page,drawn,()=>true,mayAct),restore:()=>{hostStore.setState(oldHost,true);useView.setState(oldView,true);useWorkTab.setState(oldTabs,true)}}
 }
@@ -90,9 +90,10 @@ test('follow leaves native AI Reviews open until an explicit return to the sourc
   try {
     const land=f.open({tab:'statistics',days:7,chart:'ai-reviews',from:'2026-11-21',to:'2026-11-21',follow:true})!
     let reviews=false
-    for(let i=0;i<12&&!land.receipt;i++){land(f.observe());reviews ||= useWorkTab.getState().tab==='reviews'}
+    for(let i=0;i<12&&!land.receipt;i++){land(f.observe());reviews ||= useView.getState().screen==='reviews'}
     assert.equal(reviews,true)
-    assert.equal(useWorkTab.getState().tab,'reviews')
+    assert.equal(useView.getState().screen,'reviews')
+    assert.equal(useWorkTab.getState().tab,'numbers')
     assert.deepEqual(land.receipt,{tab:'statistics',days:7,chart:'ai-reviews',from:'2026-11-21',to:'2026-11-21',follow:true})
     const back=f.open({tab:'statistics',days:7,chart:'ai-reviews',from:'2026-11-21',to:'2026-11-21',return:true})!
     for(let i=0;i<12&&!back.receipt;i++)back(f.observe())

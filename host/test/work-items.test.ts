@@ -196,29 +196,29 @@ test('a stack is sent whole: a layer hobkin did not list, such as one an agent w
   assert.deepEqual(cards(whole).map(({ item }) => item), [bottom, above, top])
   assert.equal(cards(whole)[0]!.reason.startsWith('hobkin is'), false)
 
-  // A layer the user said merge to leaves at once, whether hobkin keeps the yes on the item or handed it to a session.
-  const handedOff = workReader(() => root)({ work: status({ closing: [{ ...closing[0]!, doing: 'refreshing it, then merging it' }] }), waiting: { branches: layersAbove, yours: [] } })
+  // A layer being updated is represented by the update row, not twice.
+  const handedOff = workReader(() => root)({ work: status({ closing: [{ ...closing[0]!, doing: 'refreshing it for review' }] }), waiting: { branches: layersAbove, yours: [] } })
   assert.deepEqual(cards(handedOff).map(({ item }) => item), [above, top])
-  updateItem(root, slug, bottom, { mergeWhenFresh: { at: '2026-11-24T23:00:00.000Z', read: 'none', readMs: 0 } })
+  updateItem(root, slug, bottom, { refreshForReview: { at: '2026-11-24T23:00:00.000Z' } })
   const kept = workReader(() => root)({ work: status({ closing }), waiting: { branches: layersAbove, yours: [] } })
   assert.deepEqual(cards(kept).map(({ item }) => item), [above, top])
-  updateItem(root, slug, bottom, { mergeWhenFresh: null })
+  updateItem(root, slug, bottom, { refreshForReview: null })
 
   // With nothing said of what is being done to it, the card still says why it has no merge.
   const unsaid = workReader(() => root)({ work: status(), waiting: { branches: layersAbove, yours: [] } })
   assert.equal(cards(unsaid)[0]!.reason, 'hobkin is not offering it to merge right now.')
 })
 
-test('what the user said yes to that is still being brought up to date is listed until it merges', (t) => {
+test('updates for review stay visible while a worker or the main agent owns them', (t) => {
   const { root, slug } = homeWithProject(t)
   const { fromIssue, byHand } = fileBoth(root, slug)
   const said = '2026-11-12T23:11:00.000Z'
-  updateItem(root, slug, fromIssue, { workNote: 'Bring this branch up to date.', mergeWhenFresh: { at: said, read: 'none', readMs: 0 } })
+  updateItem(root, slug, fromIssue, { workNote: 'Bring this branch up to date.', refreshForReview: { at: said } })
   const { id: reviewed } = fileItem(root, slug, { key: 'reviewed', kind: 'fix', title: 'Fix the cart total', brief: 'Fix it.' })
   const closing = [
     { slug, project: 'web', item: fromIssue, title: `Work ${fromIssue}`, branch: `hobkin/${fromIssue}-work`, doing: 'working on your note' },
-    // Work mode was off, so the main agent's session does the refresh and the merge.
-    { slug, project: 'web', item: byHand, title: `Work ${byHand}`, branch: `hobkin/${byHand}-work`, doing: 'refreshing it, then merging it' },
+    // Work mode was off, so the main agent's session does the update.
+    { slug, project: 'web', item: byHand, title: `Work ${byHand}`, branch: `hobkin/${byHand}-work`, doing: 'refreshing it for review' },
     // A review the user asked for is not a yes to merge.
     { slug, project: 'web', item: reviewed, title: 'Fix the cart total', branch: `hobkin/${reviewed}-work`, doing: 'reviewing it' },
   ]

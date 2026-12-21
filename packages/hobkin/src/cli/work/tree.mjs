@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -355,6 +356,35 @@ async function inProgress(repo) {
   return paths.some(path => existsSync(path));
 }
 
+/**
+ * Run once at handoff, not when drawing a row. Inspect only the checkout that holds the proposed branch:
+ * a different agent or the user can be editing the destination. No checkout means only the commit can be offered.
+ */
+export async function reviewBranchGap(repo, branch, head) {
+  if (!head) return 'The review needs a local branch with a committed change. Check the branch and finish the commit first.';
+  const ref = `refs/heads/${branch}`;
+  try {
+    const record = await git(repo, 'for-each-ref', '--format=%(objectname)%00%(worktreepath)%00%(refname)', '--', ref);
+    const [tip, holder, name] = record.split('\0');
+    if (name !== ref || head !== tip) return 'The branch moved before handoff. Check the latest commit and report it again.';
+    if (!holder) return null;
+    const [busy, status] = await Promise.all([
+      inProgress(holder),
+      git(holder, '--no-optional-locks', 'status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', '--ignore-submodules=none'),
+    ]);
+    const rows = status.split('\0');
+    if (busy || !rows.includes(`# branch.oid ${head}`) || !rows.includes(`# branch.head ${branch}`)) {
+      return 'The checkout changed or has a Git operation in progress. Finish it and verify the branch before review.';
+    }
+    if (rows.some(row => row && !row.startsWith('# '))) {
+      return 'The review branch still has uncommitted changes. Commit only this item’s files, rerun its checks on that commit and report again. Leave unrelated edits intact.';
+    }
+    return null;
+  } catch {
+    return 'Git could not verify the review checkout. Check its branch and working files before reporting it again.';
+  }
+}
+
 async function checkFolder(repo, { branch } = {}) {
   const current = await currentBranch(repo);
   if (branch && current === branch) return { refused: null, current, base: null };
@@ -443,6 +473,51 @@ async function mergeCommit({ repo, tip, head, message }) {
  */
 export const mergeCandidate = async ({ repo, tip, head, message }) => (await isMerged(repo, tip, head) ? head : mergeCommit({ repo, tip, head, message }));
 
+/**
+ * What would prevent Git from moving a checked-out destination to the proposed tree? Use Git's own
+ * two-tree checkout rules, not a blanket ban on dirty repos. No index, ref or working file is written.
+ * The alternative keeps *all* edits in place on a new local branch. Never offer to switch another tree.
+ */
+export async function localEditsPlan(repo, base, tip, head, target, knownHolder) {
+  const holder = knownHolder === undefined ? await worktreeOn(repo, base) : knownHolder;
+  if (!holder) return null;
+  try {
+    await git(holder, 'read-tree', '--dry-run', '-m', '-u', 'HEAD', target);
+    return null;
+  } catch (error) {
+    if (!/not uptodate|would be overwritten|would be removed|not up.to.date|would be lost/i.test(error.stderr ?? '')) throw error;
+  }
+  if (realPlace(holder) !== realPlace(repo) || await inProgress(holder)) {
+    throw Error(`Local changes block ${base} in another checkout or an unfinished Git operation. Resolve those edits there, then check again.`);
+  }
+  const status = await git(holder, '--no-optional-locks', 'status', '--branch', '--porcelain=v2', '-z', '--untracked-files=all');
+  const rows = status.split('\0');
+  const local = rows[0]?.match(/^# branch\.oid ([0-9a-f]{40,64})$/)?.[1];
+  if (!local || !rows.includes(`# branch.head ${base}`) || rows.some(row => row.startsWith('u '))) {
+    throw Error('The destination checkout changed or has unresolved conflicts. Check it again.');
+  }
+  const stem = `local-edits/${local.slice(0, 8)}-before-${head.slice(0, 8)}`;
+  const names = new Set((await git(repo, 'for-each-ref', '--format=%(refname:strip=2)', 'refs/heads/local-edits')).split('\n'));
+  let branch = stem;
+  for (let n = 2; names.has(branch); n++) branch = `${stem}-${n}`;
+  // Pin the checkout, destination, candidate and list of affected paths without storing the user's files.
+  const key = createHash('sha256').update(JSON.stringify([realPlace(holder), base, local, tip, head, status])).digest('hex');
+  return { branch, key };
+}
+
+async function keepLocalEdits({ repo, holder, base, head, tip, target, keepEdits }) {
+  const plan = await localEditsPlan(repo, base, tip, head, target, holder);
+  if (!plan || plan.branch !== keepEdits.branch || plan.key !== keepEdits.key) {
+    throw Error('The local edits or branch changed. Check the merge again before keeping the edits.');
+  }
+  // No start point: stay on the very same commit with the same index and working files. Never stash,
+  // stage, reset, force, or repurpose an existing branch. Even a later compare-and-swap failure keeps them.
+  await git(holder, 'switch', '--quiet', '--no-track', '--no-overwrite-ignore', '-c', plan.branch);
+  if (await currentBranch(holder) !== plan.branch || await worktreeOn(repo, base) || await git(repo, 'rev-parse', `refs/heads/${base}`) !== await git(holder, 'rev-parse', 'HEAD')) {
+    throw Error(`The checkout changed after creating ${plan.branch}. Your edits stay in place. Check ${base} before retrying.`);
+  }
+}
+
 const movedRef = error => /cannot lock ref|but expected|not possible to fast-forward/i.test(`${error.stderr ?? ''} ${error.message ?? ''}`);
 
 /**
@@ -452,7 +527,7 @@ const movedRef = error => /cannot lock ref|but expected|not possible to fast-for
  * this tip, landed as it is, so what was checked is what lands. When no worktree holds `base`, `update-ref` compare-and-swaps against the
  * observed local ref OID so concurrent commits on an unheld default branch are never clobbered.
  */
-export async function landBranch({ repo, base, branch, tip, message, expectedHead = null, expectedBase = null, checked = null }) {
+export async function landBranch({ repo, base, branch, tip, message, expectedHead = null, expectedBase = null, checked = null, keepEdits = null }) {
   const head = await git(repo, 'rev-parse', '--verify', `refs/heads/${branch}`);
   if (expectedHead && head !== expectedHead) throw Error('The branch moved since it was offered, so nothing merged.');
   const localBase = await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${base}`);
@@ -462,10 +537,15 @@ export async function landBranch({ repo, base, branch, tip, message, expectedHea
   const target = checked ?? await mergeCandidate({ repo, tip, head, message });
   if (localBase && !await isMerged(repo, localBase, target)) throw Error(`${base} moved since it was read, so nothing merged.`);
   const holder = await worktreeOn(repo, base);
+  if (keepEdits) {
+    if (!expectedHead || !localBase || !holder || checked) throw Error('The local merge changed. Check it again.');
+    await keepLocalEdits({ repo, holder, base, head, tip, target, keepEdits });
+  }
   try {
-    if (holder) await git(holder, 'merge', '--quiet', '--ff-only', '--no-overwrite-ignore', target);
+    if (holder && !keepEdits) await git(holder, 'merge', '--quiet', '--ff-only', '--no-overwrite-ignore', target);
     else await git(repo, 'update-ref', `refs/heads/${base}`, target, localBase || '0'.repeat(target.length));
   } catch (error) {
+    if (keepEdits) throw Error(`Your edits are still in the checkout on ${keepEdits.branch}, but ${base} did not advance. Check the merge again.`);
     if (movedRef(error)) throw Error(`${base} moved since it was read, so nothing merged.`);
     throw error;
   }

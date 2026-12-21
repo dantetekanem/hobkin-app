@@ -882,6 +882,8 @@ interface TalkProps {
   id: string
   /** A visible agent composer, alone or in a grid, can start dictation. */
   showDictation?: boolean
+  /** The review pane owns Escape for navigation, rather than the generic double-Escape turn stop. */
+  escapeReturnsToReview?: boolean
   split: boolean
   /** What the user sent from the page, and the message on its way now: what waits for the turn in flight shows above the box. */
   sent: readonly SentNote[]
@@ -892,7 +894,7 @@ interface TalkProps {
   onTakenBack: (noteIds: readonly string[]) => void
 }
 
-function Talk({ id, showDictation, split, sent, sending, onSending, onSent, onTakenBack }: TalkProps) {
+function Talk({ id, showDictation, escapeReturnsToReview, split, sent, sending, onSending, onSent, onTakenBack }: TalkProps) {
   const { hobkin, state, connected, fresh } = useHobkin(id)
   const home = useHost((host) => host.home)
   const unconfirmed = useConfirmation(home, id)
@@ -961,6 +963,7 @@ function Talk({ id, showDictation, split, sent, sending, onSending, onSent, onTa
   }, [sent, sending, hobkin])
   const controls = useTalkControls(talkAgent, {
     canSend,
+    escapeStopsTurn: !escapeReturnsToReview,
     empty: !audio.ready && !audioBusy && !text && images.attachments.length === 0 && screenCaptures.length === 0,
     queued: rows.length > 0,
     send: (words, queue) => void send(words, queue),
@@ -1262,6 +1265,7 @@ export function HobkinBeside({ id, voiceSeat }: { id: string; voiceSeat?: RefCal
       <Talk
         id={id}
         split
+        escapeReturnsToReview
         sent={notes.sent[id] ?? NO_NOTES}
         sending={notes.sending[id] ?? null}
         onSending={(note) => notes.sendingTo(id, note)}

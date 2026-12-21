@@ -214,6 +214,7 @@ import { hostReviews, refreshFacts, reviewHandlers, stackFacts, toPrepare } from
 import { refreshHandlers } from './review/refresh-code.ts'
 import { discussHandlers, reviewAgentOf } from './review/discuss.ts'
 import { descriptionHandlers, ghTokenOf } from './review/description.ts'
+import { conflictRequest } from '#shared/review/conflict.ts'
 import { takeAgentRequests, type AgentRequestsSeat } from './review/agent-requests.ts'
 import { stackService } from './review/stack.ts'
 import { reviewVerdictHttp } from './review/verdict-operator.ts'
@@ -419,6 +420,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   const onAgentRequestFailure = () => broadcast({ type: 'agent-request-failed' })
   // The integrations the host runs, loaded below once what they read is there. Until then there are none.
   let integrationHost: IntegrationHost | null = null
+  const knownPulls = () => integrationHost?.pulls() ?? null
   let voiceBridge: VoiceBridge | null = null
   let syncRemoteOwner: (()=>void) | undefined
   let lastWatchedWork: unknown = undefined
@@ -432,8 +434,8 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     windows.publish(now)
     // The runs' tool calls are in their feeds, which move with the snapshot.
     if (integrationHost?.hearsToolCalls()) toolCalls.activity(jobActivityOf(owner.snapshot))
-    // Observe finished work; only YOLO candidates and opted-in pull requests enter the review queue.
-    const pulls = integrationHost?.pulls() ?? null
+    // Observe finished work; only YOLO candidates and opted-in pull requests enter automatic preparation.
+    const pulls = knownPulls()
     if (!watchedOnce || now.work !== lastWatchedWork || pulls !== lastWatchedPulls) {
       watchedOnce = true
       lastWatchedWork = now.work
@@ -485,7 +487,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   // What hobkin's own agent asks of the reviews takes its turn in a repository's line and counts toward the day's
   // number, as the background does: only the window's ask is the user's (`058-review-turns-and-ratings`).
   const client = createClientTool({
-    run: (name, args) => runCommand({ ...handlers, ...reviewHandlers(reviews, 'hobkin'), ...integrationHost?.handlers() }, name, args, integrationHost?.hooks('hobkin'), log),
+    run: (name, args) => runCommand({ ...handlers, ...reviewHandlers(reviews, 'hobkin', knownPulls), ...integrationHost?.handlers() }, name, args, integrationHost?.hooks('hobkin'), log),
   })
 
   // Load optional styling before any owner startup; canonical data comes from root admission.
@@ -913,7 +915,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
   const serveUiDrive = uiDriveHttp(token, uiDrive, undefined, catalogReader({
     capture: workExecution, reviews, skills,
     work: () => owner.snapshot ? workOf(owner.snapshot) : null,
-    pulls: () => integrationHost?.pulls() ?? null,
+    pulls: knownPulls,
   }))
   const serveWorkInspect = workInspectHttp(token, workExecution)
   const speech = new HostSpeechHold()
@@ -1880,7 +1882,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     // The templates the Routines screen offers, hobkin's and the user's own, read as setup reads them.
     ...routineTemplateHandlers({ root: () => owner.app?.runtime.directory ?? resolveDataRoot(root) }),
     // Change Review: prepared reviews, the reviewer's notes, and verdicts (005, 009).
-    ...reviewHandlers(reviews),
+    ...reviewHandlers(reviews, 'window', knownPulls),
     // Make it a stack: one max-tier agent splits the change, started the way hobkin.start starts one.
     ...stacks.handlers,
     // Code stale, refresh: one agent on the mid tier (ordinary coding work, spec 017) brings the branch up to date, started the same way.
@@ -2784,6 +2786,11 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     home: () => owner.app?.runtime.directory ?? null,
     turnOf: (token) => owner.app?.hobkins?.turnOf?.(token) ?? null,
     agentOf: (review) => reviewAgentOf(root, review),
+    updateOffer: id => {
+      const { review, status } = reviews.get(id)
+      return conflictRequest(status, review.change.base)
+    },
+    update: async (id, recovery) => handlers['review.discuss']!({ id, recovery }),
     currentHead: async (id) => {
       await reviews.lookAgain(id)
       const { review, status } = reviews.get(id)
@@ -2797,7 +2804,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       broadcast({ ...message, ...(mergeWaiting ? { mergeWaiting: true } : {}) })
     },
     confirm: async (question, from) => (await questions.ask({ question: 'Confirm review action?', tldr: question, from, choices: [{ label: 'Cancel', value: 'cancel' }, { label: 'Confirm', value: 'confirm' }], other: false, waitMs: 60000 })) === 'confirm',
-    run: (command, args) => runCommand(reviewHandlers(reviews, 'hobkin'), command, args, integrationHost?.hooks('hobkin'), log),
+    run: (command, args) => runCommand(reviewHandlers(reviews, 'hobkin', knownPulls), command, args, integrationHost?.hooks('hobkin'), log),
   }
   const reviewAsks = setInterval(() => void takeAgentRequests(agentAsks), 500)
   reviewAsks.unref()

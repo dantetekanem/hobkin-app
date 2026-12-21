@@ -13,6 +13,8 @@ import { agentTalk, CONTINUE_WORDS, currentTurnStillMatches, currentTurnTarget, 
 export interface TalkBox {
   /** The draft can go: words or images, every image held, nothing else under way. */
   canSend: boolean
+  /** False when Escape is a view navigation key, as in the review discussion pane. */
+  escapeStopsTurn?: boolean
   /** The box holds no words and no images. */
   empty: boolean
   /** Something the user sent waits for the turn in flight. */
@@ -116,7 +118,7 @@ export function useTalkControls(agent: TalkAgent, box: TalkBox): TalkControls {
     if (event.nativeEvent.isComposing || event.defaultPrevented) return false
     const bare = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
 
-    if (event.key === 'Escape' && bare && turn !== null) {
+    if (event.key === 'Escape' && bare && turn !== null && box.escapeStopsTurn !== false) {
       // One Escape never stops: the first asks, and a second soon after stops the turn the first was pressed during.
       const pressed = stopKey(armedSince, Date.now())
       if (pressed.stop) stop()

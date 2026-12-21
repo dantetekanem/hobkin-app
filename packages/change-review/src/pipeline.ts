@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join, resolve } from 'node:path'
 import { deployAnswer, type DeployAnswer } from './answer.ts'
 import { blindActions, runBlindCheck } from './blind.ts'
+import { independentRequest, reviewSuggestions } from './suggestions.ts'
 import { DEFAULT_CONFIG, entryKindOf, isLifecycleTestPath, isNotRequestPath, rx, type ReviewConfig } from './config.ts'
 import { changesCode, curate, type Layout, NOT_MAPPED, standsAloneIn } from './curate.ts'
 import { evaluateProofDecision, type ProofDecision } from './decision.ts'
@@ -91,6 +92,8 @@ export interface ReviewChangeOptions {
   description?: ChangeDescription
   /** The Reviewer, which reviews and reorganizes the map, and the blind check. Null or absent: floors only, and a story from the facts. */
   model?: ModelRunner | null
+  /** One fresh, tool-free, facts-only second opinion. Drafts are independent of the deployment decision. */
+  independent?: boolean
   /** The host opts in only for its own change targets, never pull requests. */
   verifyCoverage?: boolean
   /** Allow offline, lockfile-frozen Ruby setup in the host's isolated review checkout only. */
@@ -1156,6 +1159,7 @@ export async function changeReview(options: ReviewChangeOptions): Promise<Review
   tracker.start('risk-floor', nodes.length, `risk-floor: rating ${nodes.length} changed parts from what the tests showed`)
   const before = structuredClone(nodes)
   let events: RiskEvent[] = []
+  let independentAnswer: string | null = null
   let applied = applyRiskEvents(before, events)
   tracker.end('risk-floor')
 
@@ -1237,7 +1241,16 @@ export async function changeReview(options: ReviewChangeOptions): Promise<Review
     const request = reviewRequest({ source, hostedChecks, ratingEvidence, triage, title: meta.description.title, projectChecks, ...described, files: meta.files, diffs, onlyUnread, nodes: applied.nodes, units: units.units, code, context, modelChecks, ...(propertyChecks.length ? { propertyChecks } : {}), ...(zones?.length ? { zones } : {}), ...(options.monitoring?.length ? { monitoring: options.monitoring } : {}), ...(large ? { large } : {}), ...(scouts ? { scouts } : {}) })
     problems.push(...request.cut.map((cut) => `Left out of what the Reviewer read: ${cut}`))
     const kindAdvice = proofOnly ? '\nThe separate committed coverage verification accepted this proof-only change. Classify it as state-machine, not feature or unclear; assess all scores, safety and missing proof independently.' : ''
-    const asked = await attempt(() => model({ pass: 'review', system: request.system + kindAdvice, prompt: request.prompt, signal }))
+    // Separate, empty sessions. Neither reviewer reads the other's answer. A failed second opinion is not a failed assessment.
+    const draftAdvice = options.independent ? '\nFor demonstrated mid/high regressions, include a concise trigger and impact in evidence, a concrete fix in suggest, and a whole changed line as one change witness in grounding.trace. Never invent an event to offer a suggestion.' : ''
+    const [asked, opinion] = await Promise.all([
+      attempt(() => model({ pass: 'review', system: request.system + kindAdvice + draftAdvice, prompt: request.prompt, signal })),
+      options.independent && diffs.some(file => file.hunks.length)
+        ? attempt(() => model({ pass: 'review', ...independentRequest(graphOf(nodes), diffs), signal }))
+        : null,
+    ])
+    if (opinion && 'value' in opinion) independentAnswer = opinion.value
+    if (opinion && 'failed' in opinion) problems.push('The independent review could not run. No second opinion is available.')
     // A call the signal stopped is the review stopping, not the model failing.
     halt('risk-model')
     const text = 'value' in asked ? asked.value : null
@@ -1406,6 +1419,11 @@ export async function changeReview(options: ReviewChangeOptions): Promise<Review
   if (completeReview && needs?.kind === 'state-machine' && !needs.missing && !notRated && proofCoverage) needs = { ...needs, proofCoverage }
   problems.push(...dropped.map((problem) => `From the Reviewer: ${problem}`))
   const graph = graphOf(applied.nodes)
+  if (options.independent && model) {
+    const rejected = new Set(applied.rejected.map(({ event }) => event))
+    const drafts = reviewSuggestions(graph, diffs, independentAnswer, events.filter(event => !rejected.has(event)))
+    if (drafts.length) graph.suggestions = drafts
+  }
   save('graph.json', graph)
   if (applied.rejected.length) save('rejected-events.json', applied.rejected)
   if (askedForRatings) {

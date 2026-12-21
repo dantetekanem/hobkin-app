@@ -62,24 +62,20 @@ afterEach(() => {
   page.listeners.clear()
 })
 
-test('Work comes back from a review opened on AI Reviews on that tab, with what it kept', () => {
-  useView.setState({ screen: 'work', trail: [], openReview: null })
-  useProjectChoice.getState().choose(null)
-  useWorkTab.getState().choose('reviews')
-  // What Work's page reads of itself as the user leaves it.
-  const release = keepPart('work', 'page', { read: () => ({ focus: '[data-review-id="change:storefront:12"]', scroll: 420 }) })
+test('Change Review restores its own focused row and scroll independently of Work', () => {
+  useView.setState({ screen: 'reviews', trail: [], openReview: null })
+  const keep = { focus: '[data-review-id="change:storefront:12"]', scroll: 420 }
+  const release = keepPart('reviews', 'page', { read: () => keep })
   view().openReviewFor('change:storefront:12')
   release()
-  assert.deepEqual(view().trail, [{ screen: 'work', keep: { tab: 'reviews', focus: '[data-review-id="change:storefront:12"]', scroll: 420 } }])
-
-  // Something chose Work's other tab while the review showed.
-  useWorkTab.getState().choose('work')
+  assert.deepEqual(view().trail, [{ screen: 'reviews', keep }])
+  useWorkTab.getState().choose('numbers')
   view().leave()
-  assert.equal(view().screen, 'work')
+  assert.equal(view().screen, 'reviews')
   assert.equal(view().screenMotion.resumed, true, 'returning below the top skips the entrance')
-  assert.equal(useWorkTab.getState().tab, 'reviews', 'the tab is chosen again before Work draws')
-  assert.deepEqual(takeArrival('work'), { tab: 'reviews', focus: '[data-review-id="change:storefront:12"]', scroll: 420 }, 'the page is given the rest as it arrives')
-  assert.equal(takeArrival('work'), null, 'once')
+  assert.equal(useWorkTab.getState().tab, 'numbers')
+  assert.deepEqual(takeArrival('reviews'), keep)
+  assert.equal(takeArrival('reviews'), null, 'once')
   view().openScreen('yolo')
   assert.ok(!view().screenMotion.resumed, 'a fresh destination still animates')
   view().back()
@@ -107,7 +103,7 @@ test("Work comes back from a project opened from a chart's list on Numbers with 
 
 test('only a way back gives a page what it kept; opening it again starts it as it always has', () => {
   useView.setState({ screen: 'work', trail: [] })
-  useWorkTab.getState().choose('reviews')
+  useWorkTab.getState().choose('numbers')
   view().openScreen('yolo')
   useWorkTab.getState().choose('work')
   view().openScreen('work')
@@ -120,10 +116,10 @@ test('the row in focus is named by what it is, not by where it sits', () => {
   const root = piece({})
   const card = piece({ 'data-review-id': 'pr:o/r/12' }, root)
   const inside = piece({}, card)
-  const tab = piece({ id: 'work-tab-reviews' }, root)
+  const tab = piece({ id: 'work-tab-numbers' }, root)
   const odd = piece({ 'data-change': 'a"b' }, root)
   assert.equal(rowKeyOf(inside, root), '[data-review-id="pr:o/r/12"]', 'from a part inside its row')
-  assert.equal(rowKeyOf(tab, root), '[id="work-tab-reviews"]')
+  assert.equal(rowKeyOf(tab, root), '[id="work-tab-numbers"]')
   assert.equal(rowKeyOf(odd, root), '[data-change="a\\"b"]')
   assert.equal(rowKeyOf(root, root), undefined, 'the page itself names no row')
   assert.equal(rowKeyOf(null, root), undefined)
@@ -244,7 +240,7 @@ test('Work restores both its tab and project filter when returning along the tra
   assert.equal(view().screen, 'project')
   assert.deepEqual(view().trail, [{ screen: 'work', keep: { tab: 'work', project: 'storefront' } }])
 
-  useWorkTab.getState().choose('reviews')
+  useWorkTab.getState().choose('numbers')
   useProjectChoice.getState().choose(null)
   view().back()
   assert.equal(view().screen, 'work')

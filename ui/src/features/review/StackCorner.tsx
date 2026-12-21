@@ -4,6 +4,7 @@ import type { Review } from '#shared/review/types.ts'
 import { Kbd } from '@/components/ui/kbd.tsx'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip.tsx'
 import { cn } from '@/lib/utils.ts'
+import { ownsReview } from './verdict.ts'
 import { refreshCodeButton } from './refresh-code.ts'
 import { stackButton } from './stack-start.ts'
 import { useRefreshCode } from './use-refresh-code.ts'
@@ -20,8 +21,10 @@ export function StackCorner({ review, preparation, live, action }: { review: Rev
   const merged = preparation?.landing?.state === 'merged'
   const button = stackButton({ merged, busy, lines: review.change.additions + review.change.deletions })
   const code = useRefreshCode(review.id, live)
-  // Conflict recovery lives beside the conflict. The older shortcut starts a merge-only agent.
-  const stale = refreshCodeButton({ merged, busy: code.busy, code: preparation?.code?.conflict ? undefined : preparation?.code })
+  // Owned updates use the review's durable agent and separate confirmation in Checks and Review actions.
+  // The older shortcut can only prepare local advice for someone else's pull request.
+  const advise = preparation && !preparation.stale && !ownsReview(review.id, preparation.owner) && !preparation.code?.conflict
+  const stale = refreshCodeButton({ merged, busy: code.busy, code: advise ? preparation.code : undefined })
   return (
     <>
       {error || code.error ? (

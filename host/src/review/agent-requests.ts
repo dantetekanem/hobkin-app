@@ -5,6 +5,7 @@ import { REVIEW_REQUESTS } from 'hobkin/src/cli/review-command.mjs'
 import { reviewIdOf, targetOfReviewId } from '#shared/review/ids.ts'
 import type { ReviewActionMessage } from '#shared/protocol/messages.ts'
 import type { Verdict } from '#shared/review/verdict.ts'
+import type { ConflictRequest } from '#shared/review/conflict.ts'
 import type { VerdictPreview } from '#shared/review/status.ts'
 import type { CommandOutcome } from '../commands.ts'
 
@@ -26,6 +27,9 @@ export interface AgentRequestsSeat {
   currentHead: (review: string) => Promise<string | null>
   /** Asks the user, not the agent, to approve the host's exact preview. */
   confirm: (text: string, from: string) => Promise<boolean>
+  /** Only the host can offer an update, separately confirmed by the user and rechecked by the discussion handler. */
+  updateOffer?: (review: string) => ConflictRequest | null
+  update?: (review: string, recovery: ConflictRequest) => Promise<{ sent: boolean }>
   /** Reports the successful result to open review windows. */
   landed?: (message: ReviewActionMessage) => void
   /** Runs a review command as hobkin's client tool does, its arguments checked against the registry first. */
@@ -76,14 +80,24 @@ export async function answerAgentRequest(seat: AgentRequestsSeat, request: unkno
     if (typeof head !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head) || typeof verdict !== 'string' || !['approve', 'approve-merge', 'request-changes', 'comment', 'discard', 'discard-branch', 'remove-review'].includes(verdict) || Object.keys(action).some((key) => !['id', 'head', 'verdict'].includes(key))) {
       return refused('Nothing was done: review.action needs id, the full reviewed head, and verdict. It takes no agent-written summary or confirmation.')
     }
-    if (await seat.currentHead(review) !== head || !current()) return refused('Nothing was done: this review or turn is no longer current. Refresh and look again.')
+    if (await seat.currentHead(review) !== head || !current()) return refused('Nothing was done: this review or turn is no longer current. Request a fresh review with hobkin review again, then ask for approval on the new commit.')
     // Exact: the host holds the preview and the verdict to this commit alone, read fresh where the change lives, and a
     // merge goes to its code host carrying it, so a commit pushed after the review can never land on this yes.
     const pinned = { id: review, head, verdict, summary: '', exact: true }
     let preview: VerdictPreview | null = null
     if (verdict !== 'remove-review') {
       const result = await seat.run('review.preview', pinned)
-      if (!result.ok) return refused(result.error.message)
+      if (!result.ok) {
+        const offer = verdict === 'approve-merge' && current() ? seat.updateOffer?.(review) : null
+        if (!offer || offer.head !== head || offer.forcePush || !seat.update) return refused(result.error.message)
+        const destination = offer.pull ? `Push a history-preserving update to ${offer.pull}. No force push.` : 'Keep the update local. Nothing will be pushed.'
+        const question = `${review} at ${head}\n\n${result.error.message}\n\nInstead, rebase onto ${offer.base}, resolve conflicts and run checks? ${destination} Request a new review. Merging requires a new approval.`
+        if (await seat.currentHead(review) !== head || !current()) return refused('The review changed. No update was requested.')
+        if (!await seat.confirm(question, turn.title)) return refused('The user did not confirm an update. Nothing was merged.')
+        if (!current() || await seat.currentHead(review) !== head || !current()) return refused('The review changed during confirmation. No update was requested.')
+        const { sent } = await seat.update(review, offer)
+        return { ok: true, value: { updated: false, sent, message: `Update ${sent ? 'requested' : 'already requested'}, not merged. Review and approve the result separately.` } }
+      }
       preview = result.value as VerdictPreview
       if (preview.verdict !== verdict) return refused('Nothing was done: the host previewed a different verdict.')
     }
@@ -91,7 +105,7 @@ export async function answerAgentRequest(seat: AgentRequestsSeat, request: unkno
     if (!current() || await seat.currentHead(review) !== head || !current()) return refused('Nothing was done: this review or turn is no longer current.')
     if (!await seat.confirm(`${review} at ${head}\n\n${text}`, turn.title)) return refused('Nothing was done: the user did not confirm the action.')
     if (!current() || await seat.currentHead(review) !== head || !current()) return refused('Nothing was done: this review or turn changed during confirmation.')
-    const result = preview ? await seat.run('review.verdict', { ...pinned, confirm: preview.confirm }) : await seat.run('review.remove', { id: review })
+    const result = preview ? await seat.run('review.verdict', { ...pinned, confirm: preview.confirm, ...(preview.keepEditsOn ? { keepEditsOn: preview.keepEditsOn } : {}) }) : await seat.run('review.remove', { id: review })
     if (!result.ok) return refused(result.error.message)
     const target = targetOfReviewId(review)
     seat.landed?.({ type: 'review-action', id: target ? reviewIdOf(target) : review, head, verdict: verdict === 'remove-review' ? 'discard' : verdict as Verdict, message: preview ? (result.value as { message: string }).message : 'Removed the review.' })

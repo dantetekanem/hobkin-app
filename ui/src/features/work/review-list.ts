@@ -12,6 +12,8 @@ import { sortStory, type StackOf } from './review-story.ts'
 /** What a row says in the place where its grades go, when it has none: its state, in the same words on every row. */
 export function stateWords(state: RowState): string {
   switch (state.kind) {
+    case 'requested':
+      return 'Requested'
     case 'reviewing':
       return state.percent != null ? `Reviewing · ${state.percent}%` : 'Reviewing'
     case 'waits':

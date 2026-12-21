@@ -105,7 +105,8 @@ export function isUiDriveWorkView(v) {
   if (!shape(v, ['screen', 'revision', 'visible', 'focus', 'overlay', 'selection', 'overlayStack', 'work'], ['selectedEntity'])
       || v.visible !== true || !Number.isSafeInteger(v.revision) || v.revision < 0 || v.focus !== null || !isWorkReceipt(v.work)) return false;
   const entity = v.work.follow && v.work.project ? { kind:'project', id:v.work.project } : v.work.part === 'proof' ? {kind:'proof',id:v.work.run} : null;
-  if (entity ? v.screen !== entity.kind || v.selection !== entity.id || !shape(v.selectedEntity,['kind','id']) || v.selectedEntity.kind !== entity.kind || v.selectedEntity.id !== entity.id : v.screen !== 'work' || v.selection !== null || own(v,'selectedEntity')) return false;
+  const destination = v.work.tab === 'reviews' || v.work.follow && v.work.chart === 'ai-reviews' ? 'reviews' : 'work';
+  if (entity ? v.screen !== entity.kind || v.selection !== entity.id || !shape(v.selectedEntity,['kind','id']) || v.selectedEntity.kind !== entity.kind || v.selectedEntity.id !== entity.id : v.screen !== destination || v.selection !== null || own(v,'selectedEntity')) return false;
   const overlay = workOverlay(v.work.section, v.work);
   return v.overlay === overlay && Array.isArray(v.overlayStack) && (overlay === null ? v.overlayStack.length === 0 : v.overlayStack.length === 1 && v.overlayStack[0] === overlay);
 }

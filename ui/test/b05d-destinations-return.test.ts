@@ -278,7 +278,7 @@ test('B05d exact destinations, breadcrumb jumps, focus, editor guards, and Model
 
   // PF-01 (Models origin) + UI-05 (editor guard, multi-stop trail, breadcrumb jump restoring Work tab + project filter)
   await ok('open', 'work')
-  useWorkTab.getState().choose('reviews')
+  useWorkTab.getState().choose('numbers')
   useProjectChoice.getState().choose(harbor)
   const modelsOpen = await ok('open', 'project', harbor, '--section', 'models')
   assert.equal(modelsOpen.view.screen, 'project')
@@ -313,7 +313,7 @@ test('B05d exact destinations, breadcrumb jumps, focus, editor guards, and Model
   const jumped = await ok('ui', 'trail', '0')
   assert.equal(jumped.view.screen, 'work')
   assert.equal(jumped.view.effect, 'back')
-  assert.equal(useWorkTab.getState().tab, 'reviews')
+  assert.equal(useWorkTab.getState().tab, 'numbers')
   assert.equal(useProjectChoice.getState().slug, harbor)
 
   // PF-01 (activity proof origin + return) + UI-05 (focus agent)

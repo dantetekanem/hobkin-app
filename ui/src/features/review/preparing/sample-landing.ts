@@ -8,34 +8,20 @@ import type { VerdictCommands } from '../verdict.ts'
 
 /**
  * A made-up host for the sample finished change, so a window shows how a finished change lands, with nothing sent
- * anywhere (spec 032). Approve and merge conflicts with main: an agent brings it up to date for a few seconds, its
- * branch moving as it does, and then it is merged. It stays merged while the window is open, so opening it again
- * shows a change that is merged already, until the window reloads. The review, its files and its change review are
- * the sample source's.
+ * anywhere (spec 032). A clean merge keeps the reviewed head, even when reopened.
  */
 
 /** The sample finished change: the review every sample card of the Work screen opens. */
 export const SAMPLE_CHANGE = 'sample'
-/** How long the made-up agent takes to bring it up to date, in milliseconds. */
-export const SAMPLE_REFRESH_MS = 6000
 const INTO = 'main'
-/** The commit the made-up agent brings it up to date as, which is the one it merges as. */
-const REFRESHED = 'e44106a7c2f94d1b8a3e6c05d9b27f4a81c3e6d0'
 const PREPARED_AT = '2026-11-12T16:00:00.000Z'
 /** What a preview answers for the second click. A sample sends nothing, so it checks nothing. */
 const CONFIRM = '0'.repeat(64)
 const NOTHING_SENT = 'Sample: nothing is sent from here.'
-const REFRESHING = `An agent is bringing it up to date with ${INTO}, and hobkin merges it once that run ends well.`
-const MERGED = `Merged into ${INTO} at ${REFRESHED.slice(0, 7)}.`
-const ALREADY_MERGED = `Already merged into ${INTO} at ${REFRESHED.slice(0, 7)}.`
-
 interface Sample {
-  /** When Approve and merge was confirmed (ms), or null before. */
-  yes: number | null
+  landing: ReviewLanding | null
   notes: ReviewNotes
 }
-
-const iso = (ms: number) => new Date(ms).toISOString()
 
 /** The sample finished change's host, one for the window. `clock` is in milliseconds; tests pass their own. */
 export function sampleLandings(clock: () => number = Date.now) {
@@ -43,28 +29,19 @@ export function sampleLandings(clock: () => number = Date.now) {
   const sampleOf = (id: string): Sample => {
     const known = samples.get(id)
     if (known) return known
-    const sample: Sample = { yes: null, notes: { entries: [], draft: null } }
+    const sample: Sample = { landing: null, notes: { entries: [], draft: null } }
     samples.set(id, sample)
     return sample
   }
-  const landingOf = ({ yes }: Sample): ReviewLanding | null => {
-    if (yes == null) return null
-    if (clock() - yes < SAMPLE_REFRESH_MS) {
-      return { state: 'refreshing', at: iso(yes), into: INTO, message: REFRESHING }
-    }
-    return { state: 'merged', sha: REFRESHED, at: iso(yes + SAMPLE_REFRESH_MS), into: INTO, message: MERGED }
-  }
-
   /** The commands for one sample review. `windowNotes` reads the notes the window keeps for it, which are the window's own. */
   return (id: string, source: ReviewSource, windowNotes?: (review: Review) => ReviewNotes): ReviewCommands & VerdictCommands => {
     const statusOf = async (): Promise<ReviewStatus> => {
       const { change } = await source.getReview(id)
-      const landing = landingOf(sampleOf(id))
+      const { landing } = sampleOf(id)
       return {
         ...IDLE_STATUS(id),
         state: 'ready',
-        // The made-up agent moves the branch as it brings it up to date, as a real one does.
-        head: landing ? REFRESHED : change.head,
+        head: change.head,
         preparedAt: PREPARED_AT,
         // The review's own ratings at the commit it was built for, and hobkin's own scored run's.
         needs: [sampleChangeNeeds(change.head)],
@@ -73,12 +50,11 @@ export function sampleLandings(clock: () => number = Date.now) {
       }
     }
     const previewOf = (verdict: Verdict, head: string): VerdictPreview => {
-      const landing = landingOf(sampleOf(id))
-      if (landing?.state === 'merged') return { verdict, lines: [ALREADY_MERGED], confirm: CONFIRM }
+      const { landing } = sampleOf(id)
+      if (landing) return { verdict, lines: [landing.message!], confirm: CONFIRM }
       if (verdict !== 'approve-merge') return { verdict, lines: [NOTHING_SENT], confirm: CONFIRM }
-      if (landing) return { verdict, lines: [REFRESHING], confirm: CONFIRM }
       const lines = [
-        `It conflicts with ${INTO}: an agent brings it up to date, then hobkin merges it.`,
+        `Merge the reviewed commit into ${INTO} locally.`,
         `At commit ${head.slice(0, 7)}, the one this review was built from.`,
         NOTHING_SENT,
       ]
@@ -110,10 +86,13 @@ export function sampleLandings(clock: () => number = Date.now) {
           return previewOf(args.verdict ?? 'approve', head)
         }
         case 'review.verdict': {
-          if (landingOf(sample)?.state === 'merged') return { message: ALREADY_MERGED }
+          if (sample.landing) return { message: sample.landing.message }
           if (args.verdict !== 'approve-merge') return { message: NOTHING_SENT }
-          sample.yes ??= clock()
-          return { message: REFRESHING }
+          const { head } = (await source.getReview(id)).change
+          if (args.head && args.head !== head) throw new Error('Review the latest commit first.')
+          const message = `Merged into ${INTO} at ${head.slice(0, 7)}.`
+          sample.landing = { state: 'merged', sha: head, at: new Date(clock()).toISOString(), into: INTO, message }
+          return { message }
         }
         case 'review.remove':
           return { id, removed: true }

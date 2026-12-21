@@ -185,7 +185,7 @@ test('the first discussion starts one agent for the review on its folder, titled
   const answer = await discuss('1. Why does billing retry?')
 
   assert.deepEqual(answer, { hobkin: '00000001', started: true, reopened: false, sent: true })
-  assert.deepEqual(started, [{ cwd: FOLDER, title: 'Review: Say what hobkin is doing', text: `${discussBrief(ID, OWN, root)}\n\n1. Why does billing retry?` }])
+  assert.deepEqual(started, [{ cwd: FOLDER, title: 'Review bbbbbbb: Say what hobkin is doing', text: `${discussBrief(ID, OWN, root)}\n\n1. Why does billing retry?` }])
   assert.deepEqual(said, [])
   assert.deepEqual(reviews.status(ID).agent, { hobkin: '00000001', ended: false })
 })
@@ -197,7 +197,7 @@ test('with no words the agent starts with the brief alone, and with no folder it
   const answer = await discuss()
 
   assert.deepEqual(answer, { hobkin: '00000001', started: true, reopened: false, sent: false })
-  assert.deepEqual(started, [{ cwd: '~', title: 'Review: Say what hobkin is doing', text: discussBrief(ID, facts, root) }])
+  assert.deepEqual(started, [{ cwd: '~', title: 'Review PR #183: Say what hobkin is doing', text: discussBrief(ID, facts, root) }])
 })
 
 test('a later discussion tells the same agent the words, and one with none only answers with it', async (t) => {
@@ -247,6 +247,7 @@ test('a force push is a separate, branch-pinned request even without a code conf
   for (const facts of [OWN, OWN_PULL, MINE]) {
     const { request, send, status, started, said } = conflictReview(t, facts)
     status.code.conflict = false
+    status.code.behind = 0
     const forcePush = { branch: BRANCH, verdict: 'approve-merge' as const, error: 'Uncommitted changes in files this merge touches.' }
     const action = { id: request.id, recovery: { ...request.recovery, forcePush } }
     assert.ok(checkArguments('review.discuss', action).ok)
@@ -282,6 +283,18 @@ test('a stale, unowned or redirected force push cannot reach an agent', async (t
     await refuse(BRANCH)
     assert.equal(started.length, 0)
   }
+})
+
+test('a behind branch can request the same verified update without a force push or merge', async t => {
+  const { send, request, started, status } = conflictReview(t, MINE)
+  status.code.conflict = false
+  status.code.behind = 0
+  await assert.rejects(async () => send(request))
+  status.code.behind = 2
+  const response = await send(request)
+  assert.equal(response.sent, true)
+  assert.match(started[0]!.text, /normal fast-forward push/)
+  assert.match(started[0]!.text, /Never.*verdict/)
 })
 
 test('one conflict click belongs to the exact review agent, including repeats and host reloads', async (t) => {
@@ -383,6 +396,27 @@ test("a restart keeps which hobkin is the review's: a new host reads it from the
   assert.equal(reviewAgentOf(before.root, 'pr:them/rpg/183'), null)
 })
 
+test('a PR URL and its canonical ID reuse a named discussion across restart and explicit dock End', async (t) => {
+  const before = discussing(t, { facts: OTHER })
+  const url = 'https://github.com/THEM/RPG/pull/183'
+  const id = 'pr:them/rpg/183'
+  const open = before.handlers['review.discuss']!
+  const [first, second] = await Promise.all([open({ id: url }), open({ id })])
+  assert.equal(first.hobkin, second.hobkin)
+  assert.equal(before.started.length, 1)
+  assert.equal(before.started[0]?.title, 'Review PR #183: Say what hobkin is doing')
+  assert.equal(reviewAgentOf(before.root, id), first.hobkin)
+
+  // End from the agents list calls hobkin.end directly, so the saved review record is still marked live.
+  await before.seat(before.root).end(first.hobkin)
+  const { reviews } = reviewsOver(t, before.root)
+  const reloaded = discussHandlers(reviews, before.seat(before.root))
+  assert.deepEqual(await reloaded['review.discuss']!({ id: url }), {
+    hobkin: first.hobkin, started: false, reopened: true, sent: false,
+  })
+  assert.equal(before.started.length, 1)
+})
+
 test('two asks at once start one agent, and the second is told its words once it is there', async (t) => {
   const { discuss, started, said, holdStarts } = discussing(t)
   const release = holdStarts()
@@ -474,7 +508,7 @@ test('conversation findings remain local drafts and work on own PRs is separatel
   assert.doesNotMatch(discussBrief(ID, OTHER, HOME), /Work through draft comments/)
 })
 
-test('explicit close of a review waits for its agent still being created and preserves its history', async (t) => {
+test('explicit End waits for the discussion agent still being created and preserves its history', async (t) => {
   const { discuss, end, calls, reviews, holdStarts } = discussing(t)
   const release = holdStarts()
   const starting = discuss('Question')

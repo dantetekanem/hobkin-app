@@ -19,18 +19,19 @@ export function conflictRequest(status: ReviewStatus, start: string, forcePush?:
   const target = targetOfReviewId(id)
   const pull = pullOfReview(id, status.pr)
   if (!target || reviewIdOf(target) !== id || !head || !sha.test(head) || !sha.test(start) || head === start) return null
-  if (status.state !== 'ready' || status.stale || status.historical || status.phase || status.landing || status.mergeAsked?.state === 'waiting' ||
+  if (status.state !== 'ready' || status.stale || status.carried || status.historical || status.phase || status.landing || status.mergeAsked?.state === 'waiting' ||
     (status.comparison && status.comparison !== 'pending') || (status.startsAt && status.startsAt !== start)) return null
   if (owner?.mine === false || (target.kind === 'pull' && !owner?.mine) || (status.pr && !pull)) return null
-  if (!code?.base || (!forcePush && !code.conflict) || /[\s\u0000-\u001f]/.test(code.base) || code.base.length > 255) return null
+  const merge = 'merge' in status && typeof status.merge === 'object' && status.merge != null ? status.merge : null
+  const behind = (code?.behind ?? 0) > 0 || (merge && 'state' in merge && merge.state === 'behind')
+  if (!code?.base || (!forcePush && !code.conflict && !behind) || /[\s\u0000-\u001f]/.test(code.base) || code.base.length > 255) return null
   if (forcePush) {
     const { branch } = forcePush
     if (!branch || branch === code.base || branch.length > 255 || /[\s\u0000-\u001f]/.test(branch) || branch === head.slice(0, 12)) return null
   }
   // A stale pull snapshot cannot lend its conflict to another head. Work may have only `code`.
   if ('merge' in status && status.merge != null) {
-    const merge = status.merge
-    if (typeof merge !== 'object' || !('head' in merge) || merge.head !== head || !('state' in merge) || (!forcePush && merge.state !== 'conflicts') ||
+    if (!merge || !('head' in merge) || merge.head !== head || !('state' in merge) || (!forcePush && merge.state !== 'conflicts' && merge.state !== 'behind' && !(merge.state === 'clean' && behind)) ||
       !('base' in merge) || merge.base !== code.base) return null
   }
   return { head, start, base: code.base, pull: pull ? reviewIdOf(pull) : null, ...(forcePush ? { forcePush } : {}) }

@@ -1,14 +1,13 @@
 import type { Grade } from '#shared/protocol/work.ts'
 import type { AssessmentSummary } from '#shared/review/assessment.ts'
-import { pullOfReview, pullUrl } from '#shared/review/ids.ts'
+import { pullOfReview, pullUrl, reviewIdOf } from '#shared/review/ids.ts'
 import { readCarried, readOutdated, readRepoLines, readTurn, shownAsRow, type ReviewList, type ReviewListItem, type ReviewTurn } from '#shared/review/status.ts'
 import { needNumbers, type NeedNumbers } from '../review/panel/needs.ts'
 
 /**
- * The AI Reviews tab's data (spec 032): every review the host knows (`review.list`), finished changes and pull
+ * Change Review's data (spec 032): every review the host knows (`review.list`), finished changes and pull
  * requests together, sorted into what is running, what is ready and what failed, each in the order the user picked,
- * newest first unless they picked another. A review that never ran is left out, unless the host says it waits its
- * turn. Pure, so it is tested without a window.
+ * newest first unless they picked another. Unstarted integration requests are shown only in the queue.
  */
 
 export type { ReviewList, ReviewListItem }
@@ -16,9 +15,9 @@ export type { ReviewList, ReviewListItem }
 /**
  * What a review is doing, truthfully (_specs/067-review-list-one-list). `reviewing`: its review runs, or its review is
  * being prepared. `waits`: it waits its turn, with how many are ahead when the host says. `failed`: its review stopped.
- * `ready`: a review opens, or none ran and a merge is the only news.
+ * `ready`: a review opens, or none ran and a merge is the only news. `requested`: no build has started.
  */
-export type RowState = { kind: 'reviewing'; percent: number | null } | { kind: 'waits'; ahead: number | null } | { kind: 'failed' } | { kind: 'ready' }
+export type RowState = { kind: 'requested' } | { kind: 'reviewing'; percent: number | null } | { kind: 'waits'; ahead: number | null } | { kind: 'failed' } | { kind: 'ready' }
 
 /**
  * The order of the list's rows. `easiest`: the story's own order (_specs/064-review-story). `priority`: the most
@@ -88,7 +87,7 @@ const timeOf = (iso: string | null | undefined): number | null => {
  * the host says waits its turn, or one queued behind others, waits: it is not reviewing. A ready review asked for again
  * stays ready on the host, so the older one still opens, and its phase says how the new one is built.
  */
-export function stateOf(item: ReviewListItem): RowState | null {
+export function stateOf(item: ReviewListItem): Exclude<RowState, { kind: 'requested' }> | null {
   const assessment = item.assessment?.state
   const waits: RowState = { kind: 'waits', ahead: readTurn(item.turn)?.ahead ?? null }
   if (assessment === 'running') return { kind: 'reviewing', percent: percentOf(item) }
@@ -121,7 +120,7 @@ function placeOf(item: ReviewListItem): Pick<ReviewRow, 'where' | 'link'> {
   if (!pull) return { where: item.project, link: null }
 
   const name = item.project || `${pull.owner}/${pull.repo}`
-  return { where: `${name} #${pull.number}`, link: pullUrl(pull) }
+  return { where: `${pull.host ? `${pull.host} · ` : ''}${name} #${pull.number}`, link: pullUrl(pull) }
 }
 
 const short = (commit: string) => commit.slice(0, 7)
@@ -140,10 +139,10 @@ function standingOf(item: ReviewListItem, turn: ReviewTurn | null): string | nul
   return null
 }
 
-function rowOf(item: ReviewListItem, priorityOf: PriorityOf): ReviewRow | null {
-  if (!shownAsRow(item)) return null
+function rowOf(item: ReviewListItem, priorityOf: PriorityOf, requested = false): ReviewRow | null {
+  if (!requested && !shownAsRow(item)) return null
   // A merge the user asked for that failed has a row whatever its review does; one that waits is not listed (`shownAsRow`).
-  const state = stateOf(item) ?? (item.mergeAsked ? ({ kind: 'ready' } as const) : null)
+  const state: RowState | null = requested ? { kind: 'requested' } : stateOf(item) ?? (item.mergeAsked ? ({ kind: 'ready' } as const) : null)
   if (!state) return null
   const { assessment } = item
   const running = assessment?.state === 'running'
@@ -164,7 +163,9 @@ function rowOf(item: ReviewListItem, priorityOf: PriorityOf): ReviewRow | null {
     turn,
     standing: standingOf(item, turn),
   }
-  if (state.kind === 'reviewing') {
+  if (state.kind === 'requested') {
+    row.line = 'Your review was requested.'
+  } else if (state.kind === 'reviewing') {
     row.line = (running ? assessment.now : undefined) ?? (item.phase ? PHASES[item.phase] : undefined) ?? 'Starting'
     row.percent = state.percent
     // The change review's own start, once it runs; before that, the start of the review it is built on.
@@ -211,6 +212,31 @@ export function rowsOf(list: ReviewList | null, priorityOf: PriorityOf = NO_PRIO
   return rows.sort(newestFirst)
 }
 
+/** Only Change Review adds unstarted requests. Other lists (including integration cards) still read actual builds. */
+export function queueRowsOf(list: ReviewList | null, priorityOf: PriorityOf = NO_PRIORITY): ReviewRow[] {
+  const rows = rowsOf(list, priorityOf)
+  if (!list?.requested?.length) return rows
+  const represented = new Set<string>()
+  for (const item of list.reviews) {
+    if (!shownAsRow(item) && !item.mergeAsked) continue
+    const pull = pullOfReview(item.id, item.pr)
+    if (pull) represented.add(reviewIdOf(pull))
+  }
+  for (const request of list.requested) {
+    const pull = pullOfReview(request.url)
+    if (!pull) continue
+    const id = reviewIdOf(pull)
+    if (represented.has(id)) continue
+    represented.add(id)
+    const row = rowOf({
+      id, kind: 'pull', project: request.repo, title: request.title, updatedAt: request.updatedAt,
+      head: request.head ?? null, state: 'idle', phase: null, error: null,
+    }, priorityOf, true)
+    if (row) rows.push(row)
+  }
+  return rows.sort(newestFirst)
+}
+
 /** How many rows there are in each state; a merge that failed is counted there only. */
 export interface ReviewCounts {
   unmerged: number
@@ -225,7 +251,7 @@ export function reviewCounts(rows: readonly ReviewRow[]): ReviewCounts {
   for (const row of rows) {
     if (row.merge) counts.unmerged += 1
     else if (row.state.kind === 'reviewing') counts.running += 1
-    else if (row.state.kind === 'waits') counts.waiting += 1
+    else if (row.state.kind === 'waits' || row.state.kind === 'requested') counts.waiting += 1
     else counts[row.state.kind] += 1
   }
   return counts
@@ -263,7 +289,8 @@ export function canReviewNow(row: ReviewRow): boolean {
  * does: it builds the review again at the change's commit. Otherwise a waiting row says "Review now", and any other
  * "Review again".
  */
-export function buildButton(row: ReviewRow): { word: 'Rebuild' | 'Review now' | 'Review again'; now: boolean } {
+export function buildButton(row: ReviewRow): { word: 'Start review' | 'Rebuild' | 'Review now' | 'Review again'; now: boolean } {
+  if (row.state.kind === 'requested') return { word: 'Start review', now: true }
   if (readOutdated(row.item.outdated)) return { word: 'Rebuild', now: false }
   if (canReviewNow(row)) return { word: 'Review now', now: true }
   return { word: 'Review again', now: false }

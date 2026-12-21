@@ -17,7 +17,9 @@ export interface ReviewListFollow {
 interface Follower {
   owner: string
   fast: boolean
-  onList: (list: ReviewList) => void
+  /** The queue must not certify the menu's cached rows as a new answer. */
+  refreshOnEntry?: boolean
+  onList: (list: ReviewList, cached?: boolean) => void
   onError: (message: string) => void
 }
 
@@ -120,9 +122,10 @@ export function createReviewListSource({ run, readableOwner, watch, random = Mat
       add(follower: Follower): ReviewListFollow {
         const wasFast = fast()
         followers.add(follower)
-        if (list) follower.onList(list)
+        if (list) follower.onList(list, true)
         if (error !== undefined) follower.onError(error)
         sync()
+        if (follower.refreshOnEntry && timer !== undefined) void ask()
         paceChanged(wasFast)
         return {
           askNow() {

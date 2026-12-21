@@ -56,7 +56,7 @@ import type { ReviewedControlView } from '../integration/reviewed-controls.ts'
 import { INTEGRATION_ID } from '../integration/manifest.ts'
 
 /** Closed v1 allowlist. A new integration, host command or nudge destination does not extend CLI authority. */
-const screens = ['home', 'reports', 'routines', 'actions', 'work', 'settings', 'integrations', 'yolo'] as const
+const screens = ['home', 'reports', 'routines', 'actions', 'reviews', 'work', 'settings', 'integrations', 'yolo'] as const
 
 /** An opt-in window can attest a view or navigate. Ref clicks only activate reviewed shell navigation. */
 export const UI_DRIVE_ID_TARGETS = ['agent', 'digest', 'project', 'proof', 'review', 'canvas', 'report', 'routine', 'integration'] as const
@@ -116,7 +116,7 @@ export interface UiDriveControl {
 /** Read-only semantic observations; none of these IDs can be dispatched as actions. */
 export const UI_DRIVE_OVERLAYS = ['setup', 'tour', 'voice', 'veil', 'dialog', 'menu', 'submenu', 'popover', 'select', 'spotlight', 'closing-spotlight', 'native-browser', 'detail', 'shortcuts', 'finder', 'review-verdict', 'question', 'detail-workload', 'detail-queue', 'detail-new-project', 'detail-discover', 'detail-decided', 'detail-try-it'] as const
 export type UiDriveOverlay = typeof UI_DRIVE_OVERLAYS[number]
-export const UI_DRIVE_TABS = [...screens, 'reviews', 'numbers'] as const
+export const UI_DRIVE_TABS = [...screens, 'numbers'] as const
 export type UiDriveTab = typeof UI_DRIVE_TABS[number]
 export const UI_DRIVE_ENTITY_KINDS = [...UI_DRIVE_ID_TARGETS, 'action'] as const
 export type UiDriveEntityKind = typeof UI_DRIVE_ENTITY_KINDS[number]

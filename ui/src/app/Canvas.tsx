@@ -11,6 +11,7 @@ import { useHasHost, useHost } from '@/lib/host/index.ts'
 import { SignInScreen } from '@/features/signin/SignInScreen.tsx'
 import { agentEntry, entryTransition } from '@/features/work/agent-entry.ts'
 import { MainAgentScreen } from '@/features/main-agent/MainAgentScreen.tsx'
+import { ChangeReviewScreen } from '@/features/work/ChangeReviewScreen.tsx'
 import { WorkScreen } from '@/features/work/WorkScreen.tsx'
 import { WorldScreen } from '@/features/work/WorldScreen.tsx'
 import { YoloScreen } from '@/features/work/YoloScreen.tsx'
@@ -66,6 +67,7 @@ function OpenProjectPage() {
 /** Each canvas screen. A feature replaces its placeholder here when it is built. */
 const SCREEN_VIEWS: Record<CoreScreenId, ComponentType> = {
   home: HomeScreen,
+  reviews: ChangeReviewScreen,
   work: WorkScreen,
   world: WorldScreen,
   yolo: YoloScreen,

@@ -1,7 +1,7 @@
 import { worldAvailable } from './world-projects.ts'
 import { Map as MapIcon, Rocket, Zap } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { requestCanvasFocus } from '@/app/focus.ts'
 import { useView } from '@/app/view-store.ts'
 import { Hero, Rise } from '@/app/Reveal.tsx'
@@ -17,14 +17,10 @@ import { keepSame } from '@/lib/host/keep-same.ts'
 import { spring } from '@/lib/motion.ts'
 import { cn } from '@/lib/utils.ts'
 import { Discovery } from './Discovery.tsx'
-import { rowsOf } from './ai-reviews.ts'
-import { oneRowPerLayer, placeLookup } from './review-stacks.ts'
-import { waitingRows } from './review-story.ts'
-import { AiReviews } from './AiReviews.tsx'
 import { DecidedPanel } from './DecidedPanel.tsx'
 import { DelegationMap } from './DelegationMap.tsx'
 import { FinishedSection } from './Finished.tsx'
-import { PageTabs, TabCount } from './PageTabs.tsx'
+import { PageTabs } from './PageTabs.tsx'
 import { WhenWorkComes, WorkPage } from './page-arrival.tsx'
 import { AgentsStepper } from './AgentsStepper.tsx'
 import { NumbersTab } from './NumbersTab.tsx'
@@ -40,17 +36,16 @@ import { opensQueue } from './queue-sheet.ts'
 import { ProjectChips } from './ProjectChips.tsx'
 import { useProjectChoice } from './project-choice.ts'
 import { chipsOf, filterPage, resolveChoice } from './project-filter.ts'
-import { usePullRequests } from '@/integration/use-pulls.ts'
 import { runWork, useWorkUi, useWorkView } from './store.ts'
 import { useWorkTab, type WorkTab } from './tab.ts'
-import { prioritiesOfWork } from './review-order.ts'
+import { rowKey, useRowFocus } from './row-keys.ts'
 import { useReviewList } from './use-review-list.ts'
 import { bindWorkTarget } from './work-target.ts'
 import { yoloAtAGlance } from './yolo-page.ts'
 import { WorkTiles } from './WorkTiles.tsx'
 import { needsYouNow, oldestAtOf, reviewTallyOf, waitingNow } from './work-tiles.ts'
 
-const TABS = ['work', 'reviews', 'numbers'] as const
+const TABS = ['work', 'numbers'] as const
 
 /** A piece's turn once the screen has arrived: none. One function, so the sections it goes to hold still. */
 const ARRIVED = () => -1
@@ -67,19 +62,13 @@ function useSame<Value>(value: Value): Value {
 const Queue = memo(QueueSection)
 const Finished = memo(FinishedSection)
 const Projects = memo(ProjectsSection)
-const Reviews = memo(AiReviews)
 const Numbers = memo(NumbersTab)
 const Sheet = memo(WorkloadSheet)
 const QueueAll = memo(QueueSheet)
 const NewSheet = memo(NewProjectSheet)
 
 /**
- * Work: hobkin and the agents it started, live, with the queue, the finished changes and the projects, and every AI
- * review on a page of its own. It draws hobkin's own work mode and calls hobkin's own work actions, and adds no rule
- * of its own. This file is the entry the frame mounts. Spec: 011-work.
- *
- * Its pages are tabs under the heading: Work, AI Reviews with how many run and how many are ready, and Numbers. On
- * Work, what needs the user comes right after the queue, before the projects.
+ * Work: agents, queue, finished changes and projects, with Statistics on the second tab. Spec: 011-work.
  *
  * Keys: Up and Down walk the screen. Enter opens or presses what has the keyboard: an agent's canvas, a queue row
  * run next, a change opened in Change Review. Left and Right move along a row to its own choices and back, change a
@@ -103,7 +92,6 @@ export function WorkScreen() {
       queue: { queue: work.queue, queued: work.queued, projects: work.projects, enabled: work.enabled },
       finished: { finished: work.finished, merging: work.merging },
       projects: { projects: work.projects, folder: work.folder },
-      priorities: { projects: work.projects, finished: work.finished },
     },
   )
   // The project the page shows alone, or All. The chips and what each section keeps come from the state the page already
@@ -149,16 +137,8 @@ export function WorkScreen() {
   useEffect(() => {
     shown.current = tab
   })
-  // Other Work tabs still show review counts, but only the review rows need second-by-second progress.
-  const { list: reviewList, error: reviewError, reading, refresh: refreshReviews } = useReviewList(live, { keepLast: true, fast: tab === 'reviews' })
-  const reviews = useMemo(() => ({ list: reviewList, error: reviewError, reading, refresh: refreshReviews }), [reviewList, reviewError, reading, refreshReviews])
-  // One count of what waits on the user, over the rows the list shows (one for each layer). A merge that did not land has its own mark on its row.
-  const finishedChanges = work?.finished
-  const mergingNow = work?.merging
-  const pulls = usePullRequests()
-  const waits = useMemo(() => waitingRows(oneRowPerLayer(rowsOf(reviewList), placeLookup((finishedChanges ?? []).flatMap((group) => group.changes), pulls, mergingNow))).length, [reviewList, finishedChanges, pulls, mergingNow])
-  const priorities = parts?.priorities ?? null
-  const reviewPriority = useMemo(() => prioritiesOfWork(priorities), [priorities])
+  // The Statistics tile shares the menu's slow read; only the queue needs live progress.
+  const { list: reviewList } = useReviewList(live, { fast: false })
   const tally = useSame(useMemo(() => reviewTallyOf(reviewList), [reviewList]))
   // The six tiles under the header (053): what waits, merged today, first pass, by itself, AI reviews, today's tokens.
   const tiles = useMemo(
@@ -175,8 +155,6 @@ export function WorkScreen() {
     [work, tally],
   )
 
-  // Where the keyboard is in the screen, so it stays when what had it leaves: a merged card, a skipped row.
-  const keyboard = useRef({ held: false, at: 0 })
   // Discovery slides over the screen: the main stops wait under it, and its trigger gets the keyboard back.
   const [discovering, setDiscovering] = useState(false)
   const covered = discovering || listing !== null
@@ -200,32 +178,7 @@ export function WorkScreen() {
     setDiscovering(false)
     requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }))
   }
-  const stops = () => [...(main.current?.querySelectorAll<HTMLElement>('[data-stop]') ?? [])]
-  const onFocus = (event: FocusEvent<HTMLDivElement>) => {
-    if (!main.current?.contains(event.target)) return
-    keyboard.current.held = true
-    const at = stops().findIndex((stop) => stop === event.target || stop.contains(event.target))
-    if (at >= 0) keyboard.current.at = at
-  }
-  const onBlur = (event: FocusEvent<HTMLDivElement>) => {
-    if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) keyboard.current.held = false
-  }
-  const keepKeyboard = () => {
-    requestAnimationFrame(() => {
-      if (covered) return
-      const active = document.activeElement
-      if (!keyboard.current.held || (active && active !== document.body)) return
-      const all = stops()
-      all[Math.min(keyboard.current.at, all.length - 1)]?.focus({ preventScroll: true })
-    })
-  }
-  useEffect(keepKeyboard, [work])
-  // The finished cards hold one function, which keeps the keyboard as this screen's latest draw knows to.
-  const latestKeepKeyboard = useRef(keepKeyboard)
-  useLayoutEffect(() => {
-    latestKeepKeyboard.current = keepKeyboard
-  })
-  const rowsLeft = useCallback(() => latestKeepKeyboard.current(), [])
+  const { onFocus, onBlur, rowsLeft } = useRowFocus(main, work, covered)
 
   const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
     const target = event.target
@@ -258,35 +211,7 @@ export function WorkScreen() {
       openNewProject()
       return
     }
-    // Enter presses whatever has the keyboard, taken here rather than left to the browser. A key held down presses it
-    // once: its repeats never give a second click, such as the one that confirms Close without merging.
-    if (event.key === 'Enter' && target.matches('button, a[href]')) {
-      event.preventDefault()
-      if (!event.repeat) target.click()
-      return
-    }
-    const item = target.closest<HTMLElement>('[data-work-item]')
-    if (!item) return
-    const main = item.matches('[data-work-main]') ? item : item.querySelector<HTMLElement>('[data-work-main]')
-    const controls = controlsOf(item)
-    const at = controls.indexOf(target)
-
-    // Left and Right move along the row: from the row to its own choices and back. The walk stops at both ends.
-    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-      const next = Math.max(-1, Math.min(controls.length - 1, at + (event.key === 'ArrowRight' ? 1 : -1)))
-      if (next !== at) (next === -1 ? main : controls[next])?.focus()
-      event.preventDefault()
-      return
-    }
-    if (at === -1) return
-    if (event.key === 'Escape') {
-      // One step back, onto the row.
-      main?.focus()
-      event.preventDefault()
-    } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-      // The walk between rows goes on from the row this choice belongs to.
-      main?.focus()
-    }
+    rowKey(event)
   }
 
   // Every piece of the lists takes its turn as the screen arrives. Later ones arrive on their own, and the sections
@@ -306,16 +231,12 @@ export function WorkScreen() {
         </Hero>
         <div className="flex flex-col">
           <div className="min-w-0">
-            <WorkTabs tab={tab} waits={waits} onChoose={chooseTab} />
+            <WorkTabs tab={tab} onChoose={chooseTab} />
             {tab === 'work' && view ? (
               <ProjectChips chips={view.chips} value={only} onChoose={chooseProject} />
             ) : null}
           </div>
-          {tab === 'reviews' ? (
-            <WorkPage key="reviews" resumed={resumeTab} way={way} role="tabpanel" id="work-panel-reviews" aria-labelledby="work-tab-reviews">
-              <Reviews live={live} reviews={reviews} priorityOf={reviewPriority} />
-            </WorkPage>
-          ) : tab === 'numbers' ? (
+          {tab === 'numbers' ? (
             <WorkPage key="numbers" resumed={resumeTab} way={way} role="tabpanel" id="work-panel-numbers" aria-labelledby="work-tab-numbers">
               <Numbers />
             </WorkPage>
@@ -361,8 +282,7 @@ export function WorkScreen() {
   )
 }
 
-/** Work's pages as tabs, the count of what waits beside Ready for Review. They draw again when the page or the count changes. */
-const WorkTabs = memo(function WorkTabs({ tab, waits, onChoose }: { tab: WorkTab; waits: number; onChoose: (tab: WorkTab) => void }) {
+const WorkTabs = memo(function WorkTabs({ tab, onChoose }: { tab: WorkTab; onChoose: (tab: WorkTab) => void }) {
   return (
     <PageTabs
       id="work"
@@ -372,7 +292,6 @@ const WorkTabs = memo(function WorkTabs({ tab, waits, onChoose }: { tab: WorkTab
       onChoose={onChoose}
       tabs={[
         { value: 'work', label: 'Work' },
-        { value: 'reviews', label: 'Ready for Review', extra: waits ? <TabCount tone="ok">{waits}</TabCount> : null },
         { value: 'numbers', label: 'Statistics' },
       ]}
     />
@@ -437,16 +356,6 @@ const AgentsAtOnce = memo(function AgentsAtOnce({ allowed, most, live }: { allow
     </div>
   )
 })
-
-/** A row's own choices that can be pressed now, in reading order. A row inside a row keeps its choices to itself. */
-function controlsOf(item: HTMLElement): HTMLElement[] {
-  const all = [...item.querySelectorAll<HTMLElement>('[data-row-control]')]
-  return all.filter((control) => {
-    const ownRow = control.closest('[data-work-item]') === item
-    const pressable = !control.matches(':disabled, [aria-disabled="true"]')
-    return ownRow && pressable
-  })
-}
 
 /** World is a page of its own, opened from Work. Coming back lands on a project, so Work comes back on its own page. */
 function openWorld() {

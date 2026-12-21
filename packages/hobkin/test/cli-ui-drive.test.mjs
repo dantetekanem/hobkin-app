@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const entry = fileURLToPath(new URL('../src/cli/main.mjs', import.meta.url));
 const token = 'fixture-secret-token';
 const view = { screen: 'home', revision: 1, visible: true, focus: 'chat', overlay: null, selection: null, controls: [{ ref: 'home', role: 'button', label: 'Home', disabled: false }] };
-const screens = ['home', 'reports', 'routines', 'actions', 'work', 'settings', 'integrations'];
+const screens = ['home', 'reports', 'routines', 'actions', 'reviews', 'work', 'settings', 'integrations'];
 
 function fixture(t, handler) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-ui-drive-')));

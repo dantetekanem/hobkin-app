@@ -3,9 +3,9 @@
  * summary once it is ready, and the story with its units for the Review screen. The objects themselves are the
  * change-review package's, which stands apart from this app.
  */
-import type { BlindCheck, Effect, Exposure, Level, Progress, Proof, Triage, Undo, Units } from '../../packages/change-review/src/types.ts'
+import type { BlindCheck, Effect, Exposure, Level, Progress, Proof, ReviewSuggestion, Triage, Undo, Units } from '../../packages/change-review/src/types.ts'
 
-export type { Level, Units, Unit, Triage, Progress, BlindCheck, StoryWords } from '../../packages/change-review/src/types.ts'
+export type { Level, Units, Unit, Triage, Progress, BlindCheck, StoryWords, ReviewSuggestion } from '../../packages/change-review/src/types.ts'
 
 /** The card's line: the worst level, whether anything is critical, and how many units sit at each level. */
 export interface AssessmentSummary {
@@ -166,6 +166,8 @@ export function riskFixLabel(fix: RiskFix): string {
 export interface ChangeAssessment {
   head: string
   summary: AssessmentSummary
+  /** Postable improvement drafts for this exact range only; never carried to another comparison. */
+  suggestions?: ReviewSuggestion[]
   /** The story, as Markdown, read top to bottom. */
   story: string
   units: Units | null

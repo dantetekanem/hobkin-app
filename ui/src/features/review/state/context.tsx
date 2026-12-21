@@ -9,6 +9,7 @@ import { useDev } from '../dev/dev.ts'
 import type { CameraRig } from '../story/useCamera.ts'
 import { createReviewMemory, memoryStorage, type MemoryState, type ReviewMemoryStore } from './memory.ts'
 import { bindPanelLayout } from './panel-preferences.ts'
+import { createReviewSuggestions, type ReviewSuggestionsStore } from '../suggested-comments.ts'
 import type { Session, SessionStore } from './session.ts'
 
 function browserStorage(): StateStorage {
@@ -58,6 +59,13 @@ interface Stage {
   session: SessionStore
   source: ReviewSource
   camera: CameraRig
+  suggestions?: ReviewSuggestionsStore
+}
+
+const emptySuggestions = createReviewSuggestions()
+
+export function useReviewSuggestions() {
+  return useContext(StageContext)?.suggestions ?? emptySuggestions
 }
 
 const StageContext = createContext<Stage | null>(null)

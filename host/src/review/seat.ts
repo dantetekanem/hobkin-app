@@ -8,7 +8,7 @@ import { open } from 'node:fs/promises'
 import { constants, existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { paths, readItems, readProject, readProjects } from 'hobkin/src/cli/work/store.mjs'
-import { defaultBranch, knownDefaultBranch } from 'hobkin/src/cli/work/tree.mjs'
+import { defaultBranch, knownDefaultBranch, reviewBranchGap } from 'hobkin/src/cli/work/tree.mjs'
 import { whyProjectWaits } from 'hobkin/src/cli/work/controls.mjs'
 import { readinessOf } from 'hobkin/src/cli/work/yolo.mjs'
 import { partWords } from 'hobkin/src/cli/work/yolo-parts.mjs'
@@ -30,7 +30,7 @@ import { piModelRunner } from './agent.ts'
 import { Assessments, gitIn } from './assessment.ts'
 import { githubApi, namedApi, readCodeHosts, type CodeHosts, type HostApi } from './code-hosts.ts'
 import { reviewCode, reviewMap } from './guide.ts'
-import { mergePlan, movedSince } from './landing.ts'
+import { mergePlan } from './landing.ts'
 import { checkerForReview, reviewModelChecks } from './model-checks.ts'
 import { reviewPropertyChecks } from './property-verification.ts'
 import { pullChecks, readCiStatus } from './pull-checks.ts'
@@ -38,6 +38,7 @@ import { monitoringLines } from './ratings.ts'
 import { capOf, triesOf } from './rules.ts'
 import { GradesBridge } from './grades.ts'
 import { carryReview } from './carry.ts'
+import { withRequests } from './requests.ts'
 import { reviewLearning } from './learning.ts'
 import { keepEvidence, projectOfReview, reviewChecks } from './check-evidence.ts'
 import { recordUsage } from './usage.ts'
@@ -46,7 +47,7 @@ import { chatTeller, mergedReviewTeller, readyReviewIds } from './notify.ts'
 import type { WhoIsMe } from './owner.ts'
 import { peopleFinder, pullPeople } from './people.ts'
 import { findGh, type GhCall } from './gh.ts'
-import { pullCheckout, pullHeadFetch, pullRefs, type PullTarget, type Say } from './pull-checkout.ts'
+import { pullCheckout, pullHeadFetch, type PullTarget, type Say } from './pull-checkout.ts'
 import { Reviews, type Watched } from './reviews.ts'
 import type { RiskWork } from './risk-fix.ts'
 import { sampleReviewSource } from './sample-source.ts'
@@ -208,13 +209,14 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     if (!into.has(repo)) void intoOf(repo).catch(() => {})
     return into.get(repo) ?? null
   }
-  /** Where a finished change stands in hobkin's own records after a yes: merged, or being brought up to date to merge. */
+  /** Work records a merge and a request to update for review separately. */
   const landing = (target: Extract<ReviewTarget, { kind: 'change' }>): ReviewLanding | null => {
     const item = readItems(seat.data(), target.slug).find((entry) => entry.id === target.item)
     if (!item) return null
     const handOff = item.withMainAgent
     const handed = handOff?.doing === REFRESH_HANDED_OFF && Date.parse(handOff.until ?? '') > Date.now()
-    if (item.state !== 'merged' && !item.mergeWhenFresh && !handed) return null
+    const updating = WORKING.includes(item.state) && item.refreshForReview
+    if (item.state !== 'merged' && !updating && !handed) return null
     const repo = repoOf(target.slug)
     const branch = repo ? into.get(repo) : undefined
     // Found once, so a status asked for a moment later names it.
@@ -224,16 +226,15 @@ export function hostReviews(seat: ReviewSeat): Reviews {
       const at = item.mergedAt ?? item.landed?.at ?? undefined
       return { state: 'merged', ...(sha ? { sha } : {}), ...(at ? { at } : {}), ...(branch ? { into: branch } : {}), message: `Merged${branch ? ` into ${branch}` : ''}${sha ? ` at ${sha.slice(0, 7)}` : ''}.` }
     }
-    const at = handed ? handOff.at : item.mergeWhenFresh?.at
+    const at = handed ? handOff.at : item.refreshForReview?.at
     let message: string
-    if (handed) message = 'The main agent has been asked to refresh the branch, run its proof and merge it. The merge is not confirmed.'
-    else if (item.state === 'doing') message = `Work is refreshing the branch against ${branch ?? 'its default branch'}. It merges after the proof passes.`
-    else if (FINISHED.includes(item.state)) message = 'The refresh run reported back. Waiting for the merge result.'
+    if (handed) message = 'The main agent was asked to update the branch and run checks. Review and approve the result separately.'
+    else if (item.state === 'doing') message = `Work is refreshing the branch against ${branch ?? 'its default branch'}. The new commit needs review and approval.`
     else {
       const project = readProject(seat.data(), target.slug)
       const held = project && whyProjectWaits(seat.data(), project)
       message = typeof item.lastError === 'string' && item.lastError ? `The last refresh did not finish: ${item.lastError}`
-        : held ? `The refresh is queued but ${held}. No merge has been confirmed.` : 'The refresh is queued. No merge has been confirmed.'
+        : held ? `The refresh is queued but ${held}. No merge has been confirmed.` : 'The update is queued. A new review and approval are required.'
     }
     return { state: 'refreshing', ...(at ? { at } : {}), ...(branch ? { into: branch } : {}), message }
   }
@@ -441,14 +442,18 @@ export function hostReviews(seat: ReviewSeat): Reviews {
     ownPull,
     // Only a live host sends hobkin's agent back to a change its AI review found risky, as only a live host reviews.
     ...(seat.live ? { ownWork } : {}),
-    // What moved on a pull request since its review: read from its checkout, fetching its new head first when needed.
-    ...(checkout ? { pullMoved: async (target: PullTarget, from: string, to: string) => movedSince({ repo: await checkout.repoFor(target, to), from, to, tip: pullRefs(target).base }) } : {}),
-    // A yes merges a change that merges cleanly straight away, whatever its card would do, at the commit its branch is at.
+    candidateGap: async (target, head) => {
+      const change = find(target.slug, target.item)
+      if (change?.pr) return null // The commit on the host is authoritative for an open PR.
+      const repo = repoOf(target.slug)
+      if (!repo || !change?.branch) return 'The review needs a local checkout and a committed branch. Refresh the change before approving it.'
+      return reviewBranchGap(repo, change.branch, head)
+    },
+    // planned() already read the live commit. Check its destination once per preview or confirmation.
     merging: async (target, { reviewed, current, pr }) => {
       const repo = repoOf(target.slug)
       if (!repo) throw new Error(`hobkin knows no folder for the project ${target.slug}.`)
-      const tip = await changeHead(target)
-      return mergePlan({ repo, into: await intoOf(repo), reviewed, current: tip ?? current, pr })
+      return mergePlan({ repo, into: await intoOf(repo), reviewed, current, pr })
     },
     onReady: ({ target, review, at }) => void tell?.({ id: reviewIdOf(target), kind: target.kind, title: review.change.title, project: review.change.project, head: review.change.head, at }),
     ...(seat.live ? { readyNoticeIds: readyReviewIds(noticeOptions), onNoticeMerged: mergedReviewTeller(noticeOptions) } : {}),
@@ -834,7 +839,7 @@ function reviewLink(id: string): string {
  * The review commands, as the window runs them or as hobkin's agent does (`from`). Only the window's Review now is the
  * user's own and goes outside the line; hobkin's agent asks as the background does, in the line and the day's number.
  */
-export function reviewHandlers(reviews: Reviews, from: 'window' | 'hobkin' = 'window'): Pick<HostHandlers, ReviewCommand> {
+export function reviewHandlers(reviews: Reviews, from: 'window' | 'hobkin' = 'window', pulls: () => KnownPulls | null = () => null): Pick<HostHandlers, ReviewCommand> {
   return {
     // Asked for by the window or by hobkin, as against what the background prepares by itself. The code look asks for the
     // graph alone, with changeReview: false (spec 071).
@@ -847,7 +852,7 @@ export function reviewHandlers(reviews: Reviews, from: 'window' | 'hobkin' = 'wi
       return { ...status, link }
     },
     'review.open': ({ id }) => ({ link: reviewLink(id) }),
-    'review.list': () => reviews.list(),
+    'review.list': () => withRequests(reviews.list(), pulls()),
     'review.codeHosts': () => ({ hosts: reviews.codeHosts() }),
     'review.people': ({ id }) => reviews.people(id),
     'review.remove': ({ id }) => reviews.remove(id),
@@ -873,7 +878,7 @@ export function reviewHandlers(reviews: Reviews, from: 'window' | 'hobkin' = 'wi
     // A comment the user just kept, placed on the line it is about in tidied words; only the window asks, as it spends a model call.
     'review.place-comment': ({ id, note }) => reviews.placeComment(id, note),
     // `head` is the commit of the review on the user's screen: a verdict never acts on another one. `exact` holds it to that commit alone.
-    'review.preview': ({ id, verdict, summary, head, exact }) => reviews.preview(id, verdict, summary, head, exact === true),
-    'review.verdict': ({ id, verdict, summary, confirm, head, exact }) => reviews.verdict(id, verdict, summary, confirm, head, exact === true),
+    'review.preview': ({ id, verdict, summary, head, exact, suggestionIds }) => reviews.preview(id, verdict, summary, head, exact === true, suggestionIds),
+    'review.verdict': ({ id, verdict, summary, confirm, head, exact, keepEditsOn, suggestionIds }) => reviews.verdict(id, verdict, summary, confirm, head, exact === true, { keepEditsOn, suggestionIds }),
   }
 }

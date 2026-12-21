@@ -14,12 +14,12 @@ declare module 'hobkin/src/cli/work/store.mjs' {
   export function readProjects(root: string): { slug: string; name?: string; path?: string; [key: string]: unknown }[]
   /**
    * A project's items as hobkin keeps them. A merged one has `mergedAt` and, unless it shipped hobkin itself, `landed`
-   * with the commit it landed as; one the user said to refresh and merge has `mergeWhenFresh` until it merges.
+   * with the commit it landed as; a requested update has `refreshForReview` while Work is running.
    */
   export function readItems(
     root: string,
     slug: string,
-  ): { id: string; state: string; title?: string; mergedAt?: string | null; landed?: { sha?: string | null; at?: string | null } | null; mergeWhenFresh?: { at?: string } | null; withMainAgent?: { at?: string; until?: string; doing?: string } | null; [key: string]: unknown }[]
+  ): { id: string; state: string; title?: string; mergedAt?: string | null; landed?: { sha?: string | null; at?: string | null } | null; refreshForReview?: { at?: string } | null; withMainAgent?: { at?: string; until?: string; doing?: string } | null; [key: string]: unknown }[]
   /** Where hobkin keeps a project's files. `clone` is its own copy of the repository, for a project that has no folder. */
   export const paths: (root: string, slug: string) => { directory: string; clone: string; [key: string]: string }
 }
@@ -37,6 +37,8 @@ declare module 'hobkin/src/cli/client-notices.mjs' {
 declare module 'hobkin/src/cli/work/tree.mjs' {
   /** The branch everything starts from, read from what is already in the repository, with no network. */
   export function knownDefaultBranch(repo: string): Promise<string>
+  export function reviewBranchGap(repo: string, branch: string, head: string): Promise<string | null>
+  export function localEditsPlan(repo: string, base: string, tip: string, head: string, target: string): Promise<{ branch: string; key: string } | null>
   export function defaultBranch(repo: string): Promise<string>
 }
 

@@ -4,7 +4,7 @@ import { sampleGitHub, type GitHubPull } from '../protocol.ts'
 import { learnCodeHosts } from '#shared/review/ids.ts'
 import type { ReviewList, ReviewListItem } from '#shared/review/status.ts'
 import { aiOf, pullReviewId, pullSections, startAiReview } from '../window/pull-reviews.ts'
-import { rowsOf } from '../../../ui/src/features/work/ai-reviews.ts'
+import { queueRowsOf, rowsOf } from '../../../ui/src/features/work/ai-reviews.ts'
 import { createReviewListSource } from '../../../ui/src/features/work/review-list-follow.ts'
 import { SAMPLE_REVIEW_LIST } from '../../../ui/src/features/work/sample-reviews.ts'
 
@@ -30,6 +30,12 @@ const review = (id: string, over: Partial<ReviewListItem>): ReviewListItem => ({
 test("a pull request's review is named from its page, however the page writes its case, and an issue names none", () => {
   assert.equal(pullReviewId('https://github.com/Hobkin-Sample/Storefront/pull/482'), 'pr:hobkin-sample/storefront/482')
   assert.equal(pullReviewId('https://github.com/hobkin-sample/storefront/issues/468'), null)
+})
+
+test('a request without a build still offers Start review on GitHub', () => {
+  const [row] = queueRowsOf({ reviews: [], requested: [pull('acme/web', 2)] })
+  assert.equal(row?.state.kind, 'requested')
+  assert.deepEqual(aiOf(row), { state: 'none' })
 })
 
 test('a row says its AI review: none yet, running with its percent and what it does now, ready with its level, or failed with why', () => {

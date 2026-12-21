@@ -9,7 +9,7 @@ import { withRunOf, type ReviewRow } from '../../../ui/src/features/work/ai-revi
  * without a window.
  */
 
-/** How many of the others reviewed by AI the page lists. Work's AI Reviews tab lists every one. */
+/** How many of the others reviewed by AI the page lists. Change Review lists every one. */
 export const RECENT_MOST = 8
 
 export type PullAi =
@@ -54,6 +54,8 @@ export function aiOf(row: ReviewRow | undefined): PullAi {
   // A merge the user asked for comes after a finished review, whatever the row's review does now.
   if (row.merge) return { state: 'ready', row }
   switch (row.state.kind) {
+    case 'requested':
+      return { state: 'none' }
     case 'reviewing':
       return { state: 'running', percent: row.percent, line: row.line, startedAt: row.startedAt }
     case 'waits':

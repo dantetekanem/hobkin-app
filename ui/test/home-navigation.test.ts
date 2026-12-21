@@ -37,16 +37,17 @@ test('a new unsaved view opens Home first, without replacing a persisted screen'
 })
 
 test('numbered shortcuts follow top-menu positions and leave native focus shortcuts alone', () => {
-  const destinations = ['home', 'reports', 'routines', 'actions', 'work', 'github']
+  assert.equal(screens().find(({ id }) => id === 'reviews')?.label, 'Change Review')
+  const destinations = ['home', 'reports', 'routines', 'actions', 'reviews', 'work', 'github']
   for (const [index, screen] of destinations.entries()) {
     const press = { key: String(index + 1), meta: true }
     assert.deepEqual(resolveKey(press, context()), { do: 'open-screen', screen, focusCanvas: true })
   }
-  const withoutGitHub = ['home', 'reports', 'routines', 'actions', 'work']
+  const withoutGitHub = ['home', 'reports', 'routines', 'actions', 'reviews', 'work']
   for (const [index, screen] of withoutGitHub.entries()) {
     assert.deepEqual(resolveKey({ key: String(index + 1), meta: true }, context(['github'])), { do: 'open-screen', screen, focusCanvas: true })
   }
-  assert.equal(resolveKey({ key: '6', meta: true }, context(['github'])), null, 'hidden GitHub is not taught as a sixth position')
+  assert.equal(resolveKey({ key: '7', meta: true }, context(['github'])), null, 'hidden GitHub is not taught as a seventh position')
   for (const shift of [false, true]) assert.equal(resolveKey({ key: 'Tab', shift }, context()), null)
   assert.deepEqual(resolveKey({ key: 'j', code: 'KeyJ', meta: true }, context()), { do: 'toggle-mind' })
   for (const key of ['Enter', 'l']) assert.deepEqual(resolveKey({ key, meta: true }, context()), { do: 'focus-input' })

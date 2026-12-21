@@ -620,9 +620,13 @@ function readLandingList(root, explicit) {
   };
 }
 
+export const REFRESH_HANDED_OFF = 'refreshing it for review';
+// Hand-offs without a label predate other kinds of session. Never display an old promise to merge.
+export const refreshHandOff = hand => hand && (!hand.doing || hand.doing === 'refreshing it, then merging it' || hand.doing === REFRESH_HANDED_OFF);
+
 const closingWords = item => {
-  // A hand-off says what its session is doing. One older than that was always a refresh.
-  if (withMainAgent(item)) return item.withMainAgent.doing ?? 'refreshing it, then merging it';
+  if (withMainAgent(item)) return refreshHandOff(item.withMainAgent) ? REFRESH_HANDED_OFF : item.withMainAgent.doing;
+  if (item.refreshForReview || item.mergeWhenFresh) return REFRESH_HANDED_OFF;
   if (item.kind === SHIP_KIND) return 'getting it ready to merge';
   return item.reviewAsked ? 'reviewing it' : 'working on your note';
 };

@@ -3,8 +3,8 @@ import { keepPart } from '../../app/kept-place.ts'
 import type { NumbersChart, NumbersPeriod } from '../numbers/board-model.ts'
 import type { DecidedAsk } from './numbers-open.ts'
 
-/** The Work screen's pages: the work itself, every AI review, and the numbers (053). */
-export type WorkTab = 'work' | 'reviews' | 'numbers'
+/** The Work screen's pages: the work itself and the numbers (053). */
+export type WorkTab = 'work' | 'numbers'
 
 /** The list of changes a chart opened, and the change last opened from it, so the way back lands on its row. */
 export interface Listing {
@@ -38,7 +38,7 @@ type Held = Pick<WorkTabState, 'tab' | 'at' | 'period' | 'listing' | 'keptListin
 const HELD: Held = { tab: 'work', at: null, period: 30, listing: null, keptListing: null }
 
 /**
- * The page Work shows. It stays while the window is open, so closing a review opened from AI Reviews comes back to it.
+ * The page Work shows. It stays while the window is open, so closing a review opened from Work comes back to it.
  * It lives on globalThis, as the numbers' store does, so a hot update of this file keeps the page and the period.
  */
 const holder = globalThis as { __hobkinWorkTab?: UseBoundStore<StoreApi<WorkTabState>> }
@@ -70,7 +70,7 @@ keepPart('work', 'tab', {
     return { tab }
   },
   give: ({ tab }) => {
-    if (!tab) return
-    set({ tab: tab as WorkTab, at: null, listing: tab === 'numbers' ? useWorkTab.getState().keptListing : null })
+    if (tab !== 'work' && tab !== 'numbers') return
+    set({ tab, at: null, listing: tab === 'numbers' ? useWorkTab.getState().keptListing : null })
   },
 })

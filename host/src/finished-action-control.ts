@@ -35,7 +35,7 @@ function finishedActionConfirmation(
   const question = action === 'review-again' ? 'Review again in Change Review?'
     : action === 'merge' ? 'Merge this change locally?'
     : action === 'merge-pr' ? 'Merge this pull request?'
-    : action === 'refresh-merge' ? 'Refresh and merge this change?'
+    : action === 'refresh-merge' ? 'Update this change for review?'
     : action === 'rebase' ? 'Rebase this branch?'
     : action === 'reply' ? 'Open a draft reply in Work?'
     : action === 'ask-changes' ? 'Ask for changes in Work?'
@@ -45,7 +45,7 @@ function finishedActionConfirmation(
   const effectLine = action === 'review-again' ? 'Opens Review again in Work for Change Review. Nothing runs until you confirm it there.'
     : action === 'merge' ? 'Opens the local merge handoff in Work. Nothing merges until you confirm it there.'
     : action === 'merge-pr' ? 'Opens the pull request merge handoff in Work. Nothing merges until you confirm it there.'
-    : action === 'refresh-merge' ? 'Opens the refresh and merge handoff in Work. Nothing refreshes or merges until you confirm it there.'
+    : action === 'refresh-merge' ? 'Opens the update request in Work. Confirm it there to rebase and run checks. Review and approve the result separately.'
     : action === 'rebase' ? (workLive ? 'Opens the rebase handoff in Work. Nothing runs until you confirm it there.' : 'Opens the rebase handoff in Work. Work is off or paused right now, and nothing runs until you confirm it there.')
     : action === 'reply' ? 'Places your reply as an unsent draft in Work. Nothing is sent until you confirm it there.'
     : action === 'ask-changes' ? 'Places your change request as an unsent draft in Work. Nothing is sent until you confirm it there.'
@@ -75,7 +75,7 @@ export function inspectFinishedAction(seat: FinishedActionSeat, request: Finishe
   const raw = [...(waiting?.branches ?? []), ...(waiting?.yours ?? [])].filter(branch => branch.slug === request.project && branch.item === request.item)
   const items = readItems(seat.dataRoot, request.project).filter(item => item.id === request.item)
   const item = items[0]
-  if (raw.length !== 1 || (raw[0]?.stack != null && !row.stack) || items.length !== 1 || !item || !['branch', 'pr', 'done'].includes(item.state) || item.closedByUser || item.branch !== row.branch || (item.pr ?? null) !== row.pr || item.updatedAt !== row.at || item.mergeWhenFresh || item.withMainAgent) return null
+  if (raw.length !== 1 || (raw[0]?.stack != null && !row.stack) || items.length !== 1 || !item || !['branch', 'pr', 'done'].includes(item.state) || item.closedByUser || item.branch !== row.branch || (item.pr ?? null) !== row.pr || item.updatedAt !== row.at || item.refreshForReview || item.withMainAgent) return null
   if (row.stack) {
     const stack = row.stack
     const layers = allFinished.filter(layer => layer.slug === row.slug && layer.stack?.id === stack.id)
@@ -88,7 +88,7 @@ export function inspectFinishedAction(seat: FinishedActionSeat, request: Finishe
   if (!reply && !offered) return null
   const label = reply ? (action === 'reply' ? 'Reply to its note' : 'Ask for changes') : action === 'review-again' ? 'Review again (Change Review)' : offered!.label
   const effect = action === 'review-again' ? 'Run Change Review again, not a queued Work review.'
-    : action === 'refresh-merge' ? 'Request refresh, fresh proof, and then merge; no merge is attested.'
+    : action === 'refresh-merge' ? 'Request an update and fresh checks. The result needs a new review and approval.'
     : reply || action === 'rebase' ? `Send a request${mode.enabled && !project.paused ? ' to Work (subject to holds)' : ' only when unheld (Work-off or paused refuses this pinned request; offer it again once Work resumes)'}; no run is attested.`
     : action === 'merge-pr' ? 'Merge the PR on its own host; requires the existing checks and approval.'
     : action === 'merge' ? 'Merge locally at this head; requires existing landing checks.'

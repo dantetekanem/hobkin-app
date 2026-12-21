@@ -18,6 +18,7 @@ import type { KeyPress } from '../keys.ts'
 import type { AskCommand } from '../panel/ask.ts'
 import { MENU } from '../panel/Header.tsx'
 import { NoteInput } from '../panel/notes.tsx'
+import { SuggestedComments } from '../panel/SuggestedComments.tsx'
 import { reviewMemory, useReduced, useReviewMemory, useRig, useSession, useSessionStore, useSource } from '../state/context.tsx'
 import { placeOfPart } from '../state/look.ts'
 import { reviewNodesOf, type Session } from '../state/session.ts'
@@ -392,7 +393,10 @@ export function CodeView({ ask, units, verdict }: { ask: AskCommand | null; unit
   return (
     <motion.section ref={section} aria-label="Code" className="cv absolute bottom-0 z-20 flex flex-col bg-code-bg text-code-text" style={{ top: MENU.bottom, left: 0, right }}>
       <div className="grid min-h-0 flex-1 grid-cols-[clamp(220px,26%,340px)_minmax(0,1fr)] grid-rows-[minmax(0,1fr)]">
-        <FileList rows={rows} active={file} focused={pane === 'files'} onPick={show} list={list} reduced={reduced} />
+        <div className="grid min-h-0 min-w-0 grid-rows-[minmax(0,1fr)_auto]">
+          <FileList rows={rows} active={file} focused={pane === 'files'} onPick={show} list={list} reduced={reduced} />
+          <SuggestedComments className="mx-3 mb-3 rounded-lg bg-background p-2 text-foreground" />
+        </div>
         <div className="flex min-h-0 min-w-0 flex-col" onPointerDown={toDiff}>
           <DiffHead
             file={shown}

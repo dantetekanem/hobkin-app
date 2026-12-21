@@ -12,7 +12,7 @@ import { createVerdictChoices } from '../../ui/src/features/review/verdict.ts';
 
 // The two commands from the review confirmation, over a real checkout, Work director and item store.
 // Only the main model's inbox and application repaint are stand-ins; no provider or code host is contacted.
-test('confirming a conflicting review on a paused project dispatches one refresh, not a Work pick or a landed review', async t => {
+test('a conflicting merge cannot dispatch an update; a separate Work request on a paused project comes back for new approval', async t => {
   const h = director(t, { drain: true });
   h.clock = Date.now();
   const repo = studied(h, 'shop');
@@ -41,11 +41,10 @@ test('confirming a conflicting review on a paused project dispatches one refresh
   t.after(() => panel.dispose());
   const click = () => panel.press('approve-merge');
   await click();
-  assert.match(panel.getState().preview.lines[0], /conflicts with main/);
-  assert.deepEqual(cardActionsToPost(h.root), [], 'preview starts nothing');
-  await Promise.all([click(), click()]);
-  const { message, error } = panel.getState();
-  assert.equal(error, null);
+  assert.equal(panel.getState().preview, null);
+  assert.match(panel.getState().error, /conflicts with main.*review/i);
+  assert.deepEqual(cardActionsToPost(h.root), [], 'the merge press starts nothing');
+  const { message } = await app.workAction('refreshMerge', 'shop', item, { head });
   assert.match(message, /shop is paused/i);
   assert.match(message, /main agent/i);
   const read = () => readItems(h.root, 'shop').find(row => row.id === item);
@@ -56,12 +55,12 @@ test('confirming a conflicting review on a paused project dispatches one refresh
   assert.deepEqual(cardActionsToPost(h.root).map(row => row.line), [message]);
   assert.deepEqual(merges, [], 'a queued refresh does not publish a merge event');
   const status = reviews.status(id);
-  assert.equal(status.mergeAsked?.state, 'waiting');
+  assert.equal(status.mergeAsked, undefined);
   assert.equal(status.landing?.state, 'refreshing');
   assert.match(status.landing.message, /main agent/i);
   await click();
   await click();
-  assert.equal(panel.getState().message, status.landing.message, 'a later visit reports the same pending request');
+  assert.match(panel.getState().error, /update is already under way/i);
   assert.equal(cardActionsToPost(h.root).length, 1);
   await app.tickWakes();
   assert.equal(sent.length, 0, 'the main agent is busy');
@@ -70,11 +69,11 @@ test('confirming a conflicting review on a paused project dispatches one refresh
   assert.equal(sent.length, 1);
   const [job] = sent[0].handOff;
   assert.deepEqual([job.project, job.item, job.branch], ['shop', item, branch]);
-  assert.match(job.asked, /proof.*merge/i);
+  assert.match(job.asked, /proof.*fresh review and approval.*do not merge/i);
   assert.equal(git(repo, 'rev-parse', 'main'), base, 'an old proof and a receipt are not a merge');
   assert.equal(app.handOffs.length, 0);
 
-  // Script the receiving session, not its proof or merge commands. Both sides of the conflict must survive on the new head.
+  // Script the receiving session, which is authorized to update but not to merge. Both sides of the conflict must survive on the new head.
   git(repo, 'switch', '-q', job.branch);
   git(repo, 'rebase', '-X', 'theirs', 'main');
   commit(repo, 'app.txt', 'base side\nbranch side\n');
@@ -85,8 +84,15 @@ test('confirming a conflicting review on a paused project dispatches one refresh
   const proof = `Both sides verified on ${fresh}.`;
   await runWorkCommand(h.root, ['item', job.project], Readable.from([JSON.stringify({ id: job.item, state: 'branch', proof })]));
   assert.equal(read().proof, proof);
-  const result = await runWorkCommand(h.root, ['merge', job.project, job.item, fresh], undefined, { gh: async () => '[]' });
-  assert.equal(result.ok, true);
+  assert.equal(reviews.status(id).landing, undefined);
+  assert.equal(git(repo, 'rev-parse', 'main'), base);
+  await assert.rejects(reviews.preview(id, 'approve-merge', '', head), /moved|review/i);
+  change.head = fresh;
+  await handlers['review.again']({ id, head: fresh });
+  await reviews.settled(id);
+  assert.equal(reviews.get(id).review.change.head, fresh);
+  const preview = await reviews.preview(id, 'approve-merge', '', fresh);
+  await reviews.verdict(id, 'approve-merge', '', preview.confirm, fresh);
   assert.equal(git(repo, 'merge-base', 'main', fresh), fresh);
   assert.equal(reviews.status(id).landing.state, 'merged');
   assert.equal(reviews.status(id).mergeAsked, undefined);

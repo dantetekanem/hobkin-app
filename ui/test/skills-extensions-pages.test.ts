@@ -9,7 +9,7 @@ import { withFixturePart } from './integration-fixture.ts'
 withFixturePart()
 
 const on = (screen: ScreenId): Over => ({ screen, settingsReturn: null })
-const MENU = ['home', 'reports', 'routines', 'actions', 'work', 'github'] as const
+const MENU = ['home', 'reports', 'routines', 'actions', 'reviews', 'work', 'github'] as const
 
 test('Skills and Pi extensions sit under Settings, as Integrations does', () => {
   for (const page of ['skills', 'extensions'] as const) {

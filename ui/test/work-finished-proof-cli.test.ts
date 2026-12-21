@@ -119,7 +119,7 @@ test('public CLI opens only the saved proof mounted for its exact finished item,
       element.matches = selector => selector === 'button' || matches(selector)
       return Object.assign(element, { click, scrollIntoView: () => {} })
     }
-    const tabs = (['work', 'reviews', 'numbers'] as const).map(tab => button({ role: 'tab', 'data-ui-drive-tab': tab }, () => useWorkTab.getState().choose(tab)))
+    const tabs = (['work', 'numbers'] as const).map(tab => button({ role: 'tab', 'data-ui-drive-tab': tab }, () => useWorkTab.getState().choose(tab)))
     const projects = [null, slug].map(project => button({ role: 'radio', 'data-slug': project ?? '' }, () => useProjectChoice.getState().choose(project)))
     const area = button({ 'data-work-section': 'finished' }, () => {})
     const rows = [first, sameTitleDifferentItem].map(change => {

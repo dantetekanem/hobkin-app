@@ -19,6 +19,8 @@ export interface NotesFile {
   draft: NoteDraft | null
   /** Retained targets from distinct captured revisions; not exposed as a user's current draft. */
   drafts?: Record<string, NoteDraft>
+  /** Host-only receipts keyed by the suggestion's range and content identity. */
+  sentSuggestions?: Record<string, number>
 }
 
 /** How a review came to be. */
@@ -86,7 +88,7 @@ export interface ReviewStore {
   write(target: ReviewTarget, review: Review, files: ReviewFileContents[], meta?: ReviewMeta): void
   writeAsync(target: ReviewTarget, review: Review, files: ReviewFileContents[], meta?: ReviewMeta): Promise<void>
   notes(target: ReviewTarget): NotesFile
-  saveNotes(target: ReviewTarget, notes: NotesFile): void
+  saveNotes(target: ReviewTarget, notes: NotesFile, delivered?: { ids: readonly string[]; at: number }): void
   /** Takes everything of a target out of the home: every review built for it, its change reviews and its notes. */
   remove(target: ReviewTarget): Promise<void>
   /** The merge the user asked for that has not happened, kept in the home so it outlives a restart. Null when there is none. */
@@ -260,14 +262,24 @@ export function reviewStore(root: string): ReviewStore {
     },
     notes(target) {
       const saved = readJson<Partial<NotesFile>>(join(folderOf(target), 'notes.json'))
-      return saved ? { entries: Array.isArray(saved.entries) ? saved.entries : [], draft: saved.draft ?? null, ...(saved.drafts&&typeof saved.drafts==='object'?{drafts:saved.drafts}:{}) } : NO_NOTES
+      if (!saved) return NO_NOTES
+      return {
+        entries: Array.isArray(saved.entries) ? saved.entries : [],
+        draft: saved.draft ?? null,
+        ...(saved.drafts && typeof saved.drafts === 'object' ? { drafts: saved.drafts } : {}),
+        ...(saved.sentSuggestions && typeof saved.sentSuggestions === 'object' ? { sentSuggestions: saved.sentSuggestions } : {}),
+      }
     },
-    saveNotes(target, notes) {
+    saveNotes(target, { entries, draft, drafts }, delivered) {
       const folder = folderOf(target)
       mkdirSync(folder, { recursive: true, mode: 0o700 })
-      const old=readJson<Partial<NotesFile>>(join(folder,'notes.json'))
-      const drafts=notes.drafts??old?.drafts
-      writeWhole(join(folder, 'notes.json'), JSON.stringify({...notes,...(drafts?{drafts}:{})}))
+      const file = join(folder, 'notes.json')
+      const old = readJson<Partial<NotesFile>>(file)
+      const retained = drafts ?? old?.drafts
+      // Keep both kinds of receipt in the same atomic replacement. A window cannot add or erase a delivery.
+      const sent = { ...old?.sentSuggestions }
+      if (delivered) for (const id of delivered.ids) sent[id] = delivered.at
+      writeWhole(file, JSON.stringify({ entries, draft, ...(retained ? { drafts: retained } : {}), ...(Object.keys(sent).length ? { sentSuggestions: sent } : {}) }))
     },
     mergeAsked(target) {
       const saved = readJson<Partial<MergeAsked>>(join(folderOf(target), 'merge-asked.json'))

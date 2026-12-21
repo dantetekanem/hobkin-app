@@ -59,7 +59,7 @@ test('⌘D, and an Escape nothing in the agent used, give the keyboard back to t
   assert.equal(agentPaneKey(press('d', { meta: true })), 'review')
   assert.equal(agentPaneKey(press('D', { meta: true })), 'review')
   assert.equal(agentPaneKey(press('Escape')), 'review')
-  // The first Escape while a turn runs asks to stop it: the talk box used it.
+  // An open composer menu can consume Escape before the pane sees it.
   assert.equal(agentPaneKey(press('Escape', { used: true })), null)
   assert.equal(agentPaneKey(press('Escape', { shift: true })), null)
   assert.equal(agentPaneKey(press('Escape', { composing: true })), null)
@@ -67,7 +67,7 @@ test('⌘D, and an Escape nothing in the agent used, give the keyboard back to t
   assert.equal(agentPaneKey(press('d', { meta: true, shift: true })), null)
 })
 
-test('explicit close and Escape leave end only the review being closed, unlike navigation', async (t) => {
+test('switching reviews, leaving with Escape, and closing the review never end its agent', async (t) => {
   const { useView } = await import('../src/app/view-store.ts')
   const { hostStore } = await import('../src/lib/host/client.ts')
   const { HostConnection } = await import('../src/lib/host/connection.ts')
@@ -82,22 +82,28 @@ test('explicit close and Escape leave end only the review being closed, unlike n
   const view = useView.getState
   useReviewAgent.setState({ agents: {} })
   useReviewAgent.getState().setOpen(a, true)
-  useReviewAgent.getState().setOpen(b, true)
+  let release!: (done: Awaited<ReturnType<DiscussCommand>>) => void
   useView.setState({ screen: 'work', trail: [], openReview: null })
-  view().openReviewFor(a)
   view().openReviewFor(b)
-  assert.deepEqual(calls, [])
+  const starting = useReviewAgent.getState().discuss(b, () => new Promise(resolve => { release = resolve }))
+  view().openReviewFor(a)
+  assert.equal(useReviewAgent.getState().of(b).busy, true)
+  assert.equal(useReviewAgent.getState().of(b).open, true)
+  view().openReviewFor(b)
   view().leave()
-  assert.deepEqual(calls, [['review.discuss-end', { id: b }]])
+  assert.deepEqual(calls, [])
   assert.equal(useReviewAgent.getState().of(b).open, false)
   assert.equal(useReviewAgent.getState().of(a).open, true)
+  release({ hobkin: 'h7', started: true, reopened: false, sent: false })
+  await starting
+  assert.deepEqual(useReviewAgent.getState().of(b), { hobkin: 'h7', open: false, busy: false, error: null })
   view().openReviewFor(a)
   view().closeReview()
-  assert.deepEqual(calls.at(-1), ['review.discuss-end', { id: a }])
+  assert.deepEqual(calls, [])
   assert.equal(useReviewAgent.getState().of(a).open, false)
 })
 
-test('clicking the pane X requests end even during a pending start, without leaving the review', async (t) => {
+test('clicking the pane X leaves a pending start alone, preserves its identity, and does not leave the review', async (t) => {
   const { createElement } = await import('react')
   const { mountView } = await import('./view-draws.ts')
   const { AgentPane } = await import('../src/features/review/agent/AgentPane.tsx')
@@ -128,10 +134,59 @@ test('clicking the pane X requests end even during a pending start, without leav
     await mounted.change(() => close.click())
     assert.equal(returned, true)
     assert.equal(useView.getState().screen, 'review')
-    assert.deepEqual(commands, ['review.discuss-end'])
-    assert.equal(useReviewAgent.getState().of(id).open, false)
+    assert.deepEqual(commands, [])
+    assert.deepEqual(useReviewAgent.getState().of(id), { hobkin: null, open: false, busy: true, error: null })
     await mounted.change(() => release({ hobkin: 'h7', started: true, reopened: false, sent: false }))
     await starting
-    assert.equal(useReviewAgent.getState().of(id).open, false)
+    assert.deepEqual(useReviewAgent.getState().of(id), { hobkin: 'h7', open: false, busy: false, error: null })
+  } finally { await mounted.unmount() }
+})
+
+test('Escape in a working review agent composer returns to the review instead of arming Stop', async (t) => {
+  const { mountView } = await import('./view-draws.ts')
+  const { useTalkControls } = await import('../src/features/work/use-talk-controls.ts')
+  const { hostStore } = await import('../src/lib/host/client.ts')
+  const { HostConnection } = await import('../src/lib/host/connection.ts')
+  const before = hostStore.getState()
+  t.after(() => hostStore.setState(before, true))
+  const hobkin = 'a1b2c3d4'
+  const run = `hobkin:${hobkin}:1`
+  const home = '/fake'
+  const summary = {
+    id: hobkin, title: 'Review abc1234: Example', cwd: '/tmp', engine: { kind: 'tier', tier: 'high' },
+    state: 'working', turns: 1, run, last: null, waiting: null, createdAt: '2026-11-25T09:00:00.000Z',
+  } as const
+  const commands: string[] = []
+  t.mock.method(HostConnection.prototype, 'command', async (name: string) => {
+    if (name === 'slash.list') return { commands: [] }
+    commands.push(name)
+  })
+  hostStore.setState({
+    home, link: 'open', epoch: 1, snapshotReady: true, owner: { state: 'live', limits: { images: 4, imageBytes: 1 } },
+    snapshot: {
+      hobkins: [summary],
+      stopControls: { home, epoch: 'e', targets: [{ kind: 'run', runId: run, generation: 'g', parentId: null, rootId: run, label: 'Run', canStop: true, canForce: true }] },
+    },
+  })
+  const agent = { kind: 'hobkin', id: hobkin } as const
+  const noop = () => {}
+  let controls: ReturnType<typeof useTalkControls> | undefined
+  const box = {
+    escapeStopsTurn: false, canSend: false, empty: true, queued: false,
+    send: noop, setDraft: noop, dropNotes: noop, setProblem: noop,
+  }
+  const mounted = await mountView(() => { controls = useTalkControls(agent, box); return null })
+  try {
+    assert.ok(controls?.working, 'a stoppable turn is running')
+    const escape = { key: 'Escape', nativeEvent: { isComposing: false } } as Parameters<typeof controls.onKeyDown>[0]
+    const beforeEscape = commands.length
+    await mounted.change(() => {
+      const used = controls?.onKeyDown(escape)
+      assert.equal(used, false)
+      assert.equal(agentPaneKey(press('Escape', { used })), 'review')
+      assert.equal(controls?.onKeyDown(escape), false, 'a repeated Escape also does not stop the turn')
+    })
+    assert.equal(controls?.stopArmed, false)
+    assert.deepEqual(commands.slice(beforeEscape), [])
   } finally { await mounted.unmount() }
 })

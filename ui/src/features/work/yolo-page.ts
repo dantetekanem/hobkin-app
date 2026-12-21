@@ -100,7 +100,7 @@ export function waitingChange(project: YoloProject, finished: FinishedGroup[]): 
 }
 
 /** The row's button for each yes that lands a branch, short enough for it. Its card's own words are the button's title. */
-const ROW_YES: Record<Landing | 'rebase', string> = { merge: 'Merge', mergePr: 'Merge PR', refreshMerge: 'Refresh, merge', rebase: 'Rebase' }
+const ROW_YES: Record<Landing | 'rebase', string> = { merge: 'Merge', mergePr: 'Merge PR', refreshMerge: 'Update for review', rebase: 'Rebase' }
 const landsIt = (choice: { value: ChangeChoice; label: string }): choice is { value: Landing | 'rebase'; label: string } => choice.value in ROW_YES
 
 /** What the row's button does: run readiness, say yes to its branch as its card on Work would, or open that card. */

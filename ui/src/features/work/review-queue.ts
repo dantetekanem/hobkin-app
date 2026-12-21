@@ -3,7 +3,7 @@ import type { Grade, WorkProject, WorkState } from '#shared/protocol/work.ts'
 import type { PullRequest } from '#shared/protocol/pulls.ts'
 import type { ReviewList } from '#shared/review/status.ts'
 import { targetOfReviewId } from '#shared/review/ids.ts'
-import { rowsOf, type PriorityOf } from './ai-reviews.ts'
+import { queueRowsOf, type PriorityOf } from './ai-reviews.ts'
 import { orderRows } from './review-list.ts'
 import { entriesOf, oneRowPerLayer, placeLookup, projectEntries, projectLookup, stackLookupOf, type ProjectEntries, type PlaceOf } from './review-stacks.ts'
 
@@ -52,7 +52,7 @@ export function journeyRows(projects:readonly ProjectEntries[],placeOf:PlaceOf,w
 export function reviewQueueRows(list: ReviewList, work: WorkState | null, pulls: readonly PullRequest[], order: ReviewOrder) {
   const projects = work?.projects ?? []
   const place = placeLookup(work?.finished.flatMap(group => group.changes) ?? [], pulls, work?.merging)
-  const rows = oneRowPerLayer(rowsOf(list, prioritiesOfWork(work)), place)
+  const rows = oneRowPerLayer(queueRowsOf(list, prioritiesOfWork(work)), place)
   const ordered = orderRows(rows, order, stackLookupOf(place))
   return journeyRows(projectEntries(entriesOf(ordered, place), projectLookup(projects)), place, projects)
 }

@@ -59,7 +59,7 @@ test('Command+R keeps the trail and the project page, and leaves out a place tha
     ],
   }))
   // Going back to an agent, a review, a run or a project with no id would land on an empty page.
-  assert.deepEqual(odd?.trail, [{ screen: 'work', keep: { tab: 'reviews' } }, { screen: 'agent', about: 'a1' }])
+  assert.deepEqual(odd?.trail, [{ screen: 'reviews' }, { screen: 'agent', about: 'a1' }])
   const slots = readSpot(JSON.stringify({ screen: 'proof', openProof: 'run-1', proofReturn: place('agent'), agentReturn: 'yolo' }))
   assert.deepEqual(slots?.trail, [{ screen: 'yolo' }], 'an old way back to an agent it no longer names is left out too')
   const long = readSpot(JSON.stringify({ screen: 'proof', trail: ['home', 'work', 'yolo', 'world', 'reports', 'routines', 'actions'].map((screen) => ({ screen })) }))

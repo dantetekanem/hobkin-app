@@ -61,6 +61,7 @@ const SCREEN_WORDS: Partial<Record<ScreenId, string[]>> = {
   reports: ['runs', 'results'],
   routines: ['schedules', 'jobs'],
   actions: ['decisions', 'questions', 'waiting'],
+  reviews: ['reviews', 'ready for review', 'pull requests'],
   work: ['projects', 'queue', 'changes'],
   settings: ['preferences', 'options'],
   integrations: ['services', 'connections', 'mcp'],
@@ -72,6 +73,7 @@ const SCREEN_LINE: Partial<Record<ScreenId, string>> = {
   reports: 'What finished runs brought back',
   routines: 'Every routine and when it runs next',
   actions: 'Everything waiting on you',
+  reviews: 'Review changes and pull requests',
   work: 'Projects, the queue and finished changes',
   settings: 'How hobkin looks and works',
   integrations: 'The services hobkin can reach',
@@ -79,7 +81,7 @@ const SCREEN_LINE: Partial<Record<ScreenId, string>> = {
 }
 
 /** The screens the spotlight goes to. A review and an agent need something to show, so they are found as what they show. */
-const PLACES_BEFORE: readonly ScreenId[] = ['home', 'reports', 'routines', 'actions', 'work']
+const PLACES_BEFORE: readonly ScreenId[] = ['home', 'reports', 'routines', 'actions', 'reviews', 'work']
 /** After each integration's screens, which are found by what their manifests say. */
 const PLACES_AFTER: readonly ScreenId[] = ['settings', 'integrations', 'memory']
 

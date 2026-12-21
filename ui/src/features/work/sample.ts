@@ -23,13 +23,13 @@ const GROUP_WORDS = {
       'Each merges at the commit its card showed, or not at all. A branch merges on this machine and pushes nothing, and a PR merges on GitHub. One that cannot merge says why in Chat, and the rest still go.',
   },
   refresh: {
-    name: 'Refresh then merge',
-    action: (count: number) => (count === 1 ? 'Refresh and merge this one' : `Refresh and merge all ${count}`),
+    name: 'Update for review',
+    action: (count: number) => (count === 1 ? 'Update this one' : `Update all ${count}`),
     underWay: (count: number) => (count === 1 ? 'Asking for its refresh…' : `Asking for all ${count} refreshes…`),
     why: (count: number) => (count === 1 ? 'Behind its base, so an agent brings it up to date first.' : 'Behind their base, so an agent brings each up to date first.'),
-    question: (count: number) => (count === 1 ? 'Refresh and merge this one?' : `Refresh and merge these ${count}, in this order?`),
+    question: (count: number) => (count === 1 ? 'Update this one for review?' : `Update these ${count} for review?`),
     about:
-      'An agent brings each up to date with its base and runs its proof again, and hobkin merges it once that run ends well. With work mode off or paused, the main agent hands each to a session. One that cannot start says why in Chat, and the rest still go.',
+      'An agent updates each branch and runs its checks again. Review and approve each new commit before merging. With work mode off or paused, the main agent hands each to a session. One that cannot start says why in Chat, and the rest still go.',
   },
 } as const
 
@@ -218,7 +218,7 @@ const REFRESH: FinishedChange[] = [
     behind: 2,
     landing: 'refreshMerge',
     choices: [
-      { value: 'refreshMerge', label: 'Refresh and merge the PR' },
+      { value: 'refreshMerge', label: 'Update the PR for review' },
       { value: 'diff', label: 'Show the diff' },
       { value: 'open', label: 'Open the PR in the browser' },
       { value: 'review', label: 'Review it again' },

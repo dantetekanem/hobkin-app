@@ -13,7 +13,7 @@ const plural = (amount, one, many) => (amount === 1 ? one : many);
 
 function carryOut(root, { slug, item, how, head = null, read = 'none', readMs = 0 }, { now, gh }) {
   if (how === 'mergePr') return mergeExplicit(root, slug, item, { head, requirePr: true, gh, now });
-  if (how === 'refreshMerge') return refreshThenMerge(root, slug, item, { read, readMs, now });
+  if (how === 'refreshMerge') return refreshThenMerge(root, slug, item, { head, gh, now });
   return mergeItem(root, slug, item, { route: 'group', head, read, readMs, now });
 }
 
@@ -51,14 +51,15 @@ function sumOf(outcomes) {
   if (gone === outcomes.length) return `${plural(gone, 'It', `All ${gone}`)} had already gone from the list, so nothing changed.`;
 
   const went = how => outcomes.filter(({ row, result }) => result && row.how === how);
-  const refreshed = went('refreshMerge');
-  const handed = refreshed.filter(({ result }) => result.handOff).length;
-  const queued = refreshed.length - handed;
+  const requested = went('refreshMerge');
+  const handed = requested.filter(({ result }) => result.handOff).length;
+  const queued = requested.length - handed;
   const failed = outcomes.filter(outcome => outcome.failed).length;
   return [
     mergedLine(went('merge').length, went('mergePr').length, outcomes.length - gone),
-    queued && `${queued} ${plural(queued, 'goes', 'go')} to an agent to be brought up to date, and hobkin merges ${plural(queued, 'it', 'each')} once that run ends well.`,
+    queued && `${queued} queued for an update and new checks.`,
     handed && `${handed} ${plural(handed, 'goes', 'go')} to the main agent to hand to a session, because work mode cannot start ${plural(handed, 'it', 'them')}.`,
+    requested.length && 'Updated changes need fresh review and approval before merging.',
     failed && `${failed} did not go, and ${plural(failed, 'its line says', 'their lines say')} why.`,
     gone && `${gone} had already gone from the list.`,
   ].filter(Boolean).join(' ');

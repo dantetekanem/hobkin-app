@@ -229,9 +229,9 @@ function withUnlistedLayers(groups: readonly FinishedGroup[], itemOf: ItemOf, do
     const item = itemOf(above.slug, under)
     if (!item || !FINISHED_ON_BRANCH.includes(String(item.state))) return null
 
-    // A layer the user said merge to has left the stack for them: the layer over it is the stack's card now.
+    // The update row already represents this stack layer while it is being refreshed.
     const said = doing.get(key) ?? doing.get(`${above.slug}@${String(item.branch)}`) ?? null
-    if (item.mergeWhenFresh || said === REFRESH_HANDED_OFF) return null
+    if (item.refreshForReview || said === REFRESH_HANDED_OFF) return null
 
     made.add(key)
     return unlistedLayerCard(above, item, said)
@@ -246,7 +246,7 @@ function withUnlistedLayers(groups: readonly FinishedGroup[], itemOf: ItemOf, do
   }))
 }
 
-/** What the user said yes to: a refresh and merge hobkin keeps on the item (`mergeWhenFresh`), or one handed to the main agent's session. */
+/** Pending update rows retain the wire name `merging`; none is approval to merge. */
 function mergingRows(closing: unknown, itemOf: ItemOf): MergingRow[] {
   const rows = Array.isArray(closing) ? (closing as ClosingRow[]) : []
   return rows.flatMap((row) => {
@@ -255,7 +255,7 @@ function mergingRows(closing: unknown, itemOf: ItemOf): MergingRow[] {
     if (!slug || !id) return []
 
     const item = itemOf(slug, id)
-    const asked = item?.mergeWhenFresh as { at?: unknown } | null | undefined
+    const asked = item?.refreshForReview as { at?: unknown } | null | undefined
     const handedOff = !asked && row.doing === REFRESH_HANDED_OFF
     if (!asked && !handedOff) return []
 

@@ -29,7 +29,7 @@ function fixture() {
   const radioAll = mark({'data-slug':'','aria-checked':'true'},()=>{radioAll.attributes['aria-checked']='true';radioOne.attributes['aria-checked']='false'})
   const radioOne = mark({'data-slug':row.slug!,'aria-checked':'false'},()=>{radioAll.attributes['aria-checked']='false';radioOne.attributes['aria-checked']='true'})
   const selected = () => radioAll.attributes['aria-checked']==='true' ? radioAll : radioOne
-  const tabs = ['work','reviews','numbers'].map((name,index)=>mark({'data-ui-drive-tab':name,'aria-selected':String(index===0)},()=>tabs.forEach(tab=>tab.attributes['aria-selected']=String(tab.attributes['data-ui-drive-tab']===name))))
+  const tabs = ['work','numbers'].map((name,index)=>mark({'data-ui-drive-tab':name,'aria-selected':String(index===0)},()=>tabs.forEach(tab=>tab.attributes['aria-selected']=String(tab.attributes['data-ui-drive-tab']===name))))
   const allowance = mark({'data-work-allowance':work.allowance.at},()=>danger++)
   const workloadButton = mark({},()=>{overlay=['detail-workload']})
   const settingControls = Object.fromEntries((['agents','autoPick','changesADay','dailyTokens','hours','shipFirst','reviewPulls'] as const).map(name => [name, mark({}, () => danger++)]))
@@ -69,7 +69,8 @@ function fixture() {
   const root = {...mark(),querySelectorAll:(selector:string) => selector==='[role="tab"][data-ui-drive-tab]'?tabs:selector==='[role="radio"][data-slug][aria-checked="true"]'?[selected()]:selector==='[role="radio"][data-slug]'?[radioAll,radioOne]:selector==='[data-work-queue]'?[queueButton]:selector==='[data-work-workload]'?[workloadButton]:selector==='[data-work-hold-setting]'?(holdButton?[holdButton]:[]):selector==='[data-work-hold-control]'?(holdInlineButton?[holdInlineButton]:[]):selector==='[data-work-allowance]'?[allowance]:selector==='[data-new-project]'?[newButton]:selector==='[data-work-section]'?[workingArea,queueArea,finishedArea]:[]}
   const content = {...mark(),querySelectorAll:(selector:string)=>selector==='[data-work-drive-root]'?[root]:[]}
   const page = {get activeElement(){return active},querySelectorAll:(selector:string) => selector==='[data-ui-drive-overlay]'?overlay.includes('detail-queue')?[popup]:overlay.includes('detail-workload')?[workload]:overlay.includes('detail-new-project')?[newSheet]:[]:selector.includes('[data-active-canvas-screen="work"]')?[content]:[] } as unknown as Document
-  const observe = ():UiDriveObservation => ({screen:useView.getState().screen,routeKey:useView.getState().screen,owner:overlay.length?null:content,visible:true,focus:active?'screen':null,overlay:overlay.length?'dialog':null,overlayStack:overlay,workSheet:overlay.length===1&&(overlay[0]==='detail-queue'||overlay[0]==='detail-workload'||overlay[0]==='detail-new-project')?overlay[0]:undefined,selection:null,controls:[]})
+  const queueContent = {...mark(),querySelectorAll:(selector:string)=>selector==='[data-review-queue]'?[root]:[]}
+  const observe = ():UiDriveObservation => ({screen:useView.getState().screen,routeKey:useView.getState().screen,owner:overlay.length?null:useView.getState().screen==='reviews'?queueContent:content,visible:true,focus:active?'screen':null,overlay:overlay.length?'dialog':null,overlayStack:overlay,workSheet:overlay.length===1&&(overlay[0]==='detail-queue'||overlay[0]==='detail-workload'||overlay[0]==='detail-new-project')?overlay[0]:undefined,selection:null,controls:[]})
   const drawn = (node:Element|null|undefined):node is HTMLElement => !!node
   const setHolding = (kind: 'tokens'|'hours'|'cap'|'agents-busy'|'ship-first'|'auto-pick-off', settingKey: string) => {
     const current = hostStore.getState().work!
@@ -251,12 +252,12 @@ test('Reviews tab, working agent row, queue preview, temporary all-projects, res
   const f = fixture()
   try {
     const reviews = f.open({ tab: 'reviews' })!
-    assert.equal(reviews(f.observe()), false)
+    assert.equal(reviews.expectedRoute, 'reviews')
+    assert.equal(useView.getState().screen, 'reviews')
     assert.equal(reviews(f.observe()), true)
     assert.deepEqual(reviews.receipt, { tab: 'reviews' })
 
     const working = f.open({ tab: 'work', section: 'working', item: f.runAgent.id })!
-    assert.equal(working(f.observe()), false)
     assert.equal(working(f.observe()), false)
     assert.equal(working(f.observe()), true)
     assert.deepEqual(working.receipt, { tab: 'work', project: null, section: 'working', item: f.runAgent.id })

@@ -143,6 +143,8 @@ export function createReviewLoader({ id, exactHead, scope, memory, command, samp
   let loading: Promise<void> | null = null
   let checking = false
   let presented = 0
+  // Advance only after fetching the payload; the status alone is not proof that its notes and suggestion receipts were read.
+  let noted = 0
   /** The finished change review last fetched (`finishedOf`), so each one is fetched once, a run again at the same commit too. */
   let assessed: string | null = null
   const notesKey = (review:Review)=>JSON.stringify([scope,id,review.change?.head??'',review.snapshot,review.change?.item??''])
@@ -350,6 +352,7 @@ export function createReviewLoader({ id, exactHead, scope, memory, command, samp
         assessed = null
       }
       presented = preparation?.presentationRevision ?? 0
+      noted = preparation?.notesAt ?? 0
       const kept = preparation && heldStill(preparation, review, null)
       // Opened in the code look, it did not wait for its change review. A rebuild asked for in the graph shows over the graph, as before.
       const early = store.getState().look === 'code' || (!refresh && store.getState().early)
@@ -440,7 +443,7 @@ export function createReviewLoader({ id, exactHead, scope, memory, command, samp
       const ready = status.assessment?.state === 'ready' && !status.landing ? finishedOf(status.assessment.head, status.assessment.summary) : null
       const finished = ready !== assessed ? ready : null
       const enriched = status.state === 'ready' && !status.landing && (status.presentationRevision ?? 0) !== presented
-      if (!enriched && (status.notesAt ?? 0) <= (before?.notesAt ?? 0) && !finished && !withdrawn) return
+      if (!enriched && (status.notesAt ?? 0) <= noted && !finished && !withdrawn) return
       const opened = await command('review.get', selector())
       if (disposed || store.getState().review !== review) return
       requireExact(opened.status,opened.review)
@@ -464,7 +467,17 @@ export function createReviewLoader({ id, exactHead, scope, memory, command, samp
         })
         watch(updated)
       }
+      noted = opened.status.notesAt ?? 0
       if (enriched || finished || withdrawn) patch({ review:updated, assessment: opened.assessment ?? null })
+      else {
+        // Another window, or a merge that posted comments but failed later, can have sent some drafts on this assessment.
+        const held = store.getState().assessment
+        const fresh = opened.assessment
+        if (held && (held.suggestions?.length || fresh?.suggestions?.length) && review.snapshot === opened.review.snapshot &&
+          held.head === fresh?.head && held.summary.at === fresh.summary.at && held.summary.range?.base === fresh.summary.range?.base) {
+          patch({ assessment: { ...held, suggestions: fresh.suggestions } })
+        }
+      }
     } catch (error) {
       if(pinnedHead&&!disposed)patch({status:'error',error:reason(error),preparation:null})
       // Ordinary native reads retry on the next check.

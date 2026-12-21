@@ -52,6 +52,7 @@ import { STEPS_STRIP, StepsPanel, stepsPanelWidth, type PanelChrome } from './pa
 import { Shortcuts } from './Shortcuts.tsx'
 import './review.css'
 import { sampleSource, SAMPLE_REVIEWS } from './source.ts'
+import { createReviewSuggestions, type ReviewSuggestionsStore } from './suggested-comments.ts'
 import { flushReviewMemory, reviewMemory, StageProvider, useReduced, useReviewMemory, useSession } from './state/context.tsx'
 import { memoryKey } from './state/memory.ts'
 import { followCursor, shownPlaces } from './state/cursor.ts'
@@ -155,6 +156,16 @@ export function ReviewScreen() {
   const ask = useMemo<AskCommand | null>(() => (live ? commandsOnHost(home) : null), [home, live])
   // A pull request's description beside the panel asks the same host for its brief and its pictures (spec 086).
   const describe = useMemo<DescriptionCommand | null>(() => (live ? commandsOnHost(home) : null), [home, live])
+  // Keep exclusions across the graph's snapshot remounts, but not across loaders/workspaces or comparisons.
+  const suggestions = useMemo(createReviewSuggestions, [loader])
+  useLayoutEffect(() => {
+    const sync = ({ review, assessment, preparation }: ReturnType<ReviewLoader['getState']>) => {
+      if (review) suggestions.sync(review, assessment, live && verdict ? preparation : null)
+    }
+    const unsubscribe = loader.subscribe(sync)
+    sync(loader.getState())
+    return unsubscribe
+  }, [loader, live, verdict, suggestions])
 
   // The review's own agent, beside it on the left at the chat's place, while the user has it open (086-review-rework).
   const agentShown = useReviewAgent((state) => live && agentShownFor(reviewId, state.agents))
@@ -178,7 +189,7 @@ export function ReviewScreen() {
       <div className="relative h-full min-w-0 flex-1" data-rv-motion={!reduced}>
         <ReviewLoad loader={loader} renderReview={(review) => (
           <ReactFlowProvider key={`${memoryKey(review)}${CODE}`}>
-            <Stage review={review} source={loader.source} loader={loader} live={live} close={closeReview} verdict={verdict} ask={ask} describe={describe} />
+            <Stage review={review} source={loader.source} loader={loader} live={live} close={closeReview} verdict={verdict} ask={ask} describe={describe} suggestions={suggestions} />
           </ReactFlowProvider>
         )} renderWaiting={(status, reason, look) => status === 'awaiting' || (status === 'preparing' && look === 'graph')
           ? <Preparing loader={loader} closeReview={closeReview} merge={live && reviewId && verdict ? { id: reviewId, command: verdict } : undefined} />
@@ -282,7 +293,7 @@ function CodeVerdict({ loader, live, verdict, ask, landed }: {
 }
 
 /** The open review. It draws again for what it shows, not each time the loader around it hears from the host. */
-const Stage = memo(function Stage({ review, source, loader, live, close: closeReview, verdict, ask, describe }: {
+const Stage = memo(function Stage({ review, source, loader, live, close: closeReview, verdict, ask, describe, suggestions }: {
   review: Review
   source: ReviewSource
   loader: ReviewLoader
@@ -291,6 +302,7 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
   verdict: VerdictCommands | null
   ask: AskCommand | null
   describe: DescriptionCommand | null
+  suggestions: ReviewSuggestionsStore
 }) {
   const root = useRef<HTMLDivElement>(null)
   // Where the reviewer was when they left this review, at this commit, for a proof, the code or another page (spec 053).
@@ -638,7 +650,7 @@ const Stage = memo(function Stage({ review, source, loader, live, close: closeRe
     }
   }, [loader, placeKey, session])
 
-  const stage = useMemo(() => ({ session, source, camera }), [camera, session, source])
+  const stage = useMemo(() => ({ session, source, camera, suggestions }), [camera, session, source, suggestions])
   // What the review's panel leaves of the canvas, at the right: the dock's room, and the proof's.
   // The code view has no panel: it takes the whole width, and what centers on what the panel leaves, as the finder, centers on it all.
   const panelRoom = look === 'code' ? 0 : stepsOpen ? stepsPanelWidth(canvas.width) : STEPS_STRIP

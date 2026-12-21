@@ -16,7 +16,7 @@ import type { Note } from '../notes/notes.ts'
 import { registerNativeSuggestion } from '../review-suggestion-drive.ts'
 import '../preparing/preparing.css'
 import { underWay } from '../preparing-model.ts'
-import { reviewMemory, useReduced, useSession } from '../state/context.tsx'
+import { reviewMemory, useReduced, useReviewSuggestions, useSession } from '../state/context.tsx'
 import { useReviewSlide } from '../useReviewSlide.ts'
 import type { AskCommand } from './ask.ts'
 import { useAskHobkin } from './use-ask.ts'
@@ -25,8 +25,9 @@ import { AskLink } from './AskLink.tsx'
 import { unansweredWords, unseenNeeds, unseenWords } from './evidence.ts'
 import { headerBadge, type UnitMatter } from './sidebar.ts'
 import { ReviewFollowUp } from './ReviewFollowUp.tsx'
+import { SuggestedComments } from './SuggestedComments.tsx'
 import type { PrimaryDecision } from './investigate.ts'
-import { CONFIRM_MS, createPanelFailure, createVerdictChoices, failureRequest, forcePushForFailure, handOver, heldDown, suggestionNote, VERDICT_CHOICES, verdictComments, verdictKind, type FailureRequest, type VerdictCommands, type VerdictOutcome } from '../verdict.ts'
+import { CONFIRM_MS, createPanelFailure, createVerdictChoices, failureRequest, forcePushForFailure, handOver, heldDown, reviewRemedy, sendsComments, suggestionNote, VERDICT_CHOICES, verdictComments, verdictKind, type FailureRequest, type VerdictCommands, type VerdictOutcome } from '../verdict.ts'
 import { createReviewRemoval, KEEPS, lineAction, REMOVE_REVIEW_LINES, removeChoices, submitKey, submitOf, type RemoveChoice, type RemoveWays, type SubmitAction, type SubmitLine } from './foot.ts'
 
 /** What the verdict needs from the review screen, in the panel's foot and along the code view's line. */
@@ -106,8 +107,8 @@ function doesOf(line: SubmitLine, kind: 'change' | 'pull', ways: RemoveWays, cod
  * itself. Then the host's own verdicts, for the commit of the review on screen, and Remove last.
  *
  * A verdict's key or a click asks the host what it will do: its line then waits for a second press, with what will
- * happen under the choices, and the same key, Enter or a second click within ten seconds does it. Approve and merge of
- * a finished change whose branch moved since the review reads "Merge it as it is now". After ten seconds, or when the
+ * happen under the choices, and the same key, Enter or a second click within ten seconds does it. A moved head needs
+ * a fresh review; a checkout switch or rebase has its own confirmation. After ten seconds, or when the
  * keyboard leaves Submit, the line goes back. A key held down never gives the second press. Once the host has done it,
  * `landed` hears so. A yes is never blocked: with nodes that need the reviewer not seen, it says how many first.
  *
@@ -137,16 +138,20 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
   const { lines, why, remove: ways } = submitOf(review.id, status?.owner, questions)
   const choosable = removeChoices(ways)
   const comments = verdictComments(review.id, notes).length
+  const selection = useReviewSuggestions()
+  const drafts = useStore(selection, (state) => state.drafts)
+  const selected = live && verdict ? drafts?.ids.length ?? 0 : 0
   const landing = status?.landing ?? null
   const merged = landing?.state === 'merged'
-  // The host merges a finished change where its branch is now, which the preview says.
-  const moved = kind === 'change' && status?.head != null && status.head !== review.change.head
+  const remedy = live && verdict ? reviewRemedy(review, status) : null
+  const moved = remedy?.kind === 'review'
   const dialog = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLDivElement>(null)
   // Once the second press is given, the host is doing it: nothing may take it back.
   const doing = useRef<Verdict | null>(null)
   // The choice whose first press the host is answering.
   const asking = useRef<Verdict | null>(null)
+  const pressTurn = useRef(0)
   const buttons = useRef(new Map<string, HTMLButtonElement>())
   // Read when a verdict lands, so a new one given later is the one that runs.
   const onLanded = useRef(landed)
@@ -192,14 +197,20 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
         command: verdict ?? noHost,
         saveNotes: saveNotes ?? nothingToSave,
         current: () => true,
+        suggestions: () => live && verdict ? selection.getState().drafts : null,
         comments: () => verdictComments(review.id, reviewMemory.getState().notesOf(review)),
         markSent: (ids) => reviewMemory.getState().markSent(review, ids, Date.now()),
         landed: (done, message) => onLanded.current?.(done, message),
         failed: createPanelFailure(kind, head, setFailureRequest, sendFailure),
       }),
-    [review, verdict, saveNotes, head, kind, sendFailure],
+    [review, verdict, live, selection, saveNotes, head, kind, sendFailure],
   )
   useEffect(() => choices.connect(), [choices])
+  useLayoutEffect(() => selection.subscribe((state, before) => {
+    if (!live || !verdict || doing.current || state.drafts === before.drafts) return
+    const { busy, preview } = choices.getState()
+    if (busy || preview) choices.suggestionsChanged()
+  }), [choices, live, selection, verdict])
   const flow = useStore(choices)
   const armed = flow.preview?.verdict ?? null
   const removal = useMemo(
@@ -261,16 +272,26 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
     if (dialog.current?.contains(document.activeElement)) (box.current ?? dialog.current).focus({ preventScroll: true })
   }, [landingState, choices, removal])
 
-  const press = async (choice: Verdict) => {
+  useLayoutEffect(() => {
+    if (moved && !doing.current && armed && isYes(armed)) choices.cancel()
+  }, [moved, armed, choices])
+
+  const press = async (choice: Verdict, recovery?: VerdictPreview) => {
     if (choices.getState().busy) return
     setFailureRequest(null)
-    if (choices.armed() === choice) doing.current = choice
-    else asking.current = choice
-    try {
-      await choices.press(choice)
-    } finally {
-      doing.current = null
+    const turn = ++pressTurn.current
+    if (choices.armed() === choice) {
+      doing.current = choice
       asking.current = null
+    } else asking.current = choice
+    try {
+      if (recovery) await choices.confirm(recovery)
+      else await choices.press(choice)
+    } finally {
+      if (turn === pressTurn.current) {
+        doing.current = null
+        asking.current = null
+      }
     }
   }
   // Remove's first press shows what goes: the host's own words for the no that deletes the branch, or, for another
@@ -296,9 +317,10 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
   /** Whether a line can be chosen now. A key chooses only what a click could. */
   const usable = (line: SubmitLine): boolean => {
     if (line.kind === 'discuss') return ask != null
-    if (off) return false
+    if (off || (moved && line.kind === 'verdict' && isYes(line.verdict))) return false
     // What sends the reviewer's comments has nothing to send without one.
-    return !(line.kind === 'verdict' && needsComment(line.verdict) && comments === 0)
+    return !(line.kind === 'verdict' && needsComment(line.verdict) && comments === 0 &&
+      (!sendsComments(review.id, line.verdict) || (selection.getState().drafts?.ids.length ?? 0) === 0 || !live))
   }
   // The keyboard goes back to the review, unless something took it meanwhile, as the review's agent takes it for Discuss.
   const close = () => {
@@ -392,10 +414,12 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
     const choice = line.kind === 'verdict' ? line : null
     const waitingHere = choice ? armed === choice.verdict : line.kind === 'remove' && removeShown
     const working = choice != null && flow.busy && (doing.current === choice.verdict || asking.current === choice.verdict)
-    const counted = line.kind === 'discuss' ? line.questions : choice && needsComment(choice.verdict) ? comments : null
+    const sends = choice && sendsComments(review.id, choice.verdict) ? selected : 0
+    const counted = line.kind === 'discuss' ? line.questions : choice && needsComment(choice.verdict) ? comments + sends : null
     // Under its name, what it does; while it waits for its second press, how to give it; while the host works, that it does.
     let says = doesOf(line, kind, ways, codeHost)
-    if (choice && waitingHere) says = choice.verdict === 'approve-merge' && moved ? 'Merge it as it is now' : 'Again, or ↵, to confirm'
+    if (choice && waitingHere && flow.preview?.keepEditsOn) says = 'Choose how to keep your edits below'
+    else if (choice && waitingHere) says = 'Again, or ↵, to confirm'
     else if (choice && working) says = doing.current === choice.verdict ? choice.doing : 'Checking…'
     return (
       <Button
@@ -430,19 +454,23 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
             {counted != null ? <span className="ml-1.5 tabular-nums">{counted}</span> : null}
           </span>
           <span className={cn('truncate font-sans text-[12.5px] font-normal', !waitingHere && 'text-muted-foreground')}>{says}</span>
+          {sends > 0 ? <span className="text-[12px] text-muted-foreground">Sends {sends} suggested {sends === 1 ? 'comment' : 'comments'}</span> : null}
         </span>
         {waitingHere ? <span className="rv-confirm-time" aria-hidden="true" style={{ animationDuration: `${CONFIRM_MS}ms` }} /> : null}
       </Button>
     )
   }
 
-  const push = live && command && !off && !removeShown && !flow.busy && !removalFlow.busy
+  const couldRecover = live && !off && !removeShown && !flow.busy && !removalFlow.busy && !armed
+  const update = couldRecover && remedy?.kind === 'update' ? remedy.request : null
+  const reviewAgain = couldRecover && rebuild && !underWay(status) && (moved || (failure?.approval && flow.error && !update))
+  const push = couldRecover && command && !moved
     ? forcePushForFailure(review, status, failure, flow.error) : null
 
   // Every key pressed in Submit is heard here first, before the review underneath could take it (`submitKey`).
   const hearKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const target = event.target as Element
-    const press = { key: event.key, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, repeat: event.repeat, onButton: target.closest('button') != null }
+    const press = { key: event.key, meta: event.metaKey, ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, repeat: event.repeat, onButton: target.closest('button') != null, onSuggestion: target.closest('[data-review-comment-checkbox]') != null }
     const action = submitKey(press, lines, armed, !!push)
     if (!action) return
     event.preventDefault()
@@ -488,6 +516,7 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
           </button>
         </header>
         {verdict && why ? <p className="px-2.5 pb-1 text-[13px] text-pretty text-muted-foreground">{why}</p> : null}
+        {live && verdict && !landing ? <SuggestedComments className="mx-2.5 mb-2 shrink-0" disabled={doing.current != null || removalFlow.busy} /> : null}
         {merged ? (
           <p className="flex items-center gap-2 px-2.5 py-2 font-heading text-[15px] leading-snug font-semibold text-pretty">
             <CircleCheck aria-hidden="true" className="size-[18px] shrink-0 text-ok-fg" />
@@ -496,6 +525,19 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
         ) : verdict ? (
           <div className="flex shrink-0 flex-col gap-0.5" role="group" aria-label="What to do with the review">
             {lines.map(lineOf)}
+          </div>
+        ) : null}
+        {update && command ? (
+          <div className="mx-1 shrink-0 rounded-xl bg-secondary/60 px-3 py-2 text-[13px] leading-snug">
+            <p>{status?.code?.conflict ? 'Conflicts with' : 'Behind'} <strong>{update.base}</strong>. The updated commit needs a new review and approval.</p>
+            <RecoveryAction key={conflictKey(update)} id={review.id} request={update} command={command} editing={editing} />
+          </div>
+        ) : reviewAgain ? (
+          <div className="mx-1 flex shrink-0 flex-col gap-2 rounded-xl bg-secondary/60 p-3 text-[13px]">
+            {moved ? <p>This review is out of date. Check the current change before approving it.</p> : null}
+            <Button data-stop data-submit-line variant="outline" onClick={() => { close(); rebuild!() }}>
+              <RefreshCw aria-hidden className="size-4" /> Review latest commit
+            </Button>
           </div>
         ) : null}
         {followUp ? (
@@ -509,6 +551,10 @@ export function Submit({ review, notes, decision, risks, live, verdict, saveNote
             ) : (
               saidBox
             )}
+            {flow.preview?.keepEditsOn ? (
+              <Button className="shrink-0 rounded-full" data-submit-line onKeyDown={event => { if (heldDown(event)) event.preventDefault() }}
+                onClick={() => void press('approve-merge', flow.preview!)}>Keep edits on a new branch and merge</Button>
+            ) : null}
             {push && command ? (
               <RecoveryAction key={conflictKey(push)} id={review.id} request={push} command={command} editing={editing} />
             ) : null}
@@ -606,7 +652,7 @@ function Said({ kind, codeHost, live, flow, doing, landing, unseen, unanswered, 
       <p className="flex items-start gap-2.5 text-pretty">
         {/* It breathes while the agent works, and holds still under reduced motion (preparing.css). */}
         <span aria-hidden="true" className="pv-breath relative mt-[7px] size-2 shrink-0 rounded-full bg-primary" />
-        <span>{landing.message ?? 'Refresh requested. Waiting for the merge result.'}</span>
+        <span>{landing.message ?? 'Updating the branch. Review the result before merging.'}</span>
       </p>
     )
   }

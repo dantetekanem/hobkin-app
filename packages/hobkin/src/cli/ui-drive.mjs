@@ -59,12 +59,12 @@ import { parseOpenLudicrousArgs, isUiDriveLudicrousAction, projectLudicrousWindo
 import { isReportPart, isReportWindowId, isUiDriveReportAction, isUiDriveReportView, matchesReportReceipt } from './report-window-contract.mjs';
 import { parseLayoutArgs, projectLayoutWindowView, LAYOUT_HELP, formatLayout } from './layout/window-contract.mjs';
 
-const screens = ['home', 'reports', 'routines', 'actions', 'work', 'settings', 'integrations', 'yolo'];
+const screens = ['home', 'reports', 'routines', 'actions', 'reviews', 'work', 'settings', 'integrations', 'yolo'];
 const entityTargets = ['agent', 'digest', 'project', 'proof', 'review', 'canvas', 'report', 'routine', 'integration'];
 const targets = ['mind', 'world', 'spotlight', 'shortcuts', ...entityTargets];
 // Keep these read-only enums in lockstep with the closed shared v1 protocol.
 const overlays = ['setup', 'tour', 'voice', 'veil', 'dialog', 'menu', 'submenu', 'popover', 'select', 'spotlight', 'closing-spotlight', 'native-browser', 'detail', 'shortcuts', 'finder', 'question', 'detail-workload', 'detail-queue', 'detail-new-project', 'detail-discover', 'detail-decided'];
-const observedTabs = [...screens, 'reviews', 'numbers'];
+const observedTabs = [...screens, 'numbers'];
 const entityKinds = [...entityTargets, 'action'];
 const observedControls = ['reports-kind-all', 'reports-kind-scheduled', 'reports-kind-done', 'report-full'];
 const panes = ['chat', 'dock', 'canvas', 'agent'];

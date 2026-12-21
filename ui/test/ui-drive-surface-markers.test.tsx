@@ -13,7 +13,7 @@ const marked = (html: string, attribute: string) => (html.match(/<[a-z]+\b[^>]*>
 const attr = (tag: string, name: string) => tag.match(new RegExp(` ${name}="([^\"]*)"`))?.[1]
 
 test('Work page tab observations track the real ARIA-selected tab and exclude unrelated tabs', () => {
-  const tabs = [{ value: 'work', label: 'Work' }, { value: 'reviews', label: 'Ready for Review' }, { value: 'numbers', label: 'Statistics' }]
+  const tabs = [{ value: 'work', label: 'Work' }, { value: 'numbers', label: 'Statistics' }]
   const render = (id: string, value: string) => renderToStaticMarkup(createElement(PageTabStrip, { id, value, tabs, label: 'Pages', still: true, onChoose() {} }))
   for (const { value } of tabs) {
     const observed = marked(render('work', value), 'data-ui-drive-tab')

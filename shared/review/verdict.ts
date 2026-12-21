@@ -1,11 +1,12 @@
 /**
  * What a verdict sends. Built here, in one place, so the confirmation the reviewer reads is exactly what goes.
  * Comments are the reviewer's feedback for the change. Questions are for hobkin, and never go with a verdict. What a
- * pull request gets is the user's own words, as they wrote them: nothing automated goes with it.
+ * pull request gets is the user's feedback and only those suggestions selected in the confirmed preview.
  * See _specs/009-review-notes.
  */
 import { indexReviewForWords, whereInWordsWith, type Note, type ReviewWordIndex } from './notes.ts'
-import type { PlacedComment } from './placement.ts'
+import type { Commentable, PlacedComment } from './placement.ts'
+import type { ReviewSuggestion } from './assessment.ts'
 import type { Review } from './types.ts'
 
 /**
@@ -101,6 +102,25 @@ export function pullReviewPost(review: Review, notes: readonly Note[], verdict: 
 /** The body of a request for changes whose words are all in its comments on lines. */
 export const REQUEST_ON_LINES = 'Please see the comments on the lines.'
 
+/** A generated comment keeps its wording and location; never let placement or grammar move or rewrite it. */
+export function withSuggestions(post: PullReviewPost, suggestions: readonly ReviewSuggestion[], shown: Commentable | null): PullReviewPost {
+  if (!suggestions.length) return post
+  const comments = [...post.comments]
+  const loose: string[] = []
+  for (const { path, line, side, text } of suggestions) {
+    const added = side === 'added'
+    if (shown?.get(path)?.[added ? 'added' : 'removed'].has(line)) {
+      comments.push({ path, line, side: added ? 'RIGHT' : 'LEFT', body: text })
+    } else {
+      // Some hosts omit a patch. Keep the location explicit rather than guessing another line.
+      const fence = '`'.repeat(Math.max(0, ...(path.match(/`+/g) ?? []).map(run => run.length)) + 1)
+      loose.push(`${fence} ${path}:${line} ${fence} (${side}): ${text}`)
+    }
+  }
+  const body = [post.body, ...loose].filter(Boolean).join('\n\n') || (post.event === 'REQUEST_CHANGES' ? REQUEST_ON_LINES : '')
+  return { ...post, ...(body ? { body } : {}), comments }
+}
+
 /** The user's questions not asked yet: what "Talk to agent" takes to discuss, as pi-coder's DISCUSS items. */
 export const questionsToDiscuss = (notes: readonly Note[]) => notes.filter((note) => note.intent === 'question' && note.author !== 'hobkin' && note.sent == null)
 
@@ -113,11 +133,11 @@ const DISCUSS_HEADING = 'To discuss: answer these in words, and change no code f
  * kind is named, as pi-coder names its COMMENT and DISCUSS items; comments alone go as they always have. The items are
  * numbered through, so the agent can answer one by its number. Null when there is nothing to send.
  */
-export function askForChanges(review: Review, notes: readonly Note[], summary: string): string | null {
+export function askForChanges(review: Review, notes: readonly Note[], summary: string, suggestions: readonly ReviewSuggestion[] = []): string | null {
   const rawAsked = comments(notes)
   const rawDiscussed = questionsToDiscuss(notes)
   const said = summary.trim()
-  if (rawAsked.length === 0 && rawDiscussed.length === 0 && !said) return null
+  if (!suggestions.length && rawAsked.length === 0 && rawDiscussed.length === 0 && !said) return null
 
   const index = indexReviewForWords(review)
   const asked = inStoryOrder(index, rawAsked)
@@ -138,8 +158,10 @@ export function askForChanges(review: Review, notes: readonly Note[], summary: s
   }
 
   const named = discussed.length > 0
-  if (named && asked.length > 0) block(COMMENTS_HEADING)
+  if (named && (asked.length || suggestions.length)) block(COMMENTS_HEADING)
   list(asked)
+  if (suggestions.length) block(`Selected review suggestions at ${review.change.head}. Verify the commit before editing. These authorize no push or merge.`)
+  for (const { path, line, side, text } of suggestions) block(`${++number}. ${path}:${line} (${side})`, `   ${text}`)
   if (named) block(DISCUSS_HEADING)
   list(discussed)
   return parts.join('\n')

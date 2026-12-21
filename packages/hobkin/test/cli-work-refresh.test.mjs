@@ -3,13 +3,13 @@ import { test } from 'node:test';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { clientNoticesToPost } from '../src/cli/client-notices.mjs';
+import { Readable } from 'node:stream';
 import { initialize } from '../src/cli/config.mjs';
-import { afterMerges } from '../src/cli/work/after-merge.mjs';
-import { cardActionsToPost, recordCardAction } from '../src/cli/work/card-actions.mjs';
-import { mergeRefreshed, refreshThenMerge } from '../src/cli/work/refresh.mjs';
+import { runWorkCommand } from '../src/cli/work/commands.mjs';
+import { mergeRefreshed, REFRESH_HANDED_OFF, refreshThenMerge } from '../src/cli/work/refresh.mjs';
 import { chooseProject, fileItem, readItems, updateItem, writeMode, writeOwnerView } from '../src/cli/work/store.mjs';
 import { closingItems, readyItems } from '../src/cli/work/reads.mjs';
+import { codeHost } from './helpers/code-host.mjs';
 import { branched, commit, git, repository } from './helpers/work-fixture.mjs';
 
 const NOW = Date.parse('2026-06-01T12:00:00Z');
@@ -34,206 +34,219 @@ const read = (h, { id }) => readItems(h.root, 'api').find(item => item.id === id
 // What a run that brought the branch up to date leaves behind: the branch finished again, with its proof.
 const refreshEnds = (h, item, change = {}) => updateItem(h.root, 'api', item.id, { state: 'branch', workNote: null, proof: 'The spec passes on main.', ...change }, NOW + 2000);
 
-test('refresh and merge sends an agent to bring the branch up to date, and keeps the user\'s word to merge it', t => {
+const legacy = { at: new Date(NOW).toISOString(), read: 'page', readMs: 900 };
+
+function checkJob(note) {
+  assert.match(note, /rebase/i);
+  assert.match(note, /resolve conflicts/i);
+  assert.match(note, /checks/);
+  assert.match(note, /proof/);
+  assert.match(note, /fresh review and approval/i);
+  assert.match(note, /do not merge/i);
+  assert.doesNotMatch(note, /hobkin work merge/);
+}
+
+test('refresh queues only an update against the shown commit; it never carries over approval', async t => {
   const h = workspace(t);
   branched(h.checkout, 'hobkin/abc', 'job.txt');
-  const item = finished(h, 'hobkin/abc');
-
-  const said = refreshThenMerge(h.root, 'api', item.id, { read: 'page', readMs: 900, now: NOW + 1000 });
+  const head = git(h.checkout, 'rev-parse', 'hobkin/abc');
+  const item = finished(h, 'hobkin/abc', { explicitMergeHead: head });
+  const said = await refreshThenMerge(h.root, 'api', item.id, { head, read: 'page', readMs: 900, now: NOW + 1000 });
 
   const asked = read(h, item);
   assert.equal(asked.state, 'open');
-  assert.match(asked.workNote, /up to date with the default branch/);
-  assert.deepEqual(asked.mergeWhenFresh, { at: new Date(NOW + 1000).toISOString(), read: 'page', readMs: 900 });
+  checkJob(asked.workNote);
+  assert.ok(asked.workNote.includes(head));
+  assert.deepEqual(asked.refreshForReview, { at: new Date(NOW + 1000).toISOString() });
+  assert.ok(!asked.mergeWhenFresh && !asked.explicitMergeHead);
   assert.match(said.message, /Queued "Fix the job spec" on api for refresh/);
-  assert.throws(() => refreshThenMerge(h.root, 'api', item.id, { now: NOW + 1500 }), /No second refresh/);
-  assert.deepEqual([said.told.did, said.told.title, said.told.line], ['asked to refresh and merge it', 'Fix the job spec', said.message]);
+  assert.match(said.message, /fresh review and approval/);
+  assert.equal(said.told.line, said.message);
+  await assert.rejects(refreshThenMerge(h.root, 'api', item.id, { now: NOW + 1500 }), /No second refresh/);
 });
 
-test('a refreshed branch merges once its run has ended well, and not before', async t => {
+test('two confirmations racing the head check cannot both claim a refresh', async t => {
+  const h = workspace(t);
+  branched(h.checkout, 'hobkin/job');
+  const item = finished(h, 'hobkin/job');
+  const head = git(h.checkout, 'rev-parse', item.branch);
+  const ask = () => refreshThenMerge(h.root, 'api', item.id, { head, now: NOW });
+  const results = await Promise.allSettled([ask(), ask()]);
+  assert.deepEqual(results.map(({ status }) => status).sort(), ['fulfilled', 'rejected']);
+  assert.match(results.find(({ reason }) => reason).reason.message, /No second refresh/);
+});
+
+test('a worker cannot create or erase a refresh claim via an item report', async t => {
+  const h = workspace(t);
+  const item = finished(h, 'hobkin/abc');
+  const report = fields => runWorkCommand(h.root, ['item', 'api'], Readable.from([JSON.stringify({ id: item.id, ...fields })]));
+  await report({ mergeWhenFresh: legacy, refreshForReview: legacy });
+  assert.ok(!read(h, item).mergeWhenFresh && !read(h, item).refreshForReview);
+  await refreshThenMerge(h.root, 'api', item.id, { now: NOW });
+  await report({ refreshForReview: null });
+  assert.ok(read(h, item).refreshForReview);
+});
+
+test('a rewritten branch goes back for review once its run ends, with the note and base intact', async t => {
   const h = workspace(t);
   branched(h.checkout, 'hobkin/abc', 'job.txt');
   commit(h.checkout, 'other.txt', 'main moved on\n');
+  const base = git(h.checkout, 'rev-parse', 'main');
   const item = finished(h, 'hobkin/abc');
-  refreshThenMerge(h.root, 'api', item.id, { now: NOW + 1000 });
-
-  assert.deepEqual(await mergeRefreshed(h.root, { now: NOW + 1500 }), [], 'the refresh has not run yet');
-  refreshEnds(h, item);
-  const merged = await mergeRefreshed(h.root, { now: NOW + 3000 });
-
-  assert.equal(merged.length, 1);
-  assert.equal(merged[0].ok, true);
-  assert.match(merged[0].told.line, /^After its refresh, merged "Fix the job spec" into main on api\./);
-  assert.equal(merged[0].told.did, 'merged it after its refresh');
-  assert.equal(read(h, item).state, 'merged');
-  assert.equal(read(h, item).mergeWhenFresh, null);
-  assert.match(git(h.checkout, 'log', '--format=%s', 'main'), /Merge: Fix the job spec/);
-  assert.deepEqual(await mergeRefreshed(h.root, { now: NOW + 4000 }), [], 'a merge happens once');
-});
-
-test('a refresh that left something new for the user still merges on their word, and what it left is told in Chat', async t => {
-  const h = workspace(t);
-  branched(h.checkout, 'hobkin/abc', 'job.txt');
-  const item = finished(h, 'hobkin/abc', { left: 'Rename the job.' });
-  refreshThenMerge(h.root, 'api', item.id, { now: NOW + 1000 });
-
-  refreshEnds(h, item, { left: 'The rebase dropped a migration. Check it before deploying.' });
-  const [merged] = await mergeRefreshed(h.root, { now: NOW + 3000 });
-  await afterMerges(h.root, { now: NOW + 4000, gh: async args => assert.fail(`gh was asked ${args.join(' ')}`) });
-
-  assert.equal(merged?.ok, true);
-  assert.equal(read(h, item).state, 'merged');
-  assert.deepEqual(clientNoticesToPost(h.root).map(({ line }) => line), ['Merged "Fix the job spec" on api. Still for you: The rebase dropped a migration. Check it before deploying.']);
-});
-
-test('a merge after its refresh is one line in Chat, with what the refresh left in it', async t => {
-  const h = workspace(t);
-  branched(h.checkout, 'hobkin/abc', 'job.txt');
-  const item = finished(h, 'hobkin/abc');
-  refreshThenMerge(h.root, 'api', item.id, { now: NOW + 1000 });
-
+  await refreshThenMerge(h.root, 'api', item.id, { now: NOW + 1000 });
+  assert.deepEqual(await mergeRefreshed(h.root, { now: NOW + 1500 }), []);
+  git(h.checkout, 'switch', '-q', item.branch);
+  commit(h.checkout, 'extra.txt', 'new head\n');
+  git(h.checkout, 'switch', '-q', 'main');
   refreshEnds(h, item, { left: 'Check the migration.' });
-  // The app tells each result like an action on a card.
-  for (const { told } of await mergeRefreshed(h.root, { now: NOW + 3000 })) recordCardAction(h.root, told, NOW + 3000);
-  await afterMerges(h.root, { now: NOW + 4000, gh: async args => assert.fail(`gh was asked ${args.join(' ')}`) });
+  writeOwnerView(h.root, { running: [{ id: 'work:api:do:1', slug: 'api', item: item.id, lane: 'do', title: 'api: Fix the job spec' }] });
+  writeFileSync(join(h.root, 'runtime.lock'), '');
+  assert.deepEqual(await mergeRefreshed(h.root, { now: NOW + 3000 }), [], 'it may report back before the run ends');
+  assert.ok(read(h, item).refreshForReview);
+  writeOwnerView(h.root, { running: [] });
 
-  const chat = [...cardActionsToPost(h.root, NOW + 4000).map(({ line }) => line), ...clientNoticesToPost(h.root).map(({ line }) => line)];
-  assert.deepEqual(chat, ['After its refresh, merged "Fix the job spec" into main on api. Nothing was pushed. Still for you: Check the migration.']);
+  const [report] = await mergeRefreshed(h.root, { now: NOW + 4000 });
+  assert.match(report.told.line, /fresh review and approval/);
+  assert.doesNotMatch(report.told.line, /checks passed|refreshed successfully|merged "/i);
+  assert.equal(read(h, item).state, 'branch');
+  assert.equal(read(h, item).left, 'Check the migration.');
+  assert.equal(read(h, item).refreshForReview, null);
+  assert.equal(git(h.checkout, 'rev-parse', 'main'), base);
+  assert.deepEqual(await mergeRefreshed(h.root, { now: NOW + 5000 }), []);
 });
 
-test('an empty left is nothing left, before the refresh and after it, so the refreshed branch merges', async t => {
+test('legacy flags on finished branches, PRs, pending runs and cancelled work never authorize a merge', async t => {
   const h = workspace(t);
   branched(h.checkout, 'hobkin/abc', 'job.txt');
-  const item = finished(h, 'hobkin/abc', { left: '' });
-  refreshThenMerge(h.root, 'api', item.id, { now: NOW + 1000 });
-
-  refreshEnds(h, item, { left: '' });
-  const [merged] = await mergeRefreshed(h.root, { now: NOW + 3000 });
-
-  assert.equal(merged?.ok, true);
-  assert.equal(read(h, item).state, 'merged');
-});
-
-test('a merge that fails after the refresh says why once, and the card goes back to the user', async t => {
-  const h = workspace(t);
-  branched(h.checkout, 'hobkin/abc', 'app.txt', 'branch side\n');
-  commit(h.checkout, 'app.txt', 'main side\n');
-  const item = finished(h, 'hobkin/abc');
-  refreshThenMerge(h.root, 'api', item.id, { now: NOW + 1000 });
-  refreshEnds(h, item);
-
-  const tried = await mergeRefreshed(h.root, { now: NOW + 3000 });
-
-  assert.equal(tried.length, 1);
-  assert.equal(tried[0].ok, false);
-  assert.match(tried[0].told.line, /^After its refresh, "Fix the job spec" conflicts with main/);
-  assert.equal(read(h, item).state, 'branch');
-  assert.equal(read(h, item).mergeWhenFresh, null);
-  assert.deepEqual(await mergeRefreshed(h.root, { now: NOW + 4000 }), [], 'it does not try again by itself');
-});
-
-test('a refreshed PR merges on its host at whatever head the refresh left', async t => {
-  const h = workspace(t);
-  const item = finished(h, 'hobkin/8-fix', { state: 'pr', pr: 'https://example.com/pull/8' });
+  const base = git(h.checkout, 'rev-parse', 'main');
+  const branch = finished(h, 'hobkin/abc', { mergeWhenFresh: legacy });
+  const pull = finished(h, 'hobkin/8', { state: 'pr', pr: 'https://example.com/pull/8', mergeWhenFresh: legacy });
+  const queued = finished(h, 'hobkin/def', { state: 'open', mergeWhenFresh: legacy });
+  const cancelled = finished(h, 'hobkin/ghi', { state: 'declined', mergeWhenFresh: legacy });
   const calls = [];
-  refreshThenMerge(h.root, 'api', item.id, { now: NOW + 1000 });
-
-  refreshEnds(h, item, { state: 'pr' });
-  // A host that merges what it is asked to, and says so with the merge commit when read after.
-  const gh = async args => {
-    calls.push(args);
-    if (args[1] === 'list') return JSON.stringify([{ url: 'https://example.com/pull/8' }]);
-    return args[1] === 'view' ? JSON.stringify({ state: 'MERGED', mergedAt: '2026-06-01T12:00:00Z', mergeCommit: { oid: 'c'.repeat(40) } }) : '';
-  };
-  const merged = await mergeRefreshed(h.root, { now: NOW + 3000, gh });
-
-  assert.equal(merged[0].ok, true);
-  assert.deepEqual(calls.find(args => args[1] === 'merge'), ['pr', 'merge', 'https://example.com/pull/8', '--merge']);
+  const gh = async args => { calls.push(args); return '[]'; };
+  await mergeRefreshed(h.root, { now: NOW + 1000, gh });
+  for (const item of [branch, pull, queued, cancelled]) {
+    assert.equal(read(h, item).state, item.state);
+    assert.equal(read(h, item).mergeWhenFresh, null);
+  }
+  assert.ok(read(h, queued).refreshForReview);
+  refreshEnds(h, queued, { state: 'pr', pr: 'https://example.com/pull/9' });
+  await mergeRefreshed(h.root, { now: NOW + 3000, gh });
+  assert.equal(read(h, queued).refreshForReview, null);
+  assert.equal(git(h.checkout, 'rev-parse', 'main'), base);
+  assert.deepEqual(calls, []);
 });
 
-test('with work mode off or paused, refresh and merge goes to the main agent to hand to a session, and queues nothing', t => {
+test('cancelled refresh loses its claim without reporting success', async t => {
+  const h = workspace(t);
+  const item = finished(h, 'hobkin/abc');
+  await refreshThenMerge(h.root, 'api', item.id, { now: NOW });
+  refreshEnds(h, item, { state: 'declined' });
+  assert.deepEqual(await mergeRefreshed(h.root, { now: NOW + 3000 }), []);
+  assert.equal(read(h, item).refreshForReview, null);
+});
+
+test('a PR refresh checks the host and refuses a moved head or a late response after closure', async t => {
+  const h = workspace(t);
+  const branch = 'hobkin/8';
+  branched(h.checkout, branch);
+  const head = git(h.checkout, 'rev-parse', branch);
+  const host = codeHost({ number: 8, branch, head });
+  const item = finished(h, branch, { state: 'pr', pr: host.url });
+  host.view.headRefOid = 'f'.repeat(40);
+  await assert.rejects(refreshThenMerge(h.root, 'api', item.id, { head, gh: host.gh }), /moved/);
+  assert.deepEqual(read(h, item), item);
+  host.view.headRefOid = head;
+  const gh = async args => {
+    updateItem(h.root, 'api', item.id, { state: 'declined' });
+    return host.gh(args);
+  };
+  await assert.rejects(refreshThenMerge(h.root, 'api', item.id, { head, gh }));
+  assert.equal(read(h, item).state, 'declined');
+  assert.deepEqual(host.merges(), []);
+});
+
+test('a PR update ends with a fresh approval required and no further host call', async t => {
+  const h = workspace(t);
+  const branch = 'hobkin/8';
+  branched(h.checkout, branch);
+  const head = git(h.checkout, 'rev-parse', branch);
+  const host = codeHost({ number: 8, branch, head });
+  const item = finished(h, branch, { state: 'pr', pr: host.url });
+  await refreshThenMerge(h.root, 'api', item.id, { head, gh: host.gh, now: NOW });
+  assert.ok(host.calls.length);
+  const calls = host.calls.length;
+  host.view.headRefOid = 'a'.repeat(40);
+  refreshEnds(h, item, { state: 'pr' });
+  const [report] = await mergeRefreshed(h.root, { now: NOW + 3000, gh: host.gh });
+  assert.match(report.told.line, /fresh review and approval/);
+  assert.equal(host.calls.length, calls);
+  assert.deepEqual(host.merges(), []);
+  assert.equal(read(h, item).state, 'pr');
+});
+
+test('off or paused, the main agent gets only a pinned update for fresh review', async t => {
   const h = workspace(t);
   branched(h.checkout, 'hobkin/abc', 'job.txt');
   const item = finished(h, 'hobkin/abc');
+  const head = git(h.checkout, 'rev-parse', item.branch);
   writeMode(h.root, { enabled: false });
-
-  const off = refreshThenMerge(h.root, 'api', item.id, { now: NOW + 1000 });
+  await assert.rejects(refreshThenMerge(h.root, 'api', item.id, { head: 'f'.repeat(40) }), /moved/);
+  assert.deepEqual(read(h, item), item);
+  const off = await refreshThenMerge(h.root, 'api', item.id, { head, now: NOW + 1000 });
   writeMode(h.root, { enabled: true, pausedAt: new Date(NOW).toISOString() });
-  assert.throws(() => refreshThenMerge(h.root, 'api', item.id, { now: NOW + 1000 }), /No second refresh/);
+  await assert.rejects(refreshThenMerge(h.root, 'api', item.id, { now: NOW + 1000 }), /No second refresh/);
   const second = finished(h, 'hobkin/def');
-  const paused = refreshThenMerge(h.root, 'api', second.id, { now: NOW + 1000 });
+  const paused = await refreshThenMerge(h.root, 'api', second.id, { now: NOW + 1000 });
 
   assert.equal(read(h, item).state, 'branch');
-  assert.equal(read(h, item).mergeWhenFresh, undefined);
-  assert.deepEqual(off.handOff, {
-    project: 'api',
-    item: item.id,
-    title: 'Fix the job spec',
-    branch: 'hobkin/abc',
-    asked: 'Bring the branch up to date with the default branch and record fresh proof on that commit. If the proof passes, merge that commit with hobkin work merge; otherwise report the blocker without merging.',
-    why: 'work mode is off',
-  });
+  assert.ok(!read(h, item).mergeWhenFresh);
+  assert.equal(read(h, item).withMainAgent.doing, REFRESH_HANDED_OFF);
+  assert.equal(off.handOff.branch, item.branch);
+  assert.equal(off.handOff.why, 'work mode is off');
+  assert.ok(off.handOff.asked.includes(head));
+  checkJob(off.handOff.asked);
+  checkJob(paused.handOff.asked);
   assert.equal(paused.handOff.why, 'work mode is paused');
-  assert.match(off.message, /^Work mode is off, so the request is queued for the main agent to bring "Fix the job spec" on api up to date/);
-  assert.equal(off.told.did, 'asked to refresh and merge it');
+  assert.match(off.message, /fresh review and approval/);
 });
 
-test('only finished work can be refreshed', t => {
+test('only finished work can be refreshed, including a waiting branch once called done but not one closed by the user', async t => {
   const h = workspace(t);
   const { id } = fileItem(h.root, 'api', { key: 'new', kind: 'fix', title: 'Not started', brief: 'Evidence.' }, NOW);
-
-  assert.throws(() => refreshThenMerge(h.root, 'api', id, { now: NOW }), /"Not started" is open, so there is no branch to refresh\./);
-});
-
-test('refresh and merge takes work an agent once called done while its branch still waits, and one the user closed it refuses', t => {
-  const h = workspace(t);
+  await assert.rejects(refreshThenMerge(h.root, 'api', id, { now: NOW }), /"Not started" is open, so there is no branch to refresh\./);
   branched(h.checkout, 'hobkin/said', 'said.txt', 'said\n');
   const said = finished(h, 'hobkin/said', { state: 'done' });
   const closed = finished(h, 'hobkin/closed', { state: 'done', closedByUser: true });
-
-  refreshThenMerge(h.root, 'api', said.id, { now: NOW });
-
+  await refreshThenMerge(h.root, 'api', said.id, { now: NOW });
   assert.equal(read(h, said).state, 'open');
-  assert.ok(read(h, said).mergeWhenFresh, 'it merges once the refresh ends well');
-  assert.throws(() => refreshThenMerge(h.root, 'api', closed.id, { now: NOW }), /is done, so there is no branch to refresh/);
+  assert.ok(read(h, said).refreshForReview);
+  await assert.rejects(refreshThenMerge(h.root, 'api', closed.id, { now: NOW }), /is done, so there is no branch to refresh/);
 });
 
-test('a refresh handed to the main agent takes its card out of Decisions while a session has it, and brings it back if nothing comes of it', t => {
+test('a closed handoff loses its stale claim without touching other session jobs', async t => {
   const h = workspace(t);
-  writeMode(h.root, { enabled: false });
+  const until = new Date(NOW + 10000).toISOString();
+  const closed = finished(h, 'hobkin/closed', { state: 'dropped', withMainAgent: { until, doing: REFRESH_HANDED_OFF } });
+  const other = finished(h, 'hobkin/other', { withMainAgent: { until, doing: 'reviewing it' } });
+  assert.deepEqual(await mergeRefreshed(h.root, { now: NOW }), []);
+  assert.equal(read(h, closed).withMainAgent, null);
+  assert.deepEqual(read(h, other), other);
+});
+
+test('an older handoff keeps only its update claim, and expiry releases the card', async t => {
+  const h = workspace(t);
+  const now = Date.now();
   branched(h.checkout, 'hobkin/fix', 'fix.txt', 'fix\n');
-  const item = finished(h, 'hobkin/fix');
-
-  const { handOff } = refreshThenMerge(h.root, 'api', item.id, { now: Date.now() });
-
-  assert.equal(handOff.item, item.id);
-  assert.equal(readyItems(h.root)[0].gap, 'closing', 'the card waits out of the list, with the agent');
-  assert.deepEqual(closingItems(h.root).map(({ doing }) => doing), ['refreshing it, then merging it']);
-
-  updateItem(h.root, 'api', item.id, { withMainAgent: { until: new Date(Date.now() - 1000).toISOString() } });
-  assert.equal(readyItems(h.root)[0].gap, 'land', 'a hand-off that ran out brings the card back');
-});
-
-test('a refresh whose run is still going waits to merge, keeps the user\'s word, and merges once the run has ended', async t => {
-  const h = workspace(t);
-  branched(h.checkout, 'hobkin/abc', 'job.txt');
-  commit(h.checkout, 'other.txt', 'main moved on\n');
-  const item = finished(h, 'hobkin/abc');
-  refreshThenMerge(h.root, 'api', item.id, { now: NOW + 1000 });
-
-  // The run records the branch finished before it ends: for that moment it is both finished and still running.
-  refreshEnds(h, item);
-  writeOwnerView(h.root, { running: [{ id: 'work:api:do:1', slug: 'api', item: item.id, lane: 'do', title: 'api: Fix the job spec' }] });
-  writeFileSync(join(h.root, 'runtime.lock'), '');
-
-  assert.deepEqual(await mergeRefreshed(h.root, { now: NOW + 3000 }), [], 'nothing is tried while its run is going');
-  assert.ok(read(h, item).mergeWhenFresh, 'the word to merge is kept');
-  assert.equal(read(h, item).state, 'branch');
-
-  writeOwnerView(h.root, { running: [] });
-  const merged = await mergeRefreshed(h.root, { now: NOW + 4000 });
-
-  assert.equal(merged.length, 1);
-  assert.equal(merged[0].ok, true);
-  assert.equal(read(h, item).state, 'merged');
+  const withMainAgent = { until: new Date(now + 10000).toISOString(), doing: 'refreshing it, then merging it' };
+  const item = finished(h, 'hobkin/fix', { withMainAgent });
+  assert.equal(readyItems(h.root)[0].gap, 'closing');
+  assert.deepEqual(closingItems(h.root).map(({ doing }) => doing), [REFRESH_HANDED_OFF]);
+  assert.doesNotMatch(REFRESH_HANDED_OFF, /merg/i);
+  await mergeRefreshed(h.root, { now });
+  assert.equal(read(h, item).withMainAgent.doing, REFRESH_HANDED_OFF);
+  await mergeRefreshed(h.root, { now: now + 10001 });
+  assert.equal(read(h, item).withMainAgent, null);
+  assert.equal(readyItems(h.root)[0].gap, 'land');
 });

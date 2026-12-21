@@ -6,7 +6,6 @@
  */
 import { create } from 'zustand'
 import { useView } from '@/app/view-store.ts'
-import { hostStore, runCommand } from '@/lib/host/client.ts'
 import type { ConflictRequest } from '#shared/review/conflict.ts'
 import { reviewIdOf, targetOfReviewId } from '#shared/review/ids.ts'
 
@@ -48,8 +47,8 @@ interface AgentState {
   know(review: string, hobkin: string | null): void
   /** Changes the pane alone, e.g. after a verdict whose host has already ended the agent. */
   setOpen(review: string, open: boolean): void
-  /** Closes the pane and ends only this review’s durable agent, even if its start is pending. */
-  close(review: string): Promise<void>
+  /** Hides the pane without changing the durable conversation or interrupting a start. */
+  close(review: string): void
 }
 
 export const useReviewAgent = create<AgentState>()((set, get) => {
@@ -74,20 +73,11 @@ export const useReviewAgent = create<AgentState>()((set, get) => {
       if (get().of(review).hobkin === hobkin) return
       change(review, { hobkin })
     },
-    close: async (review) => {
+    close: (review) => {
       const target = targetOfReviewId(review)
       const canonical = target ? reviewIdOf(target) : review
       get().setOpen(review, false)
       if (canonical !== review) get().setOpen(canonical, false)
-      if (!hostStore.getState().home || !target) return
-      try {
-        await runCommand('review.discuss-end', { id: canonical })
-      } catch (error) {
-        // The toasts load only to say this: they draw into the page as they load, and the view store, which every
-        // screen loads, brings this store with it.
-        const { toast } = await import('sonner')
-        toast.error(error instanceof Error ? error.message : String(error))
-      }
     },
     setOpen: (review, open) => {
       if (get().of(review).open === open) return

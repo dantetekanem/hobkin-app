@@ -452,7 +452,7 @@ function Lists({
     addGroup({
       key: 'ai',
       label: PULL_LIST_LABELS.reviewed,
-      about: 'Other pull requests with a review: merged or closed since, or opened from a link. Work’s Ready for Review tab lists every review.',
+      about: 'Other pull requests with a review: merged or closed since, or opened from a link. Change Review lists every review.',
       items: arranged.reviewed,
       count: sections.reviewed.length,
       row: unitRow('ai', false),

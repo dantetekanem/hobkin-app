@@ -805,6 +805,10 @@ test('navigate_hobkin opens Action Items / contextual screens cleanly and closes
   })
 
   // Natural alias "Action Items" maps to "actions".
+  for (const screen of ['reviews', 'Change Review', 'Ready for Review']) {
+    const result = await executeVoiceTool(seat, 'navigate_hobkin', { screen })
+    assert.deepEqual(result.navigate, { type: 'navigate', screen: 'reviews' })
+  }
   const actionsRes = await executeVoiceTool(seat, 'navigate_hobkin', { screen: 'Action Items' })
   assert.deepEqual(actionsRes.navigate, { type: 'navigate', screen: 'actions' })
 

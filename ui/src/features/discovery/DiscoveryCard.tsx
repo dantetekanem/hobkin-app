@@ -21,7 +21,7 @@ export function DiscoveryCard(props: { home: string | null; quiet: boolean }) {
 
 const featureLessons: Record<string, readonly Lesson[]> = {
   home: ['widgets', 'refresh-widget'], reports: ['report-reply', 'catch-up'], actions: ['discuss', 'own-answer'],
-  work: ['non-code', 'review-pass'], project: ['plan'], memory: ['memory', 'expiry'], settings: ['tiers', 'directions'],
+  reviews: ['review-pass'], work: ['non-code'], project: ['plan'], memory: ['memory', 'expiry'], settings: ['tiers', 'directions'],
   canvas: ['redraw', 'canvas-preview'], integrations: ['integrations'], agent: ['compare-runs', 'benchmark'], review: ['story', 'origin'],
 }
 const visitLesson = (screen: string, lesson: Lesson) => featureLessons[screen]?.includes(lesson)

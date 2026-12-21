@@ -4,7 +4,6 @@ import { test, type TestContext } from 'node:test'
 import type { ReviewTarget } from '#shared/review/ids.ts'
 import type { Review, ReviewFileContents } from '#shared/review/types.ts'
 import type { ApiCall, HostApi } from '../src/review/code-hosts.ts'
-import type { Moved } from '../src/review/landing.ts'
 import { Reviews } from '../src/review/reviews.ts'
 import { pullSource } from '../src/review/sources.ts'
 import { reviewStore } from '../src/review/store.ts'
@@ -28,7 +27,7 @@ interface Layer {
 }
 
 /** A user's own pull request on a named host, as a stand-in host keeps it, and the reviews over it. */
-function corp(t: TestContext, { author = 'me@example.invalid', draft = false, mergeable = true as boolean | null, mergeBy = MERGE_BY as typeof MERGE_BY | null, moveOnPost = null as string | null, bases = [] as number[], ways = true, base = 'main', layers = [] as Layer[], moved = null as Moved | null } = {}) {
+function corp(t: TestContext, { author = 'me@example.invalid', draft = false, mergeable = true as boolean | null, mergeBy = MERGE_BY as typeof MERGE_BY | null, moveOnPost = null as string | null, bases = [] as number[], ways = true, base = 'main', layers = [] as Layer[] } = {}) {
   const store = reviewStore(temporaryDirectory(t))
   store.write(target, sample, files, { preparedAt: '2026-11-19T12:00:00.000Z', storyBy: 'host', owner: { author, mine: true } })
   const host = { state: 'open', head: sample.change.head }
@@ -66,7 +65,6 @@ function corp(t: TestContext, { author = 'me@example.invalid', draft = false, me
     apiOf: () => api,
     hostWays: () => (ways ? { merge: true, mergeBy, emails: ['me@example.invalid'], deleteBranch: async (ref: string, sha: string) => void deleted.push([ref, sha]) } : null),
     onMerged: (merged) => void told.push(merged),
-    ...(moved ? { pullMoved: async () => moved } : {}),
     now: () => 1000,
   })
   t.after(() => reviews.close())
@@ -86,7 +84,7 @@ test("approve and merge on the user's own pull request on a named host posts the
     "corp's diff of the pull request could not be read, so comments go as they were written: on their lines, or in the review's words.",
     'Then post "/merge" on it, which asks corp to merge it.',
     'The merge queue lands it once its checks pass.',
-    `It asks at commit ${sample.change.head.slice(0, 7)}: if acme/shop#7 moves before then, nothing more is posted.`,
+    `If acme/shop#7 moves from ${sample.change.head.slice(0, 7)} before the request, nothing more is posted. After that, corp controls the queue; its merge comment cannot pin a commit.`,
   ])
   assert.equal(preview.post?.event, 'COMMENT')
   assert.deepEqual(writes(), [], 'a preview sends nothing')
@@ -138,11 +136,13 @@ test("approve and merge on a named host's layer over open pull requests is refus
   assert.deepEqual(writes(), [])
 })
 
-test("approve and merge on a named host says what landed on the pull request since its review, before the merge comment is asked", async (t) => {
-  const { reviews, host } = corp(t, { moved: { rebased: false, same: false, subjects: ['Round to cents'] } })
-  host.head = NEWER
+test('a moved named-host pull must be reviewed before any approval or merge comment', async t => {
+  const { reviews, host, writes } = corp(t)
   const preview = await reviews.preview(id, 'approve-merge', '')
-  assert.deepEqual(preview.lines.slice(-2), ['Since this review it gained 1 commit: "Round to cents".', 'It asks at commit fffffff: if acme/shop#7 moves before then, nothing more is posted.'])
+  host.head = NEWER
+  await assert.rejects(reviews.preview(id, 'approve-merge', ''), /moved.*review/i)
+  await assert.rejects(reviews.verdict(id, 'approve-merge', '', preview.confirm), /moved.*review/i)
+  assert.deepEqual(writes(), [])
 })
 
 test('a draft, a conflict, a closed pull request and a host with no merge entry are refused before anything is sent; approve alone is refused on the user’s own there', async (t) => {

@@ -18,8 +18,8 @@ export interface ReviewListView {
 type Shown = Omit<ReviewListView, 'refresh'>
 type HostRead = Shown & { home: string | null; epoch:number }
 
-// Work can reopen before its next read resolves. Keep only its last successful list, in memory.
-let lastWorkList: { home: string; epoch:number; list: ReviewList } | null = null
+// Change Review can reopen before its next read resolves. Keep only its last successful list, in memory.
+let lastQueueList: { home: string; epoch:number; list: ReviewList } | null = null
 
 const SAMPLE: Shown = { list: SAMPLE_REVIEW_LIST, reading: false, error: null }
 
@@ -32,7 +32,7 @@ export function useReviewList(live: boolean, { keepLast = false, fast = true } =
   const epoch = useHost((state) => state.epoch)
   const disconnected = useHost((state) => state.link === 'lost')
   const [view, setView] = useState<HostRead | null>(null)
-  const retained = keepLast && lastWorkList?.home === home && lastWorkList?.epoch === epoch ? lastWorkList.list : null
+  const retained = keepLast && lastQueueList?.home === home && lastQueueList?.epoch === epoch ? lastQueueList.list : null
   const following = useRef<ReviewListFollow | null>(null)
   const refresh = useCallback(() => {
     if (!following.current) return
@@ -46,9 +46,10 @@ export function useReviewList(live: boolean, { keepLast = false, fast = true } =
     const follow = followReviewList({
       owner: reviewListOwner(home, epoch),
       fast: false,
-      onList: (list) => {
-        if (keepLast && home !== null) lastWorkList = { home, epoch, list }
-        setView({ home, epoch, list, reading: false, error: null })
+      refreshOnEntry: keepLast,
+      onList: (list, cached) => {
+        if (keepLast && home !== null) lastQueueList = { home, epoch, list }
+        setView({ home, epoch, list, reading: Boolean(cached && keepLast), error: null })
       },
       onError: (error) => setView((shown) => ({ home, epoch, list: shown?.list ?? null, reading: false, error })),
     })

@@ -80,7 +80,7 @@ export const Trail = memo(function Trail({ pill = null, dot = false }: {
                     onClick={() => goBackTo(at)}
                     className="h-5 min-w-0 truncate rounded-full px-1.5 text-muted-foreground outline-offset-0 transition-colors duration-[160ms] ease-[ease] hover:bg-tone-1 hover:text-foreground"
                   >
-                    {screen === 'review' && stop.keep?.tab === 'reviews' ? 'Reviews' : <PlaceName stop={stop} />}
+                    <PlaceName stop={stop} />
                   </button>
                 )}
               </li>

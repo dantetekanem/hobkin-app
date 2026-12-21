@@ -43,7 +43,7 @@ test('settings saved before keep GitHub out of the menu', async () => {
     const state = useSettings.getState()
     assert.deepEqual(state.screensOutOfMenu, ['github'])
     const { walkScreens } = await import('../src/app/screens.ts')
-    assert.deepEqual(walkScreens({ screen: 'home', reviewOpen: false, outOfMenu: state.screensOutOfMenu }), ['home', 'reports', 'routines', 'actions', 'work'])
+    assert.deepEqual(walkScreens({ screen: 'home', reviewOpen: false, outOfMenu: state.screensOutOfMenu }), ['home', 'reports', 'routines', 'actions', 'reviews', 'work'])
     for (const old of [false, true]) {
       for (const modern of [undefined, [], ['github'], ['other'], ['github', 'other']]) {
         values.set('hobkin-client-settings', JSON.stringify({ version: 5, state: { showGitHubInMenu: old, screensOutOfMenu: modern } }))

@@ -22,7 +22,7 @@ const effective = (key, value) => isLaunchHintKey(key) ? isMountedLaunchHint(key
 const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
 const keys = (value, ...names) => record(value) && Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name));
 const statuses = ['applied', 'pending', 'stale', 'unavailable'];
-export const isSettingsReturnScreen = value => ['home','reports','routines','actions','work','world','yolo','ludicrous','project','proof','agent','mind','digest','review','canvas','integration-screen'].includes(value);
+export const isSettingsReturnScreen = value => ['home','reports','routines','actions','reviews','work','world','yolo','ludicrous','project','proof','agent','mind','digest','review','canvas','integration-screen'].includes(value);
 export function isUiDriveSettingsAction(a) {
   if (!record(a)) return false;
   switch (a.kind) {

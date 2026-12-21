@@ -16,7 +16,7 @@ const start = (screen: ScreenId) =>
 
 const DRAWING: CanvasState = { open: true, url: 'http://127.0.0.1:9/canvas/k?r=1', title: 'Plan', kind: 'drawing', revision: 1 }
 const CLOSED: CanvasState = { open: false, url: null, title: null }
-const MAIN = ['home', 'reports', 'routines', 'actions', 'work', 'github'] as const
+const MAIN = ['home', 'reports', 'routines', 'actions', 'reviews', 'work', 'github'] as const
 
 test('opening the main canvas takes the right side there from the right, and closing goes back to Settings as it was', () => {
   start('reports')

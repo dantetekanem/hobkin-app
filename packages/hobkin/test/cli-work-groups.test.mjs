@@ -30,7 +30,7 @@ test('work with proof and nothing in its way is ready to merge, graded or not, a
   assert.deepEqual(groupsOf(rows), [['merge', ['unrated', 'safe', 'older', 'pr']]]);
 });
 
-test('a branch behind its base is refreshed then merged, and what one yes cannot carry needs the user', () => {
+test('a branch behind its base returns for review after an update, and what one yes cannot carry needs the user', () => {
   const rows = [
     row('behind', { behind: 3 }),
     row('conflict', { conflict: true, gap: 'rebase' }),
@@ -57,7 +57,7 @@ test('inside a group a project\'s rows sit together, in the order its first row 
   assert.deepEqual(groupsOf(rows), [['merge', ['one', 'three', 'two', 'four']], ['refresh', ['five', 'six']]]);
 });
 
-test('a PR lands on its host, a branch behind its base after its refresh, and any other branch on this machine', () => {
+test('a PR lands on its host, a branch behind its base needs an update, and any other branch on this machine', () => {
   assert.equal(landingWay(row('local')), 'merge');
   assert.equal(landingWay(row('pr', { pr: 'https://example.com/pull/1', behind: null })), 'mergePr');
   assert.equal(landingWay(row('behind', { behind: 2 })), 'refreshMerge');
@@ -80,4 +80,10 @@ test('a group\'s confirmation lists every row it carries out, by project, number
     ['website', [[1, 'Work one'], [2, 'Work three']]],
     ['finboard-api', [[3, 'Work two']]],
   ]);
+});
+
+test('a refresh plan asks only to update and return for review', () => {
+  const plan = groupPlan('refresh', [row('behind', { behind: 1 })]);
+  assert.doesNotMatch(plan.name, /merge/i);
+  assert.match(plan.about, /fresh review and approval/);
 });

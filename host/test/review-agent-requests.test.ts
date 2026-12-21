@@ -114,6 +114,27 @@ test('a home where no command asked is left as it is, and so is a host where hob
   assert.equal(existsSync(join(home, 'runtime', REVIEW_REQUESTS)), false)
 })
 
+test('only a human confirmation of the host’s checkout plan can authorize the agent’s merge', async () => {
+  const { seat, ran } = seated()
+  const head = 'a'.repeat(40)
+  const keepEditsOn = 'local-edits/test'
+  const request = { token: TOKEN, command: 'review.action', args: { id: REVIEW, head, verdict: 'approve-merge' } }
+  seat.currentHead = async () => head
+  seat.run = async (command, args) => {
+    ran.push({ command, args })
+    return { ok: true, value: command === 'review.preview'
+      ? { verdict: 'approve-merge', confirm: 'b'.repeat(64), lines: [`Switch to ${keepEditsOn} and merge.`], keepEditsOn }
+      : { message: 'Merged.' } }
+  }
+  assert.equal((await answerAgentRequest(seat, { ...request, args: { ...request.args, keepEditsOn } })).ok, false)
+  assert.equal((await answerAgentRequest(seat, request)).ok, false)
+  assert.deepEqual(ran.map(c => c.command), ['review.preview'])
+  seat.confirm = async text => text.includes(keepEditsOn)
+  assert.equal((await answerAgentRequest(seat, request)).ok, true)
+  assert.deepEqual(ran.map(c => c.command), ['review.preview', 'review.preview', 'review.verdict'])
+  assert.equal((ran.at(-1)!.args as { keepEditsOn: string }).keepEditsOn, keepEditsOn)
+})
+
 test('each request waiting in the home is answered once', async (t) => {
   const home = temporaryDirectory(t)
   const { seat, ran } = seated(home)
@@ -164,6 +185,43 @@ test("the host's refusal of an exact merge, as for a pull request that moved, co
   seat.run = async () => ({ ok: false, error: { code: 'unavailable', message: 'Nothing was merged: acme/shop#7 moved to fffffff after its review at aaaaaaa. Look at the review again.' } })
   const outcome = await answerAgentRequest(seat, { token: TOKEN, command: 'review.action', args: { id: REVIEW, head: HEAD, verdict: 'approve-merge' } })
   assert.deepEqual(outcome, { ok: false, error: 'Nothing was merged: acme/shop#7 moved to fffffff after its review at aaaaaaa. Look at the review again.' })
+})
+
+test('an unavailable exact merge can offer a separate confirmed update, never an automatic verdict', async () => {
+  const { seat } = seated()
+  const recovery = { head: HEAD, start: 'a'.repeat(40), base: 'main', pull: null }
+  let confirmed = false
+  let live = HEAD
+  let sent = 0
+  const request = { token: TOKEN, command: 'review.action', args: { id: REVIEW, head: HEAD, verdict: 'approve-merge' } }
+  seat.run = async command => {
+    assert.equal(command, 'review.preview')
+    return { ok: false, error: { code: 'unavailable', message: 'Conflicts with main.' } }
+  }
+  seat.currentHead = async () => live
+  seat.updateOffer = () => recovery
+  seat.update = async (id, scope) => {
+    assert.equal(id, REVIEW)
+    assert.deepEqual(scope, recovery)
+    sent++
+    return { sent: true }
+  }
+  seat.landed = () => assert.fail('an update is not an approval')
+  seat.confirm = async text => {
+    assert.match(text, /rebase.*main/i)
+    assert.match(text, /new review.*approval/i)
+    return confirmed
+  }
+  assert.equal((await answerAgentRequest(seat, request)).ok, false)
+  assert.equal(sent, 0)
+  confirmed = true
+  const answer = await answerAgentRequest(seat, request)
+  assert.ok(answer.ok)
+  assert.match(JSON.stringify(answer.value), /not merged/i)
+  assert.equal(sent, 1)
+  seat.confirm = async () => { live = 'e'.repeat(40); return true }
+  assert.equal((await answerAgentRequest(seat, request)).ok, false)
+  assert.equal(sent, 1)
 })
 
 test('a cancelled local removal, a stale head, and a different turn do nothing', async () => {

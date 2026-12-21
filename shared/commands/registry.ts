@@ -244,6 +244,8 @@ const conflictRecovery = Type.Object({
     branch: words(255), verdict: oneOf(['approve', 'approve-merge']), error: words(2000),
   }, { additionalProperties: false })),
 }, { additionalProperties: false })
+/** Only the host can supply suggested text. No selection means no generated comments. */
+const suggestionIds = Type.Optional(Type.Array(Type.String({ pattern: '^[0-9a-f]{24}$' }), { maxItems: 8, uniqueItems: true }))
 const verdict = oneOf(['comment', 'approve', 'approve-merge', 'request-changes', 'discard', 'discard-branch'])
 const noteTarget = Type.Union([
   Type.Object({ kind: Type.Literal('step') }, { additionalProperties: false }),
@@ -1220,7 +1222,7 @@ export const COMMANDS = {
   // (`shared/protocol/nudge.ts`). None of them send a message or take an action on the user's behalf.
   'view.open': {
     description:
-      'Move the window to a screen, as clicking its place in the menu does: home, reports, routines, actions, work, settings or integrations, or a screen an integration adds. It only shows the screen; it takes no action on it.',
+      'Move the window to a screen, as clicking its place in the menu does: home, reports, routines, actions, reviews (Change Review), work, settings or integrations, or a screen an integration adds. It only shows the screen; it takes no action on it.',
     runs: 'host',
     args: Type.Object({ screen: words(64) }, { additionalProperties: false }),
     rule: ({ screen }) => (isScreen(String(screen)) ? null : `screen must be a screen the app has, such as ${NUDGE_SCREENS.join(', ')}`),
@@ -1407,7 +1409,7 @@ export const COMMANDS = {
     hobkin: true,
   },
   'review.list': {
-    description: 'Every review the app knows, newest first: finished changes and pull requests, each with how its preparation stands, its change review when it has one (state, percent, what it is doing, its level once ready), and when it last changed.',
+    description: 'Open pull requests asking for your review (requested), and every review the app knows, newest first: finished changes and pull requests, each with how its preparation stands, its change review when it has one (state, percent, what it is doing, its level once ready), and when it last changed.',
     runs: 'host',
     args: nothing,
     hobkin: true,
@@ -1538,15 +1540,15 @@ export const COMMANDS = {
   },
   'review.preview': {
     description:
-      "Show exactly what a verdict on a review would do, and do nothing: for a pull request the review GitHub would get, with its line comments. For a finished change, `approve` opens its pull request, `approve-merge` lands it as its card does, and `request-changes` sends the notes to hobkin's agent. `discard` is the no, the user's Remove: a pull request is closed on GitHub without merging it, and a finished change gets hobkin's own no, with its pull request closed when one is open; that no also stops a merge the user asked for that waits on the change's refresh, and a change hobkin is done with only leaves the list. `discard-branch` (Remove and delete branch) is that no and then deletes the branch: a pull request's head branch on GitHub, only while it is at the commit shown, refused for a fork, a default or protected branch, or one other open pull requests use, or a finished change's own branch on this Mac and on GitHub with the worktree that holds it, refused while it runs or when the user's own folder has it checked out; the preview names the branch, where it goes and what is lost. `summary` is the user's words to go with it. `head` is the commit of the review on the user's screen: when the review the host holds is for another commit, the preview is refused. `exact`, as a review's own agent asks it, holds the verdict to `head` alone, a full commit: `approve-merge` then merges only that very commit, and is refused when the change or pull request moved since, has no review, needs a refresh first, or merges on a named host's comment. Answers with the `confirm` that review.verdict needs.",
+      "Show exactly what a verdict on a review would do, and do nothing: for a pull request the review GitHub would get, with its line comments. For a finished change, `approve` opens its pull request, `approve-merge` lands only the reviewed commit; updating it requires a separate confirmation, fresh review and approval, and `request-changes` sends the notes to hobkin's agent. `discard` is the no, the user's Remove: a pull request is closed on GitHub without merging it, and a finished change gets hobkin's own no, with its pull request closed when one is open; a change hobkin is done with only leaves the list. `discard-branch` (Remove and delete branch) is that no and then deletes the branch: a pull request's head branch on GitHub, only while it is at the commit shown, refused for a fork, a default or protected branch, or one other open pull requests use, or a finished change's own branch on this Mac and on GitHub with the worktree that holds it, refused while it runs or when the user's own folder has it checked out; the preview names the branch, where it goes and what is lost. `summary` is the user's words to go with it. `suggestionIds` names only the checked comments on this exact review; omit it to send none. `head` is the commit of the review on the user's screen: when the review the host holds is for another commit, the preview is refused. `exact`, as a review's own agent asks it, holds the verdict to `head` alone, a full commit: `approve-merge` then merges only that very commit, and is refused when the change or pull request moved since, has no review, needs a refresh first, or merges on a named host's comment. Answers with the `confirm` that review.verdict needs.",
     runs: 'host',
-    args: Type.Object({ id: reviewId, verdict, summary: Type.String({ maxLength: 20000 }), head: Type.Optional(commit), exact: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
+    args: Type.Object({ id: reviewId, verdict, suggestionIds, summary: Type.String({ maxLength: 20000 }), head: Type.Optional(commit), exact: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
   },
   'review.verdict': {
     description:
-      "Give a verdict on a review, only ever on the user's word, once review.preview has shown them exactly what it does: a pull request gets one review on GitHub through gh, as the user. A finished change gets its pull request opened, or is merged or sent back through hobkin's own work actions. A discard closes the pull request without merging it, and says hobkin's own no to a finished change; `discard-branch` then deletes the branch the preview named, and a step that fails says what was already done. `confirm` is what the preview answered, and `head` the commit of the review on the user's screen. `exact` holds it to `head` alone, as in review.preview: a merge goes to its code host carrying that commit. A verdict that would now do anything else, or act on another commit, is refused.",
+      "Give a verdict on a review, only ever on the user's word, once review.preview has shown them exactly what it does: a pull request gets one review on GitHub through gh, as the user. A finished change gets its pull request opened, or is merged or sent back through hobkin's own work actions. A discard closes the pull request without merging it, and says hobkin's own no to a finished change; `discard-branch` then deletes the branch the preview named, and a step that fails says what was already done. `confirm` is what the preview answered, `suggestionIds` must repeat the preview selection, and `head` the commit of the review on the user's screen. `exact` holds it to `head` alone, as in review.preview: a merge goes to its code host carrying that commit. A verdict that would now do anything else, or act on another commit, is refused.",
     runs: 'host',
-    args: Type.Object({ id: reviewId, verdict, summary: Type.String({ maxLength: 20000 }), confirm: Type.String({ pattern: '^[0-9a-f]{64}$' }), head: Type.Optional(commit), exact: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
+    args: Type.Object({ id: reviewId, verdict, suggestionIds, summary: Type.String({ maxLength: 20000 }), confirm: Type.String({ pattern: '^[0-9a-f]{64}$' }), keepEditsOn: Type.Optional(words(256)), head: Type.Optional(commit), exact: Type.Optional(Type.Boolean()) }, { additionalProperties: false }),
     outside: true,
   },
   'work.mode': {
@@ -1847,7 +1849,7 @@ export const COMMANDS = {
   },
   'work.change': {
     description:
-      "Act on a finished change, only ever on the user's word: `merge` merges its branch on this machine and pushes nothing, `merge-pr` merges its PR on GitHub, `refresh-merge` has an agent bring it up to date and merges it once that run ends well, `review` has an agent review it, `ask` sends an agent back to it with the user's `note`, `decline` says no, and `done` marks the item done: what it left for the user is cleared and any branch or PR stays as it is. `head` is the commit the card showed, so a change that moved since is refused.",
+      "Act on a finished change, only ever on the user's word: `merge` merges its branch on this machine and pushes nothing, `merge-pr` merges its PR on GitHub, `refresh-merge` requests an update and fresh checks for another review and approval, never a merge, `review` has an agent review it, `ask` sends an agent back to it with the user's `note`, `decline` says no, and `done` marks the item done: what it left for the user is cleared and any branch or PR stays as it is. `head` is the commit the card showed, so a change that moved since is refused.",
     runs: 'host',
     args: Type.Object(
       {

@@ -26,7 +26,7 @@ function saidOf({ title, project }: FinishedChange, choice: HobkinChoice): strin
     case 'mergePr':
       return `Merged the PR for ${named}.`
     case 'refreshMerge':
-      return `${named} goes to an agent to be brought up to date, and hobkin merges it once that run ends well.`
+      return `${named} goes to an agent for an update, then returns for review and approval.`
     case 'review':
       return `${named} goes to the front of the queue for a review. It leaves the list while it is reviewed, and comes back to approve with its grade.`
     case 'decline':
@@ -85,7 +85,7 @@ function sumOf(tried: readonly FinishedChange[], went: readonly FinishedChange[]
         : `Merged ${howMany} on GitHub.`
   return [
     mergedLine,
-    refreshed ? `${refreshed} ${plural(refreshed, 'goes', 'go')} to an agent to be brought up to date, and hobkin merges ${plural(refreshed, 'it', 'each')} once that run ends well.` : '',
+    refreshed ? `${refreshed} ${plural(refreshed, 'goes', 'go')} to an agent for an update and will need a new review and approval.` : '',
     failed ? `${failed} did not go, and ${plural(failed, 'its line says', 'their lines say')} why.` : '',
   ]
     .filter(Boolean)

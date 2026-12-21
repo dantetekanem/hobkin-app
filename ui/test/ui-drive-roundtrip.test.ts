@@ -216,7 +216,7 @@ test('CLI attests mounted Work, exact agent and routine journeys, nested surface
   assert.notEqual(opened.view.selection, state.view.selection)
   assert.equal(page.mounted(), 'work')
   const workTab = page.mark('work', 'tab', { 'aria-selected': 'true' }, true)
-  const reviewsTab = page.mark('reviews', 'tab', { 'aria-selected': 'false' }, true)
+  const numbersTab = page.mark('numbers', 'tab', { 'aria-selected': 'false' }, true)
   const initialTab = (await success('ui', 'read')).view
   assert.equal(initialTab.selectedTab, 'work')
   const unchangedFocus = page.activeElement(), readFocusCalls = page.focusCalls(), unchangedStore = useView.getState()
@@ -226,8 +226,8 @@ test('CLI attests mounted Work, exact agent and routine journeys, nested surface
   assert.equal(useView.getState(), unchangedStore)
   const behindTab = initialTab.controls!.find(control => control.label === 'Home')!.ref
   page.manualState(workTab, 'aria-selected', 'false')
-  page.manualState(reviewsTab, 'aria-selected', 'true')
-  assert.equal((await success('ui', 'state')).view.selectedTab, 'reviews')
+  page.manualState(numbersTab, 'aria-selected', 'true')
+  assert.equal((await success('ui', 'state')).view.selectedTab, 'numbers')
   await failure('stale', 'ui', 'read', '--within', behindTab)
   const behindOverlay = (await success('ui', 'read')).view.controls![0]!.ref
   page.overlayStack('menu', 'submenu', 'dialog', 'dialog')
@@ -246,14 +246,14 @@ test('CLI attests mounted Work, exact agent and routine journeys, nested surface
   page.overlayStack('menu')
   assert.deepEqual((await success('ui', 'state')).view.overlayStack, ['menu'])
   page.overlayStack()
-  assert.equal((await success('ui', 'state')).view.selectedTab, 'reviews')
+  assert.equal((await success('ui', 'state')).view.selectedTab, 'numbers')
   const offlineSource = hostStore.getState()
   hostStore.setState({ link: 'lost' })
   const offline = (await success('ui', 'state')).view
   assert.equal(offline.selectedTab, undefined)
   assert.equal(offline.controlStates?.length ?? 0, 0)
   hostStore.setState(offlineSource, true)
-  assert.equal((await success('ui', 'state')).view.selectedTab, 'reviews')
+  assert.equal((await success('ui', 'state')).view.selectedTab, 'numbers')
   assert.equal(workRoutes, 1)
   await failure('stale', 'ui', 'read', '--within', enabled.ref)
   await success('open', 'home')

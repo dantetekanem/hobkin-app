@@ -30,6 +30,24 @@ function unique(scope: ParentNode, selector: string, attribute?: string, value?:
 
 /** The ordinary Work screen and its real controls perform every step. The receipt is a predicate on the mounted window. */
 export function openMountedWork(action: WorkDestination, before: UiDriveObservation, page: Document, drawn: Drawn, reachable: (node: HTMLElement) => boolean, mayAct: () => boolean = () => true): WorkLanding | undefined {
+  // Old links still ask for the Work tab. Certify the new queue itself, even with no Work snapshot.
+  if (action.tab === 'reviews') {
+    const origin = hostStore.getState()
+    if (!isLive(origin) || !origin.snapshotReady || origin.snapshot.connection !== 'connected' || !mayAct() || !before.visible || !before.owner || before.surface || before.overlay || before.overlayStack?.length) return
+    useView.getState().openScreen('reviews')
+    useView.getState().engageCanvas()
+    const landing: WorkLanding = observed => {
+      const now = hostStore.getState()
+      if (!mayAct() || !isLive(now) || !now.snapshotReady || now.snapshot.connection !== 'connected' || now.home !== origin.home || now.epoch !== origin.epoch) return false
+      if (observed.screen !== 'reviews' || observed.routeKey !== 'reviews' || !observed.visible || !observed.owner || observed.overlay || observed.overlayStack?.length || observed.surface) return false
+      const queue = unique(observed.owner as HTMLElement, '[data-review-queue]')
+      if (!queue || !drawn(queue)) return false
+      landing.receipt = { tab: 'reviews' }
+      return true
+    }
+    landing.expectedRoute = 'reviews'
+    return landing
+  }
   if (action.tab === 'statistics' && (action.days !== undefined || action.chart || action.project !== undefined || action.item || action.from || action.to || action.follow || action.return)) return openMountedStatistics(action, before, page, drawn, reachable, mayAct)
   const origin = source()
   const { project, section, item, part, order, head, verb, version, expires, run, draft } = action

@@ -24,6 +24,7 @@ import { MENU, PanelHeader } from './Header.tsx'
 import { pullMergeOf } from './merge.ts'
 import { NoteRow } from './notes.tsx'
 import { panelSections } from './sections.ts'
+import { SuggestedComments } from './SuggestedComments.tsx'
 import { whatMatters } from './sidebar.ts'
 import { useAskHobkin } from './use-ask.ts'
 import { WhatMatters } from './WhatMatters.tsx'
@@ -263,6 +264,8 @@ export function StepsPanel({ canvas, chrome, brief = false }: { canvas: Size; ch
               checks={<Evidence target={target} merge={merge} ci={ci} listedNode={brief ? undefined : actionNode}
                 status={chrome.preparation} command={chrome.live ? chrome.ask : null} />} />
           ) : null}
+
+          {!chrome.preparing ? <SuggestedComments className="mx-4 mb-3" /> : null}
 
           {shows.comments ? (
             <section aria-label="Comments and questions" className="flex flex-col gap-2 px-4 pt-3 pb-3">

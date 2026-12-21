@@ -6,6 +6,7 @@ import { test, type TestContext } from 'node:test'
 import type { WorkState } from '#shared/protocol/work.ts'
 import { hostReviews, reviewHandlers } from '../src/review/seat.ts'
 import type { ReviewLanding } from '#shared/review/status.ts'
+import { conflictRequest } from '#shared/review/conflict.ts'
 import { mergePlan } from '../src/review/landing.ts'
 import { Reviews, type ChangeCard } from '../src/review/reviews.ts'
 import { changeSource } from '../src/review/sources.ts'
@@ -88,16 +89,16 @@ async function seat(t: TestContext, { landing = 'refreshMerge' as ChangeCard['la
   return { ...fixture, reviews, actions, moveTo: (sha: string) => (current = sha), land: (state: ReviewLanding | null) => (landed = state) }
 }
 
-test('approve and merge merges a branch that merges cleanly straight away, whatever its card says, and refreshes only a real conflict', async (t) => {
+test('approve and merge merges a branch that merges cleanly straight away, whatever its card says, and offers a separate update for a real conflict', async (t) => {
   // Behind main, with no conflict: hobkin's card would refresh it first. The yes merges it.
   const behind = await seat(t)
-  behind.moveMain()
+  const behindTip = behind.moveMain()
   const short = behind.reviewed.slice(0, 7)
   const preview = await behind.reviews.preview(ID, 'approve-merge', '', behind.reviewed)
   assert.deepEqual(preview.lines, ['Merge it into main on this machine, with a merge commit. Nothing is pushed.', `At commit ${short}, the one this review was built from.`])
   assert.deepEqual(behind.actions, [], 'a preview asks hobkin nothing')
   assert.deepEqual(await behind.reviews.verdict(ID, 'approve-merge', '', preview.confirm, behind.reviewed), { message: 'hobkin did merge.' })
-  assert.deepEqual(behind.actions, [['merge', 'shop', 'f07742', { head: behind.reviewed }]])
+  assert.deepEqual(behind.actions, [['merge', 'shop', 'f07742', { head: behind.reviewed, expectedTip: behindTip }]])
 
   // Main has not moved: it fast-forwards.
   const ahead = await seat(t, { landing: 'merge' })
@@ -106,11 +107,13 @@ test('approve and merge merges a branch that merges cleanly straight away, whate
   // A real conflict is what a refresh is for, and the preview says so as the thing being confirmed.
   const conflict = await seat(t, { landing: 'merge' })
   conflict.moveMain(true)
-  const asked = await conflict.reviews.preview(ID, 'approve-merge', '')
-  assert.equal(asked.lines[0], 'It conflicts with main: an agent brings it up to date, then hobkin merges it.')
-  await conflict.reviews.verdict(ID, 'approve-merge', '', asked.confirm)
-  assert.deepEqual(conflict.actions, [['refreshMerge', 'shop', 'f07742', { head: conflict.reviewed }]])
-  assert.equal(conflict.reviews.status(ID).mergeAsked?.state, 'waiting', 'the dispatch receipt alone cannot mark the review as landed')
+  await assert.rejects(conflict.reviews.preview(ID, 'approve-merge', ''), /conflicts with main.*rebase.*review/i)
+  const status = conflict.reviews.status(ID)
+  assert.deepEqual(conflictRequest(status, conflict.reviews.get(ID).review.change.base), {
+    head: conflict.reviewed, base: 'main', pull: null, start: conflict.git('merge-base', BRANCH, 'main'),
+  })
+  assert.deepEqual(conflict.actions, [])
+  assert.equal(status.mergeAsked, undefined)
 
   // A change with its pull request open merges as that pull request.
   const pull = await seat(t, { landing: 'refreshMerge', pr: 'https://github.com/acme/shop/pull/9' })
@@ -121,57 +124,93 @@ test('approve and merge merges a branch that merges cleanly straight away, whate
   assert.deepEqual(pull.actions, [['mergePr', 'shop', 'f07742', { head: pull.reviewed, expectedPr: 'https://github.com/acme/shop/pull/9' }]])
 })
 
-test('a refresh refusal or missing dispatch receipt leaves the review unmerged and says why', async (t) => {
-  for (const [response, why] of [[{ ok: false, message: 'No worker available.' }, 'No worker available.'], [null, 'Work did not confirm the refresh request. Check its status before retrying.']] as const) {
-    const { reviews, moveMain } = await seat(t, { reply: () => response })
-    moveMain(true)
-    const preview = await reviews.preview(ID, 'approve-merge', '')
-    await assert.rejects(reviews.verdict(ID, 'approve-merge', '', preview.confirm), { message: why })
-    const asked = reviews.status(ID).mergeAsked
-    assert.deepEqual([asked?.state, asked?.why], ['failed', why])
-  }
+test('a checked-out Work branch edited after review cannot be merged or published from the window', async t => {
+  const { repo, git, reviewed } = project(t)
+  const data = temporaryDirectory(t)
+  const change = { slug: 'shop', item: 'f07742', project: 'shop', title: 'Round the total', branch: BRANCH, head: reviewed, pr: null, landing: 'merge' }
+  mkdirSync(join(data, 'work/shop'), { recursive: true })
+  writeFileSync(join(data, 'work/projects.jsonl'), JSON.stringify({ slug: 'shop', path: repo }) + '\n')
+  writeFileSync(join(data, 'work/shop/items.jsonl'), JSON.stringify({ id: change.item, state: 'branch', branch: BRANCH }) + '\n')
+  const reviews = hostReviews({
+    root: data, live: false, data: () => data, work: () => ({ finished: [{ changes: [change] }] }) as unknown as WorkState,
+    app: () => ({ workAction: async () => assert.fail('No Work action allowed') }), runtime: async () => undefined,
+  })
+  t.after(() => reviews.close())
+  reviews.prepare(ID)
+  await reviews.settled(ID)
+  const preview = await reviews.preview(ID, 'approve-merge', '', reviewed)
+  git('checkout', '--quiet', BRANCH)
+  writeFileSync(join(repo, 'src/total.js'), 'uncommitted\n')
+  await assert.rejects(reviews.verdict(ID, 'approve-merge', '', preview.confirm, reviewed), /uncommitted/)
+  await assert.rejects(reviews.preview(ID, 'approve', '', reviewed), /uncommitted/)
+  assert.equal(git('status', '--porcelain'), 'M src/total.js')
 })
 
-test('a branch that moved since its review is merged where it is now, and the preview says what moved instead of refusing', async (t) => {
-  // Rebased onto main: the same change.
-  const rebased = await seat(t)
-  rebased.moveMain()
-  const after = rebased.moveTo(rebased.rebase())
-  const preview = await rebased.reviews.preview(ID, 'approve-merge', '', rebased.reviewed)
-  assert.deepEqual(preview.lines, [
-    `Merge it into main on this machine: main moves up to ${after.slice(0, 7)}. Nothing is pushed.`,
-    `Since this review it was rebased onto main: the same change, now at ${after.slice(0, 7)}.`,
-    `This merges ${after.slice(0, 7)}, the commit shown here.`,
-  ])
-  await rebased.reviews.verdict(ID, 'approve-merge', '', preview.confirm, rebased.reviewed)
-  assert.deepEqual(rebased.actions, [['merge', 'shop', 'f07742', { head: after }]], 'pinned to the commit the preview showed')
-  assert.equal(rebased.reviews.status(ID).stale, true, 'the review itself is still of the older commit')
+test('a local merge previews how to keep overlapping edits, and cannot reuse a pre-edit confirmation', async t => {
+  const { reviews, repo, git, reviewed, actions, moveMain } = await seat(t)
+  moveMain()
+  const before = await reviews.preview(ID, 'approve-merge', '', reviewed, true)
+  writeFileSync(join(repo, 'src/total.js'), 'my uncommitted work\n')
+  const keep = await reviews.preview(ID, 'approve-merge', '', reviewed, true)
+  assert.match(keep.keepEditsOn ?? '', /^local-edits\//)
+  assert.match(keep.lines[0]!, /local edits/i)
+  assert.ok(keep.lines.join(' ').includes(keep.keepEditsOn!))
+  assert.equal(git('branch', '--show-current'), 'main')
+  await assert.rejects(reviews.verdict(ID, 'approve-merge', '', before.confirm, reviewed, true), /changed since/)
+  assert.deepEqual(actions, [])
+  await assert.rejects(reviews.verdict(ID, 'approve-merge', '', keep.confirm, reviewed, true), /confirm.*branch/i)
+  await assert.rejects(reviews.verdict(ID, 'approve-merge', '', keep.confirm, reviewed, true, { keepEditsOn: 'other' }), /confirm.*branch/i)
+  assert.deepEqual(actions, [])
+  await reviews.verdict(ID, 'approve-merge', '', keep.confirm, reviewed, true, { keepEditsOn: keep.keepEditsOn })
+  const args = actions[0]![3] as { head: string; keepEdits: { branch: string; key: string } }
+  assert.equal(args.head, reviewed)
+  assert.equal(args.keepEdits.branch, keep.keepEditsOn)
+  assert.ok(args.keepEdits.key)
+})
 
-  // Given a commit more: its subject is said.
-  const grown = await seat(t)
-  grown.moveTo(grown.addToBranch('Say cents are next'))
-  assert.equal((await grown.reviews.preview(ID, 'approve-merge', '')).lines[1], 'Since this review it gained 1 commit: "Say cents are next".')
+test('a conflict discovered on confirmation does not consume the next review or order a blind merge', async t => {
+  const { reviews, reviewed, moveMain, actions } = await seat(t)
+  const shown = await reviews.preview(ID, 'approve-merge', '', reviewed)
+  moveMain(true)
+  await assert.rejects(reviews.verdict(ID, 'approve-merge', '', shown.confirm, reviewed), /conflicts with main/)
+  assert.deepEqual(actions, [])
+  assert.equal(reviews.status(ID).code?.conflict, true)
+  assert.equal((await reviews.operatorPreparation(ID)).head, reviewed, 'the recovery can still be requested')
+})
 
-  // Moved again between the preview and the yes: what the yes would do changed, so it is shown again first.
-  const twice = await seat(t)
-  const shown = await twice.reviews.preview(ID, 'approve-merge', '')
-  twice.moveTo(twice.addToBranch('One more'))
-  await assert.rejects(twice.reviews.verdict(ID, 'approve-merge', '', shown.confirm), /has changed since it was shown/)
-  assert.deepEqual(twice.actions, [])
+test('a rebased or extended Work branch requires a new review and its own approval', async t => {
+  for (const rebase of [true, false]) {
+    const change = await seat(t)
+    const shown = await change.reviews.preview(ID, 'approve-merge', '', change.reviewed)
+    change.moveMain()
+    const after = change.moveTo(rebase ? change.rebase() : change.addToBranch('One more'))
+    await assert.rejects(change.reviews.preview(ID, 'approve-merge', '', change.reviewed), /moved.*review/i)
+    await assert.rejects(change.reviews.preview(ID, 'approve', '', change.reviewed), /moved.*review/i)
+    await assert.rejects(change.reviews.verdict(ID, 'approve-merge', '', shown.confirm), /moved.*review/i)
+    assert.deepEqual(change.actions, [])
+    await change.reviews.refresh(ID)
+    await change.reviews.settled(ID)
+    assert.equal(change.reviews.get(ID).review.change.head, after)
+    await assert.rejects(change.reviews.verdict(ID, 'approve-merge', '', shown.confirm, change.reviewed), /moved|changed/i)
+    assert.deepEqual(change.actions, [])
+    const updated = await change.reviews.preview(ID, 'approve-merge', '', after)
+    await change.reviews.verdict(ID, 'approve-merge', '', updated.confirm, after)
+    assert.deepEqual(change.actions, [['merge', 'shop', 'f07742', { head: after, expectedTip: change.git('rev-parse', 'main') }]])
+  }
 })
 
 test("an exact merge, as a review's own agent asks it, lands only the reviewed commit: a branch that moved, or one a refresh would write again, is never merged", async (t) => {
   // Behind a main that moved elsewhere, still at the reviewed commit: merged, pinned to it.
   const clean = await seat(t)
-  clean.moveMain()
+  const cleanTip = clean.moveMain()
   const preview = await clean.reviews.preview(ID, 'approve-merge', '', clean.reviewed, true)
   await clean.reviews.verdict(ID, 'approve-merge', '', preview.confirm, clean.reviewed, true)
-  assert.deepEqual(clean.actions, [['merge', 'shop', 'f07742', { head: clean.reviewed }]])
+  assert.deepEqual(clean.actions, [['merge', 'shop', 'f07742', { head: clean.reviewed, expectedTip: cleanTip }]])
 
-  // The branch gained a commit since the review: refused, where the screen's own yes would merge it where it is now.
+  // The branch gained a commit since the review. Both the window and the agent refuse it.
   const grown = await seat(t)
   const after = grown.moveTo(grown.addToBranch('Say cents are next'))
-  await assert.rejects(grown.reviews.preview(ID, 'approve-merge', '', grown.reviewed, true), new RegExp(`Nothing was merged: its branch moved to ${after.slice(0, 7)} after the review at ${grown.reviewed.slice(0, 7)}\\.`))
+  await assert.rejects(grown.reviews.preview(ID, 'approve-merge', '', grown.reviewed, true), new RegExp(`Nothing was merged: its branch moved to ${after.slice(0, 7)} after its review at ${grown.reviewed.slice(0, 7)}\\.`))
   assert.deepEqual(grown.actions, [])
 
   // It moved while the user was confirming: refused at the yes, before hobkin is asked anything.
@@ -184,7 +223,7 @@ test("an exact merge, as a review's own agent asks it, lands only the reviewed c
   // A real conflict is brought up to date first, which writes a new commit: an exact merge refuses it.
   const conflict = await seat(t, { landing: 'merge' })
   conflict.moveMain(true)
-  await assert.rejects(conflict.reviews.preview(ID, 'approve-merge', '', conflict.reviewed, true), /Nothing was merged: it conflicts with main, and bringing it up to date makes a new commit/)
+  await assert.rejects(conflict.reviews.preview(ID, 'approve-merge', '', conflict.reviewed, true), /conflicts with main.*rebase.*review/i)
   assert.deepEqual(conflict.actions, [])
 
   // With its pull request open, it merges as that pull request, held to the reviewed commit.
@@ -223,8 +262,7 @@ test('refresh and merge preview follow the open PR even when a failed merge pinn
   const refresh = () => reviewHandlers(reviews)['review.prepare']!({ id: ID, refresh: true })
   await assert.rejects(async () => refresh(), new RegExp(`merge was requested at ${reviewed.slice(0, 7)}`))
   remote = published
-  const preview = await reviews.preview(ID, 'approve-merge', '', reviewed)
-  assert.match(preview.lines[0]!, new RegExp(published.slice(0, 7)))
+  await assert.rejects(reviews.preview(ID, 'approve-merge', '', reviewed), new RegExp(`moved to ${published.slice(0, 7)}`))
   const requested = await reviewHandlers(reviews, 'hobkin')['review.again']!({ id: ID })
   assert.equal(requested.link, `[Open review](#review/${ID})`)
   assert.equal(requested.again, undefined, 'a newly published head does not need the unchanged-head confirmation')
@@ -263,23 +301,21 @@ test('a merged change is a state: its status says where it landed, and any verdi
   assert.equal(reviews.prepare(ID, { asked: true }).phase, null)
 })
 
-test('while hobkin brings a change up to date to merge it, its moving head is neither outdated nor reviewed again, and a yes is not asked twice', async (t) => {
+test('an update in progress does not approve its new head or start a competing run', async t => {
   const { reviews, actions, land, moveTo, rebase, moveMain } = await seat(t)
-  land({ state: 'refreshing', at: '2026-11-12T20:51:00.000Z', into: 'main', message: 'An agent is bringing it up to date with main, and hobkin merges it once that run ends well.' })
+  land({ state: 'refreshing', at: '2026-11-12T20:51:00.000Z', into: 'main', message: 'Updating the branch.' })
   moveMain()
   const head = moveTo(rebase())
-  assert.equal(reviews.status(ID).stale, false)
-  assert.equal(reviews.get(ID).status.stale, false)
+  assert.equal(reviews.status(ID).stale, true)
   reviews.watch([{ id: ID, head }])
-  assert.equal(reviews.status(ID).phase, null, 'the background prepares no new review for it')
-
-  const preview = await reviews.preview(ID, 'approve-merge', '')
-  assert.deepEqual(preview.lines, ['An agent is bringing it up to date with main, and hobkin merges it once that run ends well.'])
-  assert.deepEqual(await reviews.verdict(ID, 'approve-merge', '', preview.confirm), { message: 'An agent is bringing it up to date with main, and hobkin merges it once that run ends well.' })
-  assert.deepEqual(actions, [], 'the word it already has covers it')
+  assert.equal(reviews.status(ID).phase, null)
+  await assert.rejects(reviews.preview(ID, 'approve-merge', ''), /update is already under way.*approve/i)
+  assert.deepEqual(actions, [])
+  land(null)
+  await assert.rejects(reviews.preview(ID, 'approve-merge', ''), /moved.*review/i)
 })
 
-test('the host reads where a change landed from hobkin’s own records: merged with its commit and branch, or being refreshed to merge', async (t) => {
+test('the host reads where a change landed from hobkin’s own records: merged with its commit and branch, or being updated for review', async (t) => {
   const { repo, reviewed } = project(t)
   const data = temporaryDirectory(t)
   const records = (slug: string, items: object[]) => {
@@ -291,8 +327,9 @@ test('the host reads where a change landed from hobkin’s own records: merged w
   records('shop', [
     { id: 'f07742', title: 'Round the total', state: 'branch', branch: BRANCH },
     { id: 'f07742', state: 'merged', mergedAt: '2026-11-12T21:13:00.000Z', landed: { sha: reviewed, at: '2026-11-12T21:13:00.000Z' } },
-    { id: 'a11111', title: 'Floor the total', state: 'branch', branch: 'hobkin/a11111-floor', mergeWhenFresh: { at: '2026-11-12T20:51:00.000Z' } },
-    { id: 'b22222', title: 'Waits', state: 'branch', branch: 'hobkin/b22222-waits' },
+    { id: 'a11111', title: 'Floor the total', state: 'doing', branch: 'hobkin/a11111-floor', refreshForReview: { at: '2026-11-12T20:51:00.000Z' } },
+    { id: 'b22222', title: 'Waits', state: 'branch', branch: 'hobkin/b22222-waits', mergeWhenFresh: { at: '2026-11-12T20:51:00.000Z' } },
+    { id: 'c33333', state: 'pr', refreshForReview: { at: '2026-11-12T20:51:00.000Z' } },
   ])
   const reviews = hostReviews({ root: temporaryDirectory(t), live: false, data: () => data, work: () => null, app: () => ({ workAction: async () => ({}) }), runtime: async () => undefined })
   t.after(() => reviews.close())
@@ -303,7 +340,8 @@ test('the host reads where a change landed from hobkin’s own records: merged w
   for (let tries = 0; !reviews.status(ID).landing?.into && tries < 100; tries += 1) await new Promise((resolve) => setTimeout(resolve, 20))
   assert.deepEqual([reviews.status(ID).landing?.into, reviews.status(ID).landing?.message], ['main', `Merged into main at ${reviewed.slice(0, 7)}.`])
   assert.deepEqual([reviews.status('change:shop:a11111').landing?.state, reviews.status('change:shop:a11111').landing?.at], ['refreshing', '2026-11-12T20:51:00.000Z'])
-  assert.equal(reviews.status('change:shop:b22222').landing, undefined, 'a change still waiting for its yes has none')
+  assert.equal(reviews.status('change:shop:b22222').landing, undefined, 'an old refresh cannot keep a returned branch waiting for a merge')
+  assert.equal(reviews.status('change:shop:c33333').landing, undefined, 'a PR returned by Work must be reviewable before the next tick')
 })
 
 test('an integrated change keeps its saved graph as history, without admitting a new assessment of that historical range', async (t) => {

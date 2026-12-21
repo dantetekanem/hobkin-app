@@ -50,7 +50,7 @@ export interface ReviewStatus {
    * commit the change is at.
    */
   assessment?: AssessmentStatus
-  /** For a finished change the user said yes to: being brought up to date to merge, or merged. A state, never an error. */
+  /** For a finished change the user said yes to: being updated for another review, or merged. A state, never an error. */
   landing?: ReviewLanding
   /** A merge the user asked for that has not happened: still on its way, or refused. Gone once it merges. */
   mergeAsked?: MergeAsked
@@ -137,7 +137,7 @@ export interface MergeAsked {
 
 /**
  * Where a finished change stands after the user's yes. `refreshing`: an agent brings it up to date with its default
- * branch, and hobkin merges it once that run ends well; its head moving meanwhile is that, not a new change to review.
+ * branch. Its new head must be reviewed and approved again before a merge.
  * `merged`: it landed, as `sha`, into `into`.
  */
 export interface ReviewLanding {
@@ -179,6 +179,8 @@ export interface OpenedReview {
 
 /** Exactly what a verdict will do, shown before it is done. `confirm` must come back unchanged for it to go. */
 export interface VerdictPreview {
+  /** Confirmation would leave the checkout on this new branch with the user's edits untouched. */
+  keepEditsOn?: string
   verdict: Verdict
   /** What will happen, in plain words, line by line. */
   lines: string[]
@@ -319,6 +321,8 @@ export interface ReviewRepoLine {
 }
 
 export interface ReviewList {
+  /** Open pull requests addressed to this user, independent of the automatic preparation policy. */
+  requested?: import('../protocol/pulls.ts').PullRequest[]
   /** Newest first. */
   reviews: ReviewListItem[]
   /** A line for each repository with rows (spec 058). Missing from an older host. */

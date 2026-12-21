@@ -60,6 +60,7 @@ export interface SubmitPress {
   shift: boolean
   repeat: boolean
   onButton: boolean
+  onSuggestion?: boolean
 }
 
 /**
@@ -84,6 +85,8 @@ export function lineAction(line: SubmitLine): SubmitAction {
 export function submitKey(press: SubmitPress, lines: readonly SubmitLine[], shown: Verdict | null, canAskPush = false): SubmitAction | null {
   const { key, meta, ctrl, alt, shift, repeat, onButton } = press
   if (key === 'Escape') return { do: 'close' }
+  // A focused checkbox keeps its native Space/Tab behavior and cannot invoke a verdict shortcut.
+  if (press.onSuggestion) return key === ' ' || key === 'Tab' || meta || ctrl || alt ? null : { do: 'none' }
   if (opensAgent(press)) return { do: 'discuss' }
   if (meta || ctrl || alt || key === 'Tab') return null
   if ((key === 'Enter' || key === ' ') && onButton) return null

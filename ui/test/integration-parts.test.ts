@@ -129,7 +129,7 @@ test("a part's screen is in the menu walk after Work, and opened and closed whil
   const { walkScreens, inMenu, screenIndex } = await import('../src/app/screens.ts')
   const drawn: WindowPart<Sketch> = { ...part, screens: [{ id: 'sketch', icon: GitPullRequest, component: () => null }] }
   setWindowParts([drawn])
-  const MAIN = ['home', 'reports', 'routines', 'actions', 'work']
+  const MAIN = ['home', 'reports', 'routines', 'actions', 'reviews', 'work']
 
   assert.deepEqual(walkScreens({ screen: 'home', reviewOpen: false }), [...MAIN, 'sketch'])
   assert.ok(screenIndex('sketch') > screenIndex('work') && screenIndex('sketch') < screenIndex('world'), 'after Work and before the contextual screens')
@@ -166,5 +166,5 @@ test('menu walk matches every bounded navigation and visibility state', async ()
 test('with no part for a screen, the window has no such screen', async () => {
   const { screenIndex, walkScreens } = await import('../src/app/screens.ts')
   assert.equal(screenIndex('sketch'), -1)
-  assert.deepEqual(walkScreens({ screen: 'home', reviewOpen: false }), ['home', 'reports', 'routines', 'actions', 'work'])
+  assert.deepEqual(walkScreens({ screen: 'home', reviewOpen: false }), ['home', 'reports', 'routines', 'actions', 'reviews', 'work'])
 })

@@ -4,6 +4,7 @@ import type { WorkState } from '#shared/protocol/work.ts'
 import { reviewQueueRows } from '../../ui/src/features/work/review-queue.ts'
 import { skillReceipt } from '../../ui/src/features/skills/catalog.ts'
 import type { KnownPulls } from './integration-host.ts'
+import { withRequests } from './review/requests.ts'
 import type { Reviews } from './review/reviews.ts'
 import type { Skills } from './skills.ts'
 
@@ -23,7 +24,7 @@ async function project(action: CatalogRead, sources: Sources): Promise<CatalogVi
   if (action.kind === 'review-journey') {
     const order = action.op === 'list' && action.order ? action.order : 'easiest'
     const pulls = sources.pulls()
-    const all = reviewQueueRows(sources.reviews.list(), sources.work(), pulls ? [...pulls.mine, ...pulls.waiting] : [], order)
+    const all = reviewQueueRows(withRequests(sources.reviews.list(), pulls), sources.work(), pulls ? [...pulls.mine, ...pulls.waiting] : [], order)
     const rows = action.op === 'list' ? all.filter(row => !action.project || row.project === action.project)
       : all.filter(row => row.id === action.id)
     if (action.op === 'show' && !rows.length) return null

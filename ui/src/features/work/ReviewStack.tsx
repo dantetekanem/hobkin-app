@@ -81,13 +81,13 @@ function inOrder({ layers, merging }: StackEntry): (LayerRow | MergingLayer)[] {
   return [...layers, ...merging].toSorted((a, b) => place(a) - place(b))
 }
 
-/** A layer the user already said merge to: one quiet line in its place, with the height of any other line, and nothing to press. */
+/** A layer being updated for review: one quiet line in its place, with the height of any other line, and nothing to press. */
 function MergingLine({ layer, first }: { layer: MergingLayer; first: boolean }) {
   return (
-    <li className="flex items-center" aria-label={`${placeOf(layer.place)}: ${layer.title}, merging`}>
+    <li className="flex items-center" aria-label={`${placeOf(layer.place)}: ${layer.title}, updating for review`}>
       {first ? null : <LayerArrow />}
       <div className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-2xl px-4 py-2 text-muted-foreground">
-        <span className="flex h-11 w-[6.5rem] shrink-0 items-center justify-center text-[12px]">merging</span>
+        <span className="flex h-11 w-[6.5rem] shrink-0 items-center justify-center text-[12px]">updating</span>
         <span className="w-9 shrink-0 text-[12px] font-medium tabular-nums">{placeOf(layer.place)}</span>
         <span className="min-w-0 flex-1 truncate text-[13.5px] leading-snug">{layer.title}</span>
       </div>

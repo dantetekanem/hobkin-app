@@ -99,8 +99,14 @@ export function discussBrief(id: string, facts: DiscussFacts, root: string): str
   })
 }
 
-/** The title the agent gets: "Review: <the change's title>", cut to the title's limit. */
-const discussTitle = (title: string): string => titled('Review', title)
+/** Keep the PR or commit visible in the agents list even when a long change title is truncated. */
+function discussTitle(id: string, facts: DiscussFacts): string {
+  const target = targetOfReviewId(id)
+  const pr = facts.pull?.number ?? (target?.kind === 'pull' ? target.number : undefined)
+  const head = facts.head?.slice(0, 7)
+  const label = pr !== undefined ? ` PR #${pr}` : head ? ` ${head}` : ''
+  return titled(`Review${label}`, facts.title)
+}
 
 /** Written in full to a file beside it, then put in place, so a reader never sees half a file. */
 function writeWhole(file: string, text: string) {
@@ -248,7 +254,7 @@ export function discussHandlers(reviews: Pick<Reviews, 'useAgents' | 'notify' | 
       const brief = discussBrief(id, facts, seat.root)
       const started = await seat.start({
         cwd: facts.folder ?? '~',
-        title: discussTitle(facts.title),
+        title: discussTitle(id, facts),
         text: words === undefined ? brief : `${brief}\n\n${words}`,
       })
       keep(id, { hobkin: started.id, ended: false, ...(key ? { recovery: key } : {}) })

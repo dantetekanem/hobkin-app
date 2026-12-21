@@ -1,3 +1,4 @@
+import { pullOfReview } from './ids.ts'
 import type { PullRequest } from '../protocol/pulls.ts'
 import type { StackPlace } from '../protocol/work.ts'
 
@@ -13,7 +14,10 @@ import type { StackPlace } from '../protocol/work.ts'
  */
 
 /** A repository's branch: GitHub ignores the case of `owner/name`, never a branch's. */
-const branchKey = (repo: string, branch: string) => `${repo.toLowerCase()}\n${branch}`
+const branchKey = (pull: PullRequest, branch: string) => {
+  const host = pullOfReview(pull.url)?.host ?? URL.parse(pull.url)?.origin ?? ''
+  return `${host}\n${pull.repo.toLowerCase()}\n${branch}`
+}
 
 const byNumber = (a: PullRequest, b: PullRequest) => a.number - b.number
 
@@ -28,7 +32,7 @@ export function pullStacks(pulls: readonly PullRequest[]): Map<string, StackPlac
   const onBranch = new Map<string, PullRequest[]>()
   for (const pull of listed) {
     if (!pull.headBranch) continue
-    const key = branchKey(pull.repo, pull.headBranch)
+    const key = branchKey(pull, pull.headBranch)
     let bucket = onBranch.get(key)
     if (!bucket) {
       bucket = []
@@ -41,7 +45,7 @@ export function pullStacks(pulls: readonly PullRequest[]): Map<string, StackPlac
   const under = new Map<PullRequest, PullRequest>()
   for (const pull of listed) {
     if (!pull.baseBranch) continue
-    const candidates = onBranch.get(branchKey(pull.repo, pull.baseBranch))
+    const candidates = onBranch.get(branchKey(pull, pull.baseBranch))
     if (!candidates) continue
     let match: PullRequest | undefined
     let count = 0

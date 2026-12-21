@@ -24,7 +24,7 @@ import {
   answerAllowance, assertLevel, chooseProject, doableKinds, dropProject, fileItem, holdForLudicrous, isGoal, itemTree, lookEveryHours, movesFinishedWork, ownerView, paths, pickNext, pickNow, prFile, putBackInQueue, readItems, readMode, readProject, realFolder,
   requestCancel, retryItem, runnableStates, setProjectLevel, setProjectPaused, setProjectPrMode, setProjectPriority, setTrust, skipInQueue, skipProject, slugOf, startWork, tokenLabel, updateItem, updateManyItems, writeDirections, writeMode,
 } from './store.mjs';
-import { BRANCH_PREFIX, branchComparison, currentBranch, defaultBranch, gitOrNothing, gitWithin, isMerged, landBranch, realPlace, retireTree, startRepository, worktreeOn } from './tree.mjs';
+import { BRANCH_PREFIX, branchComparison, currentBranch, defaultBranch, gitOrNothing, gitWithin, isMerged, landBranch, realPlace, retireTree, reviewBranchGap, startRepository, worktreeOn } from './tree.mjs';
 import { AFTER_MERGE, changeFacts, closeMergedPull, ghWithin, landedRecord, landingTip, pullNow, readUnmerged, SHIP_KIND } from './unmerged.mjs';
 import { explicitPullHolds } from './yolo-pulls.mjs';
 
@@ -506,7 +506,7 @@ export function requestReview(root, reference, id, { toMainAgent = true, now = D
 const firstLine = text => String(text).split('\n', 1)[0];
 const whyNoMerge = (error, base, title) => {
   if (error.message === 'conflict') return `"${title}" conflicts with ${base}, so nothing changed. Send an agent back to rebase it.`;
-  if (/overwritten|uncommitted|local changes/i.test(`${error.stderr} ${error.message}`)) return 'The folder has uncommitted changes in files this merge touches, so nothing changed.';
+  if (/overwritten|uncommitted|local changes/i.test(`${error.stderr} ${error.message}`)) return 'Local uncommitted changes overlap this merge. Open Change Review and choose Approve and merge to preview keeping those edits on a new branch.';
   if (/cannot lock ref|but expected|not possible to fast-forward|moved since it was read/i.test(`${error.stderr ?? ''} ${error.message ?? ''}`)) {
     return `${base} moved while "${title}" was merging, so nothing changed.`;
   }
@@ -569,7 +569,7 @@ const assertSameHead = (title, offered, head) => {
  * `landed` records. `checked` is `{ tip, target }` from the proof lane: the commit hobkin checked itself, made of this branch on that tip, which
  * lands as it is or not at all. Only a checked commit lands for an item still in the queue, as a part of its work the item carries on from.
  */
-export async function mergeItem(root, reference, id, { route = 'chat', read = 'none', readMs = 0, head = null, checked = null, now = Date.now() } = {}) {
+export async function mergeItem(root, reference, id, { route = 'chat', read = 'none', readMs = 0, head = null, checked = null, keepEdits = null, expectedTip = null, now = Date.now() } = {}) {
   const project = findProject(root, reference);
   const item = findItem(root, project, id);
   const { title, branch, state } = item;
@@ -583,7 +583,13 @@ export async function mergeItem(root, reference, id, { route = 'chat', read = 'n
   const localBase = await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${base}`);
   const tip = await landingTip(repo, base);
   if (!tip) throw Error(`"${title}" did not merge: ${nameOf(project)} has no ${base || 'default branch'} to merge into.`);
-  assertSameHead(title, head, await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`));
+  if (expectedTip && expectedTip !== tip) throw Error(`${base} moved since the preview. Check the merge again.`);
+  const candidate = await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
+  assertSameHead(title, head, candidate);
+  if (!checked) {
+    const gap = await reviewBranchGap(repo, branch, candidate);
+    if (gap) throw Error(gap);
+  }
   if (await isMerged(repo, branch, tip)) throw Error(`"${title}" holds nothing ${base} lacks, so nothing changed.`);
   if (checked && checked.tip !== tip) throw Error(`${base} moved while "${title}" was checked, so nothing merged.`);
 
@@ -591,7 +597,7 @@ export async function mergeItem(root, reference, id, { route = 'chat', read = 'n
   const { offer } = learningEnabled(root)
     ? (weighedRows(root, now).find(({ row }) => row.slug === project.slug && row.item === item.id) ?? {})
     : {};
-  const target = await landBranch({ repo, base, branch, tip, expectedHead: head, expectedBase: localBase, message: `Merge: ${title}`, checked: checked?.target ?? null })
+  const target = await landBranch({ repo, base, branch, tip, expectedHead: head ?? candidate, expectedBase: localBase, message: `Merge: ${title}`, checked: checked?.target ?? null, keepEdits })
     .catch(error => { throw Error(whyNoMerge(error, base, title)); });
   const landing = { ...facts, base: tip, route, read, readMs, spot: Boolean(offer?.spot) };
   const closed = await closeWhatLanded({ root, repo, slug: project.slug, merged: item, target, landing, now, part });
@@ -599,9 +605,10 @@ export async function mergeItem(root, reference, id, { route = 'chat', read = 'n
   noteOutcome(root, codeBranchClass(project.slug), { clean: true, ...reviewed }, now);
   const others = closed - 1;
   const alongside = others > 0 ? ` It brought ${others} earlier ${others === 1 ? 'branch' : 'branches'} with it.` : '';
+  const kept = keepEdits ? ` Your checkout stays on ${keepEdits.branch} with your local edits intact.` : '';
   const message = part
     ? `Landed the checked part of "${title}" in ${base} on ${nameOf(project)}. The item stays open for what is left. Nothing was pushed.`
-    : `Merged "${title}" into ${base} on ${nameOf(project)}.${alongside} Nothing was pushed.`;
+    : `Merged "${title}" into ${base} on ${nameOf(project)}.${alongside} Nothing was pushed.${kept}`;
   return reply(message, { runId: item.producingRunId || undefined, target, route, part, told: toldOfMerge(project, item, part ? 'landed its checked part locally' : 'merged it locally', message) });
 }
 
@@ -806,9 +813,12 @@ async function pushAndOpen(root, project, item, head, draft, gh) {
   const repo = project.path ?? paths(root, project.slug).clone;
   const base = await defaultBranch(repo);
   if (branch === base) throw Error('The default branch is never pushed to open a PR.');
-  const tip = await gitOrNothing(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
+  const { head: tip, status } = await branchComparison(repo, branch);
   if (!tip) throw Error(`"${title}" has no branch ${branch} here, so no PR was opened.`);
   if (head && head !== tip) throw Error(`"${title}" moved since it was approved, so no PR was opened. It needs reading again.`);
+  const gap = await reviewBranchGap(repo, branch, tip);
+  if (gap) throw Error(gap);
+  if (status !== 'pending') throw Error('No pending committed change could be verified. Check the branch and its base before opening a PR.');
   const origin = await gitOrNothing(repo, 'remote', 'get-url', 'origin');
   if (!origin) throw Error(`${nameOf(project)} has no origin to push to, so no PR was opened.`);
 
@@ -980,17 +990,32 @@ export async function trueOutcome(root, slug, change) {
     if (gap) return { ...change, state: 'open', left: gap, acceptanceGap: gap };
     change = { ...change, left: null, acceptanceGap: null };
   }
-  if (change.state !== 'done') return change;
-  if (!branch || !project || item?.kind === SHIP_KIND) return change;
+  if (change.state === 'done' && (!branch || !project || item?.kind === SHIP_KIND)) return change;
 
-  const repo = project.path ?? paths(root, slug).clone;
+  // Leave unfinished code in its own checkout for the worker to resume. A clean project folder
+  // is neither necessary nor sufficient: the worker may have a separate linked worktree.
+  const unfinished = gap => ({ ...change, state: 'open', left: gap, acceptanceGap: gap });
+  if (typeof branch !== 'string' || !branch) return unfinished('Name the branch with the committed change before asking for review.');
+  const repo = project?.path ?? paths(root, slug).clone;
   comparison ??= await branchComparison(repo, branch);
+  if (change.state === 'done' && !comparison.head) return change;
+  const gap = await reviewBranchGap(repo, branch, comparison.head);
+  if (gap) return unfinished(gap);
+  if (change.state !== 'done') {
+    if (comparison.status !== 'pending') return unfinished('No pending committed change could be verified. Check the branch against its base, or report done if nothing remains.');
+    const pr = change.pr ?? item?.pr;
+    if (change.state === 'pr' && (typeof pr !== 'string' || !/^https?:\/\/[^\s]+\/pull\/[1-9]\d{0,8}(?:[/?#]\S*)?$/.test(pr))) {
+      return unfinished('Name the open pull request for this branch, or report a local branch instead.');
+    }
+    if (change.acceptance?.head && change.acceptance.head !== comparison.head) return unfinished('Recheck the change at its new commit before asking for review.');
+    return { ...change, branch, ...(change.state === 'pr' ? { pr } : {}), left: null, acceptanceGap: null };
+  }
   if (comparison.status === 'unknown') return change;
   if (change.acceptance?.head && change.acceptance.head !== comparison.head) {
     throw Error('Acceptance evidence does not match the current branch head.');
   }
   if (comparison.status === 'integrated') return { ...change, completedHead: comparison.head };
-  return comparison.status === 'pending' ? { ...change, state: 'branch', branch } : change;
+  return comparison.status === 'pending' ? { ...change, state: 'branch', branch, left: null, acceptanceGap: null } : change;
 }
 
 /** A no or a branch sent back counts against its pattern, so this keeps the area it had, which nothing else will once the survey moves on. */

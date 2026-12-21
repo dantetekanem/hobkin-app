@@ -19,7 +19,7 @@ export type UiDriveSettingsReceipt =
   | {kind: 'close-settings'; status: 'applied'; returnedTo: SettingsReturnScreen}
   | {kind: 'sound-preview'; status: 'applied'; preview: SoundPreviewResult}
   | {kind: 'open-settings' | 'close-settings' | 'sound-preview'; status: Exclude<LiveSettingsStatus, 'applied'>};
-export type SettingsReturnScreen = 'home'|'reports'|'routines'|'actions'|'work'|'world'|'yolo'|'ludicrous'|'project'|'proof'|'agent'|'mind'|'digest'|'review'|'canvas'|'integration-screen';
+export type SettingsReturnScreen = 'home'|'reports'|'routines'|'actions'|'reviews'|'work'|'world'|'yolo'|'ludicrous'|'project'|'proof'|'agent'|'mind'|'digest'|'review'|'canvas'|'integration-screen';
 export function isSettingsReturnScreen(value:unknown):value is SettingsReturnScreen;
 export type UiDriveSettingsView = {screen: 'settings' | 'settings-preference' | 'unavailable' | SettingsReturnScreen; revision: number; visible: boolean; focus: 'screen' | null; overlay: null; selection: null; settings: UiDriveSettingsReceipt};
 export function settingsSection(value: unknown): value is SettingsSection;

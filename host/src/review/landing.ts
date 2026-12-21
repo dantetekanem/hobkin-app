@@ -1,9 +1,9 @@
 /**
  * How a finished change lands on the user's yes (spec 032). Whether its commit merges into its default branch now is
  * checked with git, without moving a branch or touching an index or a working tree: one that merges cleanly is merged
- * straight away, and only a real conflict sends an agent to bring it up to date first. What changed on the branch
- * since the commit a review read is said, never refused: the yes is pinned to the commit the preview showed.
+ * straight away. A moved or conflicting head needs another review, never an automatic merge after an update.
  */
+import { localEditsPlan } from 'hobkin/src/cli/work/tree.mjs'
 import { gitIn, type GitRun } from './assessment.ts'
 
 /** How a commit merges into a branch: it holds the branch's tip already, a merge commit makes it with no conflict, or it conflicts. */
@@ -27,8 +27,10 @@ export interface MergePlan {
   merges: Merges
   /** The commit it merges: where the branch is now, which the preview shows and the yes is pinned to. */
   head: string
-  /** What moved since the commit the review read, when it moved. */
-  moved?: Moved
+  /** Commit at the destination on the first press. A newer destination needs a new preview. */
+  tip?: string
+  /** Only on explicit confirmation, keep edits in the same checkout on this new branch. */
+  keepEdits?: { branch: string; key: string }
 }
 
 const isAncestor = (git: GitRun, repo: string, older: string, newer: string) => git(repo, 'merge-base', '--is-ancestor', older, newer).then(() => true, () => false)
@@ -42,13 +44,13 @@ async function tipOf(git: GitRun, repo: string, into: string): Promise<string | 
 }
 
 /** Whether `head` merges into `into` now. `git merge-tree --write-tree` only writes objects nothing refers to. */
-export async function mergeCheck({ repo, into, head, git = gitIn }: { repo: string; into: string; head: string; git?: GitRun }): Promise<{ tip: string; merges: Merges }> {
+export async function mergeCheck({ repo, into, head, git = gitIn }: { repo: string; into: string; head: string; git?: GitRun }): Promise<{ tip: string; merges: Merges; tree?: string }> {
   const tip = await tipOf(git, repo, into)
   if (!tip) throw new Error(`There is no ${into} to merge into.`)
-  if (await isAncestor(git, repo, tip, head)) return { tip, merges: 'fast-forward' }
+  if (await isAncestor(git, repo, tip, head)) return { tip, merges: 'fast-forward', tree: head }
   try {
-    await git(repo, 'merge-tree', '--write-tree', '--no-messages', tip, head)
-    return { tip, merges: 'clean' }
+    const tree = await git(repo, 'merge-tree', '--write-tree', '--no-messages', tip, head)
+    return { tip, merges: 'clean', tree }
   } catch (error) {
     // git says 1 for a merge with conflicts, and anything else when it could not tell.
     if ((error as { code?: unknown }).code === 1) return { tip, merges: 'conflicts' }
@@ -76,12 +78,12 @@ export async function movedSince({ repo, from, to, tip, git = gitIn }: { repo: s
 
 /**
  * How a yes lands a finished change now. A change that merges cleanly into its default branch is merged straight away:
- * by hobkin on this machine, or as its pull request on GitHub when it has one open. Only one that conflicts is sent to
- * an agent to bring up to date first. It merges where the branch is now, and says what moved since the review.
+ * locally or through its open pull request. A conflict is an update offer, not a merge order.
  */
 export async function mergePlan({ repo, into, reviewed, current, pr, git = gitIn }: { repo: string; into: string; reviewed: string; current: string; pr: boolean; git?: GitRun }): Promise<MergePlan> {
-  const { tip, merges } = await mergeCheck({ repo, into, head: current, git })
-  const moved = current !== reviewed ? await movedSince({ repo, from: reviewed, to: current, tip, git }) : undefined
+  if (current !== reviewed) throw new Error('The branch moved. Review the new commit before merging.')
+  const { tip, merges, tree } = await mergeCheck({ repo, into, head: current, git })
   const route = merges === 'conflicts' ? 'refreshMerge' : pr ? 'mergePr' : 'merge'
-  return { route, into, merges, head: current, ...(moved ? { moved } : {}) }
+  const keepEdits = !pr && tree ? await localEditsPlan(repo, into, tip, current, tree) : null
+  return { route, into, merges, tip, head: current, ...(keepEdits ? { keepEdits } : {}) }
 }

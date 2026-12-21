@@ -3,7 +3,6 @@ import { beforeEach, test } from 'node:test'
 import { resolveEscape, type KeyContext } from '../src/app/key-map.ts'
 import { drawnPlaces, MOST_PLACES, shownTrail } from '../src/app/trail.ts'
 import { useView } from '../src/app/view-store.ts'
-import { useWorkTab } from '../src/features/work/tab.ts'
 import { withFixturePart } from './integration-fixture.ts'
 
 withFixturePart()
@@ -56,7 +55,7 @@ test('a click on an earlier place goes back to it, and the places after it leave
 test('going to a place already on the trail goes back to it instead of adding it again', () => {
   walkToTheProof()
   view().openReviewFor('change:hobkin-api:7')
-  assert.deepEqual(shown(), ['work', 'work', 'review:change:hobkin-api:7'], 'the review shows its Work context')
+  assert.deepEqual(shown(), ['reviews', 'review:change:hobkin-api:7'], 'the review shows its Change Review context')
   view().openScreen('work')
   assert.deepEqual(shown(), ['work'])
 })
@@ -109,27 +108,20 @@ test('the trail never holds more than six places, and the oldest leave first', (
   view().openAgentCanvas('a1')
   assert.equal(shown().length, MOST_PLACES)
   view().openReviewFor('r2')
-  assert.deepEqual(shown(), ['work', 'work', 'review:r2'], 'the review shows its Work context regardless of stack depth')
+  assert.deepEqual(shown(), ['reviews', 'review:r2'], 'the review shows its Change Review context regardless of stack depth')
   view().openProject('b')
   assert.deepEqual(shown(), ['project:a', 'review:r1', 'proof:p1', 'agent:a1', 'review:r2', 'project:b'])
   assert.equal(MOST_PLACES, 6)
 })
 
-test('a review opened from an agent map shows Work and its report, and Work goes to Work', () => {
+test('a review opened from an agent map offers Change Review but closes back to the agent', () => {
   view().openAgentCanvas('benchmark-agent')
   view().openReviewFor('change:shop:7')
-  assert.deepEqual(shown(), ['work', 'work', 'review:change:shop:7'])
-  assert.deepEqual(shownTrail(view()).slice(0, 2).map((stop) => stop.keep?.tab), ['work', 'reviews'])
+  assert.deepEqual(shown(), ['reviews', 'review:change:shop:7'])
   view().backTo(0)
-  assert.equal(view().screen, 'work')
+  assert.equal(view().screen, 'reviews')
   assert.equal(view().openReview, null)
-  assert.deepEqual(shown(), ['work'])
-  view().openAgentCanvas('benchmark-agent')
-  view().openReviewFor('change:shop:7')
-  view().backTo(1)
-  assert.equal(view().screen, 'work')
-  assert.equal(useWorkTab.getState().tab, 'reviews')
-  assert.deepEqual(shown(), ['work'])
+  assert.deepEqual(shown(), ['reviews'])
   view().openAgentCanvas('benchmark-agent')
   view().openReviewFor('change:shop:7')
   view().closeReview(false)

@@ -1273,7 +1273,7 @@ export function createUiDrive(port: WindowPort) {
         if(!allowed())return false
         const next=port.observe()
         if(seat(next)){landedSeat=next.reviewSeat;landedOwner=next.owner??undefined;return true}
-        return opening&&!landedSeat&&next.visible&&!protectedView(next)&&!next.surface&&(next.screen==='work'||next.screen===before.screen||next.screen==='review'||next.screen==='unavailable')
+        return opening&&!landedSeat&&next.visible&&!protectedView(next)&&!next.surface&&(next.screen==='reviews'||next.screen===before.screen||next.screen==='review'||next.screen==='unavailable')
       }
       busy=true
       try{
@@ -1397,8 +1397,9 @@ export function createUiDrive(port: WindowPort) {
       busy = working = true
       const routeAt = routeChanges, intentAt = port.takeover?.(), safeAt = interruption, deadline = now() + 2500
       const routeAllowed = () => {
-        const expected = workLanding?.expectedRoute ?? 'work'
+        const expected = workLanding?.expectedRoute ?? (action.tab === 'reviews' ? 'reviews' : 'work')
         const route = currentRoute()
+        if (action.tab === 'reviews') return routeChanges <= routeAt + Number(before.screen !== 'reviews') && (route === expected || routeChanges === routeAt)
         const budget = action.return ? Number(before.routeKey !== expected) : Number(before.screen !== 'work') + Number(expected !== 'work')
         return routeChanges <= routeAt + budget && (route === expected || route === 'work' && expected !== 'work' && !action.return || routeChanges === routeAt)
       }
@@ -1417,8 +1418,9 @@ export function createUiDrive(port: WindowPort) {
             const overlay = workOverlay(receipt.section, receipt)
             if (overlay ? !ownsWorkSheet(after) || (overlay === 'menu' ? workLanding.expectedTryMenu !== receipt.item : workLanding.expectedOverlay !== overlay) : protectedView(after) || !after.owner) return unavailable()
             const entity = receipt.follow && receipt.project ? {kind:'project' as const,id:receipt.project} : receipt.part === 'proof' && receipt.run ? {kind:'proof' as const,id:receipt.run} : undefined
-            if (entity ? after.screen !== entity.kind || after.selectedEntity?.kind !== entity.kind || after.selectedEntity.id !== entity.id : after.screen !== 'work') return unavailable()
-            const view = {screen: entity?.kind ?? 'work', revision, visible: true, focus: null, overlay, selection: entity?.id ?? null, overlayStack: overlay ? [overlay] : [], work: receipt, ...(entity?{selectedEntity:entity}:{})}
+            const destination = receipt.tab === 'reviews' || receipt.follow && receipt.chart === 'ai-reviews' ? 'reviews' : 'work'
+            if (entity ? after.screen !== entity.kind || after.selectedEntity?.kind !== entity.kind || after.selectedEntity.id !== entity.id : after.screen !== destination) return unavailable()
+            const view = {screen: entity?.kind ?? destination, revision, visible: true, focus: null, overlay, selection: entity?.id ?? null, overlayStack: overlay ? [overlay] : [], work: receipt, ...(entity?{selectedEntity:entity}:{})}
             return isUiDriveWorkView(view) ? {ok: true, view} : unavailable()
           }
           await port.wait()

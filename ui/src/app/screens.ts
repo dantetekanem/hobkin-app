@@ -7,6 +7,7 @@ const BEFORE_INTEGRATIONS = [
   { id: 'reports', label: 'Reports', icon: FileText },
   { id: 'routines', label: 'Routines', icon: CalendarClock },
   { id: 'actions', label: 'Action Items', icon: Inbox },
+  { id: 'reviews', label: 'Change Review', icon: Waypoints },
   { id: 'work', label: 'Work', icon: Workflow },
 ] as const satisfies readonly ScreenDefinition[]
 

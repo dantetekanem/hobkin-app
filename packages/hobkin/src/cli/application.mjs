@@ -2199,10 +2199,7 @@ export class HobkinApplication {
     return this.snapshot;
   }
 
-  /**
-   * A branch the user said to refresh and merge merges once its refresh has ended well, and what came of it is told like an action on a card:
-   * one line in Chat, and the main agent hears it. A problem here costs this tick its look, and the next tick looks again.
-   */
+  /** A refresh returns to review, never to an automatic merge. Chat and the main agent hear when the item is back. */
   async tickRefreshed() {
     const root = this.runtime.directory;
     try {
@@ -2210,7 +2207,7 @@ export class HobkinApplication {
       for (const { told } of results) recordCardAction(root, told, this.now());
       if (results.length) this.requestRefresh();
     } catch {
-      // Nothing was used up: the word to merge stays on the item until a merge is tried.
+      // The next tick can still retire pending refresh markers.
     }
   }
 

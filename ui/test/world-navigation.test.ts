@@ -21,7 +21,7 @@ function fixture() {
 
 test('World is contextual; visible positional shortcuts still start at Home', () => {
   assert.equal(inMenu('world'), false)
-  assert.deepEqual(walkScreens({ screen: 'world', outOfMenu: [], reviewOpen: false }), ['home', 'reports', 'routines', 'actions', 'work', 'github'])
+  assert.deepEqual(walkScreens({ screen: 'world', outOfMenu: [], reviewOpen: false }), ['home', 'reports', 'routines', 'actions', 'reviews', 'work', 'github'])
   assert.equal(readSpot(JSON.stringify({ screen: 'world' }))?.screen, 'world')
 })
 

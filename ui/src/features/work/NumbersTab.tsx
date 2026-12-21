@@ -10,9 +10,9 @@ import { useWorkTab } from './tab.ts'
 const periods = NUMBERS_PERIODS.map((value) => ({ value, label: `${value} days` }))
 
 /**
- * Work's third tab, Numbers (053, "Work"): the charts and the table of projects for 7, 30 or 90 days, its period kept
+ * Work's Statistics tab (053, "Work"): the charts and the table of projects for 7, 30 or 90 days, its period kept
  * while the app is open. It is mounted only while it shows, so its numbers are read only then. A tile on Work opens it
- * at the chart the tile stands for. A chart opens the changes it counts, AI reviews open their tab, and a project's
+ * at the chart the tile stands for. A chart opens the changes it counts, AI reviews open Change Review, and a project's
  * row its page. Proofs and tokens have no list behind them.
  */
 export function NumbersTab() {
@@ -21,12 +21,12 @@ export function NumbersTab() {
   const at = useWorkTab((state) => state.at)
   const { metrics, state } = useWorkMetrics(period)
 
-  // What a chart opens: the changes behind it in a panel over the page, the AI Reviews tab, or a project's page.
+  // What a chart opens: the changes behind it in a panel over the page, Change Review, or a project's page.
   const onOpen = useCallback((what: NumbersOpen) => {
     const target = chartOpens(what)
     if (!target) return
     if ('project' in target) useView.getState().openProject(target.project)
-    else if ('tab' in target) useWorkTab.getState().choose(target.tab)
+    else if ('tab' in target) useView.getState().openScreen(target.tab)
     else useWorkTab.getState().openList(target.list)
   }, [])
 

@@ -25,7 +25,7 @@ export interface WorkReceipt extends WorkDestination { tab: NonNullable<WorkDest
 export type OpenWorkAction = { kind: 'open-work' } & WorkDestination;
 export type WorkOverlay = 'menu' | 'detail-queue' | 'detail-workload' | 'detail-discover' | 'detail-new-project' | 'detail-decided' | 'detail-try-it';
 export interface UiDriveWorkView {
-  screen: 'work' | 'project' | 'proof';
+  screen: 'work' | 'reviews' | 'project' | 'proof';
   visible: true;
   revision: number;
   focus: null;

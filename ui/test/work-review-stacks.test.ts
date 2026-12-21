@@ -4,7 +4,7 @@ import type { PullRequest } from '#shared/protocol/pulls.ts'
 import type { FinishedChange, MergingRow } from '#shared/protocol/work.ts'
 import { learnCodeHosts } from '#shared/review/ids.ts'
 import type { ReviewListItem } from '#shared/review/status.ts'
-import { rowsOf, type ReviewRow } from '../src/features/work/ai-reviews.ts'
+import { queueRowsOf, rowsOf, type ReviewRow } from '../src/features/work/ai-reviews.ts'
 import { reviewQueueRows } from '../src/features/work/review-queue.ts'
 import { orderRows } from '../src/features/work/review-list.ts'
 import { sortStory, waitingRows } from '../src/features/work/review-story.ts'
@@ -177,13 +177,26 @@ test('a stack that hobkin and the pull requests both know is never two frames, a
 test('a pull request on a named code host and one on GitHub with the same repository and number are two layers, never one', () => {
   learnCodeHosts([{ name: 'forge', web: 'https://code.example.invalid' }])
   try {
-    const onHost = open(196, 'other', 'main', { url: 'https://code.example.invalid/DanteTekanem/rpsleague/pull/196', head: head(1196) })
+    const onHost = open(196, 'other', 'menu-1', { url: 'https://code.example.invalid/DanteTekanem/rpsleague/pull/196', head: head(1196) })
     // GitHub's #196 sits on #195. The code host's #196 is in no stack.
     const place = placeLookup([], [open(195, 'menu-1', 'main'), open(196, 'menu-2', 'menu-1'), onHost])
     const onGitHub = reviewOf(196, { head: null })
     const hostReview = item('pr:forge:dantetekanem/rpsleague/196', { kind: 'pull', project: 'dantetekanem/rpsleague', head: null })
+    const twins = [onGitHub, hostReview].map(pull => ({ ...pull, head: head(196) }))
+    assert.equal(reviewQueueRows({ reviews: twins }, null, [], 'newest').length, 2, 'same head, different code hosts')
+    const alias = changeReview(1, { head: head(196), pr: changes[0]!.pr! })
+    assert.equal(reviewQueueRows({ reviews: [...twins, alias] }, null, [], 'newest').length, 2, 'an explicit alias still shares its own pull’s row')
     assert.deepEqual(rows([onGitHub, hostReview]).map((row) => place(row)?.layer ?? null), [2, null])
   } finally {
     learnCodeHosts([])
   }
+})
+
+test('an unstarted request is neither a running review nor a story step, and cannot replace another project sharing its head', () => {
+  const requested = [open(196, 'other', 'main', { head: head(1) })]
+  const rows = oneRowPerLayer(queueRowsOf({ reviews: [changeReview(1)], requested }), placeLookup([]))
+  assert.equal(rows.length, 2)
+  assert.deepEqual(waitingRows(rows).map(row => row.item.id), ['change:rpsleague:i1'])
+  const linked = changeReview(1, { pr: requested[0]!.url })
+  assert.deepEqual(queueRowsOf({ reviews: [linked], requested }).map(row => row.item.id), ['change:rpsleague:i1'])
 })

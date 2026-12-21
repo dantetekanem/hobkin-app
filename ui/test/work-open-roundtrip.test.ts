@@ -117,7 +117,7 @@ test('public Work reads, exact Finished sorting/layers, Try it and native handof
       for (const [name, value] of Object.entries(attrs)) element.attrs.set(name, value)
       return Object.assign(element, { click, scrollIntoView: () => {} })
     }
-    const tabs = (['work', 'reviews', 'numbers'] as const).map(tab => button({ role: 'tab', 'data-ui-drive-tab': tab }, () => useWorkTab.getState().choose(tab)))
+    const tabs = (['work', 'numbers'] as const).map(tab => button({ role: 'tab', 'data-ui-drive-tab': tab }, () => useWorkTab.getState().choose(tab)))
     const chips = [null, slug, other].map(project => button({ role: 'radio', 'data-slug': project ?? '' }, () => useProjectChoice.getState().choose(project)))
     const workload = button({ 'data-work-workload': '' }, () => {
       // Paint separately from the click as a React commit would do.
@@ -276,14 +276,24 @@ test('public Work reads, exact Finished sorting/layers, Try it and native handof
         const prevQuery = page.content().querySelectorAll
         page.content().querySelectorAll = selector => selector === '[data-project-drive-slug]' ? [child] : prevQuery(selector)
         page.changed()
+      } else if (screen === 'reviews') {
+        page.mount(screen)
+        const content = page.content(), query = content.querySelectorAll
+        const queue = page.element({ reviewQueue: '' }); queue.parentElement = content
+        content.querySelectorAll = selector => selector === '[data-review-queue]' ? [queue] : query(selector)
       } else page.mount(screen)
     })
   }))
   let state = initialHostState
   let ready!: () => void
   const live = new Promise<void>(resolve => { ready = resolve })
+  // Only the mounted window has this simulated worker. Never modify the real host snapshot or start a run.
+  const worker = { id: 'work-run-fixture', title: 'Active fixture worker', state: 'running', kind: 'background', work: { slug, item: 'fixture' } } as const
+  let showWorker = false
   const publish = () => {
-    hostStore.setState(state, true)
+    hostStore.setState(showWorker
+      ? { ...state, snapshot: { ...state.snapshot, runs: [...(state.snapshot.runs ?? []), worker] } }
+      : state, true)
     if (isLive(state) && state.snapshotReady && state.snapshot.connection === 'connected' && state.work?.projects.some(project => project.slug === slug)) ready()
   }
   const connection = new HostConnection({
@@ -323,16 +333,22 @@ test('public Work reads, exact Finished sorting/layers, Try it and native handof
   }
   assert.deepEqual((await open('--tab', 'statistics')).work, { tab: 'statistics' })
   assert.equal(useWorkTab.getState().tab, 'numbers')
-  assert.deepEqual((await open('--tab', 'reviews')).work, { tab: 'reviews' })
-  assert.equal(useWorkTab.getState().tab, 'reviews')
+  const legacy = await open('--tab', 'reviews')
+  assert.deepEqual(legacy.work, { tab: 'reviews' })
+  assert.equal(legacy.screen, 'reviews')
+  assert.equal(useWorkTab.getState().tab, 'numbers')
+  assert.equal((await success('open', 'work', '--json')).view.screen, 'work')
   // Working section & exact running agent row (non-durable) without starting or opening it.
-  const baseRuns = state.snapshot.runs ?? []
-  hostStore.setState({ snapshot: { ...hostStore.getState().snapshot, runs: [...baseRuns, { id: 'work-run-fixture', title: 'Active fixture worker', state: 'running', kind: 'background', work: { slug, item: 'fixture' } }] } })
+  showWorker = true
+  // A host snapshot can arrive while the CLI starts. The mounted worker stays until this fixture removes it.
+  publish()
+  assert.ok(hostStore.getState().snapshot.runs?.some(run => run.id === 'work-run-fixture'))
   const working = await open('--tab', 'work', '--project', slug, '--section', 'working', '--item', 'work-run-fixture')
   assert.deepEqual(working.work, { tab: 'work', project: slug, section: 'working', item: 'work-run-fixture' })
   assert.equal(page.activeElement(), workingAgentEl)
   assert.notEqual((await run('open', 'work', '--section', 'working', '--item', 'no-such-run', '--json')).code, 0)
-  hostStore.setState({ snapshot: { ...hostStore.getState().snapshot, runs: baseRuns } })
+  showWorker = false
+  publish()
   // Queue preview, offered row response, temporary Show-all sheet filter, queue response dismissal, and close preserving project filter.
   const queueDetails = await success('work', 'queue', '--details')
   const slugQueueKey = queueDetails.rows.find((row: { slug: string }) => row.slug === slug)?.key
@@ -359,7 +375,7 @@ test('public Work reads, exact Finished sorting/layers, Try it and native handof
   // Leave Work to a project page and return via ui back: both tab and project filter restore.
   const openedProject = await success('open', 'project', slug, '--json')
   assert.equal(openedProject.view.screen, 'project')
-  useWorkTab.getState().choose('reviews'); useProjectChoice.getState().choose(null)
+  useWorkTab.getState().choose('numbers'); useProjectChoice.getState().choose(null)
   const backToWork = await success('ui', 'back', '--json')
   assert.equal(backToWork.view.screen, 'work')
   assert.equal(useWorkTab.getState().tab, 'work')
@@ -457,9 +473,9 @@ test('public Work reads, exact Finished sorting/layers, Try it and native handof
   assert.notEqual((await run('open','work','--section','workload','--item','dailyTokens','--json')).code,0,'an unmarked protected dialog nested inside the newly opened sheet must refuse')
   dismiss()
   coverNextSheet = false
-  changeNextSheet = () => useWorkTab.getState().choose('reviews')
+  changeNextSheet = () => useWorkTab.getState().choose('numbers')
   assert.notEqual((await run('open','work','--section','workload','--item','dailyTokens','--json')).code,0,'a changed tab after the reviewed trigger must not certify the original landing')
-  assert.equal(useWorkTab.getState().tab, 'reviews')
+  assert.equal(useWorkTab.getState().tab, 'numbers')
   dismiss()
   changeNextSheet = () => useProjectChoice.getState().choose(slug)
   assert.notEqual((await run('open','work','--all-projects','--section','workload','--item','dailyTokens','--json')).code,0,'a changed project after the reviewed trigger must not certify the original landing')

@@ -73,6 +73,11 @@ const stopOr = (value: unknown): Stop | null => {
   const settingsReturn = screenOr(s.settingsReturn)
   const screenReturn = screenOr(s.screenReturn ?? s.githubReturn)
   const keep = keepOr(s.keep)
+  // A review left open before Change Review moved out of Work still returns to its row.
+  if (s.screen === 'work' && keep?.tab === 'reviews') {
+    const { tab: _old, ...row } = keep
+    return { screen: 'reviews', ...(Object.keys(row).length ? { keep: row } : {}) }
+  }
   return {
     screen: s.screen,
     ...(about ? { about } : {}),

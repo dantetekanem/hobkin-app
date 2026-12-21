@@ -416,6 +416,7 @@ const VALID_EFFORTS = ['default', 'low', 'medium', 'high', 'xhigh', 'max'] as co
 const VALID_PHASES = ['discuss', 'work'] as const
 const NAVIGABLE_SCREENS = [
   'home',
+  'reviews',
   'work',
   'reports',
   'routines',
@@ -639,7 +640,7 @@ export const VOICE_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
   },
   {
     name: 'navigate_hobkin',
-    description: 'Open ANY Hobkin page/window (home, actions / Action Items, work, reports, routines, settings, integrations, memory, skills, extensions, mind, canvas/browser, yolo, ludicrous, world, an agent, or a review) OR close the currently open window/browser/review/settings/voice pane or go back.',
+    description: 'Open ANY Hobkin page/window (home, actions / Action Items, reviews / Change Review, work, reports, routines, settings, integrations, memory, skills, extensions, mind, canvas/browser, yolo, ludicrous, world, an agent, or a review) OR close the currently open window/browser/review/settings/voice pane or go back.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -650,7 +651,7 @@ export const VOICE_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
         },
         screen: {
           type: 'STRING',
-          description: 'Hobkin page to open: home, actions (Action Items), work, reports, routines, settings, integrations, memory, skills, extensions, mind, canvas, yolo, ludicrous, or world.',
+          description: 'Hobkin page to open: home, actions (Action Items), reviews (Change Review), work, reports, routines, settings, integrations, memory, skills, extensions, mind, canvas, yolo, ludicrous, or world.',
         },
         agent_id: { type: 'STRING', description: 'Optional agent id (8-char hobkin id or window agent id) to open directly.' },
         review_id: { type: 'STRING', description: 'Optional review id (e.g. "pr:owner/repo/123" or "change:slug:item") to open directly.' },
@@ -874,7 +875,7 @@ export function buildVoiceSystemInstruction(
     nativeBrowser
       ? 'NATURAL FAST BROWSER & HTML: Always prefer the real interactive browser over un-interactive drawing iframes—use `render_html` whenever rendering raw HTML so you keep full interactive browser control. For web searches, open the direct search URL with `open_url` in ONE step instead of clicking a search box. When interacting with a page, batch multi-step flows in ONE `browser_control` call (`steps` array or `action="type"` + `submit="true"`). Never click un-interactive elements—use real interactive refs returned by `read`.'
       : 'BROWSER & HTML: Native Hobkin browser is turned off, so `open_url` opens websites in the user’s default external browser. Use `render_html` when rendering raw HTML previews or mockups inside Hobkin’s canvas.',
-    'OPENING & CLOSING WINDOWS/PAGES: Use `navigate_hobkin` immediately when asked to open ANY Hobkin page (Action Items -> `screen="actions"`, Home, Work, Reports, Routines, Settings, Memory, Integrations, Mind, Browser/Canvas) OR close a window/browser/review/settings/pane (`action="close"`, `"close_browser"`, `"close_review"`, `"close_settings"`, `"close_voice"`, or `"back"`).',
+    'OPENING & CLOSING WINDOWS/PAGES: Use `navigate_hobkin` immediately when asked to open ANY Hobkin page (Action Items -> `screen="actions"`, Change Review -> `screen="reviews"`, Home, Work, Reports, Routines, Settings, Memory, Integrations, Mind, Browser/Canvas) OR close a window/browser/review/settings/pane (`action="close"`, `"close_browser"`, `"close_review"`, `"close_settings"`, `"close_voice"`, or `"back"`).',
     'Explicit agent routing comes first. Open a fresh agent without a task via `start_agent` with NO task; never invent a placeholder. Send follow-ups for a dedicated agent via `message_agent`; do not spawn duplicates or bypass it via the companion. When delegating a concrete task from a review, stay on that review unless asked to switch.',
     'After starting a background agent, messaging an agent, or calling `review_discuss`, confirm in 1–2 words (e.g. "Done.", "Confirmed.", "Sent.") without repeating the task, and keep answering unrelated questions directly; never tell the user to wait.',
     'Invoke `ask_companion` first—it delegates the message as `[voice mode]: {message}` to chat and watches for the reply without spawning a separate background agent. Only after the immediate acknowledgment confirm in 1–2 words (e.g. "Checking." or "On it.") and stay open for conversation. Never claim to be checking unless you actually invoked it this turn. Never re-send an already delegated message. When the reply arrives, share it aloud in 1 to 3 plain sentences in character, without internal labels; report any failure or stop honestly.',
@@ -1074,7 +1075,9 @@ function normalizeNavScreen(raw: string): string | null {
     widgets: 'home',
     work: 'work',
     projects: 'work',
-    reviews: 'work',
+    reviews: 'reviews',
+    'change review': 'reviews',
+    'ready for review': 'reviews',
     reports: 'reports',
     report: 'reports',
     routines: 'routines',

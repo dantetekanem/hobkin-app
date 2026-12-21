@@ -12,6 +12,7 @@ import {
   chooseProject, fileItem, itemTree, noteDiscovery, paths, proposeProject, readDiscovery, readItems, readMode, readProjects, updateItem, writeMode, writeOwnerView, writeState,
 } from '../src/cli/work/store.mjs';
 import { prepareTree } from '../src/cli/work/tree.mjs';
+import { branched, repository } from './helpers/work-fixture.mjs';
 
 function dataRoot(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-work-cli-')));
@@ -150,17 +151,22 @@ test('a proposal can suggest a level, and a priority or a PR mode stays the user
 
 test('an agent files an item, then updates it by id', async t => {
   const root = dataRoot(t);
-  await work(root, ['choose', '/repos/api']);
+  const checkout = repository(root, 'api');
+  await work(root, ['choose', checkout]);
+  branched(checkout, 'hobkin/update');
 
   const { result: filed } = await work(root, ['item', 'api'], item);
-  await work(root, ['item', 'api'], { id: filed.id, state: 'pr', pr: 'https://example.com/1' });
+  const pr = 'https://github.com/org/api/pull/1';
+  await work(root, ['item', 'api'], { id: filed.id, state: 'pr', branch: 'hobkin/update', pr });
 
-  assert.deepEqual(readItems(root, 'api').map(({ state, pr }) => [state, pr]), [['pr', 'https://example.com/1']]);
+  assert.deepEqual(readItems(root, 'api').map(({ state, pr }) => [state, pr]), [['pr', pr]]);
 });
 
 test('an agent can only record a state the queue can come back from', async t => {
   const root = dataRoot(t);
-  await work(root, ['choose', '/repos/api']);
+  const checkout = repository(root, 'api');
+  await work(root, ['choose', checkout]);
+  branched(checkout, 'hobkin/update');
   const { result: filed } = await work(root, ['item', 'api'], item);
 
   for (const state of ['blocked', 'waiting', 'doing', 'stuck', 'noted', 'declined', 'merged']) {
@@ -171,8 +177,9 @@ test('an agent can only record a state the queue can come back from', async t =>
   const [unchanged] = readItems(root, 'api');
   assert.deepEqual([unchanged.state, unchanged.summary], ['open', undefined], 'a refused update changes nothing');
 
-  for (const state of ['branch', 'pr', 'done', 'dropped', 'open']) {
-    assert.equal((await work(root, ['item', 'api'], { id: filed.id, state })).code, 0, state);
+  for (const state of ['done', 'dropped', 'open', 'branch', 'pr']) {
+    const details = state === 'branch' ? { branch: 'hobkin/update' } : state === 'pr' ? { pr: 'https://github.com/org/api/pull/1' } : {};
+    assert.equal((await work(root, ['item', 'api'], { id: filed.id, state, ...details })).code, 0, state);
     assert.equal(readItems(root, 'api')[0].state, state);
   }
   assert.equal((await work(root, ['item', 'api'], { id: filed.id, summary: 'No state named.' })).code, 0);

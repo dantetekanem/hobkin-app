@@ -764,6 +764,7 @@ function createVoiceStore() {
               message.screen === 'reports' ||
               message.screen === 'routines' ||
               message.screen === 'actions' ||
+              message.screen === 'reviews' ||
               message.screen === 'work'
             ) {
               view.openMenuScreen(message.screen)

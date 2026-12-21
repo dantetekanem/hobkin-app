@@ -25,10 +25,15 @@ test('public suggestion route lists exact notes and focuses only the matching na
   const priorWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
   const priorDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
   const priorStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
-  const documentShim = { documentMode: null, createElement: () => ({ style: {}, setAttribute() {}, removeAttribute() {} }), getElementById: () => null, addEventListener() {}, removeEventListener() {} }
+  const storage = { getItem: () => null, setItem() {}, removeItem() {} }
+  const documentShim = {
+    documentMode: null, head: { appendChild() {} },
+    createElement: () => ({ style: {}, styleSheet: {}, setAttribute() {}, removeAttribute() {} }),
+    getElementById: () => null, addEventListener() {}, removeEventListener() {},
+  }
   Object.defineProperty(globalThis, 'document', { configurable: true, value: documentShim })
-  Object.defineProperty(globalThis, 'window', { configurable: true, value: { HTMLIFrameElement: class {}, document: documentShim } })
-  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null, setItem() {}, removeItem() {} } })
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { HTMLIFrameElement: class {}, document: documentShim, localStorage: storage } })
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage })
   const [{ createUiDrive }, { useView }, { StageProvider, reviewMemory }, { registerActiveReviewSession, mountedReviewWorkspace }, { createSession }, { dispatchReviewDetail }, { initialHostState }, { hostStore }, { mountView, readViews }] = await Promise.all([
     import('../src/app/ui-drive.ts'), import('../src/app/view-store.ts'), import('../src/features/review/state/context.tsx'),
     import('../src/features/review/state/live-session.ts'), import('../src/features/review/state/session.ts'),
