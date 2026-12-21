@@ -10,7 +10,8 @@ import { piCommand, piEnvironment } from './launcher.mjs';
 import { launcherFilterArgs } from './launcher-profile.mjs';
 import { keptEffort } from './model-settings.mjs';
 import { astraExtension, observedBinding, persistentFailure, piSelection } from './astra-persistent-extension.mjs';
-import { extensionArguments, extensionPaths, LEFT_OUT_WITH_MEMORIES } from './pi-extensions.mjs';
+import { extensionArguments, extensionPaths, LEFT_OUT_OF_DURABLE_CHAT, LEFT_OUT_WITH_MEMORIES } from './pi-extensions.mjs';
+import { FORCE_AT_PERCENT } from './compaction.mjs';
 import { providerExtensionBinding } from './provider-extensions.mjs';
 import { clean, startRpcProcess } from './rpc-process.mjs';
 import { createTurnMetrics } from './turn-metrics.mjs';
@@ -273,7 +274,10 @@ export const namingExtensions = run => async (request, options) => {
   const schedules = request.schedules === true;
   const memories = Object.hasOwn(MEMORY_EXTENSIONS, request.memories ?? '') ? MEMORY_EXTENSIONS[request.memories] : null;
   const offer = options?.integrations?.offer;
-  const leaveOut = [...(schedules ? ['pi-scheduler'] : []), ...(memories ? LEFT_OUT_WITH_MEMORIES : [])];
+  const leaveOut = [
+    ...(request.purpose === 'durable' ? LEFT_OUT_OF_DURABLE_CHAT : []),
+    ...(schedules ? ['pi-scheduler'] : []), ...(memories ? LEFT_OUT_WITH_MEMORIES : []),
+  ];
   // A build's run is watched by the pulse, which reads its record's path from the environment (097-build-pulse).
   const pulse = typeof request.buildPulse === 'string' && request.buildPulse ? request.buildPulse : null;
   const extensions = [loadSkillExtension, ...await extensionPaths(request.cwd, { leaveOut }), codeToolGuardExtension, outwardGuardExtension, cacheNoticeExtension,
@@ -465,6 +469,29 @@ export async function keptCommands(sessionFile) {
   return kept ? commandsOn(kept.child) : null;
 }
 
+/**
+ * Only before dispatch, while this turn owns Pi. A manual compact aborts a live run. Ask for current state only on
+ * pressure (a warm process's original state may be stale). Pi's projection, not the last saved assistant or a flag,
+ * decides after restart: a committed checkpoint has null usage until another response; an interrupted one is still full.
+ */
+async function recoverDurableContext(child, sessionId, reading, signal) {
+  if (!reading?.auto || reading.tokens === null) return;
+  const forceAt = Math.ceil(reading.window * FORCE_AT_PERCENT / 100);
+  // Pi starts above its threshold; Hobkin forces at 95% even with a smaller configured reserve.
+  const limit = reading.compactAt > 0 ? Math.min(forceAt, reading.compactAt + 1) : forceAt;
+  if (reading.tokens < limit) return;
+
+  const live = await child.request('get_state');
+  if (live.sessionId !== sessionId || live.isStreaming !== false || live.isCompacting !== false || live.pendingMessageCount !== 0
+    || live.autoCompactionEnabled === false) throw Error('Pi is not ready to compact this conversation. No prompt was submitted.');
+  signal?.throwIfAborted();
+  const result = await child.request('compact', { customInstructions: prompt('compaction') }).catch(() => null);
+  if (typeof result?.firstKeptEntryId !== 'string' || !result.firstKeptEntryId || typeof result.summary !== 'string' || !result.summary.trim()
+    || !Number.isSafeInteger(result.estimatedTokensAfter) || result.estimatedTokensAfter < 0 || result.estimatedTokensAfter >= limit) {
+    throw Error('Pi could not confirm room after compaction. No prompt was submitted. Try again or switch to a larger context window.');
+  }
+}
+
 /** The model a started process is on, once it is seen to hold the thinking level and the model that were asked for. */
 function heldModel(request, state) {
   const { model, effort: observedEffort } = observedBinding(state);
@@ -654,6 +681,7 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     commands: () => (holding ? commandsOn(child) : Promise.reject(Error('Its turn has ended.'))),
   };
   let assistant;
+  let truncatedBatch = false;
   let metrics;
   let meter;
   let finalStats = null;
@@ -813,6 +841,16 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
     else void finishOwned();
   };
   const accept = record => {
+    // Pi rejects truncated tool calls, but their error results still start another model call. Allow one natural
+    // recovery, then break the loop at a persisted turn boundary. Never replay a prompt or execute partial arguments.
+    if (durable && record.type === 'turn_end') {
+      const refused = record.message?.stopReason === 'length' && record.message.content?.some(part => part.type === 'toolCall');
+      if (refused && truncatedBatch) {
+        child.fail(Error('Pi repeatedly returned truncated tool calls. Stopped without replaying them.'));
+        return;
+      }
+      truncatedBatch = refused;
+    }
     attempt?.observe(record);
     if ((attempt || assistant?.stopReason === 'error') && (record.type === 'auto_retry_start' || (record.type === 'message_start' && record.message?.role === 'assistant'))) assistant = undefined;
     if (metrics) {
@@ -991,7 +1029,11 @@ export async function runHarness(request, { spawnProcess = spawn, startProcess =
       auto: state.autoCompactionEnabled,
       emit: context => onEvent({ type: CONTEXT_EVENT, context }),
     });
-    meter.start();
+    const initialReading = meter.start();
+    if (durable && !request.launcher) {
+      await recoverDurableContext(child, sessionId, await initialReading, request.signal);
+      request.signal?.throwIfAborted();
+    }
     // Images the user attached go with the words, as Pi's image content (`imagesProblem` in `paste-image.mjs`).
     const response = await child.request('prompt', { message: request.prompt, ...(request.images?.length ? { images: request.images } : {}) });
     attempt?.prompted();

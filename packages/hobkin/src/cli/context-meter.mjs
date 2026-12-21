@@ -124,15 +124,15 @@ export function piContextMeter({ ask, settings = null, auto = null, emit }) {
         const compaction = await settingsRead;
         tell(piReading(stats?.contextUsage, { auto, compaction, compacting, sessionCostUsd: stats?.cost }));
       } while (again && !finished);
+      return last;
     } finally {
       asking = false;
     }
   };
 
   return {
-    start() {
-      void read();
-    },
+    // Durable admission shares the first session-stats read instead of taking a second snapshot.
+    start: read,
     observe(record) {
       switch (record?.type) {
         case 'message_end':

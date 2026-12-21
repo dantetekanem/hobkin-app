@@ -1,0 +1,219 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
+import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
+import { closeKept, namingExtensions, runHarness } from '../src/cli/harnesses.mjs';
+import { isolatePiHome } from './helpers/pi-session.mjs';
+
+const model = { provider: 'test', id: 'model', contextWindow: 272000 };
+const settings = { enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 };
+const full = 268125;
+const checkpoint = { summary: 'Prior work', firstKeptEntryId: 'tail', tokensBefore: full, estimatedTokensAfter: 21000 };
+const truncated = { role: 'assistant', stopReason: 'length', usage: { input: 109, cacheRead: 268000, output: 16 },
+  content: [{ type: 'toolCall', id: 'partial', name: 'write', arguments: {} }] };
+const done = { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Done.' }] };
+
+function fixture(t) {
+  const cwd = mkdtempSync(join(tmpdir(), 'durable-compaction-'));
+  const sessionFile = join(cwd, 'session.jsonl');
+  t.after(async () => { await closeKept(sessionFile); rmSync(cwd, { recursive: true, force: true }); });
+  return { id: 'f094b0ba-036c-4abc-9198-745fd1226765', harness: 'pi', purpose: 'durable', cwd, sessionFile,
+    model: 'test/model', effort: 'medium', prompt: 'Only the new message.' };
+}
+
+test('durable Pi and its warm start leave native compaction in charge without changing ordinary jobs', async t => {
+  const input = fixture(t);
+  isolatePiHome(t, input.cwd);
+  const name = 'pi-cache-compact-preserved-messages';
+  for (const pkg of [name, 'other']) {
+    const folder = join(input.cwd, 'extensions', pkg);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'index.ts'), 'export default function () {}');
+  }
+  const discover = namingExtensions(async job => job.extensions.map(path => path.split('/').at(-2)));
+  assert.ok((await discover({ ...input, purpose: undefined })).includes(name));
+  for (const warm of [true, false]) {
+    const names = await discover({ ...input, warm });
+    assert.ok(names.includes('other'));
+    assert.ok(!names.includes(name));
+  }
+});
+
+// The saved projection survives a process exit; a compact reply can be lost on either side of the append.
+function transport({ tokens = full, state = {}, compact, replies = [done] } = {}) {
+  const commands = [], prompts = [];
+  const startProcess = ({ onRecord, onFail }) => {
+    const closed = Promise.withResolvers();
+    const child = {
+      closed: closed.promise,
+      terminate() { closed.resolve({ error: Error('closed') }); },
+      fail(error) { child.failure = error; onFail(error); child.terminate(); },
+      async request(type, data) {
+        commands.push(type);
+        if (type === 'get_state') return { sessionId: 'same', model, thinkingLevel: 'medium', autoCompactionEnabled: true,
+          isStreaming: false, isCompacting: false, pendingMessageCount: 0, ...state };
+        if (type === 'get_session_stats') return { sessionId: 'same', contextUsage: { tokens, contextWindow: model.contextWindow } };
+        if (type === 'compact') {
+          onRecord({ type: 'compaction_start', reason: 'manual' });
+          const commit = () => { tokens = null; };
+          const result = compact ? await compact(commit, child) : checkpoint;
+          commit();
+          onRecord({ type: 'compaction_end', reason: 'manual', result });
+          return result;
+        }
+        assert.equal(type, 'prompt');
+        prompts.push(data.message);
+        onRecord({ type: 'agent_start' });
+        for (const message of replies) {
+          onRecord({ type: 'message_end', message });
+          onRecord({ type: 'turn_end', message });
+          if (child.failure) break;
+        }
+        if (!child.failure) onRecord({ type: 'agent_settled' });
+        return { disposition: 'started' };
+      },
+    };
+    return child;
+  };
+  return { commands, prompts, options: { startProcess, readCompaction: () => settings } };
+}
+
+test('a full durable session compacts before dispatch, once, including after a warm start', async t => {
+  const input = fixture(t);
+  const { commands, prompts, options } = transport();
+  assert.equal((await runHarness({ ...input, warm: true }, options)).status, 'warmed');
+  assert.deepEqual(commands, ['get_state']);
+  assert.equal((await runHarness(input, options)).status, 'completed');
+  assert.deepEqual(commands.filter(type => type !== 'get_state' && type !== 'get_session_stats'), ['compact', 'prompt']);
+  assert.deepEqual(prompts, [input.prompt]);
+});
+
+for (const appended of [false, true]) test(`restart after interruption, checkpoint appended=${appended}`, async t => {
+  const input = fixture(t);
+  let interrupted = false;
+  const { commands, prompts, options } = transport({ compact(commit, child) {
+    if (interrupted) return checkpoint;
+    interrupted = true;
+    if (appended) commit();
+    child.fail(Object.assign(Error('process interrupted'), { interrupted: true }));
+    throw child.failure;
+  } });
+  assert.equal((await runHarness(input, options)).status, 'interrupted');
+  assert.deepEqual(prompts, []);
+  assert.equal((await runHarness({ ...input, prompt: 'New after restart.' }, options)).status, 'completed');
+  assert.equal(commands.filter(type => type === 'compact').length, appended ? 1 : 2);
+  assert.deepEqual(prompts, ['New after restart.']);
+});
+
+test('unconfirmed, ineffective or refused compaction never submits the prompt or retries in place', async t => {
+  for (const compact of [() => undefined, () => ({ ...checkpoint, summary: {} }), () => ({ ...checkpoint, estimatedTokensAfter: full }),
+    () => { throw Error('private provider error'); }]) {
+    const { options, commands, prompts } = transport({ compact });
+    const result = await runHarness(fixture(t), options);
+    assert.equal(result.status, 'failed');
+    assert.match(result.error, /compact/i);
+    assert.doesNotMatch(result.error, /private/);
+    assert.deepEqual(prompts, []);
+    assert.equal(commands.filter(type => type === 'compact').length, 1);
+  }
+});
+
+test('cancellation at checkpoint commit prevents dispatch even if the reply arrives', async t => {
+  const controller = new AbortController();
+  const { options, prompts } = transport({ compact(commit) { commit(); controller.abort(); return checkpoint; } });
+  const result = await runHarness({ ...fixture(t), signal: controller.signal }, options);
+  assert.equal(result.status, 'interrupted');
+  assert.deepEqual(prompts, []);
+});
+
+test('already busy Pi is never manually compacted or prompted over', async t => {
+  for (const state of [{ isStreaming: true }, { isCompacting: true }, { pendingMessageCount: 1 }]) {
+    const { options, commands, prompts } = transport({ state });
+    assert.equal((await runHarness(fixture(t), options)).status, 'failed');
+    assert.ok(!commands.includes('compact'));
+    assert.deepEqual(prompts, []);
+  }
+});
+
+test('healthy, already compacted, opted-out and non-durable sessions skip manual recovery', async t => {
+  for (const params of [{ tokens: 1000 }, { tokens: 255616 }, { tokens: null }, { state: { autoCompactionEnabled: false } }, { job: true }]) {
+    const input = fixture(t);
+    const { options, commands } = transport(params);
+    if (params.job) input.purpose = undefined;
+    assert.equal((await runHarness(input, options)).status, 'completed');
+    assert.ok(!commands.includes('compact'));
+    assert.equal(commands.filter(type => type === 'get_session_stats').length, 3);
+  }
+});
+
+test('real Pi reopens cache-heavy history, appends a checkpoint and recovers a refused tool batch without executing it', async t => {
+  const input = fixture(t);
+  const { cwd } = input;
+  isolatePiHome(t, cwd);
+  const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const physical = { ...model, api: 'openai-completions', baseUrl: 'https://invalid.test', name: 'Fixture', reasoning: false,
+    input: ['text'], maxTokens: 2048, cost };
+  const assistant = (reply, cacheRead = 0) => ({ ...reply, api: physical.api, provider: model.provider, model: model.id,
+    timestamp: Date.now(), usage: { input: 109, output: 16, cacheRead, cacheWrite: 0, totalTokens: cacheRead + 125, cost: { ...cost, total: 0 } } });
+  const original = SessionManager.create(cwd, cwd);
+  original.appendMessage({ role: 'user', content: 'Old request', timestamp: Date.now() });
+  original.appendMessage(assistant(done));
+  original.appendMessage({ role: 'user', content: 'Earlier work. '.repeat(8000), timestamp: Date.now() });
+  original.appendMessage(assistant({ role: 'assistant', stopReason: 'length', content: [] }, 268000));
+  input.sessionFile = original.getSessionFile();
+  const before = original.getEntries();
+  const sessionManager = SessionManager.open(input.sessionFile);
+  const settingsManager = SettingsManager.inMemory({ compaction: settings, retry: { enabled: false } });
+  const resourceLoader = new DefaultResourceLoader({ cwd, agentDir: cwd, settingsManager, noExtensions: true,
+    noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true });
+  await resourceLoader.reload();
+  const modelRuntime = await ModelRuntime.create({ authPath: join(cwd, 'auth.json'), modelsPath: null,
+    modelsStorePath: join(cwd, 'models.json'), allowModelNetwork: false, refreshOnCreate: false });
+  modelRuntime.getModel = () => physical;
+  modelRuntime.checkAuth = async () => ({ available: true });
+  const { session } = await createAgentSession({ cwd, agentDir: cwd, model: physical, modelRuntime, sessionManager, settingsManager, resourceLoader });
+  t.after(() => session.dispose());
+  await session.bindExtensions({});
+  const events = [];
+  session.subscribe(event => events.push(event));
+  const calls = [];
+  session.agent.streamFunction = (_, context) => {
+    const stream = createAssistantMessageEventStream();
+    const summary = context.messages.some(m => m.role === 'user' && JSON.stringify(m.content).includes('<conversation>'));
+    const partial = !summary && !calls.includes('reply');
+    calls.push(summary ? 'summary' : 'reply');
+    const message = partial ? assistant(truncated, 268000) : assistant(done);
+    queueMicrotask(() => { stream.push({ type: 'done', reason: message.stopReason, message }); stream.end(); });
+    return stream;
+  };
+  assert.equal(session.getSessionStats().contextUsage.tokens, full);
+  const result = await session.compact();
+  assert.ok(result.estimatedTokensAfter < full * 0.95);
+  assert.equal(session.getSessionStats().contextUsage.tokens, null);
+  // Leave enough new material for Pi to move the keep-recent boundary again in this run.
+  await session.prompt(input.prompt.repeat(4000));
+  const saved = SessionManager.open(input.sessionFile).getEntries();
+  assert.deepEqual(saved.slice(0, before.length), before);
+  assert.equal(saved.filter(e => e.type === 'compaction').length, 2);
+  assert.equal(saved.slice(before.length).filter(e => e.message?.role === 'user').length, 1);
+  assert.equal(saved.filter(e => e.message?.toolCallId === 'partial' && e.message.isError).length, 1);
+  assert.deepEqual(events.filter(e => e.type === 'compaction_start').map(e => e.reason), ['manual', 'threshold']);
+  assert.equal(events.filter(e => e.type === 'turn_end' && e.message.stopReason === 'length').length, 1);
+  assert.equal(calls.filter(kind => kind === 'reply').length, 2);
+  assert.equal(saved.at(-1).message.stopReason, 'stop');
+});
+
+test('one truncated tool batch can recover naturally, two in succession stop without replay', async t => {
+  for (const repeat of [false, true]) {
+    const input = fixture(t);
+    const { options, prompts, commands } = transport({ tokens: 1000, replies: repeat ? [truncated, truncated, done] : [truncated, done] });
+    const result = await runHarness(input, options);
+    assert.equal(result.status, repeat ? 'failed' : 'completed');
+    if (repeat) assert.match(result.error, /truncated/i);
+    assert.deepEqual(prompts, [input.prompt]);
+    assert.ok(!commands.includes('compact'));
+  }
+});
