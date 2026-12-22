@@ -137,6 +137,47 @@ function validateControl(plaintext: Buffer, direction: Direction, expectedSeq: n
       )
       break
     }
+    case 'agent_send': {
+      from('c2h'); lease(); uuid(m.message_id)
+      const utf8 = (s: unknown, max: number): s is string => typeof s === 'string' && s.length > 0 && Buffer.byteLength(s) <= max
+      check(
+        utf8(m.agent_id, 64) &&
+          /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(m.agent_id) &&
+          utf8(m.text, 4096),
+      )
+      break
+    }
+    case 'agent_send_result': {
+      from('h2c'); lease(); uuid(m.message_id)
+      const utf8 = (s: unknown, max: number): s is string => typeof s === 'string' && s.length > 0 && Buffer.byteLength(s) <= max
+      check(
+        utf8(m.agent_id, 64) &&
+          oneOf(m.status, 'sent', 'queued', 'denied', 'error'),
+      )
+      errorCode()
+      break
+    }
+    case 'agent_start': {
+      from('c2h'); lease(); uuid(m.request_id)
+      const utf8 = (s: unknown, max: number): s is string => typeof s === 'string' && s.length > 0 && Buffer.byteLength(s) <= max
+      check(
+        utf8(m.text, 4096) &&
+          (m.title === undefined || utf8(m.title, 80)) &&
+          (m.cwd === undefined || utf8(m.cwd, 256)),
+      )
+      break
+    }
+    case 'agent_start_result': {
+      from('h2c'); lease(); uuid(m.request_id)
+      const utf8 = (s: unknown, max: number): s is string => typeof s === 'string' && s.length > 0 && Buffer.byteLength(s) <= max
+      check(
+        oneOf(m.status, 'started', 'denied', 'error') &&
+          (m.agent_id === undefined || utf8(m.agent_id, 64)) &&
+          (m.title === undefined || utf8(m.title, 80)),
+      )
+      errorCode()
+      break
+    }
     default: throw new Error('Unknown remote control')
   }
 }

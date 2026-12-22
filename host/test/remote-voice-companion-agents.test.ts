@@ -242,6 +242,8 @@ for (const mode of ['gemini_ephemeral', 'relay_audio'] as const) {
     }
     const provider = new FakeProvider()
     const brainCalls: string[] = []
+    const sentToAgents: Array<{ agentId: string; text: string }> = []
+    const startedAgents: Array<{ text: string; title?: string; cwd?: string }> = []
     const seat: VoiceHostSeat = {
       dataRoot: () => '/fixture',
       listHobkins: async () => [{ id: 'a1b2c3d4', title: 'iPhone Handoff', state: 'working' }],
@@ -261,6 +263,14 @@ for (const mode of ['gemini_ephemeral', 'relay_audio'] as const) {
         id === 'a1b2c3d4'
           ? { id, title: 'iPhone Handoff', state: 'working', kind: 'hobkin', latest_reply: 'Deploying relay now.' }
           : null,
+      sendRemoteAgentMessage: async (agentId, text) => {
+        sentToAgents.push({ agentId, text })
+        return { status: agentId === 'main' ? 'queued' : 'sent' }
+      },
+      startRemoteAgent: async (args) => {
+        startedAgents.push(args)
+        return { agent_id: 'beefcafe', title: args.title ?? 'New Remote Agent' }
+      },
       listRuns: () => [],
       readHobkin: deny,
       startHobkin: deny,
@@ -446,9 +456,85 @@ for (const mode of ['gemini_ephemeral', 'relay_audio'] as const) {
     assert.equal(previewRes.agent_id, 'a1b2c3d4')
     assert.ok(Array.isArray(previewRes.turns))
 
+    // Direct agent messaging routes straight to the target agent (NOT Companion)
+    const directMsgId = '33333333-3333-4333-8333-333333333333'
+    const brainBeforeDirect = brainCalls.length
+    ws.send(
+      forwarded(
+        client.cipher.sealControl({
+          type: 'agent_send',
+          lease_id: grant.lease_id,
+          agent_id: 'a1b2c3d4',
+          message_id: directMsgId,
+          text: 'Continue the iPhone simulator run',
+        }),
+        phoneId,
+      ),
+    )
+    let sendRes = await readControl()
+    if (sendRes.type === 'agents_snapshot') sendRes = await readControl()
+    assert.equal(sendRes.type, 'agent_send_result')
+    assert.equal(sendRes.agent_id, 'a1b2c3d4')
+    assert.equal(sendRes.message_id, directMsgId)
+    assert.equal(sendRes.status, 'sent')
+    assert.equal(sentToAgents.length, 1)
+    assert.deepEqual(sentToAgents[0], { agentId: 'a1b2c3d4', text: 'Continue the iPhone simulator run' })
+    assert.equal(brainCalls.length, brainBeforeDirect, 'direct agent_send must not go to Companion')
+
+    // Starting a new agent from the remote returns started + agent_id & title
+    const startReqId = '44444444-4444-4444-8444-444444444444'
+    ws.send(
+      forwarded(
+        client.cipher.sealControl({
+          type: 'agent_start',
+          lease_id: grant.lease_id,
+          request_id: startReqId,
+          title: 'Audit Relay Audio',
+          cwd: '~/Poetry/hobkin-ios',
+          text: 'Check audio route switching',
+        }),
+        phoneId,
+      ),
+    )
+    let startRes = await readControl()
+    if (startRes.type === 'agents_snapshot') startRes = await readControl()
+    assert.equal(startRes.type, 'agent_start_result')
+    assert.equal(startRes.request_id, startReqId)
+    assert.equal(startRes.status, 'started')
+    assert.equal(startRes.agent_id, 'beefcafe')
+    assert.equal(startRes.title, 'Audit Relay Audio')
+    assert.equal(startedAgents.length, 1)
+    assert.deepEqual(startedAgents[0], {
+      text: 'Check audio route switching',
+      title: 'Audit Relay Audio',
+      cwd: '~/Poetry/hobkin-ios',
+    })
+
+    if (mode === 'relay_audio') {
+      // Upstream voice transcripts forward to the phone as companion_update frames
+      provider.emit('message', JSON.stringify({ setupComplete: {} }))
+      provider.emit(
+        'message',
+        JSON.stringify({
+          serverContent: {
+            inputTranscription: { text: 'Hello Hobkin', finished: true },
+            outputTranscription: { text: 'Good afternoon, sir.' },
+            turnComplete: true,
+          },
+        }),
+      )
+      const updates: string[] = []
+      while (updates.length < 2) {
+        const ctrl = await readControl()
+        if (ctrl.type === 'companion_update') updates.push(ctrl.text)
+      }
+      assert.deepEqual(updates, ['You: Hello Hobkin', 'Hobkin: Good afternoon, sir.'])
+    }
+
     // Local takeover stops remote session cleanly
     bridge.reserveLocal('window-A', grant.lease_id)
-    const closed = await readControl()
+    let closed = await readControl()
+    while (closed.type === 'agents_snapshot') closed = await readControl()
     assert.equal(closed.type, 'session_close')
     assert.equal(closed.reason, 'host_takeover')
 

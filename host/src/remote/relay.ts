@@ -546,6 +546,154 @@ export function bindRemoteVoice(
                   })
                 return
               }
+              if (msg.type === 'agent_send') {
+                const agentId = typeof msg.agent_id === 'string' ? msg.agent_id : ''
+                const messageId = typeof msg.message_id === 'string' ? msg.message_id : ''
+                const text = typeof msg.text === 'string' ? msg.text : ''
+                if (
+                  !agentId ||
+                  !messageId ||
+                  !text ||
+                  !lease.principal.grants.includes('chat') ||
+                  !lease.principal.grants.includes('agents_read')
+                ) {
+                  guard()
+                  send(
+                    cipher.sealControl({
+                      type: 'agent_send_result',
+                      lease_id: lease.id,
+                      agent_id: agentId || 'unknown',
+                      message_id: messageId,
+                      status: 'denied',
+                      error_code: 'agents_scope_required',
+                    }),
+                  )
+                  return
+                }
+                const media = row.media
+                if (!media?.sendToAgent) {
+                  guard()
+                  send(
+                    cipher.sealControl({
+                      type: 'agent_send_result',
+                      lease_id: lease.id,
+                      agent_id: agentId,
+                      message_id: messageId,
+                      status: 'denied',
+                      error_code: 'agent_messaging_unavailable',
+                    }),
+                  )
+                  return
+                }
+                void media
+                  .sendToAgent(agentId, text)
+                  .then((receipt) => {
+                    if (lease.principal.signal.aborted) return
+                    guard()
+                    audit?.(`Remote voice: sent message to ${agentId}`)
+                    send(
+                      cipher.sealControl({
+                        type: 'agent_send_result',
+                        lease_id: lease.id,
+                        agent_id: agentId,
+                        message_id: messageId,
+                        status: receipt.status,
+                      }),
+                    )
+                  })
+                  .catch(() => {
+                    if (lease.principal.signal.aborted) return
+                    try {
+                      guard()
+                      send(
+                        cipher.sealControl({
+                          type: 'agent_send_result',
+                          lease_id: lease.id,
+                          agent_id: agentId,
+                          message_id: messageId,
+                          status: 'error',
+                          error_code: 'agent_send_failed',
+                        }),
+                      )
+                    } catch {
+                      /* lease already ended */
+                    }
+                  })
+                return
+              }
+              if (msg.type === 'agent_start') {
+                const requestId = typeof msg.request_id === 'string' ? msg.request_id : ''
+                const text = typeof msg.text === 'string' ? msg.text : ''
+                const title = typeof msg.title === 'string' ? msg.title : undefined
+                const cwd = typeof msg.cwd === 'string' ? msg.cwd : undefined
+                if (
+                  !requestId ||
+                  !text ||
+                  !lease.principal.grants.includes('chat') ||
+                  !lease.principal.grants.includes('agents_read')
+                ) {
+                  guard()
+                  send(
+                    cipher.sealControl({
+                      type: 'agent_start_result',
+                      lease_id: lease.id,
+                      request_id: requestId,
+                      status: 'denied',
+                      error_code: 'agents_scope_required',
+                    }),
+                  )
+                  return
+                }
+                const media = row.media
+                if (!media?.startAgent) {
+                  guard()
+                  send(
+                    cipher.sealControl({
+                      type: 'agent_start_result',
+                      lease_id: lease.id,
+                      request_id: requestId,
+                      status: 'denied',
+                      error_code: 'agent_launch_unavailable',
+                    }),
+                  )
+                  return
+                }
+                void media
+                  .startAgent({ text, ...(title ? { title } : {}), ...(cwd ? { cwd } : {}) })
+                  .then((started) => {
+                    if (lease.principal.signal.aborted) return
+                    guard()
+                    audit?.(`Remote voice: started agent ${started.agent_id}`)
+                    send(
+                      cipher.sealControl({
+                        type: 'agent_start_result',
+                        lease_id: lease.id,
+                        request_id: requestId,
+                        status: 'started',
+                        agent_id: started.agent_id,
+                        title: started.title,
+                      }),
+                    )
+                  })
+                  .catch(() => {
+                    if (lease.principal.signal.aborted) return
+                    try {
+                      guard()
+                      send(
+                        cipher.sealControl({
+                          type: 'agent_start_result',
+                          lease_id: lease.id,
+                          request_id: requestId,
+                          status: 'error',
+                          error_code: 'agent_start_failed',
+                        }),
+                      )
+                    } catch {
+                      /* lease already ended */
+                    }
+                  })
+                return
+              }
               if (msg.type === 'approval_response') {
                 const result = await approvals.respond(lease.principal, msg)
                 guard()

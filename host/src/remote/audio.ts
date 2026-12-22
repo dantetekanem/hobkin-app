@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { SessionChannel, type SessionOptions } from './runtime.ts'
 import type { RemoteMode } from './leases.ts'
 import type { RemoteAgentRow } from './principal.ts'
@@ -86,6 +87,19 @@ export class RelayAudioSession {
     if (serialized === this.#lastAgentsJson) return
     this.#lastAgentsJson = serialized
     this.#channel.send({ type: 'agents_snapshot', lease_id: this.#o.lease.id, agents: fitted })
+  }
+  sendCompanionUpdate(text: string) {
+    this.#channel.check()
+    if (!this.#up) return
+    const trimmed = text.trim()
+    if (!trimmed) return
+    const bounded = trimmed.slice(0, 1024)
+    this.#channel.send({
+      type: 'companion_update',
+      lease_id: this.#o.lease.id,
+      update_id: randomUUID(),
+      text: bounded,
+    })
   }
   async receiveBinary(data: Uint8Array) {
     this.#channel.check()

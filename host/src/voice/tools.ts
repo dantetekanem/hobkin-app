@@ -162,6 +162,15 @@ export interface VoiceHostSeat {
     id: string,
     principal: RemoteVoicePrincipal,
   ) => Promise<import('../remote/principal.ts').RemoteConversationPreview | null>
+  sendRemoteAgentMessage?: (
+    agentId: string,
+    text: string,
+    principal: RemoteVoicePrincipal,
+  ) => Promise<{ status: 'sent' | 'queued' }>
+  startRemoteAgent?: (
+    args: { text: string; title?: string; cwd?: string },
+    principal: RemoteVoicePrincipal,
+  ) => Promise<{ agent_id: string; title: string }>
   askRemoteBrain?: (request: string, principal: RemoteVoicePrincipal, signal?: AbortSignal) => Promise<{ answer: string }>
   readRemoteChat?: (principal: RemoteVoicePrincipal) => Promise<readonly { role: 'user' | 'assistant'; text: string }[]>
   searchRemoteMemory?: (query: string, principal: RemoteVoicePrincipal) => Promise<readonly { text: string }[]>

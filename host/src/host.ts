@@ -31,7 +31,9 @@ import { catalogView } from 'hobkin/src/cli/model-controls.mjs'
 import { validTeamsSlotRequest, runTeamsSlotRequest } from 'hobkin/src/cli/teams-slot-control.mjs'
 import type { TierSetting } from '#shared/tiers/tiers.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { join } from 'node:path'
+import { homedir } from 'node:os'
+import { join, sep } from 'node:path'
+import { readProjects } from 'hobkin/src/cli/work/store.mjs'
 import { offlineVerifier } from 'hobkin/src/cli/work/offline-readiness.mjs'
 import { loadConfig, nativeBrowserEnabled, setNativeBrowser } from 'hobkin/src/cli/config.mjs'
 import { routineBrowserForAgent, routineBrowserForToken } from 'hobkin/src/cli/routine-browser.mjs'
@@ -2179,6 +2181,99 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
         state: projected.state,
         turns: summary ? [{ role: 'assistant', text: summary }] : [],
       })
+    },
+    sendRemoteAgentMessage: async (agentId: string, text: string, principal: RemoteVoicePrincipal) => {
+      requireLivePrincipal(principal)
+      if (!principal.grants.includes('chat') || !principal.grants.includes('agents_read')) {
+        throw Error('Agents messaging scope required')
+      }
+      const trimmed = text.trim()
+      if (!trimmed || Buffer.byteLength(trimmed) > 4096 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(trimmed)) {
+        throw Error('Invalid message')
+      }
+      if (agentId === 'main') {
+        const sent = await handlers['conversation.send']!({ text: trimmed })
+        requireLivePrincipal(principal)
+        const queued = Boolean(sent && typeof sent === 'object' && 'queued' in sent && (sent as { queued?: unknown }).queued)
+        return { status: queued ? ('queued' as const) : ('sent' as const) }
+      }
+      const snap = mergedRemoteSnapshot()
+      if (/^[a-f0-9]{8}$/.test(agentId)) {
+        const hobkinRow = (snap?.hobkins ?? []).find((h) => h.id === agentId && visibleMetadata(h))
+        if (!hobkinRow) throw Error('Agent not found')
+        const said = await handlers['hobkin.say']!({ id: agentId, text: trimmed })
+        requireLivePrincipal(principal)
+        const queued = Boolean(said && typeof said === 'object' && 'queued' in said && (said as { queued?: unknown }).queued)
+        return { status: queued ? ('queued' as const) : ('sent' as const) }
+      }
+      const activeRun = (snap?.runs ?? []).find((r) => r.id === agentId && visibleMetadata(r))
+      if (activeRun) {
+        await handlers['agent.say']!({ run: agentId, text: trimmed })
+        requireLivePrincipal(principal)
+        return { status: 'sent' as const }
+      }
+      throw Error('Agent not found')
+    },
+    startRemoteAgent: async (
+      args: { text: string; title?: string; cwd?: string },
+      principal: RemoteVoicePrincipal,
+    ) => {
+      requireLivePrincipal(principal)
+      if (!principal.grants.includes('chat') || !principal.grants.includes('agents_read')) {
+        throw Error('Agents launch scope required')
+      }
+      const trimmed = args.text.trim()
+      if (!trimmed || Buffer.byteLength(trimmed) > 4096 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(trimmed)) {
+        throw Error('Invalid prompt')
+      }
+      const homePath = homedir()
+      const homeReal = realpathSync(homePath)
+      let candidateCwd = homeReal
+      const rawCwd = args.cwd?.trim()
+      if (rawCwd) {
+        let resolvedInput = rawCwd
+        if (rawCwd === '~') {
+          resolvedInput = homePath
+        } else if (rawCwd.startsWith('~/')) {
+          resolvedInput = join(homePath, rawCwd.slice(2))
+        } else if (!rawCwd.startsWith('/')) {
+          let matchedProject: string | null = null
+          try {
+            const match = readProjects(dataRootPath).find(
+              (proj) => proj.state === 'chosen' && proj.path && proj.slug.toLowerCase() === rawCwd.toLowerCase(),
+            )
+            if (match?.path) matchedProject = match.path
+          } catch { /* ignore empty project store */ }
+          resolvedInput = matchedProject ?? join(homePath, rawCwd)
+        }
+        const real = realpathSync(resolvedInput)
+        if (real !== homeReal && !real.startsWith(`${homeReal}${sep}`)) {
+          throw Error('Folder must be inside home directory')
+        }
+        if (!statSync(real).isDirectory()) {
+          throw Error('Folder does not exist')
+        }
+        candidateCwd = real
+      }
+      const rawTitle = args.title ? displayLabel(args.title, '') : ''
+      const overrides = agentChoices.tierOverrides()
+      const tier: TierId = 'high'
+      const engine = overrides.claude[tier]
+        ? ({ kind: 'claude', model: overrides.claude[tier].model, effort: overrides.claude[tier].effort } as const)
+        : overrides.antigravity[tier]
+          ? ({ kind: 'antigravity', model: overrides.antigravity[tier].model, effort: overrides.antigravity[tier].effort } as const)
+          : ({ kind: 'tier', tier } as const)
+      const started = await handlers['hobkin.start']!({
+        cwd: candidateCwd,
+        text: trimmed,
+        ...(rawTitle ? { title: rawTitle } : {}),
+        engine,
+      })
+      requireLivePrincipal(principal)
+      return {
+        agent_id: started.id,
+        title: rawTitle || displayLabel(trimmed.slice(0, 60), `Agent ${started.id.slice(0, 8)}`),
+      }
     },
     listRuns: () => [],
     readHobkin: remoteUnavailable,

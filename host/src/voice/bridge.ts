@@ -505,7 +505,10 @@ export class VoiceBridge {
             remoteBrainSession = created
             return created
           })
-          .catch(() => {
+          .catch((error) => {
+            this.log(
+              `Remote voice brain failed: ${redactSecret(error instanceof Error ? error.message : String(error))}`,
+            )
             remoteBrainPromise = null
             return null
           })
@@ -595,6 +598,34 @@ export class VoiceBridge {
       return baseSeat.readRemoteConversationPreview(agentId, p)
     }
 
+    const sendToAgent = async (agentId: string, text: string) => {
+      current()
+      if (!p.grants.includes('chat') || !p.grants.includes('agents_read') || !baseSeat.sendRemoteAgentMessage) {
+        throw Error('Agent messaging unavailable')
+      }
+      const receipt = await baseSeat.sendRemoteAgentMessage(agentId, text, p)
+      current()
+      const liveEntry = this.remoteLive
+      if (liveEntry && liveEntry.principal === p) {
+        pushInitialAgents(liveEntry.sendAgentsSnapshot)
+      }
+      return receipt
+    }
+
+    const startAgent = async (args: { text: string; title?: string; cwd?: string }) => {
+      current()
+      if (!p.grants.includes('chat') || !p.grants.includes('agents_read') || !baseSeat.startRemoteAgent) {
+        throw Error('Agent launch unavailable')
+      }
+      const started = await baseSeat.startRemoteAgent(args, p)
+      current()
+      const liveEntry = this.remoteLive
+      if (liveEntry && liveEntry.principal === p) {
+        pushInitialAgents(liveEntry.sendAgentsSnapshot)
+      }
+      return started
+    }
+
     if (channel.lease.mode === 'gemini_ephemeral') {
       if (provider.source === 'proxy' || provider.headers || provider.wsUrl || provider.authMode === 'bearer') {
         throw Error('Private provider')
@@ -635,6 +666,8 @@ export class VoiceBridge {
         receiveBinary: (data: Uint8Array) => direct.receiveBinary(data),
         askChat: (text: string, signal?: AbortSignal) => askRemoteCompanion(text, signal).then((r) => r.answer),
         readPreview,
+        sendToAgent,
+        startAgent,
         onLive: () => pushInitialAgents(liveEntry.sendAgentsSnapshot),
       }
     }
@@ -642,14 +675,28 @@ export class VoiceBridge {
     current()
     let live: GeminiLiveClient | null = null, providerSocket: WebSocket | null = null
     let closedSession = false
+    let pendingUserTranscript = ''
+    let pendingModelTranscript = ''
     const used = new Set<string>(), calls = new Map<string, AbortController>()
     const end = () => {
       if (this.leases.isCurrent(channel.lease)) this.leases.release(channel.lease)
+    }
+    const flushTranscript = (role: 'You' | 'Hobkin') => {
+      const text = (role === 'You' ? pendingUserTranscript : pendingModelTranscript).trim()
+      if (role === 'You') pendingUserTranscript = ''
+      else pendingModelTranscript = ''
+      if (!text) return
+      try {
+        current()
+        session.sendCompanionUpdate(`${role}: ${redactSecret(text).slice(0, 900)}`)
+      } catch { /* lease ended */ }
     }
     const resetUpstream = (which?: GeminiLiveClient | null) => {
       if (which && live !== which) return
       for (const c of calls.values()) c.abort()
       calls.clear()
+      pendingUserTranscript = ''
+      pendingModelTranscript = ''
       const currentClient = live
       live = null
       providerSocket = null
@@ -679,7 +726,10 @@ export class VoiceBridge {
         const response = await execute(p, call.name, call.args, controller.signal)
         current()
         if (!controller.signal.aborted) live?.sendToolResponses([{ id: call.id, name: call.name, response }])
-      } catch {
+      } catch (error) {
+        this.log(
+          `Remote voice tool ${call.name} failed: ${redactSecret(error instanceof Error ? error.message : String(error))}`,
+        )
         guarded(() => {
           if (!controller.signal.aborted) {
             live?.sendToolResponses([{ id: call.id, name: call.name, response: { status: 'denied' } }])
@@ -709,12 +759,29 @@ export class VoiceBridge {
         callbacks: {
           onSetupComplete: () => guarded(() => session.upstreamReady()),
           onAudio: (data) => guarded(() => session.upstreamAudio(data)),
-          onInterrupted: () => guarded(() => session.upstreamInterrupt()),
-          onInputTranscript: () => {},
-          onOutputTranscript: () => {},
-          onTurnComplete: () => {},
+          onInterrupted: () =>
+            guarded(() => {
+              flushTranscript('Hobkin')
+              session.upstreamInterrupt()
+            }),
+          onInputTranscript: (text, finished) =>
+            guarded(() => {
+              if (text) pendingUserTranscript += text
+              if (finished) flushTranscript('You')
+            }),
+          onOutputTranscript: (text) =>
+            guarded(() => {
+              if (pendingUserTranscript.trim()) flushTranscript('You')
+              if (text) pendingModelTranscript += text
+            }),
+          onTurnComplete: () =>
+            guarded(() => {
+              flushTranscript('You')
+              flushTranscript('Hobkin')
+            }),
           onToolCalls: (list) =>
             guarded(() => {
+              flushTranscript('You')
               for (const call of list) void dispatch(call).catch(end)
             }),
           onToolCallCancelled: (ids) =>
@@ -723,8 +790,14 @@ export class VoiceBridge {
             }),
           // Never tear down the Mac-to-iPhone E2EE link on upstream Gemini idle/timeout/goAway;
           // reset cleanly so the next audio frame transparently reconnects upstream.
-          onError: () => resetUpstream(created),
-          onClose: () => resetUpstream(created),
+          onError: (msg) => {
+            this.log(`Remote voice upstream error: ${redactSecret(msg)}`)
+            resetUpstream(created)
+          },
+          onClose: (code, reason) => {
+            this.log(`Remote voice upstream closed (${code}): ${redactSecret(reason || 'normal')}`)
+            resetUpstream(created)
+          },
           onGoAway: () => resetUpstream(created),
         },
       })
@@ -779,6 +852,8 @@ export class VoiceBridge {
       receiveBinary: (data: Uint8Array) => session.receiveBinary(data),
       askChat: (text: string, signal?: AbortSignal) => askRemoteCompanion(text, signal).then((r) => r.answer),
       readPreview,
+      sendToAgent,
+      startAgent,
       onLive: () => pushInitialAgents(liveEntry.sendAgentsSnapshot),
     }
   }
