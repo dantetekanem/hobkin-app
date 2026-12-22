@@ -277,6 +277,7 @@ function voiceBrainToolLabel(name: string): string {
     case 'list_reviews': return 'Checking reviews…'
     case 'open_review': return 'Opening review…'
     case 'review_step': return 'Stepping through review…'
+    case 'review_rebuild': return 'Requesting review rebuild…'
     case 'review_comment': return 'Adding review comment…'
     case 'review_discuss': return 'Asking review agent…'
     case 'review_verdict': return 'Review verdict…'
@@ -377,7 +378,7 @@ export function buildVoiceBrainSystemPrompt(options: {
       '- Each turn gives you the EXACT VERBATIM transcript of what the user actually said, plus the channel’s short summary, which can be wrong. ALWAYS trust the verbatim transcript as ground truth.',
       '- When calling `start_agent` or `message_agent`, NEVER compress a rich multi-sentence user request into a vague 1-line summary! Write a thorough, high-signal prompt that preserves ALL of the user’s requirements, context, symptoms, file paths, project, constraints, and prior conversation.',
       '- When the user refers to "the agent", "that agent", or "send that to the agent", inspect `openAgent` / recent agents (`list_agents` / `read_agent`) so you target the exact right agent with complete context—never spawn a duplicate.',
-      '- Use `start_agent` / `message_agent` for heavy multi-file coding, debugging, or long-running tasks. Use your direct tools (`list_action_items`, `manage_action_item`, `list_reviews`, `open_review`, `review_step`, `review_comment`, `review_verdict`, `open_url`, `render_html`, `browser_control`, `navigate_hobkin`, `search_memories`, `save_memory`, `read_recent_chat`, `read`, `grep`, `find`, `ls`, `bash`, and installed integration tools) directly for fast lookups, inspections, UI control, scheduling/reminders, and system queries.',
+      '- Use `start_agent` / `message_agent` for heavy multi-file coding, debugging, or long-running tasks. Use your direct tools (`list_action_items`, `manage_action_item`, `list_reviews`, `open_review`, `review_step`, `review_rebuild`, `review_comment`, `review_verdict`, `open_url`, `render_html`, `browser_control`, `navigate_hobkin`, `search_memories`, `save_memory`, `read_recent_chat`, `read`, `grep`, `find`, `ls`, `bash`, and installed integration tools) directly for fast lookups, inspections, UI control, scheduling/reminders, and system queries.',
       '- Use `ask_main_chat` ONLY when the user explicitly asks to send/delegate something to the main Hobkin chat conversation.',
       '- Notice Hobkin CLI tools are available via `bash` (e.g. `hobkin remind`, `hobkin schedule`, `hobkin work`, `git`, reading logs/transcripts under the Hobkin data folder).',
     ].join('\n'),

@@ -2374,6 +2374,13 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       listReviews: async () => handlers['review.list']!({}),
       reviewStatus: async (id) => handlers['review.status']!({ id }),
       prepareReview: async (id) => handlers['review.prepare']!({ id }),
+      rebuildReview: async (id) => {
+        const current = reviews.status(id)
+        // The Rebuild button is hidden while a review is being prepared. Report that progress instead.
+        if (current.phase) return current
+        // Same window command as the button, including the unchanged-review cost check.
+        return handlers['review.prepare']!({ id, refresh: true })
+      },
       reviewGet: async (id) => handlers['review.get']!({ id }),
       reviewMap: async (id) => handlers['review.map']!({ id }),
       reviewCode: async (id, node) => handlers['review.code']!({ id, node }),

@@ -311,7 +311,7 @@ test('the voice channel forwards every word the user said to hobkin, acknowledge
   // Gemini Live gets only the channel's four tools, whatever hobkin itself can do.
   const setup = JSON.parse(provider.sent[0]!).setup
   const toolNames = setup.tools[0].functionDeclarations.map((d: { name: string }) => d.name)
-  assert.deepEqual(toolNames, ['think', 'go_to', 'review_step', 'end_voice'])
+  assert.deepEqual(toolNames, ['think', 'go_to', 'review_step', 'review_rebuild', 'end_voice'])
 
   // User speaks two detailed paragraphs across multiple ASR chunks; Gemini passes a tiny 5-word summary to `think`.
   const cb = liveConfigs[0]!.callbacks
@@ -610,6 +610,32 @@ test('a move happens at once and tells the voice model nothing to talk about; wh
   assert.deepEqual(h.asked[0]!.context?.rows, reviewsOnScreen.rows)
 })
 
+test('the voice channel invokes Rebuild directly and relays its progress, cost warning and refusal', async (t) => {
+  const review = 'pr:acme/app/411'
+  const calls: string[] = []
+  const h = await channel(t, { context: { ...reviewsOnScreen, screen: 'review', openReview: review }, seat: {
+    rebuildReview: async (id) => {
+      calls.push(id)
+      const current = { id, state: 'ready', head: 'a'.repeat(40), preparedAt: null, error: null, storyBy: null } as const
+      if (calls.length === 1) return { ...current, phase: 'reading', stale: true }
+      if (calls.length === 2) return { ...current, phase: null, stale: false, again: { why: 'Nothing changed. It costs a full review.' } }
+      throw new Error('This review has landed.')
+    },
+  } })
+  const ask = async (words: string, args = {}) => {
+    h.say(words)
+    const id = await h.call('review_rebuild', args)
+    return h.results().find((response) => response.id === id).response
+  }
+  assert.equal((await ask('Rebuild this review.')).output.status, 'preparing')
+  const warning = await ask('Rebuild this review again.')
+  assert.equal(warning.output.status, 'confirmation_required')
+  assert.match(warning.output.note, /costs a full review/)
+  assert.equal((await ask('Rebuild review 412.', { review_id: 'pr:acme/app/412' })).error, 'This review has landed.')
+  assert.deepEqual(calls, [review, review, 'pr:acme/app/412'])
+  assert.equal(h.asked.length, 0)
+})
+
 test('talking over hobkin never stops the work it was asked for; Cancel does', async (t) => {
   const h = await channel(t, { context: reviewsOnScreen })
   h.say('Check the build.')
@@ -637,7 +663,7 @@ test('talking over hobkin never stops the work it was asked for; Cancel does', a
 test('when hobkin cannot start its voice session, requests go to the main chat and the voice model still gets no other tool', async (t) => {
   const posted: string[] = []
   const h = await channel(t, { context: reviewsOnScreen, brain: false, seat: { sendMainChat: async ({ text }) => { posted.push(text); return { id: 'main-1', queued: false } } } })
-  assert.deepEqual(h.tools(), ['think', 'go_to', 'review_step', 'end_voice'])
+  assert.deepEqual(h.tools(), ['think', 'go_to', 'review_step', 'review_rebuild', 'end_voice'])
   const id = await h.call('think', { request: 'What is left on the build?' })
   assert.deepEqual(posted, ['[voice mode]: What is left on the build?'])
   assert.equal(h.results().find((response) => response.id === id).name, 'think')

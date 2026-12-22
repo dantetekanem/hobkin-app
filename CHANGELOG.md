@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Ask Voice Mode to rebuild the open or a specific change review. Voice tells you whether the rebuild is queued, running, or needs another request because nothing changed.
+
 ## 0.7.2 — 2026-12-19
 
 - Scroll up to read without losing your place as messages arrive. Choose Newest to follow the reply again.

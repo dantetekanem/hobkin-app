@@ -51,6 +51,45 @@ function makeSeat(overrides: Partial<VoiceHostSeat> = {}): VoiceHostSeat {
   }
 }
 
+test('review_rebuild targets the mounted review or an explicit id without opening or delegating', async () => {
+  const mounted = 'change:shop:abc', specified = 'pr:acme/app/9'
+  const ids: string[] = []
+  const seat = makeSeat({ rebuildReview: async (id) => {
+    ids.push(id)
+    return { id, state: 'ready', phase: 'queued', head: 'b'.repeat(40), stale: true, preparedAt: null, error: null, storyBy: null }
+  } })
+  const context = { screen: 'review', openAgent: null, openReview: mounted }
+  const options = { sessionState: { activeReviewId: specified } }
+  const result = await executeVoiceTool(seat, 'review_rebuild', {}, context, options)
+  assert.equal(result.navigate, undefined)
+  assert.equal(result.output.status, 'queued')
+  assert.equal(result.output.head, 'b'.repeat(40))
+  await executeVoiceTool(seat, 'review_rebuild', { review_id: specified })
+  await assert.rejects(executeVoiceTool(seat, 'review_rebuild', {}, undefined, options), /No open review/)
+  await assert.rejects(executeVoiceTool(seat, 'review_rebuild', { review_id: 'shop' }, context), /exact review ID/)
+  assert.deepEqual(ids, [mounted, specified])
+})
+
+test('review_rebuild reports the unchanged-review warning and host failures without retrying', async () => {
+  const id = 'change:shop:abc'
+  let calls = 0
+  const seat = makeSeat({ rebuildReview: async () => {
+    calls++
+    return { id, state: 'ready', phase: null, head: 'b'.repeat(40), stale: false, preparedAt: null, error: null, storyBy: null,
+      again: { why: 'Nothing changed. Rebuilding costs a whole review.' } }
+  } })
+  const result = await executeVoiceTool(seat, 'review_rebuild', { review_id: id })
+  assert.equal(result.output.ok, false)
+  assert.equal(result.output.status, 'confirmation_required')
+  assert.match(String(result.output.note), /costs a whole review/)
+  assert.equal(calls, 1)
+  await assert.rejects(executeVoiceTool(makeSeat({ rebuildReview: async () => { throw new Error('A merge was requested.') } }),
+    'review_rebuild', { review_id: id }), /A merge was requested/)
+  await assert.rejects(executeVoiceTool(makeSeat({ rebuildReview: async () => ({
+    id, state: 'ready', phase: null, head: null, stale: true, preparedAt: null, error: 'Could not prepare the newer review.', storyBy: null,
+  }) }), 'review_rebuild', { review_id: id }), /Could not prepare the newer review/)
+})
+
 test('parseShellRcGeminiValue reads quoted, bare, and op read exports without shell execution', () => {
   assert.deepEqual(parseShellRcGeminiValue('export GEMINI_API_KEY="AIzaTestKey1234567890"'), { key: 'AIzaTestKey1234567890' })
   assert.deepEqual(parseShellRcGeminiValue("GEMINI_API_KEY='AIzaSingleQuote123456'"), { key: 'AIzaSingleQuote123456' })

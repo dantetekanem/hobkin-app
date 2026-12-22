@@ -26,6 +26,7 @@ import {
   type VoiceThinkingLevel,
 } from '#shared/protocol/voice.ts'
 import type { OpenedReview, ReviewCode, ReviewCursor, ReviewList, ReviewListItem, ReviewMap, ReviewStatus, VerdictPreview } from '#shared/review/status.ts'
+import { reviewIdOf, targetOfReviewId } from '#shared/review/ids.ts'
 import type { Verdict } from '#shared/review/verdict.ts'
 import { EFFORTS, type Effort, type TierId } from '#shared/tiers/tiers.ts'
 import {
@@ -193,6 +194,7 @@ export interface VoiceHostSeat {
   listReviews?: () => Promise<ReviewList>
   reviewStatus?: (id: string) => Promise<ReviewStatus>
   prepareReview?: (id: string) => Promise<ReviewStatus>
+  rebuildReview?: (id: string) => Promise<ReviewStatus>
   reviewGet?: (id: string) => Promise<OpenedReview>
   reviewMap?: (id: string) => Promise<ReviewMap>
   reviewCode?: (id: string, node: string) => Promise<ReviewCode>
@@ -596,6 +598,16 @@ export const VOICE_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
     },
   },
   {
+    name: 'review_rebuild',
+    description: 'Press Rebuild once for the open review or an explicitly specified review. Use only when the user asks to rebuild or refresh the review itself. It does not open, approve, merge, or deploy anything. Report queued or preparing, not complete. If the host warns the unchanged review costs a full run, read the warning and wait for the user to explicitly ask again; never retry on your own.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        review_id: { type: 'STRING', description: 'Exact review ID (e.g. "pr:owner/repo/123" or "change:slug:item"). Omit for the review currently open on screen. If another requested review cannot be identified, ask rather than guessing or rebuilding the open one.' },
+      },
+    },
+  },
+  {
     name: 'review_comment',
     description: 'Add a review comment or question note on the active review. Automatically attaches to the current walkthrough step/node if step and node are omitted. Comments stay staged locally until a verdict.',
     parameters: {
@@ -747,6 +759,7 @@ export function voiceToolDeclarations(nativeBrowser = true, principal?: RemoteVo
 }
 
 const REVIEW_STEP_DECLARATION = VOICE_TOOL_DECLARATIONS.find((tool) => tool.name === 'review_step')!
+const REVIEW_REBUILD_DECLARATION = VOICE_TOOL_DECLARATIONS.find((tool) => tool.name === 'review_rebuild')!
 
 /**
  * All that Gemini Live may do in Voice Mode. It is the channel, not the mind: it moves the screen at once, and hands
@@ -784,6 +797,7 @@ export const VOICE_BRAIN_FRONT_DECLARATIONS: readonly GeminiFunctionDeclaration[
     description:
       'Move inside the review that is ALREADY open: "next", "previous", "step 3", "show the code", "close the code", "whole graph". It only moves. For what a step says or means, use `think`.',
   },
+  REVIEW_REBUILD_DECLARATION,
   {
     name: 'end_voice',
     description: 'Close Voice Mode. Only when the user clearly asks to close or end Voice Mode itself, or says goodbye. "Stop", "wait" and "enough" only mean be quiet.',
@@ -803,6 +817,7 @@ export function buildVoiceBrainFrontInstruction(brain?: VoiceBrainSnapshot, voic
       'EACH TIME THE USER SPEAKS TO YOU, DO THE FIRST ONE THAT FITS:',
       '1. "Stop", "wait", "hold on", "enough", "quiet": say nothing and listen. It is never a reason to close Voice Mode or call a tool.',
       '2. Opening or moving something on screen ("open change review", "review the second one", "go back", "next", "show the code"): call `go_to` or `review_step` at once. Then say one or two words, such as "Here.", or nothing.',
+      '2a. An explicit request to rebuild a review: call `review_rebuild` directly once, not `think`, `go_to`, or `review_step`. For a different review, use its exact ID if known; otherwise ask which review. Say whether the rebuild is queued or preparing, or relay its error or cost warning. Never say it finished or attempt a second rebuild without another explicit request.',
       '3. A hello, a thank you, or "can you hear me?": answer in a few words.',
       '4. A clear request to close Voice Mode: call `end_voice`.',
       '5. EVERYTHING ELSE: call `think` at once. Every question, opinion, order and correction, "let’s review this code", "start an agent to…", "cancel that", "what can you do?", and anything you believe you could answer yourself. Then say ONE short line, such as "One second.", "Checking.", "Reading it." or "Asking the agents.", and stop.',
@@ -870,6 +885,7 @@ export function buildVoiceSystemInstruction(
     'Explicit agent routing comes first. Open a fresh agent without a task via `start_agent` with NO task; never invent a placeholder. Send follow-ups for a dedicated agent via `message_agent`; do not spawn duplicates or bypass it via the companion. When delegating a concrete task from a review, stay on that review unless asked to switch.',
     'After starting a background agent, messaging an agent, or calling `review_discuss`, confirm in 1–2 words (e.g. "Done.", "Confirmed.", "Sent.") without repeating the task, and keep answering unrelated questions directly; never tell the user to wait.',
     'Invoke `ask_companion` first—it delegates the message as `[voice mode]: {message}` to chat and watches for the reply without spawning a separate background agent. Only after the immediate acknowledgment confirm in 1–2 words (e.g. "Checking." or "On it.") and stay open for conversation. Never claim to be checking unless you actually invoked it this turn. Never re-send an already delegated message. When the reply arrives, share it aloud in 1 to 3 plain sentences in character, without internal labels; report any failure or stop honestly.',
+    'When the user explicitly asks to rebuild or refresh the review itself, use `review_rebuild` once, not `open_review` or an agent. Distinguish queued/preparing from finished. If nothing changed and a full-run cost warning is returned, relay it and wait for the user to ask again.',
     'For the latest review consult recent non-merged ready notices AND `list_reviews`; choose the newest unopened review or the exact one named by the latest actionable notice. When `open_review` reports completedStepsCount > 0, acknowledge how many steps are done and offer to resume at nextUnreviewedStep instead of step 1.',
     'DELEGATE HEAVY WORK — BE THE CONDUCTOR: Do NOT try to do deep codebase analysis, architecture, or multi-file coding inside voice. Use the requested dedicated agent first, otherwise delegate via `start_agent` (use `engine="gemini"` + `effort="xhigh"` or `tier="high"`/`"max"` for complex tasks; `phase="discuss"` for read-only planning & Q&A before edits; `focus="false"` when spawning parallel background features). Confirm in one short line and move right on; you automatically receive `[LIVE AGENT UPDATE]` notifications when background agents finish or ask questions.',
     'INTERACTIVE REVIEW CONDUCTOR (TOP PRIORITY — KEYBOARD-FAST): When walking through a PR or change review, call `open_review` if not open yet, then move instantly with ONE `review_step` call (`step="next"`, `"prev"`, `"3"`, `"first"`, `"last"`, or `node` / `show_code="true"` / `show_code="false"` / `whole_graph="true"`). `review_step` moves the screen instantaneously AND returns COMPLETE step intel (story, risk level & catch, unit explanation, proof/tests, callers, code diff, notes, next step) in ONE single call—NEVER make a second tool call just to read code on that step unless explicitly asked to open the code panel on screen. When the user steps manually with the keyboard, you automatically receive silent `[REVIEW STEP INTEL]` updates—answer straight from that intel without calling `review_step` again unless asked to move. Check review queue status (`list_reviews` / `open_review`): if a review is "waiting its turn" (queued behind other reviews) or actively preparing (phase/percent/now), tell the user plainly how many are ahead or what stage it is running instead of saying it failed. Stage comments effortlessly on the current step/node with `review_comment`, and ALWAYS call `review_verdict(action="preview")` → read the exact action in 1 short line → get explicit verbal confirmation → `review_verdict(action="execute", confirmed_by_user="true")`.',
@@ -1663,6 +1679,35 @@ export async function executeVoiceTool(
         }
       }
       throw new Error(`Review ${id} is not ready yet.`)
+    }
+
+    case 'review_rebuild': {
+      // This is a mutation: don't fall back to the previous tool's cached review when the screen changed.
+      const rawId = args.review_id === undefined ? context?.openReview : args.review_id
+      if (rawId == null && args.review_id === undefined) throw new Error('No open review. Pass its exact review ID.')
+      const id = typeof rawId === 'string' ? rawId.trim() : ''
+      const target = targetOfReviewId(id)
+      if (!target || reviewIdOf(target) !== id) throw new Error('Pass an exact review ID, not a title or a project name.')
+      if (!seat.rebuildReview) throw new Error('Rebuilding reviews is not available on this host.')
+      const status = await seat.rebuildReview(id)
+      if (status.again) {
+        return {
+          output: { ok: false, id, head: status.head, status: 'confirmation_required', note: status.again.why },
+          summary: status.again.why,
+        }
+      }
+      if (status.landing) throw new Error('This review is landing or has landed. Nothing was rebuilt.')
+      if (!status.phase && status.assessment?.state !== 'queued' && status.assessment?.state !== 'running') {
+        throw new Error(status.error || status.assessment?.error || 'The host did not report a rebuild in progress.')
+      }
+      // The old graph can still be ready while the rebuild is queued or preparing.
+      const queue = summarizeReviewQueue({ ...status, state: 'preparing', error: null })
+      const queued = status.phase === 'queued' || (!status.phase && status.assessment?.state === 'queued')
+      return {
+        output: { ok: true, id, head: status.head, status: queued ? 'queued' : 'preparing', phase: status.phase,
+          percent: queue.percent, now: queue.now, ahead: queued ? queue.ahead : undefined },
+        summary: queued ? 'Review rebuild queued' : 'Review rebuilding',
+      }
     }
 
     case 'review_step': {

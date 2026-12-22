@@ -2190,13 +2190,14 @@ export class VoiceBridge {
       if (channel) {
         this.flushPendingSpeech(session)
         const seq = ++session.voiceTurnSeq
-        session.voiceTurns.push({ seq, role: 'assistant', text: place ? `[Opened on screen: ${place.title}]` : `[Moved review on screen: ${summary}]` })
+        session.voiceTurns.push({ seq, role: 'assistant', text: place ? `[Opened on screen: ${place.title}]`
+          : name === 'review_rebuild' ? `[Review rebuild: ${summary}]` : `[Moved review on screen: ${summary}]` })
         if (session.voiceTurns.length > MAX_VOICE_TURNS) {
           session.voiceTurns.shift()
         }
       }
-      // The channel learns that it worked, and nothing it could start explaining by itself.
-      respond({ output: channel ? { ok: true, note: 'Done on screen. Say one or two words, or nothing.' }
+      // Navigation only acknowledges movement; rebuild must distinguish progress from a cost warning.
+      respond({ output: channel && name !== 'review_rebuild' ? { ok: true, note: 'Done on screen. Say one or two words, or nothing.' }
         : JSON.parse(redactSecret(JSON.stringify(result.output), session.startOptions?.resolved.apiKey, 'jsonl')) })
     } catch (error) {
       if (!current()) return
@@ -2417,6 +2418,7 @@ function labelForTool(name: string): string {
     case 'list_reviews': return 'Checking reviews…'
     case 'open_review': return 'Opening review…'
     case 'review_step': return 'Stepping through review…'
+    case 'review_rebuild': return 'Requesting review rebuild…'
     case 'review_comment': return 'Adding review comment…'
     case 'review_discuss': return 'Asking review agent…'
     case 'review_verdict': return 'Review verdict…'
