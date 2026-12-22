@@ -10,6 +10,9 @@ import { fileActionItem, fileDecision, latestAnswer, openDecisions } from 'hobki
 import { listActionItems } from 'hobkin/src/cli/pending-read.mjs'
 import type { ActionItemListResult, ActionItemRequest, PendingReminderItem } from 'hobkin/src/cli/action-item-tool.mjs'
 import type { ListedActionItem } from 'hobkin/src/cli/pending-read.mjs'
+import { createClientTool } from '../src/client-tool.ts'
+import { runCommand } from '../src/commands.ts'
+import { markAllReportsReadForVoice, reportHandlers } from '../src/reports.ts'
 import { reminderState, resolveReminder } from '../src/reminders.ts'
 import { createScriptedModel } from '../src/scripted.ts'
 import { VoiceBridge } from '../src/voice/bridge.ts'
@@ -150,6 +153,51 @@ function makeSeat(
   }
   return { seat, calls }
 }
+
+test('Voice marks the entire unread inbox in one native batch, even beyond the ten-report brief', async (t) => {
+  const root = join(temporaryDirectory(t), 'home')
+  initialize(root, { cwd: root })
+  const model = await createScriptedModel(root, { reply: () => ({ text: 'ok' }) })
+  const app = await HobkinApplication.open(root, { createMain: model.createMain, runHarness: model.runHarness, intervalMs: 3_600_000 })
+  afterTest(t, () => app.close())
+  const unread = Array.from({ length: 12 }, (_, i) => ({ id: `unread-${i}` }))
+  const reports = [...unread, { id: 'read', readState: 'read' }, { id: 'covered', readState: 'caught-up' }, { id: 'legacy', read: true }]
+  app.snapshot = { ...app.snapshot, reports }
+  const handlers = reportHandlers({ app: () => app })
+  const commands: unknown[] = []
+  const client = createClientTool({ run: (name, args) => {
+    commands.push({ name, args })
+    // A report published during command admission was not part of the request.
+    app.snapshot = { ...app.snapshot, reports: [...reports, { id: 'arrived-later' }] }
+    return runCommand(handlers, name, args)
+  } })
+  const { seat, calls } = makeSeat({ markAllReportsRead: () => markAllReportsReadForVoice(app, client) })
+  assert.ok(voiceToolDeclarations(false).some(({ name }) => name === 'mark_all_reports_read'))
+  const mark = () => executeVoiceTool(seat, 'mark_all_reports_read', {})
+  assert.deepEqual((await mark()).output, { ok: false, marked: 12, remaining: 1 })
+  // Repeat before the desktop has seen its refresh.
+  app.snapshot = { ...app.snapshot, reports }
+  assert.deepEqual((await mark()).output, { ok: true, marked: 0, remaining: 0 })
+  assert.deepEqual(commands, [{ name: 'reports.readAll', args: { ids: unread.map(row => row.id) } }])
+  assert.deepEqual(calls, [])
+})
+
+test('Voice never broadens a subset, bypasses refusal, or claims unpersisted reads', async (t) => {
+  const current = { runtime: { directory: temporaryDirectory(t) }, snapshot: { reports: [{ id: 'a' }] }, recordReportRead() {} }
+  let attempted = 0
+  const client = createClientTool({ run: async () => ++attempted === 1
+    ? { ok: false, error: { code: 'unavailable', message: 'Denied by host' } }
+    : { ok: true, value: { marked: 1 } } })
+  const { seat } = makeSeat({ markAllReportsRead: () => markAllReportsReadForVoice(current, client) })
+  await assert.rejects(executeVoiceTool(makeSeat().seat, 'mark_all_reports_read', {}), /not available/)
+  await assert.rejects(executeVoiceTool(seat, 'mark_all_reports_read', { ids: ['a'] }), /all reports/i)
+  await assert.rejects(executeVoiceTool(seat, 'mark_all_reports_read', {}, undefined, { signal: AbortSignal.abort() }), /abort/i)
+  await assert.rejects(executeVoiceTool(seat, 'mark_all_reports_read', {}), /Denied by host/)
+  const result = await executeVoiceTool(seat, 'mark_all_reports_read', {})
+  assert.deepEqual(result.output, { ok: false, marked: 0, remaining: 1 })
+  assert.match(result.summary, /1 still unread/)
+  assert.equal(attempted, 2)
+})
 
 test('Voice declarations, brain snapshot, and system instruction expose Action Items and reminders directly', async () => {
   const names = voiceToolDeclarations(true).map((t) => t.name)

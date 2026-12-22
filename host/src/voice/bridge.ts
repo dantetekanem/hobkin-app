@@ -2191,13 +2191,15 @@ export class VoiceBridge {
         this.flushPendingSpeech(session)
         const seq = ++session.voiceTurnSeq
         session.voiceTurns.push({ seq, role: 'assistant', text: place ? `[Opened on screen: ${place.title}]`
+          : name === 'mark_all_reports_read' ? `[Reports: ${summary}]`
           : name === 'review_rebuild' ? `[Review rebuild: ${summary}]` : `[Moved review on screen: ${summary}]` })
         if (session.voiceTurns.length > MAX_VOICE_TURNS) {
           session.voiceTurns.shift()
         }
       }
-      // Navigation only acknowledges movement; rebuild must distinguish progress from a cost warning.
-      respond({ output: channel && name !== 'review_rebuild' ? { ok: true, note: 'Done on screen. Say one or two words, or nothing.' }
+      // Navigation only acknowledges movement; direct actions need their actual receipts.
+      const directAction = name === 'review_rebuild' || name === 'mark_all_reports_read'
+      respond({ output: channel && !directAction ? { ok: true, note: 'Done on screen. Say one or two words, or nothing.' }
         : JSON.parse(redactSecret(JSON.stringify(result.output), session.startOptions?.resolved.apiKey, 'jsonl')) })
     } catch (error) {
       if (!current()) return
@@ -2427,6 +2429,7 @@ function labelForTool(name: string): string {
     case 'save_memory': return 'Saving memory…'
     case 'list_action_items': return 'Checking action items…'
     case 'manage_action_item': return 'Updating action item…'
+    case 'mark_all_reports_read': return 'Marking reports as read…'
     case 'list_reports_and_actions': return 'Checking reports & actions…'
     case 'read_recent_chat': return 'Reading chat context…'
     default: return `Running ${name}…`

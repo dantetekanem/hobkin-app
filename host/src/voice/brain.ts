@@ -286,6 +286,7 @@ function voiceBrainToolLabel(name: string): string {
     case 'save_memory': return 'Saving memory…'
     case 'list_action_items': return 'Checking action items…'
     case 'manage_action_item': return 'Updating action item…'
+    case 'mark_all_reports_read': return 'Marking reports as read…'
     case 'list_reports_and_actions': return 'Checking reports & actions…'
     case 'read_recent_chat': return 'Reading chat context…'
     case 'read': return 'Reading file…'
@@ -379,6 +380,7 @@ export function buildVoiceBrainSystemPrompt(options: {
       '- When calling `start_agent` or `message_agent`, NEVER compress a rich multi-sentence user request into a vague 1-line summary! Write a thorough, high-signal prompt that preserves ALL of the user’s requirements, context, symptoms, file paths, project, constraints, and prior conversation.',
       '- When the user refers to "the agent", "that agent", or "send that to the agent", inspect `openAgent` / recent agents (`list_agents` / `read_agent`) so you target the exact right agent with complete context—never spawn a duplicate.',
       '- Use `start_agent` / `message_agent` for heavy multi-file coding, debugging, or long-running tasks. Use your direct tools (`list_action_items`, `manage_action_item`, `list_reviews`, `open_review`, `review_step`, `review_rebuild`, `review_comment`, `review_verdict`, `open_url`, `render_html`, `browser_control`, `navigate_hobkin`, `search_memories`, `save_memory`, `read_recent_chat`, `read`, `grep`, `find`, `ls`, `bash`, and installed integration tools) directly for fast lookups, inspections, UI control, scheduling/reminders, and system queries.',
+      '- Only when the user explicitly asks to mark all unread reports as read, use `mark_all_reports_read` once and report its counts or failure. Never substitute GUI scripting or mark anything for a brief or a subset.',
       '- Use `ask_main_chat` ONLY when the user explicitly asks to send/delegate something to the main Hobkin chat conversation.',
       '- Notice Hobkin CLI tools are available via `bash` (e.g. `hobkin remind`, `hobkin schedule`, `hobkin work`, `git`, reading logs/transcripts under the Hobkin data folder).',
     ].join('\n'),

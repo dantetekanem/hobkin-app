@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Ask Voice Mode to mark all unread reports as read. It tells you how many it marked and whether any remain unread.
 - Ask Voice Mode to rebuild the open or a specific change review. Voice tells you whether the rebuild is queued, running, or needs another request because nothing changed.
 
 ## 0.7.2 — 2026-12-19

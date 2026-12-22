@@ -161,6 +161,7 @@ export interface VoiceHostSeat {
   saveRemoteNote?: (text: string, principal: RemoteVoicePrincipal) => Promise<{ saved: boolean }>
   /** Saves a lasting personal fact/preference into Hobkin's shared memory. */
   saveMemory?: (args: { name: string; kind: string; description: string; text: string }) => Promise<{ saved: boolean; message?: string }>
+  markAllReportsRead?: () => Promise<{ marked: number; remaining: number }>
   /** Reads unread reports, pending action items/decisions, and routines. */
   listReportsAndActions?: () => {
     reports: Array<{ id: string; title: string; read?: boolean }>
@@ -736,6 +737,11 @@ export const VOICE_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
     parameters: { type: 'OBJECT', properties: {} },
   },
   {
+    name: 'mark_all_reports_read',
+    description: 'Mark every unread report as read, only on an explicit request for all reports. Never for a brief, a subset, or Action Items. Report the verified counts; zero marked and zero remaining means none were unread.',
+    parameters: { type: 'OBJECT', properties: {} },
+  },
+  {
     name: 'read_recent_chat',
     description: 'Read recent main chat and notices, including timestamps and linked reviews.',
     parameters: { type: 'OBJECT', properties: { limit: { type: 'INTEGER', description: 'Number of messages (default 15, maximum 20).' } } },
@@ -760,10 +766,10 @@ export function voiceToolDeclarations(nativeBrowser = true, principal?: RemoteVo
 
 const REVIEW_STEP_DECLARATION = VOICE_TOOL_DECLARATIONS.find((tool) => tool.name === 'review_step')!
 const REVIEW_REBUILD_DECLARATION = VOICE_TOOL_DECLARATIONS.find((tool) => tool.name === 'review_rebuild')!
+const MARK_ALL_REPORTS_READ = VOICE_TOOL_DECLARATIONS.find((tool) => tool.name === 'mark_all_reports_read')!
 
 /**
- * All that Gemini Live may do in Voice Mode. It is the channel, not the mind: it moves the screen at once, and hands
- * everything else to hobkin through `think`.
+ * The local voice channel can navigate and run these explicit shortcuts. Everything else goes to `think`.
  */
 export const VOICE_BRAIN_FRONT_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
   {
@@ -798,6 +804,7 @@ export const VOICE_BRAIN_FRONT_DECLARATIONS: readonly GeminiFunctionDeclaration[
       'Move inside the review that is ALREADY open: "next", "previous", "step 3", "show the code", "close the code", "whole graph". It only moves. For what a step says or means, use `think`.',
   },
   REVIEW_REBUILD_DECLARATION,
+  MARK_ALL_REPORTS_READ,
   {
     name: 'end_voice',
     description: 'Close Voice Mode. Only when the user clearly asks to close or end Voice Mode itself, or says goodbye. "Stop", "wait" and "enough" only mean be quiet.',
@@ -818,6 +825,7 @@ export function buildVoiceBrainFrontInstruction(brain?: VoiceBrainSnapshot, voic
       '1. "Stop", "wait", "hold on", "enough", "quiet": say nothing and listen. It is never a reason to close Voice Mode or call a tool.',
       '2. Opening or moving something on screen ("open change review", "review the second one", "go back", "next", "show the code"): call `go_to` or `review_step` at once. Then say one or two words, such as "Here.", or nothing.',
       '2a. An explicit request to rebuild a review: call `review_rebuild` directly once, not `think`, `go_to`, or `review_step`. For a different review, use its exact ID if known; otherwise ask which review. Say whether the rebuild is queued or preparing, or relay its error or cost warning. Never say it finished or attempt a second rebuild without another explicit request.',
+      '2b. When the user explicitly asks to mark all unread reports as read (including “mark all of them as read” after a report brief), call `mark_all_reports_read` once. Say how many were marked, none were unread, or how many remain. Relay failures. For ambiguous scope or a subset use `think` instead.',
       '3. A hello, a thank you, or "can you hear me?": answer in a few words.',
       '4. A clear request to close Voice Mode: call `end_voice`.',
       '5. EVERYTHING ELSE: call `think` at once. Every question, opinion, order and correction, "let’s review this code", "start an agent to…", "cancel that", "what can you do?", and anything you believe you could answer yourself. Then say ONE short line, such as "One second.", "Checking.", "Reading it." or "Asking the agents.", and stop.',
@@ -2345,6 +2353,17 @@ export async function executeVoiceTool(
       return {
         output: { ok: true, ...result },
         summary: dismissed ? `Dismissed ${dismissed} item${dismissed === 1 ? '' : 's'}` : 'Item already gone',
+      }
+    }
+
+    case 'mark_all_reports_read': {
+      if (Object.keys(args).length) throw new Error('This command is for all reports only. It takes no arguments.')
+      if (!seat.markAllReportsRead) throw new Error('Marking reports read is not available on this host.')
+      const { marked, remaining } = await seat.markAllReportsRead()
+      const summary = marked ? `Marked ${marked} report${marked === 1 ? '' : 's'} as read` : 'No reports marked'
+      return {
+        output: { ok: remaining === 0, marked, remaining },
+        summary: remaining ? `${summary}; ${remaining} still unread` : marked ? summary : 'No unread reports',
       }
     }
 

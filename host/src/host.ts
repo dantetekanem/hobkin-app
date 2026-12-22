@@ -170,7 +170,7 @@ import { IntegrationControl, integrationConfirmation } from './integration-contr
 import { integrationControlHttp } from './integration-control-http.ts'
 import { decisionHandlers } from './decisions.ts'
 import { actionDismissalHandlers } from './action-dismissals.ts'
-import { isSnapshotReportRead, reportHandlers } from './reports.ts'
+import { isSnapshotReportRead, markAllReportsReadForVoice, reportHandlers } from './reports.ts'
 import { reportOutlineHttp } from './report-outline-http.ts'
 import { listActionItems, readActionDecisions } from 'hobkin/src/cli/pending-read.mjs'
 import type { ActionItemListResult } from 'hobkin/src/cli/action-item-tool.mjs'
@@ -2325,6 +2325,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
         if (!app.handleActionItems) throw new Unavailable('Action Items control is unavailable on this runtime.')
         return app.handleActionItems(request)
       },
+      markAllReportsRead: () => markAllReportsReadForVoice(hobkin(), client),
       listReportsAndActions: () => {
         const snap = owner.snapshot as {
           reports?: Array<{ id?: string; title?: string; read?: boolean; readState?: string }>

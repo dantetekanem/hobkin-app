@@ -308,10 +308,10 @@ test('the voice channel forwards every word the user said to hobkin, acknowledge
   const provider = upstream[0]!
   provider.setup()
 
-  // Gemini Live gets only the channel's four tools, whatever hobkin itself can do.
+  // Gemini Live gets only the channel tools, whatever hobkin itself can do.
   const setup = JSON.parse(provider.sent[0]!).setup
   const toolNames = setup.tools[0].functionDeclarations.map((d: { name: string }) => d.name)
-  assert.deepEqual(toolNames, ['think', 'go_to', 'review_step', 'review_rebuild', 'end_voice'])
+  assert.deepEqual(toolNames, ['think', 'go_to', 'review_step', 'review_rebuild', 'mark_all_reports_read', 'end_voice'])
 
   // User speaks two detailed paragraphs across multiple ASR chunks; Gemini passes a tiny 5-word summary to `think`.
   const cb = liveConfigs[0]!.callbacks
@@ -636,6 +636,28 @@ test('the voice channel invokes Rebuild directly and relays its progress, cost w
   assert.equal(h.asked.length, 0)
 })
 
+test('the voice channel marks all reports directly and relays counts, no-ops and failures without a brain turn', async (t) => {
+  let calls = 0
+  const h = await channel(t, { context: { screen: 'reports', openAgent: null }, seat: {
+    markAllReportsRead: async () => {
+      if (++calls === 1) return { marked: 3, remaining: 0 }
+      if (calls === 2) return { marked: 0, remaining: 0 }
+      throw new Error('Reports unavailable')
+    },
+  } })
+  const mark = async () => {
+    h.say('Mark all of them as read.')
+    const id = await h.call('mark_all_reports_read')
+    return h.results().find((response) => response.id === id).response
+  }
+  assert.deepEqual((await mark()).output, { ok: true, marked: 3, remaining: 0 })
+  assert.deepEqual((await mark()).output, { ok: true, marked: 0, remaining: 0 })
+  assert.equal((await mark()).error, 'Reports unavailable')
+  assert.equal(calls, 3)
+  assert.equal(h.asked.length, 0)
+  assert.ok(!h.events().some((event) => event.type === 'navigate'))
+})
+
 test('talking over hobkin never stops the work it was asked for; Cancel does', async (t) => {
   const h = await channel(t, { context: reviewsOnScreen })
   h.say('Check the build.')
@@ -663,7 +685,7 @@ test('talking over hobkin never stops the work it was asked for; Cancel does', a
 test('when hobkin cannot start its voice session, requests go to the main chat and the voice model still gets no other tool', async (t) => {
   const posted: string[] = []
   const h = await channel(t, { context: reviewsOnScreen, brain: false, seat: { sendMainChat: async ({ text }) => { posted.push(text); return { id: 'main-1', queued: false } } } })
-  assert.deepEqual(h.tools(), ['think', 'go_to', 'review_step', 'review_rebuild', 'end_voice'])
+  assert.deepEqual(h.tools(), ['think', 'go_to', 'review_step', 'review_rebuild', 'mark_all_reports_read', 'end_voice'])
   const id = await h.call('think', { request: 'What is left on the build?' })
   assert.deepEqual(posted, ['[voice mode]: What is left on the build?'])
   assert.equal(h.results().find((response) => response.id === id).name, 'think')

@@ -26,6 +26,10 @@ declare module 'hobkin/src/cli/work/chat.mjs' {
   export function withoutWorkNote(text: string): string
 }
 
+declare module 'hobkin/src/cli/telemetry.mjs' {
+  export function reportReadStates(root: string): Map<string, 'read' | 'caught-up'>
+}
+
 declare module 'hobkin/src/cli/reports.mjs' {
   export function reportSnapshot<T>(reports: T[]): T[]
   export function isReportSnapshot(rows: unknown): boolean

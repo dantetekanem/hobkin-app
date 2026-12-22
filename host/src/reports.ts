@@ -1,5 +1,7 @@
 import { deleteReports } from 'hobkin/src/cli/reports.mjs'
 import { readShortReports, setShortReports } from 'hobkin/src/cli/short-reports.mjs'
+import { reportReadStates } from 'hobkin/src/cli/telemetry.mjs'
+import type { createClientTool } from './client-tool.ts'
 import { Unavailable, type HostHandlers } from './commands.ts'
 
 interface ReportRow {
@@ -29,6 +31,23 @@ export function isSnapshotReportRead(report: unknown): boolean {
 
 const listedReports = (current: ReportApp): ReportRow[] =>
   Array.isArray(current.snapshot.reports) ? current.snapshot.reports.filter(isReportRow) : []
+
+/** Voice needs a verified count before the next snapshot. Telemetry can silently lose a write. */
+export async function markAllReportsReadForVoice(current: ReportApp, client: ReturnType<typeof createClientTool>) {
+  if (!Array.isArray(current.snapshot.reports)) throw new Unavailable('Reports are not available yet.')
+  const root = current.runtime.directory
+  const unread = (states: ReturnType<typeof reportReadStates>) =>
+    new Set(listedReports(current).filter(row => !isSnapshotReportRead(row) && !states.has(row.id)).map(row => row.id))
+  const targets = unread(reportReadStates(root))
+  if (!targets.size) return { marked: 0, remaining: 0 }
+
+  // Like the button, freeze the listed IDs before command hooks run. Later arrivals stay unread.
+  await client.execute('voice:mark_all_reports_read', { action: 'run', name: 'reports.readAll', args: { ids: [...targets] } })
+  const after = reportReadStates(root)
+  let marked = 0
+  for (const id of targets) if (after.get(id) === 'read') marked++
+  return { marked, remaining: unread(after).size }
+}
 
 const isListed = (current: ReportApp, id: string) =>
   Array.isArray(current.snapshot.reports) &&

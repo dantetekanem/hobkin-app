@@ -15,15 +15,16 @@ test('projects only granted safe context, tools, reads, notes and updates withou
     listHobkins: async () => [{ id: 'a1b2c3d4', title: visible, state: 'running', cwd: '/' + secret, last: { status: 'ok', said: secret, at: 'now' }, unknownField: secret }],
     listRuns: () => [], readHobkin: localOnly, startHobkin: localOnly, sayHobkin: localOnly, endHobkin: localOnly, stopRun: localOnly, sayRun: localOnly, openScreen: () => { forbidden.push('navigation') },
     listMemories: async () => [{ name: secret, kind: 'private', description: secret }], recentChat: () => [{ role: 'user', text: secret }],
-    sendMainChat: localOnly, saveMemory: localOnly, saveRemoteNote: async (text: string) => { notes.push(text); return { saved: true, localPath: '/' + secret } },
+    sendMainChat: localOnly, markAllReportsRead: localOnly, saveMemory: localOnly, saveRemoteNote: async (text: string) => { notes.push(text); return { saved: true, localPath: '/' + secret } },
   } satisfies VoiceHostSeat
   const brain = await gatherVoiceBrainSnapshot(seat, undefined, undefined, principal)
   const prompt = buildVoiceSystemInstruction(undefined, brain, undefined, undefined, { principal })
   const tools = voiceToolDeclarations(true, principal), names = tools.map(tool => tool.name)
   assert.ok(prompt.includes(visible)); assert.doesNotMatch(prompt, /LIVE MAC & HOBKIN TOOLS|confirmed_by_user|open_url.*IMMEDIATELY/i)
   for (const name of ['list_action_items', 'list_reports', 'read_report', 'list_agents', 'read_recent_chat', 'search_memory', 'save_remote_note']) assert.ok(names.includes(name), name)
-  for (const name of ['ask_companion', 'start_agent', 'browser_control', 'send_main_chat', 'answer_action_item']) assert.ok(!names.includes(name), name)
+  for (const name of ['ask_companion', 'start_agent', 'browser_control', 'send_main_chat', 'answer_action_item', 'mark_all_reports_read']) assert.ok(!names.includes(name), name)
   const call = (name: string, args = {}) => executeVoiceTool(seat, name, args, undefined, { principal })
+  await assert.rejects(call('mark_all_reports_read'))
   const agents = await call('list_agents'), chat = await call('read_recent_chat'), memory = await call('search_memory', { query: secret }), note = await call('save_remote_note', { text: 'Remember the draft title' })
   assert.ok(JSON.stringify(agents.output).includes(visible)); assert.deepEqual(notes, ['Remember the draft title'])
   await assert.rejects(call('save_remote_note', { text: 'x'.repeat(100_000) })); assert.equal(notes.length, 1)
