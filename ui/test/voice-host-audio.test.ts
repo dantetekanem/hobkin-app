@@ -12,7 +12,7 @@ import { registerActiveReviewSession } from '../src/features/review/state/live-s
 import { shownPlaces } from '../src/features/review/state/cursor.ts'
 import { agentDraftOf, changeAgentDraft } from '../src/features/work/use-agent-draft.ts'
 import { VoiceAudioEngine } from '../src/features/voice/audio.ts'
-import { Dictation, insertSpeech } from '../src/features/voice/dictation.ts'
+import { Dictation, insertSpeech, TRANSCRIBED_AUDIO_PREFIX } from '../src/features/voice/dictation.ts'
 import { BackgroundDictation } from '../src/features/voice/DictationButton.tsx'
 import { resolveDictation, setScreenCaptureBackendForTest, toggleDictation, toggleDictationScreenCapture, useDictation } from '../src/features/voice/dictation-window.ts'
 import { screenCapturesOf, takeScreenCaptures, useScreenCaptures } from '../src/features/voice/screen-capture.ts'
@@ -413,14 +413,22 @@ test('slow transcription stops capture at four outstanding clips without losing 
   } finally { release(); session.discard(); f.restore() }
 })
 
-test('dictation preserves an in-flight edit, replaces only the initial selection and continues before the suffix', () => {
+test('dictation prefixes transcribed audio once, preserves in-flight edits, replaces only the initial selection and continues before the suffix', () => {
+  const empty = { text: '', start: 0, end: 0 }
+  const spoken = insertSpeech(empty, '', '  Hello world.  ')
+  assert.equal(spoken.text, `${TRANSCRIBED_AUDIO_PREFIX} Hello world.`)
+  assert.equal(insertSpeech(spoken, spoken.text, 'Next clip.').text, `${TRANSCRIBED_AUDIO_PREFIX} Hello world. Next clip.`)
+  assert.equal(insertSpeech(empty, '', '   ').text, '')
+  const resumed = insertSpeech({ text: spoken.text, start: spoken.text.length, end: spoken.text.length }, spoken.text, 'Second session.')
+  assert.equal(resumed.text, `${TRANSCRIBED_AUDIO_PREFIX} Hello world. Second session.`)
+
   const selection = { text: 'Before here after', start: 7, end: 11 }
   const first = insertSpeech(selection, selection.text, '  one  ')
-  assert.equal(first.text, 'Before one after')
-  assert.equal(insertSpeech(first, first.text, 'two.').text, 'Before one two. after')
-  assert.equal(insertSpeech(first, 'I edited this!', 'two.').text, 'I edited this! two.')
-  assert.equal(insertSpeech(selection, 'Draft\n', 'Next line.').text, 'Draft\nNext line.')
-  assert.equal(insertSpeech(selection, '', 'a'.repeat(40_000)).text.length, 40_000)
+  assert.equal(first.text, `Before ${TRANSCRIBED_AUDIO_PREFIX} one after`)
+  assert.equal(insertSpeech(first, first.text, 'two.').text, `Before ${TRANSCRIBED_AUDIO_PREFIX} one two. after`)
+  assert.equal(insertSpeech(first, 'I edited this!', 'two.').text, `I edited this! ${TRANSCRIBED_AUDIO_PREFIX} two.`)
+  assert.equal(insertSpeech(selection, 'Draft\n', 'Next line.').text, `Draft\n${TRANSCRIBED_AUDIO_PREFIX} Next line.`)
+  assert.equal(insertSpeech(selection, '', 'a'.repeat(40_000)).text.length, `${TRANSCRIBED_AUDIO_PREFIX} `.length + 40_000)
 })
 
 test('dictation can be stopped during startup, retries the same clip without reopening the mic and ignores discarded results', async () => {
@@ -698,7 +706,7 @@ test('trusted V and the mic keep dictating into the original draft across screen
     changeAgentDraft(agent, 'Edited')
     releaseText()
     await phase('idle')
-    assert.equal(agentDraftOf(agent), 'Edited Write this.')
+    assert.equal(agentDraftOf(agent), `Edited ${TRANSCRIBED_AUDIO_PREFIX} Write this.`)
     assert.equal(useChat.getState().draft.text, chat.draft.text)
     assert.equal(agentDraftOf(other), '')
     useGrids.setState(grids, true)
@@ -721,7 +729,7 @@ test('trusted V and the mic keep dictating into the original draft across screen
     useVoice.setState({ open: true })
     assert.equal(f.tracks[1]!.stopped, 1, 'opening E releases the dictation mic')
     await phase('idle')
-    assert.equal(useChat.getState().draft.text, 'Write this.')
+    assert.equal(useChat.getState().draft.text, `${TRANSCRIBED_AUDIO_PREFIX} Write this.`)
     assert.equal(useChat.getState().outbox, chat.outbox)
     assert.equal(Socket.made.at(-1), main)
     assert.deepEqual(requests, ['HEAD', 'POST', 'HEAD', 'POST'])
@@ -746,7 +754,7 @@ test('trusted V and the mic keep dictating into the original draft across screen
     hostStore.setState({ home: '/different-home' })
     assert.equal(f.tracks[3]!.stopped, 1)
     await phase('retry')
-    assert.equal(agentDraftOf(agent), 'Edited Write this.')
+    assert.equal(agentDraftOf(agent), `Edited ${TRANSCRIBED_AUDIO_PREFIX} Write this.`)
     assert.deepEqual(requests.slice(4), ['HEAD', 'HEAD'], 'a changed home cannot receive the old recording')
     resolveDictation(agent, 'discard')
     hostStore.setState({ home })

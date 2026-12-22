@@ -16,15 +16,20 @@ export interface AudioClip {
   endMs: number
 }
 
+export const TRANSCRIBED_AUDIO_PREFIX = '[Transcribed audio]'
+
 /** Only replace a selection if it's still the draft the user started with. */
 export function insertSpeech(cursor: Cursor, draft: string, transcript: string): Cursor {
   const { start, end } = draft === cursor.text ? cursor : { start: draft.length, end: draft.length }
   const left = draft.slice(0, start), right = draft.slice(end)
   const words = transcript.trim()
   if (!words) return { text: draft, start, end }
-  const space = /\S$/u.test(left) && !/^[,.:;!?)]/u.test(words) ? ' ' : ''
+  const text = left.includes(TRANSCRIBED_AUDIO_PREFIX) || words.startsWith(TRANSCRIBED_AUDIO_PREFIX)
+    ? words
+    : `${TRANSCRIBED_AUDIO_PREFIX} ${words}`
+  const space = /\S$/u.test(left) && !/^[,.:;!?)]/u.test(text) ? ' ' : ''
   const suffix = /^\S/u.test(right) && !/^[,.:;!?)]/u.test(right) ? ' ' + right : right
-  const before = left + space + words
+  const before = left + space + text
   return { text: before + suffix, start: before.length, end: before.length }
 }
 
