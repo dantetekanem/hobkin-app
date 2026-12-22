@@ -3,7 +3,7 @@
   "id": "101-model-routing",
   "title": "Automatic model choice: the subscription with room to spare, and the model that does the job well",
   "kind": "work",
-  "status": "draft",
+  "status": "doing",
   "depends": ["017-model-tiers", "046-teams-layer", "092-model-pairing"],
   "updated": "2026-12-22"
 }
@@ -19,8 +19,9 @@ This reverses one line of `092-model-pairing`, which left "choosing a model auto
 ## What is true today (measured 2026-12-22)
 
 - Agents run on Pi, and all eight teams slots use OpenAI models there. Claude had 92% of its week left with two days to its reset. OpenAI had 65% left with four days to go. Gemini had under 1%.
-- Claude cannot run a subagent inside hobkin. The process transport that 092 S2 marks done is on `feat/process-transport` in pi-extended-teams (5fbc7f2). It is in neither `main`, release 2.9.0 nor the checkout Pi loads (`native-agy-delegation`), which still refuses without Herdr.
-- Native Antigravity slots work, on `native-agy-delegation` only.
+- Claude could not run a subagent inside hobkin. The process transport that 092 S2 marks done was never merged. It is now on `feat/subscription-routing` in pi-extended-teams, with native Antigravity and release 2.9.0. Three live Haiku agents ran there with no Herdr and answered correctly in 7 seconds. The checkout Pi loads is still `native-agy-delegation`.
+- In thirty days Pi started 941 subagents: 583 Mid (476 of them `write-feature`), 196 High, 130 Fast and 32 Max. Only 38 collected.
+- In the same days the user sent 3,373 messages to durable hobkins and 365 to the main chat, whose models the user picks. None went to a subagent, whose model hobkin would pick.
 - `hobkin models report --days 45` credits 1 landing in all, with 113 decisions it cannot credit to a run. Landings alone cannot rank models.
 
 ## Decisions
@@ -35,6 +36,7 @@ This reverses one line of `092-model-pairing`, which left "choosing a model auto
 
 - Four levels, with hobkin's names everywhere: Fast, Mid, High, Max. An agent asks for a level and says whether the job reads or writes. The eight slot names stay accepted as aliases, so no prompt breaks.
 - Only Max may start other agents, and only for a job that writes.
+- Mid comes first, because it is 62% of what Pi starts and collecting is 4%.
 - Each level is a pool with one model per subscription. The first pools, which the user can change:
 
 | Level | OpenAI, on Pi | Claude | Antigravity |
@@ -56,11 +58,10 @@ Every pick records why, in one sentence, and the agent's row shows it.
 
 ### Ratings without asking
 
-- A turn is rated from what the user does next. Free signals come first: a commit kept, work sent back, a turn stopped, the same thing asked again.
-- The user's next message is then read by Gemini Decision 2 through the Decisions API. It returns probabilities, not text: did the user accept the work, are they correcting it, are they more frustrated than before, or is this a new subject. A new subject after a finished job counts as good. Rising frustration counts as bad.
-- The user's mood rates the agent they talk to, not the agents under it. A subagent is rated by what its lead did with the report: used it, asked again, or redid it at a higher level.
-- A low-confidence answer is dropped. `/feedback`, when the user gives it, outranks every automatic rating.
-- It sends the user's message and the end of the reply before it to Google, with secrets removed, under a Gemini API key. It is off until the user turns it on. Off, the free signals still work.
+- A subagent is rated by what its lead did with the report: used it, asked again, or redid it at a higher level. This is what may move a model in a pool.
+- The agent the user talks to is rated by what the user does next: a commit kept, work sent back, a turn stopped, the same thing asked again. It is shown and moves nothing, because the user picks that model.
+- Everything is read on this Mac. `/feedback`, when the user gives it, outranks every automatic rating.
+- Not Google's Decisions API, for now (the user, 2026-12-22: "only if is a good idea"). It would judge messages to agents whose model the user picks, so it could not improve the pick, and it would send every message to one more service under one more key. Look again if hobkin is to choose the model of the agents the user talks to.
 
 ### The screen
 
@@ -80,23 +81,19 @@ Every pick records why, in one sentence, and the agent's row shows it.
 - A3. With Claude at 92% and OpenAI at 65%, ten Fast jobs start on Haiku. With Claude under 10%, none does.
 - A4. An unreadable subscription is never picked for its room.
 - A5. Each agent's row says which model it runs on and why.
-- A6. A finished turn followed by a new subject is rated good, and one followed by a frustrated correction bad, on a set of the user's own past conversations labelled by hand.
-- A7. With ratings off, nothing is sent to Google.
+- A6. A subagent whose report its lead used is rated good, and one whose job was asked again or redone at a higher level bad, on a set of past runs labelled by hand.
+- ~~A7. With ratings off, nothing is sent to Google.~~ Retired: ratings never leave this Mac.
 - A8. The user changes a level's pool or pins a model without opening Advanced.
 
 ## Proof
 
 - A1. `packages/hobkin/test/cli-plan-usage.test.mjs` › "Home gets one bar a window of what is left, low ones toned, and a plan it cannot read said under them"
-- A2. check: not run. Needs S2.
+- A2. check: three live `claude-haiku-5-5` children through `createExternalHarnessRun` with no Herdr, 2026-12-22. Still to see: one started by a Pi agent in hobkin, with its row naming the model.
 
 ## Steps
 
 - [x] S1 (A1). `hobkin usage` and the Home widget.
-- [ ] S2 (A2). Bring `feat/process-transport` and `native-agy-delegation` onto pi-extended-teams 2.9.0.
+- [ ] S2 (A2). Bring `feat/process-transport` and `native-agy-delegation` onto pi-extended-teams 2.9.0. Built and tested on `feat/subscription-routing`; not yet what Pi loads.
 - [ ] S3 (A3, A4, A5). Pools and the pick, in pi-extended-teams, with the TLA+ model of placing a batch.
 - [ ] S4 (A5, A8). The Models screen.
-- [ ] S5 (A6, A7). Ratings: free signals first, then the Decisions API, checked against the labelled set before it may move a model.
-
-## Open questions
-
-- May each message the user sends to an agent go to Google for rating? No page read on 2026-12-22 says whether the free tier trains on what it is sent.
+- [ ] S5 (A6). Ratings from what the lead did, checked against the labelled set before they may move a model.
