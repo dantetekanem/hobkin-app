@@ -120,7 +120,7 @@ const gaugeWords = (gauge: Gauge, column: Gauges['columns'][number]) =>
 const GAUGE: Record<WidgetTone, string> = { ...DOT, ok: 'bg-gauge-ok', warn: 'bg-gauge-warn', bad: 'bg-gauge-bad' }
 const GAUGE_TEXT: Record<WidgetTone, string> = { ...TEXT, ok: '', bad: 'text-gauge-bad' }
 
-/** One bar with its mark: a line across it to compare its end with. */
+/** One bar, filled from the left by its value. */
 function GaugeBar({ gauge, label, words }: { gauge: Gauge; label: string; words: string }) {
   return (
     <span
@@ -130,12 +130,9 @@ function GaugeBar({ gauge, label, words }: { gauge: Gauge; label: string; words:
       aria-valuemax={gauge.max}
       aria-valuenow={gauge.value}
       aria-valuetext={words}
-      className="relative h-1.5 min-w-0 flex-1 rounded-full bg-foreground/10"
+      className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-foreground/15"
     >
       <span style={{ width: percentOf(gauge.value, gauge.max) }} className={cn('block h-full rounded-full transition-[width] duration-500', GAUGE[gauge.tone ?? 'quiet'])} />
-      {gauge.mark === undefined ? null : (
-        <span style={{ left: percentOf(gauge.mark, gauge.max) }} className="absolute -inset-y-[3px] w-0.5 -translate-x-1/2 rounded-full bg-foreground ring-2 ring-surface" />
-      )}
     </span>
   )
 }

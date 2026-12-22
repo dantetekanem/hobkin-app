@@ -89,10 +89,10 @@ test("this Mac's widget shows CPU, memory, disk and battery", () => {
   assert.match(markup, /role="meter" aria-label="Disk" aria-valuemin="0" aria-valuemax="1067299373056" aria-valuenow="442381631488"/)
 })
 
-test('a gauges widget draws one line a row, with a bar, its mark and its words for each column', () => {
+test('a gauges widget draws one line a row, with a bar and its words for each column', () => {
   const columns = [{ label: '5 hours', text: 'left', note: 'resets' }, { label: '7 days', text: 'left' }]
   const rows = [
-    { label: 'Claude', cells: [{ value: 5, max: 100, mark: 13, text: '5%', note: 'in 40m', tone: 'bad' as const }, { value: 87, max: 100, text: '87%' }] },
+    { label: 'Claude', cells: [{ value: 5, max: 100, text: '5%', note: 'in 40m', tone: 'bad' as const }, { value: 87, max: 100, text: '87%' }] },
     { label: 'OpenAI', cells: [null, { value: 62, max: 100 }] },
   ]
   const markup = renderToStaticMarkup(createElement(Body, { body: { view: 'gauges', columns, rows, note: 'OpenAI as of 12:30.' } }))
@@ -100,7 +100,6 @@ test('a gauges widget draws one line a row, with a bar, its mark and its words f
   assert.match(markup, /aria-label="Claude, 5 hours"[^>]*aria-valuetext="5% left, resets in 40m"/)
   assert.match(markup, /aria-label="Claude, 7 days"[^>]*aria-valuetext="87% left"/)
   assert.match(markup, /aria-label="OpenAI, 7 days"[^>]*aria-valuetext="62 left"/)
-  assert.equal(markup.match(/left:13%/g)?.length, 1, 'only a gauge with a mark draws one')
   assert.match(markup, /5 hours: none reported/)
   assert.match(markup, /OpenAI as of 12:30\./)
 })

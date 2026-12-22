@@ -9,7 +9,7 @@
 - Ask a durable Hobkin chat to rebuild a review at a specific commit. Confirm in the native prompt and the rebuild runs in the background without opening Work.
 - Give each tier several models, from any of your subscriptions. In Models, open a tier and choose Add a model. hobkin picks one for each job by what the work needs and what is left of each subscription, and Work runs, routines and reviews keep using the tier's first model.
 - Models no longer splits a tier into Reads and Writes.
-- Add the Subscriptions widget to Home to see what is left of Claude, OpenAI and Gemini, one line each: five hours on one half, seven days on the other. A bar is green, orange under 50% and red under 20%. The mark on it shows where even use would leave it. Or run `hobkin usage`. Run `hobkin tiers models` to see what hobkin chooses from.
+- Add the Subscriptions widget to Home to see what is left of Claude, OpenAI and Gemini, one line each: five hours on one half, seven days on the other. The colored part is what is left: green, orange under 50% and red under 20%. Or run `hobkin usage`. Run `hobkin tiers models` to see what hobkin chooses from.
 
 ## 0.7.2 — 2026-12-19
 

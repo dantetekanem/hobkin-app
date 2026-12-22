@@ -105,7 +105,7 @@ test('a source that fails keeps its last numbers with their time, until their wi
   assert.deepEqual(windowsOf(muchLater.plans.find(plan => plan.id === 'claude')), [['7d', 92], ['7d:Fable', 100]]);
 });
 
-test('Home gets one line a subscription, its five hours beside its week, with a mark where even use would be', async t => {
+test('Home gets one line a subscription, its five hours beside its week', async t => {
   const root = home(t);
   saveOpenai(root);
   const reading = await readPlans(root, { now, run: async file => (file === 'claude' ? claudeOutput(claudeLimits) : agyOutput) });
@@ -114,10 +114,10 @@ test('Home gets one line a subscription, its five hours beside its week, with a 
   assert.deepEqual(bodyOf(JSON.stringify(view)).rows.length, 4, 'the widget draws what the command prints');
   assert.deepEqual(view.columns, [{ label: '5 hours', text: 'left', note: 'resets' }, { label: '7 days', text: 'left', note: 'resets' }]);
   const [claude, openai, gemini] = view.rows;
-  assert.deepEqual(claude, { label: 'Claude', cells: [{ value: 93, text: '93%', note: 'in 4h', mark: 80, tone: 'ok' }, { value: 92, text: '92%', note: 'Wed 12:00', mark: 29, tone: 'ok' }] });
-  assert.deepEqual(openai, { label: 'OpenAI', cells: [null, { value: 65, text: '65%', note: 'Fri 12:00', mark: 57, tone: 'ok' }] });
-  assert.deepEqual(gemini.cells[1], { value: 0, text: '<1%', note: 'in 1h', mark: 1, tone: 'bad' });
-  assert.equal(view.note, 'OpenAI as of 11:52. A bar past its mark has room to spare.');
+  assert.deepEqual(claude, { label: 'Claude', cells: [{ value: 93, text: '93%', note: 'in 4h', tone: 'ok' }, { value: 92, text: '92%', note: 'Wed 12:00', tone: 'ok' }] });
+  assert.deepEqual(openai, { label: 'OpenAI', cells: [null, { value: 65, text: '65%', note: 'Fri 12:00', tone: 'ok' }] });
+  assert.deepEqual(gemini.cells[1], { value: 0, text: '<1%', note: 'in 1h', tone: 'bad' });
+  assert.equal(view.note, 'OpenAI as of 11:52. A full bar means nothing used yet.');
 
   const tight = planGauges({ plans: [claudePlan(claudeOutput([claudeLimits[1], { ...claudeLimits[2], percent: 85 }]), now), claudePlan(null, now)] }, now, 'UTC');
   assert.deepEqual(tight.columns.map(({ label }) => label), ['7 days'], 'a window no subscription has takes no room');

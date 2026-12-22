@@ -25,7 +25,6 @@ const MAX_OUTPUT = 1024 * 1024;
 const LOW_PERCENT = 50;
 const EMPTY_PERCENT = 20;
 const WINDOW_NAMES = { '5h': '5 hours', '7d': '7 days' };
-const WINDOW_MS = { '5h': 5 * HOUR_MS, '7d': 7 * DAY_MS };
 
 const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value);
 const list = value => (Array.isArray(value) ? value.filter(isObject) : []);
@@ -164,17 +163,11 @@ const asides = ({ plans }, now, timeZone) => plans.flatMap(plan => {
   return now - Date.parse(plan.at) > KEPT_MS ? [`${plan.name} as of ${clock(Date.parse(plan.at), timeZone, now - Date.parse(plan.at) > DAY_MS / 2 ? { weekday: 'short' } : {})}.`] : [];
 });
 
-// The share of the window still to come: use that is even from start to reset leaves exactly this much.
-const evenUse = ({ id, resetAt }, now) => (resetAt ? Math.round(Math.min(1, Math.max(0, (resetAt - now) / WINDOW_MS[id])) * 100) : null);
-
-function gaugeOf(window, now, timeZone) {
-  const { leftPercent, resetAt } = window;
-  const mark = evenUse(window, now);
+function gaugeOf({ leftPercent, resetAt }, now, timeZone) {
   return {
     value: leftPercent,
     text: leftPercent < 1 ? '<1%' : `${leftPercent}%`,
     ...(resetAt ? { note: resetTime(resetAt, now, timeZone) } : {}),
-    ...(mark === null ? {} : { mark }),
     tone: toneOf(leftPercent),
   };
 }
@@ -190,8 +183,7 @@ export function planGauges(reading, now, timeZone) {
     const window = plan.windows.find(window => window.id === id);
     return window ? gaugeOf(window, now, timeZone) : null;
   }) }));
-  const marked = rows.some(({ cells }) => cells.some(cell => cell?.mark !== undefined));
-  const note = [...others, ...asides(reading, now, timeZone), ...(marked ? ['A bar past its mark has room to spare.'] : [])].join(' ');
+  const note = [...others, ...asides(reading, now, timeZone), ...(rows.length ? ['A full bar means nothing used yet.'] : [])].join(' ');
   if (!columns.length) return { view: 'text', text: note };
   return { view: 'gauges', columns: columns.map(id => ({ label: WINDOW_NAMES[id], text: 'left', note: 'resets' })), rows, ...(note ? { note } : {}) };
 }

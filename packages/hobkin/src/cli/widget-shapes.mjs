@@ -199,11 +199,9 @@ function gaugeOf(cell, where) {
   if (!plain(cell) || !isNumber(cell.value)) throw Error(`${where} is null or needs a value that is a number.`);
   const max = cell.max === undefined ? 100 : cell.max;
   if (!isNumber(max) || max <= 0) throw Error(`${where} max is a number above 0.`);
-  if (cell.mark !== undefined && !isNumber(cell.mark)) throw Error(`${where} mark is a number on the same scale as its value.`);
   return {
     value: cell.value,
     max,
-    ...(cell.mark === undefined ? {} : { mark: cell.mark }),
     ...optional('text', cell.text, LENGTH.gauge),
     ...optional('note', cell.note, LENGTH.gauge),
     ...toneOf(cell.tone, where),

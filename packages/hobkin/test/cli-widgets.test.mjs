@@ -122,8 +122,8 @@ test("a command's output becomes its widget's view", () => {
   assert.deepEqual(bodyOf('Sunny and 21°\n'), { view: 'text', text: 'Sunny and 21°' }, 'plain output is text');
   assert.deepEqual(bodyOf('one\n\n\n\ntwo   words\n'), { view: 'text', text: 'one\n\ntwo words' }, 'text keeps its lines');
   assert.deepEqual(bodyOf('{"view": "facts", "rows": [{"label": "CPU", "value": 12}], "note": "now"}'), { view: 'facts', rows: [{ label: 'CPU', value: '12' }], note: 'now' });
-  assert.deepEqual(bodyOf('{"view": "gauges", "columns": ["Day", {"label": "Week", "text": "left"}], "rows": [{"label": "Claude", "cells": [null, {"value": 23, "mark": 40, "text": "23%"}]}]}'), {
-    view: 'gauges', columns: [{ label: 'Day' }, { label: 'Week', text: 'left' }], rows: [{ label: 'Claude', cells: [null, { value: 23, max: 100, mark: 40, text: '23%' }] }],
+  assert.deepEqual(bodyOf('{"view": "gauges", "columns": ["Day", {"label": "Week", "text": "left"}], "rows": [{"label": "Claude", "cells": [null, {"value": 23, "text": "23%"}]}]}'), {
+    view: 'gauges', columns: [{ label: 'Day' }, { label: 'Week', text: 'left' }], rows: [{ label: 'Claude', cells: [null, { value: 23, max: 100, text: '23%' }] }],
   });
   assert.deepEqual(bodyOf('{"view": "meters", "rows": [{"label": "Disk", "value": 412, "max": 994}]}').rows, [{ label: 'Disk', value: 412, max: 994 }]);
   assert.deepEqual(bodyOf('{"view": "bars", "rows": [{"label": "Mon", "value": 3}]}').rows, [{ label: 'Mon', value: 3 }]);

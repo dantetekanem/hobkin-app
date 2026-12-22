@@ -16,8 +16,8 @@ export interface ComputerWidget { id: string; kind: 'computer'; size: WidgetSize
 export interface CommandWidget { id: string; kind: 'command'; size: WidgetSize; title: string; run: string; every: string; cwd?: string }
 export type BoardWidget = OwnWidget | ClockWidget | ComputerWidget | CommandWidget
 
-/** One bar of a gauges row. `mark` is a point on the same scale to compare it with, `text` and `note` are the words after it. */
-export interface GaugeCell { value: number; max: number; mark?: number; text?: string; note?: string; tone?: WidgetTone }
+/** One bar of a gauges row. `text` and `note` are the words after it. */
+export interface GaugeCell { value: number; max: number; text?: string; note?: string; tone?: WidgetTone }
 export interface GaugeColumn { label: string; text?: string; note?: string }
 interface Rows<View extends WidgetView, Row> { view: View; rows: Row[]; more?: number; note?: string }
 /** What a command widget draws: one of the views its output may ask for. */
