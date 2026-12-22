@@ -123,7 +123,13 @@ export class OutboundRelay {
       if (!(expires > now && expires <= now + 31_000)) throw Error('Invalid relay ticket')
       const dial = o.dial ??
         ((url, headers) =>
-          new WebSocket(url, { headers, maxPayload: 65536, handshakeTimeout: 10000, perMessageDeflate: false }))
+          new WebSocket(url, {
+            headers,
+            maxPayload: 65536,
+            handshakeTimeout: 10000,
+            perMessageDeflate: false,
+            followRedirects: false,
+          }))
       const ws = dial(o.origin.replace(/^http/, 'ws') + '/api/v1/relay/connect', { 'X-Hobkin-Relay-Ticket': t.ticket })
       this.#socket = ws
       const timer = setTimeout(() => {

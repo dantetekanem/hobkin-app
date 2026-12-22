@@ -2077,7 +2077,7 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
     principal: RemoteVoicePrincipal,
   ): string[] => {
     if (!ids?.length) return []
-    if (ids.length > 4) throw Error('Too many attachments')
+    if (ids.length > 4 || new Set(ids).size !== ids.length) throw Error('Invalid attachments')
     const verified: string[] = []
     for (const id of ids) {
       const ownerRec = remoteAttachmentOwners.get(id)
@@ -2220,6 +2220,16 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       if (!principal.grants.includes('chat') || !principal.grants.includes('agents_read')) {
         throw Error('Agents attachment scope required')
       }
+      const ownedForDevice = [...remoteAttachmentOwners.values()].filter(
+        (rec) => rec.deviceId === principal.deviceId,
+      ).length
+      if (ownedForDevice >= 16) throw Error('Too many pending attachments')
+      const validTarget =
+        args.agentId === 'main' ||
+        args.agentId === 'new' ||
+        /^[a-f0-9]{8}$/.test(args.agentId) ||
+        Boolean((mergedRemoteSnapshot()?.runs ?? []).some((r) => r.id === args.agentId))
+      if (!validTarget) throw Error('Invalid attachment target')
       if (!verifyRemoteImageBytes(args.bytes, args.mime)) {
         throw Error('Invalid image payload')
       }

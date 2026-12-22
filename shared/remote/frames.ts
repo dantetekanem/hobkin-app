@@ -187,7 +187,7 @@ function validateControl(plaintext: Buffer, direction: Direction, expectedSeq: n
         textOk &&
           imagesOk &&
           (m.title === undefined || utf8(m.title, 80)) &&
-          (m.cwd === undefined || utf8(m.cwd, 256)),
+          (m.cwd === undefined || (utf8(m.cwd, 256) && !/[\u0000-\u001f\u007f]/.test(m.cwd))),
       )
       break
     }
