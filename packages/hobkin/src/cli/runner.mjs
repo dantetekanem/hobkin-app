@@ -182,6 +182,19 @@ export function nextOccurrence(schedule, now = new Date(), { runs = [], notBefor
 const notBeforeFor = (schedule, config) => [config.initializedAt, schedule.enabledAt].filter(Boolean)
   .reduce((latest, value) => (Date.parse(value) > Date.parse(latest) ? value : latest));
 
+// Only an explicit first-line instruction opts a recurring check into deletion. A completed run alone
+// says nothing about the case, and a marker copied from a source or an earlier report cannot finish it.
+function completionMarkerFor(schedule) {
+  if (!schedule.enabled || schedule.integration || schedule.cadence === 'once' || !/^Delete routine when:[ \t]+\S/.test(schedule.prompt)) return;
+  return `hobkin-complete:${randomUUID()}`;
+}
+
+function hasCompletionReport(run) {
+  if (run?.status !== 'completed' || run.result?.noModel || run.result?.error || isQuietRun(run)) return false;
+  const triage = reportTriage(run);
+  return triage?.level === 'useful' && !triage.next;
+}
+
 /** A once file is finished when its latest time has run and no later one is left. */
 const isFinishedOnce = (schedule, runs, now, notBefore) => {
   if (schedule.cadence !== 'once' || !schedule.enabled) return false;
@@ -564,7 +577,8 @@ export class HobkinRunner {
     // hobkin's shared memories, as an index in the request and with tools to read one whole and suggest one (057-shared-memory).
     const memories = keepsMemories(this.root);
     const memoryTree = formatMemoryTreeSummary(this.root, { private: false, maxBytes: 1200, recall: 'hobkin_recall', now: this.now() });
-    const prompt = await buildContext(schedule, previous, readMemory(this.root), { ...openCheck(this.root, schedule.id, schedule, this.now()), ...directionsFromPi(this.root, schedule.cwd), decide, action, reportId: occurrence.id,
+    const completionMarker = completionMarkerFor(schedule);
+    const prompt = await buildContext(schedule, previous, readMemory(this.root), { ...openCheck(this.root, schedule.id, schedule, this.now()), ...directionsFromPi(this.root, schedule.cwd), decide, action, reportId: occurrence.id, completionMarker,
       routineAlertDispositions: routineAlertDispositions(history),
       ...(memories ? { memories: runIndex(this.root, 'hobkin_recall') } : {}),
       ...(memoryTree ? { memoryTree } : {}),
@@ -584,7 +598,9 @@ export class HobkinRunner {
     const inbox = Promise.withResolvers();
     inbox.promise.catch(() => {});
     this.inboxes.set(occurrence.id, inbox);
-    return this.startTracked({
+    const definition = scheduleDefinition(schedule);
+    let completionSignal;
+    const tracked = this.startTracked({
       ...occurrence,
       kind: 'background',
       scheduleId: schedule.id,
@@ -594,7 +610,7 @@ export class HobkinRunner {
       effort: schedule.effort,
       cwd: schedule.cwd,
       harnessId: id,
-      definition: scheduleDefinition(schedule),
+      definition,
     }, async signal => {
       const admitted = this.loadAll().schedules.find(item => item.id === schedule.id);
       if (!admitted || JSON.stringify(admitted) !== JSON.stringify(schedule)) {
@@ -631,7 +647,7 @@ export class HobkinRunner {
         };
       }
       try {
-        return await this.runHarness({
+        const result = await this.runHarness({
           id,
           harness: 'pi',
           cwd: schedule.cwd,
@@ -651,10 +667,28 @@ export class HobkinRunner {
             return !!selected && JSON.stringify(selected) === JSON.stringify(schedule) && verify(selected);
           } } : {}),
         });
+        if (!completionMarker || typeof result?.text !== 'string') return result;
+        const text = result.text.trimEnd();
+        if (!text.endsWith(`\n${completionMarker}`)) return result;
+        // Strip the control line before report editing, publication and memory capture.
+        const clean = { ...result, text: text.slice(0, -completionMarker.length).trimEnd() };
+        if (hasCompletionReport({ status: clean.status, result: clean })) completionSignal = signal;
+        return clean;
       } finally {
         revokeBrowser?.();
       }
     }, onAdmitted);
+    if (!completionMarker) return tracked;
+    // Dispatch resolves after commit and job cleanup. Use the same serialized, version-checked
+    // deletion as the window, so an intervening edit, pause or new run wins.
+    const work = tracked.work.then(async run => {
+      if (completionSignal && !completionSignal.aborted && run?.harnessId === id && hasCompletionReport(run)) {
+        try { await this.change(schedule.id, { delete: definition }); }
+        catch (error) { this.lastError = `Could not remove completed routine ${schedule.id}: ${error.message}`; }
+      }
+      return run;
+    });
+    return { work };
   }
 
   /** Dispatches work that `kill` and `stop` can reach. `options.resume` starts again a run that waited (053-run-waits). */

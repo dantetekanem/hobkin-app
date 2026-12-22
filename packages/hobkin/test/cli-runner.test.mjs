@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { HobkinRunner, dueOccurrence, nextOccurrence } from '../src/cli/runner.mjs';
 import { initialize, MOST_CONCURRENCY, validateConfig } from '../src/cli/config.mjs';
 import { scheduleDefinition } from '../src/cli/checks.mjs';
+import { HobkinRuntime } from '../src/cli/runtime.mjs';
+import { readReport } from '../src/cli/reports.mjs';
 import { ConfirmRoutines } from '../src/cli/confirm-routine.mjs';
 import { openDecisions } from '../src/cli/decisions.mjs';
 import { carryOutAnswer } from '../src/cli/answer.mjs';
@@ -74,6 +76,76 @@ async function fixture(t, options = {}) {
   await save();
   return { root, schedule, save, runtime: new MemoryRuntime() };
 }
+
+const followUp = 'Delete routine when: the carrier confirms delivery.\nCheck the tracking page.';
+
+async function runFollowUp(t, options, reply, beforeCommit) {
+  const h = await fixture(t, { prompt: followUp, ...options });
+  let marker;
+  const runner = new HobkinRunner({ ...h, config, runHarness: async ({ prompt }) => {
+    marker = JSON.parse(prompt).routine.completionMarker;
+    return reply(marker, h);
+  } });
+  const dispatch = h.runtime.dispatch.bind(h.runtime);
+  if (beforeCommit) h.runtime.dispatch = (request, effect) => dispatch(request, async signal => {
+    const result = await effect(signal);
+    assert.equal(loadSchedules(h.root).schedules.length, 1);
+    return beforeCommit(result);
+  });
+  const [schedule] = loadSchedules(h.root).schedules;
+  const { work } = await runner.startNative(schedule, { id: 'check:delivery' }, await h.runtime.state());
+  await work;
+  return { ...h, runner, marker, remaining: loadSchedules(h.root).schedules };
+}
+
+test('verified completion deletes just the finite routine after commit and keeps its clean report', async t => {
+  const text = 'Useful: The carrier confirmed delivery.';
+  const h = await fixture(t, { prompt: followUp });
+  await h.save({ ...h.schedule, id: 'other' });
+  const config = initialize(h.root, { cwd: h.root });
+  const runtime = await HobkinRuntime.open(h.root, config, { editReport(result) {
+    assert.equal(result.text, text);
+    assert.equal(loadSchedules(h.root).schedules.length, 2);
+    return result;
+  } });
+  try {
+    const runner = new HobkinRunner({ root: h.root, runtime, config, runHarness: async ({ prompt }) => ({
+      status: 'completed', text: `${text}\n${JSON.parse(prompt).routine.completionMarker}\n`,
+    }) });
+    const { id } = await runner.trigger('check', 'delivery');
+    await runner.jobs.get(id);
+    await runner.admission;
+    assert.deepEqual(loadSchedules(h.root).schedules.map(s => s.id), ['other']);
+    assert.equal(readReport(h.root, id), text);
+    assert.equal((await runtime.document()).runs[id].result.text, text);
+    assert.equal((await runner.snapshot()).reports.length, 1);
+  } finally { await runtime.close(); }
+});
+
+test('a successful check is not completion; paused and ordinary routines get no deletion marker', async t => {
+  for (const options of [{}, { enabled: false }, { prompt: base.prompt }, { prompt: `Monitor indefinitely.\n${followUp}` }]) {
+    const h = await runFollowUp(t, options, () => ({ status: 'completed', text: 'Useful: Today’s check is done.' }));
+    assert.equal(Boolean(h.marker), !Object.keys(options).length);
+    assert.equal(h.remaining.length, 1);
+  }
+});
+
+test('quiet, blocked, failed, uncommitted and stale completion signals cannot delete a routine', async t => {
+  for (const [status, text] of [['completed', 'Nothing new.'], ['completed', 'Blocked: No access.'], ['completed', 'Useful: Shipped.\nNext: Did it arrive?'], ['completed', ''], ['failed', 'Offline'], ['interrupted', 'Stopped'], ['no_change', 'Quiet']]) {
+    const h = await runFollowUp(t, {}, marker => ({ status, text: `${text}\n${marker}` }));
+    assert.equal(h.remaining.length, 1);
+  }
+  const complete = marker => ({ status: 'completed', text: `Useful: Delivered.\n${marker}` });
+  const aborted = await runFollowUp(t, {}, complete, result => ({ ...result, status: 'interrupted' }));
+  assert.equal(aborted.remaining.length, 1);
+  const replay = await runFollowUp(t, {}, () => complete(aborted.marker));
+  assert.equal(replay.remaining.length, 1);
+  const changed = await runFollowUp(t, {}, async (marker, h) => {
+    await h.save({ ...h.schedule, enabled: false });
+    return complete(marker);
+  });
+  assert.equal(changed.remaining[0].enabled, false);
+});
 
 test('the next routine provider request includes the user’s exact focus disposition', async t => {
   const h = await fixture(t);

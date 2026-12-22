@@ -48,6 +48,10 @@ For named events with different advance notices, create one file under `annual/`
 
 Set `enabledAt` to the actual creation instant. Add 1–100 rows to `events`, each shaped like `{"id":"winter-gift","label":"Winter gift","date":"12-25","daysBefore":21,"scheduledSince":"<current ISO timestamp>"}`. Weeks mean seven days. IDs are stable, even when a name changes. Prefer the routine editor for changes. When editing a file directly, stamp added or rescheduled rows with the edit instant (all rows if the time or timezone changes); leave rename/reorder cutoffs alone. On re-enable stamp enabledAt. A missed reminder catches up only through its occasion day; a new row cannot backfill a past reminder.
 
+## Repeating until done
+
+For a check that ends with a specific result, make the first line after the metadata `Delete routine when: the carrier confirms delivery or the user confirms receipt.` Replace the example with the actual evidence required. The final check reports that evidence and signals completion. Hobkin deletes the routine file and keeps its reports and history. Reserve Off for a pause or manual use. Leave this line out of ongoing routines.
+
 ## One-time routines
 
 A file in `once/` runs on one date and never again. Add `"date": "2026-05-04"` (a real local calendar date in the file's timezone) to the usual fields; only `once/` files may carry `date`. `at` (one time or a list) or `window` then apply to that date only.
