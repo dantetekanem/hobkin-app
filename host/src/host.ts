@@ -6,7 +6,15 @@ import { RemoteIdentity, type RemoteProtectedStore } from './remote/identity.ts'
 import { RemoteOwnerControl, remoteVoiceOwnerHttp } from './remote/access.ts'
 import { dictationHttp } from './voice/dictation.ts'
 import { appendScreenDictationContext } from './voice/screen-capture.ts'
-import { displayLabel, safeRemoteActivity, visibleMetadata } from './remote/principal.ts'
+import {
+  displayLabel,
+  fitRemoteConversationPreview,
+  safeRemoteActivity,
+  safeRemotePreviewText,
+  visibleMetadata,
+  type RemoteAgentState,
+  type RemoteChatTurn,
+} from './remote/principal.ts'
 import { requireLivePrincipal, type RemoteVoicePrincipal } from './remote/leases.ts'
 import {workYoloSettingsHttp} from './work-yolo-settings-http.ts'
 import {workYoloReadinessHttp} from './work-yolo-readiness-http.ts'
@@ -2068,6 +2076,22 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       requireLivePrincipal(principal)
       if (!principal.grants.includes('agents_read')) throw Error('Agents scope required')
       const snap = mergedRemoteSnapshot()
+      if (id === 'main') {
+        const recent = voiceRecentChat(snap?.messages)
+          .filter((m): m is typeof m & { role: 'user' | 'assistant' } => m.role === 'user' || m.role === 'assistant')
+          .slice(-6)
+          .flatMap((m) => {
+            const text = safeRemotePreviewText(m.text, 400)
+            return text ? [{ role: m.role, text }] : []
+          })
+        return {
+          id: 'main',
+          title: 'Main Hobkin',
+          state: snap?.busy ? 'working' : 'waiting',
+          kind: 'hobkin',
+          recent_turns: recent,
+        }
+      }
       const hobkinRow = (snap?.hobkins ?? []).find((h) => h.id === id && visibleMetadata(h))
       if (hobkinRow) {
         const subagents =
@@ -2101,6 +2125,60 @@ export async function startHost(options: HostOptions, testChatConfirmation?: Con
       }
       const projected = projectSnapshotAgents(principal, snap).find((row) => row.id === id)
       return projected ? { ...projected } : null
+    },
+    readRemoteConversationPreview: async (id: string, principal: RemoteVoicePrincipal) => {
+      requireLivePrincipal(principal)
+      if (!principal.grants.includes('agents_read')) throw Error('Agents scope required')
+      const snap = mergedRemoteSnapshot()
+      if (id === 'main') {
+        const turns: RemoteChatTurn[] = []
+        for (const m of voiceRecentChat(snap?.messages)) {
+          if (m.role !== 'user' && m.role !== 'assistant') continue
+          const text = safeRemotePreviewText(m.text, 1100)
+          if (!text) continue
+          turns.push({ role: m.role, text, ...(m.at ? { at: m.at } : {}) })
+        }
+        return fitRemoteConversationPreview({
+          agent_id: 'main',
+          title: 'Main Hobkin',
+          state: snap?.busy ? 'working' : 'waiting',
+          turns,
+        })
+      }
+      const hobkinRow = (snap?.hobkins ?? []).find((h) => h.id === id && visibleMetadata(h))
+      if (hobkinRow) {
+        const turns: RemoteChatTurn[] = []
+        try {
+          const detail = await handlers['hobkin.read']!({ id: hobkinRow.id })
+          for (const t of detail.turns.slice(-12)) {
+            const asked = safeRemotePreviewText(t.asked, 1100)
+            if (asked) turns.push({ role: 'user', text: asked })
+            const reply = safeRemotePreviewText(t.reply ?? t.error, 1100)
+            if (reply) turns.push({ role: 'assistant', text: reply })
+          }
+        } catch {
+          const fallback = safeRemotePreviewText(hobkinRow.last?.said, 1100)
+          if (fallback) {
+            turns.push({ role: 'assistant', text: fallback, ...(hobkinRow.last?.at ? { at: hobkinRow.last.at } : {}) })
+          }
+        }
+        requireLivePrincipal(principal)
+        return fitRemoteConversationPreview({
+          agent_id: hobkinRow.id,
+          title: displayLabel(hobkinRow.title, `Agent ${hobkinRow.id.slice(0, 8)}`),
+          state: (hobkinRow.state ?? 'waiting') as RemoteAgentState,
+          turns,
+        })
+      }
+      const projected = projectSnapshotAgents(principal, snap).find((row) => row.id === id)
+      if (!projected) return null
+      const summary = safeRemotePreviewText(projected.activity, 1100)
+      return fitRemoteConversationPreview({
+        agent_id: projected.id,
+        title: projected.title,
+        state: projected.state,
+        turns: summary ? [{ role: 'assistant', text: summary }] : [],
+      })
     },
     listRuns: () => [],
     readHobkin: remoteUnavailable,

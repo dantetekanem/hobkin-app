@@ -5,6 +5,7 @@ import { AgentVoice, AGENT_VOICE_TOOLS, agentVoiceInstruction } from './agent.ts
 import {
   displayLabel,
   projectRemoteAgentRow,
+  safeRemoteActivity,
   visibleMetadata,
   type RemoteAgentRow,
 } from '../remote/principal.ts'
@@ -127,6 +128,22 @@ export function projectSnapshotAgents(
   const seen = new Set<string>()
   const runToHobkin = new Map<string, string>()
 
+  const recentMain = [...(snapshot.messages ?? [])]
+    .reverse()
+    .find((m) => !m.cleared && !m.dismissed && (m.role === 'user' || m.role === 'assistant') && ((typeof m.content === 'string' && m.content.trim()) || (typeof m.text === 'string' && m.text.trim())))
+  const mainSnippet = safeRemoteActivity(recentMain?.content ?? recentMain?.text, 160)
+  const mainRow = projectRemoteAgentRow(p, {
+    id: 'main',
+    title: 'Main Hobkin',
+    state: snapshot.busy ? 'working' : 'waiting',
+    kind: 'hobkin',
+    activity: mainSnippet ?? (snapshot.busy ? 'Working on your request' : 'Ready to chat'),
+  })
+  if (mainRow) {
+    seen.add(mainRow.id)
+    items.push(mainRow)
+  }
+
   const hobkins = [...(snapshot.hobkins ?? [])].sort((a, b) => {
     const aActive = ACTIVE_AGENT_STATES.has(a.state ?? '') ? 0 : 1
     const bActive = ACTIVE_AGENT_STATES.has(b.state ?? '') ? 0 : 1
@@ -139,12 +156,16 @@ export function projectSnapshotAgents(
     if (typeof h.run === 'string' && h.run) runToHobkin.set(h.run, h.id)
     const runSubs = typeof h.run === 'string' && h.run ? snapshot.teamsAgents?.[h.run] : undefined
     const activeSubs = runSubs?.filter((s) => s.state === 'running' || s.state === 'queued').length ?? 0
+    const lastSnippet = safeRemoteActivity(h.last?.said, 140)
     const activity =
       activeSubs > 0
-        ? `${activeSubs} sub-agent${activeSubs === 1 ? '' : 's'} running`
-        : typeof h.turns === 'number' && h.turns > 0
-          ? `${h.turns} turn${h.turns === 1 ? '' : 's'}`
-          : undefined
+        ? lastSnippet
+          ? `${activeSubs} sub-agent${activeSubs === 1 ? '' : 's'} · ${lastSnippet}`
+          : `${activeSubs} sub-agent${activeSubs === 1 ? '' : 's'} running`
+        : lastSnippet ??
+          (typeof h.turns === 'number' && h.turns > 0
+            ? `${h.turns} turn${h.turns === 1 ? '' : 's'}`
+            : undefined)
     const projected = projectRemoteAgentRow(p, {
       id: h.id,
       title: displayLabel(h.title, `Agent ${h.id.slice(0, 8)}`),
@@ -568,6 +589,12 @@ export class VoiceBridge {
         .catch(() => {})
     }
 
+    const readPreview = async (agentId: string) => {
+      current()
+      if (!p.grants.includes('agents_read') || !baseSeat.readRemoteConversationPreview) return null
+      return baseSeat.readRemoteConversationPreview(agentId, p)
+    }
+
     if (channel.lease.mode === 'gemini_ephemeral') {
       if (provider.source === 'proxy' || provider.headers || provider.wsUrl || provider.authMode === 'bearer') {
         throw Error('Private provider')
@@ -607,6 +634,7 @@ export class VoiceBridge {
       return {
         receiveBinary: (data: Uint8Array) => direct.receiveBinary(data),
         askChat: (text: string, signal?: AbortSignal) => askRemoteCompanion(text, signal).then((r) => r.answer),
+        readPreview,
         onLive: () => pushInitialAgents(liveEntry.sendAgentsSnapshot),
       }
     }
@@ -725,6 +753,7 @@ export class VoiceBridge {
     return {
       receiveBinary: (data: Uint8Array) => session.receiveBinary(data),
       askChat: (text: string, signal?: AbortSignal) => askRemoteCompanion(text, signal).then((r) => r.answer),
+      readPreview,
       onLive: () => pushInitialAgents(liveEntry.sendAgentsSnapshot),
     }
   }

@@ -29,6 +29,19 @@ export interface RemoteAgentRow {
   readonly source?: RemoteAgentSource
 }
 
+export interface RemoteChatTurn {
+  readonly role: 'user' | 'assistant'
+  readonly text: string
+  readonly at?: string
+}
+
+export interface RemoteConversationPreview {
+  readonly agent_id: string
+  readonly title: string
+  readonly state: RemoteAgentState
+  readonly turns: readonly RemoteChatTurn[]
+}
+
 /** Every Tier 1 handler checks the same capability advertised in the remote setup. */
 export const tierOne: Readonly<Record<string, string>> = Object.freeze({
   list_action_items: 'agents_read',
@@ -120,6 +133,50 @@ export function safeRemoteActivity(raw: unknown, maxBytes = 196): string | undef
   if (!cleaned) return undefined
   const bounded = clampUtf8(cleaned, maxBytes)
   return bounded || undefined
+}
+
+/** Scrubs multi-line conversation preview text for remote viewing while redacting secrets and local paths. */
+export function safeRemotePreviewText(raw: unknown, maxBytes = 1100): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const cleaned = redactSecret(raw)
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]+/g, ' ')
+    .replace(/(?:\/Users\/|\/home\/|\/private\/|\/var\/|\/tmp\/)[^\s,;)`"']+/g, '[path]')
+    .replace(/[A-Za-z0-9_]{32,}/g, '[redacted]')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+  if (!cleaned) return undefined
+  const bounded = clampUtf8(cleaned, maxBytes)
+  return bounded || undefined
+}
+
+/** Fits the newest conversation turns cleanly inside the E2EE control frame budget. */
+export function fitRemoteConversationPreview(
+  preview: RemoteConversationPreview,
+  maxJsonBytes = 11_500,
+): RemoteConversationPreview {
+  const safeId = clampUtf8(preview.agent_id.trim(), 64)
+  const safeTitle = displayLabel(preview.title, 'Conversation')
+  const safeState: RemoteAgentState = agents.has(preview.state) ? preview.state : 'unknown'
+  const kept: RemoteChatTurn[] = []
+  let bytes =
+    Buffer.byteLength(
+      JSON.stringify({ type: 'chat_preview', agent_id: safeId, title: safeTitle, state: safeState, turns: [] }),
+    ) + 128
+  for (let i = preview.turns.length - 1; i >= 0 && kept.length < 16; i--) {
+    const t = preview.turns[i]
+    if (!t) continue
+    const text = safeRemotePreviewText(t.text, 1100)
+    if (!text) continue
+    const at = typeof t.at === 'string' && t.at.trim() && Buffer.byteLength(t.at.trim()) <= 40 ? t.at.trim() : undefined
+    const row: RemoteChatTurn = { role: t.role, text, ...(at ? { at } : {}) }
+    const rowBytes = Buffer.byteLength(JSON.stringify(row)) + 2
+    if (bytes + rowBytes > maxJsonBytes) break
+    kept.push(row)
+    bytes += rowBytes
+  }
+  kept.reverse()
+  return { agent_id: safeId, title: safeTitle, state: safeState, turns: kept }
 }
 
 export function projectRemoteAgentRow(

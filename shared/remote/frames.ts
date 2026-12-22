@@ -112,6 +112,31 @@ function validateControl(plaintext: Buffer, direction: Direction, expectedSeq: n
       )
       break
     }
+    case 'chat_preview_request': {
+      from('c2h'); lease()
+      check(typeof m.agent_id === 'string' && m.agent_id.length > 0 && Buffer.byteLength(m.agent_id) <= 64)
+      break
+    }
+    case 'chat_preview': {
+      from('h2c'); lease()
+      const states = ['working', 'waiting', 'running', 'queued', 'done', 'completed', 'failed', 'interrupted', 'idle', 'unknown']
+      const utf8 = (s: unknown, max: number): s is string => typeof s === 'string' && s.length > 0 && Buffer.byteLength(s) <= max
+      check(
+        utf8(m.agent_id, 64) &&
+          utf8(m.title, 80) &&
+          oneOf(m.state, ...states) &&
+          Array.isArray(m.turns) &&
+          m.turns.length <= 16 &&
+          m.turns.every(
+            (t) =>
+              isObject(t) &&
+              oneOf(t.role, 'user', 'assistant') &&
+              utf8(t.text, 1200) &&
+              (t.at === undefined || utf8(t.at, 40)),
+          ),
+      )
+      break
+    }
     default: throw new Error('Unknown remote control')
   }
 }

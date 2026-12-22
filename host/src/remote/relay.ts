@@ -499,6 +499,53 @@ export function bindRemoteVoice(
                   })
                 return
               }
+              if (msg.type === 'chat_preview_request') {
+                const agentId = typeof msg.agent_id === 'string' ? msg.agent_id : ''
+                if (!agentId || Buffer.byteLength(agentId) > 64 || !lease.principal.grants.includes('agents_read')) {
+                  throw Error('Agents scope required')
+                }
+                const media = row.media
+                void (media?.readPreview ? media.readPreview(agentId) : Promise.resolve(null))
+                  .then((preview) => {
+                    if (lease.principal.signal.aborted) return
+                    guard()
+                    const payload = preview ?? {
+                      agent_id: agentId,
+                      title: 'Conversation',
+                      state: 'unknown' as const,
+                      turns: [],
+                    }
+                    send(
+                      cipher.sealControl({
+                        type: 'chat_preview',
+                        lease_id: lease.id,
+                        agent_id: payload.agent_id,
+                        title: payload.title,
+                        state: payload.state,
+                        turns: payload.turns,
+                      }),
+                    )
+                  })
+                  .catch(() => {
+                    if (lease.principal.signal.aborted) return
+                    try {
+                      guard()
+                      send(
+                        cipher.sealControl({
+                          type: 'chat_preview',
+                          lease_id: lease.id,
+                          agent_id: agentId,
+                          title: 'Conversation',
+                          state: 'unknown',
+                          turns: [],
+                        }),
+                      )
+                    } catch {
+                      /* lease already ended */
+                    }
+                  })
+                return
+              }
               if (msg.type === 'approval_response') {
                 const result = await approvals.respond(lease.principal, msg)
                 guard()

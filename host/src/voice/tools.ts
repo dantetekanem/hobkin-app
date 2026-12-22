@@ -158,6 +158,10 @@ export interface VoiceHostSeat {
   /** These isolated adapters must fence the principal at access and return only data visible to this peer. */
   listRemoteAgents?: (principal: RemoteVoicePrincipal) => Promise<readonly import('../remote/principal.ts').RemoteAgentRow[]>
   readRemoteAgent?: (id: string, principal: RemoteVoicePrincipal) => Promise<Record<string, unknown> | null>
+  readRemoteConversationPreview?: (
+    id: string,
+    principal: RemoteVoicePrincipal,
+  ) => Promise<import('../remote/principal.ts').RemoteConversationPreview | null>
   askRemoteBrain?: (request: string, principal: RemoteVoicePrincipal, signal?: AbortSignal) => Promise<{ answer: string }>
   readRemoteChat?: (principal: RemoteVoicePrincipal) => Promise<readonly { role: 'user' | 'assistant'; text: string }[]>
   searchRemoteMemory?: (query: string, principal: RemoteVoicePrincipal) => Promise<readonly { text: string }[]>

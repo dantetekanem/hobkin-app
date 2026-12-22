@@ -49,6 +49,8 @@ test('agents_snapshot validates strict schema, projects sub-agents safely withou
   )
   const secret = 'SUPER_SECRET_TOKEN_XYZ_9999999'
   const projected = projectSnapshotAgents(principal, {
+    busy: true,
+    messages: [{ role: 'assistant', content: 'Checking remote security now.' }],
     hobkins: [
       { id: 'a1b2c3d4', title: 'Fix Voice Mode: AirPods & iPhone', state: 'working', run: 'run-1', turns: 4 },
       { id: 'deadbeef', title: 'Private taxes', state: 'working', private: true } as never,
@@ -67,12 +69,15 @@ test('agents_snapshot validates strict schema, projects sub-agents safely withou
     },
     runs: [{ id: 'bg-1', title: 'Nightly check', status: 'running', kind: 'work', project: 'hobkin-app' }],
   })
-  assert.equal(projected.length, 3)
-  assert.equal(projected[0]!.id, 'a1b2c3d4')
-  assert.equal(projected[0]!.title, 'Fix Voice Mode: AirPods & iPhone')
-  assert.equal(projected[1]!.kind, 'subagent')
-  assert.equal(projected[1]!.parent_id, 'a1b2c3d4')
-  assert.equal(projected[1]!.source, 'antigravity')
+  assert.equal(projected.length, 4)
+  assert.equal(projected[0]!.id, 'main')
+  assert.equal(projected[0]!.title, 'Main Hobkin')
+  assert.equal(projected[0]!.state, 'working')
+  assert.equal(projected[1]!.id, 'a1b2c3d4')
+  assert.equal(projected[1]!.title, 'Fix Voice Mode: AirPods & iPhone')
+  assert.equal(projected[2]!.kind, 'subagent')
+  assert.equal(projected[2]!.parent_id, 'a1b2c3d4')
+  assert.equal(projected[2]!.source, 'antigravity')
   assert.ok(!JSON.stringify(projected).includes(secret))
   assert.ok(!JSON.stringify(projected).includes('/Users/leo'))
   assert.ok(!JSON.stringify(projected).includes('Private taxes'))
@@ -99,7 +104,7 @@ test('agents_snapshot validates strict schema, projects sub-agents safely withou
   const opened = clientCipher.open(forwarded(sealed, hostId))
   const parsed = JSON.parse(opened.plaintext.toString('utf8'))
   assert.equal(parsed.type, 'agents_snapshot')
-  assert.equal(parsed.agents.length, 3)
+  assert.equal(parsed.agents.length, 4)
 
   // Reject wrong direction (c2h), invalid state, invalid kind, > 32 items
   assert.throws(() =>
@@ -421,8 +426,25 @@ for (const mode of ['gemini_ephemeral', 'relay_audio'] as const) {
     bridge.observeHostState(snap) // duplicate must be suppressed
     const updatedSnap = await readControl()
     assert.equal(updatedSnap.type, 'agents_snapshot')
-    assert.equal(updatedSnap.agents[1].state, 'done')
-    assert.equal(updatedSnap.agents[1].activity, 'Live on prod')
+    assert.equal(updatedSnap.agents[0].id, 'main')
+    assert.equal(updatedSnap.agents[2].state, 'done')
+    assert.equal(updatedSnap.agents[2].activity, 'Live on prod')
+
+    // Conversation preview request returns bounded, E2EE chat_preview control frame
+    ws.send(
+      forwarded(
+        client.cipher.sealControl({
+          type: 'chat_preview_request',
+          lease_id: grant.lease_id,
+          agent_id: 'a1b2c3d4',
+        }),
+        phoneId,
+      ),
+    )
+    const previewRes = await readControl()
+    assert.equal(previewRes.type, 'chat_preview')
+    assert.equal(previewRes.agent_id, 'a1b2c3d4')
+    assert.ok(Array.isArray(previewRes.turns))
 
     // Local takeover stops remote session cleanly
     bridge.reserveLocal('window-A', grant.lease_id)
