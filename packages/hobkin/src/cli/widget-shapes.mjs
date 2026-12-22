@@ -5,7 +5,7 @@
 export const OWN_KINDS = ['stage', 'today', 'needs', 'yolo', 'problems', 'week', 'projects'];
 export const KINDS = [...OWN_KINDS, 'clock', 'computer', 'command'];
 export const SIZES = ['full', 'half', 'third', 'sixth'];
-export const VIEWS = ['stat', 'facts', 'list', 'meters', 'bars', 'text'];
+export const VIEWS = ['stat', 'facts', 'list', 'meters', 'gauges', 'bars', 'text'];
 export const TONES = ['ok', 'warn', 'bad', 'info', 'accent', 'quiet'];
 
 /** Home with no board of its own: today's sections, in today's order and sizes. */
@@ -158,8 +158,9 @@ export function checkBoard(widgets) {
 }
 
 // What a widget's output draws, at most: past these a list is cut and words are clipped, so no widget grows without end.
-const MOST_ROWS = { facts: 12, list: 10, meters: 8, bars: 24 };
-const LENGTH = { value: 40, label: 80, detail: 160, title: 120, aside: 40, note: 160, text: 2000 };
+const MOST_ROWS = { facts: 12, list: 10, meters: 8, gauges: 8, bars: 24 };
+const MOST_COLUMNS = 3;
+const LENGTH = { value: 40, label: 80, detail: 160, title: 120, aside: 40, gauge: 20, note: 160, text: 2000 };
 
 const cut = (words, most) => (words.length > most ? `${words.slice(0, most - 1).trimEnd()}…` : words);
 const clip = (value, most) => cut(String(value).replace(/\s+/g, ' ').trim(), most);
@@ -190,6 +191,33 @@ function webAddress(value, where) {
   const web = url && (url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password;
   if (!web) throw Error(`${where} url is an http or https address.`);
   return url.href;
+}
+
+/** One bar of a gauges row, or null for a column the row has nothing in. */
+function gaugeOf(cell, where) {
+  if (cell === null) return null;
+  if (!plain(cell) || !isNumber(cell.value)) throw Error(`${where} is null or needs a value that is a number.`);
+  const max = cell.max === undefined ? 100 : cell.max;
+  if (!isNumber(max) || max <= 0) throw Error(`${where} max is a number above 0.`);
+  if (cell.mark !== undefined && !isNumber(cell.mark)) throw Error(`${where} mark is a number on the same scale as its value.`);
+  return {
+    value: cell.value,
+    max,
+    ...(cell.mark === undefined ? {} : { mark: cell.mark }),
+    ...optional('text', cell.text, LENGTH.gauge),
+    ...optional('note', cell.note, LENGTH.gauge),
+    ...toneOf(cell.tone, where),
+  };
+}
+
+/** The heads of a gauges view: what each column measures, and what the words after its bars are. */
+function gaugeColumns(columns) {
+  if (!Array.isArray(columns) || !columns.length || columns.length > MOST_COLUMNS) throw Error(`A gauges view needs columns, a list of 1 to ${MOST_COLUMNS}, such as [{"label": "5 hours", "text": "left", "note": "resets"}].`);
+  return columns.map((column, index) => {
+    const asked = printable(column) ? { label: column } : column;
+    if (!plain(asked) || !printable(asked.label)) throw Error(`Column ${index + 1} needs a label.`);
+    return { label: clip(asked.label, LENGTH.aside), ...optional('text', asked.text, LENGTH.gauge), ...optional('note', asked.note, LENGTH.gauge) };
+  });
 }
 
 /** Each view's rows, checked and clipped. `where` names the row in what is wrong with it. */
@@ -223,6 +251,11 @@ const ROW = {
       ...optional('note', row.note, LENGTH.aside),
       ...toneOf(row.tone, where),
     };
+  },
+  gauges: (row, where, columns) => {
+    if (!printable(row.label)) throw Error(`${where} needs a label.`);
+    if (!Array.isArray(row.cells) || row.cells.length !== columns) throw Error(`${where} needs cells, one for each of the ${columns} columns: a gauge, or null for none.`);
+    return { label: clip(row.label, LENGTH.aside), cells: row.cells.map((cell, index) => gaugeOf(cell, `${where} cell ${index + 1}`)) };
   },
   bars: (row, where) => {
     if (!printable(row.label) || !isNumber(row.value) || row.value < 0) throw Error(`${where} needs a label and a value of 0 or more.`);
@@ -258,16 +291,17 @@ export function bodyFromValue(value) {
   }
 
   if (!Array.isArray(value.rows)) throw Error(`A ${value.view} view needs rows, a list.`);
+  const columns = value.view === 'gauges' ? gaugeColumns(value.columns) : null;
   const most = MOST_ROWS[value.view];
   const rows = value.rows.slice(0, most).map((row, index) => {
     if (!plain(row)) throw Error(`Row ${index + 1} is not an object.`);
-    return ROW[value.view](row, `Row ${index + 1}`);
+    return ROW[value.view](row, `Row ${index + 1}`, columns?.length);
   });
   // The rows cut here, and those the command says it left out itself, such as the rest of a long list.
   const cutHere = Math.max(0, value.rows.length - most);
   const leftOut = Number.isSafeInteger(value.more) && value.more > 0 ? value.more : 0;
   const more = cutHere + leftOut;
-  return { view: value.view, rows, ...(more ? { more } : {}), ...note };
+  return { view: value.view, ...(columns ? { columns } : {}), rows, ...(more ? { more } : {}), ...note };
 }
 
 /**

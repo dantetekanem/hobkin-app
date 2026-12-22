@@ -106,6 +106,82 @@ function Meters({ rows }: { rows: readonly MeterRow[] }) {
   return <ul className="flex flex-col gap-3">{rows.map((row) => <Meter key={row.label} row={row} />)}</ul>
 }
 
+type Gauges = Extract<WidgetBody, { view: 'gauges' }>
+type Gauge = NonNullable<Gauges['rows'][number]['cells'][number]>
+
+const percentOf = (value: number, max: number) => `${Math.max(0, Math.min(1, value / max)) * 100}%`
+
+/** The words of a gauge in one breath: "5% left, resets in 40m". */
+const gaugeWords = (gauge: Gauge, column: Gauges['columns'][number]) =>
+  [[gauge.text ?? String(gauge.value), column.text], [gauge.note && column.note, gauge.note]]
+    .map((words) => words.filter(Boolean).join(' ')).filter(Boolean).join(', ')
+
+/** One bar with its mark: a line across it to compare its end with. */
+function GaugeBar({ gauge, label, words }: { gauge: Gauge; label: string; words: string }) {
+  return (
+    <span
+      role="meter"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={gauge.max}
+      aria-valuenow={gauge.value}
+      aria-valuetext={words}
+      className="relative h-1.5 min-w-0 flex-1 rounded-full bg-foreground/10"
+    >
+      <span style={{ width: percentOf(gauge.value, gauge.max) }} className={cn('block h-full rounded-full transition-[width] duration-500', DOT[gauge.tone ?? 'quiet'])} />
+      {gauge.mark === undefined ? null : (
+        <span style={{ left: percentOf(gauge.mark, gauge.max) }} className="absolute -inset-y-[3px] w-0.5 -translate-x-1/2 rounded-full bg-foreground ring-2 ring-surface" />
+      )}
+    </span>
+  )
+}
+
+/** One line a row, with a bar for each column. The columns share the width evenly, and words line up under their heads. */
+function GaugeTable({ columns, rows }: Pick<Gauges, 'columns' | 'rows'>) {
+  const cells = rows.flatMap((row) => row.cells)
+  const longest = (key: 'text' | 'note') => Math.max(0, ...columns.map((column) => column[key]?.length ?? 0), ...cells.map((cell) => cell?.[key]?.length ?? 0))
+  const texts = longest('text')
+  const notes = longest('note')
+  const text = (words: ReactNode, className?: string) => (texts ? <span style={{ width: `${texts}ch` }} className={cn('shrink-0 text-right', className)}>{words}</span> : null)
+  // What comes after the number gives way first when the widget is narrow. It stays in the bar's title.
+  const note = (words: ReactNode) => (notes ? <span style={{ width: `${notes}ch` }} className="hidden shrink-0 truncate text-muted-foreground @lg:block">{words}</span> : null)
+  const line = 'col-span-full grid grid-cols-subgrid items-center'
+  const half = 'flex min-w-0 items-center gap-2.5 tabular-nums'
+  return (
+    <div className="@container">
+      <ul style={{ gridTemplateColumns: `max-content repeat(${columns.length}, minmax(0, 1fr))` }} className="grid gap-x-5 gap-y-3 text-[13px] @lg:gap-x-7">
+        <li aria-hidden="true" className={cn(line, 'text-muted-foreground')}>
+          <span />
+          {columns.map((column) => (
+            <span key={column.label} className={cn(half, 'items-baseline')}>
+              <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{column.label}</span>
+              {text(<span className="text-xs">{column.text}</span>)}
+              {note(<span className="text-xs">{column.note}</span>)}
+            </span>
+          ))}
+        </li>
+        {rows.map((row, at) => (
+          <li key={`${row.label}:${at}`} className={line}>
+            <span className="max-w-32 truncate font-medium">{row.label}</span>
+            {row.cells.map((cell, index) => {
+              const column = columns[index]!
+              if (!cell) return <span key={column.label} title={`${column.label}: none reported`} className={cn(half, 'text-muted-foreground')}>–</span>
+              const words = gaugeWords(cell, column)
+              return (
+                <span key={column.label} title={`${column.label}: ${words}`} className={half}>
+                  <GaugeBar gauge={cell} label={`${row.label}, ${column.label}`} words={words} />
+                  {text(cell.text, cn('font-medium', toneText(cell.tone)))}
+                  {note(cell.note)}
+                </span>
+              )
+            })}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 /** The last reading of this Mac, so Home shows it at once when it opens again, while it reads again. */
 let lastReading: { metrics: SystemMetrics; asOf:number } | null = null
 
@@ -243,6 +319,8 @@ function View({ body, widgetId }: { body: WidgetBody; widgetId?:string }) {
       )
     case 'meters':
       return <Meters rows={body.rows} />
+    case 'gauges':
+      return <GaugeTable columns={body.columns} rows={body.rows} />
     case 'bars':
       return <Bars rows={body.rows} />
   }
@@ -255,7 +333,7 @@ export function Body({ body, widgetId }: { body: WidgetBody; widgetId?:string })
     <div className="flex min-w-0 flex-col gap-2.5">
       <View body={body} widgetId={widgetId} />
       {more ? <p className="text-xs font-medium text-muted-foreground">+{more} more</p> : null}
-      {body.note ? <p className="truncate text-xs text-muted-foreground">{body.note}</p> : null}
+      {body.note ? <p className={cn('text-xs text-muted-foreground', body.view === 'gauges' ? 'line-clamp-2' : 'truncate')}>{body.note}</p> : null}
     </div>
   )
 }

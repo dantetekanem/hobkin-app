@@ -92,8 +92,8 @@ test("a running child's line carries its last phase or tool only when the run as
 })
 
 test("a child's hover says the tier, model and level it runs on as far as its row says them", () => {
-  assert.equal(describeChild(child('fix', 'running', { role: 'write', modelSlot: 'write-feature', model: 'openai-codex/gpt-6-luna', thinking: 'high' })), 'fix, write: running; Write-feature tier: openai-codex/gpt-6-luna at high')
-  assert.equal(describeChild(child('scout', 'queued', { role: 'read', modelSlot: 'read-collect', queuePosition: 1 })), 'scout, read: queued for a free place, number 1 in line; Read-collect tier')
+  assert.equal(describeChild(child('fix', 'running', { role: 'write', modelSlot: 'write-feature', model: 'openai-codex/gpt-6-luna', thinking: 'high' })), 'fix, write: running; Mid tier: openai-codex/gpt-6-luna at high')
+  assert.equal(describeChild(child('scout', 'queued', { role: 'read', modelSlot: 'read-collect', queuePosition: 1 })), 'scout, read: queued for a free place, number 1 in line; Fast tier')
   assert.equal(describeChild(child('helper', 'completed', { id: 'h1' })), 'helper: completed: execution ended, which does not say whether the work is right')
 })
 

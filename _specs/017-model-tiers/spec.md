@@ -12,7 +12,7 @@
 
 ## Outcome
 
-hobkin delegates by tier. There are four: fast, mid, high and max. Each one is a model plus a thinking level that the user picks in a lightbox. When hobkin starts an agent it names a tier, never a model. Changing a tier changes every later run that uses it.
+hobkin delegates by tier. There are four: fast, mid, high and max. Each one is a model plus a thinking level that the user picks in a lightbox. When hobkin starts an agent it names a tier, and may name one of the models that tier offers (`101-model-routing`). Changing a tier changes every later run that uses it.
 
 The idea comes from pi-extended-teams, which maps eight tiers to models (`~/Poetry/pi-extended-teams/src/utils/settings.ts`). hobkin uses four and does not separate reading from writing.
 
@@ -77,6 +77,8 @@ On the user's word of 2026-11-26: "after subscription is detected, we need to ha
 - Everything in it works from the keyboard: Tab moves through the cards, the model list filters as the user types and is walked with Down and Up, Enter chooses, Escape closes the list and then the lightbox, and Cmd+Enter applies.
 
 ## Native Antigravity child slots
+
+Since 2026-12-22 a tier holds several models and the lightbox lists those instead of Reads and Writes (`101-model-routing`). pi-extended-teams uses that list for a tier that has one. The slots below stay for a tier without a list and for older releases, set with `hobkin tiers slots`.
 
 - A Reads or Writes slot can explicitly select `engine: 'agy'` for a Teams child. This is not a whole-tier Antigravity override (`092-antigravity-cli`); it does not affect the lead, the tier a job itself runs on, review tiers, or first-run defaults.
 - Offer only concrete model slugs and their explicit effort levels observed in the signed-in native catalog. No account default, fixed-effort model, or invented level. Validate the exact pair again on Apply.

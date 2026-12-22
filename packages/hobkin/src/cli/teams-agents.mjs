@@ -164,7 +164,7 @@ export class TeamsAgents {
         lifecycle: nameOf(agent.lifecycleRunId),
         name,
         task: cut(args.prompt, 2000) ?? '',
-        modelSlot: cut(agent.modelSlot ?? args.model_slot ?? call.args.defaults?.model_slot, 60),
+        modelSlot: cut(agent.modelSlot ?? args.tier ?? args.model_slot ?? call.args.defaults?.tier ?? call.args.defaults?.model_slot, 60),
         // What teams chose for it, as its result names it. A harness's are null there: its record says them, if anything.
         model: cut(agent.model, MODEL_CHARS),
         thinking: cut(agent.thinking, LEVEL_CHARS),

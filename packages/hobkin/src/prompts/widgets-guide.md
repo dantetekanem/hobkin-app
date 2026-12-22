@@ -44,6 +44,7 @@ Print one of these, as one JSON object:
 - `{"view": "facts", "rows": [{"label": "Sunrise", "value": "7:48"}]}`: labels and values, up to 12.
 - `{"view": "list", "rows": [{"title": "Fix the login", "detail": "storefront", "aside": "2h", "url": "https://…"}]}`: rows, up to 10. A row with a `url` opens it in the browser.
 - `{"view": "meters", "rows": [{"label": "Disk", "value": 412, "max": 994, "note": "412 of 994 GB"}]}`: bars of a whole, up to 8. `max` is 100 by default.
+- `{"view": "gauges", "columns": [{"label": "5 hours", "text": "left", "note": "resets"}, "7 days"], "rows": [{"label": "Claude", "cells": [{"value": 23, "text": "23%", "note": "in 50m", "mark": 17}, null]}]}`: one line a row, up to 8, with a bar for each of 1 to 3 columns. `text` and `note` follow the bar under their own heads, `mark` is a point on the bar to compare with, and `null` is a column the row has nothing in. `max` is 100 by default.
 - `{"view": "bars", "rows": [{"label": "Mon", "value": 3}]}`: a small chart, up to 24 bars.
 - `{"view": "text", "text": "…"}`: words. Anything that is not JSON shows as text too.
 

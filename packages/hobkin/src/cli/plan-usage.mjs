@@ -4,12 +4,15 @@ import { delimiter, join } from 'node:path';
 import { atomicJson } from './config.mjs';
 import { readKeptJson } from './work/store.mjs';
 import { openWindows, readSubscription } from './work/usage.mjs';
+import { tierModels } from './agent-choices/models.mjs';
 import { withSample } from './agent-choices/outlook.mjs';
+import { readLiveHomeLock } from './home-lock.mjs';
+import { tierNames } from './tiers.mjs';
 
 export const USAGE_HELP = `Usage: hobkin usage [--json | --widget] [--fresh]
 What is left of each subscription, in its five-hour and seven-day windows: Claude, OpenAI (which Pi signs in to) and Antigravity. Reading it spends no tokens.
   --json    the same as JSON, for programs that choose a model
-  --widget  the same as a meters widget for Home
+  --widget  one line a subscription, as a widget for Home, without a pool no tier spends
   --fresh   read again now, instead of answers up to two minutes old`;
 
 const MINUTE_MS = 60000;
@@ -20,8 +23,8 @@ const READ_TIMEOUT_MS = 20000;
 const MAX_OUTPUT = 1024 * 1024;
 const LOW_PERCENT = 25;
 const EMPTY_PERCENT = 10;
-const MAX_ROWS = 8;
 const WINDOW_NAMES = { '5h': '5 hours', '7d': '7 days' };
+const WINDOW_MS = { '5h': 5 * HOUR_MS, '7d': 7 * DAY_MS };
 
 const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value);
 const list = value => (Array.isArray(value) ? value.filter(isObject) : []);
@@ -133,16 +136,17 @@ export async function readPlans(root, { now = Date.now(), run = runProgram, fres
 
 const clock = (at, timeZone, options) => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone, ...options }).format(at);
 
-function resetWords(resetAt, now, timeZone) {
-  if (!resetAt) return '';
+/** When a window resets: "Thu 08:00", or "in 3h 28m" within a day. */
+function resetTime(resetAt, now, timeZone) {
   const wait = resetAt - now;
-  if (wait >= DAY_MS) return ` · resets ${clock(resetAt, timeZone, { weekday: 'short' }).replace(',', '')}`;
+  if (wait >= DAY_MS) return clock(resetAt, timeZone, { weekday: 'short' }).replace(',', '');
   const hours = Math.floor(wait / HOUR_MS);
   const minutes = Math.floor((wait % HOUR_MS) / MINUTE_MS);
-  return ` · resets in ${[hours && `${hours}h`, minutes && `${minutes}m`].filter(Boolean).join(' ') || 'a minute'}`;
+  return `in ${[hours && `${hours}h`, minutes && `${minutes}m`].filter(Boolean).join(' ') || 'a minute'}`;
 }
 
 const leftWords = percent => (percent < 1 ? 'under 1% left' : `${percent}% left`);
+const leftAndReset = ({ leftPercent, resetAt }, now, timeZone) => `${leftWords(leftPercent)}${resetAt ? ` · resets ${resetTime(resetAt, now, timeZone)}` : ''}`;
 const toneOf = percent => (percent < EMPTY_PERCENT ? 'bad' : percent < LOW_PERCENT ? 'warn' : 'ok');
 
 // A week that covers one model matters only once it is tighter than the week that covers them all.
@@ -151,12 +155,7 @@ const shownWindows = ({ windows }) => {
   return windows.filter(window => !window.model || !week || window.leftPercent < week.leftPercent);
 };
 
-const planRows = ({ plans }, now, timeZone) => plans.flatMap(plan => shownWindows(plan).map(window => ({
-  label: `${plan.name} · ${window.model ? `${window.model}, 7 days` : WINDOW_NAMES[window.id] ?? window.id}`,
-  value: window.leftPercent,
-  note: `${leftWords(window.leftPercent)}${resetWords(window.resetAt, now, timeZone)}`,
-  tone: toneOf(window.leftPercent),
-})));
+const windowLabel = window => (window.model ? `${window.model}, 7 days` : WINDOW_NAMES[window.id] ?? window.id);
 
 // What the numbers do not say by themselves: a plan that could not be read, and one whose numbers are not from now.
 const asides = ({ plans }, now, timeZone) => plans.flatMap(plan => {
@@ -164,18 +163,51 @@ const asides = ({ plans }, now, timeZone) => plans.flatMap(plan => {
   return now - Date.parse(plan.at) > KEPT_MS ? [`${plan.name} as of ${clock(Date.parse(plan.at), timeZone, now - Date.parse(plan.at) > DAY_MS / 2 ? { weekday: 'short' } : {})}.`] : [];
 });
 
-/** The plans as a widget for Home: one bar a window, full when nothing is spent. */
-export function planMeters(reading, now, timeZone) {
-  const rows = planRows(reading, now, timeZone);
-  const note = asides(reading, now, timeZone).join(' ');
-  if (!rows.length) return { view: 'text', text: note };
-  return { view: 'meters', rows: rows.slice(0, MAX_ROWS), ...(rows.length > MAX_ROWS ? { more: rows.length - MAX_ROWS } : {}), ...(note ? { note } : {}) };
+// The share of the window still to come: use that is even from start to reset leaves exactly this much.
+const evenUse = ({ id, resetAt }, now) => (resetAt ? Math.round(Math.min(1, Math.max(0, (resetAt - now) / WINDOW_MS[id])) * 100) : null);
+
+function gaugeOf(window, now, timeZone) {
+  const { leftPercent, resetAt } = window;
+  const tone = toneOf(leftPercent);
+  const mark = evenUse(window, now);
+  return {
+    value: leftPercent,
+    text: leftPercent < 1 ? '<1%' : `${leftPercent}%`,
+    ...(resetAt ? { note: resetTime(resetAt, now, timeZone) } : {}),
+    ...(mark === null ? {} : { mark }),
+    // Color is for what runs low. The rest is quiet.
+    ...(tone === 'ok' ? {} : { tone }),
+  };
+}
+
+/** The plans as a widget for Home: one line a plan, its five hours beside its seven days, each bar full when nothing is spent. */
+export function planGauges(reading, now, timeZone) {
+  const plans = reading.plans.filter(plan => plan.windows.length);
+  const columns = Object.keys(WINDOW_NAMES).filter(id => plans.some(plan => plan.windows.some(window => window.id === id)));
+  // A window with no column, such as a tighter week for one model, is said in words.
+  const others = plans.flatMap(plan => shownWindows(plan).filter(({ id }) => !columns.includes(id))
+    .map(window => `${plan.name}, ${windowLabel(window)}: ${leftAndReset(window, now, timeZone)}.`));
+  const rows = plans.map(plan => ({ label: plan.name, cells: columns.map(id => {
+    const window = plan.windows.find(window => window.id === id);
+    return window ? gaugeOf(window, now, timeZone) : null;
+  }) }));
+  const marked = rows.some(({ cells }) => cells.some(cell => cell?.mark !== undefined));
+  const note = [...others, ...asides(reading, now, timeZone), ...(marked ? ['A bar past its mark has room to spare.'] : [])].join(' ');
+  if (!columns.length) return { view: 'text', text: note };
+  return { view: 'gauges', columns: columns.map(id => ({ label: WINDOW_NAMES[id], text: 'left', note: 'resets' })), rows, ...(note ? { note } : {}) };
 }
 
 export function formatPlans(reading, now, timeZone) {
-  const rows = planRows(reading, now, timeZone);
-  const width = Math.max(0, ...rows.map(({ label }) => label.length));
-  return `${[...rows.map(({ label, note }) => `${label.padEnd(width)}  ${note}`), ...asides(reading, now, timeZone)].join('\n')}\n`;
+  const rows = reading.plans.flatMap(plan => shownWindows(plan).map(window => [`${plan.name} · ${windowLabel(window)}`, leftAndReset(window, now, timeZone)]));
+  const width = Math.max(0, ...rows.map(([label]) => label.length));
+  return `${[...rows.map(([label, words]) => `${label.padEnd(width)}  ${words}`), ...asides(reading, now, timeZone)].join('\n')}\n`;
+}
+
+/** Antigravity also carries other makers' models, in a pool of their own. Home shows it only when a tier spends it. */
+function forHome(root, { plans, ...reading }) {
+  const home = readLiveHomeLock(join(root, 'runtime'))?.teamsHome;
+  const spent = tierNames.some(tier => tierModels({ root, home, tier }).some(({ subscription }) => subscription === 'antigravity-other'));
+  return { ...reading, plans: plans.filter(({ id }) => spent || id !== 'antigravity-other') };
 }
 
 export async function runUsageCommand(root, args, { now = Date.now(), run } = {}) {
@@ -184,5 +216,5 @@ export async function runUsageCommand(root, args, { now = Date.now(), run } = {}
   if (flags.size !== args.length || args.some(flag => !['--json', '--widget', '--fresh'].includes(flag)) || flags.has('--json') && flags.has('--widget')) throw Error(USAGE_HELP);
   const reading = await readPlans(root, { now, run, fresh: flags.has('--fresh') });
   if (flags.has('--json')) return `${JSON.stringify(reading, null, 2)}\n`;
-  return flags.has('--widget') ? `${JSON.stringify(planMeters(reading, now))}\n` : formatPlans(reading, now);
+  return flags.has('--widget') ? `${JSON.stringify(planGauges(forHome(root, reading), now))}\n` : formatPlans(reading, now);
 }

@@ -4,7 +4,7 @@ export type OwnKind = 'stage' | 'today' | 'needs' | 'yolo' | 'problems' | 'week'
 export type WidgetKind = OwnKind | 'clock' | 'computer' | 'command'
 export type WidgetSize = 'full' | 'half' | 'third' | 'sixth' | `${number}%`
 export type WidgetTone = 'ok' | 'warn' | 'bad' | 'info' | 'accent' | 'quiet'
-export type WidgetView = 'stat' | 'facts' | 'list' | 'meters' | 'bars' | 'text'
+export type WidgetView = 'stat' | 'facts' | 'list' | 'meters' | 'gauges' | 'bars' | 'text'
 
 /** One of hobkin's own sections, placed on the board. Its id is its kind. */
 export interface OwnWidget { id: OwnKind; kind: OwnKind; size: WidgetSize }
@@ -16,6 +16,9 @@ export interface ComputerWidget { id: string; kind: 'computer'; size: WidgetSize
 export interface CommandWidget { id: string; kind: 'command'; size: WidgetSize; title: string; run: string; every: string; cwd?: string }
 export type BoardWidget = OwnWidget | ClockWidget | ComputerWidget | CommandWidget
 
+/** One bar of a gauges row. `mark` is a point on the same scale to compare it with, `text` and `note` are the words after it. */
+export interface GaugeCell { value: number; max: number; mark?: number; text?: string; note?: string; tone?: WidgetTone }
+export interface GaugeColumn { label: string; text?: string; note?: string }
 interface Rows<View extends WidgetView, Row> { view: View; rows: Row[]; more?: number; note?: string }
 /** What a command widget draws: one of the views its output may ask for. */
 export type WidgetBody =
@@ -24,6 +27,7 @@ export type WidgetBody =
   | Rows<'facts', { label: string; value: string; tone?: WidgetTone }>
   | Rows<'list', { title: string; detail?: string; aside?: string; url?: string; tone?: WidgetTone }>
   | Rows<'meters', { label: string; value: number; max: number; note?: string; tone?: WidgetTone }>
+  | Rows<'gauges', { label: string; cells: (GaugeCell | null)[] }> & { columns: GaugeColumn[] }
   | Rows<'bars', { label: string; value: number; note?: string }>
 
 export const OWN_KINDS: readonly OwnKind[]

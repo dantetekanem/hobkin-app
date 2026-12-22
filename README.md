@@ -141,7 +141,7 @@ hobkin remembers what matters about you and your work, and every agent it runs k
 
 ### Your models, your tools
 
-When hobkin hands work to other agents, that work runs on one of four tiers: fast, mid, high and max. For each tier, you pick a model and a thinking level. hobkin's helper agents can run on Claude Code instead of Pi. Settings lists every Pi skill and extension, so you can read them, switch them off or update them in one place.
+When hobkin hands work to other agents, that work runs on one of four tiers: fast, mid, high and max. For each tier, you pick a model and a thinking level, and you can add others from any subscription: Claude, OpenAI or Antigravity. hobkin picks one for each job by what the work needs and by what is left of each subscription, and Home shows you what is left. It keeps one line about how each choice went, without names or text, on your Mac only. Settings lists every Pi skill and extension, so you can read them, switch them off or update them in one place.
 
 ### Keyboard first
 

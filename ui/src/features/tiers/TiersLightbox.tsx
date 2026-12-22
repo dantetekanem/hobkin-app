@@ -416,8 +416,8 @@ function TiersForm({ picking, setPicking, hostTiersSource }: { picking: PickerTa
     <div ref={form} className="flex min-h-0 flex-col">
       <header className="px-8 pt-7 pb-5">
         <Dialog.Title className="text-[24px] leading-tight font-semibold tracking-tight">Models for delegated work</Dialog.Title>
-        <Dialog.Description className="mt-1.5 max-w-[60ch] text-[14px] text-muted-foreground">
-          Each tier runs on its own model. hobkin can pick another one you add, by the work and by what is left of each subscription. pi-extended-teams uses the same lists.
+        <Dialog.Description className="mt-1.5 max-w-[84ch] text-[14px] text-muted-foreground">
+          A tier runs on its own model. Add others, and hobkin picks by the work and by what each subscription has left. pi-extended-teams shares these lists.
         </Dialog.Description>
       </header>
 

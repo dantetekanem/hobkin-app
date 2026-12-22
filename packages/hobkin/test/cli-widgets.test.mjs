@@ -122,6 +122,9 @@ test("a command's output becomes its widget's view", () => {
   assert.deepEqual(bodyOf('Sunny and 21°\n'), { view: 'text', text: 'Sunny and 21°' }, 'plain output is text');
   assert.deepEqual(bodyOf('one\n\n\n\ntwo   words\n'), { view: 'text', text: 'one\n\ntwo words' }, 'text keeps its lines');
   assert.deepEqual(bodyOf('{"view": "facts", "rows": [{"label": "CPU", "value": 12}], "note": "now"}'), { view: 'facts', rows: [{ label: 'CPU', value: '12' }], note: 'now' });
+  assert.deepEqual(bodyOf('{"view": "gauges", "columns": ["Day", {"label": "Week", "text": "left"}], "rows": [{"label": "Claude", "cells": [null, {"value": 23, "mark": 40, "text": "23%"}]}]}'), {
+    view: 'gauges', columns: [{ label: 'Day' }, { label: 'Week', text: 'left' }], rows: [{ label: 'Claude', cells: [null, { value: 23, max: 100, mark: 40, text: '23%' }] }],
+  });
   assert.deepEqual(bodyOf('{"view": "meters", "rows": [{"label": "Disk", "value": 412, "max": 994}]}').rows, [{ label: 'Disk', value: 412, max: 994 }]);
   assert.deepEqual(bodyOf('{"view": "bars", "rows": [{"label": "Mon", "value": 3}]}').rows, [{ label: 'Mon', value: 3 }]);
 
@@ -137,6 +140,9 @@ test("a command's output becomes its widget's view", () => {
     ['{"view": "chart"}', /view is one of/],
     ['{"view": "stat"}', /needs a value/],
     ['{"view": "list", "rows": [{"title": "x", "url": "javascript:alert(1)"}]}', /http or https/],
+    ['{"view": "gauges", "rows": []}', /columns/],
+    ['{"view": "gauges", "columns": ["a", "b"], "rows": [{"label": "x", "cells": [null]}]}', /one for each of the 2 columns/],
+    ['{"view": "gauges", "columns": ["a"], "rows": [{"label": "x", "cells": [{"value": "lots"}]}]}', /cell 1 is null or needs a value/],
     ['{"view": "meters", "rows": [{"label": "x", "value": "lots"}]}', /number/],
     ['{"view": "facts", "rows": [{"label": "x", "value": 1, "tone": "red"}]}', /tone is one of/],
   ];

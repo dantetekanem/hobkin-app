@@ -110,3 +110,20 @@ test('a broken teams projection reports the problem once without refusing the co
   assert.equal(readFileSync(file, 'utf8'), '{broken')
   assert.equal(readFileSync(join(root, 'runtime', 'client-notices.jsonl'), 'utf8').trim().split('\n').length, 1)
 })
+
+test('the models a tier offers are saved beside its own, and Antigravity ones need a package that runs them', async (t) => {
+  const root = await home(t)
+  const user = temporaryDirectory(t)
+  assert.equal((await readHostTiers(root)).models, undefined, 'a home with nowhere to keep them offers none')
+  const saved = await applyHostTiers(root, { models: { mid: [{ engine: 'claude', model: 'opus', effort: 'high' }, { engine: 'pi', model: 'fake/strong', effort: 'high' }] } }, catalog, user)
+  assert.deepEqual(saved.models, {
+    fast: [], high: [], max: [],
+    mid: [{ name: 'opus', engine: 'claude', model: 'opus', effort: 'high' }, { name: 'strong', engine: 'pi', model: 'fake/strong', effort: 'high' }],
+  })
+  assert.deepEqual(saved, await readHostTiers(root, user))
+
+  const neon = { engine: 'antigravity', model: 'gemini-4-neon', effort: 'xhigh' } as const
+  const antigravityModels = async () => [{ id: 'gemini-4-neon', name: 'Neon', efforts: ['xhigh'], explicitEfforts: ['xhigh'] }] as const
+  await assert.rejects(applyHostTiers(root, { models: { mid: [neon] } }, catalog, user, undefined, { antigravityModels }), /pi-extended-teams package/)
+  assert.deepEqual(await readHostTiers(root, user), saved)
+})

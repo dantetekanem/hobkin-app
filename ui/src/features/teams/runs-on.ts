@@ -14,10 +14,19 @@ export interface RunsOn {
 
 const isTier = (slot: string): slot is TierId => TIER_IDS.includes(slot as TierId)
 
-/** Its tier as the pill names one: one of hobkin's by its label ("High tier"), a teams tier by its own name ("Read-collect tier"). */
+/** The names pi-extended-teams still records for its tiers, from when reading and writing had one each. Both are the same tier now. */
+const TEAMS_SLOTS: Readonly<Record<string, TierId>> = {
+  'read-collect': 'fast', 'write-patch': 'fast',
+  'read-review': 'mid', 'write-feature': 'mid',
+  'read-analyze': 'high', 'write-system': 'high',
+  'read-critical': 'max', 'write-critical': 'max',
+}
+
+/** Its tier as the pill names one ("High tier"), or the kind of agent another harness names it by. */
 export function tierName(slot: string | undefined): string | null {
   if (!slot) return null
-  if (isTier(slot)) return tierWords(slot)
+  const tier = isTier(slot) ? slot : TEAMS_SLOTS[slot]
+  if (tier) return tierWords(tier)
   return `${slot.charAt(0).toUpperCase()}${slot.slice(1)} tier`
 }
 
@@ -33,7 +42,7 @@ export function runsOnWords(agent: RunsOn, choices: readonly ModelChoice[]): str
   return words.filter((word): word is string => Boolean(word))
 }
 
-/** The same in full, for a hover, as the pill's hover says it: "Read-collect tier: openai-codex/gpt-6-luna at max". */
+/** The same in full, for a hover, as the pill's hover says it: "Fast tier: openai-codex/gpt-6-luna at max". */
 export function runsOnFull(agent: RunsOn): string {
   const tier = tierName(agent.modelSlot)
   const model = modelAtLevel(agent)

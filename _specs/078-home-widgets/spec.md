@@ -5,7 +5,7 @@
   "kind": "work",
   "status": "doing",
   "depends": ["031-home", "035-canvas-drawings"],
-  "updated": "2026-11-28"
+  "updated": "2026-12-22"
 }
 ---
 # Home is a board of widgets hobkin builds for the user
@@ -24,7 +24,7 @@ Home is made of widgets: hobkin's own sections, as they are today, and new ones 
   - `clock`: the time and date, in this Mac's time zone or the one `zone` names. It ticks in the window.
   - `computer`: this Mac's CPU, memory, disk and battery, read from the host's `system.metrics` every five seconds while Home is on screen.
   - `command`: a shell command, `run`, that the host runs every `every` (30 s to 24 h, 15 min when not given) while hobkin is open. It runs with `bash -lc` in hobkin's home, or in `cwd`, with `HOBKIN_HOME` set, so `hobkin reports`, `hobkin pending`, `hobkin wins`, `hobkin work status`, `hobkin memory list` and the home's own files reach everything hobkin keeps. Weather and anything else outside comes the same way, with `curl`.
-- A command prints what its widget shows. JSON with a `view` draws in Home's own design: `stat` (one value with a label), `facts` (labels and values), `list` (rows that can open a web page), `meters` (bars of a whole, such as a disk), `bars` (a small chart) and `text`. Anything that is not JSON shows as text. Lists are cut to their most, and long words to their length, so a widget can't grow without end. The format is in `packages/hobkin/src/prompts/widgets-guide.md`.
+- A command prints what its widget shows. JSON with a `view` draws in Home's own design: `stat` (one value with a label), `facts` (labels and values), `list` (rows that can open a web page), `meters` (bars of a whole, such as a disk), `gauges` (one line a row, with a bar for each column), `bars` (a small chart) and `text`. Anything that is not JSON shows as text. Lists are cut to their most, and long words to their length, so a widget can't grow without end. The format is in `packages/hobkin/src/prompts/widgets-guide.md`.
 - A command runs `node` and `hobkin` on the Node hobkin itself runs on: its folder goes first on the PATH inside the command, after the login shell's profile, which would put a version manager's older Node first. The user, 2026-11-28: "hobkin should only use the latest node".
 - A command gets 30 seconds and 256 KiB of output. The host runs at most three on their schedules at once, and never two of one widget; a Refresh waits for a run already going. One that fails shows why, from its last line of errors, and keeps its last good value under it.
 - `hobkin widgets refresh` in a shell runs beside the host and writes the same file, so it can land between a host run's read of the file and its write, and the later write wins. The model in `_specs/tla/HomeWidgets.tla` checks that Home still shows only what the widget's current command printed, and that a failed run keeps the body it read.
@@ -45,7 +45,7 @@ Home is made of widgets: hobkin's own sections, as they are today, and new ones 
 - A1. With no board file, Home shows the stage, Today, Needs you, YOLO mode, Problems, This week and Projects, in that order and at their sizes.
 - A2. A widget added with `hobkin widgets add` shows on Home in the place and at the size asked. A clock shows the time in its zone and keeps ticking. A widget that is not right is refused with what is wrong, and the board stays as it was.
 - A3. `hobkin widgets change`, `move`, `remove` and `reset` change Home to match: a new size or title, a new place, a widget gone, or the board back to hobkin's own sections.
-- A4. A command widget runs when it is added and then on its schedule, in hobkin's home with `HOBKIN_HOME` set, and Home draws what it printed: each of the six views, and plain output as text.
+- A4. A command widget runs when it is added and then on its schedule, in hobkin's home with `HOBKIN_HOME` set, and Home draws what it printed: each of the seven views, and plain output as text.
 - A5. A command that fails, takes over 30 seconds or prints too much shows why in its widget and keeps its last good value. Its "Ask hobkin" puts a message naming the widget and the error in the composer, and sends nothing.
 - A6. Refresh on a command widget runs it now, as `hobkin widgets refresh <id>` does from a shell, and the widget says how long ago it was updated.
 - A7. A computer widget shows this Mac's CPU, memory and disk, and the battery when there is one.

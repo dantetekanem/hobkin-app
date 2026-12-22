@@ -3,8 +3,10 @@ import { test } from 'node:test';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { initialize } from '../src/cli/config.mjs';
 import { main } from '../src/cli/main.mjs';
-import { antigravityPlans, claudePlan, openaiPlan, formatPlans, planMeters, readPlans } from '../src/cli/plan-usage.mjs';
+import { antigravityPlans, claudePlan, openaiPlan, formatPlans, planGauges, readPlans, runUsageCommand } from '../src/cli/plan-usage.mjs';
+import { bodyOf } from '../src/cli/widget-shapes.mjs';
 
 const MINUTE = 60000;
 const HOUR = 60 * MINUTE;
@@ -103,25 +105,42 @@ test('a source that fails keeps its last numbers with their time, until their wi
   assert.deepEqual(windowsOf(muchLater.plans.find(plan => plan.id === 'claude')), [['7d', 92], ['7d:Fable', 100]]);
 });
 
-test('Home gets one bar a window of what is left, low ones toned, and a plan it cannot read said under them', async t => {
+test('Home gets one line a subscription, its five hours beside its week, with a mark where even use would be', async t => {
   const root = home(t);
   saveOpenai(root);
   const reading = await readPlans(root, { now, run: async file => (file === 'claude' ? claudeOutput(claudeLimits) : agyOutput) });
-  const view = planMeters(reading, now, 'UTC');
+  const view = planGauges(reading, now, 'UTC');
 
-  assert.equal(view.view, 'meters');
-  assert.deepEqual(view.rows.map(row => [row.label, row.value, row.tone]), [
-    ['Claude · 5 hours', 93, 'ok'], ['Claude · 7 days', 92, 'ok'],
-    ['OpenAI · 7 days', 65, 'ok'],
-    ['Gemini · 5 hours', 100, 'ok'], ['Gemini · 7 days', 0, 'bad'],
-    ['Antigravity others · 5 hours', 100, 'ok'], ['Antigravity others · 7 days', 100, 'ok'],
-  ]);
-  assert.equal(view.rows[1].note, '92% left · resets Wed 12:00');
-  assert.equal(view.rows[4].note, 'under 1% left · resets in 1h');
+  assert.deepEqual(bodyOf(JSON.stringify(view)).rows.length, 4, 'the widget draws what the command prints');
+  assert.deepEqual(view.columns, [{ label: '5 hours', text: 'left', note: 'resets' }, { label: '7 days', text: 'left', note: 'resets' }]);
+  const [claude, openai, gemini] = view.rows;
+  assert.deepEqual(claude, { label: 'Claude', cells: [{ value: 93, text: '93%', note: 'in 4h', mark: 80 }, { value: 92, text: '92%', note: 'Wed 12:00', mark: 29 }] });
+  assert.deepEqual(openai, { label: 'OpenAI', cells: [null, { value: 65, text: '65%', note: 'Fri 12:00', mark: 57 }] });
+  assert.deepEqual(gemini.cells[1], { value: 0, text: '<1%', note: 'in 1h', mark: 1, tone: 'bad' });
+  assert.equal(view.note, 'OpenAI as of 11:52. A bar past its mark has room to spare.');
 
-  const blind = planMeters({ plans: [claudePlan(null, now)] }, now, 'UTC');
+  const tight = planGauges({ plans: [claudePlan(claudeOutput([claudeLimits[1], { ...claudeLimits[2], percent: 85 }]), now), claudePlan(null, now)] }, now, 'UTC');
+  assert.deepEqual(tight.columns.map(({ label }) => label), ['7 days'], 'a window no subscription has takes no room');
+  assert.match(tight.note, /^Claude, Fable, 7 days: 15% left · resets Wed 12:00\. Claude Code did not say what is left\./);
+
+  const blind = planGauges({ plans: [claudePlan(null, now)] }, now, 'UTC');
   assert.equal(blind.view, 'text');
   assert.match(formatPlans({ plans: [claudePlan(null, now)] }, now, 'UTC'), /Claude/);
+  assert.match(formatPlans(reading, now, 'UTC'), /^Claude · 5 hours +93% left · resets in 4h\n/);
+});
+
+test('Home leaves out Antigravity\'s other models until a tier spends them', async t => {
+  const root = home(t);
+  initialize(root, { cwd: root });
+  const at = Date.now();
+  writeFileSync(join(root, 'work', 'plan-usage.json'), JSON.stringify({ at: iso(at), plans: [claudePlan(claudeOutput([{ kind: 'session', percent: 7 }]), at), ...antigravityPlans(JSON.stringify({ status: 'SUCCESS', command: { data: { groups: [
+    { name: 'Gemini Models', buckets: [bucket('5h', 1)] }, { name: 'Claude and GPT models', buckets: [bucket('5h', 1)] },
+  ] } } }), at)] }));
+  const lines = async () => JSON.parse(await runUsageCommand(root, ['--widget'])).rows.map(({ label }) => label);
+  assert.deepEqual(await lines(), ['Claude', 'Gemini']);
+  mkdirSync(join(root, 'client'), { recursive: true });
+  writeFileSync(join(root, 'client', 'antigravity.json'), JSON.stringify({ tiers: { high: { model: 'claude-opus-5-5', effort: 'high' } } }));
+  assert.deepEqual(await lines(), ['Claude', 'Gemini', 'Antigravity others']);
 });
 
 test('hobkin usage refuses a flag it does not know and explains itself', async t => {
