@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../src/cli/main.mjs';
-import { antigravityPlans, claudePlan, codexPlan, formatPlans, planMeters, readPlans } from '../src/cli/plan-usage.mjs';
+import { antigravityPlans, claudePlan, openaiPlan, formatPlans, planMeters, readPlans } from '../src/cli/plan-usage.mjs';
 
 const MINUTE = 60000;
 const HOUR = 60 * MINUTE;
@@ -27,7 +27,7 @@ const agyOutput = JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', 
   { name: 'Gemini Models', buckets: [bucket('weekly', 0.0064, now + HOUR), bucket('5h', 1, now + 5 * HOUR)] },
   { name: 'Claude and GPT models', buckets: [bucket('weekly', 1), bucket('5h', 1)] },
 ] } } });
-const codexReading = { at: iso(now - 8 * MINUTE), primary: { usedPercent: 35, windowMinutes: 10080, resetAt: now + 4 * DAY } };
+const openaiReading = { at: iso(now - 8 * MINUTE), primary: { usedPercent: 35, windowMinutes: 10080, resetAt: now + 4 * DAY } };
 
 function home(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'hobkin-plans-')));
@@ -35,7 +35,7 @@ function home(t) {
   mkdirSync(join(root, 'work'));
   return root;
 }
-const saveCodex = root => writeFileSync(join(root, 'work', 'subscription.json'), JSON.stringify(codexReading));
+const saveOpenai = root => writeFileSync(join(root, 'work', 'subscription.json'), JSON.stringify(openaiReading));
 const windowsOf = plan => plan.windows.map(({ id, leftPercent }) => [id, leftPercent]);
 
 test('Claude says what is left of its five hours and its week, and names a week that covers one model', () => {
@@ -66,22 +66,22 @@ test('Antigravity keeps Gemini apart from its other models, five hours first, an
   assert.equal(others.windows[0].resetAt, null);
 });
 
-test('Codex comes from the last reply a job saw, with its age, and only the windows its plan reports', () => {
-  const plan = codexPlan(codexReading, now);
+test('OpenAI, through Pi, comes from the last reply a job saw, with its age, and only the windows its plan reports', () => {
+  const plan = openaiPlan(openaiReading, now);
   assert.deepEqual(windowsOf(plan), [['7d', 65]]);
-  assert.equal(plan.at, codexReading.at);
-  assert.match(codexPlan(null, now).problem, /Codex/);
-  assert.match(codexPlan({ ...codexReading, primary: { ...codexReading.primary, resetAt: now - 1 } }, now).problem, /Codex/);
+  assert.equal(plan.at, openaiReading.at);
+  assert.match(openaiPlan(null, now).problem, /OpenAI/);
+  assert.match(openaiPlan({ ...openaiReading, primary: { ...openaiReading.primary, resetAt: now - 1 } }, now).problem, /OpenAI/);
 });
 
 test('plans are read once for two minutes, side by side, and again when asked fresh', async t => {
   const root = home(t);
-  saveCodex(root);
+  saveOpenai(root);
   const calls = [];
   const run = async file => { calls.push(file); return file === 'claude' ? claudeOutput(claudeLimits) : agyOutput; };
 
   const first = await readPlans(root, { now, run });
-  assert.deepEqual(first.plans.map(plan => plan.id), ['claude', 'codex', 'gemini', 'antigravity-other']);
+  assert.deepEqual(first.plans.map(plan => plan.id), ['claude', 'openai', 'gemini', 'antigravity-other']);
   await readPlans(root, { now: now + MINUTE, run });
   assert.deepEqual(calls.toSorted(), ['agy', 'claude']);
   await readPlans(root, { now: now + 3 * MINUTE, run });
@@ -105,14 +105,14 @@ test('a source that fails keeps its last numbers with their time, until their wi
 
 test('Home gets one bar a window of what is left, low ones toned, and a plan it cannot read said under them', async t => {
   const root = home(t);
-  saveCodex(root);
+  saveOpenai(root);
   const reading = await readPlans(root, { now, run: async file => (file === 'claude' ? claudeOutput(claudeLimits) : agyOutput) });
   const view = planMeters(reading, now, 'UTC');
 
   assert.equal(view.view, 'meters');
   assert.deepEqual(view.rows.map(row => [row.label, row.value, row.tone]), [
     ['Claude · 5 hours', 93, 'ok'], ['Claude · 7 days', 92, 'ok'],
-    ['Codex · 7 days', 65, 'ok'],
+    ['OpenAI · 7 days', 65, 'ok'],
     ['Gemini · 5 hours', 100, 'ok'], ['Gemini · 7 days', 0, 'bad'],
     ['Antigravity others · 5 hours', 100, 'ok'], ['Antigravity others · 7 days', 100, 'ok'],
   ]);

@@ -6,7 +6,7 @@ import { readKeptJson } from './work/store.mjs';
 import { openWindows, readSubscription } from './work/usage.mjs';
 
 export const USAGE_HELP = `Usage: hobkin usage [--json | --widget] [--fresh]
-What is left of each subscription, in its five-hour and seven-day windows: Claude, Codex and Antigravity. Reading it spends no tokens.
+What is left of each subscription, in its five-hour and seven-day windows: Claude, OpenAI (which Pi signs in to) and Antigravity. Reading it spends no tokens.
   --json    the same as JSON, for programs that choose a model
   --widget  the same as a meters widget for Home
   --fresh   read again now, instead of answers up to two minutes old`;
@@ -76,13 +76,13 @@ export function antigravityPlans(output, now) {
   ];
 }
 
-/** Codex's plan, as the last reply to a job stated it. Codex has no free way to ask, so `at` can be old. */
-export function codexPlan(reading, now) {
+/** The OpenAI plan Pi signs in to, as the last reply to a job stated it. There is no free way to ask, so `at` can be old. */
+export function openaiPlan(reading, now) {
   const windows = openWindows(reading, now).map(({ usedPercent, windowMinutes, resetAt }) => {
     const id = windowMinutes === 300 ? '5h' : windowMinutes === 10080 ? '7d' : `${Math.round((windowMinutes ?? 0) / 60)}h`;
     return windowOf(id, 100 - usedPercent, resetAt);
   });
-  return planOf('codex', 'Codex', windows, reading?.at ?? null, 'No Codex reply has said what is left since its window reset.');
+  return planOf('openai', 'OpenAI', windows, reading?.at ?? null, 'No OpenAI reply in Pi has said what is left since its window reset.');
 }
 
 const searchPath = () => [process.env.PATH, join(homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'].filter(Boolean).join(delimiter);
@@ -105,21 +105,21 @@ function orLast(plan, kept, now) {
   return windows.length ? { ...plan, windows, at: last.at } : plan;
 }
 
-/** Every plan and what is left of it. The programs are asked at most every two minutes. Codex's file is read each time. */
+/** Every plan and what is left of it. The programs are asked at most every two minutes. The OpenAI reading Pi keeps is read each time. */
 export async function readPlans(root, { now = Date.now(), run = runProgram, fresh = false } = {}) {
   const file = join(root, 'work', 'plan-usage.json');
   const kept = readKeptJson(file, null);
   const age = now - Date.parse(kept?.at);
-  const codex = codexPlan(readSubscription(root), now);
-  const withCodex = ([claude, ...others]) => [claude, codex, ...others];
+  const openai = openaiPlan(readSubscription(root), now);
+  const withOpenai = ([claude, ...others]) => [claude, openai, ...others];
   if (!fresh && age >= 0 && age < KEPT_MS && kept.plans?.length) {
-    return { at: kept.at, plans: withCodex(kept.plans.map(plan => ({ ...plan, windows: openOf(plan, now) }))) };
+    return { at: kept.at, plans: withOpenai(kept.plans.map(plan => ({ ...plan, windows: openOf(plan, now) }))) };
   }
   const [claude, antigravity] = await Promise.all([run('claude', CLAUDE_ARGS), run('agy', ['usage', '--json'])]);
   const asked = [claudePlan(claude, now), ...antigravityPlans(antigravity, now)].map(plan => orLast(plan, kept, now));
   const at = new Date(now).toISOString();
   atomicJson(file, { at, plans: asked });
-  return { at, plans: withCodex(asked) };
+  return { at, plans: withOpenai(asked) };
 }
 
 const clock = (at, timeZone, options) => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone, ...options }).format(at);

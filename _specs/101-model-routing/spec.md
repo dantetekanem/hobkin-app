@@ -12,13 +12,13 @@
 
 ## Outcome
 
-The user pays for three subscriptions, Claude, Codex and Antigravity, and sees at a glance what is left of each. When an agent starts another agent it says how hard the job is, never which model. hobkin picks the model from the subscriptions with room to spare, and learns from how the user reacts which models do each kind of job well. The user's words, 2026-12-22: "If I have more spare room on Claude and I want to collect, I want to use 10 Haiku models", and the levels change "not only by quota, but also by capability".
+The user pays for three subscriptions, Claude, OpenAI and Antigravity, and sees at a glance what is left of each. When an agent starts another agent it says how hard the job is, never which model. hobkin picks the model from the subscriptions with room to spare, and learns from how the user reacts which models do each kind of job well. The user's words, 2026-12-22: "If I have more spare room on Claude and I want to collect, I want to use 10 Haiku models", and the levels change "not only by quota, but also by capability".
 
 This reverses one line of `092-model-pairing`, which left "choosing a model automatically" out of scope. The rest of 092 holds: a run keeps one model from start to end, and a choice that cannot run says so.
 
 ## What is true today (measured 2026-12-22)
 
-- All eight teams slots run on Codex. Claude had 92% of its week left with two days to its reset. Codex had 65% left with four days to go. Gemini had under 1%.
+- Agents run on Pi, and all eight teams slots use OpenAI models there. Claude had 92% of its week left with two days to its reset. OpenAI had 65% left with four days to go. Gemini had under 1%.
 - Claude cannot run a subagent inside hobkin. The process transport that 092 S2 marks done is on `feat/process-transport` in pi-extended-teams (5fbc7f2). It is in neither `main`, release 2.9.0 nor the checkout Pi loads (`native-agy-delegation`), which still refuses without Herdr.
 - Native Antigravity slots work, on `native-agy-delegation` only.
 - `hobkin models report --days 45` credits 1 landing in all, with 113 decisions it cannot credit to a run. Landings alone cannot rank models.
@@ -28,7 +28,7 @@ This reverses one line of `092-model-pairing`, which left "choosing a model auto
 ### What is left
 
 - `hobkin usage` is the one reader. Home's widget, the picker and pi-extended-teams all read it, so they never disagree.
-- Claude comes from the report Claude Code attaches to `/usage`, Antigravity from `agy usage --json`. Neither spends tokens. Codex comes from the last reply a job saw, because it has no free way to ask, so its age is shown.
+- Claude comes from the report Claude Code attaches to `/usage`, Antigravity from `agy usage --json`. Neither spends tokens. OpenAI comes from the last reply a job saw in Pi, because it has no free way to ask, so its age is shown.
 - A subscription that cannot be read is unknown, never full.
 
 ### Levels
@@ -37,7 +37,7 @@ This reverses one line of `092-model-pairing`, which left "choosing a model auto
 - Only Max may start other agents, and only for a job that writes.
 - Each level is a pool with one model per subscription. The first pools, which the user can change:
 
-| Level | Codex | Claude | Antigravity |
+| Level | OpenAI, on Pi | Claude | Antigravity |
 | --- | --- | --- | --- |
 | Fast | GPT-6 Luna | Haiku 5.5 | Gemini Helium |
 | Mid | GPT-6.2 Sol | Sonnet 5.6 | Gemini Carbon |
@@ -47,10 +47,10 @@ This reverses one line of `092-model-pairing`, which left "choosing a model auto
 ### The pick
 
 1. Leave out a model that cannot run here, and a subscription with under 10% left in any window. The rest of that subscription is the user's own chat.
-2. Prefer the subscription with the most to lose: the share of its week left, minus the share of the week's time left. On 2026-12-22 that is Claude +64, Codex +3.
+2. Prefer the subscription with the most to lose: the share of its week left, minus the share of the week's time left. On 2026-12-22 that is Claude +64, OpenAI +3.
 3. Move a model down for a level where its ratings are clearly worse than the others', with at least 20 ratings each. Until then ratings are shown and change nothing.
 4. A batch is spread as it starts: each agent placed counts against its subscription before the next is picked.
-5. With nothing left to pick, use the level's Codex model and say so in the agent's row.
+5. With nothing left to pick, use the level's OpenAI model on Pi and say so in the agent's row.
 
 Every pick records why, in one sentence, and the agent's row shows it.
 
@@ -77,7 +77,7 @@ Every pick records why, in one sentence, and the agent's row shows it.
 
 - A1. Home and `hobkin usage` show what is left of each subscription's windows and when each resets. One that cannot be read says so, and one whose numbers are old says from when.
 - A2. A Pi agent in hobkin starts a Fast job on Claude Haiku with no Herdr, and its report comes back naming that model.
-- A3. With Claude at 92% and Codex at 65%, ten Fast jobs start on Haiku. With Claude under 10%, none does.
+- A3. With Claude at 92% and OpenAI at 65%, ten Fast jobs start on Haiku. With Claude under 10%, none does.
 - A4. An unreadable subscription is never picked for its room.
 - A5. Each agent's row says which model it runs on and why.
 - A6. A finished turn followed by a new subject is rated good, and one followed by a frustrated correction bad, on a set of the user's own past conversations labelled by hand.
